@@ -855,8 +855,9 @@ releases its own share, and the standby assembles the key inside its TEE.
   takes up the words its last heartbeat names without asking a chip's
   maker again, and seals nothing until it has asked every custodian
   once (`nothing is sealed yet: the sentinel was started again`, at
-  `INFO`): each custodian that does not answer delays that first seal
-  by the bound of an answer, ten seconds. Once a custodian was replaced
+  `INFO`). They are asked beside one another: custodians that do not
+  answer delay that first seal by the bound of an answer, ten seconds,
+  however many they are. Once a custodian was replaced
   the heartbeat names, beside the re-dealing its set came by
   (`custody.in_force`), the lineage the sentinel deals by
   (`custody.lineage_sha256`: the bytes of `custody-lineage-<serial>.json`

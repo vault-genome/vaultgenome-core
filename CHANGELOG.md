@@ -1426,6 +1426,20 @@ given release can still open.
   Intel TDX quotes with no `pcs_cache_dir` asked Intel for two documents
   at every quote: it now keeps them in memory while they are current,
   each still checked like a fresh one on every use.
+- **A machine that is gone holds up no other in a ring**
+  (`internal/genome/sentinel`, `internal/vault/failover`,
+  `cmd/acp-bootstrap`; ADR 0042, decision 4; ADR 0045, decision 5). The
+  primary's sentinel asked its custodians for their words one after
+  another, and waited ten seconds for one that did not answer. With two
+  of five gone a round was as long as the lease, and the primary stopped
+  the model, not heard, though three custodians were there and heard it.
+  Each custodian is now asked beside the others. A server's view of the
+  ring asked the other servers in a row too, and learned of a move ten
+  seconds late for each that was gone: it now looks at each beside the
+  others. The operator's stop is acted on as soon as a custodian's answer
+  brings it, not at the sentinel's next look at the model, and a fleet
+  server's sentinel asks every two seconds where `ask_every_seconds` says
+  nothing; it was five.
 
 ## [0.15.0] — 2026-11-29
 

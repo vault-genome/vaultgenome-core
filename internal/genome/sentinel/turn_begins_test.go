@@ -4,7 +4,9 @@
 package sentinel
 
 import (
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -58,17 +60,18 @@ func (g *ringRig) goesOn(from SealRecord, edit func(*Word), who ...int) {
 // its own. What stands still after it is sealed no more.
 //
 // With every custodian's word there it is sealed at once. One whose word is
-// not there is asked once more before that: its share would go to its
-// escrow key in the policy, which it may have destroyed.
+// not there is waited for, a quarter of the lease and no longer: its share
+// would go to its escrow key in the policy, which it may have destroyed.
 func TestSentinel_OfATurnBeginsItWithWhatWasRestored(t *testing.T) {
 	for name, tc := range map[string]struct {
-		heard, then []int // who gives its word at first, and at the asking after it
+		heard, then []int // who gives its word at first, and two seconds later
+		waits       int   // the seconds the generation waits after that
 		standing    int   // whose share goes to its escrow key in the policy
 	}{
 		"every custodian gives its word":                  {heard: []int{1, 2, 3}},
-		"the second gives its word a moment later":        {heard: []int{1, 3}, then: []int{1, 2, 3}},
-		"the second does not answer":                      {heard: []int{1, 3}, then: []int{1, 3}, standing: 2},
+		"the second gives its word two seconds later":     {heard: []int{1, 3}, then: []int{1, 2, 3}},
 		"the second does, and the others are silent then": {heard: []int{1, 3}, then: []int{2}},
+		"the second does not answer":                      {heard: []int{1, 3}, then: []int{1, 3}, waits: int(ringLease/time.Second)/4 - 2, standing: 2},
 	} {
 		t.Run(name, func(t *testing.T) {
 			g, from := newRingRigAfter(t)
@@ -78,11 +81,17 @@ func TestSentinel_OfATurnBeginsItWithWhatWasRestored(t *testing.T) {
 			}
 			g.goesOn(from, nil, tc.heard...)
 			if tc.then != nil {
-				g.ticks(5)
+				g.ticks(2)
 				if n := g.sealed(); n != 0 || g.s.WordsHeld() != len(tc.heard) {
-					t.Fatalf("before the one that is missing was asked once more: %d sealed, %d words", n, g.s.WordsHeld())
+					t.Fatalf("while the word of the second is waited for: %d sealed, %d words", n, g.s.WordsHeld())
 				}
 				g.goesOn(from, nil, tc.then...)
+			}
+			for i := range tc.waits {
+				g.ticks(1)
+				if n := g.sealed(); n != 0 {
+					t.Fatalf("%d seconds after the others' words: %d sealed", 2+i, n)
+				}
 			}
 			g.ticks(1)
 			chain := g.chain()
@@ -105,6 +114,16 @@ func TestSentinel_OfATurnBeginsItWithWhatWasRestored(t *testing.T) {
 			if n := g.sealed(); n != 1 || g.halted() != "" {
 				t.Fatalf("a model that writes nothing: %d generations, halted for %q", n, g.halted())
 			}
+			// Nor is a state that was touched and holds what it held.
+			later := time.Now().Add(time.Hour)
+			must(t, os.Chtimes(filepath.Join(g.state, "adapter.safetensors"), later, later))
+			for range 5 {
+				g.goesOn(from, nil, 1, 2, 3)
+				g.ticks(1)
+			}
+			if n := g.sealed(); n != 1 {
+				t.Fatalf("a state touched and not changed: %d generations", n)
+			}
 
 			// Once it writes, that is the next generation.
 			write(t, filepath.Join(g.state, "adapter.safetensors"), "trained further")
@@ -116,6 +135,36 @@ func TestSentinel_OfATurnBeginsItWithWhatWasRestored(t *testing.T) {
 				t.Fatalf("once the model wrote: %+v", chain)
 			}
 		})
+	}
+}
+
+// Before the first generation of its turn the sentinel waits for the words
+// that are missing, and never after it: started again in the turn, one of
+// its custodians still silent, it seals what the model wrote as soon as as
+// many as give a key back hear it.
+func TestSentinel_ATurnThatBeganWaitsForNobody(t *testing.T) {
+	g, from := newRingRigAfter(t)
+	g.ticks(5)
+	for range int(ringLease/time.Second)/4 + 1 {
+		g.goesOn(from, nil, 1, 3)
+		g.ticks(1)
+	}
+	if n := g.sealed(); n != 1 {
+		t.Fatalf("a quarter of the lease after two custodians heard it: %d sealed", n)
+	}
+	g.cfg.Parent = nil // the outbox has a generation of its own
+	var err error
+	g.s, err = g.again()
+	must(t, err)
+	write(t, filepath.Join(g.state, "adapter.safetensors"), "trained further")
+	g.ticks(5)
+	if n := g.sealed(); n != 1 {
+		t.Fatalf("started again, before anybody heard it: %d sealed", n)
+	}
+	g.goesOn(from, nil, 1, 3)
+	g.ticks(1)
+	if n := g.sealed(); n != 2 || g.s.WordsHeld() != 2 {
+		t.Fatalf("heard by two custodians again: %d sealed, %d words", n, g.s.WordsHeld())
 	}
 }
 
@@ -144,30 +193,87 @@ func TestSentinel_AHaltBeginsNoTurn(t *testing.T) {
 	}
 }
 
-// What the model wrote before the first seal of its turn is kept at a halt,
-// as at any other: here the sentinel is heard by two custodians, asks the
-// third once more, and hears nobody again before that asking. It halts at
-// the lease's end; the state is sealed once the third was asked, and its
-// share goes to the key the policy has of it.
-func TestSentinel_AHaltKeepsWhatTheModelWroteBeforeItsFirstSeal(t *testing.T) {
+// The seal of a halt waits for the custodian whose word is missing as any
+// first seal of a turn does: its share goes to the key of its word when that
+// comes within a quarter of the lease, here two seconds after the operator's
+// stop, the state settled for a second by then.
+func TestSentinel_AHaltsFirstSealWaitsForTheRest(t *testing.T) {
 	g, from := newRingRigAfter(t)
+	g.cfg.Settle = time.Second
+	var err error
+	g.s, err = New(g.cfg)
+	must(t, err)
 	g.ticks(5)
 	g.goesOn(from, nil, 1, 3)
-	g.ticks(1)
 	write(t, filepath.Join(g.state, "adapter.safetensors"), "trained in the turn")
-	g.ticks(int(ringLease/time.Second) + 10)
-	if n := g.sealed(); n != 0 || g.halted() != HaltNotHeard {
-		t.Fatalf("before the third custodian was asked once more: %d sealed, halted for %q", n, g.halted())
+	g.ticks(1)
+	stop := g.list(2, true)
+	stopped := func(who ...int) { g.goesOn(from, func(w *Word) { w.Stop = stop }, who...) }
+	stopped(1, 3)
+	g.ticks(2)
+	if n := g.sealed(); n != 0 || g.halted() != HaltOperator {
+		t.Fatalf("two seconds after the stop, the second's word missing: %d sealed, halted for %q", n, g.halted())
 	}
-	g.s.AskCustodians(t.Context())
+	stopped(1, 2, 3)
 	g.ticks(1)
 	chain := g.chain()
-	if len(chain) != 1 || chain[0].Generation != from.Generation+1 || chain[0].PayloadSHA256 == from.PayloadSHA256 || g.halted() != HaltNotHeard {
-		t.Fatalf("at the halt: %+v, halted for %q", chain, g.halted())
+	if len(chain) != 1 || chain[0].PayloadSHA256 == from.PayloadSHA256 || g.halted() != HaltOperator {
+		t.Fatalf("with every custodian's word there: %+v, halted for %q", chain, g.halted())
 	}
 	for i, m := range chain[0].Custody.Custodians {
-		if standing := m.EscrowKey == escrow.KeyTag(g.cfg.Custody.Custodians[i].Standing); standing != (i == 1) {
-			t.Fatalf("the share of custodian %d goes to its escrow key in the policy: %v", i+1, standing)
+		if m.EscrowKey == escrow.KeyTag(g.cfg.Custody.Custodians[i].Standing) {
+			t.Errorf("the share of custodian %d goes to its escrow key in the policy", i+1)
 		}
+	}
+}
+
+// What the model wrote before the first seal of its turn is kept at a halt,
+// as at any other: here the sentinel is heard by two custodians, and the
+// model works, until nobody hears the sentinel any more, or until the
+// operator's stop comes while the third's word is still waited for. The
+// state is sealed as the model left it, and the third's share goes to the
+// key the policy has of it.
+func TestSentinel_AHaltKeepsWhatTheModelWroteBeforeItsFirstSeal(t *testing.T) {
+	for name, tc := range map[string]struct {
+		halts  func(g *ringRig, from SealRecord)
+		reason string
+	}{
+		"nobody hears it": {func(*ringRig, SealRecord) {}, HaltNotHeard},
+		"the operator's stop": {func(g *ringRig, from SealRecord) {
+			stop := g.list(2, true)
+			g.goesOn(from, func(w *Word) { w.Stop = stop }, 1, 3)
+		}, HaltOperator},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g, from := newRingRigAfter(t)
+			g.cfg.Settle = time.Second
+			var err error
+			g.s, err = New(g.cfg)
+			must(t, err)
+			g.ticks(5)
+			g.goesOn(from, nil, 1, 3)
+			for i := range 2 * int(ringLease/time.Second) {
+				// Each step is longer than the one before: a file system may give two writes this close one time.
+				write(t, filepath.Join(g.state, "adapter.safetensors"), "trained in the turn"+strings.Repeat(", a step", i+1))
+				g.ticks(1)
+				if g.halted() != "" {
+					break
+				}
+				tc.halts(g, from)
+			}
+			if n := g.sealed(); n != 0 || g.halted() != tc.reason {
+				t.Fatalf("at the halt: %d sealed, halted for %q", n, g.halted())
+			}
+			g.ticks(int(ringLease/time.Second) / 4)
+			chain := g.chain()
+			if len(chain) != 1 || chain[0].Generation != from.Generation+1 || chain[0].PayloadSHA256 == from.PayloadSHA256 || g.halted() != tc.reason {
+				t.Fatalf("once the model stopped: %+v, halted for %q", chain, g.halted())
+			}
+			for i, m := range chain[0].Custody.Custodians {
+				if standing := m.EscrowKey == escrow.KeyTag(g.cfg.Custody.Custodians[i].Standing); standing != (i == 1) {
+					t.Fatalf("the share of custodian %d goes to its escrow key in the policy: %v", i+1, standing)
+				}
+			}
+		})
 	}
 }

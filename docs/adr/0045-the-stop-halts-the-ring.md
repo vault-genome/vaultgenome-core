@@ -122,6 +122,12 @@ only after the silence the policy names, and by then the primary holds no
 word of that custodian that still counts. The sentinel writes a heartbeat
 at least four times a lease.
 
+It asks every custodian for its word as often, each beside the others, and
+waits for no answer but that custodian's own: with some of them gone, or
+slow, the words of the rest are as new as with all of them there. A stop
+list that an answer brings is acted on when it comes (decision 3), and not
+at the sentinel's next look at the model.
+
 ### 6. A turn that moved
 
 When as many custodians as give a key back name, in their words, a turn

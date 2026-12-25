@@ -10,6 +10,7 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,9 +33,9 @@ func TestRingView_IsMadeAsItsServer(t *testing.T) {
 		want string
 	}{
 		"a policy with no fleet":     {func(c *RingViewConfig) { c.Policy = q.pol }, "names no fleet: a server of no fleet has no ring to view"},
-		"no clock":                   {func(c *RingViewConfig) { c.Clock = nil }, "needs a clock, a log and a time between passes"},
-		"no log":                     {func(c *RingViewConfig) { c.Log = nil }, "needs a clock, a log and a time between passes"},
-		"no pace":                    {func(c *RingViewConfig) { c.Every = 0 }, "needs a clock, a log and a time between passes"},
+		"no clock":                   {func(c *RingViewConfig) { c.Clock = nil }, "needs a clock, a log and a time between looks"},
+		"no log":                     {func(c *RingViewConfig) { c.Log = nil }, "needs a clock, a log and a time between looks"},
+		"no pace":                    {func(c *RingViewConfig) { c.Every = 0 }, "needs a clock, a log and a time between looks"},
 		"asking as another":          {func(c *RingViewConfig) { c.Ask = r.serverAsks(3) }, "fleet server 2 views its ring asking as itself, not as fleet server 3"},
 		"asking under another":       {func(c *RingViewConfig) { c.Ask.Policy = q.pol }, "fleet server 2 asks under another policy than the one it views its ring under"},
 		"a server the fleet has not": {func(c *RingViewConfig) { c.Server, c.Ask.Asker = 9, sentinel.Asker{Server: 9} }, "names no fleet server of index 9"},
@@ -157,6 +158,43 @@ func TestRingView_RunsUntilItsContextEnds(t *testing.T) {
 	case <-ended:
 	case <-time.After(5 * time.Second):
 		t.Fatal("Run did not end with its context")
+	}
+}
+
+// A server that is gone is waited for by its own looks alone: while the
+// question to it is still out, the view looks again and again at the others
+// and at its own sentinel. A pass asks each beside the others too.
+func TestRingView_AServerThatIsGoneHoldsUpNoOther(t *testing.T) {
+	r := newRing(t)
+	c := r.viewConfig(3)
+	c.Every = 10 * time.Millisecond
+	asked := &questions{via: c.Ask.Via, sent: map[string]int{}}
+	asked.holds(r.pol.Fleet.Servers[0].Endpoint)
+	c.Ask.Via = asked
+	var looked atomic.Int32
+	c.Own = func() (uint64, bool) { looked.Add(1); return 0, false }
+	v, err := NewRingView(c)
+	must(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ended := make(chan struct{})
+	go func() { defer close(ended); v.Run(ctx) }()
+	for deadline := time.Now().Add(5 * time.Second); asked.to(r, 2) < 3 || looked.Load() < 3; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("while fleet server 1 does not answer: fleet server 2 asked %d times, its own sentinel %d times", asked.to(r, 2), looked.Load())
+		}
+	}
+	if n := asked.to(r, 1); n != 1 {
+		t.Fatalf("fleet server 1, whose answer is waited for, was asked %d times", n)
+	}
+	cancel()
+	<-ended
+
+	before := asked.to(r, 2)
+	ctx, cancel = context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if rep := v.Pass(ctx); asked.to(r, 2) != before+1 || !strings.Contains(rep.Refused[1], "deadline") {
+		t.Fatalf("a pass, while fleet server 1 does not answer: fleet server 2 asked %d times; not taken: %v", asked.to(r, 2)-before, rep.Refused)
 	}
 }
 

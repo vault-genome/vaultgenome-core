@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -454,7 +455,14 @@ func TestRunAsksTheCustodiansBesideItsTicks(t *testing.T) {
 		t.Fatal("a sentinel with AskEvery left at zero asked no one")
 	}
 	plain := r.sentinelOnAnotherOutbox()
-	plain.AskCustodians(context.Background())
+	asked = r.book().rounds()
+	ctx3, cancel3 := context.WithTimeout(context.Background(), 60*time.Millisecond)
+	defer cancel3()
+	_, err = plain.Run(ctx3)
+	must(t, err)
+	if r.book().rounds() != asked {
+		t.Fatal("a sentinel with one release authority asked a custodian")
+	}
 	plain.maybeReseal()
 }
 
@@ -478,16 +486,17 @@ func TestAskingIsBounded(t *testing.T) {
 	cfg.Custody.Ask, cfg.Custody.AskTimeout = slow, 20*time.Millisecond
 	s, err := New(cfg)
 	must(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 	start := time.Now()
-	s.AskCustodians(context.Background())
+	s.AskCustodians(ctx)
 	if took := time.Since(start); took > 2*time.Second || slow.asked != 3 {
 		t.Fatalf("asking three slow custodians took %s, asked %d", took, slow.asked)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	slow.asked = 0
 	s.AskCustodians(ctx)
-	if slow.asked != 1 {
+	if slow.asked != 0 {
 		t.Fatalf("after the run ended %d custodians were asked", slow.asked)
 	}
 	// The default bound.
@@ -499,10 +508,15 @@ func TestAskingIsBounded(t *testing.T) {
 	s.AskCustodians(ctx)
 }
 
-type slowSource struct{ asked int }
+type slowSource struct {
+	mu    sync.Mutex
+	asked int
+}
 
 func (s *slowSource) Word(ctx context.Context, _ string) ([]byte, error) {
+	s.mu.Lock()
 	s.asked++
+	s.mu.Unlock()
 	<-ctx.Done()
 	return nil, ctx.Err()
 }

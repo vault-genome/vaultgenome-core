@@ -124,7 +124,9 @@ published work this record names where it uses it.
    the primary's (ADR 0017).
 
    The sentinel asks each custodian for its word at the endpoint the
-   policy gives. It takes a word only under the signature of the
+   policy gives, each beside the others: one that is gone, or whose
+   chip's maker is slow to answer, holds up the word of no other. It
+   takes a word only under the signature of the
    custodian the policy names, with the report at a measurement the
    policy pins for that custodian, under the policy the sentinel deals
    by, with a higher sequence number than the word it holds, and offering

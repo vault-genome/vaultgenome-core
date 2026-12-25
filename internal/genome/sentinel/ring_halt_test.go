@@ -69,11 +69,18 @@ func (g *ringRig) list(serial uint64, stopAll bool, revoked ...string) *revocati
 	return &signed
 }
 
-// answer has custodians who (1 to 3) say a word of turn 0 to the sentinel
-// that answers its newest heartbeat, carrying list (none when nil), and
-// the sentinel ask them. edit, when given, changes each word before it is
-// said.
+// answer has custodians who say their words (says), and the sentinel ask
+// them.
 func (g *ringRig) answer(list *revocation.List, edit func(*Word), who ...int) {
+	g.t.Helper()
+	g.says(list, edit, who...)
+	g.s.AskCustodians(g.t.Context())
+}
+
+// says has custodians who (1 to 3) say a word of turn 0 to the sentinel
+// that answers its newest heartbeat, carrying list (none when nil). edit,
+// when given, changes each word before it is said.
+func (g *ringRig) says(list *revocation.List, edit func(*Word), who ...int) {
 	g.t.Helper()
 	newest := g.heartbeat().Nonce
 	for _, i := range who {
@@ -85,7 +92,6 @@ func (g *ringRig) answer(list *revocation.List, edit func(*Word), who ...int) {
 		}
 		g.book().put(c.endpoint(), c.said(w))
 	}
-	g.s.AskCustodians(g.t.Context())
 }
 
 // held is what each word says the custodian holds: every generation sealed.

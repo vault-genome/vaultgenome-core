@@ -449,8 +449,9 @@ type RingCommandConfig struct {
 type RingSentinelConfig struct {
 	// IntervalSeconds is the time between its ticks: 3 when absent;
 	// SettleSeconds how long the model stays unchanged before it is
-	// sealed: 4; AskEverySeconds the time between its askings of the
-	// custodians: 5.
+	// sealed: 4; AskEverySeconds the time between its askings of one
+	// custodian, each beside the others: 2. The operator's stop comes with a
+	// custodian's answer.
 	IntervalSeconds int `json:"interval_seconds,omitempty"`
 	SettleSeconds   int `json:"settle_seconds,omitempty"`
 	AskEverySeconds int `json:"ask_every_seconds,omitempty"`
@@ -486,7 +487,7 @@ func (r RingConfig) Grace() time.Duration { return time.Duration(r.GraceSeconds)
 // Interval, Settle and AskEvery are the sentinel's pace.
 func (s RingSentinelConfig) Interval() time.Duration { return secondsOr(s.IntervalSeconds, 3) }
 func (s RingSentinelConfig) Settle() time.Duration   { return secondsOr(s.SettleSeconds, 4) }
-func (s RingSentinelConfig) AskEvery() time.Duration { return secondsOr(s.AskEverySeconds, 5) }
+func (s RingSentinelConfig) AskEvery() time.Duration { return secondsOr(s.AskEverySeconds, 2) }
 
 // Timeout is how long a probe may take.
 func (p RingProbeConfig) Timeout() time.Duration { return secondsOr(p.TimeoutSeconds, 10) }

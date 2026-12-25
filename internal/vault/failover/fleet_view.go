@@ -56,7 +56,8 @@ type RingViewConfig struct {
 	// in, and true while it is the primary — its words held, the model at
 	// work (the ring's hand). Nil: this server runs no sentinel.
 	Own func() (turn uint64, primary bool)
-	// Every is the time between two passes (Run).
+	// Every is the time between two looks at one server, and at this one's
+	// own sentinel (Run).
 	Every time.Duration
 	Clock shared_time.Clock
 	Log   *slog.Logger
@@ -70,7 +71,7 @@ func NewRingView(cfg RingViewConfig) (*RingView, error) {
 	case !p.NamesFleet():
 		return nil, fmt.Errorf("failover: policy serial %d names no fleet: a server of no fleet has no ring to view", p.Serial)
 	case cfg.Clock == nil || cfg.Log == nil || cfg.Every <= 0:
-		return nil, errors.New("failover: a ring's view needs a clock, a log and a time between passes")
+		return nil, errors.New("failover: a ring's view needs a clock, a log and a time between looks")
 	case cfg.Ask.Asker != (sentinel.Asker{Server: cfg.Server}):
 		return nil, fmt.Errorf("failover: fleet server %d views its ring asking as itself, not as %s", cfg.Server, cfg.Ask.Asker)
 	case cfg.Ask.Policy.Serial != p.Serial || !slices.Equal(cfg.Ask.Policy.Digest(), p.Digest()):
@@ -101,36 +102,68 @@ type ViewReport struct {
 }
 
 // Pass looks once: at this server's own sentinel, and at what every other
-// server of the fleet says of itself.
+// server of the fleet says of itself, each asked beside the others.
 func (v *RingView) Pass(ctx context.Context) ViewReport {
 	rep := ViewReport{Said: map[uint32]sentinel.ServerRole{}, Turns: map[uint32]uint64{}, Refused: map[uint32]string{}}
 	before := v.Primary()
-	if v.cfg.Own != nil {
-		if turn, primary := v.cfg.Own(); primary {
-			v.see(turn, v.cfg.Server, "this server's sentinel")
-		}
+	v.lookAtOwn()
+	var (
+		mu     sync.Mutex
+		asking sync.WaitGroup
+	)
+	for _, server := range v.others() {
+		asking.Go(func() {
+			st, err := v.lookAt(ctx, server)
+			mu.Lock()
+			defer mu.Unlock()
+			if err != nil {
+				rep.Refused[server] = err.Error()
+				return
+			}
+			rep.Said[server] = st.Role
+			if st.Turn != nil {
+				rep.Turns[server] = *st.Turn
+			}
+		})
 	}
-	for _, s := range v.cfg.Policy.Fleet.Servers {
-		if s.Index == v.cfg.Server {
-			continue
-		}
-		got, err := v.cfg.Ask.Of(ctx, s.Index)
-		if err != nil {
-			rep.Refused[s.Index] = err.Error()
-			continue
-		}
-		st := got.Statement
-		rep.Said[s.Index] = st.Role
-		if st.Turn != nil {
-			rep.Turns[s.Index] = *st.Turn
-		}
-		if st.Role == sentinel.RolePrimary {
-			v.see(*st.Turn, s.Index, fmt.Sprintf("fleet server %d's statement", s.Index))
-		}
-	}
+	asking.Wait()
 	rep.Now = v.Primary()
 	rep.Moved = rep.Now.Turn != before.Turn || rep.Now.Primary != before.Primary
 	return rep
+}
+
+// others are the fleet's servers but this one, by index.
+func (v *RingView) others() []uint32 {
+	out := make([]uint32, 0, len(v.cfg.Policy.Fleet.Servers))
+	for _, s := range v.cfg.Policy.Fleet.Servers {
+		if s.Index != v.cfg.Server {
+			out = append(out, s.Index)
+		}
+	}
+	return out
+}
+
+// lookAtOwn takes what this server's own sentinel shows.
+func (v *RingView) lookAtOwn() {
+	if v.cfg.Own == nil {
+		return
+	}
+	if turn, primary := v.cfg.Own(); primary {
+		v.see(turn, v.cfg.Server, "this server's sentinel")
+	}
+}
+
+// lookAt asks a server of the fleet what it says of itself, and takes the
+// turn it says it is the primary of.
+func (v *RingView) lookAt(ctx context.Context, server uint32) (sentinel.Statement, error) {
+	got, err := v.cfg.Ask.Of(ctx, server)
+	if err != nil {
+		return sentinel.Statement{}, err
+	}
+	if got.Statement.Role == sentinel.RolePrimary {
+		v.see(*got.Statement.Turn, server, fmt.Sprintf("fleet server %d's statement", server))
+	}
+	return got.Statement, nil
 }
 
 // see takes a turn and its primary as shown: a later turn than the view's,
@@ -145,13 +178,29 @@ func (v *RingView) see(turn uint64, server uint32, by string) {
 	v.cfg.Log.Info("the ring is shown in a turn, with its primary", slog.Uint64("turn", turn), slog.Uint64("primary", uint64(server)), slog.String("by", by))
 }
 
-// Run passes until ctx ends, one pass every Every.
+// Run looks until ctx ends: at its own sentinel, and at each other server
+// beside the others, Every after the look before it. A server that is gone is
+// waited for by its own looks alone: the turn the ring went into while it is,
+// and the primary of that turn, are seen from the others meanwhile.
 func (v *RingView) Run(ctx context.Context) {
+	var looking sync.WaitGroup
+	looking.Go(func() { v.each(ctx, v.lookAtOwn) })
+	for _, server := range v.others() {
+		looking.Go(func() {
+			v.each(ctx, func() {
+				if _, err := v.lookAt(ctx, server); err != nil {
+					v.cfg.Log.Debug("a fleet server's statement was not taken", slog.Uint64("server", uint64(server)), slog.String("why", err.Error()))
+				}
+			})
+		})
+	}
+	looking.Wait()
+}
+
+// each looks until ctx ends, Every after the look before.
+func (v *RingView) each(ctx context.Context, look func()) {
 	for {
-		rep := v.Pass(ctx)
-		for server, why := range rep.Refused {
-			v.cfg.Log.Debug("a fleet server's statement was not taken", slog.Uint64("server", uint64(server)), slog.String("why", why))
-		}
+		look()
 		select {
 		case <-ctx.Done():
 			return

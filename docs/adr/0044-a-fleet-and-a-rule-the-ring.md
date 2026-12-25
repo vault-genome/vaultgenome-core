@@ -102,10 +102,11 @@ its first generation only once it holds the words of as many custodians
 as give a key back: it holds none when the turn begins, and what it
 sealed at once would go to the custodians' escrow keys of the policy,
 which they may have destroyed in a turn before. A custodian whose word is
-still missing then is asked once more before that seal, for the same
-reason; one that does not answer holds the seal up by that asking and no
-longer. Under the operator's next policy the ring begins again at turn 0,
-on the server the sentinel is on.
+still missing then is waited for before that seal, for the same reason: it
+gives its word once it has confirmed the restore, and each does so at its
+own pace. It holds the seal up by a quarter of the lease and no longer.
+Under the operator's next policy the ring begins again at turn 0, on the
+server the sentinel is on.
 
 The first generation of a later turn is what was restored, sealed as soon
 as the sentinel goes on: the content of the generation the turn goes on

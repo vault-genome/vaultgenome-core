@@ -200,7 +200,7 @@ func TestConfig_AFleetServersSection(t *testing.T) {
 	}
 	r := RingConfig{}
 	if r.Every() != 2*time.Second || r.Transport.RequestTimeout() != 30*time.Second || r.Grace() != 0 ||
-		r.Sentinel.Interval() != 3*time.Second || r.Sentinel.Settle() != 4*time.Second || r.Sentinel.AskEvery() != 5*time.Second ||
+		r.Sentinel.Interval() != 3*time.Second || r.Sentinel.Settle() != 4*time.Second || r.Sentinel.AskEvery() != 2*time.Second ||
 		(RingProbeConfig{}).Timeout() != 10*time.Second {
 		t.Fatalf("the defaults: every %s, timeout %s, grace %s, the sentinel's %s %s %s, a probe's %s", r.Every(), r.Transport.RequestTimeout(),
 			r.Grace(), r.Sentinel.Interval(), r.Sentinel.Settle(), r.Sentinel.AskEvery(), (RingProbeConfig{}).Timeout())

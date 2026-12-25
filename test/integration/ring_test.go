@@ -1032,6 +1032,38 @@ func TestLiveRing_ARoundThatWaitsHoldsNoWordBack(t *testing.T) {
 	t.Logf("the rounds of the replacement waited for the machine of the reserve, held still, and fleet server 1's sentinel heard its custodians all the while; let go, the machine came into place 3")
 }
 
+// A custodian that hangs holds up nothing on the primary (ADR 0045,
+// decision 5): its machine takes connections and answers none. Server 1's
+// sentinel waits ten seconds for its word each time it asks for it, under a
+// lease of four, and asks the two others beside it: their words come all the
+// while, and it does not halt. The operator's stop and its lift, which those
+// two bring, reach the model meanwhile. As first built, the sentinel asked
+// its custodians one after another, and halted, not heard, with two of the
+// three there.
+func TestLiveRing_ACustodianThatHangsHoldsUpNothing(t *testing.T) {
+	r := newRingRig(t, ringOptions{servers: 3})
+	r.waitHeld(t, 0, 1)
+	goOn := r.running[3].hold(t)
+	for end := time.Now().Add(25 * time.Second); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+		r.alive(t)
+		if h, ok := ringHeartbeatIn(t, r.outbox(1, 0)); ok && h.Halt != nil {
+			t.Fatalf("fleet server 1's sentinel halted (%s) with two of its three custodians there", h.Halt.Reason)
+		}
+	}
+	reaches := func(what, msg string) time.Duration {
+		t.Helper()
+		pressed := time.Now()
+		waitFor(t, 8*time.Second, what, func() bool { r.alive(t); return r.serverSaid(1, msg) })
+		return time.Since(pressed).Round(100 * time.Millisecond)
+	}
+	r.x.issueStop(t, "2", "-all", "-reason", "the ring drill's stop, a custodian hanging")
+	stop := reaches("the stop to reach the model", "the model stops: each process is asked, and killed after the grace")
+	r.x.issueStop(t, "3", "-reason", "the ring drill's lift, a custodian hanging")
+	lift := reaches("the lift to reach the model", "the model starts again: the sentinel goes on, and holds the custodians' words")
+	goOn()
+	t.Logf("custodian 3 held still for 25 s and on, and fleet server 1's sentinel heard the two others all the while; the stop reached the model %s after it was issued, the lift after %s", stop, lift)
+}
+
 // replacedInto3 waits for a replacement to stand for the machine of the
 // reserve the rig reads in place 3 and for the two custodians that stayed:
 // each names, in its word, its place and one re-dealing, the same for the

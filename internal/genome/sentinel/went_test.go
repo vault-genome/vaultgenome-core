@@ -72,8 +72,8 @@ func TestSentinel_SaysTheTurnItWentOnInAndTheWords(t *testing.T) {
 	if _, _, ok := went(s); ok {
 		t.Fatal("a sentinel that holds the words and has sealed nothing says it went on")
 	}
-	// Custodian two, whose word is not there, is asked once more; the next
-	// seal is the sentinel's going on.
+	// Custodian two, whose word is not there, is waited for; the next seal
+	// is the sentinel's going on.
 	r.tickFor(s, time.Second)
 	s.AskCustodians(context.Background())
 	r.tickFor(s, 3*time.Second)

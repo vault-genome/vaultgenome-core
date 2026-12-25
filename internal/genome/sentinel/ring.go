@@ -46,13 +46,16 @@ type ringState struct {
 	stop    *revocation.List
 	floor   uint64
 	refused map[string]bool
+	// listed tells the run that a stop list was taken (takeStop): it acts on
+	// it at once, and not at its next tick.
+	listed chan struct{}
 	// beats are the heartbeats the sentinel wrote within the lease, by their
 	// numbers: when each was written, by its own clock.
 	beats map[string]time.Time
-	// heard says that, in this run, the sentinel has held the words of as
+	// heardAt is when, in this run, the sentinel first held the words of as
 	// many custodians as give a key back that answer a heartbeat it wrote
-	// within the lease: from then on, fewer halt it.
-	heard bool
+	// within the lease: from then on, fewer halt it. Zero before that.
+	heardAt time.Time
 	// moved is, by the place of a custodian in the set, the turn of the ring
 	// its last word of a later turn names and that turn's primary; zero for
 	// none. standDown is the turn and the server the ring's hand saw the
@@ -169,6 +172,10 @@ func (s *Sentinel) takeStop(l revocation.List, place int) {
 		return
 	}
 	r.stop = &l
+	select {
+	case r.listed <- struct{}{}:
+	default:
+	}
 	s.log.Warn("the operator's stop list taken", slog.Int("custodian", place), slog.Uint64("serial", l.Serial), slog.Bool("stop_all", l.StopAll))
 }
 
@@ -276,7 +283,12 @@ func (s *Sentinel) laterWord(i int, m CustodianConfig, raw []byte) (bool, error)
 	if err != nil {
 		return true, err
 	}
-	r := s.ring
+	st, r := s.custody, s.ring
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if !st.has(i, m) {
+		return true, nil
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.moved[i] != place {
@@ -346,11 +358,14 @@ func (s *Sentinel) ringTick() (res Result, done bool, halted bool, sealing bool,
 		res, err = s.moveOn(on)
 		return res, true, false, false, err
 	}
-	heard := s.fresh(s.now()) >= s.cfg.Custody.Threshold
+	now := s.now()
+	heard := s.fresh(now) >= s.cfg.Custody.Threshold
 	r := s.ring
 	r.mu.Lock()
-	wasHeard := r.heard
-	r.heard = r.heard || heard
+	wasHeard := !r.heardAt.IsZero()
+	if heard && !wasHeard {
+		r.heardAt = now
+	}
 	r.mu.Unlock()
 	if heard && !wasHeard {
 		s.log.Info("the custodians hear the sentinel: it goes on under the lease", slog.Duration("lease", s.cfg.Custody.Lease))

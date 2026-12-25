@@ -199,7 +199,7 @@ func New(cfg Config) (*Sentinel, error) {
 		if err := CheckPace(cfg.Interval, c.AskEvery, c.Lease); err != nil {
 			return nil, err
 		}
-		s.ring = &ringState{refused: map[string]bool{}, beats: map[string]time.Time{}, moved: make([]RingPlace, len(c.Custodians))}
+		s.ring = &ringState{refused: map[string]bool{}, listed: make(chan struct{}, 1), beats: map[string]time.Time{}, moved: make([]RingPlace, len(c.Custodians))}
 	}
 
 	if err := os.MkdirAll(cfg.Outbox, 0o755); err != nil {
@@ -406,6 +406,10 @@ func (s *Sentinel) Run(ctx context.Context) (Result, error) {
 		go func() { defer close(asked); s.askLoop(actx) }()
 		defer func() { stop(); <-asked }()
 	}
+	var listed chan struct{} // none, where there is no ring to stop
+	if s.ring != nil {
+		listed = s.ring.listed
+	}
 	ticker := time.NewTicker(s.cfg.Interval)
 	defer ticker.Stop()
 	for {
@@ -413,6 +417,7 @@ func (s *Sentinel) Run(ctx context.Context) (Result, error) {
 			return res, err
 		}
 		select {
+		case <-listed:
 		case <-ctx.Done():
 			err := s.heartbeat(StatusStopped)
 			s.log.Info("sentinel stopped", slog.Int("sealed", s.sealed))
@@ -532,8 +537,8 @@ func (s *Sentinel) sealAt(fp string, anew bool) bool {
 // words, and so does the model —; false while the state settles, which it
 // does from the halt: what was quiet before it says nothing of what the
 // model writes as it stops; and false while a custodian whose word is
-// missing is asked once more before the first generation (awaitsRest). A
-// halt begins no turn: what was restored and is as it was is not sealed, the
+// missing is waited for before the first generation (awaitsRest). A halt
+// begins no turn: what was restored and is as it was is not sealed, the
 // generation it was restored from holds it.
 func (s *Sentinel) sealOnce() bool {
 	fp, _ := s.settled()
