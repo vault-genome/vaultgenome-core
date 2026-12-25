@@ -1524,6 +1524,14 @@ given release can still open.
   list of files could not be made, the first and the last also where a
   file could not be read, and the sign-off check for a range of commits
   git does not know. Each now fails and says so.
+- **The commands' help says what a ring takes** (`acpctl`, `sagvd`,
+  `acp-bootstrap`, `acp-compute`, `vgconsole`). `sagvd failover` told of an
+  outbox that a custodian of a ring is not given, `acpctl` left out
+  `sentinel arm` and three more, `acp-bootstrap` three of its routes, and
+  `vgconsole` had no help. A daemon's command asked for its help no longer
+  ends as a failure on the log. `docs/reference/cli.md` is held to the
+  programs' own words by their tests, and has `acp-keygen` and `vgconsole`
+  too.
 
 ## [0.15.0] — 2026-11-29
 

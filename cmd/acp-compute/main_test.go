@@ -119,4 +119,24 @@ func TestPrintUsage_NamesEveryCommand(t *testing.T) {
 	for _, want := range []string{"acp-compute -config PATH", "acp-compute identity -config PATH", "acp-compute version", "acp-compute help"} {
 		require.Contains(t, string(out), want)
 	}
+	reference, err := os.ReadFile("../../docs/reference/cli.md")
+	require.NoError(t, err)
+	require.Contains(t, string(reference), string(out), "the reference is made of this text: make cli-reference")
+}
+
+// A command asked for its help prints it, and has not failed.
+func TestMain_HelpOfACommandIsNoFailure(t *testing.T) {
+	args, stderr := os.Args, os.Stderr
+	defer func() { os.Args, os.Stderr = args, stderr }()
+	for _, command := range []string{"identity", "seal-keys"} {
+		said, err := os.Create(filepath.Join(t.TempDir(), command))
+		require.NoError(t, err)
+		os.Args, os.Stderr = []string{"acp-compute", command, "-h"}, said
+		main()
+		require.NoError(t, said.Close())
+		text, err := os.ReadFile(said.Name())
+		require.NoError(t, err)
+		require.Contains(t, string(text), "  -config string", command)
+		require.NotContains(t, string(text), "help requested", command)
+	}
 }

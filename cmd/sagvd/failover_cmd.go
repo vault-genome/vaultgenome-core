@@ -99,7 +99,7 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 	)
 	fs.StringVar(&configPath, "config", "", "path to sagvd JSON config (required)")
 	fs.StringVar(&policyPath, "policy", "", "the operator's signed failover policy (required)")
-	fs.StringVar(&outbox, "outbox", "", "the primary's outbox, replicated here (required)")
+	fs.StringVar(&outbox, "outbox", "", "the primary's outbox, replicated here (required, but under a policy that names a fleet: a custodian of the ring keeps copies of its own, and is given neither this nor -standby-outbox, -confirm-wait or -ask-standby-every)")
 	fs.StringVar(&standbyOutbox, "standby-outbox", "", "the standby's own outbox, replicated here (required when the policy names the standby's sentinel)")
 	fs.DurationVar(&poll, "poll", 2*time.Second, "how often the outboxes are read")
 	fs.DurationVar(&confirmWait, "confirm-wait", 15*time.Minute, "as the one release authority: how long the standby may take to restore and gate. A custodian (ADR 0042) waits for as long as the policy has a decision live (acpctl failover issue --decision-life), and is not given this flag")

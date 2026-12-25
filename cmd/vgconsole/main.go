@@ -42,6 +42,37 @@ var (
 	commit  = "unknown"
 )
 
+// usage is what the program says of itself.
+const usage = `vgconsole — the console: a person sees that the model is safe, and acts on it
+
+Usage:
+  vgconsole [--data-dir DIR] [--port N] [--no-open] [PASS.vgpass]...
+  vgconsole check [--data-dir DIR] [--lang en|ru]
+  vgconsole key [--data-dir DIR]
+  vgconsole invite --name NAME [--role viewer|owner] --out FILE [--data-dir DIR]
+  vgconsole people [--data-dir DIR]
+  vgconsole remove --key KEY [--data-dir DIR]
+  vgconsole version
+  vgconsole help
+
+Description:
+  With no command it opens its page in the browser, and the passes it is
+  given on it (docs/operator/10_console.md). What the page shows is verified
+  on this computer.
+
+  check asks every server this person has a pass for, now, and prints what
+  the page would show; it exits 0 only when every one proved itself.
+
+  key prints this person's public key: the operator's is the one a fleet's
+  policy and stop lists are signed under. invite makes a pass of the fleet
+  for one more person, people lists who is let in, and remove takes a person
+  off, on every machine that keeps the fleet's keys.
+
+Flags:
+  --data-dir DIR   where this person's key and passes are kept; the user's
+                   configuration directory unless given
+`
+
 // drillMain is `vgconsole drill`, in the kit's build only (the drill build tag):
 // a person's application carries no test of itself.
 var drillMain func([]string) int
@@ -50,7 +81,7 @@ func main() {
 	version, commit = buildinfo.Resolve(version, commit)
 	if len(os.Args) > 1 {
 		if run, ok := peopleCmds[os.Args[1]]; ok {
-			if err := run(os.Args[2:], os.Stdout); err != nil {
+			if err := run(os.Args[2:], os.Stdout); err != nil && !errors.Is(err, flag.ErrHelp) {
 				fmt.Fprintf(os.Stderr, "vgconsole %s: %v\n", os.Args[1], err)
 				os.Exit(1)
 			}
@@ -59,6 +90,9 @@ func main() {
 		switch os.Args[1] {
 		case "version":
 			fmt.Printf("vgconsole %s (%s)\n", version, commit)
+			return
+		case "help", "--help", "-h":
+			fmt.Print(usage)
 			return
 		case "drill":
 			if drillMain != nil {

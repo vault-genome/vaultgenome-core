@@ -52,9 +52,7 @@ func main() {
 			printUsage()
 			return
 		case "identity":
-			if err := runIdentityCmd(os.Args[2:], os.Stdout); err != nil {
-				slog.New(slog.NewJSONHandler(os.Stderr, nil)).
-					Error("sagvd identity: terminated with error", "err", err.Error())
+			if failed("sagvd identity", runIdentityCmd(os.Args[2:], os.Stdout)) {
 				os.Exit(1)
 			}
 			return
@@ -65,9 +63,7 @@ func main() {
 			// kms.Coordinator, and runs CoordinateRestore once.
 			// Output is JSON: CoordinationResult on success;
 			// classified-error envelope on failure.
-			if err := runCrossCloudRestoreCmd(os.Args[2:]); err != nil {
-				slog.New(slog.NewJSONHandler(os.Stderr, nil)).
-					Error("sagvd crosscloud-restore: terminated with error", "err", err.Error())
+			if failed("sagvd crosscloud-restore", runCrossCloudRestoreCmd(os.Args[2:])) {
 				os.Exit(1)
 			}
 			return
@@ -76,23 +72,19 @@ func main() {
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 			code, err := runFailoverCmd(ctx, os.Args[2:])
 			stop()
-			if err != nil {
-				slog.New(slog.NewJSONHandler(os.Stderr, nil)).
-					Error("sagvd failover: terminated with error", "err", err.Error())
+			if failed("sagvd failover", err) || err == nil {
+				os.Exit(code)
 			}
-			os.Exit(code)
+			return
 		case "seal-keys":
-			if err := runSealKeysCmd(os.Args[2:], os.Stdout, os.Stderr); err != nil {
-				slog.New(slog.NewJSONHandler(os.Stderr, nil)).Error("sagvd seal-keys: terminated with error", "err", err.Error())
+			if failed("sagvd seal-keys", runSealKeysCmd(os.Args[2:], os.Stdout, os.Stderr)) {
 				os.Exit(1)
 			}
 			return
 		case "escrow-provision":
 			// The escrow key, made in this process and sealed to this
 			// host's TEE before it is written (ADR 0016).
-			if err := runEscrowProvisionCmd(os.Args[2:], os.Stdin, os.Stdout, os.Stderr); err != nil {
-				slog.New(slog.NewJSONHandler(os.Stderr, nil)).
-					Error("sagvd escrow-provision: terminated with error", "err", err.Error())
+			if failed("sagvd escrow-provision", runEscrowProvisionCmd(os.Args[2:], os.Stdin, os.Stdout, os.Stderr)) {
 				os.Exit(1)
 			}
 			return
@@ -100,23 +92,26 @@ func main() {
 			// Confirms a released genome's restore from the
 			// destination's TEE-signed receipt and records it
 			// (ADR 0011).
-			if err := runCrossCloudConfirmCmd(os.Args[2:]); err != nil {
-				slog.New(slog.NewJSONHandler(os.Stderr, nil)).
-					Error("sagvd crosscloud-confirm: terminated with error", "err", err.Error())
+			if failed("sagvd crosscloud-confirm", runCrossCloudConfirmCmd(os.Args[2:])) {
 				os.Exit(1)
 			}
 			return
 		}
 	}
 
-	if err := runDaemon(os.Args[1:]); err != nil {
-		// Error path: JSON-log the failure so operators see the
-		// category/code in their log aggregator, then exit
-		// non-zero.
-		slog.New(slog.NewJSONHandler(os.Stderr, nil)).
-			Error("sagvd: terminated with error", "err", err.Error())
+	if failed("sagvd", runDaemon(os.Args[1:])) {
 		os.Exit(1)
 	}
+}
+
+// failed says on the log why a command ended with an error. One that was
+// asked for its help has printed it, and has not failed.
+func failed(command string, err error) bool {
+	if err == nil || errors.Is(err, flag.ErrHelp) {
+		return false
+	}
+	slog.New(slog.NewJSONHandler(os.Stderr, nil)).Error(command+": terminated with error", "err", err.Error())
+	return true
 }
 
 // runDaemon is the full daemon entry point extracted out of main()
@@ -410,6 +405,7 @@ func printUsage() {
 	fmt.Println("  sagvd crosscloud-confirm -config PATH -decision-id ID -destination-endpoint URL \\")
 	fmt.Println("        {-bundle PATH | -key-id KID} [-require-gate EQUIVALENT|EXACT] [-wait DURATION]")
 	fmt.Println("  sagvd failover -config PATH -policy POLICY.json -outbox DIR [-standby-outbox DIR] [-poll 2s] [-confirm-wait 15m] [-ask-standby-every 30s] [-report PATH]")
+	fmt.Println("  sagvd failover -config PATH -policy FLEET-POLICY.json [-poll 2s] [-report PATH]")
 	fmt.Println("  sagvd escrow-provision -config PATH -out SEALED -pub PUBLIC.pem [-recovery-to RECOVERY.pem -recovery-out ENVELOPE] [-stdin]")
 	fmt.Println("  sagvd seal-keys -config PATH")
 	fmt.Println("  sagvd version")
@@ -431,11 +427,15 @@ func printUsage() {
 	fmt.Println("  genome's escrowed key to the standby the policy names and confirms the")
 	fmt.Println("  restore (ADR 0012). Under a policy that names the standby's own sentinel")
 	fmt.Println("  it goes on from there: it records the chain the standby continues and")
-	fmt.Println("  watches the standby, from -standby-outbox (ADR 0041). escrow-provision")
-	fmt.Println("  makes the authority's escrow key inside this process and writes it sealed")
-	fmt.Println("  to this host's TEE, never in the clear; with -recovery-to it also wraps")
-	fmt.Println("  the key to the operator's recovery key, and -stdin re-seals a recovered")
-	fmt.Println("  key on a new host (ADR 0016).")
+	fmt.Println("  watches the standby, from -standby-outbox (ADR 0041). Under a policy that")
+	fmt.Println("  names a fleet it is one of the fleet's custodians for as long as it runs:")
+	fmt.Println("  it holds its share of every key, and moves the genome from server to")
+	fmt.Println("  server with the others, by the rule the operator signed (ADR 0044).")
+	fmt.Println()
+	fmt.Println("  escrow-provision makes the authority's escrow key inside this process and")
+	fmt.Println("  writes it sealed to this host's TEE, never in the clear; with -recovery-to")
+	fmt.Println("  it also wraps the key to the operator's recovery key, and -stdin re-seals")
+	fmt.Println("  a recovered key on a new host (ADR 0016).")
 	fmt.Println()
 	fmt.Println("Flags:")
 	fmt.Println("  -config PATH   JSON config file; see cmd/sagvd/doc.go for schema.")

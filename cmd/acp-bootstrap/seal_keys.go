@@ -80,7 +80,7 @@ func runSealKeys(args []string, stdout, stderr io.Writer, creds awskms.StaticCre
 	fs.SetOutput(stderr)
 	var configPath, pcr0Hex, root string
 	fs.StringVar(&configPath, "config", "", "path to JSON config file (required)")
-	fs.StringVar(&pcr0Hex, "pcr0", "", "aws-nitro: the image's PCR0, hex, as `nitro-cli describe-eif` prints it; the files are sealed for that image, outside the enclave")
+	fs.StringVar(&pcr0Hex, "pcr0", "", "aws-nitro: the image's PCR0, `hex`, as nitro-cli describe-eif prints it; the files are sealed for that image, outside the enclave")
 	fs.StringVar(&root, "root", "", "aws-nitro: the directory the config's key-file paths are read under on this machine (the enclave's files, staged)")
 	if err := fs.Parse(args); err != nil {
 		return err

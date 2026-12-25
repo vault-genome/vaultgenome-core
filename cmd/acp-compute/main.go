@@ -43,29 +43,31 @@ func main() {
 			printUsage()
 			return
 		case "seal-keys":
-			if err := runSealKeysCmd(os.Args[2:], os.Stdout, os.Stderr); err != nil {
-				slog.New(slog.NewJSONHandler(os.Stderr, nil)).
-					Error("acp-compute seal-keys: terminated with error", "err", err.Error())
+			if failed("acp-compute seal-keys", runSealKeysCmd(os.Args[2:], os.Stdout, os.Stderr)) {
 				os.Exit(1)
 			}
 			return
 		case "identity":
-			if err := runIdentityCmd(os.Args[2:], os.Stdout); err != nil {
-				slog.New(slog.NewJSONHandler(os.Stderr, nil)).
-					Error("acp-compute identity: terminated with error", "err", err.Error())
+			if failed("acp-compute identity", runIdentityCmd(os.Args[2:], os.Stdout)) {
 				os.Exit(1)
 			}
 			return
 		}
 	}
 
-	if err := runDaemon(os.Args[1:]); err != nil {
-		// Error path: JSON-log the failure so operators see the
-		// category/code in their log aggregator, then exit non-zero.
-		slog.New(slog.NewJSONHandler(os.Stderr, nil)).
-			Error("acp-compute: terminated with error", "err", err.Error())
+	if failed("acp-compute", runDaemon(os.Args[1:])) {
 		os.Exit(1)
 	}
+}
+
+// failed says on the log why a command ended with an error. One that was
+// asked for its help has printed it, and has not failed.
+func failed(command string, err error) bool {
+	if err == nil || errors.Is(err, flag.ErrHelp) {
+		return false
+	}
+	slog.New(slog.NewJSONHandler(os.Stderr, nil)).Error(command+": terminated with error", "err", err.Error())
+	return true
 }
 
 // runDaemon is the full daemon entry point extracted out of main() so

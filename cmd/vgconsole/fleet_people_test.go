@@ -24,6 +24,21 @@ func said(command string, f *fleet, args ...string) (string, error) {
 	return out.String(), err
 }
 
+// What the program says of itself names every one of its commands.
+func TestUsage_NamesEveryCommand(t *testing.T) {
+	t.Parallel()
+	commands := []string{"check", "version", "help"}
+	for command := range peopleCmds {
+		commands = append(commands, command)
+	}
+	for _, command := range commands {
+		require.Regexp(t, `(?m)^  vgconsole `+command+`\b`, usage)
+	}
+	reference, err := os.ReadFile("../../docs/reference/cli.md")
+	require.NoError(t, err)
+	require.Contains(t, string(reference), usage, "the reference is made of this text: make cli-reference")
+}
+
 // The operator invites a person with one command, who opens the file and sees
 // the fleet; sees whom the machines let in; and takes the person off again.
 func TestPeople_InvitedListedAndRemoved(t *testing.T) {
@@ -153,5 +168,22 @@ func TestPeople_TheKeyAndTheUsage(t *testing.T) {
 	for _, args := range [][]string{{"invite", "--name", "Olga", "--out", filepath.Join(t.TempDir(), "x")}, {"people"}, {"remove", "--key", "ab"}} {
 		_, err := said(args[0], &fleet{app: nobody}, args[1:]...)
 		require.ErrorContains(t, err, "has no pass of a fleet: open one first")
+	}
+}
+
+// A command asked for its help prints it, and has not failed.
+func TestMain_HelpOfACommandIsNoFailure(t *testing.T) {
+	args, stderr := os.Args, os.Stderr
+	defer func() { os.Args, os.Stderr = args, stderr }()
+	for _, command := range []string{"key", "invite", "people", "remove"} {
+		said, err := os.Create(filepath.Join(t.TempDir(), command))
+		require.NoError(t, err)
+		os.Args, os.Stderr = []string{"vgconsole", command, "-h"}, said
+		main()
+		require.NoError(t, said.Close())
+		text, err := os.ReadFile(said.Name())
+		require.NoError(t, err)
+		require.Contains(t, string(text), "  -data-dir string", command)
+		require.NotContains(t, string(text), "help requested", command)
 	}
 }

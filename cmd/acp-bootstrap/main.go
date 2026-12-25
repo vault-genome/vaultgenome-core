@@ -60,9 +60,7 @@ func main() {
 			printUsage()
 			return
 		case "identity":
-			if err := runIdentity(os.Args[2:], os.Stdout); err != nil {
-				slog.New(slog.NewJSONHandler(os.Stderr, nil)).
-					Error("acp-bootstrap identity: terminated with error", "err", err.Error())
+			if failed("acp-bootstrap identity", runIdentity(os.Args[2:], os.Stdout)) {
 				os.Exit(1)
 			}
 			return
@@ -74,19 +72,25 @@ func main() {
 				SecretAccessKey: os.Getenv("AWS_SECRET_ACCESS_KEY"),
 				SessionToken:    os.Getenv("AWS_SESSION_TOKEN"),
 			}
-			if err := runSealKeys(os.Args[2:], os.Stdout, os.Stderr, creds); err != nil {
-				slog.New(slog.NewJSONHandler(os.Stderr, nil)).
-					Error("acp-bootstrap seal-keys: terminated with error", "err", err.Error())
+			if failed("acp-bootstrap seal-keys", runSealKeys(os.Args[2:], os.Stdout, os.Stderr, creds)) {
 				os.Exit(1)
 			}
 			return
 		}
 	}
-	if err := run(os.Args[1:]); err != nil {
-		slog.New(slog.NewJSONHandler(os.Stderr, nil)).
-			Error("acp-bootstrap: terminated with error", "err", err.Error())
+	if failed("acp-bootstrap", run(os.Args[1:])) {
 		os.Exit(1)
 	}
+}
+
+// failed says on the log why a command ended with an error. One that was
+// asked for its help has printed it, and has not failed.
+func failed(command string, err error) bool {
+	if err == nil || errors.Is(err, flag.ErrHelp) {
+		return false
+	}
+	slog.New(slog.NewJSONHandler(os.Stderr, nil)).Error(command+": terminated with error", "err", err.Error())
+	return true
 }
 
 func printUsage() {
@@ -111,7 +115,9 @@ USAGE
 CONFIG FORMAT
     JSON file with sections: http, tee, source_authority or custody, genome,
     health, log.
-    See cmd/acp-bootstrap/config.go for the full schema.
+    See cmd/acp-bootstrap/config.go for the full schema. With genome.ring the
+    machine is a server of the fleet the policy names: it keeps copies of the
+    model's sealed states, and runs the model when the custodians move it here.
 
 ENDPOINTS
     POST /v1/crosscloud/handshake — answer a signed handshake with a fresh
@@ -138,10 +144,20 @@ ENDPOINTS
                                     records or shares files held here; with
                                     a digest, the word of the sentinel's
                                     that this destination named under it
+    POST /v1/genome/bundles       — (genome section) take a sealed bundle
+                                    ahead of its key
+    POST /v1/crosscloud/statement — (genome.ring) answer a custodian, or
+                                    another server of the fleet, with what
+                                    this server holds and is, signed under
+                                    its sentinel's key and its TEE's report
+    POST /v1/fleet/copy           — (genome.ring) give one whom the policy
+                                    names a file of the chains kept here
 
 REFERENCES
     ADR 0006 — Cross-Cloud KMS-Mediated Restore
     ADR 0009 — X25519 KEM for cross-cloud DEK delivery
+    ADR 0044 — A fleet and a rule: the ring
+    ADR 0045 — The stop halts the ring
     docs/operator/06_cross_cloud_restore.md
 `, version)
 }
