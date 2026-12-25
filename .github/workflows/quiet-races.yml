@@ -1,6 +1,8 @@
 # The race detector once more, and in ways a pull request does not run it: the packages of the daemons several times
-# over, and the live suite on programs built with the detector in them. What any process of a job reports stands in a
-# file of its own, whatever the tests say. Of the branch trial/console-applications alone: it is not merged.
+# over, the live suite on programs built with the detector in them, and the ring's kit, each mode of its dry run, on
+# such programs too. What any process of a job reports stands in a file of its own, whatever the tests say. A commit
+# whose message begins with "races:" has it all, one that begins with "kit:" the kit alone. Of the branch
+# trial/console-applications alone: it is not merged.
 
 name: races, quietly
 
@@ -58,3 +60,53 @@ jobs:
           cat /tmp/races/* 2> /dev/null || true
           echo "$(find /tmp/races -type f | wc -l) processes reported a race"
           [ -z "$(ls -A /tmp/races)" ]
+
+  kit:
+    if: ${{ startsWith(github.event.head_commit.message, 'races:') || startsWith(github.event.head_commit.message, 'kit:') }}
+    name: races in the ring's kit, ${{ matrix.mode }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [lift, cut, stop, stranger, split, replace, stale, renew, ring]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.5'
+          cache: true
+          cache-dependency-path: go.sum
+      - name: The mode, on programs built with the detector
+        env:
+          MODE: ${{ matrix.mode }}
+          GOFLAGS: -race
+          GORACE: log_path=/tmp/races/race
+          TMPDIR: /tmp/kit
+        run: |
+          mkdir -p /tmp/races /tmp/kit
+          bash scripts/hardware-test/fleet-ring/dry-run.sh "$MODE"
+      - name: What was reported
+        if: always()
+        run: |
+          cat /tmp/races/* 2> /dev/null || true
+          echo "$(find /tmp/races -type f | wc -l) processes reported a race"
+          [ -z "$(ls -A /tmp/races)" ]
+      - name: What the machines of a run that did not pass said
+        if: failure()
+        run: |
+          cd /tmp/kit
+          find . -path '*/live/*' -type f -size -20M -print0 | tar --null -czf /tmp/said.tgz -T - 2> /dev/null || true
+      - name: Kept for a look
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kit-${{ matrix.mode }}
+          path: /tmp/said.tgz
+          retention-days: 3
+          if-no-files-found: ignore
