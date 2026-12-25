@@ -4,6 +4,7 @@
 package failover
 
 import (
+	"context"
 	"encoding/hex"
 	"testing"
 	"time"
@@ -119,5 +120,85 @@ func TestRingWatcher_CountsTheSilenceOfASentinelHaltedUnderTheStopList(t *testin
 	second.heartbeat(t, outbox, 6, now, sentinel.StatusStopped, ofg)
 	if tr := again.Observe(); tr != nil || again.State != "the primary's sentinel was stopped by its operator: standing down for 30s more" {
 		t.Fatalf("its process stopped after the watch was started again: %+v, %q", tr, again.State)
+	}
+}
+
+// An alarm that whoever watches has declined is held back for as long as
+// what it was declined for stands, and fires at the first look after the
+// end of it, as the alarm it was: the primary's silence is counted from the
+// last word heard of it, and not from the decline (ADR 0044, decision 5;
+// ADR 0045, decision 7). What is another alarm fires at once, whatever the
+// one before was declined for: silence again after the primary spoke, and
+// a trigger of another kind.
+func TestRingWatcher_HoldsBackAnAlarmThatWasDeclined(t *testing.T) {
+	p, servers := ringPolicy(t)
+	second := servers[1]
+	timeout := time.Duration(p.Triggers.HeartbeatTimeoutSeconds) * time.Second
+	of1 := said{named: true, serial: 7, digest: hex.EncodeToString(p.Digest()), turn: turnOf(1)}
+	now := t0.Add(time.Hour)
+	outbox := t.TempDir()
+	w, err := NewRingWatcher(p, Ring{Turn: 1, Primary: 2}, outbox, func() time.Time { return now }, simulatedAnchor)
+	must(t, err)
+	// fires watches for some looks, and gives the trigger that fired.
+	fires := func() *Trigger {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		defer cancel()
+		tr, err := w.Watch(ctx, time.Millisecond, nil)
+		if (tr == nil) != (err != nil) {
+			t.Fatalf("the watch gave %+v and %v", tr, err)
+		}
+		return tr
+	}
+	asked, over := 0, false
+	declined := func(kind TriggerKind) {
+		asked, over = 0, false
+		w.Declined(kind, func() bool { asked++; return over })
+	}
+
+	last := now
+	second.heartbeat(t, outbox, 5, now, sentinel.StatusWatching, of1)
+	if tr := fires(); tr != nil {
+		t.Fatalf("at work: %+v", tr)
+	}
+	now = last.Add(timeout)
+	first := fires()
+	if first == nil || first.Kind != TriggerHeartbeatTimeout {
+		t.Fatalf("silent for the policy's timeout: %+v", first)
+	}
+
+	declined(first.Kind)
+	now = now.Add(time.Second)
+	if tr := fires(); tr != nil || asked < 2 || w.State != "the alarm stands (heartbeat-timeout) and was declined: it is decided anew once what it was declined for is over" {
+		t.Fatalf("declined, and what it was declined for stands: %+v, asked %d times, %q", tr, asked, w.State)
+	}
+	if h := w.Heard(); h == nil || !h.Since.Equal(last) {
+		t.Fatalf("the silence is told from %+v; the last word was heard at %s", h, last)
+	}
+	asked, over = 0, true
+	if tr := fires(); tr == nil || asked != 1 || tr.Kind != first.Kind || !tr.At.Equal(first.At) || !tr.AliveObservedAt.Equal(last) || !tr.ObservedAt.Equal(now) {
+		t.Fatalf("what it was declined for is over: %+v, asked %d times", tr, asked)
+	}
+
+	// The primary speaks, and falls silent again: another alarm.
+	declined(first.Kind)
+	second.heartbeat(t, outbox, 6, now, sentinel.StatusWatching, of1)
+	if tr := fires(); tr != nil || asked != 0 || w.State != "watching" {
+		t.Fatalf("the primary speaks again: %+v, asked %d times, %q", tr, asked, w.State)
+	}
+	now = now.Add(timeout)
+	if tr := fires(); tr == nil || asked != 0 || tr.Kind != TriggerHeartbeatTimeout || tr.Heartbeat.Seq != 6 {
+		t.Fatalf("silent again: %+v, asked %d times", tr, asked)
+	}
+
+	// Declined for its silence, the primary is found compromised.
+	declined(TriggerHeartbeatTimeout)
+	second.compromise(t, outbox, now, of1)
+	if tr := fires(); tr == nil || asked != 0 || tr.Kind != TriggerCompromise {
+		t.Fatalf("a trigger of another kind: %+v, asked %d times", tr, asked)
+	}
+	declined(TriggerCompromise)
+	if tr := fires(); tr != nil || asked < 2 {
+		t.Fatalf("declined, the compromise stands: %+v, asked %d times", tr, asked)
 	}
 }

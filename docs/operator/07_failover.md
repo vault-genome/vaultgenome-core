@@ -1228,7 +1228,7 @@ moves.
 | `trigger.primary_measurement_hex` | what the trigger record's TEE report attests, under a pinning policy |
 | `ignored` | records that did not count: unsigned, foreign, or — under a pinning policy — without the primary chip's report |
 | `trigger.tripped` | the wires that fired |
-| `decision` | `failover` or `declined`, the reason, and the decision ID the release carries |
+| `decision` | `failover` or `declined`, the reason, and the decision ID the release carries; under a fleet, of a trigger that was declined, `stop_serial` — the operator's stop list it was declined under — or `bound_until` — until when a decision that was closed early binds this custodian (ADR 0044, decision 5) |
 | `genome` | the generation restored, its bundle digest, key ID and seal time; `chain_end` is the newest verified generation in the outbox |
 | `set_aside` | records not chosen, and why (after the sentinel's last word, after the cutoff, unattested, damaged, outside the chain) |
 | `release.policy_version` | `…;failover=<serial>;revocation=<serial>` |

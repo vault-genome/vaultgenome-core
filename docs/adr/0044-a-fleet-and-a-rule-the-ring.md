@@ -361,6 +361,16 @@ and names that custodian's share of the turn under that decision. A
 custodian whom a closed decision binds so declines an alarm, on its
 record, until that life has run out.
 
+**An alarm declined.** A trigger is declined under the operator's stop
+(ADR 0045, decision 3), while a closed decision binds the custodian, and
+with no server to go to. It is on the record once for each thing it was
+declined for, and the custodian watches on: it counts the primary's
+silence from the last word it heard, and not from the decline; a primary
+that speaks again ends the alarm; a move the others made is followed. If
+the trigger still stands when what it was declined for is over — another
+stop list is in force, the life of the closed decision has run out, a
+server is in the custodian's order again —, it is decided anew at once.
+
 **Going on.** A destination goes on — its sentinel seals, the model trains
 and answers — only on the words of as many custodians as give a key back,
 each naming the generation restored there and the new turn (ADR 0042,

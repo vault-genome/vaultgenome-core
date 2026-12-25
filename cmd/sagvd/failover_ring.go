@@ -30,9 +30,9 @@ import (
 // the turn after, and records the move once the server goes on: the ring is
 // in the turn after. A move the others carried out without it, it follows.
 // A decision that ran out, or a server that did not go on, leaves the turn
-// to be moved, and it watches again; a decision declined — under the
-// operator's stop, or with no server to go to — is decided anew once its
-// board has asked the fleet again.
+// to be moved, and it watches on; an alarm it declined — under the
+// operator's stop, while a closed decision binds it, with no server to go
+// to — is decided anew once what it was declined for is over (over).
 //
 // The audit log is opened for each thing there is to record, and for a
 // failover for as long as it is carried out: what this custodian waits for
@@ -59,7 +59,19 @@ func (r *failoverRun) ring(ctx context.Context, inReserve bool) (int, error) {
 // turns is the custodian of the ring on its host, from turn to turn (ring):
 // each turn as its own log has the ring, read once no other act on the log
 // holds it (custodianHost.ringNow).
+//
+// The watch of a turn is one, from the custodian's coming into the turn to
+// the end of it, whatever is decided or declined in between: the primary's
+// silence is counted from the last word this custodian heard of it. Made
+// anew after every decision, as it was first built, it counted the silence
+// from the start each time, and a custodian on machines came to the
+// decision that was open to it up to a heartbeat's timeout and a round of
+// its board late.
 func (r *failoverRun) turns(ctx context.Context, host *custodianHost) (int, error) {
+	var (
+		watcher *failover.Watcher
+		of      uint64 // the turn it is the watch of
+	)
 	for {
 		if ctx.Err() != nil {
 			return failoverExitRestored, printFailover(failoverOutput{Report: failover.Report{Status: "stopped", PolicySerial: r.pol.Serial}}, r.reportPath)
@@ -83,14 +95,12 @@ func (r *failoverRun) turns(ctx context.Context, host *custodianHost) (int, erro
 		if err := host.tendTurn(ring); err != nil {
 			return failoverExitFailed, err
 		}
-		watcher, err := failover.NewRingWatcher(r.pol, ring, host.fleetCopy(ring.Primary, ring.Turn), r.clock.Now, host.ring.anchors)
-		if err != nil {
-			return failoverExitFailed, err
+		if watcher == nil || of != ring.Turn {
+			if watcher, err = r.watchOf(ring); err != nil {
+				return failoverExitFailed, err
+			}
+			of = ring.Turn
 		}
-		if err := watcher.Keep(r.lastWord, r.logger); err != nil {
-			return failoverExitFailed, err
-		}
-		host.ring.watch.Store(watcher)
 		sid, err := ringSentinel(r.pol, ring.Primary)
 		if err != nil {
 			return failoverExitFailed, err
@@ -121,12 +131,72 @@ func (r *failoverRun) turns(ctx context.Context, host *custodianHost) (int, erro
 				r.logger.Warn("between its decisions this custodian could not bring all it knows of the others up to date; it watches again", slog.String("err", err.Error()))
 			}
 		case failover.StatusDeclined:
-			if err := r.afterADecline(ctx, ring); err != nil {
-				return failoverExitFailed, err
-			}
+			watcher.Declined(rep.Trigger.Kind, r.over(*rep.Decision, out.StopSerial))
 		}
 		// Restored: the move is under way, and the log says so at the next
 		// look. Followed: the ring is in the turn after.
+	}
+}
+
+// watchOf is this custodian's watch of the turn the ring is in, on its own
+// copy of the outbox of the turn's primary: it goes on from the last word
+// of that primary the custodian counted, which it keeps beside its log
+// (failover.Watcher.Keep). What it holds is what the console tells of.
+func (r *failoverRun) watchOf(ring failover.Ring) (*failover.Watcher, error) {
+	w, err := failover.NewRingWatcher(r.pol, ring, r.host.fleetCopy(ring.Primary, ring.Turn), r.clock.Now, r.host.ring.anchors)
+	if err != nil {
+		return nil, err
+	}
+	if err := w.Keep(r.lastWord, r.logger); err != nil {
+		return nil, err
+	}
+	r.host.ring.watch.Store(w)
+	return w, nil
+}
+
+// over says whether what d declined an alarm for is over, so that the
+// alarm, if it stands, is decided anew (failover.Watcher.Declined). d was
+// taken under the operator's stop list of serial list. Whatever it was
+// declined for, it is decided anew once another list is in force: its
+// record names what holds under that one. Under the same list a trigger not
+// acted on under the stop is not decided again (ADR 0045, decision 3); one
+// declined while a closed decision binds this custodian is, once that
+// decision's life has run out (ADR 0044, decision 5); and one with no server
+// to go to, or with a policy that does not stand, is once the policy stands
+// and this custodian's order has a server in it, looked for as often as its
+// board asks the fleet. So an alarm that stands is on the record once for
+// each thing it was declined for, and is decided on within a poll of the end
+// of it.
+func (r *failoverRun) over(d failover.DecisionReport, list uint64) func() bool {
+	if d.StopSerial != 0 {
+		list = d.StopSerial
+	}
+	looks := d.DecidedAt.Add(r.host.ring.every)
+	return func() bool {
+		in, err := r.host.stops()
+		now := r.clock.Now()
+		switch {
+		case err != nil:
+			// Nothing is decided on a list that cannot be read.
+			return false
+		case in.Serial != list:
+			return true
+		case d.StopSerial != 0:
+			return false
+		case !d.BoundUntil.IsZero():
+			return !now.Before(d.BoundUntil)
+		}
+		board := r.host.ring.boardNow()
+		if now.Before(looks) || board == nil || r.pol.ActiveAt(now) != nil {
+			return false
+		}
+		order, err := board.Order()
+		if err != nil {
+			// Its log is held by an act on it: asked again at the next poll.
+			return false
+		}
+		looks = now.Add(r.host.ring.every)
+		return len(order.Ranked) > 0
 	}
 }
 
@@ -250,27 +320,6 @@ func (r *failoverRun) moveOn(ctx context.Context, ring failover.Ring, open failo
 		case <-time.After(r.poll):
 		}
 	}
-}
-
-// afterADecline is what a custodian of the ring does once a decision of
-// its was declined — under the operator's stop, or with no server to go to
-// (ADR 0044, decision 5; ADR 0045, decision 3): it tends its shares for as
-// long as its board takes to ask the fleet again, and then decides anew on
-// what it sees then. A trigger that stands under the stop is recorded once
-// under each serial of the list, and a decision with no server to go to
-// says each time what the board stood on: deciding anew at every poll would
-// say it at every poll.
-func (r *failoverRun) afterADecline(ctx context.Context, ring failover.Ring) error {
-	if err := r.host.tendTurn(ring); err != nil {
-		return err
-	}
-	stop := r.host.tendBeside(ctx, r.poll, r.logger)
-	defer stop()
-	select {
-	case <-ctx.Done():
-	case <-time.After(r.host.ring.every):
-	}
-	return nil
 }
 
 // startRing is a custodian of the ring as its host starts (ADR 0044): the

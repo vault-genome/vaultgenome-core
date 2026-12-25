@@ -387,12 +387,14 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 		}
 	}
 	decidedAt := e.cfg.Clock.Now().UTC()
+	var boundUntil time.Time
 	if b := pr.Bound; why == "" && b != nil && decidedAt.Before(b.Until) {
 		// A share released twice (ADR 0044, decision 5): a decision of this
 		// turn that was closed before its life ran out, on no statement of
 		// its server that it gave the share up, binds until then.
 		why = fmt.Sprintf("custodian %d's share released under decision %s may be held by fleet server %d until %s — that decision was closed before its life ran out, on no statement of the server that it gave the share up —: nothing more is released for the move of turn %d before then",
 			e.me.Index, b.DecisionID, b.Server, b.Until.UTC().Format(time.RFC3339), e.ring.Turn)
+		boundUntil = b.Until.UTC()
 	}
 	if e.ring != nil && why != "" {
 		// No move is decided, and the record names no server it goes to.
@@ -427,7 +429,8 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 	if err != nil {
 		return rep.fail(err), err
 	}
-	rep.Decision = &DecisionReport{Decision: payload.Decision, Reason: payload.Reason, DecisionID: payload.DecisionID, AuditID: auditID, DecidedAt: decidedAt}
+	rep.Decision = &DecisionReport{Decision: payload.Decision, Reason: payload.Reason, DecisionID: payload.DecisionID, AuditID: auditID, DecidedAt: decidedAt,
+		StopSerial: stopSerial, BoundUntil: boundUntil}
 	if payload.Decision == DecisionDeclined {
 		e.log.Warn("failover declined", slog.String("reason", why))
 		rep.Status = StatusDeclined
@@ -459,7 +462,7 @@ func (e *Executor) notActedOn(rep Report, kind TriggerKind, serial uint64) (Repo
 			return rep.fail(err), false, err
 		}
 		if d.Decision == DecisionDeclined && d.StopSerial == serial && d.Trigger == kind && d.PolicySerial == p.Serial && d.Turn != nil && *d.Turn == e.ring.Turn {
-			rep.Decision = &DecisionReport{Decision: d.Decision, Reason: d.Reason, AuditID: ev.EventID, DecidedAt: d.DecidedAt}
+			rep.Decision = &DecisionReport{Decision: d.Decision, Reason: d.Reason, AuditID: ev.EventID, DecidedAt: d.DecidedAt, StopSerial: d.StopSerial}
 			rep.Status = StatusDeclined
 			return rep, true, nil
 		}

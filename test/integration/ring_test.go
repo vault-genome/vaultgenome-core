@@ -475,16 +475,26 @@ func (r *ringRig) waitHeld(t *testing.T, turn uint64, primary uint32) {
 // said reports whether custodian i's daemon said msg, as its JSON log on
 // stderr has it, in a line every one of with accepts.
 func (r *ringRig) said(i int, msg string, with ...func(line map[string]any) bool) bool {
+	return len(r.saidAt(i, msg, with...)) > 0
+}
+
+// saidAt is when custodian i's daemon said msg, each time it did, in the
+// lines every one of with accepts (said).
+func (r *ringRig) saidAt(i int, msg string, with ...func(line map[string]any) bool) []time.Time {
+	var at []time.Time
 	for _, raw := range strings.Split(r.running[i].log.String(), "\n") {
 		var line map[string]any
 		if !strings.HasPrefix(raw, "{\"time\"") || json.Unmarshal([]byte(raw), &line) != nil || line["msg"] != msg {
 			continue
 		}
-		if !slices.ContainsFunc(with, func(w func(map[string]any) bool) bool { return !w(line) }) {
-			return true
+		if slices.ContainsFunc(with, func(w func(map[string]any) bool) bool { return !w(line) }) {
+			continue
+		}
+		if when, err := time.Parse(time.RFC3339Nano, fmt.Sprint(line["time"])); err == nil {
+			at = append(at, when)
 		}
 	}
-	return false
+	return at
 }
 
 // field accepts a line whose field of that name is the number n.
@@ -493,6 +503,11 @@ func field(name string, n uint64) func(line map[string]any) bool {
 		got, ok := line[name].(float64)
 		return ok && uint64(got) == n
 	}
+}
+
+// because accepts a line whose reason says why.
+func because(why string) func(line map[string]any) bool {
+	return func(line map[string]any) bool { return strings.Contains(fmt.Sprint(line["reason"]), why) }
 }
 
 // alive fails the test when a custodian or a server of the rig has exited.
@@ -589,6 +604,51 @@ func (r *ringRig) decidedIn(t *testing.T, turn uint64) {
 	}
 }
 
+// releasedIn waits until every custodian has released its share under its
+// decision of turn.
+func (r *ringRig) releasedIn(t *testing.T, turn uint64) {
+	t.Helper()
+	for i := 1; i <= len(r.custodians); i++ {
+		waitFor(t, 60*time.Second, fmt.Sprintf("custodian %d to release its share of turn %d", i, turn), func() bool {
+			r.alive(t)
+			return r.said(i, "this custodian's share released to the standby", field("turn", turn))
+		})
+	}
+}
+
+// decidedAnew holds every custodian to when it decided the move of turn
+// again, after the operator's stop closed the decision it had released its
+// share under, and was lifted at that time (ADR 0044, decision 5; ADR 0045,
+// decision 7): not before the life of the decision closed had run out,
+// which bound it — the policy's thirty seconds —, and within a few looks of
+// the end of it; the alarm, which stood all the while, declined once under
+// the stop and once after the lift at the most.
+func (r *ringRig) decidedAnew(t *testing.T, turn uint64, lifted time.Time) {
+	t.Helper()
+	const life = 30 * time.Second
+	for i := 1; i <= len(r.custodians); i++ {
+		at := r.saidAt(i, "failover decided", field("turn", turn))
+		if len(at) != 2 {
+			t.Errorf("custodian %d decided the move of turn %d %d times, at %v; the stop closed one decision", i, turn, len(at), at)
+			continue
+		}
+		may := at[0].Add(life)
+		if lifted.After(may) {
+			may = lifted
+		}
+		if late := at[1].Sub(may); at[1].Sub(at[0]) < life-time.Second || late > 5*time.Second {
+			t.Errorf("custodian %d decided the move of turn %d again %s after its first decision, and %s after it might", i, turn, at[1].Sub(at[0]), late)
+		}
+		stop := len(r.saidAt(i, "failover declined", field("turn", turn), because("the operator's stop list serial 2 is in force")))
+		bound := len(r.saidAt(i, "failover declined", field("turn", turn), because("may be held by fleet server")))
+		all := len(r.saidAt(i, "failover declined", field("turn", turn)))
+		if stop != 1 || bound > 1 || all != stop+bound {
+			t.Errorf("custodian %d declined the alarm of turn %d %d times: %d under the stop, %d while the decision closed bound it", i, turn, all, stop, bound)
+		}
+		t.Logf("custodian %d decided the move of turn %d again %s after its first decision, whose life is %s", i, turn, at[1].Sub(at[0]).Round(time.Millisecond), life)
+	}
+}
+
 // closedUnder waits until every custodian has closed its decision of turn,
 // the operator's stop list of that serial coming in the middle of the move.
 func (r *ringRig) closedUnder(t *testing.T, turn, serial uint64) {
@@ -649,8 +709,9 @@ func (r *ringRig) waitWhole(t *testing.T, turn uint64, primary uint32) {
 // servers, so that a server stands to go to each time. In the third, while
 // the restore stands at its gate, the operator stops everything: every
 // custodian closes its decision under the stop, and nothing moves — the
-// restore let through meanwhile included —; at the lift the trigger, which
-// stands, is decided anew and the move is done.
+// restore let through meanwhile included —; after the lift the trigger,
+// which stands, is decided anew as the life of the decision closed runs out,
+// and the move is done.
 func TestLiveRing_ThreeMovesInARowAndTheStopInTheThird(t *testing.T) {
 	r := newRingRig(t, ringOptions{servers: 4})
 	r.waitHeld(t, 0, 1)
@@ -663,19 +724,25 @@ func TestLiveRing_ThreeMovesInARowAndTheStopInTheThird(t *testing.T) {
 			letGo = r.holdGate(t)
 		}
 		began := time.Now()
+		var lifted time.Time
 		r.destroyed(t, from)
 		if third {
 			r.decidedIn(t, turn)
+			r.releasedIn(t, turn)
 			r.x.issueStop(t, "2", "-all", "-reason", "the ring drill's stop in the middle of the third move")
 			r.closedUnder(t, turn, 2)
 			letGo()
 			r.standsFor(t, turn, 15*time.Second)
 			t.Logf("turn %d stood under the operator's stop: every custodian closed its decision under serial 2, and none recorded the move", turn)
 			r.x.issueStop(t, "3", "-reason", "the ring drill's lift")
+			lifted = time.Now()
 		}
 		to := r.moved(t, turn, from, 3*time.Minute)
 		if to == from {
 			t.Fatalf("the move of turn %d went to fleet server %d, its own primary", turn, to)
+		}
+		if third {
+			r.decidedAnew(t, turn, lifted)
 		}
 		t.Logf("the move of turn %d: fleet server %d destroyed; every custodian recorded the move to fleet server %d %s later", turn, from, to, time.Since(began).Round(time.Second))
 		r.waitHeld(t, turn+1, to)
@@ -1143,6 +1210,64 @@ func TestLiveRing_AServerWhoseCopyIsBehindIsNotChosen(t *testing.T) {
 		}
 	}
 	t.Logf("fleet server 2's copy fell behind; every custodian left it out by its copy, and the move of turn 0 went to fleet server %d", to)
+}
+
+// An alarm with no server for the move to go to waits for one (ADR 0044,
+// decision 5). The two servers beside the primary answer nothing more, and
+// the primary is lost: every custodian declines the alarm on its record,
+// with the filter each server did not pass, and says no more of it while
+// nothing changes. Once one of the two answers again and passes the
+// filters, the alarm, which stands, is decided and the move goes there,
+// with no one between.
+func TestLiveRing_AnAlarmWithNoServerToGoToWaitsForOne(t *testing.T) {
+	r := newRingRig(t, ringOptions{servers: 3})
+	r.waitHeld(t, 0, 1)
+	r.waitWhole(t, 0, 1)
+	r.server(2).p.hold(t)
+	letGo := r.server(3).p.hold(t)
+	r.destroyed(t, 1)
+	const declined, nowhere = "failover declined", "no server of the fleet for the move of turn 0 to go to"
+	for i := 1; i <= len(r.custodians); i++ {
+		waitFor(t, 60*time.Second, fmt.Sprintf("custodian %d to decline the alarm of turn 0", i), func() bool {
+			r.alive(t)
+			return r.said(i, declined, field("turn", 0), because(nowhere))
+		})
+	}
+	// As long as several heartbeat timeouts, and a round of every board
+	// every two seconds.
+	r.standsFor(t, 0, 25*time.Second)
+	for i := 1; i <= len(r.custodians); i++ {
+		if at := r.saidAt(i, declined); len(at) != 1 || r.said(i, "failover decided") {
+			t.Fatalf("custodian %d, with no server for the move to go to, declined the alarm %d times, at %v\n%s", i, len(at), at, r.running[i].log.String())
+		}
+	}
+	letGo()
+	back := time.Now()
+	if to := r.moved(t, 0, 1, 3*time.Minute); to != 3 {
+		t.Fatalf("the move of turn 0 went to fleet server %d; fleet server 3 alone answers", to)
+	}
+	for i := 1; i <= len(r.custodians); i++ {
+		if at := r.saidAt(i, "failover decided", field("turn", 0)); len(at) == 0 || at[0].Sub(back) > 15*time.Second {
+			t.Errorf("fleet server 3 answered again at %s; custodian %d decided at %v", back, i, at)
+		} else {
+			t.Logf("custodian %d decided %s after fleet server 3 answered again", i, at[0].Sub(back).Round(time.Millisecond))
+		}
+		r.running[i].stop()
+	}
+	for i := 1; i <= len(r.custodians); i++ {
+		choices := r.choicesIn(t, i, 0)
+		if len(choices) < 2 {
+			t.Fatalf("custodian %d has %d decisions of turn 0 on its log: %+v", i, len(choices), choices)
+		}
+		for _, s := range choices[0].Chosen.Servers {
+			if want := map[uint32]string{1: "primary", 2: "statement", 3: "statement"}[s.Server]; choices[0].Chosen.Server != 0 || s.Failed != want {
+				t.Errorf("custodian %d declined the alarm by %+v", i, choices[0].Chosen)
+			}
+		}
+		if last := choices[len(choices)-1].Chosen.Server; last != 3 {
+			t.Errorf("custodian %d's last decision of turn 0 went to fleet server %d", i, last)
+		}
+	}
 }
 
 // The operator's stop before an alarm, and its lift (stage 4 of the plan,

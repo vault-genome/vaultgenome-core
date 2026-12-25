@@ -650,7 +650,7 @@ func TestRing_AClosedDecisionBindsUntilItsLifeRanOut(t *testing.T) {
 		t.Fatal("at an alarm while a closed decision binds, the custodian's run does not end")
 	}
 	const bound = "custodian 1's share released under decision custodian-1-d-dec-1 may be held by fleet server 3 until "
-	if rep.Status != StatusDeclined || rep.Decision == nil || rep.Decision.Decision != DecisionDeclined || rep.Decision.DecisionID != "" ||
+	if rep.Status != StatusDeclined || rep.Decision == nil || rep.Decision.Decision != DecisionDeclined || rep.Decision.DecisionID != "" || !rep.Decision.BoundUntil.Equal(until) || rep.Decision.StopSerial != 0 ||
 		!strings.Contains(rep.Decision.Reason, bound+until.UTC().Format(time.RFC3339)+" — that decision was closed before its life ran out, on no statement of the server that it gave the share up —: nothing more is released for the move of turn 0 before then") {
 		t.Fatalf("at an alarm while a closed decision binds: %+v, decision %+v", rep, rep.Decision)
 	}

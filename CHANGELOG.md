@@ -1329,6 +1329,19 @@ given release can still open.
   with that entry, whose time was over: the source was told it was in, and
   each of its requests was refused. A new invitation now takes the place of
   an entry whose time has run out.
+- **An alarm a custodian declined is decided anew once it may be**
+  (`internal/vault/failover`, `cmd/sagvd`; ADR 0044, decision 5). Under a
+  fleet a custodian declines an alarm under the operator's stop, while a
+  decision closed early still binds it, and with no server to go to. It
+  then made its watch of the turn anew: it looked at nothing for a round
+  of its board, counted the primary's silence from the start, and only
+  then came to the alarm again. On machines in three clouds it decided 42 s
+  after the life of the closed decision had run out, with 17 records of
+  the one alarm declined on its log. The watch of a turn is one now, from
+  the custodian's coming into the turn to the end of it. An alarm is on
+  the record once for each thing it was declined for, and is decided anew
+  within a poll of the end of that: another stop list in force, the life of
+  the closed decision over, a server in the custodian's order again.
 
 ## [0.15.0] — 2026-11-29
 

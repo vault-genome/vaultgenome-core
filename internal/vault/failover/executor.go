@@ -727,6 +727,12 @@ type DecisionReport struct {
 	DecisionID ids.DecisionID   `json:"decision_id,omitempty"`
 	AuditID    ids.AuditEventID `json:"audit_id,omitempty"`
 	DecidedAt  time.Time        `json:"decided_at"`
+	// StopSerial, under a policy that names a fleet, is the serial of the
+	// operator's stop list a trigger was not acted on under (ADR 0045,
+	// decision 3); and BoundUntil until when a closed decision of the turn
+	// binds the custodian that declined it (Progress.Bound).
+	StopSerial uint64    `json:"stop_serial,omitempty"`
+	BoundUntil time.Time `json:"bound_until,omitzero"`
 }
 
 // GenomeReport is the genome chosen.

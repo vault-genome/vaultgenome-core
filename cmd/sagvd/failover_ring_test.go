@@ -24,6 +24,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 	"github.com/vault-genome/vaultgenome-core/test/audittest"
 	"github.com/vault-genome/vaultgenome-core/test/fleettest"
 )
@@ -292,4 +293,75 @@ func TestFailoverRun_ACustodianOfTheRingWaitsOutAnActOnItsLog(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(rep, &out))
 	require.Equal(t, "stopped", out.Status)
+}
+
+// When a custodian decides anew on an alarm it declined and that stands
+// (ADR 0044, decision 5; ADR 0045, decision 3): not acted on under the
+// operator's stop, once another list is in force; declined while a closed
+// decision binds it, at the end of that decision's life; and with no server
+// to go to, not while its order has none. Another list has it decide anew
+// whatever it declined for, and on a list that cannot be read nothing is
+// decided.
+func TestFailoverRun_WhenAnAlarmItDeclinedIsDecidedAnew(t *testing.T) {
+	f := newFailoverFixture(t)
+	f.asCustodianHost(t)
+	_, pol := f.ringPolicy(t, "failover-fleet-mine.json", f.mine(t, 2))
+	clock := shared_time.NewSystemClock()
+	mat, err := LoadMaterials(f.cfg, clock)
+	require.NoError(t, err)
+	defer func() { mat.Store.Zeroize(); _ = mat.Close() }()
+	require.NoError(t, mat.holdCrossCloud(f.cfg, clock))
+	keys, err := openCustodianKeys(f.cfg, mat, pol)
+	require.NoError(t, err)
+	host, err := startRing(context.Background(), f.cfg, clock, mat, pol, keys, false, 100*time.Millisecond, slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+	defer host.Close()
+
+	at := time.Now().UTC()
+	now := shared_time.NewFakeClock(at)
+	r := &failoverRun{cfg: f.cfg, pol: pol, clock: now, mat: mat, host: host}
+	list := func(serial uint64, stop bool) {
+		t.Helper()
+		writeStopList(t, f.cfg.CrossCloud.OperatorStop.ListPath, f.operator, revocation.List{Serial: serial, StopAll: stop})
+	}
+	in, err := host.stops()
+	require.NoError(t, err)
+	serial := in.Serial
+	next := func(stop bool) uint64 { serial++; list(serial, stop); return serial }
+	unreadable := func() {
+		t.Helper()
+		require.NoError(t, os.WriteFile(f.cfg.CrossCloud.OperatorStop.ListPath, []byte("{"), 0o600))
+	}
+
+	stopped := next(true)
+	over := r.over(failover.DecisionReport{DecidedAt: at, StopSerial: stopped}, stopped)
+	require.False(t, over())
+	now.Step(24 * time.Hour)
+	require.False(t, over(), "under the stop, a day later")
+	unreadable()
+	require.False(t, over(), "the list cannot be read")
+	next(false)
+	require.True(t, over(), "lifted")
+
+	now.SetNow(at)
+	over = r.over(failover.DecisionReport{DecidedAt: at, BoundUntil: at.Add(15 * time.Minute)}, serial)
+	require.False(t, over())
+	now.Step(15*time.Minute - time.Nanosecond)
+	require.False(t, over(), "the decision closed binds it still")
+	now.Step(time.Nanosecond)
+	require.True(t, over(), "its life has run out")
+	unreadable()
+	require.False(t, over(), "its life has run out, and the list cannot be read")
+	now.SetNow(at)
+	list(serial, false)
+	require.False(t, over())
+	next(true)
+	require.True(t, over(), "another list, while it binds")
+
+	now.SetNow(at)
+	over = r.over(failover.DecisionReport{DecidedAt: at}, serial)
+	now.Step(24 * time.Hour)
+	require.False(t, over(), "no server is in its order")
+	next(false)
+	require.True(t, over(), "another list, and no server in its order")
 }

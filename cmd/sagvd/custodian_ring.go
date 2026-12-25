@@ -48,8 +48,8 @@ type ringSide struct {
 	digest    string
 	// every is the time between two questions of the board to one server,
 	// and to one custodian (failover.BoardConfig.Every): a third of the
-	// rule's fresh_seconds. A custodian whose decision was declined decides
-	// anew no sooner (failoverRun.ring). poll is the copier's pace.
+	// rule's fresh_seconds. A custodian with no server for a move to go to
+	// looks for one as often (failoverRun.over). poll is the copier's pace.
 	every, poll time.Duration
 
 	mu     sync.Mutex

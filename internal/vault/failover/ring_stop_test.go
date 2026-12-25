@@ -69,7 +69,7 @@ func TestRingExecutor_DecidesNoMoveUnderTheOperatorsStop(t *testing.T) {
 	c.stop = revocation.List{Serial: 2, StopAll: true, Reason: "incident review"}
 	rep := failover(TriggerCompromise, nil)
 	const notActed = "the operator's stop list serial 2 is in force (it stops everything: incident review): no move of turn 0 is decided while it is, and this trigger is not acted on"
-	if rep.Status != StatusDeclined || rep.Decision.Reason != notActed {
+	if rep.Status != StatusDeclined || rep.Decision.Reason != notActed || rep.Decision.StopSerial != 2 {
 		t.Fatalf("a trigger under the stop: %+v, decision %+v", rep, rep.Decision)
 	}
 	d, first := recorded()
@@ -78,7 +78,7 @@ func TestRingExecutor_DecidesNoMoveUnderTheOperatorsStop(t *testing.T) {
 	}
 	// Seen again under the same serial, it is reported on that record, and
 	// nothing is added to the log.
-	if rep := failover(TriggerCompromise, nil); rep.Status != StatusDeclined || rep.Decision.AuditID != first || rep.Decision.Reason != notActed || decided() != 1 {
+	if rep := failover(TriggerCompromise, nil); rep.Status != StatusDeclined || rep.Decision.AuditID != first || rep.Decision.Reason != notActed || rep.Decision.StopSerial != 2 || decided() != 1 {
 		t.Fatalf("the same trigger again under the stop: %+v, %d decisions on the log", rep.Decision, decided())
 	}
 	// Another kind of trigger is recorded once of its own, and so is the
@@ -105,7 +105,7 @@ func TestRingExecutor_DecidesNoMoveUnderTheOperatorsStop(t *testing.T) {
 	if rep := failover(TriggerCompromise, primary); rep.Status != StatusDeclined || !strings.Contains(rep.Decision.Reason, "serial 4 is in force (it revokes the measurement fleet server 1 attests, the primary of turn 0: image withdrawn)") || decided() != 4 {
 		t.Fatalf("a trigger on a primary whose measurement the list revokes: %+v, %d decisions", rep.Decision, decided())
 	}
-	if rep := failover(TriggerHeartbeatTimeout, other); rep.Status != StatusDeclined || !strings.Contains(rep.Decision.Reason, "the drill names no server") || decided() != 5 {
+	if rep := failover(TriggerHeartbeatTimeout, other); rep.Status != StatusDeclined || !strings.Contains(rep.Decision.Reason, "the drill names no server") || rep.Decision.StopSerial != 0 || !rep.Decision.BoundUntil.IsZero() || decided() != 5 {
 		t.Fatalf("a trigger on a primary whose measurement the list does not revoke: %+v, %d decisions", rep.Decision, decided())
 	}
 	if d, _ := recorded(); d.StopSerial != 0 {

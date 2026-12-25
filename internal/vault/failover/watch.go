@@ -130,6 +130,8 @@ type Watcher struct {
 	log       *slog.Logger
 	// heard is what the watch of a turn held at its last look (Heard).
 	heard atomic.Pointer[Heard]
+	// declined is the alarm Watch holds back (Declined); nil for none.
+	declined *declinedAlarm
 
 	// Ignored lists the records that were present but did not count.
 	Ignored []string
@@ -464,14 +466,44 @@ func (w *Watcher) ignore(file string, err error) {
 	}
 }
 
-// Watch polls the outbox every poll until a trigger fires or ctx ends.
+// declinedAlarm is an alarm that was declined: the kind of its trigger, and
+// what says that what it was declined for is over.
+type declinedAlarm struct {
+	kind TriggerKind
+	over func() bool
+}
+
+// Declined has Watch hold back an alarm that whoever watches has declined:
+// a trigger of that kind fires again once over says that what it was
+// declined for is over. over is asked at every look at which the alarm
+// stands. The watch goes on meanwhile as it did — the silence is counted
+// from the last word it heard, and a new word ends the alarm —, and what is
+// another alarm fires at once: a trigger of another kind, and one of this
+// kind after a look at which there was none.
+func (w *Watcher) Declined(kind TriggerKind, over func() bool) {
+	w.declined = &declinedAlarm{kind: kind, over: over}
+}
+
+// heldBack says whether t, what the watch saw at this look, is the alarm
+// that was declined, and what it was declined for is not over (Declined).
+func (w *Watcher) heldBack(t *Trigger) bool {
+	if d := w.declined; d != nil && t != nil && t.Kind == d.kind && !d.over() {
+		w.State = fmt.Sprintf("the alarm stands (%s) and was declined: it is decided anew once what it was declined for is over", t.Kind)
+		return true
+	}
+	w.declined = nil
+	return false
+}
+
+// Watch polls the outbox every poll until a trigger fires or ctx ends. An
+// alarm that was declined is held back (Declined).
 func (w *Watcher) Watch(ctx context.Context, poll time.Duration, log *slog.Logger) (*Trigger, error) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
 	state := ""
 	for {
-		if t := w.Observe(); t != nil {
+		if t := w.Observe(); !w.heldBack(t) && t != nil {
 			log.Warn("failover triggered", slog.String("trigger", string(t.Kind)), slog.Time("at", t.At))
 			return t, nil
 		}
