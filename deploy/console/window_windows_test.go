@@ -6,7 +6,6 @@
 package console
 
 import (
-	"fmt"
 	"os"
 	"os/exec"
 	"strconv"
@@ -74,16 +73,43 @@ func saves(t *testing.T, _ int, folder, before string) {
 	require.Eventually(t, func() bool { return dialog() == 0 }, time.Minute, 100*time.Millisecond, "the dialog goes")
 }
 
-// processes are those a question to the system names, with those words in their
-// command lines.
-func processes(question, words string) (are []int) {
-	said, _ := exec.Command("powershell", "-NoProfile", "-Command", fmt.Sprintf(
-		`Get-CimInstance Win32_Process -Filter "%s" | Where-Object { $_.CommandLine.Contains('%s') } | ForEach-Object { $_.ProcessId }`, question, words)).Output()
-	for _, line := range strings.Fields(string(said)) {
-		pid, _ := strconv.Atoi(line)
-		are = append(are, pid)
+// processes are those of a name with these words in their command lines, and of
+// that parent where one is given.
+func processes(name, words string, parent ...int) (are []int) {
+	all, err := syscall.CreateToolhelp32Snapshot(syscall.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = syscall.CloseHandle(all) }()
+	p := syscall.ProcessEntry32{Size: uint32(unsafe.Sizeof(syscall.ProcessEntry32{}))}
+	for err = syscall.Process32First(all, &p); err == nil; err = syscall.Process32Next(all, &p) {
+		if syscall.UTF16ToString(p.ExeFile[:]) == name && strings.Contains(startedAs(p.ProcessID), words) &&
+			(len(parent) == 0 || int(p.ParentProcessID) == parent[0]) {
+			are = append(are, int(p.ProcessID))
+		}
 	}
 	return are
+}
+
+const mayAsk = 0x1000 // PROCESS_QUERY_LIMITED_INFORMATION
+
+// startedAs is a process's command line, or nothing where the system does not say.
+func startedAs(pid uint32) string {
+	const commandLine = 60 // ProcessCommandLineInformation
+	p, err := syscall.OpenProcess(mayAsk, false, pid)
+	if err != nil {
+		return ""
+	}
+	defer func() { _ = syscall.CloseHandle(p) }()
+	var said struct { // a UNICODE_STRING, and behind it what it points to
+		bytes, room uint16
+		at          uintptr
+		letters     [1 << 15]uint16
+	}
+	var size uint32
+	_, _, _ = syscall.NewLazyDLL("ntdll.dll").NewProc("NtQueryInformationProcess").Call(uintptr(p), commandLine,
+		uintptr(unsafe.Pointer(&said)), unsafe.Sizeof(said), uintptr(unsafe.Pointer(&size)))
+	return syscall.UTF16ToString(said.letters[:said.bytes/2])
 }
 
 // one is the process alone in its list. It is 0 where there is none, or more.
@@ -94,24 +120,22 @@ func one(are []int) int {
 	return are[0]
 }
 
-func windowOf(home string) int  { return one(processes("Name='Vault Genome.exe'", home)) }
-func programOf(home string) int { return one(processes("Name='vgconsole.exe'", home)) }
+func windowOf(home string) int  { return one(processes("Vault Genome.exe", home)) }
+func programOf(home string) int { return one(processes("vgconsole.exe", home)) }
 
 // The engine's own first process is the window's child, and each that holds a page
 // is a child of that one.
 var engine = []func(window int) []int{
-	func(window int) []int {
-		return processes(fmt.Sprintf("ParentProcessId=%d", one(browserOf(window))), "--type=renderer")
-	},
+	func(window int) []int { return processes(engineName, "--type=renderer", one(browserOf(window))) },
 	browserOf,
 }
 
-func browserOf(window int) []int {
-	return processes(fmt.Sprintf("Name='msedgewebview2.exe' AND ParentProcessId=%d", window), "")
-}
+const engineName = "msedgewebview2.exe"
+
+func browserOf(window int) []int { return processes(engineName, "", window) }
 
 func alive(pid int) bool {
-	const mayAsk, stillActive = 0x1000, 259 // PROCESS_QUERY_LIMITED_INFORMATION, STILL_ACTIVE
+	const stillActive = 259 // STILL_ACTIVE
 	p, err := syscall.OpenProcess(mayAsk, false, uint32(pid))
 	if err != nil {
 		return false
