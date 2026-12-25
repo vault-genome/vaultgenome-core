@@ -1401,6 +1401,22 @@ given release can still open.
   under a key of its own, as soon as its custodians hear it. One of
   them whose word is missing then is waited for, a quarter of the lease
   and no longer, so that its share goes to a key it holds.
+- **After a move the copies wait for no server that is gone**
+  (`internal/genome/copies`; ADR 0044, decision 7). A holder of a chain
+  of a later turn asked, at every pass, for the generation before the
+  chain's first: it did not know where the chain begins. No server has
+  that generation in that chain, every server was asked for it, and the
+  one the ring had just left did not answer: each pass waited for it, ten
+  seconds, before the shares and the bundles of what is new. So a
+  custodian recorded a move some ten seconds after the new server had
+  gone on, and every copy of its chain lagged as much, for as long as the
+  old server stayed gone. The custodians' words beside the shares say
+  where the chain begins, and nothing before it is asked for. The first
+  heartbeat of a new turn waited in the same way: the server that writes
+  it is now asked beside the others, not after them. And a holder whose
+  copy was behind when the primary was lost asked that server first for
+  every file: a server that gave no answer is now asked after the others,
+  until it answers again.
 
 ## [0.15.0] — 2026-11-29
 

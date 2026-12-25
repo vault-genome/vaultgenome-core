@@ -510,19 +510,27 @@ heartbeat names down to the chain's first, the lineage the heartbeat
 names by its digest where it names one (decision 9), the shares each
 record names, and — a fleet server — the bundles of the generations a
 failover under the policy may restore by that heartbeat (decision 8 of
-ADR 0042), the newest first. It asks the server whose sentinel sealed the
-chain first, and the other servers of the fleet in the order of their
-indices. Every record, heartbeat and report it keeps is under that
+ADR 0042), the newest first. It asks the server whose sentinel sealed
+the chain first, and the other servers of the fleet in the order of
+their indices. Where the chain of a later turn begins, the custodians'
+words beside the shares of any of its generations say: with the
+generation after the one restored in that turn. What is before stands in
+the chain of the turn before, and a holder asks nobody for it in this
+one. Every record, heartbeat and report it keeps is under that
 sentinel's key, of that turn under this policy, and reported on by the
 chip and the measurement the policy pins for it; every other file by the
-digest a record or the heartbeat names. Which chains a holder keeps is its host's to say: the
-chain of a turn is its primary's, as the custodians' records of the ring
-have it. Each chain is taken on passes of its own, its heartbeat on one
-and its other files on another: a server that does not answer — the
-primary of a turn that is gone — holds up only what it is asked for, and
-the newest heartbeat of every chain reaches the holder at its pace; a
-custodian counts the lease of a turn's sentinel by the heartbeats its copy
-holds (ADR 0045, decision 5).
+digest a record or the heartbeat names. Which chains a holder keeps is
+its host's to say: the chain of a turn is its primary's, as the
+custodians' records of the ring have it. Each chain is taken on passes
+of its own: its heartbeat on one, from the server whose sentinel seals
+it, and on another, from the other servers, while that one gives none;
+its other files on a third. A server that does not answer — the primary
+of a turn that is gone — is asked for what is missing after the others,
+until it answers again: a holder whose copy is behind takes the rest of
+the chain from them. It holds up only what it is asked for, and the
+newest heartbeat of every chain, the first of a new turn's among them,
+reaches the holder at its pace; a custodian counts the lease of a turn's
+sentinel by the heartbeats its copy holds (ADR 0045, decision 5).
 
 A bundle comes into a copy beside the outbox's files, under a name no
 reader of them looks at, and stands under its own name only when all of

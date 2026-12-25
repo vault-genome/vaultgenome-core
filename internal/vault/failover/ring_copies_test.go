@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -78,6 +79,21 @@ func (r *ring) carry() {
 			r.t.Fatalf("%s's copier refused %v", holder, rep.Refused)
 		}
 	}
+}
+
+// goneServers is the way to the servers of a fleet of which some are gone:
+// it counts what is asked of each. Both go by the server's endpoint.
+type goneServers struct {
+	copies.Opener
+	gone  map[string]bool
+	asked map[string]int
+}
+
+func (g *goneServers) OpenCopy(ctx context.Context, endpoint string, question []byte) (io.ReadCloser, error) {
+	if g.asked[endpoint]++; g.gone[endpoint] {
+		return nil, errors.New("no answer")
+	}
+	return g.Opener.OpenCopy(ctx, endpoint, question)
 }
 
 // everyChain are the chains a holder keeps: of every turn whose sentinel
@@ -994,6 +1010,65 @@ type attestsAs struct {
 
 func (a attestsAs) Attested(tee.Verifier) (tee.Measurement, error) { return a.m, a.err }
 
+// Of a chain of a later turn a holder asks its server alone, while that
+// server gives it. The chain begins with the generation after the one
+// restored in that turn, as the custodians' words beside its shares say:
+// what is before stands in the chain of the turn before, no server has it
+// in this one, and nobody is asked for it — not the primary that is gone,
+// whose answer every pass would wait for —, by a holder started again
+// neither.
+func TestCopies_AChainOfALaterTurnIsAskedOfItsServerAlone(t *testing.T) {
+	r, ks := handsAtWork(t)
+	ctx := context.Background()
+	chain := r.chainOf(1, 0)
+	last := chain[len(chain)-1]
+	r.tendAll(ks)
+	done := make(chan executorRun, 3)
+	for i := 1; i <= 3; i++ {
+		r.watching(i, "state=watching", done)
+	}
+	r.goes.Store(2)
+	r.receives(2, 0, 1)
+	r.givesWords(0, &keeperWords{keepers: map[string]*Keeper{}})
+	r.pass(time.Duration(r.pol.Triggers.HeartbeatTimeoutSeconds) * time.Second)
+	runs := r.restoredBy(done, 3, last)
+	first, next := r.goesOn(2, 0, 1, 2, 3)
+	r.moveDone(runs, last, first)
+	r.tendAll(next)
+	r.wordsTaken(2, 1, next)
+	writeModel(t, r.modelOf(2), "more weights trained in turn 1", 1.5, -2)
+	r.settled(2, 1)
+	outbox := r.chainOf(2, 1)
+	if first.Generation != last.Generation+1 || len(outbox) < 2 {
+		t.Fatalf("the chain of turn 1 begins with generation %d after %d, and has %d", first.Generation, last.Generation, len(outbox))
+	}
+	for _, holder := range []string{"custodian-1", "server-3"} {
+		ch := r.chainFor(holder, 2, 1)
+		for _, held := range []string{"nothing", "all of it, started again"} {
+			if held == "nothing" {
+				ch.Dir = t.TempDir()
+			}
+			way := &lyingWay{via: r.custodians[0].transport}
+			c := r.copierOf(holder, way, ch)
+			for range 2 {
+				if rep := c.Pass(ctx); len(rep.Refused) != 0 || len(rep.Missed) != 0 {
+					t.Fatalf("%s, holding %s: refused %v, missed %v", holder, held, rep.Refused, rep.Missed)
+				}
+			}
+			copied, rejected, err := sentinel.ReadChain(ch.Dir, r.servers[1].key.Public())
+			must(t, err)
+			if len(copied) != len(outbox) || len(rejected) != 0 || copied[0].Generation != first.Generation {
+				t.Fatalf("%s, holding %s: its copy has %d records, rejected %v; the outbox has %d", holder, held, len(copied), rejected, len(outbox))
+			}
+			for _, q := range way.questions() {
+				if q.Server != 2 || q.Name == sentinel.RecordName(last.Generation) {
+					t.Errorf("%s, holding %s, asked fleet server %d for %s", holder, held, q.Server, q.Name)
+				}
+			}
+		}
+	}
+}
+
 // Below the sentinel's last word, a record no server gives ends the walk
 // of a pass: what is below it is taken once the gap is filled, at a later
 // pass. Of the last word itself the servers may be behind, and what is
@@ -1035,5 +1110,67 @@ func TestCopies_TheWalkEndsBelowWhatNoServerGives(t *testing.T) {
 	rep = two.Pass(ctx)
 	if took(rep, sentinel.RecordName(2)) || !took(rep, sentinel.RecordName(1)) || !took(rep, sentinel.RecordName(0)) {
 		t.Fatalf("with the last word's record at no server: taken %v", rep.Taken)
+	}
+}
+
+// A server that gave no answer is asked after the others, until it answers
+// again. The first a holder asks for a file is the server whose sentinel
+// sealed the chain, and that is the one that is gone after a failure: a
+// server whose copy is behind then takes the whole chain from another, and
+// waits for the one that is gone once, not once for every file. None is
+// given up: each is asked again at every pass, and the first in its place
+// again once it has answered.
+func TestCopies_AServerThatIsGoneIsAskedOnce(t *testing.T) {
+	r := newRing(t)
+	r.ownCopies = true
+	ctx := context.Background()
+	_, _, _, gen0 := r.atWork()
+	writeModel(t, r.state, "weights v2", 1.5, -2)
+	gen1 := r.sealed(1, 0, 1)
+	for s := uint32(1); s <= 3; s++ {
+		r.receives(s, 0, 1)
+	}
+	three := r.copierOf("server-3", r.custodians[0].transport, r.chainFor("server-3", 1, 0))
+	if rep := three.Pass(ctx); !took(rep, gen0.Bundle) || !took(rep, gen1.Bundle) {
+		t.Fatalf("fleet server 3 took %v, missed %v", rep.Taken, rep.Missed)
+	}
+
+	first, other := r.pol.Fleet.Servers[0].Endpoint, r.pol.Fleet.Servers[2].Endpoint
+	way := &goneServers{Opener: r.custodians[0].transport, gone: map[string]bool{first: true}, asked: map[string]int{}}
+	two := r.copierOf("server-2", way, r.chainFor("server-2", 1, 0))
+	rep := two.Pass(ctx)
+	for _, name := range []string{sentinel.HeartbeatFile, sentinel.RecordName(0), sentinel.SharesName(0), gen0.Bundle, sentinel.RecordName(1), sentinel.SharesName(1), gen1.Bundle} {
+		if !took(rep, name) {
+			t.Errorf("with fleet server 1 gone, the pass took %v, and not %s; missed %v", rep.Taken, name, rep.Missed)
+		}
+	}
+	if way.asked[first] != 1 {
+		t.Errorf("fleet server 1, which is gone, was asked %d times in one pass", way.asked[first])
+	}
+
+	// It is back, with a new generation that no other holds yet: it is asked
+	// for it, and nobody else is.
+	way.gone[first] = false
+	clear(way.asked)
+	writeModel(t, r.state, "weights v3", 2.5, -3)
+	gen2 := r.sealed(1, 0, 2)
+	if rep = two.Pass(ctx); !took(rep, sentinel.HeartbeatFile) || !took(rep, gen2.Bundle) || way.asked[other] != 0 {
+		t.Errorf("fleet server 1 back, the pass took %v, missed %v, and asked fleet server 3 %d times", rep.Taken, rep.Missed, way.asked[other])
+	}
+
+	// Both are gone, and what is new waits; the one that holds it is asked
+	// again at the next pass, and gives it.
+	writeModel(t, r.state, "weights v4", 3.5, -4)
+	gen3 := r.sealed(1, 0, 3)
+	if rep = three.Pass(ctx); !took(rep, gen3.Bundle) {
+		t.Fatalf("fleet server 3 took %v, missed %v", rep.Taken, rep.Missed)
+	}
+	way.gone[first], way.gone[other] = true, true
+	if rep = two.Pass(ctx); len(rep.Taken) != 0 {
+		t.Errorf("with both servers gone, the pass took %v", rep.Taken)
+	}
+	way.gone[other] = false
+	if rep = two.Pass(ctx); !took(rep, sentinel.HeartbeatFile) || !took(rep, gen3.Bundle) {
+		t.Errorf("fleet server 3 back, the pass took %v, missed %v", rep.Taken, rep.Missed)
 	}
 }

@@ -413,3 +413,112 @@ func TestNewer(t *testing.T) {
 		}
 	}
 }
+
+// The heartbeat of the server whose sentinel sealed the chain waits on no
+// other server. A server the ring may move to has none before it does, and
+// the others are asked for it all the while: one of them is gone, and does
+// not answer. The first the server gives is in the copy beside that
+// question; what the other answers late, an older one, does not take its
+// place; and while the server gives its heartbeat no other is asked.
+func TestRun_TheSealingServersHeartbeatWaitsOnNoOtherServer(t *testing.T) {
+	key, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	must(t, err)
+	way := &byServer{answers: map[string]func(context.Context) (io.ReadCloser, error){}, asked: map[string]int{}}
+	cfg, ch := holder(t, way)
+	ch.Key = key.Public()
+	older := heartbeatNaming(t, key, ch, nil)
+	time.Sleep(2 * time.Millisecond)
+	first := heartbeatNaming(t, key, ch, nil)
+	gives := func(raw []byte) func(context.Context) (io.ReadCloser, error) {
+		return func(context.Context) (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(raw)), nil }
+	}
+	absent := func(context.Context) (io.ReadCloser, error) { return nil, kms.ErrCopyAbsent }
+	late := make(chan struct{})
+	way.set("https://one.test", absent)
+	way.set("https://three.test", func(ctx context.Context) (io.ReadCloser, error) {
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-late:
+			return gives(older)(ctx)
+		}
+	})
+	cfg.Chains = func() []Chain { return []Chain{ch} }
+	cfg.Every = 5 * time.Millisecond
+	c, err := New(cfg)
+	must(t, err)
+	ctx, stop := context.WithCancel(context.Background())
+	ended := make(chan error, 1)
+	go func() { ended <- c.Run(ctx) }()
+	until := func(what string, ok func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); !ok(); time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal(what)
+			}
+		}
+	}
+	holds := func(want []byte) bool {
+		got, err := os.ReadFile(filepath.Join(ch.Dir, sentinel.HeartbeatFile))
+		return err == nil && bytes.Equal(got, want)
+	}
+	until("the server that sealed the chain was asked once and no more while another did not answer", func() bool { return way.count("https://one.test") > 5 })
+	way.set("https://one.test", gives(first))
+	until("the first heartbeat of the chain waits on a server that does not answer", func() bool { return holds(first) })
+
+	// The other's answer comes at last, and is older; the server that sealed
+	// the chain gives nothing more that would mend the copy after it.
+	asked := way.count("https://three.test")
+	way.set("https://one.test", absent)
+	close(late)
+	until("the others are not asked while the server gives nothing", func() bool { return way.count("https://three.test") > asked+2 })
+	if !holds(first) {
+		t.Fatal("an older heartbeat took the place of the newer one")
+	}
+
+	// It gives its heartbeat again: no other is asked.
+	way.set("https://one.test", gives(first))
+	at := way.count("https://one.test")
+	until("the server that sealed the chain is asked no more", func() bool { return way.count("https://one.test") > at+3 })
+	asked = way.count("https://three.test")
+	at = way.count("https://one.test")
+	until("the server that sealed the chain is asked no more", func() bool { return way.count("https://one.test") > at+5 })
+	if n := way.count("https://three.test"); n != asked {
+		t.Fatalf("another server was asked %d times for a heartbeat the server that sealed the chain gives", n-asked)
+	}
+	stop()
+	if err := <-ended; !errors.Is(err, context.Canceled) {
+		t.Fatalf("a run whose context ended: %v", err)
+	}
+}
+
+// byServer answers the question for a heartbeat as each server does, by its
+// address, and gives no other file.
+type byServer struct {
+	mu      sync.Mutex
+	answers map[string]func(context.Context) (io.ReadCloser, error)
+	asked   map[string]int
+}
+
+func (b *byServer) set(endpoint string, answer func(context.Context) (io.ReadCloser, error)) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.answers[endpoint] = answer
+}
+
+func (b *byServer) count(endpoint string) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.asked[endpoint]
+}
+
+func (b *byServer) OpenCopy(ctx context.Context, endpoint string, question []byte) (io.ReadCloser, error) {
+	if !bytes.Contains(question, []byte(sentinel.HeartbeatFile)) {
+		return nil, kms.ErrCopyAbsent
+	}
+	b.mu.Lock()
+	b.asked[endpoint]++
+	answer := b.answers[endpoint]
+	b.mu.Unlock()
+	return answer(ctx)
+}

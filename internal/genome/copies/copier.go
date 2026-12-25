@@ -21,6 +21,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -30,6 +31,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
@@ -124,9 +126,21 @@ type Copier struct {
 	held     map[string]map[uint64]sentinel.SealRecord
 	sharesOK map[string]map[uint64]bool
 	bundleOK map[string]map[uint64]bool
+	// first is, by chain, the generation it begins with, once the shares of
+	// one of its generations said it (begins).
+	first map[string]uint64
 	// said are the chains the holder's host said at Run's last asking, by
 	// name: what the run of each chain passes over.
 	said map[string]Chain
+	// speaks says, by chain, that the server whose sentinel sealed it gave
+	// its heartbeat when it was asked last (keep).
+	speaks map[string]bool
+	// beats has one heartbeat at a time held to the one a copy has and put
+	// in its place: two runs of a chain take it (keep).
+	beats sync.Mutex
+	// quiet are the servers, by index, that gave no answer when they were
+	// asked last: they are asked after the others (sources).
+	quiet map[uint32]bool
 }
 
 // New is a copier under cfg.
@@ -149,7 +163,7 @@ func New(cfg Config) (*Copier, error) {
 		log = slog.New(slog.DiscardHandler)
 	}
 	return &Copier{cfg: cfg, log: log, held: map[string]map[uint64]sentinel.SealRecord{}, sharesOK: map[string]map[uint64]bool{},
-		bundleOK: map[string]map[uint64]bool{}}, nil
+		bundleOK: map[string]map[uint64]bool{}, first: map[string]uint64{}, speaks: map[string]bool{}, quiet: map[uint32]bool{}}, nil
 }
 
 // Report is what a pass took, what came and was not kept, and what no
@@ -186,15 +200,15 @@ func (c *Copier) Pass(ctx context.Context) Report {
 }
 
 // Run keeps the copies until ctx ends: every chain the holder's host says
-// (Chains) on runs of its own — its heartbeat on one, its other files on
-// another —, a pass of each every Every. A server that does not answer —
-// the primary of a turn that is gone — holds up only what it is asked for,
-// and the newest heartbeat of every chain reaches the holder at its pace:
-// a custodian counts the lease of a turn's sentinel by the heartbeats its
-// copy holds (ADR 0045, decision 5). The host is asked for its chains every
-// Every; a chain it no longer says is let go, and one it says again is
-// taken up anew. What came and was not kept is said in the log, and — at
-// debug — what no server gave.
+// (Chains) on runs of its own — its heartbeat on two, its other files on
+// another (keep) —, a pass of each every Every. A server that does not
+// answer — the primary of a turn that is gone — holds up only what it is
+// asked for, and the newest heartbeat of every chain reaches the holder at
+// its pace: a custodian counts the lease of a turn's sentinel by the
+// heartbeats its copy holds (ADR 0045, decision 5). The host is asked for
+// its chains every Every; a chain it no longer says is let go, and one it
+// says again is taken up anew. What came and was not kept is said in the
+// log, and — at debug — what no server gave.
 func (c *Copier) Run(ctx context.Context) error {
 	var (
 		runs = map[string]context.CancelFunc{}
@@ -241,17 +255,44 @@ func (c *Copier) Run(ctx context.Context) error {
 }
 
 // keep keeps the chain of that name, as the host said it last, until ctx
-// ends: its heartbeat on a run of its own (beat), and its other files on
-// another (files).
+// ends: its heartbeat on runs of its own (beat), and its other files on
+// another (files). The server whose sentinel sealed the chain is asked for
+// the heartbeat on one run, and the others on a second, while that server
+// gives none: a server the ring may move to has none before it does, the
+// others are asked for it all the while, one of them may be the primary
+// that is gone, and the first word of the turn's sentinel waits on none of
+// them.
 func (c *Copier) keep(ctx context.Context, name string) {
 	var beats sync.WaitGroup
-	beats.Add(1)
+	beats.Add(2)
 	go func() {
 		defer beats.Done()
-		c.every(ctx, name, func(ch Chain, rep *Report) { c.beat(ctx, ch, rep) })
+		c.every(ctx, name, func(ch Chain, rep *Report) {
+			_, given := c.beat(ctx, ch.askedOf(func(s Source) bool { return s.Server == ch.Server }), rep)
+			c.mu.Lock()
+			c.speaks[name] = given
+			c.mu.Unlock()
+		})
+	}()
+	go func() {
+		defer beats.Done()
+		c.every(ctx, name, func(ch Chain, rep *Report) {
+			c.mu.Lock()
+			given := c.speaks[name]
+			c.mu.Unlock()
+			if !given {
+				c.beat(ctx, ch.askedOf(func(s Source) bool { return s.Server != ch.Server }), rep)
+			}
+		})
 	}()
 	c.every(ctx, name, func(ch Chain, rep *Report) { c.files(ctx, ch, rep) })
 	beats.Wait()
+}
+
+// askedOf is the chain with those of its sources that ask says.
+func (ch Chain) askedOf(ask func(Source) bool) Chain {
+	ch.Sources = slices.DeleteFunc(slices.Clone(ch.Sources), func(s Source) bool { return !ask(s) })
+	return ch
 }
 
 // every runs pass over the chain of that name, as the host said it last,
@@ -294,31 +335,33 @@ func (c *Copier) check(ch Chain) error {
 // chain is one pass over one chain: its heartbeat (beat), then what the
 // heartbeat says of it (files).
 func (c *Copier) chain(ctx context.Context, ch Chain, rep *Report) {
-	if c.beat(ctx, ch, rep) {
+	if ours, _ := c.beat(ctx, ch, rep); ours {
 		c.files(ctx, ch, rep)
 	}
 }
 
 // beat is one pass over a chain's heartbeat: the newest its sentinel said
 // in the chain's turn, and its compromise report beside it. It reports
-// whether the chain is one this holder keeps a copy of, its place made.
-func (c *Copier) beat(ctx context.Context, ch Chain, rep *Report) bool {
+// whether the chain is one this holder keeps a copy of, its place made, and
+// whether a server gave a heartbeat of it.
+func (c *Copier) beat(ctx context.Context, ch Chain, rep *Report) (ours, given bool) {
 	name := ch.name()
 	if err := c.check(ch); err != nil {
 		rep.Missed = append(rep.Missed, name+": "+err.Error())
-		return false
+		return false, false
 	}
 	// The copy is the copier's to keep where its host says, and nothing
 	// else makes that place: a fleet server's host and a custodian's name
 	// a directory of their own for each chain, and leave it to this.
 	if err := os.MkdirAll(ch.Dir, 0o700); err != nil {
 		rep.Missed = append(rep.Missed, name+": the place the copy is kept in: "+err.Error())
-		return false
+		return false, false
 	}
-	if _, first, _ := c.heartbeat(ctx, ch, rep); first != nil {
-		c.compromise(ctx, ch, *first, rep)
+	from := c.heartbeat(ctx, ch, rep)
+	if from != nil {
+		c.compromise(ctx, ch, *from, rep)
 	}
-	return true
+	return true, from != nil
 }
 
 // files is one pass over what the newest heartbeat of a chain its copy
@@ -326,7 +369,10 @@ func (c *Copier) beat(ctx context.Context, ch Chain, rep *Report) bool {
 // the sentinel's last word down to the chain's first; the shares of each,
 // and — for a holder that takes bundles — the bundles a failover may
 // restore, the newest first. Nothing before the copy holds a heartbeat of
-// the chain.
+// the chain. Once the holder has the shares of one generation it knows
+// where the chain begins (begins), and asks nobody for what is before: no
+// server has it in this chain, all would be asked at every pass, and one
+// that is gone would hold up at each what the others give at once.
 func (c *Copier) files(ctx context.Context, ch Chain, rep *Report) {
 	name := ch.name()
 	if c.check(ch) != nil {
@@ -340,24 +386,31 @@ func (c *Copier) files(ctx context.Context, ch Chain, rep *Report) {
 	if hb.Last == nil {
 		return // nothing of the sentinel's says how far the chain goes
 	}
+	// Of the last word itself the sources may be behind: what is below it is
+	// taken meanwhile.
 	top := hb.Last.Generation
-	for g := top; ; g-- {
-		if _, held := c.heldAt(name, g); !held {
-			if _, kept := c.record(ctx, ch, g, rep); !kept && g < top {
-				// Below the sentinel's last word, what the sources do not give
-				// ends the walk: the chain's first generation is above it, or
-				// the sources are behind, and the next pass looks again. Of the
-				// last word itself the sources may be behind, and what is below
-				// it is taken meanwhile.
-				break
-			}
+	newest, held := c.heldAt(name, top)
+	if !held {
+		newest, held = c.record(ctx, ch, top, rep)
+	}
+	if held {
+		c.shares(ctx, ch, newest, rep)
+	}
+	for g := top; g > c.firstOf(name); {
+		g--
+		if _, held := c.heldAt(name, g); held {
+			continue
 		}
-		if g == 0 {
+		if _, kept := c.record(ctx, ch, g, rep); !kept {
+			// What the sources do not give ends the walk: they are behind, or
+			// the chain begins above it, and the next pass looks again.
 			break
 		}
 	}
 	for _, rec := range c.records(name) {
-		c.shares(ctx, ch, rec, rep)
+		if rec.Generation != top {
+			c.shares(ctx, ch, rec, rep)
+		}
 	}
 	if ch.Bundles {
 		for _, rec := range c.restorable(name, ch.Retention, hb.At) {
@@ -391,18 +444,46 @@ func (c *Copier) question(ch Chain, src Source, file string, from int64) ([]byte
 	return sentinel.EncodeCopyQuery(q)
 }
 
-// sources are the chain's sources the holder asks: all but itself.
-func (c *Copier) sources(ch Chain) []Source {
-	var out []Source
+// sources are the chain's sources the holder asks for a file, all but
+// itself: in their order, and after the others those that gave no answer
+// when they were asked last. The first of a chain is the server whose
+// sentinel sealed it, and that is the one that is gone after a failure: asked
+// first for every file, it would hold up each of them for as long as an
+// answer is waited for. For its heartbeat it is asked first all the same,
+// and there it is found to answer again.
+func (c *Copier) sources(ch Chain, file string) []Source {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out, quiet []Source
 	for _, src := range ch.Sources {
-		if c.cfg.Asker.Server == 0 || src.Server != c.cfg.Asker.Server {
+		switch {
+		case c.cfg.Asker.Server != 0 && src.Server == c.cfg.Asker.Server:
+		case c.quiet[src.Server] && (src.Server != ch.Server || file != sentinel.HeartbeatFile):
+			quiet = append(quiet, src)
+		default:
 			out = append(out, src)
 		}
 	}
-	return out
+	return append(out, quiet...)
 }
 
-// small asks the chain's sources, in their order, for a file that is not
+// open asks a source for a file of a chain, from a byte, and notes whether
+// it answered: that it holds no such file is an answer.
+func (c *Copier) open(ctx context.Context, ch Chain, src Source, file string, from int64) (io.ReadCloser, error) {
+	q, err := c.question(ch, src, file, from)
+	if err != nil {
+		return nil, err
+	}
+	body, err := c.cfg.Open.OpenCopy(ctx, src.Endpoint, q)
+	if ctx.Err() == nil {
+		c.mu.Lock()
+		c.quiet[src.Server] = err != nil && !errors.Is(err, kms.ErrCopyAbsent)
+		c.mu.Unlock()
+	}
+	return body, err
+}
+
+// small asks the chain's sources, one after another, for a file that is not
 // a bundle, and has keep keep the first answer it keeps: what came, read
 // within what such a file may be. It says whether an answer was kept —
 // written, or as new as what the copy holds (errSame from keep). A server
@@ -414,16 +495,11 @@ func (c *Copier) sources(ch Chain) []Source {
 func (c *Copier) small(ctx context.Context, ch Chain, file string, rep *Report, keep func(src Source, raw []byte) error) bool {
 	limit := sentinel.MaxPublicFileBytes(file)
 	var last error
-	for _, src := range c.sources(ch) {
+	for _, src := range c.sources(ch, file) {
 		if ctx.Err() != nil {
 			break
 		}
-		q, err := c.question(ch, src, file, 0)
-		if err != nil {
-			last = err
-			continue
-		}
-		body, err := c.cfg.Open.OpenCopy(ctx, src.Endpoint, q)
+		body, err := c.open(ctx, ch, src, file, 0)
 		switch {
 		case errors.Is(err, kms.ErrCopyAbsent):
 			continue
@@ -473,11 +549,9 @@ func newer(a, b sentinel.Heartbeat) bool {
 }
 
 // heartbeat keeps the newest heartbeat the chain's sentinel said in its
-// turn, of those the copy holds and the first source that gives one gives,
-// and returns it with that source; ok is false when there is none.
-func (c *Copier) heartbeat(ctx context.Context, ch Chain, rep *Report) (sentinel.Heartbeat, *Source, bool) {
-	held, _, err := sentinel.ReadHeartbeat(ch.Dir, ch.Key)
-	ok := err == nil && ofChain(ch, held.Turn(), held) == nil
+// turn, of the one the copy holds and the one the first source that gives
+// any gives, and returns that source; nil when none gave one.
+func (c *Copier) heartbeat(ctx context.Context, ch Chain, rep *Report) *Source {
 	var from *Source
 	c.small(ctx, ch, sentinel.HeartbeatFile, rep, func(src Source, raw []byte) error {
 		h, err := sentinel.ParseHeartbeat(raw, ch.Key)
@@ -489,16 +563,16 @@ func (c *Copier) heartbeat(ctx context.Context, ch Chain, rep *Report) (sentinel
 		}
 		s := src
 		from = &s
-		if ok && !newer(h, held) {
+		// Held to what the copy has now: the chain's other run may have kept
+		// a newer one while this answer was on its way.
+		c.beats.Lock()
+		defer c.beats.Unlock()
+		if held, _, err := sentinel.ReadHeartbeat(ch.Dir, ch.Key); err == nil && ofChain(ch, held.Turn(), held) == nil && !newer(h, held) {
 			return errSame
 		}
-		if err := sentinel.AdoptPublicFile(ch.Dir, sentinel.HeartbeatFile, raw); err != nil {
-			return err
-		}
-		held, ok = h, true
-		return nil
+		return sentinel.AdoptPublicFile(ch.Dir, sentinel.HeartbeatFile, raw)
 	})
-	return held, from, ok
+	return from
 }
 
 // compromise keeps the sentinel's compromise report of the chain's turn,
@@ -602,18 +676,48 @@ func (c *Copier) shares(ctx context.Context, ch Chain, rec sentinel.SealRecord, 
 	if c.has(c.sharesOK, name, g) {
 		return
 	}
-	if _, err := sentinel.CheckShares(ch.Dir, rec); err == nil {
-		c.mark(c.sharesOK, name, g)
-		return
-	}
-	if c.small(ctx, ch, sentinel.SharesName(g), rep, func(_ Source, raw []byte) error {
-		if _, err := sentinel.CheckSharesBytes(rec, raw); err != nil {
+	doc, err := sentinel.CheckShares(ch.Dir, rec)
+	if err != nil && !c.small(ctx, ch, sentinel.SharesName(g), rep, func(_ Source, raw []byte) error {
+		var err error
+		if doc, err = sentinel.CheckSharesBytes(rec, raw); err != nil {
 			return err
 		}
 		return sentinel.ReplacePublicFile(ch.Dir, sentinel.SharesName(g), raw)
 	}) {
-		c.mark(c.sharesOK, name, g)
+		return
 	}
+	c.mark(c.sharesOK, name, g)
+	c.begins(name, doc)
+}
+
+// begins notes the generation a chain begins with, as the shares of one of
+// its generations say it: beside a share stands the word of its custodian
+// the sentinel dealt it by, and in a turn after a move every word names the
+// generation restored there, which the chain goes on from (sentinel.Word
+// .Restored). The sentinel took those words under their custodians' keys and
+// for that generation, and its record names the file they stand in by its
+// digest. The chain of turn 0 begins with generation 0, and its words name
+// none restored.
+func (c *Copier) begins(name string, doc escrow.Shares) {
+	for _, sh := range doc.Shares {
+		var word struct {
+			Restored *sentinel.RestoredGeneration `json:"restored"`
+		}
+		if len(sh.Word) == 0 || json.Unmarshal(sh.Word, &word) != nil || word.Restored == nil {
+			continue
+		}
+		c.mu.Lock()
+		c.first[name] = word.Restored.Generation + 1
+		c.mu.Unlock()
+		return
+	}
+}
+
+// firstOf is the generation the chain begins with, 0 until it is known.
+func (c *Copier) firstOf(name string) uint64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.first[name]
 }
 
 // bundle takes the bundle a record of the chain names, when the copy
@@ -636,16 +740,11 @@ func (c *Copier) bundle(ctx context.Context, ch Chain, rec sentinel.SealRecord, 
 		return
 	}
 	var last error
-	for _, src := range c.sources(ch) {
+	for _, src := range c.sources(ch, rec.Bundle) {
 		if ctx.Err() != nil {
 			break
 		}
-		q, err := c.question(ch, src, rec.Bundle, part.Have())
-		if err != nil {
-			last = err
-			continue
-		}
-		body, err := c.cfg.Open.OpenCopy(ctx, src.Endpoint, q)
+		body, err := c.open(ctx, ch, src, rec.Bundle, part.Have())
 		if err != nil {
 			last = err
 			continue
