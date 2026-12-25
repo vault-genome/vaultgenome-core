@@ -75,11 +75,12 @@ func gone(t *testing.T, home string) {
 }
 
 // A person opens the pass they were sent: one window comes with that fleet,
-// though its first program is gone before the window has a page. Another pass,
-// opened while the window stands, goes to that window, and so does one that is
-// opened when the system's engine has died under its page. Its program dies in its
-// first seconds, and is run again. Nothing that dies is run again at once. When
-// the window is gone its program leaves by itself.
+// though its first program is gone before the window has a page. The system's
+// engine dies under the page, and a pass opened then is taken by the page that
+// comes in its place. The program dies in its first seconds, and is run again.
+// Nothing that dies is run again at once. Another pass, opened while the window
+// stands and nothing in it moves, goes to that window. When the window is gone its
+// program leaves by itself.
 func TestWindow(t *testing.T) {
 	app, home := os.Getenv("VG_APP"), filepath.Join(t.TempDir(), "home")
 	require.NotEmpty(t, app, "VG_APP names the application")
@@ -131,18 +132,14 @@ func TestWindow(t *testing.T) {
 	require.NotZero(t, window)
 
 	ways := opens(app)
-	for i, way := range ways {
-		opened(way, 21+10*i, "the other pass went to the window that stands")
-	}
 	for i, of := range engine {
 		died := of(window)
 		require.NotEmpty(t, died)
 		for _, pid := range died {
 			kills(pid)
 		}
-		opened(ways[0], 51+10*i, "the page is there again, and takes a pass")
+		opened(ways[0], 21+10*i, "the page is there again, and takes a pass")
 	}
-	require.Equal(t, window, windowOf(home))
 
 	program := programOf(home)
 	require.NotZero(t, program)
@@ -154,6 +151,12 @@ func TestWindow(t *testing.T) {
 	pauses := time.Duration(2 + len(engine)) // the first program was gone, the engine died, the program did
 	require.Greater(t, time.Since(started), pauses*10*time.Second, "one that dies at once is not run over and over")
 	program = programOf(home)
+
+	for i, way := range ways {
+		time.Sleep(10 * time.Second) // by now nothing changes in the page, which would have the window look by itself
+		opened(way, 51+10*i, "the other pass went to the window that stands")
+	}
+	require.Equal(t, window, windowOf(home))
 
 	closes(t, window)
 	soon(func() bool { return !alive(window) }, "the window is gone")
