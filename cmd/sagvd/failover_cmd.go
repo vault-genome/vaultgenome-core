@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
@@ -1031,8 +1032,9 @@ func verifierAnchors(cfg Config) (func(tee.Provider) *tee.VerifierSpec, error) {
 // authority can verify the policy's standby and that the policy may run:
 // it stands and is not spent — or, when it names the standby's sentinel,
 // it already carried out its failover, the standby's restore was
-// confirmed, and what is left is to go on. It returns how far the log
-// shows the failover went: for a custodian, also a decision of its own
+// confirmed, and what is left is to go on. It puts the start under the
+// policy on that log (failover.Policy.StartedUnder), and returns how far the
+// log shows the failover went: for a custodian, also a decision of its own
 // that is open there.
 func preflightFailover(cfg Config, clock shared_time.Clock, mat *materials, pol failover.Policy) (failover.Progress, error) {
 	xcc, err := openCrossCloudMaterials(cfg, clock, mat.crossCloud)
@@ -1043,12 +1045,22 @@ func preflightFailover(cfg Config, clock shared_time.Clock, mat *materials, pol 
 	if !xcc.VerifierRegistry.Has(tee.Provider(pol.Standby.Kind)) {
 		return failover.Progress{}, fmt.Errorf("failover: the policy's standby is %s, and this authority has no verifier for it", pol.Standby.Kind)
 	}
+	events, err := xcc.AuditChain.Events()
+	if err != nil {
+		return failover.Progress{}, err
+	}
+	progress, err := mayRun(pol, events, clock.Now())
+	if err != nil {
+		return failover.Progress{}, err
+	}
+	return progress, pol.StartedUnder(events, xcc.AuditEmitter, clock.Now())
+}
+
+// mayRun is how far this authority's log shows the failover of a policy that
+// names one standby went, where the policy may run now by that log.
+func mayRun(pol failover.Policy, events []audit_event.AuditEvent, now time.Time) (failover.Progress, error) {
 	if !pol.ContinuesChain() {
-		if err := pol.ActiveAt(clock.Now()); err != nil {
-			return failover.Progress{}, err
-		}
-		events, err := xcc.AuditChain.Events()
-		if err != nil {
+		if err := pol.ActiveAt(now); err != nil {
 			return failover.Progress{}, err
 		}
 		if err := failover.CheckNotSpent(pol, events); err != nil || pol.Custody == nil {
@@ -1058,16 +1070,12 @@ func preflightFailover(cfg Config, clock shared_time.Clock, mat *materials, pol 
 		// its log: the run goes on with it (ADR 0042, decision 5).
 		return failover.ReadProgress(pol, events)
 	}
-	events, err := xcc.AuditChain.Events()
-	if err != nil {
-		return failover.Progress{}, err
-	}
 	progress, err := failover.ReadProgress(pol, events)
 	switch {
 	case err != nil:
 		return failover.Progress{}, err
 	case !progress.Spent():
-		return progress, pol.ActiveAt(clock.Now())
+		return progress, pol.ActiveAt(now)
 	case progress.Released == nil:
 		return failover.Progress{}, fmt.Errorf("failover: policy serial %d already carried out a failover (decision %s), and the standby's restore was never confirmed; moving again needs a new policy", pol.Serial, progress.DecisionID)
 	}

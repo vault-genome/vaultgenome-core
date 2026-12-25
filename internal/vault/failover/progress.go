@@ -17,6 +17,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
 
 // Under a policy that names the standby's sentinel the authority's work
@@ -234,17 +235,15 @@ func kindOf(events []audit_event.AuditEvent, id ids.AuditEventID) audit_event.Ki
 	return ""
 }
 
-// inForce records that this host was started under its policy, the first
-// time its log names that policy so (KindPolicyInForce): a start under an
-// older one is refused by that record from then on (notRolledBack), even
-// on a log the host wrote nothing else to under this policy.
-func (e *Executor) inForce() error {
-	p := e.cfg.Policy
+// StartedUnder records that this host was started under the policy, the
+// first time its log, which holds events, names that policy so
+// (KindPolicyInForce): a start under an older one is refused by that record
+// from then on (notRolledBack), even on a log the host wrote nothing else to
+// under this policy. The host records it as it starts, once it has found that
+// the policy may run there: it may be quiet for weeks, and has an executor
+// only from an alarm on.
+func (p Policy) StartedUnder(events []audit_event.AuditEvent, log kms.AuditEmitter, now time.Time) error {
 	digest := p.Digest()
-	events, err := e.cfg.Events()
-	if err != nil {
-		return err
-	}
 	for _, ev := range events {
 		if ev.Kind != audit_event.KindPolicyInForce {
 			continue
@@ -257,14 +256,24 @@ func (e *Executor) inForce() error {
 			return nil
 		}
 	}
-	raw, err := json.Marshal(policyInForcePayload{PolicySerial: p.Serial, PolicySHA256: digest, Since: e.cfg.Clock.Now().UTC()})
+	raw, err := json.Marshal(policyInForcePayload{PolicySerial: p.Serial, PolicySHA256: digest, Since: now.UTC()})
 	if err == nil {
-		_, err = e.cfg.Audit.Emit(audit_event.KindPolicyInForce, raw, "", "", "")
+		_, err = log.Emit(audit_event.KindPolicyInForce, raw, "", "", "")
 	}
 	if err != nil {
 		return fmt.Errorf("failover: the start under policy serial %d could not be recorded: %w", p.Serial, err)
 	}
 	return nil
+}
+
+// inForce records the start of the executor's host, where the host has not
+// (StartedUnder).
+func (e *Executor) inForce() error {
+	events, err := e.cfg.Events()
+	if err != nil {
+		return err
+	}
+	return e.cfg.Policy.StartedUnder(events, e.cfg.Audit, e.cfg.Clock.Now())
 }
 
 // Spent reports whether the policy carried out its failover. For the one

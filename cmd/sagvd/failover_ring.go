@@ -236,9 +236,10 @@ func presentedBy(cfg Config) []failover.Presented {
 // ringStands checks, on the audit log as it stands, that the policy may
 // run: it stands, no certificate this custodian presents ends before it
 // (presentedBy), and this host's log does not show it under a policy
-// newer than this one (failover.ReadProgress). Unlike a policy that names
-// one standby, a ring's is never spent: each turn has its move, and a move
-// under way is gone on with.
+// newer than this one (failover.ReadProgress); and puts the start under it
+// on that log (failover.Policy.StartedUnder). Unlike a policy that names one
+// standby, a ring's is never spent: each turn has its move, and a move under
+// way is gone on with.
 func (r *failoverRun) ringStands() error {
 	if err := r.pol.ActiveAt(r.clock.Now()); err != nil {
 		return err
@@ -255,8 +256,10 @@ func (r *failoverRun) ringStands() error {
 	if err != nil {
 		return err
 	}
-	_, err = failover.ReadProgress(r.pol, events)
-	return err
+	if _, err := failover.ReadProgress(r.pol, events); err != nil {
+		return err
+	}
+	return r.pol.StartedUnder(events, xcc.AuditEmitter, r.clock.Now())
 }
 
 // ringSentinel is the ID of the sentinel of a fleet server, as the policy

@@ -1684,6 +1684,15 @@ given release can still open.
   answer. A server that has not begun to answer within the rule's lease is
   waited for no longer, and for three times as long as it cost is asked for
   nothing but the heartbeat of its own chain.
+- **A policy put back is refused from the first start under the next one**
+  (`cmd/sagvd`, `internal/vault/failover`). A host records its start under a
+  policy (`POLICY_IN_FORCE`), and refuses one of a lower serial from then on,
+  however quiet it was under it. The record was made at the first alarm, and
+  not at the start: a host that had met no alarm under the newer policy, and
+  taken no share, took the older file for its policy again. The one release
+  authority, a custodian, a machine of the reserve and a custodian of a ring
+  put it on their log as they start, once the policy is found to stand there.
+  v0.15.0 has the fault.
 
 ## [0.15.0] — 2026-11-29
 
