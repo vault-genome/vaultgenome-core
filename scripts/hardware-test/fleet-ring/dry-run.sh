@@ -336,8 +336,9 @@ for m in $(holders); do
   d="$EVIDENCE/$m"
   cp "$W/$m"/{identity.json,sagvd.json} "$W/$m/live/sagvd.log" "$d/"
   "$BIN/acpctl" audit query --audit "$W/$m/xcc-audit.db" --limit 0 --json > "$d/audit-events.jsonl"
-  json "$W/$m/identity.json" 'd["audit_public_key_pem"]' > "$W/$m/audit.pem"
-  "$BIN/acpctl" audit verify --audit "$W/$m/xcc-audit.db" --audit-pubkey "$W/$m/audit.pem" --audit-kid "$m-audit" --json > "$d/audit-verify.json"
+  json "$W/$m/identity.json" 'd["audit_public_key_pem"]' > "$d/audit-public-key.pem"
+  "$BIN/acpctl" audit verify --audit "$W/$m/xcc-audit.db" --audit-pubkey "$d/audit-public-key.pem" --audit-kid "$m-audit" --json > "$d/audit-verify.json"
+  cp "$W/$m/xcc-audit.db" "$d/"
 done
 for m in stranger foreign relay-server-1 relay-custodian-1 relay-custodian-2 relay-custodian-3; do
   [ -d "$W/$m/live" ] || continue

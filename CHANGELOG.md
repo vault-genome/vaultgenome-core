@@ -1282,6 +1282,12 @@ given release can still open.
   tests 90** (`Makefile`, `.github/workflows/vault-gate.yml`). With
   seventeen scenarios of a ring the package takes 1920 s on an Apple M4
   Pro, past half of the 60 minutes it had.
+- **The ring's record holds each custodian's audit log itself**, with the
+  public key it verifies under (`scripts/hardware-test/fleet-ring`), and
+  `check.sh` replays it by `tools/auditor`, which has nothing of the product
+  in it: its events, their count and its tip are held to what the machine
+  read. The record had the events as `acpctl` listed them, and the word of
+  the run that the log was whole.
 
 ### Fixed
 

@@ -94,8 +94,9 @@ while it may (ADR 0045, decision 7; ADR 0044, decision 5). On a workstation
    starts on server 1, and the screen says so.
 6. The mode. The screen is waited for after each move, and after each stop.
 7. The record: the operator's, each machine's public records and logs, the
-   custodians' logs once they are stopped (`acpctl audit query`, `audit
-   verify`), no bundle and no key; names of whoever ran it written out
+   custodians' audit logs once they are stopped, each with its public key
+   and with what `acpctl audit query` and `audit verify` say of it, no
+   bundle and no secret key; names of whoever ran it written out
    (`redact-record.py`); the sums. Then `check.sh`, which also holds what the
    operator's screen said to what the machines and the custodians' logs say
    (`screen.py check`): the server the model was on, every step of each move
@@ -115,7 +116,7 @@ while it may (ADR 0045, decision 7; ADR 0044, decision 5). On a workstation
 | `steps.txt` | each step, each wait and how long it took |
 | `operator/` | the policy — and in `renew` the next one, `policy-2.json` —, what `failover issue` and `verify` said, every identity, the bundles of the servers' and of the custodians' certificates (`fleet-cas.pem`, `word-cas.pem`), the pass of the fleet (`fleet.vgpass`, and of the next policy `fleet-2.vgpass`), every stop list as it was signed (`stop-N.json`: the first before the ring, the others at the console), and what the console said (`screen.jsonl`: a line whenever it said something new, and once a minute; and one for each press) |
 | `server-N/` | its configuration, identity, arming, log; of each chain it keeps the heartbeats, the seal records and the arming; on machines the model's runtime as pip froze it, and what each training said |
-| `custodian-N/` | its configuration, identity, report, log, its audit log as `acpctl audit query` reads it and what `audit verify` says of it |
+| `custodian-N/` | its configuration, identity, report, log, its audit log (`xcc-audit.db`) with the public key it verifies under, the same as `acpctl audit query` reads it, and what `audit verify` says of it there; `check.sh` replays it by `tools/auditor`, which has nothing of the product in it |
 | `moves.txt`, `degraded.txt` | each move (turn, from, to), and each candidate whose copy was made to fall behind |
 | `renewed-after.txt` | (`renew`) the generation server 1 had sealed last when the next policy was signed |
 | `sha256sums.txt` | the sums of every file of the record |

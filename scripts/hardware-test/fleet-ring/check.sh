@@ -88,11 +88,39 @@ say(all((c.get("endpoint") or "").startswith("https://") for c in custodians), "
 sys.exit(1 if fails else 0)
 PY
 
+# Each log is in the record as its machine kept it. It is replayed here by
+# the repository's second reader, which has nothing of the product in it
+# (tools/auditor), and the events listed beside it are held to it.
 echo "== the custodians' logs"
-for d in "$R"/custodian-*; do
-  [ -d "$d" ] || continue
-  holds "$(basename "$d")'s log is whole under its own key" python3 -c 'import json,os,sys; p = sys.argv[1]; sys.exit(0 if os.path.isfile(p) and json.load(open(p)).get("ok") else 1)' "$d/audit-verify.json"
-done
+python3 -B - "$R" "$ROOT" <<'PY' || FAILED=1
+import base64, glob, json, os, sys
+R, ROOT = sys.argv[1], sys.argv[2]
+sys.path.insert(0, ROOT + "/tools/auditor")
+import verify_audit
+fails = 0
+def say(ok, what):
+    global fails
+    fails += not ok
+    print(("ok   " if ok else "FAIL ") + what)
+def event(kept):
+    return {"event_id": kept["event_id"], "kind": kept["kind"], "occurred_at": kept["occurred_at"], "payload": json.loads(base64.b64decode(kept["payload"]))}
+for d in sorted(glob.glob(R + "/custodian-*") + glob.glob(R + "/reserve-*")):
+    who, db, pem = os.path.basename(d), d + "/xcc-audit.db", d + "/audit-public-key.pem"
+    try:
+        printed, own = json.load(open(d + "/identity.json")), json.load(open(d + "/audit-verify.json"))
+        log = verify_audit.verify(db, pem, printed["audit_kid"])
+        say(log["ok"] and open(pem).read() == printed["audit_public_key_pem"],
+            "%s's log is whole under its own key: %d events%s" % (who, log["events"], "".join("; " + e for e in log["errors"])))
+        say(own.get("ok") is True and (own.get("event_count"), own.get("tip")) == (log["events"], log["tip"]), "%s's own machine read it so too" % who)
+        kept = [event(json.loads(raw)) for _, raw in verify_audit.Bolt(open(db, "rb").read()).bucket(b"audit_events") or []]
+        listed = [json.loads(line) for line in open(d + "/audit-events.jsonl") if line.strip()]
+        say(kept == [{k: e.get(k) for k in ("event_id", "kind", "occurred_at", "payload")} for e in listed], "the events listed beside it are the log's, one for one")
+    except OSError as e:
+        say(False, "%s is in the record" % os.path.relpath(e.filename or d, R))
+    except Exception as e:
+        say(False, "%s's log can be read: %s %s" % (who, type(e).__name__, e))
+sys.exit(1 if fails else 0)
+PY
 
 # Every sentinel of the run holds its custodians' words from the start of
 # the ring to the record — its lease renewed: none halts, not heard, in

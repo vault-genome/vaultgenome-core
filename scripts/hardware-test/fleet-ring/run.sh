@@ -446,9 +446,10 @@ for m in $(holders); do
   d="$EVIDENCE/$m"
   for f in identity.json sagvd.json live/sagvd.log; do get "$m" "$f" "$d/$(basename "$f")"; done
   ssh_to "$m" "$BIN_ON/acpctl audit query --audit $HOME_ON/xcc-audit.db --limit 0 --json" > "$d/audit-events.jsonl"
-  json "$d/identity.json" 'd["audit_public_key_pem"]' > "$W/$m-audit.pem"
-  put "$m" "$W/$m-audit.pem" audit.pem
+  json "$d/identity.json" 'd["audit_public_key_pem"]' > "$d/audit-public-key.pem"
+  put "$m" "$d/audit-public-key.pem" audit.pem
   ssh_to "$m" "$BIN_ON/acpctl audit verify --audit $HOME_ON/xcc-audit.db --audit-pubkey $HOME_ON/audit.pem --audit-kid $m-audit --json" > "$d/audit-verify.json"
+  get "$m" xcc-audit.db "$d/xcc-audit.db"
 done
 for i in $SERVERS; do
   m="server-$i" d="$EVIDENCE/server-$i"
