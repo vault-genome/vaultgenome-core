@@ -1015,6 +1015,18 @@ given release can still open.
   as the change begins, when one custodian has it. Each time the ring goes on
   with nobody's help, and what was sealed under the policy before is
   restored.
+- **The ring's kit brings the operator's next policy** (`renew`;
+  `scripts/hardware-test/fleet-ring/`; ADR 0044, decision 2). A policy stands
+  for 30 days by default, so a fleet comes to its next one within a month of
+  its first, while the model works. The operator signs the policy of serial 2,
+  which goes on with the ring in turn 0, on server 1; each machine is started
+  again under it, one after another, in the order the decision gives; the
+  operator opens the new pass at the console that runs; and server 1 is
+  destroyed. `check.sh` holds the record to it: every machine went over before
+  the loss and no custodian decided anything meanwhile, server 1 sealed on in
+  one line of generations across the two policies, each custodian spent, by
+  the count, a key it took under the policy before, and the ring moved under
+  serial 2.
 
 ### Changed
 

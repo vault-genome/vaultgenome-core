@@ -44,11 +44,14 @@
 #   dry-run.sh replace a custodian lost between moves: the machine of the
 #                      reserve replaces it, and the next move takes its key
 #                      from the new set's shares
+#   dry-run.sh renew   the operator's next policy, brought while the model
+#                      works: each machine started again under it, one after
+#                      another; the ring goes on in its turn, and moves under it
 # shellcheck source-path=SCRIPTDIR
 set -euo pipefail
 MODE="${1:-ring}"
 case "$MODE" in
-  ring|stale|split|stranger|stop|cut|lift|replace) ;;
+  ring|stale|split|stranger|stop|cut|lift|replace|renew) ;;
   *) sed -n '2,/^set -euo/p' "$0" | sed '$d'; exit 2 ;;
 esac
 KIT="$(cd "$(dirname "$0")" && pwd)"
@@ -223,6 +226,13 @@ done
 # --- 5. the ring starts ---------------------------------------------------------------------------------------------
 step "5. the servers start, and the custodians; the ring starts on server 1"
 ready() { local h; read -r _ h <<< "$(grep VG_PORTS "$W/$1/env" | cut -d"'" -f2)"; curl -sf "http://127.0.0.1:$h/readyz" > /dev/null; }
+# begin <machine>: the daemon of a machine of the ring, on what its home holds.
+begin() {
+  case "$1" in
+    server-*) start "$1" acp-bootstrap "$BIN/acp-bootstrap" -config "$(at "$1" config.json)" ;;
+    *) start "$1" sagvd "$BIN/sagvd" failover -config "$(at "$1" sagvd.json)" -policy "$(at "$1" policy.json)" -poll 1s -report "$(at "$1" report.json)" ;;
+  esac
+}
 if [ "$RELAYS" = yes ]; then
   for m in relay-server-1 relay-custodian-1 relay-custodian-2 relay-custodian-3; do
     start "$m" relay python3 "$KIT/relay.py" --listen "127.0.0.1:$(grep VG_PORTS "$W/$m/env" | cut -d"'" -f2)" \
@@ -231,12 +241,10 @@ if [ "$RELAYS" = yes ]; then
 fi
 for i in $SERVERS; do
   case " $IDLE " in *" $i "*) note "server $i is provisioned and named by the policy, and not started"; continue ;; esac
-  start "server-$i" acp-bootstrap "$BIN/acp-bootstrap" -config "$(at "server-$i" config.json)"
+  begin "server-$i"
   wait_for 60 "server $i to say it is ready" ready "server-$i"
 done
-for m in $(holders); do
-  start "$m" sagvd "$BIN/sagvd" failover -config "$(at "$m" sagvd.json)" -policy "$(at "$m" policy.json)" -poll 1s -report "$(at "$m" report.json)"
-done
+for m in $(holders); do begin "$m"; done
 open_console
 wait_for 180 "every custodian to hold its share of a generation server 1 sealed in turn 0" held_by_all 1 0
 on_screen 1
@@ -314,8 +322,8 @@ PY
 # --- 7. the record --------------------------------------------------------------------------------------------------
 step "7. the record: the operator's, each machine's public records and logs; the custodians' logs once they are stopped"
 close_console
-cp "$OP"/policy.json "$OP"/policy-issue.txt "$OP"/policy-verify.txt "$OP"/fleet.txt "$OP"/custodians.txt "$OP"/identity-*.json "$OP"/stop-*.json \
-  "$OP/word-cas.pem" "$OP/fleet-cas.pem" "$OP/anchors.json" "$OP/fleet.vgpass" "$EVIDENCE/operator/"
+cp "$OP"/policy*.json "$OP"/policy*.txt "$OP"/fleet.txt "$OP"/custodians.txt "$OP"/identity-*.json "$OP"/stop-*.json \
+  "$OP/word-cas.pem" "$OP/fleet-cas.pem" "$OP/anchors.json" "$OP"/fleet*.vgpass "$EVIDENCE/operator/"
 # A custodian's report says what it did last, and a custodian that is
 # stopped reports that it stopped: each report is taken while it runs.
 for m in $(holders); do

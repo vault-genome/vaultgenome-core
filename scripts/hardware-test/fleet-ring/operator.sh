@@ -20,15 +20,39 @@
 #       product's defaults, but the memory a server must have free when the
 #       run takes a candidate's (FLEET_MIN_MEMORY) —, and has `failover
 #       verify` say it stands
-#   operator.sh pass
-#       the pass of the fleet, which the operator opens at its console: where
+#   operator.sh next <reason> <turn> <primary>
+#       signs the policy of serial 2, OP/policy-2.json, of the same machines
+#       and the same rule, which goes on with the ring where it is: in that
+#       turn, on that server (--after)
+#   operator.sh pass [<policy's name> <pass>]
+#       the pass of the fleet (OP/policy.json and OP/fleet.vgpass by default),
+#       which the operator opens at its console: where
 #       each machine that keeps the fleet's keys answers a person, as the
 #       runner wrote them, one <signing key ID>=<host>:<port> a line, in
 #       OP/consoles.txt
 set -euo pipefail
 : "${OP:?operator.sh: OP}" "${BIN:?operator.sh: BIN}"
 cd "$OP"
-cmd="${1:?operator.sh: keys, policy or pass}"
+cmd="${1:?operator.sh: keys, policy, next or pass}"
+
+# sign <name> <serial> <reason> [args...]: the policy of the ring's machines, as
+# OP/<name>.json, and what acpctl says of it.
+sign() {
+  local name="$1" serial="$2" reason="$3" line; shift 3
+  local args=(failover issue --key operator.seed --kid operator-1 --serial "$serial" --heartbeat-timeout 30s --require-gate EQUIVALENT
+    --reason "$reason" --threshold 2 --out "$name.json" "$@")
+  while IFS= read -r line; do args+=(--fleet-server "$line"); done < fleet.txt
+  while IFS= read -r line; do args+=(--custodian "$line"); done < custodians.txt
+  if [ -s reserve.txt ]; then
+    while IFS= read -r line; do args+=(--reserve "$line"); done < reserve.txt
+    args+=(--lost-after "${LOST_AFTER:?the time a custodian is held lost after}")
+  fi
+  [ -z "${FLEET_LAG:-}" ] || args+=(--fleet-lag "$FLEET_LAG")
+  [ -z "${FLEET_MIN_MEMORY:-}" ] || args+=(--fleet-min-memory-bytes "$FLEET_MIN_MEMORY")
+  "$BIN/acpctl" "${args[@]}" > "$name-issue.txt"
+  "$BIN/acpctl" failover verify --in "$name.json" --pubkey operator.pem --kid operator-1 > "$name-verify.txt"
+  grep -q stands "$name-verify.txt"
+}
 
 case "$cmd" in
   keys)
@@ -43,24 +67,13 @@ case "$cmd" in
     head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > transport/api_token
     chmod 600 transport/client.key transport/api_token
     ;;
-  policy)
-    reason="${2:?the reason the policy is signed for}"
-    args=(failover issue --key operator.seed --kid operator-1 --serial 1 --heartbeat-timeout 30s --require-gate EQUIVALENT
-      --reason "$reason" --threshold 2 --out policy.json)
-    while IFS= read -r line; do args+=(--fleet-server "$line"); done < fleet.txt
-    while IFS= read -r line; do args+=(--custodian "$line"); done < custodians.txt
-    if [ -s reserve.txt ]; then
-      while IFS= read -r line; do args+=(--reserve "$line"); done < reserve.txt
-      args+=(--lost-after "${LOST_AFTER:?the time a custodian is held lost after}")
-    fi
-    [ -z "${FLEET_LAG:-}" ] || args+=(--fleet-lag "$FLEET_LAG")
-    [ -z "${FLEET_MIN_MEMORY:-}" ] || args+=(--fleet-min-memory-bytes "$FLEET_MIN_MEMORY")
-    "$BIN/acpctl" "${args[@]}" > policy-issue.txt
-    "$BIN/acpctl" failover verify --in policy.json --pubkey operator.pem --kid operator-1 > policy-verify.txt
-    grep -q stands policy-verify.txt
+  policy) sign policy 1 "${2:?the reason the policy is signed for}" ;;
+  next)
+    sign policy-2 2 "${2:?the reason the policy is signed for}" --after policy.json \
+      --after-turn "${3:?the turn the ring is in}" --fleet-primary "${4:?the server the ring is on}"
     ;;
   pass)
-    args=(console fleet-pass --policy policy.json --pubkey operator.pem --kid operator-1 --out fleet.vgpass)
+    args=(console fleet-pass --policy "${2:-policy.json}" --pubkey operator.pem --kid operator-1 --out "${3:-fleet.vgpass}")
     while IFS= read -r line; do args+=(--at "$line"); done < consoles.txt
     "$BIN/acpctl" "${args[@]}"
     ;;

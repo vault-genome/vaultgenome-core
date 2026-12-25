@@ -57,6 +57,7 @@ that in the record, and presses the button.
 | `cut` | The primary cut off from its custodians (the kit's relays in front of server 1 and of each custodian, `relay.py`): its sentinel, its lease not renewed, halts — not heard — before any custodian decides; once the custodians are heard again, the move goes to a server their boards choose. | `TestLiveRing_APrimaryCutOffFromItsCustodians` |
 | `lift` | The operator's stop and its lift: the primary's sentinel halts and the model stops; at the lift both go on, on the same server in the same turn, and nothing has moved. | `TestLiveRing_TheStopBeforeAnAlarmAndItsLift` |
 | `replace` | A custodian lost between moves: custodians 1 and 2 hold custodian 3 lost on its silence (the kit's policy holds a custodian lost after 60 s), the replacement brings the machine of the reserve into place 3, the sentinel of the turn deals to the new set, and the next move takes its key from that set's shares — the machine of the reserve releases its share. | `TestLiveRing_ACustodianReplacedByTheReserveMidRing` |
+| `renew` | The operator's next policy, brought while the model works: it names the same machines and goes on with the ring in turn 0. Each machine is started again under it, in the order ADR 0044 gives — server 2; custodian 1; custodian 2, and at once after it server 1 and custodian 3; the other servers —, and the model stands only while its own server starts again. Server 1 seals on in the same line of generations; each custodian spends, by the count, what it took under the policy before; the operator opens the new pass. Then server 1 is destroyed, and the ring moves in turn 0 under the policy of serial 2. | `TestLiveRing_GoesOnUnderTheNextPolicy` |
 
 What a mode takes, at the rule by default: a move about a minute after the
 primary is destroyed (the alarm is 30 s); a candidate falls behind in some
@@ -112,10 +113,11 @@ while it may (ADR 0045, decision 7; ADR 0044, decision 5). On a workstation
 | `certificates.txt` | (on machines) the certificates of the ring's chips every machine held before the ring started, by chip and TCB |
 | `quotas.txt` | (on machines) what the run needed of Compute Engine's quotas, and what was free |
 | `steps.txt` | each step, each wait and how long it took |
-| `operator/` | the policy, what `failover issue` and `verify` said, every identity, the bundles of the servers' and of the custodians' certificates (`fleet-cas.pem`, `word-cas.pem`), the pass of the fleet (`fleet.vgpass`), every stop list as it was signed (`stop-N.json`: the first before the ring, the others at the console), and what the console said (`screen.jsonl`: a line whenever it said something new, and once a minute; and one for each press) |
+| `operator/` | the policy — and in `renew` the next one, `policy-2.json` —, what `failover issue` and `verify` said, every identity, the bundles of the servers' and of the custodians' certificates (`fleet-cas.pem`, `word-cas.pem`), the pass of the fleet (`fleet.vgpass`, and of the next policy `fleet-2.vgpass`), every stop list as it was signed (`stop-N.json`: the first before the ring, the others at the console), and what the console said (`screen.jsonl`: a line whenever it said something new, and once a minute; and one for each press) |
 | `server-N/` | its configuration, identity, arming, log; of each chain it keeps the heartbeats, the seal records and the arming; on machines the model's runtime as pip froze it, and what each training said |
 | `custodian-N/` | its configuration, identity, report, log, its audit log as `acpctl audit query` reads it and what `audit verify` says of it |
 | `moves.txt`, `degraded.txt` | each move (turn, from, to), and each candidate whose copy was made to fall behind |
+| `renewed-after.txt` | (`renew`) the generation server 1 had sealed last when the next policy was signed |
 | `sha256sums.txt` | the sums of every file of the record |
 
 ## On machines of the clouds

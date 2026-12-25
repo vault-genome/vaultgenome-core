@@ -433,8 +433,11 @@ get() { ssh_to "$1" "test -f $HOME_ON/$2 && cat $HOME_ON/$2" > "$3"; }
 start() {
   local m="$1" d="$2" q; shift 2
   q="$(printf '%q ' "$@")"
-  ssh_to "$m" "mkdir -p $HOME_ON/live && systemd-run --unit vg-$d -p WorkingDirectory=$HOME_ON \
-    -p StandardOutput=append:$HOME_ON/live/$d.out -p StandardError=append:$HOME_ON/live/$d.log $q" > /dev/null
+  # What is left of a unit that ended by a failure bars its name.
+  ssh_to "$m" "mkdir -p $HOME_ON/live && { systemctl reset-failed vg-$d.service 2> /dev/null; systemd-run --unit vg-$d -p WorkingDirectory=$HOME_ON \
+    -p StandardOutput=append:$HOME_ON/live/$d.out -p StandardError=append:$HOME_ON/live/$d.log $q; }" > /dev/null
+  # One that is started again is watched from now on.
+  touch "$W/units" && sed -i.was "/^$m@$d /d" "$W/units"
   echo "$m@$d $(date +%s)" >> "$W/units"
 }
 destroy() {

@@ -246,7 +246,7 @@ def name(server):
 def check(record):
     try:
         r = Run(record)
-        for part in (check_watch, check_moves, check_waits, check_worse, check_presses, check_end):
+        for part in (check_watch, check_moves, check_waits, check_worse, check_presses, check_renewed, check_end):
             part(r)
     except FileNotFoundError as e:
         # A record a run left before its end lacks what its end writes: what
@@ -373,6 +373,24 @@ def check_resumed(r, reached, since, after):
     said = {f["state"] for t, f in after if t < running}, {f["state"] for t, f in after if t >= running}
     r.say(said[0] <= {"resuming"} and said[1] == {"running"},
           "%s; server 1's model started again after %.1f s; it said resuming, and after %.1f s running, and nothing else to the end" % (reached, again - since, running - since))
+
+
+def check_renewed(r):
+    """A pass is of one policy: once too few of the custodians go by it, the
+    console says so, and nothing else of the fleet, until the operator opens
+    the pass of the next one."""
+    if r.mode != "renew":
+        return
+    looks = r.said()
+    at = next((i for i, (_, f) in enumerate(looks) if f["policy"] == 2), len(looks))
+    old, new = looks[:at], looks[at:]
+    changed = next((i for i, (_, f) in enumerate(old) if f["state"] == "other_policy"), len(old))
+    r.say({f["policy"] for _, f in old} == {1} and {f["policy"] for _, f in new} == {2} and changed < len(old),
+          "with the pass of serial 1 it said, once the custodians had gone over, that they go by another policy: %.0f s before the pass of serial 2 was opened"
+          % (new[0][0] - old[changed][0] if new and changed < len(old) else -1))
+    running = next((i for i, (_, f) in enumerate(new) if f["state"] == "running"), len(new))
+    r.say({f["state"] for _, f in new[:running]} <= {"asking"} and running < len(new) and new[running][1]["primary"] == 1,
+          "with the pass of serial 2 it had the model running on server 1 after %.1f s" % (new[running][0] - new[0][0] if running < len(new) else -1))
 
 
 def check_end(r):

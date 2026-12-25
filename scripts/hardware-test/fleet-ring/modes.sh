@@ -9,8 +9,8 @@
 # degrade_by, degrade, short_of_memory and mend (ring), foreign_server,
 # stranger_at_victim and foreign_refused (stranger: of server V, whose
 # stranger is server S's machine), cut_off_primary and join_custodians
-# (cut), word_of (replace). Sourced by the run's script after lib.sh; never
-# run alone.
+# (cut), word_of (replace), begin and ready (renew). Sourced by the run's
+# script after lib.sh; never run alone.
 #
 # shellcheck shell=bash
 
@@ -307,3 +307,96 @@ mode_replace() {
   note "the machine of the reserve, in place 3, released its share of the move of turn 0"
 }
 
+# --- renew -----------------------------------------------------------------------------------------------------------
+# The operator's next policy, brought while the model works (ADR 0044, "The operator's next policy"): it goes on with the
+# ring in the turn it is in, and a machine goes over to it by a start of its daemon, one machine after another.
+#
+# over <machine>: the policy stands in the machine's home, its daemon ends, asked, and is started again.
+over() {
+  put "$1" "$OP/policy-2.json" policy.json
+  stop_machine "$1"
+  begin "$1"
+  rm -f "$W/$1/stopped"
+  note "$1 was started again, under the policy of serial 2"
+}
+# goes_by_the_next <machine>: it says that it goes by the policy of serial 2.
+goes_by_the_next() {
+  case "$1" in
+    server-*) said "$1" acp-bootstrap "acp-bootstrap ready: a server of a fleet" "custody~failover policy serial 2" ;;
+    *) said "$1" sagvd "this custodian's word" policy_serial=2 ;;
+  esac
+}
+# sealed_under_the_next: server 1's sentinel sealed a generation of turn 0 under the policy of serial 2, and every
+# custodian holds its share of it, or of a later one.
+sealed_under_the_next() {
+  python3 - "$(outbox 1 0)" <<'PY'
+import glob, json, sys
+try:
+    held = [h.get("held") for h in json.load(open(sys.argv[1] + "/heartbeat.json"))["custody"]["holders"]]
+    records = [json.load(open(p)) for p in glob.glob(sys.argv[1] + "/gen-*.seal.json")]
+except (OSError, ValueError, KeyError, TypeError):
+    sys.exit(1)
+under = [r["generation"] for r in records if (r.get("custody") or {}).get("policy_serial") == 2]
+sys.exit(0 if len(held) == 3 and None not in held and under and min(held) >= min(under) else 1)
+PY
+}
+# spent <custodian> <generation>: under the policy of serial 2 it destroyed the key of a share of a generation up to
+# that one.
+spent() {
+  python3 - "$W/custodian-$1/live/sagvd.log" "$2" <<'PY'
+import json, sys
+for raw in open(sys.argv[1], errors="replace"):
+    try:
+        line = json.loads(raw)
+    except ValueError:
+        continue
+    if line.get("msg") == "this custodian destroyed a key" and line.get("policy_serial") == 2 \
+            and min(line.get("generations") or [1 << 32]) <= int(sys.argv[2]):
+        sys.exit(0)
+sys.exit(1)
+PY
+}
+# started_again: server 1's hand started the model a second time.
+started_again() { [ "$(count "the model starts: the sentinel holds the custodians" "$W/server-1/live/acp-bootstrap.log")" -ge 2 ]; }
+mode_renew() {
+  local i last to
+  step "6.1 the operator's next policy: it goes on with the ring in turn 0, on server 1"
+  for i in 2 3 4 5; do wait_for 120 "server $i to hold a generation of turn 0 whole" whole_at "$i" 1 0; done
+  OP="$OP" BIN="$BIN" bash "$KIT/operator.sh" next "the fleet-ring kit: the next policy of a ring that runs" 0 1
+  last="$(for f in "$(outbox 1 0)"/gen-*.seal.json; do json "$f" 'd["generation"]'; done | sort -n | tail -1)"
+  echo "$last" > "$EVIDENCE/renewed-after.txt"
+  note "the policy of serial 2 is signed; server 1 sealed generation $last of turn 0 last"
+
+  step "6.2 every machine is started again under it: server 2; custodian 1; custodian 2, and at once after it server 1 and custodian 3; servers 3, 4 and 5"
+  over server-2
+  wait_for 60 "server 2 to go by the policy of serial 2" goes_by_the_next server-2
+  over custodian-1
+  wait_for 60 "custodian 1 to go by the policy of serial 2" goes_by_the_next custodian-1
+  # Server 1 holds two custodians' words while the third is away: from the
+  # start of custodian 2 on they are the words of the next policy, and its
+  # own lease ends without them.
+  over custodian-2
+  over server-1
+  over custodian-3
+  for i in custodian-2 server-1 custodian-3; do wait_for 60 "$i to go by the policy of serial 2" goes_by_the_next "$i"; done
+  wait_for 60 "server 1's hand to start the model again" started_again
+  for i in 3 4 5; do
+    over "server-$i"
+    wait_for 60 "server $i to go by the policy of serial 2" goes_by_the_next "server-$i"
+  done
+  open_next
+  on_screen 1
+  nobody_decided || { note "FAILED: a custodian decided a move while the policy was brought"; return 1; }
+  note "every machine goes by the policy of serial 2, server 1 is the primary of turn 0 still, and no custodian decided anything"
+  wait_for 180 "every custodian to hold its share of a generation sealed under the policy of serial 2" sealed_under_the_next
+  for i in $CUSTODIANS; do wait_for 300 "custodian $i to destroy, under the policy of serial 2, a key it took under the one before" spent "$i" "$last"; done
+
+  step "6.3 the primary destroyed: the ring moves under the policy of serial 2, in turn 0"
+  for i in 2 3 4 5; do wait_for 120 "server $i to hold a generation of turn 0 whole" whole_at "$i" 1 0; done
+  destroy server-1
+  wait_for 300 "every custodian to record the move of turn 0" moved_by_all 0 1
+  to="$(moved_by_all 0 1)"
+  echo "0 1 $to" >> "$EVIDENCE/moves.txt"
+  on_screen "$to"
+  wait_for 180 "every custodian to hold its share of a generation server $to sealed in turn 1" held_by_all "$to" 1
+}

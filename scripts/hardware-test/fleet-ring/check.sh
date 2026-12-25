@@ -97,7 +97,8 @@ done
 # Every sentinel of the run holds its custodians' words from the start of
 # the ring to the record — its lease renewed: none halts, not heard, in
 # that time, but the primary the cut mode cuts off from its custodians,
-# which stays cut from its step on. After the record's step the kit stops
+# which stays cut from its step on, and the primary of the renew mode while
+# its custodians are started again. After the record's step the kit stops
 # the custodians to take their logs, and a sentinel that halts then halts
 # as it should. A record a run left before its end has the time of its
 # first failure for the record's.
@@ -119,7 +120,7 @@ def when(stamp):
 marks = {}
 for line in open(R + "/steps.txt"):
     stamp, _, rest = line.rstrip("\n").partition(" ")
-    for mark in ("5. ", "6. ", "7. "):
+    for mark in ("5. ", "6. ", "6.2 ", "6.3 ", "7. "):
         if rest.startswith(mark):
             marks.setdefault(mark, when(stamp))
     if "FAILED" in rest:
@@ -147,8 +148,11 @@ for log in logs:
             continue
         if MODE == "cut" and server == "server-1" and "6. " in marks and t >= marks["6. "]:
             continue
+        if MODE == "renew" and server == "server-1" and "6.2 " in marks and marks["6.2 "] <= t < marks.get("6.3 ", t):
+            continue
         halted.append("%s's at %s" % (server, d["time"][11:19]))
-what = "no sentinel halted, not heard, while the ring ran" + (", but the primary the mode cuts off" if MODE == "cut" else "")
+what = "no sentinel halted, not heard, while the ring ran" + {"cut": ", but the primary the mode cuts off",
+                                                              "renew": ", but the primary, should its custodians be away for longer than the lease"}.get(MODE, "")
 print(("ok   " + what) if not halted else ("FAIL %s: %s" % (what, ", ".join(halted))))
 sys.exit(1 if halted else 0)
 PY
@@ -215,9 +219,9 @@ PY
     holds "under the stop no custodian recorded the move of turn 2 for $((20 * TEMPO)) s" \
       grep -q "for $((20 * TEMPO)) s under the stop no custodian recorded the move of turn 2" "$R/steps.txt"
     ;;
-  stale|split|stranger|stop|cut|lift|replace)
+  stale|split|stranger|stop|cut|lift|replace|renew)
     python3 - "$R" "$MODE" "$TEMPO" <<'PY' || FAILED=1
-import calendar, glob, json, os, re, sys, time
+import base64, calendar, glob, json, os, re, sys, time
 R, mode, tempo = sys.argv[1], sys.argv[2], int(sys.argv[3])
 # A record a run left before its end lacks what its end writes: what of it
 # the record does not hold is said, and the part stops there.
@@ -352,6 +356,56 @@ if mode == "cut":
     for m in the_set:
         ds = decisions(m)
         say(bool(ds) and all(stamp(d["decided_at"]) > halted for d in ds), "%s decided only after server 1's sentinel halted, not heard" % m)
+if mode == "renew":
+    # The operator's next policy: the same machines and the same rule, and
+    # the ring where it was.
+    before, after = (json.load(open("%s/operator/%s.json" % (R, f))) for f in ("policy", "policy-2"))
+    verified = open(R + "/operator/policy-2-verify.txt").read()
+    say(after["serial"] == 2 and "stands" in verified and "goes on in turn 0, on server 1" in verified,
+        "the policy of serial 2 stands, and goes on with the ring in turn 0, on server 1 (failover verify)")
+    say(after["fleet"]["servers"] == before["fleet"]["servers"] and after["custody"] == before["custody"] and after["fleet"].get("rule") == before["fleet"].get("rule"),
+        "it names the same servers and custodians, and the same rule")
+    goes_on = after["fleet"].get("goes_on") or {}
+    asked = [stamp(l.split()[0]) for l in steps.splitlines() if l.split(" ", 1)[1].startswith("6.2 ")][0]
+    lost = [stamp(l.split()[0]) for l in steps.splitlines() if "server-1 destroyed" in l][0]
+    # Each machine by its own word: its policy, and since when.
+    since = {}
+    for s in range(1, 6):
+        ready = [stamp(l["time"]) for l in log("server-%d" % s, "acp-bootstrap") if l.get("msg") == "acp-bootstrap ready: a server of a fleet" and "failover policy serial 2" in l.get("custody", "")]
+        since["server-%d" % s] = ready[0] if ready else None
+    for m in the_set:
+        words = [stamp(l["time"]) for l in log(m, "sagvd") if l.get("msg") == "this custodian's word" and l.get("policy_serial") == 2]
+        since[m] = words[0] if words else None
+    say(None not in since.values() and asked - 5 <= min(since.values()) and max(since.values()) < lost,
+        "every machine went over to it before the primary was lost, each %s s after the first began" % ", ".join("%.0f" % (at - asked) for at in sorted(x for x in since.values() if x is not None)))
+    for m in the_set:
+        inforce = {e["payload"]["policy_serial"]: base64.b64decode(e["payload"]["policy_sha256"]).hex() for e in events(m) if e["kind"] == "POLICY_IN_FORCE"}
+        say(sorted(inforce) == [1, 2] and goes_on == {"policy_serial": 1, "policy_sha256": inforce[1], "turn": 0},
+            "%s has the two in force on its log, one after the other, and the first is the one the ring began under, as the second names it" % m)
+        ds = decisions(m)
+        say(bool(ds) and all(d["policy_serial"] == 2 and stamp(d["decided_at"]) > lost for d in ds) and not decisions(m, decision="declined"),
+            "%s decided nothing until the primary was lost, then under the policy of serial 2" % m)
+    # The model stood while its server was started again, and no longer. A
+    # service manager asks the model's processes with the daemon: those may
+    # have ended when the hand comes to ask, and it says only that the model
+    # stops.
+    hand = [(l["msg"], stamp(l["time"])) for l in log("server-1", "acp-bootstrap")]
+    starts = [at for msg, at in hand if msg.startswith("the model starts: the sentinel holds")]
+    stops = [at for msg, at in hand if msg.startswith("the model stops") and starts and at > starts[0]]
+    say(len(starts) == 2 and bool(stops) and stops[0] < starts[1], "the model stood once, for %.1f s, while server 1 was started again" % (starts[1] - stops[0] if len(starts) == 2 and stops else -1))
+    # One line of generations, in one outbox, across the two policies.
+    outbox = glob.glob(R + "/server-1/chains/*-p1-t0")
+    records = sorted((json.load(open(p)) for d in outbox for p in glob.glob(d + "/gen-*.seal.json")), key=lambda x: x["generation"])
+    line = [(x["generation"], x["custody"]["policy_serial"]) for x in records]
+    follow = all(b["generation"] == a["generation"] + 1 and b.get("parent_bundle_sha256") == a["bundle_sha256"] for a, b in zip(records, records[1:]))
+    say(len(outbox) == 1 and follow and [s for _, s in line] == sorted(s for _, s in line) and {s for _, s in line} == {1, 2},
+        "server 1 sealed turn 0 on in one line, each generation of the one before: %d under serial 1, then %d under serial 2" % (sum(s == 1 for _, s in line), sum(s == 2 for _, s in line)))
+    # What a custodian took under the policy before it spends under this one.
+    for m in the_set:
+        held = {e["payload"]["key_id"]: e["payload"]["policy_serial"] for e in events(m) if e["kind"] == "KEY_SHARE_HELD"}
+        spent = [k for e in events(m) if e["kind"] == "KEY_SHARE_DESTROYED" and e["payload"]["policy_serial"] == 2 for k in e["payload"]["key_ids"]]
+        old = [k for k in spent if held.get(k) == 1]
+        say(bool(old), "%s destroyed under it, by the count, %d of the keys it took under the policy before" % (m, len(old)))
 if mode == "replace":
     say(the_set == ["custodian-1", "custodian-2", "reserve-1"], "the set the replacement left: custodians 1 and 2, the machine of the reserve in place 3: %s" % the_set)
     say(said("reserve-1", "sagvd", "this custodian's share released to the standby", turn=0), "the machine of the reserve released its share of the move")

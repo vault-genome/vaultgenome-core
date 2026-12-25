@@ -90,15 +90,15 @@ at() { echo "$W/$1/$2"; }
 LEADS='import os, sys; os.setpgid(0, 0); os.execvp(sys.argv[1], sys.argv[1:])'
 # start <machine> <daemon> <command> [args...]: the daemon, in the machine's
 # environment and home: its log (stderr) in live/<daemon>.log, what it prints
-# (stdout) in live/<daemon>.out. start_here, alive_here and stop_here are
-# of a machine of this workstation: every one in a dry run, and in every run
-# the operator's.
+# (stdout) in live/<daemon>.out, each after what it said before, should it
+# be started again. start_here, alive_here and stop_here are of a machine of
+# this workstation: every one in a dry run, and in every run the operator's.
 start() { start_here "$@"; }
 start_here() {
   local m="$1" d="$2"; shift 2
   mkdir -p "$W/$m/live" "$W/pids"
   # shellcheck source=/dev/null  # each machine's own environment
-  ( set -a; . "$W/$m/env"; set +a; cd "$W/$m" && exec python3 -c "$LEADS" "$@" ) > "$W/$m/live/$d.out" 2> "$W/$m/live/$d.log" < /dev/null &
+  ( set -a; . "$W/$m/env"; set +a; cd "$W/$m" && exec python3 -c "$LEADS" "$@" ) >> "$W/$m/live/$d.out" 2>> "$W/$m/live/$d.log" < /dev/null &
   echo $! > "$W/pids/$m@$d.pid"
 }
 # processes <machine>: every process of the machine — of the groups its
@@ -169,6 +169,14 @@ open_console() {
   start_here operator vgconsole "$BIN/vgconsole" --data-dir "$OP/console" --no-open "$OP/fleet.vgpass"
   wait_for 30 "the operator's console to answer on this computer" test -s "$OP/console/running.url"
   start_here operator screen python3 "$KIT/screen.py" watch "$OP/console" "$SCREEN"
+}
+# open_next: the operator makes the pass of the policy of serial 2, and opens
+# it at the console that runs: another start of the program gives it the pass
+# and ends.
+open_next() {
+  OP="$OP" BIN="$BIN" bash "$KIT/operator.sh" pass policy-2.json fleet-2.vgpass
+  "$BIN/vgconsole" --data-dir "$OP/console" --no-open "$OP/fleet-2.vgpass" > /dev/null 2>&1 || { note "FAILED: the console did not take the pass of the policy of serial 2"; return 1; }
+  note "the operator opened the pass of the policy of serial 2 at the console"
 }
 # close_console: the operator leaves, a moment after the run's last step: the
 # console asks the machines once a second, and its last word is to be of all

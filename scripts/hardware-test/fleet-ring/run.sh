@@ -13,7 +13,7 @@
 #                                EC2 and Azure, a custodian in each of the three
 #
 # Every mode on machines: ring (the acceptance), stale, split, stranger,
-# stop, cut, lift, replace.
+# stop, cut, lift, replace, renew.
 #
 # VG_GCP_PROJECT names the project; the AWS and Azure command lines are the
 # runner's, signed in. VG_MAX_RUN is the minutes after which each cloud ends
@@ -23,7 +23,7 @@
 set -euo pipefail
 MODE="${1:-}" LAYOUT="${2:-}"
 case "$MODE" in
-  ring | stale | split | stranger | stop | cut | lift | replace) ;;
+  ring | stale | split | stranger | stop | cut | lift | replace | renew) ;;
   *) sed -n '2,/^set -euo/p' "$0" | sed '$d'; exit 2 ;;
 esac
 case "$LAYOUT" in one-cloud | three-clouds) ;; *) sed -n '2,/^set -euo/p' "$0" | sed '$d'; exit 2 ;; esac
@@ -170,7 +170,8 @@ cleanup() {
   if [ ! -e "$W/recorded" ]; then
     for m in $MACHINES; do [ ! -d "$W/$m" ] || { mkdir -p "$EVIDENCE/$m"; cp -R "$W/$m/." "$EVIDENCE/$m/"; }; done
     mkdir -p "$EVIDENCE/operator"
-    for f in policy.json policy-issue.txt policy-verify.txt fleet.txt custodians.txt word-cas.pem fleet-cas.pem anchors.json operator.pem fleet.vgpass; do
+    for f in policy.json policy-issue.txt policy-verify.txt policy-2.json policy-2-issue.txt policy-2-verify.txt fleet.txt custodians.txt \
+      word-cas.pem fleet-cas.pem anchors.json operator.pem fleet.vgpass fleet-2.vgpass; do
       [ ! -f "$OP/$f" ] || cp "$OP/$f" "$EVIDENCE/operator/"
     done
     cp "$OP"/identity-*.json "$OP"/stop-*.json "$EVIDENCE/operator/" 2> /dev/null
@@ -328,18 +329,23 @@ for m in $MACHINES; do
   wait_for 60 "the mirror to hold $m's records" test -f "$W/$m/units.txt" || { tail -3 "$W/mirror-$m.err" 2> /dev/null; exit 1; }
 done
 ready() { ssh_to "$1" "curl -sf http://127.0.0.1:8080/readyz > /dev/null"; }
+# begin <machine>: the daemon of a machine of the ring, on what its home holds.
+begin() {
+  case "$1" in
+    server-*) start "$1" acp-bootstrap "$BIN_ON/acp-bootstrap" -config "$HOME_ON/config.json" ;;
+    *) start "$1" sagvd "$BIN_ON/sagvd" failover -config "$HOME_ON/sagvd.json" -policy "$HOME_ON/policy.json" -poll 1s -report "$HOME_ON/report.json" ;;
+  esac
+}
 for i in $SERVERS; do
   case " $IDLE " in *" $i "*) note "server $i is provisioned and named by the policy, and not started"; continue ;; esac
-  start "server-$i" acp-bootstrap "$BIN_ON/acp-bootstrap" -config "$HOME_ON/config.json"
+  begin "server-$i"
   wait_for 120 "server $i to say it is ready" ready "server-$i"
 done
 # cut: what cuts a listener off is the machine's own packet filter.
 if [ "$MODE" = cut ]; then
   for m in server-1 $(holders); do ssh_to "$m" "command -v iptables > /dev/null" || { note "FAILED: $m has no iptables, which cut cuts its listener with"; exit 1; }; done
 fi
-for m in $(holders); do
-  start "$m" sagvd "$BIN_ON/sagvd" failover -config "$HOME_ON/sagvd.json" -policy "$HOME_ON/policy.json" -poll 1s -report "$HOME_ON/report.json"
-done
+for m in $(holders); do begin "$m"; done
 open_console
 wait_for 300 "every custodian to hold its share of a generation server 1 sealed in turn 0" held_by_all 1 0
 on_screen 1
@@ -431,8 +437,8 @@ echo "$TEMPO" > "$EVIDENCE/tempo.txt"
 # --- 7. the record --------------------------------------------------------------------------------------------------
 step "7. the record: the operator's, each machine's public records and logs; the custodians' logs once they are stopped"
 close_console
-cp "$OP"/policy.json "$OP"/policy-issue.txt "$OP"/policy-verify.txt "$OP"/fleet.txt "$OP"/custodians.txt "$OP"/identity-*.json "$OP"/stop-*.json \
-  "$OP/word-cas.pem" "$OP/fleet-cas.pem" "$OP/anchors.json" "$OP/fleet.vgpass" "$EVIDENCE/operator/"
+cp "$OP"/policy*.json "$OP"/policy*.txt "$OP"/fleet.txt "$OP"/custodians.txt "$OP"/identity-*.json "$OP"/stop-*.json \
+  "$OP/word-cas.pem" "$OP/fleet-cas.pem" "$OP/anchors.json" "$OP"/fleet*.vgpass "$EVIDENCE/operator/"
 for m in $(holders); do mkdir -p "$EVIDENCE/$m"; cp "$W/$m/report.json" "$EVIDENCE/$m/" 2> /dev/null || true; done
 for m in $(holders); do stop_machine "$m"; done
 echo "$SET" > "$EVIDENCE/set.txt"
