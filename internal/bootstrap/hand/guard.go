@@ -63,12 +63,17 @@ type end struct {
 // goes with that thread (guarded).
 func init() {
 	if len(os.Args) > 3 && os.Args[0] == guardName {
-		guards(os.Args[1], &exec.Cmd{Path: os.Args[2], Args: os.Args[3:], Stdout: os.Stdout, Stderr: os.Stderr, SysProcAttr: guarded()})
+		guards()
+		// At once: what a program built to look for races does at its end is not
+		// its guards' to do.
+		syscall.Exit(0)
 	}
 }
 
-// guards runs the command as its guard, and does not return.
-func guards(silence string, command *exec.Cmd) {
+// guards is a guard's whole work: it runs the command it was started with, and
+// returns once nothing of that is left.
+func guards() {
+	silence, command := os.Args[1], &exec.Cmd{Path: os.Args[2], Args: os.Args[3:], Stdout: os.Stdout, Stderr: os.Stderr, SysProcAttr: guarded()}
 	// Asked to stop, as a service manager asks every process of the service,
 	// a guard stays. The signals are taken, and not ignored: the command would
 	// be started ignoring them.
@@ -88,9 +93,6 @@ func guards(silence string, command *exec.Cmd) {
 		_ = hand.Encode(word{PID: command.Process.Pid})
 		_ = hand.Encode(word{Ended: watches(command.Process.Pid, limit)})
 	}
-	// At once: what a program built to look for races, or to count what tests
-	// cover, does at its end is not its guards' to do.
-	syscall.Exit(0)
 }
 
 // watches is the guard's watch over the command's process, pid, until nothing

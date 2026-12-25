@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -17,9 +18,28 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 )
 
+// A guard is this program run once more, and leaves before anything counts what
+// it ran. Where the run counts what the tests cover, a guard is one from
+// TestMain, not from the package's init, and leaves as a program does: go test
+// (GOCOVERDIR is its own) then counts what the guards ran with the rest.
+const countedGuard = guardName + ", counted"
+
+var _ = func() bool {
+	if os.Args[0] != guardName || os.Getenv("GOCOVERDIR") == "" {
+		return false
+	}
+	runtime.LockOSThread() // TestMain runs on the program's first thread too
+	os.Args[0] = countedGuard
+	return true
+}()
+
 // TestMain runs the tests, or, in a process a test started as one, the daemon
 // whose end the test is about (rig.daemon).
 func TestMain(m *testing.M) {
+	if os.Args[0] == countedGuard {
+		guards()
+		os.Exit(0)
+	}
 	if mark := os.Getenv("HAND_TEST_DAEMON"); mark != "" {
 		s := &testSentinel{over: make(chan struct{})}
 		s.words.Store(2)
