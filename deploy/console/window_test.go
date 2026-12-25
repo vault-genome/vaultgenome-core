@@ -64,9 +64,9 @@ func gone(t *testing.T, home string) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
-	go func() {
-		_ = http.Serve(ln, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { _ = ln.Close() }))
-	}()
+	said := http.NewServeMux()
+	said.HandleFunc("GET /api/ping", func(http.ResponseWriter, *http.Request) { _ = ln.Close() })
+	go func() { _ = http.Serve(ln, said) }()
 	require.NoError(t, os.WriteFile(filepath.Join(home, "running.url"), []byte("http://"+ln.Addr().String()+"/#t=gone"), 0o600))
 }
 
