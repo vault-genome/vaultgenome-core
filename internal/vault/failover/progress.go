@@ -57,6 +57,10 @@ type Progress struct {
 	// confirmed, and Continued and Followed are never set: a continuation
 	// ends the turn (Ring.Moves). Nil under a policy that names one standby.
 	Ring *Ring
+	// RestoredIn is, with Released under a policy that names a fleet, the TEE
+	// that restore was done in: the one its receipt was signed by, as the
+	// record of the restore names it.
+	RestoredIn RestoredIn
 	// Bound, under a policy that names a fleet, is the decision of the turn
 	// the ring is in that binds this custodian still, though it is closed
 	// (ADR 0044, decision 5): a share was released under it, it was closed
@@ -65,6 +69,13 @@ type Progress struct {
 	// custodian decides nothing in the turn, and so releases nothing more
 	// for it. Nil when no decision binds so.
 	Bound *BoundDecision
+}
+
+// RestoredIn is the TEE of a fleet server a restore was confirmed on, by its
+// kind and what it attested. Nothing, where the record names nothing.
+type RestoredIn struct {
+	Kind        tee.Provider
+	Measurement []byte
 }
 
 // BoundDecision is a closed decision that binds its custodian still
@@ -151,6 +162,11 @@ type notCompletedPayload struct {
 	// move the stop came in the middle of, or one whose server did not go
 	// on under it. The turn is not spent.
 	StopSerial uint64 `json:"stop_serial,omitempty"`
+	// ServerFault, under a policy that names a fleet, is what the move came
+	// to on the server it went to, where it came to nothing by that server's
+	// doing: the custodian leaves the server out for as long as a decision
+	// lives (ADR 0044, decision 5).
+	ServerFault ServerFault `json:"server_fault,omitempty"`
 }
 
 // policyInForcePayload is the JSON payload of a KindPolicyInForce audit

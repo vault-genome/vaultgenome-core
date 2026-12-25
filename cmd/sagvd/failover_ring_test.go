@@ -345,8 +345,16 @@ func TestFailoverRun_WhenAnAlarmItDeclinedIsDecidedAnew(t *testing.T) {
 	require.False(t, over(), "under the stop, a day later")
 	unreadable()
 	require.False(t, over(), "the list cannot be read")
+	list(stopped, true)
+	require.False(t, over())
 	next(false)
 	require.True(t, over(), "lifted")
+	stopped = next(true)
+	now.SetNow(at)
+	over = r.over(failover.DecisionReport{DecidedAt: at, StopSerial: stopped, BoundUntil: at.Add(time.Minute)}, stopped)
+	now.Step(time.Hour)
+	require.False(t, over(), "under the stop, the decision that bound it run out")
+	next(false)
 
 	now.SetNow(at)
 	over = r.over(failover.DecisionReport{DecidedAt: at, BoundUntil: at.Add(15 * time.Minute)}, serial)
@@ -369,6 +377,120 @@ func TestFailoverRun_WhenAnAlarmItDeclinedIsDecidedAnew(t *testing.T) {
 	require.False(t, over(), "no server is in its order")
 	next(false)
 	require.True(t, over(), "another list, and no server in its order")
+
+	// Its order is looked at as often as its board asks the fleet, from the
+	// time it was declined on, and not at every poll.
+	var looked atomic.Int32
+	kc := host.keeperConfig()
+	board, err := failover.NewBoard(failover.BoardConfig{
+		Ask: failover.StatementAsk{Policy: pol, Asker: sentinel.Asker{Custodian: string(mat.AuthoritySigningKeyID), Index: 2}, Key: kc.SigningKey, Sign: kc.Sign,
+			Anchors: host.ring.anchors, Via: host.ring.transport, Clock: clock, Set: host.inForceSet},
+		Fleet: host.fleetCopy, Stop: failover.StopList(host.stops), Boards: failover.HTTPCarrier{Client: http.DefaultClient}, Every: host.ring.every, Logger: slog.New(slog.DiscardHandler),
+		Events: func() ([]audit_event.AuditEvent, error) { looked.Add(1); return host.readLog() },
+	})
+	require.NoError(t, err)
+	host.ring.mu.Lock()
+	host.ring.board = board
+	host.ring.mu.Unlock()
+	now.SetNow(at)
+	over = r.over(failover.DecisionReport{DecidedAt: at}, serial)
+	now.Step(host.ring.every - time.Nanosecond)
+	require.False(t, over())
+	require.Zero(t, looked.Load(), "looked at before its board asked the fleet again")
+	now.Step(time.Nanosecond)
+	require.False(t, over())
+	once := looked.Load()
+	require.NotZero(t, once)
+	require.False(t, over())
+	require.Equal(t, once, looked.Load(), "looked at twice between two askings of its board")
+	now.Step(host.ring.every)
+	require.False(t, over())
+	require.Greater(t, looked.Load(), once)
+}
+
+// An alarm that stands, and that no move can be decided on, is on the
+// custodian's log once for each thing it was declined for, however long it
+// watches: with no server to go to, under the operator's stop, and with no
+// server again once the stop is lifted. The watch of the turn is one through
+// it all: made anew, it would count the silence from the start.
+func TestFailoverRun_AnAlarmThatStandsIsDeclinedOnceForEachThing(t *testing.T) {
+	f := newFailoverFixture(t)
+	f.asCustodianHost(t)
+	fleet := fleettest.NewRing(t, failover.MinFleetServers, func(p *failover.Policy) {
+		for i := range p.Fleet.Servers {
+			p.Fleet.Servers[i].Endpoint = fmt.Sprintf("http://127.0.0.1:%d", i+1) // nobody is there
+		}
+	})
+	_, pol := f.ringPolicy(t, "failover-fleet-silent.json", f.mine(t, 2), func(p *failover.Policy) {
+		p.Fleet = fleet.Policy.Fleet
+		p.Fleet.Rule = failover.Rule{FreshSeconds: 1, LeaseSeconds: 1, AnswerSeconds: 1}
+		p.Triggers = failover.Triggers{HeartbeatTimeoutSeconds: 2}
+	})
+	fleet.Policy = pol // the one the primary's heartbeat names
+	clock := shared_time.NewSystemClock()
+	mat, err := LoadMaterials(f.cfg, clock)
+	require.NoError(t, err)
+	defer func() { mat.Store.Zeroize(); _ = mat.Close() }()
+	require.NoError(t, mat.holdCrossCloud(f.cfg, clock))
+	keys, err := openCustodianKeys(f.cfg, mat, pol)
+	require.NoError(t, err)
+	const poll = 50 * time.Millisecond
+	logger := slog.New(slog.DiscardHandler)
+	host, err := startRing(context.Background(), f.cfg, clock, mat, pol, keys, false, poll, logger)
+	require.NoError(t, err)
+	defer host.Close()
+	require.NoError(t, os.WriteFile(filepath.Join(host.fleetCopy(1, 0), sentinel.HeartbeatFile), fleet.Heartbeat(1, 0, 1, time.Now()), 0o600))
+
+	r := &failoverRun{cfg: f.cfg, pol: pol, clock: clock, mat: mat, logger: logger, poll: poll, reportPath: filepath.Join(f.dir, "report.json"),
+		custodianKeys: &keys, lastWord: lastWordDir(f.cfg), host: host}
+	ctx, cancel := context.WithCancel(context.Background())
+	ended := make(chan error, 1)
+	go func() { _, err := r.turns(ctx, host); ended <- err }()
+	defer func() { cancel(); require.NoError(t, <-ended) }()
+
+	type declined struct {
+		Decision   string `json:"decision"`
+		StopSerial uint64 `json:"stop_serial"`
+	}
+	var said []declined // as the log had them when it was last read
+	reads := func() int {
+		events, err := host.readLog()
+		if err != nil {
+			require.ErrorIs(t, err, errLogTaken)
+			return len(said)
+		}
+		said = nil
+		for _, e := range events {
+			if e.Kind == audit_event.KindFailoverDecided {
+				var d declined
+				require.NoError(t, json.Unmarshal(e.Payload, &d))
+				said = append(said, d)
+			}
+		}
+		return len(said)
+	}
+	in, err := host.stops()
+	require.NoError(t, err)
+	lists := []revocation.List{{}, {Serial: in.Serial + 1, StopAll: true}, {Serial: in.Serial + 2}}
+	var watch *failover.Watcher
+	for n, list := range lists {
+		if n > 0 {
+			writeStopList(t, f.cfg.CrossCloud.OperatorStop.ListPath, f.operator, list)
+		}
+		require.Eventually(t, func() bool { return reads() > n }, 20*time.Second, poll, "the alarm, under the list %+v", list)
+		for until := time.Now().Add(time.Second); time.Now().Before(until); time.Sleep(poll) {
+			require.Equal(t, n+1, reads(), "the alarm stands under the list %+v", list)
+		}
+		want := declined{Decision: failover.DecisionDeclined}
+		if list.StopAll {
+			want.StopSerial = list.Serial
+		}
+		require.Equal(t, want, said[n])
+		if n == 0 {
+			watch = host.ring.watch.Load()
+		}
+		require.Same(t, watch, host.ring.watch.Load(), "the watch of the turn, under the list %+v", list)
+	}
 }
 
 // While the move of its decision is under way a custodian asks the server

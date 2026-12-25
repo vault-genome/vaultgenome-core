@@ -29,6 +29,7 @@ type boardRig struct {
 	chain  []sentinel.SealRecord
 	stop   revocation.List
 	fallen map[uint32]bool
+	undone map[uint32]string // what a move came to on a server
 }
 
 const sealedOn = "AMD EPYC 7B13"
@@ -45,7 +46,7 @@ func newBoardRig(t *testing.T, rule func(*Rule)) *boardRig {
 	_, op := operatorKey(t)
 	signed, err := Sign(p, op)
 	must(t, err)
-	r := &boardRig{t: t, pol: signed, now: t0.Add(time.Hour), fallen: map[uint32]bool{}}
+	r := &boardRig{t: t, pol: signed, now: t0.Add(time.Hour), fallen: map[uint32]bool{}, undone: map[uint32]string{}}
 	// Six generations, the newest ten seconds old: sealed 300, 200, 130,
 	// 30, 11.5 and 10 seconds ago.
 	for g, ago := range []time.Duration{300 * time.Second, 200 * time.Second, 130 * time.Second, 30 * time.Second, 11500 * time.Millisecond, 10 * time.Second} {
@@ -68,8 +69,9 @@ func (r *boardRig) own() BoardOwn {
 			}
 			return r.chain[g], true
 		},
-		Stop:        func() (revocation.List, error) { return r.stop, nil },
-		Compromised: func(server uint32) bool { return r.fallen[server] }}
+		Stop:          func() (revocation.List, error) { return r.stop, nil },
+		Compromised:   func(server uint32) bool { return r.fallen[server] },
+		CameToNothing: func(server uint32) string { return r.undone[server] }}
 }
 
 // says is the statement of a server as the custodian verified it five
@@ -273,6 +275,14 @@ func TestBoardLine_TheFilterAServerDidNotPass(t *testing.T) {
 		"in the primary's place, and revoked": {r, 4, func(r *boardRig) *AskedStatement { return r.says(4, 5) }, func(_ *boardRig, o *BoardOwn) {
 			o.Stop = func() (revocation.List, error) { return revocation.List{Serial: 9, StopAll: true}, nil }
 		}, FilterPlace, "where the primary of the turn stands"},
+		// A move came to nothing on it: last, after what is wrong with it now.
+		"a move came to nothing on it": {r, 2, func(r *boardRig) *AskedStatement { return r.says(2, 5) }, func(_ *boardRig, o *BoardOwn) {
+			o.CameToNothing = func(server uint32) string { return map[uint32]string{2: "its restore failed"}[server] }
+		}, FilterMove, "its restore failed"},
+		"revoked, and a move came to nothing on it": {r, 2, func(r *boardRig) *AskedStatement { return r.says(2, 5) }, func(_ *boardRig, o *BoardOwn) {
+			o.Stop = func() (revocation.List, error) { return revocation.List{Serial: 9, StopAll: true}, nil }
+			o.CameToNothing = func(uint32) string { return "its restore failed" }
+		}, FilterStop, "operator stop in force"},
 	} {
 		own := tc.rig.own()
 		if tc.own != nil {
@@ -370,6 +380,7 @@ func TestBoardLine_Refusals(t *testing.T) {
 		"no records of its own":                       {r.pol, 2, nil, func(o *BoardOwn) { o.Record = nil }, "is counted by the custodian's clock"},
 		"no stop list":                                {r.pol, 2, nil, func(o *BoardOwn) { o.Stop = nil }, "is counted by the custodian's clock"},
 		"no log":                                      {r.pol, 2, nil, func(o *BoardOwn) { o.Compromised = nil }, "is counted by the custodian's clock"},
+		"no moves of the ring":                        {r.pol, 2, nil, func(o *BoardOwn) { o.CameToNothing = nil }, "is counted by the custodian's clock"},
 		"another server's statement":                  {r.pol, 2, r.says(3, 5), nil, "the statement given for fleet server 2 under policy serial 7 is of server 3 under serial 7"},
 		"a statement of another serial":               {r.pol, 2, func() *AskedStatement { a := r.says(2, 5); a.Statement.PolicySerial = 8; return a }(), nil, "is of server 2 under serial 8"},
 		"a statement of another policy of the serial": {r.pol, 2, other.says(2, 5), nil, "the statement given for fleet server 2 under policy serial 7"},

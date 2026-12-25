@@ -149,6 +149,16 @@ decision is closed as not completed, the stop's serial in the record, and
 the turn is not spent. After the lift the trigger, if it still stands, is
 decided anew.
 
+A stop that comes after a custodian confirmed the restore, and before the
+server went on, finds nothing left to release. The custodian takes its
+word back from that server's sentinel and leaves the decision open: lifted
+within the decision's life, it gives the word again, and the server goes
+on with what it restored. Closed at the stop, the decision would keep the
+turn from being decided anew until that life has run out all the same, for
+the server holds the share released under it. Not lifted by then, it is
+closed at its end. A custodian started again under the stop closes such a
+decision when it finds it on its log.
+
 **What a decision's end leaves on its server**, under the stop or without
 it. A key comes to a server under the decisions of the custodians whose
 shares gave it, and the last of them to end is the end of the restore:
@@ -173,7 +183,24 @@ stood. So:
   restore ends with its decisions;
 - a server whose sentinel went on tells of the restore it went on from, in
   the turn after and in later ones, so that a custodian that has not seen
-  it go on yet takes it for what it is.
+  it go on yet takes it for what it is;
+- a server whose hand can take the turn nowhere — its sentinel could not
+  be made, ended with an error or reported a compromise before it sealed
+  a generation — does not wait for the end of the decisions: it closes the
+  restore, and signs that it failed. After a compromise its outbox stays,
+  with the report, and the server stays halted.
+
+**A server withdrawn in the middle of the move to it.** A list may revoke
+the measurement of the server a move goes to, and not the primary's. Then
+a custodian confirms no restore there, and gives that server's sentinel
+no word; one it gave is taken back. It does not leave it to the server to
+obey the list: a sentinel that held the words of as many custodians as
+give a key back, and the list with them, would seal the state once before
+it halts (decision 3), and that generation would make it the primary of
+the turn after — stopped, and with no move decided while the list is in
+force. The decision is closed once the server has given the share up, or
+when its life has run out; the turn is decided anew, and the list leaves
+the server out (ADR 0044, decision 4).
 
 ### 8. What a person sees
 

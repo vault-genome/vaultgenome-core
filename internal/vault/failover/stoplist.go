@@ -69,8 +69,27 @@ func ringStopIn(p Policy, list revocation.List, primary uint32, turn uint64, mea
 	if !list.StopAll {
 		why = fmt.Sprintf("it revokes the measurement fleet server %d attests, the primary of turn %d", primary, turn)
 	}
-	if list.Reason != "" {
-		why += ": " + list.Reason
+	return ringStop{stops: true, why: why + reasonOf(list), list: list}, nil
+}
+
+// withdrawn says why the operator's stop list lets the move of a turn not go
+// on at the fleet server it goes to: the list revokes what that server's TEE
+// attested, when a share was released to it or when it restored. Such a list
+// is not in force for the ring — its primary is another server —, and the
+// turn is still to be moved: to a server the list does not revoke. Empty
+// where it does not.
+func withdrawn(list revocation.List, server uint32, turn uint64, in RestoredIn) string {
+	if denied, _ := list.Denies(in.Kind, in.Measurement); !denied {
+		return ""
 	}
-	return ringStop{stops: true, why: why, list: list}, nil
+	return fmt.Sprintf("it revokes the measurement fleet server %d attests, which the move of turn %d goes to", server, turn) + reasonOf(list)
+}
+
+// reasonOf is the reason the operator gave for a list, as it follows what
+// the list does; empty where none was given.
+func reasonOf(list revocation.List) string {
+	if list.Reason == "" {
+		return ""
+	}
+	return ": " + list.Reason
 }

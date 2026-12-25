@@ -252,12 +252,16 @@ the filter:
 4. its `place` is not the primary's;
 5. the stop list does not revoke it;
 6. it is not the primary of the turn, and its sentinel has not reported a
-   compromise under this serial.
+   compromise under this serial;
+7. no move of this custodian's went to it and came to nothing by its doing
+   (decision 5) less than a decision's life ago, as the custodian's own
+   log records it.
 
 Who a server is comes before what it says: the primary of the turn, and
 a server whose sentinel reported, are named so whatever their statements
-say. A custodian that cannot read the stop list passes no server, and
-neither does one whose list stops everything.
+say. The last filter is counted last, and is named where a server passes
+every other. A custodian that cannot read the stop list passes no
+server, and neither does one whose list stops everything.
 
 **The score** of a server that passes is 1 to 100, in whole numbers:
 freshness of its copy, the time its answer took, what it has above what
@@ -360,6 +364,46 @@ key as the policy names it, under this policy, said to this custodian,
 and names that custodian's share of the turn under that decision. A
 custodian whom a closed decision binds so declines an alarm, on its
 record, until that life has run out.
+
+**A move that comes to nothing on its server.** A restore can fail on the
+server a turn went to and nowhere else: the bundle does not open there,
+its gate cannot be run, its disk is full. The turn does not wait such a
+server's decision out, and does not go to it again and again.
+
+The server lets go. A restore that did not come to the least verdict of
+its gate the policy releases on, one its hand could not go on from (ADR
+0045, decision 7), or one that could not be done, is signed under its TEE
+as a restore that failed. The key is erased with it, and the shares it
+was assembled from are no more than shares the server was given: asked by
+their custodian, it gives them up.
+
+The custodian leaves. What the server's TEE signed ends the move there at
+once: that its restore failed; that what it restored is not what the
+custodian released its share for; that the machine is one the policy
+releases nothing to, or one the operator's list revoked since. What
+nobody signed ends nothing by what it says. A server that does not
+answer, does not prove itself or takes no share is waited for as long as
+what a server says of itself stands, `fresh_seconds`, and left when it
+took none in all that time: whoever stands on the way to it can bring
+that about, and no more than that, as by cutting the line. Where the
+custodian released nothing under its decision, nothing binds it to the
+server. Where it did, the server is asked to give the share up as above,
+and without its statement the decision stays where it went until its life
+has run out.
+
+The record that closes the decision names what the move came to there
+(`server_fault`): what the server signed, or what was found by time alone
+— it took no share, it had the key and no restore was confirmed, it did
+not go on from the one that was. The turn is decided anew at once, on the
+alarm that stands, and that server is left out of the custodian's order
+for as long as a decision lives (decision 4). After that it may be chosen
+again: a fleet whose every server failed once is not left without one to
+try. Nothing the operator brought about is put down to a server: no
+record names a fault under the operator's stop, nor one found by time
+alone where the list in force was issued since the decision was taken.
+
+A generation that restores on no server is left to the operator. No
+custodian steps back to an older one of its own accord.
 
 **An alarm declined.** A trigger is declined under the operator's stop
 (ADR 0045, decision 3), while a closed decision binds the custodian, and

@@ -21,6 +21,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/contentdir"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/validation/equivalence"
@@ -40,6 +41,7 @@ import (
 func (r *ring) handsOn(cfg *fleet.Config, server, on uint32, site *ringSite) {
 	cfg.Role, cfg.Hand = nil, r.handOf(server, on)
 	cfg.Gate = &restorer.GateConfig{Command: door(r.t, 1.5, -2), Tolerance: equivalence.Tolerance{Atol: 1e-2, Rtol: 1e-3}, Timeout: 30 * time.Second, Required: true}
+	cfg.RequireGate = receipt.GateEquivalent
 	cfg.Every, cfg.Logger = 20*time.Millisecond, slog.New(slog.NewTextHandler(&site.log, nil))
 }
 

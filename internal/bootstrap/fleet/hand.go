@@ -75,17 +75,15 @@ func (h *Hand) check() error {
 	return nil
 }
 
-// handRun is the hand of one turn: running until done is closed. moved,
-// set before done is closed, says that its sentinel ended because the ring
-// moved on; closed, set under the server's lock, that the restore it ran
-// on was closed because its move did not go on (closeNotGoneOn).
+// handRun is the hand of one turn: running until done is closed. moved and
+// why, set before done is closed, say that its sentinel ended because the
+// ring moved on, and what ended it.
 type handRun struct {
-	turn     uint64
 	sentinel HandSentinel
 	stop     context.CancelFunc
 	done     chan struct{}
 	moved    bool
-	closed   bool
+	why      string
 }
 
 func (r *handRun) running() bool {
@@ -97,32 +95,79 @@ func (r *handRun) running() bool {
 	}
 }
 
+// handTry is the hand of a turn as this run of the server tried it: it ran,
+// or it could not be made, for the reason why. key names the restore it
+// goes on from; it is empty for turn 0 on the server the ring starts on.
+type handTry struct {
+	turn uint64
+	key  string
+	run  *handRun // nil when it could not be made
+	why  string
+	// closed, set under the server's lock, says that the restore it was to
+	// go on from is closed (closeOne): the server stands by, and the turn's
+	// hand is tried again when its move comes here again. reported, set with
+	// it, says that its sentinel had reported a compromise.
+	closed, reported bool
+}
+
+// running reports whether t is a hand that runs.
+func (t *handTry) running() bool { return t != nil && t.run != nil && t.run.running() }
+
+// end ends t when it runs, and waits for that.
+func (t *handTry) end() {
+	if t != nil && t.run != nil {
+		t.run.stop()
+		<-t.run.done
+	}
+}
+
+// nowhere is why t can take its turn nowhere: it could not be made, or it
+// ended. Empty while it runs; once its restore is closed; and where the
+// ring moved on, which says nothing of this server.
+func (t *handTry) nowhere() string {
+	switch {
+	case t == nil || t.closed || t.running():
+		return ""
+	case t.run == nil:
+		return t.why
+	case t.run.moved:
+		return ""
+	}
+	return t.run.why
+}
+
+// lastTry is the hand of the latest turn this run of the server tried one
+// of; nil before the first.
+func (s *Server) lastTry() *handTry {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.tried
+}
+
 // tend runs the hand of the turn this server is in, when it is not
 // running: the turn after its latest restore whose gate passed, or turn 0
 // on the server the ring starts on. A turn's hand is tried once in a run
 // of the server: one whose sentinel ended, or could not be made, is not
-// tried again — nor its genome copied again — until the server is
-// started again. The hand of an earlier turn is stopped when a later
-// turn's move came here; and a turn the view shows another server went on
-// in, or a later one, is not run. While a hand runs, the view showing that
-// has its sentinel stand down: the ring moved on (ADR 0045, decision 6). A
-// turn that goes on from a restore has its sentinel deal to the set of
-// custodians in force as this server held it at that move (lineageInto).
+// tried again — nor its genome copied again — until the server is started
+// again; and where its sentinel sealed nothing, the restore it was to go on
+// from is closed (closeNotGoneOn), and the hand is tried again when the
+// move comes here again. The hand of an earlier turn is stopped when a
+// later turn's move came here; and a turn the view shows another server
+// went on in, or a later one, is not run. While a hand runs, the view
+// showing that has its sentinel stand down: the ring moved on (ADR 0045,
+// decision 6).
 func (s *Server) tend() error {
-	h := s.cfg.Hand
 	turn, from, ok, err := s.handTurn()
 	if err != nil || !ok {
 		return err
 	}
-	s.mu.Lock()
-	run, tried := s.run, s.tried
-	s.mu.Unlock()
+	last := s.lastTry()
 	shown, primary := s.cfg.View()
 	movedOn := func(t uint64) bool { return shown > t || (shown == t && primary != s.cfg.Index) }
-	if run != nil && run.running() && movedOn(run.turn) {
-		run.sentinel.StandDown(sentinel.RingPlace{Turn: shown, Server: primary})
+	if last.running() && movedOn(last.turn) {
+		last.run.sentinel.StandDown(sentinel.RingPlace{Turn: shown, Server: primary})
 	}
-	if tried > turn {
+	if last != nil && (last.turn > turn || (last.turn == turn && !last.closed)) {
 		return nil
 	}
 	if movedOn(turn) {
@@ -133,20 +178,39 @@ func (s *Server) tend() error {
 		}
 		return nil
 	}
-	if run != nil {
-		s.cfg.Logger.Info("a later turn's move came here: the hand of the turn before stops", slog.Uint64("turn", run.turn), slog.Uint64("next", turn))
-		run.stop()
-		<-run.done
+	if last.running() {
+		s.cfg.Logger.Info("a later turn's move came here: the hand of the turn before stops", slog.Uint64("turn", last.turn), slog.Uint64("next", turn))
+		last.end()
+	}
+	try := &handTry{turn: turn}
+	if from != nil {
+		try.key = from.KeyID
+	}
+	sn, err := s.sentinelOf(turn, from)
+	if err != nil {
+		// What went wrong is this server's log's, with its paths; the reason
+		// is told to the custodians (closeOne).
+		try.why = "it could not be made"
+	} else {
+		try.run = s.runHand(turn, sn, from != nil)
 	}
 	s.mu.Lock()
-	s.tried = turn + 1
+	s.tried = try
 	s.mu.Unlock()
+	return err
+}
+
+// sentinelOf makes the sentinel of a turn: on the chain its outbox holds,
+// or, before it sealed there, going on from the restore from — the genome
+// restored put in the model's place, and the sentinel dealing to the set of
+// custodians in force as this server held it at that move (lineageInto).
+func (s *Server) sentinelOf(turn uint64, from *restorer.RingRestore) (HandSentinel, error) {
 	outbox := s.cfg.ChainDir(s.cfg.Index, turn)
 	var parent *bundle.Identity
 	if from != nil {
 		sealed, err := s.sealedIn(outbox)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if !sealed {
 			// The sentinel of the turn was made here once it armed there;
@@ -155,40 +219,45 @@ func (s *Server) tend() error {
 			// not a turn it ran.
 			if _, err := os.Stat(filepath.Join(outbox, sentinel.ArmingFile)); errors.Is(err, fs.ErrNotExist) {
 				if err := s.putModel(*from); err != nil {
-					return err
+					return nil, err
 				}
 			} else if err != nil {
-				return fmt.Errorf("fleet: %w", err)
+				return nil, fmt.Errorf("fleet: %w", err)
 			}
 			p, chain, err := s.restoredBundle(*from)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			parent = &p
 			if err := s.lineageInto(outbox, chain, turn); err != nil {
-				return err
+				return nil, err
 			}
 		}
 	}
-	sn, err := h.Sentinel(turn, outbox, parent)
+	sn, err := s.cfg.Hand.Sentinel(turn, outbox, parent)
 	if err != nil {
-		return fmt.Errorf("fleet: the sentinel of turn %d: %w", turn, err)
+		return nil, fmt.Errorf("fleet: the sentinel of turn %d: %w", turn, err)
 	}
+	return sn, nil
+}
+
+// runHand runs the hand of a turn on its sentinel; restored says that it
+// goes on from a restore.
+func (s *Server) runHand(turn uint64, sn HandSentinel, restored bool) *handRun {
+	h := s.cfg.Hand
 	ctx, cancel := context.WithCancel(context.Background())
-	r := &handRun{turn: turn, sentinel: sn, stop: cancel, done: make(chan struct{})}
-	s.mu.Lock()
-	s.run = r
-	s.mu.Unlock()
-	s.cfg.Logger.Info("the ring's hand runs the turn", slog.Uint64("turn", turn), slog.String("outbox", outbox), slog.Bool("goes_on_from_a_restore", parent != nil))
+	r := &handRun{sentinel: sn, stop: cancel, done: make(chan struct{})}
+	s.cfg.Logger.Info("the ring's hand runs the turn", slog.Uint64("turn", turn), slog.String("outbox", s.cfg.ChainDir(s.cfg.Index, turn)), slog.Bool("goes_on_from_a_restore", restored))
 	go func() {
 		defer close(r.done)
 		rep, err := hand.Run(ctx, hand.Config{Sentinel: sn, Words: s.cfg.Threshold, Train: h.Train, Answer: h.Answer,
 			Grace: h.Grace, Deaf: h.Deaf, Every: h.Every, Clock: s.cfg.Clock.Now, Log: s.cfg.Logger, Out: h.Out})
 		if err != nil {
+			r.why = "it did not run"
 			s.cfg.Logger.Error("the ring's hand did not run", slog.Uint64("turn", turn), slog.String("err", err.Error()))
 			return
 		}
-		r.moved = rep.Sentinel.Outcome == sentinel.OutcomeMoved
+		r.moved, r.why = rep.Sentinel.Outcome == sentinel.OutcomeMoved, endOf(rep)
 		why := ""
 		if rep.Err != nil {
 			why = rep.Err.Error()
@@ -196,7 +265,19 @@ func (s *Server) tend() error {
 		s.cfg.Logger.Info("the ring's hand of the turn ended", slog.Uint64("turn", turn), slog.String("stopped", rep.Stopped),
 			slog.String("sentinel", string(rep.Sentinel.Outcome)), slog.String("err", why), slog.Int("exits", len(rep.Exits)))
 	}()
-	return nil
+	return r
+}
+
+// endOf is how a hand ended, as the server says it to others: with no error
+// of this machine in it.
+func endOf(rep hand.Report) string {
+	switch {
+	case rep.Sentinel.Outcome == sentinel.OutcomeCompromised:
+		return "its sentinel reported a compromise"
+	case rep.Err != nil:
+		return "its sentinel ended with an error"
+	}
+	return "its sentinel ended"
 }
 
 // handTurn is the turn this server's hand runs: the one after its latest
@@ -339,9 +420,10 @@ func (s *Server) lineageInto(outbox, chain string, turn uint64) error {
 // ended, reported a compromise, was not heard, or could not be made, and
 // no model runs (sentinel.RoleHalted) —; and standing by otherwise: in no
 // turn yet, its hand waiting for the words, its sentinel stood down for
-// the ring moved on (ADR 0045, decision 6), or the restore it ran on
-// closed because its move did not go on (decision 7). Without a hand,
-// what its caller says (Config.Role).
+// the ring moved on (ADR 0045, decision 6), or the restore it was to go on
+// from closed because its move did not go on (decision 7) — but not after
+// that sentinel reported a compromise. Without a hand, what its caller says
+// (Config.Role).
 func (s *Server) Role() (sentinel.ServerRole, uint64, [][]byte) {
 	if s.cfg.Hand == nil {
 		if s.cfg.Role == nil {
@@ -350,19 +432,19 @@ func (s *Server) Role() (sentinel.ServerRole, uint64, [][]byte) {
 		return s.cfg.Role()
 	}
 	s.mu.Lock()
-	run, tried := s.run, s.tried
-	closed := run != nil && run.closed
+	last := s.tried
+	standsBy := last == nil || (last.closed && !last.reported)
 	s.mu.Unlock()
 	switch {
-	case run != nil && run.running():
-		if _, halted := run.sentinel.Halted(); halted {
+	case standsBy:
+	case last.running():
+		if _, halted := last.run.sentinel.Halted(); halted {
 			return sentinel.RoleHalted, 0, nil
 		}
-		if turn, words, ok := run.sentinel.Went(); ok {
+		if turn, words, ok := last.run.sentinel.Went(); ok {
 			return sentinel.RolePrimary, turn, words
 		}
-	case run != nil && (run.moved || closed):
-	case tried != 0:
+	case last.run == nil || !last.run.moved:
 		return sentinel.RoleHalted, 0, nil
 	}
 	return sentinel.RoleStandingBy, 0, nil
@@ -379,13 +461,11 @@ func (s *Server) stopSerial() (uint64, bool) {
 		}
 		return s.cfg.StopSerial()
 	}
-	s.mu.Lock()
-	run := s.run
-	s.mu.Unlock()
-	if run == nil {
+	last := s.lastTry()
+	if last == nil || last.run == nil {
 		return 0, false
 	}
-	n := run.sentinel.StopSerial()
+	n := last.run.sentinel.StopSerial()
 	return n, n != 0
 }
 

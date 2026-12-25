@@ -100,6 +100,7 @@ type Config struct {
 	// The restore: its gate, the retention a failover under the policy
 	// restores by, and its bounds (restorer.Config).
 	Gate            *restorer.GateConfig
+	RequireGate     string
 	Retention       func() sentinel.Retention
 	MaxBundleBytes  int64
 	BodyReadTimeout time.Duration
@@ -128,6 +129,8 @@ func (c Config) check() error {
 		return errors.New("fleet: where restores go, the keystore and the TEE, required")
 	case c.Every <= 0 || c.Clock == nil || c.Logger == nil:
 		return errors.New("fleet: a pace, a clock and a log, required")
+	case (c.Gate == nil) != (c.RequireGate == ""):
+		return errors.New("fleet: a server's gate and the least verdict of it a move goes on from (RequireGate) go together")
 	case c.Hand != nil && c.Role != nil:
 		return errors.New("fleet: a server with a hand says what it is by its hand, and is given no role")
 	case c.Hand != nil:
@@ -145,12 +148,10 @@ type Server struct {
 	// of the turns before this run; known says there is one.
 	last  uint64
 	known bool
-	// run is the hand of the turn that runs, or ran last, in this run of
-	// the server; tried, one more than the latest turn whose hand this run
-	// tried — ran, or could not make —; held, one more than the turn whose
-	// hand was last held back, that being said once (tend).
-	run   *handRun
-	tried uint64
+	// tried is the hand of the latest turn this run of the server tried one
+	// of; nil before the first. held is one more than the turn whose hand
+	// was last held back, that being said once (tend).
+	tried *handTry
 	held  uint64
 	// unkept names the restores here that keep no end of their decision,
 	// once that was said (closeNotGoneOn). Run's loop alone reads and
@@ -248,11 +249,14 @@ func (s *Server) take(turn uint64, primary uint32) error {
 	rest, err := restorer.New(restorer.Config{
 		BundleDir: c.ChainDir(primary, turn), RestoreDir: t.dir, Keys: c.Keys, Erase: c.Keys.EraseSealing,
 		TEE: c.TEE, Kind: c.Kind, Logger: c.Logger, Clock: c.Clock, Rescan: c.Rescan,
-		Retention: c.Retention, MaxBundleBytes: c.MaxBundleBytes, BodyReadTimeout: c.BodyReadTimeout, Gate: c.Gate,
+		Retention: c.Retention, MaxBundleBytes: c.MaxBundleBytes, BodyReadTimeout: c.BodyReadTimeout,
+		Gate: c.Gate, RequireGate: c.RequireGate,
 		// The receipt names the shares refused for the key and the releases
 		// that came after it was assembled, as the receiver knows them.
 		RefusedShares: func(kid ids.KeyID) []receipt.RefusedShare { return receiver.Refused(kid) },
 		LateReleases:  func(kid ids.KeyID) []receipt.Release { return receiver.Late(kid) },
+		// A restore that failed is not tried again under its decisions.
+		LetGo: func(kid ids.KeyID, until time.Time) { receiver.LetGo(kid, until) },
 		// Once the decisions a key came under have ended, nobody is told of a
 		// restore this server did not go on from (closeNotGoneOn).
 		WentOn:  func() (bool, error) { return s.sealedIn(c.ChainDir(c.Index, turn+1)) },
@@ -401,20 +405,17 @@ func (s *Server) Look() error {
 // sentinel — and the restorer of the turn this server takes the move of.
 func (s *Server) Close() {
 	s.mu.Lock()
-	at, run := s.at, s.run
+	at := s.at
 	s.mu.Unlock()
-	if run != nil {
-		run.stop()
-		<-run.done
-	}
+	s.lastTry().end()
 	at.stop()
 	<-at.stopped
 }
 
 // Run looks at the view every Every until ctx ends — closing the restores
-// whose move did not go on here by the end of their decision
-// (closeNotGoneOn), and, with a hand, running the hand of the turn this
-// server is in (tend) —, and then stops both (Close).
+// whose move did not go on here by the end of their decision, or came to
+// nothing before it (closeNotGoneOn), and, with a hand, running the hand of
+// the turn this server is in (tend) —, and then stops both (Close).
 func (s *Server) Run(ctx context.Context) {
 	tick := time.NewTicker(s.cfg.Every)
 	defer tick.Stop()

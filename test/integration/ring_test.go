@@ -592,6 +592,35 @@ func (r *ringRig) holdGate(t *testing.T) (letGo func()) {
 	}
 }
 
+// breakFirstGate has the gate of one server of the rig unable to run: the
+// one whose restore comes to its gate first, and from then on. It returns
+// what says which server that is, 0 while none has come to it.
+func (r *ringRig) breakFirstGate(t *testing.T) (broken func() uint32) {
+	t.Helper()
+	first := filepath.Join(r.x.dir, "gate.first")
+	// The first to name itself is the one: a name is put in place whole, and
+	// where there is one already, none is.
+	door := "#!/bin/sh\ncat >/dev/null\nserver=${1%%/restored/*}\n" +
+		"echo \"$server\" > " + first + ".$$ && ln " + first + ".$$ " + first + " 2>/dev/null\nrm -f " + first + ".$$\n" +
+		"[ \"$(cat " + first + ")\" = \"$server\" ] && exit 7\ncat " + filepath.Join(r.x.dir, "right.json") + "\n"
+	if err := os.WriteFile(r.door, []byte(door), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return func() uint32 {
+		raw, err := os.ReadFile(first)
+		if err != nil {
+			return 0
+		}
+		for _, s := range r.servers {
+			if strings.HasSuffix(strings.TrimSpace(string(raw)), filepath.Dir(s.chains)) {
+				return s.index
+			}
+		}
+		t.Fatalf("the gate that cannot run is of no server of the rig: %s", raw)
+		return 0
+	}
+}
+
 // decidedIn waits until every custodian has decided to move the genome in
 // turn.
 func (r *ringRig) decidedIn(t *testing.T, turn uint64) {
@@ -1124,6 +1153,17 @@ type ringChoiceServer struct {
 	Why    string `json:"why"`
 }
 
+// ringClosing is what a custodian's log says of a decision that came to
+// nothing (FAILOVER_NOT_COMPLETED): what the move came to on the server it
+// went to, and that server's statement that it gave the share up.
+type ringClosing struct {
+	Reason      string `json:"reason"`
+	ServerFault string `json:"server_fault"`
+	GaveUp      *struct {
+		Server uint32 `json:"server"`
+	} `json:"gave_up"`
+}
+
 // choicesIn are custodian i's decisions of turn, as its log has them: read
 // once the custodians are stopped, when the log is where they left it.
 func (r *ringRig) choicesIn(t *testing.T, i int, turn uint64) []ringChoice {
@@ -1268,6 +1308,78 @@ func TestLiveRing_AnAlarmWithNoServerToGoToWaitsForOne(t *testing.T) {
 			t.Errorf("custodian %d's last decision of turn 0 went to fleet server %d", i, last)
 		}
 	}
+}
+
+// A move that comes to nothing on its server goes to another at once (ADR
+// 0044, decision 5). The gate of the server the turn goes to first cannot
+// run: the restore there fails, and its TEE signs that it did. The third
+// custodian is gone all the while, as a machine is that answers nobody. The
+// two others close their decisions on what the server signed, each once the
+// server has given its share up, and decide anew at once: they wait neither
+// for a decision's life to run out nor for an answer of the custodian that
+// is gone. The move goes to another server, whose gate runs, the first left
+// out by what the move came to there; and the third custodian, once it is
+// back, follows the two.
+func TestLiveRing_AMoveThatComesToNothingGoesToAnotherServer(t *testing.T) {
+	r := newRingRig(t, ringOptions{servers: 4})
+	r.waitHeld(t, 0, 1)
+	r.waitWhole(t, 0, 1)
+	broken := r.breakFirstGate(t)
+	letGo := r.running[3].hold(t)
+	r.destroyed(t, 1)
+	const left = "the move came to nothing on the server it went to: the decision is closed, and the turn is decided anew"
+	for i := 1; i <= 2; i++ {
+		waitFor(t, 90*time.Second, fmt.Sprintf("custodian %d to decide the move of turn 0 anew", i), func() bool {
+			r.alive(t)
+			return len(r.saidAt(i, "failover decided", field("turn", 0))) == 2
+		})
+		decided, closed := r.saidAt(i, "failover decided", field("turn", 0)), r.saidAt(i, left, field("turn", 0), field("server", uint64(broken())))
+		if len(closed) != 1 {
+			t.Fatalf("custodian %d left fleet server %d %d times\n%s", i, broken(), len(closed), r.running[i].log.String())
+		}
+		if anew := decided[1].Sub(closed[0]); anew < 0 || anew > 5*time.Second || decided[1].Sub(decided[0]) > 20*time.Second {
+			t.Errorf("custodian %d decided at %s, closed that decision at %s, and decided anew at %s", i, decided[0], closed[0], decided[1])
+		} else {
+			t.Logf("custodian %d left the server %s after its decision, and decided anew %s after that", i, closed[0].Sub(decided[0]).Round(time.Millisecond), anew.Round(time.Millisecond))
+		}
+		waitFor(t, 60*time.Second, fmt.Sprintf("custodian %d to record the move of turn 0", i), func() bool {
+			r.alive(t)
+			rep := r.report(t, i)
+			return rep != nil && rep.Ring != nil && rep.Ring.Turn == 1
+		})
+	}
+	letGo()
+	to := r.moved(t, 0, 1, 3*time.Minute)
+	if to == 1 || to == broken() {
+		t.Fatalf("the move of turn 0 went to fleet server %d; the gate of fleet server %d cannot run", to, broken())
+	}
+	for i := 1; i <= len(r.custodians); i++ {
+		r.running[i].stop()
+	}
+	for i := 1; i <= 2; i++ {
+		var closings []ringClosing
+		for _, e := range r.custodians[i-1].auditEvents(t) {
+			if e.Kind != "FAILOVER_NOT_COMPLETED" {
+				continue
+			}
+			var c ringClosing
+			if err := json.Unmarshal(e.Payload, &c); err != nil {
+				t.Fatalf("custodian %d: FAILOVER_NOT_COMPLETED %s: %v", i, e.Payload, err)
+			}
+			closings = append(closings, c)
+		}
+		if len(closings) != 1 || closings[0].ServerFault != "restore_failed" || closings[0].GaveUp == nil || closings[0].GaveUp.Server != broken() {
+			t.Fatalf("custodian %d closed its decisions of turn 0 so: %+v", i, closings)
+		}
+		choices := r.choicesIn(t, i, 0)
+		if len(choices) != 2 || choices[0].Chosen.Server != broken() || choices[1].Chosen.Server != to {
+			t.Fatalf("custodian %d's decisions of turn 0: %+v", i, choices)
+		}
+		if at := slices.IndexFunc(choices[1].Chosen.Servers, func(s ringChoiceServer) bool { return s.Server == broken() }); at < 0 || choices[1].Chosen.Servers[at].Failed != "move" {
+			t.Fatalf("custodian %d's second decision of turn 0 chose by %+v", i, choices[1].Chosen)
+		}
+	}
+	t.Logf("the restore on fleet server %d failed at its gate, and with one custodian of three gone the move of turn 0 went to fleet server %d", broken(), to)
 }
 
 // The operator's stop before an alarm, and its lift (stage 4 of the plan,

@@ -391,12 +391,20 @@ func (c *Coordinator) record(req CoordinationRequest, requestID ids.RequestID, p
 // deny records a refused key release before the refusal is returned, so
 // the flow ends on the record as a decision rather than trailing off. The
 // refusal stands even if it cannot be recorded; the returned error then
-// says so as well.
+// says so as well. A refusal of the destination — of what it attests, or by
+// the policy of the machine it proved to be — is marked as one that stands
+// on it (DestinationError).
 func (c *Coordinator) deny(req CoordinationRequest, requestID ids.RequestID, stage string, measurement []byte, refusal error) error {
 	if _, err := c.record(req, requestID, keyReleaseDeniedPayload{
 		DestinationMeasurement: measurement, Stage: stage, Reason: refusal.Error(), DeniedAt: c.clock.Now().UTC(),
 	}); err != nil {
 		return errors.Join(refusal, fmt.Errorf("kms.CoordinateRestore: recording the refusal failed: %w", err))
+	}
+	switch stage {
+	case denialAttestation:
+		return onItsAnswer(refusal)
+	case denialPolicy:
+		return onItsTEE(refusal)
 	}
 	return refusal
 }
@@ -557,19 +565,19 @@ func (c *Coordinator) CoordinateRestore(
 	hsResp, err := c.transport.SendHandshakeRequest(ctx, req.DestinationEndpoint, hsReq)
 	if err != nil {
 		return CoordinationResult{HandshakeRequestID: requestID, HandshakeAuditID: hsAuditID},
-			shared_errors.Operational(
+			onItsAnswer(shared_errors.Operational(
 				shared_errors.CodeResourceExhausted,
 				"kms.CoordinateRestore: handshake transport failed",
 				err,
-			)
+			))
 	}
 	if len(hsResp.Evidence) == 0 {
 		return CoordinationResult{HandshakeRequestID: requestID, HandshakeAuditID: hsAuditID},
-			shared_errors.Integrity(
+			onItsAnswer(shared_errors.Integrity(
 				shared_errors.CodeAttestationDenied,
 				"kms.CoordinateRestore: destination returned empty Evidence",
 				nil,
-			)
+			))
 	}
 
 	// 4. The destination must name the KEM suite it chose from the
@@ -872,11 +880,11 @@ func (c *Coordinator) CoordinateRestore(
 	}
 	if err := c.transport.SendKeyReleaseToken(ctx, req.DestinationEndpoint, token); err != nil {
 		return CoordinationResult{HandshakeRequestID: requestID, HandshakeAuditID: hsAuditID, AttestationAuditID: avAuditID, KeyReleaseAuditID: krAuditID, DestinationMeasurement: measurementBytes},
-			shared_errors.Operational(
+			onItsAnswer(shared_errors.Operational(
 				shared_errors.CodeResourceExhausted,
 				"kms.CoordinateRestore: token transport failed",
 				err,
-			)
+			))
 	}
 
 	return CoordinationResult{

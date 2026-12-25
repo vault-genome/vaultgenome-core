@@ -1023,12 +1023,13 @@ type gaveUpMark struct {
 // that a share under it that is still on its way is not taken either. A
 // server gives up only a share it has assembled no key with: where a key
 // was assembled with it nothing is given up, and the statement that
-// follows shows it. What other custodians released here stays as it is —
-// each of them moves by the same rule, at its own asking —, so that the
-// custodians of a turn come together on one server whatever the number
-// of shares that give the key. A custodian has no more marks here than a
-// statement names (sentinel.MaxGaveUp). The caller holds the lock, and
-// has erased what is done with (expireLocked).
+// follows shows it — unless the restore of that key failed, and the key is
+// gone with what was assembled of it (LetGo). What other custodians
+// released here stays as it is — each of them moves by the same rule, at
+// its own asking —, so that the custodians of a turn come together on one
+// server whatever the number of shares that give the key. A custodian has
+// no more marks here than a statement names (sentinel.MaxGaveUp). The
+// caller holds the lock, and has erased what is done with (expireLocked).
 func (r *Receiver) giveUpLocked(custodian uint32, ask sentinel.GiveUpAsk, now time.Time) {
 	share := gaveUpKey{custodian, ask.DecisionID}
 	if _, gave := r.gaveUp[share]; gave {
@@ -1146,6 +1147,23 @@ func (r *Receiver) forgetLocked(kid ids.KeyID) {
 	r.assembling = slices.DeleteFunc(r.assembling, func(k ids.KeyID) bool { return k == kid })
 	if r.named == kid {
 		r.named, r.back = "", nil
+	}
+}
+
+// LetGo lets go of a key assembled here before the decisions it came under
+// end — at until, as its Delivery said it —: at a server of a fleet, whose
+// restore of it failed (restorer.Config.LetGo). The restore is not tried
+// again under those decisions, so nothing here has a use for the key: it is
+// erased with the assembly, as at their end (forgetLocked), and each
+// custodian whose share gave it may have the share given up (giveUpLocked)
+// and take its decision elsewhere at once, and not when its life runs out
+// (ADR 0044, decision 5). An assembly with another end is another, of
+// shares released since, and one that gave no key yet has none: they stay.
+func (r *Receiver) LetGo(kid ids.KeyID, until time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if a := r.assemblies[kid]; a != nil && a.until.Equal(until) {
+		r.forgetLocked(kid)
 	}
 }
 

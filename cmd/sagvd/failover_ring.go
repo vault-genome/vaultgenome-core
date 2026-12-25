@@ -130,6 +130,12 @@ func (r *failoverRun) turns(ctx context.Context, host *custodianHost) (int, erro
 		}
 		switch rep := out.Report; rep.Status {
 		case failover.StatusNotCompleted:
+			// A decision closed before its life ran out — the move came to
+			// nothing on the server it went to, or the operator's stop came —
+			// leaves the alarm standing, and it is decided on at once.
+			if d := rep.Decision; d != nil && r.clock.Now().Before(d.DecidedAt.Add(r.pol.Custody.DecisionLife())) {
+				continue
+			}
 			// A decision of this custodian's ran out its life with no restore
 			// confirmed, or what it would have followed was not there: the turn
 			// is still to be moved. It tends its shares, brings what it knows

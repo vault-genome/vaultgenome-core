@@ -8,16 +8,17 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
 // A fleet server is verified by its entry in the policy (ADR 0044, decision
@@ -276,7 +277,7 @@ func TestRingExecutor_HoldsAMoveToTheVerifierOfItsServer(t *testing.T) {
 	if _, _, err := ex.releaseShare(ctx, OpenDecision{DecisionID: "decision-1"}, Trigger{}, map[ids.KeyID]vouched{}, bring{}); err == nil || !strings.Contains(err.Error(), none) || !shared_errors.Is(err, shared_errors.CategoryIntegrity) {
 		t.Fatalf("a release with no verifier of the server: %v", err)
 	}
-	if _, _, err := ex.confirmReleased(ctx, OpenDecision{DecisionID: "decision-1"}, nil); err == nil || !strings.Contains(err.Error(), none) {
+	if _, _, err := ex.confirmReleased(ctx, OpenDecision{DecisionID: "decision-1"}, nil, revocation.List{}); err == nil || !strings.Contains(err.Error(), none) {
 		t.Fatalf("a receipt taken with no verifier of the server: %v", err)
 	}
 	if after := len(r.custodians[0].audit.Events()); after != before {
@@ -297,9 +298,12 @@ func TestRingExecutor_HoldsAMoveToTheVerifierOfItsServer(t *testing.T) {
 // answers the chip of server 3. Its report verifies under AMD's or the
 // drill's root as any chip's does, and attests the measurement the policy
 // names for server 2: it is not server 2's chip, and no custodian releases
-// a share to it.
+// a share to it. What answers there nobody can hold to server 2: a custodian
+// asks again for as long as a server's own word stands, and closes its
+// decision as one the server took no share under.
 func TestRing_AnotherMachineOfTheSameImageIsNoServerOfTheFleet(t *testing.T) {
 	r := newRingOf(t, func(uint32) string { return "one image for the whole fleet" })
+	r.resign(func(p *Policy) { p.Fleet.Rule.FreshSeconds, p.Fleet.Rule.AnswerSeconds = 1, 1 })
 	ctx := context.Background()
 	words := &keeperWords{keepers: map[string]*Keeper{}}
 	ks := map[int]*Keeper{}
@@ -323,14 +327,14 @@ func TestRing_AnotherMachineOfTheSameImageIsNoServerOfTheFleet(t *testing.T) {
 		ex, err := New(r.executorConfig(i))
 		must(t, err)
 		rep, err := ex.Run(ctx)
-		if err == nil || rep.Status == StatusRestored {
-			t.Fatalf("custodian %d moved the genome to another machine than fleet server 2: %+v, %v", i, rep, err)
-		}
+		must(t, err)
 		c := r.custodians[i-1]
-		released, rerr := kms.AuthorizedReleases(c.audit.Events())
-		must(t, rerr)
-		if len(released) != 0 || kindsOf(c)[audit_event.KindFailoverDecided] != 1 {
-			t.Fatalf("custodian %d's log after the report of another chip: %d releases, %v (%v)", i, len(released), kindsOf(c), err)
+		released, err := kms.AuthorizedReleases(c.audit.Events())
+		must(t, err)
+		servers, closings := decisionsOf(t, c)
+		if rep.Status != StatusNotCompleted || len(released) != 0 || !reflect.DeepEqual(servers, []uint32{2}) || len(closings) != 1 ||
+			closings[0].ServerFault != FaultNotTaken || closings[0].GaveUp != nil || !strings.Contains(closings[0].Reason, "does not verify for the presented recipient key") {
+			t.Fatalf("custodian %d, another chip at fleet server 2's endpoint: %+v; %d releases, decisions to %v, closed %+v", i, rep, len(released), servers, closings)
 		}
 	}
 	// The same custodians, the server's own chip at its endpoint: the move

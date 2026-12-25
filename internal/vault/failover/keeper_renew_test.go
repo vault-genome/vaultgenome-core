@@ -6,12 +6,16 @@ package failover
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"errors"
+	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
@@ -151,6 +155,47 @@ func TestRingKeeper_ARenewalVouchesForNoLongerThanThePasses(t *testing.T) {
 	}
 	if !bytes.Equal(n.k.Word(), said) {
 		t.Fatal("a word was given on a stop list that does not read, or after the custodian left")
+	}
+}
+
+// The operator's list may revoke the server a move goes to, once its
+// restore is confirmed: the custodian gives that server's sentinel no word,
+// so that the genome does not go on there, and takes back the one it gave.
+// A list that revokes another server's measurement takes back nothing.
+func TestRingKeeper_AServerTheOperatorWithdrewIsGivenNoWord(t *testing.T) {
+	r := newRing(t)
+	c := r.custodians[0]
+	revokes := func(serial uint64, server int) revocation.List {
+		m := r.servers[server-1].chip.Measurement()
+		return revocation.List{Serial: serial, RevokedMeasurements: map[string][]string{string(tee.ProviderSimulated): {hex.EncodeToString(m[:])}}, Reason: "image withdrawn"}
+	}
+	r.decided(c, "d-1", 0, 2)
+	r.restoredIn(c, "d-1", sentinel.SealRecord{Generation: 4, BundleSHA256: strings.Repeat("4", 64)}, 2)
+	cfg := r.turnKeeperConfig(1, 1, 2)
+	cfg.Log = slog.New(slog.NewTextHandler(&c.log, nil))
+	k, err := NewKeeper(cfg)
+	must(t, err)
+	c.stop = revokes(2, 3)
+	tend(t, k)
+	if w := wordOf(t, k.Word()); w.Stop == nil || w.Stop.Serial != 2 || *w.Turn != 1 {
+		t.Fatalf("the word under a list that revokes another server: %+v", w)
+	}
+
+	c.stop = revokes(3, 2)
+	must(t, k.Renew())
+	if k.Word() != nil {
+		t.Fatal("a renewal left the server the operator withdrew its word")
+	}
+	tend(t, k)
+	const why = "the operator's stop list serial 3 is in force (it revokes the measurement fleet server 2 attests, which the move of turn 0 goes to: image withdrawn): no word is given to the sentinel of turn 1 the move goes to"
+	if k.Word() != nil || strings.Count(c.log.String(), why) != 1 {
+		t.Fatalf("a pass gave the server the operator withdrew a word, or said why not other than once: %s", c.log.String())
+	}
+
+	c.stop = revokes(4, 3)
+	must(t, k.Renew())
+	if w := wordOf(t, k.Word()); w.Stop == nil || w.Stop.Serial != 4 || w.Primary != 2 {
+		t.Fatalf("the word once the server is withdrawn no more: %+v", w)
 	}
 }
 

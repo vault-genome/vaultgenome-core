@@ -54,9 +54,7 @@ func TestHand_AHandRunningStandsDownWhenTheRingMovedOn(t *testing.T) {
 	}
 	<-sn.ended
 	eventually(t, "the hand ends with its sentinel", func() bool {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		return !s.run.running()
+		return !s.lastTry().running()
 	})
 	if role, _, _ := s.Role(); role != sentinel.RoleStandingBy {
 		t.Fatalf("the ring moved on: the server says %q", role)

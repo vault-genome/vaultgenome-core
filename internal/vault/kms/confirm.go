@@ -40,21 +40,21 @@ type ReceiptFetcher interface {
 func (c *Coordinator) failedOrNot(err error, verifier tee.Verifier, rel AuthorizedRelease, req ConfirmRequest) error {
 	var failed *RestoreFailed
 	if !errors.As(err, &failed) {
-		return err
+		return onItsAnswer(err)
 	}
 	f, m, verr := receipt.VerifyFailure(failed.Signed, verifier)
 	switch {
 	case verr != nil:
-		return shared_errors.Operational(shared_errors.CodeResourceExhausted,
-			fmt.Sprintf("kms.ConfirmRestore: the destination says its restore failed, and its TEE's word on that does not verify (%v): no word", verr), err)
+		return onItsAnswer(shared_errors.Operational(shared_errors.CodeResourceExhausted,
+			fmt.Sprintf("kms.ConfirmRestore: the destination says its restore failed, and its TEE's word on that does not verify (%v): no word", verr), err))
 	case !bytes.Equal(m, rel.DestinationMeasurement):
-		return shared_errors.Operational(shared_errors.CodeResourceExhausted,
-			fmt.Sprintf("kms.ConfirmRestore: the failure beside the destination's answer is signed by TEE measurement %x, and the key was released to %x: no word", []byte(m), rel.DestinationMeasurement), err)
+		return onItsAnswer(shared_errors.Operational(shared_errors.CodeResourceExhausted,
+			fmt.Sprintf("kms.ConfirmRestore: the failure beside the destination's answer is signed by TEE measurement %x, and the key was released to %x: no word", []byte(m), rel.DestinationMeasurement), err))
 	case f.KeyID != string(req.KeyID):
-		return shared_errors.Operational(shared_errors.CodeResourceExhausted,
-			fmt.Sprintf("kms.ConfirmRestore: the failure beside the destination's answer is of key %q, not %q: no word", f.KeyID, req.KeyID), err)
+		return onItsAnswer(shared_errors.Operational(shared_errors.CodeResourceExhausted,
+			fmt.Sprintf("kms.ConfirmRestore: the failure beside the destination's answer is of key %q, not %q: no word", f.KeyID, req.KeyID), err))
 	}
-	return shared_errors.Integrity(receipt.CodeRestoreFailed, "kms.ConfirmRestore: under the destination's TEE: restore failed: "+f.Reason, nil)
+	return onItsTEE(shared_errors.Integrity(receipt.CodeRestoreFailed, "kms.ConfirmRestore: under the destination's TEE: restore failed: "+f.Reason, nil))
 }
 
 // AuthorizedRelease is what the audit log recorded when a key release was
@@ -335,80 +335,22 @@ func (c *Coordinator) ConfirmRestore(ctx context.Context, req ConfirmRequest) (C
 	}
 	rc, measurement, err := receipt.Verify(signed, verifier)
 	if err != nil {
-		return ConfirmResult{}, shared_errors.Integrity(shared_errors.CodeAttestationDenied, "kms.ConfirmRestore: receipt refused", err)
+		return ConfirmResult{}, onItsAnswer(shared_errors.Integrity(shared_errors.CodeAttestationDenied, "kms.ConfirmRestore: receipt refused", err))
 	}
 	if !bytes.Equal(measurement, rel.DestinationMeasurement) {
-		return ConfirmResult{}, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
-			fmt.Sprintf("kms.ConfirmRestore: the receipt is signed by TEE measurement %x, but the key was released to %x", []byte(measurement), rel.DestinationMeasurement), nil)
+		return ConfirmResult{}, onItsAnswer(shared_errors.Integrity(shared_errors.CodeAttestationDenied,
+			fmt.Sprintf("kms.ConfirmRestore: the receipt is signed by TEE measurement %x, but the key was released to %x", []byte(measurement), rel.DestinationMeasurement), nil))
 	}
-	agree := []struct{ field, got, want string }{
-		{"key_id", rc.KeyID, string(req.KeyID)},
-		{"destination_kind", rc.DestinationKind, string(rel.DestinationKind)},
-	}
-	// A genome key's ID names its generation (bundle.GenerationOf): a
-	// receipt of another generation is not the key's restore, and what it
-	// says was restored goes on this authority's record (finding A6-9). An
-	// ID that is no genome key's names no generation to hold it to.
-	if g, ok := bundle.GenerationOf(string(req.KeyID)); ok {
-		agree = append(agree, struct{ field, got, want string }{"generation", strconv.FormatUint(rc.Generation, 10), strconv.FormatUint(g, 10)})
-	}
-	var shareUsed *bool
-	// by is the release the restore is recorded as the confirmation of:
-	// the one the receipt names, when this authority's share gave the key.
-	by := rel
+	held, err := c.hold(rc, measurement, req, shares)
 	switch {
-	case len(shares) > 0:
-		named, err := c.shareConfirmed(rc, measurement, req, shares)
-		if err != nil {
-			return ConfirmResult{}, err
-		}
-		used := named != nil
-		shareUsed = &used
-		if used {
-			by = *named
-		}
-	case rc.Custody != nil:
-		return ConfirmResult{}, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
-			fmt.Sprintf("kms.ConfirmRestore: the receipt is of a key assembled from custodians' shares; decision %q released the key itself", rel.DecisionID), nil)
-	default:
-		agree = slices.Concat([]struct{ field, got, want string }{
-			{"decision_id", rc.DecisionID, string(rel.DecisionID)},
-			{"request_id", rc.RequestID, string(rel.RequestID)},
-			{"token_id", rc.TokenID, string(rel.TokenID)},
-		}, agree)
+	case shared_errors.Is(err, shared_errors.CategoryOperational):
+		// A restore of an earlier move, which this authority waits out: no
+		// word of the destination's on the one it asked for.
+		return ConfirmResult{}, err
+	case err != nil:
+		return ConfirmResult{}, onItsTEE(err)
 	}
-	for _, m := range agree {
-		if m.got != m.want {
-			return ConfirmResult{}, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
-				fmt.Sprintf("kms.ConfirmRestore: receipt %s %q, the recorded release says %q", m.field, m.got, m.want), nil)
-		}
-	}
-	matched := false
-	if e := req.Expect; e != nil {
-		for _, m := range []struct{ field, got, want string }{
-			{"bundle_sha256", rc.BundleSHA256, e.BundleSHA256},
-			{"payload_sha256", rc.PayloadSHA256, e.PayloadSHA256},
-			{"tree_sha256", rc.TreeSHA256, e.TreeSHA256},
-		} {
-			if m.field == "tree_sha256" && m.want == "" {
-				continue // expected by one who holds the record and not the bundle
-			}
-			if m.got != m.want {
-				return ConfirmResult{}, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
-					fmt.Sprintf("kms.ConfirmRestore: the destination restored %s %s, the operator's genome has %s", m.field, m.got, m.want), nil)
-			}
-		}
-		matched = true
-	}
-
-	if req.RequireGate != "" && !rc.Gate.Meets(req.RequireGate) {
-		got := "no gate verdict"
-		if rc.Gate != nil {
-			got = "gate verdict " + rc.Gate.Level
-		}
-		return ConfirmResult{}, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
-			fmt.Sprintf("kms.ConfirmRestore: the destination signed %s; %s or better is required", got, req.RequireGate), nil)
-	}
+	by := held.by
 
 	receiptSum := sha256.Sum256(signed.Receipt)
 	evidenceSum := sha256.Sum256(signed.Evidence)
@@ -432,11 +374,11 @@ func (c *Coordinator) ConfirmRestore(ctx context.Context, req ConfirmRequest) (C
 		RestoreSeconds:         rc.RestoreSeconds,
 		ReceiptSHA256:          receiptSum[:],
 		EvidenceSHA256:         evidenceSum[:],
-		MatchedOperatorBundle:  matched,
+		MatchedOperatorBundle:  held.matched,
 		Gate:                   rc.Gate,
 		RequiredGate:           req.RequireGate,
 		Custody:                rc.Custody,
-		ShareUsed:              shareUsed,
+		ShareUsed:              held.shareUsed,
 		ConfirmedAt:            confirmedAt,
 	})
 	if err != nil {
@@ -446,7 +388,96 @@ func (c *Coordinator) ConfirmRestore(ctx context.Context, req ConfirmRequest) (C
 	if err != nil {
 		return ConfirmResult{}, err
 	}
-	return ConfirmResult{Receipt: rc, ReceiptSHA256: receiptSum[:], MatchedOperatorBundle: matched, ShareUsed: shareUsed, By: by, ConfirmedAt: confirmedAt, AuditID: auditID}, nil
+	return ConfirmResult{Receipt: rc, ReceiptSHA256: receiptSum[:], MatchedOperatorBundle: held.matched, ShareUsed: held.shareUsed, By: by, ConfirmedAt: confirmedAt, AuditID: auditID}, nil
+}
+
+// heldReceipt is what a destination's receipt comes to once it holds to
+// what this authority recorded: the release the restore is recorded as the
+// confirmation of; whether this authority's share gave the key, nil where
+// it released the key itself; and whether what was restored was held to the
+// genome the request expected.
+type heldReceipt struct {
+	by        AuthorizedRelease
+	shareUsed *bool
+	matched   bool
+}
+
+// hold holds a receipt the destination's TEE signed, by the measurement the
+// key was released to, to the recorded release and to what the request asks
+// of the restore: of that key and that release, of the genome expected,
+// with the gate verdict required.
+func (c *Coordinator) hold(rc receipt.Receipt, measurement []byte, req ConfirmRequest, shares []ReleasedShare) (heldReceipt, error) {
+	rel := req.Release
+	agree := []struct{ field, got, want string }{
+		{"key_id", rc.KeyID, string(req.KeyID)},
+		{"destination_kind", rc.DestinationKind, string(rel.DestinationKind)},
+	}
+	// A genome key's ID names its generation (bundle.GenerationOf): a
+	// receipt of another generation is not the key's restore, and what it
+	// says was restored goes on this authority's record (finding A6-9). An
+	// ID that is no genome key's names no generation to hold it to.
+	if g, ok := bundle.GenerationOf(string(req.KeyID)); ok {
+		agree = append(agree, struct{ field, got, want string }{"generation", strconv.FormatUint(rc.Generation, 10), strconv.FormatUint(g, 10)})
+	}
+	var shareUsed *bool
+	// by is the release the restore is recorded as the confirmation of:
+	// the one the receipt names, when this authority's share gave the key.
+	by := rel
+	switch {
+	case len(shares) > 0:
+		named, err := c.shareConfirmed(rc, measurement, req, shares)
+		if err != nil {
+			return heldReceipt{}, err
+		}
+		used := named != nil
+		shareUsed = &used
+		if used {
+			by = *named
+		}
+	case rc.Custody != nil:
+		return heldReceipt{}, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
+			fmt.Sprintf("kms.ConfirmRestore: the receipt is of a key assembled from custodians' shares; decision %q released the key itself", rel.DecisionID), nil)
+	default:
+		agree = slices.Concat([]struct{ field, got, want string }{
+			{"decision_id", rc.DecisionID, string(rel.DecisionID)},
+			{"request_id", rc.RequestID, string(rel.RequestID)},
+			{"token_id", rc.TokenID, string(rel.TokenID)},
+		}, agree)
+	}
+	for _, m := range agree {
+		if m.got != m.want {
+			return heldReceipt{}, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
+				fmt.Sprintf("kms.ConfirmRestore: receipt %s %q, the recorded release says %q", m.field, m.got, m.want), nil)
+		}
+	}
+	matched := false
+	if e := req.Expect; e != nil {
+		for _, m := range []struct{ field, got, want string }{
+			{"bundle_sha256", rc.BundleSHA256, e.BundleSHA256},
+			{"payload_sha256", rc.PayloadSHA256, e.PayloadSHA256},
+			{"tree_sha256", rc.TreeSHA256, e.TreeSHA256},
+		} {
+			if m.field == "tree_sha256" && m.want == "" {
+				continue // expected by one who holds the record and not the bundle
+			}
+			if m.got != m.want {
+				return heldReceipt{}, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
+					fmt.Sprintf("kms.ConfirmRestore: the destination restored %s %s, the operator's genome has %s", m.field, m.got, m.want), nil)
+			}
+		}
+		matched = true
+	}
+
+	if req.RequireGate != "" && !rc.Gate.Meets(req.RequireGate) {
+		got := "no gate verdict"
+		if rc.Gate != nil {
+			got = "gate verdict " + rc.Gate.Level
+		}
+		return heldReceipt{}, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
+			fmt.Sprintf("kms.ConfirmRestore: the destination signed %s; %s or better is required", got, req.RequireGate), nil)
+	}
+
+	return heldReceipt{by: by, shareUsed: shareUsed, matched: matched}, nil
 }
 
 // shareConfirmed holds the receipt of a key assembled from shares to this

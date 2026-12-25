@@ -195,6 +195,42 @@ func TestHand_TheHandOfATurnThatWentOnRunsOnAtItsDecisionsEnd(t *testing.T) {
 	}
 }
 
+// The end of an earlier turn's decision closes that turn's restore alone:
+// the hand of a later turn runs on, and the model it runs on stays.
+func TestHand_ALaterTurnsHandRunsOnWhenAnEarlierRestoreIsClosed(t *testing.T) {
+	view := &shown{primary: 1}
+	view.set(2, 1)
+	c, made, _ := withHand(t, view, 1)
+	earlier, _, _ := genomeOfTurn(t, c, 0, "genome-key-1", "the genome of turn 0", time.Now().Add(time.Hour))
+	genomeOfTurn(t, c, 2, "genome-key-2", "the genome of turn 2", time.Now().Add(time.Hour))
+	s, err := New(c)
+	must(t, err)
+	defer s.Close()
+	must(t, s.tend())
+	sns := made.all()
+	if len(sns) != 1 || sns[0].turn != 3 {
+		t.Fatalf("the sentinels made: %+v", sns)
+	}
+	<-sns[0].ran
+	must(t, restorer.WriteEnds(filepath.Dir(earlier), "genome-key-1", time.Now().Add(-time.Second)))
+	must(t, s.closeNotGoneOn())
+	if _, err := os.Stat(earlier); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the restore of turn 0, its decision ended: %v", err)
+	}
+	select {
+	case <-sns[0].ended:
+		t.Fatal("the hand of turn 3 was stopped as the restore of turn 0 was closed")
+	default:
+	}
+	if raw, err := os.ReadFile(filepath.Join(c.Hand.ModelDir, "adapter.bin")); err != nil || string(raw) != "the genome of turn 2" {
+		t.Fatalf("the model the hand of turn 3 runs on: %q, %v", raw, err)
+	}
+	must(t, s.tend())
+	if n := len(made.all()); n != 1 || !s.lastTry().running() {
+		t.Fatalf("%d sentinels made; the hand of turn 3 runs: %v", n, s.lastTry().running())
+	}
+}
+
 // Run closes a restore whose move did not go on here once its decision
 // ended, before it runs the hand.
 func TestServer_RunClosesARestoreWhoseMoveDidNotGoOn(t *testing.T) {
@@ -213,6 +249,63 @@ func TestServer_RunClosesARestoreWhoseMoveDidNotGoOn(t *testing.T) {
 	}
 }
 
+// keyOfTurn0 seals the model in state in server 1's chain of turn 0, and
+// returns the generation's key: its ID, and the key its escrow opens to.
+func keyOfTurn0(t *testing.T, c Config, state string) (kid string, dek []byte) {
+	t.Helper()
+	sentinelKey, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	must(t, err)
+	esc, err := escrow.GenerateKey(kms.PolicyForThisProcess().Writes())
+	must(t, err)
+	id, err := bundle.Identify(sealTo(t, state, c.ChainDir(1, 0), sentinelKey, esc.PublicKey()))
+	must(t, err)
+	raw, err := os.ReadFile(filepath.Join(c.ChainDir(1, 0), sentinel.EscrowName(0)))
+	must(t, err)
+	env, err := escrow.Parse(raw)
+	must(t, err)
+	dek, err = escrow.Open(env, esc)
+	must(t, err)
+	return id.Header.KeyID, dek
+}
+
+// assembled has the server take that key as its receiver hands it over once
+// two custodians' shares gave it, under decisions of the name given that end
+// at until.
+func assembled(t *testing.T, s *Server, kid string, dek []byte, decision string, until time.Time) {
+	t.Helper()
+	c := s.cfg
+	must(t, c.Keys.RegisterSealing(ids.KeyID(kid), dek))
+	s.Restorer().Delivered(crosscloud.Delivery{KeyIDs: []ids.KeyID{ids.KeyID(kid)}, At: c.Clock.Now(), Until: until,
+		Custody: &receipt.Custody{Scheme: "shamir-pedersen-p384-v1", Threshold: 2, Sharing: strings.Repeat("5a", 32),
+			Releases: []receipt.Release{
+				{Index: 1, Custodian: "custodian-1", DecisionID: decision + "-1", RequestID: "req-" + decision + "-1", TokenID: "tok-" + decision + "-1"},
+				{Index: 2, Custodian: "custodian-2", DecisionID: decision + "-2", RequestID: "req-" + decision + "-2", TokenID: "tok-" + decision + "-2"},
+			},
+			Ring: &receipt.Ring{PolicySerial: c.PolicySerial, PolicySHA256: c.PolicySHA256, Turn: 0}}})
+}
+
+// The server holds what it restores to the least verdict the policy asks
+// for: a model its gate finds something else than its fixtures expect is a
+// restore that failed, and whoever asks is told so under the server's TEE.
+func TestServer_HoldsARestoreToTheLeastVerdict(t *testing.T) {
+	c, _, _ := withHand(t, &shown{primary: 1}, 1)
+	state := t.TempDir()
+	c.Gate, c.RequireGate = gatedGenome(t, state, "the genome of turn 0"), receipt.GateExact
+	off := filepath.Join(t.TempDir(), "answer.json")
+	must(t, os.WriteFile(off, []byte(`{"outputs":{"fx-000":{"dtype":"f32","shape":[2],"raw_b64":"AADAPwAAAEA="}}}`), 0o600)) // 1.5, 2
+	c.Gate.Command = []string{"sh", "-c", `cat >/dev/null; cat "$1"`, "gate", off}
+	kid, dek := keyOfTurn0(t, c, state)
+	s, err := New(c)
+	must(t, err)
+	defer s.Close()
+	assembled(t, s, kid, dek, "first", time.Now().Add(time.Hour))
+	const want = "restorer: the gate's verdict is FAIL, and a move of the ring goes on from EXACT or better"
+	eventually(t, "the restore to fail", func() bool { return saidFailed(t, s, kid) != "" })
+	if said := saidFailed(t, s, kid); said != want {
+		t.Fatalf("the server says %q of its restore; want %q", said, want)
+	}
+}
+
 // Custodians that decide a move anew at the moment their decisions end find
 // the server a look behind: what the earlier decisions gave stands here
 // still. The server tells nobody of that restore from the end on, unless
@@ -227,34 +320,11 @@ func TestServer_RestoresAnewWhatIsDecidedAnewAtTheEndOfItsDecisions(t *testing.T
 	store := keys.NewInMemoryStore(clock)
 	c.Keys = store
 	state := t.TempDir()
-	c.Gate = gatedGenome(t, state, "the genome of turn 0")
-	sentinelKey, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
-	must(t, err)
-	esc, err := escrow.GenerateKey(kms.PolicyForThisProcess().Writes())
-	must(t, err)
-	id, err := bundle.Identify(sealTo(t, state, c.ChainDir(1, 0), sentinelKey, esc.PublicKey()))
-	must(t, err)
-	kid := id.Header.KeyID
-	raw, err := os.ReadFile(filepath.Join(c.ChainDir(1, 0), sentinel.EscrowName(0)))
-	must(t, err)
-	env, err := escrow.Parse(raw)
-	must(t, err)
-	dek, err := escrow.Open(env, esc)
-	must(t, err)
+	c.Gate, c.RequireGate = gatedGenome(t, state, "the genome of turn 0"), receipt.GateExact
+	kid, dek := keyOfTurn0(t, c, state)
 	s, err := New(c)
 	must(t, err)
 	defer s.Close()
-	assembled := func(decision string, until time.Time) {
-		t.Helper()
-		must(t, store.RegisterSealing(ids.KeyID(kid), dek))
-		s.Restorer().Delivered(crosscloud.Delivery{KeyIDs: []ids.KeyID{ids.KeyID(kid)}, At: clock.Now(), Until: until,
-			Custody: &receipt.Custody{Scheme: "shamir-pedersen-p384-v1", Threshold: 2, Sharing: strings.Repeat("5a", 32),
-				Releases: []receipt.Release{
-					{Index: 1, Custodian: "custodian-1", DecisionID: decision + "-1", RequestID: "req-" + decision + "-1", TokenID: "tok-" + decision + "-1"},
-					{Index: 2, Custodian: "custodian-2", DecisionID: decision + "-2", RequestID: "req-" + decision + "-2", TokenID: "tok-" + decision + "-2"},
-				},
-				Ring: &receipt.Ring{PolicySerial: c.PolicySerial, PolicySHA256: c.PolicySHA256, Turn: 0}}})
-	}
 	told := func() (decision string) {
 		t.Helper()
 		status, rc := askedFor(t, s, kid)
@@ -264,7 +334,7 @@ func TestServer_RestoresAnewWhatIsDecidedAnewAtTheEndOfItsDecisions(t *testing.T
 		return rc.Custody.Releases[0].DecisionID
 	}
 	const life = 15 * time.Minute
-	assembled("first", clock.Now().Add(life))
+	assembled(t, s, kid, dek, "first", clock.Now().Add(life))
 	eventually(t, "the genome restored", func() bool { return told() == "first-1" })
 	must(t, s.closeNotGoneOn())
 	must(t, s.tend())
@@ -277,7 +347,7 @@ func TestServer_RestoresAnewWhatIsDecidedAnewAtTheEndOfItsDecisions(t *testing.T
 	clock.Step(life)
 	store.EraseSealing(ids.KeyID(kid)) // the receiver's, at the end
 	second := clock.Now().Add(life)
-	assembled("second", second)
+	assembled(t, s, kid, dek, "second", second)
 	if got := told(); got != "" {
 		t.Fatalf("before the server looked again it tells of the restore of %s", got)
 	}

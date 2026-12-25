@@ -87,10 +87,10 @@ func (a StatementAsk) Of(ctx context.Context, server uint32) (AskedStatement, er
 // custodian released to it in a turn of the ring, under a decision of its
 // (ADR 0044, decision 5), and returns the statement that answers. Whether
 // the server gave the share up is what that statement says
-// (AskedStatement.GaveUp): it gives up only a share it holds alone and has
-// assembled nothing with. Only a custodian asks so, and only of its own
-// share: such a question of a fleet server is none, and is not signed
-// (sentinel.SignStatementQuery).
+// (AskedStatement.GaveUp): it gives up only a share it has assembled no key
+// with, or whose key it let go of because the restore of it failed. Only a
+// custodian asks so, and only of its own share: such a question of a fleet
+// server is none, and is not signed (sentinel.SignStatementQuery).
 func (a StatementAsk) GiveUp(ctx context.Context, server uint32, turn uint64, decision ids.DecisionID) (AskedStatement, error) {
 	return a.ask(ctx, server, &sentinel.GiveUpAsk{Turn: turn, DecisionID: string(decision)})
 }

@@ -17,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/restorer"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
@@ -102,7 +104,8 @@ func config(t *testing.T, view *shown) Config {
 // A fleet server's receiving side is made of the policy and its
 // custodians, the server and the keys of the fleet's sentinels, the view
 // and where the copies are, where restores go, its keystore and TEE, and a
-// pace, a clock and a log: without any of them it is not made.
+// pace, a clock and a log: without any of them it is not made; nor with a
+// gate and no least verdict of it, or a verdict and no gate.
 func TestServer_IsMadeOfWhatItNeeds(t *testing.T) {
 	for name, tc := range map[string]struct {
 		edit func(*Config)
@@ -126,6 +129,10 @@ func TestServer_IsMadeOfWhatItNeeds(t *testing.T) {
 		"no pace":          {func(c *Config) { c.Every = 0 }, "a pace, a clock and a log"},
 		"no clock":         {func(c *Config) { c.Clock = nil }, "a pace, a clock and a log"},
 		"no log":           {func(c *Config) { c.Logger = nil }, "a pace, a clock and a log"},
+		"no least verdict": {func(c *Config) {
+			c.Gate = &restorer.GateConfig{Command: []string{"door"}, Required: true}
+		}, "the least verdict of it a move goes on from (RequireGate) go together"},
+		"a verdict of no gate": {func(c *Config) { c.RequireGate = receipt.GateExact }, "(RequireGate) go together"},
 	} {
 		c := config(t, &shown{primary: 1})
 		tc.edit(&c)

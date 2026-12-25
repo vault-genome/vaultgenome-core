@@ -340,7 +340,7 @@ func (e *Executor) Follow(f Following) (ContinuationReport, error) {
 			reason = fmt.Sprintf("fleet server %d restored generation %d and goes on in turn %d, and this custodian's decision moved to fleet server %d: the words of %d custodians of the policy stand beside the shares of generation %d",
 				f.Server, f.Parent.Generation, e.ring.Turn+1, pr.Open.Server, len(f.By), f.Record.Generation)
 		}
-		if err := e.recordClosed(*pr.Open, reason, nil); err != nil {
+		if err := e.recordClosed(*pr.Open, reason, nil, ""); err != nil {
 			return ContinuationReport{}, err
 		}
 		e.log.Warn("the decision is closed: the failover was carried out by the others",

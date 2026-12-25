@@ -34,6 +34,7 @@ import (
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
 // A custodian between failovers (ADR 0042, decisions 4 and 9). For every
@@ -621,7 +622,8 @@ type Keeper struct {
 	cause    *sentinel.MoveCause
 	// moving is, for the keeper of the turn after the one the ring is in,
 	// the move it gives words on (heldToTheRing): under the operator's stop
-	// in force for the ring those words are not given (say).
+	// in force for the ring those words are not given (say), nor to a server
+	// the operator's list revokes.
 	moving *underWay
 	// counts says that this is the keeper of the turn the ring is in, with no
 	// decision of that turn open on this custodian's log, by the last read
@@ -1057,11 +1059,26 @@ func (k *Keeper) heldToTheRing(events []audit_event.AuditEvent) error {
 // underWay is a move whose restore a custodian confirmed under its open
 // decision, and whose server has not gone on: from fleet server from, the
 // primary of turn, which attested measurement as the decision's record
-// names it — nothing, where the record names nothing.
+// names it — nothing, where the record names nothing —, to fleet server to,
+// whose TEE is in as the record of the restore names it.
 type underWay struct {
 	from        uint32
 	turn        uint64
 	measurement []byte
+	to          uint32
+	in          RestoredIn
+}
+
+// stopped says why list, the operator's stop list as the custodian reads it
+// now, has it give no word to the sentinel the move goes to: the list is in
+// force for the ring (ringStopIn), or it revokes that server (withdrawn).
+// Empty where it is neither.
+func (m *underWay) stopped(p Policy, list revocation.List) (string, error) {
+	s, err := ringStopIn(p, list, m.from, m.turn, m.measurement)
+	if err != nil || s.stops {
+		return s.why, err
+	}
+	return withdrawn(list, m.to, m.turn, m.in), nil
 }
 
 // ofTheRing is heldToTheRing's reading of the ring on this custodian's log:
@@ -1104,7 +1121,7 @@ func (k *Keeper) ofTheRing(pr Progress) (*sentinel.RestoredGeneration, *sentinel
 			return nil, nil, nil, err
 		}
 		return &sentinel.RestoredGeneration{Generation: pr.Released.Generation, BundleSHA256: pr.Released.BundleSHA256}, pr.Open.cause(),
-			&underWay{from: ring.Primary, turn: ring.Turn, measurement: measurement}, primary(pr.Open.Server)
+			&underWay{from: ring.Primary, turn: ring.Turn, measurement: measurement, to: pr.Open.Server, in: pr.RestoredIn}, primary(pr.Open.Server)
 	}
 	return nil, nil, nil, fmt.Errorf("failover: by this custodian's log the ring is in turn %d of policy serial %d; turn %d has no chain for a custodian to tend: a chain is of that turn, of a turn before it, or of the turn after it once a restore is confirmed under an open decision", ring.Turn, p.Serial, turn)
 }
@@ -3536,14 +3553,15 @@ func (k *Keeper) give() (uint64, error) {
 			// gives no word to the sentinel the move goes to (ADR 0045,
 			// decision 7): the word it gave is withdrawn, and the server does
 			// not go on; the executor closes the decision as not completed
-			// (Executor.stoppedAfterConfirm).
-			s, err := ringStopIn(k.cfg.Policy, list, m.from, m.turn, m.measurement)
+			// (Executor.stoppedAfterConfirm). Nor where the list revokes that
+			// server: the turn is moved to another when the decision ends.
+			stops, err := m.stopped(k.cfg.Policy, list)
 			if err != nil {
 				return 0, err
 			}
-			if s.stops {
+			if stops != "" {
 				k.takeBack()
-				if why := fmt.Sprintf("the operator's stop list serial %d is in force (%s): no word is given to the sentinel of turn %d the move goes to", list.Serial, s.why, k.turn.Turn); why != k.unsaid {
+				if why := fmt.Sprintf("the operator's stop list serial %d is in force (%s): no word is given to the sentinel of turn %d the move goes to", list.Serial, stops, k.turn.Turn); why != k.unsaid {
 					k.unsaid = why
 					k.log.Warn("no word is given", slog.String("reason", why))
 				}

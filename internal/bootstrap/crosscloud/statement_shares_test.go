@@ -296,6 +296,41 @@ func TestStatement_WhatIsNotGivenUp(t *testing.T) {
 	require.Equal(t, []sentinel.Assembling{{Turn: 3, KeyID: string(g.kid), Custodians: []uint32{2}}}, s.Assembling)
 }
 
+// The restore of a key assembled here failed, and its server let go of it
+// before the decisions it came under ended: the key is erased, and with it
+// what was assembled of it, and each custodian whose share gave it may have
+// the share given up at once. An assembly with another end is of shares
+// released since, and one that gave no key yet is none a restore failed on:
+// those stay.
+func TestReceiver_AKeyWhoseRestoreFailedIsLetGo(t *testing.T) {
+	t.Parallel()
+	f := makeSharesFixture(t)
+	g := dealGenomeKey(t, 3)
+	until := f.clock.Now().Add(10 * stdtime.Minute) // releaseUnder's
+	require.NoError(t, f.releaseUnder(1, decisionOf(1), inTurn(2), g))
+	f.receiver.LetGo(g.kid, until)
+	require.True(t, f.heldBy(g.kid, 1), "a share that gave no key was let go of")
+	require.NoError(t, f.releaseUnder(3, decisionOf(3), inTurn(2), g))
+	require.Equal(t, g.key, f.registered.key(g.kid))
+	require.Empty(t, f.givesUp(1, 2, decisionOf(1)).GaveUp, "while the key is here its shares are not given up")
+
+	f.receiver.LetGo(g.kid, until.Add(stdtime.Second))
+	f.receiver.LetGo("genome-aaaaaaaaaaaa-g9-bbbbbbbbbbbb", until)
+	require.Equal(t, g.key, f.registered.key(g.kid), "a key of another end was let go of")
+
+	f.receiver.LetGo(g.kid, until)
+	require.Nil(t, f.registered.key(g.kid), "the key is here still")
+	require.Empty(t, f.says(custodianAsks(1)).Assembling)
+	for _, custodian := range []uint32{1, 3} {
+		require.Equal(t, []sentinel.GaveUp{{Custodian: custodian, Turn: 2, DecisionID: decisionOf(custodian)}}, f.givesUp(custodian, 2, decisionOf(custodian)).GaveUp)
+	}
+
+	// Shares released under decisions taken since give the key again.
+	require.NoError(t, f.releaseUnder(1, "taken-since-1", inTurn(2), g))
+	require.NoError(t, f.releaseUnder(2, "taken-since-2", inTurn(2), g))
+	require.Equal(t, g.key, f.registered.key(g.kid))
+}
+
 // A custodian has no more shares marked as given up than a statement
 // names; a question that asks a share to be given up has a pace of its
 // own; and what a statement names of shares held is bounded too.

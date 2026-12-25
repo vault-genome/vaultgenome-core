@@ -166,6 +166,12 @@ func TestRingWatcher_HoldsBackAnAlarmThatWasDeclined(t *testing.T) {
 	if first == nil || first.Kind != TriggerHeartbeatTimeout {
 		t.Fatalf("silent for the policy's timeout: %+v", first)
 	}
+	// Not declined, the alarm that stands is given again at the next look: a
+	// decision that came to nothing is followed by the next at once.
+	now = now.Add(time.Second)
+	if tr := fires(); tr == nil || tr.Kind != first.Kind || !tr.At.Equal(first.At) || !tr.AliveObservedAt.Equal(last) {
+		t.Fatalf("the alarm stands, and was not declined: %+v; before %+v", tr, first)
+	}
 
 	declined(first.Kind)
 	now = now.Add(time.Second)

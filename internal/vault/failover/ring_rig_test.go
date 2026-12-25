@@ -23,11 +23,13 @@ import (
 
 	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/crosscloud"
 	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/fleet"
+	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/restorer"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/copies"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
@@ -94,6 +96,10 @@ type ring struct {
 	// coordinator the rig wires (executorConfigOf): what has a test come in
 	// at the moment a release is asked.
 	gateWrap func(kms.KeyReleasePolicy) kms.KeyReleasePolicy
+	// gates are the gates the drill has a fleet server's restores pass, by
+	// the server's number (fleet.Config.Gate): one it names for no server
+	// restores with none.
+	gates map[uint32]*restorer.GateConfig
 }
 
 // role is what fleet server i says it is now, by the drill's roles.
@@ -128,7 +134,10 @@ func (r *ring) halted(i uint32) {
 type ringSite struct {
 	srv    *httptest.Server
 	routes atomic.Pointer[http.ServeMux]
-	taking atomic.Pointer[crosscloud.Receiver]
+	// between, when set, stands on the way to the server (between): it says
+	// whether it answered in the server's place.
+	between atomic.Pointer[func(http.ResponseWriter, *http.Request) bool]
+	taking  atomic.Pointer[crosscloud.Receiver]
 	// fleet is the server's receiving side, on the machine of fleet server
 	// on; view is the turn the drill shows it; roots are where each machine
 	// at the endpoint keeps its restores, by the machine — its disk, which
@@ -148,6 +157,12 @@ func newRing(t *testing.T) *ring {
 	// Each server is its own image under its own chip: what one attests is
 	// not what another does.
 	return newRingOf(t, eachItsOwnImage)
+}
+
+// between has the drill stand on the way to a fleet server: answers says
+// whether it answered a request in the server's place.
+func (r *ring) between(server uint32, answers func(w http.ResponseWriter, req *http.Request) bool) {
+	r.sites[server-1].between.Store(&answers)
 }
 
 // eachItsOwnImage is the image of each fleet server of the rig its own.
@@ -178,6 +193,9 @@ func newRingWith(t *testing.T, threshold, servers int, image func(server uint32)
 		server := newRingServer(t, image(i), byte(0x10+i))
 		site := &ringSite{}
 		site.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if between := site.between.Load(); between != nil && (*between)(w, req) {
+				return
+			}
 			mux := site.routes.Load()
 			if mux == nil {
 				http.Error(w, "no move goes to this server", http.StatusServiceUnavailable)
@@ -440,6 +458,9 @@ func (r *ring) fleetServer(server, on uint32) *fleet.Server {
 	}
 	if r.hands {
 		r.handsOn(&cfg, server, on, site)
+	}
+	if gate := r.gates[server]; gate != nil {
+		cfg.Gate, cfg.RequireGate = gate, receipt.GateEquivalent
 	}
 	srv, err := fleet.New(cfg)
 	must(r.t, err)
@@ -832,7 +853,16 @@ func (r *ring) decided(c *custodian, id string, turn uint64, server uint32) {
 // a generation on the server the decision moves to.
 func (r *ring) restoredThere(c *custodian, id string, of sentinel.SealRecord) {
 	r.t.Helper()
-	r.emit(c, audit_event.KindCrossCloudRestoreCompleted, restoredOn{id, of.Generation, of.BundleSHA256, r.clock.Now().UTC()})
+	r.emit(c, audit_event.KindCrossCloudRestoreCompleted, restoredOn{DecisionID: id, Generation: of.Generation, BundleSHA256: of.BundleSHA256, RestoredAt: r.clock.Now().UTC()})
+}
+
+// restoredIn is restoredThere with the TEE of the fleet server the move
+// went to on the record.
+func (r *ring) restoredIn(c *custodian, id string, of sentinel.SealRecord, server uint32) {
+	r.t.Helper()
+	m := r.servers[server-1].chip.Measurement()
+	r.emit(c, audit_event.KindCrossCloudRestoreCompleted, restoredOn{DecisionID: id, Generation: of.Generation, BundleSHA256: of.BundleSHA256, RestoredAt: r.clock.Now().UTC(),
+		Kind: tee.ProviderSimulated, Measurement: m[:]})
 }
 
 // cameToNothing records that c closed a decision whose move was not done.

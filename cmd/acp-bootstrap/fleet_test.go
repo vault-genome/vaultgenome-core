@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/copies"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
@@ -281,6 +282,17 @@ func TestNewDaemon_AFleetServer(t *testing.T) {
 		}
 	case <-time.After(15 * time.Second):
 		t.Fatal("the daemon did not stop")
+	}
+}
+
+// A restore on a fleet server is held to the verdict the policy releases on,
+// and under a policy that names none to EQUIVALENT: what the server cannot
+// go on from is a restore that failed.
+func TestLeastVerdict(t *testing.T) {
+	for names, want := range map[string]string{"": receipt.GateEquivalent, receipt.GateEquivalent: receipt.GateEquivalent, receipt.GateExact: receipt.GateExact} {
+		if got := leastVerdict(failover.Policy{RequireGate: names}); got != want {
+			t.Errorf("under a policy whose require_gate is %q: %q, want %q", names, got, want)
+		}
 	}
 }
 

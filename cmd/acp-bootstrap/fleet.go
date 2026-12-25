@@ -4,6 +4,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -23,6 +24,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/contentdir"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/copies"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/idle"
@@ -44,6 +46,14 @@ type fleetSide struct {
 	receive *fleet.Server
 	copier  *copies.Copier
 	log     *slog.Logger
+}
+
+// leastVerdict is the least verdict of its gate a fleet server's restore is
+// done with: the one the policy releases on, and EQUIVALENT under a policy
+// that names none — a server goes on only on a model proven here, and a
+// restore it could not go on from is one that failed.
+func leastVerdict(p failover.Policy) string {
+	return cmp.Or(p.RequireGate, receipt.GateEquivalent)
 }
 
 // newFleetSide makes a fleet server of this destination: the one of index
@@ -128,8 +138,10 @@ func newFleetSide(cfg Config, policy failover.Policy, signers keys.Resolver, cus
 		},
 		Copies:      chainHeld,
 		RestoreRoot: cfg.Genome.RestoreDir, Keys: keystore, TEE: producer, Kind: kind,
-		Machine:   func() (machine.Resources, error) { return machine.Read(cfg.Genome.RestoreDir) },
-		Gate:      gateConfig(cfg.Genome.Gate),
+		Machine: func() (machine.Resources, error) { return machine.Read(cfg.Genome.RestoreDir) },
+		// A move goes on here on the verdict the policy asks for; where it asks
+		// for none, on a model the gate passed (ADR 0045, decision 1).
+		Gate: gateConfig(cfg.Genome.Gate), RequireGate: leastVerdict(policy),
 		Retention: func() sentinel.Retention { return policy.Retention() }, MaxBundleBytes: cfg.Genome.MaxBundleBytes,
 		BodyReadTimeout: cfg.HTTP.WriteTimeout(), Rescan: time.Duration(cfg.Genome.RescanSeconds) * time.Second,
 		BearerToken: cfg.HTTP.BearerToken, Hand: ringsHand, Every: ring.Every(), Clock: clock, Logger: logger,

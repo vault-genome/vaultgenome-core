@@ -53,6 +53,9 @@ type fakeSentinel struct {
 	halted  *sentinel.Halt
 	down    *sentinel.RingPlace
 	downNow chan struct{}
+	// fails, set before end is closed, is the error its run ends with, in
+	// the place of a compromise it reports.
+	fails error
 }
 
 func (f *fakeSentinel) Run(ctx context.Context) (sentinel.Result, error) {
@@ -66,6 +69,9 @@ func (f *fakeSentinel) Run(ctx context.Context) (sentinel.Result, error) {
 		case <-ctx.Done():
 			return sentinel.Result{Outcome: sentinel.OutcomeStopped}, nil
 		case <-f.end:
+			if f.fails != nil {
+				return sentinel.Result{}, f.fails
+			}
 			return sentinel.Result{Outcome: sentinel.OutcomeCompromised}, nil
 		case <-f.downNow:
 			return sentinel.Result{Outcome: sentinel.OutcomeMoved}, nil

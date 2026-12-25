@@ -1358,6 +1358,35 @@ given release can still open.
   anew, with a receipt of its own. A custodian that waits for its server to
   go on asks it whether the restore it confirmed stands, and brings its
   share again under the same decision when it does not.
+- **A move that comes to nothing on its server goes to another**
+  (`internal/vault/failover`, `internal/vault/kms`, `internal/bootstrap`,
+  `cmd/sagvd`, `cmd/acp-bootstrap`; ADR 0044, decisions 4 and 5; ADR 0045,
+  decision 7). Under a fleet a restore that failed on the server a turn
+  went to, a verdict of its gate below the one the policy releases on, or
+  a server that did not prove itself ended the custodian's program. A
+  server that took no share, or whose hand could not go on, was waited out
+  for the life of the decision and then chosen again, as the best by the
+  board, for as long as it stood so and with others ready beside it. A
+  custodian now leaves such a server: at once on what the server's TEE
+  signed, and one that takes no share after `fresh_seconds`. The server
+  lets go of a key whose restore failed and gives the shares up. The record
+  that closes the decision names what the move came to there
+  (`server_fault` in `FAILOVER_NOT_COMPLETED`), the turn is decided anew at
+  once, and that server is left out of the custodian's choice for as long
+  as a decision lives. No answer that nobody signed ends a custodian's run.
+  On the built programs, with one custodian of three gone, the two others
+  left a server whose gate could not run 0.27 s after they had decided for
+  it, and had decided for the next within 0.06 s.
+
+- **A server the operator withdraws in the middle of the move to it does
+  not go on** (`internal/vault/failover`; ADR 0045, decision 7). A stop
+  list that revoked the measurement of the server a move was going to, and
+  not the primary's, came to that server's sentinel in the words that let
+  it go on. It sealed one generation, then halted on the list: the ring was
+  in the next turn on a server that stood stopped, and the custodians
+  decide no move while such a list is in force. They now confirm no restore
+  on that server and give its sentinel no word, and the turn goes to
+  another.
 
 ## [0.15.0] — 2026-11-29
 

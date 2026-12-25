@@ -121,6 +121,14 @@ type Config struct {
 	// before the receipt is signed, and puts its verdict in the receipt.
 	Gate *GateConfig
 
+	// RequireGate, at a server of a fleet, is the least verdict of the gate
+	// a move of the ring goes on from (receipt.GateEquivalent or
+	// receipt.GateExact): a restore whose verdict is less failed, and is
+	// signed for as one that did, so that its custodians go on without this
+	// server at once (ADR 0044, decision 5). Empty elsewhere: a receipt says
+	// the verdict, whatever it is.
+	RequireGate string
+
 	// AfterRestore, when set, is the one command run after a restore whose
 	// gate passed (ADR 0041). It needs a required Gate.
 	AfterRestore *AfterRestoreConfig
@@ -147,6 +155,12 @@ type Config struct {
 	// (CloseRing), and nobody is told of it from that end on (Routes). Nil
 	// elsewhere, where nothing closes a restore.
 	WentOn func() (bool, error)
+
+	// LetGo, at a server of a fleet, has the receiver let go of a key whose
+	// restore failed, and of what was assembled of it, whose decisions end at
+	// until (crosscloud.Receiver.LetGo). Nil elsewhere: there the key is
+	// erased when its decisions end.
+	LetGo func(kid ids.KeyID, until time.Time)
 
 	// Earlier, at a server of a fleet, is the receipt of a restore of a turn
 	// before the one this Restorer takes, by its key, when the server keeps
@@ -361,6 +375,13 @@ func New(cfg Config) (*Restorer, error) {
 		case cfg.Gate == nil || !cfg.Gate.Required:
 			return nil, errors.New("restorer: AfterRestore needs a required gate: nothing starts on a model that was not proven here")
 		}
+	}
+	switch least := cfg.RequireGate; {
+	case least == "":
+	case least != receipt.GateEquivalent && least != receipt.GateExact:
+		return nil, fmt.Errorf("restorer: RequireGate %q (want %s or %s)", least, receipt.GateEquivalent, receipt.GateExact)
+	case cfg.Gate == nil || !cfg.Gate.Required:
+		return nil, errors.New("restorer: RequireGate needs a required gate: a verdict is held to it")
 	}
 	log := cfg.Logger
 	if log == nil {
@@ -1089,6 +1110,10 @@ func (r *Restorer) restoreOne(kid, path string) {
 	if err == nil && r.cfg.Gate != nil {
 		verdict, err = r.runGate(kid, target)
 	}
+	if least := r.cfg.RequireGate; err == nil && least != "" && !verdict.Meets(least) {
+		r.update(kid, func(rec *Record) { rec.Gate = verdict })
+		err = fmt.Errorf("restorer: the gate's verdict is %s, and a move of the ring goes on from %s or better", verdict.Level, least)
+	}
 	if err == nil {
 		err = r.sign(kid, h, res, bundleSHA, started, finished, verdict)
 	}
@@ -1101,36 +1126,7 @@ func (r *Restorer) restoreOne(kid, path string) {
 			err = fmt.Errorf("%w; restorer: what the failed restore left could not be removed: %w", err, rmErr)
 		}
 		r.log.Error("genome restore failed", slog.String("key_id", kid), slog.String("err", err.Error()))
-		said := r.byRole(err.Error())
-		r.mu.Lock()
-		again := r.takeNextLocked(kid)
-		if !again {
-			rec := &r.entries[kid].rec
-			rec.State, rec.FinishedAt, rec.Error = StateFailed, &finished, said
-		}
-		r.mu.Unlock()
-		if again {
-			// The key came again meanwhile, under newer decisions: their
-			// custodians wait for a restore of their own, and hear nothing of
-			// this one.
-			r.stir()
-			return
-		}
-		// The failure under the TEE's signature: what a source believes a
-		// restore failed on, and nothing else this destination answers. One
-		// the TEE does not sign leaves the sources asking until their
-		// decisions close (receipt.Failure).
-		failed, serr := receipt.SignFailure(receipt.Failure{
-			Schema: receipt.FailureSchema, KeyID: kid, DestinationKind: string(r.cfg.Kind),
-			DestinationMeasurement: hex.EncodeToString(r.cfg.TEE.Measurement()), Reason: receipt.FailureReason(said), FailedAt: finished,
-		}, r.cfg.TEE)
-		if serr != nil {
-			r.log.Error("the TEE did not sign that the restore failed: the sources are told nothing they can believe", slog.String("key_id", kid), slog.String("err", serr.Error()))
-		} else {
-			r.mu.Lock()
-			r.entries[kid].failed = &failed
-			r.mu.Unlock()
-		}
+		r.Fail(kid, r.byRole(err.Error()), finished)
 		return
 	}
 	r.log.Info("genome restored",
@@ -1145,6 +1141,50 @@ func (r *Restorer) restoreOne(kid, path string) {
 	)
 	if r.cfg.AfterRestore != nil && verdict != nil && verdict.Level != receipt.GateFail {
 		r.afterRestore(kid, target, path, h.Generation)
+	}
+}
+
+// Fail is the end of kid's restore that failed at a time, for the reason
+// why: it did not open, or its gate did not pass it; or it was signed for,
+// and its server, one of a fleet, cannot go on from it and closed it on the
+// disk (CloseRing). Nothing of the restore is left under RestoreDir by then.
+// Whoever asks for its receipt is told that it failed, under the TEE's
+// signature: what a source believes a restore failed on, and nothing else
+// this destination answers. One the TEE does not sign leaves the sources
+// asking until their decisions close (receipt.Failure). At a server of a
+// fleet the key is let go of then, its last use past (Config.LetGo).
+//
+// When the key came again meanwhile, under newer decisions, that delivery
+// is restored now: its custodians wait for a restore of their own, and hear
+// nothing of this one.
+func (r *Restorer) Fail(kid, why string, at time.Time) {
+	at = at.UTC()
+	signed, err := receipt.SignFailure(receipt.Failure{
+		Schema: receipt.FailureSchema, KeyID: kid, DestinationKind: string(r.cfg.Kind),
+		DestinationMeasurement: hex.EncodeToString(r.cfg.TEE.Measurement()), Reason: receipt.FailureReason(why), FailedAt: at,
+	}, r.cfg.TEE)
+	if err != nil {
+		r.log.Error("the TEE did not sign that the restore failed: the sources are told nothing they can believe", slog.String("key_id", kid), slog.String("err", err.Error()))
+	}
+	r.mu.Lock()
+	if r.takeNextLocked(kid) {
+		r.mu.Unlock()
+		r.stir()
+		return
+	}
+	e := r.entries[kid]
+	if e == nil {
+		r.mu.Unlock()
+		return // no restore of that key is told of here
+	}
+	e.rec.State, e.rec.FinishedAt, e.rec.Error, e.signed, e.failed = StateFailed, &at, why, nil, nil
+	if err == nil {
+		e.failed = &signed
+	}
+	ends := e.rec.ends
+	r.mu.Unlock()
+	if r.cfg.LetGo != nil {
+		r.cfg.LetGo(ids.KeyID(kid), ends)
 	}
 }
 

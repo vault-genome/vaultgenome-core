@@ -13,6 +13,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
 )
@@ -133,6 +134,7 @@ func readRingProgress(p Policy, events []audit_event.AuditEvent) (Progress, erro
 	}
 	type restore struct {
 		rel     Released
+		in      RestoredIn
 		auditID ids.AuditEventID
 	}
 	type continuation struct {
@@ -206,6 +208,8 @@ func readRingProgress(p Policy, events []audit_event.AuditEvent) (Progress, erro
 				BundleSHA256 string         `json:"bundle_sha256"`
 				Generation   uint64         `json:"generation"`
 				RestoredAt   time.Time      `json:"restored_at"`
+				Kind         tee.Provider   `json:"destination_kind"`
+				Measurement  []byte         `json:"destination_measurement"`
 			}
 			if json.Unmarshal(e.Payload, &c) != nil {
 				return Progress{}, fmt.Errorf("failover: audit event %s does not decode", e.EventID)
@@ -220,7 +224,8 @@ func readRingProgress(p Policy, events []audit_event.AuditEvent) (Progress, erro
 				return Progress{}, fmt.Errorf("failover: audit event %s confirms the restore of generation %d (%s) under decision %s, which the log already holds as the restore of generation %d (%s)",
 					e.EventID, c.Generation, c.BundleSHA256, c.DecisionID, was.rel.Generation, was.rel.BundleSHA256)
 			}
-			restored[c.DecisionID] = restore{Released{DecisionID: c.DecisionID, KeyID: c.KeyID, Generation: c.Generation, BundleSHA256: c.BundleSHA256, RestoredAt: c.RestoredAt}, e.EventID}
+			restored[c.DecisionID] = restore{Released{DecisionID: c.DecisionID, KeyID: c.KeyID, Generation: c.Generation, BundleSHA256: c.BundleSHA256, RestoredAt: c.RestoredAt},
+				RestoredIn{Kind: c.Kind, Measurement: c.Measurement}, e.EventID}
 		case audit_event.KindChainContinued:
 			var c continuedPayload
 			if json.Unmarshal(e.Payload, &c) != nil {
@@ -319,7 +324,7 @@ func readRingProgress(p Policy, events []audit_event.AuditEvent) (Progress, erro
 				Trigger: dec.d.Trigger, Sentinel: dec.d.Sentinel, EvidenceSHA256: dec.d.EvidenceSHA256, PrimaryMeasurementHex: dec.d.PrimaryMeasurementHex, ReportedLast: dec.d.ReportedLast}
 			if r, done := restored[id]; done {
 				rel := r.rel
-				pr.DecisionID, pr.Released = id, &rel
+				pr.DecisionID, pr.Released, pr.RestoredIn = id, &rel, r.in
 			}
 		}
 	}

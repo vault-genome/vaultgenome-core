@@ -521,7 +521,7 @@ func (e *Executor) ContinueOnce(released Released) (cr ContinuationReport, done 
 		case pr.Open == nil || pr.Open.DecisionID != released.DecisionID || pr.Released == nil:
 			return ContinuationReport{}, false, nil, fmt.Errorf("failover: this custodian's log holds no open decision %s with a confirmed restore: there is nothing for fleet server %d to go on from", released.DecisionID, e.to.Server)
 		case !e.cfg.Clock.Now().Before(pr.Open.Closes(p)):
-			if err := e.closeDecision(*pr.Open, e.didNotGoOn(*pr.Open, *pr.Released)); err != nil {
+			if err := e.closeDecision(*pr.Open, e.didNotGoOn(*pr.Open, *pr.Released), FaultNotGoneOn); err != nil {
 				return ContinuationReport{}, false, nil, err
 			}
 			return ContinuationReport{}, false, nil, ErrDidNotGoOn

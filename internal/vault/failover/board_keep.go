@@ -365,8 +365,9 @@ func (b *Board) events() ([]audit_event.AuditEvent, error) {
 // counted is what this custodian counts its board by as it stands now —
 // the turn of the ring and its primary by its log, the generations of
 // that primary's chain in its own copy of the outbox, the stop list as it
-// reads it then, and the compromise reports its log shows it decided on or
-// its own copies of the chains of the ring hold (reportedIn) — and the last
+// reads it then, the compromise reports its log shows it decided on or its
+// own copies of the chains of the ring hold (reportedIn), and the moves its
+// log shows to have come to nothing on a server (cameToNothing) — and the last
 // statement it verified of each server, as the board keeps them: taken
 // with the board free to take answers.
 func (b *Board) counted(events []audit_event.AuditEvent) (BoardOwn, uint64, map[uint32]boardKept, error) {
@@ -391,11 +392,14 @@ func (b *Board) counted(events []audit_event.AuditEvent) (BoardOwn, uint64, map[
 	for _, rec := range records {
 		byGeneration[rec.Generation] = rec
 	}
+	now := b.cfg.Ask.Clock.Now().UTC()
+	undone := cameToNothing(b.p, events, now)
 	own := BoardOwn{
-		Now: b.cfg.Ask.Clock.Now().UTC(), Primary: primary,
-		Record:      func(g uint64) (sentinel.SealRecord, bool) { rec, ok := byGeneration[g]; return rec, ok },
-		Stop:        b.cfg.Stop,
-		Compromised: func(server uint32) bool { return reported[server] },
+		Now: now, Primary: primary,
+		Record:        func(g uint64) (sentinel.SealRecord, bool) { rec, ok := byGeneration[g]; return rec, ok },
+		Stop:          b.cfg.Stop,
+		Compromised:   func(server uint32) bool { return reported[server] },
+		CameToNothing: func(server uint32) string { return undone[server] },
 	}
 	if n := len(records); n > 0 {
 		own.Newest = &records[n-1]

@@ -168,7 +168,7 @@ func TestRing_AShareReleasedTwice(t *testing.T) {
 		}
 	}
 	if first.Server != 3 || first.MovedFrom != "" || closing.DecisionID != first.DecisionID || closing.Index != 1 || closing.GaveUp == nil || closing.GaveUp.Server != 3 ||
-		!strings.Contains(closing.Reason, "the move of turn 0 comes together on fleet server 2: fleet server 3 gave up custodian 1's share under this decision, and the decision is taken anew") ||
+		!strings.Contains(closing.Reason, "the move of turn 0 comes together on fleet server 2: fleet server 3 gave the share up under decision "+string(first.DecisionID)+", and the decision is taken anew") ||
 		!closing.ClosedAt.Before(first.DecidedAt.Add(d.life())) {
 		t.Fatalf("the first decision %+v and its closing %+v", first, closing)
 	}
@@ -442,7 +442,7 @@ func TestRing_AShareReleasedTwice(t *testing.T) {
 	rep := Report{Custody: &CustodyReport{Released: []ids.KeyID{"a-key"}}, Release: &ReleaseReport{TokenID: "of-the-first"}, Genome: &GenomeReport{}}
 	open := OpenDecision{DecisionID: "the-first", DecidedAt: d.clock.Now(), TriggerAt: first.TriggerAt, Server: 3,
 		Trigger: TriggerHeartbeatTimeout, Sentinel: "the-sentinel-of-the-trigger", EvidenceSHA256: []byte("a record"), PrimaryMeasurementHex: "abcd", ReportedLast: &seven}
-	next, err := spare.moveOn(&rep, open, Chosen{Server: 2, Record: &ChosenRecord{Server: 2, By: ChosenHolds}}, AskedStatement{Raw: []byte("as it came")})
+	next, err := spare.moveOn(&rep, open, Chosen{Server: 2, Record: &ChosenRecord{Server: 2, By: ChosenHolds}}, &GaveUpStatement{Server: 3, Statement: []byte("as it came")})
 	must(t, err)
 	if rep.Release != nil || rep.Genome != nil || len(rep.Custody.Released) != 0 || rep.Decision == nil || rep.Decision.DecisionID != next.DecisionID || rep.Decision.Decision != DecisionFailover ||
 		!strings.Contains(rep.Decision.Reason, "fleet server 3 gave the share up under decision the-first") {
@@ -624,7 +624,7 @@ func TestRing_AClosedDecisionBindsUntilItsLifeRanOut(t *testing.T) {
 	pr, err := ReadProgress(d.pol, c.audit.Events())
 	must(t, err)
 	open := *pr.Open
-	must(t, ex.closeDecision(open, "closed by the drill"))
+	must(t, ex.closeDecision(open, "closed by the drill", ""))
 	until := open.DecidedAt.Add(d.life())
 
 	// At the alarm, which stands, it declines.

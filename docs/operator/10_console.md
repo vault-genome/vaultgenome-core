@@ -158,7 +158,7 @@ send it to everybody. Who is on the lists stays on them.
 | Running | As many custodians as give a key back hear the server the model is on, and it is at work. | Nothing. If no server is ready to take over, the line under it says so: open a server to see why. |
 | No answer | They do not hear it. The circle counts down to the moment they move the model. After a stop in the middle of a move, once you lift it, that can take 15 minutes: the server the model was moving to may hold the key so long, and no other is given it before. With no server ready to take over, the screen says so, and they move the model as soon as one is. | Nothing; with no server ready, see under each server why it is not. |
 | Moving | They have decided. Every step comes with its time. | Nothing. |
-| Stopping, Stopped | The stop is signed; the server has said that it stands. The model is sealed and does not answer. | **Resume** lifts it. |
+| Stopping, Stopped | The stop is signed; the server has said that it stands. The model is sealed and does not answer. If the server was lost and the model was on its way to another, this can stay at Stopping for up to 15 minutes, until the custodians have given that move up: they give out no key meanwhile, and let no server go on. | **Resume** lifts it. |
 | Stopped, *Withdrawn by the operator* | The stop list in force revokes the measurement of this one server. The model stands, and no move is decided while that list is in force. | The incident process. The next list, signed without that measurement (`acpctl stop issue`), lets the server go on. |
 | Resuming | The lift is signed, and the server has not said yet that it is at work. | Wait; the time counts. |
 | Alarm | The server reported an intrusion, and no move is decided yet. | The incident process. |
@@ -168,6 +168,18 @@ send it to everybody. Who is on the lists stays on them.
 | No access | The custodians do not know this person. | Invite them. |
 | No connection | Fewer custodians answer than give a key back. | The firewall; whether `sagvd failover` runs on each. |
 | No agreement | Enough answer, and they name different servers. | The incident process: each machine's audit log says why. |
+
+A server that is not ready to take over says why under its name:
+
+| Under a server | What it means | What to do |
+| - | - | - |
+| Copy 5 min behind, No copy yet | It does not hold the model's latest state. | Nothing if it catches up; else the network between the servers, and the room on its disk. |
+| Silent 5 min, No answer | The custodians do not hear it. | Start `acp-bootstrap` there; the firewall. |
+| Not enough room | It has less memory or disk free than the policy asks. | Free some, or name another machine in the next policy. |
+| Beside the live one | It stands in the same place as the server the model is on: one loss could take both. | Nothing. |
+| Did not take over | The model was being moved there, and could not go on: its restore failed, or it took no key. The model goes to another server; this one is counted again once a decision's life has passed, 15 minutes unless the policy says otherwise. | The log of `acp-bootstrap` there; `server_fault` on a custodian's audit log says what the move came to. |
+| Intrusion reported | Its sentinel reported an intrusion under this policy. | The incident process. It is not chosen again under this policy. |
+| Withdrawn | The stop list in force revokes its measurement. | The next list, signed without that measurement, lets it be chosen again. |
 
 A stop needs nobody's answer: it is signed at once, and brought to every machine
 as soon as that answers. The screen says how many of them have it. Closing the

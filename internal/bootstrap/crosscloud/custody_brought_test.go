@@ -38,13 +38,17 @@ func releaseCarrying(coord *kms.Coordinator, at uint32, lineage []byte, gs ...ge
 
 // refusalOf is the destination's own refusal of a handshake inside what a
 // custodian's coordinator returns: the coordinator says the handshake
-// failed, an operational error that the custodian comes again after, and
-// the refusal is its cause.
+// failed — of the destination's doing, on an answer its TEE did not sign
+// (kms.DestinationError) —, an operational error that the custodian comes
+// again after, and the refusal is its cause.
 func refusalOf(t *testing.T, err error) error {
 	t.Helper()
 	require.Error(t, err)
 	require.Equal(t, shared_errors.CategoryOperational, shared_errors.CategoryOf(err), "a custodian comes again after its handshake is refused: %v", err)
-	cause := errors.Unwrap(err)
+	var of *kms.DestinationError
+	require.ErrorAs(t, err, &of)
+	require.False(t, of.Attested, "a refused handshake carries nothing a TEE signed")
+	cause := errors.Unwrap(of.Err)
 	require.Error(t, cause, "the coordinator's error carries the destination's refusal")
 	return cause
 }

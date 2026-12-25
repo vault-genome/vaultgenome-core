@@ -6,11 +6,16 @@ package main
 import (
 	"context"
 	"errors"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -131,6 +136,32 @@ func TestFleetPage_IsWhole(t *testing.T) {
 	_, script, ok := strings.Cut(html, "<script>")
 	require.True(t, ok)
 	require.NotContains(t, script, "innerHTML=`${", "what a policy says is text on the page, and never markup")
+}
+
+// Whatever leaves a server out of the custodians' order has its words on the
+// screen, and the screen has words for nothing else: each filter the board
+// names (internal/vault/failover/board.go), but the one that is the primary
+// itself, whose tile says what the fleet does.
+func TestFleetPage_SaysWhyAServerIsNotReady(t *testing.T) {
+	board, err := parser.ParseFile(token.NewFileSet(), "../../internal/vault/failover/board.go", nil, 0)
+	require.NoError(t, err)
+	var filters []string
+	ast.Inspect(board, func(n ast.Node) bool {
+		if c, ok := n.(*ast.ValueSpec); ok && strings.HasPrefix(c.Names[0].Name, "Filter") && c.Names[0].Name != "FilterPrimary" {
+			name, err := strconv.Unquote(c.Values[0].(*ast.BasicLit).Value)
+			require.NoError(t, err)
+			filters = append(filters, name)
+		}
+		return true
+	})
+	require.Greater(t, len(filters), 5, "the board's filters, as its source names them")
+	why := regexp.MustCompile(`(?s)\nfunction why\(s\)\{\n.*?\n\}\n`).FindString(string(fleetHTML))
+	var said []string
+	for _, c := range regexp.MustCompile(`(?m)^\s*case"([^"]*)":return(.+);$`).FindAllStringSubmatch(why, -1) {
+		require.NotContains(t, c[2], `""`, "%s has words", c[1])
+		said = append(said, c[1])
+	}
+	require.ElementsMatch(t, filters, said)
 }
 
 // Opened again, with a pass, the program gives it to the one that runs.

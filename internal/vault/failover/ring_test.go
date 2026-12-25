@@ -128,6 +128,9 @@ type restoredOn struct {
 	Generation   uint64    `json:"generation"`
 	BundleSHA256 string    `json:"bundle_sha256"`
 	RestoredAt   time.Time `json:"restored_at"`
+	// The TEE it was restored in, where the drill names it.
+	Kind        tee.Provider `json:"destination_kind,omitempty"`
+	Measurement []byte       `json:"destination_measurement,omitempty"`
 }
 
 // A custodian reads the state of the ring from its own log (ADR 0044,
@@ -153,7 +156,7 @@ func TestReadProgress_ReadsTheRingTurnAfterTurn(t *testing.T) {
 			DecidedAt: t0.Add(time.Duration(turn) * time.Hour), TriggerAt: t0, Turn: turnOf(turn), Server: server})
 	}
 	restored := func(id string, g uint64) audit_event.AuditEvent {
-		return ev(audit_event.KindCrossCloudRestoreCompleted, restoredOn{id, g, bundle(g), t0})
+		return ev(audit_event.KindCrossCloudRestoreCompleted, restoredOn{DecisionID: id, Generation: g, BundleSHA256: bundle(g), RestoredAt: t0})
 	}
 	closed := func(id string, turn uint64) audit_event.AuditEvent {
 		return ev(audit_event.KindFailoverNotCompleted, notCompletedPayload{DecisionID: ids.DecisionID(id), PolicySerial: 7, PolicySHA256: digest, Turn: turnOf(turn)})

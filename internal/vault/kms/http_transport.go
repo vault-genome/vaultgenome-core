@@ -245,16 +245,10 @@ func (t *HTTPTransport) FetchRestoreReceipt(ctx context.Context, endpoint string
 // error.
 func (t *HTTPTransport) RestoreGone(ctx context.Context, endpoint string, kid ids.KeyID, restoredAt time.Time) (bool, error) {
 	signed, err := t.FetchRestoreReceipt(ctx, endpoint, kid)
-	if errors.As(err, new(*RestoreFailed)) {
+	switch {
+	case HasKey(err) || says(err, receipt.CodeKeyNotReleased):
 		return true, nil
-	}
-	for cause := err; cause != nil; cause = errors.Unwrap(cause) {
-		switch shared_errors.CodeOf(cause) {
-		case receipt.CodeKeyNotReleased, receipt.CodeRestoreInProgress, receipt.CodeRestoreFailed:
-			return true, nil
-		}
-	}
-	if err != nil {
+	case err != nil:
 		return false, err
 	}
 	rc, err := receipt.Parse(signed.Receipt)
@@ -262,6 +256,25 @@ func (t *HTTPTransport) RestoreGone(ctx context.Context, endpoint string, kid id
 		return false, shared_errors.Operational(shared_errors.CodeResourceExhausted, "kms.HTTPTransport.RestoreGone: the destination's receipt does not read", err)
 	}
 	return !rc.RestoredAt.Equal(restoredAt), nil
+}
+
+// HasKey reports whether err is a destination's answer in place of a
+// receipt that says it has the key whole, or had it: that it restores it
+// now, or that its restore failed. It is the destination's own word, which
+// nobody signed; what is final comes under its TEE (FetchRestoreReceipt).
+func HasKey(err error) bool {
+	return errors.As(err, new(*RestoreFailed)) || says(err, receipt.CodeRestoreInProgress, receipt.CodeRestoreFailed)
+}
+
+// says reports whether err, or what caused it, carries one of codes: what a
+// destination's answer in place of a receipt says of itself.
+func says(err error, codes ...string) bool {
+	for ; err != nil; err = errors.Unwrap(err) {
+		if slices.Contains(codes, shared_errors.CodeOf(err)) {
+			return true
+		}
+	}
+	return false
 }
 
 // RestoreFailed is a destination's answer that its restore failed, with
@@ -562,6 +575,10 @@ type httpHandshakeResponse struct {
 // error taxonomy. The destination may return a structured
 // classified-error JSON body; if so, we preserve the category and
 // code. Otherwise we fall back to status-code heuristics.
+//
+// What the destination says here nobody signed, and it goes with the error
+// into this authority's log and onto its records: no more of it than what a
+// receipt and a signed failure may carry of a reason.
 func classifyHTTPError(status int, body []byte, url string) error {
 	// Try to decode the destination's classified error envelope.
 	type classifiedEnvelope struct {
@@ -573,19 +590,20 @@ func classifyHTTPError(status int, body []byte, url string) error {
 	}
 	var env classifiedEnvelope
 	if json.Unmarshal(body, &env) == nil && env.Error.Code != "" {
+		code := receipt.Reason(env.Error.Code)
 		msg := fmt.Sprintf("kms.HTTPTransport: destination %s returned %d (%s/%s): %s",
-			url, status, env.Error.Category, env.Error.Code, env.Error.Message)
+			url, status, receipt.Reason(env.Error.Category), code, receipt.FailureReason(env.Error.Message))
 		switch strings.ToLower(env.Error.Category) {
 		case "structural":
-			return shared_errors.Structural(env.Error.Code, msg, nil)
+			return shared_errors.Structural(code, msg, nil)
 		case "authority":
-			return shared_errors.Authority(env.Error.Code, msg, nil)
+			return shared_errors.Authority(code, msg, nil)
 		case "operational":
-			return shared_errors.Operational(env.Error.Code, msg, nil)
+			return shared_errors.Operational(code, msg, nil)
 		case "integrity":
-			return shared_errors.Integrity(env.Error.Code, msg, nil)
+			return shared_errors.Integrity(code, msg, nil)
 		case "incident":
-			return shared_errors.Incident(env.Error.Code, msg, nil)
+			return shared_errors.Incident(code, msg, nil)
 		}
 	}
 

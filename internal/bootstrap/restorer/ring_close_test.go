@@ -248,6 +248,41 @@ func TestCloseRing_RefusesARestoreThatKeepsNoEnd(t *testing.T) {
 	}
 }
 
+// The receipt a directory of restores keeps of a key is found by that key's
+// name, and names it: a path in the place of a key finds nothing, wherever
+// it leads; one that names another key, or does not read, is an error, and
+// no word on the restore.
+func TestKept_IsTheReceiptOfTheKeyAsked(t *testing.T) {
+	f := newFixture(t)
+	f.r = f.goingOn(exactDoor(t), nil)
+	kid, _ := f.deliverInRing(4, time.Now().Add(time.Hour))
+	f.r.work(context.Background())
+	signed, _, ok := f.r.Receipt(kid)
+	require.True(t, ok)
+	kept, stands, err := Kept(f.restores, kid)
+	require.NoError(t, err)
+	require.True(t, stands)
+	require.Equal(t, signed, kept)
+
+	other := "genome-0123456789ab-g9-0123456789ab"
+	path := filepath.Join("..", filepath.Base(f.restores), kid)
+	require.FileExists(t, filepath.Join(f.restores, path+receiptSuffix))
+	for _, asked := range []string{other, path, ""} {
+		_, stands, err = Kept(f.restores, asked)
+		require.NoError(t, err, "%q", asked)
+		require.False(t, stands, "%q", asked)
+	}
+
+	require.NoError(t, os.Rename(filepath.Join(f.restores, kid+receiptSuffix), filepath.Join(f.restores, other+receiptSuffix)))
+	_, stands, err = Kept(f.restores, other)
+	require.ErrorContains(t, err, "the receipt kept beside the restore of key "+other+" names key "+kid)
+	require.False(t, stands)
+	require.NoError(t, os.WriteFile(filepath.Join(f.restores, other+receiptSuffix), []byte("{"), 0o600))
+	_, stands, err = Kept(f.restores, other)
+	require.Error(t, err)
+	require.False(t, stands)
+}
+
 // serverOf is the fixture's restorer as a server of a fleet has it: on the
 // clock given, and told whether the server went on (Config.WentOn).
 func (f *fixture) serverOf(clock shared_time.Clock, wentOn func() (bool, error), more func(*Config)) *Restorer {
@@ -349,7 +384,11 @@ func TestRestorer_TellsNobodyOfARestoreOnceItsDecisionsHaveEnded(t *testing.T) {
 func TestRestorer_AKeyAssembledAgainIsRestoredAnewOnceTheEarlierRestoreIsClosed(t *testing.T) {
 	f := newFixture(t)
 	clock := shared_time.NewFakeClock(time.Now().UTC().Truncate(time.Second))
+	var came atomic.Bool // the release that came late: of the key as it is assembled again
 	late := func(ids.KeyID) []receipt.Release {
+		if !came.Load() {
+			return nil
+		}
 		return []receipt.Release{{Index: 2, Custodian: "custodian-2", DecisionID: "dec-2b", RequestID: "req-2b", TokenID: "tok-2b"}}
 	}
 	f.r = f.serverOf(clock, func() (bool, error) { return false, nil }, func(c *Config) { c.LateReleases = late })
@@ -363,6 +402,7 @@ func TestRestorer_AKeyAssembledAgainIsRestoredAnewOnceTheEarlierRestoreIsClosed(
 	clock.Step(15 * time.Minute)
 	second := clock.Now().Add(15 * time.Minute)
 	f.redeliver(kid, dek, 2, second)
+	came.Store(true)
 	f.r.LateCame(ids.KeyID(kid))
 	f.r.work(context.Background())
 	onDisk, _, err := receipt.Load(filepath.Join(f.restores, kid+receiptSuffix))
@@ -374,6 +414,7 @@ func TestRestorer_AKeyAssembledAgainIsRestoredAnewOnceTheEarlierRestoreIsClosed(
 	status, _ := f.asked(kid)
 	require.Equal(t, http.StatusNotFound, status, "nobody is told of it")
 
+	<-f.r.wake // the delivery's
 	require.NoError(t, CloseRing(f.restores, kid, clock.Now(), "the move did not go on"))
 	f.r.Forget(kid)
 	ends, kept, err = Ends(f.restores, kid)

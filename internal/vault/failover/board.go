@@ -44,6 +44,9 @@ const (
 	// FilterStop: the operator's stop list stops everything or revokes
 	// the server, or the custodian could not read it.
 	FilterStop = "stop"
+	// FilterMove: a move of the ring went to the server and came to nothing
+	// there by its doing, less than a decision's life ago.
+	FilterMove = "move"
 )
 
 // BoardOwn is what a custodian knows by itself when it counts a line of
@@ -65,6 +68,11 @@ type BoardOwn struct {
 	// Compromised says whether the server's sentinel reported a compromise
 	// under this policy, by the custodian's own log.
 	Compromised func(server uint32) bool
+	// CameToNothing says, by the custodian's own log, what a move that went
+	// to the server less than a decision's life ago came to there, where it
+	// came to nothing by the server's doing (cameToNothing); empty for a
+	// server none did on.
+	CameToNothing func(server uint32) string
 	// SealedOn is the processor model of the machine the newest generation
 	// was sealed on, as the statement of the turn's primary names it;
 	// empty when the custodian does not know it.
@@ -117,7 +125,9 @@ type BoardLine struct {
 // statement and what it says, in the decision's order: that there is one
 // and it is fresh; that the copy is not far behind; that the machine has
 // what the rule asks; that the place is another than the primary's; that
-// the stop list does not revoke it.
+// the stop list does not revoke it; and that no move came to nothing on it
+// a short while ago — last, so that a line names what is wrong with the
+// server now, where that is known, before what it failed at.
 func (p Policy) BoardLine(server uint32, asked *AskedStatement, own BoardOwn) (BoardLine, error) {
 	if !p.NamesFleet() {
 		return BoardLine{}, fmt.Errorf("failover: policy serial %d names no fleet: there is no board to keep", p.Serial)
@@ -130,7 +140,7 @@ func (p Policy) BoardLine(server uint32, asked *AskedStatement, own BoardOwn) (B
 	switch {
 	case !ok:
 		return BoardLine{}, fmt.Errorf("failover: policy serial %d names no fleet server of index %d: it is the primary of no turn", p.Serial, own.Primary)
-	case own.Now.IsZero() || own.Record == nil || own.Stop == nil || own.Compromised == nil:
+	case own.Now.IsZero() || own.Record == nil || own.Stop == nil || own.Compromised == nil || own.CameToNothing == nil:
 		return BoardLine{}, errors.New("failover: a line of a board is counted by the custodian's clock, its own records of the generations, its stop list and its log")
 	case asked != nil && (asked.Statement.Server != server || asked.Statement.PolicySerial != p.Serial || asked.Statement.PolicySHA256 != hex.EncodeToString(p.Digest())):
 		return BoardLine{}, fmt.Errorf("failover: the statement given for fleet server %d under policy serial %d is of server %d under serial %d", server, p.Serial, asked.Statement.Server, asked.Statement.PolicySerial)
@@ -188,6 +198,9 @@ func (p Policy) BoardLine(server uint32, asked *AskedStatement, own BoardOwn) (B
 	}
 	if filter, why := stopOf(entry, asked, own); filter != "" {
 		return failed(filter, why)
+	}
+	if why := own.CameToNothing(server); why != "" {
+		return failed(FilterMove, why)
 	}
 
 	// The score, in thousandths of a point. The weights add to 100 and no

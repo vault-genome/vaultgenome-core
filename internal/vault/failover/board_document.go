@@ -178,7 +178,7 @@ func (b SignedBoard) unsigned() any { b.Signature = nil; return b }
 // boardFilters are the filters a board may name.
 var boardFilters = map[string]bool{
 	FilterPrimary: true, FilterCompromised: true, FilterStatement: true, FilterCopy: true,
-	FilterResources: true, FilterPlace: true, FilterStop: true,
+	FilterResources: true, FilterPlace: true, FilterStop: true, FilterMove: true,
 }
 
 func (b SignedBoard) form() error {
