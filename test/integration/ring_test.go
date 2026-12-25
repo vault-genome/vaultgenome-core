@@ -207,13 +207,17 @@ type ringReport struct {
 	Status string `json:"status"`
 	Error  string `json:"error"`
 	Ring   *struct {
-		Turn    uint64
-		Primary uint32
-		Moves   []struct {
-			Turn     uint64
-			From, To uint32
-		}
+		Turn    uint64     `json:"turn"`
+		Primary uint32     `json:"primary"`
+		Moves   []ringMove `json:"moves"`
 	} `json:"ring"`
+}
+
+// ringMove is a move of the ring in a report.
+type ringMove struct {
+	Turn uint64 `json:"turn"`
+	From uint32 `json:"from"`
+	To   uint32 `json:"to"`
 }
 
 // newRingRig provisions a ring as o shapes it and starts it: the fleet's
@@ -565,11 +569,15 @@ func (r *ringRig) moved(t *testing.T, turn uint64, from uint32, within time.Dura
 		r.alive(t)
 		for i := 1; i <= len(r.custodians); i++ {
 			rep := r.report(t, i)
-			if rep == nil || rep.Ring == nil || rep.Ring.Turn <= turn || uint64(len(rep.Ring.Moves)) <= turn {
+			if rep == nil || rep.Ring == nil || rep.Ring.Turn <= turn {
 				return false
 			}
-			m := rep.Ring.Moves[turn]
-			if m.Turn != turn || m.From != from {
+			at := slices.IndexFunc(rep.Ring.Moves, func(m ringMove) bool { return m.Turn == turn })
+			if at < 0 {
+				return false
+			}
+			m := rep.Ring.Moves[at]
+			if m.From != from {
 				t.Fatalf("custodian %d has the move of turn %d from fleet server %d; it was the primary of fleet server %d", i, turn, m.From, from)
 			}
 			to[i] = m.To

@@ -32,37 +32,39 @@ import (
 // else: every decision, every decision that came to nothing and every
 // continuation names the turn it is of.
 
-// Ring is the state of a fleet's ring as a custodian's log holds it.
+// Ring is the state of a fleet's ring as a custodian's log holds it, and as it
+// reports it (`sagvd failover -report`).
 type Ring struct {
 	// Turn is the turn the custodian is in, counted from 0 under the
 	// policy, and Primary the index of the fleet server whose sentinel is
 	// in force in it.
-	Turn    uint64
-	Primary uint32
+	Turn    uint64 `json:"turn"`
+	Primary uint32 `json:"primary"`
 	// Moves are the moves that are done, in their order: Moves[t] is the
 	// move of turn t.
-	Moves []Move
+	Moves []Move `json:"moves"`
 }
 
 // Move is a move of the ring that is done.
 type Move struct {
-	Turn uint64
+	Turn uint64 `json:"turn"`
 	// From is the server that was the primary of the turn, and To the
 	// server the genome went to: the primary of the next.
-	From, To uint32
+	From uint32 `json:"from"`
+	To   uint32 `json:"to"`
 	// DecisionID is this custodian's decision the move was carried out
 	// under; empty when it confirmed no restore of its own and follows the
 	// custodians that did.
-	DecisionID ids.DecisionID
+	DecisionID ids.DecisionID `json:"decision_id,omitempty"`
 	// Continued is the generation the sentinel of To sealed first, as this
 	// custodian recorded it.
-	Continued ContinuationReport
+	Continued ContinuationReport `json:"continued"`
 	// Cause is the alarm the move was made on, as this custodian's log has
 	// it (ADR 0044, decision 6): its own decision's, where the move was
 	// carried out under one; and where the custodian followed the others,
 	// the one their words named (causeNamed). Nil where it followed, and
 	// no word named an alarm.
-	Cause *sentinel.MoveCause
+	Cause *sentinel.MoveCause `json:"cause,omitempty"`
 }
 
 // causeNamed is the alarm the words a custodian followed say the move was

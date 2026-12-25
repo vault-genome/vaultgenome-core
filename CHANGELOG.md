@@ -1145,6 +1145,12 @@ given release can still open.
   Part nine of the formal models has the later turn and the next policy so,
   in nine models where there were six: the set is 160 models and 1035
   verdicts.
+- **A custodian's report names the ring as it names the rest** (`sagvd
+  failover -report`, `internal/vault/failover`). `ring` had the names of the
+  code — `Turn`, `Primary`, `Moves` — where every other name of the report
+  is in small letters. It has `turn`, `primary` and `moves`, and a move its
+  `turn`, `from`, `to`, `decision_id`, `continued` and `cause`. The
+  fleet-ring kit reads them so.
 
 ### Fixed
 

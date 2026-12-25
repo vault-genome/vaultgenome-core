@@ -185,8 +185,8 @@ for turn, frm, to in moves:
 for path in sorted(glob.glob(R + "/custodian-*/report.json")):
     who = path.split("/")[-2]
     ring = json.load(open(path)).get("ring") or {}
-    got = [(m["Turn"], m["From"], m["To"]) for m in ring.get("Moves") or []]
-    say(ring.get("Turn") == 3 and got == moves, "%s records the three moves as the run made them: %s" % (who, got))
+    got = [(m["turn"], m["from"], m["to"]) for m in ring.get("moves") or []]
+    say(ring.get("turn") == 3 and got == moves, "%s records the three moves as the run made them: %s" % (who, got))
     events = [json.loads(l) for l in open(os.path.dirname(path) + "/audit-events.jsonl") if l.strip()]
     for turn, frm, to in moves:
         decided = [e["payload"] for e in events if e["kind"] == "FAILOVER_DECIDED" and (e["payload"] or {}).get("turn", 0) == turn
@@ -281,7 +281,7 @@ if moved:
     to = moves[0][2] if moves else None
     for m in the_set:
         ring = json.load(open("%s/%s/report.json" % (R, m))).get("ring") or {}
-        got = [(x["Turn"], x["From"], x["To"]) for x in ring.get("Moves") or []]
+        got = [(x["turn"], x["from"], x["to"]) for x in ring.get("moves") or []]
         say(got[:1] == moves[:1], "%s records the move as the run made it: %s" % (m, got))
 else:
     say(not moves, "nothing moved")
@@ -291,7 +291,7 @@ else:
         path = "%s/%s/report.json" % (R, m)
         if os.path.exists(path):
             ring = json.load(open(path)).get("ring") or {}
-            say(ring.get("Turn", 0) == 0, "%s reports the ring in turn 0" % m)
+            say(ring.get("turn") == 0, "%s reports the ring in turn 0" % m)
         else:
             say(True, "%s reported nothing: it did nothing to report" % m)
 if mode == "stale":

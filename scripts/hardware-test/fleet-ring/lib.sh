@@ -302,10 +302,10 @@ move_of() {
 import json, sys
 d = json.load(open(sys.argv[1]))
 ring, turn = d.get("ring") or {}, int(sys.argv[2])
-moves = ring.get("Moves") or []
-if ring.get("Turn", 0) <= turn or len(moves) <= turn:
+move = [m for m in ring.get("moves") or [] if m["turn"] == turn]
+if ring.get("turn", 0) <= turn or len(move) != 1:
     sys.exit(1)
-print(moves[turn]["From"], moves[turn]["To"])
+print(move[0]["from"], move[0]["to"])
 PY
 }
 # moved_by_all <turn> <from>: every machine of the set records the move of
