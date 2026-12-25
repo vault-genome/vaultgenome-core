@@ -31,17 +31,23 @@ func runs(t *testing.T, app, home string, passes ...string) {
 // name in a terminal.
 func opens(app string) [][]string { return [][]string{{"cmd", "/c", "start", ""}, {app}} }
 
-// The folder is written before the name that stands in the dialog, and its button
-// pressed until the dialog goes: one that has just come does not hear it yet.
+// By what the system calls the parts of its dialog: the folder is written before the
+// name that stands there, which is without its kind where Windows hides that, and the
+// button is pressed. Once: pressed again while the dialog is at work, it asks whether
+// to replace the file it is trying to make.
 func saves(t *testing.T, _ int, folder string) {
 	t.Helper()
 	const setText, getText, command = 0x0c, 0x0d, 0x111 // WM_SETTEXT, WM_GETTEXT, WM_COMMAND
-	const nameField, save = 1001, 1                     // what the system's dialog calls them
+	const nameField, save = 1001, 1
 	user32 := syscall.NewLazyDLL("user32.dll")
 	of := func(s string) *uint16 {
 		p, err := syscall.UTF16PtrFromString(s)
 		require.NoError(t, err)
 		return p
+	}
+	dialog := func() uintptr {
+		w, _, _ := user32.NewProc("FindWindowW").Call(uintptr(unsafe.Pointer(of("#32770"))), uintptr(unsafe.Pointer(of("Save As"))))
+		return w
 	}
 	var field uintptr
 	child := syscall.NewCallback(func(w, _ uintptr) uintptr {
@@ -52,25 +58,15 @@ func saves(t *testing.T, _ int, folder string) {
 		}
 		return 1
 	})
-	to := ""
+	name := make([]uint16, 260)
 	require.Eventually(t, func() bool {
-		dialog, _, _ := user32.NewProc("FindWindowW").Call(uintptr(unsafe.Pointer(of("#32770"))), uintptr(unsafe.Pointer(of("Save As"))))
-		if dialog == 0 {
-			return to != ""
-		}
-		_, _, _ = user32.NewProc("EnumChildWindows").Call(dialog, child, 0)
-		if to == "" {
-			named := make([]uint16, 260)
-			_, _, _ = user32.NewProc("SendMessageW").Call(field, getText, uintptr(len(named)), uintptr(unsafe.Pointer(&named[0])))
-			if named[0] == 0 {
-				return false
-			}
-			to = folder + `\` + syscall.UTF16ToString(named)
-		}
-		_, _, _ = user32.NewProc("SendMessageW").Call(field, setText, 0, uintptr(unsafe.Pointer(of(to))))
-		_, _, _ = user32.NewProc("PostMessageW").Call(dialog, command, save, 0)
-		return false
-	}, time.Minute, time.Second, "the dialog comes with a name in it, and goes")
+		_, _, _ = user32.NewProc("EnumChildWindows").Call(dialog(), child, 0)
+		_, _, _ = user32.NewProc("SendMessageW").Call(field, getText, uintptr(len(name)), uintptr(unsafe.Pointer(&name[0])))
+		return name[0] != 0
+	}, time.Minute, 100*time.Millisecond, "the dialog comes with a name in it")
+	_, _, _ = user32.NewProc("SendMessageW").Call(field, setText, 0, uintptr(unsafe.Pointer(of(folder+`\`+syscall.UTF16ToString(name)))))
+	_, _, _ = user32.NewProc("PostMessageW").Call(dialog(), command, save, 0)
+	require.Eventually(t, func() bool { return dialog() == 0 }, time.Minute, 100*time.Millisecond, "the dialog goes")
 }
 
 // processes are those a question to the system names, with those words in their

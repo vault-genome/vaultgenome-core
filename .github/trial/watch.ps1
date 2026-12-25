@@ -10,6 +10,14 @@ public delegate bool Each(IntPtr w, IntPtr l);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageTimeoutW(IntPtr w, uint m, IntPtr a, System.Text.StringBuilder s, uint flags, uint ms, out IntPtr r);
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w);
 [DllImport("user32.dll")] public static extern int GetDlgCtrlID(IntPtr w);
+[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr w, int how);
+public static void Aside() { // the terminal of the machine's own agent, which covers the rest
+  EnumWindows((w, l) => {
+    var c = new System.Text.StringBuilder(64); GetClassNameW(w, c, 64);
+    if (c.ToString() == "CASCADIA_HOSTING_WINDOW_CLASS" || c.ToString() == "ConsoleWindowClass") ShowWindow(w, 6);
+    return true;
+  }, IntPtr.Zero);
+}
 public static string Said(IntPtr w) {
   var c = new System.Text.StringBuilder(64); GetClassNameW(w, c, 64);
   var t = new System.Text.StringBuilder(300); IntPtr r;
@@ -30,6 +38,7 @@ public static string Dialogs() {
   return all.ToString();
 }
 '@
+[Trial.Windows]::Aside()
 $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
 while ($true) {
   $at = Get-Date -Format HHmmss

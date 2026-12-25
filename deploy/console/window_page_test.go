@@ -35,7 +35,8 @@ func shows(t *testing.T, script string) (home string, asked func(path string) in
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		switch r.URL.Path {
 		case "/":
-			_, _ = fmt.Fprint(w, `<!doctype html><title>Vault Genome</title><script>location.assign("/page")</script>`)
+			// An engine may look at nothing before some kilobytes have come.
+			_, _ = fmt.Fprintf(w, `<!doctype html><title>Vault Genome</title><!--%8192s--><script>location.assign("/page")</script>`, "")
 			_ = http.NewResponseController(w).Flush()
 			<-r.Context().Done()
 		case "/page":

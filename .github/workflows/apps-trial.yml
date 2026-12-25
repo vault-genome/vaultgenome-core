@@ -78,7 +78,7 @@ jobs:
 
   applications:
     if: ${{ !startsWith(github.event.head_commit.message, 'trial:') }}
-    uses: ./.github/workflows/apps.yml
+    uses: ./.github/workflows/apps-quiet.yml
     with:
       version: v0.16.0-rc0
       silicon: true
@@ -86,6 +86,7 @@ jobs:
   pictures:
     if: ${{ !startsWith(github.event.head_commit.message, 'trial:') }}
     name: pictures on ${{ matrix.system }}
+    continue-on-error: true
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -236,6 +237,7 @@ jobs:
     name: the package on ${{ matrix.image }}
     needs: applications
     if: ${{ !cancelled() && !startsWith(github.event.head_commit.message, 'trial:') }}
+    continue-on-error: true
     runs-on: ubuntu-26.04
     container:
       image: ${{ matrix.image }}

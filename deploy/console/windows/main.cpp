@@ -374,19 +374,27 @@ class Console {
   /// Whether an address is of the program's page.
   bool ours(std::wstring_view uri) const { return !origin_.empty() && uri.substr(0, origin_.size()) == origin_; }
 
+  /// Asks where the file goes. It stays of its kind, whatever the person calls it: Windows hides the kinds it knows, and
+  /// a pass that has lost its own opens on no double click.
   void save() {
     wchar_t* named = nullptr;
     saving_->get_ResultFilePath(&named);
+    const std::wstring name = PathFindFileNameW(named), kind = PathFindExtensionW(named), all = L"*" + kind;
+    CoTaskMemFree(named);
+    SHFILEINFOW known{};
+    SHGetFileInfoW(name.c_str(), FILE_ATTRIBUTE_NORMAL, &known, sizeof known, SHGFI_TYPENAME | SHGFI_USEFILEATTRIBUTES);
+    const COMDLG_FILTERSPEC type{known.szTypeName, all.c_str()};
     ComPtr<IFileSaveDialog> dialog;
     ComPtr<IShellItem> chosen;
     wchar_t* path = nullptr;
     const bool there = SUCCEEDED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&dialog))) &&
-                       SUCCEEDED(dialog->SetFileName(PathFindFileNameW(named))) && SUCCEEDED(dialog->Show(window_)) &&
+                       SUCCEEDED(dialog->SetFileTypes(1, &type)) &&
+                       SUCCEEDED(dialog->SetDefaultExtension(kind.empty() ? L"" : kind.c_str() + 1)) &&
+                       SUCCEEDED(dialog->SetFileName(name.c_str())) && SUCCEEDED(dialog->Show(window_)) &&
                        SUCCEEDED(dialog->GetResult(&chosen)) && SUCCEEDED(chosen->GetDisplayName(SIGDN_FILESYSPATH, &path));
     if (there) saving_->put_ResultFilePath(path);
     else saving_->put_Cancel(TRUE);
     CoTaskMemFree(path);
-    CoTaskMemFree(named);
     later_->Complete();
     later_.Reset();
     saving_.Reset();
