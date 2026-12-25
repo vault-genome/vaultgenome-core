@@ -23,17 +23,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {system: windows, nth: 1, runner: windows-2025, programs: "vgconsole-windows-amd64.exe vgconsole-windows-arm64.exe"}
-          - {system: macos, nth: 1, runner: macos-26-intel, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
-          - {system: macos, nth: 2, runner: macos-26-intel, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
-          - {system: macos, nth: 3, runner: macos-26-intel, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
-          - {system: linux, nth: 1, runner: ubuntu-22.04, programs: "vgconsole-linux-amd64"}
+          - {system: macos, nth: 1, runner: macos-26-intel, prepare: nothing, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
+          - {system: macos, nth: 2, runner: macos-26-intel, prepare: restart, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
+          - {system: macos, nth: 3, runner: macos-26-intel, prepare: warm, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
+          - {system: macos, nth: 4, runner: macos-15-intel, prepare: nothing, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
     defaults:
       run:
         shell: bash
     env:
       VERSION: v0.16.0-rc0
       COMMIT: ${{ github.sha }}
+      PREPARE: ${{ matrix.prepare }}
     steps:
       - name: Keep the files as they are
         run: |

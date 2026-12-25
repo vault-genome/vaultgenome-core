@@ -11,14 +11,32 @@ ELSEWHERE=TestWindowShowsNothingElse
 makes > makes.log 2>&1 || { tail -40 makes.log; exit 2; }
 mkdir -p look
 
+# An icon asked of the system by a program of its own. A panel has icons, and waits for whoever keeps them.
+icon() {
+  local began=$SECONDS
+  perl -e 'alarm 90; exec @ARGV' osascript -l JavaScript \
+    -e 'ObjC.import("AppKit"); $.NSWorkspace.sharedWorkspace.iconForFile("/").size.width' > /dev/null 2>&1
+  echo "$(date +%H%M%S) an icon: rc=$?, $((SECONDS - began)) s"
+}
+
+# What is done to the machine before a panel is asked for: PREPARE.
+prepared() {
+  case "$PREPARE" in
+    restart) sudo killall -9 iconservicesagent iconservicesd; sleep 1; icon ;;
+    warm) icon ;;
+    *) return 0 ;;
+  esac | tee -a look/said.txt
+}
+
 # Whether a panel of the system's comes on this machine at all, and after how long: one that a program of the system's
-# own asks for. Where it has not come after half a minute, where it and the panel's service stand.
+# own asks for. Where it has not come after half a minute, where it and those it waits for stand.
 theirs() {
   local its at i
-  for i in 1 2 3; do
+  for i in 1 2 3 4 5; do
+    prepared
     osascript -e 'choose file name default name "theirs"' > /dev/null 2>&1 &
     its=$! at=0
-    until [ "$(osascript -l JavaScript .github/trial/windows.js "$its" 2>&1)" != "no window" ] || [ "$at" = 100 ]; do
+    until [ "$(osascript -l JavaScript .github/trial/windows.js "$its" 2>&1)" != "no window" ] || [ "$at" = 60 ]; do
       at=$((at + 1)); sleep 1
       [ "$at" != 30 ] || stands "$its" "look/theirs-$i"
     done
@@ -27,10 +45,12 @@ theirs() {
   done
 }
 
-# Where a process and the services of the system's panels stand.
+# Where a process, the services of the system's panels and those of its icons stand.
 stands() {
   local one
-  for one in "$1" $(pgrep -f openAndSavePanelService); do
+  # shellcheck disable=SC2009
+  ps -axo pid,etime,time,state,command | grep -i '[i]conservices' >> look/said.txt
+  for one in "$1" $(pgrep -f 'openAndSavePanelService|iconservicesagent|iconservicesd'); do
     sudo sample "$one" 1 -mayDie -file "$2.$one.sample.txt" > /dev/null 2>&1
   done
 }
@@ -58,6 +78,7 @@ watches &
 watcher=$!
 for i in $(seq "$1"); do
   for one in TestWindowSaves $ELSEWHERE; do
+    [ "$one" != TestWindowSaves ] || prepared
     echo "== $i. $one, $(date +%H:%M:%S)"
     go test -count=1 -v -timeout 12m -tags window -run "^$one\$" ./deploy/console 2>&1 | grep -v '^=== '
     [ "${PIPESTATUS[0]}" = 0 ] || bad=$((bad + 1))
@@ -67,7 +88,7 @@ done
 kill "$watcher"
 [ ! -f look/said.txt ] || uniq -c -f 1 look/said.txt | cut -c1-300
 [ "$RUNNER_OS" != macOS ] || log show --last 25m --info --debug --style compact --predicate \
-  'processImagePath CONTAINS "openAndSavePanelService" OR (process == "Vault Genome" OR process == "osascript") AND (subsystem == "com.apple.AppKit" OR subsystem == "com.apple.xpc" OR subsystem CONTAINS "ViewBridge")' 2>&1 |
+  'processImagePath CONTAINS "openAndSavePanelService" OR processImagePath CONTAINS "iconservices" OR (process == "Vault Genome" OR process == "osascript") AND (subsystem == "com.apple.AppKit" OR subsystem == "com.apple.xpc" OR subsystem CONTAINS "ViewBridge")' 2>&1 |
   head -c 40000000 > look/log.txt
 echo "$bad failed"
 [ "$bad" = 0 ]
