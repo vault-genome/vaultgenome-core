@@ -357,14 +357,14 @@ func TestCustodianHost_ReadsItsLogBesideTheActs(t *testing.T) {
 
 	// A failover holds the floor with the log open: read through its handle.
 	h.floor.Lock()
-	h.logOpen.Store(&openLog{events: xcc.AuditChain.Events})
+	h.logOpen.lend(&openLog{events: xcc.AuditChain.Events})
 	events, err = h.readLog()
 	require.NoError(t, err)
 	require.Equal(t, len(want), len(events))
 
 	// An act holds the floor, and nothing open is given to read by: it
 	// waits as the hearing waits for the floor, and says so.
-	h.logOpen.Store(nil)
+	h.logOpen.lend(nil)
 	began := time.Now()
 	events, err = h.readLog()
 	require.ErrorIs(t, err, errLogTaken)
@@ -377,6 +377,44 @@ func TestCustodianHost_ReadsItsLogBesideTheActs(t *testing.T) {
 	events, err = h.readLog()
 	require.NoError(t, err)
 	require.Equal(t, len(want), len(events))
+}
+
+// A failover that ends does not close the log under what reads it beside: who
+// is at the log then reads to its end. As first built it was closed at once, and
+// a board or a copier that was about to read it found it gone.
+func TestFailoverRun_ItsLogIsNotClosedUnderAReader(t *testing.T) {
+	f := newFailoverFixture(t)
+	f.asCustodianHost(t)
+	_, pol := f.ringPolicy(t, "failover-fleet-mine.json", f.mine(t, 2))
+	clock, logger := shared_time.NewSystemClock(), slog.New(slog.DiscardHandler)
+	mat, err := LoadMaterials(f.cfg, clock)
+	require.NoError(t, err)
+	defer func() { mat.Store.Zeroize(); _ = mat.Close() }()
+	require.NoError(t, mat.holdCrossCloud(f.cfg, clock))
+	keys, err := openCustodianKeys(f.cfg, mat, pol)
+	require.NoError(t, err)
+	host, err := startRing(context.Background(), f.cfg, clock, mat, pol, keys, false, 100*time.Millisecond, logger)
+	require.NoError(t, err)
+	defer host.Close()
+	r := &failoverRun{cfg: f.cfg, pol: pol, clock: clock, mat: mat, logger: logger, poll: time.Second, confirmWait: time.Second,
+		custodianKeys: &keys, host: host}
+
+	at, ends, read := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	_, err = r.carryOut(func(*failover.Executor) error {
+		go func() {
+			read <- host.besideTheActs(func(open *openLog) error {
+				close(at)
+				<-ends
+				_, err := open.events()
+				return err
+			})
+		}()
+		<-at
+		time.AfterFunc(200*time.Millisecond, func() { close(ends) })
+		return nil
+	})
+	require.NoError(t, err)
+	require.NoError(t, <-read, "who was at the log as the failover ended")
 }
 
 // A custodian of the ring reads how far its log has the ring once no other

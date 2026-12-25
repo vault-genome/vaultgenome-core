@@ -20,7 +20,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
@@ -157,7 +156,7 @@ type custodianHost struct {
 	// standby. logOpen is the log as what holds the floor has it open, for
 	// what reads the log beside the acts that change it (readLog).
 	ring    *ringSide
-	logOpen atomic.Pointer[openLog]
+	logOpen lentLog
 }
 
 // tending is one keeper of this host, and whether it has left its shares

@@ -1770,6 +1770,14 @@ given release can still open.
   custodian brought its share again, only to have it given up a moment later.
   What the server says of itself is asked first now, and what its TEE signed
   after it, before a share is brought.
+- **A custodian's log is not closed while somebody reads it** (`cmd/sagvd`).
+  A custodian's board, its copier and its console take its log beside a
+  failover through the handle the failover has it open by. When the failover
+  ended it closed the log, whoever was at it: a reader found it gone, and in
+  the moment between two instructions the program would have ended. The
+  handle is taken back before that, once nobody is at the log through it.
+  The race detector named it on GitHub's machines, where the branch was tried
+  before its pull request.
 
 ## [0.15.0] — 2026-11-29
 
