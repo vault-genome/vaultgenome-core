@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -51,6 +52,34 @@ func (f *failoverFixture) ringPolicy(t *testing.T, name string, edit func(c *fai
 	raw, err := json.Marshal(signed)
 	require.NoError(t, err)
 	return writeFile(t, f.dir, name, raw), signed
+}
+
+// A server that is reached and gives no answer — its port takes the
+// connection still, and nobody is at work behind it — is waited for as long as
+// the lease of the policy's rule, and no longer: the transport's own time for a
+// request is thirty seconds.
+func TestCustodianHost_WaitsForACopyNoLongerThanTheLease(t *testing.T) {
+	gone, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = gone.Close() })
+	f := newFailoverFixture(t)
+	f.asCustodianHost(t)
+	_, pol := f.ringPolicy(t, "failover-fleet-gone.json", f.mine(t, 2), func(p *failover.Policy) {
+		p.Fleet.Servers[0].Endpoint = "https://" + gone.Addr().String()
+		p.Fleet.Rule.LeaseSeconds = 1
+	})
+	clock := shared_time.NewSystemClock()
+	mat := holdingMaterials(t, f.cfg, clock)
+	keys, err := openCustodianKeys(f.cfg, mat, pol)
+	require.NoError(t, err)
+	said := &syncBuffer{}
+	host, err := startRing(t.Context(), f.cfg, clock, mat, pol, keys, false, 20*time.Millisecond,
+		slog.New(slog.NewTextHandler(said, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	require.NoError(t, err)
+	t.Cleanup(host.Close)
+	require.Eventually(t, func() bool {
+		return strings.Contains(said.String(), "copies: fleet server 1 did not begin to answer within 1s")
+	}, 15*time.Second, 20*time.Millisecond, "the server that is gone is waited for still")
 }
 
 // Under a policy that names a fleet the two ends of a move are fleet

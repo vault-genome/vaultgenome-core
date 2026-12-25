@@ -497,6 +497,10 @@ const CopyPath = "/v1/fleet/copy"
 // chain: there is nothing of it to take from there.
 var ErrCopyAbsent = errors.New("kms: the server holds no such file of that chain")
 
+// ErrCopyRefused says that the server asked is at work and answered, and does
+// not give the file at this question: why not stands beside it.
+var ErrCopyRefused = errors.New("kms: the server does not give the file")
+
 // OpenCopy sends a signed question for one file of a chain (sentinel
 // .CopyQuery) to a server of a fleet and returns the answer to be read —
 // the file's bytes, from the byte the question names —: POST
@@ -504,7 +508,8 @@ var ErrCopyAbsent = errors.New("kms: the server holds no such file of that chain
 // file may be, closes it, and holds what came to the sentinel's record:
 // nothing is verified here, and nothing is written. An answer that stops
 // short of what the server said it would send ends in an error as it is
-// read. ErrCopyAbsent when the server holds no such file.
+// read. ErrCopyAbsent when the server holds no such file, ErrCopyRefused when
+// it answered anything else; any other error is a server that gave no answer.
 func (t *HTTPTransport) OpenCopy(ctx context.Context, endpoint string, question []byte) (io.ReadCloser, error) {
 	url := joinEndpoint(endpoint, CopyPath)
 	resp, done, err := t.request(ctx, http.MethodPost, url, question, "application/octet-stream")
@@ -514,10 +519,11 @@ func (t *HTTPTransport) OpenCopy(ctx context.Context, endpoint string, question 
 	if resp.StatusCode != http.StatusOK {
 		defer done()
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+		says := ErrCopyRefused
 		if resp.StatusCode == http.StatusNotFound {
-			return nil, fmt.Errorf("%w: %w", ErrCopyAbsent, classifyHTTPError(resp.StatusCode, body, url))
+			says = ErrCopyAbsent
 		}
-		return nil, classifyHTTPError(resp.StatusCode, body, url)
+		return nil, fmt.Errorf("%w: %w", says, classifyHTTPError(resp.StatusCode, body, url))
 	}
 	return answered{resp.Body, done}, nil
 }

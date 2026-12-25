@@ -42,6 +42,18 @@ import (
 // nothing.
 const DefaultEvery = 2 * time.Second
 
+// DefaultSilent is how long a server may leave a question unanswered when
+// the holder's host says nothing: as long as the lease a fleet's rule has
+// when the policy says none.
+const DefaultSilent = 20 * time.Second
+
+// quietTimes is for how many times as long as it was waited for a server that
+// left a question unanswered is asked for nothing but the heartbeat of its own
+// chain. So a server that is gone has no more than a part in four of the time
+// a chain's files are taken in, and one that is only being started again, and
+// refuses the connection at once, is asked again at the next pass.
+const quietTimes = 3
+
 // Source is a server of the fleet the files of a chain are asked of: by
 // its index in the policy's fleet, and where it is reached.
 type Source struct {
@@ -115,7 +127,12 @@ type Config struct {
 	Open  Opener
 	Clock func() time.Time
 	// Every is the time between two passes; zero selects DefaultEvery.
-	Every  time.Duration
+	Every time.Duration
+	// Silent is how long a server may leave a question without the beginning
+	// of an answer: it is waited for no longer. It is the lease of the
+	// policy's rule: a primary silent for as long has stopped. Zero selects
+	// DefaultSilent.
+	Silent time.Duration
 	Logger *slog.Logger
 }
 
@@ -142,9 +159,17 @@ type Copier struct {
 	// beats has one heartbeat at a time held to the one a copy has and put
 	// in its place: two runs of a chain take it (keep).
 	beats sync.Mutex
-	// quiet are the servers, by index, that gave no answer when they were
-	// asked last: they are asked after the others (sources).
-	quiet map[uint32]bool
+	// quiet are the servers, by index, that left the last question they were
+	// asked unanswered (open, sources).
+	quiet map[uint32]unanswered
+}
+
+// unanswered is a question a server gave no answer to: when that was found,
+// how long it had been waited for by then, and what stood in the way.
+type unanswered struct {
+	at     time.Time
+	waited time.Duration
+	why    error
 }
 
 // New is a copier under cfg.
@@ -156,18 +181,21 @@ func New(cfg Config) (*Copier, error) {
 		return nil, errors.New("copies: the key the holder's questions are signed under, and how it signs, required")
 	case cfg.Chains == nil || cfg.Open == nil || cfg.Clock == nil:
 		return nil, errors.New("copies: the chains, what sends the questions and a clock required")
-	case cfg.Every < 0:
-		return nil, errors.New("copies: the time between two passes must not be negative")
+	case cfg.Every < 0 || cfg.Silent < 0:
+		return nil, errors.New("copies: the time between two passes, and how long a server is waited for, must not be negative")
 	}
 	if cfg.Every == 0 {
 		cfg.Every = DefaultEvery
+	}
+	if cfg.Silent == 0 {
+		cfg.Silent = DefaultSilent
 	}
 	log := cfg.Logger
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
 	return &Copier{cfg: cfg, log: log, held: map[string]map[uint64]sentinel.SealRecord{}, sharesOK: map[string]map[uint64]bool{},
-		bundleOK: map[string]map[uint64]bool{}, first: map[string]uint64{}, speaks: map[string]bool{}, quiet: map[uint32]bool{}}, nil
+		bundleOK: map[string]map[uint64]bool{}, first: map[string]uint64{}, speaks: map[string]bool{}, quiet: map[uint32]unanswered{}}, nil
 }
 
 // Report is what a pass took, what came and was not kept, and what no
@@ -200,10 +228,11 @@ func (c *Copier) Pass(ctx context.Context) Report {
 // Run keeps the copies until ctx ends: every chain the holder's host says
 // (Chains) on runs of its own — its heartbeat on two, its other files on
 // another (keep) —, a pass of each every Every. A server that does not
-// answer — the primary of a turn that is gone — holds up only what it is
-// asked for, and the newest heartbeat of every chain reaches the holder at
-// its pace: a custodian counts the lease of a turn's sentinel by the
-// heartbeats its copy holds (ADR 0045, decision 5). The host is asked for
+// answer — the primary of a turn that is gone — holds up what it is asked
+// for once, for no longer than Silent, and no heartbeat of another server's
+// chain: the newest of every chain reaches the holder at its pace, and a
+// custodian counts the lease of a turn's sentinel by the heartbeats its copy
+// holds (ADR 0045, decision 5). The host is asked for
 // its chains every Every; a chain it no longer says is let go, and one it
 // says again is taken up anew. What came and was not kept is said in the
 // log, and — at debug — what no server gave.
@@ -442,42 +471,84 @@ func (c *Copier) question(ch Chain, src Source, file string, from int64) ([]byte
 }
 
 // sources are the chain's sources the holder asks for a file, all but
-// itself: in their order, and after the others those that gave no answer
-// when they were asked last. The first of a chain is the server whose
-// sentinel sealed it, and that is the one that is gone after a failure: asked
-// first for every file, it would hold up each of them for as long as an
-// answer is waited for. For its heartbeat it is asked first all the same,
-// and there it is found to answer again.
-func (c *Copier) sources(ch Chain, file string) []Source {
+// itself, in their order. One that left the last question it was asked
+// unanswered (open) is not among them for quietTimes as long as it was waited
+// for, and comes after the others from then on: every question to a server that
+// is gone holds up what is asked after it for as long as an answer is waited
+// for. The first of a chain is the server whose sentinel sealed it, and that is
+// the one that is gone after a failure. For its heartbeat it is asked all the
+// same, and there it is found to answer again. left is why one that is left out
+// gave no answer; nil when none is.
+func (c *Copier) sources(ch Chain, file string) (ask []Source, left error) {
+	now := c.cfg.Clock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	var out, quiet []Source
+	var last []Source
 	for _, src := range ch.Sources {
+		none, quiet := c.quiet[src.Server]
 		switch {
 		case c.cfg.Asker.Server != 0 && src.Server == c.cfg.Asker.Server:
-		case c.quiet[src.Server] && (src.Server != ch.Server || file != sentinel.HeartbeatFile):
-			quiet = append(quiet, src)
-		default:
-			out = append(out, src)
+		case !quiet || (src.Server == ch.Server && file == sentinel.HeartbeatFile):
+			ask = append(ask, src)
+		case now.Before(none.at) || now.Sub(none.at) >= quietTimes*none.waited:
+			last = append(last, src)
+		case left == nil:
+			left = none.why
 		}
 	}
-	return append(out, quiet...)
+	return append(ask, last...), left
 }
 
-// open asks a source for a file of a chain, from a byte, and notes whether
-// it answered: that it holds no such file is an answer.
+// open asks a source for a file of a chain, from a byte, and notes whether it
+// answered. That it holds no such file is an answer, and so is that it does not
+// give it at this question: a server that refuses is there. One that has not
+// begun an answer within Silent gives none, and is waited for no longer; an
+// answer that has begun is read at the pace it comes.
 func (c *Copier) open(ctx context.Context, ch Chain, src Source, file string, from int64) (io.ReadCloser, error) {
 	q, err := c.question(ch, src, file, from)
 	if err != nil {
 		return nil, err
 	}
-	body, err := c.cfg.Open.OpenCopy(ctx, src.Endpoint, q)
+	asking, end := context.WithCancel(ctx)
+	asked := c.cfg.Clock()
+	limit := time.AfterFunc(c.cfg.Silent, end)
+	body, err := c.cfg.Open.OpenCopy(asking, src.Endpoint, q)
+	begun := limit.Stop()
+	answered := err == nil || errors.Is(err, kms.ErrCopyAbsent) || errors.Is(err, kms.ErrCopyRefused)
+	if !begun && (err == nil || !answered) {
+		// Its time was over before it began, or as it did: what it gives is
+		// cut off.
+		if err == nil {
+			_ = body.Close()
+		}
+		answered, err = false, fmt.Errorf("copies: fleet server %d did not begin to answer within %s", src.Server, c.cfg.Silent)
+	}
 	if ctx.Err() == nil {
 		c.mu.Lock()
-		c.quiet[src.Server] = err != nil && !errors.Is(err, kms.ErrCopyAbsent)
+		if answered {
+			delete(c.quiet, src.Server)
+		} else {
+			now := c.cfg.Clock()
+			c.quiet[src.Server] = unanswered{at: now, waited: now.Sub(asked), why: err}
+		}
 		c.mu.Unlock()
 	}
-	return body, err
+	if err != nil {
+		end()
+		return nil, err
+	}
+	return answer{ReadCloser: body, end: end}, nil
+}
+
+// answer is what a server gives, as it is read: closing it ends the question.
+type answer struct {
+	io.ReadCloser
+	end context.CancelFunc
+}
+
+func (a answer) Close() error {
+	defer a.end()
+	return a.ReadCloser.Close()
 }
 
 // small asks the chain's sources, one after another, for a file that is not
@@ -486,13 +557,13 @@ func (c *Copier) open(ctx context.Context, ch Chain, src Source, file string, fr
 // written, or as new as what the copy holds (errSame from keep). A server
 // that holds no such file, and one that gives the sentinel's file of
 // another turn (errOther from keep), answer. A server that could not be
-// asked, or whose answer did not come whole, is what makes the file
-// missed, when no other's answer is kept. A pass whose context is done
-// asks no further.
+// asked, that is not asked because it gave no answer before (sources), or
+// whose answer did not come whole, is what makes the file missed, when no
+// other's answer is kept. A pass whose context is done asks no further.
 func (c *Copier) small(ctx context.Context, ch Chain, file string, rep *Report, keep func(src Source, raw []byte) error) bool {
 	limit := sentinel.MaxPublicFileBytes(file)
-	var last error
-	for _, src := range c.sources(ch, file) {
+	ask, last := c.sources(ch, file)
+	for _, src := range ask {
 		if ctx.Err() != nil {
 			break
 		}
@@ -738,8 +809,8 @@ func (c *Copier) bundle(ctx context.Context, ch Chain, rec sentinel.SealRecord, 
 		rep.Missed = append(rep.Missed, fmt.Sprintf("%s/%s: %v", name, rec.Bundle, err))
 		return
 	}
-	var last error
-	for _, src := range c.sources(ch, rec.Bundle) {
+	ask, last := c.sources(ch, rec.Bundle)
+	for _, src := range ask {
 		if ctx.Err() != nil {
 			break
 		}

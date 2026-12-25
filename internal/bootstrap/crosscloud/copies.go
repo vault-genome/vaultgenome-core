@@ -74,9 +74,10 @@ func (c *CopiesConfig) checked(statement *StatementConfig) (*CopiesConfig, strin
 }
 
 // copyGivingKey is one asker taking files of one chain — the sentinel that
-// sealed it, and the turn it sealed it in —, its heartbeat (beat) counted
-// apart from its other files: what one file at a time is counted by
-// (OpenCopy).
+// sealed it, and the turn it sealed it in —, what the sentinel says (beat: its
+// heartbeat, and its compromise report, which an asker asks for after it)
+// counted apart from the chain's other files: what one file at a time is
+// counted by (OpenCopy).
 type copyGivingKey struct {
 	asker    sentinel.Asker
 	sentinel string
@@ -112,10 +113,11 @@ func (r *Receiver) askerOf(signingKey string) (crypto.SuitePublicKey, sentinel.A
 // taken only under a signing key this server's policy names (askerOf),
 // whatever policy the asker is under itself, to this server, and within
 // CopyQuestionLife of the time it names. One asker is given, of a chain,
-// one file at a time and the chain's heartbeat beside it — it keeps its
-// chains side by side, and each chain's heartbeat on a pace of its own —,
-// and no more than BundlesAtOnce bundles are given at once. ErrNoSuchCopy
-// when this server holds no such file of that chain.
+// one file at a time, and beside it the chain's heartbeat or its compromise
+// report — it keeps its chains side by side, and asks for what each chain's
+// sentinel says on a pace of its own —, and no more than BundlesAtOnce
+// bundles are given at once. ErrNoSuchCopy when this server holds no such
+// file of that chain.
 func (r *Receiver) OpenCopy(raw []byte) (*sentinel.GivenFile, func(), error) {
 	c := r.custody
 	if c == nil || c.Copies == nil {
@@ -134,13 +136,13 @@ func (r *Receiver) OpenCopy(raw []byte) (*sentinel.GivenFile, func(), error) {
 				asker, q.At.Format(time.RFC3339), CopyQuestionLife, now.Format(time.RFC3339)), nil)
 	}
 	bundle := !sentinel.IsPublicFile(q.Name)
-	giving := copyGivingKey{asker: asker, sentinel: q.Sentinel, turn: q.Turn, beat: q.Name == sentinel.HeartbeatFile}
+	giving := copyGivingKey{asker: asker, sentinel: q.Sentinel, turn: q.Turn, beat: q.Name == sentinel.HeartbeatFile || q.Name == sentinel.CompromiseFile}
 	r.mu.Lock()
 	switch {
 	case r.copyGiving[giving]:
 		r.mu.Unlock()
 		return nil, nil, shared_errors.Operational(shared_errors.CodeResourceExhausted,
-			fmt.Sprintf("crosscloud.OpenCopy: %s is being given a file of the chain %s sealed in turn %d; one asker is given, of a chain, one file at a time and its heartbeat beside it", asker, q.Sentinel, q.Turn), nil)
+			fmt.Sprintf("crosscloud.OpenCopy: %s is being given a file of the chain %s sealed in turn %d; one asker is given, of a chain, one file at a time, and beside it its heartbeat or its compromise report", asker, q.Sentinel, q.Turn), nil)
 	case bundle && r.bundlesGiving >= c.Copies.BundlesAtOnce:
 		r.mu.Unlock()
 		return nil, nil, shared_errors.Operational(shared_errors.CodeResourceExhausted,

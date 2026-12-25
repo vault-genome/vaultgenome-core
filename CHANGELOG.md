@@ -1641,6 +1641,21 @@ given release can still open.
   by the custodian's own log and by its own copies of the chains. It is of
   the sentinel by its key: a server the operator trusts again is named with
   a new one, and a new image, machine or arming alone takes no report back.
+- **A holder of copies waits for a server that is gone once**
+  (`internal/genome/copies`, `internal/bootstrap/crosscloud`,
+  `internal/vault/kms`, `cmd/sagvd`, `cmd/acp-bootstrap`; ADR 0044, decision
+  7). A holder's two runs over a chain could ask the new primary at one
+  moment, for the chain's compromise report and for the shares of a
+  generation, and the server refused the second. The holder took the refusal
+  for silence, put that server after the ones that were gone, and waited for
+  each of them for as long as a request may take, thirty seconds by default,
+  for one file after another. In a drill one custodian of three stood 41
+  seconds so after a move the other two had done, closed its decision as not
+  completed and raised a false alarm. A chain's heartbeat and compromise
+  report are counted apart from its other files now, and a refusal is an
+  answer. A server that has not begun to answer within the rule's lease is
+  waited for no longer, and for three times as long as it cost is asked for
+  nothing but the heartbeat of its own chain.
 
 ## [0.15.0] — 2026-11-29
 

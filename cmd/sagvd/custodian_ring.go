@@ -137,7 +137,7 @@ func (h *custodianHost) seat() error {
 	}
 	copier, err := copies.New(copies.Config{
 		PolicySerial: h.pol.Serial, PolicySHA256: rs.digest, Asker: asker, SigningKey: kc.SigningKey, Sign: kc.Sign,
-		Chains: h.fleetChains, Open: rs.transport, Clock: h.clock.Now, Every: rs.poll, Logger: h.logger,
+		Chains: h.fleetChains, Open: rs.transport, Clock: h.clock.Now, Every: rs.poll, Silent: h.pol.Fleet.Rule.Lease(), Logger: h.logger,
 	})
 	if err != nil {
 		return err

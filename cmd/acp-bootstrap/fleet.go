@@ -164,7 +164,7 @@ func newFleetSide(cfg Config, policy failover.Policy, signers keys.Resolver, cus
 			}
 			return chains
 		},
-		Open: transport, Clock: clock.Now, Every: ring.Every(), Logger: logger,
+		Open: transport, Clock: clock.Now, Every: ring.Every(), Silent: policy.Fleet.Rule.Lease(), Logger: logger,
 	})
 	if err != nil {
 		receive.Close()

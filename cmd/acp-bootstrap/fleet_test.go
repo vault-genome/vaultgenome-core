@@ -285,6 +285,39 @@ func TestNewDaemon_AFleetServer(t *testing.T) {
 	}
 }
 
+// A server that is reached and gives no answer — its port takes the
+// connection still, and nobody is at work behind it — is waited for as long as
+// the lease of the policy's rule, and no longer: the transport's own time for a
+// request is thirty seconds.
+func TestNewDaemon_WaitsForACopyNoLongerThanTheLease(t *testing.T) {
+	gone, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = gone.Close() })
+	f := newAFleet(t, func(p *failover.Policy) {
+		p.Fleet.Servers[0].Endpoint = "https://" + gone.Addr().String()
+		p.Fleet.Rule.LeaseSeconds = 4 // the least the sentinel's pace of a second allows
+	})
+	said := &lockedLog{}
+	d, err := newDaemon(f.config(), slog.New(slog.NewTextHandler(said, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- d.serve(ctx) }()
+	for deadline := time.Now().Add(20 * time.Second); !said.has("copies: fleet server 1 did not begin to answer within 4s"); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the server that is gone is waited for still; the log:\n%s", said.String())
+		}
+	}
+	cancel()
+	if err := <-served; err != nil {
+		t.Fatalf("serve: %v", err)
+	}
+}
+
 // A restore on a fleet server is held to the verdict the policy releases on,
 // and under a policy that names none to EQUIVALENT: what the server cannot
 // go on from is a restore that failed.

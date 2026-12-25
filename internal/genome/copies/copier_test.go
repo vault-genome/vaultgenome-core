@@ -95,6 +95,7 @@ func TestNew(t *testing.T) {
 		"with no way to the fleet":       func(c *Config) { c.Open = nil },
 		"with no clock":                  func(c *Config) { c.Clock = nil },
 		"with less than no time between": func(c *Config) { c.Every = -time.Second },
+		"with less than no time to wait": func(c *Config) { c.Silent = -time.Second },
 	} {
 		bad := cfg
 		bad.Chains = func() []Chain { return nil }
@@ -107,12 +108,12 @@ func TestNew(t *testing.T) {
 	good.Chains = func() []Chain { return nil }
 	c, err := New(good)
 	must(t, err)
-	if c.cfg.Every != DefaultEvery || DefaultEvery != 2*time.Second || c.log == nil {
-		t.Errorf("a copier whose host says nothing passes every %s", c.cfg.Every)
+	if c.cfg.Every != DefaultEvery || DefaultEvery != 2*time.Second || c.cfg.Silent != DefaultSilent || DefaultSilent != 20*time.Second || c.log == nil {
+		t.Errorf("a copier whose host says nothing passes every %s, and waits %s for a server", c.cfg.Every, c.cfg.Silent)
 	}
-	good.Every = time.Minute
-	if c, err = New(good); err != nil || c.cfg.Every != time.Minute {
-		t.Errorf("a copier told to pass every minute: %v, %v", c.cfg.Every, err)
+	good.Every, good.Silent = time.Minute, 4*time.Second
+	if c, err = New(good); err != nil || c.cfg.Every != time.Minute || c.cfg.Silent != 4*time.Second {
+		t.Errorf("a copier told to pass every minute, and to wait 4s for a server: %v, %v, %v", c.cfg.Every, c.cfg.Silent, err)
 	}
 }
 

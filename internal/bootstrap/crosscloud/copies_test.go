@@ -324,10 +324,10 @@ func newKey(t *testing.T) *crypto.SigningKey {
 	return key
 }
 
-// One asker is given, of a chain, one file at a time and the chain's
-// heartbeat beside it — a file of another chain too —, and no more bundles
-// are given at once than the server's host says; a file given ends what it
-// held.
+// One asker is given, of a chain, one file at a time, and beside it the
+// chain's heartbeat or its compromise report — a file of another chain too —,
+// and no more bundles are given at once than the server's host says; a file
+// given ends what it held.
 func TestCopies_OneFileAtATimeAndBundlesBounded(t *testing.T) {
 	t.Parallel()
 	f := makeCopiesFixture(t, func(c *CopiesConfig) { c.BundlesAtOnce = 1 })
@@ -349,14 +349,21 @@ func TestCopies_OneFileAtATimeAndBundlesBounded(t *testing.T) {
 	g, release, err := f.receiver.OpenCopy(f.asksFor(custodianAsks(1), f.own, 3, record, 0))
 	require.NoError(t, err)
 	busy(f.asksFor(custodianAsks(1), f.own, 3, sentinel.SharesName(4), 0), `custodian 1 ("custodian-1") is being given a file of the chain `)
-	busy(f.asksFor(custodianAsks(1), f.own, 3, sentinel.SharesName(4), 0), ` sealed in turn 3; one asker is given, of a chain, one file at a time and its heartbeat beside it`)
+	busy(f.asksFor(custodianAsks(1), f.own, 3, sentinel.SharesName(4), 0), ` sealed in turn 3; one asker is given, of a chain, one file at a time, and beside it its heartbeat or its compromise report`)
 	g3, release3, err := f.receiver.OpenCopy(f.asksFor(custodianAsks(1), f.other, 2, record, 0))
 	require.NoError(t, err)
 	given(t, g3, release3)
 	beat, releaseBeat, err := f.receiver.OpenCopy(f.asksFor(custodianAsks(1), f.own, 3, sentinel.HeartbeatFile, 0))
 	require.NoError(t, err)
 	busy(f.asksFor(custodianAsks(1), f.own, 3, sentinel.HeartbeatFile, 0), `is being given a file of the chain `)
+	busy(f.asksFor(custodianAsks(1), f.own, 3, sentinel.CompromiseFile, 0), `is being given a file of the chain `)
 	given(t, beat, releaseBeat)
+	// The compromise report is asked for after the heartbeat, and is given
+	// while the record is being given still.
+	report, releaseReport, err := f.receiver.OpenCopy(f.asksFor(custodianAsks(1), f.own, 3, sentinel.CompromiseFile, 0))
+	require.NoError(t, err)
+	busy(f.asksFor(custodianAsks(1), f.own, 3, sentinel.HeartbeatFile, 0), `is being given a file of the chain `)
+	given(t, report, releaseReport)
 	g2, release2, err := f.receiver.OpenCopy(f.asksFor(custodianAsks(2), f.own, 3, record, 0))
 	require.NoError(t, err)
 	given(t, g2, release2)
@@ -479,7 +486,7 @@ func TestHTTPHandler_Copy(t *testing.T) {
 	require.ErrorIs(t, err, kms.ErrCopyAbsent)
 	require.ErrorContains(t, err, "this server holds no gen-000005.seal.json of the chain")
 	_, err = read(f.asksFor(custodianAsks(1), f.own, 3, sentinel.RecordName(4), 0, func(q *sentinel.CopyQuery) { q.Server = f.other }))
-	require.Error(t, err)
+	require.ErrorIs(t, err, kms.ErrCopyRefused)
 	require.NotErrorIs(t, err, kms.ErrCopyAbsent)
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryAuthority))
 

@@ -86,10 +86,12 @@ func TestHTTPTransport_OpenCopy(t *testing.T) {
 	}
 	body, err = tx.OpenCopy(ctx, srv.URL, question)
 	require.ErrorIs(t, err, ErrCopyAbsent)
+	require.NotErrorIs(t, err, ErrCopyRefused)
 	require.Contains(t, err.Error(), "this server holds no such file of that chain")
 	require.Nil(t, body)
 
-	// Any other refusal is the server's own, and no absent file.
+	// Any other refusal is the server's own, and no absent file; and the
+	// server that refuses is there.
 	answer = func(w http.ResponseWriter) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusForbidden)
@@ -98,6 +100,7 @@ func TestHTTPTransport_OpenCopy(t *testing.T) {
 	body, err = tx.OpenCopy(ctx, srv.URL, question)
 	require.Error(t, err)
 	require.NotErrorIs(t, err, ErrCopyAbsent)
+	require.ErrorIs(t, err, ErrCopyRefused)
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryAuthority))
 	require.Contains(t, err.Error(), "not one this server's policy names")
 	require.Nil(t, body)
@@ -106,6 +109,7 @@ func TestHTTPTransport_OpenCopy(t *testing.T) {
 	srv.Close()
 	_, err = tx.OpenCopy(ctx, srv.URL, question)
 	require.Error(t, err)
+	require.NotErrorIs(t, err, ErrCopyRefused)
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational))
 }
 

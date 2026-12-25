@@ -592,10 +592,11 @@ question calls the server by its sentinel. It names no policy, and nobody
 by a number: those change from one policy to the next, and the machines go
 over one after another (decision 2). A custodian is given no bundle. A
 question is answered within two minutes of the time it names, by the
-server's clock; one asker is given, of a chain, one file at a time and the
-chain's heartbeat beside it, and no more than two bundles are given at once
-unless the server's host says otherwise. A file the server does not hold is
-answered so, and the asker takes it elsewhere.
+server's clock; one asker is given, of a chain, one file at a time, and
+beside it the chain's heartbeat or its compromise report, and no more than
+two bundles are given at once unless the server's host says otherwise. A
+file the server does not hold is answered so, and the asker takes it
+elsewhere.
 
 A holder takes, pass after pass, what it lacks of each chain it keeps a
 copy of: the newest heartbeat the chain's sentinel said in the chain's
@@ -618,13 +619,17 @@ its host's to say: the chain of a turn is its primary's, as the
 custodians' records of the ring have it. Each chain is taken on passes
 of its own: its heartbeat on one, from the server whose sentinel seals
 it, and on another, from the other servers, while that one gives none;
-its other files on a third. A server that does not answer — the primary
-of a turn that is gone — is asked for what is missing after the others,
-until it answers again: a holder whose copy is behind takes the rest of
-the chain from them. It holds up only what it is asked for, and the
-newest heartbeat of every chain, the first of a new turn's among them,
-reaches the holder at its pace; a custodian counts the lease of a turn's
-sentinel by the heartbeats its copy holds (ADR 0045, decision 5).
+its other files on a third. A server that has not begun to answer within
+the rule's lease — the primary of a turn that is gone — is waited for no
+longer: a holder whose copy is behind takes the rest of the chain from
+the others. For three times as long as it was waited for it is asked for
+nothing but the heartbeat of its own chain, and after the others from then
+on, until it answers again; a server that refuses a question has answered.
+So one that is gone has no more than a part in four of the time a chain's
+files are taken in, and holds up no heartbeat of another server's: the
+newest of every chain, the first of a new turn's among them, reaches the
+holder at its pace; a custodian counts the lease of a turn's sentinel by
+the heartbeats its copy holds (ADR 0045, decision 5).
 
 A bundle comes into a copy beside the outbox's files, under a name no
 reader of them looks at, and stands under its own name only when all of
