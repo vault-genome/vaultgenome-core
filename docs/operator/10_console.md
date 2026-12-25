@@ -1,7 +1,8 @@
 # The console
 
 **Audience:** whoever sets up a deployment for the people who answer for it.
-**Design:** [ADR 0039](../adr/0039-the-console-a-persons-hands-verified-on-their-computer.md).
+**Design:** [ADR 0039](../adr/0039-the-console-a-persons-hands-verified-on-their-computer.md);
+for a fleet, [ADR 0046](../adr/0046-a-persons-console-asks-the-fleets-custodians.md).
 
 `vgconsole` is the application a person opens instead of a terminal. It runs on
 their computer and checks everything itself, so it needs only a route to one port
@@ -44,9 +45,15 @@ invites people herself, from the console.
 
 ## What the person does
 
-They open `vgconsole` (`vgconsole-darwin-arm64`, `vgconsole-windows-amd64.exe`, …
-from the release, checked against the signed list), and choose the pass. The page
-says in one line whether all is well and what was checked. The buttons:
+They open the application and choose the pass. On macOS it is **Vault Genome**,
+with a window of its own: `deploy/console/make-macos-app.sh` makes it, and a
+double click on a pass opens it there. Everywhere else, and on macOS too, it is
+`vgconsole` alone (`vgconsole-windows-amd64.exe`, `vgconsole-linux-amd64`, … from
+the release, checked against the signed list), which opens its page in the
+browser. The commands on this page are `vgconsole`'s; inside the application it is
+`Vault Genome.app/Contents/MacOS/vgconsole`.
+
+The page says in one line whether all is well and what was checked. The buttons:
 
 | Button | Who | What happens |
 | - | - | - |
@@ -80,6 +87,93 @@ press **Move to another server**:
 
 Both journals say all of it. To try without moving, press it and leave the old
 server running: the second server has proved the model and nothing else changed.
+
+## A fleet
+
+Under a policy that names a fleet
+([ADR 0044](../adr/0044-a-fleet-and-a-rule-the-ring.md)) there is no one server
+to ask. The custodians keep the fleet, and each of them answers the console. The
+application is the same; its screen shows the fleet in one word, every server
+with its score, and one button, **Stop everything**.
+
+**The operator's key** is the key of the operator's own console: it signs the
+policy and the stop. On the computer the stop is to be pressed on:
+
+```bash
+vgconsole key > operator.pem
+```
+
+Sign the policy with that key: `acpctl failover issue --key` takes
+`identity.seed` from the console's directory, which is `~/Library/Application
+Support/VaultGenome` on macOS, `%AppData%\VaultGenome` on Windows and
+`~/.config/VaultGenome` on Linux. Every machine has `operator.pem`: one that keeps
+the fleet's keys as `crosscloud.operator_stop.public_key_path` (`sagvd`), a server
+of the fleet as `custody.operator_public_key_path` (`acp-bootstrap`). Where the
+policy is signed already, put the key file that signed it there as
+`identity.seed`, mode 0600, before the first start.
+
+**Every machine that keeps the fleet's keys**, the reserve too, opens a listener
+for the consoles, with a port and a directory of its own:
+
+```json
+"crosscloud": {
+  "custody": {
+    "console": {"listen_address": "0.0.0.0:9447", "dir": "/etc/vaultgenome/custody-console"}
+  }
+}
+```
+
+Start `sagvd failover` there again, and let the firewall admit that port from the
+people's network only.
+
+**The pass of the fleet:**
+
+```bash
+acpctl console fleet-pass --policy policy.json --pubkey operator.pem --kid fleet-operator --port 9447 --out fleet.vgpass
+```
+
+`--at SIGNING_KEY_ID=HOST:PORT` names a machine whose console is at another
+address. The operator opens `fleet.vgpass` in the application. There is no secret
+in it: the machines know the operator by the key.
+
+**Everyone else** is invited from the operator's computer, and sees the same
+screen without the button:
+
+```bash
+vgconsole invite --name "Anna Kovalenko" --out anna.vgpass
+vgconsole people
+vgconsole remove --key KEY
+```
+
+Each machine keeps its own list of people. The commands ask all of them, and name
+one that did not answer: run the command again when it is back. `--role owner`
+lets a person invite and remove others; only the operator's key signs a stop.
+
+When the operator signs the fleet's next policy, make its pass the same way and
+send it to everybody. Who is on the lists stays on them.
+
+| The screen says | What it means | What to do |
+| - | - | - |
+| Connecting | The custodians are being asked. | Nothing: it takes seconds. |
+| Running | As many custodians as give a key back hear the server the model is on, and it is at work. | Nothing. If no server is ready to take over, the line under it says so: open a server to see why. |
+| No answer | They do not hear it. The circle counts down to the moment they move the model. After a stop in the middle of a move, once you lift it, that can take 15 minutes: the server the model was moving to may hold the key so long, and no other is given it before. With no server ready to take over, the screen says so, and they move the model as soon as one is. | Nothing; with no server ready, see under each server why it is not. |
+| Moving | They have decided. Every step comes with its time. | Nothing. |
+| Stopping, Stopped | The stop is signed; the server has said that it stands. The model is sealed and does not answer. | **Resume** lifts it. |
+| Stopped, *Withdrawn by the operator* | The stop list in force revokes the measurement of this one server. The model stands, and no move is decided while that list is in force. | The incident process. The next list, signed without that measurement (`acpctl stop issue`), lets the server go on. |
+| Resuming | The lift is signed, and the server has not said yet that it is at work. | Wait; the time counts. |
+| Alarm | The server reported an intrusion, and no move is decided yet. | The incident process. |
+| Switched off | The sentinel was shut down on its server. | Start `acp-bootstrap` there; past the policy's `stopped_grace_seconds` the custodians move the model. |
+| Not started | No custodian has heard the server the fleet starts on. | Start `acp-bootstrap` there. |
+| Rules changed | The custodians go by another policy than the pass. | Open the pass of the policy in force. |
+| No access | The custodians do not know this person. | Invite them. |
+| No connection | Fewer custodians answer than give a key back. | The firewall; whether `sagvd failover` runs on each. |
+| No agreement | Enough answer, and they name different servers. | The incident process: each machine's audit log says why. |
+
+A stop needs nobody's answer: it is signed at once, and brought to every machine
+as soon as that answers. The screen says how many of them have it. Closing the
+window does not lose it: the program leaves by itself once the stop has arrived.
+One that is ended sooner says that the stop is still on its way, and goes on with
+it when it is opened again.
 
 ## When something is wrong
 

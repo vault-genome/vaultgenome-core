@@ -679,7 +679,16 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
    person with a terminal. The application is built for six platforms and has run
    on macOS on Apple silicon; the macOS and Windows files are not yet signed by a
    Developer ID or an Authenticode certificate, so those systems warn before the
-   first opening.
+   first opening. It has a window of its own on macOS; on Windows and Linux its
+   page opens in the browser.
+
+   Of a fleet (ADR 0046) it shows one at a time: one data directory keeps the
+   pass of one. The key that stops the fleet is the key its policy is signed
+   with, so the operator's computer holds both. Every machine of the custody
+   keeps its own list of people, so an invitation or a removal is done on each,
+   and the operator asks again one that was away. An invitation nobody has used
+   cannot be taken back, at a daemon's console either: it ends by its own time,
+   three days unless another was given.
 
 21. **A standby goes on by itself for one hop (ADR 0041), and training continues
    to the bit only where the arithmetic is the same (ADR 0040).** With

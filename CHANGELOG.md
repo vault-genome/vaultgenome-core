@@ -974,6 +974,14 @@ given release can still open.
   take the model.
   Beside the page the operator has `vgconsole key`, `invite`, `people` and
   `remove`. A pass opened while the program runs goes to the one that runs.
+- **On macOS the console has a window of its own** (ADR 0046, decision 7;
+  `deploy/console`). `make-macos-app.sh` makes `Vault Genome.app` for Apple
+  silicon and Intel in one: the page in the system's WebKit, and
+  `vgconsole` inside, which does all of the work. A double click on a pass
+  opens it there. When the window is gone the program leaves by itself, and
+  not while a stop signed there is on its way. The icon is drawn by a
+  program of the tree (`deploy/console/icon`), for macOS, Windows and
+  Linux.
 
 ### Changed
 

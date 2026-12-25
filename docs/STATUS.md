@@ -32,7 +32,11 @@ Intel Xeon CPUs for the determinism measurements.
   another server as buttons; the journal in plain words, every record verified
   there; people added by a single-use pass under a role the listener enforces
   ([ADR 0039](adr/0039-the-console-a-persons-hands-verified-on-their-computer.md),
-  [C60](../VERIFIABLE-CLAIMS.md#c60)).
+  [C60](../VERIFIABLE-CLAIMS.md#c60)). Of a fleet it shows one screen, put
+  together on that computer from what each custodian signs: the state in one
+  word, every server with its score, the move under way, and one button that
+  stops everything ([ADR 0046](adr/0046-a-persons-console-asks-the-fleets-custodians.md);
+  tested on simulated chips, and not on hardware yet).
 - **Training that goes on after the machine is lost** — a genome carries the
   state training stood in, and `vg-genome finetune --continue` goes on from a
   restored genome to where the recipe would be
@@ -213,7 +217,8 @@ Intel Xeon CPUs for the determinism measurements.
   a reboot in place — in one region, on one instance type.
 - The console has run against EC2 SEV-SNP, in two regions, from the tree's
   binaries (C60); it is built for six platforms and has been opened on macOS on
-  Apple silicon. The buttons do not turn it on yet ([KNOWN_ISSUES](../KNOWN_ISSUES.md) 20).
+  Apple silicon, where it has a window of its own. The buttons do not turn it on
+  yet ([KNOWN_ISSUES](../KNOWN_ISSUES.md) 20).
 - A standby goes on by itself for one hop (C62): the next hop takes a new
   policy and an operator's signature, and what it started does not come
   back after the standby reboots unless the operator's command sees to it.
