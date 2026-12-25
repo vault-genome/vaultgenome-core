@@ -15,20 +15,20 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// As by a person who clicks once too often.
 func runs(t *testing.T, app, home, pass string) {
 	t.Helper()
-	cmd := exec.Command(app, "--data-dir", home, pass)
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	require.NoError(t, cmd.Start())
-	go func() { _ = cmd.Wait() }()
+	for range 2 {
+		cmd := exec.Command(app, "--data-dir", home, pass)
+		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		require.NoError(t, cmd.Start())
+		go func() { _ = cmd.Wait() }()
+	}
 }
 
-// By the package's own word that such a file is this application's.
-func opens(t *testing.T, _, pass string) {
-	t.Helper()
-	said, err := exec.Command("gio", "open", pass).CombinedOutput()
-	require.NoError(t, err, "%s", said)
-}
+// By the package's own word that such a file is this application's, and by its
+// name in a terminal.
+func opens(app string) [][]string { return [][]string{{"gio", "open"}, {app}} }
 
 func windowOf(home string) int { return process("vault-genome --data-dir " + home) }
 

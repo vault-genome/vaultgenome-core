@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -28,11 +29,11 @@ import (
 )
 
 // Each system's file has: runs, which starts an application of its own with a
-// pass; opens, which opens another pass as the system does a file a person
-// opened; windowOf and programOf, the processes of the application that runs in
-// home, or 0; engine, what of the system's engine holds the page of a window, any
-// of which may die under it; alive; and closes, which closes a window as a person
-// does.
+// pass; opens, the commands that open another pass while it stands, by the name
+// that has in the folder they are run in; windowOf and programOf, the one process
+// of the application that runs in home, or 0; engine, what of the system's engine
+// holds the page of a window, any of which may die under it; alive; and closes,
+// which closes a window as a person does.
 
 // ask has the program that runs in home answer, as its page has it.
 func ask(home, path string, out any) error {
@@ -72,12 +73,12 @@ func gone(t *testing.T, home string) {
 	require.NoError(t, os.WriteFile(filepath.Join(home, "running.url"), []byte("http://"+ln.Addr().String()+"/#t=gone"), 0o600))
 }
 
-// A person opens the pass they were sent: the application comes with that
-// fleet, though its first program is gone before the window has a page. Another
-// pass, opened while the window stands, goes to that window, and so does one that
-// is opened when the system's engine has died under its page. Its program dies in
-// its first seconds, and is run again, though not at once. When the window is gone
-// its program leaves by itself.
+// A person opens the pass they were sent: one window comes with that fleet,
+// though its first program is gone before the window has a page. Another pass,
+// opened while the window stands, goes to that window, and so does one that is
+// opened when the system's engine has died under its page. Its program dies in its
+// first seconds, and is run again. Nothing that dies is run again at once. When
+// the window is gone its program leaves by itself.
 func TestWindow(t *testing.T) {
 	app, home := os.Getenv("VG_APP"), filepath.Join(t.TempDir(), "home")
 	require.NotEmpty(t, app, "VG_APP names the application")
@@ -110,37 +111,47 @@ func TestWindow(t *testing.T) {
 		}
 	}
 
+	opened := func(with []string, port int, what string) {
+		t.Helper()
+		dir, name := filepath.Split(pass(port))
+		cmd := exec.Command(with[0], append(with[1:], name)...)
+		cmd.Dir = dir
+		said, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s", said)
+		soon(keeps(fmt.Sprintf(`"127.0.0.1:%d"`, port)), what)
+	}
+
 	gone(t, home)
+	t.Cleanup(func() { kills(windowOf(home)); kills(programOf(home)) })
 	started := time.Now()
 	runs(t, app, home, pass(11))
 	soon(fleet, "the pass it was opened with is open")
-	window, program := windowOf(home), programOf(home)
+	window := windowOf(home)
 	require.NotZero(t, window)
-	require.NotZero(t, program)
-	t.Cleanup(func() { kills(window); kills(programOf(home)) })
 
-	opens(t, app, pass(21))
-	soon(keeps(`"127.0.0.1:21"`), "the other pass went to the window that stands")
-
+	ways := opens(app)
+	for i, way := range ways {
+		opened(way, 21+10*i, "the other pass went to the window that stands")
+	}
 	for i, of := range engine {
 		died := of(window)
 		require.NotEmpty(t, died)
 		for _, pid := range died {
 			kills(pid)
 		}
-		port := 31 + 10*i
-		opens(t, app, pass(port))
-		soon(keeps(fmt.Sprintf(`"127.0.0.1:%d"`, port)), "the page is there again, and takes a pass")
+		opened(ways[0], 51+10*i, "the page is there again, and takes a pass")
 	}
 	require.Equal(t, window, windowOf(home))
 
-	program = programOf(home)
+	program := programOf(home)
+	require.NotZero(t, program)
 	kills(program)
 	soon(func() bool {
 		again := programOf(home)
 		return again != 0 && again != program && fleet()
 	}, "the program is run again")
-	require.Greater(t, time.Since(started), 30*time.Second, "one that dies at once is not run over and over")
+	pauses := time.Duration(2 + len(engine)) // the first program was gone, the engine died, the program did
+	require.Greater(t, time.Since(started), pauses*10*time.Second, "one that dies at once is not run over and over")
 	program = programOf(home)
 
 	closes(t, window)

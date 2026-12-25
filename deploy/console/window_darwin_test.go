@@ -14,25 +14,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// On macOS a person opens an application, or a file of its, in the Finder.
-func open(t *testing.T, args ...string) {
-	t.Helper()
-	said, err := exec.Command("/usr/bin/open", args...).CombinedOutput()
-	require.NoError(t, err, "%s", said)
-}
-
 func runs(t *testing.T, app, home, pass string) {
 	t.Helper()
 	screen, err := exec.Command("/usr/sbin/ioreg", "-r", "-k", "IOConsoleLocked", "-d", "1").Output()
 	require.NoError(t, err)
 	require.NotContains(t, string(screen), `"IOConsoleLocked" = Yes`, "the screen is locked: WebKit suspends the page of a window that nobody can see")
-	open(t, "-n", "-a", app, pass, "--args", "--data-dir", home)
+	said, err := exec.Command("/usr/bin/open", "-n", "-a", app, pass, "--args", "--data-dir", home).CombinedOutput()
+	require.NoError(t, err, "%s", said)
 }
 
-func opens(t *testing.T, app, pass string) {
-	t.Helper()
-	open(t, "-a", app, pass)
-}
+// As the Finder opens a file of an application.
+func opens(app string) [][]string { return [][]string{{"/usr/bin/open", "-a", app}} }
 
 func windowOf(home string) int { return process("Vault Genome --data-dir " + home) }
 

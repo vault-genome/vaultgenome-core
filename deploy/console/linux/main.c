@@ -43,6 +43,7 @@ static void said(GObject *from, GAsyncResult *result, gpointer unused) {
     g_free(console.origin);
     console.origin = g_strndup(line, path + 1 - line);
     console.page = g_steal_pointer(&line);
+    console.ready = console.failed = FALSE;
     webkit_web_view_load_uri(console.web, console.page);
 }
 
@@ -50,7 +51,6 @@ static void said(GObject *from, GAsyncResult *result, gpointer unused) {
 // already is asked by the new one, which says where that one's page is, and leaves.
 static void start(void) {
     console.began = g_get_monotonic_time();
-    console.ready = console.failed = FALSE;
     g_clear_pointer(&console.page, g_free);
     g_clear_object(&console.program);
     g_autoptr(GError) error = NULL;
@@ -94,7 +94,7 @@ static void given(GObject *web, GAsyncResult *result, gpointer unused) {
 // wrong with one. Where it goes to another page with a pass, that page is given the next. While the page is lost the
 // passes wait.
 static void give(void) {
-    if (!console.ready || lost() || console.giving || g_queue_is_empty(&console.passes)) return;
+    if (!console.page || !console.ready || lost() || console.giving || g_queue_is_empty(&console.passes)) return;
     console.giving = TRUE;
     g_autoptr(GFile) pass = g_queue_pop_head(&console.passes);
     g_autofree char *raw = NULL;
@@ -135,9 +135,9 @@ static gboolean fails(WebKitWebView *web, WebKitLoadEvent at, const char *uri, G
     return TRUE;
 }
 
-// The engine's process that held the page died. While the program is being run there was no page to lose.
+// The engine's process that held the page died.
 static void ended(void) {
-    console.failed = console.page != NULL;
+    console.failed = TRUE;
     again(NULL);
 }
 

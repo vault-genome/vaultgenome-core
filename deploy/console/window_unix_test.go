@@ -15,7 +15,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// process is the one that runs with those words in its command line, or 0.
+// process is the one that runs with those words in its command line. It is 0
+// where none does, or more than one.
 func process(words string) int {
 	said, _ := exec.Command("pgrep", "-f", words).Output()
 	pid, _ := strconv.Atoi(strings.TrimSpace(string(said)))

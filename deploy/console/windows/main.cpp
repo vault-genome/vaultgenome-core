@@ -51,6 +51,13 @@ std::wstring beside(const wchar_t* name) {
   return path.substr(0, path.rfind(L'\\') + 1) + name;
 }
 
+/// A file by its whole name: a second start of this program may stand in another folder than the first.
+std::wstring whole(const wchar_t* name) {
+  std::wstring path(32768, L'\0');
+  path.resize(GetFullPathNameW(name, static_cast<DWORD>(path.size()), path.data(), nullptr));
+  return path;
+}
+
 /// An argument of a command line, as CommandLineToArgvW takes it apart again.
 std::wstring quoted(const std::wstring& s) {
   std::wstring out = L"\"";
@@ -169,6 +176,7 @@ class Console {
       case WM_TIMER:
         KillTimer(w, kAgain);
         if (web_) again();
+        else start();
         return 0;
       case kSaid:
         said(*std::unique_ptr<std::wstring>(reinterpret_cast<std::wstring*>(b)), a);
@@ -315,15 +323,16 @@ class Console {
       COREWEBVIEW2_PROCESS_FAILED_KIND kind;
       what->get_ProcessFailedKind(&kind);
       if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED) {
-        failed_ = !page_.empty();  // while the program is being run there was no page to lose
+        failed_ = true;
         giving_ = false;
         again();
       }
       if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED) {
         web_.Reset();
         control_.Reset();
-        ready_ = giving_ = false;
-        engine();
+        page_.clear();
+        giving_ = false;
+        soon();
       }
       return S_OK;
     }).Get(), &unused);
@@ -369,20 +378,27 @@ class Console {
     return failed_ || closed;
   }
 
-  /// The program of a page that is lost is run again, at once or as soon as the pause is over.
+  /// The program of a page that is lost is run again.
   void again() {
     if (page_.empty()) return;  // it is being run
-    if (!lost()) return give();
+    if (lost()) soon();
+    else give();
+  }
+
+  /// At once, or as soon as the pause is over.
+  void soon() {
     const ULONGLONG since = GetTickCount64() - began_;
     if (since < kPause) SetTimer(window_, kAgain, static_cast<UINT>(kPause - since), nullptr);
     else start();
   }
 
   /// Runs the program, and shows its page: the first line it says is where that is, or why there is none. One that runs
-  /// already is asked by the new one, which says where that one's page is, and leaves.
+  /// already is asked by the new one, which says where that one's page is, and leaves. An engine that is gone is made
+  /// anew first, and runs it then.
   void start() {
+    KillTimer(window_, kAgain);
+    if (!web_) return engine();
     began_ = GetTickCount64();
-    ready_ = failed_ = false;
     page_.clear();
     HANDLE itsInput, input, output, itsOutput;
     CreatePipe(&itsInput, &input, nullptr, 0);
@@ -437,12 +453,13 @@ class Console {
   }
 
   void said(const std::wstring& line, WPARAM nth) {
-    if (nth != run_ || !web_) return;  // an engine that is on its way runs the program again
+    if (nth != run_ || !web_) return;  // without an engine it is run again
     constexpr std::wstring_view here = L"http://127.0.0.1:";
     const size_t path = line.find(L'/', here.size());
     if (!line.starts_with(here) || path == std::wstring::npos) return fail(line);
     page_ = line;
     origin_ = line.substr(0, path + 1);
+    ready_ = failed_ = false;
     web_->Navigate(page_.c_str());
   }
 
@@ -452,7 +469,7 @@ class Console {
   /// is wrong with one. Where it goes to another page with a pass, that page is given the next. While the page is lost
   /// the passes wait.
   void give() {
-    if (!ready_ || giving_ || passes_.empty() || lost()) return;
+    if (page_.empty() || !ready_ || giving_ || passes_.empty() || lost()) return;
     giving_ = true;
     const std::wstring raw = wide(contents(passes_.front()));
     passes_.pop_front();
@@ -491,7 +508,7 @@ Given arguments() {
   wchar_t** all = CommandLineToArgvW(GetCommandLineW(), &n);
   for (int i = 1; i < n; i++) {
     if (std::wstring_view(all[i]) == L"--data-dir" && i + 1 < n) given.home = all[++i];
-    else given.passes.emplace_back(all[i]);
+    else given.passes.push_back(whole(all[i]));
   }
   LocalFree(all);
   return given;
@@ -502,7 +519,10 @@ Given arguments() {
 int WINAPI wWinMain(HINSTANCE app, HINSTANCE, wchar_t*, int) {
   if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
   Given given = arguments();
-  // Opened again, it gives the passes to the window that stands, and shows it.
+  // Opened again, it gives the passes to the window that stands, and shows it. Of two opened at once one makes the
+  // window, and the other waits for it.
+  const HANDLE making = CreateMutexW(nullptr, FALSE, kClass);
+  WaitForSingleObject(making, 10'000);
   if (HWND first = FindWindowW(kClass, nullptr)) {
     for (const auto& pass : given.passes) {
       COPYDATASTRUCT d{0, static_cast<DWORD>(pass.size() * sizeof(wchar_t)), const_cast<wchar_t*>(pass.data())};
@@ -514,6 +534,7 @@ int WINAPI wWinMain(HINSTANCE app, HINSTANCE, wchar_t*, int) {
   }
   Console console(std::move(given));
   if (!console.open(app)) return 1;
+  ReleaseMutex(making);
   MSG m;
   while (GetMessageW(&m, nullptr, 0, 0) > 0) {
     TranslateMessage(&m);

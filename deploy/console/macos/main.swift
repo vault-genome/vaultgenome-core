@@ -75,7 +75,6 @@ final class Console: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
     /// runs already is asked by the new one, which says where that one's page is, and leaves.
     private func start() {
         began = .now
-        failed = false
         page = nil
         let program = Process(), input = Pipe(), output = Pipe()
         program.executableURL = Bundle.main.url(forAuxiliaryExecutable: "vgconsole")
@@ -89,6 +88,7 @@ final class Console: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
             do { for try await line in output.fileHandleForReading.bytes.lines { said = line; break } } catch { said = error.localizedDescription }
             guard let url = URL(string: said), url.scheme == "http", url.host() == "127.0.0.1" else { return fail(said) }
             page = url
+            failed = false
             web.load(URLRequest(url: url))
         }
     }
@@ -175,9 +175,9 @@ final class Console: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError why: any Error) { fails(why) }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError why: any Error) { fails(why) }
 
-    /// The engine's process that held the page died. While the program is being run there was no page to lose.
+    /// The engine's process that held the page died.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        failed = page != nil
+        failed = true
         again()
     }
 

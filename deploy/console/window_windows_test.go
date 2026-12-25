@@ -17,17 +17,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// As by a person who clicks once too often.
 func runs(t *testing.T, app, home, pass string) {
 	t.Helper()
-	require.NoError(t, exec.Command(app, "--data-dir", home, pass).Start())
+	for range 2 {
+		require.NoError(t, exec.Command(app, "--data-dir", home, pass).Start())
+	}
 }
 
-// By the installer's own word that such a file is this application's.
-func opens(t *testing.T, _, pass string) {
-	t.Helper()
-	said, err := exec.Command("cmd", "/c", "start", "", pass).CombinedOutput()
-	require.NoError(t, err, "%s", said)
-}
+// By the installer's own word that such a file is this application's, and by its
+// name in a terminal.
+func opens(app string) [][]string { return [][]string{{"cmd", "/c", "start", ""}, {app}} }
 
 // processes are those a question to the system names, with those words in their
 // command lines.
@@ -41,21 +41,22 @@ func processes(question, words string) (are []int) {
 	return are
 }
 
-func first(are []int) int {
-	if len(are) == 0 {
+// one is the process alone in its list. It is 0 where there is none, or more.
+func one(are []int) int {
+	if len(are) != 1 {
 		return 0
 	}
 	return are[0]
 }
 
-func windowOf(home string) int  { return first(processes("Name='Vault Genome.exe'", home)) }
-func programOf(home string) int { return first(processes("Name='vgconsole.exe'", home)) }
+func windowOf(home string) int  { return one(processes("Name='Vault Genome.exe'", home)) }
+func programOf(home string) int { return one(processes("Name='vgconsole.exe'", home)) }
 
 // The engine's own first process is the window's child, and each that holds a page
 // is a child of that one.
 var engine = []func(window int) []int{
 	func(window int) []int {
-		return processes(fmt.Sprintf("ParentProcessId=%d", first(browserOf(window))), "--type=renderer")
+		return processes(fmt.Sprintf("ParentProcessId=%d", one(browserOf(window))), "--type=renderer")
 	},
 	browserOf,
 }

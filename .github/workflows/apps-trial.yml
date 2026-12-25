@@ -111,13 +111,64 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  # What the window's test proves: the window is broken in one way after another, and the test catches each.
+  breaks:
+    name: breaks of the window on ${{ matrix.system }}, ${{ matrix.part }} of ${{ matrix.of }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {system: linux, runner: ubuntu-22.04, part: 1, of: 2, programs: "vgconsole-linux-amd64"}
+          - {system: linux, runner: ubuntu-22.04, part: 2, of: 2, programs: "vgconsole-linux-amd64"}
+          - {system: macos, runner: macos-26-intel, part: 1, of: 2, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
+          - {system: macos, runner: macos-26-intel, part: 2, of: 2, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
+          - {system: windows, runner: windows-2025, part: 1, of: 3, programs: "vgconsole-windows-amd64.exe vgconsole-windows-arm64.exe"}
+          - {system: windows, runner: windows-2025, part: 2, of: 3, programs: "vgconsole-windows-amd64.exe vgconsole-windows-arm64.exe"}
+          - {system: windows, runner: windows-2025, part: 3, of: 3, programs: "vgconsole-windows-amd64.exe vgconsole-windows-arm64.exe"}
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: v0.16.0-rc0
+      COMMIT: ${{ github.sha }}
+    steps:
+      - name: Keep the files as they are
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.5'
+          cache: true
+          cache-dependency-path: go.sum
+      - name: Build the programs
+        env:
+          PROGRAMS: ${{ matrix.programs }}
+        run: for p in $PROGRAMS; do make SHELL=bash "bin/$p"; done
+      - name: What the window is made and watched with (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends libwebkit2gtk-4.1-dev xvfb xauth dbus-x11
+      - name: Break it, one way after another
+        run: bash .github/trial/breaks.sh ${{ matrix.part }} ${{ matrix.of }}
+
   # The package on systems GitHub has no machine of: the documents name Debian 12.
   debian:
     name: the package on ${{ matrix.image }}
     needs: applications
     if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
-    container: ${{ matrix.image }}
+    container:
+      image: ${{ matrix.image }}
+      options: --init # as on every computer, somebody takes in a program whose window is gone
     timeout-minutes: 30
     strategy:
       fail-fast: false
