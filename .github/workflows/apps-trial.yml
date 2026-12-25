@@ -110,3 +110,38 @@ jobs:
           path: look/*.png
           if-no-files-found: warn
           retention-days: 7
+
+  # The package on systems GitHub has no machine of: the documents name Debian 12.
+  debian:
+    name: the package on ${{ matrix.image }}
+    needs: applications
+    runs-on: ubuntu-26.04
+    container: ${{ matrix.image }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:12", "debian:13", "ubuntu:24.04"]
+    env:
+      VERSION: v0.16.0-rc0
+    steps:
+      - name: What such a computer has
+        run: |
+          apt-get update -q
+          apt-get install -qy --no-install-recommends sudo git ca-certificates procps libglib2.0-bin
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Take the package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app-linux-amd64
+          path: dist
+      - name: Try it as a person has it
+        uses: ./.github/actions/try-app

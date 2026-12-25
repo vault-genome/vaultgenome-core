@@ -49,10 +49,9 @@ mkdir -p "$share/doc/vault-genome"
 cat "$here/../../NOTICE" "$here/../../LICENSE" > "$share/doc/vault-genome/copyright"
 
 # What the window needs of the system is what it was linked with.
-mkdir "$work/debian"
+mkdir "$root/DEBIAN" "$work/debian"
 echo "Source: vault-genome" > "$work/debian/control"
 needs="$(cd "$work" && dpkg-shlibdeps -O "$root/usr/lib/vault-genome/vault-genome" | sed 's/^shlibs:Depends=//')"
-mkdir "$root/DEBIAN"
 cat > "$root/DEBIAN/control" <<EOC
 Package: vault-genome
 Version: $number

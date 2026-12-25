@@ -270,8 +270,8 @@ jobs:
 
   # 19 the console's applications for macOS, Windows, Debian and Ubuntu
   # (ADR 0046): each made, installed, run and watched on a machine of its
-  # system, in the way the release makes them. Of no version: nobody is given
-  # these.
+  # system, and tried on other machines it is for, in the way the release
+  # makes them. Of no version: nobody is given these.
   applications:
     uses: ./.github/workflows/apps.yml
     with:

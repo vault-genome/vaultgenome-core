@@ -95,7 +95,9 @@ The tag push runs `.github/workflows/release.yml`:
    on every change too) make the console's applications, each on a machine
    of its system: they build `vgconsole` there, pack it with the window,
    install the package as a person does, open the application and watch it
-   (`deploy/console/window_test.go`), and take it off. The build job takes
+   (`deploy/console/window_test.go`), and take it off. The same packages are
+   then tried on other machines they are for: a Mac with Intel, Windows on
+   Arm, a later Ubuntu. The build job takes
    the packages from them and holds the SHA-256 of every `vgconsole` they
    were packed from to the one it builds itself. A system whose application
    is not made, or does not run, stops the release. An application is not
