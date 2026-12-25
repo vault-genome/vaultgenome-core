@@ -160,6 +160,38 @@ func TestConsoleDoor_WhoComesIn(t *testing.T) {
 	require.Nil(t, h.joins(anna, forAnna).ExpiresAt, "a person stays")
 }
 
+// A server whose time on the list has run out comes in again by a new
+// invitation, for that one's time, and is on the list once. The old place is
+// not its way in, and uses up no invitation.
+func TestConsoleDoor_AServerComesAgain(t *testing.T) {
+	h := newDoorHouse(t)
+	owner, server := h.person(), h.person()
+	h.joins(owner, h.invited("Owner", console.RoleOwner, h.clock.Now().Add(time.Hour)))
+	h.joins(server, h.invited("Before (server)", console.RolePeer, h.clock.Now().Add(time.Hour)))
+	h.clock.Step(time.Hour)
+	require.Equal(t, "Before (server)", h.inside(server), "to the last second")
+	h.clock.Step(time.Second)
+	require.Empty(t, h.inside(server))
+	status, raw := server.doJSON(t, http.MethodPost, "/v1/console/join", console.JoinRequest{Code: "made up"})
+	require.Equal(t, http.StatusForbidden, status)
+	require.Equal(t, "invite_unknown", errCode(t, raw))
+
+	until := h.clock.Now().Add(time.Hour)
+	code := h.invited("Again (server)", console.RolePeer, until)
+	is := h.joins(server, code)
+	require.Equal(t, "Again (server)", is.Name)
+	require.Equal(t, until, *is.ExpiresAt)
+	require.NoFileExists(t, h.door.invitePath(code))
+	require.Equal(t, "Again (server)", h.inside(server))
+	status, raw = owner.do(t, http.MethodGet, "/v1/console/people", nil)
+	require.Equal(t, http.StatusOK, status)
+	var listed console.PeopleList
+	require.NoError(t, json.Unmarshal(raw, &listed))
+	require.Equal(t, []string{"Owner", "Again (server)"}, []string{listed.People[0].Name, listed.People[1].Name})
+	require.Len(t, listed.People, 2)
+	require.Len(t, h.recorded, 3)
+}
+
 // The door is for a key shown under TLS 1.3, and for requests of their shape.
 func TestConsoleDoor_WhatItTakes(t *testing.T) {
 	h := newDoorHouse(t)

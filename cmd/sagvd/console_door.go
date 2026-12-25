@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sync"
 	"time"
 
@@ -193,18 +194,21 @@ func callerKey(r *http.Request) (ed25519.PublicKey, bool) {
 }
 
 func (d *consoleDoor) lookup(pub ed25519.PublicKey) (console.Person, bool) {
-	want := console.PublicKeyHex(pub)
-	now := d.clock.Now()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if p, ok := d.house.knows(want); ok {
+	return d.letsIn(console.PublicKeyHex(pub))
+}
+
+// letsIn is the person the house, or the people list, lets in by that key
+// now: one whose time on the list has run out is let in no more. The door's
+// lock is held.
+func (d *consoleDoor) letsIn(keyHex string) (console.Person, bool) {
+	if p, ok := d.house.knows(keyHex); ok {
 		return p, true
 	}
+	now := d.clock.Now()
 	for _, p := range d.people {
-		if p.PublicKeyHex == want {
-			if p.ExpiresAt != nil && now.After(*p.ExpiresAt) {
-				return console.Person{}, false
-			}
+		if p.PublicKeyHex == keyHex && (p.ExpiresAt == nil || !now.After(*p.ExpiresAt)) {
 			return p, true
 		}
 	}
@@ -271,8 +275,9 @@ func (d *consoleDoor) onRecord(w http.ResponseWriter, p console.ActionPayload) b
 }
 
 // handleJoin redeems a pass: the caller's key goes on the list under the
-// name and role the invite says, and the code is dead. What else an owner
-// who joins is given is the house's (consoleHouse.stopFor).
+// name and role the invite says, in place of an entry of that key whose time
+// has run out, and the code is dead. What else an owner who joins is given is
+// the house's (consoleHouse.stopFor).
 func (d *consoleDoor) handleJoin(w http.ResponseWriter, r *http.Request) {
 	pub, ok := callerKey(r)
 	if !ok {
@@ -286,15 +291,9 @@ func (d *consoleDoor) handleJoin(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	keyHex := console.PublicKeyHex(pub)
-	if p, ok := d.house.knows(keyHex); ok {
+	if p, ok := d.letsIn(keyHex); ok {
 		writeJSON(w, http.StatusOK, p)
 		return
-	}
-	for _, p := range d.people {
-		if p.PublicKeyHex == keyHex {
-			writeJSON(w, http.StatusOK, p)
-			return
-		}
 	}
 	path := d.invitePath(req.Code)
 	raw, err := os.ReadFile(path)
@@ -336,7 +335,7 @@ func (d *consoleDoor) handleJoin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	people := append(append([]console.Person(nil), d.people...), person)
+	people := append(slices.DeleteFunc(slices.Clone(d.people), func(p console.Person) bool { return p.PublicKeyHex == keyHex }), person)
 	if err := d.savePeople(people); err != nil {
 		consoleError(w, http.StatusInternalServerError, "people_not_written", "the people list could not be written")
 		return

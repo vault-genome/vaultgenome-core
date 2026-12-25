@@ -1281,6 +1281,13 @@ given release can still open.
   register at its top. A test of the tree holds every claim to its anchor
   now, and every link into the register to a place it has
   (`test/doctrine/claims_test.go`).
+- **A server is let in again after its time on another's list ran out**
+  (`cmd/sagvd`). For a move from the console the target lets the source in
+  for an hour. A console that ended before it took the source off the list
+  left its entry there, and the invitation of the next move was answered
+  with that entry, whose time was over: the source was told it was in, and
+  each of its requests was refused. A new invitation now takes the place of
+  an entry whose time has run out.
 
 ## [0.15.0] — 2026-11-29
 
