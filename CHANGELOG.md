@@ -1117,6 +1117,15 @@ given release can still open.
   Engine's families alone, and an operator who fills the certificate of
   every chip a custodian verifies before arming (`07_failover.md`) had
   no way to fill an Azure chip's but to run the daemon once.
+- **A package of the unit tests is given 45 minutes, and the longest
+  takes less** (`Makefile`, `.github/workflows/vault-gate.yml`). Under
+  the race detector `internal/vault/redeal/replace` and
+  `internal/vault/failover` took 1284 s and 1246 s of the 1500 s a
+  package had on a CI runner. Forty-one tests of the second, which carry
+  re-dealings through and spend their time on the processor, run at once
+  after the others: on four processors of one machine its 440 tests take
+  552 s, where they took 770 s one after another. `UNIT_TIMEOUT` is 45
+  minutes, under the 75 of the job that runs the tests.
 
 ### Fixed
 

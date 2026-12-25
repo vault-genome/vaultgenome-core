@@ -33,6 +33,7 @@ func idsOf(rs []statement.Redealing) []string {
 // the one before is done; and of two re-dealings of one set, the one that
 // stands is taken, not the other.
 func TestReplacing_WhatAMachineTakesItsRoundsIn(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 2)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}

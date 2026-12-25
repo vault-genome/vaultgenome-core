@@ -399,6 +399,7 @@ func (x *replacingRig) stands(m *replacer, r statement.Redealing, keyIDs ...stri
 // held the shares replaced are destroyed; and whoever was no part of it is
 // shown the new set by the lineage any member gives.
 func TestReplacing_TheMachinesReplaceACustodianThatIsLost(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 1)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
@@ -712,6 +713,7 @@ func (x *replacingRig) replaced(r statement.Redealing, members []*replacer, keyI
 // on with what it keeps: it asks for the keys again, and nothing is done
 // twice.
 func TestReplacing_AGenerationDealtToTheOldSetIsDealtAnew(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 1)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
@@ -780,6 +782,7 @@ func TestReplacing_AGenerationDealtToTheOldSetIsDealtAnew(t *testing.T) {
 // stay, who take their rounds before the machine that came in has its
 // share; generation 2 is taken by the machine that came in first.
 func TestReplacing_AGenerationDealtToTheNewSetIsNotDealtAnew(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 1)
 	x.lineages = lineagesAt(x.carrier)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
@@ -867,6 +870,7 @@ func TestReplacing_AGenerationDealtToTheNewSetIsNotDealtAnew(t *testing.T) {
 // next, which keeps both records, names the replacement, and its lineage
 // shows the set the replacement left; then the first does too.
 func TestReplacing_AWordNamesOnlyAReDealingItsMakerCanShow(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 1)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
@@ -955,6 +959,7 @@ func TestReplacing_AWordNamesOnlyAReDealingItsMakerCanShow(t *testing.T) {
 // Neither takes any further part in the first: another re-dealing of the
 // set stands for them.
 func TestReplacing_ALateDealingOfAnotherReDealingOfTheSetIsNobodysFault(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 2)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
@@ -1057,6 +1062,7 @@ func anotherDigest(d string) string {
 // the machine at one rank, into another place, it takes part in. And what
 // Replacements is not made of.
 func TestReplacing_WhatAMachineTakesNoPartIn(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 2)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	in := x.wire(x.reserve[0], 3, nil)
@@ -1334,6 +1340,7 @@ func TestReplacing_ARoundThatCannotTellTheKeysItWantsGoesOn(t *testing.T) {
 // it: a round says what did not get through, and the next one brings it
 // again. The replacement stands when the member answers.
 func TestReplacing_AMemberThatDoesNotAnswerDelaysAndLosesNothing(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 1)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
@@ -1393,6 +1400,7 @@ func TestReplacing_AMemberThatDoesNotAnswerDelaysAndLosesNothing(t *testing.T) {
 // not brought down, nothing is on its log, and the replacement goes
 // through.
 func TestReplacing_WhatIsGivenForAParcelAndIsNobodysIsNotTaken(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 1)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
@@ -1560,6 +1568,7 @@ func (f from) Statement(ctx context.Context, to Custodian, redealing, digest str
 // machine held for the length of its round would have the two wait on each
 // other.
 func TestReplacing_TwoMachinesThatAskEachOtherAtOneMomentAnswerEachOther(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 1)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}

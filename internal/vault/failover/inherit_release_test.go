@@ -51,6 +51,7 @@ import (
 // refused at once, as it always was, and the generation of the policy
 // before gets no word.
 func TestCustodians_UnderTheNextPolicyAGenerationOfThePolicyBeforeIsReleasedByWhatTheReplacementMade(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 1)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}

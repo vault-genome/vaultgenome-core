@@ -128,6 +128,7 @@ func (x *replacingRig) restoredBy(reports []Report, errs []error, rec sentinel.S
 // from the two, restores the generation and gates it; each confirms its
 // own release. Nothing is a fault, and no machine of the set held the key.
 func TestCustodians_FailOverAfterAReplacement(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 1)
 	x.lineages = lineagesAt(x.carrier)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
@@ -197,6 +198,7 @@ func TestCustodians_FailOverAfterAReplacement(t *testing.T) {
 // and hears the set it shows — the machine that came in, in that same
 // handshake. The key is assembled from its share and custodian two's.
 func TestCustodians_FailOverAfterAReplacementTheStandbysCopyDoesNotShow(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 1)
 	x.lineages = lineagesAt(x.carrier)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
@@ -273,6 +275,7 @@ func TestCustodians_FailOverAfterAReplacementTheStandbysCopyDoesNotShow(t *testi
 // Custodian two's keeper last read its log before the replacement: what the
 // failover holds the generation to is what the log says when it asks.
 func TestCustodians_FailOverToAGenerationAReplacementDealtAnew(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 1)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}

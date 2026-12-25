@@ -28,6 +28,7 @@ import (
 // restore: the receipt's account of the step back is held to the set in
 // force, as the standby counted it, and not to the policy's own.
 func TestCustodians_FailOverThatStepsBackAfterAReplacement(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 1)
 	x.standbyNoCutoff.Store(true)
 	x.primaryClock, x.clock = x.quorum.clock.Now, x.quorum.clock

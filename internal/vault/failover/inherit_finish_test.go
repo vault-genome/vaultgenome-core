@@ -284,6 +284,7 @@ func finishedUnderTheNext(t *testing.T, x *replacingRig, was []*replacer, r stat
 // go on with it under the next policy, as they took part in it under the
 // policy before, and it is finished.
 func TestReplacing_TheNextPolicyFinishesAReplacementInForceForOneMember(t *testing.T) {
+	t.Parallel()
 	x, was, r, gens, keys, lost := unfinished(t, inForceForTheNewcomer(t))
 	x.nextPolicyOf(r.To)
 	// The two that stayed hold the words of as many members as the
@@ -312,6 +313,7 @@ func TestReplacing_TheNextPolicyFinishesAReplacementInForceForOneMember(t *testi
 // as it took part in it under the policy before: it comes to stand for the
 // three, the next policy inherits it from then on, and it is finished.
 func TestReplacing_TheNextPolicyFinishesAReplacementThatStandsForOneMember(t *testing.T) {
+	t.Parallel()
 	x, was, r, gens, keys, lost := unfinished(t, standsForTheNewcomer(t))
 	x.nextPolicyOf(r.To)
 	for _, m := range was {
@@ -329,6 +331,7 @@ func TestReplacing_TheNextPolicyFinishesAReplacementThatStandsForOneMember(t *te
 // names as the set it left, and deals anew a set this machine was never
 // shown, is refused, and nothing is kept of it.
 func TestReplacing_UnderTheNextPolicyNoReDealingOfThePolicyBeforeIsTakenUpAnew(t *testing.T) {
+	t.Parallel()
 	x, was, r, _, _, _ := unfinished(t, func(x *replacingRig, one, two, in *replacer, r statement.Redealing, keyIDs []string) {
 		x.replaced(r, []*replacer{one, two, in}, keyIDs...)
 	})
@@ -369,6 +372,7 @@ func TestReplacing_UnderTheNextPolicyNoReDealingOfThePolicyBeforeIsTakenUpAnew(t
 // custodian one, lost and of that sharing, would open each generation with
 // it.
 func TestReplacing_TheNextPolicyFinishesASecondReplacementAndWhatTheFirstMadeGoes(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 2)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}

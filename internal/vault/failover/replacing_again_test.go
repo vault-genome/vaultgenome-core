@@ -78,6 +78,7 @@ func (s shows) Lineage(context.Context, Custodian) ([]byte, error) {
 // gives whoever asks the lineage of the set: two re-dealings, which hold to
 // the policy.
 func TestReplacing_ASecondCustodianIsLostAndReplaced(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 2)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
@@ -457,6 +458,7 @@ func (x *replacingRig) dealtTo(rec sentinel.SealRecord, set []*replacer) {
 // replacement it follows again. Started again, it deals to the set it
 // keeps.
 func TestReplacing_TheSentinelDealsToTheSetTheMachinesLeft(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 2)
 	x.lineages = lineagesAt(x.carrier)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
@@ -568,6 +570,7 @@ func (x *replacingRig) lineageOf(raw []byte) (replace.Lineage, []statement.Seat)
 // The sentinel here learns the set the replacement left as one started
 // again does: from the lineage its outbox keeps, held to the policy.
 func TestKeeper_AMachineThatComesInLaterHoldsDealingsToTheSetsItWasShown(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 2)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
@@ -706,6 +709,7 @@ func TestKeeper_AMachineThatComesInLaterHoldsDealingsToTheSetsItWasShown(t *test
 // the sentinel's signed record, the words beside the shares and the policy;
 // it is found, and recorded.
 func TestKeeper_ADealingThatIsNotWhatTheSetItNamesIsIsAFault(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 2)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
@@ -784,6 +788,7 @@ func (x *replacingRig) holds(m *replacer, r statement.Redealing, keyIDs ...strin
 // is the ten re-dealings and holds to the policy, and no machine has
 // recorded a fault.
 func TestReplacing_TenCustodiansAreLostOneAfterAnother(t *testing.T) {
+	t.Parallel()
 	for name, early := range map[string]bool{
 		"each when the replacement before is done":     false,
 		"each as soon as every member holds its share": true,
@@ -963,6 +968,7 @@ func TestReplacing_TenCustodiansAreLostOneAfterAnother(t *testing.T) {
 // machine takes part in: the reserve is gone through in the operator's
 // order, and a set made the other way no lineage would show.
 func TestReplacing_WhatASetIsKnownBy(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 3)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}

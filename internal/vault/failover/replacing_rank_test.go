@@ -62,6 +62,7 @@ func (x *replacingRig) replaceToTheEnd(r statement.Redealing, keyIDs []string, m
 // which of the two re-dealings of the rank comes first among those a
 // machine keeps is not what decides.
 func TestReplacing_ALossAfterAReplacementThatNeverStood(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ away, lost uint32 }{{3, 2}, {2, 3}} {
 		t.Run(fmt.Sprintf("custodian %d away, custodian %d lost", c.away, c.lost), func(t *testing.T) {
 			x := newReplacingRig(t, 2)
@@ -123,6 +124,7 @@ func TestReplacing_ALossAfterAReplacementThatNeverStood(t *testing.T) {
 // A machine of the reserve that answers is not gone past, however long ago
 // the first round was: the time is counted from its last answer.
 func TestReplacing_AMachineOfTheReserveThatAnswersIsNotGonePast(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 2)
 	x.resign(func(p *Policy) { p.Custody.LostSeconds = 12 })
 	clock := shared_time.NewFakeClock(time.Now())
@@ -157,6 +159,7 @@ func TestReplacing_AMachineOfTheReserveThatAnswersIsNotGonePast(t *testing.T) {
 // that time the next is still the first: a machine of the reserve that is
 // slow is not gone past.
 func TestReplacing_ASilentMachineOfTheReserveIsGonePast(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 2)
 	x.resign(func(p *Policy) { p.Custody.LostSeconds = 12 })
 	clock := shared_time.NewFakeClock(time.Now())
@@ -214,6 +217,7 @@ func TestReplacing_ASilentMachineOfTheReserveIsGonePast(t *testing.T) {
 // custodian one is lost, its replacement by the same machine of the reserve
 // is opened by custodians two and three, and comes to stand (A4-1 (b)).
 func TestReplacing_ReDealingsOneCustodianBeganAloneHoldNothingBack(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 1)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
@@ -256,6 +260,7 @@ func TestReplacing_ReDealingsOneCustodianBeganAloneHoldNothingBack(t *testing.T)
 // open, and the custodian that stays is told why, and what it went past.
 // The replacement it took its round in it keeps.
 func TestReplacing_PastTheLastMachineOfTheReserveThereIsNone(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 1)
 	x.resign(func(p *Policy) { p.Custody.LostSeconds = 12 })
 	clock := shared_time.NewFakeClock(time.Now())

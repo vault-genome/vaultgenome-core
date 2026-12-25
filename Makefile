@@ -166,16 +166,16 @@ lint:
 # --- tests --------------------------------------------------------------------
 
 # A package of the unit tests runs under go test's own ten minutes when it
-# is given no other time, and the largest has grown towards that: on four
-# cores of an AMD EPYC 9R14 (taskset and GOMAXPROCS=4: the size of a GitHub
-# runner, ubuntu-latest) internal/vault/failover takes 283 s, 362 s under
-# the race detector and 290 s under fips140=only (24.11.2026, at f54a0d94)
-# — past half of the ten minutes under the race detector, on a machine
-# faster than a runner. 25 min for a package: under the 45 min of the CI
-# job that runs each of these targets (vault-gate.yml, tests), so that a
-# test that hangs ends with go test's stacks of every goroutine, not with
-# the job cut off; measure again when a package grows past half of it.
-UNIT_TIMEOUT ?= 25m
+# is given no other time, and the two largest take more: on a GitHub runner
+# (ubuntu-latest, four processors), beside the other packages, under the
+# race detector, internal/vault/redeal/replace took 1284 s and
+# internal/vault/failover 1246 s (20.12.2026, at bb9d0a14; 306 s and 390 s
+# without the detector). 45 min for a package: twice that, and under the
+# 75 min of the CI job that runs each of these targets (vault-gate.yml,
+# tests), so that a test that hangs ends with go test's stacks of every
+# goroutine, not with the job cut off; measure again when a package grows
+# past half of it.
+UNIT_TIMEOUT ?= 45m
 
 .PHONY: test
 test:

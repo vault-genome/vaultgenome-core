@@ -26,6 +26,7 @@ import (
 // first; once the second carries the records of the threshold, every
 // machine gives both, and can show the second.
 func TestReplacing_AMachineGivesThePartOfItsLineageItCanShow(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 2)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
