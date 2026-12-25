@@ -169,7 +169,7 @@ lint:
 # race detector, internal/vault/redeal/replace took 1284 s and
 # internal/vault/failover 1246 s (20.12.2026, at bb9d0a14; 306 s and 390 s
 # without the detector). 45 min for a package: twice that, and under the
-# 75 min of the CI job that runs each of these targets (vault-gate.yml,
+# 90 min of the CI job that runs each of these targets (vault-gate.yml,
 # tests), so that a test that hangs ends with go test's stacks of every
 # goroutine, not with the job cut off; measure again when a package grows
 # past half of it.
@@ -195,20 +195,19 @@ test-fips140-only:
 # The package of the release binaries runs as long as what it waits for —
 # heartbeats, a custodian held lost after 20 s, decisions and their lives,
 # rounds of re-dealings, policy after policy, the moves of a ring —, not as
-# long as its CPU. With the ring of built programs (stage 4 of the plan:
-# six scenarios on four fleet servers), 1558 s on an Apple M4 Pro
-# (21.12.2026, at 80a86462); on the same machine before the ring, 1227 to
-# 1237 s (13 and 19.12.2026). With ten losses in a row (step 12 of the
-# plan's stage 1), 866 s on four cores of an AMD EPYC 9R14 (taskset and
-# GOMAXPROCS=4: the size of a GitHub runner, ubuntu-latest), 853 s on an
-# Apple M-series machine and 847 to 856 s on eight cores (23.11.2026, at
-# 492d2443 to 2d3d1059). That had grown past half of the 35 min it was
-# given. 60 min: more than twice the package, under the 75 min of the CI
-# job that runs it (vault-gate.yml, tests) — with what checks out, sets up
-# and builds before it —, so that a test that hangs ends with go test's
-# stacks of every goroutine, not with the job cut off; measure again when
-# the package grows past half of it.
-INTEGRATION_TIMEOUT ?= 60m
+# long as its CPU. With seventeen scenarios of a ring of built programs,
+# 1920 s on an Apple M4 Pro (25.12.2026); with the first six, on four fleet
+# servers, 1558 s (21.12.2026, at 80a86462); on the same machine before the
+# ring, 1227 to 1237 s (13 and 19.12.2026). With ten losses in a row (step
+# 12 of the plan's stage 1), 866 s on four cores of an AMD EPYC 9R14
+# (taskset and GOMAXPROCS=4: the size of a GitHub runner, ubuntu-latest),
+# 853 s on an Apple M-series machine and 847 to 856 s on eight cores
+# (23.11.2026, at 492d2443 to 2d3d1059). 70 min: more than twice the
+# package, under the 90 min of the CI job that runs it (vault-gate.yml,
+# tests) — with what checks out, sets up and builds before it —, so that a
+# test that hangs ends with go test's stacks of every goroutine, not with
+# the job cut off; measure again when the package grows past half of it.
+INTEGRATION_TIMEOUT ?= 70m
 
 .PHONY: test-integration
 test-integration:

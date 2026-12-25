@@ -1278,6 +1278,10 @@ given release can still open.
   custodian of a ring now refuse to start under a policy that stands longer
   than a certificate they present, or an authority's beside it in the file,
   and name the certificate and both days.
+- **The live tests are given 70 minutes, and the CI job that runs the
+  tests 90** (`Makefile`, `.github/workflows/vault-gate.yml`). With
+  seventeen scenarios of a ring the package takes 1920 s on an Apple M4
+  Pro, past half of the 60 minutes it had.
 
 ### Fixed
 

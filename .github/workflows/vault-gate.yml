@@ -207,14 +207,14 @@ jobs:
       - name: verify-reproducible
         run: make verify-reproducible
 
-  # 04 to 07: the tests, a runner for each way they run. 75 min: the package
-  # of the release binaries is given 60 (Makefile, INTEGRATION_TIMEOUT) and
+  # 04 to 07: the tests, a runner for each way they run. 90 min: the package
+  # of the release binaries is given 70 (Makefile, INTEGRATION_TIMEOUT) and
   # a package of the unit tests 45 (UNIT_TIMEOUT), after what checks out,
   # sets up Go and builds.
   tests:
     name: ${{ matrix.check }}
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 90
     strategy:
       # Every way runs to its end: one that fails does not stop the others.
       fail-fast: false
