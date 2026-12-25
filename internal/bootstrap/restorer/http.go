@@ -45,6 +45,14 @@ import (
 // it: 409 operational/restore_in_progress while the restore runs, 422
 // integrity/restore_failed once it has failed, 404
 // operational/key_not_released for a key no release brought here.
+//
+// At a server of a fleet the receipt says that the restore stands. Once the
+// decisions its key came under have ended with the server not gone on from
+// it, it is one to be closed, and nobody is told of it, nor of one that
+// failed: the answer is 404 from that end on, and a custodian that asks
+// under a newer decision waits for the restore done under it. The receipt
+// of a restore the server went on from is given still when the server takes
+// the move of the turn after (Config.Earlier).
 func (r *Restorer) Routes(bearerToken string) map[string]http.HandlerFunc {
 	guardMethod := func(method string, next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, req *http.Request) {
@@ -111,7 +119,22 @@ func (r *Restorer) Routes(bearerToken string) map[string]http.HandlerFunc {
 			}
 			signed, rec, ok := r.Receipt(kid)
 			rec = rec.onTheWire()
+			ended := r.ended(rec)
+			var err error
 			switch {
+			case !ok && r.cfg.Earlier != nil:
+				signed, ok, err = r.cfg.Earlier(kid)
+			case ended && r.cfg.WentOn != nil:
+				ok, err = r.cfg.WentOn()
+			}
+			switch {
+			case err != nil:
+				// No word on the restore: whoever asks, asks again.
+				r.log.Error("whether a restore here stands cannot be told", slog.String("key_id", logSafe(kid)), slog.String("err", logSafe(err.Error())))
+				writeError(w, http.StatusInternalServerError, "cannot tell whether the restore of key "+kid+" stands")
+			case !ok && ended:
+				writeNoReceipt(w, http.StatusNotFound, shared_errors.CategoryOperational, receipt.CodeKeyNotReleased,
+					"the decisions key "+kid+" was released to this destination under have ended, and it did not go on from the restore: it closes it, and restores the key anew once it is released again", nil)
 			case !ok:
 				writeNoReceipt(w, http.StatusNotFound, shared_errors.CategoryOperational, receipt.CodeKeyNotReleased,
 					"no key "+kid+" was released to this destination", nil)
@@ -187,10 +210,7 @@ func (r *Restorer) receiveBundle(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	r.log.Info("genome bundle received", slog.String("key_id", stored.KeyID), slog.String("bundle_sha256", stored.SHA256), slog.Int64("bytes", stored.Bytes))
-	select { // a key already released for this bundle is restored now, not at the next rescan
-	case r.wake <- struct{}{}:
-	default:
-	}
+	r.stir() // a key already released for this bundle is restored now
 	writeJSON(w, http.StatusCreated, map[string]any{"key_id": stored.KeyID, "bundle_sha256": stored.SHA256, "bytes": stored.Bytes})
 }
 

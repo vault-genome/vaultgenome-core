@@ -27,10 +27,13 @@ import (
 // restore gave is destroyed — the outbox of that turn, the model's copy of
 // the genome restored, the restored tree; the receiver erased the key at
 // the same end —, and the restore is closed (restorer.CloseRing): the hand
-// takes it no more, and the server stands by. A sentinel that sealed went
-// on, and what it runs on is its custodians' words' to keep or end. A
-// restore whose end this server does not keep is not closed, and that is
-// said once.
+// takes it no more, and the server stands by. From the end on nobody is
+// told of the restore either (restorer.Config.WentOn), so that no custodian
+// confirms under a newer decision what is about to go; and a key delivered
+// again meanwhile, under such decisions, is restored anew once the restore
+// is closed (restorer.Forget). A sentinel that sealed went on, and what it
+// runs on is its custodians' words' to keep or end. A restore whose end
+// this server does not keep is not closed, and that is said once.
 func (s *Server) closeNotGoneOn() error {
 	dirs, err := s.turnDirs()
 	if err != nil {

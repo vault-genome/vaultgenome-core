@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
 )
@@ -71,6 +72,7 @@ func (r *failoverRun) turns(ctx context.Context, host *custodianHost) (int, erro
 	var (
 		watcher *failover.Watcher
 		of      uint64 // the turn it is the watch of
+		back    comesBack
 	)
 	for {
 		if ctx.Err() != nil {
@@ -83,14 +85,18 @@ func (r *failoverRun) turns(ctx context.Context, host *custodianHost) (int, erro
 		case err != nil:
 			return failoverExitFailed, err
 		}
-		ring := *pr.Ring
+		ring, gone := *pr.Ring, false
 		if pr.Open != nil && pr.Released != nil {
 			// The restore of this custodian's decision is confirmed: the move
-			// is under way, and is gone on with.
-			if e := r.moveOn(ctx, ring, *pr.Open, *pr.Released); e != nil {
+			// is under way, and is gone on with — unless that restore is gone
+			// from the server, and the decision is to be carried out again.
+			var e *ended
+			if gone, e = r.moveOn(ctx, ring, *pr.Open, *pr.Released, &back); e != nil {
 				return e.code, e.err
 			}
-			continue
+			if !gone {
+				continue
+			}
 		}
 		if err := host.tendTurn(ring); err != nil {
 			return failoverExitFailed, err
@@ -105,12 +111,20 @@ func (r *failoverRun) turns(ctx context.Context, host *custodianHost) (int, erro
 		if err != nil {
 			return failoverExitFailed, err
 		}
-		out, e := r.decide(ctx, watcher, pr.Open, sid, func(ctx context.Context, w *failover.Watcher) (*failover.Trigger, bool, error) {
-			return r.watchAndLook(ctx, w, func() bool {
-				f, _, err := r.pol.FindRingFollowing(ring, host.fleetCopy, host.setIn, host.tookBy, host.ring.anchors)
-				return err == nil && f != nil
+		var (
+			out failoverOutput
+			e   *ended
+		)
+		if gone {
+			out, e = r.carryOutAgain(ctx, watcher)
+		} else {
+			out, e = r.decide(ctx, watcher, pr.Open, sid, func(ctx context.Context, w *failover.Watcher) (*failover.Trigger, bool, error) {
+				return r.watchAndLook(ctx, w, func() bool {
+					f, _, err := r.pol.FindRingFollowing(ring, host.fleetCopy, host.setIn, host.tookBy, host.ring.anchors)
+					return err == nil && f != nil
+				})
 			})
-		})
+		}
 		if e != nil {
 			return e.code, e.err
 		}
@@ -245,18 +259,25 @@ func ringSentinel(p failover.Policy, server uint32) (string, error) {
 // turn is then still to be moved. Stopped meanwhile, it leaves the decision
 // open on its log, and the next start goes on with it. It returns how the
 // run ends, or nil once the log has moved on.
-func (r *failoverRun) moveOn(ctx context.Context, ring failover.Ring, open failover.OpenDecision, released failover.Released) *ended {
+//
+// Beside it the server is asked whether that restore stands (watchRestore),
+// and it returns, gone, once it does not: the server had it under decisions
+// that ended before this custodian's, or lost it, and the decision is
+// carried out again (failover.Executor.CarryOutAgain). A server that went on
+// tells of the restore still, so that one whose record is only not in this
+// custodian's copy yet is waited for.
+func (r *failoverRun) moveOn(ctx context.Context, ring failover.Ring, open failover.OpenDecision, released failover.Released, back *comesBack) (gone bool, e *ended) {
 	host := r.host
 	sid, err := ringSentinel(r.pol, open.Server)
 	if err != nil {
-		return &ended{failoverExitFailed, err}
+		return false, &ended{failoverExitFailed, err}
 	}
 	_, verifier, err := r.pol.FleetVerifiers(open.Server, host.ring.anchors)
 	if err != nil {
-		return &ended{failoverExitFailed, err}
+		return false, &ended{failoverExitFailed, err}
 	}
 	if err := host.tendAfter(ring, open.Server); err != nil {
-		return &ended{failoverExitFailed, err}
+		return false, &ended{failoverExitFailed, err}
 	}
 	stop := host.tendBeside(ctx, r.poll, r.logger)
 	defer stop()
@@ -269,6 +290,8 @@ func (r *failoverRun) moveOn(ctx context.Context, ring failover.Ring, open failo
 		out.Report = rep
 		return printFailover(out, r.reportPath)
 	}
+	lost, unwatch := r.watchRestore(ctx, open, released, back, log)
+	defer unwatch()
 	said := ""
 	for {
 		c, aside, err := r.pol.FindRingContinuation(outbox, ring.Turn, open.Server, released, host.setIn, verifier)
@@ -292,34 +315,112 @@ func (r *failoverRun) moveOn(ctx context.Context, ring failover.Ring, open failo
 			})
 			switch {
 			case err != nil:
-				return &ended{failoverExitFailed, err}
+				return false, &ended{failoverExitFailed, err}
 			case errors.Is(stepErr, failover.ErrDidNotGoOn):
 				log.Warn("the server the move went to did not go on within the life of the decision: the decision is closed, and the turn is still to be moved")
 				if err := report(failover.Report{Status: failover.StatusNotCompleted, Error: stepErr.Error()}, out); err != nil {
-					return &ended{failoverExitFailed, err}
+					return false, &ended{failoverExitFailed, err}
 				}
-				return nil
+				return false, nil
 			case stepErr != nil:
-				return &ended{failoverExitFailed, stepErr}
+				return false, &ended{failoverExitFailed, stepErr}
 			case done:
 				log.Info("the move of the turn is done: the server went on, and the ring is in the turn after", slog.Uint64("generation", cr.Generation))
 				rep := failover.Report{Status: failover.StatusRestored, Decision: &failover.DecisionReport{Decision: failover.DecisionFailover, DecisionID: released.DecisionID},
 					Genome: &failover.GenomeReport{Generation: released.Generation, BundleSHA256: released.BundleSHA256}, Continued: &cr}
 				if err := report(rep, out); err != nil {
-					return &ended{failoverExitFailed, err}
+					return false, &ended{failoverExitFailed, err}
 				}
-				return nil
+				return false, nil
 			}
+		}
+		if gone {
+			back.comes(open.DecisionID, r.clock.Now(), r.poll)
+			log.Warn("the restore this custodian confirmed is gone from the server the move went to, which has not gone on: the decision is carried out again", slog.Time("restored_at", released.RestoredAt))
+			return true, nil
 		}
 		select {
 		case <-ctx.Done():
 			if err := report(failover.Report{Status: "stopped", Error: "stopped while the move of this custodian's decision is under way: the next start goes on with it"}, failoverOutput{}); err != nil {
-				return &ended{failoverExitFailed, err}
+				return false, &ended{failoverExitFailed, err}
 			}
-			return &ended{failoverExitRestored, nil}
+			return false, &ended{failoverExitRestored, nil}
+		case <-lost:
+			// Its copy of the server's outbox is looked at once more: the
+			// server may have gone on in the meantime.
+			gone, lost = true, nil
 		case <-time.After(r.poll):
 		}
 	}
+}
+
+// watchRestore asks the server the move of open went to, at every poll,
+// whether the restore this custodian confirmed there is gone
+// (kms.HTTPTransport.RestoreGone), each time for no longer than the policy
+// has a server answer in, and closes lost once it is; back says from when
+// the custodian may come to the server again. An answer that does not say
+// it, and none, leaves the question for the next poll. The caller ends the
+// watch with the function it returns.
+func (r *failoverRun) watchRestore(ctx context.Context, open failover.OpenDecision, released failover.Released, back *comesBack, log *slog.Logger) (lost <-chan struct{}, end func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	server, _ := r.pol.FleetServer(open.Server)
+	after := back.after(open.DecisionID)
+	found, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		said := ""
+		for {
+			if !r.clock.Now().Before(after) {
+				asking, stop := context.WithTimeout(ctx, r.pol.Fleet.Rule.Answer())
+				gone, err := r.host.ring.transport.RestoreGone(asking, server.Endpoint, released.KeyID, released.RestoredAt)
+				stop()
+				switch {
+				case ctx.Err() != nil:
+					return
+				case err != nil && err.Error() != said:
+					said = err.Error()
+					log.Warn("the server the move went to did not say whether its restore stands; it is asked again", slog.String("err", said))
+				case gone:
+					close(found)
+					return
+				}
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(r.poll):
+			}
+		}
+	}()
+	return found, func() { cancel(); <-done }
+}
+
+// comesBack paces how a custodian comes back to a server whose confirmed
+// restore it finds gone (moveOn): at once the first time under a decision,
+// and after that no sooner than twice as long as the time before, up to
+// thirty seconds. What says that the restore is gone is not attested, and
+// each time the custodian's share is released again and what it confirms is
+// put on its log.
+type comesBack struct {
+	under ids.DecisionID
+	wait  time.Duration
+	next  time.Time
+}
+
+// after is from when the custodian, its decision open, may come back.
+func (b *comesBack) after(decision ids.DecisionID) time.Time {
+	if b.under != decision {
+		return time.Time{}
+	}
+	return b.next
+}
+
+// comes notes that it does.
+func (b *comesBack) comes(decision ids.DecisionID, now time.Time, poll time.Duration) {
+	if b.under != decision {
+		*b = comesBack{under: decision, wait: poll}
+	}
+	b.next, b.wait = now.Add(b.wait), min(2*b.wait, 30*time.Second)
 }
 
 // startRing is a custodian of the ring as its host starts (ADR 0044): the

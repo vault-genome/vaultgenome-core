@@ -308,6 +308,7 @@ func ReadProgress(p Policy, events []audit_event.AuditEvent) (Progress, error) {
 		}
 		var c struct {
 			DecisionID   ids.DecisionID `json:"decision_id"`
+			KeyID        ids.KeyID      `json:"key_id"`
 			BundleSHA256 string         `json:"bundle_sha256"`
 			Generation   uint64         `json:"generation"`
 			RestoredAt   time.Time      `json:"restored_at"`
@@ -322,7 +323,7 @@ func ReadProgress(p Policy, events []audit_event.AuditEvent) (Progress, error) {
 			return Progress{}, fmt.Errorf("failover: audit event %s confirms the restore of generation %d (%s); decision %s was to restore generation %d (%s)",
 				e.EventID, c.Generation, c.BundleSHA256, pr.DecisionID, *decided.Generation, decided.BundleSHA256)
 		}
-		pr.Released = &Released{DecisionID: pr.DecisionID, Generation: c.Generation, BundleSHA256: c.BundleSHA256, RestoredAt: c.RestoredAt}
+		pr.Released = &Released{DecisionID: pr.DecisionID, KeyID: c.KeyID, Generation: c.Generation, BundleSHA256: c.BundleSHA256, RestoredAt: c.RestoredAt}
 	}
 	was, auditID, err := continuedOnRecord(events, pr.DecisionID)
 	if err != nil {
@@ -386,6 +387,7 @@ func readCustodianProgress(p Policy, events []audit_event.AuditEvent) (Progress,
 		case audit_event.KindCrossCloudRestoreCompleted:
 			var c struct {
 				DecisionID   ids.DecisionID `json:"decision_id"`
+				KeyID        ids.KeyID      `json:"key_id"`
 				BundleSHA256 string         `json:"bundle_sha256"`
 				Generation   uint64         `json:"generation"`
 				RestoredAt   time.Time      `json:"restored_at"`
@@ -400,7 +402,7 @@ func readCustodianProgress(p Policy, events []audit_event.AuditEvent) (Progress,
 				return Progress{}, fmt.Errorf("failover: audit event %s confirms the restore of generation %d (%s) under decision %s, which the log already holds as the restore of generation %d (%s)",
 					e.EventID, c.Generation, c.BundleSHA256, c.DecisionID, was.rel.Generation, was.rel.BundleSHA256)
 			}
-			restored[c.DecisionID] = restore{Released{DecisionID: c.DecisionID, Generation: c.Generation, BundleSHA256: c.BundleSHA256, RestoredAt: c.RestoredAt}, e.EventID}
+			restored[c.DecisionID] = restore{Released{DecisionID: c.DecisionID, KeyID: c.KeyID, Generation: c.Generation, BundleSHA256: c.BundleSHA256, RestoredAt: c.RestoredAt}, e.EventID}
 		}
 	}
 	var pr Progress

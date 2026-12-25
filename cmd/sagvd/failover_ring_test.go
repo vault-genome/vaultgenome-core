@@ -11,16 +11,21 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/copies"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
@@ -364,4 +369,192 @@ func TestFailoverRun_WhenAnAlarmItDeclinedIsDecidedAnew(t *testing.T) {
 	require.False(t, over(), "no server is in its order")
 	next(false)
 	require.True(t, over(), "another list, and no server in its order")
+}
+
+// While the move of its decision is under way a custodian asks the server
+// it went to whether the restore it confirmed stands, beside its look for
+// what the server seals next (ADR 0045, decision 7). As long as the server
+// tells of that restore, gives no answer or says that it cannot tell, the
+// custodian waits; once the restore is gone it comes back to the server
+// with its decision — and, told so again under the same decision, not
+// before the pace it keeps, however often the server says it.
+func TestFailoverRun_WaitsForTheServerWhileItsRestoreStands(t *testing.T) {
+	const kid = "genome-0123456789ab-g1-0123456789ab"
+	restoredAt := time.Now().UTC().Truncate(time.Second)
+	machine, err := tee.NewSimulated([]byte("fleet server 2"), bytes.Repeat([]byte{0x52}, 32))
+	require.NoError(t, err)
+	measurement := machine.Measurement()
+	signed, err := receipt.Sign(receipt.Receipt{Schema: receipt.Schema, KeyID: kid, DecisionID: "d", RequestID: "r", TokenID: "t",
+		DestinationKind: string(tee.ProviderSimulated), DestinationMeasurement: hex.EncodeToString(measurement[:]), BundleSHA256: strings.Repeat("cd", 32), Generation: 1,
+		ContentKind: "dir", PayloadSHA256: "sha256:" + strings.Repeat("ab", 32), TreeSHA256: strings.Repeat("ef", 32), Files: 1, Bytes: 1,
+		KeyReceivedAt: restoredAt, RestoredAt: restoredAt}, machine)
+	require.NoError(t, err)
+	stands, err := json.Marshal(signed)
+	require.NoError(t, err)
+	var asked atomic.Int64
+	var says atomic.Value
+	says.Store("stands")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if q.URL.Path != "/v1/genome/receipt" {
+			http.NotFound(w, q)
+			return
+		}
+		asked.Add(1)
+		switch says.Load() {
+		case "stands":
+			_, _ = w.Write(stands)
+		case "nothing":
+			<-q.Context().Done()
+		case "cannot tell":
+			w.WriteHeader(http.StatusInternalServerError)
+		case "gone":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = fmt.Fprintf(w, `{"error":{"category":"operational","code":%q,"message":"the decisions have ended"}}`, receipt.CodeKeyNotReleased)
+		}
+	}))
+	defer server.Close()
+
+	f := newFailoverFixture(t)
+	f.asCustodianHost(t)
+	_, pol := f.ringPolicy(t, "failover-fleet-mine.json", f.mine(t, 2), func(p *failover.Policy) {
+		p.Fleet.Servers[1].Endpoint, p.Fleet.Rule.AnswerSeconds = server.URL, 1
+	})
+	clock := shared_time.NewSystemClock()
+	mat, err := LoadMaterials(f.cfg, clock)
+	require.NoError(t, err)
+	defer func() { mat.Store.Zeroize(); _ = mat.Close() }()
+	require.NoError(t, mat.holdCrossCloud(f.cfg, clock))
+	keys, err := openCustodianKeys(f.cfg, mat, pol)
+	require.NoError(t, err)
+	const poll = 20 * time.Millisecond
+	now := shared_time.NewFakeClock(time.Now().UTC())
+	emit := func(kind audit_event.Kind, payload map[string]any) {
+		t.Helper()
+		raw, err := json.Marshal(payload)
+		require.NoError(t, err)
+		xcc, err := LoadCrossCloudMaterials(f.cfg, clock)
+		require.NoError(t, err)
+		_, err = xcc.AuditEmitter.Emit(kind, raw, "", "", "")
+		require.NoError(t, err)
+		require.NoError(t, xcc.Close())
+	}
+	// A decision of turn 0 to fleet server 2, its restore confirmed.
+	var open failover.OpenDecision
+	var released failover.Released
+	confirmed := func(id ids.DecisionID) {
+		t.Helper()
+		at := now.Now()
+		emit(audit_event.KindFailoverDecided, map[string]any{"decision": failover.DecisionFailover, "policy_serial": pol.Serial, "policy_sha256": pol.Digest(),
+			"decision_id": id, "decided_at": at, "trigger_at": at, "turn": 0, "server": 2})
+		emit(audit_event.KindCrossCloudRestoreCompleted, map[string]any{"decision_id": id, "key_id": kid, "generation": 1, "bundle_sha256": strings.Repeat("cd", 32), "restored_at": restoredAt})
+		open = failover.OpenDecision{DecisionID: id, DecidedAt: at, Server: 2}
+		released = failover.Released{DecisionID: id, KeyID: kid, Generation: 1, BundleSHA256: strings.Repeat("cd", 32), RestoredAt: restoredAt}
+	}
+	confirmed("d-1")
+	var log syncBuffer
+	logger := slog.New(slog.NewJSONHandler(&log, nil))
+	host, err := startRing(context.Background(), f.cfg, clock, mat, pol, keys, false, poll, logger)
+	require.NoError(t, err)
+	defer host.Close()
+	r := &failoverRun{cfg: f.cfg, pol: pol, clock: now, mat: mat, logger: logger, poll: poll, custodianKeys: &keys, lastWord: lastWordDir(f.cfg), host: host}
+	pr, err := host.ringNow(context.Background(), poll)
+	require.NoError(t, err)
+	require.Equal(t, open.DecisionID, pr.Open.DecisionID)
+	require.Equal(t, released, *pr.Released, "as the log has it")
+	var back comesBack
+	type result struct {
+		gone bool
+		e    ended
+	}
+	waits := func() <-chan result {
+		out := make(chan result, 1)
+		go func() {
+			gone, e := r.moveOn(context.Background(), failover.Ring{Primary: 1}, open, released, &back)
+			if e == nil {
+				e = &ended{}
+			}
+			out <- result{gone, *e}
+		}()
+		return out
+	}
+	still := func(on <-chan result, what string) {
+		t.Helper()
+		deadline := time.After(10 * time.Second)
+		for before := asked.Load(); asked.Load() < before+2; {
+			select {
+			case got := <-on:
+				t.Fatalf("%s: it waits no more: gone %t, %d, %v", what, got.gone, got.e.code, got.e.err)
+			case <-deadline:
+				t.Fatalf("%s: the server is not asked again; the log:\n%s", what, log.String())
+			case <-time.After(poll):
+			}
+		}
+	}
+	comes := func(on <-chan result, what string) {
+		t.Helper()
+		select {
+		case got := <-on:
+			require.Equal(t, result{gone: true}, got, what)
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%s: it waits still", what)
+		}
+	}
+
+	on := waits()
+	still(on, "the restore stands")
+	says.Store("nothing")
+	still(on, "the server does not answer")
+	says.Store("cannot tell")
+	still(on, "the server cannot tell")
+	says.Store("stands")
+	still(on, "the restore stands still")
+	says.Store("gone")
+	comes(on, "the restore is gone")
+	require.Contains(t, log.String(), "did not say whether its restore stands")
+	require.Contains(t, log.String(), "the decision is carried out again")
+
+	// Told so again under the same decision, not before the pace it keeps:
+	// until then the server is not asked.
+	for _, wait := range []time.Duration{poll, 2 * poll, 4 * poll} {
+		now.Step(wait - time.Nanosecond)
+		before := asked.Load()
+		on = waits()
+		select {
+		case got := <-on:
+			t.Fatalf("%s after the time before: it waits no more: gone %t, %d, %v", wait, got.gone, got.e.code, got.e.err)
+		case <-time.After(5 * poll):
+		}
+		require.Equal(t, before, asked.Load(), "%s after the time before: the server is asked", wait)
+		now.Step(time.Nanosecond)
+		comes(on, fmt.Sprintf("%s after the time before", wait))
+	}
+	// Under another decision, at once.
+	host.floor.Lock()
+	emit(audit_event.KindFailoverNotCompleted, map[string]any{"decision_id": "d-1", "policy_serial": pol.Serial, "policy_sha256": pol.Digest(), "index": 2, "turn": 0,
+		"reason": "the server did not go on", "decided_at": open.DecidedAt, "closed_at": now.Now()})
+	confirmed("d-2")
+	host.floor.Unlock()
+	comes(waits(), "under another decision")
+}
+
+// A custodian comes back to a server under one decision at once, and then
+// after its poll, each time twice as long as before and no longer than
+// thirty seconds: in the fifteen minutes a decision lives, some thirty-five
+// times.
+func TestComesBack_KeepsItsPace(t *testing.T) {
+	at := time.Now()
+	var b comesBack
+	require.False(t, at.Before(b.after("d-1")))
+	var waited []time.Duration
+	times := 0
+	for now := at; now.Before(at.Add(failover.DefaultDecisionLife)); now = b.after("d-1") {
+		b.comes("d-1", now, 2*time.Second)
+		waited = append(waited, b.after("d-1").Sub(now))
+		times++
+	}
+	require.Equal(t, []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second, 30 * time.Second, 30 * time.Second}, waited[:6])
+	require.Equal(t, 33, times)
+	require.False(t, at.Before(b.after("d-2")), "another decision")
+	b.comes("d-2", at, 2*time.Second)
+	require.Equal(t, at.Add(2*time.Second), b.after("d-2"))
 }

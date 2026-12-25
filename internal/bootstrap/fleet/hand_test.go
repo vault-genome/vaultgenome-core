@@ -379,7 +379,13 @@ func sealIn(t *testing.T, state, outbox string, key *crypto.SigningKey) string {
 	t.Helper()
 	esc, err := escrow.GenerateKey(kms.PolicyForThisProcess().Writes())
 	must(t, err)
-	sn, err := sentinel.New(sentinel.Config{Source: contentdir.Source{Dir: state}, Outbox: outbox, Escrow: esc.PublicKey(), Key: key,
+	return sealTo(t, state, outbox, key, esc.PublicKey())
+}
+
+// sealTo is sealIn with the escrow key the generation's key is sealed to.
+func sealTo(t *testing.T, state, outbox string, key *crypto.SigningKey, to escrow.PublicKey) string {
+	t.Helper()
+	sn, err := sentinel.New(sentinel.Config{Source: contentdir.Source{Dir: state}, Outbox: outbox, Escrow: to, Key: key,
 		Interval: 10 * time.Millisecond, Settle: 20 * time.Millisecond, Clock: time.Now, Log: slog.New(slog.DiscardHandler)})
 	must(t, err)
 	ctx, cancel := context.WithCancel(context.Background())

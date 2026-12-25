@@ -231,6 +231,39 @@ func (t *HTTPTransport) FetchRestoreReceipt(ctx context.Context, endpoint string
 		"kms.HTTPTransport.FetchRestoreReceipt: the destination answered no receipt, and nothing its TEE signed", said)
 }
 
+// RestoreGone asks the destination whether the restore of key kid done at
+// restoredAt, by its receipt — one this authority confirmed
+// (ConfirmRestore) —, is there no more. It is gone when the destination
+// gives the receipt of another restore of the key, or says that it restores
+// the key now, that this failed, or that no release of the key is here: a
+// server of a fleet destroys what it restored once the decisions the key
+// came under have ended with it not gone on (ADR 0045, decision 7), and one
+// that lost its disk holds nothing. The answer is not attested, and nothing
+// rests on it but that this authority comes to the destination again: it
+// releases its share to what it verifies, and confirms what that signs.
+// Any other answer, and none, says nothing of the restore: that is the
+// error.
+func (t *HTTPTransport) RestoreGone(ctx context.Context, endpoint string, kid ids.KeyID, restoredAt time.Time) (bool, error) {
+	signed, err := t.FetchRestoreReceipt(ctx, endpoint, kid)
+	if errors.As(err, new(*RestoreFailed)) {
+		return true, nil
+	}
+	for cause := err; cause != nil; cause = errors.Unwrap(cause) {
+		switch shared_errors.CodeOf(cause) {
+		case receipt.CodeKeyNotReleased, receipt.CodeRestoreInProgress, receipt.CodeRestoreFailed:
+			return true, nil
+		}
+	}
+	if err != nil {
+		return false, err
+	}
+	rc, err := receipt.Parse(signed.Receipt)
+	if err != nil {
+		return false, shared_errors.Operational(shared_errors.CodeResourceExhausted, "kms.HTTPTransport.RestoreGone: the destination's receipt does not read", err)
+	}
+	return !rc.RestoredAt.Equal(restoredAt), nil
+}
+
 // RestoreFailed is a destination's answer that its restore failed, with
 // what it gave beside it as its TEE's word on that: final once that word
 // verifies (ConfirmRestore), and no word before.

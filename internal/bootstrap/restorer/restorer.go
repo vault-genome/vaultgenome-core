@@ -139,6 +139,21 @@ type Config struct {
 	// is signed has it signed again (LateCame). acp-bootstrap hands it
 	// the Receiver's.
 	LateReleases func(kid ids.KeyID) []receipt.Release
+
+	// WentOn, at a server of a fleet, says whether the server went on from
+	// a restore of the turn this Restorer takes: whether its sentinel of the
+	// turn after sealed. On a server that did not, a restore whose
+	// decisions have ended (crosscloud.Delivery.Until) is one to be closed
+	// (CloseRing), and nobody is told of it from that end on (Routes). Nil
+	// elsewhere, where nothing closes a restore.
+	WentOn func() (bool, error)
+
+	// Earlier, at a server of a fleet, is the receipt of a restore of a turn
+	// before the one this Restorer takes, by its key, when the server keeps
+	// one it may tell of. A server that went on from a restore takes the
+	// move of the turn after, and a custodian that has not seen it go on yet
+	// asks for that receipt still. Nil elsewhere.
+	Earlier func(kid string) (receipt.Signed, bool, error)
 }
 
 // Placeholders of an after-restore command's arguments, beside
@@ -224,6 +239,11 @@ type Record struct {
 	// configured and this restore's gate passed. It is not in the receipt,
 	// which is signed before the command runs.
 	AfterRestore *AfterRestoreResult `json:"after_restore,omitempty"`
+
+	// ends, at a server of a fleet, is when the last of the decisions the
+	// key came under ends (crosscloud.Delivery.Until); zero elsewhere, where
+	// nothing closes a restore.
+	ends time.Time
 }
 
 type entry struct {
@@ -233,6 +253,12 @@ type entry struct {
 	// the TEE signed it (receipt.SignFailure): what a source believes the
 	// failure on.
 	failed *receipt.SignedFailure
+	// next, at a server of a fleet, is a delivery of the key that came
+	// while the restore of an earlier one ran or stood here: the key of
+	// that one was erased at the end of its decisions, and has been
+	// assembled again from shares released under newer ones. It is taken
+	// once the earlier restore has failed or is closed (Forget).
+	next *crosscloud.Delivery
 }
 
 // indexed caches one bundle file's key ID, keyed by its size and mtime,
@@ -417,7 +443,9 @@ func (r *Restorer) clear(kid string) error {
 // signed again stays as it was, and the next late release tries again.
 // Each of the two is named as it is told (LateReleases, RefusedShares):
 // a restorer told only of the shares refused signs again for them all the
-// same.
+// same. What comes once the decisions the key came under have ended is no
+// part of that restore: it is of the key as it is assembled after them, and
+// the receipt of the restore done anew names it.
 func (r *Restorer) LateCame(kid ids.KeyID) {
 	if r.cfg.LateReleases == nil && r.cfg.RefusedShares == nil {
 		return
@@ -427,7 +455,7 @@ func (r *Restorer) LateCame(kid ids.KeyID) {
 	r.mu.Lock()
 	e := r.entries[string(kid)]
 	var signed *receipt.Signed
-	if e != nil {
+	if e != nil && !r.ended(e.rec) {
 		signed = e.signed
 	}
 	r.mu.Unlock()
@@ -575,6 +603,12 @@ func (r *Restorer) loadReceipts() error {
 		if rc.Gate != nil && rc.Gate.Level == receipt.GateFail {
 			state = StateGateFailed
 		}
+		// An end that does not read closes nothing, and the server says so at
+		// each of its looks; the receipt is served as one that keeps none.
+		ends, _, err := Ends(r.cfg.RestoreDir, rc.KeyID)
+		if err != nil {
+			r.log.Error("the end of the decisions a restore here came under does not read", slog.String("key_id", rc.KeyID), slog.String("err", logSafe(err.Error())))
+		}
 		r.entries[rc.KeyID] = &entry{
 			rec: Record{
 				KeyID: rc.KeyID, DecisionID: rc.DecisionID, RequestID: rc.RequestID, TokenID: rc.TokenID, Custody: rc.Custody,
@@ -584,6 +618,7 @@ func (r *Restorer) loadReceipts() error {
 					Target: filepath.Join(r.cfg.RestoreDir, rc.KeyID), Files: rc.Files, BytesWritten: rc.Bytes,
 					PayloadSHA256: rc.PayloadSHA256, TreeSHA256: rc.TreeSHA256,
 				},
+				ends: ends,
 			},
 			signed: &s,
 		}
@@ -600,6 +635,12 @@ func (r *Restorer) loadReceipts() error {
 // go on is destroyed then (ADR 0045, decision 7), and a key whose end is
 // not known or cannot be kept is not restored. Elsewhere nothing closes a
 // restore, and no end is kept.
+//
+// A key whose restore runs or stands here is not restored again. At a
+// server of a fleet a delivery that finds one is of shares released under
+// newer decisions than that restore's, which is closed at the end of its
+// own: the delivery waits for that (entry.next), and the key is then
+// restored anew, under a receipt that names the releases it came of.
 func (r *Restorer) Delivered(d crosscloud.Delivery) {
 	r.mu.Lock()
 	for _, k := range d.KeyIDs {
@@ -607,31 +648,69 @@ func (r *Restorer) Delivered(d crosscloud.Delivery) {
 		if !bundle.IsKeyID(kid) {
 			continue
 		}
-		e, known := r.entries[kid]
-		if known && e.rec.State != StateFailed && e.rec.State != StateGateFailed {
-			continue // already restored or on its way
-		}
-		if c := d.Custody; c != nil && c.Ring != nil {
-			if err := WriteEnds(r.cfg.RestoreDir, kid, d.Until); err != nil {
-				r.log.Error("genome key not restored: the end of its decision cannot be kept", slog.String("key_id", kid), slog.String("err", logSafe(err.Error())))
+		if e, known := r.entries[kid]; known && e.rec.State != StateFailed && e.rec.State != StateGateFailed {
+			switch {
+			case !ofTheRing(d):
+				continue // already restored or on its way
+			case e.rec.State != StateWaiting:
+				again := d
+				e.next = &again
+				r.log.Info("genome key assembled here again from custodians' shares: it is restored anew once the restore of its earlier decisions is closed", slog.String("key_id", kid))
 				continue
 			}
 		}
-		if !known {
-			r.order = append(r.order, kid)
-		}
-		r.entries[kid] = &entry{rec: Record{
-			KeyID: kid, DecisionID: string(d.DecisionID), RequestID: string(d.RequestID), TokenID: string(d.TokenID), Custody: d.Custody,
-			State: StateWaiting, KeyReceivedAt: d.At,
-		}}
-		if c := d.Custody; c != nil {
-			r.log.Info("genome key assembled here from custodians' shares; restore queued", slog.String("key_id", kid),
-				slog.String("sharing", c.Sharing), slog.Int("releases", len(c.Releases)), slog.Int("refused", len(c.Refused)))
-			continue
-		}
-		r.log.Info("genome key released here; restore queued", slog.String("key_id", kid), slog.String("decision_id", string(d.DecisionID)))
+		r.takeLocked(kid, d)
 	}
 	r.mu.Unlock()
+	r.stir()
+}
+
+// ofTheRing reports whether a delivery is of a key assembled in a turn of
+// a fleet's ring.
+func ofTheRing(d crosscloud.Delivery) bool { return d.Custody != nil && d.Custody.Ring != nil }
+
+// takeLocked puts the restore of kid from delivery d on its way, in the
+// place of what an earlier delivery of the key left here. The caller holds
+// the lock.
+func (r *Restorer) takeLocked(kid string, d crosscloud.Delivery) {
+	var ends time.Time
+	if ofTheRing(d) {
+		ends = d.Until
+		if err := WriteEnds(r.cfg.RestoreDir, kid, ends); err != nil {
+			r.log.Error("genome key not restored: the end of its decision cannot be kept", slog.String("key_id", kid), slog.String("err", logSafe(err.Error())))
+			return
+		}
+	}
+	if _, known := r.entries[kid]; !known {
+		r.order = append(r.order, kid)
+	}
+	r.entries[kid] = &entry{rec: Record{
+		KeyID: kid, DecisionID: string(d.DecisionID), RequestID: string(d.RequestID), TokenID: string(d.TokenID), Custody: d.Custody,
+		State: StateWaiting, KeyReceivedAt: d.At, ends: ends,
+	}}
+	if c := d.Custody; c != nil {
+		r.log.Info("genome key assembled here from custodians' shares; restore queued", slog.String("key_id", kid),
+			slog.String("sharing", c.Sharing), slog.Int("releases", len(c.Releases)), slog.Int("refused", len(c.Refused)))
+		return
+	}
+	r.log.Info("genome key released here; restore queued", slog.String("key_id", kid), slog.String("decision_id", string(d.DecisionID)))
+}
+
+// takeNextLocked takes the delivery that waited for the earlier restore of
+// kid to end, and reports whether there was one to take: its key is here
+// until its own decisions end, and one whose decisions have ended too is
+// let go. The caller holds the lock, and stirs the restore loop after it.
+func (r *Restorer) takeNextLocked(kid string) bool {
+	e := r.entries[kid]
+	if e == nil || e.next == nil || !r.cfg.Clock.Now().Before(e.next.Until) {
+		return false
+	}
+	r.takeLocked(kid, *e.next)
+	return r.entries[kid] != e
+}
+
+// stir has the restore loop look again now, and not at the next rescan.
+func (r *Restorer) stir() {
 	select {
 	case r.wake <- struct{}{}:
 	default:
@@ -1021,10 +1100,22 @@ func (r *Restorer) restoreOne(kid, path string) {
 		if rmErr := r.clear(kid); rmErr != nil {
 			err = fmt.Errorf("%w; restorer: what the failed restore left could not be removed: %w", err, rmErr)
 		}
+		r.log.Error("genome restore failed", slog.String("key_id", kid), slog.String("err", err.Error()))
 		said := r.byRole(err.Error())
-		r.update(kid, func(rec *Record) {
+		r.mu.Lock()
+		again := r.takeNextLocked(kid)
+		if !again {
+			rec := &r.entries[kid].rec
 			rec.State, rec.FinishedAt, rec.Error = StateFailed, &finished, said
-		})
+		}
+		r.mu.Unlock()
+		if again {
+			// The key came again meanwhile, under newer decisions: their
+			// custodians wait for a restore of their own, and hear nothing of
+			// this one.
+			r.stir()
+			return
+		}
 		// The failure under the TEE's signature: what a source believes a
 		// restore failed on, and nothing else this destination answers. One
 		// the TEE does not sign leaves the sources asking until their
@@ -1040,7 +1131,6 @@ func (r *Restorer) restoreOne(kid, path string) {
 			r.entries[kid].failed = &failed
 			r.mu.Unlock()
 		}
-		r.log.Error("genome restore failed", slog.String("key_id", kid), slog.String("err", err.Error()))
 		return
 	}
 	r.log.Info("genome restored",
@@ -1291,7 +1381,13 @@ func (r *Restorer) sign(kid string, h bundle.Header, res restore.Result, bundleS
 	if custody != nil && r.cfg.LateReleases != nil && !slices.Equal(custody.Late, r.cfg.LateReleases(ids.KeyID(kid))) {
 		r.LateCame(ids.KeyID(kid))
 	}
-	if r.cfg.Erase != nil && r.cfg.Erase(ids.KeyID(kid)) {
+	// Once the decisions the key came under have ended it is not this
+	// restore's to erase: the receiver erased it at that end, and a key of
+	// that name there now is one assembled since.
+	r.mu.Lock()
+	ended := r.ended(r.entries[kid].rec)
+	r.mu.Unlock()
+	if r.cfg.Erase != nil && !ended && r.cfg.Erase(ids.KeyID(kid)) {
 		r.log.Info("genome key erased after restore", slog.String("key_id", kid))
 	}
 	return nil
@@ -1327,6 +1423,12 @@ func (r *Restorer) Receipt(kid string) (receipt.Signed, Record, bool) {
 		return receipt.Signed{}, e.rec, true
 	}
 	return *e.signed, e.rec, true
+}
+
+// ended says whether the decisions the key of a restore came under have
+// ended, by this destination's count.
+func (r *Restorer) ended(rec Record) bool {
+	return !rec.ends.IsZero() && !r.cfg.Clock.Now().Before(rec.ends)
 }
 
 // Failure returns the TEE's word that the restore of kid failed, when it

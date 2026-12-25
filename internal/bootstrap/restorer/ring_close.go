@@ -12,6 +12,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 )
 
@@ -50,6 +51,25 @@ func Ends(dir, kid string) (time.Time, bool, error) {
 		return time.Time{}, false, fmt.Errorf("restorer: the end of the decision of key %s kept beside its restore does not read: it names key %s", kid, e.KeyID)
 	}
 	return e.EndsAt, true, nil
+}
+
+// Kept is the signed receipt of kid's restore as dir keeps it beside the
+// restored tree; false when none stands there, as after CloseRing, or when
+// kid names no genome's key.
+func Kept(dir, kid string) (receipt.Signed, bool, error) {
+	if !bundle.IsKeyID(kid) {
+		return receipt.Signed{}, false, nil // and no file's name is made of it
+	}
+	signed, rc, err := receipt.Load(filepath.Join(dir, kid+receiptSuffix))
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return receipt.Signed{}, false, nil
+	case err != nil:
+		return receipt.Signed{}, false, fmt.Errorf("restorer: %w", err)
+	case rc.KeyID != kid:
+		return receipt.Signed{}, false, fmt.Errorf("restorer: the receipt kept beside the restore of key %s names key %s", kid, rc.KeyID)
+	}
+	return signed, true, nil
 }
 
 // RingRestores are the restores in dirs of keys assembled in a turn of the
@@ -98,10 +118,17 @@ func CloseRing(dir, kid string, at time.Time, reason string) error {
 
 // Forget lets go of what the restorer holds of kid's restore once it is
 // closed on the disk (CloseRing): it is served no more, and a delivery of
-// the key after that is restored anew.
+// the key after that is restored anew — the one that came before it, while
+// the restore stood here, now (entry.next).
 func (r *Restorer) Forget(kid string) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	delete(r.entries, kid)
-	r.order = slices.DeleteFunc(r.order, func(k string) bool { return k == kid })
+	again := r.takeNextLocked(kid)
+	if !again {
+		delete(r.entries, kid)
+		r.order = slices.DeleteFunc(r.order, func(k string) bool { return k == kid })
+	}
+	r.mu.Unlock()
+	if again {
+		r.stir()
+	}
 }

@@ -49,7 +49,10 @@ func (p Policy) StandbySentinelAllows(measurement tee.Measurement) bool {
 // follow.
 type Released struct {
 	// DecisionID is the failover's, as FAILOVER_DECIDED recorded it.
-	DecisionID   ids.DecisionID
+	DecisionID ids.DecisionID
+	// KeyID is the key the generation is sealed under, by the record of the
+	// restore; empty when it is not known.
+	KeyID        ids.KeyID
 	Generation   uint64
 	BundleSHA256 string
 	// RestoredAt is when the standby restored it, by the standby's clock;
@@ -63,7 +66,7 @@ func ReleasedBy(rep Report) (Released, error) {
 	if rep.Status != StatusRestored || rep.Decision == nil || rep.Decision.DecisionID.IsZero() || rep.Genome == nil || rep.Restore == nil {
 		return Released{}, errors.New("failover: there is no confirmed restore for the standby to go on from")
 	}
-	return Released{DecisionID: rep.Decision.DecisionID, Generation: rep.Genome.Generation, BundleSHA256: rep.Genome.BundleSHA256, RestoredAt: rep.Restore.RestoredAt}, nil
+	return Released{DecisionID: rep.Decision.DecisionID, KeyID: ids.KeyID(rep.Genome.KeyID), Generation: rep.Genome.Generation, BundleSHA256: rep.Genome.BundleSHA256, RestoredAt: rep.Restore.RestoredAt}, nil
 }
 
 // Continuation is the generation the standby's own sentinel sealed after

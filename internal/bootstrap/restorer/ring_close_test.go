@@ -6,17 +6,26 @@ package restorer
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/crosscloud"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 )
 
 // deliverInRing has the fixture's restorer — gated, the gate passing —
@@ -41,7 +50,7 @@ func (f *fixture) redeliver(kid string, dek []byte, turn uint64, until time.Time
 	require.NoError(f.t, f.keys.RegisterSealing(ids.KeyID(kid), dek))
 	custody := assembledFrom()
 	custody.Ring = &receipt.Ring{PolicySerial: 7, PolicySHA256: strings.Repeat("ab", 32), Turn: turn}
-	f.r.Delivered(crosscloud.Delivery{KeyIDs: []ids.KeyID{ids.KeyID(kid)}, At: time.Now().UTC(), Custody: custody, Until: until})
+	f.r.Delivered(crosscloud.Delivery{KeyIDs: []ids.KeyID{ids.KeyID(kid)}, At: f.r.cfg.Clock.Now().UTC(), Custody: custody, Until: until})
 }
 
 // At a server of a fleet the end of the decision a key came under is kept
@@ -203,6 +212,8 @@ func TestCloseRing_ClosesARestoreWhoseMoveDidNotGoOn(t *testing.T) {
 	for _, rec := range f.r.Records() {
 		require.NotEqual(t, kid, rec.KeyID)
 	}
+	// The key itself the receiver erased at the end of the decision.
+	f.keys.EraseSealing(ids.KeyID(kid))
 	f.redeliver(kid, dek, 4, until.Add(time.Hour))
 	f.r.work(context.Background())
 	require.Equal(t, StateRestored, f.record(kid).State, f.record(kid).Error)
@@ -235,4 +246,256 @@ func TestCloseRing_RefusesARestoreThatKeepsNoEnd(t *testing.T) {
 		_, err := os.Stat(filepath.Join(f.restores, name))
 		require.ErrorIs(t, err, os.ErrNotExist, "%s is not written", name)
 	}
+}
+
+// serverOf is the fixture's restorer as a server of a fleet has it: on the
+// clock given, and told whether the server went on (Config.WentOn).
+func (f *fixture) serverOf(clock shared_time.Clock, wentOn func() (bool, error), more func(*Config)) *Restorer {
+	f.t.Helper()
+	cfg := Config{BundleDir: f.bundles, RestoreDir: f.restores, Keys: f.keys, Erase: f.keys.EraseSealing, TEE: f.tee, Kind: tee.ProviderSimulated,
+		Rescan: 20 * time.Millisecond, Logger: slog.New(slog.NewTextHandler(f.logs, nil)), Clock: clock, WentOn: wentOn}
+	if more != nil {
+		more(&cfg)
+	}
+	r, err := New(cfg)
+	require.NoError(f.t, err)
+	return r
+}
+
+// asked is what the receipt route answers of kid.
+func (f *fixture) asked(kid string) (int, noReceipt) {
+	f.t.Helper()
+	w := httptest.NewRecorder()
+	f.r.Routes("")["/v1/genome/receipt"](w, httptest.NewRequest(http.MethodGet, "/v1/genome/receipt?key_id="+kid, nil))
+	if w.Code == http.StatusOK || w.Code == http.StatusInternalServerError {
+		return w.Code, noReceipt{}
+	}
+	return w.Code, noReceiptOf(f.t, w.Body.Bytes())
+}
+
+// At a server of a fleet nobody is told of a restore once the decisions its
+// key came under have ended, unless the server went on from it: it is about
+// to be closed, and a custodian that asks under a newer decision is not to
+// confirm it (ADR 0045, decision 7). A restore that failed is told of no
+// longer than one that did not. Where it cannot be told whether the server
+// went on, that is the answer, and no word on the restore. Started again,
+// the server keeps to the end it kept beside the restore.
+func TestRestorer_TellsNobodyOfARestoreOnceItsDecisionsHaveEnded(t *testing.T) {
+	f := newFixture(t)
+	clock := shared_time.NewFakeClock(time.Now().UTC().Truncate(time.Second))
+	var went atomic.Bool
+	var unread atomic.Bool
+	wentOn := func() (bool, error) {
+		if unread.Load() {
+			return false, errors.New("the outbox does not read")
+		}
+		return went.Load(), nil
+	}
+	f.r = f.serverOf(clock, wentOn, nil)
+	until := clock.Now().Add(15 * time.Minute)
+	kid, _ := f.deliverInRing(2, until)
+	blob, dek, bad := f.seal(modelGenome(t))
+	blob[len(blob)-3] ^= 0x01
+	require.NoError(t, os.WriteFile(filepath.Join(f.bundles, bad+".genome"), blob, 0o644))
+	f.redeliver(bad, dek, 2, until)
+	f.r.work(context.Background())
+	tells := func(want int, when string) {
+		t.Helper()
+		status, said := f.asked(kid)
+		require.Equal(t, want, status, when)
+		// The restore that failed.
+		statusOfBad, saidOfBad := f.asked(bad)
+		switch want {
+		case http.StatusOK:
+			require.Equal(t, http.StatusUnprocessableEntity, statusOfBad, when)
+			require.NotNil(t, saidOfBad.Failure, when)
+		case http.StatusNotFound:
+			require.Equal(t, http.StatusNotFound, statusOfBad, when)
+			for _, no := range []noReceipt{said, saidOfBad} {
+				require.Equal(t, receipt.CodeKeyNotReleased, no.Error.Code, when)
+				require.Equal(t, "operational", no.Error.Category, when)
+				require.Contains(t, no.Error.Message, "have ended, and it did not go on from the restore", when)
+				require.Nil(t, no.Failure, when)
+				require.Nil(t, no.Restore, when)
+			}
+		default:
+			require.Equal(t, want, statusOfBad, when)
+		}
+	}
+	clock.Step(15*time.Minute - time.Millisecond)
+	tells(http.StatusOK, "before the end")
+	clock.Step(time.Millisecond)
+	tells(http.StatusNotFound, "at the end")
+	went.Store(true)
+	tells(http.StatusOK, "the server went on")
+	unread.Store(true)
+	tells(http.StatusInternalServerError, "it cannot be told whether the server went on")
+	went.Store(false)
+	unread.Store(false)
+	f.r = f.serverOf(clock, wentOn, nil)
+	status, _ := f.asked(kid)
+	require.Equal(t, http.StatusNotFound, status, "the server started again")
+	went.Store(true)
+	status, _ = f.asked(kid)
+	require.Equal(t, http.StatusOK, status, "the server started again, and gone on")
+}
+
+// A key assembled again at a server of a fleet — the decisions its restore
+// came under have ended, and custodians released it anew — is restored
+// anew: the delivery finds the earlier restore still here, waits for it to
+// be closed, and is taken then, under an end and a receipt of its own. The
+// earlier restore keeps its own end until it is closed, and what comes
+// late for the new key is not written into its receipt.
+func TestRestorer_AKeyAssembledAgainIsRestoredAnewOnceTheEarlierRestoreIsClosed(t *testing.T) {
+	f := newFixture(t)
+	clock := shared_time.NewFakeClock(time.Now().UTC().Truncate(time.Second))
+	late := func(ids.KeyID) []receipt.Release {
+		return []receipt.Release{{Index: 2, Custodian: "custodian-2", DecisionID: "dec-2b", RequestID: "req-2b", TokenID: "tok-2b"}}
+	}
+	f.r = f.serverOf(clock, func() (bool, error) { return false, nil }, func(c *Config) { c.LateReleases = late })
+	first := clock.Now().Add(15 * time.Minute)
+	kid, dek := f.deliverInRing(2, first)
+	f.r.work(context.Background())
+	require.Equal(t, StateRestored, f.record(kid).State, f.record(kid).Error)
+	before, _, ok := f.r.Receipt(kid)
+	require.True(t, ok)
+
+	clock.Step(15 * time.Minute)
+	second := clock.Now().Add(15 * time.Minute)
+	f.redeliver(kid, dek, 2, second)
+	f.r.LateCame(ids.KeyID(kid))
+	f.r.work(context.Background())
+	onDisk, _, err := receipt.Load(filepath.Join(f.restores, kid+receiptSuffix))
+	require.NoError(t, err)
+	require.Equal(t, before, onDisk, "nothing of the earlier restore changed")
+	ends, kept, err := Ends(f.restores, kid)
+	require.NoError(t, err)
+	require.True(t, kept && ends.Equal(first), "the earlier restore keeps its own end: %s", ends)
+	status, _ := f.asked(kid)
+	require.Equal(t, http.StatusNotFound, status, "nobody is told of it")
+
+	require.NoError(t, CloseRing(f.restores, kid, clock.Now(), "the move did not go on"))
+	f.r.Forget(kid)
+	ends, kept, err = Ends(f.restores, kid)
+	require.NoError(t, err)
+	require.True(t, kept && ends.Equal(second), "the end of the newer decisions: %s", ends)
+	require.Equal(t, StateWaiting, f.record(kid).State)
+	select {
+	case <-f.r.wake:
+	default:
+		t.Fatal("the restore loop was not stirred")
+	}
+	f.r.work(context.Background())
+	require.Equal(t, StateRestored, f.record(kid).State, f.record(kid).Error)
+	status, _ = f.asked(kid)
+	require.Equal(t, http.StatusOK, status, "the restore done anew is told of")
+	after, _, ok := f.r.Receipt(kid)
+	require.True(t, ok)
+	rc, _, err := receipt.Verify(after, tee.NewSimulatedVerifier(f.tee.PublicKey(), f.tee.Measurement()))
+	require.NoError(t, err)
+	require.True(t, rc.RestoredAt.Equal(clock.Now()), "restored anew at %s", rc.RestoredAt)
+	require.Equal(t, late(""), rc.Custody.Late)
+	require.Len(t, f.r.Records(), 1, "one restore of the key is here")
+
+	// A delivery whose own decisions ended too, before the earlier restore
+	// was closed, is let go: its key is gone.
+	clock.Step(15 * time.Minute)
+	f.redeliver(kid, dek, 2, clock.Now().Add(time.Second))
+	clock.Step(time.Second)
+	require.NoError(t, CloseRing(f.restores, kid, clock.Now(), "the move did not go on"))
+	f.r.Forget(kid)
+	require.Empty(t, f.r.Records())
+}
+
+// A key assembled again while the restore of its earlier decisions still
+// runs: that restore ends as it would, and leaves the key in the keystore
+// alone, which is no more the one it opened the genome with. Whether it
+// is restored — then it is closed — or fails, the key is then restored
+// under the newer decisions; of the failure nobody is told, for their
+// custodians would take it for the end of their own move. One whose
+// restore still waits for its bundle is taken in its place at once.
+func TestRestorer_AKeyAssembledAgainWhileItsEarlierRestoreRuns(t *testing.T) {
+	for _, breaks := range []bool{false, true} {
+		t.Run(fmt.Sprintf("the earlier restore fails: %v", breaks), func(t *testing.T) {
+			f := newFixture(t)
+			clock := shared_time.NewFakeClock(time.Now().UTC().Truncate(time.Second))
+			opening := &opensWhenLet{keys: f.keys, came: make(chan struct{}), let: make(chan error)}
+			opening.holds.Store(true)
+			f.r = f.serverOf(clock, func() (bool, error) { return false, nil }, func(c *Config) { c.Keys = opening })
+			kid, dek := f.deliverInRing(2, clock.Now().Add(15*time.Minute))
+			done := make(chan struct{})
+			go func() { f.r.work(context.Background()); close(done) }()
+			<-opening.came
+			clock.Step(15 * time.Minute)
+			f.keys.EraseSealing(ids.KeyID(kid)) // the receiver's, at the end
+			second := clock.Now().Add(15 * time.Minute)
+			f.redeliver(kid, dek, 2, second)
+			var with error
+			if breaks {
+				with = errors.New("the key went while the bundle was read")
+			}
+			opening.let <- with
+			<-done
+			if breaks {
+				status, said := f.asked(kid)
+				require.Equal(t, http.StatusConflict, status, "the key is on its way again")
+				require.Nil(t, said.Failure)
+			} else {
+				require.NoError(t, CloseRing(f.restores, kid, clock.Now(), "the move did not go on"))
+				f.r.Forget(kid)
+			}
+			require.Equal(t, StateWaiting, f.record(kid).State)
+			ends, kept, err := Ends(f.restores, kid)
+			require.NoError(t, err)
+			require.True(t, kept && ends.Equal(second), "%s", ends)
+			f.r.work(context.Background())
+			require.Equal(t, StateRestored, f.record(kid).State, f.record(kid).Error)
+		})
+	}
+
+	t.Run("the earlier restore waits for its bundle", func(t *testing.T) {
+		f := newFixture(t)
+		clock := shared_time.NewFakeClock(time.Now().UTC().Truncate(time.Second))
+		f.r = f.serverOf(clock, func() (bool, error) { return false, nil }, nil)
+		kid, dek := f.deliverInRing(2, clock.Now().Add(15*time.Minute))
+		blob, err := os.ReadFile(filepath.Join(f.bundles, kid+".genome"))
+		require.NoError(t, err)
+		require.NoError(t, os.Remove(filepath.Join(f.bundles, kid+".genome")))
+		f.r.work(context.Background())
+		require.Equal(t, StateWaiting, f.record(kid).State)
+		clock.Step(15 * time.Minute)
+		f.keys.EraseSealing(ids.KeyID(kid))
+		second := clock.Now().Add(15 * time.Minute)
+		f.redeliver(kid, dek, 2, second)
+		ends, kept, err := Ends(f.restores, kid)
+		require.NoError(t, err)
+		require.True(t, kept && ends.Equal(second), "%s", ends)
+		require.NoError(t, os.WriteFile(filepath.Join(f.bundles, kid+".genome"), blob, 0o644))
+		f.r.work(context.Background())
+		require.Equal(t, StateRestored, f.record(kid).State, f.record(kid).Error)
+		status, _ := f.asked(kid)
+		require.Equal(t, http.StatusOK, status)
+	})
+}
+
+// opensWhenLet is a keystore that holds the first opening it is asked for
+// once it is told to: it says that it came, and goes on with the error it
+// is given, or opens.
+type opensWhenLet struct {
+	keys  bundle.Opener
+	holds atomic.Bool
+	came  chan struct{}
+	let   chan error
+}
+
+func (o *opensWhenLet) Open(kid ids.KeyID, nonce, ciphertext, aad []byte) ([]byte, error) {
+	if o.holds.CompareAndSwap(true, false) {
+		opened, err := o.keys.Open(kid, nonce, ciphertext, aad)
+		close(o.came)
+		if with := <-o.let; with != nil {
+			return nil, with
+		}
+		return opened, err
+	}
+	return o.keys.Open(kid, nonce, ciphertext, aad)
 }

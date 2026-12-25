@@ -331,7 +331,7 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 		}
 		return rep.fail(err), err
 	case pr.Open != nil && e.cfg.Clock.Now().Before(e.closes(*pr.Open)):
-		return e.carryOut(ctx, now, e.takenUp(rep, *pr.Open), *pr.Open)
+		return e.carryOut(ctx, now, e.takenUp(rep, *pr.Open), *pr.Open, nil)
 	case pr.Open != nil:
 		reason := "its life ran out while this custodian was not carrying it out"
 		if e.ring != nil && pr.Released != nil {
@@ -438,7 +438,7 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 	}
 	e.log.Warn("failover decided", slog.String("decision_id", string(payload.DecisionID)), slog.Uint64("custodian", uint64(e.me.Index)))
 	return e.carryOut(ctx, now, rep, OpenDecision{DecisionID: payload.DecisionID, DecidedAt: decidedAt, TriggerAt: t.At, AuditID: auditID, Server: e.to.Server,
-		Trigger: payload.Trigger, Sentinel: payload.Sentinel, EvidenceSHA256: payload.EvidenceSHA256, PrimaryMeasurementHex: payload.PrimaryMeasurementHex, ReportedLast: payload.ReportedLast})
+		Trigger: payload.Trigger, Sentinel: payload.Sentinel, EvidenceSHA256: payload.EvidenceSHA256, PrimaryMeasurementHex: payload.PrimaryMeasurementHex, ReportedLast: payload.ReportedLast}, nil)
 }
 
 // notActedOn finds on this custodian's log the record that a trigger of
@@ -540,6 +540,32 @@ func (e *Executor) didNotGoOn(open OpenDecision, released Released) string {
 // custodian sees it now. ok is false when no decision is open, and for
 // the one release authority.
 func (e *Executor) TakeUp(ctx context.Context, observe func() *Trigger) (rep Report, ok bool, err error) {
+	return e.takeUp(ctx, observe, false)
+}
+
+// CarryOutAgain is TakeUp of the decision of a move whose restore this
+// custodian confirmed, once its host finds that restore gone from the
+// server the move went to (kms.HTTPTransport.RestoreGone). A server keeps
+// what it restored for as long as the decisions live whose shares gave it
+// the key, and destroys it then if it did not go on (ADR 0045, decision 7).
+// A custodian's decision may live longer than those: its share was not
+// needed, or it decided anew and confirmed what an earlier share of its own
+// had given. It brings its share again and confirms the restore done anew,
+// and that one is its decision's from then on (ReadProgress). While the
+// decision is open nothing else would: the custodian would wait out its
+// life, and the turn with it.
+func (e *Executor) CarryOutAgain(ctx context.Context, observe func() *Trigger) (Report, error) {
+	rep, open, err := e.takeUp(ctx, observe, true)
+	if err == nil && !open {
+		err = errors.New("failover: no decision is open on this custodian's log: there is none to carry out again")
+		return rep.fail(err), err
+	}
+	return rep, err
+}
+
+// takeUp is TakeUp, and CarryOutAgain when the restore of the decision, if
+// the log has one confirmed, is known to be gone.
+func (e *Executor) takeUp(ctx context.Context, observe func() *Trigger, gone bool) (rep Report, ok bool, err error) {
 	if e.me == nil {
 		return Report{}, false, nil
 	}
@@ -554,14 +580,17 @@ func (e *Executor) TakeUp(ctx context.Context, observe func() *Trigger) (rep Rep
 	case pr.Open == nil:
 		return Report{}, false, nil
 	case e.ring != nil && pr.Released != nil:
-		// Its restore is confirmed: there is nothing of it left to carry out
-		// here, and what is left is for the server it went to to go on
-		// (Resume, Continue) — unless the operator's stop closes the decision
-		// while its life is open (stoppedAfterConfirm).
+		// Its restore is confirmed: what is left is for the server it went to
+		// to go on (Resume, Continue) — unless the operator's stop closes the
+		// decision while its life is open (stoppedAfterConfirm), or the
+		// restore is gone.
 		if e.cfg.Clock.Now().Before(e.closes(*pr.Open)) {
 			if next, closed, err := e.stoppedAfterConfirm(e.takenUp(rep, *pr.Open), *pr.Open); closed || err != nil {
 				return next, true, err
 			}
+		}
+		if gone {
+			break
 		}
 		events, err := e.cfg.Events()
 		if err == nil {
@@ -569,7 +598,7 @@ func (e *Executor) TakeUp(ctx context.Context, observe func() *Trigger) (rep Rep
 		}
 		return rep.fail(err), true, err
 	}
-	rep, err = e.carryOut(ctx, observe, e.takenUp(rep, *pr.Open), *pr.Open)
+	rep, err = e.carryOut(ctx, observe, e.takenUp(rep, *pr.Open), *pr.Open, pr.Released)
 	return rep, true, err
 }
 
@@ -594,8 +623,9 @@ func (e *Executor) closes(open OpenDecision) time.Time { return open.Closes(e.cf
 // the custodian sees now: nothing is released while it sees none. A
 // decision that runs out with no restore confirmed is closed on the
 // record (notCompleted), and that is no error: the custodian watches
-// again.
-func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Report, open OpenDecision) (Report, error) {
+// again. gone is the restore this custodian confirmed under the decision
+// and that is there no more (CarryOutAgain), nil when it confirmed none.
+func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Report, open OpenDecision, gone *Released) (Report, error) {
 	p := e.cfg.Policy
 	closes := e.closes(open)
 	answered := map[ids.KeyID]vouched{} // the keys this run released a share of
@@ -644,7 +674,7 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 			}
 		}
 		if !e.cfg.Clock.Now().Before(closes) {
-			return e.notCompleted(rep, open, last)
+			return e.notCompleted(rep, open, gone, last)
 		}
 		// The generation may be restored without this custodian's share —
 		// it did not open, or this custodian refused it and the others did
@@ -856,7 +886,7 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 					return rep.fail(err), err
 				}
 				end() // the watch beside the decision that is closed
-				return e.carryOut(ctx, observe, rep, moved)
+				return e.carryOut(ctx, observe, rep, moved, nil)
 			}
 		}
 	}
@@ -987,11 +1017,17 @@ func heldUntil(began, ended, closes time.Time) time.Time {
 }
 
 // notCompleted closes a decision that ran out its life with no restore
-// confirmed, and reports so. The policy is not spent by it.
-func (e *Executor) notCompleted(rep Report, open OpenDecision, last error) (Report, error) {
-	reason := fmt.Sprintf("no confirmed restore within %s of the decision", e.cfg.Policy.Custody.DecisionLife())
-	if e.ring != nil {
-		reason = fmt.Sprintf("no confirmed restore on fleet server %d within %s of the decision: the move of turn %d is not done", open.Server, e.cfg.Policy.Custody.DecisionLife(), e.ring.Turn)
+// confirmed, or with the one that was gone and no other confirmed after it,
+// and reports so. The policy is not spent by it.
+func (e *Executor) notCompleted(rep Report, open OpenDecision, gone *Released, last error) (Report, error) {
+	life := e.cfg.Policy.Custody.DecisionLife()
+	reason := fmt.Sprintf("no confirmed restore within %s of the decision", life)
+	switch {
+	case e.ring != nil && gone != nil:
+		reason = fmt.Sprintf("the restore of generation %d on fleet server %d, done at %s and confirmed, was gone before that server went on, and no other was confirmed within %s of the decision: the move of turn %d is not done",
+			gone.Generation, open.Server, gone.RestoredAt.UTC().Format(time.RFC3339), life, e.ring.Turn)
+	case e.ring != nil:
+		reason = fmt.Sprintf("no confirmed restore on fleet server %d within %s of the decision: the move of turn %d is not done", open.Server, life, e.ring.Turn)
 	}
 	if last != nil {
 		reason += ": " + last.Error()
@@ -1288,7 +1324,10 @@ func (e *Executor) confirmReleased(ctx context.Context, open OpenDecision, answe
 // sentinel that spoke on for longer than that after the earlier alarm
 // was alive, and what the standby restored then is no restore of the
 // failover decided now: the standby holds a restore from another alarm,
-// and moving to it takes the operator.
+// and moving to it takes the operator. A server of a fleet holds it no
+// longer than the decisions it was restored under live, and restores anew
+// under those open then (ADR 0045, decision 7): in the move of a turn such
+// a receipt is no word yet, and is asked for again.
 func (e *Executor) ownRelease(open OpenDecision, events []audit_event.AuditEvent, all []kms.AuthorizedRelease, kid ids.KeyID) func(receipt.Release) (kms.AuthorizedRelease, error) {
 	return func(named receipt.Release) (kms.AuthorizedRelease, error) {
 		var own *kms.AuthorizedRelease
@@ -1304,7 +1343,10 @@ func (e *Executor) ownRelease(open OpenDecision, events []audit_event.AuditEvent
 		case own.DecisionID == open.DecisionID:
 			return *own, nil
 		}
-		if err := e.oneAlarm(open, events, own.DecisionID); err != nil {
+		switch err := e.oneAlarm(open, events, own.DecisionID); {
+		case err != nil && e.ring != nil:
+			return kms.AuthorizedRelease{}, fmt.Errorf("%w, and what fleet server %d restored on the first is no restore of this move: this custodian waits for the one done under the decisions open now", err, open.Server)
+		case err != nil:
 			return kms.AuthorizedRelease{}, fmt.Errorf("%w, and what the standby restored on the first is no restore of this failover. The standby holds key %s from the earlier alarm; moving to it takes a new policy (ADR 0042, decision 5)", err, kid)
 		}
 		return *own, nil
@@ -1314,7 +1356,9 @@ func (e *Executor) ownRelease(open OpenDecision, events []audit_event.AuditEvent
 // oneAlarm says why an earlier decision of this custodian's is not about
 // the alarm the open one is about, or nil: the sentinel's word the open
 // decision was taken on lies, by the sentinel's own clock, no further
-// from the word the earlier one was taken on than a decision lives.
+// from the word the earlier one was taken on than a decision lives. Two
+// alarms of one turn of a ring are an Operational error: what was restored
+// on the first is closed when its decisions end, and is waited out.
 func (e *Executor) oneAlarm(open OpenDecision, events []audit_event.AuditEvent, decision ids.DecisionID) error {
 	p := e.cfg.Policy
 	earlier, ok, err := decisionOnRecord(p, events, decision)
@@ -1326,8 +1370,12 @@ func (e *Executor) oneAlarm(open OpenDecision, events []audit_event.AuditEvent, 
 	}
 	life := p.Custody.DecisionLife()
 	if apart := open.TriggerAt.Sub(earlier.TriggerAt); apart > life || apart < -life {
-		return fmt.Errorf("it was made under decision %s, taken on the sentinel's word of %s; the decision being carried out, %s, was taken on the sentinel's word of %s — %s apart by the sentinel's own clock, and a decision lives %s: the two are about two alarms",
+		two := fmt.Sprintf("it was made under decision %s, taken on the sentinel's word of %s; the decision being carried out, %s, was taken on the sentinel's word of %s — %s apart by the sentinel's own clock, and a decision lives %s: the two are about two alarms",
 			decision, earlier.TriggerAt.Format(time.RFC3339), open.DecisionID, open.TriggerAt.Format(time.RFC3339), apart.Round(time.Second), life)
+		if e.ring != nil {
+			return shared_errors.Operational(shared_errors.CodeResourceExhausted, two, nil)
+		}
+		return errors.New(two)
 	}
 	return nil
 }

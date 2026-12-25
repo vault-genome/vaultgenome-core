@@ -1342,6 +1342,22 @@ given release can still open.
   the record once for each thing it was declined for, and is decided anew
   within a poll of the end of that: another stop list in force, the life of
   the closed decision over, a server in the custodian's order again.
+- **A restore that ended with its decisions is done anew for the
+  decisions open then** (`internal/bootstrap/restorer`,
+  `internal/bootstrap/fleet`, `internal/vault/kms`,
+  `internal/vault/failover`, `cmd/sagvd`; ADR 0045, decision 7). The
+  custodians of a turn do not decide in one moment, and a server destroys
+  what it restored once the last of the decisions its key came under has
+  ended and it did not go on. A custodian that had decided anew shortly
+  before, on the same alarm, confirmed that restore under its new decision
+  and lost it moments later: it waited for a server with nothing left to go
+  on from until that decision had run out as well, 15 minutes by default;
+  and a key that came to the server in those moments was taken for the one
+  it had, and went with it. A server now tells of a restore only while the
+  decisions it came of live, and restores a key given under newer ones
+  anew, with a receipt of its own. A custodian that waits for its server to
+  go on asks it whether the restore it confirmed stands, and brings its
+  share again under the same decision when it does not.
 
 ## [0.15.0] — 2026-11-29
 

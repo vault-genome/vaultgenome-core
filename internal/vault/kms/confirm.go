@@ -205,7 +205,9 @@ type ConfirmRequest struct {
 	// key more than once — it was started again, or an earlier decision of
 	// its own ran out — and the destination's receipt names the one release
 	// the share it used came by. What Own returns is held to the receipt in
-	// every part, as Release is. Nil: only Release counts.
+	// every part, as Release is. Nil: only Release counts. An error refuses
+	// the receipt; one of the Operational category says that the restore is
+	// none to confirm yet, and the receipt is asked for again.
 	Own func(named receipt.Release) (AuthorizedRelease, error)
 
 	// SteppedBack, with a Release of a share, holds what the receipt says
@@ -213,8 +215,9 @@ type ConfirmRequest struct {
 	// decision 6) to what this authority knows: its policy — how many
 	// custodians send a destination back, and who they are — and its own
 	// record, for a refusal the receipt names as its own. An error refuses
-	// the receipt. A receipt that names a step back is refused when
-	// SteppedBack is nil: nothing was given to hold it to.
+	// the receipt, or puts it off, as one of Own's does. A receipt that
+	// names a step back is refused when SteppedBack is nil: nothing was
+	// given to hold it to.
 	SteppedBack func(back []receipt.SteppedBack) error
 }
 
@@ -504,7 +507,10 @@ func (c *Coordinator) shareConfirmed(rc receipt.Receipt, measurement []byte, req
 			return nil, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
 				fmt.Sprintf("kms.ConfirmRestore: the receipt says the destination stepped back from %d generations to this one, and this confirmation was given nothing to hold that to", len(cu.SteppedBack)), nil)
 		}
-		if err := req.SteppedBack(cu.SteppedBack); err != nil {
+		switch err := req.SteppedBack(cu.SteppedBack); {
+		case shared_errors.Is(err, shared_errors.CategoryOperational):
+			return nil, err
+		case err != nil:
 			return nil, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
 				"kms.ConfirmRestore: what the receipt says of the generations the destination stepped back from", err)
 		}
@@ -540,7 +546,10 @@ func (c *Coordinator) shareConfirmed(rc receipt.Receipt, measurement []byte, req
 			return &rel, nil
 		case byIndex && byKey && req.Own != nil:
 			own, err := req.Own(r)
-			if err != nil {
+			switch {
+			case shared_errors.Is(err, shared_errors.CategoryOperational):
+				return nil, err
+			case err != nil:
 				return nil, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
 					fmt.Sprintf("kms.ConfirmRestore: the receipt names the release of share %d by custodian %q under decision %q, request %q and token %q, which does not count for decision %q",
 						r.Index, r.Custodian, r.DecisionID, r.RequestID, r.TokenID, rel.DecisionID), err)

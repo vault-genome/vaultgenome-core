@@ -253,6 +253,10 @@ func (s *Server) take(turn uint64, primary uint32) error {
 		// that came after it was assembled, as the receiver knows them.
 		RefusedShares: func(kid ids.KeyID) []receipt.RefusedShare { return receiver.Refused(kid) },
 		LateReleases:  func(kid ids.KeyID) []receipt.Release { return receiver.Late(kid) },
+		// Once the decisions a key came under have ended, nobody is told of a
+		// restore this server did not go on from (closeNotGoneOn).
+		WentOn:  func() (bool, error) { return s.sealedIn(c.ChainDir(c.Index, turn+1)) },
+		Earlier: func(kid string) (receipt.Signed, bool, error) { return s.earlier(turn, kid) },
 	})
 	if err != nil {
 		return fmt.Errorf("fleet: turn %d: %w", turn, err)
@@ -315,6 +319,41 @@ func (s *Server) take(turn uint64, primary uint32) error {
 	}
 	c.Logger.Info("this fleet server takes the move of a turn", slog.Uint64("turn", turn), slog.Uint64("primary", uint64(primary)), slog.String("restores", t.dir))
 	return nil
+}
+
+// earlier is the signed receipt of kid's restore in a turn before the one
+// given, as this server keeps it (restorer.Config.Earlier): that of a
+// restore it went on from, and of one whose decisions have not ended. Of
+// any other nobody is told (restorer.Config.WentOn): it is closed at the
+// server's next look (closeNotGoneOn).
+func (s *Server) earlier(turn uint64, kid string) (receipt.Signed, bool, error) {
+	dirs, err := s.turnDirs()
+	if err != nil {
+		return receipt.Signed{}, false, err
+	}
+	for _, dir := range dirs {
+		of, err := strconv.ParseUint(strings.TrimPrefix(filepath.Base(dir), "turn-"), 10, 64)
+		if err != nil || of >= turn {
+			continue
+		}
+		signed, stands, err := restorer.Kept(dir, kid)
+		if err != nil {
+			return receipt.Signed{}, false, fmt.Errorf("fleet: %w", err)
+		}
+		if !stands {
+			continue
+		}
+		ends, _, err := restorer.Ends(dir, kid)
+		if err != nil {
+			return receipt.Signed{}, false, fmt.Errorf("fleet: %w", err)
+		}
+		if s.cfg.Clock.Now().Before(ends) {
+			return signed, true, nil
+		}
+		on, err := s.sealedIn(s.cfg.ChainDir(s.cfg.Index, of+1))
+		return signed, on, err
+	}
+	return receipt.Signed{}, false, nil
 }
 
 // Taking is the turn whose move this server takes now, and that turn's

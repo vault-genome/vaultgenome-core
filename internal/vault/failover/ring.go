@@ -202,6 +202,7 @@ func readRingProgress(p Policy, events []audit_event.AuditEvent) (Progress, erro
 		case audit_event.KindCrossCloudRestoreCompleted:
 			var c struct {
 				DecisionID   ids.DecisionID `json:"decision_id"`
+				KeyID        ids.KeyID      `json:"key_id"`
 				BundleSHA256 string         `json:"bundle_sha256"`
 				Generation   uint64         `json:"generation"`
 				RestoredAt   time.Time      `json:"restored_at"`
@@ -209,11 +210,17 @@ func readRingProgress(p Policy, events []audit_event.AuditEvent) (Progress, erro
 			if json.Unmarshal(e.Payload, &c) != nil {
 				return Progress{}, fmt.Errorf("failover: audit event %s does not decode", e.EventID)
 			}
-			if was, ok := restored[c.DecisionID]; ok && (was.rel.Generation != c.Generation || was.rel.BundleSHA256 != c.BundleSHA256) {
+			// One decision may confirm more than one restore: the server it
+			// went to destroys what it restored when the decisions the key
+			// came under end and it did not go on, and restores anew under
+			// those open then (ADR 0045, decision 7; CarryOutAgain). The one
+			// confirmed last is the decision's. Two records of one restore,
+			// by when the server finished it, agree on what it is of.
+			if was, ok := restored[c.DecisionID]; ok && was.rel.RestoredAt.Equal(c.RestoredAt) && (was.rel.Generation != c.Generation || was.rel.BundleSHA256 != c.BundleSHA256) {
 				return Progress{}, fmt.Errorf("failover: audit event %s confirms the restore of generation %d (%s) under decision %s, which the log already holds as the restore of generation %d (%s)",
 					e.EventID, c.Generation, c.BundleSHA256, c.DecisionID, was.rel.Generation, was.rel.BundleSHA256)
 			}
-			restored[c.DecisionID] = restore{Released{DecisionID: c.DecisionID, Generation: c.Generation, BundleSHA256: c.BundleSHA256, RestoredAt: c.RestoredAt}, e.EventID}
+			restored[c.DecisionID] = restore{Released{DecisionID: c.DecisionID, KeyID: c.KeyID, Generation: c.Generation, BundleSHA256: c.BundleSHA256, RestoredAt: c.RestoredAt}, e.EventID}
 		case audit_event.KindChainContinued:
 			var c continuedPayload
 			if json.Unmarshal(e.Payload, &c) != nil {

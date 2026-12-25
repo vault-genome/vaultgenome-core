@@ -5,16 +5,31 @@ package fleet
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/crosscloud"
 	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/restorer"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
+	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
 
 // genomeOfTurn seals a genome in server 1's chain of a turn, and puts its
@@ -196,4 +211,201 @@ func TestServer_RunClosesARestoreWhoseMoveDidNotGoOn(t *testing.T) {
 	if n := len(made.all()); n != 0 {
 		t.Fatalf("%d sentinels made of a restore whose decision had ended", n)
 	}
+}
+
+// Custodians that decide a move anew at the moment their decisions end find
+// the server a look behind: what the earlier decisions gave stands here
+// still. The server tells nobody of that restore from the end on, unless
+// it went on from it. The key, assembled again from shares released under
+// the decisions open now, is restored anew once the server has closed the
+// earlier restore, and the hand runs the turn from the restore done anew,
+// which stands until the end of its own decisions.
+func TestServer_RestoresAnewWhatIsDecidedAnewAtTheEndOfItsDecisions(t *testing.T) {
+	c, made, _ := withHand(t, &shown{primary: 1}, 1)
+	clock := shared_time.NewFakeClock(time.Now().UTC().Truncate(time.Second))
+	c.Clock = clock
+	store := keys.NewInMemoryStore(clock)
+	c.Keys = store
+	state := t.TempDir()
+	c.Gate = gatedGenome(t, state, "the genome of turn 0")
+	sentinelKey, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	must(t, err)
+	esc, err := escrow.GenerateKey(kms.PolicyForThisProcess().Writes())
+	must(t, err)
+	id, err := bundle.Identify(sealTo(t, state, c.ChainDir(1, 0), sentinelKey, esc.PublicKey()))
+	must(t, err)
+	kid := id.Header.KeyID
+	raw, err := os.ReadFile(filepath.Join(c.ChainDir(1, 0), sentinel.EscrowName(0)))
+	must(t, err)
+	env, err := escrow.Parse(raw)
+	must(t, err)
+	dek, err := escrow.Open(env, esc)
+	must(t, err)
+	s, err := New(c)
+	must(t, err)
+	defer s.Close()
+	assembled := func(decision string, until time.Time) {
+		t.Helper()
+		must(t, store.RegisterSealing(ids.KeyID(kid), dek))
+		s.Restorer().Delivered(crosscloud.Delivery{KeyIDs: []ids.KeyID{ids.KeyID(kid)}, At: clock.Now(), Until: until,
+			Custody: &receipt.Custody{Scheme: "shamir-pedersen-p384-v1", Threshold: 2, Sharing: strings.Repeat("5a", 32),
+				Releases: []receipt.Release{
+					{Index: 1, Custodian: "custodian-1", DecisionID: decision + "-1", RequestID: "req-" + decision + "-1", TokenID: "tok-" + decision + "-1"},
+					{Index: 2, Custodian: "custodian-2", DecisionID: decision + "-2", RequestID: "req-" + decision + "-2", TokenID: "tok-" + decision + "-2"},
+				},
+				Ring: &receipt.Ring{PolicySerial: c.PolicySerial, PolicySHA256: c.PolicySHA256, Turn: 0}}})
+	}
+	told := func() (decision string) {
+		t.Helper()
+		status, rc := askedFor(t, s, kid)
+		if status != http.StatusOK {
+			return ""
+		}
+		return rc.Custody.Releases[0].DecisionID
+	}
+	const life = 15 * time.Minute
+	assembled("first", clock.Now().Add(life))
+	eventually(t, "the genome restored", func() bool { return told() == "first-1" })
+	must(t, s.closeNotGoneOn())
+	must(t, s.tend())
+	sns := made.all()
+	if len(sns) != 1 || sns[0].turn != 1 {
+		t.Fatalf("the sentinels made: %+v", sns)
+	}
+	<-sns[0].ran
+
+	clock.Step(life)
+	store.EraseSealing(ids.KeyID(kid)) // the receiver's, at the end
+	second := clock.Now().Add(life)
+	assembled("second", second)
+	if got := told(); got != "" {
+		t.Fatalf("before the server looked again it tells of the restore of %s", got)
+	}
+	must(t, s.closeNotGoneOn())
+	select {
+	case <-sns[0].ended:
+	default:
+		t.Fatal("the hand runs on what was closed")
+	}
+	eventually(t, "the genome restored anew", func() bool { return told() == "second-1" })
+	must(t, s.closeNotGoneOn())
+	must(t, s.tend())
+	sns = made.all()
+	if len(sns) != 2 || sns[1].turn != 1 {
+		t.Fatalf("the sentinels made once the genome was restored anew: %+v", sns)
+	}
+	if raw, err := os.ReadFile(filepath.Join(c.Hand.ModelDir, "adapter.bin")); err != nil || string(raw) != "the genome of turn 0" {
+		t.Fatalf("the model: %q, %v", raw, err)
+	}
+	if ends, kept, err := restorer.Ends(s.RestoreDir(0), kid); err != nil || !kept || !ends.Equal(second) {
+		t.Fatalf("the end of the restore done anew: %s, %v, %v", ends, kept, err)
+	}
+
+	// The server goes on from it: it is told of past its end too.
+	sealIn(t, state, c.ChainDir(2, 1), c.SentinelKey)
+	clock.Step(life)
+	must(t, s.closeNotGoneOn())
+	if got := told(); got != "second-1" {
+		t.Fatalf("once the server went on it tells of the restore of %q", got)
+	}
+}
+
+// askedFor is what the server's receipt route answers of a key: its status,
+// and the receipt when it gives one.
+func askedFor(t *testing.T, s *Server, kid string) (int, receipt.Receipt) {
+	t.Helper()
+	ask := httptest.NewRequest(http.MethodGet, "/v1/genome/receipt?key_id="+url.QueryEscape(kid), nil)
+	ask.Header.Set("Authorization", "Bearer "+s.cfg.BearerToken)
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, ask)
+	if w.Code != http.StatusOK {
+		return w.Code, receipt.Receipt{}
+	}
+	var signed receipt.Signed
+	must(t, json.Unmarshal(w.Body.Bytes(), &signed))
+	rc, err := receipt.Parse(signed.Receipt)
+	must(t, err)
+	return w.Code, rc
+}
+
+// A server that went on from a restore is the primary of the turn after,
+// and takes the move of that turn; a custodian that has not seen it go on
+// yet asks for the receipt of that restore still, and is given it, whenever
+// it asks. So is one that asks for a restore of an earlier turn whose
+// decisions have not ended. A restore of an earlier turn the server did not
+// go on from is told of to nobody once they have, nor is one that is
+// closed; and where it cannot be told whether the server went on, that is
+// the answer.
+func TestServer_TellsOfTheRestoreItWentOnFromInTheTurnAfter(t *testing.T) {
+	view := &shown{primary: 1}
+	c, _, _ := withHand(t, view, 1)
+	clock := shared_time.NewFakeClock(time.Now().UTC().Truncate(time.Second))
+	c.Clock = clock
+	const kid = "genome-0123456789ab-g0-0123456789ab"
+	tree, state, _ := genomeOfTurn(t, c, 0, kid, "the genome of turn 0", clock.Now().Add(time.Minute))
+	s, err := New(c)
+	must(t, err)
+	defer s.Close()
+	asks := func(want int, when string) {
+		t.Helper()
+		if got, rc := askedFor(t, s, kid); got != want || (got == http.StatusOK && rc.KeyID != kid) {
+			t.Fatalf("%s: %d, %+v", when, got, rc)
+		}
+	}
+	asks(http.StatusOK, "in the turn of the restore")
+	view.set(1, 2)
+	must(t, s.Look())
+	asks(http.StatusOK, "in the turn after, before the end of the decisions")
+	clock.Step(time.Minute)
+	asks(http.StatusNotFound, "past the end, the server not gone on")
+	outbox := c.ChainDir(2, 1)
+	sealIn(t, state, outbox, c.SentinelKey)
+	asks(http.StatusOK, "past the end, the server gone on")
+	view.set(2, 3)
+	must(t, s.Look())
+	asks(http.StatusOK, "two turns after")
+	if got, _ := askedFor(t, s, "../turn-0/"+kid); got != http.StatusNotFound {
+		t.Fatalf("a path in the place of a key: %d", got)
+	}
+	if got, _ := askedFor(t, s, "genome-0123456789ab-g1-0123456789ab"); got != http.StatusNotFound {
+		t.Fatalf("a key of no restore here: %d", got)
+	}
+	must(t, os.Rename(outbox, outbox+".aside"))
+	must(t, os.WriteFile(outbox, nil, 0o600))
+	asks(http.StatusInternalServerError, "its own outbox does not read")
+	must(t, os.Remove(outbox))
+	must(t, os.Rename(outbox+".aside", outbox))
+	asks(http.StatusOK, "its own outbox reads again")
+	must(t, restorer.CloseRing(filepath.Dir(tree), kid, clock.Now(), "the move did not go on"))
+	asks(http.StatusNotFound, "the restore closed")
+}
+
+// gatedGenome writes in dir a model genome of one fixture whose adapter is
+// the text given, and returns a gate that answers with what the fixture
+// expects: one the genome passes.
+func gatedGenome(t *testing.T, dir, adapter string) *restorer.GateConfig {
+	t.Helper()
+	expected := map[string]any{"dtype": "f32", "shape": []int{2}, "raw_b64": "AADAPwAAAMA="} // 1.5, -2
+	fixtures, err := json.Marshal(map[string]any{"schema": "vault-genome/lora-fixtures/v1",
+		"fixtures": []map[string]any{{"id": "fx-000", "critical": true, "expected": expected}}})
+	must(t, err)
+	sum := sha256.Sum256(fixtures)
+	genome, err := json.Marshal(map[string]any{"schema": "vault-genome/lora-genome/v1",
+		"base": map[string]any{"name": "a base model", "manifest": map[string]any{
+			"files": map[string]string{"model.safetensors": "sha256:00"}, "digest": "sha256:base"}},
+		"adapter":  map[string]any{"dir": ".", "weights_sha256": "sha256:cd"},
+		"fixtures": map[string]any{"file": "fixtures.json", "sha256": "sha256:" + hex.EncodeToString(sum[:])}})
+	must(t, err)
+	answer, err := json.Marshal(map[string]any{"outputs": map[string]any{"fx-000": expected}})
+	must(t, err)
+	said := filepath.Join(t.TempDir(), "answer.json")
+	for path, content := range map[string][]byte{
+		filepath.Join(dir, "adapter.bin"):   []byte(adapter),
+		filepath.Join(dir, "genome.json"):   genome,
+		filepath.Join(dir, "fixtures.json"): fixtures,
+		said:                                answer,
+	} {
+		must(t, os.WriteFile(path, content, 0o600))
+	}
+	return &restorer.GateConfig{Command: []string{"sh", "-c", `cat >/dev/null; cat "$1"`, "gate", said}, Required: true}
 }

@@ -526,6 +526,29 @@ func (r *failoverRun) decide(ctx context.Context, watcher *failover.Watcher, ope
 			return nil
 		})
 	}
+	return r.reported(ctx, rep, out, err, runErr)
+}
+
+// carryOutAgain is one decision of this run whose confirmed restore is gone
+// from the server the move went to (moveOn): it is carried out again
+// (failover.Executor.CarryOutAgain), and that ends as decide does.
+func (r *failoverRun) carryOutAgain(ctx context.Context, watcher *failover.Watcher) (failoverOutput, *ended) {
+	r.host.tendingNow().leave()
+	var (
+		rep    failover.Report
+		runErr error
+	)
+	out, err := r.afterTheFailover(func(ex *failover.Executor) error {
+		rep, runErr = ex.CarryOutAgain(ctx, watcher.Observe)
+		return nil
+	})
+	return r.reported(ctx, rep, out, err, runErr)
+}
+
+// reported prints the report of a decision that was carried out, declined
+// or followed, and returns it, or how the run ends: err is a failure to act
+// on the log at all, runErr what the act on it came to.
+func (r *failoverRun) reported(ctx context.Context, rep failover.Report, out failoverOutput, err, runErr error) (failoverOutput, *ended) {
 	if err != nil {
 		return out, &ended{failoverExitFailed, err}
 	}

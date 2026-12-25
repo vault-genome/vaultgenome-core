@@ -149,6 +149,32 @@ decision is closed as not completed, the stop's serial in the record, and
 the turn is not spent. After the lift the trigger, if it still stands, is
 decided anew.
 
+**What a decision's end leaves on its server**, under the stop or without
+it. A key comes to a server under the decisions of the custodians whose
+shares gave it, and the last of them to end is the end of the restore:
+from that moment the server, if its sentinel did not go on, tells nobody
+of the restore, erases the key and closes what it restored. The custodians
+do not decide in one moment, and one may have decided anew by then, on the
+same alarm, and confirmed that restore under its new decision while it
+stood. So:
+
+- a key assembled there again, from shares released under newer decisions,
+  is restored anew once the earlier restore is closed, with a receipt of
+  its own that names the releases it came of;
+- a custodian whose decision is open asks its server, for as long as it
+  waits for it to go on, whether the restore it confirmed stands. Once it
+  is gone, the custodian brings its share again under that decision, on
+  the alarm it sees now, and confirms the restore done anew; the restore
+  confirmed last is the decision's. The server's answer to that question
+  is not attested, and nothing rests on it but this return, which has a
+  pace of its own;
+- a receipt that names a release of the custodian's own under an earlier
+  alarm of the turn is no word yet: the custodian asks again, for that
+  restore ends with its decisions;
+- a server whose sentinel went on tells of the restore it went on from, in
+  the turn after and in later ones, so that a custodian that has not seen
+  it go on yet takes it for what it is.
+
 ### 8. What a person sees
 
 The console's emergency stop is the same list (ADR 0039). The page says
