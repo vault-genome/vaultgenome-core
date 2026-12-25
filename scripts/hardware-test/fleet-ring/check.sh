@@ -109,8 +109,10 @@ for d in sorted(glob.glob(R + "/custodian-*") + glob.glob(R + "/reserve-*")):
     try:
         printed, own = json.load(open(d + "/identity.json")), json.load(open(d + "/audit-verify.json"))
         log = verify_audit.verify(db, pem, printed["audit_kid"])
-        say(log["ok"] and open(pem).read() == printed["audit_public_key_pem"],
-            "%s's log is whole under its own key: %d events%s" % (who, log["events"], "".join("; " + e for e in log["errors"])))
+        wrong = list(log["errors"])
+        if open(pem).read() != printed["audit_public_key_pem"]:
+            wrong.append("the key beside it is not the one its machine printed")
+        say(log["ok"] and not wrong, "%s's log is whole under its own key: %d events%s" % (who, log["events"], "".join("; " + e for e in wrong)))
         say(own.get("ok") is True and (own.get("event_count"), own.get("tip")) == (log["events"], log["tip"]), "%s's own machine read it so too" % who)
         kept = [event(json.loads(raw)) for _, raw in verify_audit.Bolt(open(db, "rb").read()).bucket(b"audit_events") or []]
         listed = [json.loads(line) for line in open(d + "/audit-events.jsonl") if line.strip()]
