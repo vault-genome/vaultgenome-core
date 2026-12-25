@@ -957,6 +957,23 @@ given release can still open.
   sentinel, or when it is silent for longer than its lease could last and
   the custodians hold the stop. Where they do not agree, or too few answer,
   that is the state.
+- **The fleet on one screen, and the stop of everything** (ADR 0046,
+  decisions 4, 5 and 6; `cmd/vgconsole`). A person who opens the pass of a
+  fleet has one screen: the state in one word, every server with its score,
+  which of them the model is on and which is next, a move with the time of
+  each step, and, for whoever holds the operator's key, one button. The
+  stop is one list signed on that computer. It waits for nobody's answer,
+  and is brought to every machine of the custody, the reserve too, each on
+  a connection of its own; the screen says how many have it, and that the
+  model stands once its sentinel says so. A list the operator signed
+  elsewhere, or that reached only a machine that is silent now, is found
+  and signed over, so that nobody who did not know of a stop undoes it.
+  Every list signed there is kept in its own bytes, and brought as it was
+  signed after the program was started again. While the primary is silent
+  the screen counts down to the move, or says that no server is ready to
+  take the model.
+  Beside the page the operator has `vgconsole key`, `invite`, `people` and
+  `remove`. A pass opened while the program runs goes to the one that runs.
 
 ### Changed
 

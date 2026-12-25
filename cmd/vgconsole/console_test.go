@@ -221,6 +221,14 @@ func TestPlainErrors(t *testing.T) {
 			noJargon(t, code, text)
 		}
 	}
+	for _, err := range []error{errNoFleet, errAnotherFleet, errOlderPass, errNotOperator, errTooFewToLift, &os.PathError{Op: "open", Path: "x", Err: os.ErrPermission}, &os.LinkError{Op: "rename", Err: os.ErrExist}} {
+		en, ru := plainError("en", err), plainError("ru", err)
+		require.NotContains(t, en, err.Error())
+		require.NotContains(t, en, "failed the check", "it is said as what it is")
+		require.NotEqual(t, en, ru)
+		noJargon(t, "en", en)
+		noJargon(t, "ru", ru)
+	}
 	require.Contains(t, plainError("en", &console.BrokenJournalError{Index: 4}), "number 5")
 	require.Contains(t, plainError("ru", console.ErrNotAPass), ".vgpass")
 	require.Contains(t, plainError("ru", errString("tls: failed to verify certificate")), "не тот сервер")

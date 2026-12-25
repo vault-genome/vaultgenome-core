@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"strings"
 	"time"
 
@@ -604,8 +606,25 @@ func plainError(lang string, err error) string {
 		}
 		return api.Message
 	}
-	if errors.Is(err, console.ErrNotAPass) {
+	var (
+		file    *fs.PathError
+		renamed *os.LinkError
+	)
+	switch {
+	case errors.Is(err, console.ErrNotAPass):
 		return tr(lang, "Это не файл-пропуск. Выберите файл, который прислал ИТ-отдел: его имя заканчивается на .vgpass.", "This is not a pass file. Choose the file your IT department sent: its name ends in .vgpass.")
+	case errors.Is(err, errAnotherFleet):
+		return tr(lang, "Это пропуск другого флота, а эта программа показывает один. Чтобы видеть и второй, запустите её с отдельной папкой: vgconsole --data-dir ПАПКА.", "This pass is for another fleet, and this program shows one. To watch both, start it with a folder of its own: vgconsole --data-dir FOLDER.")
+	case errors.Is(err, errOlderPass):
+		return tr(lang, "Этот пропуск старше того, что у вас уже есть.", "This pass is older than the one you have.")
+	case errors.Is(err, errNotOperator):
+		return tr(lang, "Останавливать и запускать флот может только его оператор.", "Only the operator of the fleet can stop it, or resume it.")
+	case errors.Is(err, errTooFewToLift):
+		return tr(lang, "Сейчас отвечает слишком мало хранителей, чтобы снять остановку. Попробуйте, когда они ответят.", "Too few custodians answer now to resume. Try again when they do.")
+	case errors.Is(err, errNoFleet):
+		return tr(lang, "Сначала откройте пропуск флота.", "Open the pass of a fleet first.")
+	case errors.As(err, &file), errors.As(err, &renamed):
+		return tr(lang, "Этот компьютер не смог записать файл программы, поэтому ничего не изменилось.", "This computer could not write the program's file, so nothing was changed.")
 	}
 	msg := err.Error()
 	// A request nothing answered is said to be that, whatever the socket's

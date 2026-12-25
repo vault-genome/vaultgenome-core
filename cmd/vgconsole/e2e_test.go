@@ -219,6 +219,11 @@ func TestThePageAgainstTheDaemon(t *testing.T) {
 	require.True(t, journalHas(o, "Anna получает доступ"))
 	require.True(t, journalHas(o, "Аварийная остановка готова"))
 
+	// Opened again, as the first screen opens it, it leads to the page of servers.
+	code, body = p.do(http.MethodPost, "/api/open", string(pass), nil)
+	require.Equal(t, http.StatusOK, code, body)
+	require.JSONEq(t, `{"page":"/servers"}`, body)
+
 	// The pass is kept without its code.
 	stored, err := os.ReadFile(filepath.Join(p.app.dir, "servers", o.ServerID+".json"))
 	require.NoError(t, err)
@@ -492,22 +497,31 @@ func TestRunFindsTheOneAlreadyRunning(t *testing.T) {
 	defer srv.Close()
 	srv.Config.Handler = newWeb(a, "tk", strings.TrimPrefix(srv.URL, "http://")).handler()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "running.url"), []byte(srv.URL+"/#t=tk"), 0o600))
-	require.NoError(t, runConsole([]string{"--data-dir", dir, "--no-open"}), "it says where the page is and leaves")
-	require.Error(t, runConsole([]string{"--no-such-flag"}))
-	require.Error(t, runConsole([]string{"--data-dir", dir, "--no-open", filepath.Join(dir, "no-such-pass")}))
+	run := func(args ...string) (string, error) {
+		var out strings.Builder
+		err := runConsole(t.Context(), args, strings.NewReader(""), &out)
+		return out.String(), err
+	}
+	said, err := run("--data-dir", dir, "--no-open")
+	require.NoError(t, err, "it says where the page is and leaves")
+	require.Empty(t, said)
+	said, err = run("--data-dir", dir, "--window")
+	require.NoError(t, err)
+	require.Equal(t, srv.URL+"/#t=tk\n", said, "to the window that started it, on standard output")
+	said, err = run("--data-dir", filepath.Join(dir, "running.url", "nowhere"), "--window")
+	require.Error(t, err)
+	require.Equal(t, err.Error()+"\n", said, "or why there is none")
+	_, err = run("--no-such-flag")
+	require.Error(t, err)
+	_, err = run("--data-dir", dir, "--no-open", filepath.Join(dir, "no-such-pass"))
+	require.Error(t, err)
 }
 
-// The idle clock runs from the last thing the page asked.
-func TestIdleClock(t *testing.T) {
+// The program answers to the name of this computer alone.
+func TestHostAllowed(t *testing.T) {
 	a, err := newApp(t.TempDir())
 	require.NoError(t, err)
 	w := newWeb(a, "tk", "127.0.0.1:1")
-	w.last.Store(time.Now().Add(-time.Hour).Unix())
-	require.Greater(t, w.idleFor(), 59*time.Minute)
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.Host = "127.0.0.1:1"
-	w.handler().ServeHTTP(httptest.NewRecorder(), req)
-	require.Less(t, w.idleFor(), time.Minute)
 	require.True(t, w.hostAllowed("localhost:1"))
 	require.False(t, w.hostAllowed("localhost:2"))
 	require.False(t, w.hostAllowed("evil.example:1"))

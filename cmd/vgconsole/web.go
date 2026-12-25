@@ -18,8 +18,14 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/console"
 )
 
-//go:embed ui/index.html
-var indexHTML []byte
+// indexHTML is the page of single servers, and fleetHTML the screen of a fleet
+// and, while this person has no pass, the first screen.
+var (
+	//go:embed ui/index.html
+	indexHTML []byte
+	//go:embed ui/fleet.html
+	fleetHTML []byte
+)
 
 // tokenHeader carries the page's token on every request. The page itself holds
 // nothing: it gets the token from the address's fragment, which never leaves the
@@ -33,24 +39,21 @@ type web struct {
 	app   *App
 	token string
 	addr  string
-	last  atomic.Int64 // when the page last asked anything, unix seconds
+	asked atomic.Bool // whether a page has asked anything since the last look (unneeded)
 }
 
 func newWeb(app *App, token, addr string) *web {
-	w := &web{app: app, token: token, addr: addr}
-	w.last.Store(time.Now().Unix())
-	return w
-}
-
-// idleFor is how long ago the page last asked anything.
-func (w *web) idleFor() time.Duration {
-	return time.Since(time.Unix(w.last.Load(), 0))
+	return &web{app: app, token: token, addr: addr}
 }
 
 func (w *web) handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", w.page)
+	mux.HandleFunc("GET /{$}", w.front)
+	mux.HandleFunc("GET /servers", func(rw http.ResponseWriter, _ *http.Request) { sendPage(rw, indexHTML) })
 	mux.HandleFunc("GET /api/ping", w.api(func(context.Context, *http.Request, string) (any, error) { return "vgconsole", nil }))
+	mux.HandleFunc("POST /api/open", w.api(w.open))
+	mux.HandleFunc("GET /api/fleet", w.api(w.fleet))
+	mux.HandleFunc("POST /api/fleet/stop", w.api(w.fleetStop))
 	mux.HandleFunc("GET /api/servers", w.api(w.servers))
 	mux.HandleFunc("GET /api/overview", w.api(w.overviewAPI))
 	mux.HandleFunc("POST /api/join", w.api(w.join))
@@ -75,7 +78,7 @@ func (w *web) guard(next http.Handler) http.Handler {
 		rw.Header().Set("X-Content-Type-Options", "nosniff")
 		rw.Header().Set("Referrer-Policy", "no-referrer")
 		rw.Header().Set("Cache-Control", "no-store")
-		w.last.Store(time.Now().Unix())
+		w.asked.Store(true)
 		next.ServeHTTP(rw, r)
 	})
 }
@@ -94,11 +97,83 @@ func (w *web) authorized(r *http.Request) bool {
 	return subtle.ConstantTimeCompare([]byte(r.Header.Get(tokenHeader)), []byte(w.token)) == 1
 }
 
-// page is the same static page for anyone who asks; it can do nothing without
-// the token.
-func (w *web) page(rw http.ResponseWriter, _ *http.Request) {
+// sendPage gives the same static page to anyone who asks; it can do nothing
+// without the token.
+func sendPage(rw http.ResponseWriter, html []byte) {
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = rw.Write(indexHTML)
+	_, _ = rw.Write(html)
+}
+
+// front is the page this person's passes are for: of their fleet, or of the
+// single servers they have where they watch no fleet.
+func (w *web) front(rw http.ResponseWriter, _ *http.Request) {
+	if w.app.Fleet() == nil && len(w.app.Servers()) > 0 {
+		sendPage(rw, indexHTML)
+		return
+	}
+	sendPage(rw, fleetHTML)
+}
+
+// opened says which page shows what a pass is for.
+type opened struct {
+	Page string `json:"page"`
+}
+
+// open takes a pass of either kind.
+func (w *web) open(_ context.Context, r *http.Request, _ string) (any, error) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, console.MaxFleetPassBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	page := opened{Page: "/servers"}
+	if console.IsFleetPass(raw) {
+		page.Page = "/"
+	}
+	return page, w.app.Open(raw)
+}
+
+// fleetAnswer is the fleet as its page draws it; Pass is false while this
+// person has the pass of none.
+type fleetAnswer struct {
+	Pass bool `json:"pass"`
+	// CanStop says that this person holds the operator's key.
+	CanStop bool `json:"can_stop"`
+	*console.FleetShown
+}
+
+func (f *fleet) answer() fleetAnswer {
+	shown := f.See()
+	return fleetAnswer{Pass: true, CanStop: f.operator, FleetShown: &shown}
+}
+
+func (w *web) fleet(context.Context, *http.Request, string) (any, error) {
+	f := w.app.Fleet()
+	if f == nil {
+		return fleetAnswer{}, nil
+	}
+	return f.answer(), nil
+}
+
+// fleetStop signs the operator's next list and has it brought to the
+// custodians. The answer waits for none of them.
+func (w *web) fleetStop(_ context.Context, r *http.Request, _ string) (any, error) {
+	var req struct {
+		Stop *bool `json:"stop"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil {
+		return nil, err
+	}
+	if req.Stop == nil {
+		return nil, errors.New("neither a stop nor a lift: nothing is lifted by a request that does not say so")
+	}
+	f := w.app.Fleet()
+	if f == nil {
+		return nil, errNoFleet
+	}
+	if err := f.Stop(*req.Stop); err != nil {
+		return nil, err
+	}
+	return f.answer(), nil
 }
 
 type apiFunc func(ctx context.Context, r *http.Request, lang string) (any, error)
@@ -196,9 +271,12 @@ func (w *web) overviewAPI(ctx context.Context, r *http.Request, lang string) (an
 }
 
 func (w *web) join(_ context.Context, r *http.Request, lang string) (any, error) {
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	raw, err := io.ReadAll(io.LimitReader(r.Body, console.MaxFleetPassBytes+1))
 	if err != nil {
 		return nil, err
+	}
+	if console.IsFleetPass(raw) {
+		return opened{Page: "/"}, w.app.Open(raw)
 	}
 	s, err := w.app.Join(raw)
 	if err != nil {

@@ -5,11 +5,13 @@
 // model is safe and to act on it, without a terminal (ADR 0039). It runs on
 // the person's own computer and serves one page to their own browser on
 // loopback. Everything the page shows was verified here: the chip's answer to
-// a challenge made here, the journal's signatures, the stop list signed with a
-// key that was made here and has never left.
+// a challenge made here, the journal's signatures, what the custodians of a
+// fleet tell of it (ADR 0046), the stop list signed with a key that was made
+// here and has never left.
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -17,14 +19,18 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
+	"math"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/shared/buildinfo"
@@ -43,6 +49,13 @@ var drillMain func([]string) int
 func main() {
 	version, commit = buildinfo.Resolve(version, commit)
 	if len(os.Args) > 1 {
+		if run, ok := peopleCmds[os.Args[1]]; ok {
+			if err := run(os.Args[2:], os.Stdout); err != nil {
+				fmt.Fprintf(os.Stderr, "vgconsole %s: %v\n", os.Args[1], err)
+				os.Exit(1)
+			}
+			return
+		}
 		switch os.Args[1] {
 		case "version":
 			fmt.Printf("vgconsole %s (%s)\n", version, commit)
@@ -55,48 +68,89 @@ func main() {
 			os.Exit(checkCmd(os.Args[2:]))
 		}
 	}
-	if err := runConsole(os.Args[1:]); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := runConsole(ctx, os.Args[1:], os.Stdin, os.Stdout)
+	stop()
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "vgconsole:", err)
 		os.Exit(1)
 	}
 }
 
-func runConsole(args []string) error {
+// consoleDir is where this person's key and passes are kept: the directory
+// they name, or the one the operating system has for it.
+func consoleDir(named string) (string, error) {
+	if named != "" {
+		return named, nil
+	}
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, "VaultGenome"), nil
+}
+
+// runConsole runs the console until ctx ends, or until nobody needs it.
+//
+// The application's own window (deploy/console) runs it with --window. The
+// first line on out is then the page's address, or why there is none. The
+// window holds in open for as long as it stands, and never ends the program:
+// that goes by itself when the window is gone (unneeded).
+func runConsole(ctx context.Context, args []string, in io.Reader, out io.Writer) (err error) {
 	fs := flag.NewFlagSet("vgconsole", flag.ContinueOnError)
 	dataDir := fs.String("data-dir", "", "Where this person's key and servers are kept (default: the user's configuration directory)")
 	port := fs.Int("port", 0, "Local port (default: any free one)")
 	noOpen := fs.Bool("no-open", false, "Do not open the browser")
+	window := fs.Bool("window", false, "Run for the application's own window: say on standard output where the page is, open no browser, and leave soon after standard input ends")
 	tokenFlag := fs.String("token", "", "The page's access token (default: a fresh random one)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	dir := *dataDir
-	if dir == "" {
-		base, err := os.UserConfigDir()
-		if err != nil {
-			return err
-		}
-		dir = filepath.Join(base, "VaultGenome")
+	if *window {
+		signal.Ignore(syscall.SIGPIPE) // what reads here may be gone before this is
+		defer func() {
+			if err != nil {
+				fmt.Fprintln(out, err)
+			}
+		}()
 	}
-	app, err := newApp(dir)
+	dir, err := consoleDir(*dataDir)
 	if err != nil {
 		return err
 	}
-	for _, path := range fs.Args() {
-		raw, err := os.ReadFile(path)
-		if err != nil {
+	passes := make([][]byte, fs.NArg())
+	for i, path := range fs.Args() {
+		if passes[i], err = os.ReadFile(path); err != nil {
 			return err
 		}
-		if _, err := app.Join(raw); err != nil {
-			fmt.Fprintf(os.Stderr, "vgconsole: %s: %v\n", path, err)
+	}
+	// One console per person: opened again, it gives the passes it was opened
+	// with to the one running, and shows that one's page.
+	runningPath := filepath.Join(dir, "running.url")
+	url, running := alreadyRunning(runningPath)
+	var app *App
+	open := func(raw []byte) error { return handOver(url, raw) }
+	if !running {
+		if app, err = newApp(dir); err != nil {
+			return err
+		}
+		open = app.Open
+	}
+	for i, raw := range passes {
+		if err := open(raw); err != nil {
+			fmt.Fprintf(os.Stderr, "vgconsole: %s: %v\n", fs.Arg(i), err)
 		}
 	}
-	// One console per person: opened again, it shows the page already running.
-	runningPath := filepath.Join(dir, "running.url")
-	if url, ok := alreadyRunning(runningPath); ok {
-		if !*noOpen {
+	show := func() {
+		switch {
+		case *window:
+			fmt.Fprintln(out, url)
+		case !*noOpen:
 			openBrowser(url)
 		}
+	}
+	if running {
+		show()
 		fmt.Fprintln(os.Stderr, "vgconsole: already running:", url)
 		return nil
 	}
@@ -113,39 +167,96 @@ func runConsole(args []string) error {
 		return err
 	}
 	addr := ln.Addr().String()
-	url := "http://" + addr + "/#t=" + token
+	url = "http://" + addr + "/#t=" + token
 	if err := os.WriteFile(runningPath, []byte(url), 0o600); err != nil {
 		return err
 	}
-	defer func() { _ = os.Remove(runningPath) }()
+	defer func() {
+		if raw, err := os.ReadFile(runningPath); err == nil && string(raw) == url {
+			_ = os.Remove(runningPath)
+		}
+	}()
 	fmt.Fprintln(os.Stderr, "vgconsole: open", url)
 	w := newWeb(app, token, addr)
 	srv := &http.Server{Handler: w.handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: idle.Server}
-	if !*noOpen {
-		openBrowser(url)
+	app.attend()
+	defer app.close()
+	show()
+	var windowGone <-chan struct{}
+	if *window {
+		windowGone = ended(in)
 	}
-	// With no page open for a while there is no one to serve: the process goes,
-	// and the next opening starts a fresh one.
-	go func() {
-		for range time.Tick(time.Minute) {
-			if w.idleFor() > idleLimit {
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				_ = srv.Shutdown(ctx)
-				cancel()
-				return
-			}
-		}
-	}()
-	err = srv.Serve(ln)
-	if errors.Is(err, http.ErrServerClosed) {
-		return nil
+	served := make(chan error, 1)
+	go func() { served <- srv.Serve(ln) }()
+	select {
+	case err := <-served:
+		return err
+	case <-w.unneeded(ctx, windowGone):
+	}
+	ending, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err = srv.Shutdown(ending)
+	if app.bringing() {
+		err = errors.Join(errOnItsWay, err)
 	}
 	return err
 }
 
-// idleLimit is how long the process stays with no page asking anything. A page
-// that is open asks every minute.
-const idleLimit = 20 * time.Minute
+// errOnItsWay is how the program ends when it is told to go before the
+// custodians have what the operator signed here.
+var errOnItsWay = errors.New("what you signed is still on its way to the custodians: open vgconsole again, and it goes on")
+
+// ended is closed once in has no more to read.
+func ended(in io.Reader) <-chan struct{} {
+	gone := make(chan struct{})
+	go func() {
+		defer close(gone)
+		_, _ = io.Copy(io.Discard, in)
+	}()
+	return gone
+}
+
+// idleLimit is how long the process stays with no page asking anything, and
+// idleWindowGone how long where it was started by a window, once that is gone:
+// while it stands the process does too. A page that is open asks every minute.
+const (
+	idleLimit      = 20 * time.Minute
+	idleWindowGone = 90 * time.Second
+)
+
+// unneeded is closed when the process may go. With no page open for a while
+// there is no one to serve, and the next opening starts a fresh one; but what
+// the operator signed here is brought to the custodians first. When ctx ends
+// it goes at once: a list still on its way is brought by the next one.
+// windowGone is nil where no window started this.
+//
+// It looks once a second and counts its looks, and no clock: while the
+// computer sleeps nobody can ask, and some clocks run on.
+func (w *web) unneeded(ctx context.Context, windowGone <-chan struct{}) <-chan struct{} {
+	unneeded := make(chan struct{})
+	go func() {
+		defer close(unneeded)
+		look := time.NewTicker(time.Second)
+		defer look.Stop()
+		limit := time.Duration(idleLimit)
+		if windowGone != nil {
+			limit = math.MaxInt64
+		}
+		for idle := time.Duration(0); idle < limit || w.app.bringing(); {
+			select {
+			case <-ctx.Done():
+				return
+			case <-windowGone:
+				limit, windowGone, idle = idleWindowGone, nil, 0
+			case <-look.C:
+				if idle += time.Second; w.asked.Swap(false) {
+					idle = 0
+				}
+			}
+		}
+	}()
+	return unneeded
+}
 
 // alreadyRunning reads the address a console left and asks whether it answers.
 func alreadyRunning(path string) (string, bool) {
@@ -154,22 +265,41 @@ func alreadyRunning(path string) (string, bool) {
 		return "", false
 	}
 	url := strings.TrimSpace(string(raw))
+	return url, askRunning(url, http.MethodGet, "/api/ping", nil, 2*time.Second) == nil
+}
+
+// handOver gives a pass to the console that runs at url. To open a server's it
+// calls that server first.
+func handOver(url string, pass []byte) error {
+	return askRunning(url, http.MethodPost, "/api/open", pass, 2*time.Minute)
+}
+
+// askRunning asks the console at url something, as its own page does.
+func askRunning(url, method, path string, body []byte, within time.Duration) error {
 	base, token, ok := strings.Cut(url, "/#t=")
 	if !ok || !loopbackURLRE.MatchString(base) {
-		return "", false
+		return fmt.Errorf("%q is not the address of a console", url)
 	}
-	client := &http.Client{Timeout: 2 * time.Second}
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, base+"/api/ping", nil)
+	req, err := http.NewRequestWithContext(context.Background(), method, base+path, bytes.NewReader(body))
 	if err != nil {
-		return "", false
+		return err
 	}
 	req.Header.Set(tokenHeader, token)
-	resp, err := client.Do(req)
+	resp, err := (&http.Client{Timeout: within}).Do(req)
 	if err != nil {
-		return "", false
+		return err
 	}
-	_ = resp.Body.Close()
-	return url, resp.StatusCode == http.StatusOK
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusOK {
+		return nil
+	}
+	var said struct {
+		Error string `json:"error"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&said) != nil || said.Error == "" {
+		return errors.New(resp.Status)
+	}
+	return errors.New(said.Error)
 }
 
 // loopbackURLRE is the only place a console's own address can be.
@@ -185,14 +315,10 @@ func checkCmd(args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	dir := *dataDir
-	if dir == "" {
-		base, err := os.UserConfigDir()
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "vgconsole check:", err)
-			return 1
-		}
-		dir = filepath.Join(base, "VaultGenome")
+	dir, err := consoleDir(*dataDir)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "vgconsole check:", err)
+		return 1
 	}
 	app, err := newApp(dir)
 	if err != nil {
