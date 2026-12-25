@@ -48,6 +48,13 @@ import (
 // `provision pin-worker --identity` on the authority's host, with the
 // identity the worker wrote.
 func provisionCmd(args []string, stdout, stderr io.Writer) int {
+	flags := flag.NewFlagSet("provision", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	var o provisionOptions
+	o.commonFlags(flags)
+	o.authorityFlags(flags)
+	o.workerFlags(flags)
+	flags.StringVar(&o.peerProvider, "peer-provider", "", "the family each daemon expects of the other (default: the provider, resolved when auto)")
 	if len(args) > 0 {
 		switch args[0] {
 		case "authority":
@@ -58,16 +65,10 @@ func provisionCmd(args []string, stdout, stderr io.Writer) int {
 			return provisionPinWorkerCmd(args[1:], stdout, stderr)
 		case "help", "-h", "--help":
 			provisionUsage(stderr)
+			flags.PrintDefaults()
 			return 0
 		}
 	}
-	flags := flag.NewFlagSet("provision", flag.ContinueOnError)
-	flags.SetOutput(stderr)
-	var o provisionOptions
-	o.commonFlags(flags)
-	o.authorityFlags(flags)
-	o.workerFlags(flags)
-	flags.StringVar(&o.peerProvider, "peer-provider", "", "the family each daemon expects of the other (default: the provider, resolved when auto)")
 	flags.Usage = func() {
 		fmt.Fprintln(stderr, "usage: acpctl provision --out DIR --provider FAMILY [flags]            (both daemons on this host)")
 		fmt.Fprintln(stderr, "       acpctl provision authority|join|pin-worker [flags]             (two hosts, ADR 0028; see acpctl provision help)")
@@ -108,7 +109,7 @@ func provisionUsage(w io.Writer) {
 	fmt.Fprintln(w, "     acpctl provision pin-worker --out DIR --identity acp-compute-identity.json")
 	fmt.Fprintln(w, "     -> the deployment is complete; start sagvd (again, if it was started before this step), then acp-compute")
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Each form prints its flags with -h.")
+	fmt.Fprintln(w, "Each of the three prints its flags with -h. Those of the first form, both daemons on one host:")
 }
 
 // stringList is a repeatable string flag.

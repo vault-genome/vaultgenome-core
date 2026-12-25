@@ -178,9 +178,11 @@ func genomeSealCmd(args []string, stdout, stderr io.Writer) int {
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: acpctl genome seal {--model REF | --content-dir PATH} --output PATH")
 		fmt.Fprintln(stderr, "                        {--key-out PATH | --escrow-to AUTHORITY.pem |")
-		fmt.Fprintln(stderr, "                         --custodian-key A.pem --custodian-key B.pem ... --threshold K} [--parent BUNDLE] [...]")
+		fmt.Fprintln(stderr, "                         --custodian-key A.pem --custodian-key B.pem ... --threshold K}")
+		fmt.Fprintln(stderr, "                        [--parent BUNDLE] [--ollama-home DIR] [--escrow-out PATH] [--shares-out PATH]")
+		fmt.Fprintln(stderr, "                        [--force] [--json]")
 		fmt.Fprintln(stderr)
-		fmt.Fprintln(stderr, "Seal a payload into a v3 .genome bundle under a fresh random key. The key goes")
+		fmt.Fprintln(stderr, "Seal a payload into a .genome bundle under a fresh random key. The key goes")
 		fmt.Fprintln(stderr, "to --key-out (a 0600 file), or — with --escrow-to — only to the release")
 		fmt.Fprintln(stderr, "authority, encapsulated to its escrow key in OUTPUT.escrow, or — with")
 		fmt.Fprintln(stderr, "--custodian-key and --threshold — to no one whole: it is split into shares, one")
@@ -189,6 +191,9 @@ func genomeSealCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "machine then keeps nothing that opens the bundle. Either --model (Ollama")
 		fmt.Fprintln(stderr, "model) or --content-dir (any directory of files) selects the payload.")
 		fmt.Fprintln(stderr, "--parent attaches this seal as the next generation in a continuity chain.")
+		fmt.Fprintln(stderr, "--ollama-home says where Ollama keeps its models; --escrow-out and --shares-out")
+		fmt.Fprintln(stderr, "name another file for the envelope and the shares; --force writes over files")
+		fmt.Fprintln(stderr, "that exist.")
 	}
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -441,7 +446,7 @@ func genomeOpenCmd(args []string, stdout, stderr io.Writer) int {
 	var (
 		bundlePath = fs.String("bundle", "", "Path to .genome bundle (required)")
 		targetDir  = fs.String("target", "", "Target directory for restore (required)")
-		keyFile    = fs.String("key-file", "", "The bundle's 32-byte key file (required for v3 bundles)")
+		keyFile    = fs.String("key-file", "", "The bundle's 32-byte key file (required; none for a v2 bundle, see --allow-v2)")
 		allowV2    = fs.Bool("allow-v2", false, "Open a v2 bundle, whose key is stored inside it (not confidential)")
 		jsonOut    = fs.Bool("json", false, "Emit machine-readable JSON output")
 	)

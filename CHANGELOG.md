@@ -1693,6 +1693,14 @@ given release can still open.
   authority, a custodian, a machine of the reserve and a custodian of a ring
   put it on their log as they start, once the policy is found to stand there.
   v0.15.0 has the fault.
+- **The help of `genome seal`, `genome gate` and `provision` names every flag
+  they take** (`cmd/acpctl`). `genome seal -h` ended in `[...]` for five of
+  its flags, `--json` among them, which guide 06 has a person use, and `genome
+  gate -h` did not name `--timeout`. The help of `genome seal` also called the
+  bundle it writes v3: it writes v4 (ADR 0030). `provision -h` showed its
+  forms and no flags, and named `-h` as the place to find them; those of the
+  form for one host stand below it now. `test/doctrine` holds every command
+  that writes its own help to the flags it defines.
 
 ## [0.15.0] — 2026-11-29
 
