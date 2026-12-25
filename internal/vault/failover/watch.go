@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
@@ -127,6 +128,8 @@ type Watcher struct {
 	unheldErr error
 	recalled  bool
 	log       *slog.Logger
+	// heard is what the watch of a turn held at its last look (Heard).
+	heard atomic.Pointer[Heard]
 
 	// Ignored lists the records that were present but did not count.
 	Ignored []string
@@ -491,11 +494,34 @@ func (w *Watcher) Watch(ctx context.Context, poll time.Duration, log *slog.Logge
 // had kept (Keep) — so no clock skew between the machines moves it.
 func (w *Watcher) Observe() *Trigger {
 	t := w.observe()
+	if w.turn != nil && w.hb != nil {
+		w.heard.Store(&Heard{Turn: w.turn.Turn, Sentinel: w.pin.ID, Heartbeat: w.hbRaw, Since: w.quietFrom})
+	}
 	if t != nil {
 		t.Ignored = append([]string(nil), w.Ignored...)
 	}
 	return t
 }
+
+// Heard is what the watch of a turn holds of the turn's primary, as it
+// stood at the watch's last look: for what is told of it beside the watch
+// (Board.Seen).
+type Heard struct {
+	// Turn is the turn the watch is of, and Sentinel the key ID of the
+	// sentinel it watches.
+	Turn     uint64
+	Sentinel string
+	// Heartbeat is the last heartbeat it counted, as the sentinel signed it,
+	// and Since the moment it counts the silence from, by the authority's
+	// clock (Observe).
+	Heartbeat []byte
+	Since     time.Time
+}
+
+// Heard is what a ring's watch held at its last look; nil before it has
+// counted a heartbeat, and for a watch of no turn. It may be asked while
+// the watch goes on.
+func (w *Watcher) Heard() *Heard { return w.heard.Load() }
 
 func (w *Watcher) observe() *Trigger {
 	now := w.now().UTC()

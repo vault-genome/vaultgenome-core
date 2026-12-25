@@ -178,6 +178,10 @@ func NewBoard(cfg BoardConfig) (*Board, error) {
 	return b, nil
 }
 
+// Place is the place among the custodians the board is kept from: its
+// custodian's own, or the one a re-dealing gave a machine of the reserve.
+func (b *Board) Place() uint32 { return b.me.Index }
+
 // errOnItsWay: a server is asked one question at a time.
 var errOnItsWay = errors.New("is still on its way")
 
@@ -317,7 +321,16 @@ type BoardView struct {
 // primary names. A server with no statement that counts is said with what
 // its last question came to.
 func (b *Board) View() (BoardView, error) {
-	own, turn, kept, err := b.counted()
+	events, err := b.events()
+	if err != nil {
+		return BoardView{}, err
+	}
+	return b.viewBy(events)
+}
+
+// viewBy is View by this custodian's log as events has it.
+func (b *Board) viewBy(events []audit_event.AuditEvent) (BoardView, error) {
+	own, turn, kept, err := b.counted(events)
 	if err != nil {
 		return BoardView{}, err
 	}
@@ -339,6 +352,16 @@ func (b *Board) View() (BoardView, error) {
 	return view, nil
 }
 
+// events is this custodian's log as it stands now, which its board is
+// counted by.
+func (b *Board) events() ([]audit_event.AuditEvent, error) {
+	events, err := b.cfg.Events()
+	if err != nil {
+		return nil, fmt.Errorf("failover: this custodian's log, which its board is counted by: %w", err)
+	}
+	return events, nil
+}
+
 // counted is what this custodian counts its board by as it stands now —
 // the turn of the ring and its primary by its log, the generations of
 // that primary's chain in its own copy of the outbox, the stop list as it
@@ -346,11 +369,7 @@ func (b *Board) View() (BoardView, error) {
 // its own copies of the chains of the ring hold (reportedIn) — and the last
 // statement it verified of each server, as the board keeps them: taken
 // with the board free to take answers.
-func (b *Board) counted() (BoardOwn, uint64, map[uint32]boardKept, error) {
-	events, err := b.cfg.Events()
-	if err != nil {
-		return BoardOwn{}, 0, nil, fmt.Errorf("failover: this custodian's log, which its board is counted by: %w", err)
-	}
+func (b *Board) counted(events []audit_event.AuditEvent) (BoardOwn, uint64, map[uint32]boardKept, error) {
 	pr, err := ReadProgress(b.p, events)
 	if err != nil {
 		return BoardOwn{}, 0, nil, err

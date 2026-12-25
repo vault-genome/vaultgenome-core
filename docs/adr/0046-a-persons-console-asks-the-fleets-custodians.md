@@ -26,11 +26,11 @@ key back. A screen can go by the same rule.
 
 ### 1. Every machine of the custody has a console's door
 
-`crosscloud.custody.console` (`listen_address`, `dir`) opens, in `sagvd
-failover custodian`, a mutual TLS 1.3 listener beside the one the sentinels
-and the other custodians ask at. Empty, the default, opens none. A machine
-of the reserve opens it too, before it has a place. It answers for as long
-as the host runs, through a move as well.
+`crosscloud.custody.console` (`listen_address`, `dir`) opens, in a
+custodian's `sagvd failover`, a mutual TLS 1.3 listener beside the one the
+sentinels and the other custodians ask at. Empty, the default, opens none.
+A machine of the reserve opens it too, before it has a place. It answers
+for as long as the host runs, through a move as well.
 
 Behind it are the people of ADR 0039: a list of keys, single-use codes,
 the roles `viewer` and `owner`. It is the same door as the daemon's, by the
@@ -64,8 +64,9 @@ names the policy it stands under, itself and its place, the person's key
 and that number. It carries
 
 - its count of the ring: the turn and its primary; the latest moves, eight
-  at most, with the time of each step, and the one under way; every
-  server's score, its parts, and the filter it failed;
+  at most, with the time of each step, and the one under way, or until when
+  it decides none after a stop in the middle of one (ADR 0045, decision 7);
+  every server's score, its parts, and the filter it failed;
 - the last heartbeat of the primary it counted, as the sentinel signed it,
   and since when it counts the primary's silence;
 - the stop list in force, as the operator signed it, or why it can read

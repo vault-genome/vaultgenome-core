@@ -126,7 +126,11 @@ func (p Policy) HeldWholeBy(statements map[uint32]*AskedStatement, own BoardOwn)
 // checks (Policy.HeldWholeBy): the last statement of each server it
 // verified, held to what it holds itself as View holds them (counted).
 func (b *Board) HeldWhole() (FleetHeld, error) {
-	own, turn, kept, err := b.counted()
+	events, err := b.events()
+	if err != nil {
+		return FleetHeld{}, err
+	}
+	own, turn, kept, err := b.counted(events)
 	if err != nil {
 		return FleetHeld{}, err
 	}

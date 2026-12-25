@@ -98,11 +98,8 @@ func SignBoardQuery(q BoardQuery, key crypto.SuitePublicKey, sign func(msg []byt
 	if err := q.form(); err != nil {
 		return BoardQuery{}, err
 	}
-	msg, err := crypto.CanonicalJSON(q.unsigned())
-	if err != nil {
-		return BoardQuery{}, err
-	}
-	if q.Signature, err = sign(msg); err != nil {
+	var err error
+	if q.Signature, err = signUnder(q.unsigned(), sign); err != nil {
 		return BoardQuery{}, fmt.Errorf("failover: sign the question for a board: %w", err)
 	}
 	return q, nil
@@ -135,11 +132,7 @@ func ParseBoardQuery(raw []byte, p Policy, set []Custodian, me uint32) (BoardQue
 	if !ok || asker.SigningKeyID != q.Asker.Custodian {
 		return BoardQuery{}, fmt.Errorf("failover: %s is no custodian of the set in force under policy serial %d: it is given no board", q.Asker, p.Serial)
 	}
-	msg, err := crypto.CanonicalJSON(q.unsigned())
-	if err != nil {
-		return BoardQuery{}, err
-	}
-	if err := asker.SigningKey().VerifyRecord(q.Alg, msg, q.Signature); err != nil {
+	if err := verifyUnder(asker, q.Alg, q.unsigned(), q.Signature); err != nil {
 		return BoardQuery{}, fmt.Errorf("failover: the question's signature does not verify under the key of %s: %w", q.Asker, err)
 	}
 	return q, nil
@@ -199,8 +192,16 @@ func (b SignedBoard) form() error {
 	case b.At.IsZero():
 		return errors.New("failover: a board says when it was counted")
 	}
+	return linesForm(b.Primary, b.Lines)
+}
+
+// linesForm holds the lines of the servers, told in a turn whose primary is
+// that server, to what a board has them be: a score from 0 to 100, with
+// the filter it did not pass at 0 and nowhere else, and the primary on a
+// line of its own, held by the filter that is its.
+func linesForm(primary uint32, lines []SignedLine) error {
 	named := false
-	for _, l := range b.Lines {
+	for _, l := range lines {
 		switch {
 		case l.Score < 0 || l.Score > 100:
 			return fmt.Errorf("failover: fleet server %d has the score %d on the board; a score is 0 to 100", l.Server, l.Score)
@@ -208,26 +209,26 @@ func (b SignedBoard) form() error {
 			return fmt.Errorf("failover: fleet server %d on the board: a server that did not pass a filter has the score 0 and the filter's name, and one that passed has a score and no filter", l.Server)
 		case l.Failed != "" && !boardFilters[l.Failed]:
 			return fmt.Errorf("failover: fleet server %d on the board did not pass %q, which is no filter of a board", l.Server, l.Failed)
-		case (l.Failed == FilterPrimary) != (l.Server == b.Primary):
-			return fmt.Errorf("failover: the board is of a turn whose primary is fleet server %d, and its line of fleet server %d does not agree", b.Primary, l.Server)
+		case (l.Failed == FilterPrimary) != (l.Server == primary):
+			return fmt.Errorf("failover: the board is of a turn whose primary is fleet server %d, and its line of fleet server %d does not agree", primary, l.Server)
 		}
-		named = named || l.Server == b.Primary
+		named = named || l.Server == primary
 	}
 	if !named {
-		return fmt.Errorf("failover: the board names fleet server %d as the primary of its turn, and has no line of it", b.Primary)
+		return fmt.Errorf("failover: the board names fleet server %d as the primary of its turn, and has no line of it", primary)
 	}
 	return nil
 }
 
-// ofFleet says whether the board's lines are the servers of p's fleet,
-// each once, in the order of their indices.
-func (b SignedBoard) ofFleet(p Policy) error {
-	if len(b.Lines) != len(p.Fleet.Servers) {
-		return fmt.Errorf("failover: a board of %d lines under a policy whose fleet is %d servers", len(b.Lines), len(p.Fleet.Servers))
+// linesOfFleet says whether the lines are the servers of p's fleet, each
+// once, in the order of their indices.
+func linesOfFleet(p Policy, lines []SignedLine) error {
+	if len(lines) != len(p.Fleet.Servers) {
+		return fmt.Errorf("failover: a board of %d lines under a policy whose fleet is %d servers", len(lines), len(p.Fleet.Servers))
 	}
 	for i, s := range p.Fleet.Servers {
-		if b.Lines[i].Server != s.Index {
-			return fmt.Errorf("failover: line %d of the board is of fleet server %d; the policy's fleet has server %d there", i+1, b.Lines[i].Server, s.Index)
+		if lines[i].Server != s.Index {
+			return fmt.Errorf("failover: line %d of the board is of fleet server %d; the policy's fleet has server %d there", i+1, lines[i].Server, s.Index)
 		}
 	}
 	return nil
@@ -254,14 +255,11 @@ func SignBoard(p Policy, v BoardView, q BoardQuery, me Custodian, sign func(msg 
 	if err := b.form(); err != nil {
 		return SignedBoard{}, err
 	}
-	if err := b.ofFleet(p); err != nil {
+	if err := linesOfFleet(p, b.Lines); err != nil {
 		return SignedBoard{}, err
 	}
-	msg, err := crypto.CanonicalJSON(b.unsigned())
-	if err != nil {
-		return SignedBoard{}, err
-	}
-	if b.Signature, err = sign(msg); err != nil {
+	var err error
+	if b.Signature, err = signUnder(b.unsigned(), sign); err != nil {
 		return SignedBoard{}, fmt.Errorf("failover: sign the board: %w", err)
 	}
 	return b, nil
@@ -294,14 +292,10 @@ func ParseBoard(raw []byte, p Policy, set []Custodian, from uint32, q BoardQuery
 	case b.Asker != q.Asker || !bytes.Equal(b.Nonce, q.Nonce):
 		return SignedBoard{}, errors.New("failover: the board answers another question than the one asked: it is not taken")
 	}
-	if err := b.ofFleet(p); err != nil {
+	if err := linesOfFleet(p, b.Lines); err != nil {
 		return SignedBoard{}, err
 	}
-	msg, err := crypto.CanonicalJSON(b.unsigned())
-	if err != nil {
-		return SignedBoard{}, err
-	}
-	if err := its.SigningKey().VerifyRecord(b.Alg, msg, b.Signature); err != nil {
+	if err := verifyUnder(its, b.Alg, b.unsigned(), b.Signature); err != nil {
 		return SignedBoard{}, fmt.Errorf("failover: the board's signature does not verify under the key of custodian %d: %w", from, err)
 	}
 	return b, nil
@@ -348,12 +342,39 @@ func encodeBoard(v any) ([]byte, error) {
 	return append(raw, '\n'), nil
 }
 
-// decodeBoard reads a question or a board, whole and with nothing after
-// it, into v: a field v does not have, a second value, or more than
-// MaxBoardBytes is refused.
-func decodeBoard(raw []byte, v any) error {
-	if len(raw) > MaxBoardBytes {
-		return fmt.Errorf("failover: %d bytes; a question for a board and a board are at most %d", len(raw), MaxBoardBytes)
+// decodeBoard reads a question or a board, whole and with nothing after it,
+// into v (decodeAtMost).
+func decodeBoard(raw []byte, v any) error { return decodeAtMost(raw, MaxBoardBytes, v) }
+
+// signUnder is a signature over a document without its signature, by a key
+// that signs through sign.
+func signUnder(unsigned any, sign func(msg []byte) ([]byte, error)) ([]byte, error) {
+	if sign == nil {
+		return nil, errors.New("no key to sign it under")
+	}
+	msg, err := crypto.CanonicalJSON(unsigned)
+	if err != nil {
+		return nil, err
+	}
+	return sign(msg)
+}
+
+// verifyUnder holds a signature over a document without its signature to
+// the signing key the policy names for machine m.
+func verifyUnder(m Custodian, alg crypto.SignatureSuite, unsigned any, signature []byte) error {
+	msg, err := crypto.CanonicalJSON(unsigned)
+	if err != nil {
+		return err
+	}
+	return m.SigningKey().VerifyRecord(alg, msg, signature)
+}
+
+// decodeAtMost reads one document, whole and with nothing after it, into v:
+// a field v does not have, a second value, or more than limit bytes is
+// refused.
+func decodeAtMost(raw []byte, limit int, v any) error {
+	if len(raw) > limit {
+		return fmt.Errorf("failover: %d bytes; a document of its kind is at most %d", len(raw), limit)
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()

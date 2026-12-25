@@ -203,7 +203,7 @@ func TestParseBoardQuery_Refusals(t *testing.T) {
 		"with no time":                      {r.questionOf(1, 2, func(q *BoardQuery) { q.At = time.Time{} }), "says when it was asked"},
 		"with a field a question has not":   {changed(t, good(), func(d map[string]any) { d["urgent"] = true }), "decode"},
 		"with more after it":                {append(good(), []byte("{}")...), "trailing data"},
-		"too long":                          {append(good(), bytes.Repeat([]byte(" "), MaxBoardBytes)...), "are at most"},
+		"too long":                          {append(good(), bytes.Repeat([]byte(" "), MaxBoardBytes)...), "is at most"},
 		"that is no document":               {[]byte("board, please"), "decode"},
 	} {
 		if q, err := ParseBoardQuery(tc.raw, r.pol, r.pol.Custody.Custodians, 2); err == nil || !strings.Contains(err.Error(), tc.want) || !reflect.DeepEqual(q, BoardQuery{}) {
@@ -297,7 +297,7 @@ func TestParseBoard_Refusals(t *testing.T) {
 		"with a field a board has not":        {changed(t, r.boardOf(2, q), func(d map[string]any) { d["note"] = "trust me" }), 2, "decode"},
 		"with a line's field a board has not": {changed(t, r.boardOf(2, q), func(d map[string]any) { d["lines"].([]any)[1].(map[string]any)["why"] = "it is the best" }), 2, "decode"},
 		"with more after it":                  {append(r.boardOf(2, q), []byte("{}")...), 2, "trailing data"},
-		"too long":                            {append(r.boardOf(2, q), bytes.Repeat([]byte(" "), MaxBoardBytes)...), 2, "are at most"},
+		"too long":                            {append(r.boardOf(2, q), bytes.Repeat([]byte(" "), MaxBoardBytes)...), 2, "is at most"},
 	} {
 		if b, err := ParseBoard(tc.raw, r.pol, r.pol.Custody.Custodians, tc.from, q); err == nil || !strings.Contains(err.Error(), tc.want) || !reflect.DeepEqual(b, SignedBoard{}) {
 			t.Errorf("%s: %+v, %v; want %q", name, b, err, tc.want)

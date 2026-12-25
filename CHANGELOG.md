@@ -898,6 +898,26 @@ given release can still open.
   everything is one signature of the operator's there, brought to every
   machine. The application has a window of its own beside the browser's
   page.
+- **What a custodian tells a person's console, signed under its key**
+  (ADR 0046, decisions 2 and 3; `internal/vault/failover`,
+  `internal/shared/crypto`). `vault-genome/fleet-view/v1` answers one
+  question of one person's console, asked with a random number, and names
+  the policy, the machine and its place, and that person's key. It carries
+  the turn and its primary; the latest moves, eight at most, and the one
+  under way, with the time of each step by the custodian's log; every
+  server's line on the custodian's board, its score with the four parts it
+  is made of or the filter it did not pass; the last heartbeat the
+  custodian's watch counted, as the sentinel signed it, and since when it
+  counts the silence; until when a closed decision still binds the
+  custodian, which decides no move before (ADR 0044, decision 5); and the
+  stop list in force, as the operator signed it. Its reader holds each of
+  them to the policy (`ParseFleetView`, `RingSeen.Heard`,
+  `StopSeen.InForce`); a machine under another policy than the reader's
+  answers as that, under its key. The certificate of the
+  listener a console calls is issued by the machine itself, under the
+  signing key the policy names for it (`ConsoleCertificate`), and the
+  policy gives a console that issuer and no other (`Policy.ConsoleIssuer`).
+  No command gives a view yet.
 
 ### Changed
 
