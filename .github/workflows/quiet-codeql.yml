@@ -1,0 +1,70 @@
+# codeql.yml, as it runs on a pull request, but that a job which fails does not fail the run. Of the branch
+# trial/console-applications alone: it is not merged.
+
+name: codeql, quietly
+
+on:
+  push:
+    branches: [trial/console-applications]
+
+permissions:
+  contents: read
+
+jobs:
+  codeql:
+    if: ${{ startsWith(github.event.head_commit.message, 'gate:') }}
+    continue-on-error: true
+    name: codeql-go
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+      security-events: read
+
+    strategy:
+      fail-fast: false
+      matrix:
+        language: ['go']
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.5'
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+        with:
+          languages: ${{ matrix.language }}
+          queries: security-and-quality
+
+      # CodeQL needs to observe the build in order to construct its
+      # database. Our build is `make build` which emits the three
+      # release binaries.
+      - name: Build (autobuild)
+        working-directory: .
+        run: make build
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+        with:
+          category: '/language:${{ matrix.language }}'
+          upload: never
+          output: found
+
+      - name: Summary
+        run: |
+          jq -r '.runs[] | .tool as $t | .results[] | .ruleId as $r
+            | ([$t.driver.rules[]?, $t.extensions[]?.rules[]?] | map(select(.id == $r)) | first) as $rule
+            | [$rule.properties["problem.severity"], $rule.properties["security-severity"] // "-", $r,
+               "\(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine)",
+               (.message.text | gsub("\\s+"; " ") | .[0:160])] | @tsv' found/*.sarif | sort
