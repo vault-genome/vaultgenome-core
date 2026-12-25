@@ -71,7 +71,7 @@ ring_machines() { for i in $SERVERS; do echo "server-$i"; done; holders; }
 # script_of <machine>: the machine's script — a server's, or a holder's.
 script_of() { case "$1" in server-* | foreign) echo server.sh ;; *) echo custodian.sh ;; esac; }
 # equip <machine>: the programs, the kit, the AMD chains and its settings on
-# the machine, and its chip looked at.
+# the machine.
 equip() {
   local m="$1" progs p f c
   ssh_to "$m" "mkdir -p $HOME_ON/live $KIT_ON $BIN_ON /opt/fr/training-continuity /opt/fr/gcp-failover"
@@ -92,7 +92,13 @@ equip() {
   esac
   { echo "VG_BIN='$BIN_ON'"; echo "VG_TEE='$(family_of "$m")'"; echo "VG_ADDR='$(cat "$W/ip.$m")'"; echo "VG_LISTEN='0.0.0.0'"; } >> "$W/env.$m"
   put "$m" "$W/env.$m" env
-  on "$m" "$(script_of "$m")" chip > "$W/$m-chip.txt" 2>&1 || { note "FAILED: $m's chip could not be read"; exit 1; }
+}
+# look_at <machine>: its chip looked at, and a server's processor named. It
+# fails, and says why in the machine's words, when the chip could not be read.
+look_at() {
+  local m="$1"
+  on "$m" "$(script_of "$m")" chip > "$W/$m-chip.txt" 2>&1 ||
+    { echo "it could not be read: $(tr -s '\n ' '  ' < "$W/$m-chip.txt" | tail -c 600)"; return 1; }
   [ "${m%%-*}" != server ] || on "$m" server.sh processor > "$W/processor.$m"
 }
 # settle <machine>: a machine on Azure, on a host the ring can have. The host
@@ -129,13 +135,18 @@ settle() {
   return 1
 }
 # unfit <machine>: why the ring cannot have the host of a machine on Azure:
-# in the verifier's words, its chip's firmware is below AMD's floor or lacks
-# a mitigation AMD names; or its chip is of another AMD product than that of
-# the run's other machine there, and a registry of verifiers has one entry
-# of a family (anchors.py). Nothing, where it can. It fails, and says why,
-# when the chip could not be looked at.
+# its chip is of an AMD product the kit has no chain of; in the verifier's
+# words, its firmware is below AMD's floor or lacks a mitigation AMD names;
+# or it is of another AMD product than that of the run's other machine
+# there, and a registry of verifiers has one entry of a family (anchors.py).
+# Nothing, where it can. It fails, and says why, when the chip could not be
+# looked at.
 unfit() {
   local m="$1" said other
+  if ! said="$(look_at "$m")"; then
+    echo "$said"
+    case "$said" in *"no product this kit knows"*) return 0 ;; *) return 1 ;; esac
+  fi
   if ! said="$(on "$m" "$(script_of "$m")" prefetch 2>&1)"; then
     echo "$said" | tr -s '\n ' '  ' | cut -c1-600
     case "$said" in *"TCB floor"* | *ALIAS_CHECK_COMPLETE* | *CURRENT_MIT_VECTOR*) return 0 ;; *) return 1 ;; esac
@@ -234,7 +245,11 @@ for m in $MACHINES; do
     ssh_to "$m" "shutdown --show > /dev/null 2>&1"
 done
 step "   the programs, the kit and the AMD chains on every machine; the model's runtime on every server"
-for m in $MACHINES; do [ "$(cloud_of "$m")" = azure ] || equip "$m"; done
+for m in $MACHINES; do
+  [ "$(cloud_of "$m")" != azure ] || continue
+  equip "$m"
+  why="$(look_at "$m")" || { note "FAILED: $m's chip: $why"; log "FAILED: $m's chip: $why"; exit 1; }
+done
 for i in $SERVERS; do echo "server $i: $(cat "$W/processor.server-$i")"; done > "$EVIDENCE/processors.txt"
 for i in $SERVERS; do
   put "server-$i" "$BUILD/worker.tgz" worker.tgz

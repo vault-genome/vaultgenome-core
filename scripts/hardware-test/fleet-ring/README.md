@@ -178,8 +178,10 @@ run chip firmware below AMD's floor, which the programs' verifier refuses
 machines on Azure first, one at a time, and has the verifier look at each
 chip (the same `acpctl tee prefetch`). A machine on a host it does not take is
 given up, and asked for again in the next zone (`VG_AZURE_ZONES`, `1 2 3` by
-default), `VG_AZURE_ROUNDS` times at most (18 by default); `steps.txt` has the
-verifier's reason each time.
+default), `VG_AZURE_ROUNDS` times at most (18 by default); so is one whose chip
+is of a product the kit has no chain of AMD's certificates for. `steps.txt` has
+the reason each time, and also why a chip could not be read at all, which ends
+the run.
 
 On a machine the daemons are root, whom a directory's mode does not stop: a
 copy a mode makes fall behind is made immutable there (`chattr +i`). The

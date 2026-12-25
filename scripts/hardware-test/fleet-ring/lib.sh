@@ -170,9 +170,12 @@ open_console() {
   wait_for 30 "the operator's console to answer on this computer" test -s "$OP/console/running.url"
   start_here operator screen python3 "$KIT/screen.py" watch "$OP/console" "$SCREEN"
 }
-# close_console: the operator leaves; every stop list signed at the console
-# stays with the operator's files.
+# close_console: the operator leaves, a moment after the run's last step: the
+# console asks the machines once a second, and its last word is to be of all
+# that step waited for. Every stop list signed at the console stays with the
+# operator's files.
 close_console() {
+  sleep 5
   stop_here operator
   python3 "$KIT/screen.py" lists "$OP/console" "$OP"
 }

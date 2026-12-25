@@ -165,8 +165,9 @@ class Run:
         for line in self.lines("operator/screen.jsonl"):
             line["at"] = stamp(line["at"])
             (self.presses if "pressed" in line else self.looks).append(line)
-        # A step has its second, and the console is left within it.
-        self.end = 1 + next(stamp(l.split()[0]) for l in self.text("steps.txt").splitlines() if l.split()[1:2] == ["7."])
+        # The console is left five seconds after the run's last step
+        # (close_console), and a step has its second.
+        self.end = 6 + next(stamp(l.split()[0]) for l in self.text("steps.txt").splitlines() if l.split()[1:2] == ["7."])
 
     def text(self, name, none=None):
         path = os.path.join(self.record, name)

@@ -18,12 +18,12 @@ chip_ready() {
   # kept here (verifiers.py names it).
   mkdir -p live vcek-cache
   if [ "$VG_TEE" = azure-sev-snp ]; then
-    vtpm_tools || { echo "tpm2-tools could not be installed: the vTPM cannot be read" | tee live/chip.txt; return 1; }
+    vtpm_tools || { echo "the vTPM cannot be read without tpm2-tools" | tee live/chip.txt; return 1; }
     { ls -la /dev/tpm0 /dev/tpmrm0 2>&1; tpm2_nvreadpublic 2>&1 | grep -A3 0x1400001; } > live/chip.txt 2>&1 || true
     return 0
   fi
   modprobe sev-guest 2> /dev/null || {
-    apt_install "linux-modules-extra-$(uname -r)"
+    apt_install "linux-modules-extra-$(uname -r)" || true
     modprobe sev-guest 2> /dev/null || true
   }
   mountpoint -q /sys/kernel/config || mount -t configfs none /sys/kernel/config
@@ -32,18 +32,25 @@ chip_ready() {
   { ls -la /sys/kernel/config/tsm/report 2>&1; ls -la /dev/sev-guest 2>&1; } > live/chip.txt 2>&1 || true
   [ -d /sys/kernel/config/tsm/report ] || { echo "no configfs-tsm report directory: the chip's reports cannot be read" | tee -a live/chip.txt; return 1; }
   if [ "$VG_TEE" = gcp-sev-snp-vtpm ]; then
-    vtpm_tools || { echo "tpm2-tools could not be installed: the vTPM cannot be read" | tee -a live/chip.txt; return 1; }
+    vtpm_tools || { echo "the vTPM cannot be read without tpm2-tools" | tee -a live/chip.txt; return 1; }
   fi
 }
 # apt_install <package>: from the distribution's archive, once the machine's
-# own first updates leave the lock.
+# own first updates leave the lock. The archive is asked again when it does
+# not give the package; it fails, and says what apt said last, when it gave
+# none in five times.
 apt_install() {
+  local said=""
   export DEBIAN_FRONTEND=noninteractive
   for _ in $(seq 1 60); do fuser /var/lib/dpkg/lock-frontend > /dev/null 2>&1 || break; sleep 5; done
-  apt-get -o DPkg::Lock::Timeout=300 update -qq > /dev/null 2>&1 || true
-  apt-get -o DPkg::Lock::Timeout=300 install -y -qq "$1" > /dev/null 2>&1 || true
+  for _ in 1 2 3 4 5; do
+    if said="$(apt-get -o DPkg::Lock::Timeout=300 update -qq 2>&1 && apt-get -o DPkg::Lock::Timeout=300 install -y -qq "$1" 2>&1)"; then return 0; fi
+    sleep 10
+  done
+  echo "$1 could not be installed: $(tail -3 <<< "$said")"
+  return 1
 }
-vtpm_tools() { command -v tpm2_nvread > /dev/null 2>&1 || apt_install tpm2-tools; command -v tpm2_nvread > /dev/null 2>&1; }
+vtpm_tools() { command -v tpm2_nvread > /dev/null 2>&1 || apt_install tpm2-tools; }
 
 # chip_prefetch: on Compute Engine and Azure, the certificate AMD gives for
 # this machine's chip at its TCB, in the machine's cache (vcek-cache), as
@@ -82,7 +89,8 @@ chip_processor() {
 chip_chain() {
   local product=milan chain
   if [ "$VG_TEE" = azure-sev-snp ]; then
-    tpm2_nvread -C o 0x1400001 -o "$PWD/hcl-report.bin" 2> live/hcl-nvread.err
+    tpm2_nvread -C o 0x1400001 -o "$PWD/hcl-report.bin" 2> live/hcl-nvread.err ||
+      { echo "the vTPM does not give the chip's report: $(tail -3 live/hcl-nvread.err)"; return 1; }
     product="$(python3 - "$PWD/hcl-report.bin" <<'PY'
 import sys
 b = open(sys.argv[1], "rb").read()

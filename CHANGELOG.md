@@ -1453,6 +1453,13 @@ given release can still open.
   brings it, not at the sentinel's next look at the model, and a fleet
   server's sentinel asks every two seconds where `ask_every_seconds` says
   nothing; it was five.
+- **The ring's kit says why a chip could not be read**
+  (`scripts/hardware-test/fleet-ring`). A run on machines ended with
+  "custodian-3's chip could not be read" and nothing else: neither the
+  package manager's last word nor the vTPM's was kept, and a host whose
+  chip is of a product the kit has no chain for ended the run in the same
+  way. Such a host is now given up and another asked for; any other
+  failure still ends the run, with its reason in `steps.txt`.
 
 ## [0.15.0] — 2026-11-29
 
