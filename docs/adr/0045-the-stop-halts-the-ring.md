@@ -40,6 +40,17 @@ command lines are the operator's, as they are today.
   answering: asked first, killed after a grace.
 - On the server the ring starts on it runs the same three from the model
   as it was provisioned.
+- Each command runs under a guard of its own: the daemon's program, run
+  once more, which starts the command and ends once nothing that the
+  command started is left. The workers that a launcher puts in sessions of
+  their own are stopped with it.
+- The model does not outlive the hand. The hand tells the guards at each
+  of its looks that it is there. When the daemon is gone, killed or
+  crashed, or has not looked for half of the heartbeat timeout, a guard
+  kills what it holds, at once and with no grace: no sentinel is left to
+  seal what the model would still write, the custodians move it when the
+  timeout has passed, and a daemon started again would start a second one
+  beside it.
 
 `sagvd` still holds no model and takes no prompt.
 
@@ -244,9 +255,12 @@ fleet servers' statements, each naming the stop its sentinel holds.
 
 - A machine's clock runs at the rate of the others' to within the margin
   between the lease and the timeout. No machine's time of day is trusted.
-- The hand and the sentinel are measured code on a proven chip.
+- The hand, its guards and the sentinel are measured code on a proven chip.
 - The hand stops what it started. A process an operator starts beside it
-  is the operator's.
+  is the operator's. So is one that a command asks another service for, a
+  container of an engine's or a unit of the service manager's: the command
+  is the model's program, or a launcher that starts it below itself, and
+  runs as the daemon's user.
 
 ## Consequences
 
@@ -275,6 +289,17 @@ fleet servers' statements, each naming the stop its sentinel holds.
   primary they have moved from.
 - **Kill the model at once, seal nothing.** Rejected: what trained since
   the last generation would be lost; the halt is a sealed state.
+- **The service manager ends the model when the daemon is gone.** It does,
+  where the daemon runs as a service whose manager ends every process of
+  it. Rejected as what the ring rests on: it is a line in a file of the
+  operator's, which no measurement covers, and it sees no daemon that
+  stands still.
+- **The system's parent-death signal alone** (`PR_SET_PDEATHSIG`).
+  Rejected: it reaches the process the daemon started and none that this
+  one started, and a daemon that stands still is not dead. The guard has
+  it for its own death.
+- **A control group for each command.** Rejected: it takes rights over the
+  machine's groups that the daemon is not given.
 
 ## Implementation
 

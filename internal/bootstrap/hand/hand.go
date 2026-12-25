@@ -8,15 +8,17 @@
 // sentinel holds the words of as many custodians as give a key back —
 // after a restore, each naming it — and stops the model when the sentinel
 // stops, ends or can no longer be heard: each process is asked first, and
-// killed after a grace, with every process it started.
+// killed after a grace, with every process it started. A guard stands
+// between the hand and each of them, and sees to that: also when the daemon
+// is gone, or stands still.
 //
 // The hand writes no file. The processes are the operator's, and so is
 // what they write; their output goes on, a line at a time under the name
 // of its process, to where the daemon's goes. A command runs in the
 // foreground: what it leaves running when it ends is killed with it.
 //
-// It runs where the daemons run (linux) and, for its tests, on darwin: a
-// process is stopped with the group it leads.
+// It runs where the daemons run (linux) and, for its tests, on darwin, where
+// a guard holds the group of its process and nothing that left it.
 package hand
 
 import (
@@ -78,16 +80,18 @@ type Config struct {
 	// Train and Answer are the operator's command lines. One of them may
 	// be absent: a server that only answers, or only trains.
 	Train, Answer *Command
-	// Grace is how long a process that was asked to stop has before it is
-	// killed with its group. The sentinel the hand stopped has as long to
-	// end.
+	// Grace is how long a process that was asked to stop has, with whatever
+	// it started, before it is killed. The sentinel the hand stopped has as
+	// long to end.
 	Grace time.Duration
 	// Deaf is how long the sentinel may go without a heartbeat before the
 	// hand holds it as one that cannot be heard: the policy's heartbeat
-	// timeout. Until its first heartbeat it is counted from its start.
+	// timeout. Until its first heartbeat it is counted from its start. The
+	// guards of the model's processes kill them once the hand itself has not
+	// looked for half of it.
 	Deaf time.Duration
-	// Every is how often the hand looks at the sentinel and the processes;
-	// shorter than Deaf.
+	// Every is how often the hand looks at the sentinel and the processes: an
+	// eighth of Deaf at the most.
 	Every time.Duration
 	// Pause is how long the hand waits before it starts again a process
 	// that failed — that ended by itself, other than with status 0. Each
@@ -114,8 +118,8 @@ func (c Config) check() error {
 		return errors.New("hand: neither a command that trains nor one that answers: there is no model to run")
 	case c.Grace <= 0 || c.Deaf <= 0 || c.Every <= 0 || c.Pause < 0:
 		return fmt.Errorf("hand: grace %s, deaf %s, every %s and pause %s: each is a time, and only the pause may be zero", c.Grace, c.Deaf, c.Every, c.Pause)
-	case c.Every >= c.Deaf:
-		return fmt.Errorf("hand: it looks every %s, and holds a sentinel not heard after %s: it would not see the silence in time", c.Every, c.Deaf)
+	case 8*c.Every > c.Deaf:
+		return fmt.Errorf("hand: it looks every %s, and holds a sentinel not heard after %s: it looks eight times in that at the least, for its guards take it for gone when it has not looked for half of it", c.Every, c.Deaf)
 	case c.Clock == nil || c.Log == nil:
 		return errors.New("hand: a clock and a log are required")
 	}
@@ -158,8 +162,8 @@ type Exit struct {
 	// Code is its exit status; -1 when a signal ended it, or it did not
 	// start.
 	Code int
-	// How says how it ended: by itself, when asked, or killed after the
-	// grace; or that it did not start.
+	// How says how it ended: by itself, when asked, or killed, after the
+	// grace or by its guard; or that it did not start.
 	How string
 	// Tail is the end of its output, at most TailBytes.
 	Tail string
@@ -219,6 +223,7 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 			return rep, nil
 		case <-tick.C:
 		}
+		h.looks()
 		now := cfg.Clock()
 		last, beat := cfg.Sentinel.LastHeartbeat()
 		if !beat {
@@ -310,31 +315,36 @@ type slot struct {
 // that did not start, which is started again after a pause.
 func (h *hand) start(rep *Report, s *slot, now time.Time) {
 	s.again = time.Time{}
-	p, err := startProc(s.name, s.cmd, h.out, h.cfg.Grace, now)
+	p, err := startProc(s.name, s.cmd, h.out, h.cfg, now)
 	if err != nil {
 		rep.Exits = append(rep.Exits, Exit{Name: s.name, Started: now, Ended: now, Code: -1, How: "did not start: " + err.Error()})
 		h.failed(s, now, now, "did not start: "+err.Error())
 		return
 	}
 	s.p = p
-	h.cfg.Log.Info("a process of the model starts", slog.String("process", s.name), slog.Int("pid", p.pid()))
 }
 
-// tend takes what each process that ended by itself left: it is put on
-// the report, what it left running is killed, and one that failed is
-// started again when its pause has passed.
+// looks says to the guard of each process that the hand is there.
+func (h *hand) looks() {
+	for _, s := range h.slots {
+		if s.p != nil {
+			s.p.say(looks)
+		}
+	}
+}
+
+// tend puts each process that ended by itself on the report, and starts one
+// that failed again when its pause has passed. What the process had left
+// running its guard has killed.
 func (h *hand) tend(rep *Report, now time.Time) {
 	for _, s := range h.slots {
 		if s.p != nil {
-			select {
-			case <-s.p.done:
-			default:
+			if !s.p.ended() {
 				continue
 			}
 			p := s.p
 			s.p = nil
-			p.killGroup()
-			e := p.exit(now, "")
+			e := p.exit(now)
 			rep.Exits = append(rep.Exits, e)
 			if e.Code == 0 {
 				h.cfg.Log.Info("a process of the model finished, with status 0: it is not started again", slog.String("process", s.name))
@@ -363,8 +373,9 @@ func (h *hand) failed(s *slot, started, now time.Time, how string) {
 }
 
 // stop stops the model: every process still running is asked, and those
-// that have not ended when the grace has passed are killed, each with its
-// group. One that had ended by itself is put on the report as such.
+// that have not ended when the grace has passed, or have left something
+// running, are killed. One that had ended by itself is put on the report as
+// such.
 func (h *hand) stop(rep *Report, why string) {
 	rep.Stopped = why
 	if rep.Started.IsZero() {
@@ -373,13 +384,10 @@ func (h *hand) stop(rep *Report, why string) {
 	var running []*slot
 	for _, s := range h.slots {
 		s.again = time.Time{}
-		if s.p == nil {
-			continue
-		}
-		select {
-		case <-s.p.done:
-			s.p.killGroup()
-			rep.Exits = append(rep.Exits, s.p.exit(h.cfg.Clock(), ""))
+		switch {
+		case s.p == nil:
+		case s.p.ended():
+			rep.Exits = append(rep.Exits, s.p.exit(h.cfg.Clock()))
 			s.p = nil
 		default:
 			s.p.ask()
@@ -391,30 +399,36 @@ func (h *hand) stop(rep *Report, why string) {
 		return
 	}
 	h.cfg.Log.Warn("the model stops: each process is asked, and killed after the grace", slog.String("why", why), slog.Duration("grace", h.cfg.Grace))
-	deadline := time.NewTimer(h.cfg.Grace)
-	defer deadline.Stop()
-	spent := false
+	h.wait(running)
 	for _, s := range running {
-		how := "stopped when asked"
-		if !spent {
-			select {
-			case <-s.p.done:
-			case <-deadline.C:
-				spent = true
-			}
+		if !s.p.ended() {
+			s.p.kill()
 		}
-		if spent {
-			select {
-			case <-s.p.done:
-			default:
-				s.p.killGroup()
-				<-s.p.done
-				how = fmt.Sprintf("killed after the grace of %s", h.cfg.Grace)
-			}
-		}
-		s.p.killGroup()
-		rep.Exits = append(rep.Exits, s.p.exit(h.cfg.Clock(), how))
+	}
+	over := time.Now().Add(killTime)
+	for _, s := range running {
+		s.p.await(over)
+		rep.Exits = append(rep.Exits, s.p.exit(h.cfg.Clock()))
 		s.p = nil
+	}
+}
+
+// wait waits for the processes that were asked to stop to end, for no longer
+// than the grace; their guards hear meanwhile that the hand is there.
+func (h *hand) wait(asked []*slot) {
+	over, look := time.NewTimer(h.cfg.Grace), time.NewTicker(h.cfg.Every)
+	defer over.Stop()
+	defer look.Stop()
+	for _, s := range asked {
+		for !s.p.ended() {
+			select {
+			case <-s.p.done:
+			case <-look.C:
+				h.looks()
+			case <-over.C:
+				return
+			}
+		}
 	}
 }
 

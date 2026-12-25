@@ -353,6 +353,20 @@ func TestNewDaemon_AFleetServerIsHeldToThePolicy(t *testing.T) {
 	}
 }
 
+// Under a heartbeat timeout of a few seconds the hand looks more often than
+// each second: eight times in it.
+func TestNewDaemon_AFleetServerUnderAShortTimeout(t *testing.T) {
+	f := newAFleet(t, func(p *failover.Policy) { p.Fleet.Rule.LeaseSeconds, p.Triggers.HeartbeatTimeoutSeconds = 4, 6 })
+	c := f.config()
+	c.Genome.Ring.Sentinel.IntervalSeconds, c.Genome.Ring.Sentinel.AskEverySeconds = 1, 1
+	d, err := newDaemon(c, quietLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = d.apiLn.Close()
+	d.fleet.receive.Close()
+}
+
 // fleetPolicy is the fleet's policy as the daemon reads it.
 func (f *aFleet) fleetPolicy(t *testing.T) failover.Policy {
 	t.Helper()

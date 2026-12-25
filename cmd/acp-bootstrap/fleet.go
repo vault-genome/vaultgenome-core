@@ -225,7 +225,7 @@ func ringHand(cfg Config, policy failover.Policy, at failover.FleetServer, key *
 		return nil, fmt.Errorf("acp-bootstrap: genome.ring.sentinel: %w", err)
 	}
 	deaf := time.Duration(policy.Triggers.HeartbeatTimeoutSeconds) * time.Second
-	every := min(time.Second, deaf/2)
+	every := min(time.Second, deaf/8)
 	grace, err := handPause(ring, policy, every)
 	if err != nil {
 		return nil, err

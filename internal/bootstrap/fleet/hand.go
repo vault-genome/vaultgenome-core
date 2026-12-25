@@ -42,8 +42,8 @@ type Hand struct {
 	// none, from the chain it holds there, or the model as provisioned.
 	Sentinel func(turn uint64, outbox string, parent *bundle.Identity) (HandSentinel, error)
 	// Train and Answer are the operator's commands; Grace, Deaf and Every
-	// as hand.Config has them — Deaf the policy's heartbeat timeout, Every
-	// shorter than it. Out takes the commands' output.
+	// as hand.Config has them — Deaf the policy's heartbeat timeout, Every an
+	// eighth of it at the most. Out takes the commands' output.
 	Train, Answer *hand.Command
 	Grace         time.Duration
 	Deaf          time.Duration
@@ -69,8 +69,8 @@ func (h *Hand) check() error {
 		return errors.New("fleet: the hand's server the ring starts on, and its sentinel, required")
 	case h.Train == nil && h.Answer == nil:
 		return errors.New("fleet: the hand's commands — to train, to answer, or both — required")
-	case h.Grace <= 0 || h.Deaf <= 0 || h.Every <= 0 || h.Every >= h.Deaf:
-		return errors.New("fleet: the hand's grace, the heartbeat timeout, and a pace shorter than it, required")
+	case h.Grace <= 0 || h.Deaf <= 0 || h.Every <= 0 || 8*h.Every > h.Deaf:
+		return errors.New("fleet: the hand's grace, the heartbeat timeout, and a pace of an eighth of it at the most, required")
 	}
 	return nil
 }

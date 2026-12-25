@@ -7,6 +7,7 @@ package integration
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -16,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -184,7 +186,8 @@ type fleetServer struct {
 	// runs is where a model that only answers notes that it was started and
 	// that it was stopped (ringOptions.still).
 	runs string
-	// gone says that the rig destroyed it (destroyed).
+	// gone says that the rig destroyed it (destroyed), or killed its daemon
+	// and left it so.
 	gone bool
 	p    *proc
 }
@@ -541,7 +544,7 @@ func (r *ringRig) alive(t *testing.T) {
 		}
 	}
 	for _, s := range r.servers {
-		if s.p == nil {
+		if s.p == nil || s.gone {
 			continue
 		}
 		select {
@@ -581,16 +584,52 @@ func (r *ringRig) moved(t *testing.T, turn uint64, from uint32, within time.Dura
 	return to[1]
 }
 
-// destroyed has fleet server s gone as a machine that is destroyed is:
-// it stands where it is (SIGSTOP), and says nothing more — its sentinel
+// destroyed has fleet server s gone as a machine that is destroyed is: its
+// daemon stands where it is (SIGSTOP), and says nothing more — its sentinel
 // falls silent, and its statement grows old on every board. Stopped with
 // SIGTERM it would say that it stopped, and the custodians would stand by
-// as the policy has them do for a sentinel that says so; killed, its
-// model's process group would outlive it. The test lets it go at its end.
+// as the policy has them do for a sentinel that says so. The test lets it go
+// at its end. Its model does not run on: the guards that do not hear the hand
+// kill it before a custodian decides anything (ADR 0045, decision 1).
 func (r *ringRig) destroyed(t *testing.T, s uint32) {
 	t.Helper()
+	model := r.model(s)
 	r.server(s).p.hold(t)
+	held := time.Now()
 	r.server(s).gone = true
+	r.modelEnds(t, s, model)
+	for i := 1; i <= len(r.custodians); i++ {
+		for _, at := range r.saidAt(i, "failover decided") {
+			if at.After(held) {
+				t.Errorf("custodian %d decided a move %s after fleet server %d fell silent, and its model still ran", i, at.Sub(held), s)
+			}
+		}
+	}
+}
+
+// model is the process of the model fleet server s's daemon started last, by
+// its log; 0 when it started none.
+func (r *ringRig) model(s uint32) int {
+	pid := 0
+	for _, raw := range strings.Split(r.server(s).p.log.String(), "\n") {
+		var line struct {
+			Msg string `json:"msg"`
+			PID int    `json:"pid"`
+		}
+		if strings.HasPrefix(raw, "{\"time\"") && json.Unmarshal([]byte(raw), &line) == nil && line.Msg == "a process of the model starts" {
+			pid = line.PID
+		}
+	}
+	return pid
+}
+
+// modelEnds waits until nothing is left of the model's process pid of fleet
+// server s, nor of what it started.
+func (r *ringRig) modelEnds(t *testing.T, s uint32, pid int) {
+	t.Helper()
+	waitFor(t, 10*time.Second, fmt.Sprintf("the model of fleet server %d, process %d, to be gone with its daemon", s, pid), func() bool {
+		return pid == 0 || errors.Is(syscall.Kill(-pid, 0), syscall.ESRCH)
+	})
 }
 
 // holdGate has the door of every server of the rig wait: a restore stands
@@ -1511,6 +1550,52 @@ func TestLiveRing_AModelThatWritesNothingGoesRound(t *testing.T) {
 			}
 		}
 	}
+}
+
+// A daemon that is killed (kill -9) says nothing and stops nothing, and its
+// model is gone with it at once (ADR 0045, decision 1). Started again before
+// the heartbeat timeout, as a service manager starts it, it goes on in the
+// turn: the model runs again, once, and no custodian decides anything. Killed
+// again and left so, the ring moves on from it.
+func TestLiveRing_AKilledDaemonsModelGoesWithIt(t *testing.T) {
+	r := newRingRig(t, ringOptions{servers: 3, still: true})
+	r.waitHeld(t, 0, 1)
+	r.waitWhole(t, 0, 1)
+	killed := func(runs string) {
+		t.Helper()
+		model := r.model(1)
+		if model == 0 {
+			t.Fatalf("fleet server 1's daemon says nothing of the model it runs\n%s", r.server(1).p.log.String())
+		}
+		r.server(1).p.kill()
+		at := time.Now()
+		r.modelEnds(t, 1, model)
+		if took := time.Since(at); took > time.Second {
+			t.Errorf("the model ran on for %s after its daemon was killed", took)
+		}
+		if got, err := os.ReadFile(r.server(1).runs); err != nil || string(got) != runs {
+			t.Errorf("the model on fleet server 1 noted %q, %v; want %q: it was asked nothing", got, err, runs)
+		}
+	}
+	killed("started\n")
+	r.server(1).start(t)
+	waitFor(t, 30*time.Second, "the daemon of fleet server 1, started again, to start the model", func() bool {
+		r.alive(t)
+		return r.model(1) != 0
+	})
+	r.standsFor(t, 0, 10*time.Second)
+	for i := 1; i <= len(r.custodians); i++ {
+		if r.said(i, "failover decided") {
+			t.Fatalf("custodian %d decided a move, and the daemon was back before the heartbeat timeout\n%s", i, r.running[i].log.String())
+		}
+	}
+	killed("started\nstarted\n")
+	r.server(1).gone = true
+	to := r.moved(t, 0, 1, 2*time.Minute)
+	if to == 1 {
+		t.Fatal("the move of turn 0 went to fleet server 1, its own primary")
+	}
+	r.waitHeld(t, 1, to)
 }
 
 // The operator's stop before an alarm, and its lift (stage 4 of the plan,

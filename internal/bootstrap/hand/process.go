@@ -5,78 +5,183 @@ package hand
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 )
 
-// proc is a process the hand started: the leader of a group of its own,
-// which the hand signals whole.
+// proc is a process of the model, which a guard of its own runs for the hand.
 type proc struct {
 	name    string
-	cmd     *exec.Cmd
+	guard   *exec.Cmd
 	started time.Time
 	out     *output
-	// done is closed once Wait has returned; err is what it returned.
+	// hand is the hand's end of the pipe to the guard.
+	hand *os.File
+	// killed says that the hand had the process killed: the grace had passed.
+	killed bool
+	// done is closed once the guard has ended, and with it whatever the
+	// command started; last is then what the guard said last.
 	done chan struct{}
-	err  error
+	last word
 }
 
-// startProc starts a command as the leader of a new process group, its
-// output to out under its name. Wait waits no longer than the grace for
-// output a process it started still holds after it ended.
-func startProc(name string, c *Command, out *lines, grace time.Duration, now time.Time) (*proc, error) {
-	cmd := exec.Command(c.Argv[0], c.Argv[1:]...)
-	if len(c.Env) > 0 {
-		cmd.Env = append(os.Environ(), c.Env...)
+// killTime is how long a guard has to kill what it holds before the hand
+// kills the guard.
+var killTime = 10 * time.Second
+
+// itself is the program this process runs, which is its guards' too: on Linux
+// the very file, though another took its place since.
+var itself = func() (string, error) {
+	if runtime.GOOS == "linux" {
+		return "/proc/self/exe", nil
 	}
-	p := &proc{name: name, cmd: cmd, started: now, out: &output{name: name, to: out}, done: make(chan struct{})}
-	cmd.Stdout, cmd.Stderr = p.out, p.out
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.WaitDelay = grace
-	if err := cmd.Start(); err != nil {
+	return os.Executable()
+}
+
+// startProc starts one of the hand's commands under a guard, which kills it
+// once the hand has said nothing for half of cfg.Deaf. Its output goes to out
+// under its name; output that is still held after the guard has ended is waited
+// for no longer than the grace.
+func startProc(name string, c *Command, out *lines, cfg Config, now time.Time) (*proc, error) {
+	path, err := exec.LookPath(c.Argv[0])
+	if err != nil {
 		return nil, err
 	}
-	go func() {
-		p.err = cmd.Wait()
-		p.out.flush()
-		close(p.done)
-	}()
+	program, err := itself()
+	if err != nil {
+		return nil, err
+	}
+	orders, hand, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = orders.Close() }()
+	words, says, err := os.Pipe()
+	if err != nil {
+		_ = hand.Close()
+		return nil, err
+	}
+	defer func() { _ = says.Close() }()
+	p := &proc{name: name, started: now, out: &output{name: name, to: out}, hand: hand, done: make(chan struct{})}
+	p.guard = &exec.Cmd{
+		Path: program, Args: append([]string{guardName, (cfg.Deaf / 2).String(), path}, c.Argv...), Env: append(os.Environ(), c.Env...),
+		Stdin: orders, Stdout: p.out, Stderr: p.out, ExtraFiles: []*os.File{says},
+		SysProcAttr: &syscall.SysProcAttr{Setpgid: true}, WaitDelay: cfg.Grace,
+	}
+	if err := p.guard.Start(); err != nil {
+		_, _ = hand.Close(), words.Close()
+		return nil, err
+	}
+	go p.follow(words, cfg.Log)
 	return p, nil
 }
 
-func (p *proc) pid() int { return p.cmd.Process.Pid }
-
-// ask asks the process to stop: SIGTERM to its whole group.
-func (p *proc) ask() { _ = syscall.Kill(-p.pid(), syscall.SIGTERM) }
-
-// killGroup kills what is left of the process's group: after the grace,
-// or what the process left running when it ended. A group that is gone
-// is no error.
-func (p *proc) killGroup() { _ = syscall.Kill(-p.pid(), syscall.SIGKILL) }
-
-// exit is how the process ended, once it has: how says it when the hand
-// stopped it, and is empty when it ended by itself.
-func (p *proc) exit(ended time.Time, how string) Exit {
-	e := Exit{Name: p.name, Started: p.started, Ended: ended, Code: -1, Tail: p.out.tailString()}
-	st := p.cmd.ProcessState
-	if st != nil {
-		e.Code = st.ExitCode()
+// follow hears what the guard says, until it has ended.
+func (p *proc) follow(words *os.File, log *slog.Logger) {
+	defer close(p.done)
+	said, pid := json.NewDecoder(words), 0
+	for {
+		var w word
+		if said.Decode(&w) != nil {
+			break // the guard has ended, and its end of the pipe is closed
+		}
+		if p.last = w; w.PID != 0 {
+			pid = w.PID
+			log.Info("a process of the model starts", slog.String("process", p.name), slog.Int("pid", pid))
+		}
 	}
-	switch {
-	case how != "":
-		e.How = how
-	case st == nil:
-		e.How = "ended by itself: " + fmt.Sprint(p.err)
-	case e.Code >= 0:
-		e.How = fmt.Sprintf("ended by itself with status %d", e.Code)
+	if pid != 0 && p.last.Ended == nil {
+		// The guard was killed, and the process with it (guarded): what is
+		// left of its group is killed here.
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
+	}
+	err := p.guard.Wait()
+	if pid == 0 && p.last.Failed == "" {
+		p.last.Failed = fmt.Sprintf("its guard ended first: %v", err)
+	}
+	_, _ = words.Close(), p.hand.Close()
+	p.out.flush()
+}
+
+// say says a byte to the guard. It waits for nothing: a guard that reads no
+// more, or is gone, holds up nobody.
+func (p *proc) say(b byte) {
+	raw, err := p.hand.SyscallConn()
+	if err != nil {
+		return
+	}
+	_ = raw.Write(func(fd uintptr) bool {
+		_, _ = syscall.Write(int(fd), []byte{b})
+		return true
+	})
+}
+
+// ask has the process asked to stop: SIGTERM to its whole group.
+func (p *proc) ask() { p.say(asks) }
+
+// kill has the process killed, with whatever it started.
+func (p *proc) kill() {
+	p.killed = true
+	_ = p.hand.Close()
+}
+
+// ended says whether the process has ended, and whatever it started.
+func (p *proc) ended() bool {
+	select {
+	case <-p.done:
+		return true
 	default:
-		e.How = "ended by itself: " + st.String()
+		return false
+	}
+}
+
+// await waits for the end of a process that is stopped or killed: until over,
+// when its guard is killed, and the process with it.
+func (p *proc) await(over time.Time) {
+	select {
+	case <-p.done:
+	case <-time.After(time.Until(over)):
+		_ = p.guard.Process.Kill()
+		<-p.done
+	}
+}
+
+// exit is how the process ended, once it has.
+func (p *proc) exit(ended time.Time) Exit {
+	e := Exit{Name: p.name, Started: p.started, Ended: ended, Code: -1, Tail: p.out.tailString()}
+	last := p.last.Ended
+	if last != nil {
+		e.Code = last.Code
+	}
+	after := fmt.Sprintf("killed after the grace of %s", p.guard.WaitDelay)
+	switch {
+	case p.last.Failed != "":
+		e.How = "did not start: " + p.last.Failed
+	case last == nil && !p.killed:
+		e.How = "killed: its guard was gone"
+	case last == nil:
+		e.How = after
+	case last.Killed != "":
+		e.How = "killed by its guard: " + last.Killed
+	case last.Asked && p.killed && last.Signal == syscall.SIGKILL.String():
+		e.How = after
+	case last.Asked && p.killed:
+		e.How = "stopped when asked; what it had started was " + after
+	case last.Asked:
+		e.How = "stopped when asked"
+	case last.Signal != "":
+		e.How = "ended by itself: signal: " + last.Signal
+	default:
+		e.How = fmt.Sprintf("ended by itself with status %d", last.Code)
 	}
 	return e
 }

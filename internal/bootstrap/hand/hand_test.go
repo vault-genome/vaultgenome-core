@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -143,29 +144,51 @@ func (l *lockedBuffer) String() string {
 func newHandRig(t *testing.T, s *testSentinel, train, answer string) *rig {
 	t.Helper()
 	r := &rig{t: t, s: s, mark: t.TempDir(), out: &lockedBuffer{}, log: &lockedBuffer{}}
+	r.cfg = handConfig(s, r.mark, train, answer, r.log, r.out)
+	t.Cleanup(func() {
+		// The race detector tells of a guard's in what the guard's process says.
+		if said := r.out.String(); strings.Contains(said, "DATA RACE") {
+			t.Error(said)
+		}
+	})
+	return r
+}
+
+// handConfig is a hand that runs the scripts given, each putting down what it
+// does under mark; an empty one is no command.
+func handConfig(s *testSentinel, mark, train, answer string, log, out io.Writer) Config {
 	cmd := func(name, script string) *Command {
 		if script == "" {
 			return nil
 		}
-		return &Command{Argv: []string{"/bin/sh", "-c", script}, Env: []string{"MARK=" + r.mark, "NAME=" + name}}
+		return &Command{Argv: []string{"/bin/sh", "-c", script}, Env: []string{"MARK=" + mark, "NAME=" + name}}
 	}
-	r.cfg = Config{
+	return Config{
 		Sentinel: s, Words: 2, Train: cmd(Train, train), Answer: cmd(Answer, answer),
 		Grace: grace, Deaf: 2 * time.Second, Every: 10 * time.Millisecond, Pause: 20 * time.Millisecond,
-		Clock: time.Now, Log: slog.New(slog.NewTextHandler(r.log, nil)), Out: r.out,
+		Clock: time.Now, Log: slog.New(slog.NewTextHandler(log, nil)), Out: out,
 	}
-	return r
 }
 
-// run runs the hand until ctx ends or the sentinel's run does.
+// run runs the hand until ctx ends or the sentinel's run does. One that has not
+// ended a minute after it began fails the test, and reports nothing.
 func (r *rig) run(ctx context.Context) <-chan Report {
-	done := make(chan Report, 1)
+	ended, done := make(chan Report, 1), make(chan Report, 1)
 	go func() {
 		rep, err := Run(ctx, r.cfg)
 		if err != nil {
 			r.t.Errorf("the hand: %v", err)
 		}
-		done <- rep
+		ended <- rep
+	}()
+	go func() {
+		select {
+		case rep := <-ended:
+			done <- rep
+		case <-time.After(time.Minute):
+			r.t.Error("the hand did not end within a minute")
+			done <- Report{}
+		}
 	}()
 	return done
 }
@@ -391,6 +414,20 @@ func TestHand_AFailedProcessIsStartedAgainAfterAPause(t *testing.T) {
 	}
 }
 
+// A process that a signal ends, as the system ends one when memory runs out, is
+// put on the report with its signal, and is started again as any that failed.
+func TestHand_AProcessThatASignalEndsIsStartedAgain(t *testing.T) {
+	s := newSentinel(t, 2)
+	s.beating()
+	r := newHandRig(t, s, `echo "$$" >> "$MARK/$NAME.started"; kill -KILL "$$"`, "")
+	done := r.run(context.Background())
+	r.until("the training started again", func() bool { return len(r.starts(Train)) >= 2 })
+	s.end <- ran{res: sentinel.Result{Outcome: sentinel.OutcomeStopped}}
+	if e := exitsOf(<-done, Train); len(e) == 0 || e[0].How != "ended by itself: signal: killed" || e[0].Code != -1 {
+		t.Fatalf("the training: %+v", e)
+	}
+}
+
 // A sentinel that does not write a heartbeat for longer than the policy
 // waits is not heard: the model stops, and then the sentinel. One that has
 // not written its first is counted from its start; the model it holds no
@@ -471,29 +508,42 @@ func TestHand_TheDaemonStoppingStopsTheModelBeforeTheSentinel(t *testing.T) {
 	}
 }
 
-// A command that does not start is tried again after the pause, as one
-// that failed; the other runs.
+// A command that does not start — there is no such program, or the system
+// cannot run it — is tried again after the pause, as one that failed; the
+// other runs.
 func TestHand_ACommandThatDoesNotStartIsTriedAgain(t *testing.T) {
-	s := newSentinel(t, 2)
-	s.beating()
-	r := newHandRig(t, s, "", obedient)
-	r.cfg.Train = &Command{Argv: []string{filepath.Join(r.mark, "no-such-trainer")}}
-	done := r.run(context.Background())
-	r.until("the answering process said it started", func() bool { return strings.Contains(r.out.String(), "answer: started\n") })
-	time.Sleep(200 * time.Millisecond)
-	s.end <- ran{res: sentinel.Result{Outcome: sentinel.OutcomeStopped}}
-	rep := <-done
-	train := exitsOf(rep, Train)
-	if len(train) < 2 {
-		t.Fatalf("a trainer that does not start was tried %d times in 200 ms of 20 ms pauses", len(train))
-	}
-	for _, e := range train {
-		if !strings.HasPrefix(e.How, "did not start: ") || e.Code != -1 {
-			t.Fatalf("the training: %+v", e)
-		}
-	}
-	if answer := exitsOf(rep, Answer); len(answer) != 1 || answer[0].How != "stopped when asked" {
-		t.Fatalf("the answering process: %+v", answer)
+	for name, tc := range map[string]struct {
+		is  func(path string) error
+		how string
+	}{
+		"no such program":             {func(string) error { return nil }, "no such file or directory"},
+		"no program the system knows": {func(path string) error { return os.WriteFile(path, []byte{0, 1, 2}, 0o755) }, "exec format error"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newSentinel(t, 2)
+			s.beating()
+			r := newHandRig(t, s, "", obedient)
+			trainer := filepath.Join(r.mark, "trainer")
+			if err := tc.is(trainer); err != nil {
+				t.Fatal(err)
+			}
+			r.cfg.Train = &Command{Argv: []string{trainer}}
+			done := r.run(context.Background())
+			r.until("the answering process said it started", func() bool { return strings.Contains(r.out.String(), "answer: started\n") })
+			r.until("the training to be tried again", func() bool {
+				return strings.Count(r.log.String(), "a process of the model failed: it is started again after a pause") >= 2
+			})
+			s.end <- ran{res: sentinel.Result{Outcome: sentinel.OutcomeStopped}}
+			rep := <-done
+			for _, e := range exitsOf(rep, Train) {
+				if !strings.HasPrefix(e.How, "did not start: ") || !strings.HasSuffix(e.How, tc.how) || e.Code != -1 {
+					t.Fatalf("the training: %+v", e)
+				}
+			}
+			if answer := exitsOf(rep, Answer); len(answer) != 1 || answer[0].How != "stopped when asked" {
+				t.Fatalf("the answering process: %+v", answer)
+			}
+		})
 	}
 }
 
@@ -582,7 +632,7 @@ func TestHand_AProcessThatEndedBeforeTheStopIsNotSaidToBeAsked(t *testing.T) {
 	s := newSentinel(t, 2)
 	s.beating()
 	r := newHandRig(t, s, finishing, "")
-	r.cfg.Every, r.cfg.Deaf = time.Second, 5*time.Second
+	r.cfg.Every, r.cfg.Deaf = time.Second, 8*time.Second
 	done := r.run(context.Background())
 	r.until("the training finished", func() bool { return strings.Contains(r.out.String(), "train: finished\n") })
 	// Its last line is passed on before it has ended: the test waits for
@@ -613,7 +663,7 @@ func TestHand_ItsConfigIsHeldToWhatItNeeds(t *testing.T) {
 		"no deafness":      {func(c *Config) { c.Deaf = 0 }, "only the pause may be zero"},
 		"no look":          {func(c *Config) { c.Every = 0 }, "only the pause may be zero"},
 		"a negative pause": {func(c *Config) { c.Pause = -time.Second }, "only the pause may be zero"},
-		"looks too seldom": {func(c *Config) { c.Every = c.Deaf }, "it would not see the silence in time"},
+		"looks too seldom": {func(c *Config) { c.Every = c.Deaf/8 + 1 }, "it looks eight times in that at the least"},
 		"no clock":         {func(c *Config) { c.Clock = nil }, "a clock and a log are required"},
 		"no log":           {func(c *Config) { c.Log = nil }, "a clock and a log are required"},
 	} {
@@ -622,5 +672,10 @@ func TestHand_ItsConfigIsHeldToWhatItNeeds(t *testing.T) {
 		if _, err := Run(context.Background(), r.cfg); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+	r := newHandRig(t, s, obedient, obedient)
+	r.cfg.Every = r.cfg.Deaf / 8
+	if err := r.cfg.check(); err != nil {
+		t.Errorf("a hand that looks eight times in the timeout: %v", err)
 	}
 }

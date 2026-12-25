@@ -1471,6 +1471,17 @@ given release can still open.
   at the sentinel when an answer brings it, and in its outbox after: it
   used to wait for the disk, and a list that could not be written was not
   taken.
+- **A server's model ends with the daemon that runs it**
+  (`internal/bootstrap/hand`; ADR 0045, decision 1). When the daemon of
+  a fleet's server was killed, crashed or stood still, nothing stopped
+  the processes of its model: the model answered on with no sentinel,
+  and after the heartbeat timeout the custodians moved it to another
+  server beside it. Each command of the model now runs under a guard, a
+  process of the daemon's own program between the two, which kills the
+  command and whatever it started once the daemon is gone, or has not
+  looked for half of the heartbeat timeout. On Linux a stop now also
+  reaches the processes that left the command's group, as the workers of
+  a training launcher do: they used to run on.
 
 ## [0.15.0] — 2026-11-29
 
