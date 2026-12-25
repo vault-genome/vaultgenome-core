@@ -40,7 +40,13 @@ func shows(t *testing.T, script string) (home string, asked func(path string) in
 	home = filepath.Join(t.TempDir(), "home")
 	require.NoError(t, os.Mkdir(home, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(home, "running.url"), []byte(program.URL+"/#t=it"), 0o600))
-	t.Cleanup(func() { kills(windowOf(home)) })
+	t.Cleanup(func() {
+		window := windowOf(home)
+		kills(window)
+		for _, of := range engine { // the next window would share what is left of it
+			require.Eventually(t, func() bool { return len(of(window)) == 0 }, time.Minute, 100*time.Millisecond)
+		}
+	})
 	runs(t, app, home)
 	asked = func(path string) int {
 		mu.Lock()
