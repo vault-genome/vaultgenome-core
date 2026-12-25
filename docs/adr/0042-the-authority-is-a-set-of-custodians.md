@@ -1036,7 +1036,10 @@ published work this record names where it uses it.
    — how the set came to be. It holds the lineage it is given to the
    policy as anybody does (decision 9), holds the set it ends in to the
    set it is asked into, and keeps it where a restart finds it; then it
-   answers. It gives the lineage in its turn, to whoever asks: what it
+   answers. The place it is asked into is of the policy it was asked
+   under: the operator's next policy names the set in force, and a machine
+   which that policy names in its reserve again is in no place until a
+   re-dealing under it asks it in. It gives the lineage in its turn, to whoever asks: what it
    was shown of the re-dealings before it came in, and after them the
    re-dealings that stand for it, each as it keeps it. And a re-dealing
    is to a later machine of the reserve than the replacement that made
@@ -2009,7 +2012,11 @@ published work this record names where it uses it.
     shares by what the copy shows them to open, of a key whose run there
     the copy shows whole; the guess of the last generation before a copy
     begins is for a key nothing says anything of. So the key of such a
-    generation's old share goes with its new ones, on one word. A chain
+    generation's old share goes with its new ones, on one word. It counts
+    so over every chain before the policy whose records the custodian
+    keeps, at each count anew: a machine that came into its place under a
+    later policy than a chain's tends that chain in no place, and holds of
+    it what a re-dealing gave it, which goes by the same count. A chain
     before that the failover of its own policy closed ends where that
     failover left it, by the custodian's record of that continuation, as
     the chain of the policy in force does once its failover is carried
@@ -2052,6 +2059,17 @@ published work this record names where it uses it.
     the dealers were asked one after another, with no deadline, between
     the keeper's passes, and a dealer that answered nothing held them up
     for good.
+
+    Under a policy that names a fleet the chains before it are those of
+    the ring's turns before the one it takes the ring up in (ADR 0044,
+    decision 2). They are kept, tended, given and taken in the same way,
+    each named by its sentinel, the policy the ring began under and the
+    turn; a record or a heartbeat of one is held besides to be of that turn
+    of the ring, and a policy of it to be of the same ring. A custodian
+    keeps no keeper for the chain of a turn it holds nothing of. No
+    standby's word is asked for: the keeper of the turn the ring is in
+    counts and destroys, by what the fleet holds whole (ADR 0044, decision
+    8).
 
     A custodian that released nothing of the generation restored follows
     the others. Its share did not open, or it refused the generation and

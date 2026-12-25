@@ -25,18 +25,21 @@ a custodian that answers (seven), the shares made anew (ten), a sub-share that d
 (five) and the shares made anew under the operator's next policy (three) — and the ring of
 ADR 0044 and ADR 0045: choosing a server and going on in one turn (eight models), a share
 released twice (four), the copies (three), the ring under the operator's stop (four), a later
-turn and the operator's next policy (six) and the lease (six): one hundred and fifty models,
-998 recorded verdicts (`results/proverif-20261212T214701Z.txt`; the runs of
+turn and the operator's next policy (nine), the lease (six) and a replacement the ring goes on
+with (seven): one hundred and sixty models, 1035 recorded verdicts
+(`results/proverif-20261225T111010Z.txt`; the runs of
 2026-10-22 over the first three parts, which claim C45 names, of 2026-11-18 14:55Z, 17:55Z and
 19:39Z over the first four, five and six, of 2026-11-19 14:12Z over the seven, 15:17Z with the
 word under the next policy and 17:57Z with the life of a decision and the step back, of
 2026-11-20 04:44Z with the sentinel's last word, 06:11Z with the custodian that follows, 11:48Z
 with the replacement, its acceptances then in an order, 13:35Z with an answer that a custodian is
 there still held to the asker's own policy and 15:05Z with that answer held under whatever policy
-it names, and of 2026-11-22 13:23Z with the shares made anew under the operator's next policy
-and 16:03Z with the operator's removal of a custodian that answers, are kept beside it, and
-their 185, 265, 305, 330, 385, 397, 438, 474, 546, 724, 724, 724, 733 and 782 verdicts are in
-the new run line for line).
+it names, of 2026-11-22 13:23Z with the shares made anew under the operator's next policy
+and 16:03Z with the operator's removal of a custodian that answers, of 2026-12-12 21:47Z with
+the ring and of 2026-12-18 22:29Z with the replacement it goes on with, are kept beside it, and
+their 185, 265, 305, 330, 385, 397, 438, 474, 546, 724, 724, 724, 733, 782, 998 and 1026
+verdicts are in the new run line for line, but for the 18 of a later turn and the operator's
+next policy, which is modelled as the ring goes on under it since 2026-12-25).
 
 ## The key release: what is modelled, and where it is in the code
 
@@ -1229,16 +1232,17 @@ binaries holds it (`TestLiveCustody_UnderTheNextPolicyAReplacementDealsTheChainB
 
 ## The ring: what is modelled, and where it is in ADR 0044 and ADR 0045
 
-Part nine. These thirty-eight models were written before the code they describe (ADR 0044 and
-ADR 0045, proposed); the right column names the decision each line models. The operator's policy
-names a fleet — in the models three servers, A, B and C, each by its chip and by a sentinel key
-of its own — and three custodians hold the genome key in shares, two of which give it (part
-four). Seven families, each with a template of its own: choosing a server and going on, in one
-turn (`ring-base` and the seven beside it); a share released twice (`ring-second-release`,
-`ring-give-up-`); the copies (`ring-copy`); the ring under the operator's stop (`ring-stop`); a
-later turn, and the operator's next policy (`ring-second-turn`, `ring-turn-`, `ring-next-policy`
-and the two beside them); the lease, with a turn that moved (`ring-lease`, `ring-old-primary`);
-and a replacement the ring goes on with (`ring-redeal`).
+Part nine. These forty-one models are of what ADR 0044 and ADR 0045 (proposed) decide: thirty-six
+were written before the code, and the five of the operator's next policy beside it; the right
+column names the decision each line models. The operator's policy names a fleet — in the models
+three servers, A, B and C, each by its chip and by a sentinel key of its own — and three
+custodians hold the genome key in shares, two of which give it (part four). Seven families, each
+with a template of its own: choosing a server and going on, in one turn (`ring-base` and the
+seven beside it); a share released twice (`ring-second-release`, `ring-give-up-`); the copies
+(`ring-copy`); the ring under the operator's stop (`ring-stop`); a later turn, and the operator's
+next policy (`ring-second-turn`, `ring-turn-`, `ring-next-policy` and the two beside them); the
+lease, with a turn that moved (`ring-lease`, `ring-old-primary`); and a replacement the ring goes
+on with (`ring-redeal`).
 
 The tool does not count and does not tell time. That a custodian gives its word to one server a
 turn is given to the tool as a restriction on the traces it considers, and one model takes it
@@ -1446,19 +1450,24 @@ a custodian's say-so, and the custodian that is the attacker's stops the ring wh
 
 | In the model | In ADR 0044 |
 |---|---|
-| What a turn's primary writes unasked — the seal record and the report — names the policy and the turn | decision 2: "Every record carries the turn it belongs to"; "A record of a lower serial, or of a lower turn under the same serial ... is refused" |
-| A custodian is in a turn whose primary stands at a place of the fleet, by its own log, and holds a policy. It decides on a report and a generation under the key and the chip of that primary, for that policy and that turn (`DecidedBy`) | decision 2: "The sentinel key in force in a turn is its primary's"; decision 5: a trigger is "under the sentinel key of the turn's primary"; decision 6 |
-| The moment is after the ring's first turn, which was on A, and is one of three: the turn after it, on B, with A in the attacker's hands — its seed, and its chip's quotes at the fleet's measurement; a later turn that is on A again, with what A wrote in the first turn on the wire; the operator's next policy, which names B, C and D, with A in the attacker's hands | decision 6: "The server that was the primary is lost or has halted ... and may be chosen in a later turn"; ADR 0012: the primary is what is attacked |
+| What a turn's primary writes unasked — the seal record and the report — names the policy it stands under and the turn | decision 2: "Every record carries the turn it belongs to" |
+| A policy names the policy the ring began under; what is written in a turn is of the ring when it names one of the two (`ofring`) | decision 1: `fleet.goes_on`; decision 2: "The policies are the one in force and the one the ring began under, each by its digest, and those of a serial between the two" |
+| A custodian is in a turn whose primary stands at a place of the fleet, by its own log, and holds a policy. It decides on a report and a generation under the key and the chip of that primary, for that turn of the ring (`DecidedBy`) | decision 2: "The sentinel key in force in a turn is its primary's"; decision 5: a trigger is "under the sentinel key of the turn's primary"; decision 6 |
+| The moment is after the ring's first turn, which was on A, and is one of four: the turn after it, on B, with A in the attacker's hands — its seed, and its chip's quotes at the fleet's measurement; a later turn that is on A again, with what A wrote in the first turn on the wire; the operator's next policy, which goes on with the ring in its second turn, on B, and names B, C and D, with A in the attacker's hands, and with what B wrote on the wire in a turn of that number of another ring, before this one; the next policy that goes on with it in its third turn, on A again | decision 6: "The server that was the primary is lost or has halted ... and may be chosen in a later turn"; decision 2, "The operator's next policy"; ADR 0012: the primary is what is attacked |
+| Under the policy that takes A out B's sentinel has written what it wrote under the policy before | decision 2: "A custodian started under it counts the heartbeats the primary's sentinel says under the policy before, until that sentinel is started under the next too" |
 
 Abstractions. The model ends at the decision: what follows it is the first family's, where
 everything a custodian or a server takes answers a number or a decision of the turn. How a
 custodian comes to be in a turn — the continuation it records, and the words beside it — is part
-seven's, and is given here. That one turn or serial is later than another is not modelled: a
-custodian holds one turn and one policy.
+seven's, and is given here; so is the turn a policy takes the ring up in, which a custodian holds
+to its own log. That one turn or serial is later than another is not modelled: a custodian holds
+one turn and one policy, and the policies between the ring's first and the one in force are the
+code's. The events name the turn as it is in the ring's life; the number a policy gives it is
+another in one model alone.
 
 | | Query | Reads |
 |---|---|---|
-| **F2** | `DecidedBy(i, ser, t, x, g) ⇒ SentinelReported(ser, t, x, g) ∧ PrimaryOf(ser, t, x)` | a custodian decides only on a report that the primary of that turn, under that policy, wrote on its chip for that turn |
+| **F2** | `DecidedBy(i, ser, t, x, g) ⇒ SentinelReported(t, x, g) ∧ PrimaryOf(t, x)` | a custodian decides only on a report that the primary of that turn of the ring wrote on its chip in that turn |
 | **PF** | `DecidedBy(i, ser, t, x, g) ⇒ InForce(ser)` | a custodian decides only under the policy in force |
 | **L** | `DecidedBy(i, ser, t, x, g)` unreachable — expected false | a custodian decides, so the other verdicts are not true of an empty model |
 
@@ -1468,16 +1477,24 @@ custodian holds one turn and one policy.
 | `ring-old-primary-reports.pv` | the same, and a custodian holds every report to the server the ring started on (the alternative this part refuses) | **false** | true | false |
 | `ring-turn-again.pv` | a later turn whose primary is A again | true | true | false |
 | `ring-turn-replayed.pv` | the same, and what the primary writes names no turn (the alternative this part refuses) | **false** | true | false |
-| `ring-next-policy.pv` | the operator's next policy takes A out, and A is the attacker's | true | true | false |
+| `ring-next-policy.pv` | the operator's next policy goes on with the ring, on B, and takes A out, and A is the attacker's | true | true | false |
 | `ring-policy-rolled-back.pv` | the same, and a custodian takes any policy the operator signed (the alternative this part refuses) | **false** | **false** | false |
+| `ring-next-policy-another-ring.pv` | the same, and a custodian counts what the primary wrote by the turn it names, whatever policy it names (the alternative this part refuses) | **false** | true | false |
+| `ring-next-policy-again.pv` | the operator's next policy goes on with the ring in its third turn, on A again | true | true | false |
+| `ring-next-policy-turns-anew.pv` | the same, and the policy numbers its turns anew (the alternative this part refuses) | **false** | true | false |
 
 What the rows show. In the second turn a custodian moves on B's report and on nothing A says,
 with A wholly the attacker's (first row). Hold reports to the server the ring started on, and A
 triggers a move in a turn that is not its own (second row). When the ring comes round to A, what
 A wrote in its first turn is no report of the later one (third row) — unless what a primary
 writes names no turn (fourth). Under the operator's next policy, which takes A out, A's reports
-move nobody (fifth row); a custodian that takes any policy the operator ever signed is taken
-back to the one that names A (sixth).
+move nobody, and a custodian decides on what B sealed under the policy before (fifth row); a
+custodian that takes any policy the operator ever signed is taken back to the one that names A
+(sixth). What B wrote in another ring is no report of this one (fifth), and would be one if the
+turn alone were looked at (seventh). When the next policy finds the ring on A again, what A wrote
+in its first turn counts for nothing (eighth), because the policy goes on with the ring's own
+numbers: one that numbered its turns anew would have two turns of one number, and the report of
+the ring's first turn would move the genome in its third (ninth).
 
 ### The lease, and a turn that moved
 

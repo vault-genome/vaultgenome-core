@@ -5,7 +5,7 @@
 - **Deciders:** Serhii Nikolaichuk, Rodion Sorokin
 - **Extends:** ADR 0012 (the sentinel and the failover policy), ADR 0017 (the chip's word over every record), ADR 0039 (the console), ADR 0041 (a standby goes on by itself), ADR 0042 (the authority is a set of custodians), ADR 0043 (the sentinel's arming)
 - **Supersedes, for a policy that names a fleet:** ADR 0012's rule "one policy serial performs at most one failover" and its property "no autonomous hop"; ADR 0041's "a trigger on the standby after the failover is declined"; ADR 0042's rule that a custodian destroys old shares on the word of the one standby
-- **Amends:** the failover policy (`vault-genome/failover-policy/v5`: `fleet`); the sentinel's seal record (`vault-genome/seal-record/v3`), heartbeat (`vault-genome/heartbeat/v4`) and compromise report (`vault-genome/compromise/v3`), the custodian's word (`vault-genome/custody-word/v2`), the key-release token (`key_release_token` schema 4), the restore receipt (`vault-genome/restore-receipt/v3`) and the payloads of `FAILOVER_DECIDED`, `KEY_RELEASE_AUTHORIZED`, `FAILOVER_NOT_COMPLETED`, `CHAIN_CONTINUED`, `KEY_SHARE_HELD` and `CUSTODY_FAULT` (a `turn` in each); two new documents, the fleet server's statement (`vault-genome/fleet-statement/v1`) and the custodian's board (`vault-genome/fleet-board/v1`)
+- **Amends:** the failover policy (`vault-genome/failover-policy/v5`: `fleet`, with `fleet.goes_on` where it goes on with a ring); the sentinel's seal record (`vault-genome/seal-record/v3`), heartbeat (`vault-genome/heartbeat/v4`) and compromise report (`vault-genome/compromise/v3`), the custodian's word (`vault-genome/custody-word/v2`), the key-release token (`key_release_token` schema 4), the restore receipt (`vault-genome/restore-receipt/v3`) and the payloads of `FAILOVER_DECIDED`, `KEY_RELEASE_AUTHORIZED`, `FAILOVER_NOT_COMPLETED`, `CHAIN_CONTINUED`, `KEY_SHARE_HELD` and `CUSTODY_FAULT` (a `turn` in each; in `FAILOVER_DECIDED` until when a move stands open, `open_until`); two new documents, the fleet server's statement (`vault-genome/fleet-statement/v1`) and the custodian's board (`vault-genome/fleet-board/v1`)
 
 ## Context
 
@@ -48,7 +48,11 @@ A policy of schema v5 carries `fleet` where earlier schemas carry
   - The `sentinel` is the key, with its suite, measurements and arming,
     of that server's own sentinel: made and sealed on that server before
     the policy is signed, as a standby's is today.
-- `primary`: the index of the server the ring starts on.
+- `primary`: the index of the server the ring is on when the policy takes
+  it up.
+- `goes_on`, where the policy goes on with the ring of the policy before it
+  (decision 2): the serial and the digest of the policy that ring began
+  under, and the turn it is in. A policy without it begins a ring.
 - `rule`: how to choose (decision 4) and the lease (ADR 0045).
 
 A fleet server is verified by its entry, and by nothing else. Whoever
@@ -78,9 +82,11 @@ still performs one failover.
 ### 2. A turn
 
 The ring's state is a turn, counted from 0, and the server that is the
-primary in it. In turn 0 it is `fleet.primary`. A move makes the next
-turn, with the destination as its primary. The sentinel key in force in a
-turn is its primary's.
+primary in it. In the turn a policy takes the ring up in it is
+`fleet.primary`. A move makes the next turn, with the destination as its
+primary. The sentinel key in force in a turn is its primary's. A turn's
+number is used once in a ring's life, whatever policies the operator signs
+for it meanwhile (below, "The operator's next policy").
 
 Every record carries the turn it belongs to: the sentinel's seal records,
 its heartbeat and its compromise report, the custodian's word, a decision,
@@ -97,16 +103,15 @@ the generation restored on its server, in an outbox of its own — also
 when the ring comes back to a server it was on before. Its heartbeats are
 numbered from the start there, and whoever counts heartbeats counts those
 of its own turn. A custodian's word names the turn it is given in, and a
-sentinel takes a word of its turn only. In every turn the sentinel seals
-its first generation only once it holds the words of as many custodians
-as give a key back: it holds none when the turn begins, and what it
-sealed at once would go to the custodians' escrow keys of the policy,
-which they may have destroyed in a turn before. A custodian whose word is
-still missing then is waited for before that seal, for the same reason: it
-gives its word once it has confirmed the restore, and each does so at its
-own pace. It holds the seal up by a quarter of the lease and no longer.
-Under the operator's next policy the ring begins again at turn 0, on the
-server the sentinel is on.
+sentinel takes a word of its turn only, under its own policy. In every
+turn the sentinel seals its first generation only once it holds the words
+of as many custodians as give a key back: it holds none when the turn
+begins, and what it sealed at once would go to the custodians' escrow keys
+of the policy, which they may have destroyed in a turn before. A custodian
+whose word is still missing then is waited for before that seal, for the
+same reason: it gives its word once it has confirmed the restore, and each
+does so at its own pace. It holds the seal up by a quarter of the lease
+and no longer.
 
 The first generation of a later turn is what was restored, sealed as soon
 as the sentinel goes on: the content of the generation the turn goes on
@@ -135,31 +140,29 @@ as many custodians as give a key back. From then the turn is spent. A
 decision stays open until then, and takes no other beside it: one that
 ran out its life before the move was done — with no restore confirmed, or
 with a restore confirmed on a server that did not go on — is closed as
-not completed, and the turn is still to be moved. A record of a lower
-serial, or of a lower turn under the same serial, than one a machine has
-acted under is refused.
+not completed, and the turn is still to be moved. A machine that acted
+under a policy refuses one of a lower serial, and acts on no record of a
+turn before the one it is in.
 
 A custodian reads the ring's state from its own log, and from nothing
 else. Each decision, each decision closed and each continuation it
 records names its turn; a decision names the server its move goes to, and
 a continuation the server the genome went to. The continuations on the
-log, in their order, are the moves of turn 0, 1, 2 and so on, each from
-the primary of its turn to another server of the fleet, and the turn the
+log under a policy, in their order, are the moves of the turn that policy
+took the ring up in and of those after it, one by one, each from the
+primary of its turn to another server of the fleet, and the turn the
 custodian is in is the one after the last. A log whose records do not
 hold together so is refused.
 
 A custodian watches the primary of the turn it is in, and counts what
 that server's sentinel says in that turn and nothing it said in another.
-In turn 0 of a policy it also counts what the sentinel says in the turn
-it was in under the policy before, as the custodian's own log has that
-turn: the sentinel speaks under the policy before until it is started
-under the new one, and the custodians are given the new policy one after
-another.
 
 A custodian keeps its shares by the turn. The chain of a turn is its
 primary's sentinel's in that turn: what that sentinel says and seals
-under this policy in that turn, and nothing its key signed in another
-turn, under another policy of the serial, or under no turn. The
+in that turn under the policies the ring has gone round under, and nothing
+its key signed in another turn, under a policy that is none of those, or
+under no turn. The policies are the one in force and the one the ring began
+under, each by its digest, and those of a serial between the two. The
 custodian's record of a share it took, and of a fault it found, names the
 turn with the sentinel, so what it holds of a server's sentinel in one
 turn it does not hold in another. Its keeper is of a turn by the
@@ -174,8 +177,9 @@ server's sentinel seals under, and it is given for as long as the
 decision stands open. A keeper whose turn is over gives no word. The word
 of a turn offers a key the keeper of that turn made, so that no key of a
 custodian's is offered in two turns. The custodian's own copy of the
-chains it tends keeps the chain of each turn in a place of its own, with
-the policy whose ring the turn is of.
+chains it tends keeps the chain of each turn in a place of its own — named
+by the sentinel, the policy the ring began under and the turn —, with each
+policy the chain was tended under.
 
 A custodian carries out the move of the turn its log has the ring in, and
 no other. It releases its share under the decision that is open on its
@@ -196,6 +200,81 @@ fewer words is no move, and nobody records or follows it. A server that
 restored and did not go on within the decision's life has not taken the
 turn: the decision is closed, the server is given no word more, and the
 custodian decides again on the alarm that stands.
+
+**The operator's next policy.** A fleet is changed by a signature: a
+server taken in or out, a new image, another rule, a policy whose time
+runs out. The next policy goes on with the ring in the turn it is in
+(`goes_on`), and names the server it is on as its primary. The machines
+are started under it one after another, or all together under the
+operator's stop.
+
+Nothing is sealed, dealt or copied anew for that. The chain of a turn is
+one chain under every policy the turn stood under. The sentinel, started
+under the next policy, goes on in the outbox it has: the next generation,
+its parent the last, the heartbeats numbered on. What a custodian holds of
+the chain it holds as before, and a move under the next policy releases
+what was sealed under the one before. So a primary lost in the middle of
+the change loses nothing: once as many custodians as give a key back, and
+a server that stands by, are under the next policy, the genome moves from
+what was sealed last. A custodian started under it counts the heartbeats
+the primary's sentinel says under the policy before, until that sentinel
+is started under the next too; and a server started under it takes the
+generations that sentinel seals meanwhile. They ask the primary's server
+for them as before, by their keys, which are the same under every policy
+(decision 7). So the operator takes the time it takes: a primary at work
+is not taken for one that is gone because the machines around it went over
+first. The sentinel takes the words of its own policy only, and on those it
+holds it goes on for the lease (ADR 0045): once fewer custodians than give
+a key back are left under its policy, the primary's server is the next to
+be started. A custodian left under the policy before then hears it no more;
+alone it moves nothing.
+
+Where two servers stand by, and the custodians are one fewer than twice the
+threshold — two of three, three of five —, there is an order in which the
+ring can move by itself at every moment of the change: one of those two
+servers first, then as many custodians as give a key back, at once the
+primary's server, and then the rest, a machine the policy takes in the last.
+On one side of the change or on the other there are always as many
+custodians as give a key back, and a server that stands by with the copies;
+and never on both, for a custodian is under one policy at a time. A move
+made under the policy before takes the ring past the turn the next one
+names: the operator signs another after it.
+
+The operator says which ring, which turn and which server, and each
+machine holds that to what it knows. A custodian holds it to its own log
+before it does anything else. A policy that begins a ring, on a log that
+holds one; that goes on with another ring than the log's, or takes it up in
+a turn the ring has left; or that names another server as the primary of
+the turn it is in, is refused, and leaves nothing. A log that has the ring
+in a turn before is behind — the others moved it without this custodian —,
+and one that has no ring is of a custodian the policy takes in: neither is
+held against the operator. The custodians of a new ring begin with
+directories of their own, and so do those of a deployment that goes over
+from one standby to a fleet, or back. The primary's server refuses to run
+the turn where its outbox holds no generation its sentinel sealed in it:
+the ring is not there. What is refused is mended by another signature.
+
+The primary's sentinel key is one the policy before named: it alone holds
+the chain. So the server the ring is on is not taken out by a signature.
+It is turned off, the ring moves, and the next policy leaves it out.
+
+What a policy before left in the middle binds under the next one. A
+custodian that released its share under a decision of the turn, and was
+started under the next policy before that decision was closed on the
+server's statement or the move was done, is bound by it until its life has
+run out: the record of the decision says until when (`open_until`). It
+declines an alarm until then, and no two servers hold shares of one
+custodian's in one turn, across policies too. A restore such a decision
+came to is closed by the server as any other (ADR 0045, decision 7).
+
+The chains of the turns before the policy are tended closed, each under
+the policy it was last tended under and from the custodian's own copy (ADR
+0042, "Under the operator's next policy the chain before is tended on"):
+their shares are dealt anew with the rest, and go by the count of the
+keeper of the turn the ring is in (decision 8). A custodian replaced under
+the policy before is replaced under the next, which names the set in force
+(decision 9). And what a sentinel reported under a policy before it has
+reported (decision 4).
 
 ### 3. What a fleet server says of itself
 
@@ -219,9 +298,10 @@ the number. It says:
   asks takes a server for the primary only on them: each verifies as its
   custodian's word under the key and the chip the policy pins, to that
   server's sentinel in that turn, each custodian once, and all name the
-  generation the move into the turn restored (in turn 0, none). A
-  statement is read within the bound that many words, at their longest,
-  set; a primary that holds fewer words says nothing.
+  generation the move into the turn restored (in the turn the policy
+  takes the ring up in, none). A statement is read within the bound that
+  many words, at their longest, set; a primary that holds fewer words
+  says nothing.
 
 It is asked by those the policy names and by no one else: a custodian,
 under its signing key, or another server of the fleet, under its
@@ -248,8 +328,8 @@ last statement that verified on the board, where it grows old, and the
 board says what the last question came to. What the board is counted by
 is the custodian's own: the turn and its primary are those of its log;
 the generations, those of its own copy of that primary's outbox, read by
-the rule a keeper reads its chain by; a compromise report, one its log
-shows it decided on, to move or to decline.
+the rule a keeper reads its chain by; the compromise reports, those its
+log and its copies of the ring's chains hold (decision 6).
 
 **Filters.** A server that fails one has the score 0, and the board names
 the filter:
@@ -267,7 +347,10 @@ the filter:
 4. its `place` is not the primary's;
 5. the stop list does not revoke it;
 6. it is not the primary of the turn, and its sentinel has not reported a
-   compromise under this serial;
+   compromise in this ring. A policy signed since takes no report back: it
+   was signed for a reason of its own, or because the one before ran out.
+   The report is of the sentinel by its key, and a server the operator
+   trusts again is named with a new one;
 7. no move of this custodian's went to it and came to nothing by its doing
    (decision 5) less than a decision's life ago, as the custodian's own
    log records it.
@@ -285,8 +368,8 @@ sealed on, each to the weight the rule gives it. The weights add to 100.
 The copy has its whole weight at the newest generation and nothing at
 `lag_seconds` behind; the answer its whole weight at once and nothing at
 `fresh_seconds`, nor where the custodian's clock went back while it came
-and could not time it; what the machine has, nothing at just what is asked and
-the whole weight at twice that and more, averaged over what the rule
+and could not time it; what the machine has, nothing at just what is asked
+and the whole weight at twice that and more, averaged over what the rule
 asks, and the whole weight where it asks nothing. The processor the
 newest generation was sealed on is the one the statement of the turn's
 primary names; a processor that names no model matches none. The parts
@@ -378,7 +461,10 @@ that is not read: the statement is the server's own, under its sentinel
 key as the policy names it, under this policy, said to this custodian,
 and names that custodian's share of the turn under that decision. A
 custodian whom a closed decision binds so declines an alarm, on its
-record, until that life has run out.
+record, until that life has run out. A decision of the turn under a policy
+before the one in force binds by its record alone (decision 2): a
+statement that closed it was held, when the record was made, to the policy
+it was said under.
 
 **A move that comes to nothing on its server.** A restore can fail on the
 server a turn went to and nowhere else: the bundle does not open there,
@@ -472,12 +558,15 @@ away from as one that decided does.
 The server that was the primary is lost or has halted (ADR 0045). When it
 answers again it is a fleet server standing by, and may be chosen in a
 later turn once it passes the filters — which one whose sentinel
-reported a compromise under this serial does not (decision 4): by a
+reported a compromise in the ring does not (decision 4): by a
 custodian's own decision on that report, by one word it followed that
 names it, or by the report itself, as the custodian's own copy of the
-chain of a turn of the ring holds it — under that sentinel's key, armed
-as the policy counts arming, reported on by the chip and the
-measurement the policy pins, and naming that turn. A report the
+chain of a turn of the ring holds it — under that sentinel's key and
+naming that turn. One written under the policy in force is reported on by
+the chip and the measurement that policy pins, and armed as it counts
+arming; one written under a policy before was held to that policy's pins
+when the copy took it (decision 7), and a machine, an image or an arming
+changed since takes it back no more than a signature does. A report the
 sentinel wrote after the genome moved away from it counts so too, as the
 copies carry it, whatever the move was made on.
 
@@ -493,16 +582,20 @@ A file is kept only when the sentinel's record that names it verifies
 under the key of the primary of the turn it was sealed in, and its digest
 is the record's. Copying adds files and removes none.
 
-A server gives a file to one the policy names, at its signed question:
+A server gives a file to one its policy names, at its signed question:
 the chain by the sentinel that sealed it and the turn it sealed it in,
 the file by its name in the outbox, and — for a bundle whose taking
 stopped — the byte to go on from. A custodian's question is under its
-signing key, and a fleet server's under its sentinel's key. A custodian
-is given no bundle. A question is answered within two minutes of the
-time it names, by the server's clock; one asker is given, of a chain, one
-file at a time and the chain's heartbeat beside it, and no more than two
-bundles are given at once unless the server's host says otherwise. A file the server does not hold is answered so,
-and the asker takes it elsewhere.
+signing key, and a fleet server's under its sentinel's key: whose key it
+is, by the server's own policy and the set in force, is who asks. The
+question calls the server by its sentinel. It names no policy, and nobody
+by a number: those change from one policy to the next, and the machines go
+over one after another (decision 2). A custodian is given no bundle. A
+question is answered within two minutes of the time it names, by the
+server's clock; one asker is given, of a chain, one file at a time and the
+chain's heartbeat beside it, and no more than two bundles are given at once
+unless the server's host says otherwise. A file the server does not hold is
+answered so, and the asker takes it elsewhere.
 
 A holder takes, pass after pass, what it lacks of each chain it keeps a
 copy of: the newest heartbeat the chain's sentinel said in the chain's
@@ -518,9 +611,9 @@ words beside the shares of any of its generations say: with the
 generation after the one restored in that turn. What is before stands in
 the chain of the turn before, and a holder asks nobody for it in this
 one. Every record, heartbeat and report it keeps is under that
-sentinel's key, of that turn under this policy, and reported on by the
-chip and the measurement the policy pins for it; every other file by the
-digest a record or the heartbeat names. Which chains a holder keeps is
+sentinel's key, of that turn of the ring (decision 2), and reported on by
+the chip and the measurement the policy pins for it; every other file by
+the digest a record or the heartbeat names. Which chains a holder keeps is
 its host's to say: the chain of a turn is its primary's, as the
 custodians' records of the ring have it. Each chain is taken on passes
 of its own: its heartbeat on one, from the server whose sentinel seals
@@ -550,7 +643,7 @@ regardless is unchanged.
 
 Its board counts what the fleet holds whole, by the filters that are
 about a statement: a server counts that is not the turn's primary, whose
-sentinel reported no compromise under the policy, whose statement the
+sentinel reported no compromise in the ring, whose statement the
 custodian asked no longer than `fresh_seconds` ago, whose newest
 generation held whole is one the custodian's own record names by its key
 and bundle, and that the stop list does not revoke. How far behind a
@@ -564,7 +657,9 @@ primary does not. The custodian keeps what opens that generation and the
 
 The keeper of the turn the ring is in destroys, over the chains of the
 turns before, which the custodian tends closed: a generation's number
-goes on from one turn to the next. It destroys nothing while a decision
+goes on from one turn to the next. A server a move went to can seal and
+be lost before the move is done; once the turn went to another, what it
+sealed goes by the same count. The keeper destroys nothing while a decision
 of that turn is open on its log — the move needs what it restores — or
 while the operator's stop is in force for the ring (ADR 0045). The
 record of a destruction names the turn, and every server counted with
@@ -578,7 +673,12 @@ operator's order, with every generation of every chain the custodians
 that stay hold dealt anew, and no key assembled. The set in force and its
 lineage are the ring's and not a turn's. No policy is signed for a
 replacement (ADR 0042, decision 9), and a move does not take the ring
-back to the set the policy names.
+back to the set the policy names. The operator's next policy names the set
+the replacement left, with the machine that came in, and what the
+replacement dealt is its members' under that policy (ADR 0042, decision
+9). A machine that comes in under the next policy takes the records of the
+ring's turns before it from its dealers, as those of a chain before a
+policy of one standby (ADR 0042, decision 11).
 
 What a re-dealing has a custodian destroy goes as its shares go
 (decision 8): a share it kept, past the policy's count; the key of a
@@ -629,8 +729,9 @@ taken so.
 
 The console shows the fleet from the custodians' boards: each server's
 score and the filter it failed, the primary, the first in the order and
-why, the last move and its reasons, the custodians heard. A fleet policy
-is signed on the person's computer, as the stop list is (ADR 0039).
+why, the last move under the policy and its reasons, the custodians heard.
+A fleet policy is signed on the person's computer, as the stop list is
+(ADR 0039).
 
 ## What it rests on
 
@@ -663,9 +764,15 @@ is signed on the person's computer, as the stop list is (ADR 0039).
 - Every server that passes a custodian's filters is the operator's own:
   which of them is taken changes how fresh and how fast the model comes
   back, and not who holds it.
+- Right after a move the first generation of the new turn is on its way
+  from the new primary to the other servers. Until one of them holds it
+  whole, none passes the filter of the copy: an alarm is declined and
+  waited out, and the model stands until the new primary is back. Nothing
+  is destroyed meanwhile (decision 8).
 
-Two custodians lost at once, links cut between clouds, a fleet changed
-while the ring runs and larger models are stage 5 of the plan.
+Two servers lost one right after the other, two custodians lost at once,
+links cut between clouds, a policy changed with no custodian started again
+and larger models are stage 5 of the plan.
 
 ## Consequences
 

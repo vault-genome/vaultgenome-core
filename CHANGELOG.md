@@ -1126,6 +1126,25 @@ given release can still open.
   after the others: on four processors of one machine its 440 tests take
   552 s, where they took 770 s one after another. `UNIT_TIMEOUT` is 45
   minutes, under the 75 of the job that runs the tests.
+- **Decided anew: the operator's next policy goes on with the ring**
+  (ADR 0044, decision 2, and with it 4 to 9; ADR 0042, decisions 8 and
+  11; ADR 0045, decision 1; `formal/`). The ring was to begin again at turn
+  0 under the next policy, on a chain of its own from generation 0; the
+  entries of this release that say so say how it was until here. A policy
+  stands thirty days unless the operator says otherwise, so every fleet
+  comes to that day, and in it the loss of the primary lost the model to
+  the fleet: from the start of the second custodian under the new policy
+  until the first generation sealed under it was held and whole on other
+  servers. The next policy names the ring it goes on with now, and the turn
+  that ring is in. A turn's number is used once in a ring's life, and a
+  turn has one chain under every policy it stands under: nothing is sealed,
+  dealt or copied anew for a signature. The machines go over one after
+  another while the model works, a question for a file of a copy calls them
+  by their keys, which no policy changes (decision 7), and in the order the
+  decision gives the ring can move by itself at every moment of the change.
+  Part nine of the formal models has the later turn and the next policy so,
+  in nine models where there were six: the set is 160 models and 1035
+  verdicts.
 
 ### Fixed
 

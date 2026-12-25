@@ -38,8 +38,10 @@ command lines are the operator's, as they are today.
   restore (ADR 0044, decision 5).
 - When the sentinel stops, exits or cannot be heard, it stops training and
   answering: asked first, killed after a grace.
-- On the server the ring starts on it runs the same three from the model
-  as it was provisioned.
+- On the server the policy takes the ring up on it runs the same three
+  from the model as it stands there: as it was provisioned, where the
+  policy begins the ring, and as the ring left it, where the policy goes
+  on with one (ADR 0044, decision 2).
 - Each command runs under a guard of its own: the daemon's program, run
   once more, which starts the command and ends once nothing that the
   command started is left. The workers that a launcher puts in sessions of
@@ -305,7 +307,6 @@ fleet servers' statements, each naming the stop its sentinel holds.
 
 After ADR 0044's steps for the policy, the turns and the choice: the hand
 in `acp-bootstrap`; the heartbeat's number and the word's three fields;
-the sentinel's stop, lift,
-lease and turn; the custodians' record of a trigger under a stop; the
-kit's modes `stop`, `cut` and `lift`. The status becomes Accepted with the
-record on hardware.
+the sentinel's stop, lift, lease and turn; the custodians' record of a
+trigger under a stop; the kit's modes `stop`, `cut` and `lift`. The status
+becomes Accepted with the record on hardware.

@@ -5493,13 +5493,20 @@ VARIANTS_RG4 = {
 #
 # One moment, after the ring's first turn, which was on A; a custodian decides, and the model
 # ends at its decision: what follows a decision is the first family's. The moment is one of
-# three: the turn after the first, on B, with A — what was attacked — in the attacker's hands;
+# four: the turn after the first, on B, with A — what was attacked — in the attacker's hands;
 # a later turn that is on A again, with what A wrote in the first turn on the wire; the
-# operator's next policy, which takes A out, with A in the attacker's hands.
+# operator's next policy, which goes on with the ring in its second turn, on B, and takes A
+# out, with A in the attacker's hands; and the next policy that goes on with it in a third
+# turn, on A again. Under the next policy the turn's primary has written what it wrote under
+# the policy before: it is started under the next one after the custodians.
+#
+# A turn's number is used once in the ring's life. The events carry the turn as it is in that
+# life, beside the number the policy gives it: they differ in one model, where the operator's
+# next policy numbers its turns anew.
 #
 # Queries:
-#   F2   every decision of a custodian corresponds to a report that the primary of that turn,
-#        under that policy, wrote on its chip for that turn
+#   F2   every decision of a custodian corresponds to a report that the primary of that turn
+#        of the ring wrote on its chip in that turn, under whichever policy of the ring
 #   PF   a custodian decides only under the policy in force
 #   L    a custodian decides (the tool answers "false" to its unreachability)
 
@@ -5516,7 +5523,10 @@ const g1: bitstring.
 const g2: bitstring.
 const zero: bitstring.         (* turns *)
 const next: bitstring.
-const serial1: bitstring.      (* policy serials *)
+const again: bitstring.
+const elsewhere: bitstring.    (* a turn of another ring *)
+const serial0: bitstring.      (* policy serials; serial0's is of another ring *)
+const serial1: bitstring.
 const serial2: bitstring.
 const POLICY: bitstring.
 const SEAL: bitstring.
@@ -5540,6 +5550,11 @@ reduc forall k: bitstring, r: bitstring, i: bitstring; checkshare(share(k, r, i)
 reduc forall c1: bitstring, k1: bitstring, c2: bitstring, k2: bitstring, c3: bitstring, k3: bitstring; entry(first, c1, k1, c2, k2, c3, k3) = (c1, k1);
       forall c1: bitstring, k1: bitstring, c2: bitstring, k2: bitstring, c3: bitstring, k3: bitstring; entry(second, c1, k1, c2, k2, c3, k3) = (c2, k2).
 
+(* A policy of the ring, as the policy in force has them: that policy, or the one it says the
+   ring began under. *)
+reduc forall ser: bitstring, began: bitstring; ofring(ser, began, ser) = ok;
+      forall ser: bitstring, began: bitstring; ofring(ser, began, began) = ok.
+
 free tk: skey [private].       (* the chips' attestation key *)
 free skO: skey [private].      (* the operator's key: the policy *)
 free skA: skey [private].      (* the fleet servers' sentinel keys *)
@@ -5555,18 +5570,19 @@ free bundle1: bitstring.       (* the sealed bundles: ciphertext, public *)
 free bundle2: bitstring.
 
 event InForce(bitstring).
-event PrimaryOf(bitstring, bitstring, bitstring).
-event SentinelReported(bitstring, bitstring, bitstring, bitstring).
+event PrimaryOf(bitstring, bitstring).
+event SentinelReported(bitstring, bitstring, bitstring).
 event DecidedBy(bitstring, bitstring, bitstring, bitstring, bitstring).
 
 query i: bitstring, ser: bitstring, t: bitstring, x: bitstring, g: bitstring;
-  event(DecidedBy(i, ser, t, x, g)) ==> (event(SentinelReported(ser, t, x, g)) && event(PrimaryOf(ser, t, x)));
+  event(DecidedBy(i, ser, t, x, g)) ==> (event(SentinelReported(t, x, g)) && event(PrimaryOf(t, x)));
   event(DecidedBy(i, ser, t, x, g)) ==> event(InForce(ser));
   event(DecidedBy(i, ser, t, x, g)).
 
 (* The sentinel of a turn's primary: one generation sealed in the turn — the key split, the
-   commitment in the record, a share to each custodian — then the compromise report. *)
-let Sentinel(ser: bitstring, t: bitstring, cid: bitstring, skF: skey, g: bitstring, kgx: bitstring, bx: bitstring, parent: bitstring) =
+   commitment in the record, a share to each custodian — then the compromise report. The turn
+   it writes is t; the turn of the ring's life it is, for the events, is life. *)
+let Sentinel(ser: bitstring, t: bitstring, life: bitstring, cid: bitstring, skF: skey, g: bitstring, kgx: bitstring, bx: bitstring, parent: bitstring) =
   new r: bitstring;
   let cm = commit(kgx, r) in
   let e1 = hpke(share(kgx, r, one), pk(skE1), (g, one, cm)) in
@@ -5575,7 +5591,7 @@ let Sentinel(ser: bitstring, t: bitstring, cid: bitstring, skF: skey, g: bitstri
   let rec = (SEAL, ser, t, g, h(bx), cm, e1, e2, e3, parent) in
   out(c, (rec, sign(rec, skF), sign((m_F, cid, h((label_rec, rec))), tk)));
   let cr = {CRBODY} in
-  event SentinelReported(ser, t, cid, g);
+  event SentinelReported(life, cid, g);
   out(c, (cr, sign(cr, skF), sign((m_F, cid, h((label_rec, cr))), tk))).
 {CUSTODIANS}
 (* A that was attacked, in the attacker's hands: its chip quotes at the fleet's measurement, as
@@ -5592,8 +5608,8 @@ let Impostor =
 process
   out(c, pk(tk)); out(c, pk(skO)); out(c, pk(skA)); out(c, pk(skB)); out(c, pk(skC)); out(c, pk(skD));
   out(c, pk(skE1)); out(c, pk(skE2)); out(c, pk(skE3));
-  event PrimaryOf(serial1, zero, cidA);
-  out(c, sign((POLICY, serial1, cidA, pk2b(pk(skA)), cidB, pk2b(pk(skB)), cidC, pk2b(pk(skC))), skO));
+  event PrimaryOf(zero, cidA);
+  out(c, sign((POLICY, serial1, serial1, cidA, pk2b(pk(skA)), cidB, pk2b(pk(skB)), cidC, pk2b(pk(skC))), skO));
 {NOW}
   | !Impostor )
 """
@@ -5601,10 +5617,11 @@ process
 CUSTODIAN_RG5 = """
 (* Custodian {n}, holding a policy, in a turn whose primary stands at a place of the fleet, by
    its own log: the policy, the report and the generation under the key and the chip of that
-   primary, for that policy and that turn, its own share held to the commitment, the decision. *)
-let Custodian{n}(held: bitstring, t: bitstring, prim: bitstring) =
+   primary, for that turn under a policy of the ring, its own share held to the commitment, the
+   decision. *)
+let Custodian{n}(held: bitstring, t: bitstring, life: bitstring, prim: bitstring) =
   in(c, pol: bitstring);
-  let (=POLICY, serial: bitstring, ca: bitstring, pka: bitstring, cb: bitstring, pkb1: bitstring, cc: bitstring, pkc1: bitstring) = checksig(pol, pk(skO)) in
+  let (=POLICY, serial: bitstring, began: bitstring, ca: bitstring, pka: bitstring, cb: bitstring, pkb1: bitstring, cc: bitstring, pkc1: bitstring) = checksig(pol, pk(skO)) in
 {POLICYCHECK}  let (cp: bitstring, pkpb: bitstring) = entry({PRIM}, ca, pka, cb, pkb1, cc, pkc1) in
   let pk2b(pkPrim) = pkpb in
   in(c, (cr: bitstring, scr: bitstring, qcr: bitstring));
@@ -5621,50 +5638,64 @@ let Custodian{n}(held: bitstring, t: bitstring, prim: bitstring) =
   if cq2 = cp then
   if rq2 = h((label_rec, rec)) then
   let (=SEAL, s2: bitstring, t2: bitstring, g: bitstring, bh: bitstring, cm: bitstring, e1: bitstring, e2: bitstring, e3: bitstring, parent: bitstring) = rec in
-  if s2 = serial then
-{TURNCHECK}  if g = glast then
+{RINGCHECK2}{TURNCHECK}  if g = glast then
   let sh = hpke_open(e{n}, skE{n}, (g, {idx}, cm)) in
   if checkshare(sh, cm, {idx}) = ok then
-  event DecidedBy({idx}, serial, t, cp, g).
+  event DecidedBy({idx}, serial, life, cp, g).
 """
 
 CR_TURN_RG5 = ("  let (=CR, sr: bitstring, tr: bitstring, glast: bitstring) = cr in\n"
-              "  if sr = serial then\n"
-              "  if tr = t then")
+              "{RINGCHECK1}  if tr = t then")
 CR_NO_TURN_RG5 = ("  let (=CR, sr: bitstring, glast: bitstring) = cr in\n"
-                 "  if sr = serial then")
+                 "  if ofring(serial, began, sr) = ok then")
 
 
-def custodians_rg5(prim="prim", policycheck="  if serial = held then\n", cr=CR_TURN_RG5, turncheck="  if t2 = t then\n"):
+def custodians_rg5(prim="prim", policycheck="  if serial = held then\n", cr=CR_TURN_RG5, turncheck="  if t2 = t then\n", ofring=True):
+    check = "  if ofring(serial, began, {}) = ok then\n" if ofring else ""
     return "".join(CUSTODIAN_RG5.format(n=n, idx=INDEX_RG[n], PRIM=prim, POLICYCHECK=policycheck,
-                                       CRPARSE=cr, TURNCHECK=turncheck) for n in (1, 2, 3))
+                                       CRPARSE=cr.replace("{RINGCHECK1}", check.format("sr")), RINGCHECK2=check.format("s2"),
+                                       TURNCHECK=turncheck) for n in (1, 2, 3))
 
 
-def custodians_now_rg5(ser, t, place):
-    return "  | " + " | ".join(f"!Custodian{n}({ser}, {t}, {place})" for n in (1, 2, 3))
+def custodians_now_rg5(ser, t, place, life=None):
+    return "  | " + " | ".join(f"!Custodian{n}({ser}, {t}, {life or t}, {place})" for n in (1, 2, 3))
 
 
 # The turn after the first: on B, and A is the attacker's.
 SECOND_TURN_RG5 = "\n".join((
-    "  event InForce(serial1); event PrimaryOf(serial1, next, cidB);",
+    "  event InForce(serial1); event PrimaryOf(next, cidB);",
     "  ( out(c, skA) | !ChipA",
-    "  | Sentinel(serial1, next, cidB, skB, g2, kg2, bundle2, g1)",
+    "  | Sentinel(serial1, next, next, cidB, skB, g2, kg2, bundle2, g1)",
     custodians_now_rg5("serial1", "next", "second")))
 
 # A later turn that is on A again: what A wrote in the first turn is on the wire.
 TURN_AGAIN_RG5 = "\n".join((
-    "  event InForce(serial1); event PrimaryOf(serial1, next, cidA);",
-    "  ( Sentinel(serial1, zero, cidA, skA, g1, kg1, bundle1, g0)",
-    "  | Sentinel(serial1, next, cidA, skA, g2, kg2, bundle2, g1)",
+    "  event InForce(serial1); event PrimaryOf(next, cidA);",
+    "  ( Sentinel(serial1, zero, zero, cidA, skA, g1, kg1, bundle1, g0)",
+    "  | Sentinel(serial1, next, next, cidA, skA, g2, kg2, bundle2, g1)",
     custodians_now_rg5("serial1", "next", "first")))
 
-# The operator's next policy: it takes A out, and A is the attacker's.
+# The operator's next policy: it goes on with the ring in its second turn, on B, and takes A
+# out. A is the attacker's. B's sentinel wrote under the policy before; it was the primary of
+# the turn of that number in another ring too, under a policy before this ring began.
 NEXT_POLICY_RG5 = "\n".join((
-    "  event InForce(serial2); event PrimaryOf(serial2, zero, cidB);",
-    "  out(c, sign((POLICY, serial2, cidB, pk2b(pk(skB)), cidC, pk2b(pk(skC)), cidD, pk2b(pk(skD))), skO));",
+    "  event InForce(serial2); event PrimaryOf(next, cidB);",
+    "  out(c, sign((POLICY, serial2, serial1, cidB, pk2b(pk(skB)), cidC, pk2b(pk(skC)), cidD, pk2b(pk(skD))), skO));",
     "  ( out(c, skA) | !ChipA",
-    "  | Sentinel(serial2, zero, cidB, skB, g2, kg2, bundle2, g1)",
-    custodians_now_rg5("serial2", "zero", "first")))
+    "  | Sentinel(serial0, next, elsewhere, cidB, skB, g1, kg1, bundle1, g0)",
+    "  | Sentinel(serial1, next, next, cidB, skB, g2, kg2, bundle2, g1)",
+    custodians_now_rg5("serial2", "next", "first")))
+
+
+# The operator's next policy, signed while the ring is on A again, in its third turn: what A
+# wrote in the first is on the wire. The policy gives that turn the number t.
+def next_policy_again_rg5(t):
+    return "\n".join((
+        "  event InForce(serial2); event PrimaryOf(next, cidB); event PrimaryOf(again, cidA);",
+        "  out(c, sign((POLICY, serial2, serial1, cidA, pk2b(pk(skA)), cidB, pk2b(pk(skB)), cidC, pk2b(pk(skC))), skO));",
+        "  ( Sentinel(serial1, zero, zero, cidA, skA, g1, kg1, bundle1, g0)",
+        f"  | Sentinel(serial2, {t}, again, cidA, skA, g2, kg2, bundle2, g1)",
+        custodians_now_rg5("serial2", t, "first", life="again")))
 
 BASE_RG5 = dict(
     CUSTODIANS=custodians_rg5(),
@@ -5687,8 +5718,18 @@ VARIANTS_RG5 = {
         CRBODY="(CR, ser, g)",
         NOW=TURN_AGAIN_RG5),
     "ring-next-policy.pv": dict(
-        title="The operator's next policy takes A out, and A is the attacker's: the custodians hold the next policy",
+        title="The operator's next policy goes on with the ring, on B, and takes A out, and A is the attacker's: the custodians hold it, and B wrote under the policy before",
         NOW=NEXT_POLICY_RG5),
+    "ring-next-policy-another-ring.pv": dict(
+        title="The same, and a custodian counts what the primary wrote by the turn it names, whatever policy it names: what B wrote in a turn of that number of another ring is taken",
+        CUSTODIANS=custodians_rg5(ofring=False),
+        NOW=NEXT_POLICY_RG5),
+    "ring-next-policy-again.pv": dict(
+        title="The operator's next policy goes on with the ring in its third turn, on A again",
+        NOW=next_policy_again_rg5("again")),
+    "ring-next-policy-turns-anew.pv": dict(
+        title="The same, and the next policy numbers its turns anew: what A wrote in the ring's first turn is taken for the third's",
+        NOW=next_policy_again_rg5("zero")),
     "ring-policy-rolled-back.pv": dict(
         title="The next policy takes A out, and a custodian takes any policy the operator signed: the policy before it is taken again",
         CUSTODIANS=custodians_rg5(policycheck=""),
