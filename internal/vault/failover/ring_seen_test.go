@@ -214,6 +214,51 @@ func TestSeen_TheMovesOfTheRing(t *testing.T) {
 	}
 }
 
+// Under the operator's next policy a custodian tells of the moves done under
+// it, from the turn and the server the policy takes the ring up in and on. A
+// reader holds what it is told to that: no turn before it, no other primary in
+// it, and no first move from anywhere else.
+func TestSeen_TheMovesBeginWhereThePolicyTakesTheRingUp(t *testing.T) {
+	first, _ := ringPolicy(t)
+	p := nextPolicy(t, first, 3, 2, nil)
+	// round are n moves from turn 3 on: from server 2 to 3, to 1, to 2…
+	round := func(n int) (moves []MoveSeen, primary uint32) {
+		primary = 2
+		for i := range n {
+			to := primary%3 + 1
+			moves, primary = append(moves, MoveSeen{Turn: 3 + uint64(i), From: primary, To: to}), to
+		}
+		return moves, primary
+	}
+	told := func(n int, edit func(*RingSeen)) RingSeen {
+		moves, primary := round(n)
+		s := RingSeen{Turn: 3 + uint64(n), Primary: primary, Moves: moves[max(0, n-MaxMovesSeen):]}
+		if edit != nil {
+			edit(&s)
+		}
+		return s
+	}
+	for name, tc := range map[string]struct {
+		seen RingSeen
+		want string // empty: it holds together
+	}{
+		"as the policy takes it up":              {told(0, nil), ""},
+		"with its first move under way":          {told(0, func(s *RingSeen) { s.Moving = &MoveSeen{Turn: 3, From: 2, To: 1} }), ""},
+		"after a move":                           {told(1, nil), ""},
+		"after as many as are told":              {told(MaxMovesSeen, nil), ""},
+		"after more than are told":               {told(MaxMovesSeen+2, nil), ""},
+		"in the turn before":                     {RingSeen{Turn: 2, Primary: 2}, "a ring told in turn 2; policy serial 8 takes it up in turn 3"},
+		"on another server":                      {told(0, func(s *RingSeen) { s.Primary = 1 }), "policy serial 8 takes the ring up in turn 3 on fleet server 2, and fleet server 1 is told as its primary"},
+		"with moves of the policy before":        {told(0, func(s *RingSeen) { s.Moves = []MoveSeen{{Turn: 2, From: 1, To: 2}} }), "1 moves told in turn 3; a custodian tells of the latest 0"},
+		"with a first move from another server":  {told(1, func(s *RingSeen) { s.Moves[0].From = 1 }), "a move of turn 3 from fleet server 1 to 3, told in turn 4 where one of turn 3 from fleet server 2 is"},
+		"with a first move under way from there": {told(0, func(s *RingSeen) { s.Moving = &MoveSeen{Turn: 3, From: 3, To: 1} }), "a move of turn 3 from fleet server 3 to 1, told in turn 3 where one of turn 3 from fleet server 2 is"},
+	} {
+		if err := tc.seen.movesForm(p); (tc.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), tc.want)) {
+			t.Errorf("a ring told %s: %v; want %q", name, err, tc.want)
+		}
+	}
+}
+
 // After the operator's stop in the middle of a move a custodian tells until
 // when it decides no other: as long as the server it released its share to
 // may hold it. One that released nothing decides again at once.
@@ -262,9 +307,9 @@ func TestSeen_UntilWhenAClosedDecisionBinds(t *testing.T) {
 }
 
 // A heartbeat a custodian tells of is held to the policy the reader has: it
-// is of the sentinel the policy pins for the primary the custodian names,
-// of its turn, under this policy — in turn 0 also of the policy before,
-// which that sentinel speaks under until it is started under this one.
+// is of the sentinel the policy pins for the primary the custodian names, and
+// of its turn, under this policy or under one before it that the ring has gone
+// round under.
 func TestSeen_TheHeartbeatIsHeldToThePolicy(t *testing.T) {
 	p, servers := ringPolicy(t)
 	signed := func(s ringServer, under said) []byte {
@@ -279,15 +324,16 @@ func TestSeen_TheHeartbeatIsHeldToThePolicy(t *testing.T) {
 		return said{named: true, serial: serial, digest: digest, turn: turn}
 	}
 	this, other := fmt.Sprintf("%x", p.Digest()), strings.Repeat("ab", 32)
+	next := nextPolicy(t, p, 3, 2, nil)
 	for name, tc := range map[string]struct {
 		seen RingSeen
 		want string // empty: it is taken
 	}{
 		"of the turn, under this policy":       {RingSeen{Turn: 3, Primary: 2, Heartbeat: signed(servers[1], under(p.Serial, this, turnOf(3)))}, ""},
 		"of turn 0, under this policy":         {RingSeen{Turn: 0, Primary: 1, Heartbeat: signed(servers[0], under(p.Serial, this, turnOf(0)))}, ""},
-		"of turn 0, under the policy before":   {RingSeen{Turn: 0, Primary: 1, Heartbeat: signed(servers[0], under(p.Serial-1, other, turnOf(6)))}, ""},
-		"of turn 0, under one with no fleet":   {RingSeen{Turn: 0, Primary: 1, Heartbeat: signed(servers[0], under(p.Serial-1, other, nil))}, ""},
-		"of turn 0, under no policy it names":  {RingSeen{Turn: 0, Primary: 1, Heartbeat: signed(servers[0], said{})}, ""},
+		"of turn 0, from before the ring":      {RingSeen{Turn: 0, Primary: 1, Heartbeat: signed(servers[0], under(p.Serial-1, other, turnOf(0)))}, "tells of turn 0"},
+		"of no turn, under one with no fleet":  {RingSeen{Turn: 0, Primary: 1, Heartbeat: signed(servers[0], under(p.Serial-1, other, nil))}, "tells of turn 0"},
+		"of no turn, under no policy it names": {RingSeen{Turn: 0, Primary: 1, Heartbeat: signed(servers[0], said{})}, "tells of turn 0"},
 		"of another turn":                      {RingSeen{Turn: 3, Primary: 2, Heartbeat: signed(servers[1], under(p.Serial, this, turnOf(2)))}, "tells of turn 3 under policy serial 7"},
 		"of turn 0, of a turn after":           {RingSeen{Turn: 0, Primary: 1, Heartbeat: signed(servers[0], under(p.Serial, this, turnOf(3)))}, "tells of turn 0"},
 		"of a turn, under the policy before":   {RingSeen{Turn: 3, Primary: 2, Heartbeat: signed(servers[1], under(p.Serial-1, other, turnOf(3)))}, "tells of turn 3"},
@@ -303,6 +349,22 @@ func TestSeen_TheHeartbeatIsHeldToThePolicy(t *testing.T) {
 			t.Errorf("a heartbeat %s: %+v, %v, %v", name, h, ok, err)
 		case tc.want != "" && (err == nil || ok || !strings.Contains(err.Error(), tc.want)):
 			t.Errorf("a heartbeat %s: taken %v, %v; want %q", name, ok, err, tc.want)
+		}
+	}
+	// To a reader under the operator's next policy of the ring: of the turn,
+	// under this policy as under the one before it, until the sentinel is
+	// started under it.
+	for name, tc := range map[string]struct {
+		under said
+		taken bool
+	}{
+		"of the turn, under the policy before":        {under(p.Serial, this, turnOf(3)), true},
+		"of the turn, under this policy":              {under(next.Serial, fmt.Sprintf("%x", next.Digest()), turnOf(3)), true},
+		"of the turn before, under the policy before": {under(p.Serial, this, turnOf(2)), false},
+	} {
+		h, ok, err := RingSeen{Turn: 3, Primary: 2, Heartbeat: signed(servers[1], tc.under)}.Heard(next)
+		if ok != tc.taken || (err == nil) != tc.taken || (ok && h.Seq != 5) {
+			t.Errorf("a heartbeat %s, to a reader under the next policy: %+v, %v, %v", name, h, ok, err)
 		}
 	}
 }

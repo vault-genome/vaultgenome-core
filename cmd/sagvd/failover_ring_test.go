@@ -22,7 +22,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
-	"github.com/vault-genome/vaultgenome-core/internal/genome/copies"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
@@ -141,7 +140,7 @@ func TestFailoverCmd_ACustodianOfTheRingStarts(t *testing.T) {
 		s, ok := pol.FleetServer(c.server)
 		require.True(t, ok)
 		_, id := s.SentinelKey()
-		info, err := os.Stat(filepath.Join(fleet, copies.ChainName(id, sentinel.RingTurn{PolicySerial: pol.Serial, PolicySHA256: hex.EncodeToString(pol.Digest()), Turn: c.turn})))
+		info, err := os.Stat(filepath.Join(fleet, pol.RingChain(c.turn).Name(id)))
 		require.NoError(t, err, "the copy of server %d's chain of turn %d", c.server, c.turn)
 		require.True(t, info.IsDir())
 	}
@@ -152,6 +151,123 @@ func TestFailoverCmd_ACustodianOfTheRingStarts(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rep, &out))
 	require.Equal(t, "stopped", out.Status)
 	require.Equal(t, sid, out.Sentinel)
+}
+
+// The operator's next policy of a ring that goes round is held to this
+// custodian's log before anything else (ADR 0044, decision 2). One that begins
+// a ring anew, or has the ring where this log does not, is refused, with what
+// to sign in its place, and leaves nothing: the custodian is as it was. One
+// that goes on with the ring from where it is starts it.
+func TestFailoverCmd_ACustodianHoldsTheNextPolicyToTheRingOnItsLog(t *testing.T) {
+	f := newFailoverFixture(t)
+	addr := f.asCustodianHost(t)
+	_, first := f.ringPolicy(t, "failover-fleet.json", f.mine(t, 2))
+	sid, err := ringSentinel(first, 1)
+	require.NoError(t, err)
+
+	// By its log it took a share of what server 1's sentinel sealed in turn 0.
+	xcc, err := LoadCrossCloudMaterials(f.cfg, shared_time.NewSystemClock())
+	require.NoError(t, err)
+	took, err := json.Marshal(map[string]any{"policy_serial": first.Serial, "sentinel": sid, "turn": 0, "index": 2, "generation": 0,
+		"key_id": "genome-a-g0-1", "sharing": strings.Repeat("5a", 32), "escrow_key": strings.Repeat("e5", 32), "held_at": time.Now().UTC()})
+	require.NoError(t, err)
+	require.NoError(t, xcc.record(audit_event.KindKeyShareHeld, took))
+	log := len(audittest.Events(t, xcc.AuditChain))
+	require.NoError(t, xcc.Close())
+
+	next := func(edit func(p *failover.Policy)) string {
+		p, fleet := first, *first.Fleet
+		p.Schema, p.Signature, p.Serial, p.Fleet = "", nil, first.Serial+1, &fleet
+		edit(&p)
+		signed, err := failover.Sign(p, f.operator)
+		require.NoError(t, err)
+		raw, err := json.Marshal(signed)
+		require.NoError(t, err)
+		return writeFile(t, f.dir, "failover-fleet-next.json", raw)
+	}
+	for what, tc := range map[string]struct {
+		edit func(p *failover.Policy)
+		want string
+	}{
+		"begins a ring anew": {func(*failover.Policy) {}, "policy serial 6 begins a ring, and this custodian's log holds one: in turn 0 under policy serial 5"},
+		"has the ring on another server": {func(p *failover.Policy) {
+			require.NoError(t, p.GoOn(first, 0))
+			p.Fleet.Primary = 2
+		}, "policy serial 6 has fleet server 2"},
+	} {
+		code, err := runFailoverCmd(context.Background(), []string{"-config", f.cfgPath, "-policy", next(tc.edit)})
+		require.Equal(t, failoverExitFailed, code, what)
+		require.ErrorContains(t, err, tc.want, what)
+	}
+	xcc, err = LoadCrossCloudMaterials(f.cfg, shared_time.NewSystemClock())
+	require.NoError(t, err)
+	require.Len(t, audittest.Events(t, xcc.AuditChain), log, "a policy that was refused is on the custodian's log")
+	require.NoError(t, xcc.Close())
+	require.NoDirExists(t, filepath.Join(f.cfg.CrossCloud.Custody.KeysDir, fleetDir), "a policy that was refused left the places of its copies")
+
+	path := next(func(p *failover.Policy) { require.NoError(t, p.GoOn(first, 0)) })
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := runFailoverCmd(ctx, []string{"-config", f.cfgPath, "-policy", path, "-poll", "100ms"})
+		done <- err
+	}()
+	ask(t, http.DefaultClient, "http://"+addr)
+	cancel()
+	require.NoError(t, <-done)
+	require.DirExists(t, filepath.Join(f.cfg.CrossCloud.Custody.KeysDir, fleetDir, first.RingChain(0).Name(sid)), "the copy of the chain of the turn the ring is in, by the name it has had from the start")
+}
+
+// Under the operator's next policy a custodian of the ring keeps the turns
+// before the one the policy takes it up in (ADR 0044, decision 2): each it holds
+// a share of by a keeper closed beside the one of the turn the ring is in, and
+// one it holds nothing of by none.
+func TestCustodianHost_KeepsTheTurnsBeforeThePolicy(t *testing.T) {
+	f := newFailoverFixture(t)
+	f.asCustodianHost(t)
+	_, first := f.ringPolicy(t, "failover-fleet.json", f.mine(t, 2))
+	next, fleet := first, *first.Fleet
+	next.Schema, next.Signature, next.Serial, next.Fleet = "", nil, first.Serial+1, &fleet
+	require.NoError(t, next.GoOn(first, 2))
+	next.Fleet.Primary = 3
+	next, err := failover.Sign(next, f.operator)
+	require.NoError(t, err)
+
+	// The ring went from server 1 to server 2 and on to server 3 under the
+	// policy before, whose copies this machine kept; it was away in turn 0,
+	// and took a share in each turn after.
+	own, err := failover.OpenChainCopy(filepath.Join(f.cfg.CrossCloud.Custody.KeysDir, chainsDir))
+	require.NoError(t, err)
+	xcc, err := LoadCrossCloudMaterials(f.cfg, shared_time.NewSystemClock())
+	require.NoError(t, err)
+	for turn := range 3 {
+		sid, err := ringSentinel(first, uint32(turn+1))
+		require.NoError(t, err)
+		require.NoError(t, own.KeepPolicy(first.RingChain(uint64(turn)).Name(sid), first))
+		if turn == 0 {
+			continue
+		}
+		took, err := json.Marshal(map[string]any{"policy_serial": first.Serial, "sentinel": sid, "turn": turn, "index": 2, "generation": turn,
+			"key_id": fmt.Sprintf("genome-a-g%d-1", turn), "sharing": strings.Repeat("5a", 32), "escrow_key": strings.Repeat("e5", 32), "held_at": time.Now().UTC()})
+		require.NoError(t, err)
+		require.NoError(t, xcc.record(audit_event.KindKeyShareHeld, took))
+	}
+	require.NoError(t, xcc.Close())
+
+	clock := shared_time.NewSystemClock()
+	mat, err := LoadMaterials(f.cfg, clock)
+	require.NoError(t, err)
+	defer func() { mat.Store.Zeroize(); _ = mat.Close() }()
+	require.NoError(t, mat.holdCrossCloud(f.cfg, clock))
+	keys, err := openCustodianKeys(f.cfg, mat, next)
+	require.NoError(t, err)
+	host, err := startRing(context.Background(), f.cfg, clock, mat, next, keys, false, 100*time.Millisecond, slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+	defer host.Close()
+	tends := host.tendingNow()
+	require.Equal(t, uint64(2), *host.primary.Turn, "the turn the ring is in")
+	require.Len(t, tends.closed, 1, "the keepers beside it")
+	require.True(t, tends.closed[0].HoldsOfItsChain(), "the keeper of turn 1, in which this custodian took a share")
 }
 
 // The chains of the ring a custodian copies are its log's: of each turn

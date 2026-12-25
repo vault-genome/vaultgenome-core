@@ -637,8 +637,8 @@ func TestChainCopy_NamesTheChainOfATurn(t *testing.T) {
 	q := newQuorum(t)
 	s1 := r.servers[0].id()
 	_, primary := q.pol.Sentinel()
-	if got := copyName(s1, &sentinel.RingTurn{PolicySerial: 7, PolicySHA256: hex.EncodeToString(r.pol.Digest()), Turn: 3}); got != s1+"-p7-t3" {
-		t.Fatalf("the chain of turn 3 is named %q", got)
+	if of := r.pol.RingChain(3); copyName(s1, &of) != s1+"-p7-t3" {
+		t.Fatalf("the chain of turn 3 is named %q", copyName(s1, &of))
 	}
 	if got := copyName(primary, nil); got != primary {
 		t.Fatalf("the chain of a sentinel under one standby is named %q", got)

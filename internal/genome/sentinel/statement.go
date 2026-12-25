@@ -191,9 +191,9 @@ func SignStatementQuery(q StatementQuery, pub crypto.SuitePublicKey, sign func(m
 // EncodeStatementQuery is the question as it is sent.
 func EncodeStatementQuery(q StatementQuery) ([]byte, error) { return encode(q) }
 
-// StatementQueryCheck is what a fleet server holds a question to — for
-// its statement, or for a file of a copy it holds (CopyQuery) —: the
-// policy it stands under, itself, and those the policy names.
+// StatementQueryCheck is what a fleet server holds a question for its
+// statement to: the policy it stands under, itself, and those the policy
+// names.
 type StatementQueryCheck struct {
 	PolicySerial uint64
 	PolicySHA256 string
@@ -211,8 +211,7 @@ type StatementQueryCheck struct {
 // is under the server's policy and to this server, and from one the
 // policy names — a custodian in the place the policy gives it, or another
 // server of the fleet — who signs under the key the question names. It
-// returns that key, which the question's signature is then held to. Every
-// question to a fleet server is held so, whatever it asks.
+// returns that key, which the question's signature is then held to.
 func (c StatementQueryCheck) asked(policySerial uint64, policySHA256 string, server uint32, asker Asker, signingKey string) (crypto.SuitePublicKey, error) {
 	switch {
 	case policySerial != c.PolicySerial || policySHA256 != c.PolicySHA256:
@@ -602,6 +601,10 @@ type StatementCheck struct {
 	// each to the statement's sentinel in its turn (wentOn).
 	Words     func(index uint32) (WordCheck, bool)
 	Threshold int
+	// From is the turn the policy takes the ring up in
+	// (CustodyConfig.From): the words of a primary of that turn name no
+	// generation restored, and those of every later turn name one.
+	From uint64
 }
 
 // ParseStatement decodes a fleet server's statement and accepts it only
@@ -650,11 +653,15 @@ func ParseStatement(raw []byte, c StatementCheck) (Statement, tee.Measurement, e
 // custodian of the policy, held to that custodian's keys and TEE, to the
 // statement's sentinel in its turn; each custodian once, and as many as
 // give a key back; and each naming the same generation as the one its
-// chain goes on from — in a turn above 0 the generation the move into it
-// restored, in turn 0 none.
+// chain goes on from — in a turn the ring moved into under the policy, the
+// generation that move restored; in the turn the policy takes the ring up in,
+// none.
 func (c StatementCheck) wentOn(s Statement) error {
-	if c.Words == nil || c.Threshold < 1 {
+	switch {
+	case c.Words == nil || c.Threshold < 1:
 		return errors.New("whoever asked holds a custodian's word to nothing, and takes no server for the primary")
+	case *s.Turn < c.From:
+		return fmt.Errorf("the policy takes the ring up in turn %d", c.From)
 	}
 	held := map[uint32]bool{}
 	var from *RestoredGeneration
@@ -677,8 +684,8 @@ func (c StatementCheck) wentOn(s Statement) error {
 		switch {
 		case held[w.Index]:
 			return fmt.Errorf("custodian %d's word is carried twice", w.Index)
-		case (*s.Turn > 0) != (w.Restored != nil):
-			return fmt.Errorf("custodian %d's word names %s as the generation restored; in a turn above 0 a word names the generation the move restored, and in turn 0 none", w.Index, restoredOf(w.Restored))
+		case (*s.Turn > c.From) != (w.Restored != nil):
+			return fmt.Errorf("custodian %d's word names %s as the generation restored; under a policy that takes the ring up in turn %d a word of a later turn names the generation the move restored, and one of that turn none", w.Index, restoredOf(w.Restored), c.From)
 		case i > 0 && !sameRestored(from, w.Restored):
 			return fmt.Errorf("custodian %d's word names %s as the generation restored, another custodian's %s", w.Index, restoredOf(w.Restored), restoredOf(from))
 		}

@@ -28,14 +28,17 @@ import (
 // restored in the model's directory and runs the sentinel of turn t+1
 // over it, going on from the generation restored; the model's commands
 // once the sentinel holds the words of as many custodians as give a key
-// back. On the server the ring starts on, with no restore, it runs turn 0
-// over the model as provisioned. Started again, it runs the turn it was
+// back. On the server the policy takes the ring up on it runs the turn the
+// policy takes it up in (Config.From): turn 0 of a ring that begins, over the
+// model as provisioned; and, under the operator's next policy, the turn the
+// ring is in, over the model as it is. Started again, it runs the turn it was
 // in, its sentinel going on with the chain it sealed there.
 type Hand struct {
 	// ModelDir is the model's directory: what the sentinel watches, where
 	// the operator's commands train and answer.
 	ModelDir string
-	// Start is the index of the server the ring starts on.
+	// Start is the index of the server the policy takes the ring up on: the
+	// primary of the turn it takes it up in.
 	Start uint32
 	// Sentinel makes the sentinel of a turn, in outbox: going on from
 	// parent, the genome restored, in an outbox it has not sealed in; with
@@ -66,7 +69,7 @@ func (h *Hand) check() error {
 	case h.ModelDir == "" || !filepath.IsAbs(h.ModelDir):
 		return errors.New("fleet: the hand's model directory, an absolute path, required")
 	case h.Start < 1 || h.Sentinel == nil:
-		return errors.New("fleet: the hand's server the ring starts on, and its sentinel, required")
+		return errors.New("fleet: the hand's server the policy takes the ring up on, and its sentinel, required")
 	case h.Train == nil && h.Answer == nil:
 		return errors.New("fleet: the hand's commands — to train, to answer, or both — required")
 	case h.Grace <= 0 || h.Deaf <= 0 || h.Every <= 0 || 8*h.Every > h.Deaf:
@@ -97,7 +100,7 @@ func (r *handRun) running() bool {
 
 // handTry is the hand of a turn as this run of the server tried it: it ran,
 // or it could not be made, for the reason why. key names the restore it
-// goes on from; it is empty for turn 0 on the server the ring starts on.
+// goes on from; it is empty for the turn the policy takes the ring up in.
 type handTry struct {
 	turn uint64
 	key  string
@@ -145,8 +148,9 @@ func (s *Server) lastTry() *handTry {
 }
 
 // tend runs the hand of the turn this server is in, when it is not
-// running: the turn after its latest restore whose gate passed, or turn 0
-// on the server the ring starts on. A turn's hand is tried once in a run
+// running: the turn after its latest restore whose gate passed, or, on the
+// server the policy takes the ring up on, the turn it takes it up in
+// (handTurn). A turn's hand is tried once in a run
 // of the server: one whose sentinel ended, or could not be made, is not
 // tried again — nor its genome copied again — until the server is started
 // again; and where its sentinel sealed nothing, the restore it was to go on
@@ -203,7 +207,10 @@ func (s *Server) tend() error {
 // sentinelOf makes the sentinel of a turn: on the chain its outbox holds,
 // or, before it sealed there, going on from the restore from — the genome
 // restored put in the model's place, and the sentinel dealing to the set of
-// custodians in force as this server held it at that move (lineageInto).
+// custodians in force as this server held it at that move (lineageInto). With
+// no restore it is the sentinel of the turn the policy takes the ring up in:
+// where that ring went round under a policy before, the outbox holds its
+// chain, or the sentinel is not made (sentinel.New), and no model is touched.
 func (s *Server) sentinelOf(turn uint64, from *restorer.RingRestore) (HandSentinel, error) {
 	outbox := s.cfg.ChainDir(s.cfg.Index, turn)
 	var parent *bundle.Identity
@@ -281,21 +288,24 @@ func endOf(rep hand.Report) string {
 }
 
 // handTurn is the turn this server's hand runs: the one after its latest
-// restore whose gate passed — and that restore —, or turn 0 on the server
-// the ring starts on.
+// restore whose gate passed, and that restore; or, on the server the policy
+// takes the ring up on, the turn it takes it up in, with no restore. A restore
+// whose move led to that turn or to one before it is no turn to run: such a
+// turn is over, or it is the one the ring is taken up in, and what the genome
+// restored became since is on the server the policy names.
 func (s *Server) handTurn() (uint64, *restorer.RingRestore, bool, error) {
 	dirs, err := s.turnDirs()
 	if err != nil {
 		return 0, nil, false, err
 	}
-	r, ok, err := restorer.LatestRingRestore(s.cfg.PolicySerial, dirs...)
+	r, ok, err := restorer.LatestRingRestore(s.cfg.ofTheRing, dirs...)
 	switch {
 	case err != nil:
 		return 0, nil, false, fmt.Errorf("fleet: %w", err)
-	case ok:
+	case ok && r.Turn+1 > s.cfg.From:
 		return r.Turn + 1, &r, true, nil
 	case s.cfg.Index == s.cfg.Hand.Start:
-		return 0, nil, true, nil
+		return s.cfg.From, nil, true, nil
 	}
 	return 0, nil, false, nil
 }

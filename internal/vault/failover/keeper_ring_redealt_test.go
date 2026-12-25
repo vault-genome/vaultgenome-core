@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
@@ -132,7 +133,7 @@ func redealtInTurnOne(t *testing.T, fail *error) redealtRing {
 	}
 	r, boards, ks, gen0 := countingRing(t, two)
 	gen1 := r.sealsNext(ks, 1, "weights v2")
-	next, closed, first, restored := r.movesToServerTwo(ks, boards, gen1, two)
+	next, closed, first, restored := r.movesToServerTwo(boards, gen1, two)
 	r.wordsTaken(2, 1, next)
 	writeModel(t, restored, "weights v5, trained on server 2", 1.5, -2)
 	r.sealed(2, 1, 3)
@@ -317,7 +318,6 @@ func TestRingKeeper_AShareKeptOfARedealingGoesByTheFleetsCount(t *testing.T) {
 	// share of generation 2 it keeps.
 	fail = nil
 	again := r.countingKeeper(2, 1, 2, s.boards[2], func(cfg *KeeperConfig) {
-		cfg.Earlier = []string{s.closed[2].Chain()}
 		cfg.Before = s.closed[2].Opens
 		ofARedealing(t, cfg, failing{s.kept, &fail, nil})
 	})
@@ -343,6 +343,30 @@ func TestRingKeeper_AShareKeptOfARedealingGoesByTheFleetsCount(t *testing.T) {
 			!strings.Contains(got.Reason, "servers in two places or more hold generation 3 whole") {
 			t.Fatalf("the record of the share of generation %d in %.4s: %+v, fleet %+v", want.of.Generation, want.redealing, got, got.Fleet)
 		}
+	}
+}
+
+// A share kept of a re-dealing, of a generation this custodian's log says
+// nothing of, goes on no count under a fleet either: of which turn's chain it
+// is, nothing says. One of the same number that the log has of turn 0 goes.
+func TestRingKeeper_CountsNoGenerationItsLogSaysNothingOf(t *testing.T) {
+	var fail error
+	s := redealtInTurnOne(t, &fail)
+	r := s.r
+	r.keptOnly(s.kept, 2, aSecondRedealing, s.gen0)
+	unnamed := s.gen0
+	unnamed.KeyID = bundle.NewKeyID("sha256:"+strings.Repeat("5c", 32), 0, []byte(strings.Repeat("d", 32)))
+	r.keptOnly(s.kept, 2, aSecondRedealing, unnamed)
+	r.receives(1, 1, 2)
+	r.receives(3, 1, 2)
+	r.asksAll(s.boards)
+	tend(t, s.next[2])
+	keeps := func(rec sentinel.SealRecord) bool {
+		_, ok := s.kept[[2]string{aSecondRedealing, rec.KeyID}]
+		return ok
+	}
+	if keeps(s.gen0) || !keeps(unnamed) {
+		t.Fatalf("generation 3 held whole in two places, custodian two keeps its share of generation 0 of turn 0: %v, and of a generation its log says nothing of: %v", keeps(s.gen0), keeps(unnamed))
 	}
 }
 
@@ -373,7 +397,7 @@ func TestRingKeeper_TheKeysOfARedealingGoByTheRingsCount(t *testing.T) {
 	asked("the keeper of turn 0, no record of its chain yet", ks[2], nil, 0)
 	asked("the keeper of turn 0, one record of its chain", ks[2], ks[2].sc.trusted[:1], gen1.Generation+1, "r")
 
-	next, closed, _, restored := r.movesToServerTwo(ks, boards, gen1)
+	next, closed, _, restored := r.movesToServerTwo(boards, gen1)
 	r.wordsTaken(2, 1, next)
 	writeModel(t, restored, "weights v5, trained on server 2", 1.5, -2)
 	gen3 := r.sealed(2, 1, 3)

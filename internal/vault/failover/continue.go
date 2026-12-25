@@ -391,8 +391,8 @@ func (e *Executor) RecordContinuation(c Continuation, released Released) (Contin
 	if e.ring != nil {
 		// The move of this executor's turn, when the log has it as done: the
 		// ring is in a later turn by it.
-		if n := e.ring.Turn; uint64(len(pr.Ring.Moves)) > n {
-			was := pr.Ring.Moves[n]
+		if n := e.ring.Turn; pr.Ring.moveOf(n) != nil {
+			was := pr.Ring.moveOf(n)
 			if was.DecisionID != released.DecisionID || was.Continued.BundleSHA256 != c.Record.BundleSHA256 {
 				return ContinuationReport{}, fmt.Errorf("failover: audit event %s already records the move of turn %d as done with generation %d (bundle %s) on fleet server %d; this is another", was.Continued.AuditID, n, was.Continued.Generation, was.Continued.BundleSHA256, was.To)
 			}
@@ -510,10 +510,10 @@ func (e *Executor) ContinueOnce(released Released) (cr ContinuationReport, done 
 		switch {
 		case err != nil:
 			return ContinuationReport{}, false, nil, err
-		case uint64(len(pr.Ring.Moves)) > e.ring.Turn:
+		case pr.Ring.moveOf(e.ring.Turn) != nil:
 			// The move is on the log as done: under this decision, as it was
 			// recorded — or by the words of the others, elsewhere.
-			was := pr.Ring.Moves[e.ring.Turn]
+			was := pr.Ring.moveOf(e.ring.Turn)
 			if was.DecisionID != released.DecisionID {
 				return ContinuationReport{}, false, nil, fmt.Errorf("failover: this custodian's log has the move of turn %d done on fleet server %d (audit event %s), and not under decision %s", e.ring.Turn, was.To, was.Continued.AuditID, released.DecisionID)
 			}

@@ -27,7 +27,7 @@ type chainSource struct {
 	// primary of more than one turn, under one sentinel key, and what its
 	// sentinel said and sealed in another turn is no part of this one. Nil
 	// under a policy that names one standby.
-	turn *sentinel.RingTurn
+	turn *sentinel.RingChain
 	// ended is where the chain ends, of a chain this policy's failover
 	// closed, as the custodian's own log has it: the generation the standby
 	// went on from (Keeper.ended). The copy's records up to it are the
@@ -58,7 +58,7 @@ func (s chainSource) attested(rec attestedRecord) bool {
 
 // ofTurn says whether what names a turn is of the source's chain.
 func (s chainSource) ofTurn(named *sentinel.RingTurn) bool {
-	return s.turn == nil || (named != nil && *named == *s.turn)
+	return s.turn == nil || s.turn.Has(named)
 }
 
 // heartbeat is the sentinel's last heartbeat as the source holds it now,
@@ -210,6 +210,23 @@ type ChainRecords struct {
 // verified by primary.
 func NewChainRecords(dir string, p Policy, primary tee.Verifier) *ChainRecords {
 	return &ChainRecords{src: chainSource{outbox: dir, pin: p.primarySentinel(), verifier: primary}}
+}
+
+// NewTurnRecords is NewChainRecords for the chain a fleet server's sentinel
+// sealed in one turn of the ring, under a policy p the turn stood under: the
+// sentinel's reports are held to the server as p pins it, with anchors, the
+// machine's own verifier configuration (Policy.FleetVerifiers).
+func NewTurnRecords(dir string, p Policy, turn uint64, server uint32, anchors func(kind tee.Provider) *tee.VerifierSpec) (*ChainRecords, error) {
+	pin, err := p.sentinelOf(server)
+	if err != nil {
+		return nil, err
+	}
+	_, verifier, err := p.FleetVerifiers(server, anchors)
+	if err != nil {
+		return nil, err
+	}
+	of := p.RingChain(turn)
+	return &ChainRecords{src: chainSource{outbox: dir, pin: pin, verifier: verifier, turn: &of}}, nil
 }
 
 // Sealed gives what the sentinel's record of a generation says of its

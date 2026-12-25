@@ -195,9 +195,10 @@ func (p Policy) SentinelCustody(machines MachineVerifiers) (*sentinel.CustodyCon
 // RingSentinelCustody is SentinelCustody under a policy that names a fleet
 // (ADR 0044, decision 2): the custody a fleet server's sentinel deals by as
 // the primary's of that turn. Every record it writes names the turn, and
-// it takes a custodian's word of that turn only; in a turn above 0 it goes
-// on from the generation the move before restored on its server
-// (sentinel.CustodyConfig.Continues).
+// it takes a custodian's word of that turn only. In the turn the policy takes
+// the ring up in it begins the chain, or goes on with it in the outbox it has
+// (RingFrom); in every later turn it goes on from the generation the move
+// before restored on its server (sentinel.CustodyConfig.Continues).
 //
 // In every turn it seals its first generation only once it holds the words
 // of as many custodians as give a key back (WordsBeforeFirstSeal). A turn
@@ -218,7 +219,8 @@ func (p Policy) RingSentinelCustody(machines MachineVerifiers, turn uint64, serv
 	if err != nil {
 		return nil, err
 	}
-	c.Turn, c.Continues, c.WordsBeforeFirstSeal = &turn, turn > 0, p.Custody.Threshold
+	c.Turn, c.From, c.Began, c.WordsBeforeFirstSeal = &turn, p.RingFrom(), p.RingBegan(), p.Custody.Threshold
+	c.Continues = turn > c.From
 	// The operator's stop list a custodian's word carries is held to the key
 	// the policy is signed with, under its signing key ID; the sentinel goes
 	// on under the rule's lease (ADR 0045, decisions 3 and 5).

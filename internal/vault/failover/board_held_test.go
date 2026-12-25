@@ -132,7 +132,7 @@ func TestHeldWholeBy_WhatIsNotCounted(t *testing.T) {
 		why    string
 	}{
 		"no statement":          {func(*boardRig) *AskedStatement { return nil }, nil, FilterStatement, "no statement of it was verified"},
-		"its sentinel reported": {func(r *boardRig) *AskedStatement { return r.says(3, 4) }, func(o *BoardOwn) { o.Compromised = func(s uint32) bool { return s == 3 } }, FilterCompromised, "reported a compromise under this policy"},
+		"its sentinel reported": {func(r *boardRig) *AskedStatement { return r.says(3, 4) }, func(o *BoardOwn) { o.Compromised = func(s uint32) bool { return s == 3 } }, FilterCompromised, "its sentinel reported a compromise"},
 		"a statement a second too old": {func(r *boardRig) *AskedStatement {
 			a := r.says(3, 4)
 			a.AskedAt = r.now.Add(-61 * time.Second)

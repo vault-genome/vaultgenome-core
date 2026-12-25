@@ -521,6 +521,12 @@ type decidedPayload struct {
 	// 0045, decision 3), is the serial of the stop list in force: the
 	// trigger is not acted on, and is decided anew after the lift.
 	StopSerial uint64 `json:"stop_serial,omitempty"`
+	// OpenUntil, under a policy that names a fleet, is when a decision to
+	// move stands open no more: the policy's decision life after it was
+	// taken. The server has destroyed by then what was released to it under
+	// the decision, and a custodian started under the operator's next policy
+	// meanwhile is bound by it until then (boundBefore).
+	OpenUntil *time.Time `json:"open_until,omitempty"`
 }
 
 // Failover acts on a trigger: choose the genome, record the decision,

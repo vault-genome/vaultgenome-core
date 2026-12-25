@@ -39,9 +39,9 @@ func gatedIn(t *testing.T, serial, turn uint64, gate *GateConfig) (string, Recor
 }
 
 // The restore the ring's hand goes on from is the one of the latest turn
-// of the serial's ring whose gate ran and passed, whatever order the
-// directories are named in: not one whose gate failed, not one no gate
-// looked at, not one of another serial's ring. It is said as its receipt
+// of the ring whose gate ran and passed, whatever order the directories are
+// named in: not one whose gate failed, not one no gate looked at, not one of
+// another ring. It is said as its receipt
 // says it — the turn, the key, the tree, the generation, the digests of the
 // bundle and of the payload. Of two in one turn, the later restored. With
 // none, none; a receipt that does not read is an error.
@@ -63,22 +63,22 @@ func TestLatestRingRestore(t *testing.T) {
 	require.Equal(t, rec.BundleSHA256, want.BundleSHA256)
 	require.Equal(t, rec.Result.PayloadSHA256, want.PayloadSHA256)
 	for _, dirs := range [][]string{{three, one, five, other, ungated}, {ungated, other, five, one, three}, {one, three}} {
-		got, ok, err := LatestRingRestore(7, dirs...)
+		got, ok, err := LatestRingRestore(ofSerial(7), dirs...)
 		require.NoError(t, err)
 		require.True(t, ok, "dirs %v", dirs)
 		require.Equal(t, want, got, "dirs %v", dirs)
 	}
-	_, ok, err := LatestRingRestore(7, five, other, ungated, t.TempDir())
+	_, ok, err := LatestRingRestore(ofSerial(7), five, other, ungated, t.TempDir())
 	require.NoError(t, err)
-	require.False(t, ok, "no restore of this serial's ring whose gate passed")
-	_, ok, err = LatestRingRestore(7)
+	require.False(t, ok, "no restore of this ring whose gate passed")
+	_, ok, err = LatestRingRestore(ofSerial(7))
 	require.NoError(t, err)
 	require.False(t, ok, "no directory")
 
 	// Two in one turn: the later, whichever is read first.
 	again, rec2 := gatedIn(t, 7, 3, exactDoor(t))
 	for _, dirs := range [][]string{{again, three}, {three, again}} {
-		got, ok, err := LatestRingRestore(7, dirs...)
+		got, ok, err := LatestRingRestore(ofSerial(7), dirs...)
 		require.NoError(t, err)
 		require.True(t, ok)
 		require.Equal(t, rec2.KeyID, got.KeyID, "the later of two restores in one turn")
@@ -86,6 +86,6 @@ func TestLatestRingRestore(t *testing.T) {
 
 	bad := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(bad, "genome-x"+receiptSuffix), []byte("{"), 0o600))
-	_, _, err = LatestRingRestore(7, three, bad)
+	_, _, err = LatestRingRestore(ofSerial(7), three, bad)
 	require.ErrorContains(t, err, "receipt")
 }

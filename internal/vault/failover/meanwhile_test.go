@@ -148,7 +148,7 @@ func TestChainCopy_TheTakerDoesWhatItIsGivenToDoWhileItWaits(t *testing.T) {
 		told  bool
 		early []string
 	)
-	how := ChainsTake{Operator: q.operator.Public(), OperatorKID: "operator-1", Before: q.pol.Serial + 1, Wait: 500 * time.Millisecond,
+	how := ChainsTake{Policy: Policy{Serial: q.pol.Serial + 1}, Operator: q.operator.Public(), OperatorKID: "operator-1", Wait: 500 * time.Millisecond,
 		Meanwhile: func(over <-chan struct{}) {
 			tick := time.NewTicker(25 * time.Millisecond)
 			defer tick.Stop()

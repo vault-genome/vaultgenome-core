@@ -4,7 +4,6 @@
 package failover
 
 import (
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -45,8 +44,8 @@ type RingSeen struct {
 	// Servers are the servers of the fleet as the custodian's own board has
 	// them, each once, in the order of their indices.
 	Servers []ServerSeen `json:"servers"`
-	// Moves are the latest moves that are done, in their order, and Moving
-	// the move of this turn while it is under way.
+	// Moves are the latest moves that are done under the policy, in their
+	// order, and Moving the move of this turn while it is under way.
 	Moves  []MoveSeen `json:"moves,omitempty"`
 	Moving *MoveSeen  `json:"moving,omitempty"`
 	// BoundUntil is until when the custodian decides no move in this turn,
@@ -209,10 +208,8 @@ func (r *RingSeen) moves(p Policy, events []audit_event.AuditEvent) error {
 
 // Heard is the primary's last heartbeat as the custodian tells of it, held
 // to the policy the reader has: signed by the sentinel the policy pins for
-// that server, and of that turn under that policy — or, in turn 0, of the
-// policy before: the sentinel speaks under that one until it is started
-// under this, and a custodian counts it (Watcher.CountsBefore). ok is false
-// where the custodian's watch has counted none.
+// that server, and of that turn (Policy.RingChain). ok is false where the
+// custodian's watch has counted none.
 //
 // What the sentinel's chip attests is not verified here: the custodian's
 // watch counted the heartbeat by it, and the policy pins the key it is
@@ -229,9 +226,8 @@ func (r RingSeen) Heard(p Policy) (h sentinel.Heartbeat, ok bool, err error) {
 	if err != nil {
 		return sentinel.Heartbeat{}, false, err
 	}
-	of := saidBy(h)
-	if before := r.Turn == 0 && (!of.named || of.serial < p.Serial); !before && !of.is(p.Serial, hex.EncodeToString(p.Digest()), r.Turn) {
-		return sentinel.Heartbeat{}, false, fmt.Errorf("failover: the heartbeat of fleet server %d is of %s; the custodian tells of turn %d under policy serial %d", r.Primary, of, r.Turn, p.Serial)
+	if of, chain := saidBy(h), p.RingChain(r.Turn); !chain.Has(of.in()) {
+		return sentinel.Heartbeat{}, false, fmt.Errorf("failover: the heartbeat of fleet server %d is of %s; the custodian tells of %s", r.Primary, of, chain)
 	}
 	return h, true, nil
 }
@@ -270,30 +266,44 @@ func (r RingSeen) form(p Policy) error {
 }
 
 // movesForm holds the moves a custodian tells of to one another: they are
-// the latest of its ring, one of each turn, each from the server the one
-// before it went to, the last to the turn's primary; and the move under way
-// is of this turn, from its primary.
+// the latest of its ring under the policy, one of each turn from the one it
+// takes the ring up in on, each from the server the one before it went to, the
+// last to the turn's primary; and the move under way is of this turn, from its
+// primary.
 func (r RingSeen) movesForm(p Policy) error {
-	if told := min(r.Turn, MaxMovesSeen); uint64(len(r.Moves)) != told {
+	if r.Turn < p.RingFrom() {
+		return fmt.Errorf("failover: a ring told in turn %d; policy serial %d takes it up in turn %d", r.Turn, p.Serial, p.RingFrom())
+	}
+	if told := min(r.Turn-p.RingFrom(), MaxMovesSeen); uint64(len(r.Moves)) != told {
 		return fmt.Errorf("failover: %d moves told in turn %d; a custodian tells of the latest %d", len(r.Moves), r.Turn, told)
 	}
-	moves, turn := r.Moves, r.Turn-uint64(len(r.Moves))
-	if r.Moving != nil {
-		moves = append(moves[:len(moves):len(moves)], *r.Moving)
+	// Where every move under the policy is told, they begin on the server the
+	// policy takes the ring up on.
+	turn, at := r.Turn-uint64(len(r.Moves)), p.Fleet.Primary
+	if turn > p.RingFrom() {
+		at = r.Moves[0].From
 	}
-	at := r.Primary
-	if len(moves) > 0 {
-		at = moves[0].From
-	}
-	for i, m := range moves {
+	next := func(m MoveSeen) error {
 		_, from := p.FleetServer(m.From)
 		_, to := p.FleetServer(m.To)
-		if !from || !to || m.From == m.To || m.Turn != turn+uint64(i) || m.From != at {
-			return fmt.Errorf("failover: a move of turn %d from fleet server %d to %d, told in turn %d where one of turn %d from fleet server %d is", m.Turn, m.From, m.To, r.Turn, turn+uint64(i), at)
+		if !from || !to || m.From == m.To || m.Turn != turn || m.From != at {
+			return fmt.Errorf("failover: a move of turn %d from fleet server %d to %d, told in turn %d where one of turn %d from fleet server %d is", m.Turn, m.From, m.To, r.Turn, turn, at)
 		}
-		if at = m.To; i == len(r.Moves)-1 && at != r.Primary {
-			return fmt.Errorf("failover: the last move went to fleet server %d, and fleet server %d is the primary of turn %d", at, r.Primary, r.Turn)
+		at, turn = m.To, turn+1
+		return nil
+	}
+	for _, m := range r.Moves {
+		if err := next(m); err != nil {
+			return err
 		}
+	}
+	switch {
+	case at != r.Primary && len(r.Moves) == 0:
+		return fmt.Errorf("failover: policy serial %d takes the ring up in turn %d on fleet server %d, and fleet server %d is told as its primary", p.Serial, r.Turn, at, r.Primary)
+	case at != r.Primary:
+		return fmt.Errorf("failover: the last move went to fleet server %d, and fleet server %d is the primary of turn %d", at, r.Primary, r.Turn)
+	case r.Moving != nil:
+		return next(*r.Moving)
 	}
 	return nil
 }

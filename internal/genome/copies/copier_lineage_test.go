@@ -26,8 +26,8 @@ import (
 // when lineage is nil.
 func heartbeatNaming(t *testing.T, key *crypto.SigningKey, ch Chain, lineage []byte) []byte {
 	t.Helper()
-	turn := ch.Turn.Turn
-	custody := &sentinel.HeartbeatCustody{PolicySerial: ch.Turn.PolicySerial, PolicySHA256: ch.Turn.PolicySHA256, Turn: &turn,
+	of := ch.Of.Under()
+	custody := &sentinel.HeartbeatCustody{PolicySerial: of.PolicySerial, PolicySHA256: of.PolicySHA256, Turn: &of.Turn,
 		Holders: []sentinel.Holder{{Index: 1, Custodian: "custodian-1"}, {Index: 2, Custodian: "custodian-2"}, {Index: 3, Custodian: "custodian-3"}}}
 	if lineage != nil {
 		sum := sha256.Sum256(lineage)
@@ -50,6 +50,61 @@ func lineSays(lines []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// Under the operator's next policy of a ring that goes round a chain is copied
+// on where it was (ADR 0044, decision 2): the sentinel's word counts under the
+// policy it speaks under until it is started under the next, and the lineage it
+// names then is the one of its set under that policy, kept by that serial. What
+// it said of a ring before this one, or under another policy of a serial, is
+// not of the chain.
+func TestPass_CopiesTheChainOnUnderTheNextPolicy(t *testing.T) {
+	theirs, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	must(t, err)
+	files := map[string][]byte{}
+	way := &answers{answer: func(name string) (io.ReadCloser, error) {
+		raw, ok := files[name]
+		if !ok {
+			return nil, kms.ErrCopyAbsent
+		}
+		return io.NopCloser(bytes.NewReader(raw)), nil
+	}}
+	cfg, ch := holder(t, way)
+	next := sentinel.PolicyName{Serial: 9, SHA256: strings.Repeat("9d", 32)}
+	cfg.PolicySerial, cfg.PolicySHA256 = next.Serial, next.SHA256
+	before := ch
+	before.Key = theirs.Public()
+	ch.Key, ch.Of.Policy = theirs.Public(), next
+	cfg.Chains = func() []Chain { return []Chain{ch} }
+	c, err := New(cfg)
+	must(t, err)
+	kept := func(name string) []byte {
+		raw, _ := os.ReadFile(filepath.Join(ch.Dir, name))
+		return raw
+	}
+
+	lineage := []byte(`{"lineage":"of the set under the policy before"}`)
+	files[sentinel.HeartbeatFile], files[sentinel.LineageFile(7)] = heartbeatNaming(t, theirs, before, lineage), lineage
+	if rep := c.Pass(context.Background()); !bytes.Equal(kept(sentinel.HeartbeatFile), files[sentinel.HeartbeatFile]) || !bytes.Equal(kept(sentinel.LineageFile(7)), lineage) {
+		t.Fatalf("what the sentinel says under the policy before was not taken: %+v", rep)
+	}
+	under := []byte(`{"lineage":"of the set under the next policy"}`)
+	files[sentinel.HeartbeatFile], files[sentinel.LineageFile(9)] = heartbeatNaming(t, theirs, ch, under), under
+	if rep := c.Pass(context.Background()); !bytes.Equal(kept(sentinel.HeartbeatFile), files[sentinel.HeartbeatFile]) || !bytes.Equal(kept(sentinel.LineageFile(9)), under) {
+		t.Fatalf("what the sentinel says under the next policy was not taken: %+v", rep)
+	}
+	held := kept(sentinel.HeartbeatFile)
+	for name, of := range map[string]sentinel.PolicyName{
+		"of a ring before this one":           {Serial: 6, SHA256: strings.Repeat("6d", 32)},
+		"under another policy of this serial": {Serial: 9, SHA256: strings.Repeat("ee", 32)},
+	} {
+		other := ch
+		other.Of.Began, other.Of.Policy = of, of
+		files[sentinel.HeartbeatFile] = heartbeatNaming(t, theirs, other, nil)
+		if rep := c.Pass(context.Background()); !bytes.Equal(kept(sentinel.HeartbeatFile), held) {
+			t.Errorf("a heartbeat %s was taken: %+v", name, rep)
+		}
+	}
 }
 
 // A copier keeps a copy where its host says, and makes that place at its

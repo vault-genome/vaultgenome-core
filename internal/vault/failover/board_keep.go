@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -94,6 +95,10 @@ type Board struct {
 	// its outbox held it when last read, and chainOf the turn it is of.
 	chain   sentinelChain
 	chainOf *uint64
+	// before is the chains of the turns before the one this policy took its
+	// ring up in, as this custodian's log shows them (turnsBefore); nil until
+	// they are read from it.
+	before []turnBefore
 	// others is what the board keeps of every other custodian of the
 	// policy, by its place, and gave when each was last given this board.
 	others map[uint32]*boardOther
@@ -375,8 +380,12 @@ func (b *Board) counted(events []audit_event.AuditEvent) (BoardOwn, uint64, map[
 	if err != nil {
 		return BoardOwn{}, 0, nil, err
 	}
+	before, err := b.turnsBefore(events)
+	if err != nil {
+		return BoardOwn{}, 0, nil, err
+	}
 	reported := compromiseReported(b.p, events)
-	b.reportedIn(*pr.Ring, reported)
+	b.reportedIn(*pr.Ring, before, reported)
 	turn, primary := pr.Ring.Turn, pr.Ring.Primary
 	b.mu.Lock()
 	records, err := b.generations(turn, primary)
@@ -417,46 +426,94 @@ func (b *Board) generations(turn uint64, primary uint32) ([]sentinel.SealRecord,
 	if b.chainOf == nil || *b.chainOf != turn {
 		b.chain, b.chainOf = sentinelChain{}, &turn
 	}
-	src := chainSource{outbox: b.cfg.Fleet(primary, turn), pin: b.pins[primary], verifier: b.sentinels[primary],
-		turn: &sentinel.RingTurn{PolicySerial: b.p.Serial, PolicySHA256: hex.EncodeToString(b.p.Digest()), Turn: turn}}
+	of := b.p.RingChain(turn)
+	src := chainSource{outbox: b.cfg.Fleet(primary, turn), pin: b.pins[primary], verifier: b.sentinels[primary], turn: &of}
 	if _, _, err := b.chain.read(src); err != nil {
 		return nil, err
 	}
 	return b.chain.trusted, nil
 }
 
+// turnBefore is the chain of a turn before the one a policy took its ring up
+// in: the turn, and the server of the policy's fleet whose sentinel sealed it.
+type turnBefore struct {
+	turn   uint64
+	server uint32
+}
+
+// turnsBefore is the chains of the turns before the one this policy took its
+// ring up in whose sentinels are servers' of this policy's fleet still, by this
+// custodian's log (chainsShown). They are read from it once: of a turn before
+// that it had no part in, it holds no copy.
+func (b *Board) turnsBefore(events []audit_event.AuditEvent) ([]turnBefore, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.before != nil {
+		return b.before, nil
+	}
+	before := []turnBefore{}
+	err := b.p.chainsShown(events, func(c chainShown) error {
+		if c.turn == nil || *c.turn >= b.p.RingFrom() {
+			return nil
+		}
+		if of := (turnBefore{*c.turn, b.p.serverOf(c.sentinel)}); of.server != 0 && !slices.Contains(before, of) {
+			before = append(before, of)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	b.before = before
+	return before, nil
+}
+
 // reportedIn adds to reported the fleet servers whose sentinel's compromise
-// report this custodian's own copy of a chain of the ring holds — of each
-// turn the ring was in, its primary's chain in it, and of the turn it is
-// in —: under that sentinel's key, armed as the policy counts arming,
-// reported on by the chip and the measurement the policy pins for that
-// sentinel, and naming that turn under this policy. So a report its
+// report this custodian's own copy of a chain of the ring holds (reports): of
+// each turn the ring was in, its primary's chain in it — before, the turns
+// before this policy, among them —, and of the turn it is in. So a report its
 // sentinel wrote after the genome moved away from it counts as the copies
 // carry it (ADR 0044, decisions 6 and 7), whatever the move was made on.
-func (b *Board) reportedIn(ring Ring, reported map[uint32]bool) {
-	digest := hex.EncodeToString(b.p.Digest())
-	read := func(server uint32, turn uint64) {
-		pin := b.pins[server] // a server of the ring is one of the fleet (readRingProgress)
-		c, _, err := sentinel.ReadCompromise(b.cfg.Fleet(server, turn), pin.Key)
-		if err != nil {
-			return
-		}
-		named := c.Turn()
-		if named == nil || *named != (sentinel.RingTurn{PolicySerial: b.p.Serial, PolicySHA256: digest, Turn: turn}) || pin.CountsArming(c.Arming) != nil {
-			return
-		}
-		if m, err := c.Attested(b.sentinels[server]); err == nil && pin.Allows(m) {
-			reported[server] = true
+func (b *Board) reportedIn(ring Ring, before []turnBefore, reported map[uint32]bool) {
+	in := append(slices.Clone(before), turnBefore{ring.Turn, ring.Primary})
+	for _, m := range ring.Moves {
+		in = append(in, turnBefore{m.Turn, m.From})
+	}
+	for _, of := range in {
+		if !reported[of.server] && b.reports(of.server, of.turn) {
+			reported[of.server] = true
 		}
 	}
-	for t, m := range ring.Moves {
-		read(m.From, uint64(t))
+}
+
+// reports says whether this custodian's own copy of the chain of a turn holds a
+// compromise report of that server's sentinel: under its key, and of that turn
+// of the ring (Policy.RingChain). One made under this policy is held to what
+// the policy pins for that sentinel, as the watch of the turn reads it: its
+// arming, its chip and its measurement. One made under a policy before was held
+// to that policy's pins as the copy took it (copies.Copier), and is not held to
+// this one's: a machine, an image or an arming changed since takes no report
+// back.
+func (b *Board) reports(server uint32, turn uint64) bool {
+	pin := b.pins[server] // a server of the ring is one of the fleet (readRingProgress)
+	c, _, err := sentinel.ReadCompromise(b.cfg.Fleet(server, turn), pin.Key)
+	if err != nil {
+		return false
 	}
-	read(ring.Primary, ring.Turn)
+	switch named := c.Turn(); {
+	case !b.p.RingChain(turn).Has(named):
+		return false
+	case named.PolicySerial != b.p.Serial:
+		return true
+	case pin.CountsArming(c.Arming) != nil:
+		return false
+	}
+	m, err := c.Attested(b.sentinels[server])
+	return err == nil && pin.Allows(m)
 }
 
 // compromiseReported is the fleet servers whose sentinels reported a
-// compromise under this policy, by a custodian's own log: every trigger a
+// compromise in the ring, by a custodian's own log: every trigger a
 // custodian decides on, to move or to decline, is on its log with its kind
 // and the sentinel it came from (KindFailoverDecided); and where it
 // released nothing and followed the others, the alarm their words named is
@@ -464,18 +521,32 @@ func (b *Board) reportedIn(ring Ring, reported map[uint32]bool) {
 // compromise is enough. A server lost by its silence is not among them,
 // and may be chosen again once it answers (ADR 0044, decision 6). The log
 // is one ReadProgress read: every such record on it decodes.
+//
+// A record made under a policy before counts as one of this policy's, where
+// the ring has gone round under both (Policy.RingChain): a policy is signed
+// anew for many reasons, and none of them says that the server is clean. The
+// report is of the sentinel by its key, so a server the operator trusts again
+// is named with a new one.
 func compromiseReported(p Policy, events []audit_event.AuditEvent) map[uint32]bool {
 	of := map[string]uint32{}
 	for _, s := range p.Fleet.Servers {
 		_, id := s.SentinelKey()
 		of[id] = s.Index
 	}
-	digest, reported := p.Digest(), map[uint32]bool{}
+	ring := p.RingChain(0)
+	inTheRing := func(serial uint64, digest []byte, turn *uint64) bool {
+		if turn == nil {
+			return false
+		}
+		ring.Turn = *turn
+		return ring.Has(&sentinel.RingTurn{PolicySerial: serial, PolicySHA256: hex.EncodeToString(digest), Turn: *turn})
+	}
+	reported := map[uint32]bool{}
 	for _, e := range events {
 		switch e.Kind {
 		case audit_event.KindFailoverDecided:
 			var d decidedPayload
-			if json.Unmarshal(e.Payload, &d) != nil || d.PolicySerial != p.Serial || !bytes.Equal(d.PolicySHA256, digest) || d.Trigger != TriggerCompromise {
+			if json.Unmarshal(e.Payload, &d) != nil || !inTheRing(d.PolicySerial, d.PolicySHA256, d.Turn) || d.Trigger != TriggerCompromise {
 				continue
 			}
 			if server, ok := of[d.Sentinel]; ok {
@@ -483,7 +554,7 @@ func compromiseReported(p Policy, events []audit_event.AuditEvent) map[uint32]bo
 			}
 		case audit_event.KindChainContinued:
 			var c continuedPayload
-			if json.Unmarshal(e.Payload, &c) != nil || c.PolicySerial != p.Serial || !bytes.Equal(c.PolicySHA256, digest) {
+			if json.Unmarshal(e.Payload, &c) != nil || !inTheRing(c.PolicySerial, c.PolicySHA256, c.Turn) {
 				continue
 			}
 			for _, w := range c.FollowedBy {

@@ -22,15 +22,15 @@ type ChainGiver interface {
 }
 
 // ChainsTake is how a copy takes the chains dealers keep a copy of
-// (ChainCopy.TakeFrom): the operator's key and its ID, which every policy
-// of those chains is signed under; the serial of the policy the taker is
-// under, before which those policies are; the chains not to take; and how
-// long each dealer is waited for.
+// (ChainCopy.TakeFrom): the policy the taker is under — the chains closed
+// before it are taken (Policy.sealedBefore), under the policies before it, and
+// its own are not: those the taker tends itself —; the operator's key and its
+// ID, which every policy of those chains is signed under; and how long each
+// dealer is waited for.
 type ChainsTake struct {
+	Policy      Policy
 	Operator    crypto.SuitePublicKey
 	OperatorKID string
-	Before      uint64
-	Skip        func(sentinelID string) bool
 	Wait        time.Duration
 	// Meanwhile is what the taker does while it waits for the dealers: the
 	// copy takes what came once the wait is over.
@@ -77,7 +77,7 @@ func (c *ChainCopy) TakeFrom(ctx context.Context, giver ChainGiver, dealers []Cu
 		asking.Go(func() {
 			dctx, cancel := context.WithTimeout(ctx, t.Wait)
 			defer cancel()
-			got[i] = c.ask(dctx, giver, from, t.Skip)
+			got[i] = c.ask(dctx, giver, from, t.Policy)
 		})
 	}
 	t.Meanwhile.Wait(asking.Wait)
@@ -99,15 +99,16 @@ func (c *ChainCopy) TakeFrom(ctx context.Context, giver ChainGiver, dealers []Cu
 	return took, errors.Join(errs...)
 }
 
-// ask asks one dealer, under ctx, for what TakeFrom takes of its chains.
-func (c *ChainCopy) ask(ctx context.Context, giver ChainGiver, from Custodian, skip func(string) bool) given {
+// ask asks one dealer, under ctx, for what TakeFrom takes of its chains: of
+// those closed before p.
+func (c *ChainCopy) ask(ctx context.Context, giver ChainGiver, from Custodian, p Policy) given {
 	list, err := giver.Chains(ctx, from)
 	if err != nil {
 		return given{err: err}
 	}
 	var g given
 	for _, ch := range list {
-		if skip != nil && skip(ch.Sentinel) {
+		if !p.sealedBefore(ch.Sentinel) {
 			continue
 		}
 		held := map[string]bool{}
@@ -139,14 +140,15 @@ func (c *ChainCopy) ask(ctx context.Context, giver ChainGiver, from Custodian, s
 }
 
 // take takes into the copy what a dealer gave of one chain: its policies
-// first — of those, the ones the operator signed of a serial before
-// t.Before that name that chain's sentinel as the primary's; a policy of
-// another serial or sentinel is one the dealer tended that chain beside,
-// and is none of this —, then, under the newest of them, its records and
-// its heartbeat, each held to the key of the sentinel that policy names. It
-// says whether it took a policy. What the dealer did not give is said; what
-// it gave and the copy does not hold is said once (t.Say), and not asked
-// for again at this taking: the dealer gave it as it holds it.
+// first — of those, the ones the operator signed of a serial before the
+// taker's that sealed that chain (Policy.sealsChain); a policy of another
+// serial or sentinel is one the dealer tended that chain beside, and is none
+// of this —, then, under the newest of them, its records and its heartbeat,
+// each held to the sentinel as that policy names it, and to the turn of the
+// chain where it has one (Policy.of). It says whether it took a policy. What
+// the dealer did not give is said; what it gave and the copy does not hold is
+// said once (t.Say), and not asked for again at this taking: the dealer gave
+// it as it holds it.
 func (c *ChainCopy) take(gf givenFiles, t ChainsTake) (bool, error) {
 	ch := gf.ch
 	say := func(name, why string) {
@@ -165,10 +167,16 @@ func (c *ChainCopy) take(gf givenFiles, t ChainsTake) (bool, error) {
 			say(name, err.Error())
 			continue
 		}
-		if _, sid := p.Sentinel(); p.Serial >= t.Before || sid != ch.Sentinel {
+		if p.Serial >= t.Policy.Serial || !p.sealsChain(ch.Sentinel) {
 			continue
 		}
-		if p, err = c.AdoptPolicy(ch.Sentinel, raw, t.Operator, t.OperatorKID, t.Before); err != nil {
+		if p.NamesFleet() {
+			err = t.Policy.sameRing(p)
+		}
+		if err == nil {
+			p, err = c.AdoptPolicy(ch.Sentinel, raw, t.Operator, t.OperatorKID, t.Policy.Serial)
+		}
+		if err != nil {
 			say(name, err.Error())
 			continue
 		}
@@ -179,7 +187,10 @@ func (c *ChainCopy) take(gf givenFiles, t ChainsTake) (bool, error) {
 	if before == nil {
 		return false, errors.Join(gf.errs...)
 	}
-	pub, _ := before.Sentinel()
+	pub, turn, err := before.of(ch.Sentinel)
+	if err != nil {
+		return false, errors.Join(append(gf.errs, err)...)
+	}
 	for _, name := range ch.Files {
 		raw, ok := gf.files[name]
 		if !ok {
@@ -188,9 +199,9 @@ func (c *ChainCopy) take(gf givenFiles, t ChainsTake) (bool, error) {
 		var err error
 		switch {
 		case strings.HasPrefix(name, "gen-"):
-			err = c.AdoptRecord(ch.Sentinel, name, raw, pub)
+			err = c.AdoptRecord(ch.Sentinel, name, raw, pub, turn)
 		case name == sentinel.HeartbeatFile:
-			err = c.AdoptHeartbeat(ch.Sentinel, raw, pub)
+			err = c.AdoptHeartbeat(ch.Sentinel, raw, pub, turn)
 		default:
 			continue
 		}

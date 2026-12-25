@@ -513,21 +513,23 @@ func (r *Restorer) LateCame(kid ids.KeyID) {
 	r.log.Info("the receipt was signed again: it names what came after the key was assembled", slog.String("key_id", string(kid)), slog.Int("late", len(c.Late)), slog.Int("refused", len(c.Refused)))
 }
 
-// LastRingTurn is the latest turn of the ring of a policy of the serial
-// given that a genome key was restored from in any of dirs, as the signed
-// receipts of the restores there say it (receipt.Custody.Ring), and false
-// when none says one. A fleet server keeps the restores of each turn's
-// move in a directory of their own, and says from them all, when it
-// starts, the latest turn a key was assembled on it in
-// (crosscloud.Custody.LastTurn). A turn is of one serial: under the
-// operator's next policy the ring begins again at turn 0 (ADR 0044,
-// decision 2), and a turn of another serial's ring says nothing of it. A
-// restore closed because its move did not go on (CloseRing) counts: its
-// key was assembled here in that turn.
-func LastRingTurn(serial uint64, dirs ...string) (uint64, bool, error) {
+// OfRing says whether a turn a receipt names is one of the ring asked about:
+// under whichever policy of the operator's the ring has gone round under (ADR
+// 0044, decision 2). The receipts of another ring, which the servers of a
+// fleet may keep from before, are none of this one's.
+type OfRing func(receipt.Ring) bool
+
+// LastRingTurn is the latest turn of the ring that a genome key was restored
+// from in any of dirs, as the signed receipts of the restores there say it
+// (receipt.Custody.Ring), and false when none says one. A fleet server keeps
+// the restores of each turn's move in a directory of their own, and says from
+// them all, when it starts, the latest turn a key was assembled on it in
+// (crosscloud.Custody.LastTurn). A restore closed because its move did not go
+// on (CloseRing) counts: its key was assembled here in that turn.
+func LastRingTurn(of OfRing, dirs ...string) (uint64, bool, error) {
 	var last uint64
 	known := false
-	err := ringReceipts(serial, dirs, []string{receiptSuffix, closedReceiptSuffix}, func(_ string, rc receipt.Receipt) {
+	err := ringReceipts(of, dirs, []string{receiptSuffix, closedReceiptSuffix}, func(_ string, rc receipt.Receipt) {
 		if turn := rc.Custody.Ring.Turn; !known || turn > last {
 			last, known = turn, true
 		}
@@ -552,17 +554,17 @@ type RingRestore struct {
 }
 
 // LatestRingRestore is, of the restores in any of dirs whose gate ran and
-// passed, the one of the latest turn of the ring of a policy of the serial
-// given, as their signed receipts say it, and false when there is none:
-// what the ring's hand goes on from (ADR 0045, decision 1). A restore
+// passed, the one of the latest turn of the ring, as their signed receipts
+// say it, and false when there is none: what the ring's hand goes on from
+// (ADR 0045, decision 1). A restore
 // whose gate failed, or that no gate looked at, is not gone on from, as
 // genome.after_restore — whose place the hand takes — runs on none. Of two
 // in one turn, the one restored later. A restore closed because its move
 // did not go on (CloseRing) is not gone on from.
-func LatestRingRestore(serial uint64, dirs ...string) (RingRestore, bool, error) {
+func LatestRingRestore(of OfRing, dirs ...string) (RingRestore, bool, error) {
 	var latest RingRestore
 	known := false
-	err := ringReceipts(serial, dirs, []string{receiptSuffix}, func(dir string, rc receipt.Receipt) {
+	err := ringReceipts(of, dirs, []string{receiptSuffix}, func(dir string, rc receipt.Receipt) {
 		if rc.Gate == nil || rc.Gate.Level == receipt.GateFail {
 			return
 		}
@@ -581,10 +583,9 @@ func ringRestoreOf(dir string, rc receipt.Receipt) RingRestore {
 }
 
 // ringReceipts calls take with every receipt in dirs, under the names its
-// suffixes give, of a key assembled in a turn of the ring of a policy of
-// the serial given, and the directory it is in; a receipt that does not
-// read is an error.
-func ringReceipts(serial uint64, dirs, suffixes []string, take func(dir string, rc receipt.Receipt)) error {
+// suffixes give, of a key assembled in a turn of the ring, and the directory
+// it is in; a receipt that does not read is an error.
+func ringReceipts(of OfRing, dirs, suffixes []string, take func(dir string, rc receipt.Receipt)) error {
 	for _, dir := range dirs {
 		var names []string
 		for _, suffix := range suffixes {
@@ -599,7 +600,7 @@ func ringReceipts(serial uint64, dirs, suffixes []string, take func(dir string, 
 			if err != nil {
 				return fmt.Errorf("restorer: %w", err)
 			}
-			if c := rc.Custody; c != nil && c.Ring != nil && c.Ring.PolicySerial == serial {
+			if c := rc.Custody; c != nil && c.Ring != nil && of(*c.Ring) {
 				take(dir, rc)
 			}
 		}

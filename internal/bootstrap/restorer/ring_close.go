@@ -73,12 +73,11 @@ func Kept(dir, kid string) (receipt.Signed, bool, error) {
 }
 
 // RingRestores are the restores in dirs of keys assembled in a turn of the
-// ring of a policy of the serial given, as their signed receipts say them,
-// whether a gate passed them or not; a restore closed (CloseRing) is none
-// of them.
-func RingRestores(serial uint64, dirs ...string) ([]RingRestore, error) {
+// ring, as their signed receipts say them, whether a gate passed them or not;
+// a restore closed (CloseRing) is none of them.
+func RingRestores(of OfRing, dirs ...string) ([]RingRestore, error) {
 	var all []RingRestore
-	err := ringReceipts(serial, dirs, []string{receiptSuffix}, func(dir string, rc receipt.Receipt) {
+	err := ringReceipts(of, dirs, []string{receiptSuffix}, func(dir string, rc receipt.Receipt) {
 		all = append(all, ringRestoreOf(dir, rc))
 	})
 	return all, err

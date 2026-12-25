@@ -583,8 +583,9 @@ func TestFleet_MachinesUnderAnotherPolicy(t *testing.T) {
 	t.Parallel()
 	c := newCustody(t)
 	f := c.operator()
-	next := c.ring.Policy
-	next.Serial = 8
+	next, fleet := c.ring.Policy, *c.ring.Policy.Fleet
+	next.Serial, next.Fleet = 8, &fleet
+	fleet.GoesOn = &failover.GoesOn{PolicySerial: 7, PolicySHA256: hex.EncodeToString(c.ring.Policy.Digest())}
 	next, err := failover.Sign(next, c.ring.Operator)
 	require.NoError(t, err)
 	stop := c.ring.StopList(5, true, time.Now())

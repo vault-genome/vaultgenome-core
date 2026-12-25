@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"strconv"
 	"sync"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 )
 
@@ -82,12 +84,33 @@ type copyGivingKey struct {
 	beat     bool
 }
 
+// askerOf is whose signing key it is of those this server's policy names —
+// another fleet server's sentinel's, or a custodian's of the set in force —,
+// by the key's digest (sentinel.SigningKeyDigest); false for a key of none of
+// them.
+func (r *Receiver) askerOf(signingKey string) (crypto.SuitePublicKey, sentinel.Asker, bool) {
+	if index, ok := r.servers[signingKey]; ok {
+		key, ok := r.custody.Statement.FleetServer(index)
+		return key, sentinel.Asker{Server: index}, ok
+	}
+	r.follow()
+	r.mu.Lock()
+	inForce := maps.Clone(r.inForce)
+	r.mu.Unlock()
+	for kid, index := range inForce {
+		if key, ok := r.signingKeyOf(kid); ok && sentinel.SigningKeyDigest(key) == signingKey {
+			return key, sentinel.Asker{Custodian: string(kid), Index: index}, true
+		}
+	}
+	return crypto.SuitePublicKey{}, sentinel.Asker{}, false
+}
+
 // OpenCopy answers one the policy names — a custodian, or another server
 // of the fleet — that asks this server for a file of a chain it holds a
 // copy of (ADR 0044, decision 7): the file, opened to be given from the
 // byte the question names, and what ends the giving. The question is
-// taken only under the signature of one the policy names, under that
-// policy and to this server, as a question for a statement is, and within
+// taken only under a signing key this server's policy names (askerOf),
+// whatever policy the asker is under itself, to this server, and within
 // CopyQuestionLife of the time it names. One asker is given, of a chain,
 // one file at a time and the chain's heartbeat beside it — it keeps its
 // chains side by side, and each chain's heartbeat on a pace of its own —,
@@ -99,29 +122,25 @@ func (r *Receiver) OpenCopy(raw []byte) (*sentinel.GivenFile, func(), error) {
 		return nil, nil, shared_errors.Structural(shared_errors.CodeFieldValueInvalid,
 			"crosscloud.OpenCopy: this destination is no server of a fleet that gives the copies it holds; it answers no such question", nil)
 	}
-	st := c.Statement
-	q, err := sentinel.ParseCopyQuery(raw, sentinel.StatementQueryCheck{
-		PolicySerial: c.PolicySerial, PolicySHA256: c.PolicySHA256, Server: st.Server,
-		Custodian: r.custodianKey, FleetServer: st.FleetServer,
-	})
+	q, asker, err := sentinel.ParseCopyQuery(raw, sentinel.CopyQueryCheck{Server: sentinel.KeyID(c.Statement.SentinelKey.Public()), Asker: r.askerOf})
 	if err != nil {
 		return nil, nil, shared_errors.Authority(shared_errors.CodeAttestationDenied,
-			"crosscloud.OpenCopy: the question is not of one this server's policy names, to this server, under that policy", err)
+			"crosscloud.OpenCopy: the question is not of one this server's policy names, to this server", err)
 	}
 	now := r.clock.Now().UTC()
 	if d := now.Sub(q.At); d > CopyQuestionLife || d < -CopyQuestionLife {
 		return nil, nil, shared_errors.Authority(shared_errors.CodeAttestationExpired,
 			fmt.Sprintf("crosscloud.OpenCopy: %s's question names %s; this server answers one within %s of the time it names, and it is %s by its clock",
-				q.Asker, q.At.Format(time.RFC3339), CopyQuestionLife, now.Format(time.RFC3339)), nil)
+				asker, q.At.Format(time.RFC3339), CopyQuestionLife, now.Format(time.RFC3339)), nil)
 	}
 	bundle := !sentinel.IsPublicFile(q.Name)
-	giving := copyGivingKey{asker: q.Asker, sentinel: q.Sentinel, turn: q.Turn, beat: q.Name == sentinel.HeartbeatFile}
+	giving := copyGivingKey{asker: asker, sentinel: q.Sentinel, turn: q.Turn, beat: q.Name == sentinel.HeartbeatFile}
 	r.mu.Lock()
 	switch {
 	case r.copyGiving[giving]:
 		r.mu.Unlock()
 		return nil, nil, shared_errors.Operational(shared_errors.CodeResourceExhausted,
-			fmt.Sprintf("crosscloud.OpenCopy: %s is being given a file of the chain %s sealed in turn %d; one asker is given, of a chain, one file at a time and its heartbeat beside it", q.Asker, q.Sentinel, q.Turn), nil)
+			fmt.Sprintf("crosscloud.OpenCopy: %s is being given a file of the chain %s sealed in turn %d; one asker is given, of a chain, one file at a time and its heartbeat beside it", asker, q.Sentinel, q.Turn), nil)
 	case bundle && r.bundlesGiving >= c.Copies.BundlesAtOnce:
 		r.mu.Unlock()
 		return nil, nil, shared_errors.Operational(shared_errors.CodeResourceExhausted,

@@ -15,6 +15,7 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math/big"
 	"net"
@@ -27,7 +28,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/vault-genome/vaultgenome-core/internal/genome/copies"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
@@ -388,9 +388,21 @@ func simulatedOnly(kind tee.Provider) *tee.VerifierSpec {
 	return &tee.VerifierSpec{Provider: kind}
 }
 
+// after is the operator's next policy after p, which goes on with p's ring in
+// the turn given, on the server given.
+func after(p failover.Policy, turn uint64, primary uint32) failover.Policy {
+	next, fleet := p, *p.Fleet
+	next.Serial++
+	fleet.Primary = primary
+	fleet.GoesOn = &failover.GoesOn{PolicySerial: p.Serial, PolicySHA256: hex.EncodeToString(p.Digest()), Turn: turn}
+	next.Fleet = &fleet
+	return next
+}
+
 // A fleet server keeps each chain of the ring in a directory of its own
 // under chains_dir, by the name a custodian's copies give it, and holds a
-// chain once that directory is there.
+// chain once that directory is there. The next policy, which goes on with the
+// ring, has the same directories.
 func TestChainsIn(t *testing.T) {
 	f := newAFleet(t, nil)
 	p := f.fleetPolicy(t)
@@ -408,6 +420,10 @@ func TestChainsIn(t *testing.T) {
 	}
 	if d, ok := held(sentinel.KeyID(f.own.Public()), 3); !ok || d != want {
 		t.Fatalf("a chain kept is not held: %s %v", d, ok)
+	}
+	_, heldAfter := chainsIn(root, after(p, 3, 2))
+	if d, ok := heldAfter(sentinel.KeyID(f.own.Public()), 3); !ok || d != want {
+		t.Fatalf("under the next policy the chain kept is not held: %s %v", d, ok)
 	}
 	// A file where the chain of turn 4 would be kept is no chain.
 	if err := os.WriteFile(dir(sentinel.KeyID(f.own.Public()), 4), nil, 0o600); err != nil {
@@ -435,9 +451,21 @@ func TestRingChains(t *testing.T) {
 		t.Fatalf("chains %+v", chains)
 	}
 	ch := chains[0]
-	if ch.Server != 1 || ch.Turn.Turn != 0 || !ch.Bundles || ch.Dir != dir(sentinel.KeyID(oneKey), 0) ||
+	if ch.Server != 1 || ch.Of != p.RingChain(0) || !ch.Bundles || ch.Dir != dir(sentinel.KeyID(oneKey), 0) ||
 		len(ch.Sources) != 2 || ch.Sources[0].Server != 1 || ch.Sources[1].Server != 3 {
 		t.Fatalf("the chain of turn 0: %+v", ch)
+	}
+	// Under the next policy it is a chain of the same ring, in the same place,
+	// held to that policy.
+	next := after(p, 3, 1)
+	dir, _ = chainsIn("/var/lib/acp/chains", next)
+	chains, err = ringChains(next, 2, failover.Shown{Turn: 3, Primary: 1}, simulatedOnly, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(chains) != 1 || chains[0].Of != next.RingChain(3) || chains[0].Of.Policy.Serial != p.Serial+1 || chains[0].Of.Began.Serial != p.Serial ||
+		chains[0].Dir != filepath.Join("/var/lib/acp/chains", sentinel.KeyID(oneKey)+"-p9-t3") {
+		t.Fatalf("the chain of turn 3 under the next policy: %+v", chains)
 	}
 	if own, err := ringChains(p, 2, failover.Shown{Turn: 1, Primary: 2}, simulatedOnly, dir); err != nil || len(own) != 0 {
 		t.Fatalf("the server's own chain: %+v, %v", own, err)
@@ -639,8 +667,7 @@ func TestNewDaemon_TheServerTheRingStartsOnRunsItsHand(t *testing.T) {
 	served := make(chan error, 1)
 	go func() { served <- d.serve(ctx) }()
 	policy := f.fleetPolicy(t)
-	outbox := filepath.Join(f.dir, "chains", copies.ChainName(sentinel.KeyID(f.own.Public()),
-		sentinel.RingTurn{PolicySerial: policy.Serial, PolicySHA256: hex.EncodeToString(policy.Digest()), Turn: 0}))
+	outbox := filepath.Join(f.dir, "chains", policy.RingChain(0).Name(sentinel.KeyID(f.own.Public())))
 	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		_, armErr := os.Stat(filepath.Join(outbox, sentinel.ArmingFile))
 		_, beatErr := os.Stat(filepath.Join(outbox, sentinel.HeartbeatFile))
@@ -681,6 +708,48 @@ func TestNewDaemon_TheServerTheRingStartsOnRunsItsHand(t *testing.T) {
 	h, _, err := sentinel.ReadHeartbeat(outbox, f.own.Public())
 	if err != nil || h.Status != sentinel.StatusStopped {
 		t.Fatalf("the sentinel's last heartbeat: %+v, %v", h, err)
+	}
+}
+
+// Under the operator's next policy the server it names as the ring's takes the
+// ring up in the turn it names, in the outbox of that turn. This one's holds
+// no generation: the ring is not here. The server says so in its log, and is
+// halted to whoever asks.
+func TestNewDaemon_TheServerTakesTheRingUpInThePolicysTurn(t *testing.T) {
+	f := newAFleetAs(t, 1, nil)
+	next := after(f.fleetPolicy(t), 2, 1)
+	f.policy = f.policyWith(t, "next.json", func(p *failover.Policy) { *p = next })
+	said := &lockedLog{}
+	d, err := newDaemon(f.config(), slog.New(slog.NewTextHandler(said, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- d.serve(ctx) }()
+	defer func() {
+		cancel()
+		if err := <-served; err != nil {
+			t.Errorf("serve: %v", err)
+		}
+	}()
+	want := fmt.Sprintf("policy serial %d goes on with the ring in turn 2, and %s holds no generation this sentinel sealed in that turn",
+		next.Serial, filepath.Join(f.dir, "chains", sentinel.KeyID(f.own.Public())+"-p9-t2"))
+	for deadline := time.Now().Add(15 * time.Second); !said.has(want); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("the server does not say that the ring is not here; the log:\n%s", said.String())
+		}
+	}
+	ask := failover.StatementAsk{Policy: f.fleetPolicy(t), Asker: sentinel.Asker{Server: 3}, Key: f.asker.Public(), Sign: f.asker.Sign,
+		Anchors: func(kind tee.Provider) *tee.VerifierSpec { return &tee.VerifierSpec{Provider: kind} },
+		Via:     carried{to: "http://" + d.apiLn.Addr().String(), via: kms.NewHTTPTransport(kms.HTTPTransportConfig{})},
+		Clock:   shared_time.NewSystemClock()}
+	got, err := ask.Of(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := got.Statement; s.Role != sentinel.RoleHalted {
+		t.Fatalf("fleet server 1, with nothing to take the ring up from: %+v", s)
 	}
 }
 

@@ -27,7 +27,7 @@ import (
 const (
 	// FilterPrimary: the server is the primary of the turn, which a move
 	// leaves. FilterCompromised: the server's sentinel reported a
-	// compromise under this policy.
+	// compromise in the ring, under this policy or one before it.
 	FilterPrimary     = "primary"
 	FilterCompromised = "compromised"
 	// FilterStatement: the custodian holds no statement of the server it
@@ -235,7 +235,7 @@ func (p Policy) BoardLine(server uint32, asked *AskedStatement, own BoardOwn) (B
 // nil when it has none — to who the server is and to what the custodian
 // holds itself, as a line of its board and its count of what the fleet
 // holds whole both do: not the turn's primary, and its sentinel reported
-// no compromise under this policy; a statement asked no longer than
+// no compromise in the ring; a statement asked no longer than
 // fresh_seconds ago by the custodian's clock, and not after it; the newest
 // generation it holds whole one the custodian's own record of the
 // primary's chain names, by its key and bundle. It returns that record —
@@ -247,7 +247,7 @@ func (p Policy) wholeBy(server uint32, asked *AskedStatement, own BoardOwn) (sen
 	case server == own.Primary:
 		return sentinel.SealRecord{}, FilterPrimary, "it is the primary of the turn"
 	case own.Compromised(server):
-		return sentinel.SealRecord{}, FilterCompromised, "its sentinel reported a compromise under this policy"
+		return sentinel.SealRecord{}, FilterCompromised, "its sentinel reported a compromise"
 	case asked == nil:
 		return sentinel.SealRecord{}, FilterStatement, "no statement of it was verified"
 	}

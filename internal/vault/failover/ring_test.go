@@ -589,103 +589,65 @@ func TestRingWatcher_KeepsTheLastWordOfItsTurn(t *testing.T) {
 	}
 }
 
-// Under the operator's next policy the ring begins again at turn 0 where
-// the sentinel is, and the sentinel speaks under the policy before until
-// it is started under the new one. A custodian that is given the new policy
-// first counts what the sentinel says in the turn it was in under the
-// policy before — as its own log has that turn —, and no other word of an
-// earlier policy.
-func TestRingWatcher_CountsTheSentinelsLastTurnUnderThePolicyBefore(t *testing.T) {
-	p, servers := ringPolicy(t)
-	p.Schema, p.Signature, p.Serial = "", nil, 8
-	_, op := operatorKey(t)
-	p, err := Sign(p, op)
-	must(t, err)
-	digest := hex.EncodeToString(p.Digest())
-	before := bytes.Repeat([]byte{0xbe}, 32)
-	was := func(turn *uint64) said {
-		return said{named: true, serial: 7, digest: hex.EncodeToString(before), turn: turn}
+// Under the operator's next policy of a ring that goes round the watch is of
+// the turn the ring is in (ADR 0044, decision 2). A custodian given that policy
+// before the sentinel is started under it counts what the sentinel says in the
+// turn under the policy before, as it counts what it says under this one:
+// words, a silence, a report of a compromise. It counts no word of another
+// turn, nor one of a ring before this.
+func TestRingWatcher_UnderTheNextPolicyCountsTheTurnUnderThePoliciesBefore(t *testing.T) {
+	was, servers := ringPolicy(t)
+	p := nextPolicy(t, was, 3, 2, func(p *Policy) { p.Serial = was.Serial + 2 })
+	digest := func(p Policy) string { return hex.EncodeToString(p.Digest()) }
+	under := func(serial uint64, digest string, turn *uint64) said {
+		return said{named: true, serial: serial, digest: digest, turn: turn}
 	}
-	first := servers[0]
+	second := servers[1]
 	now := t0.Add(time.Hour)
 	clock := func() time.Time { return now }
-
-	// The policy before named a fleet, and the ring was in its turn 3.
 	outbox := t.TempDir()
-	w, err := NewRingWatcher(p, Ring{Turn: 0, Primary: 1}, outbox, clock, simulatedAnchor)
+	w, err := NewRingWatcher(p, Ring{Turn: 3, Primary: 2}, outbox, clock, simulatedAnchor)
 	must(t, err)
-	first.heartbeat(t, outbox, 40, now, sentinel.StatusWatching, was(turnOf(3)))
-	if tr := w.Observe(); tr != nil || w.hb != nil {
-		t.Fatalf("a word under the policy before counted with nothing said of that policy: %+v", w.hb)
-	}
-	must(t, w.CountsBefore(7, before, turnOf(3)))
-	if tr := w.Observe(); tr != nil || w.hb == nil || w.hb.Seq != 40 {
-		t.Fatalf("the sentinel's word in its last turn under the policy before: %+v", w.hb)
-	}
-	for name, s := range map[string]said{"of an earlier turn of that policy": was(turnOf(2)), "of no turn of that policy": was(nil), "of that turn under another digest": {named: true, serial: 7, digest: strings.Repeat("cd", 32), turn: turnOf(3)}} {
+	between := strings.Repeat("be", 32)
+	for i, s := range []said{under(was.Serial, digest(was), turnOf(3)), under(was.Serial+1, between, turnOf(3)), under(p.Serial, digest(p), turnOf(3))} {
 		now = now.Add(time.Second)
-		first.heartbeat(t, outbox, 900, now, sentinel.StatusStopped, s)
-		if tr := w.Observe(); tr != nil || w.hb.Seq != 40 {
+		second.heartbeat(t, outbox, uint64(40+i), now, sentinel.StatusWatching, s)
+		if tr := w.Observe(); tr != nil || w.hb == nil || w.hb.Seq != uint64(40+i) || w.State != "watching" {
+			t.Fatalf("the sentinel's word in the ring's turn under policy serial %d: %+v, %q", s.serial, w.hb, w.State)
+		}
+	}
+	for name, s := range map[string]said{
+		"of the turn before, under the policy before":   under(was.Serial, digest(was), turnOf(2)),
+		"of no turn, under the policy before":           under(was.Serial, digest(was), nil),
+		"of the turn, under another digest of its ring": under(was.Serial, between, turnOf(3)),
+		"of the turn, from before the ring began":       under(was.Serial-1, between, turnOf(3)),
+		"of the turn, under a policy after this one":    under(p.Serial+1, between, turnOf(3)),
+		"of no turn and no policy":                      {},
+	} {
+		now = now.Add(time.Second)
+		second.heartbeat(t, outbox, 900, now, sentinel.StatusStopped, s)
+		if tr := w.Observe(); tr != nil || w.hb.Seq != 42 {
 			t.Fatalf("a word %s moved the watch: %+v", name, w.hb)
 		}
 	}
-	// Started under the new policy, the sentinel goes on in the outbox it
-	// has, its numbers rising: turn 0 of this policy.
+	// What the sentinel reports under the policy before is an alarm of the
+	// turn, whichever policy its custodian is under.
 	now = now.Add(time.Second)
-	first.heartbeat(t, outbox, 41, now, sentinel.StatusWatching, said{named: true, serial: 8, digest: digest, turn: turnOf(0)})
-	if tr := w.Observe(); tr != nil || w.hb.Seq != 41 {
-		t.Fatalf("the sentinel's first word under this policy: %+v", w.hb)
-	}
-
-	// The policy before named one standby: its sentinel names no turn, and
-	// its report of a compromise no policy.
-	plain := t.TempDir()
-	w, err = NewRingWatcher(p, Ring{Turn: 0, Primary: 1}, plain, clock, simulatedAnchor)
-	must(t, err)
-	must(t, w.CountsBefore(7, before, nil))
-	first.heartbeat(t, plain, 7, now, sentinel.StatusWatching, was(nil))
-	if tr := w.Observe(); tr != nil || w.hb == nil || w.hb.Seq != 7 {
-		t.Fatalf("a word of the sentinel under a policy with one standby: %+v", w.hb)
-	}
-	now = now.Add(time.Second)
-	first.heartbeat(t, plain, 8, now, sentinel.StatusWatching, said{})
-	if tr := w.Observe(); tr != nil || w.hb.Seq != 8 {
-		t.Fatalf("a word of the sentinel that names no custodians: %+v", w.hb)
-	}
-	now = now.Add(time.Second)
-	first.heartbeat(t, plain, 9, now, sentinel.StatusWatching, was(turnOf(0)))
-	if tr := w.Observe(); tr != nil || w.hb.Seq != 8 {
-		t.Fatalf("a word of a turn under a policy that named no fleet counted: %+v", w.hb)
-	}
-	for name, s := range map[string]said{"another serial": {named: true, serial: 6, digest: hex.EncodeToString(before)}, "another digest": {named: true, serial: 7, digest: strings.Repeat("cd", 32)}} {
-		now = now.Add(time.Second)
-		first.heartbeat(t, plain, 10, now, sentinel.StatusWatching, s)
-		if tr := w.Observe(); tr != nil || w.hb.Seq != 8 {
-			t.Fatalf("a word of no turn under %s than the policy before counted: %+v", name, w.hb)
-		}
-	}
-	first.compromise(t, plain, now, said{})
+	second.compromise(t, outbox, now, under(was.Serial, digest(was), turnOf(3)))
 	if tr := w.Observe(); tr == nil || tr.Kind != TriggerCompromise {
-		t.Fatalf("a compromise report under a policy with one standby: %+v", tr)
+		t.Fatalf("a compromise reported in the turn under the policy before: %+v", tr)
 	}
 
-	// What CountsBefore is given is the policy before, and turn 0's alone.
-	one, err := NewRingWatcher(p, Ring{Turn: 1, Primary: 2}, t.TempDir(), clock, simulatedAnchor)
+	// And its silence is counted from the last word it said under either.
+	quiet := t.TempDir()
+	w, err = NewRingWatcher(p, Ring{Turn: 3, Primary: 2}, quiet, clock, simulatedAnchor)
 	must(t, err)
-	if err := one.CountsBefore(7, before, nil); err == nil || !strings.Contains(err.Error(), "this watch is of turn 1") {
-		t.Fatalf("the policy before, in turn 1: %v", err)
+	second.heartbeat(t, quiet, 40, now, sentinel.StatusWatching, under(was.Serial, digest(was), turnOf(3)))
+	if tr := w.Observe(); tr != nil {
+		t.Fatalf("the sentinel's last word: %+v", tr)
 	}
-	zero, err := NewRingWatcher(p, Ring{Turn: 0, Primary: 1}, t.TempDir(), clock, simulatedAnchor)
-	must(t, err)
-	for name, tc := range map[string]struct {
-		serial uint64
-		digest []byte
-	}{"this serial": {8, before}, "a later serial": {9, before}, "no serial": {0, before}, "no digest": {7, nil}, "a digest too short": {7, before[:31]}} {
-		if err := zero.CountsBefore(tc.serial, tc.digest, nil); err == nil || !strings.Contains(err.Error(), "is named by a lower serial and its digest") {
-			t.Errorf("the policy before named by %s: %v", name, err)
-		}
-	}
-	if err := NewWatcher(testPolicy(first.key.Public()), t.TempDir(), clock, nil).CountsBefore(6, before, nil); err == nil || !strings.Contains(err.Error(), "counts a sentinel's word whatever policy it names") {
-		t.Fatalf("the policy before, for a watch with one standby: %v", err)
+	now = now.Add(time.Duration(p.Triggers.HeartbeatTimeoutSeconds+1) * time.Second)
+	if tr := w.Observe(); tr == nil || tr.Kind != TriggerHeartbeatTimeout {
+		t.Fatalf("the sentinel silent since it spoke under the policy before: %+v, %q", tr, w.State)
 	}
 }

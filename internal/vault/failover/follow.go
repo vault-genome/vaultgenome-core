@@ -130,9 +130,9 @@ func findFollowing(primaryOutbox, standbyOutbox string, p Policy, from, own Sent
 	for n := len(chain) - 1; n >= 0; n-- {
 		parent := chain[n]
 		if in != nil {
-			// What the primary's key sealed in another turn, or under another
-			// policy, is no generation of the turn this move leaves.
-			if named := parent.Turn(); named == nil || named.PolicySerial != in.PolicySerial || named.PolicySHA256 != in.PolicySHA256 || named.Turn+1 != in.Turn {
+			// What the primary's key sealed in another turn is no generation of
+			// the turn this move leaves (Policy.RingChain).
+			if !p.RingChain(in.Turn - 1).Has(parent.Turn()) {
 				continue
 			}
 		}
@@ -310,10 +310,10 @@ func (e *Executor) Follow(f Following) (ContinuationReport, error) {
 	switch {
 	case err != nil:
 		return ContinuationReport{}, err
-	case e.ring != nil && uint64(len(pr.Ring.Moves)) > e.ring.Turn:
+	case e.ring != nil && pr.Ring.moveOf(e.ring.Turn) != nil:
 		// The move of this turn is on the log as done: the one followed, as
 		// it was recorded, or another.
-		was := pr.Ring.Moves[e.ring.Turn]
+		was := pr.Ring.moveOf(e.ring.Turn)
 		if was.To != f.Server || was.Continued.BundleSHA256 != f.Record.BundleSHA256 {
 			return ContinuationReport{}, fmt.Errorf("failover: audit event %s already records the move of turn %d as done with generation %d (bundle %s) on fleet server %d; fleet server %d now holds %s",
 				was.Continued.AuditID, e.ring.Turn, was.Continued.Generation, was.Continued.BundleSHA256, was.To, f.Server, f.Record.BundleSHA256)

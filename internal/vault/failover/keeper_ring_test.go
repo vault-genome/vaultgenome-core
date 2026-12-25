@@ -95,7 +95,8 @@ func TestRingKeeper_IsOfATurnByItsCustodiansLog(t *testing.T) {
 	// The set in force is the ring's (ADR 0044, decision 9): a keeper of a
 	// turn is given what a re-dealing of it made — its place, the machines
 	// of re-dealings with the set it shows, the lineage it was shown, the
-	// shares of re-dealings —, and inherits no re-dealing of a policy before.
+	// shares of re-dealings —, and, under the policy after, which of the
+	// re-dealings of the policies before that one inherits.
 	made("a place", with(0, 1, func(cfg *KeeperConfig) { cfg.Place = 1 }))
 	refused("another place than its own", with(0, 1, func(cfg *KeeperConfig) { cfg.Place = 2 }), "as custodian 1, and it was given the place 2")
 	made("the machines of re-dealings and the set it shows", with(0, 1, func(cfg *KeeperConfig) {
@@ -104,9 +105,8 @@ func TestRingKeeper_IsOfATurnByItsCustodiansLog(t *testing.T) {
 	refused("the machines of re-dealings and no set to show", with(0, 1, func(cfg *KeeperConfig) { cfg.Machines = r.machineVerifiers() }), "Shows required with Machines")
 	made("a lineage shown", with(0, 1, func(cfg *KeeperConfig) { cfg.Shown = func() ([]byte, error) { return nil, nil } }))
 	made("shares of re-dealings", with(0, 1, func(cfg *KeeperConfig) { cfg.Redealt = unlisted{} }))
-	const noInheriting = "a keeper inherits no re-dealing of a policy before (Inherited, Inherits)"
-	refused("re-dealings inherited", with(0, 1, func(cfg *KeeperConfig) { cfg.Inherited = []string{"r-1"} }), noInheriting)
-	refused("re-dealings to inherit", with(0, 1, func(cfg *KeeperConfig) { cfg.Inherits = func() ([]string, error) { return nil, nil } }), noInheriting)
+	made("re-dealings inherited", with(0, 1, func(cfg *KeeperConfig) { cfg.Inherited = []string{"r-1"} }))
+	made("re-dealings to inherit", with(0, 1, func(cfg *KeeperConfig) { cfg.Inherits = func() ([]string, error) { return nil, nil } }))
 	refused("a server the fleet does not name", with(0, 9, nil), "names no fleet server of index 9")
 
 	// A log that holds no move: the ring is in turn 0, on the fleet's primary.
@@ -643,6 +643,20 @@ func TestPolicy_GivesASentinelTheCustodyOfItsTurn(t *testing.T) {
 		if c.Turn == nil || *c.Turn != turn || c.Continues != continues || c.WordsBeforeFirstSeal != 2 || c.PolicySerial != r.pol.Serial || c.Threshold != 2 || len(c.Custodians) != 3 || c.Server != 3 ||
 			c.Operator.Suite != r.operator.Public().Suite || !bytes.Equal(c.Operator.Bytes, r.operator.Public().Bytes) || c.OperatorKey != r.pol.SigningKeyID || c.Lease != r.pol.Fleet.Rule.Lease() {
 			t.Errorf("the custody of the sentinel of turn %d: %+v", turn, c)
+		}
+		if c.From != 0 || c.Began != r.pol.name() {
+			t.Errorf("the ring of the sentinel of turn %d, which began with this policy: from turn %d, under %+v", turn, c.From, c.Began)
+		}
+	}
+	// Under the operator's next policy of the ring it is told in which turn
+	// that policy took the ring up, and under which one the ring began; the
+	// sentinel of that turn goes on from nothing restored.
+	next := signedBy(t, r.operator, goingOn(r.pol, 3, 2))
+	for turn, continues := range map[uint64]bool{3: false, 4: true} {
+		c, err := next.RingSentinelCustody(r.machineVerifiers(), turn, 2)
+		must(t, err)
+		if c.Turn == nil || *c.Turn != turn || c.Continues != continues || c.From != 3 || c.Began != r.pol.name() || c.PolicySerial != next.Serial {
+			t.Errorf("the custody of the sentinel of turn %d under the next policy: %+v", turn, c)
 		}
 	}
 	// The sentinel holds the operator's stop list to the key the policy was

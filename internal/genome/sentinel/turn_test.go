@@ -45,12 +45,14 @@ func (r *rig) hear(s *Sentinel, edit func(*Word), who ...int) {
 
 // leased gives the custody of a sentinel of a ring what such a sentinel
 // stands on (ADR 0045): an operator's key — one of its own, which signs no
-// list here —, the lease, of ringLease, and fleet server 1 to run on.
+// list here —, the lease, of ringLease, and fleet server 1 to run on; in a
+// ring that began with the custody's own policy.
 func leased(t *testing.T, c *CustodyConfig) {
 	t.Helper()
 	op, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
 	must(t, err)
 	c.Operator, c.OperatorKey, c.Lease, c.Server = op.Public(), "operator-1", ringLease, 1
+	c.Began = PolicyName{Serial: c.PolicySerial, SHA256: c.PolicySHA256}
 }
 
 // Under a policy that names a fleet every record of the sentinel names the
@@ -403,14 +405,15 @@ func TestSentinel_OfALaterTurnGoesOnFromWhatWasRestored(t *testing.T) {
 		t.Fatalf("a stand-down to turn 0 ended the run of the sentinel of turn 1: %+v", res)
 	}
 
-	// Under the operator's next policy the ring begins again at turn 0
-	// where the sentinel is — in the outbox it has, which is of turn 1 of
-	// the policy before — and the sentinel is the one the ring begins on.
-	next := r.custody(2, pubs)
-	next.Custody.PolicySerial, next.Custody.PolicySHA256, next.Custody.Turn = testPolicySerial+1, strings.Repeat("cd", 32), inTurn(0)
-	leased(t, next.Custody)
-	if _, err := New(next); err != nil {
-		t.Fatalf("started under the next policy, at its turn 0, in the outbox of turn 1 of the policy before: %v", err)
+	// So does the sentinel of a turn after the one the operator's next policy
+	// took the ring up in: its outbox is its own, and holds nothing yet.
+	r = newRig(t)
+	cfg = r.custody(2, pubs)
+	cfg.Custody.Continues, cfg.Parent, cfg.Custody.Turn = true, &parent, inTurn(3)
+	leased(t, cfg.Custody)
+	cfg.Custody.From, cfg.Custody.Began = 2, PolicyName{Serial: testPolicySerial - 1, SHA256: strings.Repeat("cd", 32)}
+	if _, err = New(cfg); err != nil {
+		t.Fatalf("the sentinel of turn 3, under a policy that took the ring up in turn 2: %v", err)
 	}
 }
 
@@ -418,8 +421,7 @@ func TestSentinel_OfALaterTurnGoesOnFromWhatWasRestored(t *testing.T) {
 // one turn under one policy: the sentinel of turn 0 begins the chain or
 // goes on in its own outbox, and the sentinel of a later turn goes on from
 // a generation restored, in an outbox of its own — also when the ring
-// comes back to a server it was on before. Under the operator's next
-// policy the ring begins again at turn 0, where the sentinel is.
+// comes back to a server it was on before.
 func TestNew_HoldsASentinelToItsTurn(t *testing.T) {
 	_, pubs := custodianKeys(t, 3)
 	ring := newRig(t)
@@ -436,8 +438,8 @@ func TestNew_HoldsASentinelToItsTurn(t *testing.T) {
 		cfg  Config
 		want string
 	}{
-		"a turn above 0 that does not go on": {of(newRig(t), inTurn(1), false), "the sentinel of a turn above 0 goes on from the generation the move before it restored"},
-		"turn 0 that goes on":                {of(newRig(t), inTurn(0), true), "the sentinel of turn 0 is where the ring begins: it goes on from no generation restored"},
+		"a turn above 0 that does not go on": {of(newRig(t), inTurn(1), false), "the sentinel of a turn the ring moved into goes on from the generation the move before it restored"},
+		"turn 0 that goes on":                {of(newRig(t), inTurn(0), true), "turn 0 is where policy serial 7 takes the ring up: its sentinel goes on from no generation restored"},
 	} {
 		if _, err := New(tc.cfg); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v; want %q", name, err, tc.want)
@@ -456,18 +458,11 @@ func TestNew_HoldsASentinelToItsTurn(t *testing.T) {
 		t.Fatalf("started again as the sentinel of the same turn: %v", err)
 	}
 	later := of(ring, inTurn(2), true)
-	if _, err := New(later); err == nil || !strings.Contains(err.Error(), "holds this sentinel's records of turn 0 under policy serial 7, and it is started as the primary's of turn 2") {
+	if _, err := New(later); err == nil || !strings.Contains(err.Error(), "holds this sentinel's records of turn 0 under policy serial 7 (abababababab…), and it is started as the primary's of turn 2 under policy serial 7:") {
 		t.Fatalf("started in the outbox of turn 0 as the sentinel of turn 2: %v", err)
 	}
-	if _, err := New(of(ring, nil, false)); err == nil || !strings.Contains(err.Error(), "holds this sentinel's records of turn 0 under policy serial 7, and it is started as the primary's of no turn") {
+	if _, err := New(of(ring, nil, false)); err == nil || !strings.Contains(err.Error(), "holds this sentinel's records of turn 0 of a ring under policy serial 7, and it is started as the sentinel of no turn under that policy") {
 		t.Fatalf("started in the outbox of turn 0 as a sentinel of no turn: %v", err)
-	}
-	// Under the operator's next policy the ring begins at turn 0 again, in
-	// the outbox the sentinel has.
-	next := of(ring, inTurn(0), false)
-	next.Custody.PolicySerial, next.Custody.PolicySHA256 = testPolicySerial+1, strings.Repeat("cd", 32)
-	if _, err := New(next); err != nil {
-		t.Fatalf("started under the next policy, at its turn 0: %v", err)
 	}
 
 	// An outbox that holds a heartbeat and no generation yet is of the turn
@@ -479,7 +474,7 @@ func TestNew_HoldsASentinelToItsTurn(t *testing.T) {
 	if len(first.chain()) != 0 {
 		t.Fatalf("one tick sealed %+v", first.chain())
 	}
-	if _, err := New(of(first, inTurn(0), false)); err == nil || !strings.Contains(err.Error(), "holds this sentinel's records of no turn under policy serial 7, and it is started as the primary's of turn 0") {
+	if _, err := New(of(first, inTurn(0), false)); err == nil || !strings.Contains(err.Error(), "holds this sentinel's records of no turn of a ring, and it is started as the primary's of turn 0 under policy serial 7:") {
 		t.Fatalf("started in an outbox whose heartbeat names no turn as the sentinel of turn 0: %v", err)
 	}
 
@@ -488,7 +483,7 @@ func TestNew_HoldsASentinelToItsTurn(t *testing.T) {
 	s, err = New(of(none, nil, false))
 	must(t, err)
 	none.tickFor(s, 3*time.Second)
-	if _, err := New(of(none, inTurn(0), false)); err == nil || !strings.Contains(err.Error(), "holds this sentinel's records of no turn under policy serial 7, and it is started as the primary's of turn 0") {
+	if _, err := New(of(none, inTurn(0), false)); err == nil || !strings.Contains(err.Error(), "holds this sentinel's records of no turn of a ring, and it is started as the primary's of turn 0 under policy serial 7:") {
 		t.Fatalf("started in the outbox of no turn as the sentinel of turn 0: %v", err)
 	}
 }

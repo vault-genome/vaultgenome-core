@@ -21,6 +21,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	hostmachine "github.com/vault-genome/vaultgenome-core/internal/shared/machine"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
@@ -465,6 +466,39 @@ func TestBoard_IsCountedByWhatTheCustodianHolds(t *testing.T) {
 		!strings.Contains(v.Lines[1].Why, "this custodian holds no record of a generation") {
 		t.Errorf("a board of turn 2 over the chain its primary sealed in turn 0: %+v", v)
 	}
+
+	// The operator signs the next policy of the ring, for a reason of their
+	// own: it takes the ring up in turn 1, on server 2, and names server 1 as
+	// the policy before did. That signature says nothing of what server 1's
+	// sentinel reported, and on the board of a custodian started under it
+	// server 1 is named so still: on the first's by its log, on which it
+	// decided on the report; on the second's by its own copy of the chain of
+	// turn 0, which its log shows it held a share of.
+	r.emit(other, audit_event.KindKeyShareHeld, shareHeldPayload{PolicySerial: r.pol.Serial, Sentinel: sentinelOne, Turn: &turn, Index: 2,
+		Generation: gen0.Generation, KeyID: ids.KeyID(gen0.KeyID)})
+	underTheNext := func(i int) BoardView {
+		t.Helper()
+		v, err := r.board(i, nil).View()
+		must(t, err)
+		if v.Turn != 1 || v.Primary != 2 || v.Lines[1].Failed != FilterPrimary {
+			t.Errorf("the board of custodian %d under policy serial %d: %+v", i, r.pol.Serial, v)
+		}
+		return v
+	}
+	r.signsNext(1, 2, nil)
+	for i := 1; i <= 2; i++ {
+		if v := underTheNext(i); v.Lines[0].Failed != FilterCompromised {
+			t.Errorf("custodian %d under the policy after the one server 1's sentinel reported under: %+v", i, v.Lines[0])
+		}
+	}
+	// Named with a new sentinel key, server 1 is a server like another.
+	_, anew := operatorKey(t)
+	r.signsNext(1, 2, func(p *Policy) { p.Fleet.Servers[0].Sentinel.PublicKey = anew.Public().Bytes })
+	for i := 1; i <= 2; i++ {
+		if v := underTheNext(i); v.Lines[0].Failed != FilterStatement {
+			t.Errorf("custodian %d under a policy that names server 1 with a new sentinel key: %+v", i, v.Lines[0])
+		}
+	}
 }
 
 // A board is not counted from what its custodian cannot read: a log that
@@ -580,7 +614,7 @@ func TestNewBoard_Refusals(t *testing.T) {
 // A custodian that released nothing and followed the others knows what the
 // genome moved away from by their words (ADR 0044, decision 6): one word
 // that names a compromise report is enough for its board to name the
-// server whose sentinel reported — under this policy, and no other; a
+// server whose sentinel reported — in this ring, and in no other; a
 // heartbeat that stopped names no server so.
 func TestBoard_ACompromiseTheWordsFollowedName(t *testing.T) {
 	r := newRing(t)
@@ -616,6 +650,40 @@ func TestBoard_ACompromiseTheWordsFollowedName(t *testing.T) {
 		}
 	}
 
+	// Under the operator's next policy of the ring, and the one after it, the
+	// report counts on, whether the custodian followed or decided itself; not
+	// for a server that is named with a new sentinel key.
+	next := goingOn(p, 1, 2)
+	after, rekeyed := goingOn(next, 3, 2), goingOn(p, 1, 2)
+	_, anew := operatorKey(t)
+	rekeyed.Fleet.Servers[0].Sentinel.PublicKey = anew.Public().Bytes
+	begins := p
+	begins.Serial++
+	decided := func(under Policy, decision string, in *uint64) []audit_event.AuditEvent {
+		return []audit_event.AuditEvent{eventOf(t, 1, audit_event.KindFailoverDecided,
+			decidedPayload{Decision: decision, PolicySerial: under.Serial, PolicySHA256: under.Digest(), Sentinel: one, Trigger: TriggerCompromise, Turn: in})}
+	}
+	words := followed(p.Serial, p.Digest(), alarm(TriggerCompromise, one))
+	for name, tc := range map[string]struct {
+		under Policy
+		log   []audit_event.AuditEvent
+		want  map[uint32]bool
+	}{
+		"followed under the policy before":                     {next, words, map[uint32]bool{1: true}},
+		"followed under the one the ring began under":          {after, words, map[uint32]bool{1: true}},
+		"followed under one between":                           {after, followed(next.Serial, next.Digest(), alarm(TriggerCompromise, one)), map[uint32]bool{1: true}},
+		"decided under the policy before":                      {next, decided(p, DecisionFailover, &turn), map[uint32]bool{1: true}},
+		"declined under the policy before":                     {next, decided(p, DecisionDeclined, &turn), map[uint32]bool{1: true}},
+		"decided under it, of no turn":                         {next, decided(p, DecisionFailover, nil), map[uint32]bool{}},
+		"the server named with a new sentinel key":             {rekeyed, words, map[uint32]bool{}},
+		"under another policy of the serial the ring began in": {next, followed(p.Serial, []byte("another policy of the serial"), alarm(TriggerCompromise, one)), map[uint32]bool{}},
+		"under the policy before one that begins a ring":       {begins, words, map[uint32]bool{}},
+	} {
+		if got := compromiseReported(tc.under, tc.log); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("%s: the servers whose sentinels reported a compromise are %v, want %v", name, got, tc.want)
+		}
+	}
+
 	// The alarm the words followed name, as the move is read with it: a
 	// compromise, if any word names one; otherwise the first named.
 	timeout, compromise := alarm(TriggerHeartbeatTimeout, one), alarm(TriggerCompromise, one)
@@ -643,8 +711,8 @@ func TestBoard_ACompromiseTheWordsFollowedName(t *testing.T) {
 // A compromise report a custodian's copy of a chain of the ring holds
 // counts when it is the sentinel's: under its key, armed as the policy
 // counts arming, reported on by the chip and the measurement the policy
-// pins for that sentinel, naming that turn under this policy — of each
-// turn the ring was in, by its primary, and of the turn it is in.
+// pins for that sentinel, naming that turn of the ring — of each turn the
+// ring was in, by its primary, and of the turn it is in.
 func TestBoard_ACompromiseItsCopiesHold(t *testing.T) {
 	r := newRing(t)
 	_, canary, results, _ := r.atWork()
@@ -685,10 +753,10 @@ func TestBoard_ACompromiseItsCopiesHold(t *testing.T) {
 		must(t, os.WriteFile(filepath.Join(dir, sentinel.CompromiseFile), raw, 0o600))
 		dirs[fmt.Sprintf("%d/%d", server, turn)] = dir
 	}
-	reported := func(b *Board, ring Ring) map[uint32]bool {
+	reported := func(b *Board, ring Ring, before ...turnBefore) map[uint32]bool {
 		b.cfg.Fleet = func(server uint32, turn uint64) string { return dirs[fmt.Sprintf("%d/%d", server, turn)] }
 		out := map[uint32]bool{}
-		b.reportedIn(ring, out)
+		b.reportedIn(ring, before, out)
 		return out
 	}
 	moved := Ring{Turn: 1, Primary: 2, Moves: []Move{{Turn: 0, From: 1, To: 2}}}
@@ -754,6 +822,109 @@ func TestBoard_ACompromiseItsCopiesHold(t *testing.T) {
 	place(1, 0, remade(func(c *sentinel.Compromise) { c.Ring.PolicySHA256 = hex.EncodeToString(unarmed.Digest()) }, r.servers[0].key, r.servers[0].watch))
 	if got := reported(board(unarmed), moved); !reflect.DeepEqual(got, map[uint32]bool{1: true}) {
 		t.Errorf("the same report under the policy that names no arming: %v", got)
+	}
+
+	// Under the operator's next policy of the ring: a report of a turn before
+	// it, as the custodian's log has that turn's chain, and one of the turn it
+	// takes the ring up in. One made under the policy before counts whatever
+	// arming, image or chip the policy names for the server since; one made
+	// under it, on those it names.
+	next := goingOn(r.pol, 1, 2)
+	inTurnZero := goingOn(r.pol, 0, 1)
+	rearmed := goingOn(r.pol, 0, 1)
+	rearmed.Fleet.Servers[0].Sentinel.Arming = strings.Repeat("a7", 32)
+	image := goingOn(r.pol, 1, 2)
+	image.Fleet.Servers[0].Sentinel.Measurements = []string{strings.Repeat("3c", len(r.servers[0].watch.Measurement()))}
+	chip := goingOn(r.pol, 1, 2)
+	chip.Fleet.Servers[0].Sentinel.AttestorPublicKey = r.pol.Fleet.Servers[2].Sentinel.AttestorPublicKey
+	inTurnZeroChip := goingOn(r.pol, 0, 1)
+	inTurnZeroChip.Fleet.Servers[0].Sentinel.AttestorPublicKey = r.pol.Fleet.Servers[2].Sentinel.AttestorPublicKey
+	saidUnder := func(p Policy) []byte {
+		return remade(func(c *sentinel.Compromise) {
+			c.Ring.PolicySerial, c.Ring.PolicySHA256 = p.Serial, hex.EncodeToString(p.Digest())
+		}, r.servers[0].key, r.servers[0].watch)
+	}
+	for name, tc := range map[string]struct {
+		under  Policy
+		ring   Ring
+		before []turnBefore
+		report []byte
+		want   map[uint32]bool
+	}{
+		"of a turn before the policy":                   {next, Ring{Turn: 1, Since: 1, Primary: 2}, []turnBefore{{0, 1}}, real, map[uint32]bool{1: true}},
+		"of that turn, the server under a new image":    {image, Ring{Turn: 1, Since: 1, Primary: 2}, []turnBefore{{0, 1}}, real, map[uint32]bool{1: true}},
+		"of that turn, the server on another chip":      {chip, Ring{Turn: 1, Since: 1, Primary: 2}, []turnBefore{{0, 1}}, real, map[uint32]bool{1: true}},
+		"under the policy, not by the chip it pins":     {inTurnZeroChip, Ring{Primary: 1}, nil, saidUnder(inTurnZeroChip), map[uint32]bool{}},
+		"of a turn the custodian's log has no chain of": {next, Ring{Turn: 1, Since: 1, Primary: 2}, nil, real, map[uint32]bool{}},
+		"of the turn the policy takes the ring up in":   {inTurnZero, Ring{Primary: 1}, nil, real, map[uint32]bool{1: true}},
+		"of that turn, on an arming before":             {rearmed, Ring{Primary: 1}, nil, real, map[uint32]bool{1: true}},
+		"of that turn, under the policy, on another":    {rearmed, Ring{Primary: 1}, nil, saidUnder(rearmed), map[uint32]bool{}},
+		"of that turn, under the policy itself":         {inTurnZero, Ring{Primary: 1}, nil, saidUnder(inTurnZero), map[uint32]bool{1: true}},
+	} {
+		place(1, 0, tc.report)
+		if got := reported(board(tc.under), tc.ring, tc.before...); !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("a report %s: %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
+// The chains of the turns before its policy a board reads the reports of are
+// those its custodian's log shows: of a turn it held a share of, of one the
+// genome came to by a move, and of one a move it followed left, each whose
+// sentinel is a server's of the fleet still, once. They are read from the log
+// once.
+func TestBoard_TheTurnsBeforeItsPolicy(t *testing.T) {
+	first, servers := ringPolicy(t)
+	leaves := func(l *ringLog, server uint32) *ringLog {
+		var c continuedPayload
+		last := &l.events[len(l.events)-1]
+		must(l.t, json.Unmarshal(last.Payload, &c))
+		for i := range c.FollowedBy {
+			c.FollowedBy[i].Cause = &sentinel.MoveCause{Trigger: string(TriggerHeartbeatTimeout), Sentinel: servers[server-1].id(), EvidenceSHA256: strings.Repeat("c1", 32)}
+		}
+		raw, err := json.Marshal(c)
+		must(l.t, err)
+		last.Payload = raw
+		return l
+	}
+	away := (&ringLog{t: t, servers: servers}).continued(first, "", 0, 2, 0)
+	leaves(away, 1)
+	there := (&ringLog{t: t, servers: servers}).inForce(first).held(first, turnOf(0), 1, 0).held(first, turnOf(0), 1, 1).moved(first, "d-0", 0, 2, 1).
+		held(first, turnOf(1), 2, 2).moved(first, "d-1", 1, 3, 2).held(first, turnOf(2), 3, 3)
+	second := goingOn(first, 2, 3)
+	gone := goingOn(first, 2, 3)
+	_, anew := operatorKey(t)
+	gone.Fleet.Servers[0].Sentinel.PublicKey = anew.Public().Bytes
+	moved := goingOn(first, 2, 1) // the servers in another order
+	moved.Fleet.Servers[0].Sentinel, moved.Fleet.Servers[2].Sentinel = moved.Fleet.Servers[2].Sentinel, moved.Fleet.Servers[0].Sentinel
+	for name, tc := range map[string]struct {
+		under Policy
+		log   *ringLog
+		want  []turnBefore
+	}{
+		"of a custodian that was there":         {second, there, []turnBefore{{0, 1}, {1, 2}}},
+		"of one that was away in the first":     {goingOn(first, 1, 2), away, []turnBefore{{0, 1}}},
+		"of one the policy takes in":            {second, &ringLog{t: t, servers: servers}, []turnBefore{}},
+		"with a server that is in it no more":   {gone, there, []turnBefore{{1, 2}}},
+		"with the servers in another order":     {moved, there, []turnBefore{{0, 3}, {1, 2}}},
+		"under the policy the ring began under": {first, there, []turnBefore{}},
+	} {
+		b := &Board{p: tc.under}
+		got, err := b.turnsBefore(tc.log.events)
+		must(t, err)
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Errorf("the turns before its policy, on the log %s: %v, want %v", name, got, tc.want)
+		}
+		if again, err := b.turnsBefore(nil); err != nil || !reflect.DeepEqual(again, tc.want) {
+			t.Errorf("the log %s, read once: %v, %v", name, again, err)
+		}
+	}
+	b := &Board{p: second}
+	if _, err := b.turnsBefore([]audit_event.AuditEvent{{EventID: "evt-1", Kind: audit_event.KindKeyShareHeld, Payload: []byte("{")}}); err == nil || !strings.Contains(err.Error(), "evt-1 does not decode") {
+		t.Errorf("a log that does not decode: %v", err)
+	}
+	if b.before != nil {
+		t.Errorf("the turns of a log that did not decode were kept: %v", b.before)
 	}
 }
 

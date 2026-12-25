@@ -1151,6 +1151,31 @@ given release can still open.
   is in small letters. It has `turn`, `primary` and `moves`, and a move its
   `turn`, `from`, `to`, `decision_id`, `continued` and `cause`. The
   fleet-ring kit reads them so.
+- **A running fleet is changed by a signature** (`internal/genome/sentinel`,
+  `internal/genome/copies`, `internal/vault/failover`, `internal/bootstrap`,
+  `internal/console`, `cmd/sagvd`, `cmd/acp-bootstrap`; ADR 0044, decision
+  2). `fleet.goes_on` in a policy names the policy its ring began under, by
+  serial and digest, and the turn the policy takes the ring up in. The
+  primary's sentinel goes on in the outbox it has: the next generation, its
+  parent the last, the heartbeats numbered on. Where the outbox holds no
+  generation of that turn it does not start. A custodian holds the policy to
+  its own log before anything else. One that begins a ring where the log has
+  one, has it in a turn it has left, or on another server than the turn's,
+  is refused, and the refusal says what to sign in its place. A custodian
+  releases what was sealed under the policy before, and a decision left open
+  under that one binds it until the decision's life is over (`open_until` in
+  `FAILOVER_DECIDED`). A server runs the turn over the model it has, and
+  closes a restore that a move under the policy before left open. The chains
+  of the turns before are tended closed, from the custodian's own copy; a
+  machine of the reserve that comes in takes them from the dealers, and what
+  a replacement made under the policy before is inherited. While the machines
+  go over one after another, those under the next policy take the primary's
+  heartbeats and generations from its server under the policy before: a
+  question for a file of a copy (`sentinel.CopyQuery`) names the server and
+  who asks by their keys, and no policy and no number. The screen counts
+  the turns on, and shows a last move once there is one under the policy. A
+  custodian's report says in which turn the policy took the ring up
+  (`since`).
 
 ### Fixed
 
@@ -1557,6 +1582,35 @@ given release can still open.
   ends as a failure on the log. `docs/reference/cli.md` is held to the
   programs' own words by their tests, and has `acp-keygen` and `vgconsole`
   too.
+- **A machine that came in destroys what it was dealt of the chains before**
+  (`internal/vault/failover`, `cmd/sagvd`; ADR 0042, decision 11). A machine
+  of the reserve that came into its place under a later policy than a
+  chain's is dealt shares of that chain's generations, and it counted none
+  of them: they stayed on it when the others destroyed theirs by the
+  policy's count. It destroys them by the same count now. v0.15.0 has the
+  fault, with one standby.
+- **A machine named in the reserve again waits to be asked in**
+  (`cmd/sagvd`). A replacement that came to nothing left the machine it had
+  asked in with that re-dealing. Named in the reserve again by the
+  operator's next policy, the machine took the place at its start, with
+  nobody asking it. A place in the set is of the policy it was given under
+  now. v0.15.0 has the fault.
+- **What a server sealed that was lost before its move was done goes by the
+  count** (`internal/vault/failover`; ADR 0044, decision 8). A server a move
+  went to can seal the turn's first generation, and be lost once the
+  custodians took their shares of it and before any of them has the move as
+  done. The turn goes to another server, and no keeper counted what the
+  first one had sealed: its shares stayed. The keeper of a turn counts the
+  chains of every turn up to its own now, by what the custodian's log says
+  of each generation.
+- **A server that reported a compromise stays out under every policy of the
+  ring** (`internal/vault/failover`; ADR 0044, decisions 4 and 6). It was
+  left out of the custodians' choice under the policy its report was made
+  under, and the next one, signed because its time had come, let it in
+  again. The report counts under every policy the ring goes round under now,
+  by the custodian's own log and by its own copies of the chains. It is of
+  the sentinel by its key: a server the operator trusts again is named with
+  a new one, and a new image, machine or arming alone takes no report back.
 
 ## [0.15.0] — 2026-11-29
 

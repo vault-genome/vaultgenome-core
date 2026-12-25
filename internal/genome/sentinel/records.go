@@ -152,15 +152,92 @@ type Link struct {
 	SealedAt     time.Time `json:"sealed_at"`
 }
 
-// RingTurn names one turn of a fleet's ring (ADR 0044, decision 2): the
-// operator's policy that names the fleet, by its serial and its digest in
-// hex, and the turn under it, counted from 0. The sentinel key in force in
-// a turn is its primary's, and the same server may be the primary of two
-// turns: a record of its sentinel is of the turn it names and of no other.
+// RingTurn names one turn of a fleet's ring as a record names it (ADR 0044,
+// decision 2): the operator's policy the record was made under, by its
+// serial and its digest in hex, and the turn of the ring. The sentinel key in
+// force in a turn is its primary's, and the same server may be the primary of
+// two turns: a record of its sentinel is of the turn it names and of no other.
 type RingTurn struct {
 	PolicySerial uint64 `json:"policy_serial"`
 	PolicySHA256 string `json:"policy_sha256"`
 	Turn         uint64 `json:"turn"`
+}
+
+// PolicyName names a policy of the operator's: its serial, and its digest in
+// hex.
+type PolicyName struct {
+	Serial uint64
+	SHA256 string
+}
+
+// RingChain is the chain of one turn of a fleet's ring, as whoever is under a
+// policy counts it (ADR 0044, decision 2). The turns of a ring are numbered
+// for as long as it goes round, whatever policy the operator signs meanwhile:
+// the next policy goes on with the ring in the turn it is in, the sentinel of
+// that turn's primary goes on in the outbox it has, and what it seals there
+// is one chain, whose records name the policy each was sealed under.
+type RingChain struct {
+	Turn uint64
+	// Began is the policy the ring began under, and Policy the one the chain
+	// is counted under: the same, for a ring that began with that one.
+	Began, Policy PolicyName
+}
+
+// Has says whether what names a turn is of the chain: it names this turn,
+// under the policy the chain is counted under, or under the one the ring
+// began under, or under one the operator signed between the two. What was
+// said before the ring began, or under a policy after the one the chain is
+// counted under, is not.
+func (c RingChain) Has(named *RingTurn) bool {
+	if named == nil || named.Turn != c.Turn {
+		return false
+	}
+	switch named.PolicySerial {
+	case c.Policy.Serial:
+		return named.PolicySHA256 == c.Policy.SHA256
+	case c.Began.Serial:
+		return named.PolicySHA256 == c.Began.SHA256
+	}
+	return c.Began.Serial < named.PolicySerial && named.PolicySerial < c.Policy.Serial
+}
+
+// Under is the turn of the chain as a record made under the policy it is
+// counted under names it.
+func (c RingChain) Under() RingTurn {
+	return RingTurn{PolicySerial: c.Policy.Serial, PolicySHA256: c.Policy.SHA256, Turn: c.Turn}
+}
+
+// Name names the chain of the turn whose primary's sentinel has that ID: by
+// the sentinel, the serial of the policy the ring began under, and the turn.
+// It is the name of the directory a chain is kept in, one and the same for as
+// long as the ring goes round.
+func (c RingChain) Name(sentinelID string) string {
+	return fmt.Sprintf("%s-p%d-t%d", sentinelID, c.Began.Serial, c.Turn)
+}
+
+// String names the chain as a refusal names it.
+func (c RingChain) String() string {
+	if c.Began == c.Policy {
+		return fmt.Sprintf("turn %d under policy serial %d", c.Turn, c.Policy.Serial)
+	}
+	return fmt.Sprintf("turn %d under policy serial %d, of the ring that began under serial %d", c.Turn, c.Policy.Serial, c.Began.Serial)
+}
+
+// Validate holds the chain to what a policy can say of a ring: the policy it
+// began under is the one in force, or one before it.
+func (c RingChain) Validate() error {
+	switch {
+	case c.Policy.Serial == 0 || !hexDigestRE.MatchString(c.Policy.SHA256):
+		return errors.New("sentinel: a chain of a ring is counted under the operator's policy: its serial and its digest required")
+	case c.Began.Serial == 0 || !hexDigestRE.MatchString(c.Began.SHA256):
+		return errors.New("sentinel: the policy a ring began under is named by its serial and its digest")
+	case c.Began.Serial > c.Policy.Serial:
+		return fmt.Errorf("sentinel: a ring under policy serial %d that began under serial %d, a later one", c.Policy.Serial, c.Began.Serial)
+	case (c.Began.Serial == c.Policy.Serial) != (c.Began.SHA256 == c.Policy.SHA256):
+		return fmt.Errorf("sentinel: a ring under policy serial %d (%s) that began under serial %d (%s): one policy has one serial and one digest",
+			c.Policy.Serial, shortDigest(c.Policy.SHA256), c.Began.Serial, shortDigest(c.Began.SHA256))
+	}
+	return nil
 }
 
 // ringTurn is the turn a record's custody names under its policy; nil when
@@ -170,11 +247,6 @@ func ringTurn(policySerial uint64, policySHA256 string, turn *uint64) *RingTurn 
 		return nil
 	}
 	return &RingTurn{PolicySerial: policySerial, PolicySHA256: policySHA256, Turn: *turn}
-}
-
-// sameTurn says whether two records name the same turn, or both none.
-func sameTurn(a, b *uint64) bool {
-	return (a == nil) == (b == nil) && (a == nil || *a == *b)
 }
 
 // turnName names a turn, or the lack of one, as a refusal names it.

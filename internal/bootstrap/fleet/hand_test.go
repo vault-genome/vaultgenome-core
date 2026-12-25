@@ -233,14 +233,14 @@ func TestHand_IsMadeOfWhatItNeeds(t *testing.T) {
 		edit func(*Config)
 		want string
 	}{
-		"a relative model directory":   {func(c *Config) { c.Hand.ModelDir = "model" }, "the hand's model directory"},
-		"no server the ring starts on": {func(c *Config) { c.Hand.Start = 0 }, "server the ring starts on, and its sentinel"},
-		"no sentinel":                  {func(c *Config) { c.Hand.Sentinel = nil }, "server the ring starts on, and its sentinel"},
-		"no command":                   {func(c *Config) { c.Hand.Train = nil }, "the hand's commands"},
-		"no grace":                     {func(c *Config) { c.Hand.Grace = 0 }, "a pace of an eighth of it at the most"},
-		"no heartbeat timeout":         {func(c *Config) { c.Hand.Deaf = 0 }, "a pace of an eighth of it at the most"},
-		"no pace":                      {func(c *Config) { c.Hand.Every = 0 }, "a pace of an eighth of it at the most"},
-		"a pace too slow":              {func(c *Config) { c.Hand.Every = c.Hand.Deaf/8 + 1 }, "a pace of an eighth of it at the most"},
+		"a relative model directory": {func(c *Config) { c.Hand.ModelDir = "model" }, "the hand's model directory"},
+		"no server to take it up on": {func(c *Config) { c.Hand.Start = 0 }, "server the policy takes the ring up on, and its sentinel"},
+		"no sentinel":                {func(c *Config) { c.Hand.Sentinel = nil }, "server the policy takes the ring up on, and its sentinel"},
+		"no command":                 {func(c *Config) { c.Hand.Train = nil }, "the hand's commands"},
+		"no grace":                   {func(c *Config) { c.Hand.Grace = 0 }, "a pace of an eighth of it at the most"},
+		"no heartbeat timeout":       {func(c *Config) { c.Hand.Deaf = 0 }, "a pace of an eighth of it at the most"},
+		"no pace":                    {func(c *Config) { c.Hand.Every = 0 }, "a pace of an eighth of it at the most"},
+		"a pace too slow":            {func(c *Config) { c.Hand.Every = c.Hand.Deaf/8 + 1 }, "a pace of an eighth of it at the most"},
 		"a role beside the hand": {func(c *Config) {
 			c.Role = func() (sentinel.ServerRole, uint64, [][]byte) { return sentinel.RoleStandingBy, 0, nil }
 		}, "is given no role"},

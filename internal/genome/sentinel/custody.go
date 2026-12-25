@@ -81,12 +81,19 @@ type CustodyConfig struct {
 	PolicySHA256 string
 	// Turn is, under a policy that names a fleet, the turn of the ring this
 	// sentinel is the primary's of (ADR 0044, decision 2): every record it
-	// writes names it, and a custodian's word is taken only of it. The
-	// sentinel of turn 0 is where the ring begins; the sentinel of a later
-	// turn is on the server the move before it went to, and goes on from the
-	// generation restored there (Continues). Nil under a policy that names
-	// no fleet.
-	Turn *uint64
+	// writes names it, and a custodian's word is taken only of it. Nil under
+	// a policy that names no fleet.
+	//
+	// From is the turn the policy takes the ring up in, and Began the policy
+	// that ring began under. The ring begins with a policy in turn 0, and
+	// Began is that policy; the operator's next policy goes on with it in the
+	// turn it is in, and there the sentinel goes on in the outbox that holds
+	// its chain. In every turn after From the sentinel is on the server the
+	// move before went to, and goes on from the generation restored there
+	// (Continues).
+	Turn  *uint64
+	From  uint64
+	Began PolicyName
 	// Custodians are the custodians in the order of the indices their
 	// shares take from 1.
 	Custodians []CustodianConfig
@@ -199,10 +206,16 @@ func (c *CustodyConfig) validate() error {
 	switch {
 	case c.PolicySerial == 0 || !hexDigestRE.MatchString(c.PolicySHA256):
 		return errors.New("sentinel: the custodians are named by the operator's policy: its serial and its digest required")
-	case c.Turn != nil && *c.Turn > 0 && !c.Continues:
-		return fmt.Errorf("sentinel: the sentinel of a turn above 0 goes on from the generation the move before it restored (ADR 0044, decision 6): turn %d", *c.Turn)
-	case c.Turn != nil && *c.Turn == 0 && c.Continues:
-		return errors.New("sentinel: the sentinel of turn 0 is where the ring begins: it goes on from no generation restored (ADR 0044, decision 2)")
+	case c.Turn == nil && (c.From != 0 || c.Began != PolicyName{}):
+		return errors.New("sentinel: the turn a policy takes a ring up in, and the policy the ring began under, are a fleet's: a sentinel of a policy that names no fleet is given none")
+	case c.From > 0 && c.Began.Serial == c.PolicySerial:
+		return fmt.Errorf("sentinel: a ring that begins with policy serial %d begins in turn 0, and not in turn %d", c.PolicySerial, c.From)
+	case c.Turn != nil && *c.Turn < c.From:
+		return fmt.Errorf("sentinel: policy serial %d takes the ring up in turn %d: it has no sentinel for turn %d", c.PolicySerial, c.From, *c.Turn)
+	case c.Turn != nil && *c.Turn > c.From && !c.Continues:
+		return fmt.Errorf("sentinel: the sentinel of a turn the ring moved into goes on from the generation the move before it restored (ADR 0044, decision 6): turn %d", *c.Turn)
+	case c.Turn != nil && *c.Turn == c.From && c.Continues:
+		return fmt.Errorf("sentinel: turn %d is where policy serial %d takes the ring up: its sentinel goes on from no generation restored under that policy (ADR 0044, decision 2)", c.From, c.PolicySerial)
 	case c.Ask == nil:
 		return errors.New("sentinel: a way to ask the custodians for their words required")
 	case c.AskEvery < 0 || c.AskTimeout < 0:
@@ -230,26 +243,51 @@ func (c *CustodyConfig) validate() error {
 		}
 		seen[m.Custodian] = true
 	}
+	if chain := c.chain(); chain != nil {
+		return chain.Validate()
+	}
 	return nil
 }
 
-// heldToTurn holds a start to the turn the outbox is of. Under one policy
-// an outbox holds the records of one turn of the ring: its sentinel is the
-// primary's of that turn until the genome moves on, and when the ring comes
-// back to the server — the same sentinel key, in a later turn — the
-// sentinel goes on from the generation restored there, in an outbox of its
-// own. So the records and the heartbeats of two turns never stand in one
-// chain under one key, and whoever reads the outbox counts each by the
-// turn it names. Under the operator's next policy the ring begins again at
-// turn 0 where the sentinel is, in the outbox it has. A sentinel that
-// names no turn is held the same way: it is not started as one in an
-// outbox whose records name a turn of the same policy, nor the other way.
-func (c *CustodyConfig) heldToTurn(outbox string, policySerial uint64, policySHA256 string, turn *uint64) error {
-	if policySerial != c.PolicySerial || policySHA256 != c.PolicySHA256 || sameTurn(turn, c.Turn) {
+// chain is the chain of the ring the sentinel seals: the turn's, for as long
+// as the ring goes round. Nil under a policy that names no fleet.
+func (c *CustodyConfig) chain() *RingChain {
+	if c.Turn == nil {
 		return nil
 	}
-	return fmt.Errorf("sentinel: %s holds this sentinel's records of %s under policy serial %d, and it is started as the primary's of %s: a turn of the ring has an outbox of its own, and the sentinel of a later turn goes on there from the generation restored (ADR 0044, decision 2)",
-		outbox, turnName(turn), c.PolicySerial, turnName(c.Turn))
+	return &RingChain{Turn: *c.Turn, Began: c.Began, Policy: PolicyName{Serial: c.PolicySerial, SHA256: c.PolicySHA256}}
+}
+
+// goesOn says whether the sentinel is the one a policy takes a ring up with
+// that began under a policy before it: it goes on in the outbox that holds the
+// chain of the turn, and in no other.
+func (c *CustodyConfig) goesOn() bool {
+	return c.Turn != nil && *c.Turn == c.From && c.Began.Serial != c.PolicySerial
+}
+
+// heldToChain holds a start to the chain the outbox is of, by what a record
+// or a heartbeat in it names itself under. The outbox of a turn of the ring
+// holds the records of that turn, under whatever policies of the operator's
+// the turn stood: its sentinel is the primary's until the genome moves on,
+// and when the ring comes back to the server — the same sentinel key, in a
+// later turn — the sentinel goes on from the generation restored there, in an
+// outbox of its own. So the records and the heartbeats of two turns never
+// stand in one chain under one key, and whoever reads the outbox counts each
+// by the turn it names. A sentinel of a policy that names no fleet goes on in
+// the outbox it has under another policy's records, and is not started in one
+// whose records name a turn of its own policy.
+func (c *CustodyConfig) heldToChain(outbox string, named *RingTurn) error {
+	chain := c.chain()
+	switch {
+	case chain == nil && (named == nil || named.PolicySerial != c.PolicySerial), chain != nil && chain.Has(named):
+		return nil
+	case chain == nil:
+		return fmt.Errorf("sentinel: %s holds this sentinel's records of turn %d of a ring under policy serial %d, and it is started as the sentinel of no turn under that policy (ADR 0044, decision 2)", outbox, named.Turn, named.PolicySerial)
+	case named == nil:
+		return fmt.Errorf("sentinel: %s holds this sentinel's records of no turn of a ring, and it is started as the primary's of %s: a turn of the ring has an outbox of its own (ADR 0044, decision 2)", outbox, chain)
+	}
+	return fmt.Errorf("sentinel: %s holds this sentinel's records of turn %d under policy serial %d (%s), and it is started as the primary's of %s: a turn of the ring has an outbox of its own, and the sentinel of a later turn goes on there from the generation restored (ADR 0044, decision 2)",
+		outbox, named.Turn, named.PolicySerial, shortDigest(named.PolicySHA256), chain)
 }
 
 // check is what the word of custodian m, in place i of the set (i from 0),

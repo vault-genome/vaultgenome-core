@@ -5,7 +5,6 @@ package console
 
 import (
 	"bytes"
-	"encoding/hex"
 	"strings"
 	"testing"
 	"time"
@@ -53,7 +52,14 @@ type says struct {
 // custodian heard the primary two seconds before it did.
 func newCast(t *testing.T, through ...uint32) *cast {
 	t.Helper()
-	c := &cast{t: t, ring: fleettest.NewRing(t, 3), now: time.Now().UTC().Truncate(time.Second)}
+	return newCastOf(t, fleettest.NewRing(t, 3), through...)
+}
+
+// newCastOf is newCast for the fleet given: the ring went through those
+// servers from the one its policy takes it up on.
+func newCastOf(t *testing.T, ring *fleettest.Ring, through ...uint32) *cast {
+	t.Helper()
+	c := &cast{t: t, ring: ring, now: time.Now().UTC().Truncate(time.Second)}
 	c.pass = passOf(t, c.ring)
 	for i := range c.says {
 		c.says[i] = &says{ago: time.Second}
@@ -191,21 +197,22 @@ func TestSee_AFleetAtWork(t *testing.T) {
 // another primary or other scores than the rest changes nothing on the
 // screen.
 func TestSee_OneCustodianIsNotBelievedAlone(t *testing.T) {
-	c := newCast(t, 1)
+	c := newCast(t, 1, 3)
 	want := c.see()
 	liar := c.says[2]
 	for name, lie := range map[string]func(){
-		"another primary":            func() { c.tells(2, 2); c.hears(2, time.Second) },
-		"a turn to come":             func() { c.tells(2, 1, 3); c.hears(2, time.Second) },
+		"another primary":            func() { c.tells(2, 1, 2); c.hears(2, time.Second) },
+		"a turn to come":             func() { c.tells(2, 1, 3, 2); c.hears(2, time.Second) },
 		"many turns to come":         func() { c.tells(2, 1, 3, 1, 2, 1, 2, 1, 2, 1, 2, 1); c.hears(2, time.Second) },
-		"a silence":                  func() { c.tells(2, 1); c.hears(2, time.Hour) },
-		"a primary never heard":      func() { c.tells(2, 1) },
-		"a move":                     func() { c.tells(2, 1); c.hears(2, 2*time.Second); c.decides(2, 2, time.Second) },
-		"a score for a server alone": func() { c.tells(2, 1); c.hears(2, 2*time.Second); c.says[2].ring.Servers[1].Score = 100 },
+		"a turn that is over":        func() { c.tells(2, 1); c.hears(2, time.Second) },
+		"a silence":                  func() { c.tells(2, 1, 3); c.hears(2, time.Hour) },
+		"a primary never heard":      func() { c.tells(2, 1, 3) },
+		"a move":                     func() { c.tells(2, 1, 3); c.hears(2, 2*time.Second); c.decides(2, 2, time.Second) },
+		"a score for a server alone": func() { c.tells(2, 1, 3); c.hears(2, 2*time.Second); c.says[2].ring.Servers[1].Score = 100 },
 		"a server that is not ready": func() {
-			c.tells(2, 1)
+			c.tells(2, 1, 3)
 			c.hears(2, 2*time.Second)
-			c.says[2].ring.Servers[2] = failover.ServerSeen{Server: 3, Failed: failover.FilterStatement}
+			c.says[2].ring.Servers[0] = failover.ServerSeen{Server: 1, Failed: failover.FilterStatement}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -219,7 +226,7 @@ func TestSee_OneCustodianIsNotBelievedAlone(t *testing.T) {
 	// voice, that of the machine the primary's heartbeat names there.
 	c.says[0], c.says[2] = nil, nil
 	c.says[3].as = 1
-	c.tells(3, 1)
+	c.tells(3, 1, 3)
 	c.hears(3, time.Second)
 	c.shows(FleetUnreached, 0)
 }
@@ -509,15 +516,6 @@ func TestSee_BeforeTheFirstHeartbeat(t *testing.T) {
 	unheard()
 	c.shows(FleetWaiting, 1)
 
-	// In turn 0 the sentinel speaks under the policy before this one until
-	// it is started again, and the custodians hear it.
-	c.hears(0, 2*time.Second, func(h *sentinel.Heartbeat) {
-		h.Custody.PolicySerial, h.Custody.PolicySHA256 = 6, hex.EncodeToString(bytes.Repeat([]byte{6}, 32))
-		h.Custody.Holders[2].Custodian = "custodian-of-old"
-	})
-	got := c.shows(FleetRunning, 1)
-	require.Equal(t, uint32(3), got.Custodians[2].Custodian, "whoever held the places under that policy")
-
 	// After a move the silence counts from when the model went on there.
 	c = newCast(t, 1, 2)
 	unheard()
@@ -528,8 +526,50 @@ func TestSee_BeforeTheFirstHeartbeat(t *testing.T) {
 	for i := range 3 {
 		c.says[i].ring.Moves[0].ContinuedAt = c.now.Add(-26 * time.Second)
 	}
-	got = c.shows(FleetSilent, 2)
+	got := c.shows(FleetSilent, 2)
 	require.Equal(t, []float64{25, 5, 30}, []float64{got.Elapsed, got.Wait, got.Limit})
+}
+
+// Under the operator's next policy the ring goes on in the turn it is in, on
+// the server that policy names its primary: the screen waits for a first word
+// there, and tells of no move before the policy — a custodian tells of none.
+// Until its daemon is started under the policy the sentinel speaks under the
+// one before, and the custodians hear it; whoever held their places then, the
+// policy names who holds them now. The moves under the policy are told as ever.
+func TestSee_UnderTheNextPolicyTheRingGoesOn(t *testing.T) {
+	c := newCastOf(t, fleettest.NewRing(t, 3, func(p *failover.Policy) {
+		p.Fleet.Primary = 2
+		p.Fleet.GoesOn = &failover.GoesOn{PolicySerial: 5, PolicySHA256: strings.Repeat("05", 32), Turn: 4}
+	}), 2)
+	for i := range 3 {
+		require.EqualValues(t, 4, c.says[i].ring.Turn)
+		c.says[i].ring.Heartbeat, c.says[i].ring.HeardAt = nil, time.Time{}
+	}
+	got := c.shows(FleetWaiting, 2)
+	require.Nil(t, got.Last)
+	require.Zero(t, got.Since)
+
+	before := func(h *sentinel.Heartbeat) {
+		h.Status, h.Custody.PolicySerial, h.Custody.PolicySHA256 = sentinel.StatusStopped, 6, strings.Repeat("06", 32)
+		h.Custody.Holders[2].Custodian = "custodian-of-old"
+	}
+	c.hears(0, 3*time.Second, before)
+	got = c.shows(FleetOff, 2)
+	require.Equal(t, uint32(3), got.Custodians[2].Custodian, "whoever held the places under that policy")
+	require.Nil(t, got.Last)
+
+	// Its daemon started again it speaks on under this policy, and one
+	// custodian heard that already.
+	c.hears(1, time.Second)
+	c.shows(FleetRunning, 2)
+
+	for i := range 3 {
+		c.tells(i, 2, 3)
+		c.hears(i, time.Second)
+	}
+	got = c.shows(FleetRunning, 3)
+	require.Equal(t, []uint32{2, 3}, []uint32{got.Last.From, got.Last.To})
+	require.Equal(t, moment(c.says[0].ring.Moves[0].ContinuedAt), got.Since)
 }
 
 // With fewer custodians than are needed the screen says that it cannot tell,
@@ -555,14 +595,14 @@ func TestSee_TooFewToTell(t *testing.T) {
 	c.says[0].ago, c.says[1].ago = -time.Millisecond, 0
 	require.Equal(t, MachineSilent, c.shows(FleetRunning, 1).Custodians[0].State)
 
+	// Two went on, and not to one server: they agree on turn 0, on server 1,
+	// and that is over for both.
 	c = newCast(t, 1)
 	c.says[0] = nil
-	c.tells(1, 1)
-	c.tells(2, 2)
-	c.shows(FleetSplit, 0)
-	// Both have turn 0 behind them, on server 1, and that is over.
 	c.tells(1, 1, 2)
 	c.tells(2, 1, 3)
+	c.shows(FleetSplit, 0)
+	c.tells(2, 1, 3, 2)
 	c.shows(FleetSplit, 0)
 }
 

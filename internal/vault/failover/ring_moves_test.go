@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -34,6 +35,54 @@ type firstTo struct {
 }
 
 func (f firstTo) Choose(context.Context) (Chosen, error) { return Chosen{Server: f.first}, nil }
+
+// stoppedInItsMove runs custodian 1's executor of cfg, which has its move go
+// to server 3, until the custodian's share is there, and stops it: the move is
+// left in its middle, its decision open.
+func (d *boardsDrill) stoppedInItsMove(cfg Config) (*Executor, OpenDecision) {
+	d.t.Helper()
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	ex, err := New(cfg)
+	must(d.t, err)
+	stopped := make(chan error, 1)
+	go func() {
+		_, err := ex.Run(ctx)
+		stopped <- err
+	}()
+	d.until("custodian 1's share to be on fleet server 3", func() bool { return d.held(3) == 1 })
+	stop()
+	if err := <-stopped; !errors.Is(err, context.Canceled) {
+		d.t.Fatalf("the run that was stopped: %v", err)
+	}
+	pr, err := ReadProgress(d.pol, d.custodians[0].audit.Events())
+	must(d.t, err)
+	return ex, *pr.Open
+}
+
+// runsToItsEnd runs an executor of cfg, and gives what it reports once it
+// ends by itself.
+func (d *boardsDrill) runsToItsEnd(cfg Config) Report {
+	d.t.Helper()
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	ex, err := New(cfg)
+	must(d.t, err)
+	var rep Report
+	ended := make(chan error, 1)
+	go func() {
+		var err error
+		rep, err = ex.Run(ctx)
+		ended <- err
+	}()
+	select {
+	case err := <-ended:
+		must(d.t, err)
+	case <-time.After(20 * time.Second):
+		d.t.Fatal("the custodian's run does not end")
+	}
+	return rep
+}
 
 // held is how many shares a fleet server of the drill holds.
 func (d *boardsDrill) held(server int) int {
@@ -373,7 +422,7 @@ func TestRing_AShareReleasedTwice(t *testing.T) {
 	} {
 		pr, err := ReadProgress(d.pol, tc.log)
 		must(t, err)
-		if want := (&BoundDecision{DecisionID: first.DecisionID, Server: 3, Until: end}); tc.binds != (pr.Bound != nil) || (tc.binds && !reflect.DeepEqual(pr.Bound, want)) {
+		if want := (&BoundDecision{DecisionID: first.DecisionID, PolicySerial: d.pol.Serial, Server: 3, Until: end}); tc.binds != (pr.Bound != nil) || (tc.binds && !reflect.DeepEqual(pr.Bound, want)) {
 			t.Errorf("a first decision %s: what binds still is %+v", name, pr.Bound)
 		}
 	}
@@ -415,7 +464,7 @@ func TestRing_AShareReleasedTwice(t *testing.T) {
 		t.Errorf("the same records as records of turn 1: %v", err)
 	}
 	if pr, err := ReadProgress(d.pol, inTurnOne(events[:closedAt])); err != nil || pr.Ring.Turn != 1 || pr.Ring.Primary != 2 || pr.Open != nil ||
-		!reflect.DeepEqual(pr.Bound, &BoundDecision{DecisionID: first.DecisionID, Server: 3, Until: end}) {
+		!reflect.DeepEqual(pr.Bound, &BoundDecision{DecisionID: first.DecisionID, PolicySerial: d.pol.Serial, Server: 3, Until: end}) {
 		t.Errorf("the first decision, closed, as one of turn 1: ring %+v, open %+v, bound %+v, %v", pr.Ring, pr.Open, pr.Bound, err)
 	}
 	// What needs no statement: a first decision that ran out its life, and
@@ -463,7 +512,8 @@ func TestRing_AShareReleasedTwice(t *testing.T) {
 	}
 	if anew.DecisionID != next.DecisionID || anew.MovedFrom != "the-first" || anew.Server != 2 || anew.Trigger != TriggerHeartbeatTimeout || anew.Sentinel != "the-sentinel-of-the-trigger" || string(anew.EvidenceSHA256) != "a record" ||
 		anew.PrimaryMeasurementHex != "abcd" || anew.ReportedLast == nil || *anew.ReportedLast != 7 || !anew.TriggerAt.Equal(first.TriggerAt) || anew.Chosen == nil || anew.Chosen.By != ChosenHolds ||
-		anew.Turn == nil || *anew.Turn != 0 || anew.StandbyEndpoint == "" || anew.StandbyEndpoint != second.StandbyEndpoint || anew.StandbyKind != second.StandbyKind || !anew.DecidedAt.Equal(next.DecidedAt) {
+		anew.Turn == nil || *anew.Turn != 0 || anew.StandbyEndpoint == "" || anew.StandbyEndpoint != second.StandbyEndpoint || anew.StandbyKind != second.StandbyKind || !anew.DecidedAt.Equal(next.DecidedAt) ||
+		anew.OpenUntil == nil || !anew.OpenUntil.Equal(anew.DecidedAt.Add(d.pol.Custody.DecisionLife())) {
 		t.Errorf("the decision a move records: %+v", anew)
 	}
 
@@ -594,6 +644,45 @@ func TestRing_ThreeSharesComeTogetherOnTheLowestServer(t *testing.T) {
 	}
 }
 
+// A custodian that is started under the operator's next policy in the middle
+// of a move of its own leaves the decision behind, and its share where it is.
+// The decision binds it under the next policy as well, until its life runs
+// out, and the custodian says under which policy it was.
+func TestRing_ADecisionLeftUnderThePolicyBeforeBinds(t *testing.T) {
+	d := boardsAtWork(t)
+	c := d.custodians[0]
+	d.intruded()
+	d.pass(2 * time.Second)
+	cfg := d.executorConfig(1)
+	cfg.Chooser = firstTo{3, d.boards[1]}
+	_, open := d.stoppedInItsMove(cfg)
+	until := open.DecidedAt.Add(d.life())
+
+	d.signsNext(0, 1, nil)
+	cfg = d.executorConfig(1)
+	cfg.Chooser = firstTo{3, d.board(1, nil)}
+	rep := d.runsToItsEnd(cfg)
+	want := fmt.Sprintf("custodian 1's share released under decision %s of policy serial 7 may be held by fleet server 3 until %s — that decision was left behind before its life ran out, on no statement of the server that it gave the share up —: nothing more is released for the move of turn 0 before then",
+		open.DecisionID, until.UTC().Format(time.RFC3339))
+	if rep.Status != StatusDeclined || rep.Decision == nil || rep.Decision.DecisionID != "" || !rep.Decision.BoundUntil.Equal(until) || !strings.Contains(rep.Decision.Reason, want) {
+		t.Fatalf("at an alarm while a decision left under the policy before binds: %+v, decision %+v", rep, rep.Decision)
+	}
+
+	// When its life has run out the custodian decides under the next policy,
+	// and releases.
+	before := kinds(c.audit.Events())
+	d.pass(d.life())
+	third, err := New(cfg)
+	must(t, err)
+	beside(t, func(ctx context.Context) { _, _ = third.Run(ctx) })
+	d.until("custodian 1 to decide again and release", func() bool {
+		return reflect.DeepEqual(kinds(c.audit.Events()), append(slices.Clone(before), audit_event.KindFailoverDecided, audit_event.KindKeyReleaseAuthorized))
+	})
+	if pr, err := ReadProgress(d.pol, c.audit.Events()); err != nil || pr.Open == nil || pr.Open.Server != 3 || pr.Bound != nil {
+		t.Fatalf("the ring after the life ran out: open %+v, bound %+v, %v", pr.Open, pr.Bound, err)
+	}
+}
+
 // A decision that was closed before its life ran out, with a share
 // released under it and on no statement of its server, binds the custodian
 // until that life has run out: at an alarm it declines, on its record, and
@@ -608,47 +697,12 @@ func TestRing_AClosedDecisionBindsUntilItsLifeRanOut(t *testing.T) {
 
 	// Custodian 1 decides, releases to server 3, and is stopped; its
 	// decision is closed as one that came to nothing, on no statement.
-	first, stop := context.WithCancel(context.Background())
-	ex, err := New(cfg)
-	must(t, err)
-	stopped := make(chan error, 1)
-	go func() {
-		_, err := ex.Run(first)
-		stopped <- err
-	}()
-	d.until("custodian 1's share to be on fleet server 3", func() bool { return d.held(3) == 1 })
-	stop()
-	if err := <-stopped; !errors.Is(err, context.Canceled) {
-		t.Fatalf("the run that was stopped: %v", err)
-	}
-	pr, err := ReadProgress(d.pol, c.audit.Events())
-	must(t, err)
-	open := *pr.Open
+	ex, open := d.stoppedInItsMove(cfg)
 	must(t, ex.closeDecision(open, "closed by the drill", ""))
 	until := open.DecidedAt.Add(d.life())
 
 	// At the alarm, which stands, it declines.
-	ctx, end := context.WithCancel(context.Background())
-	defer end()
-	again, err := New(cfg)
-	must(t, err)
-	type ran struct {
-		rep Report
-		err error
-	}
-	ended := make(chan ran, 1)
-	go func() {
-		rep, err := again.Run(ctx)
-		ended <- ran{rep, err}
-	}()
-	var rep Report
-	select {
-	case got := <-ended:
-		must(t, got.err)
-		rep = got.rep
-	case <-time.After(20 * time.Second):
-		t.Fatal("at an alarm while a closed decision binds, the custodian's run does not end")
-	}
+	rep := d.runsToItsEnd(cfg)
 	const bound = "custodian 1's share released under decision custodian-1-d-dec-1 may be held by fleet server 3 until "
 	if rep.Status != StatusDeclined || rep.Decision == nil || rep.Decision.Decision != DecisionDeclined || rep.Decision.DecisionID != "" || !rep.Decision.BoundUntil.Equal(until) || rep.Decision.StopSerial != 0 ||
 		!strings.Contains(rep.Decision.Reason, bound+until.UTC().Format(time.RFC3339)+" — that decision was closed before its life ran out, on no statement of the server that it gave the share up —: nothing more is released for the move of turn 0 before then") {
@@ -663,7 +717,8 @@ func TestRing_AClosedDecisionBindsUntilItsLifeRanOut(t *testing.T) {
 	if declined.Decision != DecisionDeclined || declined.Server != 0 || declined.StandbyEndpoint != "" || declined.StandbyKind != "" || declined.Turn == nil || *declined.Turn != 0 {
 		t.Errorf("the record of the decision declined: %+v", declined)
 	}
-	if pr, err = ReadProgress(d.pol, events); err != nil || pr.Open != nil || pr.Bound == nil || !pr.Bound.Until.Equal(until) {
+	pr, err := ReadProgress(d.pol, events)
+	if err != nil || pr.Open != nil || pr.Bound == nil || !pr.Bound.Until.Equal(until) {
 		t.Fatalf("the ring by that log: open %+v, bound %+v, %v", pr.Open, pr.Bound, err)
 	}
 

@@ -258,6 +258,10 @@ type Receiver struct {
 	// (OpenCopy).
 	copyGiving    map[copyGivingKey]bool
 	bundlesGiving int
+	// servers are the other servers of the fleet as the policy numbers them,
+	// by the digests of their sentinels' keys: under these their questions
+	// for files are signed (askerOf).
+	servers map[string]uint32
 	// inForce is the set of custodians this destination hears, by the
 	// signing key ID of the machine in each place: the policy's, until a
 	// lineage its copy of the outbox keeps shows another (Custody.Lineage,
@@ -371,6 +375,7 @@ func NewReceiver(cfg Config) (*Receiver, error) {
 	}
 	if custody != nil {
 		r.inForce = maps.Clone(custody.Custodians)
+		r.servers = custody.Statement.others()
 	}
 	return r, nil
 }

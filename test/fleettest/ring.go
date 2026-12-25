@@ -129,15 +129,16 @@ func (r *Ring) Heartbeat(server uint32, turn, seq uint64, at time.Time, edit ...
 }
 
 // Seen is the ring as a custodian tells of it at that moment: it went through
-// those servers in order and is on the last. Each move ended an hour after
-// the one before, the latest at last. The other servers are ready, one a
-// point better than the one before it.
+// those servers in order, from the one the policy takes it up on, and is on the
+// last. Each move ended an hour after the one before, the latest at last. The
+// other servers are ready, one a point better than the one before it.
 func (r *Ring) Seen(at, last time.Time, through ...uint32) *failover.RingSeen {
 	r.t.Helper()
-	seen := &failover.RingSeen{CountedAt: at.UTC(), Turn: uint64(len(through) - 1), Primary: through[len(through)-1]}
-	for turn, to := range through[1:] {
-		seen.Moves = append(seen.Moves, failover.MoveSeen{Turn: uint64(turn), From: through[turn], To: to, Trigger: failover.TriggerHeartbeatTimeout,
-			ContinuedAt: last.Add(-time.Duration(len(through)-2-turn) * time.Hour).UTC()})
+	from := r.Policy.RingFrom()
+	seen := &failover.RingSeen{CountedAt: at.UTC(), Turn: from + uint64(len(through)-1), Primary: through[len(through)-1]}
+	for n, to := range through[1:] {
+		seen.Moves = append(seen.Moves, failover.MoveSeen{Turn: from + uint64(n), From: through[n], To: to, Trigger: failover.TriggerHeartbeatTimeout,
+			ContinuedAt: last.Add(-time.Duration(len(through)-2-n) * time.Hour).UTC()})
 	}
 	seen.Moves = seen.Moves[max(0, len(seen.Moves)-failover.MaxMovesSeen):]
 	for i := range r.servers {

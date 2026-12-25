@@ -374,7 +374,7 @@ func TestKeeper_TheCountTakesWhatTheLogHasAKeyOpenInAChainBefore(t *testing.T) {
 	counting := func(i int) *Keeper {
 		t.Helper()
 		cfg := c.keeperConfig(i, c.clock)
-		cfg.Redealt, cfg.Closed, cfg.Earlier = redealt{}, true, []string{earliersChain}
+		cfg.Redealt, cfg.Closed, cfg.Earlier = redealt{}, true, chainsNamed(earliersChain)
 		k, err := NewKeeper(cfg)
 		must(t, err)
 		return k

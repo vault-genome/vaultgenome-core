@@ -24,8 +24,9 @@ import (
 func (r *ring) confirmedOn(c *custodian, id string, to uint32, primary []byte, gen sentinel.SealRecord) {
 	r.t.Helper()
 	at, turn := r.clock.Now().UTC(), uint64(0)
+	until := at.Add(r.pol.Custody.DecisionLife())
 	r.emit(c, audit_event.KindFailoverDecided, decidedPayload{Decision: DecisionFailover, PolicySerial: r.pol.Serial, PolicySHA256: r.pol.Digest(),
-		DecisionID: ids.DecisionID(id), DecidedAt: at, TriggerAt: at, Turn: &turn, Server: to, PrimaryMeasurementHex: hex.EncodeToString(primary)})
+		DecisionID: ids.DecisionID(id), DecidedAt: at, TriggerAt: at, Turn: &turn, Server: to, OpenUntil: &until, PrimaryMeasurementHex: hex.EncodeToString(primary)})
 	r.restoredThere(c, id, gen)
 }
 

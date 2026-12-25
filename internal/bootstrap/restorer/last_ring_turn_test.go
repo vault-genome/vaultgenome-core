@@ -39,39 +39,48 @@ func restoredIn(t *testing.T, serial uint64, turn *uint64) string {
 	return f.restores
 }
 
-// The latest turn of the serial's ring the receipts in any of the
-// directories name, whatever order they are named in. A turn of the ring of
-// another serial says nothing of this one's: under the operator's next
-// policy the ring begins again at turn 0 (ADR 0044, decision 2). A receipt
-// of no ring names none, a directory of no receipt adds nothing, and a
-// receipt that does not read is an error.
+// ofSerial asks for the ring that has gone round under one policy, of that
+// serial.
+func ofSerial(serial uint64) OfRing {
+	return func(named receipt.Ring) bool { return named.PolicySerial == serial }
+}
+
+// The latest turn of the ring the receipts in any of the directories name,
+// whatever order they are named in, under whichever of the policies the ring
+// has gone round under. A turn of another ring says nothing of this one's. A
+// receipt of no ring names none, a directory of no receipt adds nothing, and
+// a receipt that does not read is an error.
 func TestLastRingTurn(t *testing.T) {
 	ten, two, twenty := uint64(10), uint64(2), uint64(20)
 	later, earlier, none := restoredIn(t, 7, &ten), restoredIn(t, 7, &two), restoredIn(t, 0, nil)
 	before := restoredIn(t, 6, &twenty)
 	for _, dirs := range [][]string{{later, earlier}, {earlier, later}, {none, earlier, later}, {before, earlier, later}} {
-		turn, known, err := LastRingTurn(7, dirs...)
+		turn, known, err := LastRingTurn(ofSerial(7), dirs...)
 		require.NoError(t, err)
 		require.True(t, known)
 		require.Equal(t, uint64(10), turn, "dirs %v", dirs)
 	}
-	turn, known, err := LastRingTurn(7, earlier, none)
+	turn, known, err := LastRingTurn(ofSerial(7), earlier, none)
 	require.NoError(t, err)
 	require.True(t, known)
 	require.Equal(t, uint64(2), turn)
-	turn, known, err = LastRingTurn(6, before, earlier, later)
+	turn, known, err = LastRingTurn(ofSerial(6), before, earlier, later)
 	require.NoError(t, err)
 	require.True(t, known)
-	require.Equal(t, uint64(20), turn, "the ring of the policy before")
-	_, known, err = LastRingTurn(7, none, before, t.TempDir())
+	require.Equal(t, uint64(20), turn, "the other ring")
+	turn, known, err = LastRingTurn(func(named receipt.Ring) bool { return named.PolicySerial == 6 || named.PolicySerial == 7 }, before, earlier, later)
 	require.NoError(t, err)
-	require.False(t, known, "no receipt of this serial's ring")
-	_, known, err = LastRingTurn(7)
+	require.True(t, known)
+	require.Equal(t, uint64(20), turn, "one ring that went round under both policies")
+	_, known, err = LastRingTurn(ofSerial(7), none, before, t.TempDir())
+	require.NoError(t, err)
+	require.False(t, known, "no receipt of this ring")
+	_, known, err = LastRingTurn(ofSerial(7))
 	require.NoError(t, err)
 	require.False(t, known, "no directory")
 
 	bad := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(bad, "genome-x"+receiptSuffix), []byte("{"), 0o600))
-	_, _, err = LastRingTurn(7, later, bad)
+	_, _, err = LastRingTurn(ofSerial(7), later, bad)
 	require.ErrorContains(t, err, "receipt")
 }

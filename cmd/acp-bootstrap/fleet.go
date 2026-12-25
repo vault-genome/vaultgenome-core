@@ -118,7 +118,8 @@ func newFleetSide(cfg Config, policy failover.Policy, signers keys.Resolver, cus
 	digest := hex.EncodeToString(policy.Digest())
 	chainDir, chainHeld := chainsIn(ring.ChainsDir, policy)
 	receive, err = fleet.New(fleet.Config{
-		PolicySerial: policy.Serial, PolicySHA256: digest, Threshold: custody.Threshold, Custodians: custody.Custodians,
+		PolicySerial: policy.Serial, PolicySHA256: digest, From: policy.RingFrom(), Began: policy.RingBegan(),
+		Threshold: custody.Threshold, Custodians: custody.Custodians,
 		SetOf: custody.SetOf, Signers: signers, ShareLife: custody.ShareLife, Suites: suites,
 		Index: ring.Server, SentinelKey: key,
 		FleetServer: func(i uint32) (crypto.SuitePublicKey, bool) {
@@ -331,12 +332,12 @@ func handCommand(c *RingCommandConfig) *hand.Command {
 
 // chainsIn is where a fleet server keeps the chains of the ring under
 // root: each in a directory of its own, by the name a custodian's copies
-// give it (copies.ChainName); and whether it holds one — what it gives of
-// its chains (crosscloud.CopiesConfig.Chain).
+// give it (sentinel.RingChain.Name), which is one and the same under every
+// policy the ring goes round under; and whether it holds one — what it gives
+// of its chains (crosscloud.CopiesConfig.Chain).
 func chainsIn(root string, policy failover.Policy) (dir func(sentinelID string, turn uint64) string, held func(sentinelID string, turn uint64) (string, bool)) {
-	digest := hex.EncodeToString(policy.Digest())
 	dir = func(sentinelID string, turn uint64) string {
-		return filepath.Join(root, copies.ChainName(sentinelID, sentinel.RingTurn{PolicySerial: policy.Serial, PolicySHA256: digest, Turn: turn}))
+		return filepath.Join(root, policy.RingChain(turn).Name(sentinelID))
 	}
 	held = func(sentinelID string, turn uint64) (string, bool) {
 		d := dir(sentinelID, turn)

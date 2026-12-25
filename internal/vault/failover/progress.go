@@ -67,7 +67,9 @@ type Progress struct {
 	// before its life ran out, and on no statement of the server it went to
 	// that the server gave the share up. Until that life has run out the
 	// custodian decides nothing in the turn, and so releases nothing more
-	// for it. Nil when no decision binds so.
+	// for it. In the turn this policy took the ring up in it may be a
+	// decision of a policy before (boundBefore). Nil when no decision binds
+	// so.
 	Bound *BoundDecision
 }
 
@@ -78,14 +80,16 @@ type RestoredIn struct {
 	Measurement []byte
 }
 
-// BoundDecision is a closed decision that binds its custodian still
-// (Progress.Bound): Server is the fleet server its share was released to,
-// and Until when its life runs out — by which time that server has
-// destroyed what it held.
+// BoundDecision is a decision that binds its custodian still, closed or left
+// under a policy before (Progress.Bound): Server is the fleet server its
+// share was released to, as the policy of PolicySerial numbers it, and Until
+// when its life runs out — by which time that server has destroyed what it
+// held.
 type BoundDecision struct {
-	DecisionID ids.DecisionID
-	Server     uint32
-	Until      time.Time
+	DecisionID   ids.DecisionID
+	PolicySerial uint64
+	Server       uint32
+	Until        time.Time
 }
 
 // OpenDecision is a custodian's decision that is still to be carried out
@@ -362,6 +366,9 @@ func ReadProgress(p Policy, events []audit_event.AuditEvent) (Progress, error) {
 // spends the policy is a restore the custodian confirmed. At most one
 // decision is open: on the log with neither.
 func readCustodianProgress(p Policy, events []audit_event.AuditEvent) (Progress, error) {
+	if err := p.noRingOn(events); err != nil {
+		return Progress{}, err
+	}
 	type decision struct {
 		d       decidedPayload
 		auditID ids.AuditEventID

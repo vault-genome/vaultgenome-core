@@ -4,18 +4,16 @@
 package failover
 
 import (
-	"encoding/hex"
 	"fmt"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/copies"
-	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
 // CopyChain is the chain a holder keeps a copy of (ADR 0044, decision 7):
 // what the sentinel of a fleet server sealed in a turn of the ring, as
-// this policy has it — under that sentinel's key, of that turn under this
-// policy, each report held to the chip the policy pins for the server and
+// this policy has it — under that sentinel's key, of that turn (RingChain),
+// each report held to the chip the policy pins for the server and
 // to the measurements it pins for its sentinel; the bundles a failover
 // under the policy may restore; asked of that server first, and of the
 // other servers of the fleet in the order of their indices. Where the
@@ -33,15 +31,17 @@ func (p Policy) CopyChain(server uint32, turn uint64, anchors func(kind tee.Prov
 	}
 	sources := []copies.Source{}
 	for _, s := range p.Fleet.Servers {
+		_, sid := s.SentinelKey()
+		source := copies.Source{Server: s.Index, Endpoint: s.Endpoint, Sentinel: sid}
 		if s.Index == server {
-			sources = append([]copies.Source{{Server: s.Index, Endpoint: s.Endpoint}}, sources...)
+			sources = append([]copies.Source{source}, sources...)
 		} else {
-			sources = append(sources, copies.Source{Server: s.Index, Endpoint: s.Endpoint})
+			sources = append(sources, source)
 		}
 	}
 	return copies.Chain{
 		Server: server, Key: pin.Key,
-		Turn: sentinel.RingTurn{PolicySerial: p.Serial, PolicySHA256: hex.EncodeToString(p.Digest()), Turn: turn},
+		Of: p.RingChain(turn),
 		Held: func(a copies.Attestable) error {
 			m, err := a.Attested(itsSentinel)
 			if err != nil {

@@ -178,7 +178,7 @@ func (a StatementAsk) ask(ctx context.Context, server uint32, giveUp *sentinel.G
 	took := a.Clock.Now().UTC().Sub(askedAt)
 	s, measurement, err := sentinel.ParseStatement(answer, sentinel.StatementCheck{
 		PolicySerial: p.Serial, PolicySHA256: digest, Server: server, SentinelKey: itsSentinel,
-		Asker: a.Asker, Nonce: nonce, Verifier: machine, Words: words, Threshold: p.Custody.Threshold,
+		Asker: a.Asker, Nonce: nonce, Verifier: machine, Words: words, Threshold: p.Custody.Threshold, From: p.RingFrom(),
 	})
 	if err != nil {
 		return AskedStatement{}, fmt.Errorf("failover: what fleet server %d answered is no statement of its own to this question: %w", server, err)

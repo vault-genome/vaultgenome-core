@@ -52,6 +52,9 @@ type ring struct {
 	servers []ringServer
 	sites   []*ringSite
 	base    string
+	// sentinels are the sentinels the drill made itself, the latest of each
+	// outbox, by the outbox (sentinelOf).
+	sentinels map[string]madeSentinel
 	// goes is the fleet server the drill has every custodian choose for the
 	// move it decides on next (drillChooser).
 	goes atomic.Uint32
@@ -131,6 +134,13 @@ func (r *ring) halted(i uint32) {
 	r.roles.Store(i, func() (sentinel.ServerRole, uint64, [][]byte) { return sentinel.RoleHalted, 0, nil })
 }
 
+// madeSentinel is a sentinel a drill made itself: the canary it watches, and
+// what ends it.
+type madeSentinel struct {
+	canary string
+	ends   func()
+}
+
 // ringSite is a fleet server at its endpoint: what answers there while a
 // move goes to it (receives), and nothing before.
 type ringSite struct {
@@ -189,7 +199,7 @@ func newRingOf(t *testing.T, image func(server uint32) string) *ring {
 // and the number of the fleet's servers, each in a place of its own.
 func newRingWith(t *testing.T, threshold, servers int, image func(server uint32) string) *ring {
 	t.Helper()
-	r := &ring{quorum: newQuorumOf(t, threshold), base: t.TempDir()}
+	r := &ring{quorum: newQuorumOf(t, threshold), base: t.TempDir(), sentinels: map[string]madeSentinel{}}
 	fleet := &Fleet{Primary: 1}
 	for i := uint32(1); i <= uint32(servers); i++ {
 		server := newRingServer(t, image(i), byte(0x10+i))
@@ -408,7 +418,8 @@ func (r *ring) fleetServer(server, on uint32) *fleet.Server {
 		site.roots[on] = root
 	}
 	cfg := fleet.Config{
-		PolicySerial: r.pol.Serial, PolicySHA256: hex.EncodeToString(r.pol.Digest()), Threshold: r.pol.Custody.Threshold,
+		PolicySerial: r.pol.Serial, PolicySHA256: hex.EncodeToString(r.pol.Digest()), From: r.pol.RingFrom(), Began: r.pol.RingBegan(),
+		Threshold:  r.pol.Custody.Threshold,
 		Custodians: indices, Signers: resolver,
 		// Under the key of its own sentinel, whichever machine answers at
 		// its endpoint.
@@ -612,8 +623,12 @@ func (r *ring) primary(server uint32, turn uint64, state, parentBundle string, w
 func (r *ring) sentinelOf(server uint32, outbox, state, parentBundle string, custody *sentinel.CustodyConfig) (canary string, results <-chan sentinel.Result) {
 	r.t.Helper()
 	s := r.servers[server-1]
-	canary = filepath.Join(r.t.TempDir(), "canary")
-	must(r.t, os.WriteFile(canary, []byte("no process reads this"), 0o600))
+	// One made again in its outbox watches what the one before was armed with.
+	canary = r.sentinels[outbox].canary
+	if canary == "" {
+		canary = filepath.Join(r.t.TempDir(), "canary")
+		must(r.t, os.WriteFile(canary, []byte("no process reads this"), 0o600))
+	}
 	cfg := sentinel.Config{
 		Source: dirSource{state}, Outbox: outbox, Key: s.key, Custody: custody,
 		Attestor: s.watch, AttestorKind: tee.ProviderSimulated,
@@ -629,7 +644,9 @@ func (r *ring) sentinelOf(server uint32, outbox, state, parentBundle string, cus
 	ctx, cancel := context.WithCancel(context.Background())
 	out := make(chan sentinel.Result, 1)
 	done := make(chan struct{})
-	r.t.Cleanup(func() { cancel(); <-done })
+	ends := func() { cancel(); <-done }
+	r.t.Cleanup(ends)
+	r.sentinels[outbox] = madeSentinel{canary, ends}
 	go func() {
 		defer close(done)
 		res, err := sn.Run(ctx)
@@ -639,6 +656,13 @@ func (r *ring) sentinelOf(server uint32, outbox, state, parentBundle string, cus
 		out <- res
 	}()
 	return canary, out
+}
+
+// sentinelEnds ends the sentinel the drill made last for a fleet server in a
+// turn (primary), as the server's daemon does when it is stopped.
+func (r *ring) sentinelEnds(server uint32, turn uint64) {
+	r.t.Helper()
+	r.sentinels[r.outboxOf(server, turn)].ends()
 }
 
 // sealed waits until the sentinel of a fleet server has sealed generation g

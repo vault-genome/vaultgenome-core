@@ -17,16 +17,21 @@ import (
 )
 
 // Fleet is the operator's servers a genome may go round, in a v5 policy
-// (ADR 0044, decision 1): the servers, the one the ring starts on, and the
-// rule by which the custodians choose among them. It stands where the one
-// standby of the schemas before it stood.
+// (ADR 0044, decision 1): the servers, the one the ring is on as the policy
+// takes it up, and the rule by which the custodians choose among them. It
+// stands where the one standby of the schemas before it stood.
 type Fleet struct {
 	// Servers are the fleet, in the operator's order: the order of their
 	// indices from 1. Three at the least.
 	Servers []FleetServer `json:"servers"`
-	// Primary is the index of the server the ring starts on: the primary of
-	// turn 0 (decision 2).
+	// Primary is the index of the server the ring is on as the policy takes
+	// it up: the primary of turn 0, where the ring begins with this policy,
+	// and of GoesOn.Turn where it goes on (decision 2).
 	Primary uint32 `json:"primary"`
+	// GoesOn is, in a policy the operator signs while a ring goes round, that
+	// ring: the policy takes it up in the turn it is in (ring_next.go). Absent,
+	// a ring begins with this policy.
+	GoesOn *GoesOn `json:"goes_on,omitempty"`
 	// Rule is how a custodian chooses among the servers, and the lease a
 	// primary works under (decision 4; ADR 0045, decision 5).
 	Rule Rule `json:"rule,omitzero"`
@@ -357,7 +362,7 @@ func (p Policy) validateFleetSchema() error {
 	case p.SentinelArming != "":
 		return errors.New("failover: a policy with a fleet names no sentinel_arming: each server's sentinel names its arming in the fleet")
 	case p.Primary != nil:
-		return errors.New("failover: a policy with a fleet names no primary: each server is pinned in the fleet, the one the ring starts on among them")
+		return errors.New("failover: a policy with a fleet names no primary: each server is pinned in the fleet, the one the ring is on among them")
 	case p.Custody == nil:
 		return errors.New("failover: a policy with a fleet names the custodians that carry it out, in custody: a ring goes round under custodians and under nothing else (ADR 0044)")
 	case p.Triggers.HeartbeatTimeoutSeconds <= 0:
@@ -370,10 +375,11 @@ func (p Policy) validateFleetSchema() error {
 // named in the order of their indices; each with a label, a place, a TEE
 // that can keep a key, an endpoint, a measurement, the pin its family
 // gives and a sentinel of its own; no two with one endpoint, one sentinel
-// key or one chip; the fleet in two places or more; the ring starting on
-// one of them; and a rule whose lease has run out before the custodians
-// count a primary silent. It returns what the servers have of their own,
-// for the custodians to be held against.
+// key or one chip; the fleet in two places or more; the ring on one of them,
+// and begun under a policy before this one where the policy goes on with it;
+// and a rule whose lease has run out before the custodians count a primary
+// silent. It returns what the servers have of their own, for the custodians
+// to be held against.
 func (p Policy) validateFleet() (machines, error) {
 	f := p.Fleet
 	named := machines{signing: map[string]string{}, endpoints: map[string]string{}}
@@ -383,7 +389,12 @@ func (p Policy) validateFleet() (machines, error) {
 	case len(f.Servers) > MaxFleetServers:
 		return named, fmt.Errorf("failover: a fleet of %d servers; at most %d", len(f.Servers), MaxFleetServers)
 	case f.Primary == 0 || int(f.Primary) > len(f.Servers):
-		return named, fmt.Errorf("failover: fleet.primary %d: the ring starts on one of the fleet's servers, named by its index from 1 to %d", f.Primary, len(f.Servers))
+		return named, fmt.Errorf("failover: fleet.primary %d: the ring is on one of the fleet's servers, named by its index from 1 to %d", f.Primary, len(f.Servers))
+	}
+	if f.GoesOn != nil {
+		if err := f.GoesOn.validate(p.Serial); err != nil {
+			return named, err
+		}
 	}
 	if err := f.Rule.validate(p.Triggers.HeartbeatTimeoutSeconds); err != nil {
 		return named, err
@@ -432,7 +443,7 @@ func (p Policy) validateFleet() (machines, error) {
 		if err := checkPin(who+"'s sentinel", s.Kind, s.Sentinel.Measurements, s.Sentinel.AttestorPublicKey); err != nil {
 			return named, err
 		}
-		if s.Sentinel.Arming != "" && !armingRE.MatchString(s.Sentinel.Arming) {
+		if s.Sentinel.Arming != "" && !digestRE.MatchString(s.Sentinel.Arming) {
 			return named, fmt.Errorf("failover: %s: the sentinel's arming is the digest of its arming record: 64 hex digits, lower case", who)
 		}
 		if err := s.Pin.validate(who, kind, pins); err != nil {

@@ -27,7 +27,8 @@ import (
 // fleetDir is where in crosscloud.custody.keys_dir a custodian of a ring
 // keeps its copies of the fleet's outboxes (ADR 0044, decision 7): one
 // directory for each chain — what a server's sentinel sealed in a turn —,
-// by the chain's name (copies.ChainName). Records, shares, heartbeats and
+// by the chain's name (sentinel.RingChain.Name), which it has under every
+// policy the ring goes round under. Records, shares, heartbeats and
 // lineages as the sentinels signed them, none of them secret; a custodian
 // takes no bundle.
 const fleetDir = "fleet"
@@ -227,7 +228,7 @@ func (h *custodianHost) fleetCopy(server uint32, turn uint64) string {
 		return ""
 	}
 	_, id := s.SentinelKey()
-	return filepath.Join(h.ring.dir, copies.ChainName(id, sentinel.RingTurn{PolicySerial: h.pol.Serial, PolicySHA256: h.ring.digest, Turn: turn}))
+	return filepath.Join(h.ring.dir, h.pol.RingChain(turn).Name(id))
 }
 
 // ringChain is the chain of a fleet server's sentinel in a turn of the
@@ -237,9 +238,11 @@ type ringChain struct {
 	turn   uint64
 }
 
-// chainsOf are the chains of the ring a custodian keeps a copy of, as its
-// log has the ring (ADR 0044, decision 7): of each turn whose move is done
-// its primary's, which its closed keepers tend; the primary's of the turn
+// chainsOf are the chains of the ring a custodian copies, as its log has the
+// ring (ADR 0044, decision 7): of each turn whose move is done under this
+// policy its primary's, which its closed keepers tend — the chains of the
+// turns before, which nothing is sealed in any more, they tend from its own
+// copy (custodianHost.chainsBefore) —; the primary's of the turn
 // the ring is in; and every other server's of the turn after — the move
 // may go to any of them, and what the custodian decides, follows and
 // records of it it reads there.
@@ -442,8 +445,10 @@ func (h *custodianHost) turnKeeper(turn uint64, server uint32) failover.KeeperCo
 // log has the ring (ADR 0044, decisions 2 and 8): the keeper of that turn's
 // chain, which gives the turn's primary this custodian's word and counts
 // what the fleet holds whole by this machine's board (Held); and beside it,
-// closed, the keeper of each turn whose move is done, which counts nothing
-// — the keeper of the turn counts their keys with its own. Every keeper
+// closed, the keeper of each turn whose move is done under this policy, and
+// of each before the one the policy took the ring up in (chainsBefore),
+// which count nothing — the keeper of the turn counts their keys with its
+// own. Every keeper
 // reads the one log, with the re-dealings on it; a machine of the reserve
 // tends its place in every turn.
 func (h *custodianHost) tendTurn(ring failover.Ring) error {
@@ -462,42 +467,17 @@ func (h *custodianHost) tendTurn(ring failover.Ring) error {
 		cc.Closed = true
 		closed = append(closed, cc)
 	}
-	if err := h.takeTurn(kc, closed); err != nil {
+	before, err := h.chainsBefore(kc.Stop)
+	if err != nil {
+		return err
+	}
+	if err := h.take(kc, append(closed, before...)...); err != nil {
 		return err
 	}
 	// What a failover of the turn holds the generation the server names to
 	// is a keeper of the turn's chain of its own (holding).
 	h.mu.Lock()
 	h.primary, h.tendsPrimary = kc, true
-	h.mu.Unlock()
-	return nil
-}
-
-// takeTurn is take for the keepers of a ring (tendTurn): the keepers of the
-// turns whose move is done are made first, behind the tending's gate, and
-// the keeper of the turn counts their chains with its own — by the names
-// their keepers give them (failover.Keeper.Chain; KeeperConfig.Earlier) and
-// what their keys open (tending.before).
-func (h *custodianHost) takeTurn(kc failover.KeeperConfig, closed []failover.KeeperConfig) error {
-	t := &tending{host: h}
-	for _, cc := range closed {
-		cc.Acts = t.acts
-		k, err := failover.NewKeeper(cc)
-		if err != nil {
-			return fmt.Errorf("failover: the keeper of turn %d, closed: %w", *cc.Turn, err)
-		}
-		t.closed = append(t.closed, k)
-		t.earlier = append(t.earlier, k)
-		kc.Earlier = append(kc.Earlier, k.Chain())
-	}
-	kc.Acts, kc.Renews, kc.Before = t.acts, t.renews, t.before
-	keeper, err := failover.NewKeeper(kc)
-	if err != nil {
-		return err
-	}
-	t.keeper = keeper
-	h.mu.Lock()
-	h.current = t
 	h.mu.Unlock()
 	return nil
 }

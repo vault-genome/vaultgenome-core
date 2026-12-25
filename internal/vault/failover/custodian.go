@@ -392,9 +392,15 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 	if b := pr.Bound; why == "" && b != nil && decidedAt.Before(b.Until) {
 		// A share released twice (ADR 0044, decision 5): a decision of this
 		// turn that was closed before its life ran out, on no statement of
-		// its server that it gave the share up, binds until then.
-		why = fmt.Sprintf("custodian %d's share released under decision %s may be held by fleet server %d until %s — that decision was closed before its life ran out, on no statement of the server that it gave the share up —: nothing more is released for the move of turn %d before then",
-			e.me.Index, b.DecisionID, b.Server, b.Until.UTC().Format(time.RFC3339), e.ring.Turn)
+		// its server that it gave the share up, binds until then; and so does
+		// one of a policy before this, that this custodian left behind
+		// (Policy.boundBefore).
+		whose, was := "", "closed"
+		if b.PolicySerial != p.Serial {
+			whose, was = fmt.Sprintf(" of policy serial %d", b.PolicySerial), "left behind"
+		}
+		why = fmt.Sprintf("custodian %d's share released under decision %s%s may be held by fleet server %d until %s — that decision was %s before its life ran out, on no statement of the server that it gave the share up —: nothing more is released for the move of turn %d before then",
+			e.me.Index, b.DecisionID, whose, b.Server, b.Until.UTC().Format(time.RFC3339), was, e.ring.Turn)
 		boundUntil = b.Until.UTC()
 	}
 	if e.ring != nil && why != "" {
@@ -420,6 +426,7 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 		if payload.DecisionID, err = e.cfg.IDs.NewDecisionID(); err != nil {
 			return rep.fail(err), err
 		}
+		payload.OpenUntil = e.openUntil(decidedAt)
 		payload.Reason = fmt.Sprintf("%s under failover policy serial %d: release custodian %d's share of the generation the standby assembles", t.Kind, p.Serial, e.me.Index)
 	}
 	raw, err := json.Marshal(payload)
@@ -1076,7 +1083,7 @@ func (e *Executor) moveOn(rep *Report, open OpenDecision, to Chosen, gaveUp *Gav
 		Trigger: open.Trigger, TriggerAt: open.TriggerAt, EvidenceSHA256: open.EvidenceSHA256,
 		PrimaryMeasurementHex: open.PrimaryMeasurementHex, ReportedLast: open.ReportedLast,
 		StandbyKind: tee.Provider(e.to.Kind), StandbyEndpoint: e.to.Endpoint, DecidedAt: decidedAt,
-		Turn: e.turnOf(), Server: e.to.Server, MovedFrom: open.DecisionID, Chosen: to.Record,
+		Turn: e.turnOf(), Server: e.to.Server, MovedFrom: open.DecisionID, Chosen: to.Record, OpenUntil: e.openUntil(decidedAt),
 	}
 	var err error
 	if payload.DecisionID, err = e.cfg.IDs.NewDecisionID(); err != nil {

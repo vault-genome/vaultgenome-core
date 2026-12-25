@@ -18,9 +18,10 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 )
 
-// closeNotGoneOn closes every restore here of a turn of the policy's ring
-// whose move did not go on here by the end of the decision its key came
-// under, as this server counts that end (ADR 0045, decision 7): this
+// closeNotGoneOn closes every restore here of a turn of the ring — under this
+// policy or under one before it that the ring went round under — whose move
+// did not go on here by the end of the decision its key came under, as this
+// server counts that end (ADR 0045, decision 7): this
 // server's sentinel of the turn after it sealed nothing in that turn's
 // outbox. A sentinel seals only while it holds the words of as many
 // custodians as give a key back, and those words name the restore
@@ -46,7 +47,7 @@ func (s *Server) closeNotGoneOn() error {
 	if err != nil {
 		return err
 	}
-	restores, err := restorer.RingRestores(s.cfg.PolicySerial, dirs...)
+	restores, err := restorer.RingRestores(s.cfg.ofTheRing, dirs...)
 	if err != nil {
 		return fmt.Errorf("fleet: %w", err)
 	}

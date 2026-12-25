@@ -19,6 +19,7 @@ import (
 
 	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/restorer"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
@@ -74,7 +75,7 @@ func config(t *testing.T, view *shown) Config {
 	chains := t.TempDir()
 	clock := shared_time.NewSystemClock()
 	return Config{
-		PolicySerial: 7, PolicySHA256: strings.Repeat("ab", 32), Threshold: 2,
+		PolicySerial: 7, PolicySHA256: strings.Repeat("ab", 32), Began: sentinel.PolicyName{Serial: 7, SHA256: strings.Repeat("ab", 32)}, Threshold: 2,
 		Custodians: map[ids.KeyID]uint32{"custodian-1": 1, "custodian-2": 2, "custodian-3": 3}, Signers: noSigners{},
 		Index: 2, SentinelKey: sentinels[2],
 		FleetServer: func(i uint32) (crypto.SuitePublicKey, bool) {
@@ -111,8 +112,13 @@ func TestServer_IsMadeOfWhatItNeeds(t *testing.T) {
 		edit func(*Config)
 		want string
 	}{
-		"no policy":        {func(c *Config) { c.PolicySerial = 0 }, "the policy, by serial and digest, and its custodians"},
-		"a short digest":   {func(c *Config) { c.PolicySHA256 = "ab" }, "the policy, by serial and digest"},
+		"no policy":                          {func(c *Config) { c.PolicySerial = 0 }, "the policy, by serial and digest, and its custodians"},
+		"a short digest":                     {func(c *Config) { c.PolicySHA256 = "ab" }, "the policy, by serial and digest"},
+		"no ring":                            {func(c *Config) { c.Began = sentinel.PolicyName{} }, "the policy a ring began under is named by its serial and its digest"},
+		"a ring that begins in a later turn": {func(c *Config) { c.From = 3 }, "a ring that begins with policy serial 7 begins in turn 0, and not in turn 3"},
+		"a ring that began under a later policy": {func(c *Config) {
+			c.Began = sentinel.PolicyName{Serial: 8, SHA256: strings.Repeat("cd", 32)}
+		}, "a ring under policy serial 7 that began under serial 8, a later one"},
 		"no threshold":     {func(c *Config) { c.Threshold = 0 }, "its custodians"},
 		"no custodians":    {func(c *Config) { c.Custodians = nil }, "its custodians"},
 		"no signers":       {func(c *Config) { c.Signers = nil }, "its custodians"},

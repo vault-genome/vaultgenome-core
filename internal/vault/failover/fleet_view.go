@@ -19,11 +19,11 @@ import (
 // RingView is what a fleet server knows of its ring (ADR 0044, decisions 3
 // and 7; ADR 0045, decision 6): the latest turn it has seen shown, and the
 // server that is the primary of that turn. The custodians' logs say it to
-// the custodians; a server learns it from the policy — the server the ring
-// starts on is the primary of turn 0 —, from its own sentinel, and from
-// what the other servers of the fleet say of themselves. A server that
-// says it is the primary of a turn carries the words of as many custodians
-// as give a key back, and is taken so only on them (StatementAsk).
+// the custodians; a server learns it from the policy — which turn the policy
+// takes the ring up in, and on which server (Policy.RingFrom) —, from its own
+// sentinel, and from what the other servers of the fleet say of themselves. A
+// server that says it is the primary of a turn carries the words of as many
+// custodians as give a key back, and is taken so only on them (StatementAsk).
 //
 // A view goes to a later turn, and in one turn to the server of the lower
 // index (ADR 0044, decision 5); it never goes back.
@@ -64,7 +64,7 @@ type RingViewConfig struct {
 }
 
 // NewRingView is the view of a fleet server that has seen nothing yet but
-// its policy: turn 0, and the server the ring starts on.
+// its policy: the turn the policy takes the ring up in, and its primary.
 func NewRingView(cfg RingViewConfig) (*RingView, error) {
 	p := cfg.Policy
 	switch {
@@ -80,7 +80,7 @@ func NewRingView(cfg RingViewConfig) (*RingView, error) {
 	if _, ok := p.FleetServer(cfg.Server); !ok {
 		return nil, fmt.Errorf("failover: policy serial %d names no fleet server of index %d", p.Serial, cfg.Server)
 	}
-	return &RingView{cfg: cfg, at: Shown{Turn: 0, Primary: p.Fleet.Primary, By: "the policy", At: cfg.Clock.Now().UTC()}}, nil
+	return &RingView{cfg: cfg, at: Shown{Turn: p.RingFrom(), Primary: p.Fleet.Primary, By: "the policy", At: cfg.Clock.Now().UTC()}}, nil
 }
 
 // Primary is the latest turn this server has seen shown, and its primary.

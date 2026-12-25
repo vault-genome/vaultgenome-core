@@ -96,10 +96,11 @@ func (g *goneServers) OpenCopy(ctx context.Context, endpoint string, question []
 	return g.Opener.OpenCopy(ctx, endpoint, question)
 }
 
-// everyChain are the chains a holder keeps: of every turn whose sentinel
-// wrote, but a fleet server's own sentinel's, and those of a fleet server
-// cut off from it (cuts, lost).
+// everyChain are the chains a holder keeps, as the policy in force now has
+// them: of every turn whose sentinel wrote, but a fleet server's own
+// sentinel's, and those of a fleet server cut off from it (cuts, lost).
 func (r *ring) everyChain(holder string) func() []copies.Chain {
+	p := r.pol
 	return func() []copies.Chain {
 		var out []copies.Chain
 		for s := uint32(1); int(s) <= len(r.servers); s++ {
@@ -108,7 +109,7 @@ func (r *ring) everyChain(holder string) func() []copies.Chain {
 			}
 			for turn := uint64(0); turn < 8; turn++ {
 				if info, err := os.Stat(filepath.Join(r.base, fmt.Sprintf("server-%d-turn-%d", s, turn))); err == nil && info.IsDir() {
-					out = append(out, r.chainFor(holder, s, turn))
+					out = append(out, r.chainUnder(p, holder, s, turn))
 				}
 			}
 		}
@@ -120,7 +121,13 @@ func (r *ring) everyChain(holder string) func() []copies.Chain {
 // policy has it, kept by holder in its own place.
 func (r *ring) chainFor(holder string, server uint32, turn uint64) copies.Chain {
 	r.t.Helper()
-	ch, err := r.pol.CopyChain(server, turn, simulatedAnchor)
+	return r.chainUnder(r.pol, holder, server, turn)
+}
+
+// chainUnder is chainFor for a holder that is under the policy given.
+func (r *ring) chainUnder(p Policy, holder string, server uint32, turn uint64) copies.Chain {
+	r.t.Helper()
+	ch, err := p.CopyChain(server, turn, simulatedAnchor)
 	must(r.t, err)
 	ch.Dir, ch.Bundles = r.copyOf(holder, server, turn), strings.HasPrefix(holder, "server-")
 	return ch
@@ -272,12 +279,26 @@ func TestCopies_FromAnotherServerWhenThePrimaryDoesNotAnswer(t *testing.T) {
 // question asked.
 type lyingWay struct {
 	via    copies.Opener
+	number func(sentinel string) uint32 // a server's in the policy, by its sentinel
 	mu     sync.Mutex
 	lies   map[string]func(real []byte) []byte // by "<server>/<file>"
 	fails  map[string]error                    // by "<server>/<file>": answered so, and nothing asked
 	broken map[string]bool                     // by "<server>/<file>": the answer breaks off
-	asks   func(sentinel.CopyQuery)            // told each question before it goes
-	asked  []sentinel.CopyQuery
+	asks   func(askedCopy)                     // told each question before it goes
+	asked  []askedCopy
+}
+
+// askedCopy is a question for a file as it went, the server it is to by its
+// number in the policy.
+type askedCopy struct {
+	sentinel.CopyQuery
+	Server uint32
+}
+
+func (r *ring) lyingWay() *lyingWay {
+	return &lyingWay{via: r.custodians[0].transport, number: func(sid string) uint32 {
+		return uint32(slices.IndexFunc(r.servers, func(s ringServer) bool { return s.id() == sid }) + 1)
+	}}
 }
 
 func (l *lyingWay) breaks(server uint32, file string) {
@@ -324,17 +345,18 @@ func (l *lyingWay) truth() {
 	l.lies, l.fails, l.broken, l.asks, l.asked = nil, nil, nil, nil, nil
 }
 
-func (l *lyingWay) questions() []sentinel.CopyQuery {
+func (l *lyingWay) questions() []askedCopy {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return append([]sentinel.CopyQuery(nil), l.asked...)
+	return append([]askedCopy(nil), l.asked...)
 }
 
 func (l *lyingWay) OpenCopy(ctx context.Context, endpoint string, question []byte) (io.ReadCloser, error) {
-	var q sentinel.CopyQuery
-	if err := json.Unmarshal(question, &q); err != nil {
+	var q askedCopy
+	if err := json.Unmarshal(question, &q.CopyQuery); err != nil {
 		return nil, err
 	}
+	q.Server = l.number(q.CopyQuery.Server)
 	l.mu.Lock()
 	l.asked = append(l.asked, q)
 	at := fmt.Sprintf("%d/%s", q.Server, q.Name)
@@ -402,7 +424,7 @@ func TestCopies_WhatComesAndIsNotTheSentinelsIsNotKept(t *testing.T) {
 			return out
 		}
 	}
-	way := &lyingWay{via: r.custodians[0].transport}
+	way := r.lyingWay()
 	var two *copies.Copier
 	copyTwo := r.copyOf("server-2", 1, 0)
 
@@ -473,7 +495,7 @@ func TestCopies_WhatComesAndIsNotTheSentinelsIsNotKept(t *testing.T) {
 	if n := len(slices.DeleteFunc(slices.Clone(rep.Refused), func(s string) bool { return !strings.Contains(s, gen0.Bundle) })); n != 1 {
 		t.Errorf("a bundle that is not the record's was refused %d times in one pass: %v", n, rep.Refused)
 	}
-	if slices.ContainsFunc(way.questions(), func(q sentinel.CopyQuery) bool { return q.Name == gen0.Bundle && q.Server == 3 }) {
+	if slices.ContainsFunc(way.questions(), func(q askedCopy) bool { return q.Name == gen0.Bundle && q.Server == 3 }) {
 		t.Error("after a bundle that is not the record's another server was asked for it in the same pass")
 	}
 	if _, err := os.Lstat(filepath.Join(copyTwo, gen0.Bundle)); err == nil {
@@ -580,7 +602,7 @@ func TestCopies_TheCompromiseReport(t *testing.T) {
 		t.Fatalf("the sentinel of fleet server 1 ended %+v", res)
 	}
 	outbox := r.outboxOf(1, 0)
-	way := &lyingWay{via: r.custodians[0].transport}
+	way := r.lyingWay()
 	// A report signed under another sentinel's key: refused; fleet server 3
 	// answers nothing of it, and it is taken at the next pass.
 	other := r.servers[2].key
@@ -623,7 +645,7 @@ func TestCopies_TheCompromiseReport(t *testing.T) {
 		t.Fatalf("the sentinel's compromise report: taken %v, refused %v, missed %v", rep.Taken, rep.Refused, rep.Missed)
 	}
 	sameFiles(t, r.copyOf("custodian-2", 1, 0), outbox, sentinel.CompromiseFile)
-	if rep = two.Pass(ctx); took(rep, sentinel.CompromiseFile) || slices.ContainsFunc(way.questions(), func(q sentinel.CopyQuery) bool { return q.Name == sentinel.CompromiseFile && len(way.questions()) > 3 }) {
+	if rep = two.Pass(ctx); took(rep, sentinel.CompromiseFile) || slices.ContainsFunc(way.questions(), func(q askedCopy) bool { return q.Name == sentinel.CompromiseFile && len(way.questions()) > 3 }) {
 		t.Errorf("the report the copy holds was taken again: %v", rep.Taken)
 	}
 }
@@ -646,7 +668,7 @@ func TestCopies_WhatCannotBeKept(t *testing.T) {
 	r.copierOf("server-3", r.custodians[0].transport, r.chainFor("server-3", 1, 0)).Pass(ctx)
 	rec1, raw1, err := sentinel.ReadRecord(outbox, 1, r.servers[0].key.Public())
 	must(t, err)
-	way := &lyingWay{via: r.custodians[0].transport}
+	way := r.lyingWay()
 	fresh := func() (*copies.Copier, string) {
 		way.truth()
 		must(t, os.RemoveAll(r.copyPath("server-2", 1, 0)))
@@ -729,7 +751,7 @@ func TestCopies_WhatCannotBeKept(t *testing.T) {
 	two, copyTwo = fresh()
 	must(t, os.Symlink(filepath.Join(outbox, gen0.Bundle), filepath.Join(copyTwo, gen0.Bundle)))
 	rep = two.Pass(ctx)
-	if took(rep, gen0.Bundle) || len(rep.Refused) != 0 || len(rep.Missed) != 0 || slices.ContainsFunc(way.questions(), func(q sentinel.CopyQuery) bool { return q.Name == gen0.Bundle }) {
+	if took(rep, gen0.Bundle) || len(rep.Refused) != 0 || len(rep.Missed) != 0 || slices.ContainsFunc(way.questions(), func(q askedCopy) bool { return q.Name == gen0.Bundle }) {
 		t.Errorf("a bundle the copy holds under a link: taken %v, refused %v, missed %v", rep.Taken, rep.Refused, rep.Missed)
 	}
 
@@ -781,7 +803,7 @@ func TestCopies_WhatCannotBeKept(t *testing.T) {
 	// A pass whose context ends as a bundle is asked for asks for no other.
 	two, copyTwo = fresh()
 	stopped, stop := context.WithCancel(ctx)
-	way.asks = func(q sentinel.CopyQuery) {
+	way.asks = func(q askedCopy) {
 		if strings.HasSuffix(q.Name, ".genome") {
 			stop()
 		}
@@ -804,7 +826,7 @@ func TestCopies_WhatCannotBeKept(t *testing.T) {
 	// server for it.
 	two, _ = fresh()
 	stopped, stop = context.WithCancel(ctx)
-	way.asks = func(q sentinel.CopyQuery) {
+	way.asks = func(q askedCopy) {
 		if q.Name == sentinel.HeartbeatFile {
 			stop()
 		}
@@ -867,7 +889,7 @@ func TestCopies_WhatCannotBeKept(t *testing.T) {
 		way.fail(s, sentinel.HeartbeatFile, fmt.Errorf("the line is down"))
 	}
 	if rep := two.Pass(ctx); len(rep.Taken) != 0 || len(rep.Missed) != 1 || !strings.Contains(rep.Missed[0], sentinel.HeartbeatFile) ||
-		slices.ContainsFunc(way.questions(), func(q sentinel.CopyQuery) bool { return q.Name != sentinel.HeartbeatFile }) {
+		slices.ContainsFunc(way.questions(), func(q askedCopy) bool { return q.Name != sentinel.HeartbeatFile }) {
 		t.Errorf("with a heartbeat that is not the chain's, and no server's: taken %v, missed %v, asked %v", rep.Taken, rep.Missed, way.questions())
 	}
 
@@ -879,7 +901,7 @@ func TestCopies_WhatCannotBeKept(t *testing.T) {
 	must(t, os.Chmod(filepath.Join(copyTwo, rec1.Bundle), 0))
 	t.Cleanup(func() { _ = os.Chmod(filepath.Join(copyTwo, rec1.Bundle), 0o600) })
 	way.truth()
-	if rep := two.Pass(ctx); took(rep, rec1.Bundle) || len(rep.Missed) != 0 || slices.ContainsFunc(way.questions(), func(q sentinel.CopyQuery) bool { return q.Name == rec1.Bundle }) {
+	if rep := two.Pass(ctx); took(rep, rec1.Bundle) || len(rep.Missed) != 0 || slices.ContainsFunc(way.questions(), func(q askedCopy) bool { return q.Name == rec1.Bundle }) {
 		t.Errorf("a bundle the run kept, its file closed to reading: taken %v, missed %v", rep.Taken, rep.Missed)
 	}
 	must(t, os.Chmod(filepath.Join(copyTwo, rec1.Bundle), 0o600))
@@ -902,7 +924,7 @@ func TestCopies_WhatCannotBeKept(t *testing.T) {
 	must(t, err)
 	must(t, os.WriteFile(filepath.Join(copyTwo, sentinel.RecordName(1)), rawForked, 0o600))
 	forkRep := two.Pass(ctx)
-	if slices.ContainsFunc(way.questions(), func(q sentinel.CopyQuery) bool { return q.Name == gen0.Bundle || q.Name == sentinel.RecordName(1) }) {
+	if slices.ContainsFunc(way.questions(), func(q askedCopy) bool { return q.Name == gen0.Bundle || q.Name == sentinel.RecordName(1) }) {
 		t.Errorf("past a fork the copy asked for %v; taken %v, refused %v", way.questions(), forkRep.Taken, forkRep.Refused)
 	}
 
@@ -935,7 +957,7 @@ func TestCopies_WhatCannotBeKept(t *testing.T) {
 	if len(rep.Taken) != 0 {
 		t.Errorf("a copy that takes nothing written: taken %v", rep.Taken)
 	}
-	if slices.ContainsFunc(way.questions(), func(q sentinel.CopyQuery) bool { return strings.HasSuffix(q.Name, ".genome") }) {
+	if slices.ContainsFunc(way.questions(), func(q askedCopy) bool { return strings.HasSuffix(q.Name, ".genome") }) {
 		t.Error("a bundle was asked for into a copy that holds no record")
 	}
 	// The records held, and the copy closed to writing again: the bundle
@@ -966,7 +988,7 @@ func TestPolicy_CopyChain(t *testing.T) {
 	r := newRing(t)
 	ch, err := r.pol.CopyChain(2, 5, simulatedAnchor)
 	must(t, err)
-	if ch.Server != 2 || !bytes.Equal(ch.Key.Bytes, r.servers[1].key.Public().Bytes) || ch.Turn != (sentinel.RingTurn{PolicySerial: r.pol.Serial, PolicySHA256: fmt.Sprintf("%x", r.pol.Digest()), Turn: 5}) ||
+	if ch.Server != 2 || !bytes.Equal(ch.Key.Bytes, r.servers[1].key.Public().Bytes) || ch.Of != r.pol.RingChain(5) ||
 		ch.Retention != r.pol.Retention() || ch.Dir != "" || ch.Bundles {
 		t.Fatalf("the chain of fleet server 2 in turn 5: %+v", ch)
 	}
@@ -1048,7 +1070,7 @@ func TestCopies_AChainOfALaterTurnIsAskedOfItsServerAlone(t *testing.T) {
 			if held == "nothing" {
 				ch.Dir = t.TempDir()
 			}
-			way := &lyingWay{via: r.custodians[0].transport}
+			way := r.lyingWay()
 			c := r.copierOf(holder, way, ch)
 			for range 2 {
 				if rep := c.Pass(ctx); len(rep.Refused) != 0 || len(rep.Missed) != 0 {
@@ -1085,9 +1107,9 @@ func TestCopies_TheWalkEndsBelowWhatNoServerGives(t *testing.T) {
 	for s := uint32(1); s <= 3; s++ {
 		r.receives(s, 0, 1)
 	}
-	way := &lyingWay{via: r.custodians[0].transport}
+	way := r.lyingWay()
 	asked := func(name string) bool {
-		return slices.ContainsFunc(way.questions(), func(q sentinel.CopyQuery) bool { return q.Name == name })
+		return slices.ContainsFunc(way.questions(), func(q askedCopy) bool { return q.Name == name })
 	}
 	one := r.copierOf("custodian-1", way, r.chainFor("custodian-1", 1, 0))
 	for _, s := range []uint32{1, 2, 3} {

@@ -57,11 +57,17 @@ type Config struct {
 	// kept (crosscloud.Custody).
 	PolicySerial uint64
 	PolicySHA256 string
-	Threshold    int
-	Custodians   map[ids.KeyID]uint32
-	Signers      keys.Resolver
-	ShareLife    time.Duration
-	Suites       kms.SuitePolicy
+	// From is the turn the policy takes the ring up in, and Began the policy
+	// that ring began under (ADR 0044, decision 2): turn 0 and this policy for
+	// a ring that begins with it. What the receipts here say of the ring's
+	// turns under a policy before this one is said of this ring.
+	From       uint64
+	Began      sentinel.PolicyName
+	Threshold  int
+	Custodians map[ids.KeyID]uint32
+	Signers    keys.Resolver
+	ShareLife  time.Duration
+	Suites     kms.SuitePolicy
 	// SetOf, under a policy whose set of custodians changes — one that
 	// names a reserve —, holds a lineage to the policy and gives the set
 	// it shows in force (crosscloud.Custody.SetOf). That set is the
@@ -121,6 +127,8 @@ func (c Config) check() error {
 	switch {
 	case c.PolicySerial == 0 || len(c.PolicySHA256) != 64 || c.Threshold < 1 || len(c.Custodians) == 0 || c.Signers == nil:
 		return errors.New("fleet: the policy, by serial and digest, and its custodians, required")
+	case c.From > 0 && c.Began.Serial == c.PolicySerial:
+		return fmt.Errorf("fleet: a ring that begins with policy serial %d begins in turn 0, and not in turn %d", c.PolicySerial, c.From)
 	case c.Index < 1 || c.SentinelKey == nil || c.FleetServer == nil:
 		return errors.New("fleet: this server's index in the fleet, its sentinel's key, and the keys of the others, required")
 	case c.View == nil || c.SentinelOf == nil || c.ChainDir == nil:
@@ -133,10 +141,26 @@ func (c Config) check() error {
 		return errors.New("fleet: a server's gate and the least verdict of it a move goes on from (RequireGate) go together")
 	case c.Hand != nil && c.Role != nil:
 		return errors.New("fleet: a server with a hand says what it is by its hand, and is given no role")
-	case c.Hand != nil:
+	}
+	if err := c.chain(c.From).Validate(); err != nil {
+		return fmt.Errorf("fleet: %w", err)
+	}
+	if c.Hand != nil {
 		return c.Hand.check()
 	}
 	return nil
+}
+
+// chain is the chain of a turn of the ring, as the policy counts it.
+func (c Config) chain(turn uint64) sentinel.RingChain {
+	return sentinel.RingChain{Turn: turn, Began: c.Began, Policy: sentinel.PolicyName{Serial: c.PolicySerial, SHA256: c.PolicySHA256}}
+}
+
+// ofTheRing says whether a turn a receipt names is one of this ring's
+// (restorer.OfRing).
+func (c Config) ofTheRing(named receipt.Ring) bool {
+	at := sentinel.RingTurn(named)
+	return c.chain(named.Turn).Has(&at)
 }
 
 // Server is a fleet server's receiving side.
@@ -215,14 +239,14 @@ func (s *Server) turnDirs() ([]string, error) {
 	return dirs, nil
 }
 
-// readLast reads the latest turn of the ring of the policy's serial a key
-// was restored here in, from the receipts in every turn's directory.
+// readLast reads the latest turn of the ring a key was restored here in, from
+// the receipts in every turn's directory.
 func (s *Server) readLast() error {
 	dirs, err := s.turnDirs()
 	if err != nil {
 		return err
 	}
-	if s.last, s.known, err = restorer.LastRingTurn(s.cfg.PolicySerial, dirs...); err != nil {
+	if s.last, s.known, err = restorer.LastRingTurn(s.cfg.ofTheRing, dirs...); err != nil {
 		return fmt.Errorf("fleet: %w", err)
 	}
 	return nil

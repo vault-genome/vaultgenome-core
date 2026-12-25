@@ -193,15 +193,20 @@ type KeeperConfig struct {
 	// what it opens there (outlived). It is asked during a pass of this
 	// keeper, while no pass of those keepers is under way.
 	Before func() map[string]map[ids.KeyID]uint64
-	// Earlier are the chains this custodian tends closed beside this one —
-	// under a policy after the one each was dealt under, by the IDs of their
-	// sentinels, and under a fleet of the turns before this keeper's, by
-	// their names (Keeper.Chain) —: the chains before this keeper's. The
-	// policy's count of what the custodian keeps of re-dealings is of the
-	// generations of this keeper's chain and of those, and of no other
+	// Earlier, when set, gives the chains that were closed before this
+	// keeper's policy, as this custodian's log names them
+	// (ChainBefore.Chain). The policy's count of what the custodian keeps is
+	// of the generations of this keeper's chain and of those, and of no other
 	// chain's (counted): a generation's number says how old it is in its own
-	// chain, and in the chains that end where that one begins.
-	Earlier []string
+	// chain, and in the chains that end where that one begins. A chain is
+	// named whether this custodian tends it closed or holds nothing of it by
+	// its sentinel's sharing: a machine that came into its place under a
+	// later policy keeps the shares a re-dealing dealt it of the chain's
+	// generations, and they go with the others'. It is asked at each count:
+	// the copy such a machine takes of a chain comes while it runs
+	// (ChainCopy.TakeFrom). Not given under a policy that names a fleet: the
+	// custodian's log says of each chain which turn's it is.
+	Earlier func() []string
 	// Continued makes this the keeper of the chain the standby continues
 	// after this policy's failover (ADR 0041; ADR 0042, step 9a). Outbox is
 	// then this custodian's copy of the standby's own outbox, the sentinel
@@ -242,17 +247,18 @@ type KeeperConfig struct {
 	// chain of the turn after the one the ring is in, on the server this
 	// custodian's open decision moves to, once the restore there is
 	// confirmed — that server's sentinel seals under the custodians' words,
-	// and the move is done by that. In a turn above 0 the sentinel goes on
-	// from a generation restored: every word names it, as the log has it.
-	// Neither Continued nor Restored is given. The word of a turn offers a
-	// key this keeper made itself: no key is offered in two turns.
+	// and the move is done by that. In a turn after the one this policy took
+	// the ring up in (Policy.RingFrom) the sentinel goes on from a generation
+	// restored: every word names it, as the log has it. Neither Continued nor
+	// Restored is given. The word of a turn offers a key this keeper made
+	// itself: no key is offered in two turns.
 	//
 	// Under a fleet no one server's word says that a later generation is
 	// held whole: the keeper is given no standby to ask. A key goes on the
 	// policy's count by what servers in two places hold whole, by this
 	// custodian's own count (Held), and by the keeper of the turn the ring is
-	// in alone, which counts the chains of the turns before, tended closed
-	// (Before, Earlier); a closed chain's keeper counts nothing. The set of
+	// in alone, which counts the chains of the turns before with its own
+	// (counted, Before); a closed chain's keeper counts nothing. The set of
 	// custodians in force is the ring's, not a turn's (ADR 0044, decision
 	// 9): the keeper of every turn tends what a re-dealing of that set put
 	// in force of its chain's generations (Redealt), a machine of the
@@ -264,11 +270,9 @@ type KeeperConfig struct {
 	// keeper of the turn the ring is in destroys as it destroys a key on the
 	// count: over the chains of the turns before, while no decision of its
 	// turn is open, and never while the operator's stop is in force for the
-	// ring. It inherits no re-dealing of a policy before (Inherited,
-	// Inherits): a fleet the operator changes while its ring runs is not
-	// carried out. Its own copy of the chain (CopyTo) is kept by the turn:
-	// the chain of each turn in a place of its own. Nil and 0 under a policy
-	// that names one standby.
+	// ring. Its own copy of the chain (CopyTo) is kept by the turn: the chain
+	// of each turn in a place of its own. Nil and 0 under a policy that names
+	// one standby.
 	Turn    *uint64
 	Server  uint32
 	Anchors func(kind tee.Provider) *tee.VerifierSpec
@@ -302,7 +306,9 @@ type KeeperConfig struct {
 	// policy's (ADR 0042, decision 8, under the operator's next policy):
 	// what it put in force of them for this machine, its record on this
 	// custodian's log says (laterInForce), and the key of the share it
-	// replaced goes as under the chain's own policy (replaced).
+	// replaced goes as under the chain's own policy (replaced). Under a fleet
+	// it is the chain of a turn before the one the policy in force took the
+	// ring up in (Turn, Server), under a policy the turn stood under.
 	Under uint64
 	// Acts runs whatever changes this custodian's log, its keys or what
 	// its word says of them: one such thing at a time, and none once the
@@ -611,13 +617,13 @@ type Keeper struct {
 	// standby. chain names that chain on this custodian's log, as its records
 	// of shares name the chain a generation is of (chainName): the sentinel's
 	// ID, and under a fleet the turn with it.
-	turn  *sentinel.RingTurn
+	turn  *sentinel.RingChain
 	chain string
-	// restored is, for the keeper of a turn above 0 that gives words, the
-	// generation the turn's chain goes on from, as this custodian's own log
-	// has it (heldToTheRing): every word names it; and cause the alarm the
-	// move it was restored by was made on, by that log, which every such
-	// word names beside it.
+	// restored is, for the keeper of a turn the ring came into by a move under
+	// this policy, that gives words, the generation the turn's chain goes on
+	// from, as this custodian's own log has it (heldToTheRing): every word
+	// names it; and cause the alarm the move it was restored by was made on,
+	// by that log, which every such word names beside it.
 	restored *sentinel.RestoredGeneration
 	cause    *sentinel.MoveCause
 	// moving is, for the keeper of the turn after the one the ring is in,
@@ -761,9 +767,10 @@ type Keeper struct {
 	// for a sentinel that went on with a chain after a failover — the one
 	// this custodian's log has the chain continued with (CHAIN_CONTINUED),
 	// the last such record of this sentinel's it holds. Under a fleet, of a
-	// turn above 0, it is the one the move into the turn went on with, as
-	// the record of that move on this custodian's log names it; until that
-	// record is there it is 0, and the run of no key shows where it began.
+	// turn the ring moved into, it is the one that move went on with, as the
+	// record of the move on this custodian's log names it, under whichever
+	// policy of the ring's; until that record is there it is 0, and the run of
+	// no key shows where it began.
 	// It says where what the sentinel dealt to a key may begin (whole).
 	chainBegins uint64
 	// ended is where this sentinel's chain ends, for the keeper of a chain
@@ -816,7 +823,7 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 	pin, to := cfg.Policy.primarySentinel(), cfg.Policy.standby()
 	// Under a policy that names a fleet the chain is a turn's: the sentinel
 	// is the turn's primary's, and there is no standby.
-	var turn *sentinel.RingTurn
+	var turn *sentinel.RingChain
 	fleet := cfg.Policy.NamesFleet()
 	switch {
 	case fleet && cfg.Turn == nil:
@@ -825,10 +832,10 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 		return nil, errors.New("failover: under a policy that names a fleet a keeper is of a turn, and the generation its chain goes on from is on this custodian's own log: neither Continued nor Restored is given")
 	case fleet && (cfg.Standby != nil || cfg.StandbyVerifier != nil):
 		return nil, errors.New("failover: under a policy that names a fleet no one server's word says that a later generation is held whole: a keeper is given no standby to ask, and destroys by what the fleet holds whole by its custodian's own count (Held)")
-	case fleet && cfg.Closed && (cfg.Held != nil || cfg.Before != nil || len(cfg.Earlier) > 0):
-		return nil, errors.New("failover: under a policy that names a fleet a closed chain's keeper counts nothing: the keeper of the turn the ring is in counts its keys (Held, Before, Earlier)")
-	case fleet && (len(cfg.Inherited) > 0 || cfg.Inherits != nil):
-		return nil, errors.New("failover: under a policy that names a fleet a keeper inherits no re-dealing of a policy before (Inherited, Inherits): a fleet the operator changes while its ring runs is not carried out (ADR 0044, What it assumes)")
+	case fleet && cfg.Closed && (cfg.Held != nil || cfg.Before != nil):
+		return nil, errors.New("failover: under a policy that names a fleet a closed chain's keeper counts nothing: the keeper of the turn the ring is in counts its keys (Held, Before)")
+	case fleet && cfg.Earlier != nil:
+		return nil, errors.New("failover: under a policy that names a fleet the chains a keeper counts are those of the turns its custodian's log names, up to its own: it is given no names of chains (Earlier)")
 	case fleet && (cfg.Primary != nil || cfg.Anchors == nil):
 		return nil, errors.New("failover: under a policy that names a fleet a keeper holds the sentinel's reports to the server as the policy pins it: it is given what verifies a report of its kind (Anchors), and no verifier ready made (Primary)")
 	case !fleet && (cfg.Turn != nil || cfg.Server != 0 || cfg.Anchors != nil):
@@ -843,7 +850,8 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 		if _, cfg.Primary, err = cfg.Policy.FleetVerifiers(cfg.Server, cfg.Anchors); err != nil {
 			return nil, err
 		}
-		turn = &sentinel.RingTurn{PolicySerial: cfg.Policy.Serial, PolicySHA256: hex.EncodeToString(cfg.Policy.Digest()), Turn: *cfg.Turn}
+		of := cfg.Policy.RingChain(*cfg.Turn)
+		turn = &of
 	}
 	switch {
 	case cfg.Outbox == "" || cfg.Keys == nil || cfg.Sign == nil || cfg.Chip == nil || cfg.ChipKind == "" || cfg.Clock == nil || cfg.Journal == nil:
@@ -910,7 +918,7 @@ func NewKeeper(cfg KeeperConfig) (*Keeper, error) {
 		}
 	}
 	k := &Keeper{
-		cfg: cfg, me: me, sid: pin.ID, pub: pin.Key, pin: pin, to: to, turn: turn, chain: chainName(pin.ID, turn), digest: hex.EncodeToString(cfg.Policy.Digest()), cameIn: ofReserve,
+		cfg: cfg, me: me, sid: pin.ID, pub: pin.Key, pin: pin, to: to, turn: turn, chain: chainName(pin.ID, cfg.Turn), digest: hex.EncodeToString(cfg.Policy.Digest()), cameIn: ofReserve,
 		log:  cfg.Log.With(slog.Uint64("policy_serial", cfg.Policy.Serial), slog.Uint64("custodian", uint64(me.Index))),
 		held: map[string]heldShare{}, redealt: map[string]redealtShare{}, byRecord: map[string]bool{}, inherited: map[string]bool{}, notYet: map[string][]onLog{},
 		chains: map[string]string{}, chainIDs: map[string]replace.Chain{}, took: map[string]map[string]uint64{},
@@ -1017,8 +1025,11 @@ func (k *Keeper) readOn(events []audit_event.AuditEvent, _ func(audit_event.Kind
 //
 //   - the chain of the turn the ring is in, which is that turn's primary's;
 //   - closed, the chain of a turn whose move is done, which is the server's
-//     that move left — and, under a policy after its own (Under), the chain
-//     of the turn the ring was left in, which no move closed;
+//     that move left;
+//   - closed, under a policy after its own (Under), the chain of a turn
+//     before the one that policy took the ring up in: the ring has gone on
+//     from it, with this custodian or without it, and nothing moves it any
+//     more;
 //   - the chain of the turn after the one the ring is in, on the server this
 //     custodian's open decision moves to, once the restore there is
 //     confirmed: that server's sentinel seals its first generation under the
@@ -1032,6 +1043,12 @@ func (k *Keeper) readOn(events []audit_event.AuditEvent, _ func(audit_event.Kind
 // the log has it be.
 func (k *Keeper) heldToTheRing(events []audit_event.AuditEvent) error {
 	if k.turn == nil {
+		return nil
+	}
+	if k.cfg.Under != 0 {
+		// A chain before the policy in force: the ring has gone on from it,
+		// and no state the ring is in is this keeper's to be held to. What it
+		// keeps of the chain, its log says (HoldsOfItsChain).
 		return nil
 	}
 	pr, err := readRingProgress(k.cfg.Policy, events)
@@ -1084,9 +1101,11 @@ func (m *underWay) stopped(p Policy, list revocation.List) (string, error) {
 // ofTheRing is heldToTheRing's reading of the ring on this custodian's log:
 // the generation the chain of this keeper's turn goes on from, and the
 // alarm the move there was made on, when the keeper gives words in a turn
-// above 0 — with the move under way, when its turn is the one after the
-// ring's —; and an error when its turn and server are not what the log
-// has.
+// a move under this policy made — with the move under way, when its turn is
+// the one after the ring's —; and an error when its turn and server are not
+// what the log has. In the turn the policy took the ring up in a word names
+// neither: what that chain goes on from, a word named under the policy the
+// move was made under, and the chain has gone on since.
 func (k *Keeper) ofTheRing(pr Progress) (*sentinel.RestoredGeneration, *sentinel.MoveCause, *underWay, error) {
 	p := k.cfg.Policy
 	ring, turn, server := pr.Ring, k.turn.Turn, k.cfg.Server
@@ -1101,15 +1120,19 @@ func (k *Keeper) ofTheRing(pr Progress) (*sentinel.RestoredGeneration, *sentinel
 		if !k.cfg.Closed {
 			return nil, nil, nil, fmt.Errorf("failover: by this custodian's log the move of turn %d of policy serial %d is done, and the ring is in turn %d: the chain of turn %d is tended closed", turn, p.Serial, ring.Turn, turn)
 		}
-		return nil, nil, nil, primary(ring.Moves[turn].From)
+		m := ring.moveOf(turn)
+		if m == nil {
+			return nil, nil, nil, fmt.Errorf("failover: policy serial %d took the ring up in turn %d: the chain of turn %d is of a policy before it, and is tended under that one", p.Serial, ring.Since, turn)
+		}
+		return nil, nil, nil, primary(m.From)
 	case turn == ring.Turn:
 		switch {
-		case k.cfg.Closed && k.cfg.Under == 0:
+		case k.cfg.Closed:
 			return nil, nil, nil, fmt.Errorf("failover: by this custodian's log the ring is in turn %d of policy serial %d: no move closed that turn's chain", turn, p.Serial)
-		case k.cfg.Closed || turn == 0:
+		case turn == ring.Since:
 			return nil, nil, nil, primary(ring.Primary)
 		}
-		m := ring.Moves[turn-1]
+		m := ring.moveOf(turn - 1)
 		return &sentinel.RestoredGeneration{Generation: m.Continued.ParentGeneration, BundleSHA256: m.Continued.ParentBundleSHA256}, m.Cause, nil, primary(ring.Primary)
 	case turn == ring.Turn+1 && !k.cfg.Closed && pr.Open != nil && pr.Released != nil:
 		// The restore of the move of the turn before is confirmed under this
@@ -1247,8 +1270,8 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return bad(err)
 		}
-		chain := chainName(p.Sentinel, ringTurnOf(p.PolicySerial, p.Turn))
-		k.chainOf(string(p.KeyID), p.Sentinel, p.PolicySerial, p.Turn)
+		chain := chainName(p.Sentinel, p.Turn)
+		k.chainOf(string(p.KeyID), p.Sentinel, p.Turn)
 		k.tookWith(p.EscrowKey, string(p.KeyID), p.Generation)
 		if chain == k.chain {
 			k.held[string(p.KeyID)] = heldShare{generation: p.Generation, sharing: p.Sharing, tag: p.EscrowKey}
@@ -1262,8 +1285,8 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 		if err := json.Unmarshal(e.Payload, &p); err != nil {
 			return bad(err)
 		}
-		chain := chainName(p.Sentinel, ringTurnOf(p.PolicySerial, p.Turn))
-		k.chainOf(string(p.KeyID), p.Sentinel, p.PolicySerial, p.Turn)
+		chain := chainName(p.Sentinel, p.Turn)
+		k.chainOf(string(p.KeyID), p.Sentinel, p.Turn)
 		if chain == k.chain {
 			// The reason as a word carries it (bounded): a fault this
 			// custodian found at a failover is on its log with the reason
@@ -1295,9 +1318,10 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 			// went on from the generation the record names as its parent; and
 			// it begins where the move into its turn went on, at the generation
 			// the record of that move names: the first the turn's sentinel
-			// sealed. That the move went to this keeper's server, the log holds
-			// it to as it holds the keeper to its turn (heldToTheRing).
-			if p.Turn == nil || p.PolicySerial != k.turn.PolicySerial || hex.EncodeToString(p.PolicySHA256) != k.turn.PolicySHA256 {
+			// sealed. Under whichever policy of the ring's the move was made.
+			// That it went to this keeper's server, the log holds it to as it
+			// holds the keeper to its turn (heldToTheRing).
+			if p.Turn == nil {
 				break
 			}
 			if k.cfg.Closed && *p.Turn == k.turn.Turn {
@@ -1327,7 +1351,7 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 		// Which chain each generation is of is said by the record itself, of
 		// whatever policy and place it is: it is this machine's own.
 		for _, g := range p.Generations {
-			k.chainOf(g.KeyID, g.Sentinel, p.PolicySerial, g.Turn)
+			k.chainOf(g.KeyID, g.Sentinel, g.Turn)
 		}
 		if me := string(k.cfg.SigningKeyID); len(p.Generations) == 0 && p.Index == k.me.Index && int(p.Index) <= min(len(p.To), len(p.From)) &&
 			p.To[p.Index-1].ID == me && p.From[p.Index-1].ID != me {
@@ -1399,7 +1423,7 @@ func (k *Keeper) readBack(e audit_event.AuditEvent) error {
 			return bad(err)
 		}
 		for _, g := range p.Generations {
-			k.chainOf(g.KeyID, g.Sentinel, p.PolicySerial, g.Turn)
+			k.chainOf(g.KeyID, g.Sentinel, g.Turn)
 		}
 	case audit_event.KindKeyShareDestroyed:
 		// A share destroyed where the custodian keeps a re-dealing is no key
@@ -1452,41 +1476,31 @@ const noChain = "of two chains"
 
 // chainName names a chain on a custodian's log: the ID of the sentinel that
 // seals it, and — under a policy that names a fleet — the turn it is sealed
-// in, with the serial of that policy (ADR 0044, decision 2). A server may
-// be the primary of more than one turn under one sentinel key, and under
-// the operator's next policy the ring begins again at turn 0: what the
-// sentinel seals in each is a chain of its own, in an outbox of its own. A
-// record of a share names the sentinel and, under a fleet, the turn
+// in (ADR 0044, decision 2). A server may be the primary of more than one
+// turn under one sentinel key: what the sentinel seals in each is a chain of
+// its own, in an outbox of its own. The turns are numbered on for as long as
+// the ring goes round, under every policy of the operator's, and a custodian's
+// log is of one ring (Policy.takesUp): a turn has one name on it. A record of
+// a share names the sentinel and, under a fleet, the turn
 // (shareHeldPayload.Turn); a name with a turn is no sentinel's ID.
-func chainName(sentinelID string, turn *sentinel.RingTurn) string {
+func chainName(sentinelID string, turn *uint64) string {
 	if turn == nil || sentinelID == "" {
 		return sentinelID
 	}
-	return fmt.Sprintf("%s in turn %d of policy serial %d", sentinelID, turn.Turn, turn.PolicySerial)
-}
-
-// ringTurnOf is the turn a record of a share names, with the serial of the
-// policy it was made under, as chainName takes it; nil for a record that
-// names no turn.
-func ringTurnOf(serial uint64, turn *uint64) *sentinel.RingTurn {
-	if turn == nil {
-		return nil
-	}
-	return &sentinel.RingTurn{PolicySerial: serial, Turn: *turn}
+	return fmt.Sprintf("%s in turn %d", sentinelID, *turn)
 }
 
 // chainOf takes from a record of this custodian's log which chain a
 // generation is of: the sentinel the record names for its genome key and,
-// under a fleet, the turn it names, under the policy of the record's serial
-// (chainName). A record that names no sentinel says nothing. One that
-// names another chain than a record before it leaves the generation of no
-// chain: an honest log has no such two, and what nothing settles no keeper
-// counts.
-func (k *Keeper) chainOf(keyID, sentinelID string, serial uint64, turn *uint64) {
+// under a fleet, the turn it names (chainName). A record that names no
+// sentinel says nothing. One that names another chain than a record before it
+// leaves the generation of no chain: an honest log has no such two, and what
+// nothing settles no keeper counts.
+func (k *Keeper) chainOf(keyID, sentinelID string, turn *uint64) {
 	if sentinelID == "" {
 		return
 	}
-	name := chainName(sentinelID, ringTurnOf(serial, turn))
+	name := chainName(sentinelID, turn)
 	if was, known := k.chains[keyID]; known && was != name {
 		name = noChain
 	}
@@ -1593,8 +1607,8 @@ func (k *Keeper) beforeTheRestore(trusted []sentinel.SealRecord) []sentinel.Seal
 	return trusted[:i+1]
 }
 
-// counted says whether the policy's count that this keeper keeps is of the
-// generation a genome key names (ADR 0042, decisions 9 and 11). A
+// counted gives, as of now, which generations the policy's count that this
+// keeper keeps is of, by their genome keys (ADR 0042, decisions 9 and 11). A
 // generation's number says how old it is in its own chain. So the count of
 // a chain is of that chain's generations, and of the chains before its
 // policy (KeeperConfig.Earlier), which end where it begins and are counted
@@ -1612,9 +1626,32 @@ func (k *Keeper) beforeTheRestore(trusted []sentinel.SealRecord) []sentinel.Seal
 // after a failover, and it moves no destruction here. A generation the log
 // says nothing of is counted by nobody: its share stays, and what stays
 // can be destroyed later.
-func (k *Keeper) counted(keyID string) bool {
-	s, known := k.chains[keyID]
-	return known && (s == k.chain || slices.Contains(k.cfg.Earlier, s))
+//
+// Under a fleet the log says of each chain which turn's it is, and a log is of
+// one ring (Policy.takesUp). The count is of the chains of every turn up to
+// this keeper's, which the ring is in. Those of the turns before have ended. So
+// has the chain of a server a move went to that sealed there and did not go
+// on: the turn went to another server, and nobody restores what that one
+// sealed.
+func (k *Keeper) counted() func(keyID string) bool {
+	if k.turn != nil {
+		return func(keyID string) bool {
+			of := k.ChainOf(keyID)
+			return of.Turn != nil && *of.Turn <= k.turn.Turn
+		}
+	}
+	chains := map[string]bool{k.chain: true}
+	if k.cfg.Earlier != nil {
+		for _, name := range k.cfg.Earlier() {
+			chains[name] = true
+		}
+	}
+	// Two chains is none (chainOf), whatever a name given says.
+	delete(chains, noChain)
+	return func(keyID string) bool {
+		name, known := k.chains[keyID]
+		return known && chains[name]
+	}
 }
 
 // first remembers when this custodian first recorded a generation.
@@ -1783,7 +1820,7 @@ func (k *Keeper) Tend(ctx context.Context) error {
 				payload: custodyFaultPayload{PolicySerial: k.cfg.Policy.Serial, Sentinel: k.sid, Turn: k.turnOfRecords(), Index: k.me.Index, Generation: rec.Generation,
 					KeyID: ids.KeyID(rec.KeyID), Sharing: rec.Custody.Commitments.ID(), Reason: reason, FoundAt: now},
 				then: func() error {
-					k.chainOf(rec.KeyID, k.sid, k.cfg.Policy.Serial, k.turnOfRecords())
+					k.chainOf(rec.KeyID, k.sid, k.turnOfRecords())
 					k.faulted[rec.KeyID] = reason
 					// A fault found of a share it had taken ends the holding.
 					_, had := k.held[rec.KeyID]
@@ -1814,7 +1851,7 @@ func (k *Keeper) Tend(ctx context.Context) error {
 				payload: shareHeldPayload{PolicySerial: k.cfg.Policy.Serial, Sentinel: k.sid, Turn: k.turnOfRecords(), Index: k.me.Index, Generation: rec.Generation,
 					KeyID: ids.KeyID(rec.KeyID), Sharing: sharing, EscrowKey: tag, RecordSHA256: digest, HeldAt: now},
 				then: func() error {
-					k.chainOf(rec.KeyID, k.sid, k.cfg.Policy.Serial, k.turnOfRecords())
+					k.chainOf(rec.KeyID, k.sid, k.turnOfRecords())
 					k.tookWith(tag, rec.KeyID, rec.Generation)
 					k.tookBy(digest)
 					k.held[rec.KeyID] = heldShare{generation: rec.Generation, sharing: sharing, tag: tag}
@@ -2132,15 +2169,14 @@ func keptFrom(trusted []sentinel.SealRecord, index int, retain int) uint64 {
 // decision 8): a key outlived by the sentinel's records and this
 // custodian's clock (outlived), and a share kept of a re-dealing of a
 // generation the policy no longer keeps (outlivedShares), is destroyed
-// when, beside that, servers in
-// two places or more hold whole, by statements this custodian verified
-// itself (Held), a generation later than every one the key may open — what
-// opens the newest such generation and the policy's retain_generations − 1
-// before it is kept —, and the operator's stop is not in force for the
-// ring. The keeper of the turn the ring is in destroys, while no decision
-// of that turn is open on this custodian's log (counts): its count goes
-// over the chains of the turns before, which the custodian tends closed
-// (Before, Earlier), for a generation's number goes on from one turn to the
+// when, beside that, servers in two places or more hold whole, by
+// statements this custodian verified itself (Held), a generation later than
+// every one the key may open — what opens the newest such generation and the
+// policy's retain_generations − 1 before it is kept —, and the operator's
+// stop is not in force for the ring. The keeper of the turn the ring is in
+// destroys, while no decision of that turn is open on this custodian's log
+// (counts): its count goes over the chains of the turns before with its own
+// (counted, Before), for a generation's number goes on from one turn to the
 // next. Nothing goes without that count.
 func (k *Keeper) dueOnTheFleet(trusted []sentinel.SealRecord, from uint64) ([]entry, error) {
 	if k.cfg.Held == nil || !k.counts {
@@ -2835,11 +2871,12 @@ func (k *Keeper) outlived(trusted []sentinel.SealRecord, from uint64, now time.T
 		}
 	}
 	var out []outlivedKey
+	counted := k.counted()
 	for i, key := range keys {
 		if !key.Held() || i == len(keys)-1 {
 			continue // destroyed already, or the key this custodian's word offers
 		}
-		if k.elsewhere(key.Tag) {
+		if k.elsewhere(key.Tag, counted) {
 			// It opens a share of a chain whose count is not this keeper's.
 			continue
 		}
@@ -2934,8 +2971,9 @@ func (k *Keeper) outlivedShares(trusted []sentinel.SealRecord, from uint64, now 
 		return 0, false
 	}
 	var out []outlivedShare
+	counted := k.counted()
 	for id, r := range k.redealt {
-		if !k.counted(id) {
+		if !counted(id) {
 			continue
 		}
 		if after, ok := later(r.generation); ok && r.generation < from {
@@ -2946,7 +2984,7 @@ func (k *Keeper) outlivedShares(trusted []sentinel.SealRecord, from uint64, now 
 		if r, held := k.redealt[s.KeyID]; held && r.redealing == s.Redealing {
 			continue
 		}
-		if !k.counted(s.KeyID) {
+		if !counted(s.KeyID) {
 			continue
 		}
 		// The generation is the one its genome key names: what is kept
@@ -3027,20 +3065,35 @@ func inOrder(of map[ids.KeyID]uint64) []ids.KeyID {
 // on no count of this keeper's, whatever else it opens: what opens a
 // generation of that chain is kept until the operator's next policy names a
 // standby (ADR 0042, decision 11).
-func (k *Keeper) elsewhere(tag string) bool {
+func (k *Keeper) elsewhere(tag string, counted func(keyID string) bool) bool {
 	for id := range k.took[tag] {
-		if !k.counted(id) {
+		if !counted(id) {
 			return true
 		}
 	}
 	return false
 }
 
-// Chain names the chain this keeper tends as this custodian's log names
-// it (chainName): its sentinel and, under a fleet, its turn. The keeper of
-// the turn the ring is in counts the chains of the turns before by their
-// names (KeeperConfig.Earlier).
-func (k *Keeper) Chain() string { return k.chain }
+// HoldsOfItsChain says whether this custodian's log has it hold anything of
+// the chain this keeper tends, as far as the keeper has read it: a share it
+// took with a key that is not destroyed, or one a re-dealing put in force for
+// it. Of a chain of which it holds nothing any more, and that nothing is sealed
+// in, a keeper has nothing to keep.
+func (k *Keeper) HoldsOfItsChain() bool {
+	for _, of := range k.took {
+		for id := range of {
+			if k.chains[id] == k.chain {
+				return true
+			}
+		}
+	}
+	for id := range k.redealt {
+		if k.chains[id] == k.chain {
+			return true
+		}
+	}
+	return false
+}
 
 // Opens is what this custodian's keys open in the chain this keeper tends,
 // of each key whose run there its copy of the outbox shows whole (whole):
@@ -3285,8 +3338,8 @@ func (k *Keeper) grounds(opens map[ids.KeyID]uint64) ([]replacedGround, string) 
 // was dealt to it when the sentinel's first generation is in it. The
 // sentinel's first generation is 0, or, for a sentinel that went on with a
 // chain after a failover, the one this custodian's log has the chain
-// continued with — under a fleet, of a turn above 0, the one the move into
-// the turn went on with (chainBegins). It shows that the run is over when a
+// continued with — under a fleet, of a turn the ring moved into, the one that
+// move went on with (chainBegins). It shows that the run is over when a
 // generation in it deals to a later key of this custodian's, or when the
 // sentinel's heartbeat names a word of this custodian's that offers a later
 // key and the copy holds the chain up to the heartbeat's last link — every

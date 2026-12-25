@@ -139,8 +139,9 @@ const (
 	FleetAlarm FleetState = "alarm"
 	// FleetOff: the primary's sentinel was shut down on its server.
 	FleetOff FleetState = "off"
-	// FleetWaiting: the ring has not begun: no custodian has heard the
-	// server it starts on.
+	// FleetWaiting: no custodian has heard yet the server the ring is on, in
+	// the turn the policy takes the ring up in: where the ring begins, its
+	// servers have not started.
 	FleetWaiting FleetState = "waiting"
 	// FleetSplit: as many custodians answer as give a key back, and there
 	// are not as many that have the ring in one turn on one server.
@@ -269,7 +270,9 @@ func (p FleetPass) See(machines []Asked, last *revocation.List, now time.Time) F
 		FreshLimit: seconds(s.p.Fleet.Rule.Fresh()), LagLimit: seconds(s.p.Fleet.Rule.Lag()), PolicyEnds: moment(s.p.NotAfter), Policy: s.p.Serial}
 	if s.agreed {
 		shown.Primary = s.primary
-		if s.turn > 0 {
+		// A custodian tells of the moves under its policy: in the turn the
+		// policy takes the ring up in there is none yet.
+		if s.turn > s.p.RingFrom() {
 			shown.Last = s.moveOf(s.turn - 1)
 			shown.Since = shown.Last.Running
 		}
@@ -348,8 +351,9 @@ func (s *sight) fresh(m Asked) *Told {
 	return m.Told
 }
 
-// ours says whether a heartbeat is of a turn under this policy: in turn 0 a
-// custodian also counts the sentinel under the policy before.
+// ours says whether the sentinel said a heartbeat under this policy: in the
+// turn the policy takes the ring up in, a custodian also counts what it says
+// under the policy before, until its daemon is started under this one.
 func (s *sight) ours(h *sentinel.Heartbeat) bool {
 	t := h.Turn()
 	return t != nil && t.PolicySerial == s.p.Serial
@@ -472,7 +476,7 @@ func (s *sight) judge(shown *FleetShown) {
 	case deciding >= s.needed:
 		shown.State, shown.Move = FleetMoving, s.moveOf(s.turn)
 		shown.Target, shown.Elapsed = shown.Move.To, seconds(s.movingFor(quiet))
-	case heard == nil && s.turn == 0:
+	case heard == nil && s.turn == s.p.RingFrom():
 		shown.State = FleetWaiting
 	case heard != nil && heard.Status == sentinel.StatusCompromised:
 		shown.State = FleetAlarm
@@ -505,10 +509,7 @@ func silentAfter(lease time.Duration) time.Duration { return lease * 3 / 4 }
 func (s *sight) heard() *sentinel.Heartbeat {
 	var last *sentinel.Heartbeat
 	for _, t := range slices.Concat(s.voices, s.ahead) {
-		h := t.Heartbeat
-		switch {
-		case h == nil:
-		case last == nil, s.ours(h) && (!s.ours(last) || later(h, last)), !s.ours(h) && !s.ours(last) && h.Seq > last.Seq:
+		if h := t.Heartbeat; h != nil && (last == nil || later(h, last)) {
 			last = h
 		}
 	}
@@ -520,7 +521,7 @@ func (s *sight) heard() *sentinel.Heartbeat {
 // from, or, before the first of this turn, since the model went on there.
 func (s *sight) quietOf(t *Told) (time.Duration, bool) {
 	since := t.View.Ring.HeardAt
-	if since.IsZero() && s.turn > 0 {
+	if since.IsZero() && s.turn > s.p.RingFrom() {
 		if m := moved(t, s.turn-1); m != nil {
 			since = m.ContinuedAt
 		}

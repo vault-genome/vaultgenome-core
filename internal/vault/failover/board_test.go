@@ -214,7 +214,7 @@ func TestBoardLine_TheFilterAServerDidNotPass(t *testing.T) {
 	}{
 		"the primary of the turn":              {r, 1, func(r *boardRig) *AskedStatement { return r.says(1, 5) }, nil, FilterPrimary, "it is the primary of the turn"},
 		"the primary, with no statement":       {r, 1, func(*boardRig) *AskedStatement { return nil }, nil, FilterPrimary, "it is the primary of the turn"},
-		"a server whose sentinel reported":     {r, 3, func(r *boardRig) *AskedStatement { return r.says(3, 5) }, func(_ *boardRig, o *BoardOwn) { o.Compromised = func(s uint32) bool { return s == 3 } }, FilterCompromised, "reported a compromise under this policy"},
+		"a server whose sentinel reported":     {r, 3, func(r *boardRig) *AskedStatement { return r.says(3, 5) }, func(_ *boardRig, o *BoardOwn) { o.Compromised = func(s uint32) bool { return s == 3 } }, FilterCompromised, "its sentinel reported a compromise"},
 		"the primary, whose sentinel reported": {r, 1, func(r *boardRig) *AskedStatement { return r.says(1, 5) }, func(_ *boardRig, o *BoardOwn) { o.Compromised = func(uint32) bool { return true } }, FilterPrimary, "it is the primary of the turn"},
 		"no statement":                         {r, 2, func(*boardRig) *AskedStatement { return nil }, nil, FilterStatement, "no statement of it was verified"},
 		"a statement a second too old": {r, 2, func(r *boardRig) *AskedStatement {

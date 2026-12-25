@@ -217,8 +217,8 @@ func New(cfg Config) (*Sentinel, error) {
 	}
 	if n := len(chain); n > 0 {
 		last := chain[n-1]
-		if c := cfg.Custody; c != nil && last.Custody != nil {
-			if err := c.heldToTurn(cfg.Outbox, last.Custody.PolicySerial, last.Custody.PolicySHA256, last.Custody.Turn); err != nil {
+		if c := cfg.Custody; c != nil {
+			if err := c.heldToChain(cfg.Outbox, last.Turn()); err != nil {
 				return nil, err
 			}
 		}
@@ -268,14 +268,17 @@ func New(cfg Config) (*Sentinel, error) {
 		return nil, fmt.Errorf("sentinel: %s holds generations of this sentinel and no heartbeat of its own: what it said there last is gone, and nobody counts a heartbeat whose number starts over. Look at what changed; what runs here next starts an outbox of its own", cfg.Outbox)
 	}
 	if was != nil {
-		if c := cfg.Custody; c != nil && was.Custody != nil {
-			if err := c.heldToTurn(cfg.Outbox, was.Custody.PolicySerial, was.Custody.PolicySHA256, was.Custody.Turn); err != nil {
+		if c := cfg.Custody; c != nil {
+			if err := c.heldToChain(cfg.Outbox, was.Turn()); err != nil {
 				return nil, err
 			}
 		}
 		if err := heldToLast(cfg.Outbox, *was, chain); err != nil {
 			return nil, err
 		}
+	}
+	if c := cfg.Custody; c != nil && c.goesOn() && len(chain) == 0 {
+		return nil, fmt.Errorf("sentinel: policy serial %d goes on with the ring in turn %d, and %s holds no generation this sentinel sealed in that turn: the ring is not here. Sign the policy with the turn the custodians say the ring is in, and its primary; where the ring never sealed a generation, sign one that begins it", c.PolicySerial, c.From, cfg.Outbox)
 	}
 	if cfg.Custody != nil {
 		s.continues = len(chain) > 0

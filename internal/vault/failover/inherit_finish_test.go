@@ -154,20 +154,7 @@ func (x *replacingRig) nextPolicyOf(set []statement.Seat) Policy {
 	x.t.Helper()
 	p := x.pol
 	p.Schema, p.Signature, p.Serial = "", nil, x.pol.Serial+1
-	c := *x.pol.Custody
-	named := map[string]bool{}
-	c.Custodians = nil
-	for _, seat := range set {
-		m, ok := x.pol.machine(seat.ID)
-		if !ok {
-			x.t.Fatalf("the policy names no machine %s", seat.ID)
-		}
-		m.Index = seat.Place
-		c.Custodians = append(c.Custodians, m)
-		named[seat.ID] = true
-	}
-	c.Reserve = slices.DeleteFunc(slices.Clone(c.Reserve), func(m Custodian) bool { return named[m.SigningKeyID] })
-	p.Custody = &c
+	p.Custody = custodyLeft(x.t, x.pol, set)
 	next, err := Sign(p, x.operator)
 	must(x.t, err)
 	machines, err := next.MachineVerifiers(simulatedAnchor)
@@ -176,6 +163,27 @@ func (x *replacingRig) nextPolicyOf(set []statement.Seat) Policy {
 	must(x.t, err)
 	x.pol, x.verifiers, x.machines = next, verifiers, machines
 	return next
+}
+
+// custodyLeft is the custody of the policy after p whose custodians are the set
+// a replacement under p left: each machine in its place, and the rest of p's
+// reserve in its order.
+func custodyLeft(t *testing.T, p Policy, set []statement.Seat) *Custody {
+	t.Helper()
+	c := *p.Custody
+	named := map[string]bool{}
+	c.Custodians = nil
+	for _, seat := range set {
+		m, ok := p.machine(seat.ID)
+		if !ok {
+			t.Fatalf("the policy names no machine %s", seat.ID)
+		}
+		m.Index = seat.Place
+		c.Custodians = append(c.Custodians, m)
+		named[seat.ID] = true
+	}
+	c.Reserve = slices.DeleteFunc(slices.Clone(c.Reserve), func(m Custodian) bool { return named[m.SigningKeyID] })
+	return &c
 }
 
 // startedAgain is each machine started again under the policy the rig

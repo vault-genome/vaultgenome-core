@@ -108,7 +108,7 @@ func (f *copiesFixture) asksFor(asker sentinel.Asker, chain string, turn uint64,
 	f.t.Helper()
 	pub, sign := f.signerOf(asker)
 	q := sentinel.CopyQuery{
-		PolicySerial: 7, PolicySHA256: holdingPolicy, Server: 2, Asker: asker, SigningKey: sentinel.SigningKeyDigest(pub),
+		Server: sentinel.KeyID(f.sentinel.Public()), SigningKey: sentinel.SigningKeyDigest(pub),
 		Sentinel: chain, Turn: turn, Name: name, From: from, At: f.clock.Now().UTC(),
 	}
 	for _, e := range edit {
@@ -187,34 +187,23 @@ func TestCopies_WhatIsNotGiven(t *testing.T) {
 		require.ErrorContains(t, err, want)
 	}
 
-	// A question that is not of one the policy names, to this server,
-	// under its policy — or has not the form of one.
-	forgedBy := func(key *crypto.SigningKey, edit ...func(*sentinel.CopyQuery)) []byte {
-		q := sentinel.CopyQuery{PolicySerial: 7, PolicySHA256: holdingPolicy, Server: 2, Asker: custodianAsks(1),
-			SigningKey: sentinel.SigningKeyDigest(key.Public()), Sentinel: f.own, Turn: 3, Name: sentinel.RecordName(4), At: f.clock.Now().UTC()}
-		for _, e := range edit {
-			e(&q)
-		}
+	// A question that is not of one the policy names — this server's own
+	// key among those —, is not to this server, or has not the form of one.
+	asksUnder := func(key *crypto.SigningKey) []byte {
+		q := sentinel.CopyQuery{Server: f.own, SigningKey: sentinel.SigningKeyDigest(key.Public()),
+			Sentinel: f.own, Turn: 3, Name: sentinel.RecordName(4), At: f.clock.Now().UTC()}
 		q, err := sentinel.SignCopyQuery(q, key.Public(), key.Sign)
 		require.NoError(t, err)
 		raw, err := sentinel.EncodeCopyQuery(q)
 		require.NoError(t, err)
 		return raw
 	}
-	refused(forgedBy(stranger), shared_errors.CategoryAuthority, "the question names the signing key")
-	refused(f.asksFor(custodianAsks(1), f.own, 3, sentinel.RecordName(4), 0, func(q *sentinel.CopyQuery) { q.Server = 1 }), shared_errors.CategoryAuthority, "the question is to fleet server 1; this is fleet server 2")
-	refused(f.asksFor(custodianAsks(1), f.own, 3, sentinel.RecordName(4), 0, func(q *sentinel.CopyQuery) { q.PolicySerial = 8 }), shared_errors.CategoryAuthority, "the question is under policy serial 8")
-	refused([]byte("give me the bundle"), shared_errors.CategoryAuthority, "the question is not of one this server's policy names")
-	pub, sign := f.signerOf(custodianAsks(1))
-	q := sentinel.CopyQuery{Schema: sentinel.CopyQuerySchema, PolicySerial: 7, PolicySHA256: holdingPolicy, Server: 2, Asker: custodianAsks(1),
-		SigningKey: sentinel.SigningKeyDigest(pub), Sentinel: f.own, Turn: 3, Name: sentinel.BundleName(4), At: f.clock.Now().UTC(), Alg: crypto.RecordAlg(pub.Suite)}
-	msg, err := crypto.CanonicalJSON(func() sentinel.CopyQuery { u := q; u.Signature = nil; return u }())
-	require.NoError(t, err)
-	q.Signature, err = sign(msg)
-	require.NoError(t, err)
-	raw, err := sentinel.EncodeCopyQuery(q)
-	require.NoError(t, err)
-	refused(raw, shared_errors.CategoryAuthority, "a custodian takes records and shares, and no bundle")
+	refused(asksUnder(stranger), shared_errors.CategoryAuthority, "is of none this server's policy names")
+	refused(asksUnder(f.sentinel), shared_errors.CategoryAuthority, "is of none this server's policy names")
+	refused(f.asksFor(custodianAsks(1), f.own, 3, sentinel.RecordName(4), 0, func(q *sentinel.CopyQuery) { q.Server = f.other }), shared_errors.CategoryAuthority,
+		"the question is to the server of "+f.other+"; this is the server of "+f.own)
+	refused([]byte("give me the bundle"), shared_errors.CategoryAuthority, "the question is not of one this server's policy names, to this server")
+	refused(f.asksFor(custodianAsks(1), f.own, 3, sentinel.BundleName(4), 0), shared_errors.CategoryAuthority, "a custodian takes records and shares, and no bundle")
 
 	// A question answered within its life of the time it names, and not
 	// after it or before it.
@@ -249,7 +238,7 @@ func TestCopies_WhatIsNotGiven(t *testing.T) {
 	refused(f.asksFor(thirdServerAsks, f.own, 3, sentinel.BundleName(4), int64(len(bundle))+1), shared_errors.CategoryStructural, "it is not given from byte")
 	// What stands under a file's name and is no file.
 	require.NoError(t, os.Mkdir(filepath.Join(f.ownDir, sentinel.RecordName(6)), 0o700))
-	raw = f.asksFor(custodianAsks(1), f.own, 3, sentinel.RecordName(6), 0)
+	raw := f.asksFor(custodianAsks(1), f.own, 3, sentinel.RecordName(6), 0)
 	refused(raw, shared_errors.CategoryOperational, "could not be opened")
 	_, _, err = f.receiver.OpenCopy(raw)
 	require.NotErrorIs(t, err, ErrNoSuchCopy)
@@ -275,6 +264,64 @@ func TestCopies_WhatIsNotGiven(t *testing.T) {
 	require.Nil(t, release)
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryStructural))
 	require.ErrorContains(t, err, "it answers no such question")
+}
+
+// Who asks for a file is whose key the question is signed under, by this
+// server's policy: the other servers of the fleet by its numbers, and the
+// custodians of the set in force — the machine of the reserve that came into
+// place three, once this server holds the lineage that says so, and no more
+// the custodian it replaced.
+func TestCopies_WhoAsksIsToldByTheKey(t *testing.T) {
+	t.Parallel()
+	own, first, third := newKey(t), newKey(t), newKey(t)
+	l := makeLineageFixture(t, func(c *Config) {
+		c.Custody.Ring, c.Custody.PolicySerial, c.Custody.PolicySHA256 = true, 7, holdingPolicy
+		c.Custody.Statement = &StatementConfig{Server: 2, SentinelKey: own, FleetServer: func(index uint32) (crypto.SuitePublicKey, bool) {
+			key, ok := map[uint32]*crypto.SigningKey{1: first, 2: own, 3: third}[index]
+			if !ok {
+				return crypto.SuitePublicKey{}, false
+			}
+			return key.Public(), true
+		}}
+	})
+	of := func(kid ids.KeyID) crypto.SuitePublicKey {
+		key, ok := l.receiver.signingKeyOf(kid)
+		require.True(t, ok)
+		return key
+	}
+	is := func(key crypto.SuitePublicKey, want sentinel.Asker) {
+		t.Helper()
+		got, who, ok := l.receiver.askerOf(sentinel.SigningKeyDigest(key))
+		require.True(t, ok)
+		require.Equal(t, want, who)
+		require.Equal(t, key, got)
+	}
+	isNone := func(key crypto.SuitePublicKey) {
+		t.Helper()
+		_, who, ok := l.receiver.askerOf(sentinel.SigningKeyDigest(key))
+		require.False(t, ok, "%s", who)
+	}
+	is(first.Public(), sentinel.Asker{Server: 1})
+	is(third.Public(), sentinel.Asker{Server: 3})
+	isNone(own.Public())
+	isNone(newKey(t).Public())
+	is(of(custodianKID(1)), custodianAsks(1))
+	is(of(custodianKID(3)), custodianAsks(3))
+	isNone(of("reserve-1"))
+
+	l.keep([]byte("one"), nil)
+	is(of("reserve-1"), sentinel.Asker{Custodian: "reserve-1", Index: 3})
+	isNone(of(custodianKID(3)))
+	is(of(custodianKID(1)), custodianAsks(1))
+	is(third.Public(), sentinel.Asker{Server: 3})
+}
+
+// newKey is a signing key made anew.
+func newKey(t *testing.T) *crypto.SigningKey {
+	t.Helper()
+	key, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	require.NoError(t, err)
+	return key
 }
 
 // One asker is given, of a chain, one file at a time and the chain's
@@ -431,7 +478,7 @@ func TestHTTPHandler_Copy(t *testing.T) {
 	_, err = read(f.asksFor(custodianAsks(1), f.own, 3, sentinel.RecordName(5), 0))
 	require.ErrorIs(t, err, kms.ErrCopyAbsent)
 	require.ErrorContains(t, err, "this server holds no gen-000005.seal.json of the chain")
-	_, err = read(f.asksFor(custodianAsks(1), f.own, 3, sentinel.RecordName(4), 0, func(q *sentinel.CopyQuery) { q.PolicySerial = 8 }))
+	_, err = read(f.asksFor(custodianAsks(1), f.own, 3, sentinel.RecordName(4), 0, func(q *sentinel.CopyQuery) { q.Server = f.other }))
 	require.Error(t, err)
 	require.NotErrorIs(t, err, kms.ErrCopyAbsent)
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryAuthority))

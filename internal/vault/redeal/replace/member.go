@@ -196,9 +196,10 @@ type FaultPayload struct {
 
 // Chain is the chain a genome key's generation is of: the ID of the
 // sentinel that sealed it, and — under a policy that names a fleet — the
-// turn of the ring it was sealed in, under the policy the re-dealing names
-// (ADR 0044, decision 2). A server may be the primary of more than one turn
-// under one sentinel key, and what it seals in each is a chain of its own.
+// turn of the ring it was sealed in (ADR 0044, decision 2). A server may be
+// the primary of more than one turn under one sentinel key, and what it seals
+// in each is a chain of its own; a turn has one, under every policy the ring
+// is in it under.
 // The zero Chain is none.
 type Chain struct {
 	Sentinel string

@@ -418,7 +418,7 @@ type RingConfig struct {
 	EverySeconds int `json:"every_seconds,omitempty"`
 	// ModelDir is the model's directory (ADR 0045, decision 1): what this
 	// server's sentinel watches, where the operator's commands train and
-	// answer. On the server the ring starts on it holds the model as
+	// answer. On the server the ring begins on it holds the model as
 	// provisioned; a move puts there the genome restored.
 	ModelDir string `json:"model_dir"`
 	// Train and Answer are the operator's commands the ring's hand runs once

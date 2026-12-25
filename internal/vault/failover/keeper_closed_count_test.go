@@ -196,12 +196,15 @@ func TestKeeper_TheCountIsOfNoGenerationItsLogGivesNoChain(t *testing.T) {
 	}
 }
 
+// chainsNamed gives a keeper the chains before its own (KeeperConfig.Earlier).
+func chainsNamed(chains ...string) func() []string { return func() []string { return chains } }
+
 // The chains before the keeper's policy end where its own begins, and it
 // counts their generations with its own (ADR 0042, decision 11): a share of
 // a generation of such a chain goes on the count; one of a chain the keeper
 // was not given goes on none.
 func TestKeeper_TheCountIsOfTheChainsBeforeItsPolicy(t *testing.T) {
-	for name, earlier := range map[string][]string{"given": {standbysChain}, "not given": nil} {
+	for name, earlier := range map[string]func() []string{"given": chainsNamed(standbysChain), "not given": nil} {
 		t.Run(name, func(t *testing.T) {
 			c := newChainCount(t)
 			c2 := c.custodians[1]

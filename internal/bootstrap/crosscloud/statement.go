@@ -82,6 +82,21 @@ func (s *StatementConfig) checked(ring bool) (*StatementConfig, string) {
 	return &out, ""
 }
 
+// others are the other servers of the fleet, each index by the digest of the
+// key the policy names for that server's sentinel; none for nil.
+func (s *StatementConfig) others() map[string]uint32 {
+	if s == nil || s.FleetServer == nil {
+		return nil
+	}
+	out := map[string]uint32{}
+	for i := uint32(1); i <= sentinel.MaxFleetIndex; i++ {
+		if key, ok := s.FleetServer(i); ok && i != s.Server {
+			out[sentinel.SigningKeyDigest(key)] = i
+		}
+	}
+	return out
+}
+
 // HandleStatementQuery answers one the policy names — a custodian, or
 // another server of the fleet — that asks this server what it says of
 // itself (ADR 0044, decision 3). The question is taken only under the

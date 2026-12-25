@@ -150,7 +150,9 @@ one that did not answer: run the command again when it is back. `--role owner`
 lets a person invite and remove others; only the operator's key signs a stop.
 
 When the operator signs the fleet's next policy, make its pass the same way and
-send it to everybody. Who is on the lists stays on them.
+send it to everybody. Who is on the lists stays on them. The screen goes on with
+the server the model is on; it shows a last move once there is one under that
+policy.
 
 | The screen says | What it means | What to do |
 | - | - | - |
@@ -163,7 +165,7 @@ send it to everybody. Who is on the lists stays on them.
 | Resuming | The lift is signed, and the server has not said yet that it is at work. | Wait; the time counts. |
 | Alarm | The server reported an intrusion, and no move is decided yet. | The incident process. |
 | Switched off | The sentinel was shut down on its server. | Start `acp-bootstrap` there; past the policy's `stopped_grace_seconds` the custodians move the model. |
-| Not started | No custodian has heard the server the fleet starts on. | Start `acp-bootstrap` there. |
+| Not started | No custodian has heard the server the policy has the model on. | Start `acp-bootstrap` there. |
 | Rules changed | The custodians go by another policy than the pass. | Open the pass of the policy in force. |
 | No access | The custodians do not know this person. | Invite them. |
 | No connection | Fewer custodians answer than give a key back. | The firewall; whether `sagvd failover` runs on each. |
@@ -178,7 +180,7 @@ A server that is not ready to take over says why under its name:
 | Not enough room | It has less memory or disk free than the policy asks. | Free some, or name another machine in the next policy. |
 | Beside the live one | It stands in the same place as the server the model is on: one loss could take both. | Nothing. |
 | Did not take over | The model was being moved there, and could not go on: its restore failed, or it took no key. The model goes to another server; this one is counted again once a decision's life has passed, 15 minutes unless the policy says otherwise. | The log of `acp-bootstrap` there; `server_fault` on a custodian's audit log says what the move came to. |
-| Intrusion reported | Its sentinel reported an intrusion under this policy. | The incident process. It is not chosen again under this policy. |
+| Intrusion reported | Its sentinel reported an intrusion. | The incident process. It is not chosen again, under a later policy of the fleet either, until the machine is made anew with a new sentinel key and the next policy names it with that key. |
 | Withdrawn | The stop list in force revokes its measurement. | The next list, signed without that measurement, lets it be chosen again. |
 
 A stop needs nobody's answer: it is signed at once, and brought to every machine

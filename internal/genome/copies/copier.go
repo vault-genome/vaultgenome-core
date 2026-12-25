@@ -47,6 +47,9 @@ const DefaultEvery = 2 * time.Second
 type Source struct {
 	Server   uint32
 	Endpoint string
+	// Sentinel is the key ID of that server's own sentinel, by which a
+	// question calls the server it is for (sentinel.CopyQuery).
+	Sentinel string
 }
 
 // Attestable is what carries a report of a sentinel's TEE: a record, a
@@ -56,7 +59,7 @@ type Attestable interface {
 }
 
 // Chain is one chain a holder keeps a copy of: what the sentinel of Key
-// sealed in a turn of the policy's ring. It is the holder's host that says
+// sealed in a turn of the ring. It is the holder's host that says
 // which chains these are — the chain of a turn is the one its primary's
 // sentinel sealed, by the custodians' records of the ring.
 type Chain struct {
@@ -64,9 +67,10 @@ type Chain struct {
 	// and Key that sentinel's key as the policy names it.
 	Server uint32
 	Key    crypto.SuitePublicKey
-	// Turn is the turn the chain was sealed in, under the policy: every
-	// record, heartbeat and report kept names it.
-	Turn sentinel.RingTurn
+	// Of is the chain of that turn as the holder's policy counts it: every
+	// record, heartbeat and report kept names the turn, and the policy of the
+	// ring's it was made under (sentinel.RingChain.Has).
+	Of sentinel.RingChain
 	// Held holds a report to the chip the policy pins for that server, and
 	// to the measurements it pins for its sentinel: nil when the report is
 	// held so.
@@ -177,16 +181,10 @@ type Report struct {
 	Missed []string
 }
 
-// ChainName is how a chain of a ring is named where it is kept — a
-// custodian's own copies, a fleet server's chains — and in reports: its
-// sentinel's key ID, the serial of the policy, and the turn.
-func ChainName(sentinelID string, turn sentinel.RingTurn) string {
-	return fmt.Sprintf("%s-p%d-t%d", sentinelID, turn.PolicySerial, turn.Turn)
-}
-
-// name is the chain as reports and the copier's books name it (ChainName).
+// name is the chain as reports and the copier's books name it
+// (sentinel.RingChain.Name).
 func (ch Chain) name() string {
-	return ChainName(sentinel.KeyID(ch.Key), ch.Turn)
+	return ch.Of.Name(sentinel.KeyID(ch.Key))
 }
 
 // Pass takes, once, what the holder lacks of every chain it keeps a copy
@@ -326,8 +324,8 @@ func (c *Copier) check(ch Chain) error {
 	switch {
 	case ch.Key.Bytes == nil || ch.Held == nil || ch.Dir == "":
 		return errors.New("copies: a chain names its sentinel's key, what its reports are held to, and where it is kept")
-	case ch.Turn.PolicySerial != c.cfg.PolicySerial || ch.Turn.PolicySHA256 != c.cfg.PolicySHA256:
-		return fmt.Errorf("copies: the chain is of a turn under policy serial %d; this holder copies under serial %d", ch.Turn.PolicySerial, c.cfg.PolicySerial)
+	case ch.Of.Policy != (sentinel.PolicyName{Serial: c.cfg.PolicySerial, SHA256: c.cfg.PolicySHA256}):
+		return fmt.Errorf("copies: the chain is counted under policy serial %d; this holder copies under serial %d", ch.Of.Policy.Serial, c.cfg.PolicySerial)
 	}
 	return nil
 }
@@ -434,9 +432,8 @@ var errSame = errors.New("copies: as new as what the copy holds")
 // chain, from a byte.
 func (c *Copier) question(ch Chain, src Source, file string, from int64) ([]byte, error) {
 	q, err := sentinel.SignCopyQuery(sentinel.CopyQuery{
-		PolicySerial: c.cfg.PolicySerial, PolicySHA256: c.cfg.PolicySHA256, Server: src.Server,
-		Asker: c.cfg.Asker, SigningKey: sentinel.SigningKeyDigest(c.cfg.SigningKey),
-		Sentinel: sentinel.KeyID(ch.Key), Turn: ch.Turn.Turn, Name: file, From: from, At: c.cfg.Clock().UTC(),
+		Server: src.Sentinel, SigningKey: sentinel.SigningKeyDigest(c.cfg.SigningKey),
+		Sentinel: sentinel.KeyID(ch.Key), Turn: ch.Of.Turn, Name: file, From: from, At: c.cfg.Clock().UTC(),
 	}, c.cfg.SigningKey, c.cfg.Sign)
 	if err != nil {
 		return nil, err
@@ -536,7 +533,7 @@ func (c *Copier) small(ctx context.Context, ch Chain, file string, rep *Report, 
 // ofChain holds what came under the chain's sentinel to the chain: its
 // turn, and its chip's report as the policy pins it.
 func ofChain(ch Chain, turn *sentinel.RingTurn, a Attestable) error {
-	if turn == nil || *turn != ch.Turn {
+	if !ch.Of.Has(turn) {
 		return errOther
 	}
 	return ch.Held(a)
@@ -602,12 +599,13 @@ func (c *Copier) compromise(ctx context.Context, ch Chain, src Source, rep *Repo
 // one, or the first a source gives that is. A heartbeat that names none
 // asks for none. The digest says that it is the lineage the sentinel dealt
 // by; what the set it shows is, a reader holds to the operator's policy, as
-// any lineage is held (crosscloud.Custody.SetOf).
+// any lineage is held (crosscloud.Custody.SetOf). It is the lineage of the
+// set under the policy the heartbeat was said under, and kept by its serial.
 func (c *Copier) lineage(ctx context.Context, ch Chain, hb sentinel.Heartbeat, rep *Report) {
 	if hb.Custody == nil || hb.Custody.LineageSHA256 == "" {
 		return
 	}
-	want, name := hb.Custody.LineageSHA256, sentinel.LineageFile(ch.Turn.PolicySerial)
+	want, name := hb.Custody.LineageSHA256, sentinel.LineageFile(hb.Custody.PolicySerial)
 	if raw, err := sentinel.ReadPublicFile(ch.Dir, name); err == nil && digestHex(raw) == want {
 		return
 	}
@@ -696,8 +694,9 @@ func (c *Copier) shares(ctx context.Context, ch Chain, rec sentinel.SealRecord, 
 // generation restored there, which the chain goes on from (sentinel.Word
 // .Restored). The sentinel took those words under their custodians' keys and
 // for that generation, and its record names the file they stand in by its
-// digest. The chain of turn 0 begins with generation 0, and its words name
-// none restored.
+// digest. The chain of the ring's first turn begins with generation 0, and its
+// words name none restored; nor do the words under a later policy of the ring
+// in the turn that policy took it up in.
 func (c *Copier) begins(name string, doc escrow.Shares) {
 	for _, sh := range doc.Shares {
 		var word struct {

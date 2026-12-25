@@ -56,7 +56,7 @@
 //
 // A policy may name a fleet in place of the one standby (v5, ADR 0044):
 // the operator's servers a genome may go round, each with its place, its
-// pin and a sentinel key of its own, the server the ring starts on, and
+// pin and a sentinel key of its own, the server the ring is on, and
 // the rule by which the custodians choose among them. It names custodians,
 // and neither a standby nor a sentinel beside the fleet's: the sentinel in
 // force in a turn is its primary's. One turn of it performs at most one
@@ -403,7 +403,7 @@ func (p Policy) validate() error {
 		return fmt.Errorf("failover: schema %q names the arming of the sentinel in sentinel_arming; a policy without it is %q, %q or %q", SchemaV4, Schema, SchemaV2, SchemaV3)
 	case p.SentinelArming != "" && p.Schema != SchemaV4:
 		return fmt.Errorf("failover: sentinel_arming needs schema %q", SchemaV4)
-	case p.SentinelArming != "" && !armingRE.MatchString(p.SentinelArming):
+	case p.SentinelArming != "" && !digestRE.MatchString(p.SentinelArming):
 		return errors.New("failover: sentinel_arming is the digest of the sentinel's arming record: 64 hex digits, lower case")
 	case p.Serial == 0:
 		return errors.New("failover: serial must be at least 1")
@@ -522,8 +522,9 @@ func (p Policy) validateStandbySentinel() error {
 // written two ways is not counted as two.
 var placeRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._:/-]{0,127}$`)
 
-// armingRE is the digest of an arming record, as a policy names it.
-var armingRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
+// digestRE is the digest of a record as a policy names it: an arming's, or
+// the one of the policy a ring began under.
+var digestRE = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // validateCustody holds the section to its schema — v3 has it, v1 and v2
 // do not — and to what a set of custodians must be: a threshold of at

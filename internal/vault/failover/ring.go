@@ -19,9 +19,10 @@ import (
 )
 
 // Under a policy that names a fleet the genome moves turn after turn (ADR
-// 0044, decision 2). The ring's state is a turn, counted from 0, and the
-// server that is the primary in it: the server the ring starts on in turn
-// 0, and after each move the server it went to. One turn performs at most
+// 0044, decision 2). The ring's state is a turn, counted from 0 where the
+// ring begins, and the server that is the primary in it: the server the
+// policy takes the ring up on in the turn it takes it up in (RingFrom), and
+// after each move the server it went to. One turn performs at most
 // one move. A move is done when its restore is confirmed and the sentinel
 // of the server it went to has sealed the generation after — which a
 // custodian puts on its own log (CHAIN_CONTINUED), by a restore it
@@ -32,17 +33,28 @@ import (
 // else: every decision, every decision that came to nothing and every
 // continuation names the turn it is of.
 
-// Ring is the state of a fleet's ring as a custodian's log holds it, and as it
-// reports it (`sagvd failover -report`).
+// Ring is the state of a fleet's ring as a custodian's log holds it. A
+// custodian reports it (`sagvd failover -report`), and the operator reads the
+// turn and its primary there to sign the next policy with.
 type Ring struct {
-	// Turn is the turn the custodian is in, counted from 0 under the
-	// policy, and Primary the index of the fleet server whose sentinel is
-	// in force in it.
+	// Turn is the turn the custodian is in, and Primary the index of the
+	// fleet server whose sentinel is in force in it.
 	Turn    uint64 `json:"turn"`
 	Primary uint32 `json:"primary"`
-	// Moves are the moves that are done, in their order: Moves[t] is the
-	// move of turn t.
+	// Since is the turn the policy takes the ring up in (Policy.RingFrom),
+	// and Moves are the moves that are done under it, in their order: the
+	// move of turn Since, and of each after it (moveOf).
+	Since uint64 `json:"since"`
 	Moves []Move `json:"moves"`
+}
+
+// moveOf is the move of a turn that is done under the policy. Nil for a turn
+// that is still to be moved, and for one before the policy took the ring up.
+func (r Ring) moveOf(turn uint64) *Move {
+	if turn < r.Since || turn-r.Since >= uint64(len(r.Moves)) {
+		return nil
+	}
+	return &r.Moves[turn-r.Since]
 }
 
 // Move is a move of the ring that is done.
@@ -121,6 +133,12 @@ func (p Policy) destinationOf(server uint32) (Destination, error) {
 // carried out as the turn's move —, and Released says whether that
 // decision's restore is confirmed, with the continuation still to come.
 //
+// Under the operator's next policy of a ring that goes round, the ring is in
+// the turn the policy says from the start: the policy is held to what the log
+// has of the ring under the policies before it (takesUp), and a decision of one
+// of those that binds the custodian still binds it under this one
+// (boundBefore).
+//
 // A log that does not hold together is refused: a record of a move with
 // no turn, a continuation out of its turn or to a server the fleet does
 // not have, a decision of a turn the log has not reached, a decision of a
@@ -128,8 +146,11 @@ func (p Policy) destinationOf(server uint32) (Destination, error) {
 // decisions in one turn, and a decision of a turn taken while another of
 // that turn bound the custodian still: closed before its life ran out,
 // with a share released under it, on no statement of its server that it
-// gave the share up (boundUntil).
+// gave the share up (boundUntil), or left so under a policy before.
 func readRingProgress(p Policy, events []audit_event.AuditEvent) (Progress, error) {
+	if err := p.takesUp(events); err != nil {
+		return Progress{}, err
+	}
 	type decision struct {
 		d       decidedPayload
 		auditID ids.AuditEventID
@@ -244,7 +265,7 @@ func readRingProgress(p Policy, events []audit_event.AuditEvent) (Progress, erro
 	}
 
 	// The moves that are done, turn after turn.
-	ring := Ring{Primary: p.Fleet.Primary}
+	ring := Ring{Since: p.RingFrom(), Turn: p.RingFrom(), Primary: p.Fleet.Primary}
 	moved := map[ids.DecisionID]bool{}
 	for _, k := range continued {
 		c := k.c
@@ -296,6 +317,10 @@ func readRingProgress(p Policy, events []audit_event.AuditEvent) (Progress, erro
 
 	// What is left: the turn the custodian is in.
 	pr := Progress{Ring: &ring}
+	left, err := p.boundBefore(events, released)
+	if err != nil {
+		return Progress{}, err
+	}
 	before := map[uint64]decidedPayload{} // the decision of a turn that came before the one at hand
 	for _, dec := range decisions {
 		id, turn := dec.d.DecisionID, *dec.d.Turn
@@ -309,6 +334,10 @@ func readRingProgress(p Policy, events []audit_event.AuditEvent) (Progress, erro
 					return Progress{}, fmt.Errorf("failover: audit event %s records decision %s of turn %d after another of that turn, and before the life of that one ran out: %w", dec.auditID, id, turn, why)
 				}
 			}
+		} else if left != nil && turn == ring.Since && dec.d.DecidedAt.Before(left.Until) {
+			// Or it came before under a policy before this one.
+			return Progress{}, fmt.Errorf("failover: audit event %s records decision %s of turn %d while decision %s of that turn, under policy serial %d, bound this custodian: a share was released under it to fleet server %d, and it stood open until %s",
+				dec.auditID, id, turn, left.DecisionID, left.PolicySerial, left.Server, left.Until.UTC().Format(time.RFC3339))
 		}
 		before[turn] = dec.d
 		_, done := closed[id]
@@ -331,13 +360,16 @@ func readRingProgress(p Policy, events []audit_event.AuditEvent) (Progress, erro
 		}
 	}
 	// A decision of the turn the ring is in that is closed, and binds the
-	// custodian still.
-	if last, taken := before[ring.Turn]; taken {
+	// custodian still; before any under this policy, one of a policy before.
+	switch last, taken := before[ring.Turn]; {
+	case taken:
 		if closing, was := closed[last.DecisionID]; was {
 			if until, _ := p.boundUntil(last, closing, released[last.DecisionID], closedIn[closing.DecisionID]); !until.IsZero() {
-				pr.Bound = &BoundDecision{DecisionID: last.DecisionID, Server: last.Server, Until: until}
+				pr.Bound = &BoundDecision{DecisionID: last.DecisionID, PolicySerial: p.Serial, Server: last.Server, Until: until}
 			}
 		}
+	case ring.Turn == ring.Since:
+		pr.Bound = left
 	}
 	return pr, nil
 }

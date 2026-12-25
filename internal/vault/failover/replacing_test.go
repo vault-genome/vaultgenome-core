@@ -42,9 +42,14 @@ type replacer struct {
 	// its keeper — under a fleet, those of the turns before —: with it, the
 	// machine's keepers (machine).
 	beside []*Keeper
-	dir    string
-	store  *kept.Store
-	rs     *Replacements
+	// copies is the machine's own copy of the chains it tends (ChainCopy),
+	// where the drill gives it one; records are, by their names, the chains of
+	// its copy that were closed before the policy in force (chainsBefore).
+	copies  *ChainCopy
+	records map[string]*ChainRecords
+	dir     string
+	store   *kept.Store
+	rs      *Replacements
 	// stood is how many records that something is in force this machine's
 	// last round gave, by re-dealing: when there are more, its keeper is
 	// told.

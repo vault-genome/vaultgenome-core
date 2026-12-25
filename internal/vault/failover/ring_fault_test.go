@@ -104,7 +104,9 @@ func (d *boardsDrill) restoredOn(on uint32, moving map[int]<-chan []executorRun)
 }
 
 // decisionsOf are the servers a custodian's log says its decisions of the
-// ring went to, one after another, and the records that closed them.
+// ring went to, one after another, and the records that closed them. Each
+// decision says until when it stands open: under a policy after this one, by
+// which it may be found on the log, that is known from nowhere else.
 func decisionsOf(t *testing.T, c *custodian) (servers []uint32, closings []notCompletedPayload) {
 	t.Helper()
 	for _, e := range c.audit.Events() {
@@ -113,6 +115,9 @@ func decisionsOf(t *testing.T, c *custodian) (servers []uint32, closings []notCo
 			var d decidedPayload
 			must(t, json.Unmarshal(e.Payload, &d))
 			if d.Decision == DecisionFailover {
+				if d.OpenUntil == nil || !d.OpenUntil.After(d.DecidedAt) {
+					t.Fatalf("decision %s for server %d, decided at %s, stands open until %v", d.DecisionID, d.Server, d.DecidedAt, d.OpenUntil)
+				}
 				servers = append(servers, d.Server)
 			}
 		case audit_event.KindFailoverNotCompleted:

@@ -324,11 +324,18 @@ func (r *Receiver) custodianKey(kid string) (crypto.SuitePublicKey, uint32, bool
 	if !ok {
 		return crypto.SuitePublicKey{}, 0, false
 	}
-	vk, err := r.sourceKeys.Resolve(ids.KeyID(kid), keys.PurposeSigningAuthority)
+	key, ok := r.signingKeyOf(ids.KeyID(kid))
+	return key, index, ok
+}
+
+// signingKeyOf gives the key that is signed under by that ID, as this
+// destination was given it; false for an ID it was given no key of.
+func (r *Receiver) signingKeyOf(kid ids.KeyID) (crypto.SuitePublicKey, bool) {
+	vk, err := r.sourceKeys.Resolve(kid, keys.PurposeSigningAuthority)
 	if err != nil {
-		return crypto.SuitePublicKey{}, 0, false
+		return crypto.SuitePublicKey{}, false
 	}
-	return crypto.SuitePublicKey{Suite: vk.Suite, Bytes: vk.PublicKey}, index, true
+	return crypto.SuitePublicKey{Suite: vk.Suite, Bytes: vk.PublicKey}, true
 }
 
 // follow has this destination hear the set in force that the lineage its

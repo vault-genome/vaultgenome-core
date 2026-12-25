@@ -69,16 +69,24 @@ func holderOf(m *replacer) string {
 // (replacingRig.wire, under a fleet): where it keeps them, and its
 // Replacements, which ask what it holds of its keepers as one (Keepers) at
 // each asking — its keepers are those of the turns its log has, and change
-// with the ring's moves (turnKeeperOf). A machine of the reserve that no
-// re-dealing has asked in yet has none, and holds nothing.
-func (rr *ringReplacing) machineOf(c *custodian) *replacer {
+// with the ring's moves (turnKeeperOf) —, and the records of a chain it has no
+// keeper of (records). A machine of the reserve that no re-dealing has asked
+// in yet has none, and holds nothing. was, when given, is that machine as it
+// was before it was started again, under the policy the rig carries out now:
+// on what it keeps.
+func (rr *ringReplacing) machineOf(c *custodian, was ...*replacer) *replacer {
 	t := rr.t
 	t.Helper()
 	named, ok := rr.pol.machine(string(c.kid))
 	if !ok {
 		t.Fatalf("the policy names no machine %s", c.kid)
 	}
-	m := &replacer{c: c, named: named, stood: map[string]int{}, dir: filepath.Join(t.TempDir(), "re-dealings")}
+	m := &replacer{c: c, named: named, stood: map[string]int{}}
+	if len(was) != 0 {
+		m.dir, m.copies = was[0].dir, was[0].copies
+	} else {
+		m.dir = filepath.Join(t.TempDir(), "re-dealings")
+	}
 	var err error
 	m.store, err = kept.Open(m.dir, sharekeys.Sealing{Sealer: c.chip, Provider: tee.ProviderSimulated, Measurement: c.chip.Measurement()})
 	must(t, err)
@@ -86,9 +94,19 @@ func (rr *ringReplacing) machineOf(c *custodian) *replacer {
 		Policy: rr.pol, Machines: rr.x.machines, SigningKeyID: c.kid, SigningKey: crypto.SuitePublicKey{Suite: c.vk.Suite, Bytes: c.vk.PublicKey},
 		Sign: func(msg []byte) ([]byte, error) { return c.signer.Sign(c.kid, keys.PurposeSigningAuthority, msg) },
 		Chip: c.chip, ChipKind: tee.ProviderSimulated, Store: m.store,
-		Holds:  func() ([]statement.Holding, error) { return m.machine().Holdings() },
-		Share:  func(keyID, sharing string) (keyshare.Share, error) { return m.machine().ShareOf(keyID, sharing) },
-		Sealed: func(keyID string) (replace.Sealed, bool) { return m.machine().Sealed(keyID) },
+		Holds: func() ([]statement.Holding, error) { return m.machine().Holdings() },
+		Share: func(keyID, sharing string) (keyshare.Share, error) { return m.machine().ShareOf(keyID, sharing) },
+		Sealed: func(keyID string) (replace.Sealed, bool) {
+			if s, ok := m.machine().Sealed(keyID); ok {
+				return s, true
+			}
+			for _, of := range m.records {
+				if s, ok := of.Sealed(keyID); ok {
+					return s, true
+				}
+			}
+			return replace.Sealed{}, false
+		},
 		// Its lineage is its log's, which each of its keepers reads alike: the
 		// keeper it answers with says it.
 		Lineage: func() ([][]statement.Seat, []string) {
@@ -113,13 +131,17 @@ func (rr *ringReplacing) machineOf(c *custodian) *replacer {
 // TEEs of the machines a lineage names, tends the shares of its
 // re-dealings and the lineage it was shown, says in its words the set it
 // can show, and, for a machine of the reserve, holds the place a re-dealing
-// gave it.
+// gave it. It asks what the policy inherits of the re-dealings of the policies
+// before (Inherits), and keeps its chain in the machine's own copy, where it
+// has one.
 func (rr *ringReplacing) turnKeeperConfigFor(m *replacer, turn uint64, server uint32, closed bool, place uint32) KeeperConfig {
 	rr.t.Helper()
 	cfg := rr.turnKeeperConfigOf(m.c, holderOf(m), turn, server)
 	cfg.Closed = closed
 	cfg.Machines, cfg.Redealt, cfg.Shown, cfg.Shows = rr.x.machines, KeptShares(m.store), m.store.Lineage, m.rs.Shows
-	cfg.Place = place
+	cfg.Place, cfg.CopyTo = place, m.copies
+	pol, machines := rr.pol, rr.x.machines
+	cfg.Inherits = func() ([]string, error) { return InheritedRedealings(pol, machines, m.store, string(m.c.kid), nil) }
 	return cfg
 }
 
@@ -173,12 +195,8 @@ func (rr *ringReplacing) countingTurnKeeperOf(m *replacer, turn uint64, server, 
 	rr.t.Helper()
 	cfg := rr.turnKeeperConfigFor(m, turn, server, false, place)
 	cfg.Held, cfg.Log = b.HeldWhole, slog.New(slog.NewTextHandler(&m.c.log, nil))
-	// The chains of the turns before are the machine's closed keepers', as
-	// its host gives them: by their names (Earlier), and what their keys
-	// open (Before).
-	for _, c := range m.beside {
-		cfg.Earlier = append(cfg.Earlier, c.Chain())
-	}
+	// What its keys open in the chains of the turns before, as its host gives
+	// it: by the machine's closed keepers of them.
 	cfg.Before = func() map[string]map[ids.KeyID]uint64 {
 		out := map[string]map[ids.KeyID]uint64{}
 		for _, c := range m.beside {

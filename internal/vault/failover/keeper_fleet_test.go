@@ -284,7 +284,7 @@ func TestRingKeeper_DestroysByACountOfItsOwnChain(t *testing.T) {
 }
 
 // The keeper of the turn the ring is in counts the keys of the turns
-// before, which its custodian tends closed (Before, Earlier): a
+// before, which its custodian tends closed (counted, Before): a
 // generation's number goes on from one turn to the next. Once servers in
 // two places hold whole a generation of turn 1, each custodian's keeper of
 // turn 1 destroys the keys of turn 0's generations the policy no longer
@@ -293,7 +293,7 @@ func TestRingKeeper_DestroysByACountOfItsOwnChain(t *testing.T) {
 func TestRingKeeper_OfTheTurnTheRingIsInCountsTheTurnsBefore(t *testing.T) {
 	r, boards, ks, gen0 := countingRing(t)
 	gen1 := r.sealsNext(ks, 1, "weights v2")
-	next, closed, first, restored := r.movesToServerTwo(ks, boards, gen1)
+	next, closed, first, restored := r.movesToServerTwo(boards, gen1)
 
 	// Turn 1 seals another generation, and fleet servers 1 and 3 hold the
 	// chain of turn 1: servers in two places hold generation 3 whole.
@@ -325,27 +325,81 @@ func TestRingKeeper_OfTheTurnTheRingIsInCountsTheTurnsBefore(t *testing.T) {
 	}
 }
 
-// movesToServerTwo has the counting ring move from fleet server 1 in turn
-// 0 to fleet server 2, from gen1, the generation restored there: each
-// custodian's keeper of turn 1 counts by its board, over the chain of turn
-// 0, which a closed keeper of its own tends once the move is done — the
-// sentinel of turn 1 sealed its first generation, 2: what was restored,
-// under the custodians' words. Edit, when given, changes the wiring of each custodian's keepers
-// of both turns. It returns the keepers of turn 1, the closed keepers of
-// turn 0, that first generation, and the model on server 2.
-func (r *ring) movesToServerTwo(ks map[int]*Keeper, boards map[int]*Board, gen1 sentinel.SealRecord, edit ...func(i int, cfg *KeeperConfig)) (next, closed map[int]*Keeper, first sentinel.SealRecord, restored string) {
+// A server a move went to can be lost after its sentinel sealed the turn's
+// first generation, and before any custodian has the move as done: each took
+// its share, and the decisions come to nothing. While the ring is in the turn
+// before, by this custodian's log, the key of that share stays: the others may
+// have it that the move is done, and this custodian follows them. Once the
+// turn went to another server nobody goes on from what the first one sealed,
+// and the keeper of the turn counts it with its own chain, by the turn the log
+// names.
+func TestRingKeeper_CountsWhatAServerSealedThatDidNotGoOn(t *testing.T) {
+	r, boards, ks, _ := countingRing(t)
+	gen1 := r.sealsNext(ks, 1, "weights v2")
+	there, lost, _ := r.sealsOnServer(2, "d-0", "weights v2", boards, gen1, map[int]*Keeper{})
+	tend(t, there[1], there[2], there[3])
+	for i := 1; i <= 3; i++ {
+		r.cameToNothing(r.custodians[i-1], "d-0", 0)
+		ks[i].Changed()
+	}
+	holds := func(when string, want map[string]bool, of map[string]sentinel.SealRecord) {
+		t.Helper()
+		for i := 1; i <= 3; i++ {
+			for what, rec := range of {
+				if got := r.keyHeld(i, dealtTo(rec, i)); got != want[what] {
+					t.Errorf("%s, custodian %d holds the key of %s: %v", when, i, what, got)
+				}
+			}
+		}
+	}
+
+	// The primary of turn 0 is heard again and goes on; servers in two places
+	// hold what it seals.
+	of := map[string]sentinel.SealRecord{"generation 1": gen1, "what the lost server sealed as generation 2": lost,
+		"generation 2": r.sealsNext(ks, 2, "weights v3"), "generation 3": r.sealsNext(ks, 3, "weights v4"), "generation 4": r.sealsNext(ks, 4, "weights v5")}
+	r.receives(2, 0, 1)
+	r.receives(3, 0, 1)
+	r.asksAll(boards)
+	tend(t, ks[1], ks[2], ks[3])
+	holds("in turn 0, generation 4 held whole", map[string]bool{"what the lost server sealed as generation 2": true, "generation 3": true, "generation 4": true}, of)
+
+	// It is lost too, and the ring moves to fleet server 3.
+	next, _, first, _ := r.movesTo(3, "d-1", "weights v5", boards, of["generation 4"])
+	of["generation 5"] = first
+	r.receives(1, 1, 3)
+	r.receives(2, 1, 3)
+	r.asksAll(boards)
+	tend(t, next[1], next[2], next[3])
+	holds("in turn 1 on fleet server 3, generation 5 held whole", map[string]bool{"generation 4": true, "generation 5": true}, of)
+}
+
+// movesToServerTwo is the counting ring's first move, to fleet server 2, once
+// the primary of turn 0 has sealed gen1 of the weights v2 (movesTo).
+func (r *ring) movesToServerTwo(boards map[int]*Board, gen1 sentinel.SealRecord, edit ...func(i int, cfg *KeeperConfig)) (next, closed map[int]*Keeper, first sentinel.SealRecord, restored string) {
 	r.t.Helper()
-	closed, next = map[int]*Keeper{}, map[int]*Keeper{}
+	return r.movesTo(2, "d-0", "weights v2", boards, gen1, edit...)
+}
+
+// sealsOnServer has every custodian of the counting ring decide, under the
+// decision of that ID, on the move of turn 0 from fleet server 1 to server,
+// and confirm the restore of last there, a generation of those weights; and the
+// sentinel there seal the first generation of turn 1, the one after: what was
+// restored, under the custodians' words. The move is on no log as done yet.
+// Each custodian's keeper of turn 1 counts by its board, over the chain of turn
+// 0, tended by then by the keeper of that custodian's in closed. Edit, when
+// given, changes the wiring of the keepers of turn 1. It returns them, that
+// generation, and the model on the server.
+func (r *ring) sealsOnServer(server uint32, id, weights string, boards map[int]*Board, last sentinel.SealRecord, closed map[int]*Keeper, edit ...func(i int, cfg *KeeperConfig)) (next map[int]*Keeper, first sentinel.SealRecord, restored string) {
+	r.t.Helper()
+	next = map[int]*Keeper{}
 	restored = r.t.TempDir()
-	writeModel(r.t, restored, "weights v2", 1.5, -2)
+	writeModel(r.t, restored, weights, 1.5, -2)
 	words1 := &keeperWords{keepers: map[string]*Keeper{}}
 	for i := 1; i <= 3; i++ {
 		c := r.custodians[i-1]
-		r.decided(c, "d-0", 0, 2)
-		r.restoredThere(c, "d-0", gen1)
-		before := ks[i].Chain()
-		next[i] = r.countingKeeper(i, 1, 2, boards[i], func(cfg *KeeperConfig) {
-			cfg.Earlier = []string{before}
+		r.decided(c, id, 0, server)
+		r.restoredThere(c, id, last)
+		next[i] = r.countingKeeper(i, 1, server, boards[i], func(cfg *KeeperConfig) {
 			cfg.Before = func() map[string]map[ids.KeyID]uint64 { return closed[i].Opens() }
 			for _, e := range edit {
 				e(i, cfg)
@@ -354,12 +408,25 @@ func (r *ring) movesToServerTwo(ks map[int]*Keeper, boards map[int]*Board, gen1 
 		tend(r.t, next[i])
 		words1.answer(r.pol.Custody.Custodians[i-1].Endpoint, next[i])
 	}
-	r.primary(2, 1, restored, filepath.Join(r.outboxOf(1, 0), gen1.Bundle), words1)
-	r.heard(2, 1, next)
-	r.wordsTaken(2, 1, next)
-	first = r.sealed(2, 1, 2)
+	r.primary(server, 1, restored, filepath.Join(r.outboxOf(1, 0), last.Bundle), words1)
+	r.heard(server, 1, next)
+	r.wordsTaken(server, 1, next)
+	return next, r.sealed(server, 1, last.Generation+1), restored
+}
+
+// movesTo has the counting ring move from fleet server 1 in turn 0 to server,
+// under the decision of that ID, from last, the generation restored there
+// (sealsOnServer): the move is done, and a closed keeper of each custodian's
+// tends the chain of turn 0. Edit, when given, changes the wiring of each
+// custodian's keepers of both turns. It returns the keepers of turn 1, the
+// closed keepers of turn 0, the first generation of turn 1, and the model on
+// the server.
+func (r *ring) movesTo(server uint32, id, weights string, boards map[int]*Board, last sentinel.SealRecord, edit ...func(i int, cfg *KeeperConfig)) (next, closed map[int]*Keeper, first sentinel.SealRecord, restored string) {
+	r.t.Helper()
+	closed = map[int]*Keeper{}
+	next, first, restored = r.sealsOnServer(server, id, weights, boards, last, closed, edit...)
 	for i := 1; i <= 3; i++ {
-		r.continued(r.custodians[i-1], "d-0", 0, 2, gen1, first)
+		r.continued(r.custodians[i-1], id, 0, server, last, first)
 		cfg := r.turnKeeperConfig(i, 0, 1)
 		cfg.Closed = true
 		for _, e := range edit {
@@ -384,7 +451,7 @@ func (r *ring) movesToServerTwo(ks map[int]*Keeper, boards map[int]*Board, gen1 
 func TestRingKeeper_OfATurnAboveZeroHoldsWhereItsChainBegins(t *testing.T) {
 	r, boards, ks, _ := countingRing(t)
 	gen1 := r.sealsNext(ks, 1, "weights v2")
-	next, _, first, restored := r.movesToServerTwo(ks, boards, gen1)
+	next, _, first, restored := r.movesToServerTwo(boards, gen1)
 	for i := 1; i <= 3; i++ {
 		if got := next[i].Opens(); len(got) != 0 {
 			t.Fatalf("custodian %d's keeper of turn 1, the sentinel dealing to the key of generation %d still, shows its keys open %v", i, first.Generation, got)
@@ -403,8 +470,9 @@ func TestRingKeeper_OfATurnAboveZeroHoldsWhereItsChainBegins(t *testing.T) {
 }
 
 // What a keeper is not given: under a fleet, a closed chain's keeper is
-// given no count and no chains before its own to count — the keeper of the
-// turn the ring is in counts —; under a policy that names one standby, no
+// given no count and no keys of the chains before its own — the keeper of the
+// turn the ring is in counts —, and no keeper the names of chains to count,
+// which the log says by their turns; under a policy that names one standby, no
 // count of what a fleet holds whole.
 func TestNewKeeper_TheCountOfWhatTheFleetHoldsWhole(t *testing.T) {
 	r := newRing(t)
@@ -412,18 +480,24 @@ func TestNewKeeper_TheCountOfWhatTheFleetHoldsWhole(t *testing.T) {
 	for what, edit := range map[string]func(*KeeperConfig){
 		"a count":                        func(cfg *KeeperConfig) { cfg.Held = held },
 		"chains before to count by keys": func(cfg *KeeperConfig) { cfg.Before = func() map[string]map[ids.KeyID]uint64 { return nil } },
-		"chains before to count":         func(cfg *KeeperConfig) { cfg.Earlier = []string{r.servers[2].id()} },
 	} {
 		cfg := r.turnKeeperConfig(1, 0, 1)
 		cfg.Closed = true
 		edit(&cfg)
-		if _, err := NewKeeper(cfg); err == nil || !strings.Contains(err.Error(), "a closed chain's keeper counts nothing: the keeper of the turn the ring is in counts its keys (Held, Before, Earlier)") {
+		if _, err := NewKeeper(cfg); err == nil || !strings.Contains(err.Error(), "a closed chain's keeper counts nothing: the keeper of the turn the ring is in counts its keys (Held, Before)") {
 			t.Errorf("a closed chain's keeper given %s: %v", what, err)
 		}
 		cfg = r.turnKeeperConfig(1, 0, 1)
 		edit(&cfg)
 		if _, err := NewKeeper(cfg); err != nil {
 			t.Errorf("the keeper of a turn given %s: %v", what, err)
+		}
+	}
+	for _, closed := range []bool{false, true} {
+		cfg := r.turnKeeperConfig(1, 0, 1)
+		cfg.Closed, cfg.Earlier = closed, chainsNamed(r.servers[2].id())
+		if _, err := NewKeeper(cfg); err == nil || !strings.Contains(err.Error(), "it is given no names of chains (Earlier)") {
+			t.Errorf("a keeper of a turn (closed: %v) given the names of chains to count: %v", closed, err)
 		}
 	}
 	q := newQuorum(t)

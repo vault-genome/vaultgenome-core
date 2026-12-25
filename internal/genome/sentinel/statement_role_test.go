@@ -112,7 +112,8 @@ func (r *primaryRig) primary(turn uint64, words ...[]byte) Statement {
 // words of as many custodians as give a key back: each of a custodian the
 // policy names, under that custodian's keys and chip, to the statement's
 // sentinel in its turn, each custodian once, and all naming the
-// generation the move into the turn restored — in turn 0, none.
+// generation the move into the turn restored — in the turn the policy takes
+// the ring up in, none.
 func TestAPrimaryIsTakenOnItsCustodiansWords(t *testing.T) {
 	r := newPrimaryRig(t)
 	from := &RestoredGeneration{Generation: 4, BundleSHA256: strings.Repeat("e4", 32)}
@@ -137,8 +138,8 @@ func TestAPrimaryIsTakenOnItsCustodiansWords(t *testing.T) {
 		"a word of another turn":       {r.primary(3, one, r.wordOf(3, 2, from, nil)), "word 2: "},
 		"a word to another sentinel":   {r.primary(3, one, r.wordOf(3, 3, from, func(w *Word) { w.Sentinel = KeyID(r.asking.Public()) })), "word 2: "},
 		"a word of another restore":    {r.primary(3, one, r.wordOf(3, 3, other, nil)), "custodian 3's word names generation 5"},
-		"a word of no restore":         {r.primary(3, one, r.wordOf(3, 3, nil, nil)), "in a turn above 0 a word names the generation the move restored"},
-		"a restore in turn 0":          {r.primary(0, r.wordOf(1, 0, nil, nil), r.wordOf(3, 0, from, nil)), "in turn 0 none"},
+		"a word of no restore":         {r.primary(3, one, r.wordOf(3, 3, nil, nil)), "takes the ring up in turn 0 a word of a later turn names the generation the move restored"},
+		"a restore in turn 0":          {r.primary(0, r.wordOf(1, 0, nil, nil), r.wordOf(3, 0, from, nil)), "and one of that turn none"},
 		"a custodian the policy lacks": {r.primary(3, one, r.wordOf(3, 3, from, func(w *Word) { w.Index = 9 })), "word 2 is of a custodian in place 9, which the policy has not"},
 		"a word under another's index": {r.primary(3, one, r.wordOf(3, 3, from, func(w *Word) { w.Index = 2 })), "word 2: "},
 		"no word at all":               {r.primary(3, []byte("not a word")), "word 1 is no custodian's word"},

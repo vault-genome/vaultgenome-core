@@ -71,9 +71,8 @@ type RedealtGeneration struct {
 	// counts by the chain its own log names for each (failover.Keeper).
 	Sentinel string `json:"sentinel"`
 	// Turn is, under a policy that names a fleet, the turn of the ring the
-	// chain is of, under the policy the record names (Chain): the sentinel
-	// of a server that was the primary of more than one turn seals a chain
-	// in each.
+	// chain is of (Chain): the sentinel of a server that was the primary of
+	// more than one turn seals a chain in each.
 	Turn       *uint64 `json:"turn,omitempty"`
 	Sharing    string  `json:"sharing"`
 	NewSharing string  `json:"new_sharing"`

@@ -160,7 +160,7 @@ func TestHand_ARestoreItsHandCanTakeNowhereIsClosedAtOnce(t *testing.T) {
 			}
 			<-made.all()[before].ran
 			must(t, s.closeNotGoneOn())
-			if _, ok, err := restorer.LatestRingRestore(c.PolicySerial, filepath.Dir(tree)); err != nil || !ok {
+			if _, ok, err := restorer.LatestRingRestore(c.ofTheRing, filepath.Dir(tree)); err != nil || !ok {
 				t.Fatalf("the restore done anew: %v, %v", ok, err)
 			}
 		})

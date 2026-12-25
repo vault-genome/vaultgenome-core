@@ -32,19 +32,21 @@ func must(t *testing.T, err error) {
 var policyDigest = strings.Repeat("cd", 32)
 
 // answers is a way to the fleet that answers every question with what its
-// test says, and keeps the questions.
+// test says, and keeps the questions, and whom each one called.
 type answers struct {
 	mu     sync.Mutex
 	asked  []string
+	called []string
 	answer func(name string) (io.ReadCloser, error)
 }
 
 func (a *answers) OpenCopy(_ context.Context, endpoint string, question []byte) (io.ReadCloser, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	var q struct{ Name string }
+	var q struct{ Name, Server string }
 	_ = json.Unmarshal(question, &q)
 	a.asked = append(a.asked, endpoint+" "+q.Name)
+	a.called = append(a.called, endpoint+" "+q.Server)
 	return a.answer(q.Name)
 }
 
@@ -52,6 +54,13 @@ func (a *answers) questions() []string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return append([]string(nil), a.asked...)
+}
+
+// chainOfTurn is the chain of a turn of a ring that began with the policy the
+// tests' holders are under.
+func chainOfTurn(turn uint64) sentinel.RingChain {
+	in := sentinel.PolicyName{Serial: 7, SHA256: policyDigest}
+	return sentinel.RingChain{Turn: turn, Began: in, Policy: in}
 }
 
 // holder is a fleet server's copier config, and a chain of fleet server 1's
@@ -64,9 +73,13 @@ func holder(t *testing.T, open Opener) (Config, Chain) {
 	must(t, err)
 	cfg := Config{PolicySerial: 7, PolicySHA256: policyDigest, Asker: sentinel.Asker{Server: 2}, SigningKey: mine.Public(), Sign: mine.Sign,
 		Open: open, Clock: time.Now}
-	ch := Chain{Server: 1, Key: theirs.Public(), Turn: sentinel.RingTurn{PolicySerial: 7, PolicySHA256: policyDigest, Turn: 0},
+	ch := Chain{Server: 1, Key: theirs.Public(), Of: chainOfTurn(0),
 		Held: func(Attestable) error { return nil }, Dir: t.TempDir(), Bundles: true,
-		Sources: []Source{{Server: 1, Endpoint: "https://one.test"}, {Server: 2, Endpoint: "https://two.test"}, {Server: 3, Endpoint: "https://three.test"}}}
+		Sources: []Source{
+			{Server: 1, Endpoint: "https://one.test", Sentinel: sentinel.KeyID(theirs.Public())},
+			{Server: 2, Endpoint: "https://two.test", Sentinel: sentinel.KeyID(mine.Public())},
+			{Server: 3, Endpoint: "https://three.test", Sentinel: "sentinel-3333333333333333"},
+		}}
 	return cfg, ch
 }
 
@@ -116,8 +129,8 @@ func TestPass_WhatIsNotAskedFor(t *testing.T) {
 		"of no sentinel's key":               func(ch *Chain) { ch.Key = crypto.SuitePublicKey{} },
 		"with nothing to hold reports to":    func(ch *Chain) { ch.Held = nil },
 		"kept nowhere":                       func(ch *Chain) { ch.Dir = "" },
-		"under another serial":               func(ch *Chain) { ch.Turn.PolicySerial = 8 },
-		"under another policy of the serial": func(ch *Chain) { ch.Turn.PolicySHA256 = strings.Repeat("ef", 32) },
+		"under another serial":               func(ch *Chain) { ch.Of.Policy.Serial = 8 },
+		"under another policy of the serial": func(ch *Chain) { ch.Of.Policy.SHA256 = strings.Repeat("ef", 32) },
 	} {
 		bad := ch
 		change(&bad)
@@ -143,6 +156,13 @@ func TestPass_WhatIsNotAskedFor(t *testing.T) {
 	}
 	if got := way.questions(); len(got) != 2 || got[0] != "https://one.test heartbeat.json" || got[1] != "https://three.test heartbeat.json" {
 		t.Errorf("of a chain no server holds, the heartbeat was asked as %v", got)
+	}
+	// Each question calls the server it goes to by that server's own
+	// sentinel, whoever sealed the chain.
+	for i, src := range []Source{ch.Sources[0], ch.Sources[2]} {
+		if want := src.Endpoint + " " + src.Sentinel; way.called[i] != want {
+			t.Errorf("the question to fleet server %d called %s, want %s", src.Server, way.called[i], want)
+		}
 	}
 }
 
@@ -337,11 +357,11 @@ func TestRun_TheHeartbeatWaitsOnNoOtherFile(t *testing.T) {
 	ch.Key = key.Public()
 	var mu sync.Mutex
 	beat := func() []byte {
-		turn := ch.Turn.Turn
+		of := ch.Of.Under()
 		now := time.Now().UTC()
 		h, err := sentinel.SignHeartbeat(sentinel.Heartbeat{Sentinel: sentinel.KeyID(key.Public()), Seq: 1, At: now, StartedAt: now,
 			Status: sentinel.StatusWatching, Last: &sentinel.Link{Generation: 1, BundleSHA256: strings.Repeat("ab", 32), SealedAt: now},
-			Custody: &sentinel.HeartbeatCustody{PolicySerial: ch.Turn.PolicySerial, PolicySHA256: ch.Turn.PolicySHA256, Turn: &turn,
+			Custody: &sentinel.HeartbeatCustody{PolicySerial: of.PolicySerial, PolicySHA256: of.PolicySHA256, Turn: &of.Turn,
 				Holders: []sentinel.Holder{{Index: 1, Custodian: "custodian-1"}, {Index: 2, Custodian: "custodian-2"}, {Index: 3, Custodian: "custodian-3"}}},
 			Nonce: bytes.Repeat([]byte{1}, sentinel.HeartbeatNonceBytes)}, key)
 		must(t, err)

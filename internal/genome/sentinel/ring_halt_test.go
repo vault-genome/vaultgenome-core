@@ -45,6 +45,7 @@ func newRingRig(t *testing.T) *ringRig {
 	cfg.Attestor, cfg.AttestorKind = chip, tee.ProviderSimulated
 	c := cfg.Custody
 	c.Turn, c.Operator, c.OperatorKey, c.Lease, c.Server, c.WordsBeforeFirstSeal = inTurn(0), op.Public(), "operator-1", ringLease, 1, 2
+	c.Began = PolicyName{Serial: c.PolicySerial, SHA256: c.PolicySHA256}
 	g := &ringRig{rig: r, op: op, chip: chip, cfg: cfg}
 	for i, pub := range pubs {
 		g.cs = append(g.cs, r.custodian(i+1, pub))
@@ -438,19 +439,26 @@ func TestSentinel_OfARingIsGivenTheOperatorsKeyTheLeaseAndItsPace(t *testing.T) 
 		"a heartbeat every 6 s": {func(c *Config) { c.Interval = 6 * time.Second }, "writes one at least four times a lease, every 5s at the most"},
 		"asked every 6 s":       {func(c *Config) { c.Custody.AskEvery = 6 * time.Second }, "asks at least four times a lease, every 5s at the most"},
 		"no fleet, and a lease": {func(c *Config) {
-			c.Custody.Turn, c.Custody.Server = nil, 0
+			c.Custody.Turn, c.Custody.Server, c.Custody.Began = nil, 0, PolicyName{}
 			c.Custody.Operator, c.Custody.OperatorKey = crypto.SuitePublicKey{}, ""
 		}, "is given none"},
-		"no fleet, an operator's key": {func(c *Config) { c.Custody.Turn, c.Custody.Lease, c.Custody.Server = nil, 0, 0 }, "is given none"},
+		"no fleet, an operator's key": {func(c *Config) {
+			c.Custody.Turn, c.Custody.Lease, c.Custody.Server, c.Custody.Began = nil, 0, 0, PolicyName{}
+		}, "is given none"},
 		"no fleet, a server": {func(c *Config) {
-			c.Custody.Turn, c.Custody.Lease = nil, 0
+			c.Custody.Turn, c.Custody.Lease, c.Custody.Began = nil, 0, PolicyName{}
 			c.Custody.Operator, c.Custody.OperatorKey = crypto.SuitePublicKey{}, ""
 		}, "is given none"},
+		"no fleet, the policy its ring began under": {func(c *Config) {
+			c.Custody.Turn, c.Custody.Lease, c.Custody.Server = nil, 0, 0
+			c.Custody.Operator, c.Custody.OperatorKey = crypto.SuitePublicKey{}, ""
+		}, "are a fleet's: a sentinel of a policy that names no fleet is given none"},
 	} {
 		r := newRig(t)
 		cfg := r.custody(2, pubs)
 		c := cfg.Custody
 		c.Turn, c.Operator, c.OperatorKey, c.Lease, c.Server, c.WordsBeforeFirstSeal = inTurn(0), op.Public(), "operator-1", ringLease, 1, 2
+		c.Began = PolicyName{Serial: c.PolicySerial, SHA256: c.PolicySHA256}
 		tc.edit(&cfg)
 		if _, err := New(cfg); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v; want %q", name, err, tc.want)

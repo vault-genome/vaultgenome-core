@@ -99,13 +99,13 @@ func TestHand_ARestoreWhoseMoveDidNotGoOnIsClosedAtItsDecisionsEnd(t *testing.T)
 	if role, _, _ := s.Role(); role != sentinel.RoleStandingBy {
 		t.Fatalf("the server, its restore closed, is %s", role)
 	}
-	if _, ok, err := restorer.LatestRingRestore(c.PolicySerial, dir); err != nil || ok {
+	if _, ok, err := restorer.LatestRingRestore(c.ofTheRing, dir); err != nil || ok {
 		t.Fatalf("a restore closed is gone on from: %v, %v", ok, err)
 	}
 	if _, _, held := s.Restorer().Receipt("genome-key-1"); held {
 		t.Fatal("the restorer of turn 0 serves the restore closed")
 	}
-	if last, known, err := restorer.LastRingTurn(c.PolicySerial, dir); err != nil || !known || last != 0 {
+	if last, known, err := restorer.LastRingTurn(c.ofTheRing, dir); err != nil || !known || last != 0 {
 		t.Fatalf("the last turn a key was assembled in here: %d, %v, %v", last, known, err)
 	}
 	must(t, s.tend())
@@ -150,7 +150,7 @@ func TestHand_ARestoreWhoseMoveWentOnIsNotClosed(t *testing.T) {
 	if _, err := os.Stat(wentOn); err != nil {
 		t.Fatalf("the tree of a restore whose move went on: %v", err)
 	}
-	if got, ok, err := restorer.LatestRingRestore(c.PolicySerial, filepath.Dir(wentOn)); err != nil || !ok || got.KeyID != "genome-key-1" {
+	if got, ok, err := restorer.LatestRingRestore(c.ofTheRing, filepath.Dir(wentOn)); err != nil || !ok || got.KeyID != "genome-key-1" {
 		t.Fatalf("a restore whose move went on: %+v, %v, %v", got, ok, err)
 	}
 	for _, gone := range []string{notOn, c.ChainDir(2, 3)} {
