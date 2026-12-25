@@ -799,7 +799,7 @@ func (s *Sentinel) heartbeatOf(status string, halt *Halt) error {
 				break
 			}
 		}
-		h.StopSerial = s.StopSerial()
+		h.StopSerial = s.stopNamed()
 		h.Halt = halt
 	}
 	if s.cfg.Attestor != nil {

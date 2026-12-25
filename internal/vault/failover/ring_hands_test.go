@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/fleet"
@@ -71,7 +72,7 @@ func (r *ring) handOf(server, on uint32) *fleet.Hand {
 			if err != nil {
 				return nil, err
 			}
-			sn, err := sentinel.New(sentinel.Config{Source: contentdir.Source{Dir: model}, Outbox: outbox, Key: s.key, Custody: custody,
+			sn, err := sentinel.New(sentinel.Config{Source: diskOf{contentdir.Source{Dir: model}, r, on}, Outbox: outbox, Key: s.key, Custody: custody,
 				Attestor: s.watch, AttestorKind: tee.ProviderSimulated, Parent: parent,
 				Wires: []sentinel.Wire{&sentinel.PathWire{Path: canary}}, Interval: handInterval, Settle: handSettle,
 				Clock: r.clock.Now})
@@ -88,6 +89,53 @@ func (r *ring) handOf(server, on uint32) *fleet.Hand {
 			`echo answers >> "$1"; trap 'echo stopped >> "$1"; exit 0' TERM; while :; do sleep 0.02; done`, "answer", marks}},
 		Grace: 5 * time.Second, Deaf: time.Duration(r.pol.Triggers.HeartbeatTimeoutSeconds) * time.Second, Every: 20 * time.Millisecond,
 		Out: io.Discard}
+}
+
+// diskOf is the model on the disk of the machine of fleet server on, as the
+// server's sentinel reads it: while that disk hangs no reading ends.
+type diskOf struct {
+	contentdir.Source
+	r  *ring
+	on uint32
+}
+
+func (d diskOf) Fingerprint() (string, error) {
+	if disk, hangs := d.r.hung.Load(d.on); hangs {
+		disk.(*hungDisk).wait()
+	}
+	return d.Source.Fingerprint()
+}
+
+// hungDisk answers no reading before answers is closed; asked is closed once
+// a reading waits for it.
+type hungDisk struct {
+	once           sync.Once
+	asked, answers chan struct{}
+}
+
+func (h *hungDisk) wait() {
+	h.once.Do(func() { close(h.asked) })
+	<-h.answers
+}
+
+// hangs has the disk of the machine of fleet server on answer nothing until
+// the function it returns is called, or the drill ends; it returns once the
+// server's sentinel waits for that disk.
+func (r *ring) hangs(on uint32) (answers func()) {
+	r.t.Helper()
+	disk := &hungDisk{asked: make(chan struct{}), answers: make(chan struct{})}
+	r.hung.Store(on, disk)
+	answers = sync.OnceFunc(func() {
+		r.hung.Delete(on)
+		close(disk.answers)
+	})
+	r.t.Cleanup(answers)
+	select {
+	case <-disk.asked:
+	case <-time.After(10 * time.Second):
+		r.t.Fatalf("the sentinel of fleet server %d reads nothing", on)
+	}
+	return answers
 }
 
 // handKey names a sentinel a hand made: by the server, and the turn.

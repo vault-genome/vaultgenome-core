@@ -1460,6 +1460,17 @@ given release can still open.
   chip is of a product the kit has no chain for ended the run in the same
   way. Such a host is now given up and another asked for; any other
   failure still ends the run, with its reason in `steps.txt`.
+- **A server whose disk hangs stops its model when its lease runs out**
+  (`internal/genome/sentinel`; ADR 0045, decisions 3 and 5). The hand
+  learned that the lease had run out from the sentinel's run, at that
+  run's next look at the model. Held up by a disk that did not answer, or
+  by a state that took long to seal, the run said nothing, and the model
+  answered until the heartbeat timeout and its own grace after it, when
+  the custodians already move it to another server. The hand now reads the
+  lease and the stop at each of its looks. The operator's stop is in force
+  at the sentinel when an answer brings it, and in its outbox after: it
+  used to wait for the disk, and a list that could not be written was not
+  taken.
 
 ## [0.15.0] — 2026-11-29
 

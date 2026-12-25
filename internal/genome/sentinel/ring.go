@@ -38,12 +38,19 @@ const OutcomeMoved Outcome = "moved"
 // ringState is what the sentinel of a fleet's ring keeps of the operator's
 // stop, of its lease and of the turns its custodians are in.
 type ringState struct {
-	mu sync.Mutex
-	// stop is the operator's stop list the sentinel holds, nil while it
-	// holds none. floor is the serial its own last heartbeat named when it
-	// started: no list of a lower serial is taken. refused are the reasons
-	// a list was not taken, each said once.
+	// taking is held while a stop list is taken, and the outbox waited for;
+	// under mu nothing is waited for, so that whoever asks whether the
+	// sentinel is halted is answered at once (Halted). It is taken before mu.
+	taking sync.Mutex
+	mu     sync.Mutex
+	// stop is the operator's stop list in force here, nil while there is
+	// none, and kept says that the outbox holds it: both are changed under
+	// taking and mu together. floor is the serial the sentinel's own last
+	// heartbeat named when it started: no list of a lower serial is taken.
+	// refused are the reasons a list was not taken, or not kept, each said
+	// once.
 	stop    *revocation.List
+	kept    bool
 	floor   uint64
 	refused map[string]bool
 	// listed tells the run that a stop list was taken (takeStop): it acts on
@@ -116,7 +123,7 @@ func (s *Sentinel) loadStop(was *Heartbeat) error {
 	case l.Serial < r.floor:
 		return fmt.Errorf("sentinel: its last heartbeat names the operator's stop list of serial %d, and %s holds the list of serial %d: a stop is not undone by putting an earlier list back", r.floor, path, l.Serial)
 	}
-	r.stop = &l
+	r.stop, r.kept = &l, true
 	return nil
 }
 
@@ -133,50 +140,84 @@ func (s *Sentinel) stopIn(raw []byte, place int) {
 }
 
 // takeStop holds a list to the operator's key — the key the policy is
-// signed with — and keeps it when its serial is above the one the sentinel
+// signed with — and takes it when its serial is above the one the sentinel
 // holds. A list of a lower serial is refused, and so is another list of the
-// serial held: a stop is not rolled back, and a serial names one list. It
-// goes into the outbox first, so that a restart holds it.
+// serial held: a stop is not rolled back, and a serial names one list.
+//
+// A list that stops this server is in force first and in the outbox after: a
+// stop waits for no disk, and one the outbox did not take is written again
+// with the next answer that brings it. Any other goes into the outbox first
+// and is in force once it is there, so that a restart holds it: a sentinel
+// does not start on less than its last heartbeat named (loadStop).
 func (s *Sentinel) takeStop(l revocation.List, place int) {
 	c, r := s.cfg.Custody, s.ring
 	err := l.Verify(c.Operator, c.OperatorKey)
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	held := r.floor
+	r.taking.Lock()
+	defer r.taking.Unlock()
+	held, again := r.floor, false
 	if r.stop != nil {
 		held = max(held, r.stop.Serial)
-		if err == nil && l.Serial == r.stop.Serial && bytes.Equal(l.Digest(), r.stop.Digest()) {
-			return
-		}
+		again = err == nil && l.Serial == r.stop.Serial && bytes.Equal(l.Digest(), r.stop.Digest())
 	}
 	switch {
-	case err != nil:
+	case again && r.kept:
+		return
+	case err != nil || again:
 	case l.Serial < held:
 		err = fmt.Errorf("sentinel: a stop list of serial %d; the sentinel holds serial %d, and a stop is not rolled back", l.Serial, held)
 	case l.Serial == held:
 		err = fmt.Errorf("sentinel: another stop list of serial %d than the one the sentinel holds: a serial names one list", l.Serial)
 	}
-	if err == nil {
-		var raw []byte
-		if raw, err = encode(l); err == nil {
-			// A later list replaces the one kept: the serial, not the file,
-			// says which stands.
-			err = writeAtomic(s.cfg.Outbox, StopListFile, raw, false)
-		}
-	}
 	if err != nil {
-		if reason := err.Error(); !r.refused[reason] {
-			r.refused[reason] = true
-			s.log.Warn("an operator's stop list a custodian brought was not taken", slog.Int("custodian", place), slog.String("err", reason))
-		}
+		s.refuse("an operator's stop list a custodian brought was not taken", place, err)
 		return
 	}
-	r.stop = &l
+	stops := s.denied(&l)
+	if stops && !again {
+		s.inForceList(&l, false, place)
+	}
+	raw, err := encode(l)
+	if err == nil {
+		// A later list replaces the one kept: the serial, not the file, says
+		// which stands.
+		err = writeAtomic(s.cfg.Outbox, StopListFile, raw, false)
+	}
+	switch {
+	case err != nil && stops:
+		s.refuse("the operator's stop is in force, and the outbox did not take its list: it is written again with the next answer that brings it", place, err)
+	case err != nil:
+		s.refuse("an operator's stop list a custodian brought was not taken", place, err)
+	case stops:
+		r.mu.Lock()
+		r.kept = true
+		r.mu.Unlock()
+	default:
+		s.inForceList(&l, true, place)
+	}
+}
+
+// inForceList puts the operator's list l in force, kept saying whether the
+// outbox holds it, and has the run act on it at once. The caller holds
+// taking.
+func (s *Sentinel) inForceList(l *revocation.List, kept bool, place int) {
+	r := s.ring
+	r.mu.Lock()
+	r.stop, r.kept = l, kept
+	r.mu.Unlock()
 	select {
 	case r.listed <- struct{}{}:
 	default:
 	}
 	s.log.Warn("the operator's stop list taken", slog.Int("custodian", place), slog.Uint64("serial", l.Serial), slog.Bool("stop_all", l.StopAll))
+}
+
+// refuse says what of a list custodian place brought was not done, and why,
+// once for a reason. The caller holds taking.
+func (s *Sentinel) refuse(what string, place int, err error) {
+	if reason := err.Error(); !s.ring.refused[reason] {
+		s.ring.refused[reason] = true
+		s.log.Warn(what, slog.Int("custodian", place), slog.String("err", reason))
+	}
 }
 
 // StopSerial is the serial of the operator's stop list the sentinel of a
@@ -196,16 +237,30 @@ func (s *Sentinel) StopSerial() uint64 {
 	return max(r.floor, r.stop.Serial)
 }
 
-// stops says whether the operator's stop list the sentinel holds stops
-// everything, or revokes this server's measurement as its chip reports it.
+// stopNamed is the serial a heartbeat names: StopSerial, once the list being
+// taken, while one is, is in the outbox or was not taken by it. A heartbeat
+// that named a list still on its way there would hold a start to a list the
+// outbox may not have.
+func (s *Sentinel) stopNamed() uint64 {
+	s.ring.taking.Lock()
+	defer s.ring.taking.Unlock()
+	return s.StopSerial()
+}
+
+// stops says whether the operator's stop list in force here stops this
+// server.
 func (s *Sentinel) stops() bool {
 	r := s.ring
 	r.mu.Lock()
 	l := r.stop
 	r.mu.Unlock()
+	return l != nil && s.denied(l)
+}
+
+// denied says whether a list of the operator's stops this server: it stops
+// everything, or revokes the server's measurement as its chip reports it.
+func (s *Sentinel) denied(l *revocation.List) bool {
 	switch {
-	case l == nil:
-		return false
 	case l.StopAll:
 		return true
 	case s.cfg.Attestor == nil:
@@ -341,13 +396,41 @@ func (s *Sentinel) movedOn() (RingPlace, bool) {
 
 // Halted says why the sentinel of a fleet's ring is halted (ADR 0045,
 // decisions 3 and 5), and false while it goes on: while it is halted, the
-// ring's hand keeps the model stopped. When its run has ended it says why
-// it ended by itself, if it did.
+// ring's hand keeps the model stopped. It says so as soon as it is so,
+// whatever the run is at: the run may be sealing a state, or wait for a disk
+// or a chip that does not answer, and meanwhile the lease runs out by the
+// clock, and the operator stops the ring. That the sentinel goes on again is
+// the run's to say. When its run has ended by itself it says why it ended.
 func (s *Sentinel) Halted() (Halt, bool) {
 	if h := s.halt.Load(); h != nil {
 		return *h, true
 	}
+	if s.ring != nil {
+		if why := s.halts(s.hears(s.now())); why != "" {
+			return Halt{Reason: why}, true
+		}
+	}
 	return Halt{}, false
+}
+
+// hears says whether the sentinel holds, at now, words that count from as
+// many custodians as give a key back (fresh).
+func (s *Sentinel) hears(now time.Time) bool { return s.fresh(now) >= s.cfg.Custody.Threshold }
+
+// halts says why the sentinel of a fleet's ring is to be halted, and ""
+// when it is not: under the operator's stop, or not heard once it was.
+func (s *Sentinel) halts(heard bool) string {
+	r := s.ring
+	r.mu.Lock()
+	wasHeard := !r.heardAt.IsZero()
+	r.mu.Unlock()
+	switch {
+	case s.stops():
+		return HaltOperator
+	case wasHeard && !heard:
+		return HaltNotHeard
+	}
+	return ""
 }
 
 // ringTick is the part of a tick that is the ring's: whether the ring moved
@@ -359,25 +442,18 @@ func (s *Sentinel) ringTick() (res Result, done bool, halted bool, sealing bool,
 		return res, true, false, false, err
 	}
 	now := s.now()
-	heard := s.fresh(now) >= s.cfg.Custody.Threshold
+	heard := s.hears(now)
 	r := s.ring
 	r.mu.Lock()
-	wasHeard := !r.heardAt.IsZero()
-	if heard && !wasHeard {
+	first := heard && r.heardAt.IsZero()
+	if first {
 		r.heardAt = now
 	}
 	r.mu.Unlock()
-	if heard && !wasHeard {
+	if first {
 		s.log.Info("the custodians hear the sentinel: it goes on under the lease", slog.Duration("lease", s.cfg.Custody.Lease))
 	}
-	var why string
-	switch {
-	case s.stops():
-		why = HaltOperator
-	case wasHeard && !heard:
-		why = HaltNotHeard
-	}
-	if why != "" {
+	if why := s.halts(heard); why != "" {
 		s.halting(Halt{Reason: why})
 		return Result{}, false, true, false, nil
 	}

@@ -129,19 +129,26 @@ func (g *ringRig) sealed() int {
 	return len(chain)
 }
 
-// halted says why the sentinel is halted, "" while it goes on, and checks
-// that its newest heartbeat says the same.
+// halted says why the sentinel's run is halted, "" while it goes on, and
+// checks that its newest heartbeat says the same, and that the hand, which
+// asks the sentinel, is told so. The hand may be told of a halt before the
+// run comes to it (Halted).
 func (g *ringRig) halted() string {
 	g.t.Helper()
-	h := g.heartbeat()
-	got, ok := g.s.Halted()
-	switch {
-	case ok && (h.Status != StatusStopped || h.Halt == nil || h.Halt.Reason != got.Reason):
-		g.t.Fatalf("halted for %q, and the heartbeat says %q, %+v", got.Reason, h.Status, h.Halt)
-	case !ok && (h.Status != StatusWatching || h.Halt != nil):
-		g.t.Fatalf("going on, and the heartbeat says %q, %+v", h.Status, h.Halt)
+	h, run := g.heartbeat(), g.s.halt.Load()
+	if run == nil {
+		if h.Status != StatusWatching || h.Halt != nil {
+			g.t.Fatalf("going on, and the heartbeat says %q, %+v", h.Status, h.Halt)
+		}
+		return ""
 	}
-	return got.Reason
+	if h.Status != StatusStopped || h.Halt == nil || h.Halt.Reason != run.Reason {
+		g.t.Fatalf("halted for %q, and the heartbeat says %q, %+v", run.Reason, h.Status, h.Halt)
+	}
+	if told, ok := g.s.Halted(); !ok || told != *run {
+		g.t.Fatalf("halted for %q, and the hand is told %v, %+v", run.Reason, ok, told)
+	}
+	return run.Reason
 }
 
 // The sentinel of a ring seals only once it holds, from as many custodians

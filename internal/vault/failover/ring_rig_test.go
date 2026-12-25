@@ -84,10 +84,12 @@ type ring struct {
 	// server of the ring (ring_hands_test.go): the sentinel of each turn is
 	// its hand's to make. handRuns are the sentinels the hands made, the
 	// latest by server and turn; wordsByTurn the custodians' words a
-	// hand's sentinel asks in a turn, by the turn.
+	// hand's sentinel asks in a turn, by the turn; hung the machines whose
+	// disk hangs (hangs).
 	hands       bool
 	handRuns    sync.Map
 	wordsByTurn sync.Map
+	hung        sync.Map
 	// cut names the holders each fleet server is cut off from, by the
 	// server's number (cuts, lost): nothing its sentinel writes reaches
 	// their copies.

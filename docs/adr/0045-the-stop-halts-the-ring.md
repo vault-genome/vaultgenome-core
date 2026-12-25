@@ -58,6 +58,12 @@ key, the key its policy is signed with. It keeps the one of the highest
 serial and refuses a lower. The signature is the operator's: one
 custodian's word is enough to bring it, and no custodian can forge it.
 
+A list that stops this server is in force when an answer brings it, and in
+the sentinel's outbox after: a stop waits for no disk, and a list the
+outbox did not take is written again with the next answer. Any other list
+is in force once the outbox holds it, and a heartbeat names no list before
+that: a sentinel does not start on less than its last heartbeat named.
+
 While the list in force stops everything, or revokes this server's
 measurement:
 
@@ -103,6 +109,13 @@ nothing. With fewer it halts as under a stop: it seals the state, says it
 is stopped because the custodians are not heard, and the hand stops the
 model. When the words come again, naming it the primary of the turn the
 custodians are in, it goes on as after a lift.
+
+The hand reads the lease by the clock at each of its looks, as it reads
+the stop, and does not wait for the sentinel's run to say that it ran out.
+A run held up, by a disk that does not answer or by a state that takes
+longer than the lease to seal, writes no heartbeat, and no word it holds
+counts past the lease: the model stops then, and not at the heartbeat
+timeout, when the custodians move it.
 
 A custodian renews its word for each newer heartbeat beside whatever else
 it does. Its work on its audit log, and on the re-dealings of its set,

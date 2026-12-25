@@ -43,7 +43,8 @@ type Sentinel interface {
 	LastHeartbeat() (time.Time, bool)
 	// Halted says why it is halted while it runs — under the operator's
 	// stop, or its custodians not heard (ADR 0045, decisions 3 and 5) —,
-	// and false while it goes on.
+	// and false while it goes on: as soon as it is so, though the
+	// sentinel's run is held up and has yet to come to it.
 	Halted() (sentinel.Halt, bool)
 }
 

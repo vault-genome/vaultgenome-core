@@ -256,6 +256,73 @@ func TestRingDrill_APrimaryCutOffFromItsCustodiansHaltsBeforeTheyMove(t *testing
 	}
 }
 
+// A primary whose disk hangs halts before the custodians move, as one cut
+// off from them does (ADR 0045, decision 5): its sentinel's run waits for
+// the disk and writes nothing, and the lease runs out by the clock. The
+// server says it is halted, and the hand stops the model, while every
+// custodian still waits out the silence the policy names. When the disk
+// answers within it, the custodians hear the sentinel again, and the server
+// goes on in its turn: nothing moved. When it does not, they move the
+// genome to fleet server 2, and no model runs on the server they left.
+func TestRingDrill_APrimaryWhoseDiskHangsHaltsBeforeTheyMove(t *testing.T) {
+	for name, again := range map[string]bool{"the disk answers again": true, "it does not": false} {
+		t.Run(name, func(t *testing.T) {
+			r, ks := handsAtWork(t)
+			lease := r.pol.Fleet.Rule.Lease()
+			timeout := time.Duration(r.pol.Triggers.HeartbeatTimeoutSeconds) * time.Second
+			chain := r.chainOf(1, 0)
+			last := chain[len(chain)-1]
+			done := make(chan executorRun, 3)
+			for i := 1; i <= 3; i++ {
+				r.watching(i, "state=watching", done)
+			}
+			stopped, answers := r.marks(1, "stopped"), r.marks(1, "answers")
+
+			diskAnswers := r.hangs(1)
+			h, _, err := sentinel.ReadHeartbeat(r.outboxOf(1, 0), r.servers[0].key.Public())
+			must(t, err)
+			r.pass(lease + time.Second)
+			r.marked(1, "stopped", stopped+1)
+			if silent := r.clock.Now().Sub(h.At); silent >= timeout {
+				t.Fatalf("the model stopped %s after its sentinel's last heartbeat, and the custodians move after %s", silent, timeout)
+			}
+			if role, _, _ := r.sites[0].fleet.Role(); role != sentinel.RoleHalted {
+				t.Fatalf("its lease ran out, and fleet server 1 says %q", role)
+			}
+			if now, _, err := sentinel.ReadHeartbeat(r.outboxOf(1, 0), r.servers[0].key.Public()); err != nil || now.Seq != h.Seq {
+				t.Fatalf("its disk does not hang: heartbeat %d came after %d (%v)", now.Seq, h.Seq, err)
+			}
+			select {
+			case d := <-done:
+				t.Fatalf("custodian %d acted before the silence the policy names: %+v (%v)", d.i, d.rep, d.err)
+			default:
+			}
+			r.decidedNothing(0, 1)
+
+			if again {
+				diskAnswers()
+				r.haltedBy(1, 0, sentinel.HaltNotHeard, h.StopSerial)
+				r.keepsUp(1, 0, ks)
+				r.marked(1, "answers", answers+1)
+				if role, turn, _ := r.sites[0].fleet.Role(); role != sentinel.RolePrimary || turn != 0 {
+					t.Fatalf("its disk answers again: fleet server 1 says %q, of turn %d", role, turn)
+				}
+				r.decidedNothing(0, 1)
+				return
+			}
+			r.goes.Store(2)
+			r.receives(2, 0, 1)
+			r.pass(timeout - lease)
+			runs := r.restoredBy(done, 3, last)
+			first, _ := r.goesOn(2, 0, 1, 2, 3)
+			r.moveDone(runs, last, first)
+			if n := r.marks(1, "answers"); n != answers {
+				t.Fatalf("the model on fleet server 1 started again %d times", n-answers)
+			}
+		})
+	}
+}
+
 // The bound ADR 0045 states for a ring with one custodian the attacker's
 // (decision 6): a primary that one other custodian still hears holds its
 // lease after the move, on that custodian's word and the attacker's, until
