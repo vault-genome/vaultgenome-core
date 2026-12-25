@@ -36,6 +36,7 @@ jobs:
     uses: ./.github/workflows/apps.yml
     with:
       version: ${{ github.ref_name }}
+      silicon: true
 
   build-and-sign:
     needs: [apps]
