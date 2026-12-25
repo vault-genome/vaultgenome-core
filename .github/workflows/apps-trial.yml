@@ -115,6 +115,7 @@ jobs:
   debian:
     name: the package on ${{ matrix.image }}
     needs: applications
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-26.04
     container: ${{ matrix.image }}
     timeout-minutes: 30

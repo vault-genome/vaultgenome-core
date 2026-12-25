@@ -168,7 +168,7 @@ class Console {
       }
       case WM_TIMER:
         KillTimer(w, kAgain);
-        if (web_) titled();
+        if (web_) again();
         return 0;
       case kSaid:
         said(*std::unique_ptr<std::wstring>(reinterpret_cast<std::wstring*>(b)), a);
@@ -272,6 +272,7 @@ class Console {
     EventRegistrationToken unused;  // nothing is taken back: it goes with the engine
     ComPtr<ICoreWebView2Settings> s;
     web_->get_Settings(&s);
+    s->put_IsBuiltInErrorPageEnabled(FALSE);
     s->put_IsStatusBarEnabled(FALSE);
     s->put_AreDevToolsEnabled(FALSE);
     s->put_AreHostObjectsAllowed(FALSE);
@@ -290,9 +291,14 @@ class Console {
       CoTaskMemFree(uri);
       return S_OK;
     }).Get(), &unused);
-    web_->add_NavigationCompleted(Callback<ICoreWebView2NavigationCompletedEventHandler>([this](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs*) -> HRESULT {
-      ready_ = true;
-      give();
+    web_->add_NavigationCompleted(Callback<ICoreWebView2NavigationCompletedEventHandler>([this](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs* how) -> HRESULT {
+      BOOL there = FALSE;
+      COREWEBVIEW2_WEB_ERROR_STATUS why = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
+      how->get_IsSuccess(&there);
+      how->get_WebErrorStatus(&why);
+      if (there) ready_ = true;
+      else if (why != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) failed_ = true;  // nobody answers where the page is
+      again();
       return S_OK;
     }).Get(), &unused);
     web_->add_NewWindowRequested(Callback<ICoreWebView2NewWindowRequestedEventHandler>([](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* to) -> HRESULT {
@@ -302,7 +308,7 @@ class Console {
       return asked->put_State(COREWEBVIEW2_PERMISSION_STATE_DENY);
     }).Get(), &unused);
     web_->add_DocumentTitleChanged(Callback<ICoreWebView2DocumentTitleChangedEventHandler>([this](ICoreWebView2*, IUnknown*) -> HRESULT {
-      titled();
+      again();
       return S_OK;
     }).Get(), &unused);
     web_->add_ProcessFailed(Callback<ICoreWebView2ProcessFailedEventHandler>([this](ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs* what) -> HRESULT {
@@ -351,21 +357,28 @@ class Console {
 
   // The program.
 
-  /// A page that lost its program is titled Closed: the program is run again, at once or as soon as the pause is over.
-  void titled() {
+  /// Whether the page is without its program: it is titled Closed then, or could not be loaded at all.
+  bool lost() {
     wchar_t* title = nullptr;
-    if (page_.empty() || FAILED(web_->get_DocumentTitle(&title))) return;
-    const bool closed = std::wstring_view(title).starts_with(L"Closed");
+    const bool closed = SUCCEEDED(web_->get_DocumentTitle(&title)) && std::wstring_view(title).starts_with(L"Closed");
     CoTaskMemFree(title);
+    return failed_ || closed;
+  }
+
+  /// The program of a page that lost it is run again, at once or as soon as the pause is over.
+  void again() {
+    if (page_.empty()) return;  // it is being run
+    if (!lost()) return give();
     const ULONGLONG since = GetTickCount64() - began_;
-    if (closed && since < kPause) SetTimer(window_, kAgain, static_cast<UINT>(kPause - since), nullptr);
-    else if (closed) start();
+    if (since < kPause) SetTimer(window_, kAgain, static_cast<UINT>(kPause - since), nullptr);
+    else start();
   }
 
   /// Runs the program, and shows its page: the first line it says is where that is, or why there is none. One that runs
   /// already is asked by the new one, which says where that one's page is, and leaves.
   void start() {
     began_ = GetTickCount64();
+    ready_ = failed_ = false;
     page_.clear();
     HANDLE itsInput, input, output, itsOutput;
     CreatePipe(&itsInput, &input, nullptr, 0);
@@ -432,9 +445,10 @@ class Console {
   // Passes.
 
   /// Gives the page one pass after another. It opens them as it does a file chosen or dropped there, and says itself what
-  /// is wrong with one. Where it goes to another page with a pass, that page is given the next.
+  /// is wrong with one. Where it goes to another page with a pass, that page is given the next. While the page is without
+  /// its program the passes wait.
   void give() {
-    if (page_.empty() || !ready_ || giving_ || passes_.empty()) return;
+    if (!ready_ || giving_ || passes_.empty() || lost()) return;
     giving_ = true;
     const std::wstring raw = wide(contents(passes_.front()));
     passes_.pop_front();
@@ -463,7 +477,8 @@ class Console {
   std::wstring page_, origin_;
 
   std::deque<std::wstring> passes_;
-  bool ready_ = false, giving_ = false;
+  bool ready_ = false, failed_ = false;  // the page is there; it could not be loaded
+  bool giving_ = false;
 };
 
 Given arguments() {

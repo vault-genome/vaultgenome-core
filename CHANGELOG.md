@@ -1060,8 +1060,8 @@ given release can still open.
   (`.github/workflows/apps.yml`): built, installed as a person installs
   them, opened, watched and taken off, on every change as the gate's
   nineteenth check and again at a release. The same packages are then tried
-  on other machines they are for: a Mac with Intel, Windows on Arm, a later
-  Ubuntu. The release holds the
+  on other machines they are for: a Mac with Apple silicon and an older
+  macOS, Windows on Arm, a later Ubuntu. The release holds the
   `vgconsole` inside each to the one it builds itself, and signs, lists and
   attests the four packages as every other file. The `release-deploy` kit
   checks them.

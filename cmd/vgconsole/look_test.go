@@ -9,6 +9,7 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -161,4 +162,23 @@ func TestLook(t *testing.T) {
 		becomes(console.FleetRunning)
 		pictured("6-running-by-night")
 	}
+
+	// What a person sees where the program is gone before the window has its
+	// page, and once it is run again.
+	_ = window.Process.Kill()
+	time.Sleep(2 * time.Second) // the next one is a window of its own only once this one is gone
+	home, err = os.MkdirTemp("", "look")
+	require.NoError(t, err)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	asked := make(chan struct{})
+	go func() {
+		_ = http.Serve(ln, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { _ = ln.Close(); close(asked) }))
+	}()
+	require.NoError(t, os.WriteFile(filepath.Join(home, "running.url"), []byte("http://"+ln.Addr().String()+"/#t=gone"), 0o600))
+	window = runs()
+	<-asked
+	pictured("7-no-program-yet-by-night")
+	require.Eventually(t, func() bool { return asks(http.MethodGet, "/api/ping", "", &done) == nil }, time.Minute, time.Second, "it runs")
+	pictured("8-open-your-pass-by-night")
 }

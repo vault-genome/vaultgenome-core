@@ -32,7 +32,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {system: macos, runner: macos-26, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
+          - {system: macos, runner: macos-26-intel, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
           - {system: windows, runner: windows-2025, programs: "vgconsole-windows-amd64.exe vgconsole-windows-arm64.exe"}
           # A program is linked with the libraries of the system it is made on, and runs there and on later ones.
           - {system: linux-amd64, runner: ubuntu-22.04, programs: "vgconsole-linux-amd64"}
@@ -110,13 +110,14 @@ jobs:
   elsewhere:
     name: and on ${{ matrix.system }}
     needs: app
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {system: macOS 15 with Intel, runner: macos-15-intel, package: app-macos}
+          - {system: macOS 15 on Apple silicon, runner: macos-15, package: app-macos}
           - {system: Windows 11 on Arm, runner: windows-11-arm, package: app-windows}
           - {system: Ubuntu 26.04, runner: ubuntu-26.04, package: app-linux-amd64}
     env:

@@ -19,6 +19,7 @@ static struct {
     GSubprocess *program;
     gint64 began;
     char *page, *origin;
+    gboolean ready, failed; // the page is there; it could not be loaded
     GQueue passes; // that a person opened, and the page has not been given yet
     gboolean giving;
 } console = {.passes = G_QUEUE_INIT};
@@ -49,6 +50,7 @@ static void said(GObject *from, GAsyncResult *result, gpointer unused) {
 // already is asked by the new one, which says where that one's page is, and leaves.
 static void start(void) {
     console.began = g_get_monotonic_time();
+    console.ready = console.failed = FALSE;
     g_clear_pointer(&console.page, g_free);
     g_clear_object(&console.program);
     g_autoptr(GError) error = NULL;
@@ -60,21 +62,26 @@ static void start(void) {
     g_data_input_stream_read_line_async(out, G_PRIORITY_DEFAULT, NULL, said, NULL);
 }
 
-// A page that lost its program is titled Closed: the program is run again, though no sooner than ten seconds after it was
-// run last.
-static gboolean titled(gpointer unused) {
-    (void)unused;
+// Whether the page is without its program: it is titled Closed then, or could not be loaded at all.
+static gboolean lost(void) {
     const char *title = webkit_web_view_get_title(console.web);
-    if (!console.page || !title || !g_str_has_prefix(title, "Closed")) return G_SOURCE_REMOVE;
+    return console.failed || (title && g_str_has_prefix(title, "Closed"));
+}
+
+static void give(void);
+
+// The program of a page that lost it is run again, though no sooner than ten seconds after it was run last.
+static gboolean again(gpointer unused) {
+    (void)unused;
     gint64 since = (g_get_monotonic_time() - console.began) / 1000;
-    if (since < 10000) g_timeout_add(10000 - since, titled, NULL);
+    if (!console.page) return G_SOURCE_REMOVE; // it is being run
+    if (!lost()) give();
+    else if (since < 10000) g_timeout_add(10000 - since, again, NULL);
     else start();
     return G_SOURCE_REMOVE;
 }
 
 // ---- passes ----
-
-static void give(void);
 
 static void given(GObject *web, GAsyncResult *result, gpointer unused) {
     (void)unused;
@@ -84,9 +91,10 @@ static void given(GObject *web, GAsyncResult *result, gpointer unused) {
 }
 
 // Gives the page one pass after another. It opens them as it does a file chosen or dropped there, and says itself what is
-// wrong with one. Where it goes to another page with a pass, that page is given the next.
+// wrong with one. Where it goes to another page with a pass, that page is given the next. While the page is without its
+// program the passes wait.
 static void give(void) {
-    if (!console.page || webkit_web_view_is_loading(console.web) || console.giving || g_queue_is_empty(&console.passes)) return;
+    if (!console.ready || lost() || console.giving || g_queue_is_empty(&console.passes)) return;
     console.giving = TRUE;
     g_autoptr(GFile) pass = g_queue_pop_head(&console.passes);
     g_autofree char *raw = NULL;
@@ -108,6 +116,22 @@ static gboolean decides(WebKitWebView *web, WebKitPolicyDecision *decision, WebK
     if (g_str_has_prefix(to, "blob:")) webkit_policy_decision_download(decision);
     else if (of == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION && console.origin && g_str_has_prefix(to, console.origin)) webkit_policy_decision_use(decision);
     else webkit_policy_decision_ignore(decision);
+    return TRUE;
+}
+
+static void loads(WebKitWebView *web, WebKitLoadEvent at) {
+    (void)web;
+    console.ready = at == WEBKIT_LOAD_FINISHED;
+    if (console.ready) give();
+}
+
+// Nobody answers where the page is. The engine shows nothing of its own about it. A load that gives way to another has
+// not failed.
+static gboolean fails(WebKitWebView *web, WebKitLoadEvent at, const char *uri, GError *why) {
+    (void)web, (void)at, (void)uri;
+    if (why->domain == WEBKIT_POLICY_ERROR || g_error_matches(why, WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED)) return TRUE;
+    console.failed = TRUE;
+    again(NULL);
     return TRUE;
 }
 
@@ -135,23 +159,25 @@ static void downloads(WebKitWebContext *context, WebKitDownload *file) {
 
 // ---- the window ----
 
-// The title bar is of the page's paper, by day and by night. A desktop says which it is in its settings; GTK 3 does not
-// read them, and WebKit asks GTK. Which of the two the bar has is told by the theme's own paper: the buttons on it are
-// drawn to be seen on that.
+// The title bar is of the page's paper, by day and by night, and so is what is under the page. A desktop says which it is
+// in its settings; GTK 3 does not read them, and WebKit asks GTK. Which of the two the bar has is told by the theme's own
+// paper: the buttons on it are drawn to be seen on that.
 static void look(GSettings *desktop) {
-    static GtkCssProvider *paper;
+    static GtkCssProvider *css;
     g_autofree char *scheme = desktop ? g_settings_get_string(desktop, "color-scheme") : NULL;
     g_object_set(gtk_settings_get_default(), "gtk-application-prefer-dark-theme", g_strcmp0(scheme, "prefer-dark") == 0, NULL);
     g_autoptr(GtkStyleContext) theme = gtk_style_context_new();
     GdkRGBA of = {1, 1, 1, 1};
     gtk_style_context_lookup_color(theme, "theme_base_color", &of);
-    g_autofree char *style = g_strdup_printf("window, headerbar { background: %s; border: none; box-shadow: none; }",
-                                             of.red + of.green + of.blue < 1.5 ? "#1c1c1e" : "#fbfbfd");
-    if (!paper) {
-        paper = gtk_css_provider_new();
-        gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(paper), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    const char *paper = of.red + of.green + of.blue < 1.5 ? "#1c1c1e" : "#fbfbfd";
+    g_autofree char *style = g_strdup_printf("window, headerbar { background: %s; border: none; box-shadow: none; }", paper);
+    if (!css) {
+        css = gtk_css_provider_new();
+        gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(css), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     }
-    gtk_css_provider_load_from_data(paper, style, -1, NULL);
+    gtk_css_provider_load_from_data(css, style, -1, NULL);
+    gdk_rgba_parse(&of, paper);
+    webkit_web_view_set_background_color(console.web, &of);
 }
 
 static GSettings *desktop(void) {
@@ -162,11 +188,6 @@ static GSettings *desktop(void) {
 
 static void activate(GApplication *app) {
     if (console.window) return gtk_window_present(console.window);
-
-    GSettings *settings = desktop();
-    look(settings);
-    if (settings) g_signal_connect(settings, "changed::color-scheme", G_CALLBACK(look), NULL);
-    g_signal_connect_swapped(gtk_settings_get_default(), "notify::gtk-theme-name", G_CALLBACK(look), settings);
 
     console.window = GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(app)));
     gtk_window_set_title(console.window, "Vault Genome");
@@ -182,10 +203,16 @@ static void activate(GApplication *app) {
     g_signal_connect(context, "download-started", G_CALLBACK(downloads), NULL);
     console.web = WEBKIT_WEB_VIEW(webkit_web_view_new_with_context(context));
     g_signal_connect(console.web, "decide-policy", G_CALLBACK(decides), NULL);
-    g_signal_connect(console.web, "notify::is-loading", G_CALLBACK(give), NULL);
-    g_signal_connect(console.web, "notify::title", G_CALLBACK(titled), NULL);
+    g_signal_connect(console.web, "load-changed", G_CALLBACK(loads), NULL);
+    g_signal_connect(console.web, "load-failed", G_CALLBACK(fails), NULL);
+    g_signal_connect(console.web, "notify::title", G_CALLBACK(again), NULL);
     g_signal_connect(console.web, "web-process-terminated", G_CALLBACK(ended), NULL);
     gtk_container_add(GTK_CONTAINER(console.window), GTK_WIDGET(console.web));
+
+    GSettings *settings = desktop();
+    look(settings);
+    if (settings) g_signal_connect(settings, "changed::color-scheme", G_CALLBACK(look), NULL);
+    g_signal_connect_swapped(gtk_settings_get_default(), "notify::gtk-theme-name", G_CALLBACK(look), settings);
     gtk_widget_show_all(GTK_WIDGET(console.window));
     start();
 }

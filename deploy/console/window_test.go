@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -55,10 +56,25 @@ func ask(home, path string, out any) error {
 	return json.Unmarshal(body, out)
 }
 
+// gone is a program that runs in home already, as the next one hears, and that
+// nobody answers for by the time a window asks for its page.
+func gone(t *testing.T, home string) {
+	t.Helper()
+	require.NoError(t, os.Mkdir(home, 0o700))
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		_ = http.Serve(ln, http.HandlerFunc(func(http.ResponseWriter, *http.Request) { _ = ln.Close() }))
+	}()
+	require.NoError(t, os.WriteFile(filepath.Join(home, "running.url"), []byte("http://"+ln.Addr().String()+"/#t=gone"), 0o600))
+}
+
 // A person opens the pass they were sent: the application comes with that
-// fleet. Another pass, opened while the window stands, goes to that window. Its
-// program dies in its first seconds, and is run again, though not at once. When
-// the window is gone its program leaves by itself.
+// fleet, though its first program is gone before the window has a page. Another
+// pass, opened while the window stands, goes to that window. Its program dies in
+// its first seconds, and is run again, though not at once. When the window is
+// gone its program leaves by itself.
 func TestWindow(t *testing.T) {
 	app, home := os.Getenv("VG_APP"), filepath.Join(t.TempDir(), "home")
 	require.NotEmpty(t, app, "VG_APP names the application")
@@ -78,7 +94,7 @@ func TestWindow(t *testing.T) {
 	}
 	soon := func(is func() bool, what string) {
 		t.Helper()
-		require.Eventually(t, is, 30*time.Second, 100*time.Millisecond, what)
+		require.Eventually(t, is, time.Minute, 100*time.Millisecond, what)
 	}
 	fleet := func() bool {
 		var shown struct{ Pass bool }
@@ -91,6 +107,7 @@ func TestWindow(t *testing.T) {
 		}
 	}
 
+	gone(t, home)
 	started := time.Now()
 	runs(t, app, home, pass(11))
 	soon(fleet, "the pass it was opened with is open")
@@ -108,7 +125,7 @@ func TestWindow(t *testing.T) {
 		again := programOf(home)
 		return again != 0 && again != program && fleet()
 	}, "the program is run again")
-	require.Greater(t, time.Since(started), 10*time.Second, "one that dies at once is not run over and over")
+	require.Greater(t, time.Since(started), 20*time.Second, "one that dies at once is not run over and over")
 	program = programOf(home)
 
 	closes(t, window)
