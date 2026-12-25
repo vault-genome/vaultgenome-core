@@ -88,5 +88,12 @@ mkdir "$work/image"
 ditto "$app" "$work/image/Vault Genome.app"
 ln -s /Applications "$work/image/Applications"
 rm -f "$image"
-hdiutil create -quiet -volname "Vault Genome" -srcfolder "$work/image" -format ULMO "$image"
+# For a moment the image is a volume of this Mac, and the system may be looking
+# through it just when it is to be put away: "Resource busy". It is made anew.
+for left in 4 3 2 1 0; do
+  hdiutil create -volname "Vault Genome" -srcfolder "$work/image" -format ULMO "$image" > "$work/said" 2>&1 && break
+  cat "$work/said" >&2
+  [ "$left" -gt 0 ] || exit 1
+  sleep 5
+done
 echo "$image"

@@ -1,6 +1,6 @@
 #!/bin/bash
-# Breaks the window in one way after another, and has the window's own test catch each (deploy/console/window_test.go).
-# Without a break the test passes first. Of the branch trial/console-applications alone: it is not merged.
+# Breaks the window in one way after another, and has the window's own tests catch each (deploy/console/window_test.go,
+# window_page_test.go). Without a break they pass first. Of the branch trial/console-applications alone: it is not merged.
 #
 #   breaks.sh PART OF    each OF-th break, beginning with the PART-th
 cd "$(dirname "$0")/../.." || exit 2
@@ -25,10 +25,11 @@ makes() {
   esac
 }
 
+# watched [TEST]: the application passes that test, or all of them.
 watched() {
   local with=(env)
   [ "$RUNNER_OS" != Linux ] || with=(xvfb-run -a dbus-run-session --)
-  "${with[@]}" go test -count=1 -timeout 6m -tags window -run '^TestWindow$' ./deploy/console
+  "${with[@]}" go test -count=1 -timeout 8m -tags window -run "${1:+^$1\$}" ./deploy/console
 }
 
 # What a test that failed left behind.
@@ -40,8 +41,8 @@ ends() {
   sleep 2
 }
 
-# try NAME OLD NEW: the source with NEW in the place of OLD, which is there once. TRIES is for a break that shows only
-# when two things meet.
+# try NAME OLD NEW: the source with NEW in the place of OLD, which is there once. The test is TEST, or TestWindow. TRIES
+# is for a break that shows only when two things meet.
 try() {
   n=$((n + 1))
   [ $((n % of)) = $((part % of)) ] || return 0
@@ -58,12 +59,12 @@ try() {
   else
     local i caught=""
     for i in $(seq "${TRIES:-1}"); do
-      if ! watched > "$RUNNER_TEMP/watched.log" 2>&1; then caught=yes; fi
+      if ! watched "${TEST:-TestWindow}" > "$RUNNER_TEMP/watched.log" 2>&1; then caught=yes; fi
       ends
       [ -z "$caught" ] || break
     done
     if [ -n "$caught" ]; then
-      echo "caught: $1 (try $i): $(grep -E 'Messages:|Error Trace:|panic:' "$RUNNER_TEMP/watched.log" | sed -E 's/.*(window_test\.go:[0-9]+|Messages:|panic:)/\1/' | tr -s ' \t' ' ' | tr '\n' ' ')"
+      echo "caught: $1 (try $i): $(grep -E 'Messages:|Error Trace:|panic:' "$RUNNER_TEMP/watched.log" | sed -E 's/.*(window_[a-z_]*test\.go:[0-9]+|Messages:|panic:)/\1/' | tr -s ' \t' ' ' | tr '\n' ' ')"
     else
       echo "NOT CAUGHT: $1"
       bad=$((bad + 1))
@@ -92,6 +93,10 @@ case "$RUNNER_OS" in
     try "a pass opened while the window stands is not given" "    activate(app);
     give();" "    activate(app);"
     try "a second start has a window of its own" "G_APPLICATION_HANDLES_OPEN);" "G_APPLICATION_HANDLES_OPEN | G_APPLICATION_NON_UNIQUE);"
+    TEST=TestWindowSaves try "a file is not put where the person said" "webkit_download_set_destination(file, to);" "(void)to;"
+    TEST=TestWindowSaves try "the dialog does not have the file's name" "gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(dialog), named);" "(void)named;"
+    TEST=TestWindowShowsNothingElse try "another address is shown" "console.origin && g_str_has_prefix(to, console.origin))" "console.origin)"
+    TEST=TestWindowShowsNothingElse try "a page that was to give way is taken for lost" "why->domain == WEBKIT_POLICY_ERROR || " ""
     ;;
   macOS)
     try "a page that could not be loaded is left" "        failed = true
@@ -111,6 +116,10 @@ case "$RUNNER_OS" in
     try "a pass is given whether its page is there or not" "guard page != nil, !web.isLoading, !lost, !giving, !passes.isEmpty else" "guard !giving, !passes.isEmpty else"
     try "a pass opened while the window stands is not given" "        passes += urls.filter(\\.isFileURL)
         give()" "        passes += urls.filter(\\.isFileURL)"
+    TEST=TestWindowSaves try "a file is not put where the person said" "            completionHandler(url)" "            completionHandler(url.path.isEmpty ? url : nil)"
+    TEST=TestWindowSaves try "the dialog does not have the file's name" "panel.nameFieldStringValue = suggestedFilename" "panel.nameFieldStringValue = suggestedFilename.isEmpty ? \"\" : \"file\""
+    TEST=TestWindowShowsNothingElse try "another address is shown" 'to?.scheme == "http" && to?.host() == page?.host() && to?.port == page?.port ?' 'to?.scheme == "http" ?'
+    TEST=TestWindowShowsNothingElse try "a page that was to give way is taken for lost" "guard let why = why as? URLError, why.code != .cancelled else" "guard !why.localizedDescription.isEmpty else"
     ;;
   Windows)
     try "a page that could not be loaded is left" "else if (why != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) failed_ = true;" ""
@@ -128,6 +137,12 @@ case "$RUNNER_OS" in
         return TRUE;" "        return TRUE;"
     try "a pass is looked for in the folder of the first start" "given.passes.push_back(whole(all[i]));" "given.passes.push_back(whole(all[i]).empty() ? L\"\" : all[i]);"
     TRIES=4 try "of two opened at once neither waits" "WaitForSingleObject(making, 10'000);" "WaitForSingleObject(making, 0);"
+    TEST=TestWindowSaves try "a file is not put where the person said" "if (there) saving_->put_ResultFilePath(path);" "if (there) saving_->put_Cancel(TRUE);"
+    TEST=TestWindowSaves try "the dialog does not have the file's name" "dialog->SetFileName(PathFindFileNameW(named))" "dialog->SetFileName(L\"\")"
+    TEST=TestWindowShowsNothingElse try "another address is shown" "if (origin_.empty() || std::wstring_view(uri).substr(0, origin_.size()) != origin_) to->put_Cancel(TRUE);" "if (origin_.empty()) to->put_Cancel(TRUE);"
+    TEST=TestWindowShowsNothingElse try "a page that was to give way is taken for lost" "else if (why != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) failed_ = true;" "else failed_ = true;"
+    TEST=TestWindowShowsNothingElse try "another address has a window beside it" "      return to->put_Handled(TRUE);" "      (void)to;
+      return S_OK;"
     ;;
 esac
 echo "$((tried - bad)) of $tried breaks caught (of $n in all; part $part of $of)"

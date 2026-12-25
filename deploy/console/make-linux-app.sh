@@ -48,7 +48,8 @@ done
 mkdir -p "$share/doc/vault-genome"
 cat "$here/../../NOTICE" "$here/../../LICENSE" > "$share/doc/vault-genome/copyright"
 
-# What the window needs of the system is what it was linked with.
+# What the window needs of the system is what it was linked with; and a file is
+# opened by the list of whose it is, which desktop-file-utils keeps.
 mkdir "$root/DEBIAN" "$work/debian"
 echo "Source: vault-genome" > "$work/debian/control"
 needs="$(cd "$work" && dpkg-shlibdeps -O "$root/usr/lib/vault-genome/vault-genome" | sed 's/^shlibs:Depends=//')"
@@ -61,6 +62,7 @@ Homepage: https://github.com/vault-genome/vaultgenome-core
 Section: admin
 Priority: optional
 Depends: $needs
+Recommends: desktop-file-utils
 Description: Console of a Vault Genome fleet
  Shows the fleet as its custodians prove it on this computer, and stops
  everything with one button.

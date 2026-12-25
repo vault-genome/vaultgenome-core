@@ -1,7 +1,7 @@
 # The console's application as a person has it: the package in dist/ is installed
 # as a person of this system installs it, the application is opened and watched
-# from outside (deploy/console/window_test.go), and it is taken off. Of apps.yml,
-# which has its version in VERSION.
+# from outside (the tests of deploy/console with the tag window), and it is taken
+# off. Of apps.yml, which has its version in VERSION.
 
 name: try the application
 description: Installs the package in dist/, opens the application, watches it from outside, and takes it off
@@ -15,7 +15,7 @@ runs:
       run: |
         hdiutil attach -quiet -nobrowse -readonly -mountpoint "$RUNNER_TEMP/image" "dist/Vault-Genome-$VERSION.dmg"
         ditto "$RUNNER_TEMP/image/Vault Genome.app" "/Applications/Vault Genome.app"
-        hdiutil detach -quiet "$RUNNER_TEMP/image"
+        hdiutil detach -quiet -force "$RUNNER_TEMP/image" # whatever of the system looks through it still
         codesign --verify --deep --strict "/Applications/Vault Genome.app"
         echo "VG_APP=/Applications/Vault Genome.app" >> "$GITHUB_ENV"
 
@@ -32,7 +32,7 @@ runs:
       shell: bash
       run: |
         sudo apt-get update -q
-        sudo apt-get install -qy --no-install-recommends xvfb xauth dbus-x11 desktop-file-utils
+        sudo apt-get install -qy --no-install-recommends xvfb xauth dbus-x11 xdotool desktop-file-utils
         sudo apt-get install -qy ./dist/vault-genome_*.deb
         desktop-file-validate /usr/share/applications/com.vaultgenome.console.desktop
         echo "VG_APP=/usr/bin/vault-genome" >> "$GITHUB_ENV"

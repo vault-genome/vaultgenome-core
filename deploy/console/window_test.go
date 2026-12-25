@@ -28,12 +28,13 @@ import (
 	"github.com/vault-genome/vaultgenome-core/test/fleettest"
 )
 
-// Each system's file has: runs, which starts an application of its own with a
-// pass; opens, the commands that open another pass while it stands, by the name
-// that has in the folder they are run in; windowOf and programOf, the one process
-// of the application that runs in home, or 0; engine, what of the system's engine
-// holds the page of a window, any of which may die under it; alive; and closes,
-// which closes a window as a person does.
+// Each system's file has: runs, which starts an application of its own, with a
+// pass or without; opens, the commands that open another pass while it stands, by
+// the name that has in the folder they are run in; saves, a person's answer to the
+// dialog that asks which folder a file goes to; windowOf and programOf, the one
+// process of the application that runs in home, or 0; engine, what of the system's
+// engine holds the page of a window, any of which may die under it; alive; and
+// closes, which closes a window as a person does.
 
 // ask has the program that runs in home answer, as its page has it.
 func ask(home, path string, out any) error {

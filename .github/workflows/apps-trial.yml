@@ -116,17 +116,20 @@ jobs:
     name: breaks of the window on ${{ matrix.system }}, ${{ matrix.part }} of ${{ matrix.of }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
+    continue-on-error: true # what is not caught is read in the log
     strategy:
       fail-fast: false
       matrix:
         include:
           - {system: linux, runner: ubuntu-22.04, part: 1, of: 2, programs: "vgconsole-linux-amd64"}
           - {system: linux, runner: ubuntu-22.04, part: 2, of: 2, programs: "vgconsole-linux-amd64"}
-          - {system: macos, runner: macos-26-intel, part: 1, of: 2, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
-          - {system: macos, runner: macos-26-intel, part: 2, of: 2, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
-          - {system: windows, runner: windows-2025, part: 1, of: 3, programs: "vgconsole-windows-amd64.exe vgconsole-windows-arm64.exe"}
-          - {system: windows, runner: windows-2025, part: 2, of: 3, programs: "vgconsole-windows-amd64.exe vgconsole-windows-arm64.exe"}
-          - {system: windows, runner: windows-2025, part: 3, of: 3, programs: "vgconsole-windows-amd64.exe vgconsole-windows-arm64.exe"}
+          - {system: macos, runner: macos-26-intel, part: 1, of: 3, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
+          - {system: macos, runner: macos-26-intel, part: 2, of: 3, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
+          - {system: macos, runner: macos-26-intel, part: 3, of: 3, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
+          - {system: windows, runner: windows-2025, part: 1, of: 4, programs: "vgconsole-windows-amd64.exe vgconsole-windows-arm64.exe"}
+          - {system: windows, runner: windows-2025, part: 2, of: 4, programs: "vgconsole-windows-amd64.exe vgconsole-windows-arm64.exe"}
+          - {system: windows, runner: windows-2025, part: 3, of: 4, programs: "vgconsole-windows-amd64.exe vgconsole-windows-arm64.exe"}
+          - {system: windows, runner: windows-2025, part: 4, of: 4, programs: "vgconsole-windows-amd64.exe vgconsole-windows-arm64.exe"}
     defaults:
       run:
         shell: bash
@@ -156,7 +159,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -qy --no-install-recommends libwebkit2gtk-4.1-dev xvfb xauth dbus-x11
+          sudo apt-get install -qy --no-install-recommends libwebkit2gtk-4.1-dev xvfb xauth dbus-x11 xdotool
       - name: Break it, one way after another
         run: bash .github/trial/breaks.sh ${{ matrix.part }} ${{ matrix.of }}
 

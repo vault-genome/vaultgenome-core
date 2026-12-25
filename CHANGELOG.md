@@ -1056,7 +1056,8 @@ given release can still open.
   WebKit, around the same `vgconsole`, which does all of the work: a double
   click on a pass opens it there. A page that lost its program, could not be
   loaded, or that the engine died under comes back by itself, and a pass
-  waits for it. One test watches the three from outside (`window_test.go`).
+  waits for it. The same tests watch the three from outside
+  (`window_test.go`, `window_page_test.go`).
 - **The console's applications are made on machines of their systems**
   (`.github/workflows/apps.yml`): built, installed as a person installs
   them, opened, watched and taken off, on every change as the gate's

@@ -6,20 +6,22 @@
 package console
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
 
 // As by a person who clicks once too often.
-func runs(t *testing.T, app, home, pass string) {
+func runs(t *testing.T, app, home string, passes ...string) {
 	t.Helper()
 	for range 2 {
-		cmd := exec.Command(app, "--data-dir", home, pass)
+		cmd := exec.Command(app, append([]string{"--data-dir", home}, passes...)...)
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		require.NoError(t, cmd.Start())
 		go func() { _ = cmd.Wait() }()
@@ -29,6 +31,23 @@ func runs(t *testing.T, app, home, pass string) {
 // By the package's own word that such a file is this application's, and by its
 // name in a terminal.
 func opens(app string) [][]string { return [][]string{{"gio", "open"}, {app}} }
+
+// By the keys a person has for it: the folder is written before the name that
+// stands there, and Return saves.
+func saves(t *testing.T, _ int, folder string) {
+	t.Helper()
+	within, done := context.WithTimeout(context.Background(), time.Minute)
+	defer done()
+	for _, keys := range [][]string{ // one by one, so that they go where the focus is, as a keyboard's do
+		{"search", "--sync", "--onlyvisible", "--name", "^Save$", "windowfocus", "--sync"},
+		{"key", "Home"},
+		{"type", folder + "/"},
+		{"key", "Return"},
+	} {
+		said, err := exec.CommandContext(within, "xdotool", keys...).CombinedOutput()
+		require.NoError(t, err, "%s", said)
+	}
+}
 
 func windowOf(home string) int { return process("vault-genome --data-dir " + home) }
 
