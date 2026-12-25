@@ -7,6 +7,8 @@ package console
 
 import (
 	"os/exec"
+	"regexp"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -33,3 +35,13 @@ func opens(t *testing.T, app, pass string) {
 }
 
 func windowOf(home string) int { return process("Vault Genome --data-dir " + home) }
+
+// The process that holds a page is a child of launchd, which knows whose it is.
+var engine = []func(window int) []int{func(window int) (of []int) {
+	said, _ := exec.Command("/bin/launchctl", "print", "pid/"+strconv.Itoa(window)).Output()
+	for _, m := range regexp.MustCompile(`([1-9]\d*)\s+-\s+com\.apple\.WebKit\.WebContent\.`).FindAllSubmatch(said, -1) {
+		pid, _ := strconv.Atoi(string(m[1]))
+		of = append(of, pid)
+	}
+	return of
+}}

@@ -19,7 +19,7 @@ static struct {
     GSubprocess *program;
     gint64 began;
     char *page, *origin;
-    gboolean ready, failed; // the page is there; it could not be loaded
+    gboolean ready, failed; // the page is there; it could not be loaded, or not be kept
     GQueue passes; // that a person opened, and the page has not been given yet
     gboolean giving;
 } console = {.passes = G_QUEUE_INIT};
@@ -62,7 +62,7 @@ static void start(void) {
     g_data_input_stream_read_line_async(out, G_PRIORITY_DEFAULT, NULL, said, NULL);
 }
 
-// Whether the page is without its program: it is titled Closed then, or could not be loaded at all.
+// Whether the page is lost: it is titled Closed when its program is gone, or it could not be loaded, or not be kept.
 static gboolean lost(void) {
     const char *title = webkit_web_view_get_title(console.web);
     return console.failed || (title && g_str_has_prefix(title, "Closed"));
@@ -70,7 +70,7 @@ static gboolean lost(void) {
 
 static void give(void);
 
-// The program of a page that lost it is run again, though no sooner than ten seconds after it was run last.
+// The program of a page that is lost is run again, though no sooner than ten seconds after it was run last.
 static gboolean again(gpointer unused) {
     (void)unused;
     gint64 since = (g_get_monotonic_time() - console.began) / 1000;
@@ -91,8 +91,8 @@ static void given(GObject *web, GAsyncResult *result, gpointer unused) {
 }
 
 // Gives the page one pass after another. It opens them as it does a file chosen or dropped there, and says itself what is
-// wrong with one. Where it goes to another page with a pass, that page is given the next. While the page is without its
-// program the passes wait.
+// wrong with one. Where it goes to another page with a pass, that page is given the next. While the page is lost the
+// passes wait.
 static void give(void) {
     if (!console.ready || lost() || console.giving || g_queue_is_empty(&console.passes)) return;
     console.giving = TRUE;
@@ -135,8 +135,10 @@ static gboolean fails(WebKitWebView *web, WebKitLoadEvent at, const char *uri, G
     return TRUE;
 }
 
-static void ended(WebKitWebView *web) {
-    if (console.page) webkit_web_view_load_uri(web, console.page);
+// The engine's process that held the page died. While the program is being run there was no page to lose.
+static void ended(void) {
+    console.failed = console.page != NULL;
+    again(NULL);
 }
 
 // Such as the pass of somebody they invited.

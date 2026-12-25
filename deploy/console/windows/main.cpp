@@ -314,7 +314,11 @@ class Console {
     web_->add_ProcessFailed(Callback<ICoreWebView2ProcessFailedEventHandler>([this](ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs* what) -> HRESULT {
       COREWEBVIEW2_PROCESS_FAILED_KIND kind;
       what->get_ProcessFailedKind(&kind);
-      if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED && !page_.empty()) web_->Navigate(page_.c_str());
+      if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED) {
+        failed_ = !page_.empty();  // while the program is being run there was no page to lose
+        giving_ = false;
+        again();
+      }
       if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED) {
         web_.Reset();
         control_.Reset();
@@ -357,7 +361,7 @@ class Console {
 
   // The program.
 
-  /// Whether the page is without its program: it is titled Closed then, or could not be loaded at all.
+  /// Whether the page is lost: it is titled Closed when its program is gone, or it could not be loaded, or not be kept.
   bool lost() {
     wchar_t* title = nullptr;
     const bool closed = SUCCEEDED(web_->get_DocumentTitle(&title)) && std::wstring_view(title).starts_with(L"Closed");
@@ -365,7 +369,7 @@ class Console {
     return failed_ || closed;
   }
 
-  /// The program of a page that lost it is run again, at once or as soon as the pause is over.
+  /// The program of a page that is lost is run again, at once or as soon as the pause is over.
   void again() {
     if (page_.empty()) return;  // it is being run
     if (!lost()) return give();
@@ -445,8 +449,8 @@ class Console {
   // Passes.
 
   /// Gives the page one pass after another. It opens them as it does a file chosen or dropped there, and says itself what
-  /// is wrong with one. Where it goes to another page with a pass, that page is given the next. While the page is without
-  /// its program the passes wait.
+  /// is wrong with one. Where it goes to another page with a pass, that page is given the next. While the page is lost
+  /// the passes wait.
   void give() {
     if (!ready_ || giving_ || passes_.empty() || lost()) return;
     giving_ = true;
@@ -477,7 +481,7 @@ class Console {
   std::wstring page_, origin_;
 
   std::deque<std::wstring> passes_;
-  bool ready_ = false, failed_ = false;  // the page is there; it could not be loaded
+  bool ready_ = false, failed_ = false;  // the page is there; it could not be loaded, or not be kept
   bool giving_ = false;
 };
 

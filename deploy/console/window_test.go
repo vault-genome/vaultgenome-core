@@ -29,8 +29,10 @@ import (
 
 // Each system's file has: runs, which starts an application of its own with a
 // pass; opens, which opens another pass as the system does a file a person
-// opened; window and program, the processes of the application that runs in
-// home, or 0; alive; and closes, which closes a window as a person does.
+// opened; windowOf and programOf, the processes of the application that runs in
+// home, or 0; engine, what of the system's engine holds the page of a window, any
+// of which may die under it; alive; and closes, which closes a window as a person
+// does.
 
 // ask has the program that runs in home answer, as its page has it.
 func ask(home, path string, out any) error {
@@ -72,9 +74,10 @@ func gone(t *testing.T, home string) {
 
 // A person opens the pass they were sent: the application comes with that
 // fleet, though its first program is gone before the window has a page. Another
-// pass, opened while the window stands, goes to that window. Its program dies in
-// its first seconds, and is run again, though not at once. When the window is
-// gone its program leaves by itself.
+// pass, opened while the window stands, goes to that window, and so does one that
+// is opened when the system's engine has died under its page. Its program dies in
+// its first seconds, and is run again, though not at once. When the window is gone
+// its program leaves by itself.
 func TestWindow(t *testing.T) {
 	app, home := os.Getenv("VG_APP"), filepath.Join(t.TempDir(), "home")
 	require.NotEmpty(t, app, "VG_APP names the application")
@@ -118,14 +121,26 @@ func TestWindow(t *testing.T) {
 
 	opens(t, app, pass(21))
 	soon(keeps(`"127.0.0.1:21"`), "the other pass went to the window that stands")
+
+	for i, of := range engine {
+		died := of(window)
+		require.NotEmpty(t, died)
+		for _, pid := range died {
+			kills(pid)
+		}
+		port := 31 + 10*i
+		opens(t, app, pass(port))
+		soon(keeps(fmt.Sprintf(`"127.0.0.1:%d"`, port)), "the page is there again, and takes a pass")
+	}
 	require.Equal(t, window, windowOf(home))
 
+	program = programOf(home)
 	kills(program)
 	soon(func() bool {
 		again := programOf(home)
 		return again != 0 && again != program && fleet()
 	}, "the program is run again")
-	require.Greater(t, time.Since(started), 20*time.Second, "one that dies at once is not run over and over")
+	require.Greater(t, time.Since(started), 30*time.Second, "one that dies at once is not run over and over")
 	program = programOf(home)
 
 	closes(t, window)

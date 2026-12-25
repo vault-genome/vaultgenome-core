@@ -22,7 +22,7 @@ final class Console: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
     /// itself some time after, once nothing that was signed here is on its way. This window never ends it.
     private var held: Pipe?
     private var page: URL?
-    private var failed = false // it could not be loaded
+    private var failed = false // it could not be loaded, or not be kept
     private var began = ContinuousClock.now
     private var title: NSKeyValueObservation?
     /// Passes a person opened, from the menu or in the Finder, that the page has not been given yet.
@@ -100,10 +100,10 @@ final class Console: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
         return [name, given[i + 1]]
     }
 
-    /// Whether the page is without its program: it is titled Closed then, or could not be loaded at all.
+    /// Whether the page is lost: it is titled Closed when its program is gone, or it could not be loaded, or not be kept.
     private var lost: Bool { failed || web.title?.hasPrefix("Closed") == true }
 
-    /// The program of a page that lost it is run again, though no sooner than ten seconds after it was run last.
+    /// The program of a page that is lost is run again, though no sooner than ten seconds after it was run last.
     private func again() {
         guard page != nil else { return } // it is being run
         guard lost else { return give() }
@@ -142,7 +142,7 @@ final class Console: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
 
     /// Gives the page one pass after another. It opens them as it does a file chosen or dropped there, and says itself
     /// what is wrong with one. Where it goes to another page with a pass, that page is given the next. While the page is
-    /// without its program the passes wait.
+    /// lost the passes wait.
     private func give() {
         guard page != nil, !web.isLoading, !lost, !giving, !passes.isEmpty else { return }
         giving = true
@@ -175,8 +175,10 @@ final class Console: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError why: any Error) { fails(why) }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError why: any Error) { fails(why) }
 
+    /// The engine's process that held the page died. While the program is being run there was no page to lose.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        if let page { web.load(URLRequest(url: page)) }
+        failed = page != nil
+        again()
     }
 
     func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo,

@@ -8,6 +8,8 @@ package console
 import (
 	"os"
 	"os/exec"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -29,3 +31,12 @@ func opens(t *testing.T, _, pass string) {
 }
 
 func windowOf(home string) int { return process("vault-genome --data-dir " + home) }
+
+var engine = []func(window int) []int{func(window int) (of []int) {
+	said, _ := exec.Command("pgrep", "-P", strconv.Itoa(window), "-f", "WebKitWebProcess").Output()
+	for _, line := range strings.Fields(string(said)) {
+		pid, _ := strconv.Atoi(line)
+		of = append(of, pid)
+	}
+	return of
+}}

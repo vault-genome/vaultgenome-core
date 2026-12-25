@@ -1054,8 +1054,9 @@ given release can still open.
   Ubuntu a package for each of two processors; for macOS a disk image now.
   Each is a window on the engine the system has, WebView2, WebKitGTK or
   WebKit, around the same `vgconsole`, which does all of the work: a double
-  click on a pass opens it there. One test watches the three from outside
-  (`window_test.go`).
+  click on a pass opens it there. A program that is gone, be it at once or
+  before its page was loaded, is run again, and a pass waits for the page.
+  One test watches the three from outside (`window_test.go`).
 - **The console's applications are made on machines of their systems**
   (`.github/workflows/apps.yml`): built, installed as a person installs
   them, opened, watched and taken off, on every change as the gate's
