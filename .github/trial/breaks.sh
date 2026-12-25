@@ -71,6 +71,7 @@ case "$RUNNER_OS" in
     TEST=TestWindowSaves try "the dialog does not have the file's name" "gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(dialog), named);" "(void)named;"
     TEST=TestWindowShowsNothingElse try "another address is shown" "console.origin && g_str_has_prefix(to, console.origin))" "console.origin)"
     TEST=TestWindowShowsNothingElse try "a load that gives way to another is taken for failed" "g_error_matches(why, WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED)" "!why"
+    TEST=TestWindowShowsNothingElse try "a load that is sent elsewhere is taken for failed" "g_error_matches(why, WEBKIT_POLICY_ERROR, WEBKIT_POLICY_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE)" "!why"
     ;;
   macOS)
     try "a page that could not be loaded is left" "        failed = true
@@ -94,7 +95,8 @@ case "$RUNNER_OS" in
     TEST=TestWindowSaves try "the dialog does not have the file's name" "panel.nameFieldStringValue = suggestedFilename" "panel.nameFieldStringValue = suggestedFilename.isEmpty ? \"\" : \"file\""
     TEST=TestWindowSaves try "a file loses its kind with the name a person gives it" ".map { [\$0] } ?? []" ".map { _ in [] } ?? []"
     TEST=TestWindowShowsNothingElse try "another address is shown" 'to?.scheme == "http" && to?.host() == page?.host() && to?.port == page?.port ?' 'to?.scheme == "http" ?'
-    TEST=TestWindowShowsNothingElse try "a load that gives way to another is taken for failed" "guard let why = why as? URLError, why.code != .cancelled else" "guard !why.localizedDescription.isEmpty else"
+    TEST=TestWindowShowsNothingElse try "a load that gives way to another is taken for failed" "guard let why = why as? URLError, why.code != .cancelled else" "guard why is URLError else"
+    TEST=TestWindowShowsNothingElse try "a load that is sent elsewhere is taken for failed" "guard let why = why as? URLError, why.code != .cancelled else" "guard (why as NSError).code != NSURLErrorCancelled else"
     ;;
   Windows)
     try "a page that could not be loaded is left" "(there ? ready_ : failed_) = true;" "if (there) ready_ = true;"
@@ -116,8 +118,9 @@ case "$RUNNER_OS" in
     TEST=TestWindowSaves try "the dialog does not have the file's name" "dialog->SetFileName(name.c_str())" "dialog->SetFileName(L\"\")"
     TEST=TestWindowSaves try "a file loses its kind with the name a person gives it" "SUCCEEDED(dialog->SetDefaultExtension(kind.empty() ? L\"\" : kind.c_str() + 1)) &&" ""
     TEST=TestWindowShowsNothingElse try "another address is asked, and shown" "asked->put_Response(nothing.Get());" "(void)nothing;"
-    TEST=TestWindowShowsNothingElse try "an address that nobody has is shown" "        to->put_Cancel(TRUE);  // nobody is asked for it" ""
+    TEST=TestWindowShowsNothingElse try "an address that nobody has is shown" "      if (!ours(uri) && !elsewhere(uri)) to->put_Cancel(TRUE);  // nobody is asked for it" ""
     TEST=TestWindowShowsNothingElse try "a load that gives way to another is taken for failed" "if (which != going_) return S_OK;" "(void)which;"
+    TEST=TestWindowShowsNothingElse try "a load that is sent elsewhere is taken for failed" "        going_ = 0;" ""
     TEST=TestWindowShowsNothingElse try "another address has a window beside it" "      return to->put_Handled(TRUE);" "      (void)to;
       return S_OK;"
     ;;

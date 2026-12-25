@@ -40,7 +40,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {system: macos, runner: macos-26-intel, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
+          # Without the test of saving. A save panel, any program's, waits for the system's icons, and what draws them on
+          # macOS 26 dies in Metal at each start on this machine. The package is held to that test on macOS 15, below.
+          - {system: macos, runner: macos-26-intel, without: TestWindowSaves, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
           - {system: windows, runner: windows-2025, programs: "vgconsole-windows-amd64.exe vgconsole-windows-arm64.exe"}
           # A program is linked with the libraries of the system it is made on, and runs there and on later ones.
           - {system: linux-amd64, runner: ubuntu-22.04, programs: "vgconsole-linux-amd64"}
@@ -102,6 +104,8 @@ jobs:
 
       - name: Try it as a person has it
         uses: ./.github/actions/try-app
+        with:
+          without: ${{ matrix.without }}
 
       - name: Keep the package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

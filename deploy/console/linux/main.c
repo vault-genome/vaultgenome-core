@@ -125,11 +125,12 @@ static void loads(WebKitWebView *web, WebKitLoadEvent at) {
     if (console.ready) give();
 }
 
-// Nobody answers where the page is. The engine shows nothing of its own about it. A load that gives way to another has
-// not failed.
+// Nobody answers where the page is. The engine shows nothing of its own about it. A load that gives way to another, or is
+// refused because it was sent elsewhere, has not failed.
 static gboolean fails(WebKitWebView *web, WebKitLoadEvent at, const char *uri, GError *why) {
     (void)web, (void)at, (void)uri;
-    if (g_error_matches(why, WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED)) return TRUE;
+    if (g_error_matches(why, WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED) ||
+        g_error_matches(why, WEBKIT_POLICY_ERROR, WEBKIT_POLICY_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE)) return TRUE;
     console.failed = TRUE;
     again(NULL);
     return TRUE;

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -120,8 +121,10 @@ const ways = [
 	() => made("form", {action: there + "/sent", method: "post"}).submit(),
 ];
 for (let i = 0; i < 20 * ways.length; i++) setTimeout(ways[i %% ways.length], 50 * i);`, other.URL), other.URL+"/away")
+	defer func() { // whatever became of the page
+		mu.Lock()
+		defer mu.Unlock()
+		assert.Empty(t, elsewhere, "nobody came to another address")
+	}()
 	stays(t, asked)
-	mu.Lock()
-	defer mu.Unlock()
-	require.Empty(t, elsewhere, "nobody came to another address")
 }

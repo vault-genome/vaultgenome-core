@@ -1065,11 +1065,11 @@ given release can still open.
   (`.github/workflows/apps.yml`): built, installed as a person installs
   them, opened, watched and taken off, on every change as the gate's
   nineteenth check and again at a release. The same packages are then tried
-  on other machines they are for: Windows on Arm, a later Ubuntu, and at a
-  release a Mac with Apple silicon and an older macOS. The release holds
-  the `vgconsole` inside each to the one it builds itself, and signs, lists
-  and attests the four packages as every other file. The `release-deploy`
-  kit checks them.
+  on other machines they are for: Windows on Arm, a later Ubuntu, an older
+  macOS, and at a release a Mac with Apple silicon. The release holds the
+  `vgconsole` inside each to the one it builds itself, and signs, lists and
+  attests the four packages as every other file. The `release-deploy` kit
+  checks them.
 
 ### Changed
 

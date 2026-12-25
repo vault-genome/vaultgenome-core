@@ -6,6 +6,11 @@
 name: try the application
 description: Installs the package in dist/, opens the application, watches it from outside, and takes it off
 
+inputs:
+  without:
+    description: The test that this machine cannot be asked for
+    default: ""
+
 runs:
   using: composite
   steps:
@@ -39,10 +44,12 @@ runs:
 
     - name: Open it, and watch it from outside
       shell: bash
+      env:
+        WITHOUT: ${{ inputs.without }}
       run: |
         run=()
         [ "$RUNNER_OS" != Linux ] || run=(xvfb-run -a dbus-run-session --)
-        "${run[@]}" go test -count=1 -timeout 10m -tags window ./deploy/console
+        "${run[@]}" go test -count=1 -timeout 10m -tags window ${WITHOUT:+-skip "^$WITHOUT\$"} ./deploy/console
 
     # The person's key and servers are not the application's: they stay.
     - name: Take it off

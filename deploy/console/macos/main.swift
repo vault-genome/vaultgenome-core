@@ -165,7 +165,8 @@ final class Console: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { give() }
 
-    /// Nobody answers where the page is. A load that gives way to another has not failed.
+    /// Nobody answers where the page is. A load that gives way to another, or is refused because it was sent elsewhere,
+    /// has not failed.
     private func fails(_ why: any Error) {
         guard let why = why as? URLError, why.code != .cancelled else { return }
         failed = true

@@ -73,6 +73,13 @@ watches() {
     Windows) powershell -NoProfile -ExecutionPolicy Bypass -File .github/trial/watch.ps1 look ;;
   esac
 }
+# How what draws the system's icons died, as the system itself reports it.
+if [ "$PREPARE" = reports ]; then
+  sw_vers; system_profiler SPDisplaysDataType; icon
+  sudo find "$HOME/Library/Logs/DiagnosticReports" /Library/Logs/DiagnosticReports -name '*icon*' -exec cp {} look/ \;
+  sudo chown -R "$(id -u)" look; ls -la look
+  exit 0
+fi
 [ "$RUNNER_OS" != macOS ] || theirs
 watches &
 watcher=$!

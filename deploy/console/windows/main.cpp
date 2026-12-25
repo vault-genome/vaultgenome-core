@@ -315,13 +315,17 @@ class Console {
     }).Get(), &unused);
     web_->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>([this](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* to) -> HRESULT {
       wchar_t* uri = nullptr;
+      UINT64 which = 0;
       to->get_Uri(&uri);
+      to->get_NavigationId(&which);
       if (ours(uri)) {
         ready_ = false;
-        to->get_NavigationId(&going_);
-      } else if (!elsewhere(uri)) {
-        to->put_Cancel(TRUE);  // nobody is asked for it
+        going_ = which;
+      } else if (which == going_) {  // an address of the program's sends it there: the page that stands stays
+        ready_ = true;
+        going_ = 0;
       }
+      if (!ours(uri) && !elsewhere(uri)) to->put_Cancel(TRUE);  // nobody is asked for it
       CoTaskMemFree(uri);
       return S_OK;
     }).Get(), &unused);
