@@ -60,10 +60,16 @@ static void start(void) {
     g_data_input_stream_read_line_async(out, G_PRIORITY_DEFAULT, NULL, said, NULL);
 }
 
-// A page that lost its program is titled Closed: the program is run again, though not over and over.
-static void titled(void) {
+// A page that lost its program is titled Closed: the program is run again, though no sooner than ten seconds after it was
+// run last.
+static gboolean titled(gpointer unused) {
+    (void)unused;
     const char *title = webkit_web_view_get_title(console.web);
-    if (console.page && title && g_str_has_prefix(title, "Closed") && g_get_monotonic_time() - console.began > 10 * G_USEC_PER_SEC) start();
+    if (!console.page || !title || !g_str_has_prefix(title, "Closed")) return G_SOURCE_REMOVE;
+    gint64 since = (g_get_monotonic_time() - console.began) / 1000;
+    if (since < 10000) g_timeout_add(10000 - since, titled, NULL);
+    else start();
+    return G_SOURCE_REMOVE;
 }
 
 // ---- passes ----

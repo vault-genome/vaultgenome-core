@@ -34,7 +34,8 @@ constexpr wchar_t kClass[] = L"VaultGenome";            // of the window: how a 
 constexpr wchar_t kKey[] = L"Software\\VaultGenome";    // where the window was, in the person's own registry
 constexpr UINT kSaid = WM_APP;                          // the program said its first line
 constexpr UINT kSave = WM_APP + 1;                      // the page gives a person a file
-constexpr ULONGLONG kPause = 10'000;                    // a program that ends at once is not run over and over
+constexpr UINT_PTR kAgain = 1;                          // the timer: the pause is over
+constexpr ULONGLONG kPause = 10'000;                    // from one run of the program to the next, at least
 constexpr COLORREF kPaper[] = {RGB(0xfb, 0xfb, 0xfd), RGB(0x1c, 0x1c, 0x1e)};  // the page's, by day and by night
 
 std::wstring wide(std::string_view s) {
@@ -165,6 +166,10 @@ class Console {
         give();
         return TRUE;
       }
+      case WM_TIMER:
+        KillTimer(w, kAgain);
+        if (web_) titled();
+        return 0;
       case kSaid:
         said(*std::unique_ptr<std::wstring>(reinterpret_cast<std::wstring*>(b)), a);
         return 0;
@@ -297,12 +302,7 @@ class Console {
       return asked->put_State(COREWEBVIEW2_PERMISSION_STATE_DENY);
     }).Get(), &unused);
     web_->add_DocumentTitleChanged(Callback<ICoreWebView2DocumentTitleChangedEventHandler>([this](ICoreWebView2*, IUnknown*) -> HRESULT {
-      wchar_t* title = nullptr;
-      web_->get_DocumentTitle(&title);
-      const bool closed = std::wstring_view(title).starts_with(L"Closed");
-      CoTaskMemFree(title);
-      // A page that lost its program is titled Closed: the program is run again.
-      if (closed && !page_.empty() && GetTickCount64() - began_ > kPause) start();
+      titled();
       return S_OK;
     }).Get(), &unused);
     web_->add_ProcessFailed(Callback<ICoreWebView2ProcessFailedEventHandler>([this](ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs* what) -> HRESULT {
@@ -350,6 +350,17 @@ class Console {
   }
 
   // The program.
+
+  /// A page that lost its program is titled Closed: the program is run again, at once or as soon as the pause is over.
+  void titled() {
+    wchar_t* title = nullptr;
+    if (page_.empty() || FAILED(web_->get_DocumentTitle(&title))) return;
+    const bool closed = std::wstring_view(title).starts_with(L"Closed");
+    CoTaskMemFree(title);
+    const ULONGLONG since = GetTickCount64() - began_;
+    if (closed && since < kPause) SetTimer(window_, kAgain, static_cast<UINT>(kPause - since), nullptr);
+    else if (closed) start();
+  }
 
   /// Runs the program, and shows its page: the first line it says is where that is, or why there is none. One that runs
   /// already is asked by the new one, which says where that one's page is, and leaves.

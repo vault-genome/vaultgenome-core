@@ -22,7 +22,7 @@ final class Console: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
     /// itself some time after, once nothing that was signed here is on its way. This window never ends it.
     private var held: Pipe?
     private var page: URL?
-    private var began = Date.distantPast
+    private var began = ContinuousClock.now
     private var title: NSKeyValueObservation?
     /// Passes a person opened, from the menu or in the Finder, that the page has not been given yet.
     private var passes: [URL] = []
@@ -73,7 +73,7 @@ final class Console: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
     /// Runs the program, and shows its page: the first line it says is where that is, or why there is none. One that
     /// runs already is asked by the new one, which says where that one's page is, and leaves.
     private func start() {
-        began = Date()
+        began = .now
         page = nil
         let program = Process(), input = Pipe(), output = Pipe()
         program.executableURL = Bundle.main.url(forAuxiliaryExecutable: "vgconsole")
@@ -98,9 +98,16 @@ final class Console: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
         return [name, given[i + 1]]
     }
 
-    /// A page that lost its program is titled Closed: the program is run again, though not over and over.
+    /// A page that lost its program is titled Closed: the program is run again, though no sooner than ten seconds after
+    /// it was run last.
     private func titled() {
-        if page != nil, web.title?.hasPrefix("Closed") == true, Date().timeIntervalSince(began) > 10 { start() }
+        guard page != nil, web.title?.hasPrefix("Closed") == true else { return }
+        let left = .seconds(10) - began.duration(to: .now)
+        if left <= .zero { return start() }
+        Task {
+            try? await Task.sleep(for: left)
+            titled()
+        }
     }
 
     private func fail(_ why: String) {

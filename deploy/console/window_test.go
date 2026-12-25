@@ -56,9 +56,9 @@ func ask(home, path string, out any) error {
 }
 
 // A person opens the pass they were sent: the application comes with that
-// fleet. Its program dies, and is run again. Another pass, opened while the
-// window stands, goes to that window. When the window is gone its program
-// leaves by itself.
+// fleet. Another pass, opened while the window stands, goes to that window. Its
+// program dies in its first seconds, and is run again, though not at once. When
+// the window is gone its program leaves by itself.
 func TestWindow(t *testing.T) {
 	app, home := os.Getenv("VG_APP"), filepath.Join(t.TempDir(), "home")
 	require.NotEmpty(t, app, "VG_APP names the application")
@@ -103,12 +103,12 @@ func TestWindow(t *testing.T) {
 	soon(keeps(`"127.0.0.1:21"`), "the other pass went to the window that stands")
 	require.Equal(t, window, windowOf(home))
 
-	time.Sleep(time.Until(started.Add(11 * time.Second))) // one that dies at once is not run over and over
 	kills(program)
 	soon(func() bool {
 		again := programOf(home)
 		return again != 0 && again != program && fleet()
 	}, "the program is run again")
+	require.Greater(t, time.Since(started), 10*time.Second, "one that dies at once is not run over and over")
 	program = programOf(home)
 
 	closes(t, window)

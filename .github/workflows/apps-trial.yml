@@ -11,10 +11,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: apps-trial
-  cancel-in-progress: true
-
 jobs:
   applications:
     uses: ./.github/workflows/apps.yml
