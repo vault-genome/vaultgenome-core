@@ -857,6 +857,7 @@ func TestCopies_WhatCannotBeKept(t *testing.T) {
 
 	// A bundle a run kept is held to its record once: what becomes of the
 	// file after is no reason to take it again in the run.
+	skipAsRoot(t)
 	two, copyTwo = fresh()
 	two.Pass(ctx)
 	must(t, os.Chmod(filepath.Join(copyTwo, rec1.Bundle), 0))

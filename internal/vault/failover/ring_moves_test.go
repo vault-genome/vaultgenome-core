@@ -671,7 +671,7 @@ func TestRing_AClosedDecisionBindsUntilItsLifeRanOut(t *testing.T) {
 	d.pass(d.life())
 	third, err := New(cfg)
 	must(t, err)
-	go func() { _, _ = third.Run(ctx) }()
+	beside(t, func(ctx context.Context) { _, _ = third.Run(ctx) })
 	released := append(kinds(events), audit_event.KindFailoverDecided, audit_event.KindKeyReleaseAuthorized)
 	d.until("custodian 1 to decide again and release", func() bool { return reflect.DeepEqual(kinds(c.audit.Events()), released) })
 	if pr, err = ReadProgress(d.pol, c.audit.Events()); err != nil || pr.Open == nil || pr.Open.Server != 3 || pr.Bound != nil {
@@ -711,7 +711,7 @@ func TestRing_NoMoveWithoutTheAlarm(t *testing.T) {
 	d.goes.Store(2)
 	two, err := New(d.executorConfig(2))
 	must(t, err)
-	go func() { _, _ = two.Run(ctx) }()
+	beside(t, func(ctx context.Context) { _, _ = two.Run(ctx) })
 	d.until("custodian 2's share to be on fleet server 2", func() bool { return d.held(2) == 1 })
 
 	// Started again, custodian 1 sees no alarm: it looks nowhere, and asks
@@ -762,12 +762,12 @@ func TestRing_AShareAskedBackOfAServerThatDoesNotAnswer(t *testing.T) {
 	for i, cfg := range map[int]Config{1: one, 2: d.executorConfig(2)} {
 		ex, err := New(cfg)
 		must(t, err)
-		go func() {
+		beside(t, func(context.Context) {
 			_, err := ex.Run(ctx)
 			if i == 1 {
 				ended <- err
 			}
-		}()
+		})
 	}
 	// The share is asked back, and no answer comes; the look elsewhere goes
 	// on beside it, and finds the turn on server 2 again and again.

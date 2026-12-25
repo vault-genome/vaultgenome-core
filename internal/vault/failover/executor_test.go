@@ -206,6 +206,20 @@ type drill struct {
 	time drillClock
 }
 
+// beside runs what a test has at work beside it — an executor's run, a
+// standby's restore loop — until it ends or the test does. The test waits
+// for its end then: nothing is left writing into a directory the test is
+// taking away.
+func beside(t *testing.T, work func(ctx context.Context)) {
+	t.Helper()
+	ended := make(chan struct{})
+	t.Cleanup(func() { <-ended })
+	go func() {
+		defer close(ended)
+		work(t.Context())
+	}()
+}
+
 func newDrill(t *testing.T, gateVals ...float32) *drill {
 	t.Helper()
 	d := &drill{t: t, state: t.TempDir(), outbox: filepath.Join(t.TempDir(), "outbox"), restores: t.TempDir(), audit: &memAudit{}}
@@ -253,9 +267,7 @@ func newDrill(t *testing.T, gateVals ...float32) *drill {
 	}
 	d.srv = httptest.NewServer(mux)
 	t.Cleanup(d.srv.Close)
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	go rest.Run(ctx)
+	beside(t, rest.Run)
 
 	// The release authority: verifies the standby's TEE, allow-lists it,
 	// and releases under the operator's stop list and the failover policy.

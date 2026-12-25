@@ -545,13 +545,7 @@ func newQuorumOf(t *testing.T, threshold int, gateVals ...float32) *quorum {
 		q.routes.Load().ServeHTTP(w, r)
 	}))
 	t.Cleanup(q.srv.Close)
-	// The standby's restore loop ends with the test, and the test waits
-	// for it: a restore it began is not left writing into a directory the
-	// test is taking away.
-	ctx, cancel := context.WithCancel(context.Background())
-	stopped := make(chan struct{})
-	go func() { rest.Run(ctx); close(stopped) }()
-	t.Cleanup(func() { cancel(); <-stopped })
+	beside(t, rest.Run)
 
 	m := q.standby.Measurement()
 	require := "EQUIVALENT"

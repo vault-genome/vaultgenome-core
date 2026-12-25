@@ -141,9 +141,8 @@ func TestRingDrill_APrimaryLostUnderTheStopIsMovedAfterTheLift(t *testing.T) {
 	timeout := time.Duration(r.pol.Triggers.HeartbeatTimeoutSeconds) * time.Second
 	writeModel(t, r.modelOf(1), "weights trained up to the stop", 1.5, -2)
 	r.stops(ks, revocation.List{Serial: 4, StopAll: true, Reason: "the drill's stop before the alarm"})
-	r.haltedBy(1, 0, sentinel.HaltOperator, 4)
-	chain := r.chainOf(1, 0)
-	stopped := chain[len(chain)-1]
+	r.haltSealed(1, 0, r.haltedBy(1, 0, sentinel.HaltOperator, 4))
+	stopped := r.settled(1, 0)
 	r.tendAll(ks)
 
 	// The primary's machine is lost under the stop: nothing more its

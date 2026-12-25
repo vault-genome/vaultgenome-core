@@ -375,12 +375,10 @@ func (r *ring) watching(i int, state string, done chan<- executorRun) {
 	before := strings.Count(r.custodians[i-1].log.String(), state)
 	ex, err := New(r.executorConfig(i))
 	must(r.t, err)
-	ctx, cancel := context.WithCancel(context.Background())
-	r.t.Cleanup(cancel)
-	go func() {
+	beside(r.t, func(ctx context.Context) {
 		rep, err := ex.Run(ctx)
 		done <- executorRun{i, ex, rep, err}
-	}()
+	})
 	r.watchSays(i, before, state)
 }
 
