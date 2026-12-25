@@ -27,7 +27,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {system: macos, nth: 1, runner: macos-15-intel, prepare: panel, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
+          - {system: windows, nth: 1, runner: windows-2025, prepare: nothing, programs: "vgconsole-windows-amd64.exe vgconsole-windows-arm64.exe"}
+          - {system: macos, nth: 1, runner: macos-15-intel, prepare: nothing, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
+          - {system: linux, nth: 1, runner: ubuntu-22.04, prepare: nothing, programs: "vgconsole-linux-amd64"}
     defaults:
       run:
         shell: bash
