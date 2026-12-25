@@ -86,9 +86,17 @@ func TestLook(t *testing.T) {
 	require.Len(t, ring.Operator.Seed(), ed25519.SeedSize)
 	require.NoError(t, os.WriteFile(filepath.Join(home, "identity.seed"), ring.Operator.Seed(), 0o600))
 	require.NoError(t, os.WriteFile(pass, c.pass("Anna"), 0o600))
+	// Not the test's own output: the program holds it for a while after its
+	// window is gone, and go test waits for whoever does.
+	heard, err := os.Create(filepath.Join(home, "heard.txt"))
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		raw, _ := os.ReadFile(heard.Name())
+		t.Logf("the application said:\n%s", raw[max(0, len(raw)-4096):])
+	})
 	runs := func(args ...string) *exec.Cmd {
 		cmd := exec.Command(app, append([]string{"--data-dir", home}, args...)...)
-		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		cmd.Stdout, cmd.Stderr = heard, heard
 		require.NoError(t, cmd.Start())
 		go func() { _ = cmd.Wait() }()
 		return cmd

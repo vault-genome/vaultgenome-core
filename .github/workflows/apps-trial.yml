@@ -39,7 +39,9 @@ jobs:
       COMMIT: ${{ github.sha }}
     steps:
       - name: Keep the files as they are
-        run: git config --global core.autocrlf false
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -58,7 +60,7 @@ jobs:
           PROGRAMS: ${{ matrix.programs }}
         run: |
           mkdir -p dist look
-          for p in $PROGRAMS; do make "bin/$p"; done
+          for p in $PROGRAMS; do make SHELL=bash "bin/$p"; done
 
       - name: Make and install the application (Windows)
         if: runner.os == 'Windows'
@@ -96,6 +98,9 @@ jobs:
         run: |
           mkdir -p ~/.config/gtk-3.0
           printf '[Settings]\ngtk-theme-name=Yaru\ngtk-icon-theme-name=Yaru\ngtk-font-name=Ubuntu 11\n' > ~/.config/gtk-3.0/settings.ini
+          for f in -apple-system BlinkMacSystemFont "SF Pro Display" "Segoe UI Variable Display" "Segoe UI" system-ui Ubuntu "Helvetica Neue" Arial sans-serif; do
+            echo "letters asked for as $f: $(fc-match -- "$f")"
+          done
           export GSETTINGS_BACKEND=keyfile VG_LOOK="$PWD/look" VG_SHOT="import -window root"
           export VG_NIGHT="gsettings set org.gnome.desktop.interface color-scheme prefer-dark"
           xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session -- \

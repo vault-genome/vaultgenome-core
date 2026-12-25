@@ -130,10 +130,22 @@ static void downloads(WebKitWebContext *context, WebKitDownload *file) {
 // ---- the window ----
 
 // The title bar is of the page's paper, by day and by night. A desktop says which it is in its settings; GTK 3 does not
-// read them, and WebKit asks GTK.
+// read them, and WebKit asks GTK. Which of the two the bar has is told by the theme's own paper: the buttons on it are
+// drawn to be seen on that.
 static void look(GSettings *desktop) {
+    static GtkCssProvider *paper;
     g_autofree char *scheme = desktop ? g_settings_get_string(desktop, "color-scheme") : NULL;
     g_object_set(gtk_settings_get_default(), "gtk-application-prefer-dark-theme", g_strcmp0(scheme, "prefer-dark") == 0, NULL);
+    g_autoptr(GtkStyleContext) theme = gtk_style_context_new();
+    GdkRGBA of = {1, 1, 1, 1};
+    gtk_style_context_lookup_color(theme, "theme_base_color", &of);
+    g_autofree char *style = g_strdup_printf("window, headerbar { background: %s; border: none; box-shadow: none; }",
+                                             of.red + of.green + of.blue < 1.5 ? "#1c1c1e" : "#fbfbfd");
+    if (!paper) {
+        paper = gtk_css_provider_new();
+        gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(paper), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    }
+    gtk_css_provider_load_from_data(paper, style, -1, NULL);
 }
 
 static GSettings *desktop(void) {
@@ -148,9 +160,7 @@ static void activate(GApplication *app) {
     GSettings *settings = desktop();
     look(settings);
     if (settings) g_signal_connect(settings, "changed::color-scheme", G_CALLBACK(look), NULL);
-    g_autoptr(GtkCssProvider) paper = gtk_css_provider_new();
-    gtk_css_provider_load_from_data(paper, "window, headerbar { background: @theme_base_color; border: none; box-shadow: none; }", -1, NULL);
-    gtk_style_context_add_provider_for_screen(gdk_screen_get_default(), GTK_STYLE_PROVIDER(paper), GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+    g_signal_connect_swapped(gtk_settings_get_default(), "notify::gtk-theme-name", G_CALLBACK(look), settings);
 
     console.window = GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(app)));
     gtk_window_set_title(console.window, "Vault Genome");

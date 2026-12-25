@@ -43,9 +43,12 @@ jobs:
       COMMIT: ${{ github.sha }}
     steps:
       # The programs hold the page as the checkout has it, and Git on Windows
-      # would change the ends of its lines.
+      # would change the ends of its lines. The longest names of the records
+      # are longer than it takes unless it is told to.
       - name: Keep the files as they are
-        run: git config --global core.autocrlf false
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
 
       # With the history and the tags: Go writes both into a program.
       - name: Checkout
@@ -67,7 +70,8 @@ jobs:
           PROGRAMS: ${{ matrix.programs }}
         run: |
           mkdir -p dist
-          for p in $PROGRAMS; do make "bin/$p"; done
+          # Windows has bash in its path, and no /bin/bash.
+          for p in $PROGRAMS; do make SHELL=bash "bin/$p"; done
           (cd bin && for p in $PROGRAMS; do sha256sum -b "$p"; done) | tee "dist/programs-${{ matrix.system }}.sha256"
 
       # ---- macOS: a disk image, and the application in Applications ----
