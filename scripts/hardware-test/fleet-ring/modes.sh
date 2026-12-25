@@ -16,6 +16,8 @@
 
 # decided <custodian> <turn>: the custodian decided the move of that turn.
 decided() { said "custodian-$1" sagvd "failover decided" "turn=$2"; }
+# released <custodian> <turn>: it released its share for that move.
+released() { said "custodian-$1" sagvd "this custodian's share released to the standby" "turn=$2"; }
 # closed_under <custodian> <turn> <serial>: it closed its decision of the
 # turn under the operator's stop of that serial.
 closed_under() {
@@ -44,13 +46,6 @@ try:
 except (OSError, ValueError, KeyError, TypeError):
     sys.exit(1)
 PY
-}
-# stop_list <serial> <reason> [-all]: the operator signs it, and every
-# custodian is given it, whole.
-stop_list() {
-  OP="$OP" BIN="$BIN" bash "$KIT/operator.sh" stop "$@"
-  for m in $(holders); do put "$m" "$OP/stop.json" stop.json; done
-  note "the operator's stop list of serial $1 given to every custodian: $2"
 }
 live_servers() {
   for i in $SERVERS; do
@@ -110,8 +105,10 @@ mode_ring() {
     destroy "server-$from"
     if [ "$turn" = 2 ]; then
       for i in $CUSTODIANS; do wait_for 120 "custodian $i to decide the move of turn 2" decided "$i" 2; done
-      stop_list 2 "the operator's stop in the middle of the third move" -all
+      for i in $CUSTODIANS; do wait_for 120 "custodian $i to release its share of turn 2" released "$i" 2; done
+      press stop 2 "the operator's stop in the middle of the third move"
       for i in $CUSTODIANS; do wait_for 120 "custodian $i to close its decision of turn 2 under the stop of serial 2" closed_under "$i" 2 2; done
+      wait_for 60 "the operator's screen to say that everything is stopped" shows stopped "$from"
       for i in $(live_servers); do on "server-$i" server.sh let-gate-go; done
       note "every server's gate is let go: what stood at it goes through, under the stop"
       # Long enough for a restore and its record on the run's machines.
@@ -123,7 +120,7 @@ mode_ring() {
         sleep 1
       done
       note "for $((20 * TEMPO)) s under the stop no custodian recorded the move of turn 2"
-      stop_list 3 "the lift of the operator's stop"
+      press resume 3 "the lift of the operator's stop"
       # A server that restored under the stop is not confirmed, and holds the
       # key until the decision the stop closed ends its life — 15 min by
       # default —, then destroys it; after the lift the trigger is decided
@@ -139,6 +136,7 @@ mode_ring() {
     to="$(moved_by_all "$turn" "$from")"
     echo "$turn $from $to" >> "$EVIDENCE/moves.txt"
     note "the move of turn $turn: from server $from to server $to"
+    on_screen "$to"
     [ "$to" != "$candidate" ] || { note "FAILED: the move went to server $candidate, $worse"; return 1; }
     mend "$how" "$candidate" "$from" "$turn"
     wait_for 180 "every custodian to hold its share of a generation server $to sealed in turn $((turn + 1))" held_by_all "$to" $((turn + 1))
@@ -156,10 +154,10 @@ mode_stale() {
   wait_for 300 "every custodian to record the move of turn 0" moved_by_all 0 "$from"
   to="$(moved_by_all 0 "$from")"
   echo "0 $from $to" >> "$EVIDENCE/moves.txt"
+  on_screen "$to"
   on "server-$candidate" server.sh mend-copies "$(sentinel_of "$from")-p1-t0"
 }
 
-released() { said "custodian-$1" sagvd "this custodian's share released to the standby" "turn=$2"; }
 under_way() { said "custodian-$1" sagvd "the move of the turn is under way: this custodian gives the server it went to its word for the turn after, and waits for it to go on" "turn=$2" "server=$3"; }
 decided_anew() { said "custodian-$1" sagvd "the failover is decided anew within its turn: the turn comes together on another server" "from_server=$2" "to_server=$3"; }
 
@@ -180,6 +178,7 @@ mode_split() {
   wait_for 300 "every custodian to record the move of turn 0" moved_by_all 0 1
   to="$(moved_by_all 0 1)"
   echo "0 1 $to" >> "$EVIDENCE/moves.txt"
+  on_screen "$to"
 }
 
 # --- stranger --------------------------------------------------------------------------------------------------------
@@ -200,6 +199,7 @@ mode_stranger() {
   wait_for 300 "every custodian to record the move of turn 0" moved_by_all 0 1
   to="$(moved_by_all 0 1)"
   echo "0 1 $to" >> "$EVIDENCE/moves.txt"
+  on_screen "$to"
   [ "$to" != "$V" ] || { note "FAILED: the move went to server $V's address, where server $S's machine answers"; return 1; }
   took_no_statement_of "$V" || { note "FAILED: a custodian did not say that it took no statement of server $V"; return 1; }
   note "every custodian took no statement of server $V: what answers at its address is server $S's machine"
@@ -211,24 +211,28 @@ the_model_again() { said server-1 acp-bootstrap "the model starts again: the sen
 nobody_decided() { local m; for m in $SET; do ! said "$m" sagvd "failover decided" || return 1; done; }
 mode_stop() {
   step "6. the operator's stop before an alarm: the model stands; the primary destroyed under it, and nothing moves"
-  stop_list 2 "the operator's stop before an alarm" -all
+  press stop 2 "the operator's stop before an alarm"
   wait_for 60 "server 1's sentinel to halt under the operator's stop" halted 1 0 operator
   wait_for 60 "server 1's hand to stop the model" the_model_stopped
+  wait_for 60 "the operator's screen to say that everything is stopped" shows stopped 1
   destroy server-1
   # Long enough for the move to be made without the stop — the primary
   # held lost, the decision, the restore — on the run's machines.
   stands 0 $((60 * TEMPO))
   nobody_decided || { note "FAILED: a custodian decided a move under the operator's stop"; return 1; }
   note "under the operator's stop, with the primary destroyed, no custodian decided anything for $((60 * TEMPO)) s"
+  shows stopped 1 || { note "FAILED: the operator's screen does not say that everything is stopped"; return 1; }
 }
 mode_lift() {
   step "6. the operator's stop, and its lift: the primary goes on in the same turn, and nothing has moved"
-  stop_list 2 "the operator's stop" -all
+  press stop 2 "the operator's stop"
   wait_for 60 "server 1's sentinel to halt under the operator's stop" halted 1 0 operator
   wait_for 60 "server 1's hand to stop the model" the_model_stopped
-  stop_list 3 "the lift of the operator's stop"
+  wait_for 60 "the operator's screen to say that everything is stopped" shows stopped 1
+  press resume 3 "the lift of the operator's stop"
   wait_for 60 "server 1's sentinel to go on in turn 0" going_on 1 0
   wait_for 60 "server 1's hand to start the model again" the_model_again
+  on_screen 1
   nobody_decided || { note "FAILED: a custodian decided a move under no alarm"; return 1; }
   note "at the lift server 1 went on in turn 0, and no custodian decided anything"
 }
@@ -261,6 +265,7 @@ mode_cut() {
   wait_for 300 "every custodian to record the move of turn 0" moved_by_all 0 1
   to="$(moved_by_all 0 1)"
   echo "0 1 $to" >> "$EVIDENCE/moves.txt"
+  on_screen "$to"
 }
 
 # --- replace ---------------------------------------------------------------------------------------------------------
@@ -295,6 +300,7 @@ mode_replace() {
   wait_for 300 "every machine of the set to record the move of turn 0" moved_by_all 0 1
   to="$(moved_by_all 0 1)"
   echo "0 1 $to" >> "$EVIDENCE/moves.txt"
+  on_screen "$to"
   said reserve-1 sagvd "this custodian's share released to the standby" turn=0 || { note "FAILED: the machine of the reserve released no share of the move"; return 1; }
   note "the machine of the reserve, in place 3, released its share of the move of turn 0"
 }

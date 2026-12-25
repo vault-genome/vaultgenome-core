@@ -48,7 +48,7 @@ const (
 
 // bins holds the binaries TestMain builds once per run.
 var bins struct {
-	sagvd, worker, bootstrap, acpctl, keygen, fakedoor string
+	sagvd, worker, bootstrap, acpctl, keygen, console, fakedoor string
 }
 
 func TestMain(m *testing.M) {
@@ -76,6 +76,7 @@ func buildAndRun(m *testing.M) (int, error) {
 	bins.bootstrap = filepath.Join(dir, "acp-bootstrap")
 	bins.acpctl = filepath.Join(dir, "acpctl")
 	bins.keygen = filepath.Join(dir, "keygen")
+	bins.console = filepath.Join(dir, "vgconsole")
 	bins.fakedoor = filepath.Join(dir, "fakedoor")
 	for _, b := range []struct{ out, dir, pkg string }{
 		{bins.sagvd, root, "./cmd/sagvd"},
@@ -83,6 +84,7 @@ func buildAndRun(m *testing.M) (int, error) {
 		{bins.bootstrap, root, "./cmd/acp-bootstrap"},
 		{bins.acpctl, root, "./cmd/acpctl"},
 		{bins.keygen, root, "./cmd/acp-keygen"},
+		{bins.console, root, "./cmd/vgconsole"},
 		{bins.fakedoor, root, "./test/integration/fakedoor"},
 	} {
 		cmd := exec.Command("go", "build", "-o", b.out, b.pkg)

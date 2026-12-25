@@ -3,14 +3,15 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # The operator of the ring, on the runner's machine, in OP: the keys it
-# signs with, the deployment's transport, the policy, and the stop lists.
-# BIN is where the programs are.
+# signs with, the deployment's transport, the policy, and its console, where
+# it watches the fleet, stops everything and lifts the stop (screen.py). BIN
+# is where the programs are.
 #
 #   operator.sh keys
-#       its stop key (operator-1) and a first list that stops nothing; the
-#       deployment's tree (keygen): the CA a server of the fleet holds the
-#       machines that ask it to, a client's certificate of it, and the
-#       transport's token
+#       its stop key (operator-1) and a first list that stops nothing; its
+#       console's directory, with that key in it; the deployment's tree
+#       (keygen): the CA a server of the fleet holds the machines that ask it
+#       to, a client's certificate of it, and the transport's token
 #   operator.sh policy <reason>
 #       the fleet's servers, the custodians and the reserve as the runner
 #       wrote them, one identity=…,endpoint=…,place=… a line, in
@@ -19,18 +20,22 @@
 #       product's defaults, but the memory a server must have free when the
 #       run takes a candidate's (FLEET_MIN_MEMORY) —, and has `failover
 #       verify` say it stands
-#   operator.sh stop <serial> <reason> [-all]
-#       the stop list of that serial: everything stops (-all), or it lifts
-#       what stood (no -all); the runner carries it to every custodian
+#   operator.sh pass
+#       the pass of the fleet, which the operator opens at its console: where
+#       each machine that keeps the fleet's keys answers a person, as the
+#       runner wrote them, one <signing key ID>=<host>:<port> a line, in
+#       OP/consoles.txt
 set -euo pipefail
 : "${OP:?operator.sh: OP}" "${BIN:?operator.sh: BIN}"
 cd "$OP"
-cmd="${1:?operator.sh: keys, policy or stop}"
+cmd="${1:?operator.sh: keys, policy or pass}"
 
 case "$cmd" in
   keys)
     "$BIN/acpctl" stop keygen -out operator.seed -pub operator.pem
-    "$BIN/acpctl" stop issue -key operator.seed -kid operator-1 -serial 1 -reason "the ring's first list: nothing stops" -out stop.json
+    "$BIN/acpctl" stop issue -key operator.seed -kid operator-1 -serial 1 -reason "the ring's first list: nothing stops" -out stop-1.json
+    mkdir -m 700 console
+    cp operator.seed console/identity.seed && chmod 600 console/identity.seed
     "$BIN/keygen" -out "$OP/tree" -quiet
     mkdir -p transport
     cp tree/acp-compute/tls/client.crt transport/client.crt
@@ -54,11 +59,10 @@ case "$cmd" in
     "$BIN/acpctl" failover verify --in policy.json --pubkey operator.pem --kid operator-1 > policy-verify.txt
     grep -q stands policy-verify.txt
     ;;
-  stop)
-    serial="${2:?the serial}" reason="${3:?the reason}"
-    extra=(); [ "${4:-}" != -all ] || extra=(-all)
-    "$BIN/acpctl" stop issue -key operator.seed -kid operator-1 -serial "$serial" -reason "$reason" ${extra[@]+"${extra[@]}"} -out "stop-$serial.json"
-    cp "stop-$serial.json" stop.json
+  pass)
+    args=(console fleet-pass --policy policy.json --pubkey operator.pem --kid operator-1 --out fleet.vgpass)
+    while IFS= read -r line; do args+=(--at "$line"); done < consoles.txt
+    "$BIN/acpctl" "${args[@]}"
     ;;
   *) echo "operator.sh: no command $cmd" >&2; exit 2 ;;
 esac

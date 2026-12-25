@@ -129,6 +129,10 @@ type custodianHost struct {
 	// pinned as the standby it releases to: what an operator changes on a
 	// custodian's host when the next policy names the next standby.
 	configFor func(name string, standby map[string]string) string
+	// stopList is the file it reads the operator's stop list in: the rig's,
+	// which every machine reads, or one of its own; and console is then
+	// where it answers people's consoles (custodyRig.consoles).
+	stopList, console string
 }
 
 type custodyRig struct {
@@ -155,8 +159,12 @@ type custodyRig struct {
 	// deployment's CA and holds the others to the bundle (peer_ca), as
 	// machines that do not share one loopback do.
 	wordCAs string
-	door    string // the gate command of a standby of this rig
-	destCfg string // the standby's configuration: what it is started with, and started again
+	// consoles says that every machine answers people's consoles (ADR 0046)
+	// and has the operator's stop list in a file of its own, which its
+	// console writes: a list the operator issues reaches it from there alone.
+	consoles bool
+	door     string // the gate command of a standby of this rig
+	destCfg  string // the standby's configuration: what it is started with, and started again
 	// What the standby goes on with after a restore (ADR 0041 under ADR
 	// 0042, decision 11), when the rig has it do so: its own sentinel's
 	// key and (simulated) TEE, as the policy names them, its outbox, its
@@ -417,6 +425,20 @@ func (r *custodyRig) newMachineOn(t *testing.T, i int, kid string, standby map[s
 	allow := writeJSON(t, "allow.json", map[string]any{"version": "drill-policy-v1", "allowed": map[string]any{standby["tee_provider"]: []string{standby["measurement_hex"]}}})
 	c.auditLog = filepath.Join(dir, "xcc-audit.db")
 	c.keysDir, c.listen = filepath.Join(dir, "share-keys"), loopback(t)
+	c.stopList = x.stopList
+	if r.consoles {
+		first, err := os.ReadFile(x.stopList)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.console, c.stopList = loopback(t), filepath.Join(dir, "operator", "stop.json")
+		if err := os.Mkdir(filepath.Dir(c.stopList), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(c.stopList, first, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	// Every machine of a rig is held, when its test ends, to the rule of
 	// every key it destroyed (unnamedShares): the processes of the test are
 	// stopped by then, and the log is where it was.
@@ -437,7 +459,7 @@ func (r *custodyRig) newMachineOn(t *testing.T, i int, kid string, standby map[s
 		keys["audit_signing"].(map[string]any)["kid"] = c.kid + "-audit"
 		xc := map[string]any{
 			"enabled": true, "audit_log_path": c.auditLog,
-			"operator_stop":                   map[string]any{"kid": "operator-1", "public_key_path": x.operatorPEM, "list_path": x.stopList},
+			"operator_stop":                   map[string]any{"kid": "operator-1", "public_key_path": x.operatorPEM, "list_path": c.stopList},
 			"policy_version":                  "drill-policy-v1",
 			"insecure_simulated_destinations": true,
 			"policy_allow_list_path":          allow,
@@ -456,6 +478,9 @@ func (r *custodyRig) newMachineOn(t *testing.T, i int, kid string, standby map[s
 			custody := map[string]any{"keys_dir": c.keysDir, "listen_address": c.listen}
 			if c.redealings != "" {
 				custody["redealings_dir"] = c.redealings
+			}
+			if c.console != "" {
+				custody["console"] = map[string]any{"listen_address": c.console, "dir": filepath.Join(dir, "console")}
 			}
 			if c.wordCAs != "" {
 				custody["tls"] = map[string]any{"enabled": true, "server_cert": filepath.Join(tree, "sagvd", "tls", "server.crt"),

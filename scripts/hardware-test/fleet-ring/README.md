@@ -7,7 +7,10 @@ and the model moving among the servers by itself — the ring
 a turn is destroyed; its sentinel falls silent; each custodian counts the
 silence, chooses a server by its own board, and releases its share there; the
 server assembles the key, restores the model, holds it to its gate, and goes on
-under the custodians' words of the turn after. Nobody acts between moves.
+under the custodians' words of the turn after. Nobody acts between moves. The
+operator watches at their console
+([ADR 0046](../../../docs/adr/0046-a-persons-console-asks-the-fleets-custodians.md)),
+and stops everything there in the modes that have a stop.
 
 Every mode of the kit is a scenario the integration tests also run on the built
 programs (`test/integration/ring_test.go`, `TestLiveRing_*`): the tests hold the
@@ -26,13 +29,21 @@ that `check.sh` reads.
 | custodian 1 | Google europe-west4 | `sagvd failover` under the policy |
 | custodian 2 | AWS us-east-2 | the same |
 | custodian 3 | Azure westeurope | the same |
+| the operator's computer | the one the run is started on | `vgconsole` with the pass of the fleet |
 
 The kit carries no copy and no word: the servers copy each other's chains,
 the custodians copy what they hold records of, and every word goes from a
 custodian to a sentinel. What the kit does is what an operator and an
-adversary do: it makes the machines, signs the operator's policy and stop
-lists, destroys a primary, holds a machine still, takes what a server writes,
-cuts a machine off — and it reads the public records each machine leaves.
+adversary do: it makes the machines, signs the operator's policy, presses
+Stop and Resume at the operator's console, destroys a primary, holds a
+machine still, takes what a server writes, cuts a machine off — and it reads
+the public records each machine leaves.
+
+The operator's console is the program a person has. It asks each custodian at
+the custodian's own listener for people, signs a stop with the operator's key
+and carries it to every one of them. `screen.py` stands in the place of the
+page: it asks the program once a second for what the page would draw, keeps
+that in the record, and presses the button.
 
 ## The modes
 
@@ -59,8 +70,8 @@ while it may (ADR 0045, decision 7; ADR 0044, decision 5). On a workstation
 ## The run
 
 1. The programs are built; their sums go in the record.
-2. The machines are made. The operator makes its stop key and the
-   deployment's transport.
+2. The machines are made. The operator makes its stop key, the first stop
+   list, which stops nothing, and the deployment's transport.
 3. Each server makes its sentinel's key, arms its tripwire on the record
    (ADR 0043) and prints what the policy pins it by
    (`acp-bootstrap identity -fleet`), and a certificate for the address it
@@ -77,12 +88,18 @@ while it may (ADR 0045, decision 7; ADR 0044, decision 5). On a workstation
    verifies a report of the family, and every measurement a server was
    printed at. Each machine builds its registry of verifiers from them, and a
    custodian its allow list (`verifiers.py`).
-5. The servers and the custodians start; the ring starts on server 1.
-6. The mode.
+5. The servers and the custodians start; the operator makes the pass of the
+   fleet (`acpctl console fleet-pass`) and opens it at the console; the ring
+   starts on server 1, and the screen says so.
+6. The mode. The screen is waited for after each move, and after each stop.
 7. The record: the operator's, each machine's public records and logs, the
    custodians' logs once they are stopped (`acpctl audit query`, `audit
    verify`), no bundle and no key; names of whoever ran it written out
-   (`redact-record.py`); the sums. Then `check.sh`.
+   (`redact-record.py`); the sums. Then `check.sh`, which also holds what the
+   operator's screen said to what the machines and the custodians' logs say
+   (`screen.py check`): the server the model was on, every step of each move
+   at its time, the count down to each decision, why a candidate made worse
+   was not ready, and each press on every custodian's log.
 
 ## The record
 
@@ -95,7 +112,7 @@ while it may (ADR 0045, decision 7; ADR 0044, decision 5). On a workstation
 | `certificates.txt` | (on machines) the certificates of the ring's chips every machine held before the ring started, by chip and TCB |
 | `quotas.txt` | (on machines) what the run needed of Compute Engine's quotas, and what was free |
 | `steps.txt` | each step, each wait and how long it took |
-| `operator/` | the policy, what `failover issue` and `verify` said, every identity, every stop list, the bundles of the servers' and of the custodians' certificates (`fleet-cas.pem`, `word-cas.pem`) |
+| `operator/` | the policy, what `failover issue` and `verify` said, every identity, the bundles of the servers' and of the custodians' certificates (`fleet-cas.pem`, `word-cas.pem`), the pass of the fleet (`fleet.vgpass`), every stop list as it was signed (`stop-N.json`: the first before the ring, the others at the console), and what the console said (`screen.jsonl`: a line whenever it said something new, and once a minute; and one for each press) |
 | `server-N/` | its configuration, identity, arming, log; of each chain it keeps the heartbeats, the seal records and the arming; on machines the model's runtime as pip froze it, and what each training said |
 | `custodian-N/` | its configuration, identity, report, log, its audit log as `acpctl audit query` reads it and what `audit verify` says of it |
 | `moves.txt`, `degraded.txt` | each move (turn, from, to), and each candidate whose copy was made to fall behind |
@@ -117,9 +134,10 @@ one zone and no two custodians; in three clouds a place is a region.
 
 Every machine is reached the same way, whatever cloud it stands in: over ssh,
 as the user `vg`, with the run's own key, its host key given it by the run so
-that nothing is trusted on first sight; port 22 is open to the runner's
-address alone, the servers' API (8443) and the custodians' words (8444) to
-the run's machines alone (`clouds.sh`). The run reads each machine through a
+that nothing is trusted on first sight; port 22 and the custodians' listener
+for people (8445) are open to the runner's address alone, the servers' API
+(8443) and the custodians' words (8444) to the run's machines alone
+(`clouds.sh`). The run reads each machine through a
 mirror of its public records — heartbeats, seal records, the arming, a
 custodian's report, the daemons' logs, the list of the bundles it holds whole
 (`records.sh`) —, refreshed every two seconds; no bundle, share or key is

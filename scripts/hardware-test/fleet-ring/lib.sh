@@ -9,11 +9,12 @@
 # The ring moves the model by itself: each server copies the chains of the
 # others, the custodians choose a server and give their words, the hand of
 # a server runs the model while its sentinel holds them. The kit carries no
-# copy and no word. It makes the machines, signs the operator's policy and
-# stop lists, does to a machine what a mode does — destroys it, holds it
-# still, takes what it writes, cuts it off — and reads the public records
-# each machine leaves: a sentinel's heartbeat and its seal records, a
-# custodian's report, the lines of a daemon's log.
+# copy and no word. It makes the machines, signs the operator's policy, has
+# the operator watch the ring and stop it at their console (vgconsole), does
+# to a machine what a mode does — destroys it, holds it still, takes what it
+# writes, cuts it off — and reads the public records each machine leaves: a
+# sentinel's heartbeat and its seal records, a custodian's report, the lines
+# of a daemon's log.
 #
 # The caller sets W (the run's directory), KIT (this directory), BIN (the
 # programs the run is made of), OP (the operator's directory), EVIDENCE
@@ -89,8 +90,11 @@ at() { echo "$W/$1/$2"; }
 LEADS='import os, sys; os.setpgid(0, 0); os.execvp(sys.argv[1], sys.argv[1:])'
 # start <machine> <daemon> <command> [args...]: the daemon, in the machine's
 # environment and home: its log (stderr) in live/<daemon>.log, what it prints
-# (stdout) in live/<daemon>.out.
-start() {
+# (stdout) in live/<daemon>.out. start_here, alive_here and stop_here are
+# of a machine of this workstation: every one in a dry run, and in every run
+# the operator's.
+start() { start_here "$@"; }
+start_here() {
   local m="$1" d="$2"; shift 2
   mkdir -p "$W/$m/live" "$W/pids"
   # shellcheck source=/dev/null  # each machine's own environment
@@ -118,7 +122,8 @@ destroy() { signal "$1" STOP; touch "$W/$1/destroyed"; note "$1 destroyed: every
 hold() { signal "$1" STOP; note "$1 held still"; }
 let_go() { signal "$1" CONT; note "$1 let go"; }
 # stop_machine <machine>: its daemons end, asked (SIGTERM), and then not.
-stop_machine() {
+stop_machine() { stop_here "$@"; }
+stop_here() {
   local f n=0
   touch "$W/$1/stopped"
   for f in "$W/pids/$1"@*.pid; do [ -f "$f" ] && { kill -TERM -- "-$(cat "$f")" 2>/dev/null || true; }; done
@@ -142,12 +147,57 @@ anchors() {
   python3 "$KIT/anchors.py" "$OP/anchors.json" "${dirs[@]}"
 }
 
+# --- the operator's console -----------------------------------------------------------------------------------------
+#
+# The operator watches the ring as a person does (ADR 0046): at the console,
+# vgconsole, on their own computer, this one, which asks every machine that
+# keeps the fleet's keys, over the network, and is asked by nobody else.
+# Their computer is a machine of the run too, named operator, its home OP.
+# screen.py stands in the place of the page a browser draws: what the console
+# says goes in the record as it says it, and the stops of a mode are its
+# button.
+
+# SCREEN: what the operator's screen said, in the record.
+SCREEN="$EVIDENCE/operator/screen.jsonl"
+# open_console: the operator opens the pass of the fleet at the console, and
+# watches from here on. The caller wrote where each machine answers a person
+# in OP/consoles.txt (operator.sh, pass).
+open_console() {
+  mkdir -p "$EVIDENCE/operator"
+  touch "$OP/env"
+  OP="$OP" BIN="$BIN" bash "$KIT/operator.sh" pass
+  start_here operator vgconsole "$BIN/vgconsole" --data-dir "$OP/console" --no-open "$OP/fleet.vgpass"
+  wait_for 30 "the operator's console to answer on this computer" test -s "$OP/console/running.url"
+  start_here operator screen python3 "$KIT/screen.py" watch "$OP/console" "$SCREEN"
+}
+# close_console: the operator leaves; every stop list signed at the console
+# stays with the operator's files.
+close_console() {
+  stop_here operator
+  python3 "$KIT/screen.py" lists "$OP/console" "$OP"
+}
+# shows <state> [server]: the operator's screen says so now: the fleet in that
+# state, and the model on that server.
+shows() { python3 "$KIT/screen.py" says "$SCREEN" "$@"; }
+# on_screen <server>: the operator's screen comes to say that the model runs
+# there.
+on_screen() { wait_for 60 "the operator's screen to say that the model runs on server $1" shows running "$1"; }
+# press stop|resume <serial> <what for>: the operator presses the button. The
+# console signs the stop of everything, or its lift, and carries it to every
+# machine that keeps the fleet's keys; it is to be the list of that serial.
+press() {
+  note "the operator presses $1 at the console: $3"
+  python3 "$KIT/screen.py" press "$OP/console" "$SCREEN" "$1" || { note "FAILED: the console did not take the operator's $1"; return 1; }
+  note "the console signed the stop list, which is to be of serial $2"
+}
+
 # --- waiting --------------------------------------------------------------------------------------------------------
 
 # alive: every daemon of the run runs still, but those of a machine the run
 # stopped, or expects to end by itself. One that ended fails the run at
 # once, with the end of its log.
-alive() {
+alive() { alive_here; }
+alive_here() {
   local f base m d
   for f in "$W"/pids/*.pid; do
     [ -f "$f" ] || continue

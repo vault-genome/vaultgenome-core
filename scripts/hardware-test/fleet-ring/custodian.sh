@@ -9,9 +9,9 @@
 # family: simulated on a workstation, a family of real chips on a machine of
 # the clouds), VG_ADDR (the
 # address the policy names it at, and its certificate), VG_LISTEN (where it
-# answers its word; VG_ADDR when unset), VG_PORTS (its vault, its API, its
-# health — which only the machine itself asks —, and where it answers its
-# word),
+# answers its word and the consoles; VG_ADDR when unset), VG_PORTS (its vault,
+# its API, its health — which only the machine itself asks —, where it answers
+# its word, and where the consoles of the fleet's people),
 # VG_RESERVE (yes when the policy names a reserve: every machine keeps the
 # re-dealings of its set). The operator has put beside it the ring's anchors
 # (anchors.json: anchors.py), the bundle of the fleet's certificates
@@ -46,9 +46,9 @@ registry() { python3 "$KIT_DIR/verifiers.py" "$H/anchors.json" "$H" "$H/verifier
 # for every family is held by its own test (cmd/sagvd/kit_config_test.go),
 # before any machine is paid for.
 config() {
-  local vault api health word
-  read -r vault api health word <<< "$VG_PORTS"
-  WITH="$1" VAULT="$vault" API="$api" HEALTH="$health" WORD="$word" python3 - "$H" <<'PY'
+  local vault api health word console
+  read -r vault api health word console <<< "$VG_PORTS"
+  WITH="$1" VAULT="$vault" API="$api" HEALTH="$health" WORD="$word" CONSOLE="$console" python3 - "$H" <<'PY'
 import json, os, sys
 H, e = sys.argv[1], os.environ
 t, tr = H + "/tree", H + "/transport"
@@ -99,10 +99,13 @@ if family == "simulated":
 if e["WITH"] == "yes":
     xc["key_escrow_path"] = H + "/escrow.sealed"
     # It answers its word over TLS under its own CA, and holds the other
-    # machines to the operator's bundle of theirs.
-    custody = {"keys_dir": H + "/share-keys", "listen_address": e.get("VG_LISTEN", e["VG_ADDR"]) + ":" + e["WORD"],
+    # machines to the operator's bundle of theirs; and the consoles of the
+    # fleet's people, under a certificate it issues itself (ADR 0046).
+    listen = e.get("VG_LISTEN", e["VG_ADDR"]) + ":"
+    custody = {"keys_dir": H + "/share-keys", "listen_address": listen + e["WORD"],
                "tls": {"enabled": True, "server_cert": H + "/word.crt", "server_key": H + "/word.key"},
-               "peer_ca": H + "/word-cas.pem"}
+               "peer_ca": H + "/word-cas.pem",
+               "console": {"listen_address": listen + e["CONSOLE"], "dir": H + "/console"}}
     if e.get("VG_RESERVE") == "yes":
         custody["redealings_dir"] = H + "/re-dealings"
     xc["custody"] = custody
@@ -144,5 +147,6 @@ config yes
 [ "$VG_TEE" = simulated ] || "$VG_BIN/sagvd" seal-keys -config "$H/sagvd.json" > live/seal-keys-2.json
 "$VG_BIN/sagvd" identity -config "$H/sagvd.json" > identity.json
 cp word.crt word-ca.pem
-read -r _ _ _ word <<< "$VG_PORTS"
+read -r _ _ _ word console <<< "$VG_PORTS"
 echo "https://$VG_ADDR:$word" > endpoint.txt
+echo "$VG_ADDR:$console" > console.txt

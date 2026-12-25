@@ -37,7 +37,7 @@ func TestFleetRingKit_ItsCustodiansConfigurationIsTakenForEveryFamily(t *testing
 				cmd := exec.Command("bash", script, "config", with)
 				cmd.Dir = home
 				cmd.Env = append(os.Environ(), "VG_KID=custodian-3", "VG_BIN="+home, "VG_TEE="+family, "VG_ADDR=203.0.113.9",
-					"VG_PORTS=9443 9080 9081 8444", "VG_RESERVE=yes")
+					"VG_PORTS=9443 9080 9081 8444 8445", "VG_RESERVE=yes")
 				out, err := cmd.CombinedOutput()
 				require.NoError(t, err, "%s", out)
 				cfg, err := LoadConfigFile(filepath.Join(home, name))

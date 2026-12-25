@@ -88,7 +88,7 @@ equip() {
   case "$m" in
     server-*) { echo "VG_INDEX='${m#server-}'"; echo "VG_PORTS='8443 8080'"; } > "$W/env.$m" ;;
     foreign) { echo "VG_INDEX='$V'"; echo "VG_PORTS='8443 8080'"; } > "$W/env.$m" ;;
-    *) { echo "VG_KID='$m'"; echo "VG_PORTS='9443 9080 9081 8444'"; echo "VG_RESERVE='$RESERVE'"; } > "$W/env.$m" ;;
+    *) { echo "VG_KID='$m'"; echo "VG_PORTS='9443 9080 9081 8444 8445'"; echo "VG_RESERVE='$RESERVE'"; } > "$W/env.$m" ;;
   esac
   { echo "VG_BIN='$BIN_ON'"; echo "VG_TEE='$(family_of "$m")'"; echo "VG_ADDR='$(cat "$W/ip.$m")'"; echo "VG_LISTEN='0.0.0.0'"; } >> "$W/env.$m"
   put "$m" "$W/env.$m" env
@@ -161,16 +161,17 @@ cleanup() {
   # its end in the run's log.
   [ ! -f "$W/mirror.pid" ] || { kill "$(cat "$W/mirror.pid")" 2> /dev/null; wait "$(cat "$W/mirror.pid")" 2> /dev/null; }
   close_channels
+  [ ! -d "$OP/console" ] || close_console
   # A run that ended before its record keeps what the mirror held of each
   # machine — its public records and its daemons' logs, no bundle and no
   # key —, and the operator's public files.
   if [ ! -e "$W/recorded" ]; then
     for m in $MACHINES; do [ ! -d "$W/$m" ] || { mkdir -p "$EVIDENCE/$m"; cp -R "$W/$m/." "$EVIDENCE/$m/"; }; done
     mkdir -p "$EVIDENCE/operator"
-    for f in policy.json policy-issue.txt policy-verify.txt fleet.txt custodians.txt word-cas.pem fleet-cas.pem anchors.json operator.pem; do
+    for f in policy.json policy-issue.txt policy-verify.txt fleet.txt custodians.txt word-cas.pem fleet-cas.pem anchors.json operator.pem fleet.vgpass; do
       [ ! -f "$OP/$f" ] || cp "$OP/$f" "$EVIDENCE/operator/"
     done
-    cp "$OP"/identity-*.json "$OP"/stop*.json "$EVIDENCE/operator/" 2> /dev/null
+    cp "$OP"/identity-*.json "$OP"/stop-*.json "$EVIDENCE/operator/" 2> /dev/null
   fi
   step "8. the machines removed, and every rule"
   if down; then note "nothing of the run is left in the clouds"; else note "FAILED: the clouds list what the run made: $(cat "$EVIDENCE/left-after-the-run.txt")"; RESULT=FAIL; fi
@@ -183,7 +184,7 @@ cleanup() {
 trap cleanup EXIT
 
 # --- 1. the programs ------------------------------------------------------------------------------------------------
-step "1. the programs, built from $(git -C "$ROOT" rev-parse --short HEAD): linux/amd64 for the machines, and this machine's acpctl and keygen for the operator"
+step "1. the programs, built from $(git -C "$ROOT" rev-parse --short HEAD): linux/amd64 for the machines, and this machine's acpctl, keygen and vgconsole for the operator"
 echo "$MODE" > "$EVIDENCE/mode.txt"; echo "$LAYOUT" > "$EVIDENCE/layout.txt"
 git -C "$ROOT" rev-parse HEAD > "$EVIDENCE/code-rev.txt"
 git -C "$ROOT" status --porcelain -- cmd internal go.mod go.sum workers/genome scripts/hardware-test/fleet-ring \
@@ -192,7 +193,8 @@ git -C "$ROOT" status --porcelain -- cmd internal go.mod go.sum workers/genome s
 ( cd "$ROOT" && export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=status.showUntrackedFiles GIT_CONFIG_VALUE_0=no
   for p in acp-bootstrap sagvd acpctl; do CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$BUILD/$p" "./cmd/$p"; done
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$BUILD/keygen" ./cmd/acp-keygen
-  go build -trimpath -o "$BIN/acpctl" ./cmd/acpctl && go build -trimpath -o "$BIN/keygen" ./cmd/acp-keygen )
+  for p in acpctl vgconsole; do go build -trimpath -o "$BIN/$p" "./cmd/$p"; done
+  go build -trimpath -o "$BIN/keygen" ./cmd/acp-keygen )
 COPYFILE_DISABLE=1 tar --no-xattrs -czf "$BUILD/worker.tgz" -C "$ROOT/workers/genome" --exclude __pycache__ --exclude .pytest_cache \
   vg_genome requirements.txt requirements-ci.lock requirements-cuda.lock requirements-torch-cpu.lock requirements-torch-cu126.lock examples
 # The AMD chains the machines' reports are signed under: Milan's from the
@@ -202,7 +204,7 @@ COPYFILE_DISABLE=1 tar --no-xattrs -czf "$BUILD/worker.tgz" -C "$ROOT/workers/ge
 cp "$ROOT/scripts/hardware-test/gcp-sev-snp/keybind-evidence/20260913T222343Z/kds-vcek-cert_chain.pem" "$BUILD/amd-milan-cert_chain.pem"
 cp "$ROOT/scripts/hardware-test/aws-sev-snp/evidence/20261029T164825Z/guest/amd-milan-vlek-cert_chain.pem" "$BUILD/amd-milan-vlek-cert_chain.pem"
 cp "$ROOT/internal/shared/tee/testdata/amd/kds-Genoa-cert_chain.pem" "$BUILD/amd-genoa-cert_chain.pem"
-( cd "$BUILD" && shasum -a 256 acp-bootstrap sagvd acpctl keygen worker.tgz amd-*.pem ) > "$EVIDENCE/binaries.sha256"
+( cd "$BUILD" && shasum -a 256 acp-bootstrap sagvd acpctl keygen worker.tgz amd-*.pem host/* ) > "$EVIDENCE/binaries.sha256"
 ( cd "$KIT" && shasum -a 256 -- *.sh *.py ../training-continuity/recipe.sh ../gcp-failover/common.sh ) > "$EVIDENCE/kit.sha256"
 
 # --- 2. the machines ------------------------------------------------------------------------------------------------
@@ -262,7 +264,7 @@ for m in $(holders); do
   put "$m" "$OP/anchors.json" anchors.json
   put "$m" "$OP/fleet-cas.pem" fleet-cas.pem
   put "$m" "$OP/operator.pem" operator.pem
-  put "$m" "$OP/stop.json" stop.json
+  put "$m" "$OP/stop-1.json" stop.json
   for f in client.crt client.key api_token; do put "$m" "$OP/transport/$f" "transport/$f"; done
   on "$m" custodian.sh provision
   get "$m" identity.json "$OP/identity-$m.json"
@@ -286,6 +288,7 @@ for m in custodian-1 custodian-2 custodian-3; do
 done
 [ "$RESERVE" = no ] || echo "identity=$OP/identity-reserve-1.json,endpoint=https://$(cat "$W/ip.reserve-1"):8444,place=$(place_of reserve-1)" >> "$OP/reserve.txt"
 OP="$OP" BIN="$BIN" bash "$KIT/operator.sh" policy "the fleet-ring kit on machines: $MODE, $LAYOUT"
+for m in $(holders); do echo "$m=$(cat "$W/ip.$m"):8445"; done > "$OP/consoles.txt"
 for m in $(holders); do cat "$W/$m-word-ca.pem"; done > "$OP/word-cas.pem"
 anchors all
 for m in $(ring_machines); do
@@ -330,7 +333,9 @@ fi
 for m in $(holders); do
   start "$m" sagvd "$BIN_ON/sagvd" failover -config "$HOME_ON/sagvd.json" -policy "$HOME_ON/policy.json" -poll 1s -report "$HOME_ON/report.json"
 done
+open_console
 wait_for 300 "every custodian to hold its share of a generation server 1 sealed in turn 0" held_by_all 1 0
+on_screen 1
 
 # --- 6. the mode ----------------------------------------------------------------------------------------------------
 # A generation takes some four minutes on a machine (eighty steps of the
@@ -418,9 +423,9 @@ echo "$TEMPO" > "$EVIDENCE/tempo.txt"
 
 # --- 7. the record --------------------------------------------------------------------------------------------------
 step "7. the record: the operator's, each machine's public records and logs; the custodians' logs once they are stopped"
-mkdir -p "$EVIDENCE/operator"
-cp "$OP"/policy.json "$OP"/policy-issue.txt "$OP"/policy-verify.txt "$OP"/fleet.txt "$OP"/custodians.txt "$OP"/identity-*.json "$OP"/stop*.json \
-  "$OP/word-cas.pem" "$OP/fleet-cas.pem" "$OP/anchors.json" "$EVIDENCE/operator/"
+close_console
+cp "$OP"/policy.json "$OP"/policy-issue.txt "$OP"/policy-verify.txt "$OP"/fleet.txt "$OP"/custodians.txt "$OP"/identity-*.json "$OP"/stop-*.json \
+  "$OP/word-cas.pem" "$OP/fleet-cas.pem" "$OP/anchors.json" "$OP/fleet.vgpass" "$EVIDENCE/operator/"
 for m in $(holders); do mkdir -p "$EVIDENCE/$m"; cp "$W/$m/report.json" "$EVIDENCE/$m/" 2> /dev/null || true; done
 for m in $(holders); do stop_machine "$m"; done
 echo "$SET" > "$EVIDENCE/set.txt"

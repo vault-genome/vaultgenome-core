@@ -73,6 +73,9 @@ type ringOptions struct {
 	lag string
 	// still has the model only answer: it writes nothing into its directory.
 	still bool
+	// consoles has every custodian answer the operator's console, which is
+	// then the only way of a stop list to it (custodyRig.consoles).
+	consoles bool
 }
 
 // relay is a TCP relay of a test's in front of an address: the policy
@@ -219,7 +222,7 @@ type ringReport struct {
 func newRingRig(t *testing.T, o ringOptions) *ringRig {
 	t.Helper()
 	x := newXCC(t)
-	r := &ringRig{x: x, still: o.still, machines: &custodyRig{x: x, redealings: o.reserve > 0, wordCAs: filepath.Join(x.dir, "word-cas.pem")}, policy: filepath.Join(x.dir, "ring.json"),
+	r := &ringRig{x: x, still: o.still, machines: &custodyRig{x: x, redealings: o.reserve > 0, consoles: o.consoles, wordCAs: filepath.Join(x.dir, "word-cas.pem")}, policy: filepath.Join(x.dir, "ring.json"),
 		running: map[int]*proc{}, reports: map[int]string{}, relays: map[string]*relay{}}
 	state, rightResp := modelGenomeDir(t, "AADAPwAAAMA=", "AACAPgAAQEA=") // [1.5, -2], [0.25, 3]
 	right := filepath.Join(x.dir, "right.json")
@@ -709,11 +712,15 @@ func (r *ringRig) closedUnder(t *testing.T, turn, serial uint64) {
 }
 
 // standsFor holds that the ring stands in turn for as long as d: no
-// custodian records its move, nor reports the ring in a later turn.
-func (r *ringRig) standsFor(t *testing.T, turn uint64, d time.Duration) {
+// custodian records its move, nor reports the ring in a later turn. What
+// else a test looks at meanwhile, it does in looks.
+func (r *ringRig) standsFor(t *testing.T, turn uint64, d time.Duration, looks ...func()) {
 	t.Helper()
 	for until := time.Now().Add(d); time.Now().Before(until); time.Sleep(500 * time.Millisecond) {
 		r.alive(t)
+		for _, look := range looks {
+			look()
+		}
 		for i := 1; i <= len(r.custodians); i++ {
 			if r.said(i, "the move of the turn is done: the server went on, and the ring is in the turn after", field("turn", turn)) {
 				t.Fatalf("custodian %d recorded the move of turn %d, and the ring was to stand in it", i, turn)
@@ -875,10 +882,12 @@ func TestLiveRing_AStrangerAtAnAddressOfTheList(t *testing.T) {
 }
 
 // ringHeartbeat is what a test reads of a sentinel's heartbeat beside the
-// holders: when it was said, and whether its sentinel halted, and why.
+// holders: when it was said, the operator's stop list the sentinel stands
+// under, and whether it halted, and why.
 type ringHeartbeat struct {
-	At   time.Time `json:"at"`
-	Halt *struct {
+	At         time.Time `json:"at"`
+	StopSerial uint64    `json:"stop_serial"`
+	Halt       *struct {
 		Reason string `json:"reason"`
 	} `json:"halt"`
 }
@@ -1505,53 +1514,85 @@ func TestLiveRing_AModelThatWritesNothingGoesRound(t *testing.T) {
 }
 
 // The operator's stop before an alarm, and its lift (stage 4 of the plan,
-// §7: `stop` and `lift`; ADR 0045, decisions 3 and 4). Under the stop of
-// everything the primary's sentinel halts, its heartbeat saying it is the
-// operator's, and the hand stops the model; at the lift the sentinel goes
-// on, on the same server in the same turn, the hand starts the model
-// again, and no custodian has decided anything. Under a stop again the
-// primary is destroyed: no custodian decides while the stop stands; at its
-// lift the alarm, which stands, is decided and the move is done.
+// §7: `stop` and `lift`; ADR 0045, decisions 3 and 4), at the operator's
+// console, as a person presses them there (ADR 0046): the program signs each
+// list on their computer and brings it to every custodian, whose file of the
+// list nobody else writes. Under the stop of everything the primary's
+// sentinel halts, its heartbeat saying it is the operator's, and the hand
+// stops the model; at the lift the sentinel goes on, on the same server in
+// the same turn, the hand starts the model again, and no custodian has
+// decided anything. Under a stop again the primary is destroyed: no
+// custodian decides while the stop stands; at its lift the alarm, which
+// stands, is decided and the move is done. The screen says what the ring
+// does all the way, and nothing else — but that the primary is not heard,
+// while it is at work, where this machine is too busy for the custodians to
+// have heard it within three quarters of the rig's short lease.
 func TestLiveRing_TheStopBeforeAnAlarmAndItsLift(t *testing.T) {
-	r := newRingRig(t, ringOptions{servers: 4})
+	r := newRingRig(t, ringOptions{servers: 4, consoles: true})
 	r.waitHeld(t, 0, 1)
-	halted := func(serial string) {
+	screen := r.openConsole(t)
+	if s := screen.passes(t, 30*time.Second, "running", "asking", "waiting", "silent"); s.Primary != 1 || s.Last != nil || !s.CanStop {
+		t.Fatalf("the operator's screen before anything happened: %+v", s)
+	}
+	halted := func(serial uint64) {
 		t.Helper()
-		waitFor(t, 30*time.Second, "fleet server 1's sentinel to halt under the operator's stop of serial "+serial, func() bool {
+		waitFor(t, 30*time.Second, fmt.Sprintf("fleet server 1's sentinel to halt under the operator's stop of serial %d", serial), func() bool {
 			r.alive(t)
 			h, ok := ringHeartbeatIn(t, r.outbox(1, 0))
-			return ok && h.Halt != nil && h.Halt.Reason == "operator"
+			return ok && h.Halt != nil && h.Halt.Reason == "operator" && h.StopSerial == serial
 		})
 	}
-	r.x.issueStop(t, "2", "-all", "-reason", "the ring drill's stop before an alarm")
-	halted("2")
+	screen.press(t, true)
+	halted(2)
 	waitFor(t, 30*time.Second, "fleet server 1's hand to stop the model", func() bool {
 		return r.serverSaid(1, "the model stops: each process is asked, and killed after the grace")
 	})
-	r.x.issueStop(t, "3", "-reason", "the ring drill's lift")
+	if s := screen.passes(t, 15*time.Second, "stopped", "running", "stopping"); s.Under != 2 || !s.StopAll {
+		t.Errorf("the screen under the stop of serial 2: %+v", s)
+	}
+	screen.press(t, false)
 	waitFor(t, 30*time.Second, "fleet server 1's sentinel to go on in turn 0, and its hand to start the model again", func() bool {
 		r.alive(t)
 		h, ok := ringHeartbeatIn(t, r.outbox(1, 0))
 		return ok && h.Halt == nil && r.serverSaid(1, "the model starts again: the sentinel goes on, and holds the custodians' words")
 	})
+	if s := screen.passes(t, 15*time.Second, "running", "stopped", "resuming", "silent"); s.Primary != 1 || s.StopAll || s.Last != nil {
+		t.Errorf("the screen after the lift: %+v", s)
+	}
 	for i := 1; i <= len(r.custodians); i++ {
 		if r.said(i, "failover decided") {
 			t.Fatalf("custodian %d decided a move under no alarm\n%s", i, r.running[i].log.String())
 		}
 	}
-	r.x.issueStop(t, "4", "-all", "-reason", "the ring drill's stop, and the primary lost under it")
-	halted("4")
+	screen.press(t, true)
+	halted(4)
+	screen.passes(t, 15*time.Second, "stopped", "running", "stopping")
 	r.destroyed(t, 1)
-	r.standsFor(t, 0, 20*time.Second)
+	r.standsFor(t, 0, 20*time.Second, func() {
+		if s := screen.look(t); s.State != "stopped" {
+			t.Fatalf("under the stop, its primary lost, the screen says %q; it went through: %s", s.State, strings.Join(screen.said, ", "))
+		}
+	})
 	for i := 1; i <= len(r.custodians); i++ {
 		if r.said(i, "failover decided") {
 			t.Fatalf("custodian %d decided a move while the operator's stop stood\n%s", i, r.running[i].log.String())
 		}
 	}
-	r.x.issueStop(t, "5", "-reason", "the ring drill's lift, the primary lost")
+	screen.press(t, false)
 	to := r.moved(t, 0, 1, 3*time.Minute)
 	if to == 1 {
 		t.Fatal("the move of turn 0 went to fleet server 1, its own primary")
 	}
-	t.Logf("the stop halted fleet server 1 and its model, the lift let them go on in turn 0 with nothing moved; under the stop again the primary was lost and nothing moved, and at the lift the move went to fleet server %d", to)
+	if s := screen.passes(t, 30*time.Second, "running", "resuming", "silent", "moving"); s.Primary != to || s.Last == nil || s.Last.From != 1 || s.Last.To != to || s.Last.Running == 0 {
+		t.Errorf("the screen once the move to fleet server %d is done: %+v, its last move %+v", to, s, s.Last)
+	}
+	// Each custodian has the operator's lists on its log as a person brought
+	// them, in their order.
+	want := []string{"stop_set 2 operator-1", "stop_lifted 3 operator-1", "stop_set 4 operator-1", "stop_lifted 5 operator-1"}
+	for i, c := range r.custodians {
+		if got := c.pressed(t); !slices.Equal(got, want) {
+			t.Errorf("custodian %d has on its log %q; at the console the operator pressed %q", i+1, got, want)
+		}
+	}
+	t.Logf("the stop halted fleet server 1 and its model, the lift let them go on in turn 0 with nothing moved; under the stop again the primary was lost and nothing moved, and at the lift the move went to fleet server %d; the screen said: %s", to, strings.Join(screen.said, ", "))
 }

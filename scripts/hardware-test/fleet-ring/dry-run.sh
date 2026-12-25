@@ -5,7 +5,8 @@
 # The fleet-ring kit's dry run: the ring's machines as process groups of one
 # workstation — five servers of the fleet (acp-bootstrap, the ring's hand in
 # it), three custodians (sagvd failover) —, each in a directory of its own,
-# with a simulated TEE and a tree of files where the model would be. No
+# with a simulated TEE and a tree of files where the model would be; and the
+# operator at their console (vgconsole), which asks the custodians. No
 # hardware and no cloud. The policy is the one a run on machines signs: the
 # rule the stage's page names, by default; words answered over TLS under
 # each custodian's own CA; each sentinel armed on the record.
@@ -134,9 +135,9 @@ git -C "$ROOT" status --porcelain -- cmd internal go.mod go.sum scripts/hardware
 # Go stamps a binary as modified when `git status` prints anything; files
 # the build does not read are left out of that one question.
 ( cd "$ROOT" && export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=status.showUntrackedFiles GIT_CONFIG_VALUE_0=no
-  for p in acp-bootstrap sagvd acpctl; do go build -trimpath -o "$BIN/$p" "./cmd/$p"; done
+  for p in acp-bootstrap sagvd acpctl vgconsole; do go build -trimpath -o "$BIN/$p" "./cmd/$p"; done
   go build -trimpath -o "$BIN/keygen" ./cmd/acp-keygen )
-(cd "$BIN" && shasum -a 256 acp-bootstrap sagvd acpctl keygen) > "$EVIDENCE/binaries.sha256"
+(cd "$BIN" && shasum -a 256 acp-bootstrap sagvd acpctl keygen vgconsole) > "$EVIDENCE/binaries.sha256"
 (cd "$KIT" && shasum -a 256 -- *.sh *.py) > "$EVIDENCE/kit.sha256"
 
 # --- 2. the machines ------------------------------------------------------------------------------------------------
@@ -152,7 +153,7 @@ machine() { # machine <name> VAR=value...
   { echo "VG_BIN=$BIN"; echo VG_TEE=simulated; echo VG_ADDR=127.0.0.1; for kv in "$@"; do echo "${kv%%=*}='${kv#*=}'"; done; } > "$W/$m/env"
 }
 for i in $SERVERS; do machine "server-$i" "VG_INDEX=$i" "VG_PORTS=$(ports 2)"; done
-for m in $(holders); do machine "$m" "VG_KID=$m" "VG_PORTS=$(ports 4)" "VG_RESERVE=$RESERVE"; done
+for m in $(holders); do machine "$m" "VG_KID=$m" "VG_PORTS=$(ports 5)" "VG_RESERVE=$RESERVE"; done
 if [ "$RELAYS" = yes ]; then for m in relay-server-1 relay-custodian-1 relay-custodian-2 relay-custodian-3; do machine "$m" "VG_PORTS=$(ports 1)"; done; fi
 { for i in $SERVERS; do echo "server-$i $(place_of "server-$i")"; done
   for m in $(holders); do echo "$m $(place_of "$m")"; done; } > "$EVIDENCE/machines.txt"
@@ -176,7 +177,7 @@ for m in $(holders); do
   put "$m" "$OP/anchors.json" anchors.json
   put "$m" "$OP/fleet-cas.pem" fleet-cas.pem
   put "$m" "$OP/operator.pem" operator.pem
-  put "$m" "$OP/stop.json" stop.json
+  put "$m" "$OP/stop-1.json" stop.json
   for f in client.crt client.key api_token; do put "$m" "$OP/transport/$f" "transport/$f"; done
   on "$m" custodian.sh provision
   get "$m" identity.json "$OP/identity-$m.json"
@@ -205,6 +206,9 @@ for m in custodian-1 custodian-2 custodian-3; do
 done
 [ "$RESERVE" = no ] || echo "identity=$OP/identity-reserve-1.json,endpoint=$(listed reserve-1),place=$(place_of reserve-1)" >> "$OP/reserve.txt"
 OP="$OP" BIN="$BIN" bash "$KIT/operator.sh" policy "the fleet-ring kit's dry run: $MODE"
+# Where each machine that keeps the fleet's keys answers the operator's
+# console: itself, and no relay in front of it.
+for m in $(holders); do echo "$m=$(cat "$(at "$m" console.txt)")"; done > "$OP/consoles.txt"
 # The ring's anchors, by every machine of it, and each machine's registry
 # built from them.
 anchors all
@@ -233,7 +237,9 @@ done
 for m in $(holders); do
   start "$m" sagvd "$BIN/sagvd" failover -config "$(at "$m" sagvd.json)" -policy "$(at "$m" policy.json)" -poll 1s -report "$(at "$m" report.json)"
 done
+open_console
 wait_for 180 "every custodian to hold its share of a generation server 1 sealed in turn 0" held_by_all 1 0
+on_screen 1
 
 # --- 6. the mode ----------------------------------------------------------------------------------------------------
 # What the modes need of where the machines stand: this workstation's.
@@ -307,9 +313,9 @@ PY
 
 # --- 7. the record --------------------------------------------------------------------------------------------------
 step "7. the record: the operator's, each machine's public records and logs; the custodians' logs once they are stopped"
-mkdir -p "$EVIDENCE/operator"
-cp "$OP"/policy.json "$OP"/policy-issue.txt "$OP"/policy-verify.txt "$OP"/fleet.txt "$OP"/custodians.txt "$OP"/identity-*.json "$OP"/stop*.json \
-  "$OP/word-cas.pem" "$OP/fleet-cas.pem" "$OP/anchors.json" "$EVIDENCE/operator/"
+close_console
+cp "$OP"/policy.json "$OP"/policy-issue.txt "$OP"/policy-verify.txt "$OP"/fleet.txt "$OP"/custodians.txt "$OP"/identity-*.json "$OP"/stop-*.json \
+  "$OP/word-cas.pem" "$OP/fleet-cas.pem" "$OP/anchors.json" "$OP/fleet.vgpass" "$EVIDENCE/operator/"
 # A custodian's report says what it did last, and a custodian that is
 # stopped reports that it stopped: each report is taken while it runs.
 for m in $(holders); do

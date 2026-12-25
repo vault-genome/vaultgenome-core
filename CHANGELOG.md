@@ -982,6 +982,19 @@ given release can still open.
   not while a stop signed there is on its way. The icon is drawn by a
   program of the tree (`deploy/console/icon`), for macOS, Windows and
   Linux.
+- **The kit's operator sits at the console** (ADR 0046;
+  `scripts/hardware-test/fleet-ring`). In every mode the operator now has
+  `vgconsole` on their own computer, with the pass of the run's fleet and
+  the operator's key, and presses Stop and Resume there; each custodian
+  answers it on a listener for people, open to that computer alone, and
+  has the list from nowhere else. `screen.py` asks the program once a
+  second for what its page draws and keeps it in the record
+  (`operator/screen.jsonl`), and `check.sh` holds that to what the machines
+  and the custodians' logs say: the server the model was on, every step of
+  each move at its time, the count down to each decision, why a candidate
+  made worse was not ready, and each press on every custodian's log. The
+  integration drill of a stop before an alarm and its lift presses at the
+  same program (`TestLiveRing_TheStopBeforeAnAlarmAndItsLift`).
 
 ### Changed
 

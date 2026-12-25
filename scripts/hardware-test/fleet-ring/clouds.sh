@@ -10,7 +10,8 @@
 # ssh, as the user vg, with the run's own key, its host key given it by the
 # run (cloud-config) so that nothing is trusted on first sight — on Compute
 # Engine the one its guest agent publishes too, should it make its own —;
-# port 22 open to the runner's address alone. The run reads each machine
+# port 22 open to the runner's address alone, and 8445, where a custodian
+# answers the operator's console. The run reads each machine
 # through a mirror of its public records on the runner's machine —
 # heartbeats, seal records, the arming, a custodian's report, the daemons'
 # logs, the list of the bundles it holds whole —, refreshed every two
@@ -291,7 +292,7 @@ azure_up() {
     log "   $AZ_LOCATION zone $zone makes no $m: $(sed '/^Selecting /d; /^WARNING/d' "$W/up-$m.err" | tr -s '\n ' '  ' | cut -c1-600)"
     return 1
   fi
-  azure_allow "$m" ssh 100 22 "$MYIP/32" || return 1
+  azure_allow "$m" runner 100 "22 8445" "$MYIP/32" || return 1
   # Its time of day in UTC: the minute after MAX_RUN minutes from now.
   at="$(python3 -c 'import datetime as d, sys; print((d.datetime.now(d.timezone.utc) + d.timedelta(minutes=int(sys.argv[1]) + 1)).strftime("%H%M"))' "$MAX_RUN")"
   az vm auto-shutdown -g "$rg" -n "$TAG-$m" --time "$at" -o none 2>> "$W/up-$m.err" || return 1
@@ -311,20 +312,23 @@ azure_allow() {
 azure_drop() { [ -z "$1" ] || az group delete -n "$1" --yes --no-wait -o none 2> /dev/null || true; }
 azure_rgs() { [ ! -f "$W/azure-rgs" ] || cat "$W/azure-rgs"; }
 
-# open <machine>...: what may reach the machines — port 22 from the runner
-# alone; the API of a server (8443) and a custodian's word (8444) from the
-# run's machines alone.
+# open <machine>...: what may reach the machines — port 22, and where a
+# custodian answers the operator's console (8445), from the runner alone; the
+# API of a server (8443) and a custodian's word (8444) from the run's
+# machines alone.
 open() {
-  local m ips=() cidrs
+  local m c port ips=() cidrs
   for m in "$@"; do ips+=("$(cat "$W/ip.$m")/32"); done
   cidrs="$(IFS=,; echo "${ips[*]}")"
   if grep -q '^gcp$' <(for m in "$@"; do cloud_of "$m"; done); then
-    gcloud compute firewall-rules create "$TAG-ssh" --project "$PROJECT" --allow tcp:22 --source-ranges "$MYIP/32" --target-tags "$TAG" -q > /dev/null
+    gcloud compute firewall-rules create "$TAG-runner" --project "$PROJECT" --allow tcp:22,tcp:8445 --source-ranges "$MYIP/32" --target-tags "$TAG" -q > /dev/null
     gcloud compute firewall-rules create "$TAG-ring" --project "$PROJECT" --allow tcp:8443,tcp:8444 --source-ranges "$cidrs" --target-tags "$TAG" -q > /dev/null
   fi
   if [ -s "$W/aws-sg" ]; then
-    aws ec2 authorize-security-group-ingress --region "$AWS_REGION" --group-id "$(cat "$W/aws-sg")" \
-      --ip-permissions "IpProtocol=tcp,FromPort=22,ToPort=22,IpRanges=[{CidrIp=$MYIP/32}]" > /dev/null
+    for port in 22 8445; do
+      aws ec2 authorize-security-group-ingress --region "$AWS_REGION" --group-id "$(cat "$W/aws-sg")" \
+        --ip-permissions "IpProtocol=tcp,FromPort=$port,ToPort=$port,IpRanges=[{CidrIp=$MYIP/32}]" > /dev/null
+    done
     for c in "${ips[@]}"; do
       aws ec2 authorize-security-group-ingress --region "$AWS_REGION" --group-id "$(cat "$W/aws-sg")" \
         --ip-permissions "IpProtocol=tcp,FromPort=8443,ToPort=8444,IpRanges=[{CidrIp=$c}]" > /dev/null
@@ -351,7 +355,7 @@ down() {
       pids+=("$!")
     done
     for p in ${pids[@]+"${pids[@]}"}; do wait "$p" || true; done
-    gcloud compute firewall-rules delete "$TAG-ssh" "$TAG-ring" --project "$PROJECT" --quiet > /dev/null 2>&1 || true
+    gcloud compute firewall-rules delete "$TAG-runner" "$TAG-ring" --project "$PROJECT" --quiet > /dev/null 2>&1 || true
     for z in "$W"/aws-id.*; do
       [ -f "$z" ] || continue
       aws ec2 terminate-instances --region "$AWS_REGION" --instance-ids "$(cat "$z")" > /dev/null 2>&1 || true
@@ -450,9 +454,10 @@ stop_machine() { touch "$W/$1/stopped"; ssh_to "$1" "systemctl stop 'vg-*.servic
 # alive: every daemon of the run runs still, by the mirror's word of the
 # machine's units, but those of a machine the run stopped, destroyed, or
 # expects to end; a daemon started in the last twenty seconds the mirror
-# may not know yet.
+# may not know yet. And the operator's console, on this workstation.
 alive() {
   local u at m d
+  alive_here || return 1
   [ -f "$W/units" ] || return 0
   while read -r u at; do
     m="${u%@*}" d="${u#*@}"

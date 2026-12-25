@@ -14,7 +14,7 @@
 # armed as it printed itself, three custodians, the rule —, which stands;
 # every custodian's log, whole under its own key. Then what the mode said
 # would be done, as the machines' public records and the custodians' logs
-# say it was.
+# say it was; and that the operator's screen said so (screen.py).
 set -uo pipefail
 R="${1:?check.sh <record>}"
 KIT="$(cd "$(dirname "$0")" && pwd)"
@@ -201,6 +201,14 @@ for path in sorted(glob.glob(R + "/custodian-*/report.json")):
         if turn == 2:
             closed = [e["payload"] for e in events if e["kind"] == "FAILOVER_NOT_COMPLETED" and (e["payload"] or {}).get("turn", 0) == 2]
             say(any(c.get("stop_serial") == 2 for c in closed), "%s closed its decision of turn 2 under the operator's stop of serial 2" % who)
+            # The alarm stands all the while, and is on the record once for
+            # each thing it was declined for (ADR 0044, decision 5).
+            declined = [e["payload"] for e in events if e["kind"] == "FAILOVER_DECIDED" and (e["payload"] or {}).get("turn", 0) == 2
+                        and (e["payload"] or {}).get("decision") == "declined"]
+            under = [d for d in declined if d.get("stop_serial") == 2]
+            bound = [d for d in declined if "may be held by fleet server" in (d.get("reason") or "")]
+            say(len(under) == 1 and len(bound) == 1 and len(declined) == 2,
+                "%s declined the alarm of turn 2 once under the stop, and once while the closed decision bound it: %d and %d of %d" % (who, len(under), len(bound), len(declined)))
             say(decided and (decided[-1].get("chosen") or {}).get("server") == to, "%s's last decision of turn 2, after the lift, went to server %d" % (who, to))
 sys.exit(1 if fails else 0)
 PY
@@ -352,6 +360,9 @@ PY
     ;;
   *) bad "no check for the mode $MODE" ;;
 esac
+
+echo "== the operator's screen"
+python3 "$KIT/screen.py" check "$R" || FAILED=1
 
 if [ "$FAILED" = 0 ]; then echo "CHECK: PASS"; else echo "CHECK: FAIL"; fi
 exit "$FAILED"
