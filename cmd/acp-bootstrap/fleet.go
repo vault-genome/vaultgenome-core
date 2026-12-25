@@ -78,6 +78,9 @@ func newFleetSide(cfg Config, policy failover.Policy, signers keys.Resolver, cus
 	if err := isFleetServer(policy, ring.Server, anchors, producer); err != nil {
 		return nil, err
 	}
+	if err := policy.CheckPresented(presentedBy(cfg)...); err != nil {
+		return nil, fmt.Errorf("acp-bootstrap: %w", err)
+	}
 	transport, err := ringTransport(cfg)
 	if err != nil {
 		return nil, err
@@ -419,6 +422,19 @@ func isFleetServer(policy failover.Policy, server uint32, anchors func(tee.Provi
 		return fmt.Errorf("acp-bootstrap: this machine is not fleet server %d as policy serial %d pins it: %w", server, policy.Serial, err)
 	}
 	return nil
+}
+
+// presentedBy are the certificates a fleet server presents: the one it answers
+// under, and the one it comes to the others of its fleet with.
+func presentedBy(cfg Config) []failover.Presented {
+	var out []failover.Presented
+	if t := cfg.HTTP.TLS; t.Enabled {
+		out = append(out, failover.Presented{Setting: "http.tls.server_cert", File: t.ServerCert})
+	}
+	if t := cfg.Genome.Ring.Transport.TLS; t.Enabled {
+		out = append(out, failover.Presented{Setting: "genome.ring.transport.tls.client_cert", File: t.ClientCert})
+	}
+	return out
 }
 
 // ringTransport is how this server asks the other servers of its fleet:

@@ -129,9 +129,9 @@ mkdir -m 700 share-keys
 [ "${VG_RESERVE:-no}" != yes ] || mkdir -m 700 re-dealings
 "$VG_BIN/keygen" -out "$H/tree" -quiet
 # The certificate it answers its word under, made here for the address it
-# answers at; its key stays here. The others hold it to the operator's
-# bundle of the custodians' certificates (word-cas.pem).
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 7 -subj "/CN=$VG_KID" \
+# answers at, to outlive the policy; its key stays here. The others hold it
+# to the operator's bundle of the custodians' certificates (word-cas.pem).
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 45 -subj "/CN=$VG_KID" \
   -addext "subjectAltName=IP:$VG_ADDR" -keyout word.key -out word.crt 2> /dev/null
 chmod 600 word.key
 # What verifies the fleet's reports, by the anchors of the servers the

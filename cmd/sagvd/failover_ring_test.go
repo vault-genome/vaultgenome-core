@@ -182,6 +182,34 @@ func TestFailoverCmd_ACustodianOfTheRingStarts(t *testing.T) {
 	require.Equal(t, sid, out.Sentinel)
 }
 
+// A custodian of the ring starts under no policy that outlives a certificate
+// it presents (ADR 0044, decision 2): the one it answers under, or the one it
+// comes to the fleet's servers with.
+func TestFailoverCmd_ACustodiansCertificateEndsBeforeTheRingsPolicy(t *testing.T) {
+	f := newFailoverFixture(t)
+	f.asCustodianHost(t)
+	path, _ := f.ringPolicy(t, "failover-fleet-mine.json", f.mine(t, 2), func(p *failover.Policy) { p.NotAfter = time.Now().Add(3 * time.Hour).UTC() })
+	cert, key, _ := loopbackCertificate(t, f.dir)
+	plain := f.cfg.CrossCloud
+	for what, edit := range map[string]func(c *CrossCloudConfig){
+		"crosscloud.custody.tls.server_cert " + cert: func(c *CrossCloudConfig) {
+			c.Custody.TLS, c.Custody.PeerCA = TLSConfig{Enabled: true, ServerCert: cert, ServerKey: key}, cert
+		},
+		"crosscloud.transport_tls.client_cert " + cert: func(c *CrossCloudConfig) {
+			c.TransportTLS = TLSClientConfig{Enabled: true, ClientCert: cert, ClientKey: key, CABundle: cert}
+		},
+	} {
+		f.cfg.CrossCloud = plain
+		edit(&f.cfg.CrossCloud)
+		f.write(t, "sagvd.json")
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second) // one that starts runs on
+		code, err := runFailoverCmd(ctx, []string{"-config", f.cfgPath, "-policy", path})
+		cancel()
+		require.Equal(t, failoverExitFailed, code, what)
+		require.ErrorContains(t, err, what+": the certificate of CN=custodian ends at ")
+	}
+}
+
 // The operator's next policy of a ring that goes round is held to this
 // custodian's log before anything else (ADR 0044, decision 2). One that begins
 // a ring anew, or has the ring where this log does not, is refused, with what

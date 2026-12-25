@@ -220,13 +220,30 @@ func (r *failoverRun) over(d failover.DecisionReport, list uint64) func() bool {
 	}
 }
 
+// presentedBy are the certificates a custodian of the ring presents: the one
+// it answers under, and the one it comes to the fleet's servers with.
+func presentedBy(cfg Config) []failover.Presented {
+	var out []failover.Presented
+	if t := cfg.CrossCloud.Custody.TLS; t.Enabled {
+		out = append(out, failover.Presented{Setting: "crosscloud.custody.tls.server_cert", File: t.ServerCert})
+	}
+	if t := cfg.CrossCloud.TransportTLS; t.Enabled {
+		out = append(out, failover.Presented{Setting: "crosscloud.transport_tls.client_cert", File: t.ClientCert})
+	}
+	return out
+}
+
 // ringStands checks, on the audit log as it stands, that the policy may
-// run: it stands, and this host's log does not show it under a policy
+// run: it stands, no certificate this custodian presents ends before it
+// (presentedBy), and this host's log does not show it under a policy
 // newer than this one (failover.ReadProgress). Unlike a policy that names
 // one standby, a ring's is never spent: each turn has its move, and a move
 // under way is gone on with.
 func (r *failoverRun) ringStands() error {
 	if err := r.pol.ActiveAt(r.clock.Now()); err != nil {
+		return err
+	}
+	if err := r.pol.CheckPresented(presentedBy(r.cfg)...); err != nil {
 		return err
 	}
 	xcc, err := openCrossCloudMaterials(r.cfg, r.clock, r.mat.crossCloud)

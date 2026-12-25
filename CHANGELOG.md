@@ -1224,6 +1224,16 @@ given release can still open.
   refused question for a copy, a statement or a holding keep to the same
   three and then one a minute; and a custodian's own word is a line for what
   is new in it, not for every heartbeat it answers.
+- **A fleet's policy outlives no certificate of its machines**
+  (`internal/vault/failover`, `cmd/acp-bootstrap`, `cmd/sagvd`; ADR 0044,
+  decision 2). A machine reads its certificates as it starts, and under a
+  policy it may run to that policy's end. On the day one ends every other
+  machine turns this one away, and machines made ready on one day have
+  certificates that end on one day: the words reach nobody, the lease runs
+  out, and the model stands with no move left to decide. A fleet server and a
+  custodian of a ring now refuse to start under a policy that stands longer
+  than a certificate they present, or an authority's beside it in the file,
+  and name the certificate and both days.
 
 ### Fixed
 

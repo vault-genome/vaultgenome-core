@@ -527,7 +527,7 @@ func fleetPKI(t *testing.T, dir string) (serverCert tls.Certificate, ca *x509.Ce
 	mkCA := func(name string) (*x509.Certificate, *ecdsa.PrivateKey, []byte) {
 		k := newKey()
 		tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: name}, NotBefore: time.Now().Add(-time.Hour),
-			NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
+			NotAfter: time.Now().Add(2 * time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}
 		der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &k.PublicKey, k)
 		if err != nil {
 			t.Fatal(err)
@@ -543,7 +543,7 @@ func fleetPKI(t *testing.T, dir string) (serverCert tls.Certificate, ca *x509.Ce
 	issue := func(serial int64, usage x509.ExtKeyUsage) ([]byte, *ecdsa.PrivateKey) {
 		k := newKey()
 		tmpl := &x509.Certificate{SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: "fleet"}, NotBefore: time.Now().Add(-time.Hour),
-			NotAfter: time.Now().Add(time.Hour), ExtKeyUsage: []x509.ExtKeyUsage{usage}, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
+			NotAfter: time.Now().Add(2 * time.Hour), ExtKeyUsage: []x509.ExtKeyUsage{usage}, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
 			KeyUsage: x509.KeyUsageDigitalSignature}
 		der, err := x509.CreateCertificate(rand.Reader, tmpl, caCert, &k.PublicKey, caKey)
 		if err != nil {
@@ -569,6 +569,30 @@ func fleetPKI(t *testing.T, dir string) (serverCert tls.Certificate, ca *x509.Ce
 	ca.AddCert(caCert)
 	return serverCert, ca, write("client.crt", "CERTIFICATE", cDER), write("client.key", "EC PRIVATE KEY", cKeyDER),
 		write("ca.crt", "CERTIFICATE", caDER), write("other-ca.crt", "CERTIFICATE", otherDER)
+}
+
+// A fleet server starts under no policy that outlives a certificate it
+// presents (ADR 0044, decision 2): the one it answers under, or the one it
+// comes to the others with.
+func TestNewDaemon_ACertificateEndsBeforeTheFleetsPolicy(t *testing.T) {
+	f := newAFleet(t, func(p *failover.Policy) { p.NotAfter = time.Now().Add(3 * time.Hour).UTC() })
+	own, _, clientCert, clientKey, ca, _ := fleetPKI(t, f.dir)
+	serverCert := filepath.Join(f.dir, "server.crt")
+	writeFile(t, serverCert, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: own.Certificate[0]}))
+	for what, edit := range map[string]func(c *Config){
+		"http.tls.server_cert " + serverCert: func(c *Config) {
+			c.HTTP.TLS = TLSServerConfig{Enabled: true, ServerCert: serverCert, ServerKey: clientKey}
+		},
+		"genome.ring.transport.tls.client_cert " + clientCert: func(c *Config) {
+			c.Genome.Ring.Transport.TLS = RingTLSConfig{Enabled: true, ClientCert: clientCert, ClientKey: clientKey, CABundle: ca}
+		},
+	} {
+		c := f.config()
+		edit(&c)
+		if _, err := newDaemon(c, quietLog); err == nil || !strings.Contains(err.Error(), what+": the certificate of CN=fleet ends at ") {
+			t.Errorf("a daemon whose certificate ends before its policy: %v; want %q", err, what)
+		}
+	}
 }
 
 // A fleet server asks the others with the fleet's token, presenting its

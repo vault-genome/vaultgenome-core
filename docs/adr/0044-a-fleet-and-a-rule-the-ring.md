@@ -276,6 +276,17 @@ the policy before is replaced under the next, which names the set in force
 (decision 9). And what a sentinel reported under a policy before it has
 reported (decision 4).
 
+**The certificates the machines present.** A machine reads them as it
+starts, and under a policy it may run to that policy's end. On the day one
+of them ends the other machines turn this one away; and machines made ready
+on one day have certificates that end on one day. Of a fleet whose machines
+all turn each other away no move is left: the custodians' words reach
+nobody, the lease runs out (ADR 0045), and the model stands. So no machine
+starts under a policy that outlives a certificate it presents — its own, or
+an authority's beside it in the file. Whoever brings the policy is told
+then which certificate it is, and both days, and either has another made or
+signs for a shorter time.
+
 ### 3. What a fleet server says of itself
 
 Asked with a fresh number, a fleet server answers with a statement, signed

@@ -151,10 +151,10 @@ provision() {
   # image (one workload descriptor for every server); on a machine of the
   # clouds the machine's own, which signs its reports.
   real || { head -c 32 /dev/urandom > tee.seed && chmod 600 tee.seed; }
-  # Its certificate, made here for the address it answers at; its key
-  # stays here. Every machine that asks it holds it to the operator's
-  # bundle of the fleet's certificates (fleet-cas.pem).
-  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 7 -subj "/CN=server-$VG_INDEX" \
+  # Its certificate, made here for the address it answers at, to outlive
+  # the policy; its key stays here. Every machine that asks it holds it to
+  # the operator's bundle of the fleet's certificates (fleet-cas.pem).
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 45 -subj "/CN=server-$VG_INDEX" \
     -addext "subjectAltName=IP:$VG_ADDR" -keyout server.key -out server.crt 2> /dev/null
   chmod 600 server.key
   "$VG_BIN/acpctl" sentinel keygen --out sentinel.seed --pub sentinel.pem
