@@ -1,4 +1,7 @@
 # shellcheck shell=bash disable=SC2034
+# Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
 # What the scripts of the branch trial/console-applications share: where the window's source is, how it is made and
 # installed, and how what a test left behind is ended. They stand in the repository's own directory.
 case "$RUNNER_OS" in
