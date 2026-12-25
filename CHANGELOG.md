@@ -1048,6 +1048,19 @@ given release can still open.
   one line of generations across the two policies, each custodian spent, by
   the count, a key it took under the policy before, and the ring moved under
   serial 2.
+- **The console is an application on Windows and Linux too** (ADR 0046,
+  decision 7; `deploy/console`). For Windows 10 and 11 an installer, one
+  file for x64 and Arm, that asks for no administrator; for Debian and
+  Ubuntu a package for each of two processors; for macOS a disk image now.
+  Each is a window on the engine the system has, WebView2, WebKitGTK or
+  WebKit, around the same `vgconsole`, which does all of the work: a double
+  click on a pass opens it there. A page that lost its program, could not be
+  loaded, or that the engine died under comes back by itself, and a pass
+  waits for it. A file is saved where the person says; on Windows and macOS,
+  which hide a file's kind at first, a name without one gets it. On Windows
+  the engine's lookups at SmartScreen and its crash dumps, which would go to
+  Microsoft, are off. The same tests watch the three from outside
+  (`window_test.go`, `window_page_test.go`).
 
 ### Changed
 
