@@ -56,8 +56,7 @@ func (r *replacing) said(i int, seq uint64) {
 	r.t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		h, _, err := sentinel.ReadHeartbeat(r.outbox, r.sentinelKey.Public())
-		if err == nil && h.Custody != nil && h.Custody.Holders[i-1].Word >= seq {
+		if heldBySentinel(r.outbox, r.sentinelKey.Public(), i, seq) {
 			return
 		}
 		time.Sleep(5 * time.Millisecond)

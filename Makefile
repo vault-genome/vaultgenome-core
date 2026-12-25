@@ -53,15 +53,13 @@ build: $(BINARIES:%=bin/%)
 .PHONY: build-fips
 build-fips: $(BINARIES:%=bin/%-fips)
 
-# Every build rule below is forced. Make cannot tell when a Go binary is
-# out of date: its packages are spread over cmd/ and internal/, and the
-# directory a rule names changes only when a file is added to it or taken
-# away, not when one is edited. With cmd/<name> as the only prerequisite a
-# binary built once stayed as it was after such an edit, and what reads it
-# read the old code: the command-line reference (`make cli-reference`)
-# was written from a binary that no longer matched its source. `go build`
-# keeps its own account of what changed, so it is run every time and
-# decides.
+# A binary is built every time it is asked for. Its prerequisite is the
+# command's directory, and a directory's time moves only when a file is
+# added to it or taken from it: not when a source file is edited in place,
+# and never for a change under internal/. With that alone make leaves the
+# binary of an earlier tree in bin/ and says there is nothing to be done.
+# The Go tool keeps its own account of what changed and compiles nothing
+# twice, so asking it each time costs little.
 .PHONY: FORCE
 FORCE:
 

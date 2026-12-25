@@ -11,6 +11,27 @@ given release can still open.
 
 ## [Unreleased]
 
+### Security
+
+- Go 1.27.5 and, in the AWS Nitro kit's `vsock-attest` module,
+  `golang.org/x/net` 0.64.0. Four advisories of the standard library,
+  published 2026-12-08, reach the tree's code: GO-2026-7038
+  (CVE-2026-97050, `encoding/json`: errors a decoding does not use can
+  take excessive memory; `receipt.Parse` and `kept.Redealing.Own` decode
+  with it), GO-2026-7049 (CVE-2026-97053, `net/http`: an HTTP/2
+  connection made through an HTTPS proxy is pooled under the target's
+  authority), GO-2026-7051 (CVE-2026-97044, `net/http`: converting a
+  long, invalid Unicode hostname to ASCII can take excessive CPU) and
+  GO-2026-7052 (CVE-2026-97047, `net/http/httputil`: a backend that
+  returns very many trailers can make a `ReverseProxy` spend excessive
+  CPU). `govulncheck` traces the two of `net/http` through the NVIDIA
+  RIM fetcher and the GCE vTPM producer's fetch of an intermediate
+  certificate; nothing outside a test forwards through a
+  `ReverseProxy`. `x/net` carries the last two as well, and the kit
+  requires it through `mdlayher/vsock`.
+  `go.mod`, the seven workflows and the three builder images move
+  together; the next release's binaries are built with it.
+
 ### Added
 
 - **A fleet and a rule; the stop halts the ring: two decisions, proposed**
@@ -1030,6 +1051,35 @@ given release can still open.
 
 ### Changed
 
+- **The rig's sentinel says what it did when a test fails**
+  (`internal/vault/failover`). Its log went nowhere, and a failure that
+  turned on what the sentinel did — a state sealed anew, a word not
+  taken — left nothing to read it by: one test of a replacement failed
+  so once under the race detector on a loaded machine. The log goes to
+  a buffer now, and a test that fails prints it once the sentinel has
+  stopped, as the integration tests print each daemon's output. Tests
+  only.
+- **The keeper's tests' rig waits for what the sentinel holds**
+  (`internal/vault/failover`). The rig had the sentinel seal generation 0
+  at once, and a sentinel deals a custodian's share to its escrow key in
+  the policy until it holds that custodian's word: whenever it sealed
+  before a word came in, the share of generation 0 went to that escrow
+  key, where the tests mean the key of the word. One test of the count
+  failed so under the race detector on GitHub's runner, and tests of the
+  standby and of the words' keys on a loaded machine. The rig's sentinel
+  seals generation 0 once it holds the word of every custodian whose
+  keeper has one when it starts (`CustodyConfig.WordsBeforeFirstSeal`),
+  for every test that does not deal otherwise, and the rig waits for a
+  word by the sentinel's heartbeat, not by the word's file, which the
+  sentinel writes before it holds the word. Tests only.
+- **The integration test of the next policy waits for the state, not for
+  the generation first sealed** (`test/integration`). A sentinel started
+  under the operator's next policy may seal the same state anew for a
+  custodian that destroyed the key the policy named before the sentinel
+  held its word; the test waited for the generation first sealed, which
+  that custodian could never hold. It waits for the state in one sharing
+  now, and holds the sentinel to having said that it sealed anew. Tests
+  only.
 - **What carries a failover out reads the two ends of its move in one
   place** (`internal/vault/failover`, `ends.go`). A watcher, a keeper,
   the reader of a chain and the executor each read the primary's sentinel
@@ -1041,24 +1091,6 @@ given release can still open.
   fleet gives turn by turn (ADR 0044, decision 2) are to be the same two
   values. No behaviour changed, and no test but the one that read the
   copy.
-- **The tests of the keeper's count seal generation 0 on the custodians'
-  words** (`internal/vault/failover`). Their rig had the sentinel seal
-  generation 0 at once, and a sentinel deals a custodian's share to its
-  escrow key in the policy until it holds that custodian's word: whenever
-  it sealed before a word came in, the share of generation 0 went to that
-  escrow key, which the tests of the count hold apart from the keys of the
-  primary's generations. One failed so under the race detector on GitHub's
-  runner. The rig's sentinel seals generation 0 once it holds every
-  custodian's word (`CustodyConfig.WordsBeforeFirstSeal`) now. No
-  assertion changed.
-- **The tests of a key gone seal generation 0 on the custodians' words
-  too** (`internal/vault/failover`, `keeper_key_gone_test.go`). They take
-  away the key a custodian's share of generation 0 was dealt to, a key of
-  its word, and their rig had the same race as the tests of the count:
-  one of the three failed once in a run of the whole package beside the
-  other packages' tests, generation 0 having gone to an escrow key of the
-  policy. The rig's sentinel seals generation 0 once it holds every
-  custodian's word. No assertion changed.
 - **The keepers of one machine hold as one in `failover`, for the host
   and the ring's rig alike** (`internal/vault/failover`, `keepers.go`;
   `cmd/sagvd`). What a machine's keepers hold — of the chain it answers
@@ -1249,6 +1281,44 @@ given release can still open.
 
 ### Fixed
 
+- **`make build` builds what is in the tree.** The rules for the binaries
+  named the command's directory as their only prerequisite, and a
+  directory's time does not move when a source file is edited in place,
+  nor for any change under `internal/`. With a `bin/` left by an earlier
+  build, `make build`, `make build-fips` and `make build-cross` answered
+  that there was nothing to be done and kept the old binaries, and
+  `make cli-reference`, which builds first and then asks each binary for
+  its usage, wrote the reference of the old ones. The rules now ask the
+  Go tool every time; it compiles nothing again that did not change. A
+  fresh checkout — CI, a release — has no `bin/` and was never affected.
+- **A job is counted before it is seen completed.** `sagvd` completed a
+  job in its queue and moved the job's counters after it
+  (`sagvd_jobs_completed_total`, `sagvd_release_decisions_total`,
+  `sagvd_last_success_unix`), in each of the four ways a job ends:
+  released, refused, denied at trust admission, aborted. Whoever polled
+  `GET /v1/jobs/{id}` to the end and then read `/metrics` could find the
+  job finished and not yet counted. The counters now move first. Seen as
+  a test that failed under load, `TestDaemon_ValidationRefusesWhatTheGatePassed`;
+  a test now holds the queue at the moment a job is completed and finds
+  the counters moved and the job still running.
+- **The Azure deployment reads the guest's serial log as bytes**
+  (`deploy/azure/deploy.sh`, `deploy/azure/make-template.sh`,
+  `deploy/azure/azuredeploy.json`). `az vm boot-diagnostics get-boot-log`
+  decodes the log whole and stops on a character the console split
+  between two writers — the guest's and systemd's, each printing `—` or
+  `…` —, and `deploy.sh` read nothing after that: on 0.15.0's first run on
+  Azure a byte 0xe2 at 166271 left it without the guest's record for
+  thirty minutes, with the guest provisioned and running. `deploy.sh`
+  fetches the log by the address `get-boot-log-uris` gives and decodes it
+  with what does not decode replaced; the command the template's outputs
+  give a person reads it the same way.
+- **C63 has its anchor** (`VERIFIABLE-CLAIMS.md`). The custodians' record
+  on hardware was the one claim with no `<a id>` above its heading, and the
+  seven links to it — from the README, `docs/STATUS.md`, `KNOWN_ISSUES.md`,
+  the operator's documents 06 and 07, and two in the register — opened the
+  register at its top. A test of the tree holds every claim to its anchor
+  now, and every link into the register to a place it has
+  (`test/doctrine/claims_test.go`).
 - **The Azure runbooks name the boot PCRs as the daemons take them**
   (`docs/operator/runbooks`, `docs/operator/08_upgrading.md`, ADR 0022,
   ADR 0037). For an image that runs IMA they told an operator who
@@ -1260,7 +1330,6 @@ given release can still open.
   the short form from them, and its first run in three clouds ended at the
   Azure server's configuration; what the kit writes for every family of
   chip now goes through the programs' own tests.
-
 - **A custodian of the ring renews its word beside its work**
   (`internal/vault/failover`, `internal/genome/sharekeys`, `cmd/sagvd`).
   Under a fleet the primary goes on only while its custodians' words
@@ -1279,7 +1348,6 @@ given release can still open.
   that has left its tending — as it does before it decides on a failover
   — renews none. While an act holds the log, the custodian copies the
   chains the log last had it copy: the heartbeats go on coming.
-
 - **The cross-cloud keys are unsealed once, where a command starts**
   (`cmd/sagvd`). Every act on a custodian's audit log — each record of
   its keeper, of its hearing and of its re-dealings, and each reading on
@@ -1298,7 +1366,6 @@ given release can still open.
   the command ends. A key that does not open is known at the start. The
   commands of one act, `sagvd crosscloud restore` and `sagvd crosscloud
   confirm`, unseal theirs for that act and zero them after it.
-
 - **A log that cannot be read is not read as an empty one**
   (`internal/audit/chain`, `internal/vault/failover`, `cmd/sagvd`). The
   persistent audit chain answered a store it could not read with no
@@ -1313,7 +1380,6 @@ given release can still open.
   is, and decides nothing on a log it did not read. A fault of a share is
   recorded even when the log does not say whether it is on it: twice at
   worst, and never not at all.
-
 - **A server holds an idle connection longer than the machines that ask
   it** (`internal/shared/idle`; `cmd/sagvd`, `cmd/acp-bootstrap`,
   `cmd/vgconsole`, `internal/genome/sentinel`,
@@ -1332,7 +1398,6 @@ given release can still open.
   `idle.Asker`, 30 s, or none; net/http's own transport holds one for
   90 s. The doctrine tests hold every server and every transport of the
   product to it.
-
 - **A custodian's word keeps its pace while a round of a re-dealing
   waits** (`cmd/sagvd`, `internal/vault/failover`; ADR 0042, decision 8;
   ADR 0045, decision 2). A custodian took its rounds after a pass of its
@@ -1351,21 +1416,18 @@ given release can still open.
   the ring replaces a custodian while the machine of the reserve is held
   still, the time for an answer longer than the lease; as first built its
   sentinel halted.
-
 - **A release the operator's stop comes at closes a move of the ring**
   (`internal/vault/failover`; ADR 0045, decision 7). A stop that came
   between a custodian's look at the list and its release had the release
   refused, and the refusal was taken for final: the custodian's run
   ended. Under a fleet the decision is now closed as one the stop came
   in the middle of, and the turn is still to be moved.
-
 - **The keeper a custodian's failover holds by reads the log**
   (`cmd/sagvd`). It was made with no log to read, and under a fleet a
   keeper holds its turn to the log when it is made: an empty log is turn
   0, and a decision of a custodian of the ring in turn 1 ended its run.
   It reads the log through the failover's handle, and writes nothing
   there.
-
 - **A holder keeps each chain, and its heartbeat, on runs of their own**
   (`internal/genome/copies`, `internal/bootstrap/crosscloud`; ADR 0044,
   decision 7). On the ring as built, with the primary of a turn
@@ -1376,7 +1438,6 @@ given release can still open.
   Each chain's heartbeat and its other files are now taken on runs of
   their own, and a server gives one asker, of a chain, one file at a time
   and the chain's heartbeat beside it.
-
 - **A copier makes the place of the copy it keeps**
   (`internal/genome/copies`). A fleet server's copier wrote the files of
   its copy of another server's chain into the directory its host named
@@ -1385,24 +1446,12 @@ given release can still open.
   copier now makes it at its first pass over the chain, a directory of the
   holder's alone; one it cannot make is said in the pass's report, and
   nothing of the chain is asked.
-
 - **The hand's tests give a process that stops when asked the time to say
   so** (`internal/bootstrap/hand`, tests). A grace of 300 ms between the
   ask and the kill was less than a busy machine takes to run a process's
   trap, and a commit's run read that as a process that did not say it
   was asked. The rig's grace is three seconds, with its reason beside it;
   no rule of a test changed.
-
-- **A job seen finished is counted** (`cmd/sagvd`). The daemon recorded
-  a job's outcome in its queue, where `GET /v1/jobs/{id}` reads it, and
-  only then counted it in `sagvd_release_decisions_total` and
-  `sagvd_jobs_completed_total`: a reader that saw the job finished could
-  read the counts without it, and a daemon test that reads them so read
-  one empty in a commit's run. The queue now runs the outcome's count as
-  part of recording it, before the job is seen finished
-  (`JobQueue.CompleteGated`, `CompleteFailure`); a test of the queue
-  holds the order.
-
 - **A custodian no longer comes to the standby again, in the last moments
   of its decision, for what the standby let go at the end of its own
   count** (`internal/vault/failover`). The standby holds a custodian's
@@ -1424,29 +1473,6 @@ given release can still open.
   custodian's next decision. ADR 0042 says so. The tests widen the gap to
   300 ms, and hold a refusal, a share and a standby that names no key to
   it.
-- **`make build` rebuilds a binary whose source was edited** (`Makefile`).
-  The build rules named the directory `cmd/<name>` as their only
-  prerequisite. A directory changes when a file is added to it or taken
-  away, not when one is edited, and nothing of `internal/` was named at
-  all: after an edit in place `make build` answered "Nothing to be done"
-  and left the binary as it was, and `make cli-reference` wrote the
-  command-line reference from that binary. The three rules — the default
-  build, the FIPS build and the tools for other platforms — are forced
-  now, and `go build` decides what is out of date; an unchanged
-  `make build` takes two and a half seconds. No release was built from a
-  stale binary: the workflows start from a checkout with no `bin/`.
-- **The Azure deployment reads the guest's serial log as bytes**
-  (`deploy/azure/deploy.sh`, `deploy/azure/make-template.sh`,
-  `deploy/azure/azuredeploy.json`). `az vm boot-diagnostics get-boot-log`
-  decodes the log whole and stops on a character the console split
-  between two writers — the guest's and systemd's, each printing `—` or
-  `…` —, and `deploy.sh` read nothing after that: on 0.15.0's first run on
-  Azure a byte 0xe2 at 166271 left it without the guest's record for
-  thirty minutes, with the guest provisioned and running. `deploy.sh`
-  fetches the log by the address `get-boot-log-uris` gives and decodes it
-  with what does not decode replaced; the command the template's outputs
-  give a person reads it the same way.
-
 - **A fault found at a failover is on a custodian's log once**
   (`internal/vault/failover`, `keeper.go`). A share that does not open is
   recorded by whichever finds it first, the custodian's keeper at a pass
@@ -1457,13 +1483,6 @@ given release can still open.
   would have put a reason longer than a word takes into the custodian's
   word. The keeper now reads a fault back with the reason as a word
   carries it.
-- **C63 has its anchor** (`VERIFIABLE-CLAIMS.md`). The custodians' record
-  on hardware was the one claim with no `<a id>` above its heading, and the
-  seven links to it — from the README, `docs/STATUS.md`, `KNOWN_ISSUES.md`,
-  the operator's documents 06 and 07, and two in the register — opened the
-  register at its top. A test of the tree holds every claim to its anchor
-  now, and every link into the register to a place it has
-  (`test/doctrine/claims_test.go`).
 - **A server is let in again after its time on another's list ran out**
   (`cmd/sagvd`). For a move from the console the target lets the source in
   for an hour. A console that ended before it took the source off the list
@@ -1519,7 +1538,6 @@ given release can still open.
   On the built programs, with one custodian of three gone, the two others
   left a server whose gate could not run 0.27 s after they had decided for
   it, and had decided for the next within 0.06 s.
-
 - **A server the operator withdraws in the middle of the move to it does
   not go on** (`internal/vault/failover`; ADR 0045, decision 7). A stop
   list that revoked the measurement of the server a move was going to, and

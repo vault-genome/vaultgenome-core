@@ -1,7 +1,10 @@
 # The formal models (ADR 0032): the models are what formal/gen.py writes, the tables of
 # formal/README.md are the recorded run's, and ProVerif 2.05 on the models gives the recorded
 # verdicts, query by query. ProVerif is built from the official tarball,
-# pinned by digest, without its GTK front end; one apt package suffices. The job does not run in
+# pinned by digest, without its GTK front end; one apt package suffices. The fetch fails on an
+# HTTP error as that error, not later as a digest mismatch on a saved error page, and rides out a
+# short outage of the host: six tries, 15 s apart, each bounded in time. The digest alone judges
+# the bytes. The job does not run in
 # vault-gate so that `make vault-gate` needs no ProVerif on a developer's machine; the check is
 # `make formal-check` here and this workflow on every push.
 name: formal
@@ -22,7 +25,10 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ocaml
       - name: ProVerif 2.05 from the official tarball
         run: |
-          curl -sSL -o proverif2.05.tar.gz https://proverif.inria.fr/proverif2.05.tar.gz
+          curl -fL --no-progress-meter --connect-timeout 20 --max-time 120 \
+            --retry 5 --retry-all-errors --retry-delay 15 \
+            -w 'HTTP %{http_code}, %{size_download} bytes from %{url_effective}\n' \
+            -o proverif2.05.tar.gz https://proverif.inria.fr/proverif2.05.tar.gz
           echo "4871f53c32ab4a04669a060c4886ba5d9080496963fb980a9a62d2c429ceabc4  proverif2.05.tar.gz" | sha256sum -c -
           tar -xzf proverif2.05.tar.gz
           (cd proverif2.05 && ./build -nointeract)
