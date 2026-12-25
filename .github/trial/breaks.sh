@@ -92,11 +92,12 @@ case "$RUNNER_OS" in
         give()" "        passes += urls.filter(\\.isFileURL)"
     TEST=TestWindowSaves try "a file is not put where the person said" "            completionHandler(url)" "            completionHandler(url.path.isEmpty ? url : nil)"
     TEST=TestWindowSaves try "the dialog does not have the file's name" "panel.nameFieldStringValue = suggestedFilename" "panel.nameFieldStringValue = suggestedFilename.isEmpty ? \"\" : \"file\""
+    TEST=TestWindowSaves try "a file loses its kind with the name a person gives it" ".map { [\$0] } ?? []" ".map { _ in [] } ?? []"
     TEST=TestWindowShowsNothingElse try "another address is shown" 'to?.scheme == "http" && to?.host() == page?.host() && to?.port == page?.port ?' 'to?.scheme == "http" ?'
     TEST=TestWindowShowsNothingElse try "a load that gives way to another is taken for failed" "guard let why = why as? URLError, why.code != .cancelled else" "guard !why.localizedDescription.isEmpty else"
     ;;
   Windows)
-    try "a page that could not be loaded is left" "else if (why != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) failed_ = true;" ""
+    try "a page that could not be loaded is left" "(there ? ready_ : failed_) = true;" "if (there) ready_ = true;"
     try "a page whose process died is left" "        failed_ = true;
         giving_ = false;
         again();" "        giving_ = false;"
@@ -114,9 +115,9 @@ case "$RUNNER_OS" in
     TEST=TestWindowSaves try "a file is not put where the person said" "if (there) saving_->put_ResultFilePath(path);" "if (there) saving_->put_Cancel(TRUE);"
     TEST=TestWindowSaves try "the dialog does not have the file's name" "dialog->SetFileName(name.c_str())" "dialog->SetFileName(L\"\")"
     TEST=TestWindowSaves try "a file loses its kind with the name a person gives it" "SUCCEEDED(dialog->SetDefaultExtension(kind.empty() ? L\"\" : kind.c_str() + 1)) &&" ""
-    TEST=TestWindowShowsNothingElse try "another address is shown" "      else to->put_Cancel(TRUE);" ""
-    TEST=TestWindowShowsNothingElse try "another address hears of it" "web_->AddWebResourceRequestedFilter(L\"*\", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);" ""
-    TEST=TestWindowShowsNothingElse try "a load that gives way to another is taken for failed" "else if (why != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) failed_ = true;" "else failed_ = true;"
+    TEST=TestWindowShowsNothingElse try "another address is asked, and shown" "asked->put_Response(nothing.Get());" "(void)nothing;"
+    TEST=TestWindowShowsNothingElse try "an address that nobody has is shown" "        to->put_Cancel(TRUE);  // which asks nobody" ""
+    TEST=TestWindowShowsNothingElse try "a load that gives way to another is taken for failed" "if (which != going_) return S_OK;" "(void)which;"
     TEST=TestWindowShowsNothingElse try "another address has a window beside it" "      return to->put_Handled(TRUE);" "      (void)to;
       return S_OK;"
     ;;

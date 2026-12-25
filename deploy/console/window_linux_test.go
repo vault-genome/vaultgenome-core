@@ -32,16 +32,16 @@ func runs(t *testing.T, app, home string, passes ...string) {
 // name in a terminal.
 func opens(app string) [][]string { return [][]string{{"gio", "open"}, {app}} }
 
-// By the keys a person has for it: the folder is written before the name that
-// stands there, and Return saves.
-func saves(t *testing.T, _ int, folder string) {
+// By the keys a person has for it: the folder, and more, is written before the name
+// that stands there, and Return saves.
+func saves(t *testing.T, _ int, folder, before string) {
 	t.Helper()
 	within, done := context.WithTimeout(context.Background(), time.Minute)
 	defer done()
 	for _, keys := range [][]string{ // one by one, so that they go where the focus is, as a keyboard's do
 		{"search", "--sync", "--onlyvisible", "--name", "^Save$", "windowfocus", "--sync"},
 		{"key", "Home"},
-		{"type", folder + "/"},
+		{"type", folder + "/" + before},
 		{"key", "Return"},
 	} {
 		said, err := exec.CommandContext(within, "xdotool", keys...).CombinedOutput()

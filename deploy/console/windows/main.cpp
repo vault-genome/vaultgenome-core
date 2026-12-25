@@ -299,34 +299,38 @@ class Console {
     }
     // The addresses that are opened and the files that are saved would be looked up at Microsoft. These are the program's.
     if (ComPtr<ICoreWebView2Settings8> s8; SUCCEEDED(s.As(&s8))) s8->put_IsReputationCheckingRequired(FALSE);
-    web_->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>([this](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* to) -> HRESULT {
-      wchar_t* uri = nullptr;
-      to->get_Uri(&uri);
-      if (ours(uri)) ready_ = false;
-      else to->put_Cancel(TRUE);
-      CoTaskMemFree(uri);
-      return S_OK;
-    }).Get(), &unused);
-    // The engine asks for a page while it still hears that it is not to be shown. This window answers in the place of
-    // another address, which hears nothing.
+    // The engine asks for a page while it still hears that it is not to be shown. So another address is not refused: this
+    // window answers in its place that there is nothing, which leaves the page as it is, and nobody else hears of it.
     web_->AddWebResourceRequestedFilter(L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
     web_->add_WebResourceRequested(Callback<ICoreWebView2WebResourceRequestedEventHandler>([this](ICoreWebView2*, ICoreWebView2WebResourceRequestedEventArgs* asked) -> HRESULT {
       ComPtr<ICoreWebView2WebResourceRequest> what;
-      ComPtr<ICoreWebView2WebResourceResponse> no;
+      ComPtr<ICoreWebView2WebResourceResponse> nothing;
       wchar_t* uri = nullptr;
       asked->get_Request(&what);
       what->get_Uri(&uri);
-      if (!ours(uri) && SUCCEEDED(environment_->CreateWebResourceResponse(nullptr, 403, L"Forbidden", L"", &no))) asked->put_Response(no.Get());
+      if (!ours(uri) && SUCCEEDED(environment_->CreateWebResourceResponse(nullptr, 204, L"No Content", L"", &nothing))) asked->put_Response(nothing.Get());
+      CoTaskMemFree(uri);
+      return S_OK;
+    }).Get(), &unused);
+    web_->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>([this](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* to) -> HRESULT {
+      wchar_t* uri = nullptr;
+      to->get_Uri(&uri);
+      if (ours(uri)) {
+        ready_ = false;
+        to->get_NavigationId(&going_);
+      } else if (!std::wstring_view(uri).starts_with(L"http")) {
+        to->put_Cancel(TRUE);  // which asks nobody
+      }
       CoTaskMemFree(uri);
       return S_OK;
     }).Get(), &unused);
     web_->add_NavigationCompleted(Callback<ICoreWebView2NavigationCompletedEventHandler>([this](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs* how) -> HRESULT {
       BOOL there = FALSE;
-      COREWEBVIEW2_WEB_ERROR_STATUS why = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
+      UINT64 which = 0;
+      how->get_NavigationId(&which);
+      if (which != going_) return S_OK;  // it gave way to another, or there was nothing
       how->get_IsSuccess(&there);
-      how->get_WebErrorStatus(&why);
-      if (there) ready_ = true;
-      else if (why != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) failed_ = true;  // nobody answers where the page is
+      (there ? ready_ : failed_) = true;  // nobody answers where the page is
       again();
       return S_OK;
     }).Get(), &unused);
@@ -531,6 +535,7 @@ class Console {
   std::wstring page_, origin_;
 
   std::deque<std::wstring> passes_;
+  UINT64 going_ = 0;                     // the engine's number for the way to the page
   bool ready_ = false, failed_ = false;  // the page is there; it could not be loaded, or not be kept
   bool giving_ = false;
 };
