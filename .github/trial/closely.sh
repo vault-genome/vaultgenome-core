@@ -82,6 +82,8 @@ if [ "$PREPARE" = reports ]; then
   sudo chown -R "$(id -u)" look; ls -la look
   exit 0
 fi
+# What a save panel makes of a file's kind when a person gives the file another name.
+if [ "$PREPARE" = panel ]; then bash .github/trial/panel.sh; exit; fi
 [ "$RUNNER_OS" != macOS ] || theirs
 watches &
 watcher=$!
