@@ -129,7 +129,7 @@ static void loads(WebKitWebView *web, WebKitLoadEvent at) {
 // not failed.
 static gboolean fails(WebKitWebView *web, WebKitLoadEvent at, const char *uri, GError *why) {
     (void)web, (void)at, (void)uri;
-    if (why->domain == WEBKIT_POLICY_ERROR || g_error_matches(why, WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED)) return TRUE;
+    if (g_error_matches(why, WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED)) return TRUE;
     console.failed = TRUE;
     again(NULL);
     return TRUE;

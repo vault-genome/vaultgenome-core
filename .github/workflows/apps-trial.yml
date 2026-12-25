@@ -12,13 +12,79 @@ permissions:
   contents: read
 
 jobs:
+  # A commit whose message begins with "trial:" has the tests of the window's page looked at closely, and nothing else.
+  closely:
+    if: ${{ startsWith(github.event.head_commit.message, 'trial:') }}
+    name: closely on ${{ matrix.system }}, ${{ matrix.nth }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {system: windows, nth: 1, runner: windows-2025, programs: "vgconsole-windows-amd64.exe vgconsole-windows-arm64.exe"}
+          - {system: macos, nth: 1, runner: macos-26-intel, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
+          - {system: macos, nth: 2, runner: macos-26-intel, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
+          - {system: macos, nth: 3, runner: macos-26-intel, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
+          - {system: linux, nth: 1, runner: ubuntu-22.04, programs: "vgconsole-linux-amd64"}
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: v0.16.0-rc0
+      COMMIT: ${{ github.sha }}
+    steps:
+      - name: Keep the files as they are
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.5'
+          cache: true
+          cache-dependency-path: go.sum
+      - name: Build the programs
+        env:
+          PROGRAMS: ${{ matrix.programs }}
+        run: for p in $PROGRAMS; do make SHELL=bash "bin/$p"; done
+      - name: What the window is made and watched with (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends libwebkit2gtk-4.1-dev xvfb xauth dbus-x11 xdotool
+      - name: Which engine this is (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}').pv
+      - name: The tests of its page, one time after another
+        run: |
+          with=(env)
+          [ "$RUNNER_OS" != Linux ] || with=(xvfb-run -a dbus-run-session --)
+          "${with[@]}" bash .github/trial/closely.sh 3
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: closely-${{ matrix.system }}-${{ matrix.nth }}
+          path: look/
+          if-no-files-found: warn
+          retention-days: 7
+
   applications:
+    if: ${{ !startsWith(github.event.head_commit.message, 'trial:') }}
     uses: ./.github/workflows/apps.yml
     with:
       version: v0.16.0-rc0
       silicon: true
 
   pictures:
+    if: ${{ !startsWith(github.event.head_commit.message, 'trial:') }}
     name: pictures on ${{ matrix.system }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -114,6 +180,7 @@ jobs:
 
   # What the window's test proves: the window is broken in one way after another, and the test catches each.
   breaks:
+    if: ${{ !startsWith(github.event.head_commit.message, 'trial:') }}
     name: breaks of the window on ${{ matrix.system }}, ${{ matrix.part }} of ${{ matrix.of }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
@@ -168,7 +235,7 @@ jobs:
   debian:
     name: the package on ${{ matrix.image }}
     needs: applications
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !startsWith(github.event.head_commit.message, 'trial:') }}
     runs-on: ubuntu-26.04
     container:
       image: ${{ matrix.image }}

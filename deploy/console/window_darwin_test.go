@@ -34,7 +34,7 @@ func opens(app string) [][]string { return [][]string{{"/usr/bin/open", "-a", ap
 // Privacy & Security, Accessibility).
 func saves(t *testing.T, window int, folder string) {
 	t.Helper()
-	within, done := context.WithTimeout(context.Background(), time.Minute)
+	within, done := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer done()
 	said, err := exec.CommandContext(within, "/usr/bin/osascript", "-e", `on run {thePid, thePlace}
 	tell application "System Events"

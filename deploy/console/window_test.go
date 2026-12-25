@@ -143,6 +143,7 @@ func TestWindow(t *testing.T) {
 
 	program := programOf(home)
 	require.NotZero(t, program)
+	time.Sleep(3 * time.Second) // by now the page that the pass led to is there, and its title alone says that it lost its program
 	kills(program)
 	soon(func() bool {
 		again := programOf(home)

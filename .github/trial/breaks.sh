@@ -4,41 +4,15 @@
 #
 #   breaks.sh PART OF    each OF-th break, beginning with the PART-th
 cd "$(dirname "$0")/../.." || exit 2
-part=$1 of=$2 n=0 tried=0 bad=0
-case "$RUNNER_OS" in
-  Linux) source=deploy/console/linux/main.c; export VG_APP=/usr/bin/vault-genome ;;
-  macOS) source=deploy/console/macos/main.swift; export VG_APP="/Applications/Vault Genome.app" ;;
-  Windows) source=deploy/console/windows/main.cpp; export VG_APP="$LOCALAPPDATA\\Programs\\Vault Genome\\Vault Genome.exe" ;;
-esac
-
-# shellcheck disable=SC2016 # the names in the last one are PowerShell's
-makes() {
-  rm -rf dist
-  case "$RUNNER_OS" in
-    Linux) deploy/console/make-linux-app.sh "$VERSION" bin dist && sudo apt-get install -qy --reinstall ./dist/vault-genome_*.deb ;;
-    macOS) deploy/console/make-macos-app.sh "$VERSION" bin dist && rm -rf "$VG_APP" && ditto "dist/Vault Genome.app" "$VG_APP" ;;
-    Windows) pwsh -NoProfile -Command '
-      $ErrorActionPreference = "Stop"
-      deploy/console/make-windows-app.ps1 $env:VERSION bin dist
-      $ran = Start-Process "dist\Vault-Genome-$env:VERSION-setup.exe" "/VERYSILENT", "/SUPPRESSMSGBOXES" -Wait -PassThru
-      exit $ran.ExitCode' ;;
-  esac
-}
+part=$1 of=$2 n=0 tried=0 bad=0 source=""
+# shellcheck source=/dev/null
+. .github/trial/window.sh
 
 # watched [TEST]: the application passes that test, or all of them.
 watched() {
   local with=(env)
   [ "$RUNNER_OS" != Linux ] || with=(xvfb-run -a dbus-run-session --)
   "${with[@]}" go test -count=1 -timeout 8m -tags window -run "${1:+^$1\$}" ./deploy/console
-}
-
-# What a test that failed left behind.
-ends() {
-  case "$RUNNER_OS" in
-    Windows) taskkill //F //IM "Vault Genome.exe" //IM vgconsole.exe //IM msedgewebview2.exe ;;
-    *) pkill -KILL -x 'vault-genome|Vault Genome|vgconsole' ;;
-  esac > /dev/null 2>&1
-  sleep 2
 }
 
 # try NAME OLD NEW: the source with NEW in the place of OLD, which is there once. The test is TEST, or TestWindow. TRIES
@@ -96,7 +70,7 @@ case "$RUNNER_OS" in
     TEST=TestWindowSaves try "a file is not put where the person said" "webkit_download_set_destination(file, to);" "(void)to;"
     TEST=TestWindowSaves try "the dialog does not have the file's name" "gtk_file_chooser_set_current_name(GTK_FILE_CHOOSER(dialog), named);" "(void)named;"
     TEST=TestWindowShowsNothingElse try "another address is shown" "console.origin && g_str_has_prefix(to, console.origin))" "console.origin)"
-    TEST=TestWindowShowsNothingElse try "a page that was to give way is taken for lost" "why->domain == WEBKIT_POLICY_ERROR || " ""
+    TEST=TestWindowShowsNothingElse try "a load that gives way to another is taken for failed" "g_error_matches(why, WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED)" "!why"
     ;;
   macOS)
     try "a page that could not be loaded is left" "        failed = true
@@ -119,7 +93,7 @@ case "$RUNNER_OS" in
     TEST=TestWindowSaves try "a file is not put where the person said" "            completionHandler(url)" "            completionHandler(url.path.isEmpty ? url : nil)"
     TEST=TestWindowSaves try "the dialog does not have the file's name" "panel.nameFieldStringValue = suggestedFilename" "panel.nameFieldStringValue = suggestedFilename.isEmpty ? \"\" : \"file\""
     TEST=TestWindowShowsNothingElse try "another address is shown" 'to?.scheme == "http" && to?.host() == page?.host() && to?.port == page?.port ?' 'to?.scheme == "http" ?'
-    TEST=TestWindowShowsNothingElse try "a page that was to give way is taken for lost" "guard let why = why as? URLError, why.code != .cancelled else" "guard !why.localizedDescription.isEmpty else"
+    TEST=TestWindowShowsNothingElse try "a load that gives way to another is taken for failed" "guard let why = why as? URLError, why.code != .cancelled else" "guard !why.localizedDescription.isEmpty else"
     ;;
   Windows)
     try "a page that could not be loaded is left" "else if (why != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) failed_ = true;" ""
@@ -139,8 +113,9 @@ case "$RUNNER_OS" in
     TRIES=4 try "of two opened at once neither waits" "WaitForSingleObject(making, 10'000);" "WaitForSingleObject(making, 0);"
     TEST=TestWindowSaves try "a file is not put where the person said" "if (there) saving_->put_ResultFilePath(path);" "if (there) saving_->put_Cancel(TRUE);"
     TEST=TestWindowSaves try "the dialog does not have the file's name" "dialog->SetFileName(PathFindFileNameW(named))" "dialog->SetFileName(L\"\")"
-    TEST=TestWindowShowsNothingElse try "another address is shown" "if (origin_.empty() || std::wstring_view(uri).substr(0, origin_.size()) != origin_) to->put_Cancel(TRUE);" "if (origin_.empty()) to->put_Cancel(TRUE);"
-    TEST=TestWindowShowsNothingElse try "a page that was to give way is taken for lost" "else if (why != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) failed_ = true;" "else failed_ = true;"
+    TEST=TestWindowShowsNothingElse try "another address is shown" "      else to->put_Cancel(TRUE);" ""
+    TEST=TestWindowShowsNothingElse try "another address hears of it" "web_->AddWebResourceRequestedFilter(L\"*\", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT);" ""
+    TEST=TestWindowShowsNothingElse try "a load that gives way to another is taken for failed" "else if (why != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) failed_ = true;" "else failed_ = true;"
     TEST=TestWindowShowsNothingElse try "another address has a window beside it" "      return to->put_Handled(TRUE);" "      (void)to;
       return S_OK;"
     ;;

@@ -15,6 +15,7 @@
 #include <wrl.h>
 
 #include <WebView2.h>
+#include <WebView2EnvironmentOptions.h>
 
 #include <algorithm>
 #include <deque>
@@ -26,6 +27,7 @@
 
 using Microsoft::WRL::Callback;
 using Microsoft::WRL::ComPtr;
+using Microsoft::WRL::Make;
 
 namespace {
 
@@ -245,11 +247,15 @@ class Console {
     std::wstring kept;  // the engine wants a folder of its own; nothing of the page stays in it
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) kept = std::wstring(local) + L"\\VaultGenome\\WebView2";
     CoTaskMemFree(local);
-    const HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(nullptr, kept.c_str(), nullptr,
+    const auto with = Make<CoreWebView2EnvironmentOptions>();
+    with->put_TargetCompatibleBrowserVersion(L"101.0.1210.39");  // the first that has what is asked of it here
+    with->put_IsCustomCrashReportingEnabled(TRUE);               // what one that crashed had in its memory is sent to nobody
+    const HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(nullptr, kept.c_str(), with.Get(),
         Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([this](HRESULT made, ICoreWebView2Environment* env) -> HRESULT {
           ComPtr<ICoreWebView2Environment10> e;
           ComPtr<ICoreWebView2ControllerOptions> o;
           if (FAILED(made) || FAILED(env->QueryInterface(IID_PPV_ARGS(&e))) || FAILED(e->CreateCoreWebView2ControllerOptions(&o))) return inTheBrowser();
+          environment_ = env;
           o->put_IsInPrivateModeEnabled(TRUE);
           return e->CreateCoreWebView2ControllerWithOptions(window_, o.Get(),
               Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>([this](HRESULT shown, ICoreWebView2Controller* control) -> HRESULT {
@@ -291,11 +297,26 @@ class Console {
       s4->put_IsGeneralAutofillEnabled(FALSE);
       s4->put_IsPasswordAutosaveEnabled(FALSE);
     }
+    // The addresses that are opened and the files that are saved would be looked up at Microsoft. These are the program's.
+    if (ComPtr<ICoreWebView2Settings8> s8; SUCCEEDED(s.As(&s8))) s8->put_IsReputationCheckingRequired(FALSE);
     web_->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>([this](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* to) -> HRESULT {
       wchar_t* uri = nullptr;
       to->get_Uri(&uri);
-      if (origin_.empty() || std::wstring_view(uri).substr(0, origin_.size()) != origin_) to->put_Cancel(TRUE);
-      else ready_ = false;
+      if (ours(uri)) ready_ = false;
+      else to->put_Cancel(TRUE);
+      CoTaskMemFree(uri);
+      return S_OK;
+    }).Get(), &unused);
+    // The engine asks for a page while it still hears that it is not to be shown. This window answers in the place of
+    // another address, which hears nothing.
+    web_->AddWebResourceRequestedFilter(L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT);
+    web_->add_WebResourceRequested(Callback<ICoreWebView2WebResourceRequestedEventHandler>([this](ICoreWebView2*, ICoreWebView2WebResourceRequestedEventArgs* asked) -> HRESULT {
+      ComPtr<ICoreWebView2WebResourceRequest> what;
+      ComPtr<ICoreWebView2WebResourceResponse> no;
+      wchar_t* uri = nullptr;
+      asked->get_Request(&what);
+      what->get_Uri(&uri);
+      if (!ours(uri) && SUCCEEDED(environment_->CreateWebResourceResponse(nullptr, 403, L"Forbidden", L"", &no))) asked->put_Response(no.Get());
       CoTaskMemFree(uri);
       return S_OK;
     }).Get(), &unused);
@@ -349,6 +370,9 @@ class Console {
       }).Get(), &unused);
     }
   }
+
+  /// Whether an address is of the program's page.
+  bool ours(std::wstring_view uri) const { return !origin_.empty() && uri.substr(0, origin_.size()) == origin_; }
 
   void save() {
     wchar_t* named = nullptr;
@@ -484,6 +508,7 @@ class Console {
   }
 
   HWND window_ = nullptr;
+  ComPtr<ICoreWebView2Environment> environment_;
   ComPtr<ICoreWebView2Controller> control_;
   ComPtr<ICoreWebView2> web_;
   ComPtr<ICoreWebView2DownloadStartingEventArgs> saving_;
