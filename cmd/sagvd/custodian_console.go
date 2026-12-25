@@ -362,8 +362,8 @@ func (c *custodianConsole) handleStop(w http.ResponseWriter, r *http.Request, p 
 	if !take(w, stopAction(p, list, raw), raw) {
 		return
 	}
-	c.log.Info("sagvd console: the stop list changed", "person", logSafe(p.Name), "serial", list.Serial, "stop_all", list.StopAll)
-	c.answerStop(w)
+	now := c.answerStop(w)
+	c.log.Info("sagvd console: the stop list changed", "person", logSafe(p.Name), "serial", now.Serial, "stop_all", now.StopAll)
 }
 
 // takeStop puts a stop in force, and on the record after. It is noted
@@ -381,7 +381,7 @@ func (c *custodianConsole) takeStop(w http.ResponseWriter, done console.ActionPa
 	}
 	c.unrecorded = noted
 	if err := c.recordStops(); err != nil {
-		c.log.Warn("sagvd console: a stop is in force and not on the record yet: it is put there once the log is free", "serial", done.Serial, "why", err.Error())
+		c.log.Warn("sagvd console: a stop is in force and not on the record yet: it is put there once the log is free", "stops", len(c.unrecorded), "why", err.Error())
 	}
 	return true
 }
@@ -406,15 +406,18 @@ func (c *custodianConsole) putInForce(w http.ResponseWriter, raw []byte) bool {
 	return true
 }
 
-// answerStop answers with the list in force as this host reads it now.
-func (c *custodianConsole) answerStop(w http.ResponseWriter) {
+// answerStop answers with the list in force as this host reads it now, and
+// returns what it answered: nothing when the list does not read back.
+func (c *custodianConsole) answerStop(w http.ResponseWriter) console.StopState {
 	list, raw, err := c.host.stop.read()
 	if err != nil {
 		consoleError(w, http.StatusInternalServerError, "list_unreadable", "the list was written and does not read back")
-		return
+		return console.StopState{}
 	}
-	writeJSON(w, http.StatusOK, console.StopState{HolderPublicKeyHex: c.stopHolder(), KeyID: c.host.stop.cfg.KeyID,
-		Serial: list.Serial, StopAll: list.StopAll, Reason: list.Reason, IssuedAt: list.IssuedAt, List: raw})
+	now := console.StopState{HolderPublicKeyHex: c.stopHolder(), KeyID: c.host.stop.cfg.KeyID,
+		Serial: list.Serial, StopAll: list.StopAll, Reason: list.Reason, IssuedAt: list.IssuedAt, List: raw}
+	writeJSON(w, http.StatusOK, now)
+	return now
 }
 
 func (c *custodianConsole) unrecordedPath() string {

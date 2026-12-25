@@ -4,6 +4,7 @@
 package hand
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -73,7 +74,8 @@ func init() {
 // guards is a guard's whole work: it runs the command it was started with, and
 // returns once nothing of that is left.
 func guards() {
-	silence, command := os.Args[1], &exec.Cmd{Path: os.Args[2], Args: os.Args[3:], Stdout: os.Stdout, Stderr: os.Stderr, SysProcAttr: guarded()}
+	silence, command := os.Args[1], exec.CommandContext(context.Background(), os.Args[2])
+	command.Args, command.Stdout, command.Stderr, command.SysProcAttr = os.Args[3:], os.Stdout, os.Stderr, guarded()
 	// Asked to stop, as a service manager asks every process of the service,
 	// a guard stays. The signals are taken, and not ignored: the command would
 	// be started ignoring them.

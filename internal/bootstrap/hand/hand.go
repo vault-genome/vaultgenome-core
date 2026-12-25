@@ -405,9 +405,10 @@ func (h *hand) stop(rep *Report, why string) {
 			s.p.kill()
 		}
 	}
-	over := time.Now().Add(killTime)
+	over, done := context.WithTimeout(context.Background(), killTime)
+	defer done()
 	for _, s := range running {
-		s.p.await(over)
+		s.p.await(over.Done())
 		rep.Exits = append(rep.Exits, s.p.exit(h.cfg.Clock()))
 		s.p = nil
 	}

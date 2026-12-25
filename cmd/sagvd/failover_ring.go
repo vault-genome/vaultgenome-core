@@ -142,7 +142,7 @@ func (r *failoverRun) turns(ctx context.Context, host *custodianHost) (int, erro
 			// of the others up to date, and watches again (ADR 0042, decision
 			// 5; custodianHost.between).
 			if rep.Error != "" {
-				r.logger.Warn("the move of the turn was not completed; this custodian tends its shares and watches again", slog.Uint64("turn", ring.Turn), slog.String("why", rep.Error))
+				r.logger.Warn("the move of the turn was not completed; this custodian tends its shares and watches again", slog.Uint64("turn", ring.Turn), slog.String("why", logSafe(rep.Error)))
 			}
 			if err := host.tendTurn(ring); err != nil {
 				return failoverExitFailed, err

@@ -377,7 +377,7 @@ func runFailoverCmd(ctx context.Context, args []string) (int, error) {
 		// (ADR 0042, decision 5). A trigger that still stands is a new
 		// decision, on what the custodian sees then.
 		if rep.Error != "" {
-			logger.Warn("the failover was not completed; this custodian tends its shares and watches again", slog.String("why", rep.Error))
+			logger.Warn("the failover was not completed; this custodian tends its shares and watches again", slog.String("why", logSafe(rep.Error)))
 		}
 		if err := host.tendPrimary(outbox, primary, askStandbyEvery); err != nil {
 			return failoverExitFailed, err

@@ -355,7 +355,9 @@ func TestGuard_AGuardThatReadsNothingHoldsUpNobody(t *testing.T) {
 		t.Error("the hand waits for a guard that reads nothing")
 	}
 	p.kill()
-	p.await(time.Now())
+	over := make(chan struct{})
+	close(over)
+	p.await(over)
 	if e := p.exit(time.Now()); e.How != "killed after the grace of "+grace.String() {
 		t.Errorf("the answering: %+v", e)
 	}

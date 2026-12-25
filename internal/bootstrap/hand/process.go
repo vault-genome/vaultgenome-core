@@ -5,6 +5,7 @@ package hand
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -72,11 +73,11 @@ func startProc(name string, c *Command, out *lines, cfg Config, now time.Time) (
 	}
 	defer func() { _ = says.Close() }()
 	p := &proc{name: name, started: now, out: &output{name: name, to: out}, hand: hand, done: make(chan struct{})}
-	p.guard = &exec.Cmd{
-		Path: program, Args: append([]string{guardName, (cfg.Deaf / 2).String(), path}, c.Argv...), Env: append(os.Environ(), c.Env...),
-		Stdin: orders, Stdout: p.out, Stderr: p.out, ExtraFiles: []*os.File{says},
-		SysProcAttr: &syscall.SysProcAttr{Setpgid: true}, WaitDelay: cfg.Grace,
-	}
+	p.guard = exec.CommandContext(context.Background(), program)
+	p.guard.Args = append([]string{guardName, (cfg.Deaf / 2).String(), path}, c.Argv...)
+	p.guard.Env = append(os.Environ(), c.Env...)
+	p.guard.Stdin, p.guard.Stdout, p.guard.Stderr, p.guard.ExtraFiles = orders, p.out, p.out, []*os.File{says}
+	p.guard.SysProcAttr, p.guard.WaitDelay = &syscall.SysProcAttr{Setpgid: true}, cfg.Grace
 	if err := p.guard.Start(); err != nil {
 		_, _ = hand.Close(), words.Close()
 		return nil, err
@@ -144,12 +145,12 @@ func (p *proc) ended() bool {
 	}
 }
 
-// await waits for the end of a process that is stopped or killed: until over,
-// when its guard is killed, and the process with it.
-func (p *proc) await(over time.Time) {
+// await waits for the end of a process that is stopped or killed: until over
+// is closed, when its guard is killed, and the process with it.
+func (p *proc) await(over <-chan struct{}) {
 	select {
 	case <-p.done:
-	case <-time.After(time.Until(over)):
+	case <-over:
 		_ = p.guard.Process.Kill()
 		<-p.done
 	}
