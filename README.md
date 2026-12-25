@@ -126,7 +126,15 @@ variants on the certified Go Cryptographic Module v1.0.0 (ADR 0030); the
 tools a person runs on their own machine — `acpctl`, `acp-keygen` and,
 from 0.15.0, the console `vgconsole` — for the other platforms as well;
 the worker package; and a signed list of every artifact's SHA-256,
-`checksums-<tag>.txt`.
+`checksums-<tag>.txt`. From 0.16.0 the console comes as an application too:
+
+| Your computer | Open this |
+| - | - |
+| Mac | `Vault-Genome-<tag>.dmg` |
+| Windows 10 and 11 | `Vault-Genome-<tag>-setup.exe` |
+| Debian and Ubuntu | `vault-genome_<version>_amd64.deb`, or `_arm64.deb` |
+
+The programs, each a file by itself:
 
 | Your machine | Files |
 | - | - |

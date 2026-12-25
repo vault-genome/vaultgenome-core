@@ -1,0 +1,111 @@
+# The console's applications, made and tried on their own systems (apps.yml) before the change that brings them is
+# proposed, and pictures of the window on Windows and on Linux. Of the branch trial/console-applications alone: it is
+# not merged.
+
+name: apps, a trial
+
+on:
+  push:
+    branches: [trial/console-applications]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apps-trial
+  cancel-in-progress: true
+
+jobs:
+  applications:
+    uses: ./.github/workflows/apps.yml
+    with:
+      version: v0.16.0-rc0
+
+  pictures:
+    name: pictures on ${{ matrix.system }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {system: windows, runner: windows-2025, programs: "vgconsole-windows-amd64.exe vgconsole-windows-arm64.exe"}
+          - {system: linux, runner: ubuntu-22.04, programs: "vgconsole-linux-amd64"}
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: v0.16.0-rc0
+      COMMIT: ${{ github.sha }}
+    steps:
+      - name: Keep the files as they are
+        run: git config --global core.autocrlf false
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.5'
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Build the programs
+        env:
+          PROGRAMS: ${{ matrix.programs }}
+        run: |
+          mkdir -p dist look
+          for p in $PROGRAMS; do make "bin/$p"; done
+
+      - name: Make and install the application (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          deploy/console/make-windows-app.ps1 $env:VERSION bin dist
+          $ran = Start-Process "dist\Vault-Genome-$env:VERSION-setup.exe" '/VERYSILENT', '/SUPPRESSMSGBOXES', '/LOG=setup.log' -Wait -PassThru
+          if ($ran.ExitCode -ne 0) { Get-Content setup.log; throw "the installer ended with $($ran.ExitCode)" }
+          "VG_APP=$env:LOCALAPPDATA\Programs\Vault Genome\Vault Genome.exe" >> $env:GITHUB_ENV
+
+      - name: Make and install the application (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends libwebkit2gtk-4.1-dev xvfb xauth dbus-x11 imagemagick \
+            metacity fonts-ubuntu yaru-theme-gtk yaru-theme-icon gsettings-desktop-schemas
+          deploy/console/make-linux-app.sh "$VERSION" bin dist
+          sudo apt-get install -qy ./dist/vault-genome_*.deb
+          echo "VG_APP=/usr/bin/vault-genome" >> "$GITHUB_ENV"
+
+      # The desktop as a person has it: a full screen on Windows, and on Linux Ubuntu's own theme and letters, and a
+      # manager of windows, so that ours is the one in use.
+      - name: Take the pictures (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "the screen stays as it is: $_" }
+          $env:VG_LOOK = "$PWD\look"
+          $env:VG_SHOT = "powershell -NoProfile -ExecutionPolicy Bypass -File $PWD\.github\trial\shot.ps1"
+          $env:VG_NIGHT = "powershell -NoProfile -ExecutionPolicy Bypass -File $PWD\.github\trial\night.ps1"
+          go test -count=1 -timeout 10m -tags look -run '^TestLook$' -v ./cmd/vgconsole
+
+      - name: Take the pictures (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p ~/.config/gtk-3.0
+          printf '[Settings]\ngtk-theme-name=Yaru\ngtk-icon-theme-name=Yaru\ngtk-font-name=Ubuntu 11\n' > ~/.config/gtk-3.0/settings.ini
+          export GSETTINGS_BACKEND=keyfile VG_LOOK="$PWD/look" VG_SHOT="import -window root"
+          export VG_NIGHT="gsettings set org.gnome.desktop.interface color-scheme prefer-dark"
+          xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session -- \
+            bash -c "metacity & go test -count=1 -timeout 10m -tags look -run '^TestLook$' -v ./cmd/vgconsole"
+
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: look-${{ matrix.system }}
+          path: look/*.png
+          if-no-files-found: warn
+          retention-days: 7

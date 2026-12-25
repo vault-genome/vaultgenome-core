@@ -1,0 +1,148 @@
+# The console's applications (ADR 0046, decision 7): for each system the window of
+# deploy/console with the vgconsole program beside it, packed as people of that
+# system get a program. Each is made on a machine of its system, installed there as
+# a person installs it, run, and watched from outside (deploy/console/window_test.go).
+#
+# The merge gate runs this on every change and the release on its tag: what is
+# released is made in the way every change was tried. The SHA-256 of the programs
+# inside go with the packages, and the release holds them to those it builds itself.
+
+name: apps
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The version the applications say they are, vX.Y.Z
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  app:
+    name: application for ${{ matrix.system }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      # Every system runs to its end: one that fails does not stop the others.
+      fail-fast: false
+      matrix:
+        include:
+          - {system: macos, runner: macos-26, programs: "vgconsole-darwin-arm64 vgconsole-darwin-amd64"}
+          - {system: windows, runner: windows-2025, programs: "vgconsole-windows-amd64.exe vgconsole-windows-arm64.exe"}
+          # A program is linked with the libraries of the system it is made on, and runs there and on later ones.
+          - {system: linux-amd64, runner: ubuntu-22.04, programs: "vgconsole-linux-amd64"}
+          - {system: linux-arm64, runner: ubuntu-22.04-arm, programs: "vgconsole-linux-arm64"}
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ inputs.version }}
+      COMMIT: ${{ github.sha }}
+    steps:
+      # The programs hold the page as the checkout has it, and Git on Windows
+      # would change the ends of its lines.
+      - name: Keep the files as they are
+        run: git config --global core.autocrlf false
+
+      # With the history and the tags: Go writes both into a program.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.5'
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Build the programs (reproducible)
+        env:
+          PROGRAMS: ${{ matrix.programs }}
+        run: |
+          mkdir -p dist
+          for p in $PROGRAMS; do make "bin/$p"; done
+          (cd bin && for p in $PROGRAMS; do sha256sum -b "$p"; done) | tee "dist/programs-${{ matrix.system }}.sha256"
+
+      # ---- macOS: a disk image, and the application in Applications ----
+
+      - name: Make the image
+        if: runner.os == 'macOS'
+        run: deploy/console/make-macos-app.sh "$VERSION" bin dist
+
+      - name: Install the application from it
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach -quiet -nobrowse -readonly -mountpoint "$RUNNER_TEMP/image" "dist/Vault-Genome-$VERSION.dmg"
+          ditto "$RUNNER_TEMP/image/Vault Genome.app" "/Applications/Vault Genome.app"
+          hdiutil detach -quiet "$RUNNER_TEMP/image"
+          codesign --verify --deep --strict "/Applications/Vault Genome.app"
+          echo "VG_APP=/Applications/Vault Genome.app" >> "$GITHUB_ENV"
+
+      # ---- Windows: an installer, for the person who opens it ----
+
+      - name: Make the installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: deploy/console/make-windows-app.ps1 $env:VERSION bin dist
+
+      - name: Install the application with it
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ran = Start-Process "dist\Vault-Genome-$env:VERSION-setup.exe" '/VERYSILENT', '/SUPPRESSMSGBOXES', '/LOG=setup.log' -Wait -PassThru
+          if ($ran.ExitCode -ne 0) { Get-Content setup.log; throw "the installer ended with $($ran.ExitCode)" }
+          "VG_APP=$env:LOCALAPPDATA\Programs\Vault Genome\Vault Genome.exe" >> $env:GITHUB_ENV
+
+      # ---- Debian and Ubuntu: a package ----
+
+      - name: Make the package
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends libwebkit2gtk-4.1-dev xvfb xauth dbus-x11 desktop-file-utils
+          deploy/console/make-linux-app.sh "$VERSION" bin dist
+
+      - name: Install the application from it
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -qy ./dist/vault-genome_*.deb
+          desktop-file-validate /usr/share/applications/com.vaultgenome.console.desktop
+          echo "VG_APP=/usr/bin/vault-genome" >> "$GITHUB_ENV"
+
+      # ---- the application as a person has it ----
+
+      - name: Open it, and watch it from outside
+        run: |
+          run=()
+          [ "$RUNNER_OS" != Linux ] || run=(xvfb-run -a dbus-run-session --)
+          "${run[@]}" go test -count=1 -timeout 10m -tags window ./deploy/console
+
+      # The person's key and servers are not the application's: they stay.
+      - name: Take it off
+        if: runner.os != 'macOS'
+        run: |
+          case "$RUNNER_OS" in
+            Linux) sudo apt-get remove -qy vault-genome ;;
+            Windows) "$(dirname "$VG_APP")/unins000.exe" //VERYSILENT //SUPPRESSMSGBOXES ;;
+          esac
+          for _ in $(seq 30); do [ -e "$VG_APP" ] || exit 0; sleep 1; done
+          echo "still there: $VG_APP"; exit 1
+
+      - name: Keep the package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-${{ matrix.system }}
+          path: |
+            dist/*.dmg
+            dist/*-setup.exe
+            dist/*.deb
+            dist/programs-*.sha256
+          if-no-files-found: error
+          retention-days: 7

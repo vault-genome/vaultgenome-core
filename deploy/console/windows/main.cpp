@@ -1,0 +1,493 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// The console's window on Windows (ADR 0039, ADR 0046). It runs the vgconsole program beside it and shows that
+// program's page in the system's WebView2. Nothing is verified or decided here: this is the window, and the dialog that
+// saves a file.
+
+#include <windows.h>
+
+#include <dwmapi.h>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <shlwapi.h>
+#include <shobjidl.h>
+#include <wrl.h>
+
+#include <WebView2.h>
+
+#include <algorithm>
+#include <deque>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+using Microsoft::WRL::Callback;
+using Microsoft::WRL::ComPtr;
+
+namespace {
+
+constexpr wchar_t kName[] = L"Vault Genome";
+constexpr wchar_t kClass[] = L"VaultGenome";            // of the window: how a second start finds the first
+constexpr wchar_t kKey[] = L"Software\\VaultGenome";    // where the window was, in the person's own registry
+constexpr UINT kSaid = WM_APP;                          // the program said its first line
+constexpr UINT kSave = WM_APP + 1;                      // the page gives a person a file
+constexpr ULONGLONG kPause = 10'000;                    // a program that ends at once is not run over and over
+constexpr COLORREF kPaper[] = {RGB(0xfb, 0xfb, 0xfd), RGB(0x1c, 0x1c, 0x1e)};  // the page's, by day and by night
+
+std::wstring wide(std::string_view s) {
+  std::wstring w(MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), static_cast<int>(w.size()));
+  return w;
+}
+
+/// The file or folder of that name beside this program.
+std::wstring beside(const wchar_t* name) {
+  std::wstring path(32768, L'\0');
+  path.resize(GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size())));
+  return path.substr(0, path.rfind(L'\\') + 1) + name;
+}
+
+/// An argument of a command line, as CommandLineToArgvW takes it apart again.
+std::wstring quoted(const std::wstring& s) {
+  std::wstring out = L"\"";
+  size_t slashes = 0;
+  for (wchar_t c : s) {
+    if (c == L'"') out.append(slashes + 1, L'\\');
+    slashes = c == L'\\' ? slashes + 1 : 0;
+    out += c;
+  }
+  return out.append(slashes, L'\\') + L"\"";
+}
+
+/// A string of JSON, which is one of JavaScript too.
+std::wstring literal(std::wstring_view s) {
+  std::wstring out = L"\"";
+  for (wchar_t c : s) {
+    if (c >= L' ' && c < 0x7f && c != L'"' && c != L'\\') {
+      out += c;
+      continue;
+    }
+    wchar_t code[7];
+    swprintf_s(code, L"\\u%04x", static_cast<unsigned>(c));
+    out += code;
+  }
+  return out + L"\"";
+}
+
+std::string contents(const std::wstring& path) {
+  std::string raw;
+  HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+  if (f == INVALID_HANDLE_VALUE) return raw;
+  char part[4096];
+  for (DWORD n = 0; raw.size() < (1u << 20) && ReadFile(f, part, sizeof part, &n, nullptr) && n > 0;) raw.append(part, n);
+  CloseHandle(f);
+  return raw;
+}
+
+bool night() {
+  DWORD day = 1, size = sizeof day;
+  RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"AppsUseLightTheme",
+               RRF_RT_REG_DWORD, nullptr, &day, &size);
+  return day == 0;
+}
+
+/// What the program was run with: --data-dir, which is the program's, and the passes a person opened.
+struct Given {
+  std::wstring home;
+  std::vector<std::wstring> passes;
+};
+
+class Console {
+ public:
+  explicit Console(Given given) : home_(std::move(given.home)), passes_(given.passes.begin(), given.passes.end()) {}
+
+  bool open(HINSTANCE app) {
+    WNDCLASSEXW c{sizeof c};
+    c.lpfnWndProc = [](HWND w, UINT m, WPARAM a, LPARAM b) -> LRESULT {
+      if (m == WM_NCCREATE) SetWindowLongPtrW(w, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(b)->lpCreateParams));
+      auto* self = reinterpret_cast<Console*>(GetWindowLongPtrW(w, GWLP_USERDATA));
+      return self ? self->on(w, m, a, b) : DefWindowProcW(w, m, a, b);
+    };
+    c.hInstance = app;
+    c.hIcon = LoadIconW(app, MAKEINTRESOURCEW(1));
+    c.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    c.lpszClassName = kClass;
+    if (!RegisterClassExW(&c)) return false;
+    if (!CreateWindowExW(0, kClass, kName, WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, CW_USEDEFAULT, nullptr, nullptr, app, this)) return false;
+    place();
+    look();
+    engine();
+    return true;
+  }
+
+ private:
+  // The window.
+
+  LRESULT on(HWND w, UINT m, WPARAM a, LPARAM b) {
+    window_ = w;
+    switch (m) {
+      case WM_SIZE:
+        fit();
+        return 0;
+      case WM_MOVE:
+        if (control_) control_->NotifyParentWindowPositionChanged();
+        return 0;
+      case WM_SETFOCUS:
+        if (control_) control_->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+        return 0;
+      case WM_GETMINMAXINFO: {
+        const UINT dpi = GetDpiForWindow(w);
+        reinterpret_cast<MINMAXINFO*>(b)->ptMinTrackSize = {MulDiv(820, dpi, 96), MulDiv(620, dpi, 96)};
+        return 0;
+      }
+      case WM_DPICHANGED: {
+        const RECT& r = *reinterpret_cast<RECT*>(b);
+        SetWindowPos(w, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+        return 0;
+      }
+      case WM_SETTINGCHANGE:
+        look();
+        return 0;
+      case WM_ERASEBKGND: {
+        RECT r;
+        GetClientRect(w, &r);
+        HBRUSH paper = CreateSolidBrush(kPaper[night()]);
+        FillRect(reinterpret_cast<HDC>(a), &r, paper);
+        DeleteObject(paper);
+        return 1;
+      }
+      case WM_COPYDATA: {  // a pass that a person opened while this window stands
+        const auto& d = *reinterpret_cast<COPYDATASTRUCT*>(b);
+        passes_.emplace_back(static_cast<const wchar_t*>(d.lpData), d.cbData / sizeof(wchar_t));
+        give();
+        return TRUE;
+      }
+      case kSaid:
+        said(*std::unique_ptr<std::wstring>(reinterpret_cast<std::wstring*>(b)), a);
+        return 0;
+      case kSave:
+        save();
+        return 0;
+      case WM_DESTROY: {
+        WINDOWPLACEMENT p{sizeof p};
+        GetWindowPlacement(w, &p);
+        RegSetKeyValueW(HKEY_CURRENT_USER, kKey, L"Window", REG_BINARY, &p, sizeof p);
+        if (control_) control_->Close();
+        PostQuitMessage(0);
+        return 0;
+      }
+    }
+    return DefWindowProcW(w, m, a, b);
+  }
+
+  /// Where the window was when it was closed, or the middle of the screen.
+  void place() {
+    WINDOWPLACEMENT p{sizeof p};
+    DWORD size = sizeof p;
+    if (RegGetValueW(HKEY_CURRENT_USER, kKey, L"Window", RRF_RT_REG_BINARY, nullptr, &p, &size) == ERROR_SUCCESS && size == sizeof p) {
+      if (p.showCmd != SW_SHOWMAXIMIZED) p.showCmd = SW_SHOWNORMAL;
+      SetWindowPlacement(window_, &p);  // which brings one that is on no screen any more back
+      return;
+    }
+    MONITORINFO m{sizeof m};
+    GetMonitorInfoW(MonitorFromWindow(window_, MONITOR_DEFAULTTOPRIMARY), &m);
+    const UINT dpi = GetDpiForWindow(window_);
+    const int across = std::min<int>(MulDiv(1180, dpi, 96), m.rcWork.right - m.rcWork.left);
+    const int down = std::min<int>(MulDiv(780, dpi, 96), m.rcWork.bottom - m.rcWork.top);
+    SetWindowPos(window_, nullptr, (m.rcWork.left + m.rcWork.right - across) / 2, (m.rcWork.top + m.rcWork.bottom - down) / 2, across, down, SWP_NOZORDER);
+    ShowWindow(window_, SW_SHOWNORMAL);
+  }
+
+  /// The title bar is of the page's paper. Windows 10 knows its night, and not its colour.
+  void look() {
+    const BOOL dark = night();
+    DwmSetWindowAttribute(window_, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof dark);
+    DwmSetWindowAttribute(window_, DWMWA_CAPTION_COLOR, &kPaper[dark], sizeof(COLORREF));
+    const COLORREF paper = kPaper[dark];
+    ComPtr<ICoreWebView2Controller2> c;
+    if (control_ && SUCCEEDED(control_.As(&c))) c->put_DefaultBackgroundColor({255, GetRValue(paper), GetGValue(paper), GetBValue(paper)});
+    InvalidateRect(window_, nullptr, TRUE);
+  }
+
+  void fit() {
+    if (!control_) return;
+    RECT r;
+    GetClientRect(window_, &r);
+    control_->put_Bounds(r);
+    control_->put_IsVisible(!IsIconic(window_));
+  }
+
+  void fail(const std::wstring& why) {
+    MessageBoxW(window_, why.c_str(), L"Vault Genome could not start", MB_OK | MB_ICONERROR);
+    DestroyWindow(window_);
+  }
+
+  // The engine.
+
+  void engine() {
+    wchar_t* local = nullptr;
+    std::wstring kept;  // the engine wants a folder of its own; nothing of the page stays in it
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) kept = std::wstring(local) + L"\\VaultGenome\\WebView2";
+    CoTaskMemFree(local);
+    const HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(nullptr, kept.c_str(), nullptr,
+        Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>([this](HRESULT made, ICoreWebView2Environment* env) -> HRESULT {
+          ComPtr<ICoreWebView2Environment10> e;
+          ComPtr<ICoreWebView2ControllerOptions> o;
+          if (FAILED(made) || FAILED(env->QueryInterface(IID_PPV_ARGS(&e))) || FAILED(e->CreateCoreWebView2ControllerOptions(&o))) return inTheBrowser();
+          o->put_IsInPrivateModeEnabled(TRUE);
+          return e->CreateCoreWebView2ControllerWithOptions(window_, o.Get(),
+              Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>([this](HRESULT shown, ICoreWebView2Controller* control) -> HRESULT {
+                if (FAILED(shown)) return inTheBrowser();
+                control_ = control;
+                control_->get_CoreWebView2(&web_);
+                hold();
+                look();
+                fit();
+                start();
+                return S_OK;
+              }).Get());
+        }).Get());
+    if (FAILED(hr)) inTheBrowser();
+  }
+
+  /// A computer without the engine has a browser: the program shows its page there, and this window is not needed.
+  HRESULT inTheBrowser() {
+    std::wstring with;
+    for (const auto& p : passes_) with += L" " + quoted(p);
+    if (!run(with, nullptr, nullptr)) fail(L"vgconsole.exe is not there, or cannot be run.");
+    else DestroyWindow(window_);
+    return S_OK;
+  }
+
+  /// The page is the program's, and nothing else is shown here.
+  void hold() {
+    EventRegistrationToken unused;  // nothing is taken back: it goes with the engine
+    ComPtr<ICoreWebView2Settings> s;
+    web_->get_Settings(&s);
+    s->put_IsStatusBarEnabled(FALSE);
+    s->put_AreDevToolsEnabled(FALSE);
+    s->put_AreHostObjectsAllowed(FALSE);
+    s->put_IsWebMessageEnabled(FALSE);
+    s->put_AreDefaultContextMenusEnabled(FALSE);
+    if (ComPtr<ICoreWebView2Settings4> s4; SUCCEEDED(s.As(&s4))) {
+      s4->put_AreBrowserAcceleratorKeysEnabled(FALSE);
+      s4->put_IsGeneralAutofillEnabled(FALSE);
+      s4->put_IsPasswordAutosaveEnabled(FALSE);
+    }
+    web_->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>([this](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* to) -> HRESULT {
+      wchar_t* uri = nullptr;
+      to->get_Uri(&uri);
+      if (origin_.empty() || std::wstring_view(uri).substr(0, origin_.size()) != origin_) to->put_Cancel(TRUE);
+      else ready_ = false;
+      CoTaskMemFree(uri);
+      return S_OK;
+    }).Get(), &unused);
+    web_->add_NavigationCompleted(Callback<ICoreWebView2NavigationCompletedEventHandler>([this](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs*) -> HRESULT {
+      ready_ = true;
+      give();
+      return S_OK;
+    }).Get(), &unused);
+    web_->add_NewWindowRequested(Callback<ICoreWebView2NewWindowRequestedEventHandler>([](ICoreWebView2*, ICoreWebView2NewWindowRequestedEventArgs* to) -> HRESULT {
+      return to->put_Handled(TRUE);
+    }).Get(), &unused);
+    web_->add_PermissionRequested(Callback<ICoreWebView2PermissionRequestedEventHandler>([](ICoreWebView2*, ICoreWebView2PermissionRequestedEventArgs* asked) -> HRESULT {
+      return asked->put_State(COREWEBVIEW2_PERMISSION_STATE_DENY);
+    }).Get(), &unused);
+    web_->add_DocumentTitleChanged(Callback<ICoreWebView2DocumentTitleChangedEventHandler>([this](ICoreWebView2*, IUnknown*) -> HRESULT {
+      wchar_t* title = nullptr;
+      web_->get_DocumentTitle(&title);
+      const bool closed = std::wstring_view(title).starts_with(L"Closed");
+      CoTaskMemFree(title);
+      // A page that lost its program is titled Closed: the program is run again.
+      if (closed && !page_.empty() && GetTickCount64() - began_ > kPause) start();
+      return S_OK;
+    }).Get(), &unused);
+    web_->add_ProcessFailed(Callback<ICoreWebView2ProcessFailedEventHandler>([this](ICoreWebView2*, ICoreWebView2ProcessFailedEventArgs* what) -> HRESULT {
+      COREWEBVIEW2_PROCESS_FAILED_KIND kind;
+      what->get_ProcessFailedKind(&kind);
+      if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED && !page_.empty()) web_->Navigate(page_.c_str());
+      if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED) {
+        web_.Reset();
+        control_.Reset();
+        ready_ = giving_ = false;
+        engine();
+      }
+      return S_OK;
+    }).Get(), &unused);
+    // A file the page gives a person, such as the pass of somebody they invited. No dialog may stand while the engine
+    // waits for an answer: it is asked for once this has returned.
+    if (ComPtr<ICoreWebView2_4> w4; SUCCEEDED(web_.As(&w4))) {
+      w4->add_DownloadStarting(Callback<ICoreWebView2DownloadStartingEventHandler>([this](ICoreWebView2*, ICoreWebView2DownloadStartingEventArgs* file) -> HRESULT {
+        file->put_Handled(TRUE);
+        if (saving_) return file->put_Cancel(TRUE);
+        saving_ = file;
+        file->GetDeferral(&later_);
+        PostMessageW(window_, kSave, 0, 0);
+        return S_OK;
+      }).Get(), &unused);
+    }
+  }
+
+  void save() {
+    wchar_t* named = nullptr;
+    saving_->get_ResultFilePath(&named);
+    ComPtr<IFileSaveDialog> dialog;
+    ComPtr<IShellItem> chosen;
+    wchar_t* path = nullptr;
+    const bool there = SUCCEEDED(CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_ALL, IID_PPV_ARGS(&dialog))) &&
+                       SUCCEEDED(dialog->SetFileName(PathFindFileNameW(named))) && SUCCEEDED(dialog->Show(window_)) &&
+                       SUCCEEDED(dialog->GetResult(&chosen)) && SUCCEEDED(chosen->GetDisplayName(SIGDN_FILESYSPATH, &path));
+    if (there) saving_->put_ResultFilePath(path);
+    else saving_->put_Cancel(TRUE);
+    CoTaskMemFree(path);
+    CoTaskMemFree(named);
+    later_->Complete();
+    later_.Reset();
+    saving_.Reset();
+  }
+
+  // The program.
+
+  /// Runs the program, and shows its page: the first line it says is where that is, or why there is none. One that runs
+  /// already is asked by the new one, which says where that one's page is, and leaves.
+  void start() {
+    began_ = GetTickCount64();
+    page_.clear();
+    HANDLE itsInput, input, output, itsOutput;
+    CreatePipe(&itsInput, &input, nullptr, 0);
+    CreatePipe(&output, &itsOutput, nullptr, 0);
+    const bool ran = run(L" --window", itsInput, itsOutput);
+    CloseHandle(itsInput);
+    CloseHandle(itsOutput);
+    if (held_) CloseHandle(held_);
+    held_ = input;
+    if (!ran) {
+      CloseHandle(output);
+      return fail(L"vgconsole.exe is not there, or cannot be run.");
+    }
+    std::thread([w = window_, output, nth = ++run_] {
+      std::string line;
+      char c;
+      for (DWORD n = 0; line.size() < 4096 && ReadFile(output, &c, 1, &n, nullptr) && n == 1 && c != '\n';) line += c;
+      CloseHandle(output);
+      auto* first = new std::wstring(wide(line));
+      if (!PostMessageW(w, kSaid, nth, reinterpret_cast<LPARAM>(first))) delete first;
+    }).detach();
+  }
+
+  /// Runs the vgconsole beside this program. It gets these two handles, and no other of ours.
+  bool run(const std::wstring& with, HANDLE input, HANDLE output) {
+    const std::wstring program = beside(L"vgconsole.exe");
+    std::wstring line = quoted(program) + (home_.empty() ? L"" : L" --data-dir " + quoted(home_)) + with;
+    STARTUPINFOEXW si{};
+    si.StartupInfo.cb = static_cast<DWORD>(input ? sizeof si : sizeof si.StartupInfo);
+    PROCESS_INFORMATION pi{};
+    std::vector<char> list;
+    HANDLE handles[] = {input, output};
+    if (input) {
+      SIZE_T size = 0;
+      InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+      list.resize(size);
+      si.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(list.data());
+      InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &size);
+      UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles, sizeof handles, nullptr, nullptr);
+      for (HANDLE h : handles) SetHandleInformation(h, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+      si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+      si.StartupInfo.hStdInput = input;
+      si.StartupInfo.hStdOutput = output;
+    }
+    const bool ran = CreateProcessW(program.c_str(), line.data(), nullptr, nullptr, input != nullptr,
+                                    CREATE_NO_WINDOW | (input ? EXTENDED_STARTUPINFO_PRESENT : 0), nullptr, nullptr, &si.StartupInfo, &pi);
+    if (si.lpAttributeList) DeleteProcThreadAttributeList(si.lpAttributeList);
+    if (!ran) return false;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+  }
+
+  void said(const std::wstring& line, WPARAM nth) {
+    if (nth != run_ || !web_) return;  // an engine that is on its way runs the program again
+    constexpr std::wstring_view here = L"http://127.0.0.1:";
+    const size_t path = line.find(L'/', here.size());
+    if (!line.starts_with(here) || path == std::wstring::npos) return fail(line);
+    page_ = line;
+    origin_ = line.substr(0, path + 1);
+    web_->Navigate(page_.c_str());
+  }
+
+  // Passes.
+
+  /// Gives the page one pass after another. It opens them as it does a file chosen or dropped there, and says itself what
+  /// is wrong with one. Where it goes to another page with a pass, that page is given the next.
+  void give() {
+    if (page_.empty() || !ready_ || giving_ || passes_.empty()) return;
+    giving_ = true;
+    const std::wstring raw = wide(contents(passes_.front()));
+    passes_.pop_front();
+    const std::wstring ask = L"openPass(new Blob([" + literal(raw) + L"])).then(went => went === true)";
+    const std::wstring with = L"{\"expression\":" + literal(ask) + L",\"awaitPromise\":true,\"returnByValue\":true}";
+    web_->CallDevToolsProtocolMethod(L"Runtime.evaluate", with.c_str(),
+        Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>([this](HRESULT, LPCWSTR answer) -> HRESULT {
+          giving_ = false;
+          if (!answer || std::wstring_view(answer).find(L"\"value\":true") == std::wstring_view::npos) give();
+          return S_OK;
+        }).Get());
+  }
+
+  HWND window_ = nullptr;
+  ComPtr<ICoreWebView2Controller> control_;
+  ComPtr<ICoreWebView2> web_;
+  ComPtr<ICoreWebView2DownloadStartingEventArgs> saving_;
+  ComPtr<ICoreWebView2Deferral> later_;
+
+  std::wstring home_;
+  /// Our end of the program's standard input. While it is open the program knows that this window stands; it ends by
+  /// itself some time after, once nothing that was signed here is on its way. This window never ends it.
+  HANDLE held_ = nullptr;
+  WPARAM run_ = 0;
+  ULONGLONG began_ = 0;
+  std::wstring page_, origin_;
+
+  std::deque<std::wstring> passes_;
+  bool ready_ = false, giving_ = false;
+};
+
+Given arguments() {
+  Given given;
+  int n = 0;
+  wchar_t** all = CommandLineToArgvW(GetCommandLineW(), &n);
+  for (int i = 1; i < n; i++) {
+    if (std::wstring_view(all[i]) == L"--data-dir" && i + 1 < n) given.home = all[++i];
+    else given.passes.emplace_back(all[i]);
+  }
+  LocalFree(all);
+  return given;
+}
+
+}  // namespace
+
+int WINAPI wWinMain(HINSTANCE app, HINSTANCE, wchar_t*, int) {
+  if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
+  Given given = arguments();
+  // Opened again, it gives the passes to the window that stands, and shows it.
+  if (HWND first = FindWindowW(kClass, nullptr)) {
+    for (const auto& pass : given.passes) {
+      COPYDATASTRUCT d{0, static_cast<DWORD>(pass.size() * sizeof(wchar_t)), const_cast<wchar_t*>(pass.data())};
+      SendMessageW(first, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&d));
+    }
+    if (IsIconic(first)) ShowWindow(first, SW_RESTORE);
+    SetForegroundWindow(first);
+    return 0;
+  }
+  Console console(std::move(given));
+  if (!console.open(app)) return 1;
+  MSG m;
+  while (GetMessageW(&m, nullptr, 0, 0) > 0) {
+    TranslateMessage(&m);
+    DispatchMessageW(&m);
+  }
+  return static_cast<int>(m.wParam);
+}

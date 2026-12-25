@@ -74,6 +74,16 @@ is among those tools, for the same five platforms and Linux x86-64: 236
 build assets, 245 in all. The daemons stay Linux x86-64: they attest with
 hardware the other platforms do not have.
 
+From 0.16.0 the console comes as an application too: a disk image for
+macOS, an installer for Windows, a package for Debian and Ubuntu on each
+of two processors, each with its signature, certificate, bundle and SBOM
+and in the provenance: 268 build assets, 277 in all. Each is made on a
+machine of its system (`.github/workflows/apps.yml`). The `vgconsole`
+packed into it is byte for byte the one the release carries by itself:
+the release job holds each to the other, and fails where they differ.
+The application around it is not reproducible: a disk image and an
+installer carry the time they were made.
+
 PyPI serves those same two files: the `pypi` job publishes them, on a
 final tag, under the release workflow's own identity — trusted
 publishing, PyPI's trust in the OIDC token of this repository, this

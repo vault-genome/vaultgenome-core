@@ -45,13 +45,22 @@ invites people herself, from the console.
 
 ## What the person does
 
-They open the application and choose the pass. On macOS it is **Vault Genome**,
-with a window of its own: `deploy/console/make-macos-app.sh` makes it, and a
-double click on a pass opens it there. Everywhere else, and on macOS too, it is
-`vgconsole` alone (`vgconsole-windows-amd64.exe`, `vgconsole-linux-amd64`, … from
-the release, checked against the signed list), which opens its page in the
-browser. The commands on this page are `vgconsole`'s; inside the application it is
-`Vault Genome.app/Contents/MacOS/vgconsole`.
+They open the application, **Vault Genome**, and choose the pass; a double click on
+a pass opens it there too. It is a file of the release, checked against the signed
+list:
+
+| Their computer | The file | Then |
+| - | - | - |
+| Mac (macOS 13 and later) | `Vault-Genome-<tag>.dmg` | Open it, and drag Vault Genome into Applications |
+| Windows 10 and 11, x64 and Arm | `Vault-Genome-<tag>-setup.exe` | Open it; no administrator is needed |
+| Debian 12, Ubuntu 22.04 and later | `vault-genome_<version>_amd64.deb`, or `_arm64.deb` | `sudo apt install ./vault-genome_<version>_amd64.deb` |
+
+Everywhere else, and there too, `vgconsole` alone is enough
+(`vgconsole-linux-amd64`, `vgconsole-windows-amd64.exe`, …): it opens the same page
+in the browser. The commands on this page are `vgconsole`'s; inside the application
+it is `Vault Genome.app/Contents/MacOS/vgconsole` on a Mac, `vgconsole.exe` beside
+`Vault Genome.exe` in `%LocalAppData%\Programs\Vault Genome` on Windows, and
+`/usr/lib/vault-genome/vgconsole` on Linux.
 
 The page says in one line whether all is well and what was checked. The buttons:
 

@@ -2,7 +2,8 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Makes the console's application for macOS, "Vault Genome.app": the window
+# Makes the console's application for macOS, "Vault Genome.app", and the disk
+# image people get it in, Vault-Genome-VERSION.dmg: the window
 # (deploy/console/macos) with the vgconsole program beside it, for Apple
 # silicon and Intel in one. Runs on a Mac with Xcode's command line tools.
 #
@@ -30,7 +31,7 @@ done
 lipo -create "$work/window-arm64" "$work/window-x86_64" -output "$app/Contents/MacOS/Vault Genome"
 lipo -create "$programs/vgconsole-darwin-arm64" "$programs/vgconsole-darwin-amd64" -output "$app/Contents/MacOS/vgconsole"
 (cd "$here/../.." && go run ./deploy/console/icon "$work/icon")
-cp "$work/icon/icon.icns" "$app/Contents/Resources/"
+cp "$work/icon/icon.icns" "$here/../../LICENSE" "$here/../../NOTICE" "$app/Contents/Resources/"
 
 # Numbers alone are what macOS takes for a version: v0.16.0-rc1 is 0.16.0.
 number="${version#v}"
@@ -80,4 +81,12 @@ plutil -lint -s "$app/Contents/Info.plist"
 codesign --force --options runtime --sign - "$app/Contents/MacOS/vgconsole"
 codesign --force --options runtime --sign - "$app"
 codesign --verify --deep --strict "$app"
-echo "$app"
+
+# The image holds the application beside the folder a person drags it into.
+image="$out/Vault-Genome-$version.dmg"
+mkdir "$work/image"
+ditto "$app" "$work/image/Vault Genome.app"
+ln -s /Applications "$work/image/Applications"
+rm -f "$image"
+hdiutil create -quiet -volname "Vault Genome" -srcfolder "$work/image" -format ULMO "$image"
+echo "$image"

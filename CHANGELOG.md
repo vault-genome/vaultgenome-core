@@ -1048,6 +1048,21 @@ given release can still open.
   one line of generations across the two policies, each custodian spent, by
   the count, a key it took under the policy before, and the ring moved under
   serial 2.
+- **The console is an application on Windows and Linux too** (ADR 0046,
+  decision 7; `deploy/console`). For Windows 10 and 11 an installer, one
+  file for x64 and Arm, that asks for no administrator; for Debian and
+  Ubuntu a package for each of two processors; for macOS a disk image now.
+  Each is a window on the engine the system has, WebView2, WebKitGTK or
+  WebKit, around the same `vgconsole`, which does all of the work: a double
+  click on a pass opens it there. One test watches the three from outside
+  (`window_test.go`).
+- **The console's applications are made on machines of their systems**
+  (`.github/workflows/apps.yml`): built, installed as a person installs
+  them, opened, watched and taken off, on every change as the gate's
+  nineteenth check and again at a release. The release holds the
+  `vgconsole` inside each to the one it builds itself, and signs, lists and
+  attests the four packages as every other file. The `release-deploy` kit
+  checks them.
 
 ### Changed
 

@@ -4,20 +4,22 @@
 # requirement in docs/doctrine/ci-security-policy.md. A PR that does not pass all
 # sub-checks cannot merge to main.
 #
-# The sub-checks run in parallel jobs: `checks` (all but 04 to 07) on one
-# runner, and the tests on a runner for each way they run — unit, the race
+# The sub-checks run in parallel jobs: `checks` (all but 04 to 07 and 19) on
+# one runner, the tests on a runner for each way they run — unit, the race
 # detector, fips140=only, integration and coverage —, for each of those runs
 # the whole suite and one after another they would not fit one runner's
-# time. The `vault-gate` job, the check main requires, joins them: it is
+# time, and the console's applications on a runner of each system. The
+# `vault-gate` job, the check main requires, joins them: it is
 # green only when every job is, and it runs, and fails, when one is not.
 #
-# Eighteen sub-checks:
+# Nineteen sub-checks:
 #   01 fmt          07 coverage           13 sbom
 #   02 vet          08 lint               14 license-headers
 #   03 build        09 terminology        15 doctrine-tests
 #   04 unit         10 govulncheck        16 dep-allowlist (§3.1)
 #   05 race         11 osv-scanner        17 dep-depth     (§3.2)
 #   06 integration  12 gitleaks           18 verify-reproducible
+#                                         19 applications  (ADR 0046)
 #
 # Checks 16 and 17 enforce docs/doctrine/ci-security-policy.md §3 (dependency policy)
 # against go.mod and the transitive graph returned by `go mod graph`.
@@ -266,11 +268,20 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: make "$TARGET"
 
+  # 19 the console's applications for macOS, Windows, Debian and Ubuntu
+  # (ADR 0046): each made, installed, run and watched on a machine of its
+  # system, in the way the release makes them. Of no version: nobody is given
+  # these.
+  applications:
+    uses: ./.github/workflows/apps.yml
+    with:
+      version: v0.0.0
+
   # The merge gate main requires: green only when every job above is. It
   # runs whatever they came to — a required check that is skipped would
   # count as passed.
   vault-gate:
-    needs: [checks, tests]
+    needs: [checks, tests, applications]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -279,10 +290,11 @@ jobs:
         env:
           CHECKS: ${{ needs.checks.result }}
           TESTS: ${{ needs.tests.result }}
+          APPLICATIONS: ${{ needs.applications.result }}
         run: |
-          echo "checks: $CHECKS; tests: $TESTS"
-          if [ "$CHECKS" != success ] || [ "$TESTS" != success ]; then
+          echo "checks: $CHECKS; tests: $TESTS; applications: $APPLICATIONS"
+          if [ "$CHECKS" != success ] || [ "$TESTS" != success ] || [ "$APPLICATIONS" != success ]; then
             echo "vault-gate FAILED — not every job is green"
             exit 1
           fi
-          echo "vault-gate PASSED — all 18 sub-checks green"
+          echo "vault-gate PASSED — all 19 sub-checks green"

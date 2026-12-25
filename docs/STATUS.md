@@ -216,9 +216,11 @@ Intel Xeon CPUs for the determinism measurements.
   (C58) and the button on the release (C59), with a stop and a start, not
   a reboot in place — in one region, on one instance type.
 - The console has run against EC2 SEV-SNP, in two regions, from the tree's
-  binaries (C60); it is built for six platforms and has been opened on macOS on
-  Apple silicon, where it has a window of its own. The buttons do not turn it on
-  yet ([KNOWN_ISSUES](../KNOWN_ISSUES.md) 20).
+  binaries (C60). It is built for six platforms, and on macOS, Windows, Debian
+  and Ubuntu it is an application with a window of its own, which is made,
+  installed, opened and watched on a machine of each system on every change
+  (`.github/workflows/apps.yml`). The buttons do not turn it on yet
+  ([KNOWN_ISSUES](../KNOWN_ISSUES.md) 20).
 - A standby goes on by itself for one hop (C62): the next hop takes a new
   policy and an operator's signature, and what it started does not come
   back after the standby reboots unless the operator's command sees to it.

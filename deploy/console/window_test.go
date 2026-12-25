@@ -1,12 +1,13 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-//go:build darwin && window
+//go:build window && (darwin || linux || windows)
 
-// The macOS application, run as a person runs it and watched from outside:
+// The console's application, run as a person runs it and watched from outside,
+// on the system it was made for:
 //
-//	VG_APP="…/Vault Genome.app" go test -tags window ./deploy/console/macos
-package macos
+//	VG_APP="…/Vault Genome.app" go test -tags window ./deploy/console
+package console
 
 import (
 	"encoding/json"
@@ -14,11 +15,8 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -28,21 +26,10 @@ import (
 	"github.com/vault-genome/vaultgenome-core/test/fleettest"
 )
 
-// opens has the Finder open the application, with files or without.
-func opens(t *testing.T, args ...string) {
-	t.Helper()
-	said, err := exec.Command("/usr/bin/open", args...).CombinedOutput()
-	require.NoError(t, err, "%s", said)
-}
-
-// process is the one that runs with those words in its command line, or 0.
-func process(words string) int {
-	said, _ := exec.Command("/usr/bin/pgrep", "-f", words).Output()
-	pid, _ := strconv.Atoi(strings.TrimSpace(string(said)))
-	return pid
-}
-
-func alive(pid int) bool { return syscall.Kill(pid, 0) == nil }
+// Each system's file has: runs, which starts an application of its own with a
+// pass; opens, which opens another pass as the system does a file a person
+// opened; window and program, the processes of the application that runs in
+// home, or 0; alive; and closes, which closes a window as a person does.
 
 // ask has the program that runs in home answer, as its page has it.
 func ask(home, path string, out any) error {
@@ -75,9 +62,6 @@ func ask(home, path string, out any) error {
 func TestWindow(t *testing.T) {
 	app, home := os.Getenv("VG_APP"), filepath.Join(t.TempDir(), "home")
 	require.NotEmpty(t, app, "VG_APP names the application")
-	screen, err := exec.Command("/usr/sbin/ioreg", "-r", "-k", "IOConsoleLocked", "-d", "1").Output()
-	require.NoError(t, err)
-	require.NotContains(t, string(screen), `"IOConsoleLocked" = Yes`, "the screen is locked: WebKit suspends the page of a window that nobody can see")
 	ring := fleettest.NewRing(t, 3)
 	pass := func(port int) string { // nobody listens there
 		at := map[string]string{}
@@ -94,7 +78,7 @@ func TestWindow(t *testing.T) {
 	}
 	soon := func(is func() bool, what string) {
 		t.Helper()
-		require.Eventually(t, is, 20*time.Second, 100*time.Millisecond, what)
+		require.Eventually(t, is, 30*time.Second, 100*time.Millisecond, what)
 	}
 	fleet := func() bool {
 		var shown struct{ Pass bool }
@@ -108,26 +92,27 @@ func TestWindow(t *testing.T) {
 	}
 
 	started := time.Now()
-	opens(t, "-n", "-a", app, pass(11), "--args", "--data-dir", home)
+	runs(t, app, home, pass(11))
 	soon(fleet, "the pass it was opened with is open")
-	window, program := process("Vault Genome --data-dir "+home), process("vgconsole --window --data-dir "+home)
+	window, program := windowOf(home), programOf(home)
 	require.NotZero(t, window)
 	require.NotZero(t, program)
-	t.Cleanup(func() { _ = syscall.Kill(window, syscall.SIGKILL) })
+	t.Cleanup(func() { kills(window); kills(programOf(home)) })
 
-	opens(t, "-a", app, pass(21))
+	opens(t, app, pass(21))
 	soon(keeps(`"127.0.0.1:21"`), "the other pass went to the window that stands")
-	require.Equal(t, window, process("Vault Genome --data-dir "+home))
+	require.Equal(t, window, windowOf(home))
 
 	time.Sleep(time.Until(started.Add(11 * time.Second))) // one that dies at once is not run over and over
-	require.NoError(t, syscall.Kill(program, syscall.SIGKILL))
+	kills(program)
 	soon(func() bool {
-		again := process("vgconsole --window --data-dir " + home)
+		again := programOf(home)
 		return again != 0 && again != program && fleet()
 	}, "the program is run again")
-	program = process("vgconsole --window --data-dir " + home)
+	program = programOf(home)
 
-	require.NoError(t, syscall.Kill(window, syscall.SIGTERM))
+	closes(t, window)
+	soon(func() bool { return !alive(window) }, "the window is gone")
 	time.Sleep(5 * time.Second)
 	require.True(t, alive(program), "another window may have its page open")
 	require.Eventually(t, func() bool { return !alive(program) }, 2*time.Minute, time.Second, "it leaves by itself")

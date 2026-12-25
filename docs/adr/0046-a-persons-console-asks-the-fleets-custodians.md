@@ -152,6 +152,11 @@ program, shows its page, and gives it the files a person opens; it
 verifies nothing and decides nothing. ADR 0039's reasons against Electron
 and Tauri stand: no engine is shipped, and no dependency of theirs.
 
+Each application is made on a machine of its system, installed there as a
+person installs it, run and watched from outside, on every change and at
+every release (`.github/workflows/apps.yml`): a disk image, an installer
+that asks for no administrator, a Debian package.
+
 The window reads the page's address from the program and holds the
 program's standard input open. When it is gone, the program leaves by
 itself, and not before a list signed here has arrived.

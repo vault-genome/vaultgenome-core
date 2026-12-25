@@ -15,7 +15,9 @@ machine, for the other platforms — `acpctl` and `acp-keygen` for
 `windows-arm64`, and from 0.15.0 the console `vgconsole` for those and
 `linux-amd64` (`<tool>-<os>-<arch>`, `.exe` on Windows; the list lives in
 the Makefile, `make -s cross-binaries` prints it, and the workflow takes
-it from there); the worker package; the Python
+it from there); from 0.16.0 the console as an application — a disk image
+for macOS, an installer for Windows, a package for Debian and Ubuntu on
+each of two processors (`deploy/console`) —; the worker package; the Python
 distribution of `pyproject.toml` — the wheel and the sdist, which the
 `pypi` job publishes to PyPI on a final tag; and `checksums-<tag>.txt`,
 every artifact's SHA-256, signed like the rest. `acp-demo`, which `make
@@ -89,6 +91,16 @@ key produces no release either.
 
 The tag push runs `.github/workflows/release.yml`:
 
+0. The `apps` jobs (`.github/workflows/apps.yml`, which the merge gate runs
+   on every change too) make the console's applications, each on a machine
+   of its system: they build `vgconsole` there, pack it with the window,
+   install the package as a person does, open the application and watch it
+   (`deploy/console/window_test.go`), and take it off. The build job takes
+   the packages from them and holds the SHA-256 of every `vgconsole` they
+   were packed from to the one it builds itself. A system whose application
+   is not made, or does not run, stops the release. An application is not
+   reproducible byte for byte: a disk image, an installer and a signature
+   carry the time they were made.
 1. Check out the tag and run `git verify-tag` on it against the keys pinned on
    the default branch.
 2. Set up Go 1.27.5 (the toolchain `go.mod` names).
