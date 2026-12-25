@@ -1,16 +1,16 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package fleettest gives the tests of the commands a policy with a fleet
-// (ADR 0044): the policy their own fixtures make, with the fleet standing
-// where its one standby stood.
+// Package fleettest gives tests a policy with a fleet (ADR 0044): to the
+// tests of the commands, the policy their own fixtures make with the fleet
+// standing where its one standby stood (Of); and to the tests of a person's
+// console, a fleet whose every key they hold (NewRing).
 package fleettest
 
 import (
 	"fmt"
 	"testing"
 
-	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
 )
@@ -51,9 +51,5 @@ func Of(t testing.TB, p *failover.Policy) {
 // key is an Ed25519 public key made for the test.
 func key(t testing.TB) []byte {
 	t.Helper()
-	k, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return k.Public().Bytes
+	return signingKey(t).Public().Bytes
 }

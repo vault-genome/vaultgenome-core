@@ -941,6 +941,22 @@ given release can still open.
   lift is on the record first. The operator is an owner with no invitation,
   by the key that signs the policy and the list; a machine whose operator's
   key is not Ed25519 does not start a console. Off by default.
+- **The pass of a fleet, and the fleet put together on a person's computer**
+  (ADR 0046, decisions 4 and 5; `internal/console`, `cmd/acpctl`). `acpctl
+  console fleet-pass` makes `vault-genome/fleet-pass/v1` from the signed
+  policy and the operator's public key: what a console needs to ask the
+  machines of the custody, each at its address and held to the key the
+  policy names for it. `FleetPass.Take` verifies what one machine answered:
+  its view, the primary's heartbeat, the stop list. `FleetPass.See` puts
+  the answers together: the turn, a move and each of its steps once as many
+  custodians say it as give a key back; the scores and the primary's
+  silence as the median of theirs; how long it is until the custodians move
+  the model, as each of them counts it: from the primary's last word, or,
+  after a stop in the middle of a move, to the end of the decision that
+  still binds them; "stopped" on the word of the primary's
+  sentinel, or when it is silent for longer than its lease could last and
+  the custodians hold the stop. Where they do not agree, or too few answer,
+  that is the state.
 
 ### Changed
 

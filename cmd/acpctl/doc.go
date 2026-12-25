@@ -38,6 +38,8 @@
 //     (ADR 0012); identity prints what the operator pins.
 //   - console invite: a pass, the single-use file a person opens in vgconsole
 //     (ADR 0039)
+//   - console fleet-pass: the pass of a fleet, which its operator opens in
+//     vgconsole to watch the fleet and to stop it (ADR 0046)
 //   - failover issue|verify: the operator's signed failover policy — the
 //     sentinel's key, the primary's TEE, the one standby, the triggers, the
 //     grace on `stopped`, the quarantine, the required gate; and, in place

@@ -18,20 +18,24 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
-// consoleCmd dispatches `acpctl console <subcommand>` (ADR 0039).
+// consoleCmd dispatches `acpctl console <subcommand>` (ADR 0039, ADR 0046).
 //
-//	invite  — make a pass: the file a person opens in their console
+//	invite      — make a pass: the file a person opens in their console
+//	fleet-pass  — make the pass of a fleet, for its operator
 func consoleCmd(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: acpctl console <invite> [flags]")
+		fmt.Fprintln(stderr, "usage: acpctl console <invite|fleet-pass> [flags]")
 		return 2
 	}
 	switch args[0] {
 	case "invite":
 		return consoleInviteCmd(args[1:], stdout, stderr)
+	case "fleet-pass":
+		return consoleFleetPassCmd(args[1:], stdout, stderr)
 	case "help", "--help", "-h":
 		fmt.Fprintln(stdout, "console subcommands:")
-		fmt.Fprintln(stdout, "  invite  — make a pass: the file a person opens in their console")
+		fmt.Fprintln(stdout, "  invite      — make a pass: the file a person opens in their console")
+		fmt.Fprintln(stdout, "  fleet-pass  — make the pass of a fleet, for its operator")
 		return 0
 	default:
 		fmt.Fprintf(stderr, "acpctl console: unknown subcommand %q\n", args[0])
