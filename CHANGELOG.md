@@ -1417,6 +1417,15 @@ given release can still open.
   copy was behind when the primary was lost asked that server first for
   every file: a server that gave no answer is now asked after the others,
   until it answers again.
+- **A chip whose maker is slow to answer holds up no other**
+  (`internal/shared/tee`; ADR 0018). The verifier of AMD SEV-SNP reports
+  held its lock while it asked AMD for the certificate of a chip it did
+  not know, up to forty seconds, and the reports of every other chip
+  waited for that. A certificate is now asked for with no lock held, and
+  once, however many reports of that chip wait for it. And a verifier of
+  Intel TDX quotes with no `pcs_cache_dir` asked Intel for two documents
+  at every quote: it now keeps them in memory while they are current,
+  each still checked like a fresh one on every use.
 
 ## [0.15.0] — 2026-11-29
 

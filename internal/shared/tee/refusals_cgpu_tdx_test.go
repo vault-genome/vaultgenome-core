@@ -311,7 +311,7 @@ func TestIntelPCSDocumentsDecodeOnlyWhatTheVerifierReads(t *testing.T) {
 	var served pcsDocument
 	tdxPCSGet = func(string) (pcsDocument, error) { return served, nil }
 	client := func() pcsClient {
-		return pcsClient{cache: pcsCache{dir: t.TempDir()}, rootOverride: rootPEM, now: func() time.Time { return now }}
+		return pcsClient{cache: &pcsCache{dir: t.TempDir()}, rootOverride: rootPEM, now: func() time.Time { return now }}
 	}
 	fmspc := [6]byte{0x00, 0x80, 0x6f, 0x05, 0, 0}
 	served = sign("tcbInfo", `{"id":"TDX","version":3,"fmspc":"00806F050000","tcbLevels":[{"tcbStatus":"UpToDate"}],"issueDate":"2026-01-01T00:00:00Z","nextUpdate":"2026-02-01T00:00:00Z"}`, signKey, chainPEM)

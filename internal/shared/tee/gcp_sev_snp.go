@@ -149,8 +149,7 @@ type GCPSEVVerifier struct {
 	minReportedTCB uint64
 	maxClockSkew   time.Duration
 
-	mu        sync.Mutex
-	vcekCache map[string][]byte // CHIP_ID+TCB → VCEK PEM
+	vceks vcekCache // by CHIP_ID and TCB
 }
 
 // GCPSEVSealer implements Sealer with a key the firmware derives for
@@ -238,7 +237,7 @@ func NewGCPSEVVerifier(_ crypto.PublicKey, expected Measurement, cfg GCPSEVVerif
 		acceptable:     acc,
 		minReportedTCB: cfg.MinReportedTCB,
 		maxClockSkew:   cfg.MaxClockSkew,
-		vcekCache:      map[string][]byte{},
+		vceks:          vcekCache{dir: cfg.VCEKCacheDir},
 	}, nil
 }
 
@@ -538,31 +537,9 @@ func (v *GCPSEVVerifier) VerifyDetailed(ev Evidence, nonce Nonce) (Measurement, 
 // then from VCEKCacheDir, then from AMD KDS (stored back to both). The
 // caller verifies whatever comes back against the pinned AMD chain.
 func (v *GCPSEVVerifier) fetchVCEK(chipID [64]byte, tcb uint64) ([]byte, error) {
-	key := fmt.Sprintf("%x-%d", chipID, tcb)
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if c, ok := v.vcekCache[key]; ok {
-		return c, nil
-	}
-	var file string
-	if v.cfg.VCEKCacheDir != "" {
-		file = filepath.Join(v.cfg.VCEKCacheDir, key+".der")
-		if c, err := os.ReadFile(file); err == nil && len(c) > 0 {
-			v.vcekCache[key] = c
-			return c, nil
-		}
-	}
-	cert, err := amdKDSGetVCEK(v.cfg.AMDKDSURL, chipID, tcb)
-	if err != nil {
-		return nil, err
-	}
-	v.vcekCache[key] = cert
-	if file != "" {
-		// Best effort: a cache that cannot be written only costs a
-		// KDS round trip next time.
-		_ = writeFileAtomic(file, cert)
-	}
-	return cert, nil
+	return v.vceks.certificate(fmt.Sprintf("%x-%d", chipID, tcb), func() ([]byte, error) {
+		return amdKDSGetVCEK(v.cfg.AMDKDSURL, chipID, tcb)
+	})
 }
 
 // writeFileAtomic writes data to path via a temporary file and rename,

@@ -27,7 +27,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
@@ -191,13 +190,10 @@ type azureSNPChecker struct {
 	family     string
 	amdRootPEM []byte
 	kdsURL     string
-	cacheDir   string
 	minTCB     uint64
 	policy     SEVSNPPolicy
 	pcrDigests [][]byte
-
-	mu        sync.Mutex
-	vcekCache map[string][]byte
+	vceks      vcekCache // by product, CHIP_ID and TCB
 }
 
 // newAzureSNPChecker validates the AMD chain and fixes the defaults.
@@ -220,7 +216,7 @@ func newAzureSNPChecker(family string, amdRootPEM []byte, kdsURL, cacheDir strin
 	if kdsURL == "" {
 		kdsURL = "https://kdsintf.amd.com"
 	}
-	return &azureSNPChecker{family: family, amdRootPEM: amdRootPEM, kdsURL: kdsURL, cacheDir: cacheDir, minTCB: minTCB, policy: policy, pcrDigests: pcrDigests, vcekCache: map[string][]byte{}}, nil
+	return &azureSNPChecker{family: family, amdRootPEM: amdRootPEM, kdsURL: kdsURL, minTCB: minTCB, policy: policy, pcrDigests: pcrDigests, vceks: vcekCache{dir: cacheDir}}, nil
 }
 
 // check verifies the chip's report and the vTPM's quote for nonce and
@@ -310,31 +306,12 @@ func (h *hclReport) quoteOver(family string, quoteMsg, quoteSig []byte, nonce No
 	return quote, nil
 }
 
-// fetchVCEK is the GCP verifier's cache, per product.
+// fetchVCEK returns the VCEK certificate for a CHIP_ID + TCB of a product,
+// as the GCP verifier's does for Milan.
 func (c *azureSNPChecker) fetchVCEK(product string, chipID [64]byte, tcb uint64) ([]byte, error) {
-	key := fmt.Sprintf("%s-%x-%d", strings.ToLower(product), chipID, tcb)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if cached, ok := c.vcekCache[key]; ok {
-		return cached, nil
-	}
-	var file string
-	if c.cacheDir != "" {
-		file = filepath.Join(c.cacheDir, key+".der")
-		if cached, err := os.ReadFile(file); err == nil && len(cached) > 0 {
-			c.vcekCache[key] = cached
-			return cached, nil
-		}
-	}
-	cert, err := amdKDSGetVCEKFor(c.kdsURL, product, chipID, tcb)
-	if err != nil {
-		return nil, err
-	}
-	c.vcekCache[key] = cert
-	if file != "" {
-		_ = writeFileAtomic(file, cert)
-	}
-	return cert, nil
+	return c.vceks.certificate(fmt.Sprintf("%s-%x-%d", strings.ToLower(product), chipID, tcb), func() ([]byte, error) {
+		return amdKDSGetVCEKFor(c.kdsURL, product, chipID, tcb)
+	})
 }
 
 // amdKDSGetVCEKFor fetches a VCEK from AMD KDS for a product; a var so
