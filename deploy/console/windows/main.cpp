@@ -308,7 +308,7 @@ class Console {
       wchar_t* uri = nullptr;
       asked->get_Request(&what);
       what->get_Uri(&uri);
-      if (!ours(uri) && SUCCEEDED(environment_->CreateWebResourceResponse(nullptr, 204, L"No Content", L"", &nothing))) asked->put_Response(nothing.Get());
+      if (elsewhere(uri) && SUCCEEDED(environment_->CreateWebResourceResponse(nullptr, 204, L"No Content", L"", &nothing))) asked->put_Response(nothing.Get());
       CoTaskMemFree(uri);
       return S_OK;
     }).Get(), &unused);
@@ -318,8 +318,8 @@ class Console {
       if (ours(uri)) {
         ready_ = false;
         to->get_NavigationId(&going_);
-      } else if (!std::wstring_view(uri).starts_with(L"http")) {
-        to->put_Cancel(TRUE);  // which asks nobody
+      } else if (!elsewhere(uri)) {
+        to->put_Cancel(TRUE);  // nobody is asked for it
       }
       CoTaskMemFree(uri);
       return S_OK;
@@ -376,7 +376,10 @@ class Console {
   }
 
   /// Whether an address is of the program's page.
-  bool ours(std::wstring_view uri) const { return !origin_.empty() && uri.substr(0, origin_.size()) == origin_; }
+  bool ours(std::wstring_view uri) const { return !origin_.empty() && uri.starts_with(origin_); }
+
+  /// Whether somebody else would be asked: an address like about:blank, or a picture within the page, has nobody.
+  bool elsewhere(std::wstring_view uri) const { return uri.starts_with(L"http") && !ours(uri); }
 
   /// Asks where the file goes. It stays of its kind, whatever the person calls it: Windows hides the kinds it knows, and
   /// a pass that has lost its own opens on no double click.

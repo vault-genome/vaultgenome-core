@@ -30,9 +30,9 @@ func runs(t *testing.T, app, home string, passes ...string) {
 func opens(app string) [][]string { return [][]string{{"/usr/bin/open", "-a", app}} }
 
 // By the keys a person has for it: the folder is asked for by its name, and Return
-// saves in it, under the name that stands there with what is written before it. Whether the dialog is there is asked of the window server: a program that is
-// asked itself, over and over, does not come to bring it. Whoever runs the test must be
-// let control the computer (System Settings, Privacy & Security, Accessibility).
+// saves in it, under the name that stands there with what is written before it. That
+// the dialog is there the window server says. Whoever runs the test must be let
+// control the computer (System Settings, Privacy & Security, Accessibility).
 func saves(t *testing.T, window int, folder, before string) {
 	t.Helper()
 	within, done := context.WithTimeout(context.Background(), 2*time.Minute)

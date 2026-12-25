@@ -116,7 +116,7 @@ case "$RUNNER_OS" in
     TEST=TestWindowSaves try "the dialog does not have the file's name" "dialog->SetFileName(name.c_str())" "dialog->SetFileName(L\"\")"
     TEST=TestWindowSaves try "a file loses its kind with the name a person gives it" "SUCCEEDED(dialog->SetDefaultExtension(kind.empty() ? L\"\" : kind.c_str() + 1)) &&" ""
     TEST=TestWindowShowsNothingElse try "another address is asked, and shown" "asked->put_Response(nothing.Get());" "(void)nothing;"
-    TEST=TestWindowShowsNothingElse try "an address that nobody has is shown" "        to->put_Cancel(TRUE);  // which asks nobody" ""
+    TEST=TestWindowShowsNothingElse try "an address that nobody has is shown" "        to->put_Cancel(TRUE);  // nobody is asked for it" ""
     TEST=TestWindowShowsNothingElse try "a load that gives way to another is taken for failed" "if (which != going_) return S_OK;" "(void)which;"
     TEST=TestWindowShowsNothingElse try "another address has a window beside it" "      return to->put_Handled(TRUE);" "      (void)to;
       return S_OK;"
