@@ -1004,6 +1004,17 @@ given release can still open.
   what it knows itself. `failover verify` says which ring a policy goes on
   with, in which turn and on which server. Guide 07 says what a report's
   `ring` holds.
+- **The next policy of a ring, tried on the built programs**
+  (`test/integration`; ADR 0044, decision 2). Four drills, each machine a
+  process of its own. The next policy, with another machine in the place of a
+  lost server, is brought while the ring runs, one machine after another, and
+  the change is left as it is after each of them for longer than an alarm
+  takes. It is brought to all of them under the operator's stop, in the other
+  order, and gives the servers other numbers. The primary is lost once two
+  custodians have the next policy, and its own server had not; and it is lost
+  as the change begins, when one custodian has it. Each time the ring goes on
+  with nobody's help, and what was sealed under the policy before is
+  restored.
 
 ### Changed
 

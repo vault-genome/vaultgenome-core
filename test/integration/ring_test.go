@@ -34,8 +34,14 @@ import (
 type ringRig struct {
 	x        *xcc
 	machines *custodyRig
-	policy   string
-	door     string
+	// policy is where every machine reads the operator's policy, serial that
+	// of the policy there, and began that of the policy its ring began under:
+	// a chain of the ring is named by it for as long as the ring goes round.
+	// issue is what the operator signs the fleet's policies with (signs).
+	policy        string
+	serial, began uint64
+	issue         []string
+	door          string
 	// still says that the model only answers (ringOptions.still).
 	still      bool
 	servers    []*fleetServer
@@ -168,6 +174,10 @@ func (rl *relay) join() {
 type fleetServer struct {
 	index uint32
 	cfg   string
+	// made is the number it was provisioned with. Its place and its label
+	// are named by it, and stay when a later policy gives it another index
+	// (takenOut).
+	made uint32
 	// endpoint is where it listens, and health where it says it is ready;
 	// listed is where the policy names it — its endpoint, or a relay of the
 	// rig's in front of it.
@@ -220,6 +230,12 @@ type ringMove struct {
 	To   uint32 `json:"to"`
 }
 
+// entry is the server as the operator names it in a policy (`acpctl failover
+// issue --fleet-server`).
+func (s *fleetServer) entry() string {
+	return fmt.Sprintf("identity=%s,endpoint=%s,place=cloud-%d,label=server %d,arming=%s", s.identity, s.listed, s.made, s.made, s.arming)
+}
+
 // newRingRig provisions a ring as o shapes it and starts it: the fleet's
 // servers, each ready — but the idle ones, which the policy names and the
 // rig does not start —, and the custodians, each watching turn 0 on fleet
@@ -240,9 +256,9 @@ func newRingRig(t *testing.T, o ringOptions) *ringRig {
 	if err := os.WriteFile(r.door, []byte("#!/bin/sh\ncat >/dev/null\ncat "+right+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	issue := []string{"failover", "issue", "--key", x.operatorSeed, "--kid", "operator-1", "--serial", "1",
+	issue := []string{"failover", "issue", "--key", x.operatorSeed, "--kid", "operator-1",
 		"--heartbeat-timeout", "8s", "--require-gate", "EQUIVALENT", "--reason", "ring drill", "--threshold", "2",
-		"--decision-life", "30s", "--fleet-lease", "4s", "--fleet-fresh", "6s", "--fleet-answer", "3s", "--out", r.policy}
+		"--decision-life", "30s", "--fleet-lease", "4s", "--fleet-fresh", "6s", "--fleet-answer", "3s"}
 	for i := uint32(1); int(i) <= o.servers; i++ {
 		model := ""
 		if i == 1 {
@@ -255,7 +271,7 @@ func newRingRig(t *testing.T, o ringOptions) *ringRig {
 			r.relays["fleet-1"], s.listed = rl, "https://"+rl.addr()
 		}
 		r.servers = append(r.servers, s)
-		issue = append(issue, "--fleet-server", fmt.Sprintf("identity=%s,endpoint=%s,place=cloud-%d,label=server %d,arming=%s", s.identity, s.listed, i, i, s.arming))
+		issue = append(issue, "--fleet-server", s.entry())
 	}
 	// The custodians' registry anchors the fleet's (simulated) chips, and
 	// their allow list names the image every server runs: each server is
@@ -299,10 +315,8 @@ func newRingRig(t *testing.T, o ringOptions) *ringRig {
 	if o.lag != "" {
 		issue = append(issue, "--fleet-lag", o.lag)
 	}
-	acpctl(t, issue...)
-	if out := acpctl(t, "failover", "verify", "--in", r.policy, "--pubkey", x.operatorPEM, "--kid", "operator-1"); !strings.Contains(out, "stands") {
-		t.Fatalf("failover verify: %s", out)
-	}
+	r.issue, r.began = issue, 1
+	r.signs(t, r.began, 1)
 	for _, s := range r.servers {
 		if !slices.Contains(o.idle, s.index) {
 			s.start(t)
@@ -317,6 +331,30 @@ func newRingRig(t *testing.T, o ringOptions) *ringRig {
 		r.spareReports = append(r.spareReports, report)
 	}
 	return r
+}
+
+// signs has the operator sign the policy of that serial, whose ring is on
+// fleet server primary, and puts it where every machine reads it. goesOn says
+// which ring, when it is not one that begins with this policy (signsNext).
+func (r *ringRig) signs(t *testing.T, serial uint64, primary uint32, goesOn ...string) {
+	t.Helper()
+	signed := r.policy + ".next"
+	acpctl(t, append(append(slices.Clone(r.issue), "--serial", fmt.Sprint(serial), "--fleet-primary", fmt.Sprint(primary), "--out", signed), goesOn...)...)
+	if out := acpctl(t, "failover", "verify", "--in", signed, "--pubkey", r.x.operatorPEM, "--kid", "operator-1"); !strings.Contains(out, "stands") {
+		t.Fatalf("failover verify: %s", out)
+	}
+	if err := os.Rename(signed, r.policy); err != nil {
+		t.Fatal(err)
+	}
+	r.serial = serial
+}
+
+// signsNext has the operator sign the policy after the one in force for the
+// ring as it is: in turn, on fleet server on. No machine has it before it is
+// started again.
+func (r *ringRig) signsNext(t *testing.T, turn uint64, on uint32) {
+	t.Helper()
+	r.signs(t, r.serial+1, on, "--after", r.policy, "--after-turn", fmt.Sprint(turn))
 }
 
 // standsIn has machine spare of the reserve stand in place in the rig's
@@ -340,7 +378,7 @@ func (r *ringRig) newServer(t *testing.T, i uint32, model string) *fleetServer {
 	x := r.x
 	name := fmt.Sprintf("fleet-%d", i)
 	dir := t.TempDir()
-	s := &fleetServer{index: i, model: model, canary: filepath.Join(dir, "canary")}
+	s := &fleetServer{index: i, made: i, model: model, canary: filepath.Join(dir, "canary")}
 	if model == "" {
 		s.model = filepath.Join(dir, "model")
 		if err := os.MkdirAll(s.model, 0o755); err != nil {
@@ -472,10 +510,16 @@ func (r *ringRig) report(t *testing.T, i int) *ringReport {
 	return &rep
 }
 
+// chain is the name of the chain fleet server s's sentinel seals in turn,
+// wherever a copy of it is kept.
+func (r *ringRig) chain(s uint32, turn uint64) string {
+	return fmt.Sprintf("%s-p%d-t%d", r.server(s).sentinel, r.began, turn)
+}
+
 // outbox is fleet server s's own outbox of turn: where its sentinel seals
 // when it is the primary of that turn.
 func (r *ringRig) outbox(s uint32, turn uint64) string {
-	return filepath.Join(r.server(s).chains, fmt.Sprintf("%s-p1-t%d", r.server(s).sentinel, turn))
+	return filepath.Join(r.server(s).chains, r.chain(s, turn))
 }
 
 // waitHeld waits until every custodian holds its share of a generation the
@@ -487,7 +531,7 @@ func (r *ringRig) waitHeld(t *testing.T, turn uint64, primary uint32) {
 	waitFor(t, 60*time.Second, fmt.Sprintf("every custodian to hold its share of turn %d on fleet server %d", turn, primary), func() bool {
 		r.alive(t)
 		h, ok := heartbeatIn(t, r.outbox(primary, turn))
-		if !ok || h.Custody == nil || len(h.Custody.Holders) != len(r.custodians) {
+		if !ok || h.Custody == nil || h.Custody.PolicySerial != r.serial || len(h.Custody.Holders) != len(r.custodians) {
 			return false
 		}
 		for _, holder := range h.Custody.Holders {
@@ -786,7 +830,7 @@ func (r *ringRig) standsFor(t *testing.T, turn uint64, d time.Duration, looks ..
 // the turn has somewhere to go, as the board of a custodian counts it.
 func (r *ringRig) waitWhole(t *testing.T, turn uint64, primary uint32) {
 	t.Helper()
-	chain := fmt.Sprintf("%s-p1-t%d", r.server(primary).sentinel, turn)
+	chain := r.chain(primary, turn)
 	for _, s := range r.servers {
 		if s.index == primary || s.gone || s.p == nil {
 			continue
@@ -1320,7 +1364,7 @@ func TestLiveRing_AServerWhoseCopyIsBehindIsNotChosen(t *testing.T) {
 	waitFor(t, 90*time.Second, "every custodian to hold its share of a generation sealed more than the lag after the newest fleet server 2 holds whole", func() bool {
 		r.alive(t)
 		h, ok := heartbeatIn(t, r.outbox(1, 0))
-		if !ok || h.Custody == nil || len(h.Custody.Holders) != len(r.custodians) {
+		if !ok || h.Custody == nil || h.Custody.PolicySerial != r.serial || len(h.Custody.Holders) != len(r.custodians) {
 			return false
 		}
 		for _, holder := range h.Custody.Holders {
