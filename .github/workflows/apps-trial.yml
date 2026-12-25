@@ -16,6 +16,7 @@ jobs:
   # One that begins with "gate:" has what a pull request runs (quiet-*.yml), one that begins with
   # "checks:" the gate's job of that name alone, and nothing here.
   # One that begins with "breaks:" has the window broken, and nothing else.
+  # One that begins with "races:" has the race detector run again and again (quiet-races.yml), and nothing here.
   closely:
     if: ${{ startsWith(github.event.head_commit.message, 'trial:') }}
     name: closely on ${{ matrix.system }}, ${{ matrix.nth }}
@@ -77,14 +78,14 @@ jobs:
           retention-days: 7
 
   applications:
-    if: ${{ !startsWith(github.event.head_commit.message, 'trial:') && !startsWith(github.event.head_commit.message, 'gate:') && !startsWith(github.event.head_commit.message, 'checks:') && !startsWith(github.event.head_commit.message, 'breaks:') }}
+    if: ${{ !startsWith(github.event.head_commit.message, 'trial:') && !startsWith(github.event.head_commit.message, 'gate:') && !startsWith(github.event.head_commit.message, 'checks:') && !startsWith(github.event.head_commit.message, 'races:') && !startsWith(github.event.head_commit.message, 'breaks:') }}
     uses: ./.github/workflows/apps-quiet.yml
     with:
       version: v0.16.0-rc0
       silicon: true
 
   pictures:
-    if: ${{ !startsWith(github.event.head_commit.message, 'trial:') && !startsWith(github.event.head_commit.message, 'gate:') && !startsWith(github.event.head_commit.message, 'checks:') && !startsWith(github.event.head_commit.message, 'breaks:') }}
+    if: ${{ !startsWith(github.event.head_commit.message, 'trial:') && !startsWith(github.event.head_commit.message, 'gate:') && !startsWith(github.event.head_commit.message, 'checks:') && !startsWith(github.event.head_commit.message, 'races:') && !startsWith(github.event.head_commit.message, 'breaks:') }}
     name: pictures on ${{ matrix.system }}
     continue-on-error: true
     runs-on: ${{ matrix.runner }}
@@ -181,7 +182,7 @@ jobs:
 
   # What the window's test proves: the window is broken in one way after another, and the test catches each.
   breaks:
-    if: ${{ !startsWith(github.event.head_commit.message, 'trial:') && !startsWith(github.event.head_commit.message, 'gate:') && !startsWith(github.event.head_commit.message, 'checks:') }}
+    if: ${{ !startsWith(github.event.head_commit.message, 'trial:') && !startsWith(github.event.head_commit.message, 'gate:') && !startsWith(github.event.head_commit.message, 'checks:') && !startsWith(github.event.head_commit.message, 'races:') }}
     name: breaks of the window on ${{ matrix.system }}, ${{ matrix.part }} of ${{ matrix.of }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
@@ -244,7 +245,7 @@ jobs:
   debian:
     name: the package on ${{ matrix.image }}
     needs: applications
-    if: ${{ !cancelled() && !startsWith(github.event.head_commit.message, 'trial:') && !startsWith(github.event.head_commit.message, 'gate:') && !startsWith(github.event.head_commit.message, 'checks:') && !startsWith(github.event.head_commit.message, 'breaks:') }}
+    if: ${{ !cancelled() && !startsWith(github.event.head_commit.message, 'trial:') && !startsWith(github.event.head_commit.message, 'gate:') && !startsWith(github.event.head_commit.message, 'checks:') && !startsWith(github.event.head_commit.message, 'races:') && !startsWith(github.event.head_commit.message, 'breaks:') }}
     continue-on-error: true
     runs-on: ubuntu-26.04
     container:

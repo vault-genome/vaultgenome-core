@@ -82,6 +82,32 @@ type openLog struct {
 	record func(kind audit_event.Kind, payload []byte) error
 }
 
+// lentLog is the handle the log is open by, as what holds the floor lends it.
+// Nobody is at the log through a handle that was taken back.
+type lentLog struct {
+	mu   sync.RWMutex
+	open *openLog
+}
+
+// lend has the log taken through open. With nil it takes back what it lent:
+// it returns once whoever is at the log through that is done.
+func (l *lentLog) lend(open *openLog) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.open = open
+}
+
+// with runs by on the log through the handle that is lent, and says whether
+// there is one.
+func (l *lentLog) with(by func(open *openLog) error) (lent bool, err error) {
+	l.mu.RLock()
+	defer l.mu.RUnlock()
+	if l.open == nil {
+		return false, nil
+	}
+	return true, by(l.open)
+}
+
 // openRing makes this host a custodian of a ring's: what verifies a fleet
 // server's report — this authority's verifier registry, an entry of every
 // server's kind, said now and not when a move would go there —, its way to
@@ -333,8 +359,8 @@ func (h *custodianHost) sayRing(head, msg, what string) {
 func (h *custodianHost) besideTheActs(by func(open *openLog) error) error {
 	const look = 2 * time.Millisecond
 	for waited, wait := time.Duration(0), h.floorWait(); ; waited += look {
-		if open := h.logOpen.Load(); open != nil {
-			return by(open)
+		if lent, err := h.logOpen.with(by); lent {
+			return err
 		}
 		if h.floor.TryLock() {
 			defer h.floor.Unlock()

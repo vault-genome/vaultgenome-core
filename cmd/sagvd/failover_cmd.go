@@ -648,8 +648,9 @@ func (r *failoverRun) onTheLog(resumed bool, act func(*failover.Executor) error)
 		// its copier, which read it, and its console, which puts there what a
 		// person did — takes it through this handle for as long as it is open
 		// (custodianHost.besideTheActs): the run holds the floor meanwhile.
-		r.host.logOpen.Store(&openLog{events: xcc.AuditChain.Events, record: xcc.record})
-		defer r.host.logOpen.Store(nil)
+		// The log is not closed under any of them.
+		r.host.logOpen.lend(&openLog{events: xcc.AuditChain.Events, record: xcc.record})
+		defer r.host.logOpen.lend(nil)
 	}
 	suites, err := r.cfg.Crypto.Policy()
 	if err != nil {

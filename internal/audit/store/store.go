@@ -93,7 +93,8 @@ const openTimeout = 5 * time.Second
 // coordinated by an internal mmap + sync.RWMutex). The BBoltStore wrapper
 // adds no further locks — all writes go through Append which takes a
 // single bbolt write transaction, and all reads go through Load / Len
-// which use bbolt read transactions.
+// which use bbolt read transactions. Close is not among them: whoever
+// opened the store closes it once nobody is at it.
 type BBoltStore struct {
 	db   *bbolt.DB
 	path string

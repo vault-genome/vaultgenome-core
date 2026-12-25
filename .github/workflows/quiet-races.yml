@@ -1,0 +1,60 @@
+# The race detector once more, and in ways a pull request does not run it: the packages of the daemons several times
+# over, and the live suite on programs built with the detector in them. What any process of a job reports stands in a
+# file of its own, whatever the tests say. Of the branch trial/console-applications alone: it is not merged.
+
+name: races, quietly
+
+on:
+  push:
+    branches: [trial/console-applications]
+
+permissions:
+  contents: read
+
+jobs:
+  races:
+    if: ${{ startsWith(github.event.head_commit.message, 'races:') }}
+    name: races in ${{ matrix.what }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {what: "the live suite, once", times: 1, packages: ./test/integration/...}
+          - {what: "the live suite, once more", times: 1, packages: ./test/integration/...}
+          - {what: "sagvd, three times", times: 3, packages: ./cmd/sagvd}
+          - {what: "sagvd, three times more", times: 3, packages: ./cmd/sagvd}
+          - {what: "failover, twice", times: 2, packages: ./internal/vault/failover}
+          - {what: "the replacement of a custodian, twice", times: 2, packages: ./internal/vault/redeal/...}
+          - {what: "the servers and the console, five times", times: 5, packages: ./internal/genome/... ./internal/bootstrap/... ./internal/console ./internal/audit/... ./internal/vault/kms ./cmd/acp-bootstrap ./cmd/vgconsole}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: '1.27.5'
+          cache: true
+          cache-dependency-path: go.sum
+      - name: vsock loopback for the vsock tests
+        run: sudo modprobe vsock_loopback || true
+      - name: The tests, and what the programs they start are built with
+        env:
+          PACKAGES: ${{ matrix.packages }}
+          TIMES: ${{ matrix.times }}
+          GOFLAGS: -race
+          GORACE: log_path=/tmp/races/race
+        run: |
+          mkdir -p /tmp/races
+          read -ra packages <<< "$PACKAGES"
+          go test -count="$TIMES" -timeout=170m -tags=integration "${packages[@]}"
+      - name: What was reported
+        if: always()
+        run: |
+          cat /tmp/races/* 2> /dev/null || true
+          echo "$(find /tmp/races -type f | wc -l) processes reported a race"
+          [ -z "$(ls -A /tmp/races)" ]
