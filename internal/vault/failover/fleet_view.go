@@ -14,6 +14,7 @@ import (
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/trouble"
 )
 
 // RingView is what a fleet server knows of its ring (ADR 0044, decisions 3
@@ -187,14 +188,28 @@ func (v *RingView) Run(ctx context.Context) {
 	looking.Go(func() { v.each(ctx, v.lookAtOwn) })
 	for _, server := range v.others() {
 		looking.Go(func() {
+			var said trouble.Said
 			v.each(ctx, func() {
-				if _, err := v.lookAt(ctx, server); err != nil {
-					v.cfg.Log.Debug("a fleet server's statement was not taken", slog.Uint64("server", uint64(server)), slog.String("why", err.Error()))
+				if _, err := v.lookAt(ctx, server); ctx.Err() == nil {
+					v.tell(server, err, &said)
 				}
 			})
 		})
 	}
 	looking.Wait()
+}
+
+// tell says in the log that a server gives this one no statement, and why,
+// and that it gives one again. What stands between two servers of a ring —
+// a network that is closed, a certificate that is another's — stands between
+// their copies too.
+func (v *RingView) tell(server uint32, err error, said *trouble.Said) {
+	switch {
+	case err != nil && said.New(err.Error(), v.cfg.Clock.Now()):
+		v.cfg.Log.Warn("a fleet server gave this server no statement it takes", slog.Uint64("server", uint64(server)), slog.String("reason", err.Error()))
+	case err == nil && said.Over():
+		v.cfg.Log.Info("a fleet server gives this server its statement again", slog.Uint64("server", uint64(server)))
+	}
 }
 
 // each looks until ctx ends, Every after the look before.

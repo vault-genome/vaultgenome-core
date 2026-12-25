@@ -273,12 +273,16 @@ for bundle in sorted(glob.glob(os.path.join(sys.argv[1], "gen-*.genome")), rever
     break
 PY
 }
-# said <machine> <daemon> <message> [field=value...]: the daemon of the
-# machine said the message, in a line of its JSON log whose fields are those.
+# said <machine> <daemon> <message> [field=value|field~words...]: the daemon
+# of the machine said the message, in a line of its JSON log whose fields are
+# those, or hold one of the words, which stand with | between them.
 said() {
   python3 - "$W/$1/live/$2.log" "$3" "${@:4}" <<'PY'
-import json, sys
-path, msg, fields = sys.argv[1], sys.argv[2], dict(f.split("=", 1) for f in sys.argv[3:])
+import json, re, sys
+path, msg, fields = sys.argv[1], sys.argv[2], [re.fullmatch(r"(\w+)([=~])(.*)", f).groups() for f in sys.argv[3:]]
+def fits(line, name, how, want):
+    value = str(line.get(name))
+    return value == want if how == "=" else any(w in value for w in want.split("|"))
 try:
     lines = open(path).read().splitlines()
 except OSError:
@@ -288,7 +292,7 @@ for raw in lines:
         line = json.loads(raw)
     except ValueError:
         continue
-    if isinstance(line, dict) and line.get("msg") == msg and all(str(line.get(k)) == v for k, v in fields.items()):
+    if isinstance(line, dict) and line.get("msg") == msg and all(fits(line, *f) for f in fields):
         sys.exit(0)
 sys.exit(1)
 PY

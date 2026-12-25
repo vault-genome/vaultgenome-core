@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -92,6 +93,62 @@ func (r *ring) boardAs(c *custodian, holder string, ask StatementAsk, edit ...fu
 	b, err := NewBoard(cfg)
 	must(r.t, err)
 	return b
+}
+
+// What a server and a custodian did not give is in the custodian's log once,
+// with the reason to its end, and again when it is over; the board says how a
+// long reason begins and how it ends.
+func TestBoard_SaysWhatBroughtNothing(t *testing.T) {
+	r, g, _ := threeBoards(t)
+	ctx := t.Context()
+	broken := errors.New("a long way, " + strings.Repeat("and longer, ", 40) + "and at its end: connection refused")
+	way := &refusing{via: r.asksAs(1).Via}
+	var log lockedBuffer
+	b := r.board(1, way, func(cfg *BoardConfig) {
+		cfg.Boards, cfg.Logger = g, slog.New(slog.NewTextHandler(&log, nil))
+	})
+	lies := func(lie func(context.Context, []byte) ([]byte, error)) {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		g.lies[2] = lie
+	}
+	way.with(broken)
+	lies(func(context.Context, []byte) ([]byte, error) { return nil, broken })
+	for range 3 {
+		if err := b.Ask(ctx, 2); !errors.Is(err, broken) {
+			t.Fatalf("a question to a server that brings nothing: %v", err)
+		}
+		if err := b.AskBoard(ctx, 2); !errors.Is(err, broken) {
+			t.Fatalf("a question for a board that brings nothing: %v", err)
+		}
+		r.pass(r.pol.Fleet.Rule.Fresh())
+	}
+	v, err := b.View()
+	must(t, err)
+	o, err := b.Order()
+	must(t, err)
+	for of, why := range map[string]string{"server 2": v.Lines[1].Why, "custodian 2": o.Others[0].Why} {
+		if len(why) > sentinel.MaxWordFaultReason || !strings.Contains(why, "gave no ") || !strings.Contains(why, ": a long way, ") || !strings.HasSuffix(why, "and at its end: connection refused") {
+			t.Errorf("the board says of %s, in %d bytes: %s", of, len(why), why)
+		}
+	}
+	way.with(nil)
+	lies(nil)
+	for range 2 {
+		must(t, b.Ask(ctx, 2))
+		must(t, b.AskBoard(ctx, 2))
+		r.pass(BoardGiveEvery)
+	}
+	for _, line := range []string{
+		`level=WARN msg="a fleet server gave this custodian no statement it takes" server=2 reason="failover: fleet server 2 gave no statement: ` + broken.Error() + `"`,
+		`level=INFO msg="a fleet server gives this custodian its statement again" server=2`,
+		`level=WARN msg="a custodian gave this custodian no board it takes" custodian=2 reason="failover: custodian 2 gave no board: ` + broken.Error() + `"`,
+		`level=INFO msg="a custodian gives this custodian its board again" custodian=2`,
+	} {
+		if n := strings.Count(log.String(), line); n != 1 {
+			t.Errorf("the log says %d times %s:\n%s", n, line, log.String())
+		}
+	}
 }
 
 // logOf is custodian c's log as its board reads it (BoardConfig.Events):

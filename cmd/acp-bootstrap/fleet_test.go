@@ -236,7 +236,7 @@ func TestSecretFiles_AFleetServersKeys(t *testing.T) {
 func TestNewDaemon_AFleetServer(t *testing.T) {
 	f := newAFleet(t, nil)
 	said := &lockedLog{}
-	d, err := newDaemon(f.config(), slog.New(slog.NewTextHandler(said, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	d, err := newDaemon(f.config(), slog.New(slog.NewTextHandler(said, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,7 +245,7 @@ func TestNewDaemon_AFleetServer(t *testing.T) {
 	go func() { served <- d.serve(ctx) }()
 	// Its view asks the other servers of the fleet, and its copier the
 	// chain of turn 0 of them: neither is there, and the log says so.
-	for deadline := time.Now().Add(10 * time.Second); !said.has("a fleet server's statement was not taken") || !said.has("a file of a copy was given by no server this pass") ||
+	for deadline := time.Now().Add(10 * time.Second); !said.has("a fleet server gave this server no statement it takes") || !said.has("a file of a copy was given by no server") ||
 		!said.has("this fleet server takes the move of the turn its view of the ring shows"); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the view of the ring and the copies do not run; the log:\n%s", said.String())
@@ -300,7 +300,7 @@ func TestNewDaemon_WaitsForACopyNoLongerThanTheLease(t *testing.T) {
 		p.Fleet.Rule.LeaseSeconds = 4 // the least the sentinel's pace of a second allows
 	})
 	said := &lockedLog{}
-	d, err := newDaemon(f.config(), slog.New(slog.NewTextHandler(said, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	d, err := newDaemon(f.config(), slog.New(slog.NewTextHandler(said, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}

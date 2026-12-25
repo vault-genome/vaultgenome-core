@@ -50,6 +50,13 @@ func (a *answers) OpenCopy(_ context.Context, endpoint string, question []byte) 
 	return a.answer(q.Name)
 }
 
+// answers has every question from now on answered so.
+func (a *answers) answers(answer func(name string) (io.ReadCloser, error)) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.answer = answer
+}
+
 func (a *answers) questions() []string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -188,7 +195,9 @@ func TestRun_WhatIsMissedAndRefused(t *testing.T) {
 		t.Errorf("a question that could not be signed: %+v, asked %v", rep, way.questions())
 	}
 
-	way.answer = func(string) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("no heartbeat")), nil }
+	// A run says each once, however many passes it stands for, and that it is
+	// over: the first server gives no heartbeat, then something that is none,
+	// then answers that it has none.
 	var log lockedBuffer
 	cfg.Logger, cfg.Every = slog.New(slog.NewTextHandler(&log, nil)), time.Millisecond
 	c, err = New(cfg)
@@ -196,16 +205,39 @@ func TestRun_WhatIsMissedAndRefused(t *testing.T) {
 	ctx, stop := context.WithCancel(context.Background())
 	ended := make(chan error, 1)
 	go func() { ended <- c.Run(ctx) }()
-	deadline := time.Now().Add(10 * time.Second)
-	for !strings.Contains(log.String(), "a file of a copy came and was not kept") && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
+	// The heartbeat is asked for on two runs, of the server that sealed the
+	// chain and of the others: each says what stands in its own way.
+	const missed, refused, over = `level=WARN msg="a file of a copy was given by no server"`, `level=WARN msg="a file of a copy came and was not kept"`, `level=INFO msg="what stood in the way of a copy is over"`
+	says := func(line string, times int) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); strings.Count(log.String(), line) < times; time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("the run's log does not say %d times %s:\n%s", times, line, log.String())
+			}
+		}
+		asked := len(way.questions()) + 20
+		for deadline := time.Now().Add(10 * time.Second); len(way.questions()) < asked; time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("the run makes no more passes")
+			}
+		}
+		if n := strings.Count(log.String(), line); n != times {
+			t.Fatalf("the run's log says %d times %s, and is to say it %d times:\n%s", n, line, times, log.String())
+		}
 	}
+	says(missed, 2)
+	way.answers(func(string) (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("no heartbeat")), nil })
+	says(refused, 2)
+	way.answers(func(string) (io.ReadCloser, error) { return nil, kms.ErrCopyAbsent })
+	says(over, 4)
 	stop()
 	if err := <-ended; !errors.Is(err, context.Canceled) {
 		t.Fatalf("a run whose context ended: %v", err)
 	}
-	if !strings.Contains(log.String(), "heartbeat.json from fleet server 1") {
-		t.Errorf("the run's log:\n%s", log.String())
+	for _, line := range []string{"heartbeat.json: the line is down\" files=1", "heartbeat.json from fleet server 1"} {
+		if !strings.Contains(log.String(), line) {
+			t.Errorf("the run's log does not say %q:\n%s", line, log.String())
+		}
 	}
 }
 
@@ -248,6 +280,39 @@ func (b *byChain) questions(sentinelID string) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.asked[sentinelID]
+}
+
+// noAnswer is a way on which no answer comes: a question stands until its
+// context ends.
+type noAnswer chan struct{}
+
+func (n noAnswer) OpenCopy(ctx context.Context, _ string, _ []byte) (io.ReadCloser, error) {
+	n <- struct{}{}
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// A question on its way when a run ends comes to nothing, and that is no
+// trouble: the log of a daemon that is stopped says nothing of it.
+func TestRun_WhatItsEndCutsShortIsNoTrouble(t *testing.T) {
+	asked := make(noAnswer, 16)
+	cfg, ch := holder(t, asked)
+	cfg.Chains = func() []Chain { return []Chain{ch} }
+	var log lockedBuffer
+	cfg.Logger = slog.New(slog.NewTextHandler(&log, nil))
+	c, err := New(cfg)
+	must(t, err)
+	ctx, stop := context.WithCancel(context.Background())
+	ended := make(chan error, 1)
+	go func() { ended <- c.Run(ctx) }()
+	<-asked
+	stop()
+	if err := <-ended; !errors.Is(err, context.Canceled) {
+		t.Fatalf("a run whose context ended: %v", err)
+	}
+	if said := log.String(); said != "" {
+		t.Fatalf("a run that was ended with a question on its way said:\n%s", said)
+	}
 }
 
 // Each chain is kept on a run of its own: a server that does not answer —

@@ -1156,9 +1156,9 @@ Six things about a custodian's keys are the operator's to decide:
   hold a later generation whole, or cannot be asked, the custodians
   destroy no key. That is right — it is what the standby could
   still need — and it is also keys kept longer than the policy meant. A
-  custodian that goes on logging `no key is destroyed yet` is the sign;
-  the cause is the replication of the bundles, or the way from the
-  custodians to the standby.
+  custodian that logs `no key is destroyed yet`, and no `this custodian
+  destroyed a key` after it, is the sign; the cause is the replication of
+  the bundles, or the way from the custodians to the standby.
 - **Keep a custodian's copy of the outbox whole.** A copy needs the
   sentinel's records and the shares files, not the bundles; what
   replicates it should add files and not remove them. A copy that has

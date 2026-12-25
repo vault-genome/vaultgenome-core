@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	cchr "github.com/vault-genome/vaultgenome-core/internal/contracts/cross_cloud_handshake_request"
@@ -21,6 +22,7 @@ import (
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/trouble"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
 
@@ -73,6 +75,10 @@ type HTTPHandler struct {
 	// being read (readHandshakeBody).
 	bodyRead time.Duration
 	large    chan struct{}
+	// said is what the log was told of the questions refused, by the line
+	// that says so, and saying guards it (refused).
+	saying sync.Mutex
+	said   map[string]*trouble.Said
 }
 
 // HTTPHandlerConfig bundles HTTPHandler dependencies.
@@ -123,6 +129,7 @@ func NewHTTPHandler(cfg HTTPHandlerConfig) (*HTTPHandler, error) {
 	}
 	return &HTTPHandler{
 		receiver:    cfg.Receiver,
+		said:        map[string]*trouble.Said{},
 		bearerToken: cfg.BearerToken,
 		log:         log,
 		bodyRead:    bodyRead,
@@ -170,13 +177,31 @@ func (h *HTTPHandler) HandleHolding(w http.ResponseWriter, r *http.Request) {
 	}
 	answer, err := h.receiver.HandleHoldingQuery(body)
 	if err != nil {
-		h.log.Warn("crosscloud holding question refused", slog.String("err", err.Error()))
+		h.refused("crosscloud holding question refused", err)
 		writeClassifiedError(w, classifiedErrorStatus(err), err)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(answer)
+}
+
+// refused says in the log that a question of a kind was refused, and why. The
+// machines of a fleet ask these every few seconds, and one that is refused goes
+// on asking: line, which names the kind, is said for the first few, and then
+// once a minute (trouble.Said).
+func (h *HTTPHandler) refused(line string, err error) {
+	h.saying.Lock()
+	defer h.saying.Unlock()
+	said := h.said[line]
+	if said == nil {
+		said = &trouble.Said{}
+		h.said[line] = said
+	}
+	if said.New(err.Error(), h.receiver.clock.Now()) {
+		h.log.Warn(line, slog.String("err", err.Error()))
+	}
+	said.Over() // the next one is another, whatever its reason
 }
 
 // HandleCustody services GET /v1/crosscloud/custody.

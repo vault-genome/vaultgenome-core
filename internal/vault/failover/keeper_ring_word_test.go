@@ -8,8 +8,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -42,6 +44,17 @@ func TestRingKeeper_TheWordAnswersTheHeartbeatNamesThePrimaryAndCarriesTheStop(t
 		return wordOf(t, k.Word())
 	}
 
+	// What the log has of its words: a line for what is new in one, and none
+	// for the heartbeat it answers.
+	var log bytes.Buffer
+	k.log = slog.New(slog.NewTextHandler(&log, nil))
+	lines := func(want int, what string) {
+		t.Helper()
+		if n := strings.Count(log.String(), `msg="this custodian's word"`); n != want {
+			t.Fatalf("after %s the log has %d lines on the custodian's words, want %d:\n%s", what, n, want, log.String())
+		}
+	}
+
 	// The custodian reads the list of serial 1, which stops nothing.
 	first := beat(1)
 	w := word()
@@ -60,6 +73,7 @@ func TestRingKeeper_TheWordAnswersTheHeartbeatNamesThePrimaryAndCarriesTheStop(t
 	if again.Seq <= w.Seq || !bytes.Equal(again.Answers, second) {
 		t.Fatalf("the word after heartbeat 2: seq %d (was %d), answers %x, want %x", again.Seq, w.Seq, again.Answers, second)
 	}
+	lines(1, "two heartbeats")
 
 	// A list that stops everything, whole: it verifies under the operator's
 	// key as the word carries it.
@@ -73,6 +87,15 @@ func TestRingKeeper_TheWordAnswersTheHeartbeatNamesThePrimaryAndCarriesTheStop(t
 	if _, err := revocation.Parse(carried, r.operator.Public(), r.pol.SigningKeyID); err != nil {
 		t.Fatalf("the list the word carries: %v", err)
 	}
+	lines(2, "a stop list")
+	// A word taken back and given again is said again.
+	k.giving.Lock()
+	k.takeBack()
+	k.giving.Unlock()
+	if back := word(); back.Seq <= stopped.Seq {
+		t.Fatalf("no word was given after the one taken back: %+v", back)
+	}
+	lines(3, "a word given again")
 
 	// Under no list, a word carries none.
 	c.stop = revocation.List{}

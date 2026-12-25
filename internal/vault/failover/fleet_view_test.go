@@ -10,6 +10,7 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -196,6 +197,80 @@ func TestRingView_AServerThatIsGoneHoldsUpNoOther(t *testing.T) {
 	if rep := v.Pass(ctx); asked.to(r, 2) != before+1 || !strings.Contains(rep.Refused[1], "deadline") {
 		t.Fatalf("a pass, while fleet server 1 does not answer: fleet server 2 asked %d times; not taken: %v", asked.to(r, 2)-before, rep.Refused)
 	}
+}
+
+// A server that gives no statement is in the log of a daemon as it is run —
+// once, however many looks it stands for, and with the reason to its end —,
+// and that it gives one again.
+func TestRingView_SaysWhichServerGivesNoStatement(t *testing.T) {
+	r := newRing(t)
+	c := r.viewConfig(3)
+	c.Every = time.Millisecond
+	way := &refusing{via: saying{r: r, server: 1, edit: func(*sentinel.Statement) {}}}
+	way.with(errors.New("connect: no route to host"))
+	asked := &questions{via: way, sent: map[string]int{}}
+	c.Ask.Via = asked
+	var log lockedBuffer
+	c.Log = slog.New(slog.NewTextHandler(&log, nil))
+	v, err := NewRingView(c)
+	must(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	ended := make(chan struct{})
+	go func() { defer close(ended); v.Run(ctx) }()
+	// says waits for a line, and for looks enough after it to see that it is
+	// not said again.
+	says := func(line string) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); !strings.Contains(log.String(), line); time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("the log does not say %q:\n%s", line, log.String())
+			}
+		}
+		looks := asked.to(r, 1) + 5
+		for deadline := time.Now().Add(10 * time.Second); asked.to(r, 1) < looks; time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("fleet server 1 is asked no more")
+			}
+		}
+		if n := strings.Count(log.String(), line); n != 1 {
+			t.Fatalf("the log says %q %d times:\n%s", line, n, log.String())
+		}
+	}
+	says(`level=WARN msg="a fleet server gave this server no statement it takes" server=1 reason="failover: fleet server 1 gave no statement: connect: no route to host"`)
+	way.with(nil)
+	says(`level=INFO msg="a fleet server gives this server its statement again" server=1`)
+	cancel()
+	<-ended
+	// Server 2 has answered nothing all along, for one reason and then for
+	// another: each is said once. That the daemon ends is no trouble of a
+	// server's.
+	if log := log.String(); strings.Count(log, "server=2") != 2 || strings.Contains(log, "canceled") {
+		t.Errorf("the log of server 2, which answers nothing, and of the end:\n%s", log)
+	}
+}
+
+// refusing is a way to the fleet's servers that fails with an error while it
+// has one.
+type refusing struct {
+	via StatementAsker
+	mu  sync.Mutex
+	err error
+}
+
+func (w *refusing) with(err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.err = err
+}
+
+func (w *refusing) FetchStatement(ctx context.Context, endpoint string, query []byte, limit int64) ([]byte, error) {
+	w.mu.Lock()
+	err := w.err
+	w.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return w.via.FetchStatement(ctx, endpoint, query, limit)
 }
 
 // A view goes to a later turn, and in one turn to the server of the lower

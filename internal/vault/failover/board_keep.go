@@ -12,12 +12,14 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/trouble"
 )
 
 // BoardConfig is what a custodian keeps its board with (ADR 0044, decision
@@ -113,11 +115,13 @@ type boardKept struct {
 	// askedAt is when the server was last asked, and out is closed when
 	// that question comes back: nil when none is on its way. fault is why
 	// the last question that came back brought no statement — empty when
-	// it brought one — and faultAt when that question was asked.
+	// it brought one —, faultAt when that question was asked, and said what
+	// the log was told of it.
 	askedAt time.Time
 	out     chan struct{}
 	fault   string
 	faultAt time.Time
+	said    trouble.Said
 }
 
 // NewBoard is the board of the custodian that asks as cfg.Ask says, of the
@@ -222,16 +226,30 @@ func (b *Board) ask(ctx context.Context, server uint32, k *boardKept) error {
 	b.out--
 	b.idle.Broadcast()
 	if err != nil {
-		// Kept for the board, and said in the log once for each reason, not
-		// at every question.
-		fault, was := bounded(err.Error()), k.fault
-		if k.fault, k.faultAt = fault, k.askedAt; fault != was {
-			b.log.Warn("a fleet server gave this custodian no statement it takes", slog.Uint64("server", uint64(server)), slog.String("reason", fault))
+		k.fault, k.faultAt = err.Error(), k.askedAt
+		if k.said.New(k.fault, b.cfg.Ask.Clock.Now()) {
+			b.log.Warn("a fleet server gave this custodian no statement it takes", slog.Uint64("server", uint64(server)), slog.String("reason", k.fault))
 		}
 		return err
 	}
 	k.last, k.fault = &asked, ""
+	if k.said.Over() {
+		b.log.Info("a fleet server gives this custodian its statement again", slog.Uint64("server", uint64(server)))
+	}
 	return nil
+}
+
+// brief is a line of the board on what was asked and brought nothing, in the
+// room a word has for a reason. How it begins says what was asked of whom,
+// and how it ends says why it brought nothing: what is too long goes from
+// between them.
+func brief(line string) string {
+	const gone, end = " … ", 80
+	if len(line) <= sentinel.MaxWordFaultReason {
+		return line
+	}
+	begin := sentinel.MaxWordFaultReason - len(gone) - end
+	return strings.ToValidUTF8(line[:begin], "") + gone + strings.ToValidUTF8(line[len(line)-end:], "")
 }
 
 // Tend asks every server of the fleet that is due a question — one never
@@ -350,7 +368,7 @@ func (b *Board) viewBy(events []audit_event.AuditEvent) (BoardView, error) {
 			return BoardView{}, err
 		}
 		if line.Failed == FilterStatement && k.fault != "" {
-			line.Why = bounded(fmt.Sprintf("%s; its last question, %s ago, brought none: %s", line.Why, own.Now.Sub(k.faultAt).Round(time.Millisecond), k.fault))
+			line.Why = brief(fmt.Sprintf("%s; its last question, %s ago, brought none: %s", line.Why, own.Now.Sub(k.faultAt).Round(time.Millisecond), k.fault))
 		}
 		view.Lines = append(view.Lines, line)
 	}

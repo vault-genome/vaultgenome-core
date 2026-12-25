@@ -1206,6 +1206,24 @@ given release can still open.
   next policy with both (`acpctl failover issue --after-turn`,
   `--fleet-primary`). A check keeps, signs and brings no stop list, which is
   the open page's to do.
+- **What stands in the way of a copy or a question is in the log, once**
+  (`internal/shared/trouble`, `internal/genome/copies`,
+  `internal/vault/failover`, `internal/vault/kms`,
+  `internal/bootstrap/crosscloud`). A fleet server that could not reach the
+  others said so at debug only, and one that could not keep a file of a
+  copy — its disk full, or read-only — said so at every pass, every two
+  seconds. Each is now said at the level the daemons run at, with its
+  reason, when it begins and when it has become something else; and that it
+  is over is said once. Where a reason reads otherwise at every try, three
+  lines are said at once and then one a minute. A custodian's lines on a
+  server or a custodian that gives it nothing have the whole reason: they
+  were cut to the room a word has for one, 256 bytes, which the address took,
+  said twice. The board keeps how such a reason begins and how it ends. Three
+  lines that came without end under a fleet are bounded too: why no key is
+  destroyed yet, whose reason has how old a server's statement is, and a
+  refused question for a copy, a statement or a holding keep to the same
+  three and then one a minute; and a custodian's own word is a line for what
+  is new in it, not for every heartbeat it answers.
 
 ### Fixed
 

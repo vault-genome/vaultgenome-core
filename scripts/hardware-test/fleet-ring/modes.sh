@@ -186,7 +186,10 @@ mode_split() {
 # the run's hooks make the foreign chip and the stranger — server S's
 # machine at V's address — (foreign_server, stranger_at_victim), and say
 # whether the foreign chip refused (foreign_refused).
-took_no_statement_of() { local m; for m in $SET; do said "$m" sagvd "a fleet server gave this custodian no statement it takes" "server=$1" || return 1; done; }
+# What answers there is turned away for what it is — by its certificate, by
+# its own refusal of a question to another server, or by the chip the policy
+# pins —, and not for want of an answer.
+turned_away() { local m; for m in $SET; do said "$m" sagvd "a fleet server gave this custodian no statement it takes" "server=$1" "reason~failed to verify certificate|attestation_denied|pins" || return 1; done; }
 mode_stranger() {
   local to
   step "6. a stranger at an address of the list: another chip refuses to be server $V; server $S's machine answers at server $V's address"
@@ -194,6 +197,7 @@ mode_stranger() {
   foreign_server
   wait_for 60 "an acp-bootstrap on another chip, given server $V's home, to refuse to start as it" foreign_refused
   stranger_at_victim
+  wait_for 120 "every custodian to turn away what answers at server $V's address" turned_away "$V"
   for i in $(live_servers); do [ "$i" = 1 ] || wait_for 120 "server $i to hold a generation of turn 0 whole" whole_at "$i" 1 0; done
   destroy server-1
   wait_for 300 "every custodian to record the move of turn 0" moved_by_all 0 1
@@ -201,8 +205,6 @@ mode_stranger() {
   echo "0 1 $to" >> "$EVIDENCE/moves.txt"
   on_screen "$to"
   [ "$to" != "$V" ] || { note "FAILED: the move went to server $V's address, where server $S's machine answers"; return 1; }
-  took_no_statement_of "$V" || { note "FAILED: a custodian did not say that it took no statement of server $V"; return 1; }
-  note "every custodian took no statement of server $V: what answers at its address is server $S's machine"
 }
 
 # --- stop and lift ---------------------------------------------------------------------------------------------------

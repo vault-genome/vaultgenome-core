@@ -32,6 +32,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/trouble"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
@@ -738,11 +739,12 @@ type Keeper struct {
 	unsure  map[string]string
 
 	// nextAsk is when the standby may be asked again, by this custodian's
-	// clock, and waiting why nothing that is due was destroyed: said once.
-	// staying is why a key whose shares a re-dealing replaced was not
-	// destroyed: said once too.
+	// clock, and waiting why nothing that is due was destroyed: said once for
+	// as long as it stands (waits). staying is why a key whose shares a
+	// re-dealing replaced was not destroyed: said once too.
 	nextAsk time.Time
 	waiting string
+	waits   trouble.Said
 	staying string
 	// offers is the key this keeper's word offers. sentinelHolds is the
 	// number of this custodian's word that the sentinel's last heartbeat
@@ -796,9 +798,12 @@ type Keeper struct {
 	// the last pass, nil before the first and while no word is given; and
 	// answers, under a fleet, the number of the sentinel's heartbeat the
 	// word answers (sentinel.Heartbeat.Nonce).
+	// told is what the log was told of the word given last: all that it
+	// says but the heartbeat it answers.
 	giving  sync.Mutex
 	says    *wordOfPass
 	answers []byte
+	told    []byte
 
 	mu      sync.Mutex
 	word    []byte
@@ -2132,7 +2137,7 @@ func (k *Keeper) due(ctx context.Context, trusted []sentinel.SealRecord, from ui
 		k.wait("the operator's stop: " + why)
 		return nil, nil
 	}
-	k.waiting = ""
+	k.waitsNoMore()
 	// Dated now: with the standby's word in hand and the operator's stop
 	// read, not when the standby was asked.
 	at := k.now()
@@ -2242,7 +2247,7 @@ func (k *Keeper) dueOnTheFleet(trusted []sentinel.SealRecord, from uint64) ([]en
 		k.wait(fmt.Sprintf("the operator's stop list serial %d is in force for the ring (%s)", s.list.Serial, s.why))
 		return nil, nil
 	}
-	k.waiting = ""
+	k.waitsNoMore()
 	// Dated now: with the count in hand and the operator's stop read.
 	at := k.now()
 	ground := fleetGroundOf(held)
@@ -2296,12 +2301,21 @@ func notHeldWhole(held FleetHeld) string {
 	return says
 }
 
-// wait says, once for each reason, why a key that is due is not destroyed.
+// wait notes why a key that is due is not destroyed, and says it in the log:
+// once for as long as it stands, and a few times and then once a minute where it
+// reads otherwise at every pass (trouble.Said), as a reason does that says how
+// old a server's statement is.
 func (k *Keeper) wait(reason string) {
-	if reason != k.waiting {
-		k.waiting = reason
+	k.waiting = reason
+	if k.waits.New(reason, k.now()) {
 		k.log.Info("no key is destroyed yet", slog.String("reason", reason))
 	}
+}
+
+// waitsNoMore notes that nothing stands in the way of what is due.
+func (k *Keeper) waitsNoMore() {
+	k.waiting = ""
+	k.waits.Over()
 }
 
 // askStandby asks the standby what it holds whole, no more often than
@@ -3663,13 +3677,24 @@ func (k *Keeper) give() (uint64, error) {
 	k.mu.Lock()
 	k.word, k.content = raw, content
 	k.mu.Unlock()
-	k.log.Info("this custodian's word", slog.Uint64("seq", w.Seq), slog.Int("held", len(w.Held)), slog.Int("faults", len(w.Faults)), slog.String("next_key", k.says.next))
+	// Said again for the next heartbeat, as it is every few seconds under a
+	// ring, it says nothing new to an operator.
+	level, news := slog.LevelInfo, k.says.word
+	news.Stop = w.Stop
+	if told, err := json.Marshal(news); err == nil {
+		if bytes.Equal(told, k.told) {
+			level = slog.LevelDebug
+		}
+		k.told = told
+	}
+	k.log.Log(context.Background(), level, "this custodian's word", slog.Uint64("seq", w.Seq), slog.Int("held", len(w.Held)), slog.Int("faults", len(w.Faults)), slog.String("next_key", k.says.next))
 	return w.Seq, nil
 }
 
 // takeBack has the custodian answer with no word, until one is given
 // again. The caller holds giving.
 func (k *Keeper) takeBack() {
+	k.told = nil
 	k.mu.Lock()
 	k.word, k.content = nil, nil
 	k.mu.Unlock()

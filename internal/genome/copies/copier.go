@@ -35,6 +35,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/trouble"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
 
@@ -234,8 +235,8 @@ func (c *Copier) Pass(ctx context.Context) Report {
 // custodian counts the lease of a turn's sentinel by the heartbeats its copy
 // holds (ADR 0045, decision 5). The host is asked for
 // its chains every Every; a chain it no longer says is let go, and one it
-// says again is taken up anew. What came and was not kept is said in the
-// log, and — at debug — what no server gave.
+// says again is taken up anew. What came and was not kept, and what no
+// server gave, is said in the log (tell).
 func (c *Copier) Run(ctx context.Context) error {
 	var (
 		runs = map[string]context.CancelFunc{}
@@ -324,8 +325,9 @@ func (ch Chain) askedOf(ask func(Source) bool) Chain {
 
 // every runs pass over the chain of that name, as the host said it last,
 // until ctx ends: once every Every, saying what came and was not kept, and
-// — at debug — what no server gave.
+// what no server gave (tell).
 func (c *Copier) every(ctx context.Context, name string, pass func(Chain, *Report)) {
+	var refused, missed trouble.Said
 	for {
 		c.mu.Lock()
 		ch, ok := c.said[name]
@@ -333,18 +335,30 @@ func (c *Copier) every(ctx context.Context, name string, pass func(Chain, *Repor
 		if ok {
 			var rep Report
 			pass(ch, &rep)
-			for _, r := range rep.Refused {
-				c.log.Warn("a file of a copy came and was not kept", slog.String("file", r))
+			if ctx.Err() != nil {
+				return // what was on its way as the run ended is no trouble
 			}
-			for _, m := range rep.Missed {
-				c.log.Debug("a file of a copy was given by no server this pass", slog.String("file", m))
-			}
+			c.tell(name, "a file of a copy came and was not kept", rep.Refused, &refused)
+			c.tell(name, "a file of a copy was given by no server", rep.Missed, &missed)
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(c.cfg.Every):
 		}
+	}
+}
+
+// tell says in the log what stood in the way of a chain's copy in a pass:
+// the first of the files, with its reason, and how many they are. It is what
+// an operator has of a network that is closed or a disk that is full: of the
+// copy itself there is only that it grows old.
+func (c *Copier) tell(chain, what string, files []string, said *trouble.Said) {
+	switch {
+	case len(files) > 0 && said.New(files[0], c.cfg.Clock()):
+		c.log.Warn(what, slog.String("file", files[0]), slog.Int("files", len(files)))
+	case len(files) == 0 && said.Over():
+		c.log.Info("what stood in the way of a copy is over", slog.String("chain", chain), slog.String("was", what))
 	}
 }
 

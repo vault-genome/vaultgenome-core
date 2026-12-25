@@ -483,10 +483,20 @@ func (t *HTTPTransport) request(ctx context.Context, method, url string, body []
 		return nil, nil, shared_errors.Operational(
 			shared_errors.CodeResourceExhausted,
 			fmt.Sprintf("kms.HTTPTransport: %s %s failed", method, url),
-			err,
+			bare(err),
 		)
 	}
 	return resp, func() { _ = resp.Body.Close(); cancel() }, nil
+}
+
+// bare is why a request came to nothing without what net/http puts before
+// the reason: the method and the address, which the transport says itself.
+func bare(err error) error {
+	var sent *url.Error
+	if errors.As(err, &sent) {
+		return sent.Err
+	}
+	return err
 }
 
 // CopyPath is where a server of a fleet gives the files of the copies of

@@ -141,8 +141,8 @@ func TestRingKeeper_DestroysWhatServersInTwoPlacesHoldWhole(t *testing.T) {
 			t.Fatalf("custodian %d destroyed %+v on the servers of one place", i, d)
 		}
 	}
-	if said := r.custodians[0].log.String(); !strings.Contains(said, "the servers counted stand in cloud-2 alone") || !strings.Contains(said, "fleet server 3 is not counted") {
-		t.Fatalf("custodian one's keeper, the servers of one place counted, said: %s", said)
+	if why := ks[1].waiting; !strings.Contains(why, "the servers counted stand in cloud-2 alone") || !strings.Contains(why, "fleet server 3 is not counted") {
+		t.Fatalf("custodian one's keeper, the servers of one place counted, waits because %q", why)
 	}
 
 	// It answers again: servers in two places hold generation 2 whole. Each
@@ -224,8 +224,8 @@ func TestRingKeeper_DestroysNothingWhileAMoveIsOpenOrTheStopStands(t *testing.T)
 	if !r.keyHeld(2, dealtTo(gen0, 2)) || len(destructions(t, two)) != 0 {
 		t.Fatalf("custodian two destroyed %+v under the operator's stop", destructions(t, two))
 	}
-	if said := two.log.String(); !strings.Contains(said, "the operator's stop list serial 2 is in force for the ring (it revokes the measurement fleet server 1 attests, the primary of turn 0: incident review)") {
-		t.Fatalf("custodian two's keeper under the stop said: %s", said)
+	if why := ks[2].waiting; why != "the operator's stop list serial 2 is in force for the ring (it revokes the measurement fleet server 1 attests, the primary of turn 0: incident review)" {
+		t.Fatalf("custodian two's keeper under the stop waits because %q", why)
 	}
 	if r.keyHeld(3, dealtTo(gen0, 3)) {
 		t.Fatal("custodian three, with no decision open and no stop, kept the key of generation 0")

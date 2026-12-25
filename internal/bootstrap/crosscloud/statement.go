@@ -6,7 +6,6 @@ package crosscloud
 import (
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"time"
 
@@ -238,7 +237,7 @@ func (h *HTTPHandler) HandleStatement(w http.ResponseWriter, r *http.Request) {
 	}
 	answer, err := h.receiver.HandleStatementQuery(body)
 	if err != nil {
-		h.log.Warn("crosscloud statement question refused", slog.String("err", err.Error()))
+		h.refused("crosscloud statement question refused", err)
 		writeClassifiedError(w, classifiedErrorStatus(err), err)
 		return
 	}

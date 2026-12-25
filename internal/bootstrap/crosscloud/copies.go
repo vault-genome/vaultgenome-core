@@ -217,7 +217,7 @@ func (h *HTTPHandler) HandleCopy(w http.ResponseWriter, r *http.Request) {
 		writeClassifiedError(w, http.StatusNotFound, err)
 		return
 	case err != nil:
-		h.log.Warn("crosscloud copy question refused", slog.String("err", err.Error()))
+		h.refused("crosscloud copy question refused", err)
 		writeClassifiedError(w, classifiedErrorStatus(err), err)
 		return
 	}

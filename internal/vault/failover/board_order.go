@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/trouble"
 )
 
 // The custodians of a policy give each other their boards, and each ranks
@@ -68,10 +69,12 @@ type boardOther struct {
 	from string
 	// askedAt is when the custodian was last asked, and onItsWay whether
 	// that question is still out. fault is why the last question that came
-	// back brought no board — empty when it brought one.
+	// back brought no board — empty when it brought one —, and said what the
+	// log was told of it.
 	askedAt  time.Time
 	onItsWay bool
 	fault    string
+	said     trouble.Said
 }
 
 // AskBoard asks one custodian of the policy for its board, now, and keeps
@@ -109,14 +112,16 @@ func (b *Board) askBoard(ctx context.Context, to Custodian, k *boardOther) error
 	b.out--
 	b.idle.Broadcast()
 	if err != nil {
-		// Said in the log once for each reason, not at every question.
-		fault, was := bounded(err.Error()), k.fault
-		if k.fault = fault; fault != was {
-			b.log.Warn("a custodian gave this custodian no board it takes", slog.Uint64("custodian", uint64(to.Index)), slog.String("reason", fault))
+		k.fault = err.Error()
+		if k.said.New(k.fault, b.cfg.Ask.Clock.Now()) {
+			b.log.Warn("a custodian gave this custodian no board it takes", slog.Uint64("custodian", uint64(to.Index)), slog.String("reason", k.fault))
 		}
 		return err
 	}
 	k.last, k.at, k.fault, k.from = &taken, askedAt, "", to.SigningKeyID
+	if k.said.Over() {
+		b.log.Info("a custodian gives this custodian its board again", slog.Uint64("custodian", uint64(to.Index)))
+	}
 	return nil
 }
 
@@ -314,7 +319,7 @@ func (b *Board) Order() (BoardOrder, error) {
 			boards, whose = append(boards, k.last), append(whose, c.Index)
 		}
 		if !held.Counted && k.fault != "" {
-			held.Why = bounded(held.Why + "; its last question brought none: " + k.fault)
+			held.Why = brief(held.Why + "; its last question brought none: " + k.fault)
 		}
 		order.Others = append(order.Others, held)
 	}

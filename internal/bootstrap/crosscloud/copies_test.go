@@ -7,12 +7,15 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	stdtime "time"
 
@@ -23,6 +26,7 @@ import (
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/trouble"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
@@ -398,6 +402,41 @@ func TestCopies_OneFileAtATimeAndBundlesBounded(t *testing.T) {
 	require.NoError(t, err)
 	given(t, g, release)
 	given(t, g2, release2)
+}
+
+// A question that is refused is asked again every few seconds: the log has a
+// line on the first three of each kind of question, and then one a minute,
+// however many there were, for one reason or for many.
+func TestHTTPHandler_ARefusedQuestionIsSaidOnceAMinute(t *testing.T) {
+	t.Parallel()
+	f := makeCopiesFixture(t)
+	var log bytes.Buffer
+	h, err := NewHTTPHandler(HTTPHandlerConfig{Receiver: f.receiver, Logger: slog.New(slog.NewTextHandler(&log, nil))})
+	require.NoError(t, err)
+	lines := map[string]string{kms.CopyPath: "crosscloud copy question refused",
+		"/v1/crosscloud/statement": "crosscloud statement question refused", "/v1/crosscloud/holding": "crosscloud holding question refused"}
+	refused := func(path, question string) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		h.Routes()[path](rec, httptest.NewRequest(http.MethodPost, path, strings.NewReader(question)))
+		require.GreaterOrEqual(t, rec.Code, http.StatusBadRequest)
+	}
+	for minute := 1; minute <= 3; minute++ {
+		for i := 0; i < 30; i++ {
+			question := "no question"
+			if minute == 3 {
+				question = fmt.Sprintf(`{"schema":"another at every try: %d"}`, i)
+			}
+			for path := range lines {
+				refused(path, question)
+			}
+			f.clock.Step(2*stdtime.Second - stdtime.Millisecond)
+		}
+		for _, line := range lines {
+			require.Equal(t, trouble.AtOnce+minute-1, strings.Count(log.String(), line), "%s in minute %d", line, minute)
+		}
+		f.clock.Step(30 * stdtime.Millisecond)
+	}
 }
 
 // Copies are given by a fleet server that says of itself: under its

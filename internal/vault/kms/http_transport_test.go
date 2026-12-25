@@ -10,6 +10,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"syscall"
 	"testing"
 	stdtime "time"
 
@@ -100,6 +102,10 @@ func TestHTTPTransport_NetworkError_ReturnsOperational(t *testing.T) {
 	_, err := tx.SendHandshakeRequest(context.Background(), "http://127.0.0.1:1", req)
 	require.Error(t, err)
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational))
+	// It names the address once, and ends with the reason.
+	require.Equal(t, 1, strings.Count(err.Error(), "http://127.0.0.1:1"), err.Error())
+	require.ErrorIs(t, err, syscall.ECONNREFUSED)
+	require.True(t, strings.HasSuffix(err.Error(), syscall.ECONNREFUSED.Error()), err.Error())
 }
 
 func TestHTTPTransport_BearerHeaderAttached(t *testing.T) {
