@@ -14,6 +14,7 @@ permissions:
 jobs:
   # A commit whose message begins with "trial:" has the tests of the window's page looked at closely, and nothing else.
   # One that begins with "gate:" has what a pull request runs (quiet-*.yml), and nothing here.
+  # One that begins with "breaks:" has the window broken, and nothing else.
   closely:
     if: ${{ startsWith(github.event.head_commit.message, 'trial:') }}
     name: closely on ${{ matrix.system }}, ${{ matrix.nth }}
@@ -77,14 +78,14 @@ jobs:
           retention-days: 7
 
   applications:
-    if: ${{ !startsWith(github.event.head_commit.message, 'trial:') && !startsWith(github.event.head_commit.message, 'gate:') }}
+    if: ${{ !startsWith(github.event.head_commit.message, 'trial:') && !startsWith(github.event.head_commit.message, 'gate:') && !startsWith(github.event.head_commit.message, 'breaks:') }}
     uses: ./.github/workflows/apps-quiet.yml
     with:
       version: v0.16.0-rc0
       silicon: true
 
   pictures:
-    if: ${{ !startsWith(github.event.head_commit.message, 'trial:') && !startsWith(github.event.head_commit.message, 'gate:') }}
+    if: ${{ !startsWith(github.event.head_commit.message, 'trial:') && !startsWith(github.event.head_commit.message, 'gate:') && !startsWith(github.event.head_commit.message, 'breaks:') }}
     name: pictures on ${{ matrix.system }}
     continue-on-error: true
     runs-on: ${{ matrix.runner }}
@@ -231,12 +232,20 @@ jobs:
           sudo apt-get install -qy --no-install-recommends libwebkit2gtk-4.1-dev xvfb xauth dbus-x11 xdotool
       - name: Break it, one way after another
         run: bash .github/trial/breaks.sh ${{ matrix.part }} ${{ matrix.of }}
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: breaks-${{ matrix.system }}-${{ matrix.part }}
+          path: look/
+          if-no-files-found: ignore
+          retention-days: 7
 
   # The package on systems GitHub has no machine of: the documents name Debian 12.
   debian:
     name: the package on ${{ matrix.image }}
     needs: applications
-    if: ${{ !cancelled() && !startsWith(github.event.head_commit.message, 'trial:') && !startsWith(github.event.head_commit.message, 'gate:') }}
+    if: ${{ !cancelled() && !startsWith(github.event.head_commit.message, 'trial:') && !startsWith(github.event.head_commit.message, 'gate:') && !startsWith(github.event.head_commit.message, 'breaks:') }}
     continue-on-error: true
     runs-on: ubuntu-26.04
     container:

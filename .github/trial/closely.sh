@@ -1,4 +1,6 @@
 #!/bin/bash
+# Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # closely.sh TIMES: the tests of the window's page (deploy/console/window_page_test.go), TIMES times each, with a picture
 # of the screen every few seconds and what the system says of the dialog that stands there (look/). Of the branch
 # trial/console-applications alone: it is not merged.

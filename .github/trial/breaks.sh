@@ -1,4 +1,6 @@
 #!/bin/bash
+# Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+# SPDX-License-Identifier: AGPL-3.0-or-later
 # Breaks the window in one way after another, and has the window's own tests catch each (deploy/console/window_test.go,
 # window_page_test.go). Without a break they pass first. Of the branch trial/console-applications alone: it is not merged.
 #
@@ -10,9 +12,18 @@ part=$1 of=$2 n=0 tried=0 bad=0 source=""
 
 # watched [TEST]: the application passes that test, or all of them.
 watched() {
-  local with=(env)
+  local with=(env) looks="" how
   [ "$RUNNER_OS" != Linux ] || with=(xvfb-run -a dbus-run-session --)
+  # What a save panel of the Mac's shows is seen in pictures alone.
+  if [ "$RUNNER_OS $1" = "macOS TestWindowSaves" ]; then
+    mkdir -p look
+    while :; do screencapture -x -t jpg "look/$n-$(date +%H%M%S).jpg"; sleep 3; done &
+    looks=$!
+  fi
   "${with[@]}" go test -count=1 -timeout 8m -tags window -run "${1:+^$1\$}" ./deploy/console
+  how=$?
+  [ -z "$looks" ] || kill "$looks"
+  return "$how"
 }
 
 # try NAME OLD NEW: the source with NEW in the place of OLD, which is there once. The test is TEST, or TestWindow. TRIES
@@ -51,6 +62,12 @@ try() {
   cp "$RUNNER_TEMP/window.source" "$source"
 }
 
+# A Mac that shows the kinds of files ("Show all filename extensions" in the Finder's settings). Where that is off, as it
+# is at first, a save panel shows none, and keeps a file's kind itself.
+if [ "$RUNNER_OS" = macOS ]; then
+  echo "the kinds of files are shown: $(defaults read -g AppleShowAllExtensions 2>&1 | tail -1)"
+  defaults write -g AppleShowAllExtensions -bool true
+fi
 makes > "$RUNNER_TEMP/makes.log" 2>&1 || { tail -40 "$RUNNER_TEMP/makes.log"; exit 2; }
 watched || { echo "the window without a break does not pass"; exit 2; }
 ends

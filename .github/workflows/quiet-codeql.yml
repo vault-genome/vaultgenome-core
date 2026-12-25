@@ -66,5 +66,6 @@ jobs:
           jq -r '.runs[] | .tool as $t | .results[] | .ruleId as $r
             | ([$t.driver.rules[]?, $t.extensions[]?.rules[]?] | map(select(.id == $r)) | first) as $rule
             | [$rule.properties["problem.severity"], $rule.properties["security-severity"] // "-", $r,
-               "\(.locations[0].physicalLocation.artifactLocation.uri):\(.locations[0].physicalLocation.region.startLine)",
-               (.message.text | gsub("\\s+"; " ") | .[0:160])] | @tsv' found/*.sarif | sort
+               (.locations[0].physicalLocation | "\(.artifactLocation.uri):\(.region.startLine):\(.region.startColumn)"),
+               (.message.text | gsub("\\s+"; " ") | .[0:160]),
+               ([.relatedLocations[]?.physicalLocation | "\(.artifactLocation.uri):\(.region.startLine):\(.region.startColumn)"] | join(" "))] | @tsv' found/*.sarif | sort
