@@ -309,7 +309,7 @@ class Console {
     }).Get(), &unused);
     // The engine asks for a page while it still hears that it is not to be shown. This window answers in the place of
     // another address, which hears nothing.
-    web_->AddWebResourceRequestedFilter(L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT);
+    web_->AddWebResourceRequestedFilter(L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
     web_->add_WebResourceRequested(Callback<ICoreWebView2WebResourceRequestedEventHandler>([this](ICoreWebView2*, ICoreWebView2WebResourceRequestedEventArgs* asked) -> HRESULT {
       ComPtr<ICoreWebView2WebResourceRequest> what;
       ComPtr<ICoreWebView2WebResourceResponse> no;

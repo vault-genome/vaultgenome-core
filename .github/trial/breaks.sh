@@ -115,7 +115,7 @@ case "$RUNNER_OS" in
     TEST=TestWindowSaves try "the dialog does not have the file's name" "dialog->SetFileName(name.c_str())" "dialog->SetFileName(L\"\")"
     TEST=TestWindowSaves try "a file loses its kind with the name a person gives it" "SUCCEEDED(dialog->SetDefaultExtension(kind.empty() ? L\"\" : kind.c_str() + 1)) &&" ""
     TEST=TestWindowShowsNothingElse try "another address is shown" "      else to->put_Cancel(TRUE);" ""
-    TEST=TestWindowShowsNothingElse try "another address hears of it" "web_->AddWebResourceRequestedFilter(L\"*\", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT);" ""
+    TEST=TestWindowShowsNothingElse try "another address hears of it" "web_->AddWebResourceRequestedFilter(L\"*\", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);" ""
     TEST=TestWindowShowsNothingElse try "a load that gives way to another is taken for failed" "else if (why != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED) failed_ = true;" "else failed_ = true;"
     TEST=TestWindowShowsNothingElse try "another address has a window beside it" "      return to->put_Handled(TRUE);" "      (void)to;
       return S_OK;"

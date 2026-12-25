@@ -100,7 +100,7 @@ func TestWindowShowsNothingElse(t *testing.T) {
 	other := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
-		elsewhere = append(elsewhere, r.URL.Path)
+		elsewhere = append(elsewhere, fmt.Sprint(r.Method, " ", r.URL.Path, " ", r.Header))
 	}))
 	t.Cleanup(other.Close)
 	_, asked := shows(t, fmt.Sprintf(`open(%q); location.assign(%q);`, other.URL+"/beside", other.URL+"/instead"))

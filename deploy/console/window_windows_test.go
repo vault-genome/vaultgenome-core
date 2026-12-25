@@ -31,13 +31,13 @@ func runs(t *testing.T, app, home string, passes ...string) {
 // name in a terminal.
 func opens(app string) [][]string { return [][]string{{"cmd", "/c", "start", ""}, {app}} }
 
-// By what the system calls the parts of its dialog: the folder is written before the
-// name that stands there, which is without its kind where Windows hides that, and the
-// button is pressed. Once: pressed again while the dialog is at work, it asks whether
-// to replace the file it is trying to make.
+// By what the system calls the parts of its dialog. The folder and the name are typed
+// letter by letter: a text that is put there at once the dialog does not take for a
+// person's. The name that stands there is without its kind where Windows hides that,
+// and is typed so.
 func saves(t *testing.T, _ int, folder string) {
 	t.Helper()
-	const setText, getText, command = 0x0c, 0x0d, 0x111 // WM_SETTEXT, WM_GETTEXT, WM_COMMAND
+	const getText, char, command, choose = 0x0d, 0x102, 0x111, 0xb1 // WM_GETTEXT, WM_CHAR, WM_COMMAND, EM_SETSEL
 	const nameField, save = 1001, 1
 	user32 := syscall.NewLazyDLL("user32.dll")
 	of := func(s string) *uint16 {
@@ -64,7 +64,12 @@ func saves(t *testing.T, _ int, folder string) {
 		_, _, _ = user32.NewProc("SendMessageW").Call(field, getText, uintptr(len(name)), uintptr(unsafe.Pointer(&name[0])))
 		return name[0] != 0
 	}, time.Minute, 100*time.Millisecond, "the dialog comes with a name in it")
-	_, _, _ = user32.NewProc("SendMessageW").Call(field, setText, 0, uintptr(unsafe.Pointer(of(folder+`\`+syscall.UTF16ToString(name)))))
+	typed, err := syscall.UTF16FromString(folder + `\` + syscall.UTF16ToString(name))
+	require.NoError(t, err)
+	_, _, _ = user32.NewProc("SendMessageW").Call(field, choose, 0, ^uintptr(0)) // all of it: the first letter takes its place
+	for _, letter := range typed[:len(typed)-1] {
+		_, _, _ = user32.NewProc("SendMessageW").Call(field, char, uintptr(letter), 0)
+	}
 	_, _, _ = user32.NewProc("PostMessageW").Call(dialog(), command, save, 0)
 	require.Eventually(t, func() bool { return dialog() == 0 }, time.Minute, 100*time.Millisecond, "the dialog goes")
 }

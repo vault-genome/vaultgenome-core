@@ -30,29 +30,28 @@ func runs(t *testing.T, app, home string, passes ...string) {
 func opens(app string) [][]string { return [][]string{{"/usr/bin/open", "-a", app}} }
 
 // By the keys a person has for it: the folder is asked for by its name, and Return
-// saves. Whoever runs the test must be let control the computer (System Settings,
-// Privacy & Security, Accessibility).
+// saves. Whether the dialog is there is asked of the window server: a program that is
+// asked itself, over and over, does not come to bring it. Whoever runs the test must be
+// let control the computer (System Settings, Privacy & Security, Accessibility).
 func saves(t *testing.T, window int, folder string) {
 	t.Helper()
 	within, done := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer done()
-	said, err := exec.CommandContext(within, "/usr/bin/osascript", "-e", `on run {thePid, thePlace}
-	tell application "System Events"
-		set theConsole to first process whose unix id is (thePid as integer)
-		repeat until exists sheet 1 of window 1 of theConsole
-			delay 0.5
-		end repeat
-		set frontmost of theConsole to true
-		delay 1
-		keystroke "g" using {command down, shift down}
-		delay 2
-		keystroke thePlace
-		delay 2
-		keystroke return
-		delay 2
-		keystroke return
-	end tell
-end run`, strconv.Itoa(window), folder).CombinedOutput()
+	said, err := exec.CommandContext(within, "/usr/bin/osascript", "-l", "JavaScript", "-e", `function run([window, folder]) {
+	ObjC.import("CoreGraphics")
+	const shown = () => ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0)))
+		.filter(w => w.kCGWindowOwnerPID == window).length
+	const person = Application("System Events")
+	while (shown() < 2) delay(0.5)
+	delay(2)
+	person.keystroke("g", {using: ["command down", "shift down"]})
+	delay(2)
+	person.keystroke(folder)
+	delay(2)
+	person.keystroke("\r")
+	delay(2)
+	person.keystroke("\r")
+}`, strconv.Itoa(window), folder).CombinedOutput()
 	require.NoError(t, err, "%s", said)
 }
 
