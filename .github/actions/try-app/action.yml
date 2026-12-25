@@ -14,6 +14,13 @@ inputs:
 runs:
   using: composite
   steps:
+    # So a save panel lets a person take a file's kind off its name; otherwise it
+    # hides the kind and keeps it by itself.
+    - name: Show the kinds of files (macOS)
+      if: runner.os == 'macOS'
+      shell: bash
+      run: defaults write -g AppleShowAllExtensions -bool true
+
     - name: Install it (macOS)
       if: runner.os == 'macOS'
       shell: bash

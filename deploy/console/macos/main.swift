@@ -189,8 +189,8 @@ final class Console: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
         panel.beginSheetModal(for: window) { completionHandler($0 == .OK ? panel.urls : nil) }
     }
 
-    /// A file the page gives a person, such as the pass of somebody they invited. It stays of its kind, whatever the
-    /// person calls it: the panel does not show the kind, and a pass that has lost its own opens on no double click.
+    /// A file the page gives a person, such as the pass of somebody they invited. It stays of its kind: a Mac that shows
+    /// the kinds of files lets a person take one off the name, and a pass that has lost its own opens on no double click.
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { download.delegate = self }
 
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,

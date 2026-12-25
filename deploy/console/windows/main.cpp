@@ -386,8 +386,8 @@ class Console {
   /// Whether somebody else would be asked: an address like about:blank, or a picture within the page, has nobody.
   bool elsewhere(std::wstring_view uri) const { return uri.starts_with(L"http") && !ours(uri); }
 
-  /// Asks where the file goes. It stays of its kind, whatever the person calls it: Windows hides the kinds it knows, and
-  /// a pass that has lost its own opens on no double click.
+  /// Asks where the file goes. It stays of its kind: Windows hides the kinds it knows, a name without one gets the file's
+  /// own, and a pass that has lost its own opens on no double click.
   void save() {
     wchar_t* path = nullptr;
     std::wstring name;  // none if the engine is gone already

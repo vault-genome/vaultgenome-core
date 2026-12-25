@@ -1056,9 +1056,9 @@ given release can still open.
   WebKit, around the same `vgconsole`, which does all of the work: a double
   click on a pass opens it there. A page that lost its program, could not be
   loaded, or that the engine died under comes back by itself, and a pass
-  waits for it. A file is saved where the person says, and on Windows and
-  macOS, which hide a file's kind, keeps it under any name. On Windows the
-  engine's lookups at SmartScreen and its crash dumps, which would go to
+  waits for it. A file is saved where the person says; on Windows and macOS,
+  which hide a file's kind at first, a name without one gets it. On Windows
+  the engine's lookups at SmartScreen and its crash dumps, which would go to
   Microsoft, are off. The same tests watch the three from outside
   (`window_test.go`, `window_page_test.go`).
 - **The console's applications are made on machines of their systems**

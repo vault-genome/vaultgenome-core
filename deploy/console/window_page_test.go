@@ -80,8 +80,8 @@ func stays(t *testing.T, asked func(string) int) {
 
 // The page gives a person a file, such as the pass of somebody they invited. The
 // system's own dialog asks where it goes, with the name the page gave it. The person
-// puts a 2 before that name, and there the file is. It is still of its kind, which the
-// dialogs of Windows and macOS do not show.
+// puts a 2 before that name, and there the file is. It is still of its kind: the dialogs
+// of Windows and macOS hide that at first, and give it to a name that has none.
 func TestWindowSaves(t *testing.T) {
 	const name, kind, file = "Олег", ".vgpass", `{"name": "Олег"}`
 	folder := t.TempDir()

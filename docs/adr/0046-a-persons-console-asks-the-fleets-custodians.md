@@ -158,8 +158,8 @@ every release (`.github/workflows/apps.yml`): a disk image, an installer
 that asks for no administrator, a Debian package.
 
 A file the page gives a person is saved by the system's dialog. Windows and
-macOS hide a file's kind: there it keeps it, whatever the person calls the
-file.
+macOS hide a file's kind at first: a name given there without one gets the
+file's own.
 
 The window has its engine ask no address but the program's for a page. On
 Windows two things the engine sends to Microsoft by itself are off: the

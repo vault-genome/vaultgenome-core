@@ -32,8 +32,7 @@ func opens(app string) [][]string { return [][]string{{"cmd", "/c", "start", ""}
 
 // By what the system calls the parts of its dialog. The folder and the name are typed
 // letter by letter: a text that is put there at once the dialog does not take for a
-// person's. The name that stands there is without its kind where Windows hides that,
-// and is typed so.
+// person's. The name is typed without the file's kind, which Windows hides at first.
 func saves(t *testing.T, _ int, folder, before, name string) {
 	t.Helper()
 	const getText, char, command, choose = 0x0d, 0x102, 0x111, 0xb1 // WM_GETTEXT, WM_CHAR, WM_COMMAND, EM_SETSEL
@@ -58,15 +57,13 @@ func saves(t *testing.T, _ int, folder, before, name string) {
 		return 1
 	})
 	require.Eventually(t, func() bool { return dialog() != 0 }, time.Minute, 100*time.Millisecond, "the dialog comes")
-	var stands string
 	require.Eventually(t, func() bool {
 		text := make([]uint16, 260)
 		_, _, _ = user32.NewProc("EnumChildWindows").Call(dialog(), child, 0)
 		_, _, _ = user32.NewProc("SendMessageW").Call(field, getText, uintptr(len(text)), uintptr(unsafe.Pointer(&text[0])))
-		stands = syscall.UTF16ToString(text)
-		return strings.HasPrefix(stands, name)
+		return strings.HasPrefix(syscall.UTF16ToString(text), name)
 	}, time.Minute, 100*time.Millisecond, "the dialog has the file's name")
-	typed, err := syscall.UTF16FromString(folder + `\` + before + stands)
+	typed, err := syscall.UTF16FromString(folder + `\` + before + name)
 	require.NoError(t, err)
 	_, _, _ = user32.NewProc("SendMessageW").Call(field, choose, 0, ^uintptr(0)) // all of it: the first letter takes its place
 	for _, letter := range typed[:len(typed)-1] {
