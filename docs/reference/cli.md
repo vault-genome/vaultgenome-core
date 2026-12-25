@@ -233,8 +233,11 @@ Description:
   given on it (docs/operator/10_console.md). What the page shows is verified
   on this computer.
 
-  check asks every server this person has a pass for, now, and prints what
-  the page would show; it exits 0 only when every one proved itself.
+  check asks every server this person has a pass for, now, and every machine
+  that keeps the keys of their fleet, and prints what the page would show; it
+  exits 0 only when every one proved itself, and the fleet's custodians agree
+  on where the model is. turn and primary are what the fleet's next policy is
+  signed with (acpctl failover issue --after-turn, --fleet-primary).
 
   key prints this person's public key: the operator's is the one a fleet's
   policy and stop lists are signed under. invite makes a pass of the fleet

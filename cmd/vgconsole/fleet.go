@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -453,25 +454,88 @@ func (m *machine) came(told *console.Told, err error) {
 	f := m.fleet
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	m.state, m.policy = stateOf(err), 0
-	var under *failover.OtherPolicyError
-	switch {
-	case err == nil:
+	var list *signedList
+	m.state = stateOf(err)
+	list, m.policy = f.holds(told, err)
+	switch m.state {
+	case console.MachineAnswers:
 		m.told = told
-		if told.Stop != nil {
-			m.lists(signedList{List: *told.Stop, raw: told.View.Stop.List})
-		}
-		f.overtake()
-	case errors.As(err, &under):
-		m.told, m.policy = nil, under.PolicySerial
-		if list, ok, err := under.Stop.InForce(f.pass.Operator(), f.pass.OperatorKeyID); err == nil && ok {
-			m.lists(signedList{List: list, raw: under.Stop.List})
-		}
-	case m.state == console.MachineClosed, m.state == console.MachineUnproven:
+	case console.MachineOtherPolicy, console.MachineClosed, console.MachineUnproven:
 		m.told = nil
 	}
 	// What a machine told that is silent or busy now counts for a while yet
 	// (console.AnswerKept).
+	if list != nil {
+		m.lists(*list)
+	}
+	if m.state == console.MachineAnswers {
+		f.overtake()
+	}
+}
+
+// holds is the stop list a machine says it goes by, nil where it says none,
+// and the policy it stands under, where that is another than the pass's: such
+// a machine tells of no fleet, and of its list all the same.
+func (f *fleet) holds(told *console.Told, err error) (list *signedList, policy uint64) {
+	if err == nil {
+		if told.Stop != nil {
+			list = &signedList{List: *told.Stop, raw: told.View.Stop.List}
+		}
+		return list, 0
+	}
+	var under *failover.OtherPolicyError
+	if !errors.As(err, &under) {
+		return nil, 0
+	}
+	if l, ok, err := under.Stop.InForce(f.pass.Operator(), f.pass.OperatorKeyID); err == nil && ok {
+		list = &signedList{List: l, raw: under.Stop.List}
+	}
+	return list, under.PolicySerial
+}
+
+// check asks every machine once, all of them at the same time, and gives the
+// fleet as the page draws it. The page may be open meanwhile, in a program of
+// its own that keeps the operator's lists and brings them: here none is kept,
+// signed or brought.
+func (f *fleet) check(ctx context.Context) console.FleetShown {
+	asked, lists := make([]console.Asked, len(f.machines)), make([]*signedList, len(f.machines))
+	var asking sync.WaitGroup
+	for i, m := range f.machines {
+		asking.Go(func() {
+			told, err := m.question(ctx)
+			asked[i] = console.Asked{Told: told, State: stateOf(err)}
+			lists[i], asked[i].Policy = f.holds(told, err)
+		})
+	}
+	asking.Wait()
+	f.mu.Lock()
+	newest := f.stops.newest()
+	f.mu.Unlock()
+	for _, l := range lists {
+		if l != nil && (newest == nil || l.Serial > newest.Serial) {
+			newest = l
+		}
+	}
+	if newest == nil {
+		return f.pass.See(asked, nil, wallClock())
+	}
+	for i, l := range lists {
+		// Two lists may have one number, signed without knowing of each other
+		// (stopLists.learn): who holds the other does not hold the newest.
+		if l != nil && (l.Serial < newest.Serial || newest.is(l.List)) {
+			asked[i].Holds = l.Serial
+		}
+	}
+	return f.pass.See(asked, &newest.List, wallClock())
+}
+
+// proved says whether every machine of the custody answered for itself, and
+// as many custodians as give a key back agree on where the model is. Of one
+// that was replaced nothing is asked any more.
+func proved(shown console.FleetShown) bool {
+	return shown.Primary != 0 && !slices.ContainsFunc(shown.Custodians, func(c console.CustodianShown) bool {
+		return c.State != console.MachineAnswers && c.State != console.MachineReplaced
+	})
 }
 
 // stateOf is what a question to a machine came to, in one word.

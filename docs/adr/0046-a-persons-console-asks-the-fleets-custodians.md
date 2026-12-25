@@ -159,6 +159,13 @@ itself, and not before a list signed here has arrived.
 The fleet's screen is in English, in one design with the site: one word
 for the state, the servers, one button.
 
+From a terminal `vgconsole check` asks every machine once and prints what
+the page draws, for a script, and for the operator, who signs the fleet's
+next policy with the turn and the primary it says (ADR 0044, decision 2). It
+fails when a machine did not prove itself, or the custodians do not agree
+on where the model is; and it leaves the stop lists to the program whose
+page is open.
+
 ## What this does not do
 
 - **It proves no chip.** The custodians verified each server's evidence

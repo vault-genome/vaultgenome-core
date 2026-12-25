@@ -60,8 +60,11 @@ Description:
   given on it (docs/operator/10_console.md). What the page shows is verified
   on this computer.
 
-  check asks every server this person has a pass for, now, and prints what
-  the page would show; it exits 0 only when every one proved itself.
+  check asks every server this person has a pass for, now, and every machine
+  that keeps the keys of their fleet, and prints what the page would show; it
+  exits 0 only when every one proved itself, and the fleet's custodians agree
+  on where the model is. turn and primary are what the fleet's next policy is
+  signed with (acpctl failover issue --after-turn, --fleet-primary).
 
   key prints this person's public key: the operator's is the one a fleet's
   policy and stop lists are signed under. invite makes a pass of the fleet
@@ -99,7 +102,7 @@ func main() {
 				os.Exit(drillMain(os.Args[2:]))
 			}
 		case "check":
-			os.Exit(checkCmd(os.Args[2:]))
+			os.Exit(checkCmd(os.Args[2:], os.Stdout))
 		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -339,10 +342,12 @@ func askRunning(url, method, path string, body []byte, within time.Duration) err
 // loopbackURLRE is the only place a console's own address can be.
 var loopbackURLRE = regexp.MustCompile(`^http://127\.0\.0\.1:[0-9]{1,5}$`)
 
-// checkCmd asks every server this person holds a pass for, now, and prints
-// what the page would show: for a script, and for a kit proving a server
-// after a restart. It exits 0 only when every server proved itself.
-func checkCmd(args []string) int {
+// checkCmd asks every server this person holds a pass for, now, and every
+// machine that keeps the keys of their fleet, and prints what the page would
+// show: for a script, for a kit proving a server after a restart, and for the
+// operator who signs the fleet's next policy. It exits 0 only when every one
+// proved itself, and the custodians agree on where the model is.
+func checkCmd(args []string, out io.Writer) int {
 	fs := flag.NewFlagSet("vgconsole check", flag.ContinueOnError)
 	dataDir := fs.String("data-dir", "", "This person's directory (default: the user's configuration directory)")
 	lang := fs.String("lang", "en", "ru or en")
@@ -359,17 +364,32 @@ func checkCmd(args []string) int {
 		fmt.Fprintln(os.Stderr, "vgconsole check:", err)
 		return 1
 	}
+	servers, f := app.Servers(), app.Fleet()
+	if len(servers) == 0 && f == nil {
+		fmt.Fprintf(os.Stderr, "vgconsole check: %s has no pass: open one first\n", dir)
+		return 1
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	rc := 0
-	for _, s := range app.Servers() {
+	show := func(shown any) {
+		raw, _ := json.MarshalIndent(shown, "", "  ")
+		fmt.Fprintln(out, string(raw))
+	}
+	for _, s := range servers {
 		if _, err := s.check(ctx); err != nil {
 			rc = 1
 		} else if err := s.refreshJournal(ctx); err != nil {
 			rc = 1
 		}
-		raw, _ := json.MarshalIndent(app.overview(s, *lang), "", "  ")
-		fmt.Println(string(raw))
+		show(app.overview(s, *lang))
+	}
+	if f != nil {
+		shown := f.check(ctx)
+		if !proved(shown) {
+			rc = 1
+		}
+		show(f.drawn(shown))
 	}
 	return rc
 }

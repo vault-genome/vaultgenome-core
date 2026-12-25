@@ -76,7 +76,7 @@ func failoverIssueCmd(args []string, stdout, stderr io.Writer) int {
 	)
 	var rule fleetRule
 	fleetPrimary := fs.Uint("fleet-primary", 0, "With --fleet-server: the index of the server the ring starts on (default 1), or, with --after, of the one it is on")
-	after := fs.String("after", "", "With --fleet-server: the policy before this one, a `file`, for a ring that goes on under this one: the machines keep what they hold, and the turns are counted on. Say with it where the ring is, as a custodian's report has it (sagvd failover -report): --after-turn and --fleet-primary. Without it a ring begins in turn 0, and a custodian whose log has one refuses the policy")
+	after := fs.String("after", "", "With --fleet-server: the policy before this one, a `file`, for a ring that goes on under this one: the machines keep what they hold, and the turns are counted on. Say with it where the ring is, as vgconsole check prints it (turn, primary) and a custodian's report has it (ring): --after-turn and --fleet-primary. Without it a ring begins in turn 0, and a custodian whose log has one refuses the policy")
 	afterTurn := fs.Uint64("after-turn", 0, "With --after: the turn the ring is in")
 	fs.DurationVar(&rule.fresh, "fleet-fresh", 0, "With --fleet-server: how old a server's statement may be when a custodian chooses by it (default 1m)")
 	fs.DurationVar(&rule.lag, "fleet-lag", 0, "With --fleet-server: how far behind the newest generation a server's copy may be (default 2m)")
@@ -108,7 +108,7 @@ func failoverIssueCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "acpctl failover issue: --after and --after-turn go with the fleet: pass --fleet-server for each server")
 		return 2
 	case given["after"] != given["after-turn"] || given["after"] && !given["fleet-primary"]:
-		fmt.Fprintln(stderr, "acpctl failover issue: --after, --after-turn and --fleet-primary go together: the policy before this one, the turn the ring is in and the server it is on (ring.turn and ring.primary of a custodian's report)")
+		fmt.Fprintln(stderr, "acpctl failover issue: --after, --after-turn and --fleet-primary go together: the policy before this one, the turn the ring is in and the server it is on (turn and primary, as vgconsole check prints them)")
 		return 2
 	case fleet != nil && (*sentinelPub != "" || *arming != "" || *kind != "" || *endpoint != "" || len(measurements) != 0 || *standbySentinelPub != "" ||
 		len(standbySentinelMeasurements) != 0 || *standbySentinelAttestor != "" || *primaryKind != "" || len(primaryMeasurements) != 0 || *primaryPub != ""):

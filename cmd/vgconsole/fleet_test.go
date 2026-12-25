@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -247,7 +248,7 @@ func (c *custody) heartbeat(at time.Time) []byte {
 			newest = l
 		}
 	}
-	return c.ring.Heartbeat(1, 0, uint64(at.Unix()), at, func(h *sentinel.Heartbeat) {
+	return c.ring.Heartbeat(1, c.ring.Policy.RingFrom(), uint64(at.Unix()), at, func(h *sentinel.Heartbeat) {
 		h.StopSerial = max(newest.Serial, c.under)
 		if newest.StopAll && newest.Serial >= c.under || c.halted {
 			h.Status, h.Halt = sentinel.StatusStopped, &sentinel.Halt{Reason: sentinel.HaltOperator}
@@ -382,6 +383,122 @@ func states(shown console.FleetShown) (s []console.MachineState) {
 		s = append(s, c.State)
 	}
 	return s
+}
+
+// checked is what `vgconsole check` prints of that person's fleet, and how it
+// ends.
+func checked(t *testing.T, f *fleet) (fleetAnswer, int) {
+	t.Helper()
+	var (
+		out   bytes.Buffer
+		shown fleetAnswer
+	)
+	rc := checkCmd([]string{"--data-dir", f.app.dir}, &out)
+	require.NoError(t, json.Unmarshal(out.Bytes(), &shown), out.String())
+	return shown, rc
+}
+
+// From a terminal the fleet is checked as the page has it: every machine is
+// asked once, and lets the person in by their pass. The turn and the primary
+// are there, which the operator signs the next policy with. A script learns by
+// the exit code whether every machine proved itself, and whether the
+// custodians agree.
+func TestFleet_CheckedFromATerminal(t *testing.T) {
+	t.Parallel()
+	c := newCustody(t, func(p *failover.Policy) {
+		p.Fleet.GoesOn = &failover.GoesOn{PolicySerial: 6, PolicySHA256: strings.Repeat("06", 32), Turn: 4}
+	})
+	f := c.person("Anna")
+	shown, rc := checked(t, f)
+	require.Zero(t, rc, "%+v", shown.FleetShown)
+	require.True(t, shown.Pass)
+	require.False(t, shown.CanStop)
+	require.Equal(t, console.FleetRunning, shown.State)
+	require.Equal(t, []uint64{4, 1}, []uint64{shown.Turn, uint64(shown.Primary)})
+	for _, k := range c.machines {
+		require.Equal(t, []int{1, 1}, []int{k.times(askJoin), k.times(askFleet)})
+	}
+	shown, rc = checked(t, f)
+	require.Zero(t, rc)
+	require.Equal(t, 1, c.machines[0].times(askJoin), "the code is used once")
+
+	// One that does not answer, or cannot read a stop list, did not prove
+	// itself: the reserve too. The others show the fleet still.
+	for i := range c.machines {
+		c.does(func() { c.machines[i].instead = refusing("", http.StatusServiceUnavailable, "fleet_untold") })
+		shown, rc = checked(t, f)
+		require.Equal(t, 1, rc, "machine %d", i)
+		require.Equal(t, console.FleetRunning, shown.State)
+		require.Equal(t, console.MachineBusy, shown.Custodians[i].State)
+		c.does(func() { c.machines[i].instead = nil })
+	}
+	c.does(func() { c.machines[1].unread = "no such file" })
+	shown, rc = checked(t, f)
+	require.Equal(t, 1, rc)
+	require.Equal(t, console.MachineLocked, shown.Custodians[1].State)
+
+	// Under the next policy there is nothing to be told by this pass, and no
+	// turn: the page says so, and the exit code.
+	next := c.ring.Policy
+	next.Serial = 8
+	next, err := failover.Sign(next, c.ring.Operator)
+	require.NoError(t, err)
+	c.does(func() {
+		c.machines[1].unread = ""
+		for _, k := range c.machines {
+			k.policy = next
+		}
+	})
+	shown, rc = checked(t, f)
+	require.Equal(t, 1, rc)
+	require.Equal(t, console.FleetOtherPolicy, shown.State)
+	require.Equal(t, []uint64{0, 0, 8}, []uint64{shown.Turn, uint64(shown.Primary), shown.Custodians[0].Policy})
+}
+
+// The operator's lists are the open page's to keep, to sign and to bring: a
+// check beside it tells which is in force, and leaves everything as it was.
+func TestFleet_ACheckTouchesNoStop(t *testing.T) {
+	t.Parallel()
+	c := newCustody(t)
+	f := c.operator()
+	require.NoError(t, f.Stop(true)) // 1, as the list the machines hold: nobody was asked before
+	kept, err := os.ReadFile(f.app.stopsPath())
+	require.NoError(t, err)
+	shown, rc := checked(t, f)
+	require.Zero(t, rc)
+	require.True(t, shown.CanStop)
+	require.True(t, shown.StopAll, "it is signed on this computer")
+	require.Equal(t, console.FleetStopping, shown.State)
+	require.False(t, shown.Custodians[0].Stop, "a list of that number, and another one")
+
+	c.does(func() { c.machines[2].list = c.ring.StopList(5, false, time.Now()) }) // signed elsewhere
+	shown, _ = checked(t, f)
+	require.False(t, shown.StopAll, "the newest list lifts it")
+	require.Equal(t, []bool{false, false, true}, []bool{shown.Custodians[0].Stop, shown.Custodians[1].Stop, shown.Custodians[2].Stop})
+	after, err := os.ReadFile(f.app.stopsPath())
+	require.NoError(t, err)
+	require.Equal(t, string(kept), string(after))
+	for _, k := range c.machines {
+		require.Zero(t, k.times(askStop))
+	}
+}
+
+// Which views prove the fleet, and which do not.
+func TestProved(t *testing.T) {
+	t.Parallel()
+	view := func(primary uint32, states ...console.MachineState) console.FleetShown {
+		shown := console.FleetShown{Primary: primary}
+		for _, s := range states {
+			shown.Custodians = append(shown.Custodians, console.CustodianShown{State: s})
+		}
+		return shown
+	}
+	require.True(t, proved(view(1, console.MachineAnswers, console.MachineAnswers, console.MachineAnswers)))
+	require.True(t, proved(view(3, console.MachineAnswers, console.MachineAnswers, console.MachineReplaced)), "nothing is asked of one that was replaced")
+	require.False(t, proved(view(0, console.MachineAnswers, console.MachineAnswers, console.MachineAnswers)), "they do not agree")
+	for _, s := range []console.MachineState{console.MachineAsking, console.MachineSilent, console.MachineBusy, console.MachineOtherPolicy, console.MachineClosed, console.MachineUnproven, console.MachineLocked} {
+		require.False(t, proved(view(1, console.MachineAnswers, console.MachineAnswers, s)), s)
+	}
 }
 
 // A person who was invited opens the pass, and sees the fleet: each machine
@@ -589,13 +706,29 @@ func TestFleet_MachinesUnderAnotherPolicy(t *testing.T) {
 	next, err := failover.Sign(next, c.ring.Operator)
 	require.NoError(t, err)
 	stop := c.ring.StopList(5, true, time.Now())
+	first := c.machines[0]
 	c.does(func() {
 		for _, k := range c.machines {
 			k.policy = next
 		}
-		c.machines[0].list = stop
+		// A list that is not the operator's is none, whoever holds it.
+		first.instead = tells(first, func(ask failover.ConsoleAsk) []byte {
+			at, another := time.Now(), bytes.Replace(stop, []byte(`"serial": 5`), []byte(`"serial": 9`), 1)
+			require.NotEqual(t, stop, another)
+			v, err := failover.SignFleetView(next, c.ring.Seen(at, at.Add(-time.Hour), 1), failover.StopSeen{List: another}, ask, at, first.Custodian, first.Sign)
+			require.NoError(t, err)
+			raw, err := failover.EncodeFleetView(v)
+			require.NoError(t, err)
+			return raw
+		})
 	})
 	shown := asks(f)
+	require.Equal(t, uint64(8), shown.Custodians[0].Policy)
+	require.False(t, shown.StopAll || shown.Custodians[0].Stop)
+	require.Equal(t, uint64(1), f.stops.last(), "the others' list")
+
+	c.does(func() { first.instead, first.list = nil, stop })
+	shown = asks(f)
 	require.Equal(t, console.FleetOtherPolicy, shown.State, "%+v", shown)
 	for _, k := range shown.Custodians {
 		require.Equal(t, console.MachineOtherPolicy, k.State)

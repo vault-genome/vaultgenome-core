@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -481,11 +482,12 @@ func TestCheckCommand(t *testing.T) {
 	require.NoError(t, err)
 	_, err = a.Join(d.pass(t, "Anna", console.RoleOwner))
 	require.NoError(t, err)
-	require.Equal(t, 0, checkCmd([]string{"--data-dir", dir, "--lang", "ru"}))
+	require.Equal(t, 0, checkCmd([]string{"--data-dir", dir, "--lang", "ru"}, io.Discard))
 	require.NoError(t, d.cmd.Process.Kill())
 	_ = d.cmd.Wait()
-	require.Equal(t, 1, checkCmd([]string{"--data-dir", dir}))
-	require.Equal(t, 2, checkCmd([]string{"--no-such-flag"}))
+	require.Equal(t, 1, checkCmd([]string{"--data-dir", dir}, io.Discard))
+	require.Equal(t, 2, checkCmd([]string{"--no-such-flag"}, io.Discard))
+	require.Equal(t, 1, checkCmd([]string{"--data-dir", t.TempDir()}, io.Discard), "a check of nothing is no proof")
 }
 
 // run opens the page once, finds a console already running, and goes when idle.

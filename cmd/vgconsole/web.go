@@ -141,8 +141,9 @@ type fleetAnswer struct {
 	*console.FleetShown
 }
 
-func (f *fleet) answer() fleetAnswer {
-	shown := f.See()
+func (f *fleet) answer() fleetAnswer { return f.drawn(f.See()) }
+
+func (f *fleet) drawn(shown console.FleetShown) fleetAnswer {
 	return fleetAnswer{Pass: true, CanStop: f.operator, FleetShown: &shown}
 }
 

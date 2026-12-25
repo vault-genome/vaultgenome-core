@@ -546,6 +546,7 @@ func TestSee_UnderTheNextPolicyTheRingGoesOn(t *testing.T) {
 		c.says[i].ring.Heartbeat, c.says[i].ring.HeardAt = nil, time.Time{}
 	}
 	got := c.shows(FleetWaiting, 2)
+	require.EqualValues(t, 4, got.Turn)
 	require.Nil(t, got.Last)
 	require.Zero(t, got.Since)
 
@@ -568,6 +569,7 @@ func TestSee_UnderTheNextPolicyTheRingGoesOn(t *testing.T) {
 		c.hears(i, time.Second)
 	}
 	got = c.shows(FleetRunning, 3)
+	require.EqualValues(t, 5, got.Turn)
 	require.Equal(t, []uint32{2, 3}, []uint32{got.Last.From, got.Last.To})
 	require.Equal(t, moment(c.says[0].ring.Moves[0].ContinuedAt), got.Since)
 }

@@ -149,6 +149,18 @@ Each machine keeps its own list of people. The commands ask all of them, and nam
 one that did not answer: run the command again when it is back. `--role owner`
 lets a person invite and remove others; only the operator's key signs a stop.
 
+**From a terminal** the same screen is told once, as JSON:
+
+```bash
+vgconsole check
+```
+
+It asks every machine that keeps the fleet's keys, and exits 0 only when each
+proved itself and the custodians agree on where the model is. It signs no list
+and brings none. The operator signs the fleet's next policy with the `turn` and
+the `primary` it prints: `--after-turn` and `--fleet-primary` of `acpctl failover
+issue`, beside `--after` with the policy before.
+
 When the operator signs the fleet's next policy, make its pass the same way and
 send it to everybody. Who is on the lists stays on them. The screen goes on with
 the server the model is on; it shows a last move once there is one under that

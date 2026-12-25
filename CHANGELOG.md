@@ -1185,6 +1185,16 @@ given release can still open.
   the turns on, and shows a last move once there is one under the policy. A
   custodian's report says in which turn the policy took the ring up
   (`since`).
+- **`vgconsole check` asks the fleet too** (`cmd/vgconsole`,
+  `internal/console`; ADR 0046, decision 7). With the pass of a fleet and of
+  no server it asked nobody, printed nothing and exited 0. Now it asks every
+  machine that keeps the fleet's keys, all of them at the same time, and
+  prints what the page draws; it exits 0 only when each proved itself and the
+  custodians agree on where the model is. With no pass at all it fails. The
+  view names the `turn` beside the `primary`: the operator signs the fleet's
+  next policy with both (`acpctl failover issue --after-turn`,
+  `--fleet-primary`). A check keeps, signs and brings no stop list, which is
+  the open page's to do.
 
 ### Fixed
 

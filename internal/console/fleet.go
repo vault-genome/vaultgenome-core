@@ -161,9 +161,13 @@ const (
 // in seconds of Unix time.
 type FleetShown struct {
 	State FleetState `json:"state"`
-	// Primary is the server the turn is on, Target the one the model moves
-	// to, and Next the one it would move to now; 0 where there is none, or
-	// the custodians do not agree on one.
+	// Turn is the turn the ring is in, and Primary the server it is on: the
+	// operator's next policy is signed with both (acpctl failover issue
+	// --after-turn, --fleet-primary). Target is the server the model moves
+	// to, and Next the one it would move to now. A server is 0 where there is
+	// none, or the custodians do not agree on one: then there is no turn
+	// either.
+	Turn    uint64 `json:"turn"`
 	Primary uint32 `json:"primary"`
 	Target  uint32 `json:"target"`
 	Next    uint32 `json:"next"`
@@ -269,7 +273,7 @@ func (p FleetPass) See(machines []Asked, last *revocation.List, now time.Time) F
 	shown := FleetShown{Needed: s.needed, StopAll: last != nil && last.StopAll,
 		FreshLimit: seconds(s.p.Fleet.Rule.Fresh()), LagLimit: seconds(s.p.Fleet.Rule.Lag()), PolicyEnds: moment(s.p.NotAfter), Policy: s.p.Serial}
 	if s.agreed {
-		shown.Primary = s.primary
+		shown.Turn, shown.Primary = s.turn, s.primary
 		// A custodian tells of the moves under its policy: in the turn the
 		// policy takes the ring up in there is none yet.
 		if s.turn > s.p.RingFrom() {
