@@ -1943,6 +1943,15 @@ given release can still open.
 - **`acpctl tee cache-status` finds the cache of NVIDIA's manifests**
   (`tee.peer.gpu_policy.rim_cache_dir`). It looked for the directory under a
   name no configuration has, and said nothing of what is in it.
+- **A release stops at a command that fails inside a pipe too**
+  (`.github/workflows/release.yml`). The job that builds and signs named no
+  shell, and GitHub then takes a pipe for good when its last command is: a
+  console's application that was not there would have been left out of the
+  release, and the packing of the worker and the list of the provenance's
+  subjects would have gone on from half of what they read. The job names its
+  shell now. A test runs the step that takes the applications in without each
+  of them in turn, and with a program in each that is not the one built here
+  (`test/doctrine`).
 
 ## [0.15.0] — 2026-11-29
 

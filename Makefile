@@ -232,7 +232,7 @@ coverage:
 .PHONY: bench
 bench:
 	@mkdir -p dist
-	$(GO) test -bench=. -benchmem -run=^$$ -count=5 -benchtime=1s $(PKG) | tee dist/bench.out
+	set -o pipefail; $(GO) test -bench=. -benchmem -run=^$$ -count=5 -benchtime=1s $(PKG) | tee dist/bench.out
 
 # bench-quick runs benchmarks at lower count for local iteration.
 .PHONY: bench-quick
