@@ -83,6 +83,21 @@ given release can still open.
   word. It refuses both now, and a setting the authority's kind of TEE does
   not read, and builds the verifier from the pin before it writes anything.
   A console refuses a pin with such a setting as well.
+- **Every list of packages in the tree is read for known vulnerabilities, the
+  worker's Python runtime too** (`.github/workflows/vault-gate.yml`,
+  `workers/genome`, `tools/oracle`; KNOWN_ISSUES 14). The gate read two Go
+  modules and no other list, and the lists it did not read had advisories. Of
+  the worker's lock two helpers are raised: `filelock` 4.1.1 to 4.7.0 (44
+  advisories, of lock files where another user of the machine can write) and
+  `setuptools` 84.0.0 to 84.2.1 (one, on Windows). So are the packages of the
+  program that reads our reports with Google's library, `golang.org/x/crypto`
+  0.17.0 to 0.62.0 and `golang.org/x/sys` 0.15.0 to 0.51.0, and of the step
+  that checks Microsoft's token in two Azure kits, `pyjwt` 2.10.1 to 2.15.1
+  and `cryptography` 46.0.3 to 51.0.1. One advisory stays, with its reason and
+  a last day: GHSA-p9cj-vqc4-6qf6 against `transformers` 5.19.0. It is of a
+  server that nothing here starts, and the version is the one every recorded
+  measurement of the model stands on. A list that the scanner is not given
+  fails `test/doctrine`.
 
 ### Added
 

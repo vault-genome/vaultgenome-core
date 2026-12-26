@@ -509,6 +509,18 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
    to the built image's, the chain to AWS Nitro Root CA G1, the seal/open/
    verify round trip, the tamper refusal, the chain of six and byte-identical
    inference, as in May.
+   Advisories came out since (queried 2026-12-26): 44 against `filelock`
+   4.1.1 and one against `setuptools` 84.0.0, two helpers in the lock, and one
+   against `transformers` 5.19.0. The helpers are raised, to `filelock==4.7.0`
+   and `setuptools==84.2.1`: the runtime a genome's record names has neither of
+   them, and neither has a part in the arithmetic. `transformers` stays where
+   it is, for every record above stands on that version. Its advisory
+   (GHSA-p9cj-vqc4-6qf6, fixed in 5.25.0) is of the server that `transformers
+   serve` starts, and nothing here starts it; `workers/genome/osv-scanner.toml`
+   ignores it by id until 2027-03-31, and the version is raised together with
+   the measurements. Since the same day the gate reads every list of packages
+   in the tree (`docs/doctrine/ci-security-policy.md` §5); before, it read two
+   Go modules.
 
 15. **Release signatures are the `.sig` + `.cert` pair, on cosign 2.x pinned
    (2026-09-17).**
