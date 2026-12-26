@@ -363,7 +363,7 @@ func TestIntegration_GCPSEVSNP(t *testing.T) {
 		v, err := NewGCPSEVVerifier(nil, wantMeas, GCPSEVVerifierConfig{
 			AMDRootPEM:     amdFixtureChain(t, "Milan"),
 			AMDKDSURL:      "https://fake.kdsintf.amd.com",
-			MinReportedTCB: 0xDE1D000000000005, // one above the fake's Milan-at-the-floors TCB
+			MinReportedTCB: milanGenoaTCB(0x05, 0x00, 0x1F, 0xE1), // one above the fake's Milan-at-the-floors TCB
 		})
 		require.NoError(t, err)
 		ev, err := p.Quote(bytes.Repeat([]byte{0x42}, NonceMinBytes))

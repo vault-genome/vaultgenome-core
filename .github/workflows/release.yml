@@ -97,6 +97,13 @@ jobs:
           cache: true
           cache-dependency-path: go.sum
 
+      # The firmware a chip is held to, and the AMD intermediates that are
+      # refused, are what AMD had published on the day they were read. No
+      # release, and no rehearsal of one, is made on a reading older than two
+      # weeks.
+      - name: AMD's bulletins and revocation lists were read these days
+        run: make bulletins-fresh
+
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:

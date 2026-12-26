@@ -31,6 +31,23 @@ given release can still open.
   requires it through `mdlayher/vsock`.
   `go.mod`, the seven workflows and the three builder images move
   together; the next release's binaries are built with it.
+- **A SEV-SNP chip is held to AMD's bulletins one by one, as they stood on
+  2026-12-25** (`internal/shared/tee/sev_snp_bulletins.go`; ADR 0033,
+  amended; `docs/compliance/sev-snp-tcb-floors.md`). AMD published nine more
+  bulletins with a value a report shows on 2026-11-10, and the table of
+  0.15.0 was read on 2026-10-22: it admits a chip without their fixes and
+  does not say so. The binary now carries what each of twenty-four bulletins
+  prints — the versions of the boot loader and the SNP firmware for a
+  product line, the microcode of a chip, bits of the mitigation vector and
+  of PLATFORM_INFO — and a chip has to show all of it, in its four TCB
+  versions and in the mitigation vector at launch as well as in the current
+  one; ECC has to be on. A refusal names every bulletin the report shows no
+  fix for, and the record of a verified report carries `bulletins`: the day
+  they were read, the ones not shown, and the ones the policy accepted the
+  chip without. On this repository's record the hosts of Google Cloud since
+  2026-10-28 and of Amazon EC2 since 2026-10-29 show every fix the default
+  policy asks for. No host of Azure's shows four of them (below, under
+  "Changed").
 
 ### Added
 
@@ -1070,6 +1087,21 @@ given release can still open.
   `vgconsole` inside each to the one it builds itself, and signs, lists and
   attests the four packages as every other file. The `release-deploy` kit
   checks them.
+- **A chip accepted without the fix of a bulletin, by the bulletin's name**
+  (`sev_snp.accept_without` of a peer and of a verifier registry's entry;
+  `acpctl provision --accept-without AMD-SB-…,AMD-SB-…`; ADR 0033, amended).
+  The clouds bring a fix to their hosts when they do, and until then the
+  operator decides, bulletin by bulletin. What a named one prints is not
+  asked for, what every other prints still is, and every record says which
+  ones a chip was accepted without. A name that is no bulletin of the table
+  is refused at start. Before this the only way was a lower `tcb_floor`,
+  which let every bulletin above it go and named none. A program of an
+  earlier release does not know the setting and refuses a configuration that
+  has it.
+- **`make bulletins-fresh`** holds the days AMD's bulletins and its
+  revocation lists were read for this build to the last fourteen. The
+  release's checklist asks it, and `release.yml` before it builds, so that no
+  release goes out on an older reading.
 
 ### Changed
 
@@ -1790,6 +1822,21 @@ given release can still open.
   silence from the last heartbeat that comes to them. The others are asked now
   as soon as the answer is late by one pass, all of them, and the newest is
   kept.
+- **A Turin Dense chip is known by its own CPUID** (`internal/shared/tee`).
+  The table had it as model 0x10 of family 0x1A, where AMD's signature
+  00B10F10 spells model 0x11, so a genuine one was refused as a chip not on
+  record. No such chip has been on ours. The seven chips of the table are now
+  made from the signatures AMD prints.
+- **An operator's `tcb_floor` speaks for the components it names, and for no
+  other** (`internal/shared/tee`; ADR 0033, amended). One that named the SNP
+  firmware alone took the bulletins' microcode away with it, and the
+  microcode was held to nothing; the other way round it was the same. The
+  components it does not name now stay with the bulletins, and one it names
+  below them still has to be said with `accept_below_bulletin`.
+- **`acpctl tee prefetch` reads this host's chip under the policy its
+  configuration names** (`cmd/acpctl`). It held the chip to the default
+  policy, whatever `tee.peer.sev_snp` said, and so ended with a refusal on a
+  host whose peers accept its chip under theirs.
 
 ## [0.15.0] — 2026-11-29
 

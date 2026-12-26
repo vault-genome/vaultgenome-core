@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -261,6 +262,75 @@ func TestProvision_AzurePinsEachSidesBoot(t *testing.T) {
 	args[1], args[3] = filepath.Join(t.TempDir(), "deploy"), binDir
 	require.Equal(t, 1, provisionCmd(args, &stdout, &stderr))
 	require.Contains(t, stderr.String(), `vtpm.pcr_digest_hex "cafe" is not a 32-byte digest`)
+}
+
+// The bulletins a peer's chip is accepted without are the operator's word:
+// --accept-without puts them into the configuration of the daemon that
+// verifies the peer, on each host of a deployment, and into no other field
+// of the policy. Without the flag nothing is written, and the verifier's
+// defaults hold the chip to every bulletin (ADR 0033).
+func TestProvision_NamesTheBulletinsAPeerIsAcceptedWithout(t *testing.T) {
+	boot := strings.Repeat("5e", 32)
+	binDir, _ := stubReleaseBoot(t, 48, "azure-sev-snp", boot)
+	chain := filepath.Join(t.TempDir(), "amd-genoa-cert_chain.pem")
+	require.NoError(t, os.WriteFile(chain, []byte("-----BEGIN CERTIFICATE-----\nstub\n-----END CERTIFICATE-----\n"), 0o644))
+	door := []string{"--door-command", "/opt/door", "--skip-seal"}
+	policyIn := func(out, config string) any {
+		return readJSON(t, filepath.Join(out, config))["tee"].(map[string]any)["peer"].(map[string]any)["sev_snp"]
+	}
+	run := func(cmd func([]string, io.Writer, io.Writer) int, args ...string) {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		require.Equal(t, 0, cmd(args, &stdout, &stderr), stderr.String())
+	}
+	want := map[string]any{"accept_without": []any{"AMD-SB-3059", "AMD-SB-3061"}}
+
+	// Both daemons on one host.
+	host := []string{"--bin-dir", binDir, "--provider", "azure-sev-snp", "--amd-cert-chain", chain}
+	out := filepath.Join(t.TempDir(), "both")
+	run(provisionCmd, append(append([]string{"--out", out, "--accept-without", "AMD-SB-3059,AMD-SB-3061"}, host...), door...)...)
+	require.Equal(t, want, policyIn(out, "sagvd.json"))
+	require.Equal(t, want, policyIn(out, "acp-compute.json"))
+	out = filepath.Join(t.TempDir(), "defaults")
+	run(provisionCmd, append(append([]string{"--out", out}, host...), door...)...)
+	require.Nil(t, policyIn(out, "sagvd.json"))
+	require.Nil(t, policyIn(out, "acp-compute.json"))
+
+	// Two hosts: each names what it accepts its own peer without.
+	authority := filepath.Join(t.TempDir(), "authority")
+	run(provisionAuthorityCmd, append([]string{"--out", authority, "--worker-provider", "azure-sev-snp", "--own-amd-chain", chain, "--skip-seal", "--accept-without", "AMD-SB-3059,AMD-SB-3061"}, host...)...)
+	require.Equal(t, want, policyIn(authority, "sagvd.json"))
+	bundle := filepath.Join(authority, "worker-bundle.tar")
+	for _, tc := range []struct {
+		flags []string
+		want  any
+	}{{nil, nil}, {[]string{"--accept-without", "AMD-SB-3059,AMD-SB-3061"}, want}} {
+		worker := filepath.Join(t.TempDir(), "worker")
+		run(provisionJoinCmd, append(append([]string{"--out", worker, "--bin-dir", binDir, "--provider", "azure-sev-snp", "--bundle", bundle}, door...), tc.flags...)...)
+		require.Equal(t, tc.want, policyIn(worker, "acp-compute.json"))
+	}
+
+	// The flag is for a peer of any family whose reports an AMD chip signs.
+	for family, takes := range map[tee.Provider]bool{tee.ProviderGCPSEVSNP: true, tee.ProviderAWSSEVSNP: true, tee.ProviderAzureSEVSNP: true,
+		tee.ProviderGCPTDX: false, tee.ProviderSimulated: false} {
+		policy, err := provisionOptions{acceptWithout: "AMD-SB-3059"}.peerPolicy(family)
+		require.Equal(t, takes, err == nil && policy != nil, "%s: %v", family, err)
+	}
+
+	// A name the table does not know, and a peer no bulletin of AMD's speaks
+	// of, are refused before anything is written.
+	for want, args := range map[string][]string{
+		`--accept-without: structural[field_value_invalid]: sev_snp.accept_without[1]: "AMD-SB-1" is no bulletin of the table read`: append([]string{"--accept-without", "AMD-SB-3059,AMD-SB-1"}, host...),
+		`sev_snp.accept_without[1]: "" is no bulletin`:                               append([]string{"--accept-without", "AMD-SB-3059,"}, host...),
+		`--accept-without names bulletins on AMD's chips, and the peer is gcp-tdx`:   {"--accept-without", "AMD-SB-3059", "--bin-dir", binDir, "--provider", "gcp-tdx"},
+		`--accept-without names bulletins on AMD's chips, and the peer is simulated`: {"--accept-without", "AMD-SB-3059", "--bin-dir", binDir, "--provider", "simulated", "--insecure-simulation"},
+	} {
+		out := filepath.Join(t.TempDir(), "refused")
+		var stdout, stderr bytes.Buffer
+		require.Equal(t, 1, provisionCmd(append(append([]string{"--out", out}, args...), door...), &stdout, &stderr))
+		require.Contains(t, stderr.String(), want)
+		require.NoDirExists(t, out)
+	}
 }
 
 // With the console on, the deployment names its listener, the stop list the

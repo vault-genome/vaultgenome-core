@@ -47,7 +47,9 @@ func TestVerify_GenuineSEVSNPReceipt(t *testing.T) {
 	m, err := hex.DecodeString(claimed.DestinationMeasurement)
 	require.NoError(t, err)
 	v, err := tee.NewGCPSEVVerifier(nil, tee.Measurement(m), tee.GCPSEVVerifierConfig{AMDRootPEM: chain, VCEKCacheDir: cache,
-		Now: func() time.Time { return time.Date(2026, 9, 14, 23, 0, 0, 0, time.UTC) }}) // the day of the run: the certificate ends in 2033
+		// The run is of September 2026, before the fixes of these bulletins.
+		SEVSNP: tee.SEVSNPPolicy{AcceptWithout: []string{"AMD-SB-3037", "AMD-SB-3038", "AMD-SB-3054", "AMD-SB-3059", "AMD-SB-3061"}},
+		Now:    func() time.Time { return time.Date(2026, 9, 14, 23, 0, 0, 0, time.UTC) }}) // the day of the run: the certificate ends in 2033
 	require.NoError(t, err)
 
 	rc, got, err := Verify(s, v)

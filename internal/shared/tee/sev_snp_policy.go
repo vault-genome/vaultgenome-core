@@ -7,16 +7,17 @@ package tee
 // attestation report says about the platform beyond the launch
 // measurement — the four TCB versions, the platform's word, the guest's
 // policy, the mitigation vector, the chip — and the floors the operator's
-// policy holds it to. The floors a verifier applies when the operator sets
-// none are the ones AMD's security bulletins printed when they were read
-// (sevBulletinsReadOn), per product variant, and a report from a chip the
-// table does not know is refused until the operator names a floor.
+// policy holds it to. What a verifier asks for when the operator sets nothing
+// is what AMD's security bulletins print for the chip, as they were read
+// (sev_snp_bulletins.go), and a report from a chip the table does not know is
+// refused until the operator names a floor.
 
 import (
 	"bytes"
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
@@ -62,12 +63,6 @@ const (
 	sevPlatformTIOEn              = 1 << 7
 )
 
-// sevBulletinsReadOn is the day the floors below were read from AMD's
-// live security bulletins. The table is a copy of
-// docs/compliance/sev-snp-tcb-floors.md, which names each bulletin and
-// its revision date; refresh both together.
-const sevBulletinsReadOn = "2026-10-22"
-
 // SEVTCB is one TCB_VERSION, decomposed for the chip's product line
 // (Table 5 for Milan and Genoa, Table 4 for Turin). A component the
 // product does not have (FMC outside Turin) is zero.
@@ -107,77 +102,77 @@ type SEVTCBFloor struct {
 	Microcode  uint8 `json:"microcode,omitempty"`
 }
 
-// below names the first component of t under the floor, or "".
-func (f SEVTCBFloor) below(t SEVTCB) string {
-	switch {
-	case f.FMC != 0 && t.FMC < f.FMC:
-		return fmt.Sprintf("fmc %#x below %#x", t.FMC, f.FMC)
-	case f.BootLoader != 0 && t.BootLoader < f.BootLoader:
-		return fmt.Sprintf("bootloader %#x below %#x", t.BootLoader, f.BootLoader)
-	case f.TEE != 0 && t.TEE < f.TEE:
-		return fmt.Sprintf("tee %#x below %#x", t.TEE, f.TEE)
-	case f.SNP != 0 && t.SNP < f.SNP:
-		return fmt.Sprintf("snp %#x below %#x", t.SNP, f.SNP)
-	case f.Microcode != 0 && t.Microcode < f.Microcode:
-		return fmt.Sprintf("microcode %#x below %#x", t.Microcode, f.Microcode)
+// sevPart is one component of a floor, by the name the configuration gives it.
+type sevPart struct {
+	name string
+	at   *uint8
+}
+
+func (f *SEVTCBFloor) parts() [5]sevPart {
+	return [...]sevPart{{"fmc", &f.FMC}, {"bootloader", &f.BootLoader}, {"tee", &f.TEE}, {"snp", &f.SNP}, {"microcode", &f.Microcode}}
+}
+
+// String names the components the floor is on.
+func (f SEVTCBFloor) String() string {
+	var on []string
+	for _, c := range f.parts() {
+		if *c.at != 0 {
+			on = append(on, fmt.Sprintf("%s %#x", c.name, *c.at))
+		}
 	}
-	return ""
+	return strings.Join(on, " ")
 }
 
-// sevFloorRow is one product variant's floors as AMD's bulletins print
-// them: the SNP firmware SVN and the microcode patch level, the bit the
-// mitigation vector must carry, and whether the alias check applies.
-type sevFloorRow struct {
-	Variant        string
-	Family         uint8
-	Model          uint8
-	Stepping       uint8
-	Product        string // the KDS product line the VCEK is served under
-	SNP            uint8
-	Microcode      uint8
-	MitigationBits uint64
-	AliasCheck     bool
-	Sources        string
+// below is the first component of t under the floor, and how far; "" for a
+// TCB that is under it in none.
+func (f SEVTCBFloor) below(t SEVTCB) (component, why string) {
+	is := SEVTCBFloor(t)
+	parts := is.parts()
+	for i, c := range f.parts() {
+		if *parts[i].at < *c.at {
+			return c.name, fmt.Sprintf("%s %#x below %#x", c.name, *parts[i].at, *c.at)
+		}
+	}
+	return "", ""
 }
 
-// sevBulletinFloors are the floors read on sevBulletinsReadOn. CPUID
-// family/model/stepping as the report carries them (CPUID_FAM_ID,
-// CPUID_MOD_ID, CPUID_STEP of a version-3 report): Milan 00A00F11,
-// Milan-X 00A00F12, Genoa 00A10F11, Genoa-X 00A10F12, Bergamo/Siena
-// 00AA0F02, Turin 00B00F21, Turin Dense 00B10F10.
-var sevBulletinFloors = []sevFloorRow{
-	{Variant: "Milan", Family: 0x19, Model: 0x01, Stepping: 0x01, Product: "Milan", SNP: 0x1B, Microcode: 0xDE, MitigationBits: 1 << 1, AliasCheck: true,
-		Sources: "AMD-SB-3020 (SNP 0x1B, mitigation vector bit 1; rev. 2026-02-23), AMD-SB-3027 (microcode 0xDE; rev. 2026-02-27), AMD-SB-3015 (ALIAS_CHECK_COMPLETE)"},
-	{Variant: "Milan-X", Family: 0x19, Model: 0x01, Stepping: 0x02, Product: "Milan", SNP: 0x1B, Microcode: 0x47, MitigationBits: 1 << 1, AliasCheck: true,
-		Sources: "AMD-SB-3020 (SNP 0x1B, bit 1), AMD-SB-3027 (microcode 0x47), AMD-SB-3015"},
-	{Variant: "Genoa", Family: 0x19, Model: 0x11, Stepping: 0x01, Product: "Genoa", SNP: 0x1B, Microcode: 0x56, MitigationBits: 1 << 1, AliasCheck: true,
-		Sources: "AMD-SB-3020 (SNP 0x1B, mitigation vector bit 1; rev. 2026-02-23), AMD-SB-3027 (microcode 0x56; rev. 2026-02-27), AMD-SB-3015 (ALIAS_CHECK_COMPLETE)"},
-	{Variant: "Genoa-X", Family: 0x19, Model: 0x11, Stepping: 0x02, Product: "Genoa", SNP: 0x1B, Microcode: 0x51, MitigationBits: 1 << 1, AliasCheck: true,
-		Sources: "AMD-SB-3020 (SNP 0x1B, bit 1), AMD-SB-3027 (microcode 0x51), AMD-SB-3015"},
-	{Variant: "Bergamo/Siena", Family: 0x19, Model: 0xA0, Stepping: 0x02, Product: "Genoa", SNP: 0x1B, Microcode: 0x1B, MitigationBits: 1 << 1, AliasCheck: true,
-		Sources: "AMD-SB-3020 (SNP 0x1B, bit 1), AMD-SB-3027 (microcode 0x1B), AMD-SB-3015"},
-	{Variant: "Turin", Family: 0x1A, Model: 0x02, Stepping: 0x01, Product: "Turin", SNP: 0x04, Microcode: 0x51, MitigationBits: 1 << 0, AliasCheck: false,
-		Sources: "AMD-SB-3020 (SNP 0x04, mitigation vector bit 0; rev. 2026-02-23), AMD-SB-3027 (microcode 0x51; rev. 2026-02-27)"},
-	{Variant: "Turin Dense", Family: 0x1A, Model: 0x10, Stepping: 0x00, Product: "Turin", SNP: 0x04, Microcode: 0x4E, MitigationBits: 1 << 0, AliasCheck: false,
-		Sources: "AMD-SB-3020 (SNP 0x04, bit 0), AMD-SB-3027 (microcode 0x4E)"},
+// under reports whether a component f is on lies below the one of g.
+func (f SEVTCBFloor) under(g SEVTCBFloor) bool {
+	parts := g.parts()
+	for i, c := range f.parts() {
+		if *c.at != 0 && *c.at < *parts[i].at {
+			return true
+		}
+	}
+	return false
 }
 
 // SEVSNPPolicy is what the operator holds a SEV-SNP report to beyond the
 // measurement, the DEBUG bit and the VMPL. The zero value is the default
-// policy: the bulletin floors for the chip's variant, the alias check
-// where the bulletin names the product, the mitigation vector bits the
-// bulletin names, no migration agent; any chip; SMT, IOMMU_WRITE_SAFE and
-// PAGE_SWAP_DISABLE not required.
+// policy: everything AMD's bulletins print for the chip — the versions of the
+// firmware and the microcode, the mitigation vector's bits, the alias check,
+// ECC memory —, no migration agent; any chip; SMT, the fix of the IOMMU's
+// writes and PAGE_SWAP_DISABLE not required.
 type SEVSNPPolicy struct {
-	// TCBFloor replaces the bulletin floors for every chip when set. A
-	// floor below the bulletins' is refused at construction unless
-	// AcceptBelowBulletin says the operator knows.
+	// AcceptWithout names the bulletins a chip is accepted without, by ID:
+	// what they print is not asked for, and what every other one prints is.
+	AcceptWithout []string
+	// TCBFloor is the operator's own floor, on every chip: a component it
+	// names is held to it in the place of the bulletins' version, and one it
+	// leaves out stays held to theirs. A floor below them is refused at
+	// construction unless AcceptBelowBulletin says the operator knows.
 	TCBFloor            *SEVTCBFloor
 	AcceptBelowBulletin bool
 	// RequireAliasCheckComplete: nil follows the bulletin table (true for
 	// the Milan and Genoa families).
 	RequireAliasCheckComplete *bool
-	RequireIOMMUWriteSafe     bool
+	// RequireIOMMUWriteSafe asks for the fix of the IOMMU's writes
+	// (AMD-SB-3016, CVE-2023-20585): PLATFORM_INFO's IOMMU_WRITE_SAFE on a
+	// chip whose hardware has it, the bulletin's bit of the mitigation vector
+	// on the lines it names. Half of that fix is the host's operating
+	// system's, and a cloud may have it in place while its reports do not
+	// show it: the record always says whether they do.
+	RequireIOMMUWriteSafe bool
 	// RequireSMTDisallowed requires the guest policy's SMT bit clear. The
 	// microcode floor (AMD-SB-3027) is the other mitigation of StackWarp;
 	// with it in force the default does not require SMT off.
@@ -186,8 +181,8 @@ type SEVSNPPolicy struct {
 	// agent can be moved by the host.
 	RequireMigrateMADisallowed *bool
 	RequirePageSwapDisable     bool
-	// RequireMitigationBits: nil is true — CURRENT_MIT_VECTOR must carry
-	// the bits the bulletin names for the variant.
+	// RequireMitigationBits: nil is true — the mitigation vectors must
+	// carry the bits the bulletins name for the chip.
 	RequireMitigationBits *bool
 	// ChipIDs, when set, are the only chips accepted (ADR 0033: which
 	// machine); empty accepts any chip the rest of the policy admits.
@@ -201,6 +196,9 @@ type SEVSNPPolicy struct {
 // SEVSNPPolicyConfig is SEVSNPPolicy as the daemons' configuration files
 // carry it (tee.peer.sev_snp; a verifier_registry entry's sev_snp).
 type SEVSNPPolicyConfig struct {
+	// AcceptWithout are the bulletins a chip is accepted without, as
+	// "AMD-SB-3059": a refusal names the ones a report lacks.
+	AcceptWithout              []string     `json:"accept_without,omitempty"`
 	TCBFloor                   *SEVTCBFloor `json:"tcb_floor,omitempty"`
 	AcceptBelowBulletin        bool         `json:"accept_below_bulletin,omitempty"`
 	RequireAliasCheckComplete  *bool        `json:"require_alias_check_complete,omitempty"`
@@ -219,6 +217,7 @@ func (c *SEVSNPPolicyConfig) Policy() (SEVSNPPolicy, error) {
 		return SEVSNPPolicy{}, nil
 	}
 	p := SEVSNPPolicy{
+		AcceptWithout:              c.AcceptWithout,
 		TCBFloor:                   c.TCBFloor,
 		AcceptBelowBulletin:        c.AcceptBelowBulletin,
 		RequireAliasCheckComplete:  c.RequireAliasCheckComplete,
@@ -238,26 +237,192 @@ func (c *SEVSNPPolicyConfig) Policy() (SEVSNPPolicy, error) {
 		copy(id[:], raw)
 		p.ChipIDs = append(p.ChipIDs, id)
 	}
+	for i, id := range p.AcceptWithout {
+		if !sevBulletinKnown(id) {
+			return SEVSNPPolicy{}, shared_errors.Structural(shared_errors.CodeFieldValueInvalid,
+				fmt.Sprintf("sev_snp.accept_without[%d]: %q is no bulletin of the table read %s (docs/compliance/sev-snp-tcb-floors.md); a refusal names the ones a chip lacks",
+					i, id, sevBulletinsReadOn), nil)
+		}
+		if p.RequireIOMMUWriteSafe && id == sevIOMMUBulletin {
+			return SEVSNPPolicy{}, shared_errors.Structural(shared_errors.CodeFieldValueInvalid,
+				fmt.Sprintf("sev_snp.accept_without names %s, and require_iommu_write_safe asks for its fix: one of the two", id), nil)
+		}
+	}
 	if p.TCBFloor != nil && !p.AcceptBelowBulletin {
-		for _, row := range sevBulletinFloors {
-			if (p.TCBFloor.SNP != 0 && p.TCBFloor.SNP < row.SNP) || (p.TCBFloor.Microcode != 0 && p.TCBFloor.Microcode < row.Microcode) {
+		printed := p
+		printed.TCBFloor = nil
+		for i := range sevChips {
+			if at := printed.demandOn(&sevChips[i]).floor; p.TCBFloor.under(at) {
 				return SEVSNPPolicy{}, shared_errors.Structural(shared_errors.CodeFieldValueInvalid,
-					fmt.Sprintf("sev_snp.tcb_floor is below the bulletins' floor for %s (snp %#x, microcode %#x, read %s); set accept_below_bulletin to run below it, on the record",
-						row.Variant, row.SNP, row.Microcode, sevBulletinsReadOn), nil)
+					fmt.Sprintf("sev_snp.tcb_floor is below the bulletins' floor for %s (%s, read %s); set accept_below_bulletin to run below it, on the record",
+						sevChips[i].Variant, at, sevBulletinsReadOn), nil)
 			}
 		}
 	}
 	return p, nil
 }
 
+// sevDemand is what a policy asks of the reports of one chip: the fixes of
+// the bulletins in one, and the operator's own floor.
+type sevDemand struct {
+	sevFix
+	// printed names, by component, the version the bulletins print and the
+	// ones that print it: "snp 0x1f AMD-SB-3059". The floor on a component
+	// that is not in it is the operator's own.
+	printed  map[string]string
+	bulletin string // whose they are: "AMD bulletins read 2026-12-25 for Milan"
+}
+
+// raise holds the demand to the versions a bulletin prints as well.
+func (d *sevDemand) raise(to SEVTCBFloor, id string) {
+	by := to.parts()
+	for i, c := range d.floor.parts() {
+		switch v := *by[i].at; {
+		case v > *c.at:
+			*c.at, d.printed[c.name] = v, fmt.Sprintf("%s %#x %s", c.name, v, id)
+		case v != 0 && v == *c.at:
+			d.printed[c.name] += ", " + id
+		}
+	}
+}
+
+// sevOperatorFloor is what a floor of the operator's own is called on record.
+const sevOperatorFloor = "tee.peer.sev_snp.tcb_floor"
+
+// source says where the floor on a component came from.
+func (d sevDemand) source(component string) string {
+	if by, ok := d.printed[component]; ok {
+		return d.bulletin + ": " + by
+	}
+	return sevOperatorFloor
+}
+
+// sources says where the whole floor came from, for the record: the
+// operator's own first, then the bulletins.
+func (d sevDemand) sources() string {
+	own := false
+	var from, printed []string
+	for _, c := range d.floor.parts() {
+		if by, ok := d.printed[c.name]; ok {
+			printed = append(printed, by)
+		} else if *c.at != 0 {
+			own = true
+		}
+	}
+	if own {
+		from = append(from, sevOperatorFloor)
+	}
+	if len(printed) != 0 {
+		from = append(from, d.bulletin+": "+strings.Join(printed, "; "))
+	}
+	return strings.Join(from, "; ")
+}
+
+func (d sevDemand) String() string {
+	var parts []string
+	if on := d.floor.String(); on != "" {
+		parts = append(parts, on)
+	}
+	if d.bits != 0 {
+		parts = append(parts, fmt.Sprintf("mitigation vector bits %#x", d.bits))
+	}
+	for _, w := range sevPlatformWords {
+		if d.platform&w.bit != 0 {
+			parts = append(parts, w.short)
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// sevPlatformWords are the bits of PLATFORM_INFO a policy may ask for: the
+// name in short, and what a report without the bit is refused with.
+var sevPlatformWords = []struct {
+	bit            uint64
+	short, missing string
+}{
+	{sevPlatformAliasCheckComplete, "alias check", "ALIAS_CHECK_COMPLETE is not set — the platform has not confirmed the memory-aliasing mitigation (AMD-SB-3015)"},
+	{sevPlatformECCEn, "ECC", "ECC_EN is not set — the platform runs without ECC memory, on which Rowhammer reaches the table that keeps guests apart (AMD-SB-3064)"},
+	{sevPlatformIOMMUWriteSafe, "IOMMU write safe", "IOMMU_WRITE_SAFE is not set (CVE-2023-20585) and the policy requires it"},
+}
+
+// asks is what of a bulletin the policy asks a report of c for: nothing of
+// one it accepts a chip without; no version where the operator's own floor
+// stands in its place; the bits and the alias check as its switches say.
+func (p SEVSNPPolicy) asks(b *sevBulletin, c *sevChip) sevFix {
+	if slices.Contains(p.AcceptWithout, b.ID) {
+		return sevFix{}
+	}
+	f := b.on(c)
+	if p.TCBFloor != nil {
+		own := p.TCBFloor.parts()
+		for i, c := range f.floor.parts() {
+			if *own[i].at != 0 {
+				*c.at = 0
+			}
+		}
+	}
+	bits := p.RequireMitigationBits == nil || *p.RequireMitigationBits
+	if b.ID == sevIOMMUBulletin {
+		bits = p.RequireIOMMUWriteSafe
+	}
+	if !bits {
+		f.bits = 0
+	}
+	if p.RequireAliasCheckComplete != nil && !*p.RequireAliasCheckComplete {
+		f.platform &^= sevPlatformAliasCheckComplete
+	}
+	return f
+}
+
+// demandOn is what the policy asks of a report of c (nil for a chip no
+// bulletin names): of the bulletins, the largest version of each component
+// and every bit; and the operator's own floor on the components it names.
+func (p SEVSNPPolicy) demandOn(c *sevChip) sevDemand {
+	d := sevDemand{printed: map[string]string{}}
+	iommu := p.RequireIOMMUWriteSafe
+	if c != nil {
+		d.bulletin = fmt.Sprintf("AMD bulletins read %s for %s", sevBulletinsReadOn, c.Variant)
+		for i := range sevBulletins {
+			b := &sevBulletins[i]
+			f := p.asks(b, c)
+			d.raise(f.floor, b.ID)
+			d.bits |= f.bits
+			d.platform |= f.platform
+			if b.ID == sevIOMMUBulletin && f.bits != 0 {
+				iommu = false // the vector's bit, or the hardware's in its place: sevReadingOf
+			}
+		}
+	}
+	if p.TCBFloor != nil {
+		own := p.TCBFloor.parts()
+		for i, c := range d.floor.parts() {
+			if *own[i].at != 0 {
+				*c.at = *own[i].at
+			}
+		}
+	}
+	if p.RequireAliasCheckComplete != nil && *p.RequireAliasCheckComplete {
+		d.platform |= sevPlatformAliasCheckComplete
+	}
+	if iommu {
+		d.platform |= sevPlatformIOMMUWriteSafe
+	}
+	return d
+}
+
 // SEVSNPPolicySummary is the policy in force, as `identity` prints it.
 type SEVSNPPolicySummary struct {
-	BulletinsReadOn      string            `json:"bulletins_read_on"`
-	Floors               map[string]string `json:"floors"` // variant → "snp 0x1b microcode 0xde, mitigation bit 1, alias check"
-	OperatorFloor        *SEVTCBFloor      `json:"operator_floor,omitempty"`
-	AcceptBelowBulletin  bool              `json:"accept_below_bulletin,omitempty"`
-	RequireSMTDisallowed bool              `json:"require_smt_disallowed,omitempty"`
-	ChipIDs              []string          `json:"chip_ids,omitempty"`
+	BulletinsReadOn string `json:"bulletins_read_on"`
+	// Floors is what a report of each chip is held to under this policy:
+	// variant → "bootloader 0x3 snp 0x1f microcode 0xe1, mitigation vector bits 0xfea, alias check, ECC".
+	Floors                     map[string]string `json:"floors"`
+	AcceptWithout              []string          `json:"accept_without,omitempty"`
+	OperatorFloor              *SEVTCBFloor      `json:"operator_floor,omitempty"`
+	AcceptBelowBulletin        bool              `json:"accept_below_bulletin,omitempty"`
+	RequireSMTDisallowed       bool              `json:"require_smt_disallowed,omitempty"`
+	RequireMigrateMADisallowed *bool             `json:"require_migrate_ma_disallowed,omitempty"`
+	RequirePageSwapDisable     bool              `json:"require_page_swap_disable,omitempty"`
+	ChipIDs                    []string          `json:"chip_ids,omitempty"`
 	// CSPIDs are the providers whose VLEK an aws-sev-snp peer's report
 	// may be signed by (tee.peer.csp_ids); empty means any VLEK that
 	// chains to AMD's root, recorded (ADR 0038).
@@ -266,14 +431,11 @@ type SEVSNPPolicySummary struct {
 
 // Summary is the policy in force, for identity.
 func (p SEVSNPPolicy) Summary() SEVSNPPolicySummary {
-	s := SEVSNPPolicySummary{BulletinsReadOn: sevBulletinsReadOn, Floors: map[string]string{}, OperatorFloor: p.TCBFloor,
-		AcceptBelowBulletin: p.AcceptBelowBulletin, RequireSMTDisallowed: p.RequireSMTDisallowed}
-	for _, row := range sevBulletinFloors {
-		line := fmt.Sprintf("snp %#x microcode %#x, mitigation vector bits %#x", row.SNP, row.Microcode, row.MitigationBits)
-		if row.AliasCheck {
-			line += ", alias check"
-		}
-		s.Floors[row.Variant] = line
+	s := SEVSNPPolicySummary{BulletinsReadOn: sevBulletinsReadOn, Floors: map[string]string{}, AcceptWithout: p.AcceptWithout, OperatorFloor: p.TCBFloor,
+		AcceptBelowBulletin: p.AcceptBelowBulletin, RequireSMTDisallowed: p.RequireSMTDisallowed,
+		RequireMigrateMADisallowed: p.RequireMigrateMADisallowed, RequirePageSwapDisable: p.RequirePageSwapDisable}
+	for i := range sevChips {
+		s.Floors[sevChips[i].Variant] = p.demandOn(&sevChips[i]).String()
 	}
 	for _, id := range p.ChipIDs {
 		s.ChipIDs = append(s.ChipIDs, hex.EncodeToString(id[:]))
@@ -348,17 +510,18 @@ type SEVSNPReportDetail struct {
 	// Floor is the TCB floor the report was held to, and FloorSource where it came from.
 	Floor       SEVTCBFloor `json:"floor"`
 	FloorSource string      `json:"floor_source"`
+	// Bulletins is how the report stands to AMD's bulletins, whatever the
+	// policy asked for; nil for a chip none of them names.
+	Bulletins *SEVSNPBulletinsDetail `json:"bulletins,omitempty"`
 }
 
-// sevVariant finds the floors row for the chip the report names, or nil.
-func sevVariant(fam, model, step uint8) *sevFloorRow {
-	for i := range sevBulletinFloors {
-		r := &sevBulletinFloors[i]
-		if r.Family == fam && r.Model == model && r.Stepping == step {
-			return r
-		}
-	}
-	return nil
+// SEVSNPBulletinsDetail names the bulletins, of the table as it was read on
+// a day, whose fix a report does not show; and of those the ones the
+// operator's policy accepts a chip without.
+type SEVSNPBulletinsDetail struct {
+	ReadOn          string   `json:"read_on"`
+	NotShown        []string `json:"not_shown"`
+	AcceptedWithout []string `json:"accepted_without,omitempty"`
 }
 
 // sevSNPReportDetail reads the fields of a report that
@@ -377,8 +540,8 @@ func sevSNPReportDetail(r *sevSNPReport) *SEVSNPReportDetail {
 		d.CPUID.Family, d.CPUID.Model, d.CPUID.Stepping = raw[sevOffCPUIDFam], raw[sevOffCPUIDFam+1], raw[sevOffCPUIDFam+2]
 	}
 	d.Product = sevProductName(r)
-	if row := sevVariant(d.CPUID.Family, d.CPUID.Model, d.CPUID.Stepping); row != nil {
-		d.Variant = row.Variant
+	if chip := sevChipOf(d.CPUID.Family, d.CPUID.Model, d.CPUID.Stepping); chip != nil {
+		d.Variant = chip.Variant
 	}
 	turin := d.CPUID.Family == 0x1A
 	pol := r.Policy
@@ -418,6 +581,51 @@ func sevSNPReportDetail(r *sevSNPReport) *SEVSNPReportDetail {
 	return d
 }
 
+// sevReadingOf is what the report says of its platform. A chip whose hardware
+// has a bulletin's fix sets a bit of PLATFORM_INFO in the place of the
+// vector's (AMD 56860, table 28): it reads here as the vector's.
+func sevReadingOf(r *sevSNPReport, d *SEVSNPReportDetail, c *sevChip) *sevReading {
+	u64 := func(off int) uint64 { return binary.LittleEndian.Uint64(r.Raw[off : off+8]) }
+	at := &sevReading{current: u64(sevOffCurrentMitVec), launch: u64(sevOffLaunchMitVec), platform: u64(sevOffPlatformInfo),
+		tcbs: []sevNamedTCB{{"reported", d.TCB.Reported}, {"current", d.TCB.Current}, {"committed", d.TCB.Committed}, {"launch", d.TCB.Launch}}}
+	if c != nil {
+		for i := range sevBulletins {
+			if l := sevBulletins[i].Lines[c.Product]; at.platform&l.Hardware != 0 {
+				at.current |= l.Bits
+				at.launch |= l.Bits
+			}
+		}
+	}
+	return at
+}
+
+// against is how a reading of c stands to the bulletins, for the record, and
+// what a refusal says of the ones the policy asks for and the report does not
+// show: all of them at once, so that an operator decides on the whole.
+func (p SEVSNPPolicy) against(c *sevChip, at *sevReading) (*SEVSNPBulletinsDetail, string) {
+	if c == nil {
+		return nil, ""
+	}
+	d := &SEVSNPBulletinsDetail{ReadOn: sevBulletinsReadOn, NotShown: []string{}}
+	var lacking []string
+	for i := range sevBulletins {
+		b := &sevBulletins[i]
+		if !at.shows(b.on(c)) {
+			d.NotShown = append(d.NotShown, b.ID)
+			if slices.Contains(p.AcceptWithout, b.ID) {
+				d.AcceptedWithout = append(d.AcceptedWithout, b.ID)
+			}
+		}
+		if !at.shows(p.asks(b, c)) {
+			lacking = append(lacking, b.ID)
+		}
+	}
+	if len(lacking) == 0 {
+		return d, ""
+	}
+	return d, fmt.Sprintf("; the report shows no fix for %s (sev_snp.accept_without names the bulletins a chip is accepted without, on the record)", strings.Join(lacking, ", "))
+}
+
 // checkSEVSNPPolicy holds a parsed, signature-verified report to the
 // policy and returns what it read. Every refusal is an Integrity error of
 // code CodeAttestationDenied naming the predicate and, where one applies,
@@ -427,57 +635,45 @@ func checkSEVSNPPolicy(r *sevSNPReport, pol SEVSNPPolicy, family string) (*SEVSN
 	deny := func(msg string) (*SEVSNPReportDetail, error) {
 		return d, shared_errors.Integrity(shared_errors.CodeAttestationDenied, family+": "+msg, nil)
 	}
-	row := sevVariant(d.CPUID.Family, d.CPUID.Model, d.CPUID.Stepping)
-
-	// The floor: the operator's, else the bulletins' for this variant.
-	var floor SEVTCBFloor
-	switch {
-	case pol.TCBFloor != nil:
-		floor = *pol.TCBFloor
-		d.FloorSource = "tee.peer.sev_snp.tcb_floor"
-	case row != nil:
-		floor = SEVTCBFloor{SNP: row.SNP, Microcode: row.Microcode}
-		d.FloorSource = fmt.Sprintf("AMD bulletins read %s for %s: %s", sevBulletinsReadOn, row.Variant, row.Sources)
-	default:
+	chip := sevChipOf(d.CPUID.Family, d.CPUID.Model, d.CPUID.Stepping)
+	if chip == nil && pol.TCBFloor == nil {
 		return deny(fmt.Sprintf("no TCB floor is on record for this chip (report version %d, CPUID family %#x model %#x stepping %#x, product %s); set tee.peer.sev_snp.tcb_floor",
 			d.Version, d.CPUID.Family, d.CPUID.Model, d.CPUID.Stepping, d.Product))
 	}
-	d.Floor = floor
-	for _, t := range []struct {
-		name string
-		tcb  SEVTCB
-	}{{"reported", d.TCB.Reported}, {"current", d.TCB.Current}, {"committed", d.TCB.Committed}, {"launch", d.TCB.Launch}} {
-		if why := floor.below(t.tcb); why != "" {
-			return deny(fmt.Sprintf("TCB floor: %s TCB %s (%s)", t.name, why, d.FloorSource))
+	want := pol.demandOn(chip)
+	at := sevReadingOf(r, d, chip)
+	bulletins, lacking := pol.against(chip, at)
+	d.Bulletins = bulletins
+
+	// The floor: the operator's own on what it names, the bulletins' for this
+	// chip on the rest.
+	d.Floor, d.FloorSource = want.floor, want.sources()
+	for _, t := range at.tcbs {
+		if component, why := want.floor.below(t.tcb); why != "" {
+			return deny(fmt.Sprintf("TCB floor: %s TCB %s (%s)%s", t.name, why, want.source(component), lacking))
 		}
 		if pol.AlsoAbove != nil {
-			if why := pol.AlsoAbove.below(t.tcb); why != "" {
+			if _, why := pol.AlsoAbove.below(t.tcb); why != "" {
 				return deny(fmt.Sprintf("TCB floor pinned for this machine: %s TCB %s", t.name, why))
 			}
 		}
 	}
 
 	// The platform's word.
-	requireAlias := row != nil && row.AliasCheck
-	if pol.RequireAliasCheckComplete != nil {
-		requireAlias = *pol.RequireAliasCheckComplete
-	}
-	if requireAlias && !d.PlatformInfo.AliasCheckComplete {
-		return deny("PLATFORM_INFO: ALIAS_CHECK_COMPLETE is not set — the platform has not confirmed the memory-aliasing mitigation (AMD-SB-3015)")
-	}
-	if pol.RequireIOMMUWriteSafe && !d.PlatformInfo.IOMMUWriteSafe {
-		return deny("PLATFORM_INFO: IOMMU_WRITE_SAFE is not set (CVE-2023-20585) and the policy requires it")
+	for _, w := range sevPlatformWords {
+		if want.platform&w.bit != 0 && at.platform&w.bit == 0 {
+			return deny("PLATFORM_INFO: " + w.missing + lacking)
+		}
 	}
 
-	// The mitigation vector.
-	requireMit := true
-	if pol.RequireMitigationBits != nil {
-		requireMit = *pol.RequireMitigationBits
-	}
-	if requireMit && row != nil && row.MitigationBits != 0 {
-		cur := binary.LittleEndian.Uint64(r.Raw[sevOffCurrentMitVec : sevOffCurrentMitVec+8])
-		if cur&row.MitigationBits != row.MitigationBits {
-			return deny(fmt.Sprintf("CURRENT_MIT_VECTOR %#x lacks bit(s) %#x the bulletins name for %s (AMD-SB-3020)", cur, row.MitigationBits, row.Variant))
+	// The mitigation vectors: the platform's now, and at this guest's launch.
+	for _, v := range []struct {
+		name string
+		is   uint64
+		raw  string
+	}{{"CURRENT_MIT_VECTOR", at.current, d.MitigationVector.Current}, {"LAUNCH_MIT_VECTOR", at.launch, d.MitigationVector.Launch}} {
+		if missing := want.bits &^ v.is; missing != 0 {
+			return deny(fmt.Sprintf("%s %s lacks bit(s) %#x the bulletins name for %s%s", v.name, v.raw, missing, chip.Variant, lacking))
 		}
 	}
 

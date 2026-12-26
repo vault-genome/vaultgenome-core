@@ -3587,7 +3587,11 @@ no floor here. Two Milan hosts of one region on one day; the Azure Genoa
 of C44's record passes the same policy offline, in the tests; no Turin
 chip has been on record. The operator's floor one above the chip is the
 kit's way to show the refusal on the hardware at hand — a chip below the
-live floors was not available to refuse.
+live floors was not available to refuse. The record is of the floors as
+they were read on 2026-10-22. They were read again on 2026-12-25 and are
+higher (ADR 0033, amended): a host with the values of these two would be
+refused now, and Compute Engine's hosts on record since 2026-10-28 meet
+them.
 
 <a id="c47"></a>
 ### C47 — The SEV-SNP verifier's reading is equal to two implementations nobody here wrote, on every genuine report on record, and no single-byte mutant verifies on any side: Google's go-sev-guest and VirTEE's snpguest on 67 reports from 27 chips, reproduced in CI

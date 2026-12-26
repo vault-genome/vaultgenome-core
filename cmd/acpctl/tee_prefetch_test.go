@@ -17,6 +17,10 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
 func writeTEEConfig(t *testing.T, dir string, cfg map[string]any) string {
@@ -174,6 +178,40 @@ func TestTeePrefetch_RefusalsBeforeAnyHardwareIsTouched(t *testing.T) {
 	}
 	if code := teeCmd([]string{"prefetch"}, &out, &errOut); code != 2 {
 		t.Fatalf("no --config: exit %d", code)
+	}
+}
+
+// prefetch verifies this host's evidence as the daemon would verify its
+// peer's: held to the policy tee.peer.sev_snp sets, or a host that policy
+// accepts would be refused here, and one it refuses would fill a cache for
+// nothing. Only the chips it names are the peer's own, and are not asked of
+// this host. A policy the daemon would not start with is refused before any
+// hardware is touched.
+func TestTeePrefetch_HoldsThisHostToThePolicyForThePeersChip(t *testing.T) {
+	dir := t.TempDir()
+	chain := filepath.Join(dir, "amd-chain.pem")
+	if err := os.WriteFile(chain, []byte("not read before the report"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, family := range []tee.Provider{tee.ProviderGCPSEVSNP, tee.ProviderAzureSEVSNP} {
+		config := func(policy map[string]any) string {
+			return writeTEEConfig(t, dir, map[string]any{"provider": string(family), "tsm_report_dir": dir, "tpm2_tools_dir": dir,
+				"peer": map[string]any{"provider": string(family), "amd_cert_chain_path": chain, "vcek_cache_dir": dir, "sev_snp": policy}})
+		}
+		cfg, err := loadTEEConfigFile(config(map[string]any{"accept_without": []string{"AMD-SB-3059"}, "require_smt_disallowed": true,
+			"tcb_floor": map[string]any{"bootloader": 4}, "chip_ids": []string{strings.Repeat("ab", 64)}}))
+		require.NoError(t, err, family)
+		spec, err := prefetchSpec(cfg, family)
+		require.NoError(t, err, family)
+		got := spec.GCPSEV.SEVSNP
+		if family == tee.ProviderAzureSEVSNP {
+			got = spec.AzureSEVSNP.SEVSNP
+		}
+		require.Equal(t, tee.SEVSNPPolicy{AcceptWithout: []string{"AMD-SB-3059"}, TCBFloor: &tee.SEVTCBFloor{BootLoader: 4}, RequireSMTDisallowed: true}, got, family)
+
+		var out, errOut bytes.Buffer
+		require.Equal(t, 1, teeCmd([]string{"prefetch", "--config", config(map[string]any{"accept_without": []string{"AMD-SB-1"}})}, &out, &errOut), family)
+		require.Contains(t, errOut.String(), `sev_snp.accept_without[0]: "AMD-SB-1" is no bulletin of the table read`, family)
 	}
 }
 

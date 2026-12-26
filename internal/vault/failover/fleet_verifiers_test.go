@@ -98,8 +98,11 @@ func TestFleetVerifiers_ThePinReachesTheChipFamilies(t *testing.T) {
 	must(t, err)
 	boot, err := hex.DecodeString("0f9d00f40688ca1485c732168b7cccd3b8d852f8e2a33ab3a2e7b93701317864")
 	must(t, err)
+	// The boot is of 24 October 2026, before the fixes of these bulletins.
+	without := tee.SEVSNPPolicy{AcceptWithout: []string{"AMD-SB-3037", "AMD-SB-3038", "AMD-SB-3054", "AMD-SB-3059", "AMD-SB-3061"}}
 	gce := &tee.VerifierSpec{Provider: tee.ProviderGCPSEVSNPVTPM, GCPSEVVTPM: tee.GCPSEVVTPMVerifierConfig{
-		SEV:                  tee.GCPSEVVerifierConfig{AMDRootPEM: milan, VCEKCacheDir: filepath.Join("..", "..", "shared", "tee", "testdata", "gce-vtpm", "boot-b", "vcek"), AMDKDSURL: "http://127.0.0.1:1"},
+		SEV: tee.GCPSEVVerifierConfig{AMDRootPEM: milan, VCEKCacheDir: filepath.Join("..", "..", "shared", "tee", "testdata", "gce-vtpm", "boot-b", "vcek"),
+			AMDKDSURL: "http://127.0.0.1:1", SEVSNP: without},
 		AcceptablePCRDigests: [][]byte{boot},
 		Now:                  func() time.Time { return time.Date(2026, 10, 24, 17, 0, 0, 0, time.UTC) },
 	}}

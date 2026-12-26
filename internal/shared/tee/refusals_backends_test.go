@@ -869,7 +869,7 @@ func TestAMDKDSClientAgainstALocalServer(t *testing.T) {
 		{"Genoa", 0x19, 0x11, "/vcek/v1/Genoa/" + whole + "?blSPL=1&snpSPL=7&teeSPL=2&ucodeSPL=8"},
 		{"Siena", 0x19, 0xA0, "/vcek/v1/Genoa/" + whole + "?blSPL=1&snpSPL=7&teeSPL=2&ucodeSPL=8"},
 		{"Turin", 0x1A, 0x02, "/vcek/v1/Turin/0001020304050607?blSPL=2&fmcSPL=1&snpSPL=4&teeSPL=3&ucodeSPL=8"},
-		{"Turin Dense", 0x1A, 0x10, "/vcek/v1/Turin/0001020304050607?blSPL=2&fmcSPL=1&snpSPL=4&teeSPL=3&ucodeSPL=8"},
+		{"Turin Dense", 0x1A, 0x11, "/vcek/v1/Turin/0001020304050607?blSPL=2&fmcSPL=1&snpSPL=4&teeSPL=3&ucodeSPL=8"},
 	} {
 		report.Raw = make([]byte, sevReportLen)
 		binary.LittleEndian.PutUint32(report.Raw[0:], 3)

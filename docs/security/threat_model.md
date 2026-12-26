@@ -213,7 +213,7 @@ measures the boot and is software outside the TEE).
 | **I** Information disclosure | Side-channel via shared L3 cache between guests | AMD publishes SEV-SNP security model; we accept "AMD is honest" trust assumption; for stricter isolation deploy on Intel SGX bare metal with PRMRR or AWS Nitro with dedicated CPU |
 | **D** DoS | AMD KDS unavailable when fetching VCEK | per-CHIP_ID + per-TCB cache (`vcekCache`), which keeps a certificate once a report has verified under it, so forged reports fill nothing; GCP mirrors KDS at `confidentialcomputing.googleapis.com`; air-gapped operators can pre-populate the cache via `--amd-kds-url` override |
 | **D** DoS | Attacker triggers CPU PRECONDITIONS via flood of report requests | `/dev/sev-guest` rate-limited at kernel level; per-Quote producer mutex serialises calls |
-| **E** Elevation of privilege | SEV-SNP TCB rollback to vulnerable firmware | `MinReportedTCB` floor in verifier; AMD security advisories trigger TCB bump; failed match raises Integrity error |
+| **E** Elevation of privilege | SEV-SNP TCB rollback to vulnerable firmware | each of AMD's SEV-SNP bulletins is held by default against the report's four TCBs, its mitigation vectors and the platform's word (ADR 0033, [the table](../compliance/sev-snp-tcb-floors.md)); an operator raises the floor with `sev_snp.tcb_floor` or `min_reported_tcb`; a report that shows no fix is refused with an Integrity error that names the bulletins |
 
 ---
 
@@ -424,7 +424,7 @@ their procurement scope accepts them or asks for additional controls.
 | # | Residual risk | Why we accept it | Compensating control |
 |---|---------------|-------------------|---------------------|
 | 1 | Vendor compromise of the TEE silicon (AWS Nitro / Intel SGX / AMD SEV-SNP / Azure SGX) | Root-of-trust transitively requires the silicon vendor to be honest; Vault Genome cannot verify silicon below the attestation root | Multi-cloud deployment lets a customer migrate when a vendor's TCB drops below acceptable; the frozen contract makes migration a config change |
-| 2 | Side-channel attacks not yet publicly known | New side-channels are discovered annually (Spectre, Foreshadow, Downfall, …) | Monitor Intel/AMD/AWS TCB advisories; bump `MinISVSVN` / `MinReportedTCB` on each event; HSM-wrap option for highest-risk deployments |
+| 2 | Side-channel attacks not yet publicly known | New side-channels are discovered annually (Spectre, Foreshadow, Downfall, …) | Monitor Intel/AMD/AWS TCB advisories; no release goes out on a reading of AMD's bulletins older than 14 days (`make bulletins-fresh`), and between releases an operator raises `sev_snp.tcb_floor` or `MinISVSVN` on each event; HSM-wrap option for highest-risk deployments |
 | 3 | TEE attestation root rotation during a long session | Root rotations may cause mid-session attestations to fail | acpctl recover (VG-007) re-runs sagvd on fresh attestation; sealed material survives root rotation if the measurement is unchanged |
 | 4 | Insider threat at The Capital Index LLC | Founders + future engineers have CI commit access | Doctrinal invariants enforced by tests (VG-013); reproducible builds let buyers verify (VG-011); SLSA L3 provenance for every release; cosign keyless removes the "compromise the signing key" attack class |
 | 5 | Supply-chain attack via a Go module update | go.mod allowlist + dep-depth limits; govulncheck + osv-scanner on every PR | Buyer can re-build from source on their own infrastructure and confirm byte equivalence (VG-011) |

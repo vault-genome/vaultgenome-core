@@ -153,7 +153,7 @@ var amdChips = []struct {
 	{"Genoa-X", 0x19, 0x11, 0x02, "Genoa"},
 	{"Bergamo/Siena", 0x19, 0xA0, 0x02, "Genoa"},
 	{"Turin", 0x1A, 0x02, 0x01, "Turin"},
-	{"Turin Dense", 0x1A, 0x10, 0x00, "Turin"},
+	{"Turin Dense", 0x1A, 0x11, 0x00, "Turin"},
 }
 
 // One verifier whose file holds the chains of several product lines verifies the
@@ -170,10 +170,11 @@ func TestVerifiers_EachChipIsHeldToItsOwnLine(t *testing.T) {
 		measurement := bytes.Repeat([]byte{0xA5}, 48)
 		v, err := NewGCPSEVVerifier(nil, Measurement(measurement), GCPSEVVerifierConfig{AMDRootPEM: file})
 		require.NoError(t, err)
-		for _, chip := range amdChips {
+		for i, chip := range amdChips {
 			amd.asked, amd.held = nil, nil
 			raw := sevReport(nonce, measurement)
 			stampSEVReportAtFloors(raw, chip.fam, chip.model, chip.step)
+			raw[sevOffChipID] = byte(i) // a chip of its own, whose certificate no other's is
 			signReport(t, raw, amd.key)
 			_, detail, err := v.VerifyDetailed(raw, nonce)
 			require.NoError(t, err, chip.name)
@@ -188,10 +189,11 @@ func TestVerifiers_EachChipIsHeldToItsOwnLine(t *testing.T) {
 		f := newAzureCGPUFixture(t)
 		f.chain = file
 		v := azureSEVSNPVerifier(t, f, nil)
-		for _, chip := range amdChips {
+		for i, chip := range amdChips {
 			amd.asked, amd.held = nil, nil
 			raw := f.hcl[hclHeaderLen : hclHeaderLen+sevReportLen]
 			stampSEVReportAtFloors(raw, chip.fam, chip.model, chip.step)
+			raw[sevOffChipID] = byte(i)
 			signReport(t, raw, amd.key)
 			_, detail, err := v.VerifyDetailed(f.sevsnpEvidence(t, nonce), nonce)
 			require.NoError(t, err, chip.name)
@@ -274,8 +276,8 @@ func TestCheckVCEK(t *testing.T) {
 		{"another chip's", genoa, func(l *amdLeaf) { l.hwid[63] ^= 1 }, "the VCEK is of the chip 0001"},
 		{"another Turin's", turin, func(l *amdLeaf) { l.hwid[7] ^= 1 }, "the VCEK is of the chip 0001020304050606, the report names 0001020304050607"},
 		{"of no chip", genoa, func(l *amdLeaf) { l.hwid = nil }, "the VCEK is of the chip , the report names 0001"},
-		{"of older firmware", genoa, func(l *amdLeaf) { l.spl["snpSPL"]-- }, "the VCEK is for snp SPL 0x1a, the report says REPORTED_TCB snp 0x1b"},
-		{"of older microcode", genoa, func(l *amdLeaf) { l.spl["ucodeSPL"]-- }, "the VCEK is for microcode SPL 0x55"},
+		{"of older firmware", genoa, func(l *amdLeaf) { l.spl["snpSPL"]-- }, "the VCEK is for snp SPL 0x1d, the report says REPORTED_TCB snp 0x1e"},
+		{"of older microcode", genoa, func(l *amdLeaf) { l.spl["ucodeSPL"]-- }, "the VCEK is for microcode SPL 0x5a"},
 		{"of another boot loader", genoa, func(l *amdLeaf) { l.spl["blSPL"]++ }, "the VCEK is for bootloader SPL 0x5"},
 		{"of another TEE part", genoa, func(l *amdLeaf) { l.spl["teeSPL"]++ }, "the VCEK is for tee SPL 0x1"},
 		{"of another Turin firmware", turin, func(l *amdLeaf) { l.spl["fmcSPL"]++ }, "the VCEK is for fmc SPL 0x2, the report says REPORTED_TCB fmc 0x1"},
