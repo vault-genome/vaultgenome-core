@@ -83,8 +83,9 @@ jobs:
     if: ${{ !startsWith(github.event.head_commit.message, 'trial:') && !startsWith(github.event.head_commit.message, 'gate:') && !startsWith(github.event.head_commit.message, 'checks:') && !startsWith(github.event.head_commit.message, 'races:') && !startsWith(github.event.head_commit.message, 'kit:') && !startsWith(github.event.head_commit.message, 'breaks:') }}
     uses: ./.github/workflows/apps-quiet.yml
     with:
+      # Without the Mac with Apple silicon: the package passed there in six rounds, and a job GitHub finds no such Mac
+      # for ends the run as failed, with an e-mail, whatever continue-on-error says (round 26).
       version: v0.16.0-rc0
-      silicon: true
 
   pictures:
     if: ${{ !startsWith(github.event.head_commit.message, 'trial:') && !startsWith(github.event.head_commit.message, 'gate:') && !startsWith(github.event.head_commit.message, 'checks:') && !startsWith(github.event.head_commit.message, 'races:') && !startsWith(github.event.head_commit.message, 'kit:') && !startsWith(github.event.head_commit.message, 'breaks:') }}

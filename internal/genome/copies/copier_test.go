@@ -531,6 +531,8 @@ func TestRun_TheSealingServersHeartbeatWaitsOnNoOtherServer(t *testing.T) {
 	})
 	cfg.Chains = func() []Chain { return []Chain{ch} }
 	cfg.Every = 5 * time.Millisecond
+	at0 := time.Now()
+	cfg.Clock = func() time.Time { return at0 } // by which no answer is late
 	c, err := New(cfg)
 	must(t, err)
 	ctx, stop := context.WithCancel(context.Background())
