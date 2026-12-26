@@ -229,7 +229,15 @@ func TestConfig_QueueValidation(t *testing.T) {
 	if (QueueConfig{}).MaxResume() != DefaultMaxResumeAttempts || (QueueConfig{MaxResumeAttempts: 7}).MaxResume() != 7 {
 		t.Fatal("MaxResume default")
 	}
-	c.Queue.MaxResumeAttempts = 0
+	c.Queue.MaxResumeAttempts, c.Queue.MaxWaiting = 0, -1
+	err = c.Validate()
+	if err == nil || !strings.Contains(err.Error(), "queue.max_waiting must be >= 0") {
+		t.Fatalf("a negative number of jobs that may wait was not refused: %v", err)
+	}
+	if (QueueConfig{}).Waiting() != DefaultMaxWaiting || (QueueConfig{MaxWaiting: 7}).Waiting() != 7 {
+		t.Fatal("MaxWaiting default")
+	}
+	c.Queue.MaxWaiting = 0
 	if err := c.Validate(); err != nil && strings.Contains(err.Error(), "queue.") {
 		t.Fatalf("a distinct queue.path was refused: %v", err)
 	}

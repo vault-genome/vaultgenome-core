@@ -11,6 +11,7 @@ or its evidence directory); what has not been measured is said so.
 | - | - | - |
 | Sessions served at once | `runtime.max_sessions` (1 unless set); the kit below ran 3 workers on one n2d-standard-8 | `scripts/hardware-test/gcp-sev-snp/returnpath-parallel` (see the table below) |
 | Jobs in flight | one per session; the rest wait in the queue on disk (`queue.path`, ADR 0026) and survive a restart | C27, C28 |
+| Jobs waiting | `queue.max_waiting`: 1000 unless set, twenty-five minutes of the pace of the TDX soak below; the submission that comes past it is answered 429 (`queue_full`) | `TestHTTPAPI_PostJobs_PastTheBoundIs429`; the pace: C33 |
 | Handshake, builtin verifiers | 219 ms sagvd / 220 ms worker on one n2d (the first handshake fetches the VCEK from KDS; later ones read the cache) | C31 |
 | Handshake, delegated to a Verifier on another VM | 145 ms / 146 ms, mutual TLS by name | C31 |
 | Evidence on the wire | 7980 bytes each way for SEV-SNP (the 1184-byte report with the host's certificate table); 10704 bytes for TDX | C31, wire 1.1 |

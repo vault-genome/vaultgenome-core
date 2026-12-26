@@ -83,6 +83,29 @@ given release can still open.
   word. It refuses both now, and a setting the authority's kind of TEE does
   not read, and builds the verifier from the pin before it writes anything.
   A console refuses a pin with such a setting as well.
+- **Every list of packages in the tree is read for known vulnerabilities, the
+  worker's Python runtime too** (`.github/workflows/vault-gate.yml`,
+  `workers/genome`, `tools/oracle`; KNOWN_ISSUES 14). The gate read two Go
+  modules and no other list, and the lists it did not read had advisories. Of
+  the worker's lock two helpers are raised: `filelock` 4.1.1 to 4.7.0 (44
+  advisories, of lock files where another user of the machine can write) and
+  `setuptools` 84.0.0 to 84.2.1 (one, on Windows). So are the packages of the
+  program that reads our reports with Google's library, `golang.org/x/crypto`
+  0.17.0 to 0.62.0 and `golang.org/x/sys` 0.15.0 to 0.51.0, and of the step
+  that checks Microsoft's token in two Azure kits, `pyjwt` 2.10.1 to 2.15.1
+  and `cryptography` 46.0.3 to 51.0.1. One advisory stays, with its reason and
+  a last day: GHSA-p9cj-vqc4-6qf6 against `transformers` 5.19.0. It is of a
+  server that nothing here starts, and the version is the one every recorded
+  measurement of the model stands on. A list that the scanner is not given
+  fails `test/doctrine`.
+- **How many jobs may wait is bounded** (`cmd/sagvd`, `queue.max_waiting`;
+  ADR 0026, amended). Nothing bounded the queue of jobs: whoever held the
+  API's token, or any program on the authority's own machine where the API
+  asks for none, could fill its memory and its disk. 1000 jobs may wait unless
+  the setting says otherwise, and the submission that comes past them is
+  answered 429 (`queue_full`), before its genome is opened and before anything
+  of it is on the record. A job accepted before a restart is admitted again
+  whatever the number.
 
 ### Added
 
@@ -1943,6 +1966,15 @@ given release can still open.
 - **`acpctl tee cache-status` finds the cache of NVIDIA's manifests**
   (`tee.peer.gpu_policy.rim_cache_dir`). It looked for the directory under a
   name no configuration has, and said nothing of what is in it.
+- **A release stops at a command that fails inside a pipe too**
+  (`.github/workflows/release.yml`). The job that builds and signs named no
+  shell, and GitHub then takes a pipe for good when its last command is: a
+  console's application that was not there would have been left out of the
+  release, and the packing of the worker and the list of the provenance's
+  subjects would have gone on from half of what they read. The job names its
+  shell now. A test runs the step that takes the applications in without each
+  of them in turn, and with a program in each that is not the one built here
+  (`test/doctrine`).
 
 ## [0.15.0] — 2026-11-29
 

@@ -53,9 +53,13 @@ jobs:
       # named by the module version, never an alias.
       RELEASE_BINARIES_FIPS: sagvd-fips acp-compute-fips acpctl-fips acp-bootstrap-fips acp-keygen-fips
       FIPS_MODULE: v1.0.0
+    # A shell that is named is run with -eo pipefail: a step stops at a command
+    # that fails inside a pipe too. Without a name it is `bash -e`, to which a
+    # pipe is as good as its last command, and the list of the applications
+    # below would leave out one that was not made.
     defaults:
       run:
-        working-directory: .
+        shell: bash
     outputs:
       hashes: ${{ steps.hash.outputs.hashes }}
     steps:
@@ -125,7 +129,8 @@ jobs:
           # The -fips binaries name the module they were built on, in their
           # build settings and in their version line.
           for b in $RELEASE_BINARIES_FIPS; do
-            go version -m "bin/$b" | grep -E '^\s*build\s+GOFIPS140=' | grep -q "GOFIPS140=${FIPS_MODULE}" || { echo "$b: not built on GOFIPS140=${FIPS_MODULE}"; exit 1; }
+            built="$(go version -m "bin/$b")"
+            grep -qE "^\s*build\s+GOFIPS140=${FIPS_MODULE}" <<< "$built" || { echo "$b: not built on GOFIPS140=${FIPS_MODULE}"; exit 1; }
           done
           line="$(./bin/sagvd-fips version)"; echo "$line"
           case "$line" in *"fips140=on module=${FIPS_MODULE} "*) ;; *) echo "sagvd-fips does not report the module"; exit 1;; esac
@@ -133,7 +138,8 @@ jobs:
           # file name promises.
           for b in $RELEASE_CROSS; do
             s="${b%.exe}"; arch="${s##*-}"; r="${s%-*}"; os="${r##*-}"
-            if ! { go version -m "bin/$b" | grep -qE "^\s*build\s+GOOS=${os}$" && go version -m "bin/$b" | grep -qE "^\s*build\s+GOARCH=${arch}$"; }; then
+            built="$(go version -m "bin/$b")"
+            if ! { grep -qE "^\s*build\s+GOOS=${os}$" <<< "$built" && grep -qE "^\s*build\s+GOARCH=${arch}$" <<< "$built"; }; then
               echo "$b: not a ${os}/${arch} build"; exit 1
             fi
           done

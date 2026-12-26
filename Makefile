@@ -232,7 +232,7 @@ coverage:
 .PHONY: bench
 bench:
 	@mkdir -p dist
-	$(GO) test -bench=. -benchmem -run=^$$ -count=5 -benchtime=1s $(PKG) | tee dist/bench.out
+	set -o pipefail; $(GO) test -bench=. -benchmem -run=^$$ -count=5 -benchtime=1s $(PKG) | tee dist/bench.out
 
 # bench-quick runs benchmarks at lower count for local iteration.
 .PHONY: bench-quick
@@ -302,6 +302,7 @@ vuln:
 	@command -v govulncheck >/dev/null || { echo "govulncheck not installed"; exit 1; }
 	govulncheck $(PKG)
 	cd scripts/hardware-test/aws-nitro/vsock-attest && GOOS=linux GOARCH=amd64 govulncheck ./...
+	cd tools/oracle && govulncheck ./...
 
 .PHONY: secrets
 secrets:

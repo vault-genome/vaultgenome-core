@@ -990,6 +990,13 @@ type QueueConfig struct {
 	// 0 takes DefaultMaxResumeAttempts.
 	MaxResumeAttempts int `json:"max_resume_attempts,omitempty"`
 
+	// MaxWaiting is how many jobs may wait for a worker at once. The
+	// submission that comes past it is answered 429 (queue_full), before
+	// its genome is opened and before it is on the record, and may be
+	// made again later. A job accepted before a restart is admitted again
+	// whatever the number. 0 takes DefaultMaxWaiting.
+	MaxWaiting int `json:"max_waiting,omitempty"`
+
 	// RetainFinishedSeconds is how long a finished job's record and view
 	// stay in the store after it finished (ADR 0027): older ones are
 	// deleted, in batches, at most once a minute, after a completion and
@@ -1014,6 +1021,19 @@ func (q QueueConfig) MaxResume() int {
 		return DefaultMaxResumeAttempts
 	}
 	return q.MaxResumeAttempts
+}
+
+// DefaultMaxWaiting is QueueConfig.MaxWaiting when unset: twenty-five
+// minutes of the pace one host kept for an hour with three workers
+// (docs/operator/limits.md).
+const DefaultMaxWaiting = 1000
+
+// Waiting returns MaxWaiting with the default applied.
+func (q QueueConfig) Waiting() int {
+	if q.MaxWaiting <= 0 {
+		return DefaultMaxWaiting
+	}
+	return q.MaxWaiting
 }
 
 // RuntimeConfig bounds the accept / dispatch / HTTP timings.
@@ -1657,6 +1677,9 @@ func (c Config) Validate() error {
 	}
 	if c.Queue.MaxResumeAttempts < 0 {
 		errs = append(errs, errors.New("queue.max_resume_attempts must be >= 0 (0 = the default of 3)"))
+	}
+	if c.Queue.MaxWaiting < 0 {
+		errs = append(errs, errors.New("queue.max_waiting must be >= 0 (0 = the default of 1000)"))
 	}
 	if c.Queue.RetainFinishedSeconds < 0 {
 		errs = append(errs, errors.New("queue.retain_finished_seconds must be >= 0 (0 = keep every finished job)"))

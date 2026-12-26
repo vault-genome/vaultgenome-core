@@ -196,6 +196,7 @@ func runDaemon(args []string) error {
 	teeRec.RecordCapability(string(mat.Provider), true)
 
 	queue := NewJobQueue(clock, cfg.Runtime.QueuePoll())
+	queue.SetMaxWaiting(cfg.Queue.Waiting())
 
 	// The job store (ADR 0026): on disk when queue.path is set, so that
 	// a restart resumes what was accepted and still answers for what was
@@ -212,7 +213,8 @@ func runDaemon(args []string) error {
 		records, _ := jobs.Len()
 		finished, _ := jobs.Finished()
 		logger.Info("sagvd job queue on disk", "path", cfg.Queue.Path, "records", records, "finished", finished,
-			"max_resume_attempts", cfg.Queue.MaxResume(), "retain_finished_seconds", cfg.Queue.RetainFinishedSeconds)
+			"max_waiting", cfg.Queue.Waiting(), "max_resume_attempts", cfg.Queue.MaxResume(),
+			"retain_finished_seconds", cfg.Queue.RetainFinishedSeconds)
 	} else if cfg.Genome.Enabled() {
 		logger.Warn("sagvd job queue is in memory: jobs queued or in flight do not survive a restart, and every finished job stays in memory (set queue.path)")
 	}

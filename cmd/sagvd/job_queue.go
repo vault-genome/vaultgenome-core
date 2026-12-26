@@ -254,6 +254,12 @@ type JobQueue struct {
 	pending []string
 
 	clock shared_time.Clock
+	// maxWaiting bounds how many jobs may wait (SetMaxWaiting; 0: no
+	// bound), and reserved is how many submissions hold a place among
+	// them while they are being admitted (Reserve).
+	maxWaiting int
+	reserved   int
+
 	// pollInterval bounds how often Next() re-checks under its
 	// lock. Operators can tune this via Runtime.QueuePollMs.
 	pollInterval time.Duration
@@ -283,6 +289,34 @@ const (
 	// sweepBatch bounds one sweep's deletions, and so its transaction.
 	sweepBatch = 10_000
 )
+
+// SetMaxWaiting bounds how many jobs may wait for a worker at once
+// (queue.max_waiting); 0 sets no bound.
+func (q *JobQueue) SetMaxWaiting(n int) {
+	q.mu.Lock()
+	q.maxWaiting = n
+	q.mu.Unlock()
+}
+
+// Reserve takes a place among the jobs that wait, for a submission about
+// to be admitted, and says whether there was one. It comes before the
+// submission's genome is opened and before anything of it is on the
+// record, so that what comes past the bound costs the authority the
+// answer and no more. leave gives the place back: where the submission
+// was refused, and where its job waits, which is counted itself then.
+func (q *JobQueue) Reserve() (leave func(), ok bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.maxWaiting > 0 && len(q.pending)+q.reserved >= q.maxWaiting {
+		return nil, false
+	}
+	q.reserved++
+	return func() {
+		q.mu.Lock()
+		q.reserved--
+		q.mu.Unlock()
+	}, true
+}
 
 // SetRetention makes finished jobs expire from the store after retain
 // (0: never); swept, when not nil, counts the deleted jobs.

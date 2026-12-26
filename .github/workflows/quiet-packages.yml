@@ -1,0 +1,40 @@
+# The packages of two kits' step that checks Microsoft's token, installed as the step installs them, and the step's own
+# code run with them on every recorded token. Of the branch trial/console-applications alone: it is not merged.
+
+name: packages, quietly
+
+on:
+  push:
+    branches: [trial/console-applications]
+
+permissions:
+  contents: read
+
+jobs:
+  kits:
+    if: ${{ startsWith(github.event.head_commit.message, 'gate:') || startsWith(github.event.head_commit.message, 'packages:') }}
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, python: "3.10" }
+          - { os: ubuntu-24.04, python: "3.11" }
+          - { os: ubuntu-24.04, python: "3.12" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: the two lists are one
+        run: cmp scripts/hardware-test/azure-sev-snp/scripts/requirements-maa.txt scripts/hardware-test/azure-sgx/scripts/requirements-maa.txt
+      - name: installed as the step installs them
+        run: |
+          python -m venv /tmp/kit
+          /tmp/kit/bin/python -m pip install --require-hashes -r scripts/hardware-test/azure-sev-snp/scripts/requirements-maa.txt
+          /tmp/kit/bin/python -m pip check
+          /tmp/kit/bin/python -m pip list
+      - name: the step's own code on the recorded tokens
+        run: /tmp/kit/bin/python .github/trial/try-maa.py .

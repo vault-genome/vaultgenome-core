@@ -385,7 +385,8 @@ type resumedDetail struct {
 }
 
 // admit runs the submission: the deadline resolved against the ceiling,
-// the genome inspected, the RecoveryRequest admitted at intake (stage 1,
+// a place taken among the jobs that wait, the genome inspected, the
+// RecoveryRequest admitted at intake (stage 1,
 // REQUEST_RECEIVED on the record) and the job queued with what the store
 // needs to admit it again. A resume passes the record's id, request id,
 // attempt and first acceptance; a fresh submission passes none.
@@ -406,6 +407,18 @@ func (s *HTTPAPIServer) admit(req submitRequest, opt admitOptions) (admitResult,
 			"deadline_seconds_from_now must be > 0"}
 	}
 	deadline := time.Duration(deadlineSecs) * time.Second
+
+	// A fresh submission takes its place among the jobs that wait first. A
+	// job resumed after a restart was accepted before it, and is not held
+	// to the bound.
+	if opt.JobID == "" {
+		leave, ok := s.queue.Reserve()
+		if !ok {
+			return admitResult{}, &apiError{http.StatusTooManyRequests, "operational", CodeQueueFull,
+				"as many jobs wait as may (queue.max_waiting): submit again once some are done"}
+		}
+		defer leave()
+	}
 
 	info, err := s.genomes.inspect(req.Genome)
 	if err != nil {
