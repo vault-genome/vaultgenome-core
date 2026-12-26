@@ -154,9 +154,9 @@ type Copier struct {
 	// said are the chains the holder's host said at Run's last asking, by
 	// name: what the run of each chain passes over.
 	said map[string]Chain
-	// speaks says, by chain, that the server whose sentinel sealed it gave
-	// its heartbeat when it was asked last (keep).
-	speaks map[string]bool
+	// speaks is, by chain, what the server whose sentinel sealed it does with
+	// the questions for its heartbeat (own).
+	speaks map[string]speaking
 	// beats has one heartbeat at a time held to the one a copy has and put
 	// in its place: two runs of a chain take it (keep).
 	beats sync.Mutex
@@ -171,6 +171,21 @@ type unanswered struct {
 	at     time.Time
 	waited time.Duration
 	why    error
+}
+
+// speaking is what a server does with the questions for the heartbeat of its
+// own chain: whether it gave one when it answered last, and since when it is
+// asked and has not answered; zero when it is not being asked.
+type speaking struct {
+	gave  bool
+	asked time.Time
+}
+
+// silent says, at now, that such a server gives no heartbeat: it gave none, or
+// the pass after the one that asks it is due, every after it began, and it has
+// not answered yet.
+func (s speaking) silent(now time.Time, every time.Duration) bool {
+	return !s.gave || (!s.asked.IsZero() && now.Sub(s.asked) >= every)
 }
 
 // New is a copier under cfg.
@@ -196,7 +211,7 @@ func New(cfg Config) (*Copier, error) {
 		log = slog.New(slog.DiscardHandler)
 	}
 	return &Copier{cfg: cfg, log: log, held: map[string]map[uint64]sentinel.SealRecord{}, sharesOK: map[string]map[uint64]bool{},
-		bundleOK: map[string]map[uint64]bool{}, first: map[string]uint64{}, speaks: map[string]bool{}, quiet: map[uint32]unanswered{}}, nil
+		bundleOK: map[string]map[uint64]bool{}, first: map[string]uint64{}, speaks: map[string]speaking{}, quiet: map[uint32]unanswered{}}, nil
 }
 
 // Report is what a pass took, what came and was not kept, and what no
@@ -230,10 +245,11 @@ func (c *Copier) Pass(ctx context.Context) Report {
 // (Chains) on runs of its own — its heartbeat on two, its other files on
 // another (keep) —, a pass of each every Every. A server that does not
 // answer — the primary of a turn that is gone — holds up what it is asked
-// for once, for no longer than Silent, and no heartbeat of another server's
-// chain: the newest of every chain reaches the holder at its pace, and a
-// custodian counts the lease of a turn's sentinel by the heartbeats its copy
-// holds (ADR 0045, decision 5). The host is asked for
+// for once, for no longer than Silent, and no heartbeat: neither one of
+// another server's chain nor the last of its own, which the others are asked
+// for as soon as its answer is late. The newest of every chain reaches the
+// holder at its pace, and a custodian counts the lease of a turn's sentinel by
+// the heartbeats its copy holds (ADR 0045, decision 5). The host is asked for
 // its chains every Every; a chain it no longer says is let go, and one it
 // says again is taken up anew. What came and was not kept, and what no
 // server gave, is said in the log (tell).
@@ -283,38 +299,42 @@ func (c *Copier) Run(ctx context.Context) error {
 }
 
 // keep keeps the chain of that name, as the host said it last, until ctx
-// ends: its heartbeat on runs of its own (beat), and its other files on
-// another (files). The server whose sentinel sealed the chain is asked for
-// the heartbeat on one run, and the others on a second, while that server
-// gives none: a server the ring may move to has none before it does, the
-// others are asked for it all the while, one of them may be the primary
-// that is gone, and the first word of the turn's sentinel waits on none of
-// them.
+// ends: its heartbeat on two runs (own, others), and its other files on a
+// third (files).
 func (c *Copier) keep(ctx context.Context, name string) {
 	var beats sync.WaitGroup
-	beats.Add(2)
-	go func() {
-		defer beats.Done()
-		c.every(ctx, name, func(ch Chain, rep *Report) {
-			_, given := c.beat(ctx, ch.askedOf(func(s Source) bool { return s.Server == ch.Server }), rep)
-			c.mu.Lock()
-			c.speaks[name] = given
-			c.mu.Unlock()
-		})
-	}()
-	go func() {
-		defer beats.Done()
-		c.every(ctx, name, func(ch Chain, rep *Report) {
-			c.mu.Lock()
-			given := c.speaks[name]
-			c.mu.Unlock()
-			if !given {
-				c.beat(ctx, ch.askedOf(func(s Source) bool { return s.Server != ch.Server }), rep)
-			}
-		})
-	}()
-	c.every(ctx, name, func(ch Chain, rep *Report) { c.files(ctx, ch, rep) })
+	beats.Go(func() { c.every(ctx, name, c.own) })
+	beats.Go(func() { c.every(ctx, name, c.others) })
+	c.every(ctx, name, c.files)
 	beats.Wait()
+}
+
+// own asks the server whose sentinel sealed the chain for its heartbeat, and
+// notes what it does with the question (speaking).
+func (c *Copier) own(ctx context.Context, ch Chain, rep *Report) {
+	name, asked := ch.name(), c.cfg.Clock()
+	c.mu.Lock()
+	c.speaks[name] = speaking{gave: c.speaks[name].gave, asked: asked}
+	c.mu.Unlock()
+	_, gave := c.beat(ctx, ch.askedOf(func(s Source) bool { return s.Server == ch.Server }), rep)
+	c.mu.Lock()
+	c.speaks[name] = speaking{gave: gave}
+	c.mu.Unlock()
+}
+
+// others asks the chain's other sources for that heartbeat, while the server
+// itself gives none. They have a run of their own: a server the ring may move
+// to has no heartbeat before it does, the others are asked for it all the
+// while, one of them may be the primary that is gone, and the first word of
+// the turn's sentinel waits on none of them.
+func (c *Copier) others(ctx context.Context, ch Chain, rep *Report) {
+	now := c.cfg.Clock()
+	c.mu.Lock()
+	silent := c.speaks[ch.name()].silent(now, c.cfg.Every)
+	c.mu.Unlock()
+	if silent {
+		c.beat(ctx, ch.askedOf(func(s Source) bool { return s.Server != ch.Server }), rep)
+	}
 }
 
 // askedOf is the chain with those of its sources that ask says.
@@ -326,7 +346,7 @@ func (ch Chain) askedOf(ask func(Source) bool) Chain {
 // every runs pass over the chain of that name, as the host said it last,
 // until ctx ends: once every Every, saying what came and was not kept, and
 // what no server gave (tell).
-func (c *Copier) every(ctx context.Context, name string, pass func(Chain, *Report)) {
+func (c *Copier) every(ctx context.Context, name string, pass func(context.Context, Chain, *Report)) {
 	var refused, missed trouble.Said
 	for {
 		c.mu.Lock()
@@ -334,7 +354,7 @@ func (c *Copier) every(ctx context.Context, name string, pass func(Chain, *Repor
 		c.mu.Unlock()
 		if ok {
 			var rep Report
-			pass(ch, &rep)
+			pass(ctx, ch, &rep)
 			if ctx.Err() != nil {
 				return // what was on its way as the run ended is no trouble
 			}
@@ -471,6 +491,11 @@ var errOther = errors.New("copies: the sentinel's, of another turn")
 // holds: an answer, and nothing to take.
 var errSame = errors.New("copies: as new as what the copy holds")
 
+// errNext marks a file that came and is kept, or is no newer than the one the
+// copy holds, while the next source may have a newer one: an answer, and the
+// next is asked too.
+var errNext = errors.New("copies: the next source may have a newer one")
+
 // question is the holder's signed question to a source for a file of a
 // chain, from a byte.
 func (c *Copier) question(ch Chain, src Source, file string, from int64) ([]byte, error) {
@@ -568,8 +593,9 @@ func (a answer) Close() error {
 // small asks the chain's sources, one after another, for a file that is not
 // a bundle, and has keep keep the first answer it keeps: what came, read
 // within what such a file may be. It says whether an answer was kept —
-// written, or as new as what the copy holds (errSame from keep). A server
-// that holds no such file, and one that gives the sentinel's file of
+// written, or as new as what the copy holds (errSame from keep) — and asks
+// no further once one was, unless keep has the next asked too (errNext). A
+// server that holds no such file, and one that gives the sentinel's file of
 // another turn (errOther from keep), answer. A server that could not be
 // asked, that is not asked because it gave no answer before (sources), or
 // whose answer did not come whole, is what makes the file missed, when no
@@ -577,6 +603,7 @@ func (a answer) Close() error {
 func (c *Copier) small(ctx context.Context, ch Chain, file string, rep *Report, keep func(src Source, raw []byte) error) bool {
 	limit := sentinel.MaxPublicFileBytes(file)
 	ask, last := c.sources(ch, file)
+	kept := false
 	for _, src := range ask {
 		if ctx.Err() != nil {
 			break
@@ -605,14 +632,16 @@ func (c *Copier) small(ctx context.Context, ch Chain, file string, rep *Report, 
 			return true
 		case errors.Is(err, errSame):
 			return true
+		case errors.Is(err, errNext):
+			kept = true
 		case !errors.Is(err, errOther):
 			rep.Refused = append(rep.Refused, fmt.Sprintf("%s/%s from fleet server %d: %v", ch.name(), file, src.Server, err))
 		}
 	}
-	if last != nil {
+	if last != nil && !kept {
 		rep.Missed = append(rep.Missed, fmt.Sprintf("%s/%s: %v", ch.name(), file, last))
 	}
-	return false
+	return kept
 }
 
 // ofChain holds what came under the chain's sentinel to the chain: its
@@ -631,10 +660,18 @@ func newer(a, b sentinel.Heartbeat) bool {
 }
 
 // heartbeat keeps the newest heartbeat the chain's sentinel said in its
-// turn, of the one the copy holds and the one the first source that gives
-// any gives, and returns that source; nil when none gave one.
+// turn, of the one the copy holds and those its sources give, and returns the
+// source of the newest that came; nil when none gave one. The server whose
+// sentinel sealed the chain has its last word, and once it gave that no other
+// is asked. Of the others each has the last it heard itself, and all are
+// asked: a word of a primary that is gone, come to a custodian later than the
+// others' by way of one more copy, would have it count the silence anew.
 func (c *Copier) heartbeat(ctx context.Context, ch Chain, rep *Report) *Source {
-	var from *Source
+	var (
+		from  *Source
+		last  sentinel.Heartbeat // the newest that came, from it
+		taken bool
+	)
 	c.small(ctx, ch, sentinel.HeartbeatFile, rep, func(src Source, raw []byte) error {
 		h, err := sentinel.ParseHeartbeat(raw, ch.Key)
 		if err != nil {
@@ -643,17 +680,27 @@ func (c *Copier) heartbeat(ctx context.Context, ch Chain, rep *Report) *Source {
 		if err := ofChain(ch, h.Turn(), h); err != nil {
 			return err
 		}
-		s := src
-		from = &s
+		if from == nil || newer(h, last) {
+			from, last = &src, h
+		}
 		// Held to what the copy has now: the chain's other run may have kept
 		// a newer one while this answer was on its way.
 		c.beats.Lock()
 		defer c.beats.Unlock()
-		if held, _, err := sentinel.ReadHeartbeat(ch.Dir, ch.Key); err == nil && ofChain(ch, held.Turn(), held) == nil && !newer(h, held) {
+		if held, _, err := sentinel.ReadHeartbeat(ch.Dir, ch.Key); err != nil || ofChain(ch, held.Turn(), held) != nil || newer(h, held) {
+			if err := sentinel.AdoptPublicFile(ch.Dir, sentinel.HeartbeatFile, raw); err != nil {
+				return err
+			}
+			taken = true
+		}
+		if src.Server == ch.Server {
 			return errSame
 		}
-		return sentinel.AdoptPublicFile(ch.Dir, sentinel.HeartbeatFile, raw)
+		return errNext
 	})
+	if taken {
+		rep.Taken = append(rep.Taken, ch.name()+"/"+sentinel.HeartbeatFile)
+	}
 	return from
 }
 

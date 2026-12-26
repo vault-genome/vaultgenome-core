@@ -158,6 +158,240 @@ func TestRun_AServerThatIsGoneIsWaitedForOnce(t *testing.T) {
 	}
 }
 
+// The last heartbeat of a primary that is gone is with whoever heard it. Its
+// server leaves the question for it unanswered, and the others are asked once
+// the pass after that question is due, for no longer is waited: all of them,
+// because the first may have no more than the copy does. While the server
+// gives its heartbeat, or its answer is not late, no other is asked.
+func TestRun_TheLastHeartbeatOfAServerThatIsGone(t *testing.T) {
+	theirs, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	must(t, err)
+	var (
+		mu   sync.Mutex
+		gone bool // the server that sealed the chain answers no more
+		now  = time.Date(2026, time.December, 25, 23, 45, 28, 0, time.UTC)
+	)
+	way := &byAnswer{}
+	cfg, ch := holder(t, way)
+	ch.Key = theirs.Public()
+	ch.Sources = append(ch.Sources, Source{Server: 4, Endpoint: "https://four.test", Sentinel: "sentinel-4444444444444444"})
+	copied := heartbeatNaming(t, theirs, ch, nil)
+	time.Sleep(2 * time.Millisecond) // the next heartbeat is a later one
+	last := heartbeatNaming(t, theirs, ch, nil)
+	way.answer = func(ctx context.Context, server, file string) (io.ReadCloser, error) {
+		mu.Lock()
+		gone := gone
+		mu.Unlock()
+		switch {
+		case gone && server == "one":
+			<-ctx.Done()
+			return nil, ctx.Err()
+		case file != sentinel.HeartbeatFile:
+			return nil, kms.ErrCopyAbsent
+		case gone && server == "four": // it heard one more before the loss
+			return gives(last)
+		}
+		return gives(copied)
+	}
+	cfg.Chains = func() []Chain { return []Chain{ch} }
+	cfg.Clock = func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return now
+	}
+	goes := func(by time.Duration) {
+		mu.Lock()
+		defer mu.Unlock()
+		now = now.Add(by)
+	}
+	cfg.Every, cfg.Silent = 2*time.Millisecond, time.Hour
+	c, err := New(cfg)
+	must(t, err)
+	ctx, stop := context.WithCancel(context.Background())
+	ended := make(chan error, 1)
+	go func() { ended <- c.Run(ctx) }()
+	until := func(what string, ok func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); !ok(); time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal(what)
+			}
+		}
+	}
+	holds := func(want []byte) bool {
+		got, err := os.ReadFile(filepath.Join(ch.Dir, sentinel.HeartbeatFile))
+		return err == nil && bytes.Equal(got, want)
+	}
+	own, others := "one "+sentinel.HeartbeatFile, func() int {
+		return way.count("three "+sentinel.HeartbeatFile) + way.count("four "+sentinel.HeartbeatFile)
+	}
+	until("the copy does not hold the heartbeat its own server gives", func() bool { return holds(copied) && way.count(own) > 5 })
+
+	// The server is lost with a question on its way. Until that is late, no
+	// other is asked.
+	mu.Lock()
+	gone = true
+	mu.Unlock()
+	asked := -1
+	until("the server is asked on although it does not answer", func() bool {
+		before := asked
+		asked = way.count(own)
+		time.Sleep(20 * cfg.Every)
+		return asked == before
+	})
+	before := others()
+	goes(cfg.Every - 1)
+	time.Sleep(20 * cfg.Every)
+	if n := others(); n != before {
+		t.Fatalf("the others were asked %d times before the answer was late", n-before)
+	}
+
+	// It is late: the newest the others have is in the copy, long before the
+	// server is given up.
+	goes(1)
+	until("the last heartbeat of the server that is gone is not taken from the one that heard it", func() bool { return holds(last) })
+	stop()
+	if err := <-ended; !errors.Is(err, context.Canceled) {
+		t.Fatalf("a run whose context ended: %v", err)
+	}
+}
+
+// Of the others the one that heard the most is taken at its word, wherever it
+// stands among them, and asked for the sentinel's report of a compromise. The
+// server whose sentinel sealed the chain has its last word: once it gave its
+// heartbeat, no other is asked.
+func TestPass_OfTheOthersTheNewestHeartbeat(t *testing.T) {
+	theirs, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	must(t, err)
+	way := &byAnswer{}
+	cfg, ch := holder(t, way)
+	ch.Key = theirs.Public()
+	ch.Sources = append(ch.Sources, Source{Server: 4, Endpoint: "https://four.test", Sentinel: "sentinel-4444444444444444"},
+		Source{Server: 5, Endpoint: "https://five.test", Sentinel: "sentinel-5555555555555555"})
+	var said [][]byte
+	for range 3 {
+		said = append(said, heartbeatNaming(t, theirs, ch, nil))
+		time.Sleep(2 * time.Millisecond) // the next heartbeat is a later one
+	}
+	has, gone := map[string][]byte{}, ""
+	way.answer = func(_ context.Context, server, file string) (io.ReadCloser, error) {
+		if server == gone {
+			return nil, errors.New("no route to it")
+		}
+		if raw := has[server]; file == sentinel.HeartbeatFile && raw != nil {
+			return gives(raw)
+		}
+		return nil, kms.ErrCopyAbsent
+	}
+	cfg.Chains = func() []Chain { return []Chain{ch} }
+	c, err := New(cfg)
+	must(t, err)
+	taken := ch.name() + "/" + sentinel.HeartbeatFile
+	for _, tc := range []struct {
+		what  string
+		has   map[string][]byte
+		gone  string // who cannot be asked
+		holds []byte
+		taken int    // how often the pass says it took a heartbeat
+		asked string // whom it asks for a heartbeat, one after another
+		from  string // whom it asks for a report of a compromise
+	}{
+		{"the first of the others has the oldest", map[string][]byte{"three": said[0], "four": said[1], "five": said[0]}, "", said[1], 1, "one three four five", "four"},
+		{"none has a newer one than the copy", map[string][]byte{"three": said[0], "five": said[1]}, "", said[1], 0, "one three four five", "five"},
+		{"its own server gives it", map[string][]byte{"one": said[2], "three": said[1]}, "", said[2], 1, "one", "one"},
+		{"its own server gives it again", map[string][]byte{"one": said[2], "three": said[1]}, "", said[2], 0, "one", "one"},
+		{"nobody has one", nil, "", said[2], 0, "one three four five", ""},
+		{"one of the others is gone too, and one has it", map[string][]byte{"three": said[1]}, "four", said[2], 0, "one three four five", "three"},
+	} {
+		has, gone, way.asked = tc.has, tc.gone, nil
+		rep := c.Pass(context.Background())
+		var asked, from []string
+		for _, q := range way.asked {
+			switch server, file, _ := strings.Cut(q, " "); file {
+			case sentinel.HeartbeatFile:
+				asked = append(asked, server)
+			case sentinel.CompromiseFile:
+				from = append(from, server)
+			}
+		}
+		got, err := os.ReadFile(filepath.Join(ch.Dir, sentinel.HeartbeatFile))
+		must(t, err)
+		times := 0
+		for _, file := range rep.Taken {
+			if file == taken {
+				times++
+			}
+		}
+		if !bytes.Equal(got, tc.holds) || times != tc.taken || len(rep.Missed)+len(rep.Refused) != 0 {
+			t.Errorf("%s: the copy holds what it should: %v; the pass: %+v", tc.what, bytes.Equal(got, tc.holds), rep)
+		}
+		if strings.Join(asked, " ") != tc.asked || strings.Join(from, " ") != tc.from {
+			t.Errorf("%s: %q were asked for the heartbeat and %q for a report; want %q and %q", tc.what, asked, from, tc.asked, tc.from)
+		}
+	}
+}
+
+// An answer that came is not late, however long the server is not asked again;
+// and once the server gives none, the others are asked.
+func TestCopier_TheOthersAreAskedWhileTheServerGivesNone(t *testing.T) {
+	theirs, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	must(t, err)
+	way := &byAnswer{}
+	cfg, ch := holder(t, way)
+	ch.Key = theirs.Public()
+	said, given := heartbeatNaming(t, theirs, ch, nil), true
+	way.answer = func(_ context.Context, server, file string) (io.ReadCloser, error) {
+		if server == "one" && file == sentinel.HeartbeatFile && given {
+			return gives(said)
+		}
+		return nil, kms.ErrCopyAbsent
+	}
+	now := time.Date(2026, time.December, 25, 23, 45, 28, 0, time.UTC)
+	cfg.Clock = func() time.Time { return now }
+	cfg.Chains = func() []Chain { return []Chain{ch} }
+	c, err := New(cfg)
+	must(t, err)
+	others := func() int {
+		c.others(context.Background(), ch, &Report{})
+		return way.count("three " + sentinel.HeartbeatFile)
+	}
+	if n := others(); n != 1 {
+		t.Fatalf("before the server was asked, another was %d times", n)
+	}
+	c.own(context.Background(), ch, &Report{})
+	now = now.Add(time.Hour)
+	if n := others(); n != 1 {
+		t.Fatalf("the server gave its heartbeat, and another was asked for it %d times", n-1)
+	}
+	given = false
+	c.own(context.Background(), ch, &Report{})
+	if n := others(); n != 2 {
+		t.Fatalf("the server gave no heartbeat, and another was asked for it %d times", n-1)
+	}
+}
+
+// When the others are asked for the heartbeat of a server's own chain.
+func TestSpeaking_Silent(t *testing.T) {
+	at := time.Date(2026, time.December, 25, 23, 45, 28, 0, time.UTC)
+	const every = 2 * time.Second
+	for name, tc := range map[string]struct {
+		does speaking
+		want bool
+	}{
+		"it was never asked":                          {speaking{}, true},
+		"it gave none":                                {speaking{gave: false}, true},
+		"it gave none, and is asked again":            {speaking{gave: false, asked: at}, true},
+		"it gave one":                                 {speaking{gave: true}, false},
+		"it gave one, and is asked again":             {speaking{gave: true, asked: at}, false},
+		"it gave one, and its answer is not late yet": {speaking{gave: true, asked: at.Add(-every + 1)}, false},
+		"it gave one, and its answer is late":         {speaking{gave: true, asked: at.Add(-every)}, true},
+	} {
+		if got := tc.does.silent(at, every); got != tc.want {
+			t.Errorf("%s: silent is %v", name, got)
+		}
+	}
+}
+
 // Who is asked for a file after what the last question to a server came to, and
 // why one is not. A server that gave the file, or said that it holds none, or
 // refused the question, is there. One that gave no answer is asked for nothing,

@@ -631,13 +631,18 @@ the digest a record or the heartbeat names. Which chains a holder keeps is
 its host's to say: the chain of a turn is its primary's, as the
 custodians' records of the ring have it. Each chain is taken on passes
 of its own: its heartbeat on one, from the server whose sentinel seals
-it, and on another, from the other servers, while that one gives none;
-its other files on a third. A server that has not begun to answer within
-the rule's lease — the primary of a turn that is gone — is waited for no
-longer: a holder whose copy is behind takes the rest of the chain from
-the others. For three times as long as it was waited for it is asked for
-nothing but the heartbeat of its own chain, and after the others from then
-on, until it answers again; a server that refuses a question has answered.
+it, and on another, from the other servers, while that one gives none or
+its answer is late, by the time from one pass to the next; its other
+files on a third. Of the other servers all are asked for the heartbeat,
+and the newest is kept: the last one a primary said before it was lost
+is with whoever heard it, and coming to a custodian late, by way of
+another server's copy, it would have the silence counted anew. A server
+that has not begun to answer within the rule's lease — the primary of a
+turn that is gone — is waited for no longer: a holder whose copy is
+behind takes the rest of the chain from the others. For three times as
+long as it was waited for it is asked for nothing but the heartbeat of its
+own chain, and after the others from then on, until it answers again; a
+server that refuses a question has answered.
 So one that is gone has no more than a part in four of the time a chain's
 files are taken in, and holds up no heartbeat of another server's: the
 newest of every chain, the first of a new turn's among them, reaches the

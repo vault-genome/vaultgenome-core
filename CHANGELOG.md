@@ -1778,6 +1778,18 @@ given release can still open.
   handle is taken back before that, once nobody is at the log through it.
   The race detector named it on GitHub's machines, where the branch was tried
   before its pull request.
+- **A lost primary's last heartbeat reaches the custodians at once.**
+  (`internal/genome/copies`; ADR 0044, decision 7.) In one of the nine moves
+  the ring made on machines of three clouds the custodians decided 53 seconds
+  after the primary's last heartbeat; in the other eight the first of them
+  decided after 30 to 32, under a timeout of 30. The primary was lost with
+  questions on their way, and a holder asked the other servers for its
+  heartbeat only once its own question had run out: after up to the rule's
+  lease, 20 seconds. The last heartbeat went then from the server that had
+  heard it to another, and from that one to the custodians, who count the
+  silence from the last heartbeat that comes to them. The others are asked now
+  as soon as the answer is late by one pass, all of them, and the newest is
+  kept.
 
 ## [0.15.0] — 2026-11-29
 
