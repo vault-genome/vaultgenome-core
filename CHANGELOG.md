@@ -1357,6 +1357,11 @@ given release can still open.
   `sticky-pull-request-comment` 4.0.2, `scorecard-action` 2.6.0 and
   `cosign-installer` 4.1.4 (the pins Dependabot proposed in #248, committed
   by hand so that each commit carries its sign-off).
+- **`go.etcd.io/bbolt` 1.5.1, `golang.org/x/crypto` 0.62.0 and
+  `golang.org/x/sys` 0.51.0.** The one advisory the gate's osv-scanner
+  ignored by id, GO-2026-5932 on `golang.org/x/crypto/openpgp`, is gone with
+  the update: the package left the module, and `osv-scanner.toml` ignores
+  nothing. This tree never imported it.
 
 ### Fixed
 
