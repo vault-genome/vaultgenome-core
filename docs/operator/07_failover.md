@@ -839,7 +839,10 @@ releases its own share, and the standby assembles the key inside its TEE.
   provider (`csp_ids`); for `gcp-sev-snp-vtpm` and `azure-sev-snp`
   the boot (`pcr_digests`), since on those two the vTPM measures
   the system the custodian runs, which the launch measurement does
-  not (ADR 0037). `--custodian-ca` names the CA bundle
+  not (ADR 0037); and for `azure-sev-snp` the AMD bulletins whose fixes
+  Azure's hosts do not show yet (`sev_snp.accept_without`,
+  [the chip Azure gives](../../deploy/azure/README.md#the-chip-azure-gives)).
+  `--custodian-ca` names the CA bundle
   of the custodians' endpoints when their certificates are not under the
   system's roots. The sentinel follows no redirect either: an endpoint
   that answers with one has answered, and is asked again at the next

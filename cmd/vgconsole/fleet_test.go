@@ -1131,9 +1131,15 @@ func TestFleet_ByItself(t *testing.T) {
 	shows(t, f.app, console.FleetStopped)
 	f.app.close()
 	require.Less(t, time.Since(closing), askWithin, "closing waits for no answer")
-	asked := c.machines[1].times(askFleet)
-	time.Sleep(askEvery + askEvery/2)
-	require.Equal(t, asked, c.machines[1].times(askFleet))
+	// A question that was on its way may come to a machine after the close. A
+	// program that went on would ask once a second.
+	asked, since := c.machines[1].times(askFleet), time.Now()
+	require.Eventually(t, func() bool {
+		if n := c.machines[1].times(askFleet); n != asked {
+			asked, since = n, time.Now()
+		}
+		return time.Since(since) > askEvery+askEvery/2
+	}, 4*askEvery, askEvery/100, "the program is closed, and goes on asking")
 }
 
 // A press while the machines are asked goes through, whoever is first.

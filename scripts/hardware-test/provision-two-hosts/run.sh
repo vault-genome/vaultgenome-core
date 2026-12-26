@@ -139,7 +139,7 @@ gcloud compute instances create "$AUTH" --project "$PROJECT" --zone "$ZONE" \
   --image-family ubuntu-2404-lts-amd64 --image-project ubuntu-os-cloud \
   --boot-disk-size 20GB --tags "$TAG" --scopes storage-rw \
   --metadata "vg-bucket=$BUCKET,vg-worker-ip=$IP,vg-worker-product=${VG_WORKER_PRODUCT:-genoa},vg-authority-product=${VG_AUTHORITY_PRODUCT:-milan}" \
-  --metadata-from-file "startup-script=$HERE/authority.sh" >/dev/null
+  --metadata-from-file "startup-script=$HERE/authority.sh,vg-accept-without=$ROOT/deploy/azure/accept-without.txt" >/dev/null
 CREATED_GCP=1
 AUTH_IP="$(gcloud compute instances describe "$AUTH" --project "$PROJECT" --zone "$ZONE" --format='value(networkInterfaces[0].accessConfigs[0].natIP)')"
 mark authority_created

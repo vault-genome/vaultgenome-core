@@ -10,7 +10,9 @@ attestation key — the Azure guest has no `/dev/sev-guest` — and each pins
 the other's launch measurement and boot (the vTPM's PCR digest, which
 ADR 0037 requires); the chip's product (Milan or Genoa) is
 read from the report and the matching AMD chain fetched from KDS and
-verified against the pinned roots; every key file is sealed to the vTPM.
+verified against the pinned roots; each accepts the other's chip without the
+AMD bulletins whose fixes Azure's hosts do not show yet
+(`deploy/azure/accept-without.txt`, ADR 0033); every key file is sealed to the vTPM.
 Then as on GCP: the real `vg_genome` worker fine-tunes a genome on the
 guest, `acpctl` seals it, a rogue with the sealed key files off this vTPM
 cannot open them, a rogue with the plaintext copies and another

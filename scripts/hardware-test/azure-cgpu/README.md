@@ -373,3 +373,8 @@ certificate chain it sent NRAS — and `returnpath-cgpu.sh` sets
 the other's GPU report itself (the manifests it fetches land in
 `rim-cache/` and come back as `cache-rim-*.json`). The recorded Return
 Path run above predates that policy.
+
+Both peers accept the other's chip without the AMD bulletins whose fixes
+Azure's hosts do not show yet, by name and on the record
+(`deploy/azure/accept-without.txt`, ADR 0033). The runs above are from
+before those bulletins.

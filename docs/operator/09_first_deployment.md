@@ -198,7 +198,10 @@ In the order the reference guest script does it
    the binary pins before writing it (ADR 0024). Where the cloud chooses
    the chip a machine gets, as Azure does, name every product line it may
    be of (`--product milan,genoa`): one file holds their chains, and each
-   chip is held to its own. A host that will lose its route to the
+   chip is held to its own. On Azure pass `acpctl provision` also
+   `--accept-without`, with the AMD bulletins whose fixes its hosts do not
+   show yet: the verifier refuses the chip otherwise ([the chip Azure
+   gives](../../deploy/azure/README.md#the-chip-azure-gives)). A host that will lose its route to the
    vendors fills its verifiers' caches now — `acpctl tee
    prefetch --config <daemon config>` for each daemon, `acpctl tee
    cache-status` for what is there and until when

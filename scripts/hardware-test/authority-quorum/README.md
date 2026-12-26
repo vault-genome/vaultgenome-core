@@ -126,7 +126,10 @@ boot the anchors pin for it is then the boot its every later word quotes.
 The host is the cloud's choice. One whose chip firmware is below AMD's
 floor is refused by every verifier (ADR 0033): the sentinel takes no word
 of a custodian that stands on it, and no custodian releases to a standby
-that does. So in every layout each of the five machines first holds its
+that does. On Azure every verifier accepts a chip without the AMD bulletins
+`deploy/azure/accept-without.txt` names, whose fixes its hosts do not show
+yet, and holds it to all the others. So in every layout each of the five
+machines first holds its
 own chip to the release's verifier, as a deployment on it is asked
 ([`lib.sh`](lib.sh), `admit`): `acpctl provision` stands up the release's
 two daemons on the chip, each pinned to the other, and `sagvd` takes the

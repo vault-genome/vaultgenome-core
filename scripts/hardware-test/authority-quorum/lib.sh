@@ -20,6 +20,9 @@
 #              are
 #   VG_TEE     the family of the machine's chip: gcp-sev-snp,
 #              gcp-sev-snp-vtpm, aws-sev-snp, azure-sev-snp — or simulated
+#   VG_AZURE_WITHOUT
+#              the bulletins of AMD's, separated by commas, a chip on Azure
+#              is accepted without; none, where it is empty
 #   VG_ADDR    the address the other machines reach this one at
 #   VG_STORE   bucket | directory: where the run's store is for this
 #              machine. Without it: the bucket in the cloud, the directory
@@ -358,6 +361,8 @@ for c in custodians:
         add(a, "pcr_digests", (d.get("vtpm") or {}).get("pcr_digest_hex"))
     if kind == "gcp-sev-snp-vtpm":
         add(a, "gce_project_ids", os.environ.get("VG_GCE_PROJECT"))
+    if kind == "azure-sev-snp" and os.environ.get("VG_AZURE_WITHOUT"):
+        a["accept_without"] = os.environ["VG_AZURE_WITHOUT"].split(",")
 json.dump({"anchors": anchors}, open(out, "w"), indent=2)
 PY
 }
@@ -390,6 +395,8 @@ for a in json.load(open(sys.argv[1]))["anchors"]:
         for key in ("csp_ids", "pcr_digests", "gce_project_ids"):
             if a.get(key):
                 v[key] = a[key]
+        if a.get("accept_without"):  # the bulletins the family's chips are accepted without
+            v["sev_snp"] = {"accept_without": a["accept_without"]}
     verifiers.append(v)
 json.dump({"verifiers": verifiers}, open(sys.argv[2], "w"), indent=2)
 PY
@@ -551,6 +558,7 @@ print(" ".join(str(s.getsockname()[1]) for s in ss))')" || return 1
   local flags=(--out "$d" --bin-dir "$VG_BIN" --provider "$as" --door-command "$door"
     --vault-listen "127.0.0.1:$pv" --api-listen "127.0.0.1:$pa" --vault-health "127.0.0.1:$ph" --worker-health "127.0.0.1:$pw")
   if [ "$as" = simulated ]; then flags+=(--insecure-simulation); else flags+=(--amd-cert-chain "$VG_H/$chain"); fi
+  if [ "$as" = azure-sev-snp ] && [ -n "${VG_AZURE_WITHOUT:-}" ]; then flags+=(--accept-without "$VG_AZURE_WITHOUT"); fi
   rm -rf "$d"
   if ! "$VG_BIN/acpctl" provision "${flags[@]}" > "$OUT/admission-provision.out" 2> "$OUT/admission-provision.err"; then
     why="not admitted: acpctl provision stood up no deployment on this chip: $(tail -3 "$OUT/admission-provision.err" | tr '\n' ' ' | cut -c1-600)"
@@ -574,13 +582,13 @@ print(" ".join(str(s.getsockname()[1]) for s in ss))')" || return 1
     n=0
     until grep -q "$opened" "$OUT/admission-vault.log" 2>/dev/null; do
       n=$((n + 1)); [ "$n" -lt 360 ] || break
-      ! grep -q 'TCB floor' "$OUT/admission-worker.log" "$OUT/admission-vault.log" 2>/dev/null || break
+      ! grep -q 'shows no fix for AMD-SB-' "$OUT/admission-worker.log" "$OUT/admission-vault.log" 2>/dev/null || break
       sleep 0.5
     done
     # The verifier's reason, in its words: what the worker was last told
     # (deploy/azure/guest.sh reads it the same way).
     grep -q "$opened" "$OUT/admission-vault.log" 2>/dev/null || why="$(python3 -c 'import json, sys
-last, floor = "", ""
+last, lacks = "", ""
 for line in open(sys.argv[1], errors="replace"):
     i = line.find("{")
     if i < 0 or "return-path cycle failed" not in line:
@@ -589,9 +597,9 @@ for line in open(sys.argv[1], errors="replace"):
         last = str(json.loads(line[i:]).get("err") or "")
     except ValueError:
         continue
-    if "TCB floor" in last:
-        floor = last
-said = floor or last
+    if "shows no fix for AMD-SB-" in last:
+        lacks = last
+said = lacks or last
 key = "verification failed: "
 i = said.find(key)
 print((said[i + len(key):] if i >= 0 else said)[:600])' "$OUT/admission-worker.log" 2>/dev/null)"
@@ -618,7 +626,7 @@ for line in open(sys.argv[1], errors="replace"):
     return 0
   fi
   case "$why" in
-    *"TCB floor"*) why="REFUSED by the verifier of the release, not by this run: $why — the host the cloud chose for this machine runs chip firmware below AMD's floor (ADR 0033). Run again: the cloud places the machine elsewhere" ;;
+    *"shows no fix for AMD-SB-"*) why="REFUSED by the verifier of the release, not by this run: $why — the host the cloud chose for this machine lacks a fix AMD has published for its chip (ADR 0033). Run again: the cloud places the machine elsewhere" ;;
     "sagvd did not come up"*) why="not admitted: $why" ;;
     *) why="not admitted: the worker opened no session with the verifier of the release in three minutes: ${why:-neither daemon said why (admission-vault.log, admission-worker.log)}" ;;
   esac

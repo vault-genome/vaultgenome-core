@@ -62,12 +62,14 @@ vtpm_tools() { command -v tpm2_nvread > /dev/null 2>&1 || apt_install tpm2-tools
 # one is, and never trusted alone). A report on EC2 carries its VLEK.
 chip_prefetch() {
   python3 - "$PWD" "$VG_TEE" <<'PY'
-import json, sys
+import json, os, sys
 H, family = sys.argv[1], sys.argv[2]
 # Compute Engine's two families read the chip's report alike, through
 # configfs-tsm.
 provider = "azure-sev-snp" if family == "azure-sev-snp" else "gcp-sev-snp"
 peer = {"provider": provider, "amd_cert_chain_path": H + "/" + open(H + "/chain").read().strip(), "vcek_cache_dir": H + "/vcek-cache"}
+if provider == "azure-sev-snp" and os.environ.get("VG_AZURE_WITHOUT"):
+    peer["sev_snp"] = {"accept_without": os.environ["VG_AZURE_WITHOUT"].split(",")}
 json.dump({"tee": {"provider": provider, "peer": peer}}, open(H + "/prefetch.json", "w"), indent=2)
 PY
   "$VG_BIN/acpctl" tee prefetch -config "$PWD/prefetch.json" -json > live/prefetch.json

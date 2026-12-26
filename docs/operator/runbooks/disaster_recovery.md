@@ -221,9 +221,11 @@ VCEK from AMD KDS (or the mirror in `amd_kds_url`) and keeps fetched VCEKs in
    the pinned chain on every use; one that no longer chains will keep failing).
 4. Run `sagvd crosscloud-restore` again. It reads `verifiers.json` afresh on
    every run; there is no daemon to restart.
-5. If a destination still fails, escalate to the vendor. After an AMD TCB
-   advisory, raise `min_reported_tcb` so reports from older firmware are
-   refused.
+5. If a destination still fails, escalate to the vendor. After an AMD
+   bulletin newer than the day `sagvd identity` prints as
+   `bulletins_read_on`, set `sev_snp.tcb_floor` to the firmware the bulletin
+   asks for: reports from older firmware are then refused before a release
+   knows the bulletin.
 
 ### Post-mortem
 

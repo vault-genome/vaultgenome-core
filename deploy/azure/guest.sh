@@ -44,7 +44,9 @@
 #      operator's token stay on the VM; none is ever printed.
 #
 # Inputs (the VM's tags, read from the instance metadata service): vg-tag,
-# vg-stamp, vg-sealer (auto|tpm2), vg-checksums-sha256 (optional).
+# vg-stamp, vg-sealer (auto|tpm2), vg-checksums-sha256 (optional),
+# vg-accept-without (optional): the AMD bulletins the host's chip is
+# accepted without, on the deployment's record.
 set -u
 LOG=/var/log/vaultgenome-deploy.log
 exec > >(tee -a "$LOG") 2>&1
@@ -70,6 +72,7 @@ TAG=$(tagv vg-tag)
 STAMP=$(tagv vg-stamp); case "$STAMP" in 20[0-9][0-9][01][0-9][0-3][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z) ;; *) STAMP=$(date -u +%Y%m%dT%H%M%SZ);; esac
 SEALER=$(tagv vg-sealer); case "$SEALER" in auto|tpm2) ;; *) SEALER=auto;; esac   # "tee" is refused on Azure: no derived key under the paravisor
 LIST_SHA_EXPECTED=$(tagv vg-checksums-sha256)
+WITHOUT=$(tagv vg-accept-without)
 WORK=/root/vg-deploy; OUT=$VAR/record/$STAMP; INSTALLED=$VAR/.installed
 mkdir -p "$WORK" "$OUT" "$BIN" "$VAR"; cd "$WORK" || exit 1
 T0=$(date +%s.%N)
@@ -221,8 +224,13 @@ export PYTHONPATH=$VAR/worker/genome TOKENIZERS_PARALLELISM=false
 PRODUCT=$(cat "$VAR/.product" 2>/dev/null); [ -n "$PRODUCT" ] || fail "no product recorded by the first phase"
 
 step "acpctl provision: keys, configurations, the AMD $PRODUCT chain from KDS, identities and boots pinned, the key files sealed to the vTPM"
+# A release before v0.16.0 holds the chip to the bulletins it was built
+# with and has no such flag.
+ACCEPT=()
+if [ -n "$WITHOUT" ] && "$BIN/acpctl" provision -h 2>&1 | grep -q -e '-accept-without'; then ACCEPT=(--accept-without "$WITHOUT"); fi
+note "accept_without=${ACCEPT[1]:-none}"
 mark provision_start
-"$BIN/acpctl" provision --out "$ETC" --bin-dir "$BIN" --provider auto --sealer "$SEALER" --fetch-amd-chain "$PRODUCT" \
+"$BIN/acpctl" provision --out "$ETC" --bin-dir "$BIN" --provider auto --sealer "$SEALER" --fetch-amd-chain "$PRODUCT" "${ACCEPT[@]}" \
   --door-python "$VAR/venv/bin/python3" --base-model "$VAR/base" --worker-package "$VAR/worker/genome" \
   --genome-dir "$VAR/genomes" --audit-log "$VAR/audit/audit.db" --queue-path "$VAR/queue/jobs.db" \
   --vault-descriptor sagvd-azure-deploy-v1 --worker-descriptor acp-compute-azure-deploy-v1 > "$OUT/provision.out" 2> "$OUT/provision.err"
@@ -352,13 +360,13 @@ if ! journalctl -u sagvd --no-pager -o cat | grep -q "sagvd session opened"; the
   reason="$(journalctl -u acp-compute --no-pager -o cat | grep 'return-path cycle failed' | tail -1 | python3 -c 'import json,sys
 l = sys.stdin.read(); i = l.find("{")
 try: print(json.loads(l[i:]).get("err", ""))
-except Exception: print("")' 2>/dev/null | sed 's/.*verification failed: //' | cut -c1-400)"
+except Exception: print("")' 2>/dev/null | sed 's/.*verification failed: //' | cut -c1-600)"
   case "$reason" in
-    *"TCB floor"*)
-      # ADR 0033: a chip whose SNP firmware or microcode is below AMD's
-      # bulletin level is refused at admission. The host is Azure's choice,
-      # not this deployment's: another deployment lands on another host.
-      fail "REFUSED by the verifier, not by this deployment: $reason — the host Azure chose runs chip firmware below AMD's floor (ADR 0033). Destroy this deployment and deploy again: Azure places the VM on another host, and the next is usually current";;
+    *"TCB floor"*|*"shows no fix for AMD-SB-"*)
+      # ADR 0033: a chip that lacks a fix AMD has published is refused at
+      # admission. The host is Azure's choice, not this deployment's:
+      # another deployment lands on another host.
+      fail "REFUSED by the verifier, not by this deployment: $reason — the host Azure chose lacks a fix AMD has published for its chip (ADR 0033). Destroy this deployment and deploy again: Azure places the VM on another host. A fix no host of Azure's has yet is named in the template's acceptWithout, or the chip is not accepted";;
     *) fail "the worker did not open a session with the authority in 120 s${reason:+: $reason}";;
   esac
 fi

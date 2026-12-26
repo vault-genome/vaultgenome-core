@@ -128,7 +128,7 @@ nsg() { az network nsg list -g "$AZ_RG" --query "[?contains(name, '$(custodian 3
 # their host keys.
 postman_up() {
   local z
-  printf '2 ubuntu@%s aws aws-sev-snp\n3 %s@%s azure azure-sev-snp\n' "$R2_IP" "$AZ_ADMIN" "$R3_IP" > "$BUILD/remotes"
+  printf '2 ubuntu@%s aws aws-sev-snp\n3 %s@%s azure azure-sev-snp %s\n' "$R2_IP" "$AZ_ADMIN" "$R3_IP" "$(cat "$ROOT/deploy/azure/accept-without.txt")" > "$BUILD/remotes"
   { echo "$R2_IP $(cut -d' ' -f1-2 "$BUILD/host-2.pub")"; echo "$R3_IP $(cut -d' ' -f1-2 "$BUILD/host-3.pub")"; } > "$BUILD/known_hosts"
   for z in ${ZONES_P//,/ }; do
     if gcloud compute instances create "$POSTMAN" --project "$PROJECT" --zone "$z" --machine-type e2-small \

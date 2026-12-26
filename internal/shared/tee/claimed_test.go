@@ -76,7 +76,7 @@ func TestClaimed_GCPSEVSNP(t *testing.T) {
 	require.NoError(t, json.Unmarshal(f.evidence, &env))
 	report := Evidence(env.Report)
 	with := func(cacheDir string) *GCPSEVVerifier {
-		v, err := NewGCPSEVVerifier(nil, f.measure, GCPSEVVerifierConfig{AMDRootPEM: f.chain, VCEKCacheDir: cacheDir, AMDKDSURL: "http://127.0.0.1:1", Now: gceBootBDay})
+		v, err := NewGCPSEVVerifier(nil, f.measure, GCPSEVVerifierConfig{AMDRootPEM: f.chain, VCEKCacheDir: cacheDir, AMDKDSURL: "http://127.0.0.1:1", Now: gceBootBDay, SEVSNP: SEVSNPPolicy{AcceptWithout: gceBootBIsWithout}})
 		require.NoError(t, err)
 		return v
 	}

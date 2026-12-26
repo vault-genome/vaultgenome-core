@@ -1,6 +1,6 @@
 # ADR 0033 — The attack record in the verifier's policy: TCB floors per chip, the platform's word, the guest's policy, the mitigation vector and the machine
 
-- **Status:** Accepted (2026-10-22) — part one (the code: every field of the report read and on the record, the floors per chip variant, the predicates, the configuration, the identity) and part two (the runs on hardware: two GCP Milan hosts admitted at the live floors with their reports on the record, a release refused under a floor raised one above the chip) in the tree; claim C46
+- **Status:** Accepted (2026-10-22) — part one (the code: every field of the report read and on the record, the floors per chip variant, the predicates, the configuration, the identity) and part two (the runs on hardware: two GCP Milan hosts admitted at the live floors with their reports on the record, a release refused under a floor raised one above the chip) in the tree; claim C46. Amended 2026-12-25: the bulletins one by one, and the ones a chip is accepted without
 - **Tags:** tee, sev-snp, attestation, policy, tcb, verifier
 - **Extends:** ADR 0014 and 0018 (SEV-SNP on the Return Path), ADR 0024 (the vendor roots pinned in the binary), ADR 0025 (families, not clouds); ADR 0009's key binding and ADR 0021's GPU evaluation are unchanged
 
@@ -185,12 +185,80 @@ meet every live floor.
   EXACT, the audit log verified over 17 events; 127 s on the guest.
   Claim C46; VG-039; `banking.md` (DORA Art. 9(4)(d); RTS Art. 10).
 
+## Amendment (2026-12-25): the bulletins one by one, and the ones a chip is accepted without
+
+AMD published nine more SEV-SNP bulletins with a value a report shows on
+2026-11-10. The table of this decision had been read on 2026-10-22, and
+0.15.0 went out with it on 2026-11-29: a chip without the November fixes
+is admitted by it, and nothing on the record says that it lacks them. The
+bulletins were read again on 2026-12-25, and four things change.
+
+1. **The table is of bulletins, not of floors** (point 2). For each
+   SEV-SNP bulletin that prints a value a report shows, the binary carries
+   the day AMD last revised it and what it prints: the security version of
+   the boot loader and of the SNP firmware for each product line, the
+   microcode of each chip, bits of the mitigation vector, bits of
+   PLATFORM_INFO. A chip is held to all of them, which is the largest
+   version of each component and every bit. A refusal names every bulletin
+   the report shows no fix for, not the first number that fell short.
+   Turin Dense is known by the family, model and stepping AMD's signature
+   00B10F10 spells (0x1A/0x11/0x00); the table had 0x1A/0x10/0x00, under
+   which a genuine one was refused as a chip not on record.
+2. **`accept_without` names the bulletins a chip is accepted without.**
+   What a named one prints is not asked for; what every other one prints
+   still is. The clouds do not bring a fix to their hosts on the day it is
+   published, and an operator who runs on them before that decides by
+   bulletin, which is how AMD describes a weakness and how a cloud reports
+   it closed. A lower `tcb_floor`, the only way before, let every bulletin
+   above it go at once and named none. The record of every verified report
+   carries `bulletins`: the day the table was read, the ones the report
+   does not show (`not_shown`, also when nothing was refused) and the ones
+   the policy accepted the chip without (`accepted_without`).
+   `acpctl provision --accept-without` writes the list into the
+   configuration. `acpctl tee prefetch` reads this host's chip under the
+   policy its configuration names for the peer's; until now it held it to
+   the default, whatever stood there.
+3. **The operator's floor speaks for the components it names, and for no
+   other** (point 3). Until now a `tcb_floor` that named the SNP firmware
+   alone put nothing in the place of the bulletins' microcode, and the
+   microcode was not held to anything. The components it does not name now
+   stay with the bulletins. One it names below them has to be said with
+   `accept_below_bulletin`, as before.
+4. **Both mitigation vectors, and ECC** (points 4 and 5). The bits have to
+   stand in LAUNCH_MIT_VECTOR as well as in CURRENT_MIT_VECTOR: a guest
+   launched before its platform had a fix ran without it. ECC_EN is
+   required, which is AMD's answer to Rowhammer against the RMP
+   (AMD-SB-3064). The bit of AMD-SB-3016 is asked for only with
+   `require_iommu_write_safe`, because half of that fix is the host
+   operating system's, and a chip with the fix in its hardware sets
+   IOMMU_WRITE_SAFE in PLATFORM_INFO in its place.
+
+By default a chip that lacks a fix is refused, on every cloud. On the
+record of this tree the servers Google and Amazon gave since the end of
+October show every fix the default policy asks for. The newest of Azure's
+lack four, AMD-SB-3037, AMD-SB-3038, AMD-SB-3059 and AMD-SB-3061, the same
+four on 2026-12-25 as on 2026-10-15. The template for Azure names those
+four (`deploy/azure/accept-without.txt`, which the project's own runs there
+read), and a name leaves the list when Azure's hosts show its fix. Others
+of its hosts still run SNP firmware 0x17, and are refused with the four
+accepted too.
+
+Considered and rejected: a period of grace after a bulletin, during which
+a chip without its fix is admitted. The verifier cannot know what a cloud
+has brought to its hosts, and an admission it makes on a date is nobody's
+decision.
+
+The table is read again before every release: `make bulletins-fresh`, in
+the release's checklist and in its workflow, refuses a table or a set of
+revocation lists read more than fourteen days ago.
+
 ## References
 
 - The project library: `_LIBRARY/attestation/attacks.md` (Tier 7, §1,
   §9, the correction of 2026-10-22), `_LIBRARY/sources/attacks/bulletins/amd/live-20261022/`
   (the seven bulletins as read, the archive copy of AMD-SB-3034 of
-  2026-10-03, `snp-tcb-minimums-live-20261022.DERIVED.tsv`, `SHA256SUMS.txt`).
+  2026-10-03, `snp-tcb-minimums-live-20261022.DERIVED.tsv`, `SHA256SUMS.txt`),
+  and `live-20261225/` (the bulletins of the amendment's table, value by value).
 - AMD, SEV Secure Nested Paging Firmware ABI Specification, 56860 Rev.
   1.59 (August 2026): Tables 4 and 5 (TCB_VERSION), Table 12 (guest
   policy), Table 28 (PLATFORM_INFO), the ATTESTATION_REPORT structure,

@@ -29,6 +29,11 @@ type gceBootFixture struct {
 
 const gceBootBDigestHex = "0f9d00f40688ca1485c732168b7cccd3b8d852f8e2a33ab3a2e7b93701317864"
 
+// gceBootBIsWithout are the bulletins AMD published after the boot was
+// captured, on 10 November 2026: its chip shows none of their fixes, and a
+// policy admits it by naming them.
+var gceBootBIsWithout = []string{"AMD-SB-3037", "AMD-SB-3038", "AMD-SB-3054", "AMD-SB-3059", "AMD-SB-3061"}
+
 // gceBootBDay is a moment of the boot's day, for whoever verifies it.
 func gceBootBDay() time.Time { return time.Date(2026, 10, 24, 17, 0, 0, 0, time.UTC) }
 
@@ -54,7 +59,7 @@ func loadGCEBootB(t *testing.T) gceBootFixture {
 func (f gceBootFixture) verifier(t *testing.T, mutate func(*GCPSEVVTPMVerifierConfig)) *GCPSEVVTPMVerifier {
 	t.Helper()
 	cfg := GCPSEVVTPMVerifierConfig{
-		SEV:                  GCPSEVVerifierConfig{AMDRootPEM: f.chain, VCEKCacheDir: f.cacheDir, AMDKDSURL: "http://127.0.0.1:1"},
+		SEV:                  GCPSEVVerifierConfig{AMDRootPEM: f.chain, VCEKCacheDir: f.cacheDir, AMDKDSURL: "http://127.0.0.1:1", SEVSNP: SEVSNPPolicy{AcceptWithout: gceBootBIsWithout}},
 		AcceptablePCRDigests: [][]byte{f.digest},
 		Now:                  gceBootBDay,
 	}
@@ -92,6 +97,9 @@ func TestGCPSEVVTPMVerifierRefusesWhatThePolicyDoesNotName(t *testing.T) {
 
 	_, err := f.verifier(t, func(c *GCPSEVVTPMVerifierConfig) { c.AcceptablePCRDigests = [][]byte{other} }).VerifyEvidence(f.evidence, f.nonce)
 	require.ErrorContains(t, err, "is not in the acceptable set", "another boot: another kernel, command line or initrd")
+
+	_, err = f.verifier(t, func(c *GCPSEVVTPMVerifierConfig) { c.SEV.SEVSNP = SEVSNPPolicy{} }).VerifyEvidence(f.evidence, f.nonce)
+	require.ErrorContains(t, err, "the report shows no fix for "+strings.Join(gceBootBIsWithout, ", ")+" (", "a chip without the fixes of bulletins published since")
 
 	_, err = f.verifier(t, func(c *GCPSEVVTPMVerifierConfig) { c.ProjectIDs = []string{"someone-elses-project"} }).VerifyEvidence(f.evidence, f.nonce)
 	require.ErrorContains(t, err, "which the policy does not name")

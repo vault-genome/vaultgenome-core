@@ -351,6 +351,16 @@ differential:
 	$(GO) test -tags differential ./internal/audit/chain/ -run TestDifferential_Auditor -count=1 -v
 	$(GO) test -tags differential ./internal/genome/keyshare/ -run TestDifferential_SecondReader -count=1 -v
 
+# bulletins-fresh holds the days AMD's security bulletins and revocation
+# lists were read for this build (docs/compliance/sev-snp-tcb-floors.md) to
+# the last two weeks. A release is made on it (release.yml); it is no part of
+# vault-gate, for the days go by on every branch alike.
+.PHONY: bulletins-fresh
+bulletins-fresh:
+	@out="$$(VG_BULLETINS_FRESH=1 $(GO) test ./internal/shared/tee/ -run '^TestAMDsWordIsOfTheseDays$$' -count=1 -v 2>&1)"; rc=$$?; \
+	printf '%s\n' "$$out"; \
+	case "$$out" in *"--- PASS: TestAMDsWordIsOfTheseDays"*) exit $$rc;; *) exit 1;; esac
+
 .PHONY: cli-reference
 cli-reference:
 	bash scripts/gen_cli_reference.sh

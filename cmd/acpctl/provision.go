@@ -126,6 +126,7 @@ type provisionOptions struct {
 	apiListen, vaultHealth, workerHealth             string
 	consoleListen                                    string
 	amdCertChain, fetchAMDChain, kdsURL, pcsCacheDir string
+	acceptWithout                                    string
 	ownAMDCertChain, fetchOwnAMDChain                string
 	doorPython, workerPackage, baseModel, device     string
 	doorCommand                                      stringList
@@ -144,6 +145,7 @@ func (o *provisionOptions) commonFlags(flags *flag.FlagSet) {
 	flags.StringVar(&o.out, "out", "", "the deployment directory to write (required; created 0700)")
 	flags.StringVar(&o.binDir, "bin-dir", "", "where the release's acp-keygen, sagvd and acp-compute are (default: beside acpctl, then PATH)")
 	flags.StringVar(&o.provider, "provider", "", "the TEE family the daemon(s) on this host attest with: gcp-sev-snp, aws-sev-snp, gcp-tdx, azure-sev-snp, simulated, or auto (configfs-tsm says which — on EC2 the machine's vendor — or the vTPM's HCL report under Azure's paravisor)")
+	flags.StringVar(&o.acceptWithout, "accept-without", "", "the AMD bulletins, separated by commas (AMD-SB-3059,AMD-SB-3061), a SEV-SNP peer's chip is accepted without, on the record: tee.peer.sev_snp.accept_without of the daemon(s) on this host. The verifier's refusal names the ones a chip lacks (ADR 0033)")
 	flags.StringVar(&o.sealer, "sealer", "auto", "tee.sealer for the daemon(s) on this host: auto, tee or tpm2 (ADR 0025 step 1b)")
 	flags.BoolVar(&o.insecureSimulation, "insecure-simulation", false, "allow the simulated TEE (development only; the daemons refuse it otherwise)")
 	flags.StringVar(&o.logLevel, "log-level", "info", "the daemons' log level")
@@ -467,11 +469,39 @@ func amdChain(out, given, fetch, kdsURL, signer, what string, stdout io.Writer) 
 	return filepath.Abs(chain)
 }
 
+// onAMD reports whether a host of family is a SEV-SNP guest, whose report
+// an AMD chip signs.
+func onAMD(family tee.Provider) bool {
+	return family == tee.ProviderGCPSEVSNP || family == tee.ProviderAzureSEVSNP || family == tee.ProviderAWSSEVSNP
+}
+
+// peerPolicy is the policy for the chip of a peer of family
+// (tee.peer.sev_snp) the flags ask for: the bulletins it is accepted
+// without. Nil when they ask for none: the verifier's defaults hold it to
+// every one. It is read before anything is written, as the daemon will read
+// it.
+func (o provisionOptions) peerPolicy(family tee.Provider) (*tee.SEVSNPPolicyConfig, error) {
+	if o.acceptWithout == "" {
+		return nil, nil
+	}
+	if !onAMD(family) {
+		return nil, fmt.Errorf("--accept-without names bulletins on AMD's chips, and the peer is %s", family)
+	}
+	policy := &tee.SEVSNPPolicyConfig{AcceptWithout: strings.Split(o.acceptWithout, ",")}
+	if _, err := policy.Policy(); err != nil {
+		return nil, fmt.Errorf("--accept-without: %w", err)
+	}
+	return policy, nil
+}
+
 // peerConfig is the tee.peer configuration a daemon needs to verify a
-// peer of family: the AMD chain and VCEK cache for a SEV-SNP peer, the
-// Intel PCS cache for a TDX one.
-func peerConfig(out string, family tee.Provider, chain, pcsCacheDir string) (map[string]any, error) {
+// peer of family: the AMD chain, the VCEK cache and the policy for the chip
+// (peerPolicy) for a SEV-SNP peer, the Intel PCS cache for a TDX one.
+func peerConfig(out string, family tee.Provider, chain, pcsCacheDir string, policy *tee.SEVSNPPolicyConfig) (map[string]any, error) {
 	cfg := map[string]any{"provider": string(family)}
+	if policy != nil {
+		cfg["sev_snp"] = policy
+	}
 	switch family {
 	case tee.ProviderGCPSEVSNP, tee.ProviderAzureSEVSNP:
 		if chain == "" {
@@ -853,6 +883,10 @@ func provision(o provisionOptions, stdout io.Writer) (*provisionResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	policy, err := o.peerPolicy(peer)
+	if err != nil {
+		return nil, err
+	}
 	if err := checkSealer(o.sealer); err != nil {
 		return nil, err
 	}
@@ -894,7 +928,7 @@ func provision(o provisionOptions, stdout io.Writer) (*provisionResult, error) {
 		return nil, err
 	}
 	res.AMDCertChain = chain
-	peerCfg, err := peerConfig(out, peer, chain, o.pcsCacheDir)
+	peerCfg, err := peerConfig(out, peer, chain, o.pcsCacheDir, policy)
 	if err != nil {
 		return nil, err
 	}
@@ -1214,6 +1248,10 @@ func provisionAuthority(o provisionOptions, stdout io.Writer) (*provisionResult,
 	if err != nil {
 		return nil, err
 	}
+	policy, err := o.peerPolicy(worker)
+	if err != nil {
+		return nil, err
+	}
 	if err := checkSealer(o.sealer); err != nil {
 		return nil, err
 	}
@@ -1253,12 +1291,12 @@ func provisionAuthority(o provisionOptions, stdout io.Writer) (*provisionResult,
 		return nil, err
 	}
 	res.AMDCertChain = chain
-	peerCfg, err := peerConfig(out, worker, chain, o.pcsCacheDir)
+	peerCfg, err := peerConfig(out, worker, chain, o.pcsCacheDir, policy)
 	if err != nil {
 		return nil, err
 	}
 	var ownChain string
-	if family == tee.ProviderGCPSEVSNP || family == tee.ProviderAzureSEVSNP || family == tee.ProviderAWSSEVSNP {
+	if onAMD(family) {
 		ownChain, err = amdChain(out, o.ownAMDCertChain, o.fetchOwnAMDChain, o.kdsURL, amdSignerFor(family), "this host's product, for the worker", stdout)
 		if err != nil {
 			return nil, err
@@ -1428,6 +1466,10 @@ func provisionJoin(o provisionOptions, stdout io.Writer) (*provisionResult, erro
 	if family == tee.ProviderSimulated && !o.insecureSimulation {
 		return nil, errors.New("the simulated TEE is for development: pass --insecure-simulation to set it up")
 	}
+	policy, err := o.peerPolicy(authorityFamily)
+	if err != nil {
+		return nil, err
+	}
 	if err := checkSealer(o.sealer); err != nil {
 		return nil, err
 	}
@@ -1481,7 +1523,7 @@ func provisionJoin(o provisionOptions, stdout io.Writer) (*provisionResult, erro
 		chain = filepath.Join(out, filepath.FromSlash(m.Authority.AMDCertChain))
 		res.AMDCertChain = chain
 	}
-	peerCfg, err := peerConfig(out, authorityFamily, chain, o.pcsCacheDir)
+	peerCfg, err := peerConfig(out, authorityFamily, chain, o.pcsCacheDir, policy)
 	if err != nil {
 		return nil, fmt.Errorf("the authority is %s and the bundle carries no chain for it: %w", authorityFamily, err)
 	}

@@ -326,13 +326,13 @@ if ! journalctl -u sagvd --no-pager -o cat | grep -q "sagvd session opened"; the
   reason="$(journalctl -u acp-compute --no-pager -o cat | grep 'return-path cycle failed' | tail -1 | python3 -c 'import json,sys
 l = sys.stdin.read(); i = l.find("{")
 try: print(json.loads(l[i:]).get("err", ""))
-except Exception: print("")' 2>/dev/null | sed 's/.*verification failed: //' | cut -c1-400)"
+except Exception: print("")' 2>/dev/null | sed 's/.*verification failed: //' | cut -c1-600)"
   case "$reason" in
-    *"TCB floor"*)
-      # ADR 0033: a chip whose SNP firmware or microcode is below AMD's
-      # bulletin level is refused at admission. The host is AWS's choice,
-      # not this deployment's: a stop and start lands the instance on another.
-      fail "REFUSED by the verifier, not by this deployment: $reason — the host AWS placed this instance on runs chip firmware below AMD's floor (ADR 0033). Stop and start the instance (it moves to another host) and run this script again, or deploy again";;
+    *"TCB floor"*|*"shows no fix for AMD-SB-"*)
+      # ADR 0033: a chip that lacks a fix AMD has published is refused at
+      # admission. The host is AWS's choice, not this deployment's: a stop
+      # and start lands the instance on another.
+      fail "REFUSED by the verifier, not by this deployment: $reason — the host AWS placed this instance on lacks a fix AMD has published for its chip (ADR 0033). Stop and start the instance (it moves to another host) and run this script again, or deploy again";;
     *) fail "the worker did not open a session with the authority in 120 s${reason:+: $reason}";;
   esac
 fi

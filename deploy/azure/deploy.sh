@@ -28,14 +28,16 @@
 #      the summary says what was proven. The VM stays.
 #
 # Usage: deploy.sh [--resource-group RG] [--location LOC] [--name NAME]
-#                  [--size SIZE] [--tag TAG] [--ssh-key PUBKEY] [--admin USER] [--yes]
+#                  [--size SIZE] [--tag TAG] [--ssh-key PUBKEY] [--admin USER]
+#                  [--accept-without BULLETINS] [--yes]
 #        deploy.sh --attach [--resource-group RG] [--name NAME] [--ssh-key PUBKEY]
 #                  (a session that dropped while the guest was at work)
 # Defaults: resource group "vaultgenome" (created when missing), West
 # Europe, the name "vaultgenome", Standard_DC4as_v5, the release this
 # checkout is tagged as or else the latest, ~/.ssh/id_ed25519.pub or
 # ~/.ssh/id_rsa.pub (else a key is made at ~/.ssh/vaultgenome_ed25519),
-# the user "vgadmin".
+# the user "vgadmin", and, for the AMD bulletins the host's chip is accepted
+# without (separated by commas; '' for none), those the template names.
 # Needs az (signed in: az login), curl, git, python3, ssh, scp; cosign and
 # slsa-verifier on PATH, or on Linux x86-64 they are fetched at pinned hashes.
 set -euo pipefail
@@ -45,7 +47,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 . "$ROOT/deploy/lib/verify-release.sh"
 REPO="$VG_REPO"
 
-RG="vaultgenome"; LOC="westeurope"; NAME="vaultgenome"; SIZE="Standard_DC4as_v5"; TAG=""; PUB=""; ADMIN="vgadmin"; YES=0; ATTACH=0
+RG="vaultgenome"; LOC="westeurope"; NAME="vaultgenome"; SIZE="Standard_DC4as_v5"; TAG=""; PUB=""; ADMIN="vgadmin"; ACCEPT=(); YES=0; ATTACH=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --resource-group|-g) RG="${2:?}"; shift 2;;
@@ -55,9 +57,10 @@ while [ $# -gt 0 ]; do
     --tag) TAG="${2:?}"; shift 2;;
     --ssh-key) PUB="${2:?}"; shift 2;;
     --admin) ADMIN="${2:?}"; shift 2;;
+    --accept-without) ACCEPT=(acceptWithout="${2?}"); shift 2;;
     --yes|-y) YES=1; shift;;
     --attach) ATTACH=1; shift;;
-    -h|--help) sed -n '5,41p' "$0" | sed 's/^# \{0,1\}//'; exit 0;;
+    -h|--help) sed -n '5,42p' "$0" | sed 's/^# \{0,1\}//'; exit 0;;
     *) echo "unknown argument: $1 (see --help)" >&2; exit 2;;
   esac
 done
@@ -147,7 +150,7 @@ fi
 say "== 4. the Confidential VM"
 az deployment group create -g "$RG" -n "$NAME-$STAMP" --template-file "$WORK/azuredeploy.json" \
   --parameters vmName="$NAME" location="$LOC" vmSize="$SIZE" adminUsername="$ADMIN" sshPublicKey="$(cat "$PUB")" \
-               release="$TAG" sshSourcePrefix="$PREFIX" checksumsSha256="$LIST_SHA" stamp="$STAMP" \
+               release="$TAG" sshSourcePrefix="$PREFIX" checksumsSha256="$LIST_SHA" stamp="$STAMP" ${ACCEPT[@]+"${ACCEPT[@]}"} \
   --query 'properties.outputs' -o json > "$WORK/outputs.json" 2> "$WORK/deploy.err" \
   || { cat "$WORK/deploy.err" | head -40; die "the deployment of $NAME into $RG failed (see above); what it created stays for a look: destroy.sh --resource-group $RG --name $NAME"; }
 IP="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["publicIp"]["value"])' "$WORK/outputs.json")"

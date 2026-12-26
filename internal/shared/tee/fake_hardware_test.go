@@ -122,7 +122,7 @@ func newFakeHardware(t testing.TB, label string) *fakeHardware {
 		hostData:    shared_crypto.SHA256([]byte("vg-fake-hostdata-" + label)),
 		isvSVN:      5,
 		isvPID:      1,
-		reportedTCB: milanGenoaTCB(0x04, 0x00, 0x1D, 0xDE), // a Milan at the floors of ADR 0033
+		reportedTCB: milanGenoaTCB(0x04, 0x00, 0x1F, 0xE1), // a Milan at the floors of ADR 0033
 	}
 	chipFront := shared_crypto.SHA256Slice([]byte("vg-fake-chipid-" + label))
 	chipBack := shared_crypto.SHA256Slice([]byte("vg-fake-chipid-extra-" + label))

@@ -54,11 +54,11 @@ ssh-keygen -q -t ed25519 -N '' -C "vg-button $STAMP" -f "$WORK/key"
 SSH=(ssh -i "$WORK/key" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -o BatchMode=yes)
 ssh_vm() { "${SSH[@]}" "$ADMIN@$IP" "$@"; }
 
-# The host is Azure's choice. A host whose chip firmware is below AMD's
-# floor is refused by the verifier (ADR 0033), as a person's deployment
-# would be; the person deploys again and lands elsewhere, and so does the
-# kit, once, in a resource group of its own — the refusal stays on the
-# record (refused-host.out).
+# The host is Azure's choice. A host that lacks a fix of AMD's the template
+# does not name in acceptWithout is refused by the verifier (ADR 0033), as a
+# person's deployment would be; the person deploys again and lands
+# elsewhere, and so does the kit, once, in a resource group of its own — the
+# refusal stays on the record (refused-host.out).
 attempt=1
 while :; do
   log "== 1. deploy.sh, as a person runs it (release ${TAG:-latest}, $LOC, resource group $RG)"
@@ -67,10 +67,10 @@ while :; do
   # The pipeline's status is deploy.sh's (pipefail); as a condition it does
   # not end the script under set -e, so the refusal below can be read.
   if "$DEPLOY/deploy.sh" --resource-group "$RG" --location "$LOC" --name "$NAME" --ssh-key "$WORK/key.pub" --yes ${TAG:+--tag "$TAG"} 2>&1 | tee "$EVIDENCE/deploy.out"; then break; fi
-  if [ "$attempt" = 1 ] && grep -q 'REFUSED by the verifier.*TCB floor' "$EVIDENCE/deploy.out"; then
+  if [ "$attempt" = 1 ] && grep -q 'REFUSED by the verifier' "$EVIDENCE/deploy.out"; then
     mv "$EVIDENCE/deploy.out" "$EVIDENCE/refused-host.out"
     for d in "$DEPLOY"/records/*/; do d="${d%/}"; case " $RECORDS_BEFORE " in *" $(basename "$d") "*) continue;; esac; mv "$d" "$EVIDENCE/refused-host-record"; done
-    log "the host Azure chose was refused by the verifier (its chip firmware is below AMD's floor, ADR 0033): $(grep -o 'reported TCB[^—]*' "$EVIDENCE/refused-host.out" | head -1); deploying again in another resource group"
+    log "the host Azure chose was refused by the verifier (its chip lacks a fix of AMD's, ADR 0033): $(grep -o 'REFUSED by the verifier[^—]*' "$EVIDENCE/refused-host.out" | head -1); deploying again in another resource group"
     az group delete -n "$RG" --yes --no-wait -o none 2>/dev/null || true
     RG="$RG-2"; RGS+=("$RG"); attempt=2
     continue

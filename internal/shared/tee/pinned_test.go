@@ -43,7 +43,7 @@ func TestVerifierSpecPinned_GCPSEVSNPVTPM_OnTheCapturedBoot(t *testing.T) {
 	// The entry expects a launch of its own, and lists it: neither counts
 	// beside what the policy pins.
 	anchor := VerifierSpec{Provider: ProviderGCPSEVSNPVTPM, ExpectedMeasurement: other, GCPSEVVTPM: GCPSEVVTPMVerifierConfig{
-		SEV:                  GCPSEVVerifierConfig{AMDRootPEM: f.chain, VCEKCacheDir: f.cacheDir, AMDKDSURL: "http://127.0.0.1:1", AcceptableMeasurements: []Measurement{other}},
+		SEV:                  GCPSEVVerifierConfig{AMDRootPEM: f.chain, VCEKCacheDir: f.cacheDir, AMDKDSURL: "http://127.0.0.1:1", AcceptableMeasurements: []Measurement{other}, SEVSNP: SEVSNPPolicy{AcceptWithout: gceBootBIsWithout}},
 		AcceptablePCRDigests: [][]byte{f.digest},
 		Now:                  func() time.Time { return time.Date(2026, 10, 24, 17, 0, 0, 0, time.UTC) },
 	}}
@@ -203,7 +203,7 @@ func chipOf(t *testing.T, d *AttestationDetail) *[64]byte {
 func TestVerifierSpecPinnedTo_TheChip_OnTheCapturedBoot(t *testing.T) {
 	f := loadGCEBootB(t)
 	anchor := VerifierSpec{Provider: ProviderGCPSEVSNPVTPM, GCPSEVVTPM: GCPSEVVTPMVerifierConfig{
-		SEV:                  GCPSEVVerifierConfig{AMDRootPEM: f.chain, VCEKCacheDir: f.cacheDir, AMDKDSURL: "http://127.0.0.1:1"},
+		SEV:                  GCPSEVVerifierConfig{AMDRootPEM: f.chain, VCEKCacheDir: f.cacheDir, AMDKDSURL: "http://127.0.0.1:1", SEVSNP: SEVSNPPolicy{AcceptWithout: gceBootBIsWithout}},
 		AcceptablePCRDigests: [][]byte{f.digest},
 		Now:                  func() time.Time { return time.Date(2026, 10, 24, 17, 0, 0, 0, time.UTC) },
 	}}
