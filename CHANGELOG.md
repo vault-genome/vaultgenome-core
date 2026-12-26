@@ -1352,6 +1352,11 @@ given release can still open.
   Azure's hosts show its fix. A deployment on Azure that was configured by an
   earlier release needs the four in its configuration before this one admits
   its chips.
+- Actions: `setup-go` 7.1.0, `sbom-action` 0.24.4, `docker/login-action`
+  4.8.0, `codeql-action` 4.39.7, `osv-scanner-action` 2.8.0,
+  `sticky-pull-request-comment` 4.0.2, `scorecard-action` 2.6.0 and
+  `cosign-installer` 4.1.4 (the pins Dependabot proposed in #248, committed
+  by hand so that each commit carries its sign-off).
 
 ### Fixed
 
