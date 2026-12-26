@@ -16,7 +16,9 @@ verifier keeps them bulletin by bulletin and holds a chip to all of them: the la
 version of each component, and every bit.
 
 A chip is identified by the CPUID family, model and stepping its report carries (a
-version-3 report or later; ADR 0033), which are what AMD's CPUID signature spells.
+version-3 report or later; ADR 0033), which are what AMD's CPUID signature spells. A
+report of an earlier version does not say which chip it is of, and is refused whatever
+the policy says.
 
 | Chip | Signature | Family/model/stepping | KDS product | Boot loader ≥ | SNP ≥ | Microcode ≥ | Mitigation vector bits | PLATFORM_INFO |
 |---|---|---|---|---|---|---|---|---|
@@ -33,8 +35,9 @@ TCB_VERSION; AMD also prints the second as "SPL". Each of the report's four TCBs
 (current, reported, committed, launch) is held to them. The bits have to stand in both
 vectors, CURRENT_MIT_VECTOR and LAUNCH_MIT_VECTOR: a guest launched before its platform
 had a fix ran without it. "Alias check" is ALIAS_CHECK_COMPLETE, "ECC" is ECC_EN. A
-report of a chip that is not in this table is refused until the operator sets
-`tee.peer.sev_snp.tcb_floor`.
+report of a chip that is not in this table is refused, unless the operator's own
+`tee.peer.sev_snp.tcb_floor` names both its SNP firmware and its microcode. That floor
+is then all its firmware is held to, and its record has no `bulletins`.
 
 ## What each bulletin prints
 
@@ -71,9 +74,15 @@ signature 00A00F11, and that 0xE1 is what TCB[MICROCODE] shows. The numbers of t
 are a product line's own: bit 6 is one fix on Milan and another on Genoa.
 
 A report that lacks a bulletin's fix is refused, and the refusal names every bulletin
-the report shows no fix for, all at once. The record of every verified report says the
-same (`destination_detail.sev_snp.bulletins`: the day the table was read, `not_shown`,
-`accepted_without`).
+the report shows no fix for, all at once, whether it was a bulletin's floor or the
+operator's own that the report fell short of. The audit log says it of every machine that
+is admitted or given a key, in `bulletins` (the day the table was read, `not_shown`,
+`accepted_without`): a worker's chip in `peer_detail.sev_snp` of TRUST_EVALUATED, the
+chip of the machine a key goes to in `destination_detail.sev_snp` of
+CROSS_CLOUD_ATTESTATION_VERIFIED. The line either daemon logs when a session opens says
+it of the other side (`peer_fixes_not_shown`, `peer_accepted_without`). A report that
+comes with a heartbeat, a custodian's word or statement, or a receipt is held to the same
+policy and refused with the same words; the log has no reading of the ones it passes.
 
 ## Accepting a chip without a fix
 
@@ -84,9 +93,25 @@ same (`destination_detail.sev_snp.bulletins`: the day the table was read, `not_s
 ```
 
 What the named ones print is not asked for; what every other one prints still is. The
-record names the ones a chip was accepted without. `tcb_floor` puts the operator's own
-version in the place of the bulletins' on the components it names, and leaves the others
-to them; below the bulletins it has to be said with `accept_below_bulletin`.
+record names the ones a chip was accepted without.
+
+`tcb_floor` puts the operator's own version in the place of the bulletins' on the
+components it names, for every chip, and leaves the others to them. AMD counts the
+versions of each product line apart: 0x5c is a microcode newer than Genoa's floor, and
+far below Milan's. So a floor meant for one chip stands in `tcb_floor_by_variant`, under
+the name the first table gives the chip, and goes before `tcb_floor` on what it names:
+
+```json
+"sev_snp": { "tcb_floor_by_variant": { "Genoa": { "microcode": 92 } } }
+```
+
+Below the bulletins either has to be said with `accept_below_bulletin`. One that names no
+component is refused at start.
+
+These settings are for a chip that this verifier appraises. Beside
+`tee.peer.verifier.mode: rats`, where an outside Verifier does, they are refused at start,
+and so is a `sev_snp` in a registry's entry for a kind of TEE that has no such chip:
+nobody would hold a report to them.
 
 AMD-SB-3016 is asked for in part. Its firmware version is held like the others. Its bit
 is held only where the operator sets `require_iommu_write_safe`, because half of that fix
@@ -137,7 +162,7 @@ vector equals the current one. No Turin chip has been on record.
 AMD signs the certificate of a chip's key with an
 intermediate of its own, one of a product line, and lists the ones it has revoked at
 `https://kdsintf.amd.com/vcek/v1/<product>/crl`, signed by the line's root. The verifier
-refuses a chain through one of them, with or without a route to AMD. Read on 2026-09-30
+refuses a chain through one of them, with or without a route to AMD. Read on 2026-12-26
 (the day `amdRevokedReadOn` in `internal/shared/tee/amd_roots.go` names); the lists stand
 as served in `internal/shared/tee/testdata/amd/`, and `TestAMDRevoked_IsWhatAMDLists`
 holds the code's table and this one to them.
@@ -154,7 +179,7 @@ holds the code's table and this one to them.
 2. Change `sevBulletins` and `sevBulletinsReadOn` in
    `internal/shared/tee/sev_snp_bulletins.go` and both tables here in one commit; the
    test refuses a mismatch. A value a bulletin withdraws lowers no floor by itself: the
-   operator decides, with `accept_without` or `tcb_floor`, on the record.
+   operator decides, with `accept_without` or a floor of their own, on the record.
 3. Read AMD's revocation lists on the same day. Put them in the place of the ones in
    `testdata/amd/`, and `amdRevoked` and `amdRevokedReadOn` after them.
 4. `make bulletins-fresh` passes. It holds both days to the last fourteen, and

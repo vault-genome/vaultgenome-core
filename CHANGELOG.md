@@ -42,12 +42,28 @@ given release can still open.
   of PLATFORM_INFO — and a chip has to show all of it, in its four TCB
   versions and in the mitigation vector at launch as well as in the current
   one; ECC has to be on. A refusal names every bulletin the report shows no
-  fix for, and the record of a verified report carries `bulletins`: the day
-  they were read, the ones not shown, and the ones the policy accepted the
-  chip without. On this repository's record the hosts of Google Cloud since
-  2026-10-28 and of Amazon EC2 since 2026-10-29 show every fix the default
-  policy asks for. No host of Azure's shows four of them (below, under
-  "Changed").
+  fix for. The audit log says of a chip that is admitted or given a key which
+  ones its report does not show and which the policy accepted it without
+  (`bulletins`), and both daemons say it on the line of an opened session. On
+  this repository's record the hosts of Google Cloud since 2026-10-28 and of
+  Amazon EC2 since 2026-10-29 show every fix the default policy asks for. No
+  host of Azure's shows four of them (below, under "Changed").
+- **AMD's revocation lists read anew on 2026-12-26.** They were issued on 24
+  November 2026 and revoke the one intermediate the verifiers refuse already,
+  Genoa's of serial 0x20001.
+- **A firmware floor of the operator's own is held, or it is refused at
+  start** (`internal/shared/tee`, `cmd/sagvd`, `cmd/acp-compute`; ADR 0033,
+  amended). In 0.15.0 any `tcb_floor` admitted a report of version 2, which
+  does not say which chip it is of, and a chip the table does not list: under
+  `{"microcode": 225}` either came in with SNP firmware 0x05. A report that
+  names no chip is now refused whatever the policy, a chip that is not listed
+  needs a floor for both its SNP firmware and its microcode, and a floor that
+  names no version does not start. Nor does a setting that no report would be
+  held to, and that 0.15.0 took in silence: `sev_snp`, `min_reported_tcb` or
+  `acceptable_tcb_statuses` beside an outside Verifier
+  (`verifier.mode: rats`), which appraises the chip under a policy of its own;
+  a field of a verifier registry's entry that its kind of TEE does not read; a
+  second entry of one kind, of which the later one counted.
 
 ### Added
 
@@ -1092,8 +1108,8 @@ given release can still open.
   `acpctl provision --accept-without AMD-SB-…,AMD-SB-…`; ADR 0033, amended).
   The clouds bring a fix to their hosts when they do, and until then the
   operator decides, bulletin by bulletin. What a named one prints is not
-  asked for, what every other prints still is, and every record says which
-  ones a chip was accepted without. A name that is no bulletin of the table
+  asked for, what every other prints still is, and the record says which ones
+  a chip was accepted without. A name that is no bulletin of the table
   is refused at start. Before this the only way was a lower `tcb_floor`,
   which let every bulletin above it go and named none. A program of an
   earlier release does not know the setting and refuses a configuration that
@@ -1102,6 +1118,18 @@ given release can still open.
   revocation lists were read for this build to the last fourteen. The
   release's checklist asks it, and `release.yml` before it builds, so that no
   release goes out on an older reading.
+- **A firmware floor for the chips of one variant**
+  (`sev_snp.tcb_floor_by_variant`; ADR 0033, amended). AMD counts the versions
+  of each product line apart, and `tcb_floor` is one number for every chip: the
+  one that raises Genoa's microcode by one is far below Milan's, so it could
+  only be written with `accept_below_bulletin`, which lowered Milan to it. A
+  floor under a variant's name is for its chips alone, and goes before
+  `tcb_floor` on what it names. A program of an earlier release does not know
+  the setting and refuses a configuration that has it.
+- **The line of an opened session says what the other side's chip showed**
+  (`cmd/sagvd`, `cmd/acp-compute`): the firmware it reported, the floor it was
+  held to, the bulletins whose fixes it does not show and the ones it was
+  accepted without. A worker keeps no audit log, and its line had none of it.
 
 ### Changed
 
@@ -1357,6 +1385,11 @@ given release can still open.
   `sticky-pull-request-comment` 4.0.2, `scorecard-action` 2.6.0 and
   `cosign-installer` 4.1.4 (the pins Dependabot proposed in #248, committed
   by hand so that each commit carries its sign-off).
+- **`go.etcd.io/bbolt` 1.5.1, `golang.org/x/crypto` 0.62.0 and
+  `golang.org/x/sys` 0.51.0.** The one advisory the gate's osv-scanner
+  ignored by id, GO-2026-5932 on `golang.org/x/crypto/openpgp`, is gone with
+  the update: the package left the module, and `osv-scanner.toml` ignores
+  nothing. This tree never imported it.
 
 ### Fixed
 
@@ -1851,7 +1884,8 @@ given release can still open.
 - **`acpctl tee prefetch` reads this host's chip under the policy its
   configuration names** (`cmd/acpctl`). It held the chip to the default
   policy, whatever `tee.peer.sev_snp` said, and so ended with a refusal on a
-  host whose peers accept its chip under theirs.
+  host whose peers accept its chip under theirs. A field it does not know is
+  refused, as the daemons refuse it.
 
 ## [0.15.0] — 2026-11-29
 

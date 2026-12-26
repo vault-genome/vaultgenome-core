@@ -11,6 +11,46 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// What goes on the line a daemon logs when a session opens: of each
+// platform what it has, and no more.
+func TestAttestationDetail_PeerLogFields(t *testing.T) {
+	t.Parallel()
+	var none *AttestationDetail
+	require.Nil(t, none.PeerLogFields(), "a verifier with nothing beyond the measurement adds nothing")
+	require.Equal(t, []any{"peer_provider", "gcp-tdx"}, (&AttestationDetail{Provider: ProviderGCPTDX}).PeerLogFields())
+
+	complete := GPUEvaluation{ReportParsed: true, NonceMatch: true, ChainVerified: true, FWIDMatch: true, SignatureVerified: true,
+		DriverRIM:         RIMStatus{Fetched: true, VersionMatch: true, ChainVerified: true, SignatureVerified: true},
+		VBIOSRIM:          RIMStatus{Fetched: true, VersionMatch: true, ChainVerified: true, SignatureVerified: true},
+		MeasurementsMatch: true, HWModel: "GH100"}
+	require.Equal(t, []any{
+		"peer_provider", "azure-cgpu",
+		"peer_product", "Genoa",
+		"peer_pcrs", "sha256:0,1,2,3,4,5,6,7,8,9,10,11,12,13,14",
+		"peer_gpus", "GPU-0 GH100 driver 580.95.05 vbios 96.00.9F.00.01 (own evaluation)",
+		"peer_gpu_evaluations", "1/2 complete",
+	}, (&AttestationDetail{Provider: ProviderAzureCGPU, Product: "Genoa", PCRSelection: "sha256:0,1,2,3,4,5,6,7,8,9,10,11,12,13,14",
+		GPUs:        []GPUVerdict{{Key: "GPU-0", HWModel: "GH100", DriverVersion: "580.95.05", VBIOSVersion: "96.00.9F.00.01", Issuer: "own evaluation"}},
+		Evaluations: []GPUEvaluation{complete, {ReportParsed: true}}}).PeerLogFields())
+
+	// Of a SEV-SNP chip: the firmware it reported, whose floor it was held to,
+	// the bulletins whose fix it does not show, and the ones it was accepted
+	// without. A chip none of them names says nothing of them.
+	chip, err := checkSEVSNPPolicy(parseRaw(t, milanAtFloor().bytes()), SEVSNPPolicy{}, "sev-snp")
+	require.NoError(t, err)
+	detail := &AttestationDetail{Provider: ProviderGCPSEVSNP, Product: chip.Product, SEVSNP: chip}
+	require.Equal(t, []any{
+		"peer_provider", "gcp-sev-snp",
+		"peer_product", "Milan",
+		"peer_tcb", "bootloader 0x4 tee 0x0 snp 0x1f microcode 0xe1",
+		"peer_tcb_floor", chip.FloorSource,
+		"peer_fixes_not_shown", "AMD-SB-3016",
+		"peer_accepted_without", "",
+	}, detail.PeerLogFields())
+	chip.Bulletins = nil
+	require.NotContains(t, detail.PeerLogFields(), "peer_fixes_not_shown")
+}
+
 // The confidential GPU verifier says what it checked beside the
 // measurement: the chip, the vTPM quote's PCRs, the GPU NVIDIA's token
 // vouched for and this verifier's own evaluation of its report — on the

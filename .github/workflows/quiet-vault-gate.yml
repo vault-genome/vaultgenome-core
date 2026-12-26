@@ -92,8 +92,9 @@ jobs:
           # because it needs a Go at least as new as go.mod names, and the
           # action's container carries golang 1.27.4 (v2.8.0) under
           # setup-go's GOTOOLCHAIN=local; its failure is a general
-          # error (exit 127) even when nothing is reported. The one
-          # advisory ignored by id, with its reason, is in osv-scanner.toml.
+          # error (exit 127) even when nothing is reported. An advisory
+          # ignored by id, with its reason, would stand in osv-scanner.toml:
+          # today none is.
           scan-args: |-
             --lockfile
             go.mod

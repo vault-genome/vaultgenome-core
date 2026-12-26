@@ -142,7 +142,9 @@ func runIdentityCmd(args []string, w io.Writer) error {
 	id.TDX = tdxIdentityOf(mat.Producer)
 	id.VTPM = vtpmIdentityOf(mat.Producer)
 	id.AWSSEVSNP = awsSEVSNPIdentityOf(mat.Producer)
-	id.SEVSNPPolicy = sevSNPPolicyIdentity(cfg.TEE.Peer.Provider, cfg.TEE.Peer.SEVSNP, cfg.TEE.Peer.CSPIDs)
+	if !cfg.TEE.Peer.Verifier.delegated() { // the Verifier's policy is not this daemon's to print
+		id.SEVSNPPolicy = sevSNPPolicyIdentity(cfg.TEE.Peer.Provider, cfg.TEE.Peer.SEVSNP, cfg.TEE.Peer.CSPIDs)
+	}
 	if a := cfg.Keys.AuditSigning; a.KeyID != "" && a.SeedPath != "" {
 		auditKey, err := loadSigningKey(cfg.TEE, a, "keys.audit_signing")
 		if err != nil {

@@ -103,8 +103,9 @@ Four of them, all of 2026-11-10, no host of Azure's on our record showed
 by 2026-12-25: AMD-SB-3037, AMD-SB-3038, AMD-SB-3059 and AMD-SB-3061. The
 template's parameter `acceptWithout` names these four, so the deployment
 accepts the chip without them and says so: in both configurations
-(`tee.peer.sev_snp.accept_without`) and in the record of every
-attestation. Leave the parameter empty (`deploy.sh --accept-without ''`)
+(`tee.peer.sev_snp.accept_without`), in the vault's audit log for every
+session it admits, and on the line either daemon logs when a session
+opens. Leave the parameter empty (`deploy.sh --accept-without ''`)
 and such a host is refused. The names stand in
 [`accept-without.txt`](accept-without.txt), which the template is made
 from and the project's own runs on Azure read: a name goes from there

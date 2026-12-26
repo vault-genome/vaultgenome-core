@@ -22,6 +22,11 @@ Fetched from the same service on 2026-09-30:
 | - | - | - |
 | `kds-vlek-Genoa-cert_chain.pem` | `https://kdsintf.amd.com/vlek/v1/Genoa/cert_chain` | the chain of the keys AMD loads for a cloud provider (ASVK then ARK) |
 | `kds-vlek-Turin-cert_chain.pem` | `https://kdsintf.amd.com/vlek/v1/Turin/cert_chain` | the same, for Turin; Milan's came with the capture of `../aws-sev-snp/` |
+
+Fetched from the same service on 2026-12-26, and read anew with AMD's bulletins:
+
+| File | URL | What it is |
+| - | - | - |
 | `kds-Milan-crl.der` | `https://kdsintf.amd.com/vcek/v1/Milan/crl` | the certificates AMD has revoked under ARK-Milan: none |
 | `kds-Genoa-crl.der` | `https://kdsintf.amd.com/vcek/v1/Genoa/crl` | under ARK-Genoa: the first intermediate, serial 0x20001, on 2022-10-31 |
 | `kds-Turin-crl.der` | `https://kdsintf.amd.com/vcek/v1/Turin/crl` | under ARK-Turin: none |

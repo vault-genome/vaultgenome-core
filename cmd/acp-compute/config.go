@@ -827,6 +827,12 @@ func validateTEE(t TEEConfig) []error {
 	} else {
 		errs = append(errs, t.Peer.Verifier.validate("")...)
 	}
+	if t.Peer.Verifier.delegated() && (t.Peer.SEVSNP != nil || t.Peer.MinReportedTCB != 0 || len(t.Peer.AcceptableTCBStatuses) > 0) {
+		errs = append(errs, errors.New("tee.peer.sev_snp, min_reported_tcb and acceptable_tcb_statuses are what this daemon's own verifier holds a chip to; with tee.peer.verifier.mode=rats the Verifier appraises the chip under a policy of its own, and nobody would hold it to these: set them there"))
+	}
+	if _, err := t.Peer.SEVSNP.Policy(); err != nil {
+		errs = append(errs, fmt.Errorf("tee.peer.%w", err))
+	}
 	if err := t.Peer.GPUPolicy.validate(); err != nil {
 		errs = append(errs, fmt.Errorf("tee.peer.%w", err))
 	}

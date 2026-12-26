@@ -121,7 +121,7 @@ chain, not silently retried.
 | Senior researcher exfiltrates a checkpoint | Sealed checkpoint can only be unsealed by an enclave whose launch MEASUREMENT matches the lab's pinned identity; researcher leaving without that enclave's signing material has only the ciphertext. Audit log records every unseal attempt. |
 | Disgruntled SRE deletes the audit log | bbolt append-only + Cloud Storage WORM (7-year, generation versioning); single-actor delete fails. Replication to a separate GCP project owned by the lab's GRC team adds the second witness. |
 | Compromised CI pipeline ships a backdoored sagvd binary | Reproducible builds (`make verify-reproducible`); SLSA L3 provenance; cosign keyless signing. Lab's release-acceptance test rebuilds the binary from source and confirms byte equivalence. See [`docs/security/supply_chain.md`](../security/supply_chain.md). |
-| Side-channel against SEV-SNP | Each of AMD's SEV-SNP bulletins held against the chip's report by default ([ADR 0033](../adr/0033-the-attack-record-in-the-policy.md)); a later bulletin held by a floor of the lab's own (`sev_snp.tcb_floor`) until a release knows it; SMT disabled in BIOS for highest-risk runs. |
+| Side-channel against SEV-SNP | Each of AMD's SEV-SNP bulletins held against the chip's report by default ([ADR 0033](../adr/0033-the-attack-record-in-the-policy.md)); a later bulletin held by a floor of the lab's own (`sev_snp.tcb_floor_by_variant`) until a release knows it; SMT disabled in BIOS for highest-risk runs. |
 | AMD KDS unreachable mid-training | VCEK cache; lab pre-populates the cache during quiet hours; cached entries valid for the configured TCB lifetime. See DR runbook scenario 3. |
 
 ## Operational concerns

@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
@@ -100,8 +101,10 @@ var ErrSimulatedEntry = errors.New("a simulated TEE has no hardware isolation, a
 // sentinel also borrow to verify a pinned TEE of the same kind (Anchors).
 // A simulated entry is read only with allowSimulated; without it the file
 // is refused with ErrSimulatedEntry. A field the schema does not know is
-// refused. The errors name the entry and say nothing of who asked: the
-// caller puts its own name before them.
+// refused, and so are one the entry's kind does not read — a policy written
+// down and held by nobody — and a second entry of a kind, which would leave
+// it to the order of the file whose policy holds. The errors name the entry
+// and say nothing of who asked: the caller puts its own name before them.
 func LoadRegistrySpecs(path string, allowSimulated bool) ([]RegistrySpec, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -117,11 +120,16 @@ func LoadRegistrySpecs(path string, allowSimulated bool) ([]RegistrySpec, error)
 		return nil, fmt.Errorf("verifier_registry_path %q: at least one verifier entry required", path)
 	}
 	specs := make([]RegistrySpec, 0, len(file.Verifiers))
+	first := map[Provider]int{}
 	for i, e := range file.Verifiers {
 		provider, err := ParseProvider(e.Provider)
 		if err != nil {
 			return nil, fmt.Errorf("verifier_registry[%d].provider %q invalid: %w", i, e.Provider, err)
 		}
+		if was, second := first[provider]; second {
+			return nil, fmt.Errorf("verifier_registry[%d]: a second entry for %s, beside verifier_registry[%d]: one entry speaks for a kind of TEE", i, provider, was)
+		}
+		first[provider] = i
 		measurementBytes, err := hex.DecodeString(e.ExpectedMeasurementHex)
 		if err != nil {
 			return nil, fmt.Errorf("verifier_registry[%d].expected_measurement_hex: %w", i, err)
@@ -135,9 +143,6 @@ func LoadRegistrySpecs(path string, allowSimulated bool) ([]RegistrySpec, error)
 			return nil, fmt.Errorf("verifier_registry[%d].%w", i, err)
 		}
 		spec := VerifierSpec{Provider: provider, ExpectedMeasurement: measurement}
-		if e.Nitro != nil && provider != ProviderAWSNitro {
-			return nil, fmt.Errorf("verifier_registry[%d].nitro applies to aws-nitro only, not %s", i, provider)
-		}
 		switch provider {
 		case ProviderSimulated:
 			if !allowSimulated {
@@ -165,9 +170,6 @@ func LoadRegistrySpecs(path string, allowSimulated bool) ([]RegistrySpec, error)
 		case ProviderAWSSEVSNP:
 			if e.AMDCertChainPath == "" {
 				return nil, fmt.Errorf("verifier_registry[%d]: aws-sev-snp requires amd_cert_chain_path (the AMD ASVK+ARK chain a VLEK must chain to: acpctl tee fetch-amd-chain --signer vlek)", i)
-			}
-			if e.VCEKCacheDir != "" || e.AMDKDSURL != "" {
-				return nil, fmt.Errorf("verifier_registry[%d]: vcek_cache_dir and amd_kds_url do not apply to aws-sev-snp (no VCEK under a VLEK)", i)
 			}
 			chain, err := os.ReadFile(e.AMDCertChainPath)
 			if err != nil {
@@ -257,9 +259,53 @@ func LoadRegistrySpecs(path string, allowSimulated bool) ([]RegistrySpec, error)
 			// end to end must not be trusted with key releases.
 			return nil, fmt.Errorf("verifier_registry[%d].provider %q: no verifier this build can run end to end (supported: simulated, gcp-sev-snp, gcp-sev-snp-vtpm, gcp-tdx, azure-cgpu, azure-sev-snp, aws-sev-snp, aws-nitro)", i, provider)
 		}
+		if err := e.readBy(provider); err != nil {
+			return nil, fmt.Errorf("verifier_registry[%d].%w", i, err)
+		}
 		specs = append(specs, RegistrySpec{Provider: provider, Spec: spec})
 	}
 	return specs, nil
+}
+
+// readBy names a field of e that an entry of its kind does not read.
+func (e RegistryEntry) readBy(kind Provider) error {
+	vcek := []Provider{ProviderGCPSEVSNP, ProviderGCPSEVSNPVTPM, ProviderAzureSEVSNP, ProviderAzureCGPU}
+	sev := append(slices.Clone(vcek), ProviderAWSSEVSNP)
+	vtpm, gpu, tdx := []Provider{ProviderGCPSEVSNPVTPM}, []Provider{ProviderAzureCGPU}, []Provider{ProviderGCPTDX}
+	for _, f := range []struct {
+		name string
+		set  bool
+		of   []Provider
+	}{
+		{"attestor_pubkey_path", e.AttestorPubKeyPath != "", []Provider{ProviderSimulated}},
+		{"amd_cert_chain_path", e.AMDCertChainPath != "", sev},
+		{"min_reported_tcb", e.MinReportedTCB != 0, sev},
+		{"sev_snp", e.SEVSNP != nil, sev},
+		{"sev_snp.chip_ids", e.SEVSNP != nil && len(e.SEVSNP.ChipIDs) != 0, vcek}, // an EC2 report names no chip
+		{"amd_kds_url", e.AMDKDSURL != "", vcek},                                  // an EC2 report is signed by a VLEK, which travels with it
+		{"vcek_cache_dir", e.VCEKCacheDir != "", vcek},
+		{"csp_ids", len(e.CSPIDs) != 0, []Provider{ProviderAWSSEVSNP}},
+		{"pcs_url", e.PCSURL != "", tdx},
+		{"pcs_cache_dir", e.PCSCacheDir != "", tdx},
+		{"acceptable_tcb_statuses", len(e.AcceptableTCBStatuses) != 0, tdx},
+		{"pcr_digests", len(e.PCRDigests) != 0, []Provider{ProviderGCPSEVSNPVTPM, ProviderAzureSEVSNP, ProviderAzureCGPU}},
+		{"pcr_selection", e.PCRSelection != "", vtpm},
+		{"gce_project_ids", len(e.GCEProjectIDs) != 0, vtpm},
+		{"gce_ek_ak_roots_path", e.GCEEKAKRootsPath != "", vtpm},
+		{"nras_jwks_url", e.NRASJWKSURL != "", gpu},
+		{"nras_cache_dir", e.NRASCacheDir != "", gpu},
+		{"gpu_policy", e.GPUPolicy != nil, gpu},
+		{"nitro", e.Nitro != nil, []Provider{ProviderAWSNitro}},
+	} {
+		if f.set && !slices.Contains(f.of, kind) {
+			kinds := make([]string, len(f.of))
+			for i := range f.of {
+				kinds[i] = string(f.of[i])
+			}
+			return fmt.Errorf("%s applies to %s only, not %s", f.name, strings.Join(kinds, ", "), kind)
+		}
+	}
+	return nil
 }
 
 // LoadAttestorPubKey reads a simulated TEE's attestation key from disk:
@@ -293,19 +339,16 @@ func LoadAttestorPubKey(path string) (crypto.PublicKey, error) {
 }
 
 // Anchors returns, for a kind of TEE, the entry of specs whose anchors
-// verify a report of that kind, and nil for a kind specs has no entry of.
-// Of two entries of one kind the later is taken. Whoever borrows an entry
-// to verify a TEE that a policy pins puts the policy's own measurements in
-// place of the entry's.
+// verify a report of that kind, and nil for a kind specs has no entry of; a
+// file has one entry of a kind at most (LoadRegistrySpecs). Whoever borrows
+// an entry to verify a TEE that a policy pins puts the policy's own
+// measurements in place of the entry's.
 func Anchors(specs []RegistrySpec) func(Provider) *VerifierSpec {
 	return func(kind Provider) *VerifierSpec {
-		var anchor *VerifierSpec
-		for i := range specs {
-			if specs[i].Provider == kind {
-				anchor = &specs[i].Spec
-			}
+		if i := slices.IndexFunc(specs, func(s RegistrySpec) bool { return s.Provider == kind }); i >= 0 {
+			return &specs[i].Spec
 		}
-		return anchor
+		return nil
 	}
 }
 

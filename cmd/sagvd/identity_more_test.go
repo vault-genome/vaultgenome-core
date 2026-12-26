@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee/ratstest"
 )
 
 // identity refuses before it prints: a config that does not validate, key
@@ -68,6 +69,28 @@ func TestIdentity_RefusalsAndPolicy(t *testing.T) {
 	require.Nil(t, id.TDX)
 	require.Nil(t, id.VTPM)
 	require.Empty(t, id.KeyEscrowTag)
+
+	// Of a SEV-SNP peer it prints what this daemon holds the chip to, and
+	// nothing where an outside Verifier holds it to a policy of its own.
+	sev := gate
+	sev.TEE.Peer = PeerTEEConfig{Provider: "gcp-sev-snp", MeasurementPath: filepath.Join(f.dir, "m48"), AMDCertChainPath: filepath.Join(f.dir, "chain.pem"),
+		SEVSNP: &tee.SEVSNPPolicyConfig{TCBFloorByVariant: map[string]tee.SEVTCBFloor{"Genoa": {Microcode: 0x5C}}}}
+	require.NoError(t, os.WriteFile(sev.TEE.Peer.MeasurementPath, bytes.Repeat([]byte{2}, 48), 0o600))
+	require.NoError(t, os.WriteFile(sev.TEE.Peer.AMDCertChainPath, genuineAMDChain(t, "Genoa"), 0o600))
+	printed := func(name string, cfg Config) string {
+		var out bytes.Buffer
+		require.NoError(t, runIdentityCmd([]string{"-config", writeCfg(name, cfg)}, &out))
+		return out.String()
+	}
+	require.Contains(t, printed("sev.json", sev), `"operator_floor_by_variant"`)
+	double := &ratstest.Server{}
+	ear := filepath.Join(f.dir, "ear.jwk")
+	require.NoError(t, os.WriteFile(ear, double.PublicJWK(), 0o600))
+	rats := sev
+	rats.TEE.Peer.SEVSNP = nil
+	require.Contains(t, printed("builtin.json", rats), `"sev_snp_policy"`)
+	rats.TEE.Peer.Verifier = &PeerVerifierConfig{Mode: "rats", URL: "https://verifier.bank.example", EARPublicKeyPath: ear}
+	require.NotContains(t, printed("rats.json", rats), `"sev_snp_policy"`)
 }
 
 // What a TDX measurement is made of is printed with it: the MRTD and the

@@ -223,7 +223,7 @@ func (p Pin) Verifier(cacheDir string) (tee.Provider, tee.Verifier, error) {
 	}
 	snp, err := p.SEVSNP.Policy()
 	if err != nil {
-		return "", nil, fmt.Errorf("console: the pin's sev_snp: %w", err)
+		return "", nil, fmt.Errorf("console: the pin's %w", err)
 	}
 	digests := make([][]byte, 0, len(p.PCRDigests))
 	for _, h := range p.PCRDigests {

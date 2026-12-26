@@ -320,10 +320,10 @@ func TestProvision_NamesTheBulletinsAPeerIsAcceptedWithout(t *testing.T) {
 	// A name the table does not know, and a peer no bulletin of AMD's speaks
 	// of, are refused before anything is written.
 	for want, args := range map[string][]string{
-		`--accept-without: structural[field_value_invalid]: sev_snp.accept_without[1]: "AMD-SB-1" is no bulletin of the table read`: append([]string{"--accept-without", "AMD-SB-3059,AMD-SB-1"}, host...),
-		`sev_snp.accept_without[1]: "" is no bulletin`:                               append([]string{"--accept-without", "AMD-SB-3059,"}, host...),
-		`--accept-without names bulletins on AMD's chips, and the peer is gcp-tdx`:   {"--accept-without", "AMD-SB-3059", "--bin-dir", binDir, "--provider", "gcp-tdx"},
-		`--accept-without names bulletins on AMD's chips, and the peer is simulated`: {"--accept-without", "AMD-SB-3059", "--bin-dir", binDir, "--provider", "simulated", "--insecure-simulation"},
+		`--accept-without: sev_snp.accept_without[1]: "AMD-SB-1" is no bulletin of the table read`: append([]string{"--accept-without", "AMD-SB-3059,AMD-SB-1"}, host...),
+		`sev_snp.accept_without[1]: "" is no bulletin`:                                             append([]string{"--accept-without", "AMD-SB-3059,"}, host...),
+		`--accept-without names bulletins on AMD's chips, and the peer is gcp-tdx`:                 {"--accept-without", "AMD-SB-3059", "--bin-dir", binDir, "--provider", "gcp-tdx"},
+		`--accept-without names bulletins on AMD's chips, and the peer is simulated`:               {"--accept-without", "AMD-SB-3059", "--bin-dir", binDir, "--provider", "simulated", "--insecure-simulation"},
 	} {
 		out := filepath.Join(t.TempDir(), "refused")
 		var stdout, stderr bytes.Buffer

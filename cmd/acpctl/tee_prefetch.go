@@ -25,6 +25,7 @@ package main
 // portable and never trusted on its own.
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -51,17 +52,17 @@ type teeConfigFile struct {
 		AKHandle      string `json:"ak_handle"`
 		VTPMQuotePCRs string `json:"vtpm_quote_pcrs"`
 		Peer          struct {
-			Provider              string                  `json:"provider"`
-			AMDCertChainPath      string                  `json:"amd_cert_chain_path"`
-			AMDKDSURL             string                  `json:"amd_kds_url"`
-			VCEKCacheDir          string                  `json:"vcek_cache_dir"`
-			MinReportedTCB        uint64                  `json:"min_reported_tcb"`
-			SEVSNP                *tee.SEVSNPPolicyConfig `json:"sev_snp"`
-			PCSURL                string                  `json:"pcs_url"`
-			PCSCacheDir           string                  `json:"pcs_cache_dir"`
-			AcceptableTCBStatuses []string                `json:"acceptable_tcb_statuses"`
-			NRASCacheDir          string                  `json:"nras_cache_dir"`
-			RIMCacheDir           string                  `json:"rim_cache_dir"`
+			Provider              string          `json:"provider"`
+			AMDCertChainPath      string          `json:"amd_cert_chain_path"`
+			AMDKDSURL             string          `json:"amd_kds_url"`
+			VCEKCacheDir          string          `json:"vcek_cache_dir"`
+			MinReportedTCB        uint64          `json:"min_reported_tcb"`
+			SEVSNP                json.RawMessage `json:"sev_snp"` // read by sevSNPPolicy
+			PCSURL                string          `json:"pcs_url"`
+			PCSCacheDir           string          `json:"pcs_cache_dir"`
+			AcceptableTCBStatuses []string        `json:"acceptable_tcb_statuses"`
+			NRASCacheDir          string          `json:"nras_cache_dir"`
+			RIMCacheDir           string          `json:"rim_cache_dir"`
 		} `json:"peer"`
 	} `json:"tee"`
 }
@@ -76,6 +77,21 @@ func loadTEEConfigFile(path string) (teeConfigFile, error) {
 		return cfg, fmt.Errorf("%s: %w", path, err)
 	}
 	return cfg, nil
+}
+
+// sevSNPPolicy is tee.peer.sev_snp as the daemon reads it: a field it does
+// not know is refused, where one passed over would hold this host to the
+// default in its place.
+func (c teeConfigFile) sevSNPPolicy() (tee.SEVSNPPolicy, error) {
+	var policy *tee.SEVSNPPolicyConfig
+	if raw := c.TEE.Peer.SEVSNP; len(raw) != 0 {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&policy); err != nil {
+			return tee.SEVSNPPolicy{}, fmt.Errorf("sev_snp: %w", err)
+		}
+	}
+	return policy.Policy()
 }
 
 func (c teeConfigFile) cacheDirs() tee.CacheDirs {
@@ -231,9 +247,9 @@ func prefetchSpec(cfg teeConfigFile, family tee.Provider) (tee.VerifierSpec, err
 		if err != nil {
 			return spec, fmt.Errorf("read tee.peer.amd_cert_chain_path (%q): %w — `acpctl tee fetch-amd-chain --product milan,genoa --out %s` writes it, with the product lines its peer's chip may be of (milan, genoa, turin), while a route to AMD KDS exists", p.AMDCertChainPath, err, p.AMDCertChainPath)
 		}
-		policy, err := p.SEVSNP.Policy()
+		policy, err := cfg.sevSNPPolicy()
 		if err != nil {
-			return spec, fmt.Errorf("tee.peer: %w", err)
+			return spec, fmt.Errorf("tee.peer.%w", err)
 		}
 		policy.ChipIDs = nil
 		if family == tee.ProviderGCPSEVSNP {

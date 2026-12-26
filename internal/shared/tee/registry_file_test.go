@@ -12,6 +12,7 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -121,7 +122,11 @@ func TestLoadRegistrySpecs_Refusals(t *testing.T) {
 		"a field the schema does not know":       {sev + `,"mystery_field":1`, "mystery_field"},
 		"SEV-SNP without its chain":              {sev, "gcp-sev-snp requires amd_cert_chain_path"},
 		"a chain that is not there":              {sev + `,"amd_cert_chain_path":"` + filepath.Join(dir, "absent.pem") + `"`, "verifier_registry[0].amd_cert_chain_path"},
-		"a VLEK chain with a VCEK cache":         {`"provider":"aws-sev-snp","expected_measurement_hex":"` + m48 + `","amd_cert_chain_path":"` + chain + `","vcek_cache_dir":"` + dir + `"`, "do not apply to aws-sev-snp"},
+		"a VLEK chain with a VCEK cache":         {`"provider":"aws-sev-snp","expected_measurement_hex":"` + m48 + `","amd_cert_chain_path":"` + chain + `","vcek_cache_dir":"` + dir + `"`, "verifier_registry[0].vcek_cache_dir applies to gcp-sev-snp, gcp-sev-snp-vtpm, azure-sev-snp, azure-cgpu only, not aws-sev-snp"},
+		"a chip pinned where none is named":      {`"provider":"aws-sev-snp","expected_measurement_hex":"` + m48 + `","amd_cert_chain_path":"` + chain + `","sev_snp":{"chip_ids":["` + strings.Repeat("11", 64) + `"]}`, "verifier_registry[0].sev_snp.chip_ids applies to "},
+		"a chip's policy on another kind":        {`"provider":"gcp-tdx","expected_measurement_hex":"` + m48 + `","sev_snp":{"require_smt_disallowed":true}`, "verifier_registry[0].sev_snp applies to gcp-sev-snp, gcp-sev-snp-vtpm, azure-sev-snp, azure-cgpu, aws-sev-snp only, not gcp-tdx"},
+		"a floor that names nothing":             {sev + `,"amd_cert_chain_path":"` + chain + `","sev_snp":{"tcb_floor":{}}`, "verifier_registry[0].sev_snp.tcb_floor names no component"},
+		"a second entry of a kind":               {sev + `,"amd_cert_chain_path":"` + chain + `"},{"provider":"gcp-tdx","expected_measurement_hex":"` + m48 + `"},{` + sev + `,"amd_cert_chain_path":"` + chain + `","sev_snp":{"require_smt_disallowed":true}`, "verifier_registry[2]: a second entry for gcp-sev-snp, beside verifier_registry[0]"},
 		"Azure SEV-SNP without its boots":        {`"provider":"azure-sev-snp","expected_measurement_hex":"` + m48 + `","amd_cert_chain_path":"` + chain + `"`, "azure-sev-snp requires pcr_digests"},
 		"a boot that is no digest":               {`"provider":"azure-sev-snp","expected_measurement_hex":"` + m48 + `","amd_cert_chain_path":"` + chain + `","pcr_digests":["abcd"]`, "is not a 32-byte hex digest"},
 		"a Nitro section on another kind":        {`"provider":"gcp-tdx","expected_measurement_hex":"` + m48 + `","nitro":{}`, "nitro applies to aws-nitro only"},
@@ -144,16 +149,76 @@ func TestLoadRegistrySpecs_Refusals(t *testing.T) {
 	require.ErrorContains(t, err, "at least one verifier entry required")
 }
 
-// Anchors gives the entry of a kind, the later of two, and none for a
-// kind the registry has no entry of.
+// Every field of an entry is read by some kinds and not by others, and one
+// its own kind does not read is refused by its name. The table is held
+// against the entry's own fields: a field added to the entry and not to it
+// fails here.
+func TestRegistryEntry_AFieldItsKindDoesNotReadIsRefused(t *testing.T) {
+	kinds := []Provider{ProviderSimulated, ProviderGCPSEVSNP, ProviderGCPSEVSNPVTPM, ProviderAWSSEVSNP, ProviderAzureSEVSNP, ProviderAzureCGPU, ProviderGCPTDX, ProviderAWSNitro}
+	readers := map[string]string{ // by field, the kinds that read it, in that order
+		"attestor_pubkey_path":    "simulated",
+		"amd_cert_chain_path":     "gcp-sev-snp gcp-sev-snp-vtpm aws-sev-snp azure-sev-snp azure-cgpu",
+		"min_reported_tcb":        "gcp-sev-snp gcp-sev-snp-vtpm aws-sev-snp azure-sev-snp azure-cgpu",
+		"sev_snp":                 "gcp-sev-snp gcp-sev-snp-vtpm aws-sev-snp azure-sev-snp azure-cgpu",
+		"amd_kds_url":             "gcp-sev-snp gcp-sev-snp-vtpm azure-sev-snp azure-cgpu",
+		"vcek_cache_dir":          "gcp-sev-snp gcp-sev-snp-vtpm azure-sev-snp azure-cgpu",
+		"csp_ids":                 "aws-sev-snp",
+		"pcs_url":                 "gcp-tdx",
+		"pcs_cache_dir":           "gcp-tdx",
+		"acceptable_tcb_statuses": "gcp-tdx",
+		"nras_jwks_url":           "azure-cgpu",
+		"nras_cache_dir":          "azure-cgpu",
+		"gpu_policy":              "azure-cgpu",
+		"pcr_digests":             "gcp-sev-snp-vtpm azure-sev-snp azure-cgpu",
+		"pcr_selection":           "gcp-sev-snp-vtpm",
+		"gce_project_ids":         "gcp-sev-snp-vtpm",
+		"gce_ek_ak_roots_path":    "gcp-sev-snp-vtpm",
+		"nitro":                   "aws-nitro",
+	}
+	fields := reflect.TypeFor[RegistryEntry]()
+	for i := range fields.NumField() {
+		name, _, _ := strings.Cut(fields.Field(i).Tag.Get("json"), ",")
+		if name == "provider" || name == "expected_measurement_hex" {
+			continue
+		}
+		var entry RegistryEntry
+		switch set := reflect.ValueOf(&entry).Elem().Field(i); set.Kind() {
+		case reflect.String:
+			set.SetString("set")
+		case reflect.Uint64:
+			set.SetUint(1)
+		case reflect.Slice:
+			set.Set(reflect.MakeSlice(set.Type(), 1, 1))
+		case reflect.Pointer:
+			set.Set(reflect.New(set.Type().Elem()))
+		default:
+			t.Fatalf("%s is a %s: say here how it is set", name, set.Kind())
+		}
+		var by []string
+		for _, kind := range kinds {
+			if err := entry.readBy(kind); err == nil {
+				by = append(by, string(kind))
+			} else {
+				require.ErrorContains(t, err, name+" applies to ")
+				require.ErrorContains(t, err, " only, not "+string(kind))
+			}
+		}
+		require.Contains(t, readers, name)
+		require.Equal(t, readers[name], strings.Join(by, " "), name)
+		delete(readers, name)
+	}
+	require.Empty(t, readers, "fields the entry has no more")
+}
+
+// Anchors gives the entry of a kind, and none for a kind the registry has no
+// entry of.
 func TestAnchors(t *testing.T) {
 	specs := []RegistrySpec{
-		{Provider: ProviderGCPSEVSNP, Spec: VerifierSpec{Provider: ProviderGCPSEVSNP, GCPSEV: GCPSEVVerifierConfig{VCEKCacheDir: "first"}}},
+		{Provider: ProviderGCPSEVSNP, Spec: VerifierSpec{Provider: ProviderGCPSEVSNP, GCPSEV: GCPSEVVerifierConfig{VCEKCacheDir: "vcek"}}},
 		{Provider: ProviderGCPTDX, Spec: VerifierSpec{Provider: ProviderGCPTDX}},
-		{Provider: ProviderGCPSEVSNP, Spec: VerifierSpec{Provider: ProviderGCPSEVSNP, GCPSEV: GCPSEVVerifierConfig{VCEKCacheDir: "second"}}},
 	}
 	anchor := Anchors(specs)
-	require.Equal(t, "second", anchor(ProviderGCPSEVSNP).GCPSEV.VCEKCacheDir)
+	require.Equal(t, "vcek", anchor(ProviderGCPSEVSNP).GCPSEV.VCEKCacheDir)
 	require.Equal(t, ProviderGCPTDX, anchor(ProviderGCPTDX).Provider)
 	require.Nil(t, anchor(ProviderAWSSEVSNP))
 	require.Nil(t, Anchors(nil)(ProviderGCPSEVSNP))

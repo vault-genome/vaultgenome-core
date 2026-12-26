@@ -3,6 +3,11 @@
 
 package tee
 
+import (
+	"fmt"
+	"strings"
+)
+
 // AttestationDetail is what a verifier can say about verified Evidence
 // beyond the Measurement: the platform the evidence named and, for a
 // confidential GPU host, the GPUs NVIDIA's tokens vouched for and this
@@ -60,6 +65,49 @@ type VerifierResult struct {
 	VerifierBuild     string `json:"verifier_build,omitempty"`
 	// IssuedAt is the EAR's iat.
 	IssuedAt int64 `json:"issued_at"`
+}
+
+// PeerLogFields says, on the line a daemon logs when a session opens, what
+// the verifier saw beyond the measurement: the platform; of a SEV-SNP chip
+// the TCB it reported, the bulletins whose fix its report does not show and
+// the ones the policy accepted it without; each GPU with who vouched for it,
+// and whether this verifier's own evaluations were complete. The whole goes
+// on the vault's audit log (TRUST_EVALUATED); a worker keeps none, and this
+// line is what it has. Nothing for a verifier with nothing more to say.
+func (d *AttestationDetail) PeerLogFields() []any {
+	if d == nil {
+		return nil
+	}
+	fields := []any{"peer_provider", string(d.Provider)}
+	if d.Product != "" {
+		fields = append(fields, "peer_product", d.Product)
+	}
+	if s := d.SEVSNP; s != nil {
+		fields = append(fields, "peer_tcb", s.TCB.Reported.String(), "peer_tcb_floor", s.FloorSource)
+		if b := s.Bulletins; b != nil {
+			fields = append(fields, "peer_fixes_not_shown", strings.Join(b.NotShown, " "), "peer_accepted_without", strings.Join(b.AcceptedWithout, " "))
+		}
+	}
+	if d.PCRSelection != "" {
+		fields = append(fields, "peer_pcrs", d.PCRSelection)
+	}
+	if len(d.GPUs) > 0 {
+		gpus := make([]string, 0, len(d.GPUs))
+		for _, g := range d.GPUs {
+			gpus = append(gpus, fmt.Sprintf("%s %s driver %s vbios %s (%s)", g.Key, g.HWModel, g.DriverVersion, g.VBIOSVersion, g.Issuer))
+		}
+		fields = append(fields, "peer_gpus", strings.Join(gpus, "; "))
+	}
+	if len(d.Evaluations) > 0 {
+		complete := 0
+		for _, e := range d.Evaluations {
+			if e.Complete() {
+				complete++
+			}
+		}
+		fields = append(fields, "peer_gpu_evaluations", fmt.Sprintf("%d/%d complete", complete, len(d.Evaluations)))
+	}
+	return fields
 }
 
 // DetailedVerifier is a Verifier that can also say what it verified.

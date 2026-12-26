@@ -393,7 +393,7 @@ func (d *Daemon) serveOne(parent context.Context, raw net.Conn) {
 				"peer_evidence_bytes", state.PeerEvidenceBytes,
 				"handshake_ms", state.ReadyAt.Sub(handshakeStart).Milliseconds(),
 				"ready_at", state.ReadyAt.Format(time.RFC3339Nano),
-			}, peerDetailLogFields(state.PeerDetail)...)...)
+			}, state.PeerDetail.PeerLogFields()...)...)
 		},
 		OnIntegrityFailure: func(ihErr error) {
 			tamper.Store(true)

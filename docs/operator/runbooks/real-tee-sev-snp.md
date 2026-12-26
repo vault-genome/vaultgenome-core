@@ -171,13 +171,18 @@ mitigation vector, current and at launch; `ALIAS_CHECK_COMPLETE` and `ECC_EN`
 of the platform. It also refuses a guest policy with a migration agent. A
 refusal names every bulletin the report shows no fix for. `accept_without`
 names the bulletins a chip is accepted without; every other one still holds.
-`tcb_floor` puts a version of your own in the place of the bulletins' for each
-component it names (one below theirs needs `accept_below_bulletin: true`). The
-records say both. `chip_ids` names the only chips the destination may be;
+`tcb_floor_by_variant` puts a version of your own in the place of the
+bulletins' for the chips of one variant and each component it names:
+`{"Genoa": {"microcode": 92}}`. `tcb_floor` does it for every chip at once, and
+AMD counts the versions of each line apart, so it is for a destination whose
+chips are all of one line. Either needs `accept_below_bulletin: true` where it
+is below theirs. The records say which floor a chip was held to and what it was
+accepted without. `chip_ids` names the only chips the destination may be;
 `require_smt_disallowed`, `require_iommu_write_safe` and
 `require_page_swap_disable` add the predicates their names say. A chip the
 table does not name (a stepping AMD has not printed a floor for) is refused
-until `tcb_floor` names one.
+unless `tcb_floor` names both its `snp` and its `microcode`; a report older than
+version 3 names no chip at all, and is always refused.
 
 `vcek_cache_dir` keeps every VCEK fetched from AMD KDS (`<chip id>-<tcb>.der`),
 checked against the pinned chain on every use like a fresh one. A host that
