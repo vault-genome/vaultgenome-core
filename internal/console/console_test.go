@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +22,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/test/heldtest"
 )
 
 // The binding separates every input: another challenge, another listener or
@@ -152,26 +155,47 @@ func TestPinVerifierRefusesWhatItCannotCheck(t *testing.T) {
 	require.ErrorContains(t, err, "pcr_digests")
 }
 
-// Every family a pass can name builds its verifier from the pin, or refuses it
-// for what is wrong with it; none falls through to another family's.
-func TestPinVerifierForEachFamily(t *testing.T) {
+// What the pin of a pass says of the server's chip is held by the verifier the
+// person's console builds, or the pin is refused: for every setting, and every
+// kind a console verifies.
+func TestPin_EverySettingIsHeldOrRefused(t *testing.T) {
+	heldtest.Reader{
+		Section: Pin{},
+		Kinds: []tee.Provider{tee.ProviderSimulated, tee.ProviderGCPSEVSNP, tee.ProviderGCPSEVSNPVTPM, tee.ProviderAWSSEVSNP,
+			tee.ProviderAzureSEVSNP, tee.ProviderGCPTDX},
+		Names: map[string]string{"measurement_path": "measurement_hex", "public_key_path": "attestor_public_key_hex",
+			"amd_cert_chain_path": "amd_cert_chain_pem", "gce_ek_ak_roots_path": "gce_ek_ak_roots_pem"},
+		// The caches are the console's own (Verifier's cacheDir), and it
+		// verifies neither a confidential GPU nor a Nitro Enclave.
+		Without: []string{"vcek_cache_dir", "pcs_cache_dir", "nras_jwks_url", "nras_cache_dir", "gpu_policy", "nitro"},
+		Says:    "console: the pin's ",
+		Build: func(_ *testing.T, pin []byte) (tee.Verifier, error) {
+			var p Pin
+			if err := json.Unmarshal(pin, &p); err != nil {
+				return nil, err
+			}
+			_, v, err := p.Verifier("")
+			return v, err
+		},
+	}.Hold(t)
+}
+
+// What a vendor serves is kept where the console says.
+func TestPinVerifier_KeepsWhatAVendorServesWhereItIsTold(t *testing.T) {
 	m := hex.EncodeToString(bytes.Repeat([]byte{0xab}, 48))
-	digest := hex.EncodeToString(bytes.Repeat([]byte{1}, 32))
-	for _, p := range []Pin{
-		{Provider: string(tee.ProviderGCPSEVSNP), MeasurementHex: m},
-		{Provider: string(tee.ProviderAWSSEVSNP), MeasurementHex: m},
-		{Provider: string(tee.ProviderGCPSEVSNPVTPM), MeasurementHex: m, PCRDigests: []string{digest}},
-		{Provider: string(tee.ProviderGCPTDX), MeasurementHex: m},
-		{Provider: string(tee.ProviderAzureSEVSNP), MeasurementHex: m, PCRDigests: []string{digest}},
-	} {
-		_, _, err := p.Verifier(t.TempDir())
-		if err != nil {
-			require.ErrorContains(t, err, "build the verifier", p.Provider)
-		}
-	}
-	_, v, err := Pin{Provider: string(tee.ProviderSimulated), MeasurementHex: hex.EncodeToString(bytes.Repeat([]byte{1}, 32)), AttestorPublicKeyHex: hex.EncodeToString(bytes.Repeat([]byte{2}, 32))}.Verifier("")
+	chain, err := os.ReadFile("../shared/tee/testdata/amd/kds-Genoa-cert_chain.pem")
 	require.NoError(t, err)
-	require.NotNil(t, v)
+	for _, p := range []Pin{
+		{Provider: string(tee.ProviderGCPSEVSNP), MeasurementHex: m, AMDCertChainPEM: string(chain)},
+		{Provider: string(tee.ProviderGCPSEVSNPVTPM), MeasurementHex: m, AMDCertChainPEM: string(chain), PCRDigests: []string{m[:64]}},
+		{Provider: string(tee.ProviderAzureSEVSNP), MeasurementHex: m, AMDCertChainPEM: string(chain), PCRDigests: []string{m[:64]}},
+		{Provider: string(tee.ProviderGCPTDX), MeasurementHex: m},
+	} {
+		dir := t.TempDir()
+		_, v, err := p.Verifier(dir)
+		require.NoError(t, err, p.Provider)
+		require.True(t, slices.ContainsFunc(heldtest.Places(v, dir), func(at string) bool { return strings.HasSuffix(at, ".cache.dir") }), p.Provider)
+	}
 	_, _, err = Pin{Provider: string(tee.ProviderSimulated), MeasurementHex: "00", AttestorPublicKeyHex: "00"}.Verifier("")
 	require.ErrorContains(t, err, "attestor key")
 }

@@ -37,6 +37,12 @@ acpctl console invite --sagvd-config /etc/vaultgenome/sagvd.json --worker-config
   --address 203.0.113.10:9444 --label "Production, Ohio" --name "Anna Kovalenko" --role owner --out anna.vgpass
 ```
 
+The pass holds the server to what `tee.peer` of the worker's configuration says
+of it. The command makes none where a person's console could not hold it to
+that — a setting the authority's kind of TEE does not read, a file that is no
+chain of AMD's, a Verifier outside that appraises it
+([delegated-verifier](runbooks/delegated-verifier.md)) — and says which.
+
 Send `anna.vgpass` to that person. It works once, for three days unless `--valid`
 says otherwise. Whoever opens it first is the one the server admits, so if Anna
 finds it used, tell her to say so at once. The first `owner` holds the emergency

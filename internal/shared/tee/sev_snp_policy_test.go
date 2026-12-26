@@ -157,7 +157,7 @@ func TestSEVSNPPolicy_TCBFloorRefusals(t *testing.T) {
 		pol, err := (&SEVSNPPolicyConfig{TCBFloor: &SEVTCBFloor{SNP: 0x20}}).Policy()
 		require.NoError(t, err)
 		_, err = checkSEVSNPPolicy(parseRaw(t, milanAtFloor().bytes()), pol, "sev-snp")
-		denied(t, err, "snp 0x1f below 0x20 (tee.peer.sev_snp.tcb_floor)")
+		denied(t, err, "snp 0x1f below 0x20 (sev_snp.tcb_floor)")
 	})
 	t.Run("what the operator's floor leaves out stays with the bulletins", func(t *testing.T) {
 		pol, err := (&SEVSNPPolicyConfig{TCBFloor: &SEVTCBFloor{BootLoader: 0x04, SNP: 0x1F}}).Policy()
@@ -165,14 +165,14 @@ func TestSEVSNPPolicy_TCBFloorRefusals(t *testing.T) {
 		d, err := checkSEVSNPPolicy(parseRaw(t, milanAtFloor().bytes()), pol, "sev-snp")
 		require.NoError(t, err)
 		require.Equal(t, SEVTCBFloor{BootLoader: 0x04, SNP: 0x1F, Microcode: 0xE1}, d.Floor)
-		require.Equal(t, "tee.peer.sev_snp.tcb_floor; AMD bulletins read "+sevBulletinsReadOn+" for Milan: microcode 0xe1 AMD-SB-3061", d.FloorSource)
+		require.Equal(t, "sev_snp.tcb_floor: bootloader 0x4 snp 0x1f; AMD bulletins read "+sevBulletinsReadOn+" for Milan: microcode 0xe1 AMD-SB-3061", d.FloorSource)
 		r := milanAtFloor()
 		r.tcb = milanGenoaTCB(0x04, 0x00, 0x1F, 0xDE)
 		_, err = checkSEVSNPPolicy(parseRaw(t, r.bytes()), pol, "sev-snp")
 		denied(t, err, "microcode 0xde below 0xe1 (AMD bulletins read")
 		r.tcb = milanGenoaTCB(0x03, 0x00, 0x1F, 0xE1)
 		_, err = checkSEVSNPPolicy(parseRaw(t, r.bytes()), pol, "sev-snp")
-		denied(t, err, "bootloader 0x3 below 0x4 (tee.peer.sev_snp.tcb_floor)")
+		denied(t, err, "bootloader 0x3 below 0x4 (sev_snp.tcb_floor)")
 	})
 	t.Run("the operator's floor below the bulletins' is refused at configuration unless accepted on the record", func(t *testing.T) {
 		for _, below := range []SEVTCBFloor{{BootLoader: 0x02}, {SNP: 0x10}, {SNP: 0x1E}, {Microcode: 0xE0}, {SNP: 0x1F, Microcode: 0xDE}} {
@@ -187,7 +187,7 @@ func TestSEVSNPPolicy_TCBFloorRefusals(t *testing.T) {
 		d, err := checkSEVSNPPolicy(parseRaw(t, r.bytes()), pol, "sev-snp")
 		require.NoError(t, err)
 		require.Equal(t, uint8(0x10), d.Floor.SNP)
-		require.True(t, strings.HasPrefix(d.FloorSource, "tee.peer.sev_snp.tcb_floor; "), d.FloorSource)
+		require.True(t, strings.HasPrefix(d.FloorSource, "sev_snp.tcb_floor: snp 0x10; "), d.FloorSource)
 		r.tcb = milanGenoaTCB(0x04, 0x00, 0x12, 0xE0)
 		_, err = checkSEVSNPPolicy(parseRaw(t, r.bytes()), pol, "sev-snp")
 		denied(t, err, "microcode 0xe0 below 0xe1")
@@ -197,7 +197,22 @@ func TestSEVSNPPolicy_TCBFloorRefusals(t *testing.T) {
 		at := SEVSNPPolicy{AlsoAbove: &SEVTCBFloor{BootLoader: 0x04, SNP: 0x1F, Microcode: 0xE1}}
 		d, err := checkSEVSNPPolicy(parseRaw(t, milanAtFloor().bytes()), at, "sev-snp")
 		require.NoError(t, err)
-		require.Equal(t, SEVTCBFloor{BootLoader: 0x03, SNP: 0x1F, Microcode: 0xE1}, d.Floor, "the floor on the record is still the bulletins'")
+		// The record has the whole floor the machine was held to, and says what
+		// of it is the pin's: the boot loader alone, for on the rest it asks
+		// for no more than the bulletins do.
+		const bulletins = "AMD bulletins read " + sevBulletinsReadOn + " for Milan: bootloader 0x3 AMD-SB-3002; snp 0x1f AMD-SB-3059; microcode 0xe1 AMD-SB-3061"
+		require.Equal(t, SEVTCBFloor{BootLoader: 0x04, SNP: 0x1F, Microcode: 0xE1}, d.Floor)
+		require.Equal(t, "pinned for this machine: bootloader 0x4; "+bulletins, d.FloorSource)
+		// A pin that raises nothing changes nothing on the record.
+		d, err = checkSEVSNPPolicy(parseRaw(t, milanAtFloor().bytes()), SEVSNPPolicy{AlsoAbove: &SEVTCBFloor{BootLoader: 0x03, SNP: 0x1E}}, "sev-snp")
+		require.NoError(t, err)
+		require.Equal(t, SEVTCBFloor{BootLoader: 0x03, SNP: 0x1F, Microcode: 0xE1}, d.Floor)
+		require.Equal(t, bulletins, d.FloorSource)
+		// And a refusal has it too: what the machine was to be at, and is not.
+		d, err = checkSEVSNPPolicy(parseRaw(t, milanAtFloor().bytes()), SEVSNPPolicy{AlsoAbove: &SEVTCBFloor{TEE: 0x01, Microcode: 0xE2}}, "sev-snp")
+		denied(t, err, "TCB floor pinned for this machine: reported TCB")
+		require.Equal(t, SEVTCBFloor{BootLoader: 0x03, TEE: 0x01, SNP: 0x1F, Microcode: 0xE2}, d.Floor)
+		require.Equal(t, "pinned for this machine: tee 0x1 microcode 0xe2; "+bulletins, d.FloorSource)
 		for name, above := range map[string]SEVTCBFloor{
 			"boot loader": {BootLoader: 0x05},
 			"snp":         {SNP: 0x20},
@@ -221,7 +236,7 @@ func TestSEVSNPPolicy_TCBFloorRefusals(t *testing.T) {
 		pol.AlsoAbove = &SEVTCBFloor{BootLoader: 0x04}
 		d, err = checkSEVSNPPolicy(parseRaw(t, milanAtFloor().bytes()), pol, "sev-snp")
 		require.NoError(t, err)
-		require.Equal(t, "tee.peer.sev_snp.tcb_floor; AMD bulletins read "+sevBulletinsReadOn+" for Milan: bootloader 0x3 AMD-SB-3002", d.FloorSource, "the operator's own floor names both components the bulletins do")
+		require.Equal(t, "pinned for this machine: bootloader 0x4; sev_snp.tcb_floor: snp 0x1f microcode 0xe1; AMD bulletins read "+sevBulletinsReadOn+" for Milan: bootloader 0x3 AMD-SB-3002", d.FloorSource, "the pin, the operator's own on the two components it names, and the bulletins' on the third")
 		// The launch TCB is held to it as the reported one is.
 		r = milanAtFloor()
 		r.launchTCB = milanGenoaTCB(0x03, 0x00, 0x1F, 0xE1)
@@ -246,18 +261,18 @@ func TestSEVSNPPolicy_TCBFloorRefusals(t *testing.T) {
 			"both, for a neighbour": byVariant,
 		} {
 			d, err := checkSEVSNPPolicy(parseRaw(t, r.bytes()), pol, "sev-snp")
-			denied(t, err, "no TCB floor is on record", "model 0x12", "only under a tee.peer.sev_snp.tcb_floor that names its snp and its microcode")
+			denied(t, err, "no TCB floor is on record", "model 0x12", "only under a sev_snp.tcb_floor that names its snp and its microcode")
 			require.Nil(t, d.Bulletins, name)
 		}
 		pol, err := (&SEVSNPPolicyConfig{TCBFloor: &SEVTCBFloor{SNP: 0x1F, Microcode: 0xE1}}).Policy()
 		require.NoError(t, err)
 		d, err := checkSEVSNPPolicy(parseRaw(t, r.bytes()), pol, "sev-snp")
 		require.NoError(t, err)
-		require.Equal(t, "tee.peer.sev_snp.tcb_floor", d.FloorSource)
+		require.Equal(t, "sev_snp.tcb_floor: snp 0x1f microcode 0xe1", d.FloorSource)
 		require.Nil(t, d.Bulletins, "no bulletin names the chip, so none is said to be shown or not")
 		r.tcb = milanGenoaTCB(0x04, 0x00, 0x1E, 0xE1)
 		_, err = checkSEVSNPPolicy(parseRaw(t, r.bytes()), pol, "sev-snp")
-		denied(t, err, "snp 0x1e below 0x1f (tee.peer.sev_snp.tcb_floor)")
+		denied(t, err, "snp 0x1e below 0x1f (sev_snp.tcb_floor)")
 	})
 	t.Run("a report that does not name its chip is refused, whatever the policy", func(t *testing.T) {
 		// A report of version 2 has no CPUID: the bytes are reserved, and zero.
@@ -302,15 +317,15 @@ func TestSEVSNPPolicy_TCBFloorRefusals(t *testing.T) {
 		denied(t, err, all+" (sev_snp.accept_without")
 		require.Equal(t, all, "the report shows no fix for "+strings.Join(byDefault.Bulletins.NotShown, ", "))
 		for own, at := range map[string]string{
-			`{"tcb_floor":{"snp":32}}`:                               "snp 0x16 below 0x20 (tee.peer.sev_snp.tcb_floor)",
-			`{"tcb_floor":{"snp":31}}`:                               "snp 0x16 below 0x1f (tee.peer.sev_snp.tcb_floor)",
-			`{"tcb_floor_by_variant":{"Milan":{"snp":31}}}`:          "snp 0x16 below 0x1f (tee.peer.sev_snp.tcb_floor_by_variant)",
-			`{"tcb_floor":{"snp":31,"microcode":225}}`:               "snp 0x16 below 0x1f (tee.peer.sev_snp.tcb_floor)",
+			`{"tcb_floor":{"snp":32}}`:                               "snp 0x16 below 0x20 (sev_snp.tcb_floor)",
+			`{"tcb_floor":{"snp":31}}`:                               "snp 0x16 below 0x1f (sev_snp.tcb_floor)",
+			`{"tcb_floor_by_variant":{"Milan":{"snp":31}}}`:          "snp 0x16 below 0x1f (sev_snp.tcb_floor_by_variant)",
+			`{"tcb_floor":{"snp":31,"microcode":225}}`:               "snp 0x16 below 0x1f (sev_snp.tcb_floor)",
 			`{"tcb_floor":{"bootloader":4,"microcode":225}}`:         "snp 0x16 below 0x1f (AMD bulletins read ",
-			`{"tcb_floor":{"bootloader":5,"microcode":225}}`:         "bootloader 0x4 below 0x5 (tee.peer.sev_snp.tcb_floor)",
+			`{"tcb_floor":{"bootloader":5,"microcode":225}}`:         "bootloader 0x4 below 0x5 (sev_snp.tcb_floor)",
 			`{"tcb_floor_by_variant":{"Genoa":{"snp":31}}}`:          "snp 0x16 below 0x1f (AMD bulletins read ",
-			`{"tcb_floor":{"snp":31},"accept_without":null}`:         "snp 0x16 below 0x1f (tee.peer.sev_snp.tcb_floor)",
-			`{"tcb_floor":{"snp":31},"require_smt_disallowed":true}`: "snp 0x16 below 0x1f (tee.peer.sev_snp.tcb_floor)",
+			`{"tcb_floor":{"snp":31},"accept_without":null}`:         "snp 0x16 below 0x1f (sev_snp.tcb_floor)",
+			`{"tcb_floor":{"snp":31},"require_smt_disallowed":true}`: "snp 0x16 below 0x1f (sev_snp.tcb_floor)",
 		} {
 			pol, err := policyOf(t, own)
 			require.NoError(t, err, own)
@@ -325,7 +340,7 @@ func TestSEVSNPPolicy_TCBFloorRefusals(t *testing.T) {
 		r = milanAtFloor()
 		r.tcb = milanGenoaTCB(0x04, 0x00, 0x1A, 0xE1)
 		d, err := checkSEVSNPPolicy(parseRaw(t, r.bytes()), pol, "sev-snp")
-		denied(t, err, "snp 0x1a below 0x1b (tee.peer.sev_snp.tcb_floor); the report shows no fix for AMD-SB-3016, AMD-SB-3020, AMD-SB-3023")
+		denied(t, err, "snp 0x1a below 0x1b (sev_snp.tcb_floor); the report shows no fix for AMD-SB-3016, AMD-SB-3020, AMD-SB-3023")
 		require.NotContains(t, err.Error(), "AMD-SB-3059")
 		require.Contains(t, d.Bulletins.NotShown, "AMD-SB-3059", "and is on the record all the same")
 	})
@@ -342,9 +357,7 @@ func TestSEVSNPPolicy_TCBFloorRefusals(t *testing.T) {
 func policyOf(t *testing.T, sevSNP string) (SEVSNPPolicy, error) {
 	t.Helper()
 	var c SEVSNPPolicyConfig
-	dec := json.NewDecoder(strings.NewReader(sevSNP))
-	dec.DisallowUnknownFields()
-	require.NoError(t, dec.Decode(&c), sevSNP)
+	require.NoError(t, json.Unmarshal([]byte(sevSNP), &c), sevSNP)
 	return c.Policy()
 }
 
@@ -368,12 +381,12 @@ func TestSEVSNPPolicy_AFloorOfOneVariant(t *testing.T) {
 	_, err = checkSEVSNPPolicy(parseRaw(t, genoa(0x5B).bytes()), SEVSNPPolicy{}, "sev-snp")
 	require.NoError(t, err)
 	_, err = checkSEVSNPPolicy(parseRaw(t, genoa(0x5B).bytes()), pol, "sev-snp")
-	denied(t, err, "reported TCB microcode 0x5b below 0x5c (tee.peer.sev_snp.tcb_floor_by_variant)")
+	denied(t, err, "reported TCB microcode 0x5b below 0x5c (sev_snp.tcb_floor_by_variant)")
 	d, err := checkSEVSNPPolicy(parseRaw(t, genoa(0x5C).bytes()), pol, "sev-snp")
 	require.NoError(t, err)
 	require.Equal(t, "Genoa", d.Variant)
 	require.Equal(t, SEVTCBFloor{SNP: 0x1E, Microcode: 0x5C}, d.Floor)
-	require.Equal(t, "tee.peer.sev_snp.tcb_floor_by_variant; "+bulletins+"Genoa: snp 0x1e AMD-SB-3059", d.FloorSource)
+	require.Equal(t, "sev_snp.tcb_floor_by_variant: microcode 0x5c; "+bulletins+"Genoa: snp 0x1e AMD-SB-3059", d.FloorSource)
 	// Milan stays where the bulletins hold it.
 	d, err = checkSEVSNPPolicy(parseRaw(t, milanAtFloor().bytes()), pol, "sev-snp")
 	require.NoError(t, err)
@@ -390,12 +403,12 @@ func TestSEVSNPPolicy_AFloorOfOneVariant(t *testing.T) {
 	d, err = checkSEVSNPPolicy(parseRaw(t, milan.bytes()), pol, "sev-snp")
 	require.NoError(t, err)
 	require.Equal(t, SEVTCBFloor{BootLoader: 0x04, SNP: 0x20, Microcode: 0xE1}, d.Floor)
-	require.Equal(t, "tee.peer.sev_snp.tcb_floor; tee.peer.sev_snp.tcb_floor_by_variant; "+bulletins+"Milan: microcode 0xe1 AMD-SB-3061", d.FloorSource)
+	require.Equal(t, "sev_snp.tcb_floor: bootloader 0x4; sev_snp.tcb_floor_by_variant: snp 0x20; "+bulletins+"Milan: microcode 0xe1 AMD-SB-3061", d.FloorSource)
 	_, err = checkSEVSNPPolicy(parseRaw(t, milanAtFloor().bytes()), pol, "sev-snp")
-	denied(t, err, "snp 0x1f below 0x20 (tee.peer.sev_snp.tcb_floor_by_variant)")
+	denied(t, err, "snp 0x1f below 0x20 (sev_snp.tcb_floor_by_variant)")
 	milan.tcb = milanGenoaTCB(0x03, 0x00, 0x20, 0xE1)
 	_, err = checkSEVSNPPolicy(parseRaw(t, milan.bytes()), pol, "sev-snp")
-	denied(t, err, "bootloader 0x3 below 0x4 (tee.peer.sev_snp.tcb_floor)")
+	denied(t, err, "bootloader 0x3 below 0x4 (sev_snp.tcb_floor)")
 
 	// Below the bulletins only on the record, as the other is; and there it lowers its own line alone.
 	_, err = policyOf(t, `{"tcb_floor_by_variant":{"Genoa":{"microcode":90}}}`)
@@ -414,7 +427,7 @@ func TestSEVSNPPolicy_AFloorOfOneVariant(t *testing.T) {
 	require.NoError(t, err)
 	milan.tcb = milanGenoaTCB(0x04, 0x00, 0x1F, 0xE0)
 	_, err = checkSEVSNPPolicy(parseRaw(t, milan.bytes()), pol, "sev-snp")
-	denied(t, err, "microcode 0xe0 below 0xe1 (tee.peer.sev_snp.tcb_floor_by_variant)")
+	denied(t, err, "microcode 0xe0 below 0xe1 (sev_snp.tcb_floor_by_variant)")
 
 	// A variant is named as the table does.
 	for _, wrong := range []string{"", "genoa", "Bergamo", "Naples"} {

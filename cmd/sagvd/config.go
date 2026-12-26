@@ -4,7 +4,6 @@
 package main
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/attestation_result"
@@ -21,6 +20,7 @@ import (
 
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/exposure"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/safejson"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
@@ -1406,12 +1406,15 @@ func LoadConfigFile(path string) (Config, error) {
 }
 
 // DecodeConfig decodes JSON from r into a Config, applied on top of
-// DefaultConfig. Rejects unknown fields.
+// DefaultConfig. What the file says is in force, or the file is refused
+// (safejson.Strict).
 func DecodeConfig(r io.Reader) (Config, error) {
+	raw, err := io.ReadAll(r)
+	if err != nil {
+		return Config{}, fmt.Errorf("sagvd: read config: %w", err)
+	}
 	c := DefaultConfig()
-	dec := json.NewDecoder(r)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&c); err != nil {
+	if err := safejson.Strict(raw, &c); err != nil {
 		return Config{}, fmt.Errorf("sagvd: decode config: %w", err)
 	}
 	return c, nil

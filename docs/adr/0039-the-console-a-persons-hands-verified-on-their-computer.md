@@ -1,6 +1,6 @@
 # ADR 0039 — The console: a person's hands on a deployment, verified on their own computer
 
-- **Status:** Accepted (2026-10-30), amended by ADR 0046 (2026-12-24) — implemented: `cmd/vgconsole`, `internal/console`, `cmd/sagvd/console_api.go`, `acpctl console invite`, `acpctl provision --console-listen`; on real hardware in `scripts/hardware-test/console/` (C60)
+- **Status:** Accepted (2026-10-30), amended by ADR 0046 (2026-12-24) and below (2026-12-26) — implemented: `cmd/vgconsole`, `internal/console`, `cmd/sagvd/console_api.go`, `acpctl console invite`, `acpctl provision --console-listen`; on real hardware in `scripts/hardware-test/console/` (C60)
 - **Date:** 2026-10-30
 - **Deciders:** Serhii Nikolaichuk, Rodion Sorokin
 - **Extends:** ADR 0010 (the operator's stop list), ADR 0014 (the audit log), ADR 0023 (key files sealed to the host), ADR 0027 (the log in segments)
@@ -146,3 +146,17 @@ no authority it did not have: the stop key is not on the host, the journal is wh
 the log already says. Audit schema v9 means a v8 reader refuses new events; the
 independent auditor (`tools/auditor`) reads v9 as it read v8, because it verifies
 signatures and links and does not interpret kinds.
+
+## Amendment (2026-12-26): no pass that the console could not hold to
+
+`acpctl console invite` copied the worker's `tee.peer` into the pass and left it
+to the person's console to find what was wrong with it. It passed over what it
+did not know: a misspelt setting was left out of the pass, and so was an outside
+Verifier that appraises the authority (`tee.peer.verifier.mode: rats`, ADR
+0025). It now reads the section as the daemons do, and builds the verifier from
+the pin before it writes anything. It makes no pass, and leaves no invite on the
+server, in three cases: the verifier cannot be built; the configuration has a
+setting that the authority's kind of TEE does not read; a Verifier outside
+appraises the authority. A pass has no place for that one, and the console would
+hold the chip to something else than the worker does. A console also refuses a
+pin with a setting its kind does not read, whoever made the pass.

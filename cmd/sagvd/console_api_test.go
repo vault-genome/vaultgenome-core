@@ -628,6 +628,38 @@ func TestConsoleMove(t *testing.T) {
 	require.Equal(t, 1, m.from.actions(t)[console.ActionModelReleased], "no key is released for a model already there")
 }
 
+// The record of a model's key given to another chip says what the source's own
+// check of that chip saw, as the record of a peer's does: its firmware, the
+// floor it was held to, and AMD's bulletins it shows no fix for.
+func TestModelReleased_HasWhatTheTargetsChipShowed(t *testing.T) {
+	seen := &tee.AttestationDetail{Provider: tee.ProviderGCPSEVSNP, Product: "Milan", ReportedTCB: 7,
+		SEVSNP: &tee.SEVSNPReportDetail{FloorSource: "sev_snp.tcb_floor: snp 0x1f", Bulletins: &tee.SEVSNPBulletinsDetail{NotShown: []string{"AMD-SB-3016"}}}}
+	order := console.MoveOrder{OrderID: "order-1", Bundle: "gen-0.genome", To: console.MoveTarget{Label: "Target"}}
+	to := console.MoveResponse{TargetMeasurement: "abcd", EscrowKey: "tag"}
+	record := modelReleased(console.Person{Name: "Anna"}, order, to, console.Verdict{Detail: seen})
+	require.Equal(t, console.ActionPayload{Schema: console.ActionSchema, Action: console.ActionModelReleased, Person: "Anna", Subject: "Target",
+		OrderID: "order-1", Bundle: "gen-0.genome", Measurement: "abcd", EscrowKey: "tag", TargetDetail: seen}, record)
+	raw, err := json.Marshal(record)
+	require.NoError(t, err)
+	var as struct {
+		Target struct {
+			SEVSNP struct {
+				FloorSource string `json:"floor_source"`
+				Bulletins   struct {
+					NotShown []string `json:"not_shown"`
+				} `json:"bulletins"`
+			} `json:"sev_snp"`
+		} `json:"target_detail"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &as))
+	require.Equal(t, "sev_snp.tcb_floor: snp 0x1f", as.Target.SEVSNP.FloorSource)
+	require.Equal(t, []string{"AMD-SB-3016"}, as.Target.SEVSNP.Bulletins.NotShown)
+	// A chip that shows nothing beyond its measurement adds nothing.
+	raw, err = json.Marshal(modelReleased(console.Person{Name: "Anna"}, order, to, console.Verdict{}))
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "target_detail")
+}
+
 // Every way an order can be wrong is refused before anything moves.
 func TestConsoleMoveRefusals(t *testing.T) {
 	m := newMoveFixture(t)

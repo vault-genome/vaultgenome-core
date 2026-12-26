@@ -114,6 +114,12 @@ func TestLoadAllowListPolicy_ReadAndDecode(t *testing.T) {
 	require.ErrorContains(t, err, "read policy_allow_list_path")
 	_, err = loadAllowListPolicy("v1", writeFile(t, dir, "broken.json", []byte("{")))
 	require.ErrorContains(t, err, "decode policy_allow_list_path")
+	// One list for a kind of TEE: of two, the last alone would be read.
+	a, b := strings.Repeat("aa", 48), strings.Repeat("bb", 48)
+	_, err = loadAllowListPolicy("v1", writeFile(t, dir, "twice.json", []byte(`{"version":"v1","allowed":{"gcp-tdx":["`+a+`"],"gcp-tdx":["`+b+`"]}}`)))
+	require.ErrorContains(t, err, `the name "gcp-tdx" is given twice in one object`)
+	_, err = loadAllowListPolicy("v1", writeFile(t, dir, "after.json", []byte(`{"version":"v1","allowed":{"gcp-tdx":["`+a+`"]}} {}`)))
+	require.ErrorContains(t, err, "there is more after the end of the document")
 }
 
 // The transport to a destination carries the operator's client

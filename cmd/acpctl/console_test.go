@@ -46,20 +46,25 @@ func consoleDeployment(t *testing.T, withConsole bool) (sagvd, worker, dir strin
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "operator", "audit_public_key.pem"), []byte("audit key"), 0o644))
 	measurement := filepath.Join(dir, "vault.measurement")
 	require.NoError(t, os.WriteFile(measurement, bytes.Repeat([]byte{0xab}, 48), 0o600))
-	chain := filepath.Join(dir, "chain.pem")
-	require.NoError(t, os.WriteFile(chain, []byte("the AMD chain"), 0o600))
-	roots := filepath.Join(dir, "roots.pem")
-	require.NoError(t, os.WriteFile(roots, []byte("the roots"), 0o600))
-	attestor := filepath.Join(dir, "attestor")
-	require.NoError(t, os.WriteFile(attestor, bytes.Repeat([]byte{1}, 32), 0o600))
-	workerCfg, err := json.Marshal(map[string]any{"tee": map[string]any{"peer": map[string]any{
-		"provider": "aws-sev-snp", "measurement_path": measurement, "amd_cert_chain_path": chain, "gce_ek_ak_roots_path": roots, "public_key_path": attestor,
-		"csp_ids": []string{"CN=cc-us-east-2.amazonaws.com"}, "pcr_digests": []string{strings.Repeat("00", 32)}, "min_reported_tcb": 7,
-	}}})
-	require.NoError(t, err)
-	worker = filepath.Join(dir, "acp-compute.json")
-	require.NoError(t, os.WriteFile(worker, workerCfg, 0o600))
+	worker = workerPinning(t, map[string]any{
+		"provider": "aws-sev-snp", "measurement_path": measurement, "amd_cert_chain_path": amdVLEKChain,
+		"csp_ids": []string{"CN=cc-us-east-2.amazonaws.com"}, "min_reported_tcb": 7,
+	})
 	return sagvd, worker, dir
+}
+
+// amdVLEKChain is AMD's chain for a Genoa, as the KDS serves it, of the VLEKs
+// Amazon signs reports with.
+const amdVLEKChain = "../../internal/shared/tee/testdata/amd/kds-vlek-Genoa-cert_chain.pem"
+
+// workerPinning is a worker's configuration that pins its authority so.
+func workerPinning(t *testing.T, peer map[string]any) string {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"tee": map[string]any{"provider": "aws-sev-snp", "peer": peer}})
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "acp-compute.json")
+	require.NoError(t, os.WriteFile(path, raw, 0o600))
+	return path
 }
 
 // A pass carries the deployment's own pin with its files inline and a code whose
@@ -86,9 +91,9 @@ func TestConsoleInvite(t *testing.T) {
 	require.Equal(t, testConsoleCert, pass.ServerCertPEM)
 	require.Equal(t, "aws-sev-snp", pass.Pin.Provider)
 	require.Equal(t, hex.EncodeToString(bytes.Repeat([]byte{0xab}, 48)), pass.Pin.MeasurementHex)
-	require.Equal(t, "the AMD chain", pass.Pin.AMDCertChainPEM)
-	require.Equal(t, "the roots", pass.Pin.GCEEKAKRootsPEM)
-	require.Equal(t, hex.EncodeToString(bytes.Repeat([]byte{1}, 32)), pass.Pin.AttestorPublicKeyHex)
+	chain, err := os.ReadFile(amdVLEKChain)
+	require.NoError(t, err)
+	require.Equal(t, string(chain), pass.Pin.AMDCertChainPEM)
 	require.Equal(t, []string{"CN=cc-us-east-2.amazonaws.com"}, pass.Pin.CSPIDs)
 	require.Equal(t, uint64(7), pass.Pin.MinReportedTCB)
 	require.Len(t, pass.InviteCode, 64)
@@ -155,15 +160,70 @@ func TestConsoleInviteRefusals(t *testing.T) {
 	require.Contains(t, stderr.String(), "first starts")
 }
 
-// The pin refuses a file it cannot read, one by one.
+// The pin refuses a file it cannot read, one by one, and a kind of TEE nobody
+// knows.
 func TestConsolePinOf(t *testing.T) {
 	dir := t.TempDir()
 	m := filepath.Join(dir, "m")
 	require.NoError(t, os.WriteFile(m, []byte{1, 2}, 0o600))
-	_, err := consolePinOf(consolePeer{Provider: "x", MeasurementPath: m, AMDCertChainPath: "/no/such"})
-	require.ErrorContains(t, err, "amd_cert_chain_path")
-	_, err = consolePinOf(consolePeer{Provider: "x", MeasurementPath: m, GCEEKAKRootsPath: "/no/such"})
-	require.ErrorContains(t, err, "gce_ek_ak_roots_path")
-	_, err = consolePinOf(consolePeer{Provider: "x", MeasurementPath: m, PublicKeyPath: "/no/such"})
-	require.ErrorContains(t, err, "public_key_path")
+	for want, p := range map[string]peerSection{
+		"tee.peer.provider":             {Provider: "x", MeasurementPath: m},
+		"tee.peer.measurement_path":     {Provider: "gcp-tdx", MeasurementPath: "/no/such"},
+		"tee.peer.amd_cert_chain_path":  {Provider: "aws-sev-snp", MeasurementPath: m, AMDCertChainPath: "/no/such"},
+		"tee.peer.gce_ek_ak_roots_path": {Provider: "gcp-sev-snp-vtpm", MeasurementPath: m, GCEEKAKRootsPath: "/no/such"},
+		"tee.peer.public_key_path":      {Provider: "simulated", MeasurementPath: m, PublicKeyPath: "/no/such"},
+	} {
+		_, err := consolePinOf(p)
+		require.ErrorContains(t, err, "the pin of the authority: "+want)
+	}
+}
+
+// A pass that would hold the server to less than the worker's configuration
+// says, or that the person's console would not open, is not made: nothing is
+// written, neither a pass nor the invite the server would admit by.
+func TestConsoleInvite_MakesNoPassTheWorkerWouldNotHoldTo(t *testing.T) {
+	sagvd, worker, dir := consoleDeployment(t, true)
+	raw, err := os.ReadFile(worker)
+	require.NoError(t, err)
+	invite := func(config string) (rc int, says, out string) {
+		out = filepath.Join(t.TempDir(), "p.vgpass")
+		var stdout, stderr bytes.Buffer
+		path := filepath.Join(t.TempDir(), "acp-compute.json")
+		require.NoError(t, os.WriteFile(path, []byte(config), 0o600))
+		rc = consoleCmd([]string{"invite", "--sagvd-config", sagvd, "--worker-config", path, "--address", "a:1", "--name", "A", "--out", out}, &stdout, &stderr)
+		return rc, stderr.String(), out
+	}
+	with := func(settings string) string {
+		return strings.Replace(string(raw), `"peer":{`, `"peer":{`+settings+`,`, 1)
+	}
+	for settings, want := range map[string]string{
+		`"min_reportd_tcb":7`:                                                      `--worker-config: tee.peer: json: unknown field "min_reportd_tcb"`,
+		`"csp_ids":["CN=another"]`:                                                 `--worker-config: tee.peer: the name "csp_ids" is given twice in one object`,
+		`"sev_snp":{"acept_without":["AMD-SB-3059"]}`:                              `sev_snp: json: unknown field "acept_without"`,
+		`"sev_snp":{"tcb_floor":{"snp":32,"microcod":225}}`:                        `sev_snp: json: unknown field "microcod"`,
+		`"sev_snp":{"require_smt_disallowed":true,"Require_SMT_disallowed":false}`: `sev_snp: the name "Require_SMT_disallowed" is given twice in one object`,
+		`"sev_snp":{"tcb_floor":{}}`:                                               "sev_snp.tcb_floor",
+		`"sev_snp":{"accept_without":["AMD-SB-1"]}`:                                `sev_snp.accept_without[0]: "AMD-SB-1" is no bulletin`,
+		`"pcr_digests":["` + strings.Repeat("00", 32) + `"]`:                       "tee.peer.pcr_digests applies to gcp-sev-snp-vtpm, azure-sev-snp, azure-cgpu only, not aws-sev-snp",
+		`"public_key_path":"/k"`:                                                   "tee.peer.public_key_path applies to simulated only, not aws-sev-snp",
+		`"verifier":{"mode":"rats","url":"https://v.example"}`:                     "tee.peer.verifier has a Verifier outside appraise the authority",
+		`"verifier":{"url":"https://v.example"}`:                                   "tee.peer.verifier has a Verifier outside appraise the authority",
+		`"verifier":{"mode":"builtin","ulr":"https://v.example"}`:                  `tee.peer: json: unknown field "ulr"`,
+	} {
+		rc, says, out := invite(with(settings))
+		require.Equal(t, 1, rc, settings)
+		require.Contains(t, says, want, settings)
+		require.NoFileExists(t, out, settings)
+	}
+	// A chain the console would not take, though the file is there.
+	rc, says, out := invite(strings.Replace(string(raw), amdVLEKChain, filepath.Join(dir, "vault.measurement"), 1))
+	require.Equal(t, 1, rc)
+	require.Contains(t, says, "the pin of the authority: console: build the verifier for aws-sev-snp")
+	require.NoFileExists(t, out)
+	invites, err := os.ReadDir(filepath.Join(dir, "console", "invites"))
+	require.True(t, os.IsNotExist(err) || len(invites) == 0, "an invite was left on the server: %v", invites)
+
+	// The daemon's own verifier, said in so many words, is what a pass has.
+	rc, says, _ = invite(with(`"verifier":{"mode":"builtin"},"sev_snp":{"tcb_floor":{"snp":32}}`))
+	require.Equal(t, 0, rc, says)
 }

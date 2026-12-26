@@ -7,7 +7,6 @@ import (
 	"crypto/ed25519"
 	"crypto/x509"
 	"encoding/hex"
-	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -16,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/safejson"
 )
 
 // RegistryFile is the JSON an operator writes for a verifier registry: an
@@ -111,9 +111,7 @@ func LoadRegistrySpecs(path string, allowSimulated bool) ([]RegistrySpec, error)
 		return nil, fmt.Errorf("read verifier_registry_path %q: %w", path, err)
 	}
 	var file RegistryFile
-	dec := json.NewDecoder(strings.NewReader(string(raw)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&file); err != nil {
+	if err := safejson.Strict(raw, &file); err != nil {
 		return nil, fmt.Errorf("decode verifier_registry_path %q: %w", path, err)
 	}
 	if len(file.Verifiers) == 0 {
@@ -259,7 +257,7 @@ func LoadRegistrySpecs(path string, allowSimulated bool) ([]RegistrySpec, error)
 			// end to end must not be trusted with key releases.
 			return nil, fmt.Errorf("verifier_registry[%d].provider %q: no verifier this build can run end to end (supported: simulated, gcp-sev-snp, gcp-sev-snp-vtpm, gcp-tdx, azure-cgpu, azure-sev-snp, aws-sev-snp, aws-nitro)", i, provider)
 		}
-		if err := e.readBy(provider); err != nil {
+		if err := ReadBy(provider, e.settings()); err != nil {
 			return nil, fmt.Errorf("verifier_registry[%d].%w", i, err)
 		}
 		specs = append(specs, RegistrySpec{Provider: provider, Spec: spec})
@@ -267,45 +265,30 @@ func LoadRegistrySpecs(path string, allowSimulated bool) ([]RegistrySpec, error)
 	return specs, nil
 }
 
-// readBy names a field of e that an entry of its kind does not read.
-func (e RegistryEntry) readBy(kind Provider) error {
-	vcek := []Provider{ProviderGCPSEVSNP, ProviderGCPSEVSNPVTPM, ProviderAzureSEVSNP, ProviderAzureCGPU}
-	sev := append(slices.Clone(vcek), ProviderAWSSEVSNP)
-	vtpm, gpu, tdx := []Provider{ProviderGCPSEVSNPVTPM}, []Provider{ProviderAzureCGPU}, []Provider{ProviderGCPTDX}
-	for _, f := range []struct {
-		name string
-		set  bool
-		of   []Provider
-	}{
+// settings are the fields of e that say what its verifier holds a peer to.
+func (e RegistryEntry) settings() []Setting {
+	gpu := []Provider{ProviderAzureCGPU}
+	return []Setting{
 		{"attestor_pubkey_path", e.AttestorPubKeyPath != "", []Provider{ProviderSimulated}},
-		{"amd_cert_chain_path", e.AMDCertChainPath != "", sev},
-		{"min_reported_tcb", e.MinReportedTCB != 0, sev},
-		{"sev_snp", e.SEVSNP != nil, sev},
-		{"sev_snp.chip_ids", e.SEVSNP != nil && len(e.SEVSNP.ChipIDs) != 0, vcek}, // an EC2 report names no chip
-		{"amd_kds_url", e.AMDKDSURL != "", vcek},                                  // an EC2 report is signed by a VLEK, which travels with it
-		{"vcek_cache_dir", e.VCEKCacheDir != "", vcek},
+		{"amd_cert_chain_path", e.AMDCertChainPath != "", KindsOnSEVSNP},
+		{"min_reported_tcb", e.MinReportedTCB != 0, KindsOnSEVSNP},
+		{"sev_snp", e.SEVSNP != nil, KindsOnSEVSNP},
+		{"sev_snp.chip_ids", e.SEVSNP != nil && len(e.SEVSNP.ChipIDs) != 0, KindsWithVCEK},
+		{"amd_kds_url", e.AMDKDSURL != "", KindsWithVCEK},
+		{"vcek_cache_dir", e.VCEKCacheDir != "", KindsWithVCEK},
 		{"csp_ids", len(e.CSPIDs) != 0, []Provider{ProviderAWSSEVSNP}},
-		{"pcs_url", e.PCSURL != "", tdx},
-		{"pcs_cache_dir", e.PCSCacheDir != "", tdx},
-		{"acceptable_tcb_statuses", len(e.AcceptableTCBStatuses) != 0, tdx},
-		{"pcr_digests", len(e.PCRDigests) != 0, []Provider{ProviderGCPSEVSNPVTPM, ProviderAzureSEVSNP, ProviderAzureCGPU}},
-		{"pcr_selection", e.PCRSelection != "", vtpm},
-		{"gce_project_ids", len(e.GCEProjectIDs) != 0, vtpm},
-		{"gce_ek_ak_roots_path", e.GCEEKAKRootsPath != "", vtpm},
+		{"pcs_url", e.PCSURL != "", KindsOnTDX},
+		{"pcs_cache_dir", e.PCSCacheDir != "", KindsOnTDX},
+		{"acceptable_tcb_statuses", len(e.AcceptableTCBStatuses) != 0, KindsOnTDX},
+		{"pcr_digests", len(e.PCRDigests) != 0, KindsWithBoot},
+		{"pcr_selection", e.PCRSelection != "", KindsOnGCEVTPM},
+		{"gce_project_ids", len(e.GCEProjectIDs) != 0, KindsOnGCEVTPM},
+		{"gce_ek_ak_roots_path", e.GCEEKAKRootsPath != "", KindsOnGCEVTPM},
 		{"nras_jwks_url", e.NRASJWKSURL != "", gpu},
 		{"nras_cache_dir", e.NRASCacheDir != "", gpu},
 		{"gpu_policy", e.GPUPolicy != nil, gpu},
 		{"nitro", e.Nitro != nil, []Provider{ProviderAWSNitro}},
-	} {
-		if f.set && !slices.Contains(f.of, kind) {
-			kinds := make([]string, len(f.of))
-			for i := range f.of {
-				kinds[i] = string(f.of[i])
-			}
-			return fmt.Errorf("%s applies to %s only, not %s", f.name, strings.Join(kinds, ", "), kind)
-		}
 	}
-	return nil
 }
 
 // LoadAttestorPubKey reads a simulated TEE's attestation key from disk:
@@ -380,11 +363,11 @@ type GPUPolicyConfig struct {
 	// report the evidence carries — the chain to NVIDIA's device root,
 	// the report's signature and nonce, the firmware id, and the runtime
 	// measurements against NVIDIA's reference manifests (ADR 0021).
-	// "own" is refused by this build (the manifests' XML signatures are
-	// not verified). With "both", RIMServiceURL and RIMCacheDir say where
-	// the manifests come from and are kept; the NVIDIA roots are pinned in
-	// the binary unless NVIDIADeviceRootPath / NVIDIARIMRootPath name
-	// other PEM files.
+	// "own" rests the verdict on that evaluation alone. With "both" and
+	// "own", RIMServiceURL and RIMCacheDir say where the manifests come from
+	// and are kept; the NVIDIA roots are pinned in the binary unless
+	// NVIDIADeviceRootPath / NVIDIARIMRootPath name other PEM files. Under
+	// "nras" nothing would read any of them, and they are refused.
 	Evaluation           string `json:"evaluation,omitempty"`
 	RIMServiceURL        string `json:"rim_service_url,omitempty"`
 	RIMCacheDir          string `json:"rim_cache_dir,omitempty"`
@@ -409,7 +392,8 @@ func (g *GPUPolicyConfig) Policy() GPUClaimsPolicy {
 		AcceptableHWModels: g.HWModels, AcceptableDriverVersions: g.DriverVersions, AcceptableVBIOSVersions: g.VBIOSVersions}
 }
 
-// Validate checks the evaluation and the revocation named, if any.
+// Validate checks the evaluation and the revocation named, if any, and that
+// the evaluation reads what is set for it.
 func (g *GPUPolicyConfig) Validate() error {
 	if g == nil {
 		return nil
@@ -424,8 +408,19 @@ func (g *GPUPolicyConfig) Validate() error {
 	default:
 		return fmt.Errorf("gpu_policy.revocation %q (one of ocsp, off)", g.Revocation)
 	}
-	if (g.Revocation != "" || g.OCSPURL != "") && (g.Evaluation == "" || g.Evaluation == GPUEvaluationNRAS) {
-		return errors.New("gpu_policy.revocation and ocsp_url apply to the verifier's own evaluation (evaluation both or own)")
+	if g.Evaluation == "" || g.Evaluation == GPUEvaluationNRAS {
+		for _, f := range []struct{ name, is string }{
+			{"rim_service_url", g.RIMServiceURL}, {"rim_cache_dir", g.RIMCacheDir},
+			{"nvidia_device_root_path", g.NVIDIADeviceRootPath}, {"nvidia_rim_root_path", g.NVIDIARIMRootPath},
+			{"revocation", g.Revocation}, {"ocsp_url", g.OCSPURL},
+		} {
+			if f.is != "" {
+				return fmt.Errorf("gpu_policy.%s applies to the verifier's own evaluation (gpu_policy.evaluation both or own): under nras NVIDIA's tokens are the whole verdict, and nothing reads it", f.name)
+			}
+		}
+	}
+	if g.Revocation == GPURevocationOff && g.OCSPURL != "" {
+		return errors.New("gpu_policy.ocsp_url says whom to ask about revocation, and gpu_policy.revocation off asks nobody: one of the two")
 	}
 	return nil
 }

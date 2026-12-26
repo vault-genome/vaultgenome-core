@@ -355,6 +355,12 @@ func TestSEVSNPFloorsMatchTheDocument(t *testing.T) {
 	require.NoError(t, err)
 	doc := string(raw)
 	require.Contains(t, doc, "\nRead from AMD's live security bulletins on "+sevBulletinsReadOn)
+	// The page's example of floor_source is what the record says.
+	pol, err := policyOf(t, `{"tcb_floor":{"bootloader":4,"snp":31}}`)
+	require.NoError(t, err)
+	own, err := checkSEVSNPPolicy(parseRaw(t, milanAtFloor().bytes()), pol, "sev-snp")
+	require.NoError(t, err)
+	require.Contains(t, doc, "\n"+own.FloorSource+"\n")
 
 	platform := func(v uint64) string {
 		var on []string

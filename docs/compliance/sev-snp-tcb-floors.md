@@ -73,16 +73,34 @@ microcode is written as AMD writes it: 0A0011E1 is the patch 0xE1 of the chip wi
 signature 00A00F11, and that 0xE1 is what TCB[MICROCODE] shows. The numbers of the bits
 are a product line's own: bit 6 is one fix on Milan and another on Genoa.
 
-A report that lacks a bulletin's fix is refused, and the refusal names every bulletin
-the report shows no fix for, all at once, whether it was a bulletin's floor or the
-operator's own that the report fell short of. The audit log says it of every machine that
-is admitted or given a key, in `bulletins` (the day the table was read, `not_shown`,
-`accepted_without`): a worker's chip in `peer_detail.sev_snp` of TRUST_EVALUATED, the
-chip of the machine a key goes to in `destination_detail.sev_snp` of
-CROSS_CLOUD_ATTESTATION_VERIFIED. The line either daemon logs when a session opens says
-it of the other side (`peer_fixes_not_shown`, `peer_accepted_without`). A report that
-comes with a heartbeat, a custodian's word or statement, or a receipt is held to the same
-policy and refused with the same words; the log has no reading of the ones it passes.
+A report that lacks a bulletin's fix is refused, and the refusal names, all at once,
+every bulletin that is asked for and whose fix the report does not show, whether it was a
+bulletin's floor or the operator's own that the report fell short of. What the policy does
+not ask for is in no refusal: a bulletin it accepts the chip without, and the version of
+one where the operator's own floor stands below it. `min_reported_tcb`, a floor on
+REPORTED_TCB read as one number, is asked before all of this, and a refusal by it names no
+bulletin.
+
+The audit log says of every machine that is admitted or given a key what its chip showed:
+a worker's in `peer_detail.sev_snp` of TRUST_EVALUATED, that of the machine a key goes to
+in `destination_detail.sev_snp` of CROSS_CLOUD_ATTESTATION_VERIFIED, and that of the
+server a model is moved to from the console in `target_detail.sev_snp` of the
+CONSOLE_ACTION `model_released`. `bulletins` there has the day the table was read, the
+bulletins whose fixes the report does not show, asked for or not (`not_shown`), and those
+of them the policy accepted it without (`accepted_without`). `floor` is what its versions
+were held to, and `floor_source` says whose each one is, the operator's by the name of the
+setting and the bulletins' by the one that prints it:
+
+```text
+sev_snp.tcb_floor: bootloader 0x4 snp 0x1f; AMD bulletins read 2026-12-25 for Milan: microcode 0xe1 AMD-SB-3061
+```
+
+A floor that a fleet's policy pins for one machine (ADR 0044) comes first, on what it
+raises: `pinned for this machine: bootloader 0x4; …`. The line either daemon logs when a
+session opens says the same of the other side (`peer_tcb_floor`, `peer_fixes_not_shown`,
+`peer_accepted_without`). A report that comes with a heartbeat, a custodian's word or
+statement, or a receipt is held to the same policy and refused with the same words; the
+log has no reading of the ones it passes.
 
 ## Accepting a chip without a fix
 
@@ -111,7 +129,10 @@ component is refused at start.
 These settings are for a chip that this verifier appraises. Beside
 `tee.peer.verifier.mode: rats`, where an outside Verifier does, they are refused at start,
 and so is a `sev_snp` in a registry's entry for a kind of TEE that has no such chip:
-nobody would hold a report to them.
+nobody would hold a report to them. A name the policy does not have is refused as well, and
+one that is given twice, of which a decoder would keep the last and say nothing of the
+first: by the daemons at start, and by `acpctl` when it makes a console's pass of a
+daemon's configuration or fills its caches.
 
 AMD-SB-3016 is asked for in part. Its firmware version is held like the others. Its bit
 is held only where the operator sets `require_iommu_write_safe`, because half of that fix

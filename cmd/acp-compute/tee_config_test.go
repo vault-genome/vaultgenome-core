@@ -138,7 +138,7 @@ func TestConfig_Validate_HardwareProviderFields(t *testing.T) {
 			c.TEE.Peer.VCEKCacheDir = "/var/lib/acp/vcek"
 			c.TEE.Peer.NRASJWKSURL = "https://nras.example/jwks"
 			c.TEE.Peer.NRASCacheDir = "/var/lib/acp/nras"
-			c.TEE.Peer.GPUPolicy = &GPUPolicyConfig{Evaluation: "both", HWModels: []string{"GH100"}}
+			c.TEE.Peer.GPUPolicy = &tee.GPUPolicyConfig{Evaluation: "both", HWModels: []string{"GH100"}}
 			c.TEE.Peer.PCRDigests = []string{testPCRDigestHex}
 		}, nil},
 		"azure peer with a key": {func(c *Config) {
@@ -198,7 +198,7 @@ func TestConfig_Validate_HardwareProviderFields(t *testing.T) {
 // A RIM root file the policy names must be there to be read.
 func TestGPUPolicyConfig_ApplyRefusesAMissingRIMRoot(t *testing.T) {
 	t.Parallel()
-	g := &GPUPolicyConfig{Evaluation: "both", NVIDIARIMRootPath: filepath.Join(t.TempDir(), "missing.pem")}
+	g := &tee.GPUPolicyConfig{Evaluation: "both", NVIDIARIMRootPath: filepath.Join(t.TempDir(), "missing.pem")}
 	var cfg tee.AzureCGPUVerifierConfig
-	require.ErrorContains(t, g.apply(&cfg), "gpu_policy.nvidia_rim_root_path")
+	require.ErrorContains(t, g.Apply(&cfg), "gpu_policy.nvidia_rim_root_path")
 }

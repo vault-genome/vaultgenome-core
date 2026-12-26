@@ -40,7 +40,9 @@ type workerIdentity struct {
 	VTPM *vtpmIdentity `json:"vtpm,omitempty"`
 	// AWSSEVSNP is what an EC2 SEV-SNP guest's VLEK says (ADR 0038).
 	AWSSEVSNP *awsSEVSNPIdentity `json:"aws_sev_snp,omitempty"`
-	// SEVSNPPolicy is what the vault's SEV-SNP report is held to (ADR 0033).
+	// SEVSNPPolicy is what the vault's SEV-SNP report is held to (ADR 0033), as the
+	// verifier this daemon built holds it; absent where a Verifier outside
+	// appraises it under a policy of its own.
 	SEVSNPPolicy *tee.SEVSNPPolicySummary `json:"sev_snp_policy,omitempty"`
 }
 
@@ -96,8 +98,8 @@ func runIdentityCmd(args []string, w io.Writer) error {
 	id.TDX = tdxIdentityOf(mat.Producer)
 	id.VTPM = vtpmIdentityOf(mat.Producer)
 	id.AWSSEVSNP = awsSEVSNPIdentityOf(mat.Producer)
-	if !cfg.TEE.Peer.Verifier.delegated() { // the Verifier's policy is not this daemon's to print
-		id.SEVSNPPolicy = sevSNPPolicyIdentity(cfg.TEE.Peer.Provider, cfg.TEE.Peer.SEVSNP, cfg.TEE.Peer.CSPIDs)
+	if held, ok := tee.SEVSNPPolicyOf(mat.Verifier); ok {
+		id.SEVSNPPolicy = &held
 	}
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
@@ -139,24 +141,6 @@ func vtpmIdentityOf(p tee.Producer) *vtpmIdentity {
 		return nil
 	}
 	return &vtpmIdentity{PCRs: pcrs, PCRDigestHex: hex.EncodeToString(digest)}
-}
-
-// sevSNPPolicyIdentity is the policy the vault's SEV-SNP report is held
-// to, for identity; nil for a vault of another family.
-func sevSNPPolicyIdentity(peer string, c *tee.SEVSNPPolicyConfig, cspIDs []string) *tee.SEVSNPPolicySummary {
-	p, err := tee.ParseProvider(peer)
-	if err != nil || (p != tee.ProviderGCPSEVSNP && p != tee.ProviderGCPSEVSNPVTPM && p != tee.ProviderAzureSEVSNP && p != tee.ProviderAzureCGPU && p != tee.ProviderAWSSEVSNP) {
-		return nil
-	}
-	pol, err := c.Policy()
-	if err != nil {
-		return nil
-	}
-	s := pol.Summary()
-	if p == tee.ProviderAWSSEVSNP {
-		s.CSPIDs = cspIDs
-	}
-	return &s
 }
 
 // awsSEVSNPIdentity is what an EC2 SEV-SNP guest's VLEK says: whose it is

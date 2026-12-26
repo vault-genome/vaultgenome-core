@@ -83,6 +83,14 @@ func TestIdentity_RefusalsAndPolicy(t *testing.T) {
 		return out.String()
 	}
 	require.Contains(t, printed("sev.json", sev), `"operator_floor_by_variant"`)
+	require.NotContains(t, printed("sev.json", sev), `"min_reported_tcb"`)
+	least := sev
+	least.TEE.Peer.MinReportedTCB = 0xE11F_0000_0000_0004
+	require.Contains(t, printed("least.json", least), `"min_reported_tcb": 16221684382811815940`)
+	ec2 := sev
+	ec2.TEE.Peer = PeerTEEConfig{Provider: "aws-sev-snp", MeasurementPath: sev.TEE.Peer.MeasurementPath, AMDCertChainPath: "../../internal/shared/tee/testdata/amd/kds-vlek-Genoa-cert_chain.pem",
+		CSPIDs: []string{"CN=cc-us-east-2.amazonaws.com", "CN=cc-eu-west-1.amazonaws.com"}}
+	require.Regexp(t, `"csp_ids": \[\s+"CN=cc-eu-west-1.amazonaws.com",\s+"CN=cc-us-east-2.amazonaws.com"\s+\]`, printed("ec2.json", ec2))
 	double := &ratstest.Server{}
 	ear := filepath.Join(f.dir, "ear.jwk")
 	require.NoError(t, os.WriteFile(ear, double.PublicJWK(), 0o600))

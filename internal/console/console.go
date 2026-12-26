@@ -208,7 +208,27 @@ type Pin struct {
 	AttestorPublicKeyHex  string                  `json:"attestor_public_key_hex,omitempty"`
 }
 
-// Verifier builds the family's verifier for the pin. It runs on the
+// settings are the fields of p that say what its verifier holds the chip to.
+func (p Pin) settings() []tee.Setting {
+	return []tee.Setting{
+		{Name: "attestor_public_key_hex", Set: p.AttestorPublicKeyHex != "", Of: []tee.Provider{tee.ProviderSimulated}},
+		{Name: "amd_cert_chain_pem", Set: p.AMDCertChainPEM != "", Of: tee.KindsOnSEVSNP},
+		{Name: "min_reported_tcb", Set: p.MinReportedTCB != 0, Of: tee.KindsOnSEVSNP},
+		{Name: "sev_snp", Set: p.SEVSNP != nil, Of: tee.KindsOnSEVSNP},
+		{Name: "sev_snp.chip_ids", Set: p.SEVSNP != nil && len(p.SEVSNP.ChipIDs) != 0, Of: tee.KindsWithVCEK},
+		{Name: "amd_kds_url", Set: p.AMDKDSURL != "", Of: tee.KindsWithVCEK},
+		{Name: "csp_ids", Set: len(p.CSPIDs) != 0, Of: []tee.Provider{tee.ProviderAWSSEVSNP}},
+		{Name: "pcr_digests", Set: len(p.PCRDigests) != 0, Of: tee.KindsWithBoot},
+		{Name: "pcr_selection", Set: p.PCRSelection != "", Of: tee.KindsOnGCEVTPM},
+		{Name: "gce_project_ids", Set: len(p.GCEProjectIDs) != 0, Of: tee.KindsOnGCEVTPM},
+		{Name: "gce_ek_ak_roots_pem", Set: p.GCEEKAKRootsPEM != "", Of: tee.KindsOnGCEVTPM},
+		{Name: "pcs_url", Set: p.PCSURL != "", Of: tee.KindsOnTDX},
+		{Name: "acceptable_tcb_statuses", Set: len(p.AcceptableTCBStatuses) != 0, Of: tee.KindsOnTDX},
+	}
+}
+
+// Verifier builds the family's verifier for the pin, and refuses a pin that
+// says of the chip what that verifier would not hold it to. It runs on the
 // person's computer: the verdict is not the server's. cacheDir keeps what a
 // vendor serves (a chip's VCEK, Intel's TCB documents) between checks, each
 // still checked on every use.
@@ -225,13 +245,9 @@ func (p Pin) Verifier(cacheDir string) (tee.Provider, tee.Verifier, error) {
 	if err != nil {
 		return "", nil, fmt.Errorf("console: the pin's %w", err)
 	}
-	digests := make([][]byte, 0, len(p.PCRDigests))
-	for _, h := range p.PCRDigests {
-		b, err := hex.DecodeString(h)
-		if err != nil || len(b) != sha256.Size {
-			return "", nil, fmt.Errorf("console: the pin's pcr_digests: %q is not a 32-byte hex digest", h)
-		}
-		digests = append(digests, b)
+	digests, err := tee.PCRDigests(p.PCRDigests)
+	if err != nil {
+		return "", nil, fmt.Errorf("console: the pin's %w", err)
 	}
 	chain := []byte(p.AMDCertChainPEM)
 	spec := tee.VerifierSpec{Provider: provider, ExpectedMeasurement: tee.Measurement(measurement)}
@@ -260,6 +276,9 @@ func (p Pin) Verifier(cacheDir string) (tee.Provider, tee.Verifier, error) {
 		spec.AzureSEVSNP = tee.AzureSEVSNPVerifierConfig{AMDRootPEM: chain, AMDKDSURL: p.AMDKDSURL, VCEKCacheDir: cacheDir, MinReportedTCB: p.MinReportedTCB, SEVSNP: snp, AcceptablePCRDigests: digests}
 	default:
 		return "", nil, fmt.Errorf("console: this console does not verify provider %q yet", provider)
+	}
+	if err := tee.ReadBy(provider, p.settings()); err != nil {
+		return "", nil, fmt.Errorf("console: the pin's %w", err)
 	}
 	v, err := tee.BuildVerifier(spec)
 	if err != nil {
@@ -466,6 +485,10 @@ type ActionPayload struct {
 	Bytes        int64  `json:"bytes,omitempty"`
 	Measurement  string `json:"measurement_hex,omitempty"`
 	EscrowKey    string `json:"escrow_key,omitempty"`
+	// TargetDetail is what the source's own check of the chip a model's key
+	// goes to said beyond the measurement (model_released): the firmware, the
+	// floor it was held to, and AMD's bulletins it shows no fix for.
+	TargetDetail *tee.AttestationDetail `json:"target_detail,omitempty"`
 }
 
 // The actions of a CONSOLE_ACTION event.

@@ -55,6 +55,15 @@ func TestDecodeConfig_DefaultsAndStrictness(t *testing.T) {
 	if _, err := DecodeConfig(strings.NewReader(`{"http":{"listen_adress":"0.0.0.0:1"}}`)); err == nil {
 		t.Fatal("a misspelt field was accepted; operator typos must fail at startup")
 	}
+	for file, want := range map[string]string{
+		`{"http":{"listen_address":"127.0.0.1:1","listen_address":"0.0.0.0:1"}}`: `the name "listen_address" is given twice in one object`,
+		`{"tee":{"provider":"gcp-sev-snp"},"TEE":{"provider":"simulated"}}`:      `the name "TEE" is given twice in one object`,
+		`{"log":{"level":"info"}} {}`:                                            "there is more after the end of the document",
+	} {
+		if _, err := DecodeConfig(strings.NewReader(file)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("%s: err = %v, want %q", file, err, want)
+		}
+	}
 	if _, err := LoadConfigFile(filepath.Join(t.TempDir(), "absent.json")); err == nil {
 		t.Fatal("LoadConfigFile of a missing file succeeded")
 	}
