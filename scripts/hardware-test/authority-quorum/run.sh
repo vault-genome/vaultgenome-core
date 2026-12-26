@@ -656,7 +656,12 @@ wait_obj handoff/primary/sentinel-arm.json 5 "the arming of the primary's sentin
 fetch handoff/primary/sentinel-arm.json "$OP/in/primary/sentinel-arm.json"
 # A custodian on Compute Engine's family with a vTPM is held, in the
 # anchors, to an instance of this project.
-[ "$LAYOUT" != three-clouds ] || export VG_GCE_PROJECT="$PROJECT"
+# And one on Azure is accepted without the bulletins of AMD's whose fixes
+# Azure's hosts do not show yet (deploy/azure).
+if [ "$LAYOUT" = three-clouds ]; then
+  VG_AZURE_WITHOUT="$(cat "$ROOT/deploy/azure/accept-without.txt")"
+  export VG_GCE_PROJECT="$PROJECT" VG_AZURE_WITHOUT
+fi
 bash "$HERE/operator.sh" policy "$OP" "$BUILD/host/acpctl" gcp-sev-snp EXACT 30s "$LIFE" "$QUARANTINE" "$TRIGGER" "$GRACE" "$LOST_AFTER"
 put "$OP/word-cas.pem" handoff/operator/word-cas.pem
 # The anchors first: a machine that has the policy finds them there.

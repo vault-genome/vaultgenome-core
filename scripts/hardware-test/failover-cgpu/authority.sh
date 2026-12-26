@@ -32,6 +32,7 @@ set -eE
 step "inputs"
 for b in sagvd acpctl keygen; do gcs_get "in/$b" "/usr/local/bin/$b" && chmod +x "/usr/local/bin/$b"; done
 gcs_get in/amd-genoa-cert_chain.pem /root/amd-genoa-cert_chain.pem
+gcs_get in/azure-accept-without.txt /root/azure-accept-without.txt
 { echo "instance=$(md name)"; echo "zone=$(md zone | awk -F/ '{print $NF}')"; echo "machine=$(md machine-type | awk -F/ '{print $NF}')"; echo "external_ip=$(md network-interfaces/0/access-configs/0/external-ip)"; } > "$OUT/metadata.txt"
 { uname -a; lscpu | head -20; } > "$OUT/system.txt" 2>&1
 
@@ -113,6 +114,7 @@ entry={"provider":"azure-cgpu","expected_measurement_hex":DMEAS,"amd_cert_chain_
        "vcek_cache_dir":"/root/vcek-cache","nras_cache_dir":"/root/nras-cache",
        "gpu_policy":{"hw_models":["GH100"],"evaluation":"both","rim_cache_dir":"/root/rim-cache"}}   # both: NVIDIA's tokens and this verifier's own evaluation, revocation asked of NVIDIA's OCSP responder (ADR 0021)
 entry["pcr_digests"]=[DPCR]   # required (ADR 0037): the boot the destination runs
+entry["sev_snp"]={"accept_without":open("/root/azure-accept-without.txt").read().strip().split(",")}   # the AMD bulletins whose fixes Azure's hosts do not show yet (deploy/azure)
 # the primary's anchors: the executor verifies the primary's SEV-SNP reports (ADR 0017) with the registry's gcp-sev-snp entry,
 # the policy's pinned measurements replacing this expected one
 primary={"provider":"gcp-sev-snp","expected_measurement_hex":PMEAS,"amd_cert_chain_path":"/root/amd-milan-cert_chain.pem","vcek_cache_dir":"/root/vcek-cache"}

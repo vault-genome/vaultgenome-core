@@ -17,8 +17,10 @@ chooses it. A family's entry carries the measurement of its first machine;
 a policy pins each machine at its own (ADR 0044, decision 1), and a
 custodian's allow list names every measurement a server of the family was
 printed at. One registry holds one entry of a family, and the entry the AMD
-chain of every product its machines' chips are of. As authority-quorum's
-lib.sh (anchors_file) builds them.
+chain of every product its machines' chips are of. Azure's entry names the
+AMD bulletins its chips are accepted without, where the operator accepts any
+(VG_AZURE_WITHOUT, separated by commas). As authority-quorum's lib.sh
+(anchors_file) builds them.
 """
 import json
 import os
@@ -68,4 +70,6 @@ for m in machines:
         add(a, "pcr_digests", (boot.get("vtpm") or {}).get("pcr_digest_hex"))
     if kind == "gcp-sev-snp-vtpm":
         add(a, "gce_project_ids", os.environ.get("VG_GCE_PROJECT"))
+    if kind == "azure-sev-snp" and os.environ.get("VG_AZURE_WITHOUT"):
+        a["accept_without"] = os.environ["VG_AZURE_WITHOUT"].split(",")
 json.dump({"anchors": anchors}, open(out, "w"), indent=2)

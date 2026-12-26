@@ -1342,6 +1342,16 @@ given release can still open.
   in it: its events, their count and its tip are held to what the machine
   read. The record had the events as `acpctl` listed them, and the word of
   the run that the log was whole.
+- **A deployment on Azure names four bulletins its chip is accepted
+  without** (`deploy/azure/accept-without.txt`; ADR 0033, amended). By
+  2026-12-25 no host of Azure's on our record showed the fixes of
+  AMD-SB-3037, AMD-SB-3038, AMD-SB-3059 and AMD-SB-3061. The template of the
+  Deploy to Azure button has a parameter for them, `acceptWithout`, with
+  these four as its default, `deploy.sh` a flag, `--accept-without`, and the
+  project's own runs on Azure read the same file. A name goes from there when
+  Azure's hosts show its fix. A deployment on Azure that was configured by an
+  earlier release needs the four in its configuration before this one admits
+  its chips.
 
 ### Fixed
 

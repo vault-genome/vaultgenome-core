@@ -176,9 +176,12 @@ its chip before the ring starts (`acpctl tee prefetch`), and every machine is
 given them all: no verifier asks AMD for one when the ring starts, as each
 would at once, and AMD answers a burst with a wait.
 
+No host of Azure's shows the fixes of four of AMD's bulletins yet. The ring's
+verifiers accept a chip there without those four, by name and on the record,
+and hold it to all the others (`deploy/azure/accept-without.txt`, ADR 0033).
 Which host a machine stands on is Azure's to choose, and some of its hosts
-run chip firmware below AMD's floor, which the programs' verifier refuses
-(ADR 0033, `docs/compliance/sev-snp-tcb-floors.md`). So the run makes its
+run older chip firmware, which the programs' verifier refuses
+(`docs/compliance/sev-snp-tcb-floors.md`). So the run makes its
 machines on Azure first, one at a time, and has the verifier look at each
 chip (the same `acpctl tee prefetch`). A machine on a host it does not take is
 given up, and asked for again in the next zone (`VG_AZURE_ZONES`, `1 2 3` by

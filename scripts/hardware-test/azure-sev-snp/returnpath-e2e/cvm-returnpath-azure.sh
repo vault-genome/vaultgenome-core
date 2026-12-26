@@ -20,7 +20,9 @@
 # key at all off this host.
 #
 # Inputs: /home/<admin>/in/{sagvd,acp-compute,acpctl,keygen,genome-worker.tgz},
-# put there by the runner; the AMD chain of the chip's product is fetched
+# put there by the runner; VG_AZURE_WITHOUT, the AMD bulletins, separated by
+# commas, whose fixes Azure's hosts do not show yet: each daemon accepts the
+# other's chip without them; the AMD chain of the chip's product is fetched
 # from AMD KDS by acpctl, which verifies it against the pinned roots. The
 # product is read from the report itself. Output: /home/<admin>/results.tgz
 # — reports, job views, identities and logs only; keys, seeds, tokens and
@@ -96,8 +98,9 @@ head -c 48 /dev/zero > peer-vault.meas; head -c 48 /dev/zero > peer-worker.meas
 
 write_configs() { # $1/$2 = vault/worker measurement hex, $3/$4 = vault/worker boot (the vTPM's PCR digest)
   python3 - "$1" "$2" "$SEALER" "$3" "$4" <<'PY'
-import json, sys, binascii
+import json, os, sys, binascii
 vault_meas, worker_meas, SEALER, vault_boot, worker_boot = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
+without = [b for b in os.environ.get("VG_AZURE_WITHOUT", "").split(",") if b]
 W = "/root/e2e"; S = W + "/secrets"
 open(W + "/peer-vault.meas", "wb").write(binascii.unhexlify(vault_meas))
 open(W + "/peer-worker.meas", "wb").write(binascii.unhexlify(worker_meas))
@@ -106,7 +109,7 @@ sagvd = {
     "tls": {"enabled": True, "server_cert": S + "/sagvd/tls/server.crt", "server_key": S + "/sagvd/tls/server.key", "client_cas": S + "/shared/tls/ca.crt"}},
   "http_api": {"listen_address": "127.0.0.1:9080", "bearer_token_file": S + "/sagvd/api_token"},
   "tee": {"provider": "auto", "sealer": SEALER, "workload_descriptor": "sagvd-returnpath-e2e-v1",
-    "peer": {"provider": "azure-sev-snp", "measurement_path": W + "/peer-worker.meas", "pcr_digests": [worker_boot],
+    "peer": {"provider": "azure-sev-snp", "measurement_path": W + "/peer-worker.meas", "pcr_digests": [worker_boot], "sev_snp": {"accept_without": without},
              "amd_cert_chain_path": W + "/amd-cert_chain.pem", "vcek_cache_dir": W + "/vcek-cache"}},
   "keys": {"authority_signing": {"kid": "sagvd-authority-e2e", "seed_path": S + "/sagvd/authority_signing_seed"},
            "audit_signing": {"kid": "sagvd-audit-e2e", "seed_path": S + "/sagvd/audit_signing_seed"},
@@ -123,7 +126,7 @@ worker = {
   "vault": {"address": "127.0.0.1:9443",
     "tls": {"enabled": True, "client_cert": S + "/acp-compute/tls/client.crt", "client_key": S + "/acp-compute/tls/client.key", "ca_bundle": S + "/shared/tls/ca.crt", "server_name": "localhost"}},
   "tee": {"provider": "auto", "sealer": SEALER, "workload_descriptor": "acp-compute-returnpath-e2e-v1",
-    "peer": {"provider": "azure-sev-snp", "measurement_path": W + "/peer-vault.meas", "pcr_digests": [vault_boot],
+    "peer": {"provider": "azure-sev-snp", "measurement_path": W + "/peer-vault.meas", "pcr_digests": [vault_boot], "sev_snp": {"accept_without": without},
              "amd_cert_chain_path": W + "/amd-cert_chain.pem", "vcek_cache_dir": W + "/vcek-cache"}},
   "keys": {"worker_signing": {"kid": "acp-compute-worker-demo", "seed_path": S + "/acp-compute/worker_signing_seed"},
            "session_sealing": {"kid": "session-sealing-e2e", "material_path": S + "/shared/sealing.key"}},

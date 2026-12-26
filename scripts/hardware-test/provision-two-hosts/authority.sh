@@ -37,6 +37,7 @@ WORK=/root/p2; OUT=$WORK/out; DEPLOY=/root/deploy; mkdir -p "$OUT"; cd "$WORK"
 BUCKET=$(md attributes/vg-bucket)
 WORKER_PRODUCT=$(md attributes/vg-worker-product 2>/dev/null || true); [ -n "$WORKER_PRODUCT" ] || WORKER_PRODUCT=genoa
 OWN_PRODUCT=$(md attributes/vg-authority-product 2>/dev/null || true); [ -n "$OWN_PRODUCT" ] || OWN_PRODUCT=milan
+WITHOUT=$(md attributes/vg-accept-without)   # the AMD bulletins whose fixes Azure's hosts do not show yet (deploy/azure)
 EXT_IP=$(md network-interfaces/0/access-configs/0/external-ip)
 { echo "instance=$(md name)"; echo "zone=$(md zone | awk -F/ '{print $NF}')"; echo "machine=$(md machine-type | awk -F/ '{print $NF}')"; echo "external_ip=$EXT_IP"; echo "worker_ip=$(md attributes/vg-worker-ip 2>/dev/null)"; echo "captured=$STAMP"; } > "$OUT/metadata.txt"
 uname -a > "$OUT/kernel.txt"
@@ -81,7 +82,7 @@ mark runtime_install_end
 
 step "step 1: acpctl provision authority — keygen, sagvd for an azure-sev-snp worker ($WORKER_PRODUCT chain), this chip's $OWN_PRODUCT chain for the worker, identity, sealed keys, the bundle"
 mark provision_authority_start
-./acpctl provision authority --out "$DEPLOY" --bin-dir "$WORK" --provider auto --worker-provider azure-sev-snp \
+./acpctl provision authority --out "$DEPLOY" --bin-dir "$WORK" --provider auto --worker-provider azure-sev-snp --accept-without "$WITHOUT" \
   --fetch-amd-chain "$WORKER_PRODUCT" --fetch-own-amd-chain "$OWN_PRODUCT" \
   --vault-listen 0.0.0.0:9443 --vault-address "$EXT_IP:9443" --vault-server-name localhost \
   --vault-descriptor sagvd-two-hosts-v1 --worker-descriptor acp-compute-two-hosts-v1 > "$OUT/provision-authority.out" 2> "$OUT/provision-authority.err"

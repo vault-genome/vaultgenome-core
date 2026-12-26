@@ -13,6 +13,7 @@ back to you:
 ```bash
 deploy/azure/deploy.sh                                    # the latest release; --tag v0.15.0 for one
 deploy/azure/deploy.sh --resource-group rg --location eastus
+deploy/azure/deploy.sh --accept-without ''                # a chip that lacks any of AMD's fixes is refused
 deploy/azure/destroy.sh --resource-group rg               # the VM and its resources, nothing else
 ```
 
@@ -93,18 +94,33 @@ Needs: `az` signed in, `curl`, `git`, `python3`, `ssh` and `scp`;
 fetched at pinned hashes. The subscription needs quota for the
 `standardDCASv5Family` in the region (the default 16 vCPUs is enough).
 
-## When the host Azure chose is refused
+## The chip Azure gives
 
-The verifier holds the chip to AMD's bulletin level (ADR 0033): a host
-whose SNP firmware or microcode is below the floor for its product is
-refused at the handshake, and the guest's record says so —
-`REFUSED by the verifier, not by this deployment: … TCB floor: reported
-TCB snp 0x17 below 0x1b …`. The host is Azure's choice, not the
-template's: on 2026-10-28 three of four `Standard_DC4as_v5` in West
-Europe ran SNP firmware 0x1C and one ran 0x17. Run `destroy.sh` and
-deploy again; the next host is usually current. The kit
-(`scripts/hardware-test/azure-deploy`) does the same once, in a second
-resource group, and keeps the refusal on its record (`refused-host.out`).
+The verifier holds the chip to every SEV-SNP bulletin of AMD's that
+prints a value a report shows
+([the table](../../docs/compliance/sev-snp-tcb-floors.md), ADR 0033).
+Four of them, all of 2026-11-10, no host of Azure's on our record showed
+by 2026-12-25: AMD-SB-3037, AMD-SB-3038, AMD-SB-3059 and AMD-SB-3061. The
+template's parameter `acceptWithout` names these four, so the deployment
+accepts the chip without them and says so: in both configurations
+(`tee.peer.sev_snp.accept_without`) and in the record of every
+attestation. Leave the parameter empty (`deploy.sh --accept-without ''`)
+and such a host is refused. The names stand in
+[`accept-without.txt`](accept-without.txt), which the template is made
+from and the project's own runs on Azure read: a name goes from there
+when Azure's hosts show its fix, and the verifier then holds every chip
+to it.
+
+A host that lacks any other fix is refused at the handshake, and the
+guest's record names the bulletins it lacks — `REFUSED by the verifier,
+not by this deployment: … TCB floor: reported TCB snp 0x17 below 0x1b …`.
+The host is Azure's choice, not the template's: of the 63 machines of the
+DCasv5 family the project's runs got in West Europe on 2026-12-25, 18 stood
+on a host with SNP firmware 0x1C and 45 on one with 0x17. Run `destroy.sh`
+and deploy again until Azure gives one the verifier takes. The kit
+(`scripts/hardware-test/azure-deploy`) does the same once, in
+a second resource group, and keeps the refusal on its record
+(`refused-host.out`).
 
 ## On the record
 

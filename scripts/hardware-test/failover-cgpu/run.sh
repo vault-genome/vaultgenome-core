@@ -93,6 +93,7 @@ gcloud storage buckets create "gs://$BUCKET" --project "$PROJECT" --location us-
 gcloud storage cp "$BUILD/sagvd" "$BUILD/acp-bootstrap" "$BUILD/acpctl" "$BUILD/keygen" "$BUILD/worker.tgz" "gs://$BUCKET/in/" --project "$PROJECT" >/dev/null
 gcloud storage cp "$ROOT/scripts/hardware-test/gcp-sev-snp/keybind-evidence/20260913T222343Z/kds-vcek-cert_chain.pem" "gs://$BUCKET/in/amd-milan-cert_chain.pem" --project "$PROJECT" >/dev/null
 gcloud storage cp "$CGPU/evidence/20260916T133506Z/cert-chain.pem" "gs://$BUCKET/in/amd-genoa-cert_chain.pem" --project "$PROJECT" >/dev/null
+gcloud storage cp "$ROOT/deploy/azure/accept-without.txt" "gs://$BUCKET/in/azure-accept-without.txt" --project "$PROJECT" >/dev/null
 
 echo "boot the AUTHORITY $AUTHORITY and the PRIMARY $PRIMARY (SEV-SNP; the first zone with n2d capacity)"
 GCP_ZONES=("$ZONE" europe-west4-a europe-west4-b europe-west4-c us-central1-c us-central1-a us-central1-b us-east4-c)

@@ -68,7 +68,10 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
    platform's alias check, the mitigation vector, the guest policy (no
    DEBUG, no migration agent), VMPL and the challenge binding (ADR 0033),
    and is proven offline against genuine GCP and Azure reports and on GCP
-   Milan hosts in both kits (2026-10-22, C46). The TDX producer and
+   Milan hosts in both kits (2026-10-22, C46). Azure's hosts do not show the
+   fixes of four of AMD's bulletins of 2026-11-10; a deployment there accepts
+   the chip without them by name, on the record
+   (`deploy/azure/accept-without.txt`). The TDX producer and
    verifier (ADR 0018, `tee.provider: "gcp-tdx"`) do the same for a TDX
    quote: the attestation key and the PCK chain to the pinned Intel SGX Root
    CA, Intel's signed TCB info and QE identity verified before use, the

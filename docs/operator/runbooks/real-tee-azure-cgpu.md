@@ -77,6 +77,7 @@ GPU verifier):
             "amd_cert_chain_path": "/etc/acp/crosscloud/amd-genoa-cert_chain.pem",
             "vcek_cache_dir": "/var/lib/acp/vcek-cache",
             "nras_cache_dir": "/var/lib/acp/nras-cache",
+            "sev_snp": { "accept_without": ["AMD-SB-3037", "AMD-SB-3038", "AMD-SB-3059", "AMD-SB-3061"] },
             "gpu_policy": { "hw_models": ["GH100"], "driver_versions": ["595.71.05"] } } }
 ```
 
@@ -131,6 +132,9 @@ GPU verifier):
   refuses the handshake) or `off` (unchecked, and the audit record says
   `revocation_checked: false`). The per-GPU leaf is not served by the
   responder; its issuers' status stands for it.
+- `sev_snp.accept_without`: the AMD bulletins whose fixes Azure's hosts do
+  not show yet, accepted by name and on the record, as in the
+  `azure-sev-snp` runbook (§C).
 - `gpu_policy`: `hw_models`, `driver_versions`, `vbios_versions` pin what
   NVIDIA reports (`GH100`, `595.71.05`, `96.00.9F.00.04` on the machine
   measured); `allow_secure_boot_off`, `allow_debug`, `allow_unsigned_rim`

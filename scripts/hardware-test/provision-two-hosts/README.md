@@ -13,7 +13,9 @@ authority's port 9443 open to the worker's address only.
   everything, also on failure.
 - `authority.sh` (the GCP startup script) runs step 1, `acpctl provision
   authority` — keygen, sagvd for an `azure-sev-snp` worker with the Genoa
-  chain, the Milan chain in the bundle for the worker's verifier, the
+  chain and the AMD bulletins its chip is accepted without
+  (`deploy/azure/accept-without.txt`), the Milan chain in the bundle for
+  the worker's verifier, the
   authority's identity from the chip, its key files sealed, the bundle
   written and, once handed off, removed from the host — then the
   fine-tune sealed into the genome directory, and after the worker's
