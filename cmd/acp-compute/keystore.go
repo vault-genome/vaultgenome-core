@@ -273,7 +273,7 @@ func buildPeerVerifier(cfg PeerTEEConfig) (tee.Provider, tee.Verifier, error) {
 		if err != nil {
 			return "", nil, fmt.Errorf("acp-compute: read tee.peer.amd_cert_chain_path (%q): %w", cfg.AMDCertChainPath, err)
 		}
-		digests, err := pcrDigests(cfg.PCRDigests)
+		digests, err := tee.PCRDigests(cfg.PCRDigests)
 		if err != nil {
 			return "", nil, fmt.Errorf("acp-compute: tee.peer.%w", err)
 		}
@@ -303,7 +303,7 @@ func buildPeerVerifier(cfg PeerTEEConfig) (tee.Provider, tee.Verifier, error) {
 		if err != nil {
 			return "", nil, fmt.Errorf("acp-compute: read tee.peer.amd_cert_chain_path (%q): %w", cfg.AMDCertChainPath, err)
 		}
-		digests, err := pcrDigests(cfg.PCRDigests)
+		digests, err := tee.PCRDigests(cfg.PCRDigests)
 		if err != nil {
 			return "", nil, fmt.Errorf("acp-compute: tee.peer.%w", err)
 		}
@@ -316,13 +316,13 @@ func buildPeerVerifier(cfg PeerTEEConfig) (tee.Provider, tee.Verifier, error) {
 		if err != nil {
 			return "", nil, fmt.Errorf("acp-compute: read tee.peer.amd_cert_chain_path (%q): %w", cfg.AMDCertChainPath, err)
 		}
-		digests, err := pcrDigests(cfg.PCRDigests)
+		digests, err := tee.PCRDigests(cfg.PCRDigests)
 		if err != nil {
 			return "", nil, fmt.Errorf("acp-compute: tee.peer.%w", err)
 		}
 		spec.AzureCGPU = tee.AzureCGPUVerifierConfig{AMDRootPEM: chain, AMDKDSURL: cfg.AMDKDSURL, VCEKCacheDir: cfg.VCEKCacheDir, MinReportedTCB: cfg.MinReportedTCB, SEVSNP: snpPol,
-			NRASJWKSURL: cfg.NRASJWKSURL, NRASCacheDir: cfg.NRASCacheDir, GPU: cfg.GPUPolicy.policy(), AcceptablePCRDigests: digests}
-		if err := cfg.GPUPolicy.apply(&spec.AzureCGPU); err != nil {
+			NRASJWKSURL: cfg.NRASJWKSURL, NRASCacheDir: cfg.NRASCacheDir, GPU: cfg.GPUPolicy.Policy(), AcceptablePCRDigests: digests}
+		if err := cfg.GPUPolicy.Apply(&spec.AzureCGPU); err != nil {
 			return "", nil, fmt.Errorf("acp-compute: tee.peer.%w", err)
 		}
 	default:

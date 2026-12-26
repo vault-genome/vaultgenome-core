@@ -264,6 +264,82 @@ func TestProvision_AzurePinsEachSidesBoot(t *testing.T) {
 	require.Contains(t, stderr.String(), `vtpm.pcr_digest_hex "cafe" is not a 32-byte digest`)
 }
 
+// A flag about a chip that nothing would read — the AMD chain of a chip that is
+// not AMD's, Intel's cache for one that is not Intel's, a second way to one
+// chain, an address nothing is fetched from — is refused on each host of a
+// deployment, before anything is written.
+func TestProvision_RefusesAChainNothingReads(t *testing.T) {
+	chain := filepath.Join(t.TempDir(), "chain.pem")
+	require.NoError(t, os.WriteFile(chain, []byte("-----BEGIN CERTIFICATE-----\nstub\n-----END CERTIFICATE-----\n"), 0o644))
+	amd := map[tee.Provider]bool{tee.ProviderGCPSEVSNP: true, tee.ProviderAWSSEVSNP: true, tee.ProviderAzureSEVSNP: true, tee.ProviderGCPTDX: false, tee.ProviderSimulated: false}
+	for chip, isAMD := range amd {
+		// Of the other side's chip, with this host's of another kind, and of this host's.
+		for flag, o := range map[string]provisionOptions{"--amd-cert-chain": {amdCertChain: chain}, "--fetch-amd-chain": {fetchAMDChain: "genoa"}} {
+			for host := range amd {
+				err := o.chainFlags(chip, host)
+				if isAMD {
+					require.NoError(t, err, "%s, peer %s, host %s", flag, chip, host)
+				} else {
+					require.ErrorContains(t, err, "the other side's chip: "+flag+" applies to gcp-sev-snp, ", "%s, peer %s, host %s", flag, chip, host)
+				}
+			}
+		}
+		for flag, o := range map[string]provisionOptions{"--own-amd-chain": {ownAMDCertChain: chain}, "--fetch-own-amd-chain": {fetchOwnAMDChain: "genoa"}} {
+			for peer := range amd {
+				err := o.chainFlags(peer, chip)
+				if isAMD {
+					require.NoError(t, err, "%s, peer %s, host %s", flag, peer, chip)
+				} else {
+					require.ErrorContains(t, err, "this host's chip: "+flag+" applies to gcp-sev-snp, ", "%s, peer %s, host %s", flag, peer, chip)
+				}
+			}
+		}
+		intel := provisionOptions{pcsCacheDir: "/pcs"}.chainFlags(chip, chip)
+		if chip == tee.ProviderGCPTDX {
+			require.NoError(t, intel)
+		} else {
+			require.ErrorContains(t, intel, "the other side's chip: --pcs-cache-dir applies to gcp-tdx only, not "+string(chip))
+		}
+		require.NoError(t, provisionOptions{}.chainFlags(chip, chip))
+	}
+	milan := tee.ProviderGCPSEVSNP
+	for want, o := range map[string]provisionOptions{
+		"--amd-cert-chain names the chain and --fetch-amd-chain fetches it":    {amdCertChain: chain, fetchAMDChain: "milan"},
+		"--own-amd-chain names the chain and --fetch-own-amd-chain fetches it": {ownAMDCertChain: chain, fetchOwnAMDChain: "milan"},
+		"--kds-url says where a chain is fetched from, and none is to be":      {amdCertChain: chain, ownAMDCertChain: chain, kdsURL: "https://kds.example"},
+	} {
+		require.ErrorContains(t, o.chainFlags(milan, milan), want)
+	}
+	for _, o := range []provisionOptions{{fetchAMDChain: "milan", kdsURL: "https://kds.example"}, {fetchOwnAMDChain: "milan", kdsURL: "https://kds.example"}} {
+		require.NoError(t, o.chainFlags(milan, milan))
+	}
+
+	// On each host, before anything is written; and the host that joins has no
+	// such flag: the chain comes to it in the bundle. The authority's worker may
+	// be of another kind than its own host.
+	binDir, _ := stubRelease(t, 48, "gcp-tdx")
+	host := []string{"--bin-dir", binDir, "--provider", "gcp-tdx"}
+	for _, form := range []struct {
+		cmd  func([]string, io.Writer, io.Writer) int
+		args []string
+		rc   int
+		want string
+	}{
+		{provisionAuthorityCmd, []string{"--worker-provider", "gcp-sev-snp", "--amd-cert-chain", chain, "--own-amd-chain", chain, "--skip-seal"}, 1, "this host's chip: --own-amd-chain applies to"},
+		{provisionAuthorityCmd, []string{"--worker-provider", "gcp-sev-snp", "--amd-cert-chain", chain, "--pcs-cache-dir", "/pcs", "--skip-seal"}, 1, "the other side's chip: --pcs-cache-dir applies to"},
+		{provisionCmd, []string{"--amd-cert-chain", chain, "--door-command", "/opt/door", "--skip-seal"}, 1, "the other side's chip: --amd-cert-chain applies to"},
+		{provisionAuthorityCmd, []string{"--worker-provider", "gcp-tdx", "--own-amd-chain", chain, "--skip-seal"}, 1, "this host's chip: --own-amd-chain applies to"},
+		{provisionAuthorityCmd, []string{"--worker-provider", "gcp-tdx", "--fetch-amd-chain", "genoa", "--skip-seal"}, 1, "the other side's chip: --fetch-amd-chain applies to"},
+		{provisionJoinCmd, []string{"--bundle", chain, "--amd-cert-chain", chain}, 2, "flag provided but not defined: -amd-cert-chain"},
+	} {
+		out := filepath.Join(t.TempDir(), "refused")
+		var stdout, stderr bytes.Buffer
+		require.Equal(t, form.rc, form.cmd(append(append([]string{"--out", out}, host...), form.args...), &stdout, &stderr), stderr.String())
+		require.Contains(t, stderr.String(), form.want)
+		require.NoDirExists(t, out)
+	}
+}
+
 // The bulletins a peer's chip is accepted without are the operator's word:
 // --accept-without puts them into the configuration of the daemon that
 // verifies the peer, on each host of a deployment, and into no other field

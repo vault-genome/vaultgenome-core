@@ -475,6 +475,34 @@ func onAMD(family tee.Provider) bool {
 	return family == tee.ProviderGCPSEVSNP || family == tee.ProviderAzureSEVSNP || family == tee.ProviderAWSSEVSNP
 }
 
+// chainFlags refuses a flag about the other side's chip, or about this host's,
+// that nothing would read: the chain of a chip that is not there, and the
+// second of two ways to one chain. It is asked before anything is written.
+func (o provisionOptions) chainFlags(peer, own tee.Provider) error {
+	if err := tee.ReadBy(peer, []tee.Setting{
+		{Name: "--amd-cert-chain", Set: o.amdCertChain != "", Of: tee.KindsOnSEVSNP},
+		{Name: "--fetch-amd-chain", Set: o.fetchAMDChain != "", Of: tee.KindsOnSEVSNP},
+		{Name: "--pcs-cache-dir", Set: o.pcsCacheDir != "", Of: tee.KindsOnTDX},
+	}); err != nil {
+		return fmt.Errorf("the other side's chip: %w", err)
+	}
+	if err := tee.ReadBy(own, []tee.Setting{
+		{Name: "--own-amd-chain", Set: o.ownAMDCertChain != "", Of: tee.KindsOnSEVSNP},
+		{Name: "--fetch-own-amd-chain", Set: o.fetchOwnAMDChain != "", Of: tee.KindsOnSEVSNP},
+	}); err != nil {
+		return fmt.Errorf("this host's chip: %w", err)
+	}
+	switch {
+	case o.amdCertChain != "" && o.fetchAMDChain != "":
+		return errors.New("--amd-cert-chain names the chain and --fetch-amd-chain fetches it: one of the two")
+	case o.ownAMDCertChain != "" && o.fetchOwnAMDChain != "":
+		return errors.New("--own-amd-chain names the chain and --fetch-own-amd-chain fetches it: one of the two")
+	case o.kdsURL != "" && o.fetchAMDChain == "" && o.fetchOwnAMDChain == "":
+		return errors.New("--kds-url says where a chain is fetched from, and none is to be fetched")
+	}
+	return nil
+}
+
 // peerPolicy is the policy for the chip of a peer of family
 // (tee.peer.sev_snp) the flags ask for: the bulletins it is accepted
 // without. Nil when they ask for none: the verifier's defaults hold it to
@@ -883,6 +911,9 @@ func provision(o provisionOptions, stdout io.Writer) (*provisionResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := o.chainFlags(peer, family); err != nil {
+		return nil, err
+	}
 	policy, err := o.peerPolicy(peer)
 	if err != nil {
 		return nil, err
@@ -1246,6 +1277,9 @@ func provisionAuthority(o provisionOptions, stdout io.Writer) (*provisionResult,
 	}
 	worker, err := peerFamily("--worker-provider", o.workerProvider, family, o.insecureSimulation)
 	if err != nil {
+		return nil, err
+	}
+	if err := o.chainFlags(worker, family); err != nil {
 		return nil, err
 	}
 	policy, err := o.peerPolicy(worker)

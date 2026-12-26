@@ -131,7 +131,7 @@ func TestBuildPeerVerifier_TDXAndAzurePeers(t *testing.T) {
 
 	azure := PeerTEEConfig{Provider: "azure-cgpu", MeasurementPath: meas48, AMDCertChainPath: chain,
 		VCEKCacheDir: filepath.Join(dir, "vcek"), NRASCacheDir: filepath.Join(dir, "nras"), PCRDigests: []string{testPCRDigestHex},
-		GPUPolicy: &GPUPolicyConfig{Evaluation: "both", HWModels: []string{"GH100"}, NVIDIARIMRootPath: rimRoot, RIMCacheDir: filepath.Join(dir, "rim")}}
+		GPUPolicy: &tee.GPUPolicyConfig{Evaluation: "both", HWModels: []string{"GH100"}, NVIDIARIMRootPath: rimRoot, RIMCacheDir: filepath.Join(dir, "rim")}}
 	provider, v, err = buildPeerVerifier(azure)
 	require.NoError(t, err)
 	require.Equal(t, tee.ProviderAzureCGPU, provider)
@@ -155,7 +155,7 @@ func TestBuildPeerVerifier_TDXAndAzurePeers(t *testing.T) {
 		"azure with a chain that is not ASK+ARK":  {withAzure(func(p *PeerTEEConfig) { p.AMDCertChainPath = garbage }), "build verifier for tee.peer.provider=azure-cgpu"},
 		"azure with a malformed PCR digest":       {withAzure(func(p *PeerTEEConfig) { p.PCRDigests = []string{"zz"} }), `tee.peer.pcr_digests: "zz"`},
 		"azure with a RIM root that is not there": {withAzure(func(p *PeerTEEConfig) {
-			p.GPUPolicy = &GPUPolicyConfig{Evaluation: "both", NVIDIARIMRootPath: filepath.Join(dir, "absent.pem")}
+			p.GPUPolicy = &tee.GPUPolicyConfig{Evaluation: "both", NVIDIARIMRootPath: filepath.Join(dir, "absent.pem")}
 		}), "tee.peer.gpu_policy.nvidia_rim_root_path"},
 		"a family with no verifier here": {PeerTEEConfig{Provider: "aws-nitro", MeasurementPath: meas48}, "no verifier this build can run end to end"},
 		"unknown provider":               {PeerTEEConfig{Provider: "sgx?", MeasurementPath: meas48}, "acp-compute: tee.peer.provider:"},

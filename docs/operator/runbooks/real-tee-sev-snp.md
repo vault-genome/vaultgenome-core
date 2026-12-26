@@ -169,8 +169,9 @@ with that day): the versions of the boot loader, the SNP firmware and the
 microcode, in the current, reported, committed and launch TCB; the bits of the
 mitigation vector, current and at launch; `ALIAS_CHECK_COMPLETE` and `ECC_EN`
 of the platform. It also refuses a guest policy with a migration agent. A
-refusal names every bulletin the report shows no fix for. `accept_without`
-names the bulletins a chip is accepted without; every other one still holds.
+refusal names every bulletin asked for whose fix the report does not show.
+`accept_without` names the bulletins a chip is accepted without; every other
+one still holds.
 `tcb_floor_by_variant` puts a version of your own in the place of the
 bulletins' for the chips of one variant and each component it names:
 `{"Genoa": {"microcode": 92}}`. `tcb_floor` does it for every chip at once, and

@@ -110,7 +110,9 @@ GPU verifier):
   (goxmldsig, `docs/dependencies/goxmldsig.md`); note that the
   secure-boot and debug-mode claims come only from NVIDIA's tokens, so
   `own` does not assert them and `both` remains the stronger policy where
-  NRAS is reachable. With `both` or `own`, the guest's `gpu_attest_command` must
+  NRAS is reachable. Under `nras` nothing reads the settings of the
+  manifests, of the roots or of revocation, and one of them beside it is
+  refused at start. With `both` or `own`, the guest's `gpu_attest_command` must
   print the full form (`{"nras": …, "gpu_evidence": […]}`, as the kit's
   `gpu-token.py` does), or the handshake is refused for want of a report.
   What the verifier checked is on the audit record: the `TRUST_EVALUATED`
@@ -130,8 +132,9 @@ GPU verifier):
   under their delegated responder certificates and cached a day under
   `rim_cache_dir`; a revoked, unknown, stale or unverifiable answer
   refuses the handshake) or `off` (unchecked, and the audit record says
-  `revocation_checked: false`). The per-GPU leaf is not served by the
-  responder; its issuers' status stands for it.
+  `revocation_checked: false`; an `ocsp_url` beside it is refused, since
+  nobody is asked). The per-GPU leaf is not served by the responder; its
+  issuers' status stands for it.
 - `sev_snp.accept_without`: the AMD bulletins whose fixes Azure's hosts do
   not show yet, accepted by name and on the record, as in the
   `azure-sev-snp` runbook (§C).

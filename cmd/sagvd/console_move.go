@@ -163,10 +163,7 @@ func (s *consoleServer) carryOut(ctx context.Context, order console.MoveOrder, p
 	}
 
 	// On the record before the key leaves.
-	if err := s.audit.emit(audit_event.KindConsoleAction, console.ActionPayload{
-		Schema: console.ActionSchema, Action: console.ActionModelReleased, Person: p.Name, Subject: order.To.Label,
-		OrderID: order.OrderID, Bundle: order.Bundle, Measurement: out.TargetMeasurement, EscrowKey: out.EscrowKey,
-	}); err != nil {
+	if err := s.audit.emit(audit_event.KindConsoleAction, modelReleased(p, order, out, verdict)); err != nil {
 		return out, &moveFailure{status: http.StatusServiceUnavailable, code: "audit_unavailable", message: "the record could not be written, so nothing was sent"}
 	}
 
@@ -205,6 +202,15 @@ func (s *consoleServer) carryOut(ctx context.Context, order console.MoveOrder, p
 	}
 	s.log.Info("sagvd console: a model was handed over", "order", logSafe(order.OrderID), "bundle", logSafe(order.Bundle), "bytes", out.Bytes, "seconds", out.Seconds)
 	return out, nil
+}
+
+// modelReleased is the record of a model's key given to another server's
+// chip: who ordered it, and what that chip showed this one.
+func modelReleased(p console.Person, order console.MoveOrder, to console.MoveResponse, verdict console.Verdict) console.ActionPayload {
+	return console.ActionPayload{
+		Schema: console.ActionSchema, Action: console.ActionModelReleased, Person: p.Name, Subject: order.To.Label,
+		OrderID: order.OrderID, Bundle: order.Bundle, Measurement: to.TargetMeasurement, EscrowKey: to.EscrowKey, TargetDetail: verdict.Detail,
+	}
 }
 
 func (s *consoleServer) bundleHere(name string) bool {

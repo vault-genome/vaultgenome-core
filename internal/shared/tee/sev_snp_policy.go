@@ -10,7 +10,8 @@ package tee
 // policy holds it to. What a verifier asks for when the operator sets nothing
 // is what AMD's security bulletins print for the chip, as they were read
 // (sev_snp_bulletins.go), and a report from a chip the table does not know is
-// refused until the operator names a floor.
+// refused until the operator names a floor of its SNP firmware and its
+// microcode.
 
 import (
 	"bytes"
@@ -23,6 +24,7 @@ import (
 	"strings"
 
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/safejson"
 )
 
 // Offsets in ATTESTATION_REPORT (AMD 56860 Rev. 1.59, Table "ATTESTATION_REPORT
@@ -224,6 +226,17 @@ type SEVSNPPolicyConfig struct {
 	ChipIDs []string `json:"chip_ids,omitempty"`
 }
 
+// UnmarshalJSON refuses a name the policy does not have, and one given twice,
+// whoever reads the file around it and however loosely: a setting passed over
+// leaves a chip to the default in its place.
+func (c *SEVSNPPolicyConfig) UnmarshalJSON(raw []byte) error {
+	type fields SEVSNPPolicyConfig
+	if err := safejson.Strict(raw, (*fields)(c)); err != nil {
+		return fmt.Errorf("sev_snp: %w", err)
+	}
+	return nil
+}
+
 // Policy converts the configuration; a nil receiver is the default policy.
 func (c *SEVSNPPolicyConfig) Policy() (SEVSNPPolicy, error) {
 	if c == nil {
@@ -341,10 +354,12 @@ func (d *sevDemand) raise(to SEVTCBFloor, id string) {
 }
 
 // What a floor of the operator's own is called on record: the one on every
-// chip, and the one on the chips of a variant.
+// chip, and the one on the chips of a variant. The names are the settings',
+// wherever they stand: in a daemon's tee.peer, in an entry of the registry, in
+// the pin of a console's pass.
 const (
-	sevOperatorFloor          = "tee.peer.sev_snp.tcb_floor"
-	sevOperatorFloorByVariant = "tee.peer.sev_snp.tcb_floor_by_variant"
+	sevOperatorFloor          = "sev_snp.tcb_floor"
+	sevOperatorFloorByVariant = "sev_snp.tcb_floor_by_variant"
 )
 
 // source says where the floor on a component came from.
@@ -355,8 +370,8 @@ func (d sevDemand) source(component string) string {
 	return d.own[component]
 }
 
-// sources says where the whole floor came from, for the record: the
-// operator's own first, then the bulletins.
+// sources says where the whole floor came from, for the record, and what it
+// is on each component: the operator's own first, then the bulletins.
 func (d sevDemand) sources() string {
 	var from, printed []string
 	parts := d.floor.parts()
@@ -366,14 +381,41 @@ func (d sevDemand) sources() string {
 		}
 	}
 	for _, field := range []string{sevOperatorFloor, sevOperatorFloorByVariant} {
-		if slices.ContainsFunc(parts[:], func(c sevPart) bool { return d.own[c.name] == field }) {
-			from = append(from, field)
+		var on []string
+		for _, c := range parts {
+			if d.own[c.name] == field {
+				on = append(on, fmt.Sprintf("%s %#x", c.name, *c.at))
+			}
+		}
+		if len(on) != 0 {
+			from = append(from, field+": "+strings.Join(on, " "))
 		}
 	}
 	if len(printed) != 0 {
 		from = append(from, d.bulletin+": "+strings.Join(printed, "; "))
 	}
 	return strings.Join(from, "; ")
+}
+
+// held is the whole floor a report of one machine is held to, and where it
+// came from, for the record: the demand's, and over it the floor pinned for
+// that machine (SEVSNPPolicy.AlsoAbove) on what it raises.
+func (d sevDemand) held(pin *SEVTCBFloor) (SEVTCBFloor, string) {
+	floor, from := d.floor, d.sources()
+	if pin == nil {
+		return floor, from
+	}
+	var raised SEVTCBFloor
+	by, on := pin.parts(), raised.parts()
+	for i, c := range floor.parts() {
+		if *by[i].at > *c.at {
+			*c.at, *on[i].at = *by[i].at, *by[i].at
+		}
+	}
+	if raised == (SEVTCBFloor{}) {
+		return floor, from
+	}
+	return floor, "pinned for this machine: " + raised.String() + "; " + from
 }
 
 func (d sevDemand) String() string {
@@ -485,6 +527,37 @@ type SEVSNPPolicySummary struct {
 	// may be signed by (tee.peer.csp_ids); empty means any VLEK that
 	// chains to AMD's root, recorded (ADR 0038).
 	CSPIDs []string `json:"csp_ids,omitempty"`
+	// MinReportedTCB is the lowest TCB_VERSION, as a number, that the chip may
+	// report (min_reported_tcb).
+	MinReportedTCB uint64 `json:"min_reported_tcb,omitempty"`
+}
+
+// SEVSNPPolicyOf is the policy v holds a SEV-SNP chip to, read from the
+// verifier itself: what a file asks for is in force as far as the verifier
+// built of it holds it, and no further. False for a verifier of another
+// family, and for one that has a Verifier outside appraise the chip.
+func SEVSNPPolicyOf(v Verifier) (s SEVSNPPolicySummary, ok bool) {
+	of := func(p SEVSNPPolicy, least uint64) (SEVSNPPolicySummary, bool) {
+		s := p.Summary()
+		s.MinReportedTCB = least
+		return s, true
+	}
+	switch a := v.(type) {
+	case *GCPSEVVerifier:
+		return of(a.cfg.SEVSNP, a.minReportedTCB)
+	case *GCPSEVVTPMVerifier:
+		return SEVSNPPolicyOf(a.chip)
+	case *AWSSEVSNPVerifier:
+		s, ok = SEVSNPPolicyOf(a.chip)
+		s.CSPIDs = slices.Sorted(maps.Keys(a.csps))
+		return s, ok
+	case *AzureSEVSNPVerifier:
+		return of(a.snp.policy, a.snp.minTCB)
+	case *AzureCGPUVerifier:
+		return of(a.snp.policy, a.snp.minTCB)
+	default:
+		return SEVSNPPolicySummary{}, false
+	}
 }
 
 // Summary is the policy in force, for identity.
@@ -565,7 +638,9 @@ type SEVSNPReportDetail struct {
 	// VLEK is what an aws-sev-snp verifier read from the VLEK beside the
 	// report: whose it is (CSP_ID), for which product and TCB, until when.
 	VLEK *VLEKDetail `json:"vlek,omitempty"`
-	// Floor is the TCB floor the report was held to, and FloorSource where it came from.
+	// Floor is the TCB floor the report was held to, one pinned for this
+	// machine among it, and FloorSource where it came from, component by
+	// component.
 	Floor       SEVTCBFloor `json:"floor"`
 	FloorSource string      `json:"floor_source"`
 	// Bulletins is how the report stands to AMD's bulletins, whatever the
@@ -697,7 +772,7 @@ func checkSEVSNPPolicy(r *sevSNPReport, pol SEVSNPPolicy, family string) (*SEVSN
 	}
 	chip := sevChipOf(d.CPUID.Family, d.CPUID.Model, d.CPUID.Stepping)
 	if own, _ := pol.own(nil); chip == nil && (own.SNP == 0 || own.Microcode == 0) {
-		return deny(fmt.Sprintf("no TCB floor is on record for this chip (report version %d, CPUID family %#x model %#x stepping %#x, product %s); it is accepted only under a tee.peer.sev_snp.tcb_floor that names its snp and its microcode",
+		return deny(fmt.Sprintf("no TCB floor is on record for this chip (report version %d, CPUID family %#x model %#x stepping %#x, product %s); it is accepted only under a sev_snp.tcb_floor that names its snp and its microcode",
 			d.Version, d.CPUID.Family, d.CPUID.Model, d.CPUID.Stepping, d.Product))
 	}
 	want := pol.demandOn(chip)
@@ -715,7 +790,7 @@ func checkSEVSNPPolicy(r *sevSNPReport, pol SEVSNPPolicy, family string) (*SEVSN
 
 	// The floor: the operator's own on what it names, the bulletins' for this
 	// chip on the rest.
-	d.Floor, d.FloorSource = want.floor, want.sources()
+	d.Floor, d.FloorSource = want.held(pol.AlsoAbove)
 	for _, t := range at.tcbs {
 		if component, why := want.floor.below(t.tcb); why != "" {
 			say := named

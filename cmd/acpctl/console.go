@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -41,26 +42,6 @@ func consoleCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "acpctl console: unknown subcommand %q\n", args[0])
 		return 2
 	}
-}
-
-// consolePeer is `tee.peer` of acp-compute.json: how this deployment pins the
-// authority. A pass carries the same pin with its files inline, so a person's
-// console holds the server to what the deployment's own worker holds it to.
-type consolePeer struct {
-	Provider              string                  `json:"provider"`
-	MeasurementPath       string                  `json:"measurement_path"`
-	PublicKeyPath         string                  `json:"public_key_path"`
-	AMDCertChainPath      string                  `json:"amd_cert_chain_path"`
-	AMDKDSURL             string                  `json:"amd_kds_url"`
-	MinReportedTCB        uint64                  `json:"min_reported_tcb"`
-	SEVSNP                *tee.SEVSNPPolicyConfig `json:"sev_snp"`
-	CSPIDs                []string                `json:"csp_ids"`
-	PCRDigests            []string                `json:"pcr_digests"`
-	PCRSelection          string                  `json:"pcr_selection"`
-	GCEProjectIDs         []string                `json:"gce_project_ids"`
-	GCEEKAKRootsPath      string                  `json:"gce_ek_ak_roots_path"`
-	PCSURL                string                  `json:"pcs_url"`
-	AcceptableTCBStatuses []string                `json:"acceptable_tcb_statuses"`
 }
 
 func consoleInviteCmd(args []string, stdout, stderr io.Writer) int {
@@ -156,7 +137,7 @@ func buildConsolePass(sagvdPath, workerPath, auditPub, address, label, name stri
 	}
 	var worker struct {
 		TEE struct {
-			Peer consolePeer `json:"peer"`
+			Peer peerSection `json:"peer"`
 		} `json:"tee"`
 	}
 	raw, err = os.ReadFile(workerPath)
@@ -169,6 +150,11 @@ func buildConsolePass(sagvdPath, workerPath, auditPub, address, label, name stri
 	pin, err := consolePinOf(worker.TEE.Peer)
 	if err != nil {
 		return console.Pass{}, "", console.Invite{}, err
+	}
+	// As the person's console will build it: a pass that verifies nothing
+	// there is not made here.
+	if _, _, err := pin.Verifier(""); err != nil {
+		return console.Pass{}, "", console.Invite{}, fmt.Errorf("the pin of the authority: %w", err)
 	}
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
@@ -191,8 +177,20 @@ func buildConsolePass(sagvdPath, workerPath, auditPub, address, label, name stri
 	return pass, inviteFile, console.Invite{Name: name, Role: role, ExpiresAt: expires}, nil
 }
 
-// consolePinOf reads the peer's files into the pin.
-func consolePinOf(p consolePeer) (console.Pin, error) {
+// consolePinOf is tee.peer of acp-compute.json — how this deployment's worker
+// pins the authority — as a pass carries it, with its files inline: a person's
+// console holds the server to what the worker holds it to.
+func consolePinOf(p peerSection) (console.Pin, error) {
+	kind, err := tee.ParseProvider(p.Provider)
+	if err != nil {
+		return console.Pin{}, fmt.Errorf("the pin of the authority: tee.peer.provider: %w", err)
+	}
+	if p.outside() {
+		return console.Pin{}, errors.New("the pin of the authority: tee.peer.verifier has a Verifier outside appraise the authority, and a pass has no place for one")
+	}
+	if err := p.readBy(kind); err != nil {
+		return console.Pin{}, fmt.Errorf("the pin of the authority: %w", err)
+	}
 	pin := console.Pin{
 		Provider: p.Provider, AMDKDSURL: p.AMDKDSURL, MinReportedTCB: p.MinReportedTCB, SEVSNP: p.SEVSNP, CSPIDs: p.CSPIDs,
 		PCRDigests: p.PCRDigests, PCRSelection: p.PCRSelection, GCEProjectIDs: p.GCEProjectIDs, PCSURL: p.PCSURL, AcceptableTCBStatuses: p.AcceptableTCBStatuses,

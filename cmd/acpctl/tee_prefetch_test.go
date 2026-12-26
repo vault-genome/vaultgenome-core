@@ -98,6 +98,18 @@ func TestTeeCacheStatus_ReadsTheConfiguredCaches(t *testing.T) {
 	}
 }
 
+// The directories asked of are the ones the daemon's verifier writes: the
+// manifests of a GPU's firmware among them, which the GPU's own policy names.
+func TestTeeCacheStatus_AsksOfEveryCacheTheVerifierKeeps(t *testing.T) {
+	cfg, err := loadTEEConfigFile(writeTEEConfig(t, t.TempDir(), map[string]any{"provider": "azure-cgpu", "peer": map[string]any{"provider": "azure-cgpu",
+		"vcek_cache_dir": "/c/vcek", "pcs_cache_dir": "/c/pcs", "nras_cache_dir": "/c/nras", "gpu_policy": map[string]any{"evaluation": "own", "rim_cache_dir": "/c/rim"}}}))
+	require.NoError(t, err)
+	require.Equal(t, tee.CacheDirs{VCEK: "/c/vcek", PCS: "/c/pcs", NRAS: "/c/nras", RIM: "/c/rim"}, cfg.cacheDirs())
+	cfg, err = loadTEEConfigFile(writeTEEConfig(t, t.TempDir(), map[string]any{"provider": "gcp-sev-snp", "peer": map[string]any{"provider": "gcp-sev-snp", "vcek_cache_dir": "/c/vcek"}}))
+	require.NoError(t, err)
+	require.Equal(t, tee.CacheDirs{VCEK: "/c/vcek"}, cfg.cacheDirs())
+}
+
 func TestTeeCacheStatus_RefusesWhatItCannotRead(t *testing.T) {
 	dir := t.TempDir()
 	var out, errOut bytes.Buffer
@@ -169,6 +181,20 @@ func TestTeePrefetch_RefusalsBeforeAnyHardwareIsTouched(t *testing.T) {
 	if code, _, e := run(map[string]any{"provider": "azure-sev-snp", "peer": map[string]any{"provider": "azure-sev-snp", "amd_cert_chain_path": filepath.Join(dir, "missing.pem"), "vcek_cache_dir": dir}}); code != 1 || !strings.Contains(e, "fetch-amd-chain") {
 		t.Fatalf("azure, missing chain: exit %d: %s", code, e)
 	}
+	// A setting the daemon does not have, or its peer's kind does not read, and
+	// a peer the daemon's own verifier does not appraise.
+	for want, peer := range map[string]map[string]any{
+		`tee.peer: json: unknown field "min_reportd_tcb"`:                      {"min_reportd_tcb": 7},
+		"tee.peer.csp_ids applies to aws-sev-snp only, not gcp-sev-snp":        {"csp_ids": []string{"CN=x"}},
+		"tee.peer.verifier has a Verifier outside appraise the peer":           {"verifier": map[string]any{"mode": "rats", "url": "https://v.example"}},
+		"the daemon's own verifier, whose caches prefetch fills, is not asked": {"verifier": map[string]any{"mode": "another"}},
+		`tee.peer: json: unknown field "acept"`:                                {"verifier": map[string]any{"mode": "rats", "acept": []string{"warning"}}},
+	} {
+		peer["provider"], peer["amd_cert_chain_path"], peer["vcek_cache_dir"] = "gcp-sev-snp", filepath.Join(dir, "chain.pem"), dir
+		if code, _, e := run(map[string]any{"provider": "gcp-sev-snp", "tsm_report_dir": dir, "peer": peer}); code != 1 || !strings.Contains(e, want) {
+			t.Fatalf("want %q: exit %d: %s", want, code, e)
+		}
+	}
 	// Nothing set.
 	if code, _, e := run(map[string]any{"peer": map[string]any{"provider": "gcp-sev-snp"}}); code != 1 || !strings.Contains(e, "tee.provider is not set") {
 		t.Fatalf("no provider: exit %d: %s", code, e)
@@ -217,14 +243,15 @@ func TestTeePrefetch_HoldsThisHostToThePolicyForThePeersChip(t *testing.T) {
 		// it would hold this host to the default and say nothing.
 		errOut.Reset()
 		require.Equal(t, 1, teeCmd([]string{"prefetch", "--config", config(map[string]any{"acept_without": []string{"AMD-SB-3059"}})}, &out, &errOut), family)
-		require.Contains(t, errOut.String(), `tee.peer.sev_snp: json: unknown field "acept_without"`, family)
+		require.Contains(t, errOut.String(), `tee.peer: sev_snp: json: unknown field "acept_without"`, family)
 
 		// No policy at all is the default one.
 		cfg, err = loadTEEConfigFile(config(nil))
 		require.NoError(t, err, family)
-		policy, err := cfg.sevSNPPolicy()
+		spec, err = prefetchSpec(cfg, family)
 		require.NoError(t, err, family)
-		require.Equal(t, tee.SEVSNPPolicy{}, policy, family)
+		require.Equal(t, tee.SEVSNPPolicy{}, spec.GCPSEV.SEVSNP, family)
+		require.Equal(t, tee.SEVSNPPolicy{}, spec.AzureSEVSNP.SEVSNP, family)
 	}
 }
 

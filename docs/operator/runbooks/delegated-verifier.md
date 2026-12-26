@@ -74,13 +74,20 @@ Both daemons take the same block under `tee.peer`:
 | `timeout_seconds` | Per request to the Verifier; 10 by default. |
 
 In this mode the family's own inputs — `amd_cert_chain_path`, `pcs_url`,
-the caches — are the Verifier's business and are not required here. What
+the caches — are the Verifier's business: they are not required here, and
+nothing reads them where they stand. What
 this daemon's own verifier would hold the chip to — `sev_snp`,
 `min_reported_tcb`, `acceptable_tcb_statuses` — is refused at start beside
 it: the Verifier appraises the chip under a policy of its own, so the floors
 go there, and `identity` prints no `sev_snp_policy`. The
 startup log says who appraises: `peer_verifier: rats https://…` (or
 `builtin`).
+
+Two commands of `acpctl` read this section and refuse a peer in this mode.
+`console invite` makes a pass of it, and a pass has no place for a Verifier:
+the person's console would hold the authority to something else than this
+daemon does. `tee prefetch` fills the caches of the daemon's own verifier,
+which is not asked.
 
 Families this build can pin from the Evidence itself, and so delegate:
 `gcp-sev-snp`, `gcp-tdx`, `simulated`. `azure-cgpu` stays `builtin` (its

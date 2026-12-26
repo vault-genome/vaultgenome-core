@@ -41,13 +41,14 @@ given release can still open.
   product line, the microcode of a chip, bits of the mitigation vector and
   of PLATFORM_INFO — and a chip has to show all of it, in its four TCB
   versions and in the mitigation vector at launch as well as in the current
-  one; ECC has to be on. A refusal names every bulletin the report shows no
-  fix for. The audit log says of a chip that is admitted or given a key which
-  ones its report does not show and which the policy accepted it without
-  (`bulletins`), and both daemons say it on the line of an opened session. On
-  this repository's record the hosts of Google Cloud since 2026-10-28 and of
-  Amazon EC2 since 2026-10-29 show every fix the default policy asks for. No
-  host of Azure's shows four of them (below, under "Changed").
+  one; ECC has to be on. A refusal names every bulletin asked for whose fix
+  the report does not show. The audit log says of a chip that is admitted or
+  given a key which ones its report does not show and which the policy
+  accepted it without (`bulletins`), and both daemons say it on the line of an
+  opened session. On this repository's record the hosts of Google Cloud since
+  2026-10-28 and of Amazon EC2 since 2026-10-29 show every fix the default
+  policy asks for. No host of Azure's shows four of them (below, under
+  "Changed").
 - **AMD's revocation lists read anew on 2026-12-26.** They were issued on 24
   November 2026 and revoke the one intermediate the verifiers refuse already,
   Genoa's of serial 0x20001.
@@ -64,6 +65,24 @@ given release can still open.
   (`verifier.mode: rats`), which appraises the chip under a policy of its own;
   a field of a verifier registry's entry that its kind of TEE does not read; a
   second entry of one kind, of which the later one counted.
+- **What a file says of how a peer is verified is in force, or the file is
+  refused** (`internal/shared/safejson`, `internal/shared/tee`, the three
+  daemons; ADR 0033, amended on 2026-12-26). Go's decoder goes by the last of
+  two values under one name, also where the two differ in case, and says
+  nothing of the first: in 0.15.0 a `min_reported_tcb` of 9 with one of 1
+  further down was a floor of 1. What stood after the end of the document was
+  not looked at. A name given twice in one object, at any depth, and anything
+  after the end are refused now in the configurations of `sagvd`,
+  `acp-compute` and `acp-bootstrap`, the verifier registry, the list of
+  measurements a key may go to and the registry of workers.
+- **No pass that the console could not hold the server to** (`acpctl console
+  invite`, `internal/console`; ADR 0039, amended). The pin in a pass is made
+  of the worker's `tee.peer`, and the command passed over what it did not
+  know there: a misspelt setting, and a Verifier outside that appraises the
+  authority (`verifier.mode: rats`), were left out of the pass without a
+  word. It refuses both now, and a setting the authority's kind of TEE does
+  not read, and builds the verifier from the pin before it writes anything.
+  A console refuses a pin with such a setting as well.
 
 ### Added
 
@@ -1111,9 +1130,9 @@ given release can still open.
   asked for, what every other prints still is, and the record says which ones
   a chip was accepted without. A name that is no bulletin of the table
   is refused at start. Before this the only way was a lower `tcb_floor`,
-  which let every bulletin above it go and named none. A program of an
-  earlier release does not know the setting and refuses a configuration that
-  has it.
+  which let every bulletin above it go and named none. The daemons of an
+  earlier release do not know the setting and refuse a configuration that has
+  it; its `acpctl` reads past it.
 - **`make bulletins-fresh`** holds the days AMD's bulletins and its
   revocation lists were read for this build to the last fourteen. The
   release's checklist asks it, and `release.yml` before it builds, so that no
@@ -1124,12 +1143,18 @@ given release can still open.
   one that raises Genoa's microcode by one is far below Milan's, so it could
   only be written with `accept_below_bulletin`, which lowered Milan to it. A
   floor under a variant's name is for its chips alone, and goes before
-  `tcb_floor` on what it names. A program of an earlier release does not know
-  the setting and refuses a configuration that has it.
+  `tcb_floor` on what it names. The daemons of an earlier release refuse a
+  configuration that has it, as with `accept_without`.
 - **The line of an opened session says what the other side's chip showed**
   (`cmd/sagvd`, `cmd/acp-compute`): the firmware it reported, the floor it was
   held to, the bulletins whose fixes it does not show and the ones it was
   accepted without. A worker keeps no audit log, and its line had none of it.
+- **A model moved from the console is on the record with the chip it went
+  to** (`target_detail` of the `CONSOLE_ACTION` `model_released`; ADR 0033,
+  amended). The source had verified the target's chip before it gave the key,
+  and recorded its measurement alone. The record now has the chip's firmware,
+  the floor it was held to and the bulletins it shows no fix for, as the
+  record of a key released to another cloud does.
 
 ### Changed
 
@@ -1390,6 +1415,25 @@ given release can still open.
   ignored by id, GO-2026-5932 on `golang.org/x/crypto/openpgp`, is gone with
   the update: the package left the module, and `osv-scanner.toml` ignores
   nothing. This tree never imported it.
+- **GPU settings that nothing reads are refused at start** (`gpu_policy` of a
+  peer and of a verifier registry's entry; ADR 0021, amended). Under
+  `evaluation: nras`, the default, NVIDIA's tokens are the whole verdict:
+  `rim_service_url`, `rim_cache_dir`, `nvidia_device_root_path` and
+  `nvidia_rim_root_path` were taken beside it and read by nobody, and so was
+  an `ocsp_url` beside `revocation: off`.
+- **`acpctl provision` refuses a flag about a chip that nothing would read**
+  (`provision authority` as well): an AMD chain for a chip that is not AMD's
+  (`--amd-cert-chain`, `--fetch-amd-chain`, `--own-amd-chain`,
+  `--fetch-own-amd-chain`), Intel's cache for one that is not Intel's
+  (`--pcs-cache-dir`), a chain both named and fetched, of which the named one
+  was dropped without a word, and `--kds-url` where nothing is fetched.
+- **`floor_source` says of each number of a floor whose it is**
+  (`peer_detail`, `destination_detail`, the line of an opened session): the
+  operator's under `sev_snp.tcb_floor` or `sev_snp.tcb_floor_by_variant`, the
+  bulletins' with the one that prints it, and before them the floor a fleet's
+  policy pins for the machine, where that raises one. 0.15.0 wrote
+  `tee.peer.sev_snp.tcb_floor` for the whole of a floor, also where the
+  setting stood in a registry's entry.
 
 ### Fixed
 
@@ -1884,8 +1928,21 @@ given release can still open.
 - **`acpctl tee prefetch` reads this host's chip under the policy its
   configuration names** (`cmd/acpctl`). It held the chip to the default
   policy, whatever `tee.peer.sev_snp` said, and so ended with a refusal on a
-  host whose peers accept its chip under theirs. A field it does not know is
-  refused, as the daemons refuse it.
+  host whose peers accept its chip under theirs. It reads the whole of
+  `tee.peer` as the daemons do: a name they do not have, one given twice, a
+  setting the peer's kind of TEE does not read and a Verifier outside are
+  refused.
+- **A worker holds an authority that has a GPU by the policy an authority
+  holds a worker to** (`cmd/acp-compute`; ADR 0021, amended). Its own copy of
+  `gpu_policy` was older than that decision's amendments: it refused
+  `evaluation: own`, `revocation` and `ocsp_url`, which `sagvd` takes. Both
+  read one type now.
+- **`identity` prints the policy the daemon's verifier holds its peer to**
+  (`cmd/sagvd`, `cmd/acp-compute`), with `min_reported_tcb`, which it left
+  out. It had read the configuration a second time.
+- **`acpctl tee cache-status` finds the cache of NVIDIA's manifests**
+  (`tee.peer.gpu_policy.rim_cache_dir`). It looked for the directory under a
+  name no configuration has, and said nothing of what is in it.
 
 ## [0.15.0] — 2026-11-29
 

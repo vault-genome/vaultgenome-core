@@ -1,6 +1,6 @@
 # ADR 0033 — The attack record in the verifier's policy: TCB floors per chip, the platform's word, the guest's policy, the mitigation vector and the machine
 
-- **Status:** Accepted (2026-10-22) — part one (the code: every field of the report read and on the record, the floors per chip variant, the predicates, the configuration, the identity) and part two (the runs on hardware: two GCP Milan hosts admitted at the live floors with their reports on the record, a release refused under a floor raised one above the chip) in the tree; claim C46. Amended 2026-12-25: the bulletins one by one, and the ones a chip is accepted without
+- **Status:** Accepted (2026-10-22) — part one (the code: every field of the report read and on the record, the floors per chip variant, the predicates, the configuration, the identity) and part two (the runs on hardware: two GCP Milan hosts admitted at the live floors with their reports on the record, a release refused under a floor raised one above the chip) in the tree; claim C46. Amended 2026-12-25: the bulletins one by one, and the ones a chip is accepted without; and 2026-12-26: what a file says is in force, or the file is refused
 - **Tags:** tee, sev-snp, attestation, policy, tcb, verifier
 - **Extends:** ADR 0014 and 0018 (SEV-SNP on the Return Path), ADR 0024 (the vendor roots pinned in the binary), ADR 0025 (families, not clouds); ADR 0009's key binding and ADR 0021's GPU evaluation are unchanged
 
@@ -200,8 +200,8 @@ bulletins were read again on 2026-12-25, and five things change.
    microcode of each chip, bits of the mitigation vector, bits of
    PLATFORM_INFO. A chip is held to all of them, which is the largest
    version of each component and every bit. A refusal names every bulletin
-   the report shows no fix for, not the first number that fell short, and
-   does so too when the number was the operator's own.
+   asked for whose fix the report does not show, not the first number that
+   fell short, and does so too when the number was the operator's own.
    Turin Dense is known by the family, model and stepping AMD's signature
    00B10F10 spells (0x1A/0x11/0x00); the table had 0x1A/0x10/0x00, under
    which a genuine one was refused as a chip not on record.
@@ -277,6 +277,41 @@ would refuse every Genoa.
 The table is read again before every release: `make bulletins-fresh`, in
 the release's checklist and in its workflow, refuses a table or a set of
 revocation lists read more than fourteen days ago.
+
+## Amendment (2026-12-26): what a file says is in force, or the file is refused
+
+Point 5 above held a chip's settings to this rule. It was still broken in the
+places below, and is in 0.15.0, but for a fleet's pin, which came after it. It
+stands now for every file that says how a peer is verified:
+
+1. **A name is read once.** Go's decoder goes by the last of two values under
+   one name, also where the two differ in case, and says nothing of the first:
+   of a `min_reported_tcb` of 9 and one of 1 further down, the 1 stood. The
+   configurations of the three daemons, the verifier registry, the list of
+   measurements a key may go to and the registry of workers are refused for a
+   name given twice in one object, at any depth, and for anything after the end
+   of the document (`safejson.Strict`). The policy for a chip holds to this by
+   itself, whoever reads the file around it (`SEVSNPPolicyConfig.UnmarshalJSON`).
+2. **A setting is for the kinds of TEE that read it, in every reader**
+   (`tee.ReadBy`). The registry asked this of its entries; the pin of a console's
+   pass, `acpctl console invite` and `acpctl tee prefetch` now ask it as well,
+   and `acpctl provision` asks it of its flags. One table of the settings and the
+   kinds (`test/heldtest`) is run against every reader: a setting has to stand in
+   the verifier where the verifier acts on it, and one of another kind has to be
+   refused by its name.
+3. **What is printed is what is held.** `identity` prints the policy of the
+   verifier the daemon built (`tee.SEVSNPPolicyOf`), and `min_reported_tcb` with
+   it, which it left out. `floor_source` says of each number whose it is, and
+   begins with the floor a fleet's policy pins for the machine (ADR 0044) where
+   that raises one. It has one name for a setting wherever that stands,
+   `sev_snp.tcb_floor` and `sev_snp.tcb_floor_by_variant`: a registry's entry is
+   no `tee.peer`.
+4. **A model moved from the console is on the record with the chip it went to**
+   (`target_detail` of `model_released`), as a key that is released is.
+
+Beside a delegated Verifier (ADR 0025) the AMD chain, the vendors' addresses and
+the caches are still taken and read by nobody. They hold no chip to anything, and
+a deployment that goes over to a Verifier keeps them for the way back.
 
 ## References
 

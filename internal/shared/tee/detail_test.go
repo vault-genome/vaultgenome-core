@@ -36,14 +36,16 @@ func TestAttestationDetail_PeerLogFields(t *testing.T) {
 	// Of a SEV-SNP chip: the firmware it reported, whose floor it was held to,
 	// the bulletins whose fix it does not show, and the ones it was accepted
 	// without. A chip none of them names says nothing of them.
-	chip, err := checkSEVSNPPolicy(parseRaw(t, milanAtFloor().bytes()), SEVSNPPolicy{}, "sev-snp")
+	report := milanAtFloor()
+	report.launchTCB = milanGenoaTCB(0x05, 0x00, 0x20, 0xE2) // at launch it was above what it reports now
+	chip, err := checkSEVSNPPolicy(parseRaw(t, report.bytes()), SEVSNPPolicy{AlsoAbove: &SEVTCBFloor{BootLoader: 0x04}}, "sev-snp")
 	require.NoError(t, err)
 	detail := &AttestationDetail{Provider: ProviderGCPSEVSNP, Product: chip.Product, SEVSNP: chip}
 	require.Equal(t, []any{
 		"peer_provider", "gcp-sev-snp",
 		"peer_product", "Milan",
 		"peer_tcb", "bootloader 0x4 tee 0x0 snp 0x1f microcode 0xe1",
-		"peer_tcb_floor", chip.FloorSource,
+		"peer_tcb_floor", "pinned for this machine: bootloader 0x4; AMD bulletins read " + sevBulletinsReadOn + " for Milan: bootloader 0x3 AMD-SB-3002; snp 0x1f AMD-SB-3059; microcode 0xe1 AMD-SB-3061",
 		"peer_fixes_not_shown", "AMD-SB-3016",
 		"peer_accepted_without", "",
 	}, detail.PeerLogFields())

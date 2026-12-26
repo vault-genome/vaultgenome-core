@@ -6,12 +6,10 @@ package main
 import (
 	"crypto/tls"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/audit/chain"
@@ -20,6 +18,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/idle"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/safejson"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tlsclient"
@@ -409,9 +408,7 @@ func loadAllowListPolicy(policyVersion, path string) (*kms.AllowListPolicy, erro
 		return nil, fmt.Errorf("sagvd: read policy_allow_list_path %q: %w", path, err)
 	}
 	var file allowListFile
-	dec := json.NewDecoder(strings.NewReader(string(raw)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&file); err != nil {
+	if err := safejson.Strict(raw, &file); err != nil {
 		return nil, fmt.Errorf("sagvd: decode policy_allow_list_path %q: %w", path, err)
 	}
 	if file.Version != policyVersion {

@@ -5,7 +5,6 @@ package main
 
 import (
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -14,6 +13,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath/server"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/safejson"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
@@ -71,9 +71,7 @@ func LoadWorkerRegistry(path string, pol kms.SignaturePolicy) (*server.PublicKey
 		return nil, nil, fmt.Errorf("sagvd: read worker registry %q: %w", path, err)
 	}
 	var file WorkerRegistryFile
-	dec := json.NewDecoder(strings.NewReader(string(b)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&file); err != nil {
+	if err := safejson.Strict(b, &file); err != nil {
 		return nil, nil, fmt.Errorf("sagvd: decode worker registry %q: %w", path, err)
 	}
 	if len(file.Workers) == 0 {
