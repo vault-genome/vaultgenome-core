@@ -1633,7 +1633,10 @@ shows the policy's own set take the server back (sixth row), or a step be taken 
 
 ProVerif 2.05 on PATH, or `PROVERIF=/path/to/proverif` (built from
 `https://proverif.inria.fr/proverif2.05.tar.gz`, sha256
-`4871f53c32ab4a04669a060c4886ba5d9080496963fb980a9a62d2c429ceabc4`, with `./build -nointeract`,
+`4871f53c32ab4a04669a060c4886ba5d9080496963fb980a9a62d2c429ceabc4`, which opam's store has too,
+under that digest:
+`https://opam.ocaml.org/cache/sha256/48/4871f53c32ab4a04669a060c4886ba5d9080496963fb980a9a62d2c429ceabc4`;
+with `./build -nointeract`,
 which needs only an OCaml compiler; on the machine of the recorded run the whole of it takes
 about eleven minutes: the models of parts one to three under a minute, those of part four about
 six, those of parts five to eight seconds, and those of part nine about three):
@@ -1642,4 +1645,4 @@ six, those of parts five to eight seconds, and those of part nine about three):
     make formal              # a new recorded run in formal/results/
 
 The `formal` workflow (`.github/workflows/formal.yml`) does the same on every push, with the tool
-built from the tarball by digest.
+built from the tarball by digest, whichever of the two hosts gave it.
