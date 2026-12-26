@@ -74,7 +74,11 @@ Both daemons take the same block under `tee.peer`:
 | `timeout_seconds` | Per request to the Verifier; 10 by default. |
 
 In this mode the family's own inputs — `amd_cert_chain_path`, `pcs_url`,
-the caches — are the Verifier's business and are not required here. The
+the caches — are the Verifier's business and are not required here. What
+this daemon's own verifier would hold the chip to — `sev_snp`,
+`min_reported_tcb`, `acceptable_tcb_statuses` — is refused at start beside
+it: the Verifier appraises the chip under a policy of its own, so the floors
+go there, and `identity` prints no `sev_snp_policy`. The
 startup log says who appraises: `peer_verifier: rats https://…` (or
 `builtin`).
 

@@ -156,6 +156,15 @@ func sevBulletinKnown(id string) bool {
 	return false
 }
 
+// sevVariants names the chips the table lists, in its order.
+func sevVariants() []string {
+	names := make([]string, len(sevChips))
+	for i := range sevChips {
+		names[i] = sevChips[i].Variant
+	}
+	return names
+}
+
 // sevFix is what a report shows once its platform is past a bulletin, or past
 // several: each version at the floor or above it, every bit set.
 type sevFix struct {

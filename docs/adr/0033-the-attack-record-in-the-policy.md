@@ -191,7 +191,7 @@ AMD published nine more SEV-SNP bulletins with a value a report shows on
 2026-11-10. The table of this decision had been read on 2026-10-22, and
 0.15.0 went out with it on 2026-11-29: a chip without the November fixes
 is admitted by it, and nothing on the record says that it lacks them. The
-bulletins were read again on 2026-12-25, and four things change.
+bulletins were read again on 2026-12-25, and five things change.
 
 1. **The table is of bulletins, not of floors** (point 2). For each
    SEV-SNP bulletin that prints a value a report shows, the binary carries
@@ -200,7 +200,8 @@ bulletins were read again on 2026-12-25, and four things change.
    microcode of each chip, bits of the mitigation vector, bits of
    PLATFORM_INFO. A chip is held to all of them, which is the largest
    version of each component and every bit. A refusal names every bulletin
-   the report shows no fix for, not the first number that fell short.
+   the report shows no fix for, not the first number that fell short, and
+   does so too when the number was the operator's own.
    Turin Dense is known by the family, model and stepping AMD's signature
    00B10F10 spells (0x1A/0x11/0x00); the table had 0x1A/0x10/0x00, under
    which a genuine one was refused as a chip not on record.
@@ -210,10 +211,13 @@ bulletins were read again on 2026-12-25, and four things change.
    published, and an operator who runs on them before that decides by
    bulletin, which is how AMD describes a weakness and how a cloud reports
    it closed. A lower `tcb_floor`, the only way before, let every bulletin
-   above it go at once and named none. The record of every verified report
-   carries `bulletins`: the day the table was read, the ones the report
-   does not show (`not_shown`, also when nothing was refused) and the ones
-   the policy accepted the chip without (`accepted_without`).
+   above it go at once and named none. What the audit log says of a chip
+   that is admitted (TRUST_EVALUATED) or given a key
+   (CROSS_CLOUD_ATTESTATION_VERIFIED) now has `bulletins`: the day the
+   table was read, the ones the report does not show (`not_shown`, also
+   when nothing was refused) and the ones the policy accepted the chip
+   without (`accepted_without`). Both daemons say it on the line they log
+   when a session opens, which is the only record a worker keeps.
    `acpctl provision --accept-without` writes the list into the
    configuration. `acpctl tee prefetch` reads this host's chip under the
    policy its configuration names for the peer's; until now it held it to
@@ -223,7 +227,12 @@ bulletins were read again on 2026-12-25, and four things change.
    alone put nothing in the place of the bulletins' microcode, and the
    microcode was not held to anything. The components it does not name now
    stay with the bulletins. One it names below them has to be said with
-   `accept_below_bulletin`, as before.
+   `accept_below_bulletin`, as before. `tcb_floor_by_variant` is such a
+   floor for the chips of one variant and goes before the other, because
+   AMD counts the versions of each line apart: the number that raises
+   Genoa's microcode by one is far below Milan's, and as a floor for every
+   chip it could only be written down with `accept_below_bulletin`, which
+   then lowered Milan to it.
 4. **Both mitigation vectors, and ECC** (points 4 and 5). The bits have to
    stand in LAUNCH_MIT_VECTOR as well as in CURRENT_MIT_VECTOR: a guest
    launched before its platform had a fix ran without it. ECC_EN is
@@ -232,6 +241,20 @@ bulletins were read again on 2026-12-25, and four things change.
    `require_iommu_write_safe`, because half of that fix is the host
    operating system's, and a chip with the fix in its hardware sets
    IOMMU_WRITE_SAFE in PLATFORM_INFO in its place.
+5. **A floor is held, or it is refused at start.** Any `tcb_floor` used to
+   open the door to a chip the table does not list, and to a report of
+   version 2, which does not say what chip it is of: under
+   `{"microcode": 225}` either was admitted with SNP firmware 0x05. A
+   chip that is not listed now needs a floor that names both its SNP
+   firmware and its microcode, and a report that names no chip is refused
+   whatever the policy. A floor that names nothing does not start. Nor
+   does a setting nobody would hold a report to: `sev_snp`,
+   `min_reported_tcb` or `acceptable_tcb_statuses` beside a delegated
+   Verifier (ADR 0025), which appraises the chip under a policy of its
+   own; a field of a verifier registry's entry that its kind of TEE does
+   not read; a second entry of one kind, of which the later one's policy
+   was taken in silence. `acpctl tee prefetch` refuses a field of `sev_snp`
+   it does not know, as the daemons do.
 
 By default a chip that lacks a fix is refused, on every cloud. On the
 record of this tree the servers Google and Amazon gave since the end of
@@ -246,7 +269,10 @@ accepted too.
 Considered and rejected: a period of grace after a bulletin, during which
 a chip without its fix is admitted. The verifier cannot know what a cloud
 has brought to its hosts, and an admission it makes on a date is nobody's
-decision.
+decision. And a `tcb_floor` that raises a line where it is above the
+bulletins' and is passed over where it is below: one number still means
+another thing on each line, and the one that raises Turin's microcode by one
+would refuse every Genoa.
 
 The table is read again before every release: `make bulletins-fresh`, in
 the release's checklist and in its workflow, refuses a table or a set of

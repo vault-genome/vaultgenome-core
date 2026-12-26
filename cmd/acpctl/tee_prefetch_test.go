@@ -212,6 +212,19 @@ func TestTeePrefetch_HoldsThisHostToThePolicyForThePeersChip(t *testing.T) {
 		var out, errOut bytes.Buffer
 		require.Equal(t, 1, teeCmd([]string{"prefetch", "--config", config(map[string]any{"accept_without": []string{"AMD-SB-1"}})}, &out, &errOut), family)
 		require.Contains(t, errOut.String(), `sev_snp.accept_without[0]: "AMD-SB-1" is no bulletin of the table read`, family)
+
+		// A field misspelt is refused, as the daemon refuses it: passed over,
+		// it would hold this host to the default and say nothing.
+		errOut.Reset()
+		require.Equal(t, 1, teeCmd([]string{"prefetch", "--config", config(map[string]any{"acept_without": []string{"AMD-SB-3059"}})}, &out, &errOut), family)
+		require.Contains(t, errOut.String(), `tee.peer.sev_snp: json: unknown field "acept_without"`, family)
+
+		// No policy at all is the default one.
+		cfg, err = loadTEEConfigFile(config(nil))
+		require.NoError(t, err, family)
+		policy, err := cfg.sevSNPPolicy()
+		require.NoError(t, err, family)
+		require.Equal(t, tee.SEVSNPPolicy{}, policy, family)
 	}
 }
 

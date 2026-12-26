@@ -16,7 +16,9 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -136,15 +138,16 @@ func (f SEVTCBFloor) below(t SEVTCB) (component, why string) {
 	return "", ""
 }
 
-// under reports whether a component f is on lies below the one of g.
-func (f SEVTCBFloor) under(g SEVTCBFloor) bool {
+// under is the first component f is on that lies below the one of g; "" if
+// none does.
+func (f SEVTCBFloor) under(g SEVTCBFloor) string {
 	parts := g.parts()
 	for i, c := range f.parts() {
 		if *c.at != 0 && *c.at < *parts[i].at {
-			return true
+			return c.name
 		}
 	}
-	return false
+	return ""
 }
 
 // SEVSNPPolicy is what the operator holds a SEV-SNP report to beyond the
@@ -160,8 +163,15 @@ type SEVSNPPolicy struct {
 	// TCBFloor is the operator's own floor, on every chip: a component it
 	// names is held to it in the place of the bulletins' version, and one it
 	// leaves out stays held to theirs. A floor below them is refused at
-	// construction unless AcceptBelowBulletin says the operator knows.
-	TCBFloor            *SEVTCBFloor
+	// construction unless AcceptBelowBulletin says the operator knows. It is
+	// all that a chip the table does not list is held to, and such a chip is
+	// refused unless it names both the SNP firmware and the microcode.
+	TCBFloor *SEVTCBFloor
+	// TCBFloorByVariant is TCBFloor for the chips of one variant ("Genoa", as
+	// the records print it), and stands before it on what it names. AMD counts
+	// the versions of each line apart, so the number that raises one line's
+	// floor lies below another's.
+	TCBFloorByVariant   map[string]SEVTCBFloor
 	AcceptBelowBulletin bool
 	// RequireAliasCheckComplete: nil follows the bulletin table (true for
 	// the Milan and Genoa families).
@@ -198,15 +208,18 @@ type SEVSNPPolicy struct {
 type SEVSNPPolicyConfig struct {
 	// AcceptWithout are the bulletins a chip is accepted without, as
 	// "AMD-SB-3059": a refusal names the ones a report lacks.
-	AcceptWithout              []string     `json:"accept_without,omitempty"`
-	TCBFloor                   *SEVTCBFloor `json:"tcb_floor,omitempty"`
-	AcceptBelowBulletin        bool         `json:"accept_below_bulletin,omitempty"`
-	RequireAliasCheckComplete  *bool        `json:"require_alias_check_complete,omitempty"`
-	RequireIOMMUWriteSafe      bool         `json:"require_iommu_write_safe,omitempty"`
-	RequireSMTDisallowed       bool         `json:"require_smt_disallowed,omitempty"`
-	RequireMigrateMADisallowed *bool        `json:"require_migrate_ma_disallowed,omitempty"`
-	RequirePageSwapDisable     bool         `json:"require_page_swap_disable,omitempty"`
-	RequireMitigationBits      *bool        `json:"require_mitigation_bits,omitempty"`
+	AcceptWithout []string     `json:"accept_without,omitempty"`
+	TCBFloor      *SEVTCBFloor `json:"tcb_floor,omitempty"`
+	// TCBFloorByVariant is keyed by the variants `identity` and the records
+	// name: {"Genoa": {"microcode": 92}}.
+	TCBFloorByVariant          map[string]SEVTCBFloor `json:"tcb_floor_by_variant,omitempty"`
+	AcceptBelowBulletin        bool                   `json:"accept_below_bulletin,omitempty"`
+	RequireAliasCheckComplete  *bool                  `json:"require_alias_check_complete,omitempty"`
+	RequireIOMMUWriteSafe      bool                   `json:"require_iommu_write_safe,omitempty"`
+	RequireSMTDisallowed       bool                   `json:"require_smt_disallowed,omitempty"`
+	RequireMigrateMADisallowed *bool                  `json:"require_migrate_ma_disallowed,omitempty"`
+	RequirePageSwapDisable     bool                   `json:"require_page_swap_disable,omitempty"`
+	RequireMitigationBits      *bool                  `json:"require_mitigation_bits,omitempty"`
 	// ChipIDs are 64-byte CHIP_IDs in hex, as `identity` and the records print them.
 	ChipIDs []string `json:"chip_ids,omitempty"`
 }
@@ -216,9 +229,11 @@ func (c *SEVSNPPolicyConfig) Policy() (SEVSNPPolicy, error) {
 	if c == nil {
 		return SEVSNPPolicy{}, nil
 	}
+	refuse := func(why string) (SEVSNPPolicy, error) { return SEVSNPPolicy{}, errors.New("sev_snp." + why) }
 	p := SEVSNPPolicy{
 		AcceptWithout:              c.AcceptWithout,
 		TCBFloor:                   c.TCBFloor,
+		TCBFloorByVariant:          c.TCBFloorByVariant,
 		AcceptBelowBulletin:        c.AcceptBelowBulletin,
 		RequireAliasCheckComplete:  c.RequireAliasCheckComplete,
 		RequireIOMMUWriteSafe:      c.RequireIOMMUWriteSafe,
@@ -230,8 +245,7 @@ func (c *SEVSNPPolicyConfig) Policy() (SEVSNPPolicy, error) {
 	for i, h := range c.ChipIDs {
 		raw, err := hex.DecodeString(strings.TrimSpace(h))
 		if err != nil || len(raw) != 64 {
-			return SEVSNPPolicy{}, shared_errors.Structural(shared_errors.CodeFieldValueInvalid,
-				fmt.Sprintf("sev_snp.chip_ids[%d]: want 64 bytes of hex (a CHIP_ID as identity prints it)", i), err)
+			return refuse(fmt.Sprintf("chip_ids[%d]: want 64 bytes of hex (a CHIP_ID as identity prints it)", i))
 		}
 		var id [64]byte
 		copy(id[:], raw)
@@ -239,27 +253,67 @@ func (c *SEVSNPPolicyConfig) Policy() (SEVSNPPolicy, error) {
 	}
 	for i, id := range p.AcceptWithout {
 		if !sevBulletinKnown(id) {
-			return SEVSNPPolicy{}, shared_errors.Structural(shared_errors.CodeFieldValueInvalid,
-				fmt.Sprintf("sev_snp.accept_without[%d]: %q is no bulletin of the table read %s (docs/compliance/sev-snp-tcb-floors.md); a refusal names the ones a chip lacks",
-					i, id, sevBulletinsReadOn), nil)
+			return refuse(fmt.Sprintf("accept_without[%d]: %q is no bulletin of the table read %s (docs/compliance/sev-snp-tcb-floors.md); a refusal names the ones a chip lacks",
+				i, id, sevBulletinsReadOn))
 		}
 		if p.RequireIOMMUWriteSafe && id == sevIOMMUBulletin {
-			return SEVSNPPolicy{}, shared_errors.Structural(shared_errors.CodeFieldValueInvalid,
-				fmt.Sprintf("sev_snp.accept_without names %s, and require_iommu_write_safe asks for its fix: one of the two", id), nil)
+			return refuse(fmt.Sprintf("accept_without names %s, and require_iommu_write_safe asks for its fix: one of the two", id))
 		}
 	}
-	if p.TCBFloor != nil && !p.AcceptBelowBulletin {
+	if p.TCBFloor != nil && *p.TCBFloor == (SEVTCBFloor{}) {
+		return refuse("tcb_floor names no component of the firmware; leave it out for the bulletins' floors")
+	}
+	for _, variant := range slices.Sorted(maps.Keys(p.TCBFloorByVariant)) {
+		if known := sevVariants(); !slices.Contains(known, variant) {
+			return refuse(fmt.Sprintf("tcb_floor_by_variant: %q is no chip of the table read %s, which has %s", variant, sevBulletinsReadOn, strings.Join(known, ", ")))
+		}
+		if p.TCBFloorByVariant[variant] == (SEVTCBFloor{}) {
+			return refuse(fmt.Sprintf("tcb_floor_by_variant[%q] names no component of the firmware; leave it out for the bulletins' floor", variant))
+		}
+	}
+	if !p.AcceptBelowBulletin {
 		printed := p
-		printed.TCBFloor = nil
+		printed.TCBFloor, printed.TCBFloorByVariant = nil, nil
 		for i := range sevChips {
-			if at := printed.demandOn(&sevChips[i]).floor; p.TCBFloor.under(at) {
-				return SEVSNPPolicy{}, shared_errors.Structural(shared_errors.CodeFieldValueInvalid,
-					fmt.Sprintf("sev_snp.tcb_floor is below the bulletins' floor for %s (%s, read %s); set accept_below_bulletin to run below it, on the record",
-						sevChips[i].Variant, at, sevBulletinsReadOn), nil)
+			chip := &sevChips[i]
+			at := printed.demandOn(chip).floor
+			own, from := p.own(chip)
+			switch below := own.under(at); {
+			case below == "":
+			case from[below] == sevOperatorFloor:
+				return refuse(fmt.Sprintf("tcb_floor is below the bulletins' floor for %s (%s, read %s): put a floor that is for one chip in tcb_floor_by_variant, or set accept_below_bulletin to run below the bulletins', on the record",
+					chip.Variant, at, sevBulletinsReadOn))
+			default:
+				return refuse(fmt.Sprintf("tcb_floor_by_variant[%q] is below the bulletins' floor for %s (%s, read %s); set accept_below_bulletin to run below it, on the record",
+					chip.Variant, chip.Variant, at, sevBulletinsReadOn))
 			}
 		}
 	}
 	return p, nil
+}
+
+// own is the operator's own floor on a chip of c (nil for one the table does
+// not list), and by component the field it stands in: the floor for the
+// chip's variant where that names the component, the one on every chip where
+// it does not.
+func (p SEVSNPPolicy) own(c *sevChip) (SEVTCBFloor, map[string]string) {
+	var floor SEVTCBFloor
+	from := map[string]string{}
+	put := func(f SEVTCBFloor, field string) {
+		on := f.parts()
+		for i, c := range floor.parts() {
+			if *on[i].at != 0 {
+				*c.at, from[c.name] = *on[i].at, field
+			}
+		}
+	}
+	if p.TCBFloor != nil {
+		put(*p.TCBFloor, sevOperatorFloor)
+	}
+	if c != nil {
+		put(p.TCBFloorByVariant[c.Variant], sevOperatorFloorByVariant)
+	}
+	return floor, from
 }
 
 // sevDemand is what a policy asks of the reports of one chip: the fixes of
@@ -268,9 +322,9 @@ type sevDemand struct {
 	sevFix
 	// printed names, by component, the version the bulletins print and the
 	// ones that print it: "snp 0x1f AMD-SB-3059". The floor on a component
-	// that is not in it is the operator's own.
-	printed  map[string]string
-	bulletin string // whose they are: "AMD bulletins read 2026-12-25 for Milan"
+	// that is not in it is the operator's own, and own names its field.
+	printed, own map[string]string
+	bulletin     string // whose they are: "AMD bulletins read 2026-12-25 for Milan"
 }
 
 // raise holds the demand to the versions a bulletin prints as well.
@@ -286,31 +340,35 @@ func (d *sevDemand) raise(to SEVTCBFloor, id string) {
 	}
 }
 
-// sevOperatorFloor is what a floor of the operator's own is called on record.
-const sevOperatorFloor = "tee.peer.sev_snp.tcb_floor"
+// What a floor of the operator's own is called on record: the one on every
+// chip, and the one on the chips of a variant.
+const (
+	sevOperatorFloor          = "tee.peer.sev_snp.tcb_floor"
+	sevOperatorFloorByVariant = "tee.peer.sev_snp.tcb_floor_by_variant"
+)
 
 // source says where the floor on a component came from.
 func (d sevDemand) source(component string) string {
 	if by, ok := d.printed[component]; ok {
 		return d.bulletin + ": " + by
 	}
-	return sevOperatorFloor
+	return d.own[component]
 }
 
 // sources says where the whole floor came from, for the record: the
 // operator's own first, then the bulletins.
 func (d sevDemand) sources() string {
-	own := false
 	var from, printed []string
-	for _, c := range d.floor.parts() {
+	parts := d.floor.parts()
+	for _, c := range parts {
 		if by, ok := d.printed[c.name]; ok {
 			printed = append(printed, by)
-		} else if *c.at != 0 {
-			own = true
 		}
 	}
-	if own {
-		from = append(from, sevOperatorFloor)
+	for _, field := range []string{sevOperatorFloor, sevOperatorFloorByVariant} {
+		if slices.ContainsFunc(parts[:], func(c sevPart) bool { return d.own[c.name] == field }) {
+			from = append(from, field)
+		}
 	}
 	if len(printed) != 0 {
 		from = append(from, d.bulletin+": "+strings.Join(printed, "; "))
@@ -346,19 +404,18 @@ var sevPlatformWords = []struct {
 }
 
 // asks is what of a bulletin the policy asks a report of c for: nothing of
-// one it accepts a chip without; no version where the operator's own floor
-// stands in its place; the bits and the alias check as its switches say.
-func (p SEVSNPPolicy) asks(b *sevBulletin, c *sevChip) sevFix {
+// one it accepts a chip without; no version where own, the operator's own
+// floor on c, stands below it in its place; the bits and the alias check as
+// the policy's switches say.
+func (p SEVSNPPolicy) asks(b *sevBulletin, c *sevChip, own SEVTCBFloor) sevFix {
 	if slices.Contains(p.AcceptWithout, b.ID) {
 		return sevFix{}
 	}
 	f := b.on(c)
-	if p.TCBFloor != nil {
-		own := p.TCBFloor.parts()
-		for i, c := range f.floor.parts() {
-			if *own[i].at != 0 {
-				*c.at = 0
-			}
+	on := own.parts()
+	for i, c := range f.floor.parts() {
+		if *on[i].at != 0 && *on[i].at < *c.at {
+			*c.at = 0
 		}
 	}
 	bits := p.RequireMitigationBits == nil || *p.RequireMitigationBits
@@ -378,13 +435,14 @@ func (p SEVSNPPolicy) asks(b *sevBulletin, c *sevChip) sevFix {
 // bulletin names): of the bulletins, the largest version of each component
 // and every bit; and the operator's own floor on the components it names.
 func (p SEVSNPPolicy) demandOn(c *sevChip) sevDemand {
-	d := sevDemand{printed: map[string]string{}}
+	own, from := p.own(c)
+	d := sevDemand{printed: map[string]string{}, own: from}
 	iommu := p.RequireIOMMUWriteSafe
 	if c != nil {
 		d.bulletin = fmt.Sprintf("AMD bulletins read %s for %s", sevBulletinsReadOn, c.Variant)
 		for i := range sevBulletins {
 			b := &sevBulletins[i]
-			f := p.asks(b, c)
+			f := p.asks(b, c, own)
 			d.raise(f.floor, b.ID)
 			d.bits |= f.bits
 			d.platform |= f.platform
@@ -393,12 +451,11 @@ func (p SEVSNPPolicy) demandOn(c *sevChip) sevDemand {
 			}
 		}
 	}
-	if p.TCBFloor != nil {
-		own := p.TCBFloor.parts()
-		for i, c := range d.floor.parts() {
-			if *own[i].at != 0 {
-				*c.at = *own[i].at
-			}
+	on := own.parts()
+	for i, c := range d.floor.parts() {
+		if *on[i].at != 0 {
+			*c.at = *on[i].at
+			delete(d.printed, c.name)
 		}
 	}
 	if p.RequireAliasCheckComplete != nil && *p.RequireAliasCheckComplete {
@@ -415,14 +472,15 @@ type SEVSNPPolicySummary struct {
 	BulletinsReadOn string `json:"bulletins_read_on"`
 	// Floors is what a report of each chip is held to under this policy:
 	// variant → "bootloader 0x3 snp 0x1f microcode 0xe1, mitigation vector bits 0xfea, alias check, ECC".
-	Floors                     map[string]string `json:"floors"`
-	AcceptWithout              []string          `json:"accept_without,omitempty"`
-	OperatorFloor              *SEVTCBFloor      `json:"operator_floor,omitempty"`
-	AcceptBelowBulletin        bool              `json:"accept_below_bulletin,omitempty"`
-	RequireSMTDisallowed       bool              `json:"require_smt_disallowed,omitempty"`
-	RequireMigrateMADisallowed *bool             `json:"require_migrate_ma_disallowed,omitempty"`
-	RequirePageSwapDisable     bool              `json:"require_page_swap_disable,omitempty"`
-	ChipIDs                    []string          `json:"chip_ids,omitempty"`
+	Floors                     map[string]string      `json:"floors"`
+	AcceptWithout              []string               `json:"accept_without,omitempty"`
+	OperatorFloor              *SEVTCBFloor           `json:"operator_floor,omitempty"`
+	OperatorFloorByVariant     map[string]SEVTCBFloor `json:"operator_floor_by_variant,omitempty"`
+	AcceptBelowBulletin        bool                   `json:"accept_below_bulletin,omitempty"`
+	RequireSMTDisallowed       bool                   `json:"require_smt_disallowed,omitempty"`
+	RequireMigrateMADisallowed *bool                  `json:"require_migrate_ma_disallowed,omitempty"`
+	RequirePageSwapDisable     bool                   `json:"require_page_swap_disable,omitempty"`
+	ChipIDs                    []string               `json:"chip_ids,omitempty"`
 	// CSPIDs are the providers whose VLEK an aws-sev-snp peer's report
 	// may be signed by (tee.peer.csp_ids); empty means any VLEK that
 	// chains to AMD's root, recorded (ADR 0038).
@@ -431,7 +489,7 @@ type SEVSNPPolicySummary struct {
 
 // Summary is the policy in force, for identity.
 func (p SEVSNPPolicy) Summary() SEVSNPPolicySummary {
-	s := SEVSNPPolicySummary{BulletinsReadOn: sevBulletinsReadOn, Floors: map[string]string{}, AcceptWithout: p.AcceptWithout, OperatorFloor: p.TCBFloor,
+	s := SEVSNPPolicySummary{BulletinsReadOn: sevBulletinsReadOn, Floors: map[string]string{}, AcceptWithout: p.AcceptWithout, OperatorFloor: p.TCBFloor, OperatorFloorByVariant: p.TCBFloorByVariant,
 		AcceptBelowBulletin: p.AcceptBelowBulletin, RequireSMTDisallowed: p.RequireSMTDisallowed,
 		RequireMigrateMADisallowed: p.RequireMigrateMADisallowed, RequirePageSwapDisable: p.RequirePageSwapDisable}
 	for i := range sevChips {
@@ -511,7 +569,8 @@ type SEVSNPReportDetail struct {
 	Floor       SEVTCBFloor `json:"floor"`
 	FloorSource string      `json:"floor_source"`
 	// Bulletins is how the report stands to AMD's bulletins, whatever the
-	// policy asked for; nil for a chip none of them names.
+	// policy asked for; nil for a chip the table does not list, which was held
+	// to no bulletin and has no Variant.
 	Bulletins *SEVSNPBulletinsDetail `json:"bulletins,omitempty"`
 }
 
@@ -536,7 +595,7 @@ func sevSNPReportDetail(r *sevSNPReport) *SEVSNPReportDetail {
 	u64 := func(off int) uint64 { return binary.LittleEndian.Uint64(raw[off : off+8]) }
 	d.Version = u32(sevOffVersion)
 	d.GuestSVN = u32(sevOffGuestSVN)
-	if d.Version >= 3 {
+	if d.Version >= sevReportNamesChip {
 		d.CPUID.Family, d.CPUID.Model, d.CPUID.Stepping = raw[sevOffCPUIDFam], raw[sevOffCPUIDFam+1], raw[sevOffCPUIDFam+2]
 	}
 	d.Product = sevProductName(r)
@@ -600,14 +659,14 @@ func sevReadingOf(r *sevSNPReport, d *SEVSNPReportDetail, c *sevChip) *sevReadin
 }
 
 // against is how a reading of c stands to the bulletins, for the record, and
-// what a refusal says of the ones the policy asks for and the report does not
-// show: all of them at once, so that an operator decides on the whole.
-func (p SEVSNPPolicy) against(c *sevChip, at *sevReading) (*SEVSNPBulletinsDetail, string) {
+// lacking the ones the policy asks for and the report does not show: all of
+// them at once, so that an operator decides on the whole.
+func (p SEVSNPPolicy) against(c *sevChip, at *sevReading) (d *SEVSNPBulletinsDetail, lacking []string) {
 	if c == nil {
-		return nil, ""
+		return nil, nil
 	}
-	d := &SEVSNPBulletinsDetail{ReadOn: sevBulletinsReadOn, NotShown: []string{}}
-	var lacking []string
+	own, _ := p.own(c)
+	d = &SEVSNPBulletinsDetail{ReadOn: sevBulletinsReadOn, NotShown: []string{}}
 	for i := range sevBulletins {
 		b := &sevBulletins[i]
 		if !at.shows(b.on(c)) {
@@ -616,14 +675,11 @@ func (p SEVSNPPolicy) against(c *sevChip, at *sevReading) (*SEVSNPBulletinsDetai
 				d.AcceptedWithout = append(d.AcceptedWithout, b.ID)
 			}
 		}
-		if !at.shows(p.asks(b, c)) {
+		if !at.shows(p.asks(b, c, own)) {
 			lacking = append(lacking, b.ID)
 		}
 	}
-	if len(lacking) == 0 {
-		return d, ""
-	}
-	return d, fmt.Sprintf("; the report shows no fix for %s (sev_snp.accept_without names the bulletins a chip is accepted without, on the record)", strings.Join(lacking, ", "))
+	return d, lacking
 }
 
 // checkSEVSNPPolicy holds a parsed, signature-verified report to the
@@ -635,26 +691,42 @@ func checkSEVSNPPolicy(r *sevSNPReport, pol SEVSNPPolicy, family string) (*SEVSN
 	deny := func(msg string) (*SEVSNPReportDetail, error) {
 		return d, shared_errors.Integrity(shared_errors.CodeAttestationDenied, family+": "+msg, nil)
 	}
+	if d.Version < sevReportNamesChip {
+		return deny(fmt.Sprintf("the report (version %d) does not say which chip it is of, and so what it is held to: CPUID family, model and stepping are in a report of version %d and later",
+			d.Version, sevReportNamesChip))
+	}
 	chip := sevChipOf(d.CPUID.Family, d.CPUID.Model, d.CPUID.Stepping)
-	if chip == nil && pol.TCBFloor == nil {
-		return deny(fmt.Sprintf("no TCB floor is on record for this chip (report version %d, CPUID family %#x model %#x stepping %#x, product %s); set tee.peer.sev_snp.tcb_floor",
+	if own, _ := pol.own(nil); chip == nil && (own.SNP == 0 || own.Microcode == 0) {
+		return deny(fmt.Sprintf("no TCB floor is on record for this chip (report version %d, CPUID family %#x model %#x stepping %#x, product %s); it is accepted only under a tee.peer.sev_snp.tcb_floor that names its snp and its microcode",
 			d.Version, d.CPUID.Family, d.CPUID.Model, d.CPUID.Stepping, d.Product))
 	}
 	want := pol.demandOn(chip)
 	at := sevReadingOf(r, d, chip)
 	bulletins, lacking := pol.against(chip, at)
 	d.Bulletins = bulletins
+	// What a refusal says of them, and what it says where the fix of a
+	// bulletin is what is missing. Under a floor of the operator's own that is
+	// not the way: a bulletin accepted by name leaves the floor where it is.
+	var named, accept string
+	if len(lacking) != 0 {
+		named = "; the report shows no fix for " + strings.Join(lacking, ", ")
+		accept = named + " (sev_snp.accept_without names the bulletins a chip is accepted without, on the record)"
+	}
 
 	// The floor: the operator's own on what it names, the bulletins' for this
 	// chip on the rest.
 	d.Floor, d.FloorSource = want.floor, want.sources()
 	for _, t := range at.tcbs {
 		if component, why := want.floor.below(t.tcb); why != "" {
-			return deny(fmt.Sprintf("TCB floor: %s TCB %s (%s)%s", t.name, why, want.source(component), lacking))
+			say := named
+			if _, printed := want.printed[component]; printed {
+				say = accept
+			}
+			return deny(fmt.Sprintf("TCB floor: %s TCB %s (%s)%s", t.name, why, want.source(component), say))
 		}
 		if pol.AlsoAbove != nil {
 			if _, why := pol.AlsoAbove.below(t.tcb); why != "" {
-				return deny(fmt.Sprintf("TCB floor pinned for this machine: %s TCB %s", t.name, why))
+				return deny(fmt.Sprintf("TCB floor pinned for this machine: %s TCB %s%s", t.name, why, named))
 			}
 		}
 	}
@@ -662,7 +734,7 @@ func checkSEVSNPPolicy(r *sevSNPReport, pol SEVSNPPolicy, family string) (*SEVSN
 	// The platform's word.
 	for _, w := range sevPlatformWords {
 		if want.platform&w.bit != 0 && at.platform&w.bit == 0 {
-			return deny("PLATFORM_INFO: " + w.missing + lacking)
+			return deny("PLATFORM_INFO: " + w.missing + accept)
 		}
 	}
 
@@ -673,7 +745,7 @@ func checkSEVSNPPolicy(r *sevSNPReport, pol SEVSNPPolicy, family string) (*SEVSN
 		raw  string
 	}{{"CURRENT_MIT_VECTOR", at.current, d.MitigationVector.Current}, {"LAUNCH_MIT_VECTOR", at.launch, d.MitigationVector.Launch}} {
 		if missing := want.bits &^ v.is; missing != 0 {
-			return deny(fmt.Sprintf("%s %s lacks bit(s) %#x the bulletins name for %s%s", v.name, v.raw, missing, chip.Variant, lacking))
+			return deny(fmt.Sprintf("%s %s lacks bit(s) %#x the bulletins name for %s%s", v.name, v.raw, missing, chip.Variant, accept))
 		}
 	}
 

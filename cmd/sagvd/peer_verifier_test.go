@@ -54,9 +54,24 @@ func TestValidateTEE_PeerVerifier(t *testing.T) {
 		"rats, sev-snp peer, no chain": {with("gcp-sev-snp", rats(nil), nil), ""},
 		"rats, tdx peer":               {with("gcp-tdx", rats(nil), nil), ""},
 		"rats, azure-cgpu peer":        {with("azure-cgpu", rats(nil), func(p *PeerTEEConfig) { p.AMDCertChainPath = "/chain.pem" }), "not \"azure-cgpu\""},
-		"rats without url":             {with("simulated", rats(func(v *PeerVerifierConfig) { v.URL = "" }), nil), "tee.peer.verifier.url required"},
-		"rats with a bad url":          {with("simulated", rats(func(v *PeerVerifierConfig) { v.URL = "verifier.bank.example" }), nil), "is not an http(s) URL"},
-		"rats without key":             {with("simulated", rats(func(v *PeerVerifierConfig) { v.EARPublicKeyPath = "" }), nil), "ear_public_key_path required"},
+		"rats beside the chip's policy": {with("gcp-sev-snp", rats(nil), func(p *PeerTEEConfig) {
+			p.SEVSNP = &tee.SEVSNPPolicyConfig{TCBFloor: &tee.SEVTCBFloor{SNP: 0x20}}
+		}), "nobody would hold it to these"},
+		"rats beside an empty policy of the chip": {with("gcp-sev-snp", rats(nil), func(p *PeerTEEConfig) { p.SEVSNP = &tee.SEVSNPPolicyConfig{} }), "nobody would hold it to these"},
+		"rats beside a lowest TCB":                {with("gcp-sev-snp", rats(nil), func(p *PeerTEEConfig) { p.MinReportedTCB = 1 }), "nobody would hold it to these"},
+		"rats beside Intel's statuses":            {with("gcp-tdx", rats(nil), func(p *PeerTEEConfig) { p.AcceptableTCBStatuses = []string{"UpToDate"} }), "nobody would hold it to these"},
+		"rats beside a chain and a cache": {with("gcp-sev-snp", rats(nil), func(p *PeerTEEConfig) {
+			p.AMDCertChainPath, p.AMDKDSURL, p.VCEKCacheDir = "/chain.pem", "https://kds.example", "/vcek"
+		}), ""},
+		"builtin with the chip's policy": {with("gcp-sev-snp", nil, func(p *PeerTEEConfig) {
+			p.SEVSNP, p.MinReportedTCB = &tee.SEVSNPPolicyConfig{TCBFloor: &tee.SEVTCBFloor{SNP: 0x20}}, 1
+		}), ""},
+		"a policy of the chip that says nothing": {with("gcp-sev-snp", nil, func(p *PeerTEEConfig) {
+			p.SEVSNP = &tee.SEVSNPPolicyConfig{TCBFloor: &tee.SEVTCBFloor{}}
+		}), "tee.peer.sev_snp.tcb_floor names no component of the firmware"},
+		"rats without url":    {with("simulated", rats(func(v *PeerVerifierConfig) { v.URL = "" }), nil), "tee.peer.verifier.url required"},
+		"rats with a bad url": {with("simulated", rats(func(v *PeerVerifierConfig) { v.URL = "verifier.bank.example" }), nil), "is not an http(s) URL"},
+		"rats without key":    {with("simulated", rats(func(v *PeerVerifierConfig) { v.EARPublicKeyPath = "" }), nil), "ear_public_key_path required"},
 		"rats accepting contraindicated": {with("simulated", rats(func(v *PeerVerifierConfig) { v.Accept = []string{"affirming", "contraindicated"} }), nil),
 			"only affirming and warning can admit"},
 		"rats accepting warning":   {with("simulated", rats(func(v *PeerVerifierConfig) { v.Accept = []string{"affirming", "warning"} }), nil), ""},

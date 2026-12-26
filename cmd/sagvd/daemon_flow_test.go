@@ -63,6 +63,13 @@ type daemonFixture struct {
 
 func newDaemonFixture(t *testing.T, mutate func(*Config)) *daemonFixture {
 	t.Helper()
+	return newDaemonFixtureWith(t, mutate, func(v tee.Verifier) tee.Verifier { return v })
+}
+
+// newDaemonFixtureWith is the fixture whose vault verifies its worker by
+// what verifier makes of the simulated worker's.
+func newDaemonFixtureWith(t *testing.T, mutate func(*Config), verifier func(tee.Verifier) tee.Verifier) *daemonFixture {
+	t.Helper()
 	clock := shared_time.NewSystemClock()
 	f := &daemonFixture{t: t, clock: clock, dir: t.TempDir(), registry: metrics.NewRegistry()}
 
@@ -90,7 +97,7 @@ func newDaemonFixture(t *testing.T, mutate func(*Config)) *daemonFixture {
 	f.mat = &materials{
 		Store: store, AuthoritySigningKeyID: authKID, AuthoritySigningPublicKey: authVK.PublicKey, SessionSealingKeyID: sealKID,
 		Producer: f.vaultSim, Provider: tee.ProviderSimulated,
-		Verifier: tee.NewSimulatedVerifier(f.workerSim.PublicKey(), f.workerSim.Measurement()), PeerProvider: tee.ProviderSimulated,
+		Verifier: verifier(tee.NewSimulatedVerifier(f.workerSim.PublicKey(), f.workerSim.Measurement())), PeerProvider: tee.ProviderSimulated,
 		WorkerResolver: server.NewPublicKeyResolver(map[ids.KeyID]keys.VerifyingKey{"worker-1": workerVK}),
 	}
 
