@@ -64,6 +64,10 @@ const (
 	// configured, so there is nothing a job could name.
 	CodeGateJobsDisabled = "gate_jobs_disabled"
 
+	// CodeQueueFull (Operational): as many jobs wait as queue.max_waiting
+	// lets wait. Nothing of the submission was opened or put on record.
+	CodeQueueFull = "queue_full"
+
 	// CodeGenomeNotFound (Structural): the named bundle, key file or
 	// escrow envelope is not in genome.bundle_dir.
 	CodeGenomeNotFound = "genome_not_found"

@@ -91,6 +91,7 @@ Refusals:
 | 401 | `auth_missing` | no `Authorization: Bearer` (category `authority`) |
 | 405 | `method_not_allowed` | with an `Allow` header |
 | 409 | `intake.duplicate_request` | the `request_id` was admitted before |
+| 429 | `queue_full` | as many jobs wait as `queue.max_waiting` lets wait; nothing of the submission is opened or put on the record, and it may be made again once some are done |
 | 503 | `gate_jobs_disabled` | `genome.bundle_dir` not configured |
 | 503 | `audit_unavailable` | the audit chain refused the record — nothing is admitted that is not on the record |
 
@@ -182,6 +183,7 @@ token is one credential for the operator's integration; who asked is
 | `health.listen_address` | `127.0.0.1:9091` | health and metrics |
 | `genome.bundle_dir` | — | where `POST /v1/jobs` finds bundles; unset disables gate jobs |
 | `runtime.default_job_deadline_seconds` | per deployment | the default and ceiling of `deadline_seconds_from_now` |
+| `queue.max_waiting` | 1000 | how many jobs may wait for a worker; the next submission is answered 429 |
 | `queue.retain_finished_seconds` | per deployment | how long a finished job's view is kept |
 
 ## The console's listener

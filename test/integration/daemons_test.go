@@ -1389,12 +1389,14 @@ func (b *syncBuffer) String() string {
 // back on the same configuration. With queue.path (ADR 0026) the job
 // that was in flight and the one behind it are admitted again — on the
 // record as such — and finish; the job that had finished before the
-// crash still answers, as it was.
+// crash still answers, as it was. One job may wait here
+// (queue.max_waiting): the submission that comes past it is refused, and
+// the restart, which finds two, takes both.
 func TestLiveDaemons_JobsSurviveAHardKillOfTheAuthority(t *testing.T) {
 	secrets := keygen(t)
 	queueFile := filepath.Join(t.TempDir(), "sagvd-jobs.db")
 	v := startVaultWith(t, secrets, func(cfg map[string]any) {
-		cfg["queue"] = map[string]any{"path": queueFile}
+		cfg["queue"] = map[string]any{"path": queueFile, "max_waiting": 1}
 	})
 	// A door that takes four seconds: long enough to catch a job in flight.
 	w, health := v.startWorkerWith(t, "acp-compute", workerIdentity{tlsFrom: secrets, teeFrom: secrets}, func(cfg map[string]any) {
@@ -1406,8 +1408,11 @@ func TestLiveDaemons_JobsSurviveAHardKillOfTheAuthority(t *testing.T) {
 	finished, _ := v.submitGenome(t, sealed)
 	v.waitJob(t, finished, "succeeded", jobTimeout)
 	inFlight, _ := v.submitGenome(t, sealed)
-	behind, _ := v.submitGenome(t, sealed)
 	v.waitJob(t, inFlight, "running", jobTimeout)
+	behind, _ := v.submitGenome(t, sealed)
+	if status, body := v.do(t, http.MethodPost, "/v1/jobs", v.token, jobBody(t, sealed)); status != http.StatusTooManyRequests || !bytes.Contains(body, []byte("queue_full")) {
+		t.Fatalf("a job past the one that may wait: status %d body %s, want 429 queue_full", status, body)
+	}
 
 	v.proc.kill()
 	v.restart(t)

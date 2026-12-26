@@ -98,6 +98,14 @@ given release can still open.
   server that nothing here starts, and the version is the one every recorded
   measurement of the model stands on. A list that the scanner is not given
   fails `test/doctrine`.
+- **How many jobs may wait is bounded** (`cmd/sagvd`, `queue.max_waiting`;
+  ADR 0026, amended). Nothing bounded the queue of jobs: whoever held the
+  API's token, or any program on the authority's own machine where the API
+  asks for none, could fill its memory and its disk. 1000 jobs may wait unless
+  the setting says otherwise, and the submission that comes past them is
+  answered 429 (`queue_full`), before its genome is opened and before anything
+  of it is on the record. A job accepted before a restart is admitted again
+  whatever the number.
 
 ### Added
 

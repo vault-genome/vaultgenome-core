@@ -156,7 +156,7 @@ another address on a shared host), next to `/healthz` (`ok`) and `/readyz`
 | `sagvd_sessions_limit` | `runtime.max_sessions` as configured (1 unless set) |
 | `sagvd_sessions_refused_total{reason="busy"}` | Connections closed before any handshake because every slot stayed taken for `handshake_timeout_seconds`; the worker dials again |
 | `sagvd_handshake_failures_total{phase}` | `tls` or `handshake` |
-| `sagvd_queue_depth` | Jobs waiting for a worker |
+| `sagvd_queue_depth` | Jobs waiting for a worker; from `queue.max_waiting` on, a submission is answered 429 |
 | `sagvd_last_success_unix`, `sagvd_start_unix` | Timestamps |
 | `vg_tee_attestation_total{provider,result,role}`, `vg_tee_attestation_duration_seconds` | Return Path Evidence produced and verified; `provider` is the family of what was attested — the daemon's own for `produce`, the peer's for `verify` (an authority on SEV-SNP verifying an Azure worker counts it under `azure-sev-snp`) |
 | `vg_tee_capability_total{provider,available}` | Recorded once at startup as `simulated` / `true`; sagvd probes no hardware |
