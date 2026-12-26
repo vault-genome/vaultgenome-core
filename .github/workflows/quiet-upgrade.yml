@@ -1,0 +1,50 @@
+# The upgrade from the release before, with the machines of a deployment on two releases at once: the drill that the
+# records' request brings to the repository (make test-upgrade), one place of the earlier programs to a machine. A
+# commit whose message has the words "the upgrade drill" has it. Of the branch trial/console-applications alone: it is
+# not merged.
+
+name: the upgrade, quietly
+
+on:
+  push:
+    branches: [trial/console-applications]
+
+permissions:
+  contents: read
+
+jobs:
+  upgrade:
+    if: ${{ contains(github.event.head_commit.message, 'the upgrade drill') }}
+    name: v0.15.0 on ${{ matrix.place }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        place: [first-start, started-again, custodians, other-machines, every-second-one]
+    steps:
+      - name: Checkout (with the tag of the release before)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          cache: true
+          cache-dependency-path: go.sum
+      - name: the drill laid, as the records' request lays it
+        run: |
+          mkdir "$RUNNER_TEMP/upgrade"
+          for f in .github/trial/upgrade-*; do
+            name="$(basename "$f" .txt)"
+            cp "$f" "$RUNNER_TEMP/upgrade/${name#upgrade-}"
+          done
+          python3 "$RUNNER_TEMP/upgrade/apply.py" .
+          git diff --stat
+      - name: the drill
+        env:
+          PLACE: ${{ matrix.place }}
+        run: make -n test-upgrade && bash scripts/upgrade_drill.sh v0.15.0 "$PLACE"

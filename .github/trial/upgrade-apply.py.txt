@@ -1,0 +1,29 @@
+#!/usr/bin/env python3
+"""apply.py TREE: the upgrade drill in the repository (step 17): the test's file, its two hooks, the script, the target."""
+import pathlib, shutil, sys
+T, H = pathlib.Path(sys.argv[1]), pathlib.Path(__file__).resolve().parent
+def edit(path, *pairs):
+    p = T / path; s = p.read_text()
+    for a, b in pairs:
+        if s.count(a) != 1: sys.exit(f"{path}: {s.count(a)} of {a!r}")
+        s = s.replace(a, b)
+    p.write_text(s)
+edit("test/integration/daemons_test.go",
+  ("\tp.cmd = exec.Command(bin, args...)\n\tp.cmd.Stdout = p.log\n", "\tp.cmd = exec.Command(programOf(t, name, bin, args), args...)\n\tp.cmd.Stdout = p.log\n"),
+  ("\treturn m.Run(), nil\n}\n\n// moduleRoot", "\tif err := withEarlierRelease(); err != nil {\n\t\treturn 0, err\n\t}\n\treturn m.Run(), nil\n}\n\n// moduleRoot"))
+edit("Makefile", (".PHONY: test-doctrine\ntest-doctrine:\n", """# A deployment with a standby whose machines are on two releases at once
+# (docs/operator/08_upgrading.md): the live tests of its custodians, its
+# sentinel and its standby, with the programs of the release before on some
+# of the machines. An hour; before a release, not on every change.
+UPGRADE_FROM ?= v0.15.0
+
+.PHONY: test-upgrade
+test-upgrade:
+	scripts/upgrade_drill.sh $(UPGRADE_FROM)
+
+.PHONY: test-doctrine
+test-doctrine:
+"""))
+shutil.copy(H / "earlier_release_test.go", T / "test/integration/earlier_release_test.go")
+shutil.copy(H / "upgrade_drill.sh", T / "scripts/upgrade_drill.sh")
+print("laid")

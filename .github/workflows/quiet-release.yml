@@ -1,0 +1,557 @@
+# release.yml's own jobs, made dry: nothing is signed and nothing is published. Of the branch
+# trial/console-applications alone: it is not merged.
+
+name: the release, made dry
+
+on:
+  push:
+    branches: [trial/console-applications]
+
+permissions:
+  contents: read
+
+jobs:
+  apps:
+    if: ${{ contains(github.event.head_commit.message, 'the release made dry') }}
+    uses: ./.github/workflows/apps-quiet.yml
+    with:
+      version: v0.15.0-rc0
+      silicon: false
+
+  build-and-sign:
+    if: ${{ contains(github.event.head_commit.message, 'the release made dry') }}
+    continue-on-error: true
+    needs: [apps]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      RELEASE_BINARIES: sagvd acp-compute acpctl acp-bootstrap acp-keygen
+      # The same five on the certified Go Cryptographic Module (ADR 0030),
+      # named by the module version, never an alias.
+      RELEASE_BINARIES_FIPS: sagvd-fips acp-compute-fips acpctl-fips acp-bootstrap-fips acp-keygen-fips
+      FIPS_MODULE: v1.0.0
+    # A shell that is named is run with -eo pipefail: a step stops at a command
+    # that fails inside a pipe too. Without a name it is `bash -e`, to which a
+    # pipe is as good as its last command, and the list of the applications
+    # below would leave out one that was not made.
+    defaults:
+      run:
+        shell: bash
+    outputs:
+      hashes: ${{ steps.hash.outputs.hashes }}
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          cache: true
+          cache-dependency-path: go.sum
+
+      # The firmware a chip is held to, and the AMD intermediates that are
+      # refused, are what AMD had published on the day they were read. No
+      # release, and no rehearsal of one, is made on a reading older than two
+      # weeks.
+      - name: AMD's bulletins and revocation lists were read these days
+        run: make bulletins-fresh
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Build binaries (reproducible)
+        env:
+          VERSION: v0.15.0-rc0
+          COMMIT: ${{ github.sha }}
+        run: |
+          # SOURCE_DATE_EPOCH = the tagged commit's timestamp, so anything
+          # in the build chain that consults it produces deterministic output.
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"; export SOURCE_DATE_EPOCH
+          # The tools for the other platforms (bin/<tool>-<os>-<arch>) are
+          # named by the Makefile; the list is read from it, not kept here.
+          RELEASE_CROSS="$(make -s cross-binaries)"; echo "RELEASE_CROSS=$RELEASE_CROSS" >> "$GITHUB_ENV"
+          make build build-fips build-cross FIPS_MODULE="$FIPS_MODULE"
+          make verify-reproducible FIPS_MODULE="$FIPS_MODULE"
+          # The -fips binaries name the module they were built on, in their
+          # build settings and in their version line.
+          for b in $RELEASE_BINARIES_FIPS; do
+            built="$(go version -m "bin/$b")"
+            grep -qE "^\s*build\s+GOFIPS140=${FIPS_MODULE}" <<< "$built" || { echo "$b: not built on GOFIPS140=${FIPS_MODULE}"; exit 1; }
+          done
+          line="$(./bin/sagvd-fips version)"; echo "$line"
+          case "$line" in *"fips140=on module=${FIPS_MODULE} "*) ;; *) echo "sagvd-fips does not report the module"; exit 1;; esac
+          # Each cross build names, in its build settings, the platform its
+          # file name promises.
+          for b in $RELEASE_CROSS; do
+            s="${b%.exe}"; arch="${s##*-}"; r="${s%-*}"; os="${r##*-}"
+            built="$(go version -m "bin/$b")"
+            if ! { grep -qE "^\s*build\s+GOOS=${os}$" <<< "$built" && grep -qE "^\s*build\s+GOARCH=${arch}$" <<< "$built"; }; then
+              echo "$b: not a ${os}/${arch} build"; exit 1
+            fi
+          done
+
+      # The console inside each application was built on that system's
+      # machine, and is byte for byte the one built here: SHA-256 for
+      # SHA-256. Every application is one more artifact of the release.
+      - name: The applications
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: app-*
+          path: apps
+
+      - name: The applications hold the programs built here
+        run: |
+          (cd bin && cat ../apps/*/programs-*.sha256 | sha256sum -c -)
+          mkdir -p dist
+          RELEASE_APPS="$(cd apps && for f in */*.dmg */*-setup.exe */*_amd64.deb */*_arm64.deb; do [ -f "$f" ] || { echo "not made: $f" >&2; exit 1; }; basename "$f"; done | tr '\n' ' ')"
+          for f in $RELEASE_APPS; do cp apps/*/"$f" dist/; done
+          echo "RELEASE_APPS=$RELEASE_APPS" | tee -a "$GITHUB_ENV"
+
+      # The worker package: workers/genome (vg_genome, its locks, the
+      # examples) as one reproducible tarball — sorted names, the tagged
+      # commit's time as every mtime, numeric owner 0, gzip without its
+      # timestamp — packed twice and compared, then signed and attested
+      # with the binaries. Until 0.4.2 a deployment took it from the
+      # tag's source tree.
+      - name: Pack the worker package (reproducible)
+        env:
+          VERSION: v0.15.0-rc0
+        run: |
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"; export SOURCE_DATE_EPOCH
+          mkdir -p dist
+          pack() {
+            tar --sort=name --mtime="@${SOURCE_DATE_EPOCH}" --owner=0 --group=0 --numeric-owner \
+                --exclude='__pycache__' --exclude='.pytest_cache' \
+                -C workers -cf - genome | gzip -n > "$1"
+          }
+          pack "dist/genome-worker-${VERSION}.tar.gz"
+          pack "/tmp/genome-worker-again.tar.gz"
+          cmp "dist/genome-worker-${VERSION}.tar.gz" /tmp/genome-worker-again.tar.gz
+          sha256sum "dist/genome-worker-${VERSION}.tar.gz"
+
+      # The Python distribution (pyproject.toml): the wheel and the sdist,
+      # built twice from the hash-pinned tools of python/requirements-build.lock
+      # and compared (scripts/build_python_dist.sh), the version in
+      # pyproject.toml held to the tag. A rehearsal tag (vX.Y.Z-rcN) builds
+      # and signs them like a release and does not publish them (the pypi job).
+      - name: Build the Python distribution (reproducible)
+        env:
+          TAG: v0.15.0-rc0
+        run: |
+          PYVER="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          case "$TAG" in "v${PYVER}"|"v${PYVER}"-rc[0-9]*) ;; *) echo "pyproject.toml says ${PYVER}; the tag is ${TAG}"; exit 1;; esac
+          scripts/build_python_dist.sh dist
+          { echo "PYVER=${PYVER}"
+            echo "PY_WHEEL=vaultgenome-${PYVER}-py3-none-any.whl"
+            echo "PY_SDIST=vaultgenome-${PYVER}.tar.gz"; } >> "$GITHUB_ENV"
+
+      # One signed list of every artifact's SHA-256 — the binaries, the
+      # applications, the worker package, the wheel and the sdist — in
+      # sha256sum's format, so
+      # that `sha256sum -c checksums-<tag>.txt` in a directory of downloaded
+      # assets checks them all at once, and a package manager's formula pins
+      # what the list says.
+      - name: Checksums of every artifact
+        env:
+          VERSION: v0.15.0-rc0
+        run: |
+          # shellcheck disable=SC2086
+          { ( cd bin && sha256sum $RELEASE_BINARIES $RELEASE_BINARIES_FIPS $RELEASE_CROSS )
+            ( cd dist && sha256sum $RELEASE_APPS "genome-worker-${VERSION}.tar.gz" "$PY_WHEEL" "$PY_SDIST" ); } > "dist/checksums-${VERSION}.txt"
+          cat "dist/checksums-${VERSION}.txt"
+
+      - name: Install syft
+        id: syft
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          syft-version: v1.54.1
+      - name: Put syft on PATH
+        run: sudo ln -sf "${{ steps.syft.outputs.cmd }}" /usr/local/bin/syft
+
+      - name: SBOM per artifact
+        env:
+          VERSION: v0.15.0-rc0
+        run: |
+          mkdir -p dist
+          for b in $RELEASE_BINARIES $RELEASE_BINARIES_FIPS $RELEASE_CROSS; do
+            syft "bin/$b" -o spdx-json="dist/${b}.sbom.spdx.json"
+          done
+          # An application is a window of the system's own parts and the
+          # console's programs, which name what they were built of.
+          for d in apps/*/; do
+            rm -rf /tmp/app && mkdir -p /tmp/app
+            while read -r _ p; do cp "bin/${p#\*}" /tmp/app/; done < <(cat "$d"programs-*.sha256)
+            for f in "$d"*.dmg "$d"*-setup.exe "$d"*.deb; do
+              [ -f "$f" ] || continue
+              f="$(basename "$f")"
+              syft "dir:/tmp/app" --source-name "$f" --source-version "$VERSION" -o spdx-json="dist/${f}.sbom.spdx.json"
+            done
+          done
+          syft "dir:workers/genome" -o spdx-json="dist/genome-worker-${VERSION}.sbom.spdx.json"
+          # The sdist names its package to syft as a file; the wheel does
+          # only once unpacked, so it is scanned unpacked, under its own name.
+          syft "dist/$PY_SDIST" -o spdx-json="dist/${PY_SDIST}.sbom.spdx.json"
+          rm -rf /tmp/wheel && mkdir -p /tmp/wheel && unzip -q "dist/$PY_WHEEL" -d /tmp/wheel
+          syft "dir:/tmp/wheel" --source-name "$PY_WHEEL" --source-version "$PYVER" -o spdx-json="dist/${PY_WHEEL}.sbom.spdx.json"
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          # cosign 3 signs a blob into one Sigstore bundle by default and ignores
+          # --output-signature / --output-certificate; the 0.3.0 run failed on it
+          # after the installer moved to v4. Pinned to 2.6.5: every asset gets
+          # the .sig + .cert pair the documents of earlier releases verify
+          # with, and beside it the Sigstore bundle (<asset>.sigstore.json,
+          # the new bundle format: signature, certificate and the Rekor
+          # entry in one file) that `cosign verify-blob --new-bundle-format
+          # --bundle … --trusted-root trusted_root.json` checks with no route
+          # at all — what an air-gapped site needs (KNOWN_ISSUES #15).
+          # Measured on 2.6.5: `--offline` is not that; it still reaches for
+          # the TUF mirror and fails without a route.
+          cosign-release: 'v2.6.5'
+
+      - name: Stand-ins for cosign and gh (nothing is signed, nothing is published)
+        run: |
+          real="$(cosign version 2>&1)"; grep -i gitversion <<< "$real"
+          mkdir -p "$RUNNER_TEMP/stand-in"
+          for tool in cosign gh; do
+            cp ".github/trial/stand-in-$tool.sh" "$RUNNER_TEMP/stand-in/$tool"
+            chmod +x "$RUNNER_TEMP/stand-in/$tool"
+          done
+          echo "$RUNNER_TEMP/stand-in" >> "$GITHUB_PATH"
+
+      - name: Sign binaries and the worker package (keyless)
+        env:
+          VERSION: v0.15.0-rc0
+        run: |
+          for b in $RELEASE_BINARIES $RELEASE_BINARIES_FIPS $RELEASE_CROSS; do
+            cosign sign-blob --yes --new-bundle-format "bin/$b" \
+              --output-signature "dist/${b}.sig" \
+              --output-certificate "dist/${b}.cert" \
+              --bundle "dist/${b}.sigstore.json"
+          done
+          for f in $RELEASE_APPS "genome-worker-${VERSION}.tar.gz" "$PY_WHEEL" "$PY_SDIST" "checksums-${VERSION}.txt"; do
+            cosign sign-blob --yes --new-bundle-format "dist/$f" \
+              --output-signature "dist/$f.sig" \
+              --output-certificate "dist/$f.cert" \
+              --bundle "dist/$f.sigstore.json"
+          done
+
+      - name: Sign SBOMs (keyless)
+        env:
+          VERSION: v0.15.0-rc0
+        run: |
+          for b in $RELEASE_BINARIES $RELEASE_BINARIES_FIPS $RELEASE_CROSS; do
+            cosign sign-blob --yes --new-bundle-format "dist/${b}.sbom.spdx.json" \
+              --output-signature "dist/${b}.sbom.sig" \
+              --output-certificate "dist/${b}.sbom.cert" \
+              --bundle "dist/${b}.sbom.sigstore.json"
+          done
+          cosign sign-blob --yes --new-bundle-format "dist/genome-worker-${VERSION}.sbom.spdx.json" \
+            --output-signature "dist/genome-worker-${VERSION}.sbom.sig" \
+            --output-certificate "dist/genome-worker-${VERSION}.sbom.cert" \
+            --bundle "dist/genome-worker-${VERSION}.sbom.sigstore.json"
+          for f in $RELEASE_APPS "$PY_WHEEL" "$PY_SDIST"; do
+            cosign sign-blob --yes --new-bundle-format "dist/${f}.sbom.spdx.json" \
+              --output-signature "dist/${f}.sbom.sig" \
+              --output-certificate "dist/${f}.sbom.cert" \
+              --bundle "dist/${f}.sbom.sigstore.json"
+          done
+
+      # The PyPI job publishes these exact bytes, after verifying them under
+      # this workflow's identity, as the image job does with the binaries.
+      - name: Keep the Python distribution for the PyPI job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-distribution
+          path: |
+            dist/vaultgenome-*.whl
+            dist/vaultgenome-*.tar.gz
+            dist/vaultgenome-*.whl.sigstore.json
+            dist/vaultgenome-*.tar.gz.sigstore.json
+          if-no-files-found: error
+          retention-days: 1
+
+      # The image job builds on another runner: it takes these exact bytes,
+      # with their Sigstore bundles, and verifies them before packing.
+      - name: Keep the signed binaries for the image job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-binaries
+          path: |
+            bin/sagvd
+            bin/acp-compute
+            bin/sagvd-fips
+            bin/acp-compute-fips
+            dist/sagvd.sigstore.json
+            dist/acp-compute.sigstore.json
+            dist/sagvd-fips.sigstore.json
+            dist/acp-compute-fips.sigstore.json
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Emit hashes for SLSA provenance
+        id: hash
+        env:
+          VERSION: v0.15.0-rc0
+        run: |
+          # The subjects are the binaries (the five, their -fips variants
+          # and the tools for the other platforms the Makefile names), the
+          # applications, the worker package, the wheel, the sdist and the
+          # checksums list, by the names they are uploaded under.
+          mkdir -p subjects
+          for b in $RELEASE_BINARIES $RELEASE_BINARIES_FIPS $RELEASE_CROSS; do cp "bin/$b" subjects/; done
+          for f in $RELEASE_APPS; do cp "dist/$f" subjects/; done
+          cp "dist/genome-worker-${VERSION}.tar.gz" "dist/$PY_WHEEL" "dist/$PY_SDIST" "dist/checksums-${VERSION}.txt" subjects/
+          cd subjects
+          # shellcheck disable=SC2086
+          HASHES=$(sha256sum $RELEASE_BINARIES $RELEASE_BINARIES_FIPS $RELEASE_CROSS $RELEASE_APPS "genome-worker-${VERSION}.tar.gz" "$PY_WHEEL" "$PY_SDIST" "checksums-${VERSION}.txt" | base64 -w0)
+          echo "hashes=$HASHES" >> "$GITHUB_OUTPUT"
+
+      # Uploaded one at a time, by gh, on purpose. The action that used to do
+      # this uploads all 25 assets concurrently and deletes any same-named asset
+      # first; against one release that races, and the step ends with a bare
+      # "Error saving asset" after an arbitrary subset has landed. It cost three
+      # failed release runs: v0.3.0 (no assets at all), v0.3.1 (21 of 25, fixed
+      # by a rerun) and v0.3.2 (13 of 25, and a rerun of the failed job did not
+      # fix it — the release had to be deleted and the whole run repeated).
+      # Serial uploads are slower by seconds and have no such failure mode; the
+      # retry covers a genuinely transient API error without hiding a real one.
+      - name: Upload release assets
+        env:
+          GH_TOKEN: none
+          TAG: v0.15.0-rc0
+        run: |
+          set -euo pipefail
+          # The assets, named from the lists the build used and never
+          # counted by hand — a count written here drifted when the
+          # Makefile's list grew (0.15.0-rc1): each artifact (the binaries
+          # of RELEASE_BINARIES, RELEASE_BINARIES_FIPS and RELEASE_CROSS,
+          # the applications of RELEASE_APPS, the worker package, the
+          # wheel, the sdist) with its SBOM, and for
+          # each of the two a signature, a certificate and a Sigstore
+          # bundle; the checksums list with its three.
+          assets=()
+          artifact() {  # the artifact's file, the name its SBOM is under
+            local name; name="$(basename "$1")"
+            assets+=("$1" "dist/$name.sig" "dist/$name.cert" "dist/$name.sigstore.json"
+                     "dist/$2.sbom.spdx.json" "dist/$2.sbom.sig" "dist/$2.sbom.cert" "dist/$2.sbom.sigstore.json")
+          }
+          artifacts=0
+          for b in $RELEASE_BINARIES $RELEASE_BINARIES_FIPS $RELEASE_CROSS; do
+            artifact "bin/$b" "$b"; artifacts=$((artifacts + 1))
+          done
+          for f in $RELEASE_APPS; do
+            artifact "dist/$f" "$f"; artifacts=$((artifacts + 1))
+          done
+          artifact "dist/genome-worker-${TAG}.tar.gz" "genome-worker-${TAG}"
+          artifact "dist/$PY_WHEEL" "$PY_WHEEL"
+          artifact "dist/$PY_SDIST" "$PY_SDIST"
+          artifacts=$((artifacts + 3))
+          c="dist/checksums-${TAG}.txt"; assets+=("$c" "$c.sig" "$c.cert" "$c.sigstore.json")
+          missing=""; for f in "${assets[@]}"; do [ -f "$f" ] || missing="$missing $f"; done
+          [ -z "$missing" ] || { echo "named by the lists and not built:$missing"; exit 1; }
+          # Whatever the build signed or described is among them.
+          extra="$(comm -13 <(printf '%s\n' "${assets[@]}" | sort) \
+                            <(printf '%s\n' dist/*.sig dist/*.cert dist/*.sigstore.json dist/*.sbom.spdx.json | sort) | tr '\n' ' ')"
+          [ -z "$extra" ] || { echo "signed or described and not among the assets: $extra"; exit 1; }
+          echo "${#assets[@]} assets: $artifacts artifacts with eight files each, the checksums list with four"
+          # The release page says which file is for which machine; the
+          # CHANGELOG says what changed.
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          See CHANGELOG.md for $TAG.
+
+          The console of your fleet, for the computer you sit at:
+
+          | Your computer | Open this |
+          | - | - |
+          | Mac | \`Vault-Genome-$TAG.dmg\` |
+          | Windows 10 and 11 | \`Vault-Genome-$TAG-setup.exe\` |
+          | Debian and Ubuntu | the \`.deb\` for your processor |
+
+          The programs, each a file by itself:
+
+          | Your machine | Files |
+          | - | - |
+          | Linux x86-64 — a server; the daemons too | \`acpctl\`, \`acp-keygen\`, \`vgconsole-linux-amd64\`, \`sagvd\`, \`acp-compute\`, \`acp-bootstrap\`; \`<name>-fips\` on the certified module |
+          | Linux arm64 | \`acpctl-linux-arm64\`, \`acp-keygen-linux-arm64\`, \`vgconsole-linux-arm64\` |
+          | macOS, Apple silicon | \`acpctl-darwin-arm64\`, \`acp-keygen-darwin-arm64\`, \`vgconsole-darwin-arm64\` |
+          | macOS, Intel | \`acpctl-darwin-amd64\`, \`acp-keygen-darwin-amd64\`, \`vgconsole-darwin-amd64\` |
+          | Windows x64 | \`acpctl-windows-amd64.exe\`, \`acp-keygen-windows-amd64.exe\`, \`vgconsole-windows-amd64.exe\` |
+          | Windows Arm | \`acpctl-windows-arm64.exe\`, \`acp-keygen-windows-arm64.exe\`, \`vgconsole-windows-arm64.exe\` |
+
+          Python: \`pip install vaultgenome\` (the auditor's verifier of the audit log) and \`pip install "vaultgenome[genome]"\` (the model side of a genome) — the wheel and the sdist here are the files PyPI has.
+
+          A deployment of this release on a Google Cloud Confidential VM (AMD SEV-SNP), verified, proven and left running — [![Open in Cloud Shell](https://gstatic.com/cloudssh/images/open-btn.svg)](https://shell.cloud.google.com/cloudshell/editor?cloudshell_git_repo=https://github.com/vault-genome/vaultgenome-core&cloudshell_git_branch=$TAG&cloudshell_workspace=deploy/gcp&cloudshell_tutorial=tutorial.md) — or \`deploy/gcp/deploy.sh --tag $TAG\` wherever gcloud is signed in (\`deploy/gcp/README.md\`).
+
+          Check what you downloaded before you run it: \`sha256sum -c checksums-$TAG.txt\` against the signed list, and \`cosign verify-blob\` on any file — README, "Download and verify a release".
+          EOF
+          # A rehearsal (vX.Y.Z-rcN; the release procedure, §4.1) is a
+          # pre-release, never the latest release — the one deploy/*/deploy.sh
+          # without --tag and the proof clock (vault-genome/proof-clock)
+          # deploy. A final tag's release is the latest: while the major
+          # version is 0 the latest release is the supported one, and
+          # nothing is backported (docs/operator/08_upgrading.md).
+          case "$TAG" in
+            *-*) mark=(--prerelease --latest=false) ;;
+            *) mark=(--latest) ;;
+          esac
+          gh release view "$TAG" >/dev/null 2>&1 \
+            || gh release create "$TAG" --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" --draft=false "${mark[@]}"
+          for f in "${assets[@]}"; do
+            for attempt in 1 2 3; do
+              if gh release upload "$TAG" "$f" --clobber; then break; fi
+              [ "$attempt" = 3 ] && { echo "failed to upload $f after 3 attempts"; exit 1; }
+              echo "upload of $f failed, attempt $attempt; retrying"; sleep $((attempt * 5))
+            done
+          done
+          # The release holds each of them under the name the kits and the
+          # deploy scripts download it by.
+          absent="$(comm -23 <(for f in "${assets[@]}"; do basename "$f"; done | sort) \
+                             <(gh release view "$TAG" --json assets --jq '.assets[].name' | sort) | tr '\n' ' ')"
+          [ -z "$absent" ] || { echo "uploaded and not on the release: $absent"; exit 1; }
+          echo "uploaded ${#assets[@]} assets"
+
+  # PyPI: the wheel and the sdist the build job signed, published under the
+  # release workflow's own identity — PyPI's trusted publishing accepts the
+  # OIDC token of this repository, this workflow file and the `pypi`
+  # environment, so no token is stored anywhere — with PyPI's provenance
+  # attestations beside them. A rehearsal tag (vX.Y.Z-rcN) does not reach
+  # this job: PyPI cannot take a version back, and the rehearsal's wheel
+  # carries the final version number.
+  images:
+    if: ${{ contains(github.event.head_commit.message, 'the release made dry') }}
+    continue-on-error: true
+    needs: [build-and-sign]
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    outputs:
+      sagvd_digest: ${{ steps.sagvd.outputs.digest }}
+      worker_digest: ${{ steps.worker.outputs.digest }}
+      sagvd_fips_digest: ${{ steps.sagvd_fips.outputs.digest }}
+      worker_fips_digest: ${{ steps.worker_fips.outputs.digest }}
+    env:
+      REGISTRY: ghcr.io
+      OWNER: ${{ github.repository_owner }}
+      TAG: v0.15.0-rc0
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The signed binaries from the build job
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-binaries
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v2.6.5'
+
+      # The artifact is this workflow's own, but the check costs nothing
+      # and makes the image job stand on the signatures, not on the
+      # artifact store: each binary must verify under this workflow's
+      # identity on this tag before it is packed.
+      - name: Stand-ins for cosign and gh (nothing is signed, nothing is published)
+        run: |
+          real="$(cosign version 2>&1)"; grep -i gitversion <<< "$real"
+          mkdir -p "$RUNNER_TEMP/stand-in"
+          for tool in cosign gh; do
+            cp ".github/trial/stand-in-$tool.sh" "$RUNNER_TEMP/stand-in/$tool"
+            chmod +x "$RUNNER_TEMP/stand-in/$tool"
+          done
+          echo "$RUNNER_TEMP/stand-in" >> "$GITHUB_PATH"
+
+      - name: The binaries are the signed ones
+        run: |
+          set -euo pipefail
+          for b in sagvd acp-compute sagvd-fips acp-compute-fips; do
+            cosign verify-blob --new-bundle-format --bundle "dist/${b}.sigstore.json" \
+              --certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@refs/tags/${TAG}" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              "bin/${b}"
+          done
+          chmod 0755 bin/sagvd bin/acp-compute bin/sagvd-fips bin/acp-compute-fips
+          sha256sum bin/sagvd bin/acp-compute bin/sagvd-fips bin/acp-compute-fips
+
+      # The repository's .dockerignore excludes bin/, so the root cannot be a
+      # build context that carries a binary: each image gets a staged
+      # context of its own under dist/image-context/ — the verified binary,
+      # and for the worker the package's locks and code.
+      - name: Stage the image contexts
+        run: |
+          set -euo pipefail
+          mkdir -p dist/image-context/sagvd dist/image-context/acp-compute/genome \
+                   dist/image-context/sagvd-fips dist/image-context/acp-compute-fips/genome
+          cp bin/sagvd dist/image-context/sagvd/sagvd
+          cp bin/acp-compute dist/image-context/acp-compute/acp-compute
+          # The -fips contexts carry the -fips binary under the binary's own
+          # name: the Dockerfile and the path inside the image are the same.
+          cp bin/sagvd-fips dist/image-context/sagvd-fips/sagvd
+          cp bin/acp-compute-fips dist/image-context/acp-compute-fips/acp-compute
+          for ctx in acp-compute acp-compute-fips; do
+            cp workers/genome/requirements-ci.lock workers/genome/requirements-torch-cpu.lock "dist/image-context/$ctx/genome/"
+            cp -R workers/genome/vg_genome "dist/image-context/$ctx/genome/vg_genome"
+          done
+          find dist/image-context -name '__pycache__' -prune -exec rm -rf {} +
+          find dist/image-context -type f | sort | xargs sha256sum
+
+      - name: Set up buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build and push sagvd
+        id: sagvd
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: dist/image-context/sagvd
+          file: deploy/image/sagvd/Dockerfile
+          push: false
+          provenance: false
+          sbom: false
+          tags: ghcr.io/${{ github.repository_owner }}/sagvd:v0.15.0-rc0
+
+      - name: Build and push acp-compute
+        id: worker
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: dist/image-context/acp-compute
+          file: deploy/image/acp-compute/Dockerfile
+          push: false
+          provenance: false
+          sbom: false
+          tags: ghcr.io/${{ github.repository_owner }}/acp-compute:v0.15.0-rc0
+
+      - name: Build and push sagvd-fips
+        id: sagvd_fips
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: dist/image-context/sagvd-fips
+          file: deploy/image/sagvd/Dockerfile
+          push: false
+          provenance: false
+          sbom: false
+          tags: ghcr.io/${{ github.repository_owner }}/sagvd-fips:v0.15.0-rc0
+
+      - name: Build and push acp-compute-fips
+        id: worker_fips
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: dist/image-context/acp-compute-fips
+          file: deploy/image/acp-compute/Dockerfile
+          push: false
+          provenance: false
+          sbom: false
+          tags: ghcr.io/${{ github.repository_owner }}/acp-compute-fips:v0.15.0-rc0

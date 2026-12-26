@@ -1,3 +1,5 @@
+# Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+# SPDX-License-Identifier: AGPL-3.0-or-later
 """try-maa.py TREE: the check of Microsoft's token in the two Azure kits (02f), its own Python, run on every recorded
 token with the packages installed here. What a record cannot give is put in its place: the keys come from the record by
 a server on this machine, and a token's last hour, long past, is not asked of it. A token changed in one place has to
