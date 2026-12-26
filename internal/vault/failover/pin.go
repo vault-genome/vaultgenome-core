@@ -186,6 +186,54 @@ func (p Policy) checkWordVerifiers(verifiers CustodianVerifiers) error {
 // lineage a custodian gives to this policy (SetOf), and deals to the set it
 // shows in force (ADR 0042, decision 9).
 func (p Policy) SentinelCustody(machines MachineVerifiers) (*sentinel.CustodyConfig, error) {
+	if p.NamesFleet() {
+		return nil, fmt.Errorf("failover: policy serial %d names a fleet: the sentinel of a fleet server deals in a turn of the ring (RingSentinelCustody)", p.Serial)
+	}
+	return p.sentinelCustody(machines)
+}
+
+// RingSentinelCustody is SentinelCustody under a policy that names a fleet
+// (ADR 0044, decision 2): the custody a fleet server's sentinel deals by as
+// the primary's of that turn. Every record it writes names the turn, and
+// it takes a custodian's word of that turn only. In the turn the policy takes
+// the ring up in it begins the chain, or goes on with it in the outbox it has
+// (RingFrom); in every later turn it goes on from the generation the move
+// before restored on its server (sentinel.CustodyConfig.Continues).
+//
+// In every turn it seals its first generation only once it holds the words
+// of as many custodians as give a key back (WordsBeforeFirstSeal). A turn
+// has an outbox of its own, and the sentinel holds no word there when it
+// starts: a first generation sealed at once would go to the custodians'
+// escrow keys of the policy, which they may hold no more — they moved their
+// shares off those keys in a turn before, or under the policy before, and
+// may have destroyed them. And the move into a turn is done by that first
+// seal, under those words.
+func (p Policy) RingSentinelCustody(machines MachineVerifiers, turn uint64, server uint32) (*sentinel.CustodyConfig, error) {
+	if !p.NamesFleet() {
+		return nil, fmt.Errorf("failover: policy serial %d names no fleet: its sentinel deals in no turn (SentinelCustody)", p.Serial)
+	}
+	if _, ok := p.FleetServer(server); !ok {
+		return nil, fmt.Errorf("failover: policy serial %d names no fleet server of index %d for the sentinel of turn %d to run on", p.Serial, server, turn)
+	}
+	c, err := p.sentinelCustody(machines)
+	if err != nil {
+		return nil, err
+	}
+	c.Turn, c.From, c.Began, c.WordsBeforeFirstSeal = &turn, p.RingFrom(), p.RingBegan(), p.Custody.Threshold
+	c.Continues = turn > c.From
+	// The operator's stop list a custodian's word carries is held to the key
+	// the policy is signed with, under its signing key ID; the sentinel goes
+	// on under the rule's lease (ADR 0045, decisions 3 and 5).
+	if len(p.signer.Bytes) == 0 {
+		return nil, fmt.Errorf("failover: policy serial %d was not read under the operator's key: the sentinel of its ring holds the operator's stop list to that key (Parse)", p.Serial)
+	}
+	c.Operator, c.OperatorKey, c.Lease, c.Server = p.signer, p.SigningKeyID, p.Fleet.Rule.Lease(), server
+	return c, nil
+}
+
+// sentinelCustody is the custody a sentinel deals by under this policy,
+// whichever turn it is of.
+func (p Policy) sentinelCustody(machines MachineVerifiers) (*sentinel.CustodyConfig, error) {
 	if p.Custody == nil {
 		return nil, fmt.Errorf("failover: policy serial %d names no custodians", p.Serial)
 	}

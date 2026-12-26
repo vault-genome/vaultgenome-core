@@ -277,8 +277,8 @@ func TestKeeper_WhatKeepsAShareOfARedealing(t *testing.T) {
 	stays("the standby stopped", "destination measurement revoked by the operator")
 
 	stop := k.cfg.Stop
-	k.cfg.Stop = func(tee.Provider, []byte) (bool, string, error) {
-		return false, "", errors.New("the list does not verify")
+	k.cfg.Stop = func() (revocation.List, error) {
+		return revocation.List{}, errors.New("the list does not verify")
 	}
 	k.nextAsk = time.Time{}
 	wantErr(t, "a stop list that cannot be read", k.Tend(context.Background()), "the operator's stop list: the list does not verify")

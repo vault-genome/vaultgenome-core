@@ -23,6 +23,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/recovery_request"
 	"github.com/vault-genome/vaultgenome-core/internal/observability/metrics"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/idle"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/safejson"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
@@ -169,9 +170,10 @@ func (s *HTTPAPIServer) Start() error {
 		Handler:           mux,
 		ReadHeaderTimeout: s.runtime.HTTPReadHeaderTimeout(),
 		WriteTimeout:      s.runtime.HTTPWriteTimeout(),
-		// IdleTimeout is generous; operator REST clients may keep
-		// connections alive between polls of GET /v1/jobs/{id}.
-		IdleTimeout: 60 * time.Second,
+		// Operator REST clients may keep a connection between polls of
+		// GET /v1/jobs/{id}: it is held as every server of this system
+		// holds one (internal/shared/idle).
+		IdleTimeout: idle.Server,
 	}
 	go func() {
 		if err := s.server.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {

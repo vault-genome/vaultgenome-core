@@ -397,9 +397,13 @@ func TestProvisionTwoHosts_AzurePinsTheBoots(t *testing.T) {
 
 func TestProvisionCmd_HelpNamesTheThreeSteps(t *testing.T) {
 	var stdout, stderr bytes.Buffer
-	require.Equal(t, 0, provisionCmd([]string{"help"}, &stdout, &stderr))
-	for _, want := range []string{"provision authority", "provision join --bundle", "provision pin-worker --out"} {
-		require.Contains(t, stderr.String(), want)
+	for _, asked := range []string{"help", "-h", "--help"} {
+		stderr.Reset()
+		require.Equal(t, 0, provisionCmd([]string{asked}, &stdout, &stderr))
+		// The steps, and the flags of the form that has no help of its own.
+		for _, want := range []string{"provision authority", "provision join --bundle", "provision pin-worker --out", "\n  -bin-dir string", "\n  -peer-provider string"} {
+			require.Contains(t, stderr.String(), want, asked)
+		}
 	}
 	stderr.Reset()
 	require.Equal(t, 2, provisionCmd([]string{"authority", "--provider", "simulated"}, &stdout, &stderr))

@@ -256,3 +256,24 @@ func TestCheckNotRolledBack(t *testing.T) {
 	require.NoError(t, CheckNotRolledBack(List{Serial: 8}, events))
 	require.Zero(t, HighestSerial(nil))
 }
+
+// A list read inside another document — a custodian's word carries it
+// whole (ADR 0045, decision 2) — is held to the format as one Parse reads
+// is: the operator's signature over a list of no form verifies nothing.
+func TestList_VerifyHoldsAListReadInsideAnotherDocumentToItsForm(t *testing.T) {
+	t.Parallel()
+	pub, priv := operatorKey(t)
+	var l List
+	require.NoError(t, json.Unmarshal(signed(t, priv, List{Serial: 4, StopAll: true, Reason: "incident review"}), &l))
+	require.NoError(t, l.Verify(pub, "operator-1"))
+	require.ErrorContains(t, l.Verify(pub, "operator-2"), "this authority trusts")
+
+	// The same list with a measurement that is not hex, signed over as it
+	// stands: only the operator's key could have made it, and it is refused.
+	l.RevokedMeasurements = map[string][]string{"simulated": {"not hex"}}
+	msg, err := l.signedBytes()
+	require.NoError(t, err)
+	l.Signature, err = priv.Sign(msg)
+	require.NoError(t, err)
+	require.ErrorContains(t, l.Verify(pub, "operator-1"), "is not hex")
+}

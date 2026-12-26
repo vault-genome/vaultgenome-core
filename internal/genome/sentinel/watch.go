@@ -4,6 +4,7 @@
 package sentinel
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
@@ -61,6 +63,16 @@ type Config struct {
 	// from: the first generation sealed here follows it.
 	Parent *bundle.Identity
 	Wires  []Wire
+	// Arming, for an outbox the sentinel has not run in, is the signed
+	// arming record it stands on there in place of arming its tripwires on
+	// what it finds: a fleet server's sentinel is armed once, before the
+	// policy names its arming, and stands on that one record in the outbox
+	// of every turn of the ring (ADR 0044, decision 1). The tripwires are
+	// held to it as a start holds them to the record it finds; an outbox
+	// that holds an arming record is held to this one: on another the
+	// start does not go on — the policy names this one, and a sentinel on
+	// another reports what the custodians do not count.
+	Arming []byte
 	// Interval is the time between ticks; Settle is how long the state must
 	// stay unchanged before it is sealed, so a file being written is never
 	// sealed half-way.
@@ -121,6 +133,20 @@ type Sentinel struct {
 	// file it did not write stands where its next record goes (stood). It
 	// is said once, and the run ends on it.
 	stopped error
+	// beat is when the last heartbeat was written, in Unix nanoseconds by
+	// the sentinel's clock; zero before the first (LastHeartbeat).
+	beat atomic.Int64
+	// went is that the outbox holds a generation the sentinel sealed: it
+	// has gone on in its turn (Went).
+	went atomic.Bool
+	// ring is what the sentinel of a fleet's ring keeps of the operator's
+	// stop, of its lease and of its custodians' turns; nil for a sentinel of
+	// a policy that names no fleet. halt is why it is halted now (Halted),
+	// nil while it goes on; haltSealed, that the state of the halt is
+	// sealed, or needs no seal.
+	ring       *ringState
+	halt       atomic.Pointer[Halt]
+	haltSealed bool
 }
 
 // New checks cfg and reads the outbox: a sentinel resumes the chain it
@@ -169,6 +195,12 @@ func New(cfg Config) (*Sentinel, error) {
 	}
 	pub := cfg.Key.Public()
 	s := &Sentinel{cfg: cfg, id: KeyID(pub), log: cfg.Log.With(slog.String("sentinel", KeyID(pub))), started: cfg.Clock().UTC()}
+	if c := cfg.Custody; c != nil && c.Turn != nil {
+		if err := CheckPace(cfg.Interval, c.AskEvery, c.Lease); err != nil {
+			return nil, err
+		}
+		s.ring = &ringState{refused: map[string]bool{}, listed: make(chan struct{}, 1), beats: map[string]time.Time{}, moved: make([]RingPlace, len(c.Custodians))}
+	}
 
 	if err := os.MkdirAll(cfg.Outbox, 0o755); err != nil {
 		return nil, err
@@ -185,6 +217,11 @@ func New(cfg Config) (*Sentinel, error) {
 	}
 	if n := len(chain); n > 0 {
 		last := chain[n-1]
+		if c := cfg.Custody; c != nil {
+			if err := c.heldToChain(cfg.Outbox, last.Turn()); err != nil {
+				return nil, err
+			}
+		}
 		// A chain may pass from one authority's escrow to custody and
 		// back: the newest genome is held to what its own record says.
 		var err error
@@ -196,7 +233,7 @@ func New(cfg Config) (*Sentinel, error) {
 		if err != nil {
 			return nil, fmt.Errorf("sentinel: the newest genome in %s does not check out: %w", cfg.Outbox, err)
 		}
-		s.last = &last
+		s.setLast(&last)
 		if cfg.Parent != nil {
 			return nil, errors.New("sentinel: a parent is only for an empty outbox; this one continues its own chain")
 		}
@@ -231,13 +268,26 @@ func New(cfg Config) (*Sentinel, error) {
 		return nil, fmt.Errorf("sentinel: %s holds generations of this sentinel and no heartbeat of its own: what it said there last is gone, and nobody counts a heartbeat whose number starts over. Look at what changed; what runs here next starts an outbox of its own", cfg.Outbox)
 	}
 	if was != nil {
+		if c := cfg.Custody; c != nil {
+			if err := c.heldToChain(cfg.Outbox, was.Turn()); err != nil {
+				return nil, err
+			}
+		}
 		if err := heldToLast(cfg.Outbox, *was, chain); err != nil {
 			return nil, err
 		}
 	}
+	if c := cfg.Custody; c != nil && c.goesOn() && len(chain) == 0 {
+		return nil, fmt.Errorf("sentinel: policy serial %d goes on with the ring in turn %d, and %s holds no generation this sentinel sealed in that turn: the ring is not here. Sign the policy with the turn the custodians say the ring is in, and its primary; where the ring never sealed a generation, sign one that begins it", c.PolicySerial, c.From, cfg.Outbox)
+	}
 	if cfg.Custody != nil {
 		s.continues = len(chain) > 0
 		if err := s.loadCustody(chain, was); err != nil {
+			return nil, err
+		}
+	}
+	if s.ring != nil {
+		if err := s.loadStop(was); err != nil {
 			return nil, err
 		}
 	}
@@ -289,9 +339,50 @@ func heldToLast(outbox string, was Heartbeat, chain []SealRecord) error {
 	return nil
 }
 
+// LastHeartbeat is when, by its own clock, the sentinel last wrote a
+// heartbeat, and false before its first. A heartbeat the chip will not
+// vouch for is not written (heartbeat): this is the sentinel as its
+// custodians hear it. The ring's hand holds a sentinel it has not heard
+// from for longer than the policy's heartbeat timeout as one that cannot
+// be heard, and stops the model (ADR 0045, decision 1).
+func (s *Sentinel) LastHeartbeat() (time.Time, bool) {
+	n := s.beat.Load()
+	if n == 0 {
+		return time.Time{}, false
+	}
+	return time.Unix(0, n).UTC(), true
+}
+
 // Arming is the digest of the arming record the sentinel stands on: what
 // the operator's policy names for its heartbeats to count.
 func (s *Sentinel) Arming() string { return s.arming }
+
+// Went is the turn of the ring the sentinel went on in, and the words of
+// as many of its custodians as give a key back that it holds there, as the
+// custodians said them, in the order of their places in the set: what a
+// fleet server shows when it says it is the primary of that turn (ADR 0044,
+// decision 3). A sentinel goes on with the first generation it seals in
+// its turn — under a policy that names a fleet, once it holds the words of
+// as many custodians as give a key back (CustodyConfig.WordsBeforeFirstSeal)
+// —, and one started again in the outbox of a turn it sealed in has gone on
+// there. ok is false before that, and for a sentinel of a policy that
+// names no fleet. The words are fewer when it holds fewer, and a statement
+// then says nothing. They are copies, the caller's to keep.
+func (s *Sentinel) Went() (turn uint64, words [][]byte, ok bool) {
+	c := s.cfg.Custody
+	if c == nil || c.Turn == nil || !s.went.Load() {
+		return 0, nil, false
+	}
+	st := s.custody
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for _, w := range st.words {
+		if w.ok && len(words) < c.Threshold {
+			words = append(words, bytes.Clone(w.raw))
+		}
+	}
+	return *c.Turn, words, true
+}
 
 // ID is the sentinel's key ID.
 func (s *Sentinel) ID() string { return s.id }
@@ -318,6 +409,10 @@ func (s *Sentinel) Run(ctx context.Context) (Result, error) {
 		go func() { defer close(asked); s.askLoop(actx) }()
 		defer func() { stop(); <-asked }()
 	}
+	var listed chan struct{} // none, where there is no ring to stop
+	if s.ring != nil {
+		listed = s.ring.listed
+	}
 	ticker := time.NewTicker(s.cfg.Interval)
 	defer ticker.Stop()
 	for {
@@ -325,6 +420,7 @@ func (s *Sentinel) Run(ctx context.Context) (Result, error) {
 			return res, err
 		}
 		select {
+		case <-listed:
 		case <-ctx.Done():
 			err := s.heartbeat(StatusStopped)
 			s.log.Info("sentinel stopped", slog.Int("sealed", s.sealed))
@@ -337,8 +433,11 @@ func (s *Sentinel) Run(ctx context.Context) (Result, error) {
 func (s *Sentinel) now() time.Time { return s.cfg.Clock().UTC() }
 
 // tick checks the wires first — nothing is sealed on a machine whose wires
-// fired — then seals the state if it settled into something new, then
-// writes a heartbeat.
+// fired, halted or not — then, for the sentinel of a fleet's ring, whether
+// the ring moved on (the run ends), whether it halts, and whether its
+// custodians hear it; then seals the state if it settled into something
+// new or into what the turn begins with (maybeSeal), then writes a
+// heartbeat.
 func (s *Sentinel) tick() (Result, bool, error) {
 	var trips []Trip
 	for _, w := range s.cfg.Wires {
@@ -350,28 +449,42 @@ func (s *Sentinel) tick() (Result, bool, error) {
 		c, err := s.compromised(trips)
 		return Result{Outcome: OutcomeCompromised, Generations: s.sealed, Last: s.lastLink(), Compromise: &c}, true, err
 	}
+	if s.ring != nil {
+		res, done, halted, sealing, err := s.ringTick()
+		switch {
+		case done || err != nil:
+			return res, done, err
+		case halted:
+			return s.heartbeatUnlessStopped(StatusStopped, s.halt.Load())
+		case !sealing:
+			// Not heard in this run yet: nothing is sealed (ADR 0045,
+			// decision 5). The state is watched all the same, so that what
+			// settled before the custodians hear the sentinel — what was
+			// restored, before the model runs — is sealed as soon as they do.
+			_, _ = s.settled()
+			return s.heartbeatUnlessStopped(StatusWatching, nil)
+		}
+	}
 	s.maybeSeal()
 	s.maybeReseal()
 	s.maybeResealForTheSet()
+	return s.heartbeatUnlessStopped(StatusWatching, nil)
+}
+
+// heartbeatUnlessStopped writes a heartbeat that says status, and halt
+// (heartbeatOf), unless the sentinel writes nothing more in its outbox: no
+// heartbeat after that, and to whoever counts them the sentinel is silent
+// from its last word, as one that does not start is.
+func (s *Sentinel) heartbeatUnlessStopped(status string, halt *Halt) (Result, bool, error) {
 	if s.stopped != nil {
-		// No heartbeat after it: to whoever counts them the sentinel is
-		// silent from its last word, as one that does not start is.
 		return Result{}, false, s.stopped
 	}
-	return Result{}, false, s.heartbeat(StatusWatching)
+	return Result{}, false, s.heartbeatOf(status, halt)
 }
 
 func (s *Sentinel) maybeSeal() {
-	now := s.now()
-	fp, err := s.cfg.Source.Fingerprint()
-	if err != nil {
-		s.log.Warn("state unreadable; not sealing", slog.String("err", err.Error()))
-		return
-	}
-	if fp != s.seenFP {
-		s.seenFP, s.seenSince = fp, now
-	}
-	if fp == s.sealedFP || now.Sub(s.seenSince) < s.cfg.Settle {
+	fp, ready := s.settled()
+	if !ready {
 		return
 	}
 	if s.seq == 0 {
@@ -381,22 +494,80 @@ func (s *Sentinel) maybeSeal() {
 		// a start is held to (New).
 		return
 	}
-	if s.awaitsWords() || s.awaitsAsking() {
+	if s.awaitsWords() || s.awaitsAsking() || s.awaitsRest() {
 		return
 	}
-	if err := s.seal(fp, false); err != nil {
-		// Most often the state changed while it was read: wait for it to
-		// settle again.
-		s.seenSince = now
-		s.log.Warn("seal failed; will try again", slog.String("err", err.Error()))
+	// The sentinel of a turn of the ring begins the turn with what was
+	// restored, whether or not the model has changed it since: the first
+	// generation of the turn is what everybody else knows the move by, and
+	// its key is the turn's own, dealt to the custodians in force (ADR 0044,
+	// decision 2). Waited for, a model that only answers would never give it,
+	// and its server would close at the end of the decision what runs there.
+	s.sealAt(fp, s.ring != nil && s.last == nil)
+}
+
+// settled reads the state and says whether it has settled — unchanged for
+// Settle — into something the sentinel has not sealed.
+func (s *Sentinel) settled() (string, bool) {
+	now := s.now()
+	fp, err := s.cfg.Source.Fingerprint()
+	if err != nil {
+		s.log.Warn("state unreadable; not sealing", slog.String("err", err.Error()))
+		return "", false
 	}
+	if fp != s.seenFP {
+		s.seenFP, s.seenSince = fp, now
+	}
+	return fp, fp != s.sealedFP && now.Sub(s.seenSince) >= s.cfg.Settle
+}
+
+// sealAt seals the state the fingerprint fp names, and says whether it
+// did; anew as in seal. A seal that fails is tried again once the state
+// settles again: most often the state changed while it was read.
+func (s *Sentinel) sealAt(fp string, anew bool) bool {
+	if err := s.seal(fp, anew); err != nil {
+		s.seenSince = s.now()
+		s.log.Warn("seal failed; will try again", slog.String("err", err.Error()))
+		return false
+	}
+	return true
+}
+
+// sealOnce is the seal of a halt (ADR 0045, decision 3): the state as it is
+// once it has settled — the model stopped —, if it is not what was last
+// sealed. It says whether that is done: sealed, the state the one sealed,
+// or no model ran here — the first generation waits for the custodians'
+// words, and so does the model —; false while the state settles, which it
+// does from the halt: what was quiet before it says nothing of what the
+// model writes as it stops; and false while a custodian whose word is
+// missing is waited for before the first generation (awaitsRest). A halt
+// begins no turn: what was restored and is as it was is not sealed, the
+// generation it was restored from holds it.
+func (s *Sentinel) sealOnce() bool {
+	fp, _ := s.settled()
+	switch {
+	case fp == "" || s.now().Sub(s.seenSince) < s.cfg.Settle:
+		// Settling since the halt (halting): the model is stopping, and
+		// what it writes as it stops is the halt's state.
+		return false
+	case fp == s.sealedFP:
+		return true
+	case s.seq == 0 || s.awaitsAsking():
+		return false
+	case s.awaitsWords():
+		return true
+	case s.awaitsRest():
+		return false
+	}
+	return s.sealAt(fp, false)
 }
 
 // seal describes the state and, if it is not what was last sealed, seals
 // it as the next generation: bundle, then the key's escrow envelope or,
 // under custody, its shares, then — the commit point — the signed record.
-// With anew, the state is sealed though it is what was last sealed: a
-// generation of the same content under a new key (maybeReseal).
+// With anew, the state is sealed though it is what was last sealed, or what
+// was restored: a generation of the same content under a new key
+// (maybeReseal, maybeSeal).
 func (s *Sentinel) seal(fp string, anew bool) error {
 	src := s.cfg.Source
 	h, err := bundle.Describe(src.Kind(), src.Ref(), src.Capture())
@@ -408,7 +579,11 @@ func (s *Sentinel) seal(fp string, anew bool) error {
 		return nil
 	}
 	if !anew && s.last == nil && s.parent != nil && s.parent.Header.PayloadSHA256 == h.PayloadSHA256 {
-		s.sealedFP = fp // the state as it was restored: the parent holds it
+		// The state as it was restored: the parent holds it. The sentinel of
+		// a turn of the ring that halted seals it once it goes on (maybeSeal).
+		if s.ring == nil {
+			s.sealedFP = fp
+		}
 		return nil
 	}
 	switch {
@@ -458,7 +633,7 @@ func (s *Sentinel) seal(fp string, anew bool) error {
 		if err == nil {
 			// The file as it is written, which the record names by its digest.
 			keyRaw = append(keyRaw, '\n')
-			rec.Custody = CustodyOf(doc, keyFile, keyRaw, by, machines, c.PolicySerial, c.PolicySHA256)
+			rec.Custody = CustodyOf(doc, keyFile, keyRaw, by, machines, c.PolicySerial, c.PolicySHA256, c.Turn)
 		}
 	} else {
 		var env escrow.Envelope
@@ -501,7 +676,8 @@ func (s *Sentinel) seal(fp string, anew bool) error {
 	if err != nil {
 		return err
 	}
-	s.last, s.parent, s.sealedFP = &rec, nil, fp
+	s.setLast(&rec)
+	s.parent, s.sealedFP = nil, fp
 	s.sealed++
 	if rec.Custody != nil {
 		s.dealtUnder(rec)
@@ -559,7 +735,8 @@ func (s *Sentinel) stood(gen uint64) (bool, error) {
 		s.log.Error("the sentinel stops: a file it did not write stands where its next record goes", slog.String("file", name), slog.String("err", err.Error()))
 		return true, s.stopped
 	}
-	s.last, s.parent = &rec, nil
+	s.setLast(&rec)
+	s.parent = nil
 	s.sealed++
 	if rec.Custody != nil {
 		s.dealtUnder(rec)
@@ -567,6 +744,13 @@ func (s *Sentinel) stood(gen uint64) (bool, error) {
 	s.log.Warn("a seal whose record stood though its writing said an error is taken as sealed; nothing of it is written again",
 		slog.Uint64("generation", gen), slog.String("bundle_sha256", rec.BundleSHA256))
 	return true, nil
+}
+
+// setLast makes rec the newest generation of the sentinel's chain: from
+// then on it has gone on in its outbox's turn (Went).
+func (s *Sentinel) setLast(rec *SealRecord) {
+	s.last = rec
+	s.went.Store(true)
 }
 
 func (s *Sentinel) lastLink() *Link {
@@ -581,7 +765,15 @@ func (s *Sentinel) lastLink() *Link {
 // chip will not vouch for is not written: the sequence does not move, the
 // authority sees silence, and a primary whose chip stops answering times
 // out like a dead one.
-func (s *Sentinel) heartbeat(status string) error {
+func (s *Sentinel) heartbeat(status string) error { return s.heartbeatOf(status, nil) }
+
+// heartbeatOf is heartbeat for a sentinel of a fleet's ring, which says why
+// it is stopped (ADR 0045): halt, while it halted by itself and runs on,
+// and when it ends because the ring moved on. A sentinel whose process is
+// stopped says it stopped and names no halt: that is the stop its
+// custodians stand down for, and one its tripwires are armed again after
+// (Heartbeat.Ended).
+func (s *Sentinel) heartbeatOf(status string, halt *Halt) error {
 	h := Heartbeat{
 		Sentinel:  s.id,
 		Seq:       s.seq + 1,
@@ -594,6 +786,24 @@ func (s *Sentinel) heartbeat(status string) error {
 	}
 	if s.cfg.Custody != nil {
 		h.Custody = s.holders()
+	}
+	if s.ring != nil {
+		// A number drawn at random, which the sentinel has not used — none of
+		// the lease's is drawn again, and the rest are as far apart as
+		// HeartbeatNonceBytes of randomness make them: the words of its
+		// custodians answer it (ADR 0045, decision 5). The serial of the stop
+		// list it holds, and the halt it names (heartbeatOf).
+		h.Nonce = make([]byte, HeartbeatNonceBytes)
+		for {
+			if _, err := rand.Read(h.Nonce); err != nil {
+				return err
+			}
+			if !s.used(h.Nonce) {
+				break
+			}
+		}
+		h.StopSerial = s.stopNamed()
+		h.Halt = halt
 	}
 	if s.cfg.Attestor != nil {
 		var err error
@@ -612,6 +822,10 @@ func (s *Sentinel) heartbeat(status string) error {
 	}
 	if err == nil {
 		s.seq = h.Seq
+		s.beat.Store(h.At.UnixNano())
+		if s.ring != nil {
+			s.wrote(h.Nonce, h.At)
+		}
 	}
 	return err
 }
@@ -626,6 +840,9 @@ func (s *Sentinel) compromised(trips []Trip) (Compromise, error) {
 		Tripped:    trips,
 		Last:       s.lastLink(),
 		Arming:     s.arming,
+	}
+	if cc := s.cfg.Custody; cc != nil {
+		c.Ring = ringTurn(cc.PolicySerial, cc.PolicySHA256, cc.Turn)
 	}
 	if s.cfg.Attestor != nil {
 		// The report is written even if the chip will not vouch for it:

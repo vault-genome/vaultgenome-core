@@ -493,6 +493,21 @@ func TestDealing_WhatIsNotADealing(t *testing.T) {
 	require.Equal(t, []string{"sentinel-00000000000000aa", ""}, []string{d.Generations[0].Sentinel, d.Generations[1].Sentinel})
 	require.Equal(t, 1, bytes.Count(withChain, []byte(`"sentinel"`)))
 	require.Zero(t, bytes.Count(good, []byte(`"sentinel"`)))
+	// Under a fleet the chain is a sentinel's in a turn of the ring (ADR 0044,
+	// decision 2): the dealing names the turn beside the sentinel. A dealing
+	// that names no turn carries no such member, as before.
+	turned := clone()
+	three := uint64(3)
+	turned[0].Sentinel, turned[0].Turn = "sentinel-00000000000000aa", &three
+	withTurn, err := two.Deal(x.r, turned, at)
+	require.NoError(t, err)
+	d, err = ParseDealing(withTurn, x.dealing(2))
+	require.NoError(t, err)
+	require.NotNil(t, d.Generations[0].Turn)
+	require.Equal(t, uint64(3), *d.Generations[0].Turn)
+	require.Nil(t, d.Generations[1].Turn)
+	require.Equal(t, 1, bytes.Count(withTurn, []byte(`"turn"`)))
+	require.Zero(t, bytes.Count(withChain, []byte(`"turn"`)))
 
 	// Two generations of one number — of two chains, after a failover — are
 	// dealt in one dealing, the one whose key's ID comes first before the
@@ -608,6 +623,12 @@ func TestDealing_WhatIsNotADealing(t *testing.T) {
 			g[1].Sentinel = "the primary's"
 			return two.Deal(x.r, g, at)
 		}, "the dealing of " + x.kids[1] + " names its chain by what is no sentinel's ID"},
+		"of a turn of the ring and no sentinel": {func() ([]byte, error) {
+			g := clone()
+			zero := uint64(0)
+			g[1].Turn = &zero
+			return two.Deal(x.r, g, at)
+		}, "the dealing of " + x.kids[1] + " names a turn of the ring and no sentinel whose chain of that turn it is"},
 		"of a generation twice": {func() ([]byte, error) {
 			g := clone()
 			return two.Deal(x.r, []GenerationDealing{g[0], g[0]}, at)

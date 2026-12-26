@@ -14,8 +14,10 @@ import (
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
 
 // Under a policy that names the standby's sentinel the authority's work
@@ -46,6 +48,49 @@ type Progress struct {
 	// completed (ADR 0042, decision 5); nil when there is none, and always
 	// for the one release authority.
 	Open *OpenDecision
+	// Ring, under a policy that names a fleet, is the state of the ring as
+	// the log holds it (ADR 0044, decision 2): the turn the custodian is in,
+	// the primary of that turn, and the moves that are done. Everything
+	// above is then of that turn, and of no turn before it: Open is the
+	// decision of the turn that is neither closed nor carried out as its
+	// move — it stays open until the server it moves to goes on, which is
+	// the next turn —, DecisionID and Released say that its restore is
+	// confirmed, and Continued and Followed are never set: a continuation
+	// ends the turn (Ring.Moves). Nil under a policy that names one standby.
+	Ring *Ring
+	// RestoredIn is, with Released under a policy that names a fleet, the TEE
+	// that restore was done in: the one its receipt was signed by, as the
+	// record of the restore names it.
+	RestoredIn RestoredIn
+	// Bound, under a policy that names a fleet, is the decision of the turn
+	// the ring is in that binds this custodian still, though it is closed
+	// (ADR 0044, decision 5): a share was released under it, it was closed
+	// before its life ran out, and on no statement of the server it went to
+	// that the server gave the share up. Until that life has run out the
+	// custodian decides nothing in the turn, and so releases nothing more
+	// for it. In the turn this policy took the ring up in it may be a
+	// decision of a policy before (boundBefore). Nil when no decision binds
+	// so.
+	Bound *BoundDecision
+}
+
+// RestoredIn is the TEE of a fleet server a restore was confirmed on, by its
+// kind and what it attested. Nothing, where the record names nothing.
+type RestoredIn struct {
+	Kind        tee.Provider
+	Measurement []byte
+}
+
+// BoundDecision is a decision that binds its custodian still, closed or left
+// under a policy before (Progress.Bound): Server is the fleet server its
+// share was released to, as the policy of PolicySerial numbers it, and Until
+// when its life runs out — by which time that server has destroyed what it
+// held.
+type BoundDecision struct {
+	DecisionID   ids.DecisionID
+	PolicySerial uint64
+	Server       uint32
+	Until        time.Time
 }
 
 // OpenDecision is a custodian's decision that is still to be carried out
@@ -58,6 +103,43 @@ type OpenDecision struct {
 	// sentinel's own clock.
 	TriggerAt time.Time
 	AuditID   ids.AuditEventID
+	// Server, under a policy that names a fleet, is the index of the fleet
+	// server the decision's move goes to.
+	Server uint32
+	// Trigger is the sign of failure the decision was taken on, Sentinel
+	// the sentinel it came from, and EvidenceSHA256 the digest of that
+	// sentinel's record it stood on; PrimaryMeasurementHex and
+	// ReportedLast, what that record said of the primary, where it said
+	// it. A decision that moves within its turn (ADR 0044, decision 5) is
+	// taken on the same trigger.
+	Trigger               TriggerKind
+	Sentinel              string
+	EvidenceSHA256        []byte
+	PrimaryMeasurementHex string
+	ReportedLast          *uint64
+}
+
+// Closes is when the decision is closed under policy p: the policy's
+// decision life after it was recorded, by the custodian's clock (ADR 0042,
+// decision 5).
+func (o OpenDecision) Closes(p Policy) time.Time {
+	return o.DecidedAt.Add(p.Custody.DecisionLife())
+}
+
+// cause is the alarm the decision was taken on, as the custodian's word in
+// the turn after names it (sentinel.Word.Cause).
+func (o OpenDecision) cause() *sentinel.MoveCause {
+	return &sentinel.MoveCause{Trigger: string(o.Trigger), Sentinel: o.Sentinel, EvidenceSHA256: hex.EncodeToString(o.EvidenceSHA256)}
+}
+
+// measurement is what the record the decision stood on attests of the
+// primary (PrimaryMeasurementHex): nothing, where it said nothing.
+func (o OpenDecision) measurement() ([]byte, error) {
+	m, err := hex.DecodeString(o.PrimaryMeasurementHex)
+	if err != nil {
+		return nil, fmt.Errorf("failover: decision %s names the primary's measurement as %q, which is not hex", o.DecisionID, o.PrimaryMeasurementHex)
+	}
+	return m, nil
 }
 
 // notCompletedPayload is the JSON payload of a KindFailoverNotCompleted
@@ -71,6 +153,25 @@ type notCompletedPayload struct {
 	Reason       string         `json:"reason"`
 	DecidedAt    time.Time      `json:"decided_at"`
 	ClosedAt     time.Time      `json:"closed_at"`
+	// Turn, under a policy that names a fleet, is the turn of the ring the
+	// decision was of (ADR 0044, decision 2): the turn is still to be moved.
+	Turn *uint64 `json:"turn,omitempty"`
+	// GaveUp, where the decision is closed because the server it went to
+	// gave this custodian's share up (ADR 0044, decision 5), is that
+	// server's statement as it came: on it, and on nothing else, the
+	// custodian decides again in the turn before the decision's life has
+	// run out.
+	GaveUp *GaveUpStatement `json:"gave_up,omitempty"`
+	// StopSerial, where the operator's stop list was in force for the ring
+	// when the decision was closed (ADR 0045, decision 7), is its serial: a
+	// move the stop came in the middle of, or one whose server did not go
+	// on under it. The turn is not spent.
+	StopSerial uint64 `json:"stop_serial,omitempty"`
+	// ServerFault, under a policy that names a fleet, is what the move came
+	// to on the server it went to, where it came to nothing by that server's
+	// doing: the custodian leaves the server out for as long as a decision
+	// lives (ADR 0044, decision 5).
+	ServerFault ServerFault `json:"server_fault,omitempty"`
 }
 
 // policyInForcePayload is the JSON payload of a KindPolicyInForce audit
@@ -134,14 +235,16 @@ func kindOf(events []audit_event.AuditEvent, id ids.AuditEventID) audit_event.Ki
 	return ""
 }
 
-// inForce records that this host was started under its policy, the first
-// time its log names that policy so (KindPolicyInForce): a start under an
-// older one is refused by that record from then on (notRolledBack), even
-// on a log the host wrote nothing else to under this policy.
-func (e *Executor) inForce() error {
-	p := e.cfg.Policy
+// StartedUnder records that this host was started under the policy, the
+// first time its log, which holds events, names that policy so
+// (KindPolicyInForce): a start under an older one is refused by that record
+// from then on (notRolledBack), even on a log the host wrote nothing else to
+// under this policy. The host records it as it starts, once it has found that
+// the policy may run there: it may be quiet for weeks, and has an executor
+// only from an alarm on.
+func (p Policy) StartedUnder(events []audit_event.AuditEvent, log kms.AuditEmitter, now time.Time) error {
 	digest := p.Digest()
-	for _, ev := range e.cfg.Events() {
+	for _, ev := range events {
 		if ev.Kind != audit_event.KindPolicyInForce {
 			continue
 		}
@@ -153,14 +256,24 @@ func (e *Executor) inForce() error {
 			return nil
 		}
 	}
-	raw, err := json.Marshal(policyInForcePayload{PolicySerial: p.Serial, PolicySHA256: digest, Since: e.cfg.Clock.Now().UTC()})
+	raw, err := json.Marshal(policyInForcePayload{PolicySerial: p.Serial, PolicySHA256: digest, Since: now.UTC()})
 	if err == nil {
-		_, err = e.cfg.Audit.Emit(audit_event.KindPolicyInForce, raw, "", "", "")
+		_, err = log.Emit(audit_event.KindPolicyInForce, raw, "", "", "")
 	}
 	if err != nil {
 		return fmt.Errorf("failover: the start under policy serial %d could not be recorded: %w", p.Serial, err)
 	}
 	return nil
+}
+
+// inForce records the start of the executor's host, where the host has not
+// (StartedUnder).
+func (e *Executor) inForce() error {
+	events, err := e.cfg.Events()
+	if err != nil {
+		return err
+	}
+	return e.cfg.Policy.StartedUnder(events, e.cfg.Audit, e.cfg.Clock.Now())
 }
 
 // Spent reports whether the policy carried out its failover. For the one
@@ -183,6 +296,9 @@ func (pr Progress) Spent() bool { return !pr.DecisionID.IsZero() || pr.Followed 
 func ReadProgress(p Policy, events []audit_event.AuditEvent) (Progress, error) {
 	if err := notRolledBack(p, events); err != nil {
 		return Progress{}, err
+	}
+	if p.NamesFleet() {
+		return readRingProgress(p, events)
 	}
 	if p.Custody != nil {
 		return readCustodianProgress(p, events)
@@ -221,6 +337,7 @@ func ReadProgress(p Policy, events []audit_event.AuditEvent) (Progress, error) {
 		}
 		var c struct {
 			DecisionID   ids.DecisionID `json:"decision_id"`
+			KeyID        ids.KeyID      `json:"key_id"`
 			BundleSHA256 string         `json:"bundle_sha256"`
 			Generation   uint64         `json:"generation"`
 			RestoredAt   time.Time      `json:"restored_at"`
@@ -235,7 +352,7 @@ func ReadProgress(p Policy, events []audit_event.AuditEvent) (Progress, error) {
 			return Progress{}, fmt.Errorf("failover: audit event %s confirms the restore of generation %d (%s); decision %s was to restore generation %d (%s)",
 				e.EventID, c.Generation, c.BundleSHA256, pr.DecisionID, *decided.Generation, decided.BundleSHA256)
 		}
-		pr.Released = &Released{DecisionID: pr.DecisionID, Generation: c.Generation, BundleSHA256: c.BundleSHA256, RestoredAt: c.RestoredAt}
+		pr.Released = &Released{DecisionID: pr.DecisionID, KeyID: c.KeyID, Generation: c.Generation, BundleSHA256: c.BundleSHA256, RestoredAt: c.RestoredAt}
 	}
 	was, auditID, err := continuedOnRecord(events, pr.DecisionID)
 	if err != nil {
@@ -258,6 +375,9 @@ func ReadProgress(p Policy, events []audit_event.AuditEvent) (Progress, error) {
 // spends the policy is a restore the custodian confirmed. At most one
 // decision is open: on the log with neither.
 func readCustodianProgress(p Policy, events []audit_event.AuditEvent) (Progress, error) {
+	if err := p.noRingOn(events); err != nil {
+		return Progress{}, err
+	}
 	type decision struct {
 		d       decidedPayload
 		auditID ids.AuditEventID
@@ -299,6 +419,7 @@ func readCustodianProgress(p Policy, events []audit_event.AuditEvent) (Progress,
 		case audit_event.KindCrossCloudRestoreCompleted:
 			var c struct {
 				DecisionID   ids.DecisionID `json:"decision_id"`
+				KeyID        ids.KeyID      `json:"key_id"`
 				BundleSHA256 string         `json:"bundle_sha256"`
 				Generation   uint64         `json:"generation"`
 				RestoredAt   time.Time      `json:"restored_at"`
@@ -313,7 +434,7 @@ func readCustodianProgress(p Policy, events []audit_event.AuditEvent) (Progress,
 				return Progress{}, fmt.Errorf("failover: audit event %s confirms the restore of generation %d (%s) under decision %s, which the log already holds as the restore of generation %d (%s)",
 					e.EventID, c.Generation, c.BundleSHA256, c.DecisionID, was.rel.Generation, was.rel.BundleSHA256)
 			}
-			restored[c.DecisionID] = restore{Released{DecisionID: c.DecisionID, Generation: c.Generation, BundleSHA256: c.BundleSHA256, RestoredAt: c.RestoredAt}, e.EventID}
+			restored[c.DecisionID] = restore{Released{DecisionID: c.DecisionID, KeyID: c.KeyID, Generation: c.Generation, BundleSHA256: c.BundleSHA256, RestoredAt: c.RestoredAt}, e.EventID}
 		}
 	}
 	var pr Progress
@@ -428,13 +549,24 @@ func Resume(cfg Config) (*Executor, Progress, error) {
 		return nil, Progress{}, err
 	}
 	p := cfg.Policy
-	if !p.ContinuesChain() {
-		if err := CheckNotSpent(p, cfg.Events()); err != nil {
+	if e.to.Sentinel == nil {
+		events, err := cfg.Events()
+		if err != nil {
 			return nil, Progress{}, err
+		}
+		if err := CheckNotSpent(p, events); err != nil {
+			return nil, Progress{}, err
+		}
+		if e.ring != nil {
+			return nil, Progress{}, fmt.Errorf("failover: turn %d of policy serial %d has no decision open: there is nothing to go on with", e.ring.Turn, p.Serial)
 		}
 		return nil, Progress{}, fmt.Errorf("failover: policy serial %d has not carried out a failover: there is nothing to go on with", p.Serial)
 	}
-	pr, err := ReadProgress(p, cfg.Events())
+	events, err := cfg.Events()
+	if err != nil {
+		return nil, Progress{}, err
+	}
+	pr, err := ReadProgress(p, events)
 	switch {
 	case err != nil:
 		return nil, Progress{}, err
@@ -442,29 +574,13 @@ func Resume(cfg Config) (*Executor, Progress, error) {
 		return nil, Progress{}, fmt.Errorf("failover: policy serial %d has not carried out a failover: there is nothing to go on with", p.Serial)
 	case pr.Released == nil:
 		return nil, Progress{}, fmt.Errorf("failover: policy serial %d already carried out a failover (decision %s), and the standby's restore was never confirmed; moving again needs a new policy", p.Serial, pr.DecisionID)
-	case cfg.StandbyOutbox == "" || cfg.StandbySentinel == nil:
+	case e.cfg.StandbyOutbox == "" || e.cfg.StandbySentinel == nil:
 		return nil, Progress{}, errors.New("failover: the standby's outbox and a verifier for its TEE are required to go on after the failover")
 	}
 	if err := e.inForce(); err != nil {
 		return nil, Progress{}, err
 	}
 	return e, pr, nil
-}
-
-// standbyView is the policy as the authority watches the standby under it
-// once the failover is done: the standby's sentinel where the primary's
-// was — its key, its TEE pinned — and the same triggers. The arming the
-// policy names is the primary sentinel's; the standby's sentinel is armed
-// on the standby after the restore, and the policy names none for it.
-func (p Policy) standbyView() (Policy, error) {
-	s := p.Standby.Sentinel
-	if s == nil {
-		return Policy{}, errors.New("failover: the policy names no standby sentinel")
-	}
-	v := p
-	v.SentinelPublicKey, v.SentinelAlg, v.SentinelArming = s.PublicKey, s.Alg, ""
-	v.Primary = &Primary{Kind: p.Standby.Kind, Measurements: s.Measurements, AttestorPublicKey: s.AttestorPublicKey}
-	return v, nil
 }
 
 // NewStandbyWatcher watches the standby's own outbox after a failover the
@@ -474,13 +590,11 @@ func (p Policy) standbyView() (Policy, error) {
 // primary by then, and one serial performs one failover: a trigger it
 // returns is for DeclineStandbyTrigger.
 func NewStandbyWatcher(p Policy, outbox string, now func() time.Time, verifier tee.Verifier) (*Watcher, error) {
-	view, err := p.standbyView()
-	if err != nil {
-		return nil, err
+	to := p.standby()
+	if to.Sentinel == nil {
+		return nil, errors.New("failover: the policy names no standby sentinel")
 	}
-	w := NewWatcher(view, outbox, now, verifier)
-	w.subject = "standby"
-	return w, nil
+	return newWatcher(p, *to.Sentinel, "standby", outbox, now, verifier), nil
 }
 
 // StandbyTriggerReport is a sign of failure on the standby after the
@@ -499,20 +613,30 @@ type StandbyTriggerReport struct {
 // appended.
 func (e *Executor) DeclineStandbyTrigger(t Trigger) (StandbyTriggerReport, error) {
 	p := e.cfg.Policy
-	_, sid, ok := p.StandbySentinel()
-	if !ok {
+	if e.ring != nil {
+		// Under a fleet the server a move went to is the primary of the next
+		// turn, and a trigger on it is decided on as every trigger is: the
+		// ring moves again (ADR 0044, decision 2).
+		return StandbyTriggerReport{}, fmt.Errorf("failover: policy serial %d names a fleet: a trigger on the primary of a turn is decided on, and none is declined for being after a move", p.Serial)
+	}
+	if e.to.Sentinel == nil {
 		return StandbyTriggerReport{}, errors.New("failover: the policy names no standby sentinel")
 	}
+	sid := e.to.Sentinel.ID
 	evidence := sha256.Sum256(t.Evidence)
 	rep := StandbyTriggerReport{Trigger: newReport(p, sid, t, evidence[:], t.Ignored).Trigger, Ignored: t.Ignored}
-	pr, err := ReadProgress(p, e.cfg.Events())
+	events, err := e.cfg.Events()
+	if err != nil {
+		return rep, err
+	}
+	pr, err := ReadProgress(p, events)
 	switch {
 	case err != nil:
 		return rep, err
 	case pr.Released == nil:
 		return rep, errors.New("failover: the standby is watched only after a failover whose restore there was confirmed")
 	}
-	for _, ev := range e.cfg.Events() {
+	for _, ev := range events {
 		if ev.Kind != audit_event.KindFailoverDecided {
 			continue
 		}
@@ -536,8 +660,8 @@ func (e *Executor) DeclineStandbyTrigger(t Trigger) (StandbyTriggerReport, error
 		Trigger:         t.Kind,
 		TriggerAt:       t.At,
 		EvidenceSHA256:  evidence[:],
-		StandbyKind:     tee.Provider(p.Standby.Kind),
-		StandbyEndpoint: p.Standby.Endpoint,
+		StandbyKind:     tee.Provider(e.to.Kind),
+		StandbyEndpoint: e.to.Endpoint,
 		DecidedAt:       decidedAt,
 	}
 	if len(t.PrimaryMeasurement) > 0 {

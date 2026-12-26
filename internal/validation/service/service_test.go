@@ -23,6 +23,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/validation/operational"
 	"github.com/vault-genome/vaultgenome-core/internal/validation/semantic"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // ---- release-side service fixtures ----------------------------------------
@@ -292,7 +293,7 @@ func TestValidate_HappyPath_AuditOrder(t *testing.T) {
 	_, err := f.service.Validate(f.inputs)
 	require.NoError(t, err)
 
-	kinds := kindsInChain(f.chain)
+	kinds := kindsInChain(t, f.chain)
 	require.Equal(t, []audit_event.Kind{
 		audit_event.KindValidationStarted,
 		audit_event.KindValidationDimension,
@@ -327,7 +328,7 @@ func TestValidate_Negative1_SemanticOneByteDiff(t *testing.T) {
 		"operational must still pass — the failure is semantic")
 
 	// At least one VALIDATION_FINDING event must reach the chain.
-	require.GreaterOrEqual(t, countKind(f.chain, audit_event.KindValidationFinding), 1,
+	require.GreaterOrEqual(t, countKind(t, f.chain, audit_event.KindValidationFinding), 1,
 		"semantic-fail must emit a VALIDATION_FINDING event")
 }
 
@@ -348,7 +349,7 @@ func TestValidate_Negative2_BehavioralCriticalFail(t *testing.T) {
 	require.Equal(t, validation_result.VerdictPass,
 		vr.Dimensions[validation_result.DimensionSemantic].Verdict,
 		"semantic untouched — the failure is behavioral-critical")
-	require.GreaterOrEqual(t, countKind(f.chain, audit_event.KindValidationFinding), 1,
+	require.GreaterOrEqual(t, countKind(t, f.chain, audit_event.KindValidationFinding), 1,
 		"behavioral-fail must emit a VALIDATION_FINDING event")
 }
 
@@ -374,7 +375,7 @@ func TestValidate_Negative3_SessionExpired_NoDownstreamDims(t *testing.T) {
 		"§8(3): semantic must not be evaluated when operational fails")
 	require.NotContains(t, vr.Dimensions, validation_result.DimensionBehavioral,
 		"§8(3): behavioral must not be evaluated when operational fails")
-	require.Equal(t, 1, countKind(f.chain, audit_event.KindValidationDimension),
+	require.Equal(t, 1, countKind(t, f.chain, audit_event.KindValidationDimension),
 		"exactly one dimension event (operational) must be present on op-fail")
 }
 
@@ -461,7 +462,7 @@ func TestValidate_AuditTrail_StartedComesFirst(t *testing.T) {
 	f := newServiceFixtures(t)
 	_, err := f.service.Validate(f.inputs)
 	require.NoError(t, err)
-	evts := f.chain.Events()
+	evts := audittest.Events(t, f.chain)
 	require.NotEmpty(t, evts)
 	require.Equal(t, audit_event.KindValidationStarted, evts[0].Kind,
 		"first audit event must be VALIDATION_STARTED")
@@ -474,7 +475,7 @@ func TestValidate_AuditTrail_CompletedComesLast(t *testing.T) {
 	f := newServiceFixtures(t)
 	_, err := f.service.Validate(f.inputs)
 	require.NoError(t, err)
-	evts := f.chain.Events()
+	evts := audittest.Events(t, f.chain)
 	require.NotEmpty(t, evts)
 	require.Equal(t, audit_event.KindValidationCompleted, evts[len(evts)-1].Kind,
 		"last audit event must be VALIDATION_COMPLETED")
@@ -494,7 +495,7 @@ func TestValidate_AuditTrail_FindingsAfterDimensionsBeforeCompleted(t *testing.T
 	_, err := f.service.Validate(f.inputs)
 	require.NoError(t, err)
 
-	kinds := kindsInChain(f.chain)
+	kinds := kindsInChain(t, f.chain)
 	// Find positions: last DIMENSION must precede first FINDING; first
 	// FINDING must precede COMPLETED.
 	lastDim := -1
@@ -542,7 +543,7 @@ func TestValidate_EvidenceRefsPointAtChain(t *testing.T) {
 	require.NoError(t, err)
 
 	chainIDs := map[ids.AuditEventID]audit_event.Kind{}
-	for _, e := range f.chain.Events() {
+	for _, e := range audittest.Events(t, f.chain) {
 		chainIDs[e.EventID] = e.Kind
 	}
 	for _, ref := range vr.Evidence {
@@ -606,8 +607,8 @@ func TestValidate_ChainVerifiesOnAllBranches(t *testing.T) {
 
 // ---- helpers --------------------------------------------------------------
 
-func kindsInChain(ch *chain.InMemoryChain) []audit_event.Kind {
-	evts := ch.Events()
+func kindsInChain(t testing.TB, ch *chain.InMemoryChain) []audit_event.Kind {
+	evts := audittest.Events(t, ch)
 	out := make([]audit_event.Kind, 0, len(evts))
 	for _, e := range evts {
 		out = append(out, e.Kind)
@@ -615,9 +616,9 @@ func kindsInChain(ch *chain.InMemoryChain) []audit_event.Kind {
 	return out
 }
 
-func countKind(ch *chain.InMemoryChain, k audit_event.Kind) int {
+func countKind(t testing.TB, ch *chain.InMemoryChain, k audit_event.Kind) int {
 	n := 0
-	for _, e := range ch.Events() {
+	for _, e := range audittest.Events(t, ch) {
 		if e.Kind == k {
 			n++
 		}
@@ -669,7 +670,7 @@ func TestValidate_EvaluatedDimensionsAreRecordedAndAggregated(t *testing.T) {
 	require.Equal(t, validation_result.VerdictFail, vr.Dimensions[validation_result.DimensionBehavioral].Verdict)
 
 	var sawSemantic, sawFinding bool
-	for _, e := range f.chain.Events() {
+	for _, e := range audittest.Events(t, f.chain) {
 		switch e.Kind {
 		case audit_event.KindValidationDimension:
 			if strings.Contains(string(e.Payload), `"dimension":"semantic"`) {

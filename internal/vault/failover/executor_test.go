@@ -140,6 +140,10 @@ func (m *memAudit) Events() []audit_event.AuditEvent {
 	return append([]audit_event.AuditEvent(nil), m.events...)
 }
 
+// read is the log as an executor reads it back (Config.Events): one in
+// memory is always read.
+func (m *memAudit) read() ([]audit_event.AuditEvent, error) { return m.Events(), nil }
+
 func (m *memAudit) kinds() []audit_event.Kind {
 	var out []audit_event.Kind
 	for _, e := range m.Events() {
@@ -197,6 +201,23 @@ type drill struct {
 	audit       *memAudit
 	coord       *kms.Coordinator
 	stop        revocation.List
+	// time is the drill's clock: the standby and the release authority read
+	// it, and a test moves it on (drillClock).
+	time drillClock
+}
+
+// beside runs what a test has at work beside it — an executor's run, a
+// standby's restore loop — until it ends or the test does. The test waits
+// for its end then: nothing is left writing into a directory the test is
+// taking away.
+func beside(t *testing.T, work func(ctx context.Context)) {
+	t.Helper()
+	ended := make(chan struct{})
+	t.Cleanup(func() { <-ended })
+	go func() {
+		defer close(ended)
+		work(t.Context())
+	}()
 }
 
 func newDrill(t *testing.T, gateVals ...float32) *drill {
@@ -213,7 +234,7 @@ func newDrill(t *testing.T, gateVals ...float32) *drill {
 	must(t, err)
 	d.operator, err = crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
 	must(t, err)
-	clock := shared_time.NewSystemClock()
+	clock := d.clock()
 
 	// The release authority's signing key; the standby pins its public half.
 	authority := keys.NewInMemoryStore(clock)
@@ -246,9 +267,7 @@ func newDrill(t *testing.T, gateVals ...float32) *drill {
 	}
 	d.srv = httptest.NewServer(mux)
 	t.Cleanup(d.srv.Close)
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	go rest.Run(ctx)
+	beside(t, rest.Run)
 
 	// The release authority: verifies the standby's TEE, allow-lists it,
 	// and releases under the operator's stop list and the failover policy.
@@ -277,34 +296,58 @@ func (d *drill) coordinator(registry *tee.Registry, authority *keys.InMemoryStor
 			_, err := rand.Read(b)
 			return b, err
 		},
-		Clock:        shared_time.NewSystemClock(),
+		Clock:        d.clock(),
 		SigningKeyID: "authority-1",
 		Receipts:     transport,
 	})
 	must(d.t, err)
 }
 
-func (d *drill) policy() Policy {
+func (d *drill) clock() shared_time.Clock { return &d.time }
+
+// policy is the operator's policy of the drill, signed as edit leaves it.
+// Under it a sentinel that runs is not lost: on a machine busy with the
+// other tests one says nothing for more than a second while it seals, and
+// a policy that called that a failure had the authority decide before the
+// intruder came. A test of a silence says how long a silence it means
+// (silentAfter).
+func (d *drill) policy(edit ...func(*Policy)) Policy {
 	m := d.standby.Measurement()
-	p, err := Sign(Policy{
+	p := Policy{
 		Serial:            7,
 		IssuedAt:          time.Now().Add(-time.Minute).UTC(),
 		NotAfter:          time.Now().Add(time.Hour).UTC(),
 		SentinelPublicKey: d.sentinelKey.Public().Bytes,
 		Standby:           Standby{Kind: string(tee.ProviderSimulated), Endpoint: d.srv.URL, Measurements: []string{hex.EncodeToString(m[:])}},
-		Triggers:          Triggers{CompromiseReport: true, HeartbeatTimeoutSeconds: 1},
+		Triggers:          Triggers{CompromiseReport: true, HeartbeatTimeoutSeconds: 30},
 		RequireGate:       "EQUIVALENT",
 		SigningKeyID:      "operator-1",
-	}, d.operator)
+	}
+	for _, e := range edit {
+		e(&p)
+	}
+	p, err := Sign(p, d.operator)
 	must(d.t, err)
 	return p
 }
 
-func (d *drill) executor(p Policy) (*Executor, error) {
-	return New(Config{
-		Policy: p, Outbox: d.outbox, Escrow: d.escrow, Coordinator: d.coord, Audit: d.audit, Events: d.audit.Events,
-		IDs: &seqIDs{}, Clock: shared_time.NewSystemClock(), Poll: 20 * time.Millisecond, ConfirmWait: 20 * time.Second,
-	})
+// silentAfter has a policy call a sentinel lost once it has said nothing
+// for that many seconds.
+func silentAfter(seconds int64) func(*Policy) {
+	return func(p *Policy) { p.Triggers.HeartbeatTimeoutSeconds = seconds }
+}
+
+// executor is the drill's release authority under p, its wiring as edit
+// leaves it.
+func (d *drill) executor(p Policy, edit ...func(*Config)) (*Executor, error) {
+	cfg := Config{
+		Policy: p, Outbox: d.outbox, Escrow: d.escrow, Coordinator: d.coord, Audit: d.audit, Events: d.audit.read,
+		IDs: &seqIDs{}, Clock: d.clock(), Poll: 20 * time.Millisecond, ConfirmWait: 20 * time.Second,
+	}
+	for _, e := range edit {
+		e(&cfg)
+	}
+	return New(cfg)
 }
 
 // runSentinel starts the primary's sentinel; the returned channel yields
@@ -362,6 +405,21 @@ func (d *drill) waitChain(n int) []sentinel.SealRecord {
 	}
 	d.t.Fatalf("the chain did not reach %d generations", n)
 	return nil
+}
+
+// namedIn waits until the sentinel whose key it is given names generation g
+// in its heartbeat in that outbox: from then on the generation is vouched
+// for by its last word.
+func namedIn(t *testing.T, outbox string, key crypto.SuitePublicKey, g uint64) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if h, _, err := sentinel.ReadHeartbeat(outbox, key); err == nil && h.Last != nil && h.Last.Generation >= g {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("no heartbeat of sentinel %s names generation %d", sentinel.KeyID(key), g)
 }
 
 func (d *drill) restored(kid string) string {
@@ -470,7 +528,8 @@ func TestFailoverOnLostHeartbeat(t *testing.T) {
 	results := d.runSentinelOn(ctx, src)
 	t.Cleanup(func() { close(src.thawed); cancel(); <-results })
 	chain := d.waitChain(1)
-	ex, err := d.executor(d.policy())
+	namedIn(t, d.outbox, d.sentinelKey.Public(), 0)
+	ex, err := d.executor(d.policy(silentAfter(1)))
 	must(t, err)
 	reports := make(chan Report, 1)
 	go func() {
@@ -505,7 +564,7 @@ func TestStoppedSentinelIsNoFailure(t *testing.T) {
 	d.waitChain(1)
 	cancel()
 	<-results
-	w := NewWatcher(d.policy(), d.outbox, time.Now, nil)
+	w := NewWatcher(d.policy(silentAfter(1)), d.outbox, time.Now, nil)
 	wctx, wcancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 	defer wcancel()
 	if tr, err := w.Watch(wctx, 20*time.Millisecond, nil); tr != nil || err == nil {

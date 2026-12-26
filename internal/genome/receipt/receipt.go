@@ -39,11 +39,28 @@ import (
 // signed for as v1, to the byte as before ADR 0042. A restore whose key
 // the destination assembled from custodians' shares is signed for as v2:
 // in place of the one release it names every release whose share gave the
-// key.
+// key. When those shares were released in a turn of a fleet's ring (ADR
+// 0044, decision 2) it is signed for as v3, which names that turn beside
+// the releases; a key assembled under a policy that names no fleet is
+// signed for as v2, to the byte as before.
 const (
 	Schema   = "vault-genome/restore-receipt/v1"
 	SchemaV2 = "vault-genome/restore-receipt/v2"
+	SchemaV3 = "vault-genome/restore-receipt/v3"
 )
+
+// SchemaOf is the schema a receipt has by how its key came: v1 for one
+// release (no custody), v3 for shares released in a turn of a fleet's
+// ring, v2 for any other shares.
+func SchemaOf(c *Custody) string {
+	switch {
+	case c == nil:
+		return Schema
+	case c.Ring != nil:
+		return SchemaV3
+	}
+	return SchemaV2
+}
 
 // MaxRefused bounds the refused shares a receipt names, and
 // MaxRefusedReason the length of each reason: a receipt names the latest
@@ -67,16 +84,17 @@ const challengeLabel = "vault-genome restore-receipt v1"
 type Receipt struct {
 	Schema string `json:"schema"`
 
-	// The key release this restore used. A v2 receipt has no one release:
-	// the three IDs are absent and Custody names the releases.
+	// The key release this restore used. A v2 or v3 receipt has no one
+	// release: the three IDs are absent and Custody names the releases.
 	KeyID      string `json:"key_id"`
 	DecisionID string `json:"decision_id,omitempty"`
 	RequestID  string `json:"request_id,omitempty"`
 	TokenID    string `json:"token_id,omitempty"`
 
-	// Custody is how a v2 receipt's key came here: the sharing it was
-	// assembled from and the custodians' releases that gave it (ADR 0042,
-	// decision 6). Absent in a v1 receipt.
+	// Custody is how a v2 or v3 receipt's key came here: the sharing it
+	// was assembled from and the custodians' releases that gave it (ADR
+	// 0042, decision 6), in a v3 receipt with the turn of the ring they
+	// were made in (ADR 0044, decision 2). Absent in a v1 receipt.
 	Custody *Custody `json:"custody,omitempty"`
 
 	// The destination that restored it: its TEE family and measurement
@@ -113,6 +131,13 @@ type Custody struct {
 	Scheme    string `json:"scheme"`
 	Threshold int    `json:"threshold"`
 	Sharing   string `json:"sharing"`
+	// Ring, in a v3 receipt, is the turn of a fleet's ring every release
+	// below was made in (ADR 0044, decision 2): the destination took the
+	// shares of one turn, under the policy it stands under, and signs for
+	// the restore as the move of that turn. A custodian confirms the
+	// restore only when the turn is the one it released in. Absent in a v2
+	// receipt.
+	Ring *Ring `json:"ring,omitempty"`
 	// Releases are the releases whose shares gave the key: as many as the
 	// threshold, each by another custodian, in the order of their indices.
 	Releases []Release `json:"releases"`
@@ -144,6 +169,15 @@ type Custody struct {
 	// restored is then the newest it held whole, or under the policy's
 	// quarantine the newest it held whole that was sealed by the cutoff.
 	SteppedBack []SteppedBack `json:"stepped_back,omitempty"`
+}
+
+// Ring names one turn of a fleet's ring: the operator's policy that names
+// the fleet, by its serial and the SHA-256 of the signed policy in hex,
+// and the turn under it, counted from 0.
+type Ring struct {
+	PolicySerial uint64 `json:"policy_serial"`
+	PolicySHA256 string `json:"policy_sha256"`
+	Turn         uint64 `json:"turn"`
 }
 
 // SteppedBack is one generation a destination stepped back from, with the
@@ -258,14 +292,22 @@ func (r Receipt) Validate() error {
 		if r.Custody != nil {
 			errs = append(errs, fmt.Errorf("custody is a section of %s; a %s receipt names one release", SchemaV2, Schema))
 		}
-	case SchemaV2:
+	case SchemaV2, SchemaV3:
 		if r.DecisionID != "" || r.RequestID != "" || r.TokenID != "" {
-			errs = append(errs, fmt.Errorf("a %s receipt names its releases under custody, and no decision_id, request_id or token_id beside them", SchemaV2))
+			errs = append(errs, fmt.Errorf("a %s receipt names its releases under custody, and no decision_id, request_id or token_id beside them", r.Schema))
 		}
 		if r.Custody == nil {
 			errs = append(errs, errors.New("custody required: the releases the key was assembled from"))
 		} else {
 			errs = append(errs, r.Custody.validate()...)
+			switch ring := r.Custody.Ring; {
+			case r.Schema == SchemaV3 && ring == nil:
+				errs = append(errs, fmt.Errorf("custody: ring required: a %s receipt names the turn its releases were made in", SchemaV3))
+			case r.Schema == SchemaV2 && ring != nil:
+				errs = append(errs, fmt.Errorf("custody: ring is a section of %s; a %s receipt names no turn", SchemaV3, SchemaV2))
+			case ring != nil && (ring.PolicySerial == 0 || !hex64RE.MatchString(ring.PolicySHA256)):
+				errs = append(errs, errors.New("custody: ring: the policy the turn is under is named by a serial from 1 and the 64 hex of its digest"))
+			}
 			for i, sb := range r.Custody.SteppedBack {
 				if sb.KeyID == r.KeyID || sb.Generation <= r.Generation {
 					errs = append(errs, fmt.Errorf("custody: stepped_back[%d]: generation %d (key %q) is not newer than generation %d, which was restored: a destination steps back from a newer generation to an older", i, sb.Generation, sb.KeyID, r.Generation))
@@ -273,7 +315,7 @@ func (r Receipt) Validate() error {
 			}
 		}
 	default:
-		errs = append(errs, fmt.Errorf("schema %q, want %q or %q", r.Schema, Schema, SchemaV2))
+		errs = append(errs, fmt.Errorf("schema %q, want %q, %q or %q", r.Schema, Schema, SchemaV2, SchemaV3))
 	}
 	for name, v := range required {
 		if v == "" {
@@ -535,6 +577,13 @@ func Save(path string, s Signed) error {
 	if err != nil {
 		return err
 	}
+	return writeWhole(path, raw)
+}
+
+// writeWhole writes raw to path atomically — a temporary file beside it,
+// synced, then renamed in its place —, so what is on disk is always
+// whole. It writes only this package's public statements.
+func writeWhole(path string, raw []byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
 		return fmt.Errorf("receipt: save: %w", err)

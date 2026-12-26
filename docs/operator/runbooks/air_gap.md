@@ -38,7 +38,9 @@ On each release host, with the vendors still reachable:
    from the locks ([09_first_deployment.md](../09_first_deployment.md)).
 2. **The AMD chain** of the chip's product line:
    `acpctl tee fetch-amd-chain --product <milan|genoa|turin> --out <file>`
-   — verified against the pinned roots before it is written.
+   — verified against the pinned roots before it is written; the chains of
+   several in one file, as `--product milan,genoa`, where the peers' chips
+   are of several.
 3. **The key material, the identities and the pins** as in the first
    deployment: `acp-keygen -private`, `sagvd identity`, `acp-compute
    identity`, each measurement into the other's `tee.peer.measurement_path`.
@@ -49,10 +51,12 @@ On each release host, with the vendors still reachable:
    acpctl tee prefetch --config /etc/acp/worker.json
    ```
 
-   `prefetch` takes this host's report through configfs-tsm and verifies
-   it as the configured peer verifier would, pinned to this host's own
-   measurement, with the vendors reachable: the caches the configuration
-   names (`vcek_cache_dir` for SEV-SNP, `pcs_cache_dir` for TDX) then hold
+   `prefetch` takes this host's report — through configfs-tsm, or on an
+   Azure confidential VM the one its vTPM holds — and verifies it as the
+   configured peer verifier would, pinned to this host's own measurement
+   (on Azure, and to the boot its vTPM measured), with the vendors
+   reachable: the caches the configuration names (`vcek_cache_dir` for
+   SEV-SNP, `pcs_cache_dir` for TDX) then hold
    what this host's evidence needs — on SEV-SNP the VCEK of this chip at
    its current TCB, on TDX the TCB info of this platform and the QE
    identity. Two daemons on one host then have what they need for each
@@ -63,10 +67,11 @@ On each release host, with the vendors still reachable:
    use exactly like a fresh one.
 
    `prefetch` refuses, before it touches the hardware, a family it does
-   not cover (today: `gcp-sev-snp` and `gcp-tdx`; for `azure-cgpu` run the
-   daemon once with the vendors reachable — any attestation fills its
-   caches), a peer of another family than this host's, a missing AMD
-   chain, and a configuration that names no cache directory.
+   not cover (today it covers `gcp-sev-snp`, `azure-sev-snp` and
+   `gcp-tdx`; for `azure-cgpu` run the daemon once with the vendors
+   reachable — any attestation fills its caches), a peer of another family
+   than this host's, a missing AMD chain, and a configuration that names
+   no cache directory.
 5. **What is there, and until when:**
 
    ```bash

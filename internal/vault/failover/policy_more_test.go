@@ -28,7 +28,7 @@ func TestNewRefusesIncompleteWiring(t *testing.T) {
 	base := func() Config {
 		return Config{
 			Policy: signed, Outbox: t.TempDir(), Escrow: key, Coordinator: &kms.Coordinator{}, Audit: &memAudit{},
-			Events: (&memAudit{}).Events, IDs: &seqIDs{}, Clock: shared_time.NewSystemClock(), Poll: time.Millisecond, ConfirmWait: time.Second,
+			Events: (&memAudit{}).read, IDs: &seqIDs{}, Clock: shared_time.NewSystemClock(), Poll: time.Millisecond, ConfirmWait: time.Second,
 		}
 	}
 	if _, err := New(base()); err != nil {

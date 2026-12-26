@@ -1,0 +1,35 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// What Windows shows of the application: its icon, its version, and what it runs on. NUMBER and VERSION are given by
+// make-windows-app.ps1; icon.ico is drawn by deploy/console/icon.
+
+#include <windows.h>
+
+1 ICON "icon.ico"
+1 RT_MANIFEST "app.manifest"
+
+1 VERSIONINFO
+FILEVERSION NUMBER
+PRODUCTVERSION NUMBER
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "Vault Genome"
+      VALUE "FileDescription", "Vault Genome"
+      VALUE "ProductName", "Vault Genome"
+      VALUE "ProductVersion", VERSION
+      VALUE "FileVersion", VERSION
+      VALUE "LegalCopyright", L"\x00a9 2026 Serhii Nikolaichuk, Rodion Sorokin. AGPL-3.0-or-later."
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

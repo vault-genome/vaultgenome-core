@@ -51,14 +51,23 @@ import (
 // otherwise. A compromise report is v2 exactly when it names the arming,
 // and the v1 it always was otherwise. A sentinel of this build stands on
 // an arming, and says so in both.
+//
+// Under a policy that names a fleet a record names the turn of the ring
+// it belongs to (ADR 0044, decision 2), and is of the schema that says so
+// exactly when it does: a seal record v3, a heartbeat v4, a compromise
+// report v3, whatever else it names. A record that names no turn is of
+// the schema it was before a policy could name a fleet, to the byte.
 const (
 	SealSchema         = "vault-genome/seal-record/v1"
 	SealSchemaV2       = "vault-genome/seal-record/v2"
+	SealSchemaV3       = "vault-genome/seal-record/v3"
 	HeartbeatSchema    = "vault-genome/heartbeat/v1"
 	HeartbeatSchemaV2  = "vault-genome/heartbeat/v2"
 	HeartbeatSchemaV3  = "vault-genome/heartbeat/v3"
+	HeartbeatSchemaV4  = "vault-genome/heartbeat/v4"
 	CompromiseSchema   = "vault-genome/compromise/v1"
 	CompromiseSchemaV2 = "vault-genome/compromise/v2"
+	CompromiseSchemaV3 = "vault-genome/compromise/v3"
 )
 
 // Heartbeat statuses.
@@ -67,6 +76,25 @@ const (
 	StatusStopped     = "stopped"     // stopped by its operator: no failover
 	StatusCompromised = "compromised" // a wire fired: see the compromise report
 )
+
+// Why a sentinel of a fleet's ring stops by itself (ADR 0045), as its
+// stopped heartbeat says (Halt).
+const (
+	// HaltOperator: the operator's stop list the sentinel holds stops
+	// everything, or revokes this server's measurement (decision 3).
+	HaltOperator = "operator"
+	// HaltNotHeard: the sentinel holds the words of fewer custodians that
+	// answer a heartbeat it wrote within the lease than give a key back
+	// (decision 5).
+	HaltNotHeard = "not_heard"
+	// HaltTurnMoved: as many custodians as give a key back are in a later
+	// turn of the ring (decision 6). The sentinel's run is over.
+	HaltTurnMoved = "turn_moved"
+)
+
+// HeartbeatNonceBytes is the size of the number a heartbeat of a fleet's
+// ring carries (Heartbeat.Nonce).
+const HeartbeatNonceBytes = 16
 
 // Outbox file names.
 const (
@@ -86,6 +114,8 @@ var (
 	recordNameRE = regexp.MustCompile(`^gen-([0-9]{6,})\.seal\.json$`)
 	sentinelIDRE = regexp.MustCompile(`^sentinel-[0-9a-f]{16}$`)
 	hexDigestRE  = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	// alarmRE is the kind of an alarm, as a record names it.
+	alarmRE = regexp.MustCompile(`^[a-z][a-z-]{0,62}[a-z]$`)
 )
 
 // KeyID names a sentinel key: "sentinel-" and the first 16 hex digits of the
@@ -120,6 +150,111 @@ type Link struct {
 	Generation   uint64    `json:"generation"`
 	BundleSHA256 string    `json:"bundle_sha256"`
 	SealedAt     time.Time `json:"sealed_at"`
+}
+
+// RingTurn names one turn of a fleet's ring as a record names it (ADR 0044,
+// decision 2): the operator's policy the record was made under, by its
+// serial and its digest in hex, and the turn of the ring. The sentinel key in
+// force in a turn is its primary's, and the same server may be the primary of
+// two turns: a record of its sentinel is of the turn it names and of no other.
+type RingTurn struct {
+	PolicySerial uint64 `json:"policy_serial"`
+	PolicySHA256 string `json:"policy_sha256"`
+	Turn         uint64 `json:"turn"`
+}
+
+// PolicyName names a policy of the operator's: its serial, and its digest in
+// hex.
+type PolicyName struct {
+	Serial uint64
+	SHA256 string
+}
+
+// RingChain is the chain of one turn of a fleet's ring, as whoever is under a
+// policy counts it (ADR 0044, decision 2). The turns of a ring are numbered
+// for as long as it goes round, whatever policy the operator signs meanwhile:
+// the next policy goes on with the ring in the turn it is in, the sentinel of
+// that turn's primary goes on in the outbox it has, and what it seals there
+// is one chain, whose records name the policy each was sealed under.
+type RingChain struct {
+	Turn uint64
+	// Began is the policy the ring began under, and Policy the one the chain
+	// is counted under: the same, for a ring that began with that one.
+	Began, Policy PolicyName
+}
+
+// Has says whether what names a turn is of the chain: it names this turn,
+// under the policy the chain is counted under, or under the one the ring
+// began under, or under one the operator signed between the two. What was
+// said before the ring began, or under a policy after the one the chain is
+// counted under, is not.
+func (c RingChain) Has(named *RingTurn) bool {
+	if named == nil || named.Turn != c.Turn {
+		return false
+	}
+	switch named.PolicySerial {
+	case c.Policy.Serial:
+		return named.PolicySHA256 == c.Policy.SHA256
+	case c.Began.Serial:
+		return named.PolicySHA256 == c.Began.SHA256
+	}
+	return c.Began.Serial < named.PolicySerial && named.PolicySerial < c.Policy.Serial
+}
+
+// Under is the turn of the chain as a record made under the policy it is
+// counted under names it.
+func (c RingChain) Under() RingTurn {
+	return RingTurn{PolicySerial: c.Policy.Serial, PolicySHA256: c.Policy.SHA256, Turn: c.Turn}
+}
+
+// Name names the chain of the turn whose primary's sentinel has that ID: by
+// the sentinel, the serial of the policy the ring began under, and the turn.
+// It is the name of the directory a chain is kept in, one and the same for as
+// long as the ring goes round.
+func (c RingChain) Name(sentinelID string) string {
+	return fmt.Sprintf("%s-p%d-t%d", sentinelID, c.Began.Serial, c.Turn)
+}
+
+// String names the chain as a refusal names it.
+func (c RingChain) String() string {
+	if c.Began == c.Policy {
+		return fmt.Sprintf("turn %d under policy serial %d", c.Turn, c.Policy.Serial)
+	}
+	return fmt.Sprintf("turn %d under policy serial %d, of the ring that began under serial %d", c.Turn, c.Policy.Serial, c.Began.Serial)
+}
+
+// Validate holds the chain to what a policy can say of a ring: the policy it
+// began under is the one in force, or one before it.
+func (c RingChain) Validate() error {
+	switch {
+	case c.Policy.Serial == 0 || !hexDigestRE.MatchString(c.Policy.SHA256):
+		return errors.New("sentinel: a chain of a ring is counted under the operator's policy: its serial and its digest required")
+	case c.Began.Serial == 0 || !hexDigestRE.MatchString(c.Began.SHA256):
+		return errors.New("sentinel: the policy a ring began under is named by its serial and its digest")
+	case c.Began.Serial > c.Policy.Serial:
+		return fmt.Errorf("sentinel: a ring under policy serial %d that began under serial %d, a later one", c.Policy.Serial, c.Began.Serial)
+	case (c.Began.Serial == c.Policy.Serial) != (c.Began.SHA256 == c.Policy.SHA256):
+		return fmt.Errorf("sentinel: a ring under policy serial %d (%s) that began under serial %d (%s): one policy has one serial and one digest",
+			c.Policy.Serial, shortDigest(c.Policy.SHA256), c.Began.Serial, shortDigest(c.Began.SHA256))
+	}
+	return nil
+}
+
+// ringTurn is the turn a record's custody names under its policy; nil when
+// it names none.
+func ringTurn(policySerial uint64, policySHA256 string, turn *uint64) *RingTurn {
+	if turn == nil {
+		return nil
+	}
+	return &RingTurn{PolicySerial: policySerial, PolicySHA256: policySHA256, Turn: *turn}
+}
+
+// turnName names a turn, or the lack of one, as a refusal names it.
+func turnName(turn *uint64) string {
+	if turn == nil {
+		return "no turn"
+	}
+	return fmt.Sprintf("turn %d", *turn)
 }
 
 func (l *Link) validate() error {
@@ -170,6 +305,11 @@ type Custody struct {
 	// that set, and never by their own.
 	PolicySerial uint64 `json:"policy_serial"`
 	PolicySHA256 string `json:"policy_sha256"`
+	// Turn is, under a policy that names a fleet, the turn of the ring the
+	// generation was sealed in (ADR 0044, decision 2): the sentinel that
+	// sealed it was the primary's of that turn. None under a policy that
+	// names no fleet.
+	Turn *uint64 `json:"turn,omitempty"`
 }
 
 // Custodian is one custodian of a sharing: the index its share has, the
@@ -190,11 +330,16 @@ type Custodian struct {
 // for byte —, to the set of custodians in force by the re-dealing named
 // (none: the policy's own) — machines are the signing key IDs of that
 // set's machines, in the order of their places —, under the operator's
-// policy of that serial and digest. A place machines names no machine of
-// is left unnamed, and the record is refused.
-func CustodyOf(doc escrow.Shares, file string, written []byte, inForce string, machines []string, policySerial uint64, policySHA256 string) *Custody {
+// policy of that serial and digest — in that turn of its ring, when the
+// policy names a fleet; none when it names none. A place machines names no
+// machine of is left unnamed, and the record is refused.
+func CustodyOf(doc escrow.Shares, file string, written []byte, inForce string, machines []string, policySerial uint64, policySHA256 string, turn *uint64) *Custody {
 	c := &Custody{Scheme: doc.Scheme, Threshold: doc.Threshold, Commitments: doc.Commitments, Shares: file, SharesSHA256: SharesDigest(written),
 		Custodians: make([]Custodian, len(doc.Shares)), InForce: inForce, PolicySerial: policySerial, PolicySHA256: policySHA256}
+	if turn != nil {
+		n := *turn
+		c.Turn = &n
+	}
 	for i, sh := range doc.Shares {
 		c.Custodians[i] = Custodian{Index: sh.Index, EscrowKey: sh.Custodian}
 		if i < len(machines) {
@@ -291,9 +436,22 @@ func (r SealRecord) Link() Link {
 	return Link{Generation: r.Generation, BundleSHA256: r.BundleSHA256, SealedAt: r.SealedAt}
 }
 
-// schema is the schema a record has by where its key went.
+// Turn is the turn of a fleet's ring the generation was sealed in, under
+// the policy its shares were dealt under; nil when the record names none.
+func (r SealRecord) Turn() *RingTurn {
+	if r.Custody == nil {
+		return nil
+	}
+	return ringTurn(r.Custody.PolicySerial, r.Custody.PolicySHA256, r.Custody.Turn)
+}
+
+// schema is the schema a record has by where its key went, and by whether
+// it names the turn it was sealed in.
 func (r SealRecord) schema() string {
-	if r.Custody != nil {
+	switch {
+	case r.Custody != nil && r.Custody.Turn != nil:
+		return SealSchemaV3
+	case r.Custody != nil:
 		return SealSchemaV2
 	}
 	return SealSchema
@@ -301,8 +459,8 @@ func (r SealRecord) schema() string {
 
 func (r SealRecord) validate() error {
 	switch {
-	case r.Schema != SealSchema && r.Schema != SealSchemaV2:
-		return fmt.Errorf("sentinel: schema %q, want %q or %q", r.Schema, SealSchema, SealSchemaV2)
+	case r.Schema != SealSchema && r.Schema != SealSchemaV2 && r.Schema != SealSchemaV3:
+		return fmt.Errorf("sentinel: schema %q, want %q, %q or %q", r.Schema, SealSchema, SealSchemaV2, SealSchemaV3)
 	case r.Schema != r.schema():
 		return fmt.Errorf("sentinel: the record is %q and says where its key went as %q does", r.Schema, r.schema())
 	case !sentinelIDRE.MatchString(r.Sentinel):
@@ -380,13 +538,89 @@ type Heartbeat struct {
 	Arming string `json:"arming,omitempty"`
 	// Custody is what the custodians the sentinel deals to have said they
 	// hold (ADR 0042, decision 4).
-	Custody     *HeartbeatCustody `json:"custody,omitempty"`
-	Attestation *Attestation      `json:"attestation,omitempty"`
+	Custody *HeartbeatCustody `json:"custody,omitempty"`
+	// Nonce, StopSerial and Halt are said by the sentinel of a fleet's ring,
+	// in a heartbeat that names its turn (v4), and in no other (ADR 0045).
+	// Nonce is a number of HeartbeatNonceBytes drawn at random for this
+	// heartbeat: a custodian's word names the newest it holds
+	// (Word.Answers), and the sentinel counts that word from when it wrote
+	// this heartbeat, by its own clock (decision 5). StopSerial is the
+	// serial of the operator's stop list the sentinel holds; none while it
+	// holds none (decision 3). Halt, in a stopped heartbeat, is why the
+	// sentinel stopped by itself; one whose run was ended says none.
+	Nonce       []byte       `json:"nonce,omitempty"`
+	StopSerial  uint64       `json:"stop_serial,omitempty"`
+	Halt        *Halt        `json:"halt,omitempty"`
+	Attestation *Attestation `json:"attestation,omitempty"`
 	// Alg is the signature suite the record was signed under (ADR 0031):
 	// absent for ed25519, the suite id otherwise. Under the signature,
 	// outside the attestation (which binds the content alone).
 	Alg       crypto.SignatureSuite `json:"alg,omitempty"`
 	Signature []byte                `json:"signature,omitempty"`
+}
+
+// Halt is why a sentinel of a fleet's ring stopped by itself (HaltOperator,
+// HaltNotHeard, HaltTurnMoved). When the ring moved on, Turn and Server are
+// where it is: the turn — a later one, or the sentinel's own on a server
+// of a lower index (ADR 0045, decision 6) — and the index of its primary.
+type Halt struct {
+	Reason string  `json:"reason"`
+	Turn   *uint64 `json:"turn,omitempty"`
+	Server uint32  `json:"server,omitempty"`
+}
+
+// check holds a halt to the heartbeat of turn turn that says it, under the
+// stop list of serial stopSerial.
+func (h *Halt) check(turn, stopSerial uint64) error {
+	switch h.Reason {
+	case HaltOperator:
+		if stopSerial == 0 {
+			return errors.New("sentinel: a heartbeat stopped under the operator's stop list names the list's serial")
+		}
+	case HaltNotHeard:
+	case HaltTurnMoved:
+		if h.Turn == nil || *h.Turn < turn || h.Server == 0 {
+			return fmt.Errorf("sentinel: a heartbeat of turn %d stopped because the ring moved on names where it is: the turn, its own or a later one, and the index of that turn's primary", turn)
+		}
+		return nil
+	default:
+		return fmt.Errorf("sentinel: a heartbeat stopped for %q; a sentinel stops by itself for %q, %q or %q", h.Reason, HaltOperator, HaltNotHeard, HaltTurnMoved)
+	}
+	if h.Turn != nil || h.Server != 0 {
+		return fmt.Errorf("sentinel: a heartbeat stopped for %q names a turn or a server; only one the ring moved on from does", h.Reason)
+	}
+	return nil
+}
+
+// Ended says whether the heartbeat is the last its sentinel writes: its
+// process was stopped, and it names no halt, or the ring moved on from it.
+// A sentinel of a ring that halted under the operator's stop, or because
+// its custodians do not hear it, runs on and writes again (ADR 0045,
+// decisions 3 to 6).
+func (h Heartbeat) Ended() bool {
+	return h.Status == StatusStopped && (h.Halt == nil || h.Halt.Reason == HaltTurnMoved)
+}
+
+// StoppedByOperator says whether the heartbeat says that the sentinel was
+// stopped by its operator: its process was stopped, and it names no halt,
+// or it halted under the operator's stop list. Either is a sign of life a
+// custodian counts. A sentinel of a ring that halted because its
+// custodians do not hear it, or because the ring moved on, is silent to
+// them: they count the silence from its last heartbeat that was not so
+// (ADR 0045, decisions 5 and 6).
+func (h Heartbeat) StoppedByOperator() bool {
+	return h.Status == StatusStopped && (h.Halt == nil || h.Halt.Reason == HaltOperator)
+}
+
+// ProcessStopped says whether the heartbeat says that the sentinel's
+// operator stopped its process: it is stopped and names no halt, the last
+// heartbeat the sentinel writes. That is the one stop a custodian stands
+// down for, for the policy's stopped_grace_seconds. A sentinel of a ring
+// halted under the operator's stop list speaks on: its heartbeats rise,
+// and when they no longer do, its custodians count the silence as they
+// count a working sentinel's (ADR 0045, decision 3).
+func (h Heartbeat) ProcessStopped() bool {
+	return h.Status == StatusStopped && h.Halt == nil
 }
 
 // HeartbeatCustody is the sentinel's account of its custodians: under
@@ -400,6 +634,10 @@ type HeartbeatCustody struct {
 	// holds it to its policy by the digest, which covers the serial.
 	PolicySerial uint64 `json:"policy_serial"`
 	PolicySHA256 string `json:"policy_sha256"`
+	// Turn is, under a policy that names a fleet, the turn of the ring the
+	// sentinel is the primary's of (ADR 0044, decision 2). None under a
+	// policy that names no fleet.
+	Turn *uint64 `json:"turn,omitempty"`
 	// InForce is the re-dealing by which the set the sentinel deals to came
 	// to be in force: the last of the lineage it keeps (LineageFile). None
 	// while it deals to the custodians the policy names. LineageSHA256
@@ -468,9 +706,21 @@ func (c *HeartbeatCustody) validate() error {
 	return nil
 }
 
+// Turn is the turn of a fleet's ring the sentinel says it is the primary's
+// of, under the policy its custodians are under; nil when the heartbeat
+// names none.
+func (h Heartbeat) Turn() *RingTurn {
+	if h.Custody == nil {
+		return nil
+	}
+	return ringTurn(h.Custody.PolicySerial, h.Custody.PolicySHA256, h.Custody.Turn)
+}
+
 // schema is the schema a heartbeat has by what it says.
 func (h Heartbeat) schema() string {
 	switch {
+	case h.Custody != nil && h.Custody.Turn != nil:
+		return HeartbeatSchemaV4
 	case h.Arming != "":
 		return HeartbeatSchemaV3
 	case h.Custody != nil:
@@ -481,8 +731,8 @@ func (h Heartbeat) schema() string {
 
 func (h Heartbeat) validate() error {
 	switch {
-	case h.Schema != HeartbeatSchema && h.Schema != HeartbeatSchemaV2 && h.Schema != HeartbeatSchemaV3:
-		return fmt.Errorf("sentinel: schema %q, want %q, %q or %q", h.Schema, HeartbeatSchema, HeartbeatSchemaV2, HeartbeatSchemaV3)
+	case h.Schema != HeartbeatSchema && h.Schema != HeartbeatSchemaV2 && h.Schema != HeartbeatSchemaV3 && h.Schema != HeartbeatSchemaV4:
+		return fmt.Errorf("sentinel: schema %q, want %q, %q, %q or %q", h.Schema, HeartbeatSchema, HeartbeatSchemaV2, HeartbeatSchemaV3, HeartbeatSchemaV4)
 	case h.Schema != h.schema():
 		return fmt.Errorf("sentinel: the heartbeat is %q and says of its arming and its custodians as %q does", h.Schema, h.schema())
 	case h.Arming != "" && !hexDigestRE.MatchString(h.Arming):
@@ -493,6 +743,19 @@ func (h Heartbeat) validate() error {
 		return errors.New("sentinel: heartbeat seq, at and started_at required")
 	case h.Status != StatusWatching && h.Status != StatusStopped && h.Status != StatusCompromised:
 		return fmt.Errorf("sentinel: heartbeat status %q", h.Status)
+	}
+	ring := h.Schema == HeartbeatSchemaV4
+	switch {
+	case !ring && (len(h.Nonce) != 0 || h.StopSerial != 0 || h.Halt != nil):
+		return errors.New("sentinel: a heartbeat says a number of its own, the serial of a stop list and why it halted in a turn of a fleet's ring (v4), and in no other")
+	case ring && len(h.Nonce) != HeartbeatNonceBytes:
+		return fmt.Errorf("sentinel: a heartbeat in a turn of a fleet's ring carries a number of its own of %d bytes, not %d", HeartbeatNonceBytes, len(h.Nonce))
+	case h.Halt != nil && h.Status != StatusStopped:
+		return fmt.Errorf("sentinel: a heartbeat that says %q says why it halted; only a stopped one does", h.Status)
+	case h.Halt != nil:
+		if err := h.Halt.check(*h.Custody.Turn, h.StopSerial); err != nil {
+			return err
+		}
 	}
 	if h.Custody != nil {
 		if err := h.Custody.validate(); err != nil {
@@ -530,7 +793,13 @@ type Compromise struct {
 	// Arming, in a v2 report, is the digest of the arming record the
 	// sentinel stood on when the wire fired (Arming.Digest; ADR 0043). A
 	// policy that names an arming counts no report on another.
-	Arming      string       `json:"arming,omitempty"`
+	Arming string `json:"arming,omitempty"`
+	// Ring, in a v3 report, is the turn of a fleet's ring the sentinel was
+	// the primary's of when the wire fired, under the operator's policy
+	// that names the fleet (ADR 0044, decision 2): a report has no account
+	// of custodians to name the policy in, so it names both here. None
+	// under a policy that names no fleet.
+	Ring        *RingTurn    `json:"ring,omitempty"`
 	Attestation *Attestation `json:"attestation,omitempty"`
 	// Alg is the signature suite the record was signed under (ADR 0031):
 	// absent for ed25519, the suite id otherwise. Under the signature,
@@ -539,9 +808,22 @@ type Compromise struct {
 	Signature []byte                `json:"signature,omitempty"`
 }
 
+// Turn is the turn of a fleet's ring the sentinel was the primary's of when
+// the wire fired; nil when the report names none.
+func (c Compromise) Turn() *RingTurn {
+	if c.Ring == nil {
+		return nil
+	}
+	ring := *c.Ring
+	return &ring
+}
+
 // schema is the schema a compromise report has by what it says.
 func (c Compromise) schema() string {
-	if c.Arming != "" {
+	switch {
+	case c.Ring != nil:
+		return CompromiseSchemaV3
+	case c.Arming != "":
 		return CompromiseSchemaV2
 	}
 	return CompromiseSchema
@@ -549,12 +831,14 @@ func (c Compromise) schema() string {
 
 func (c Compromise) validate() error {
 	switch {
-	case c.Schema != CompromiseSchema && c.Schema != CompromiseSchemaV2:
-		return fmt.Errorf("sentinel: schema %q, want %q or %q", c.Schema, CompromiseSchema, CompromiseSchemaV2)
+	case c.Schema != CompromiseSchema && c.Schema != CompromiseSchemaV2 && c.Schema != CompromiseSchemaV3:
+		return fmt.Errorf("sentinel: schema %q, want %q, %q or %q", c.Schema, CompromiseSchema, CompromiseSchemaV2, CompromiseSchemaV3)
 	case c.Schema != c.schema():
-		return fmt.Errorf("sentinel: the compromise report is %q and says of its arming as %q does", c.Schema, c.schema())
+		return fmt.Errorf("sentinel: the compromise report is %q and says of its arming and its turn as %q does", c.Schema, c.schema())
 	case c.Arming != "" && !hexDigestRE.MatchString(c.Arming):
 		return errors.New("sentinel: a compromise report names its arming by the record's digest")
+	case c.Ring != nil && (c.Ring.PolicySerial == 0 || !hexDigestRE.MatchString(c.Ring.PolicySHA256)):
+		return errors.New("sentinel: a compromise report names the turn of its ring under the operator's policy, by serial and digest")
 	case !sentinelIDRE.MatchString(c.Sentinel):
 		return fmt.Errorf("sentinel: %q is not a sentinel key id", c.Sentinel)
 	case c.DetectedAt.IsZero() || len(c.Tripped) == 0:

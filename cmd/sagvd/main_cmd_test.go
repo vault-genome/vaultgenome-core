@@ -275,8 +275,11 @@ func TestBuildLogger(t *testing.T) {
 // help names every subcommand and its flags.
 func TestPrintUsage(t *testing.T) {
 	out := captureStdout(t, printUsage)
+	reference, err := os.ReadFile("../../docs/reference/cli.md")
+	require.NoError(t, err)
+	require.Contains(t, string(reference), out, "the reference is made of this text: make cli-reference")
 	for _, want := range []string{"Usage:", "sagvd -config PATH", "sagvd identity", "sagvd crosscloud-restore", "sagvd crosscloud-confirm",
-		"sagvd failover", "sagvd escrow-provision", "sagvd seal-keys", "sagvd version", "sagvd help", "-config PATH"} {
+		"sagvd failover -config PATH -policy POLICY.json -outbox DIR", "sagvd failover -config PATH -policy FLEET-POLICY.json", "sagvd escrow-provision", "sagvd seal-keys", "sagvd version", "sagvd help", "-config PATH"} {
 		require.Contains(t, out, want)
 	}
 }
@@ -306,4 +309,21 @@ func TestMain_Dispatch(t *testing.T) {
 	var sealed sealKeysOutput
 	require.NoError(t, json.Unmarshal([]byte(captureStdout(t, main)), &sealed))
 	require.Len(t, sealed.Sealed, 2)
+}
+
+// A command asked for its help prints it, and has not failed.
+func TestMain_HelpOfACommandIsNoFailure(t *testing.T) {
+	args, stderr := os.Args, os.Stderr
+	defer func() { os.Args, os.Stderr = args, stderr }()
+	for _, command := range []string{"identity", "crosscloud-restore", "crosscloud-confirm", "failover", "seal-keys", "escrow-provision"} {
+		said, err := os.Create(filepath.Join(t.TempDir(), command))
+		require.NoError(t, err)
+		os.Args, os.Stderr = []string{"sagvd", command, "-h"}, said
+		main()
+		require.NoError(t, said.Close())
+		text, err := os.ReadFile(said.Name())
+		require.NoError(t, err)
+		require.Contains(t, string(text), "  -config string", command)
+		require.NotContains(t, string(text), "help requested", command)
+	}
 }

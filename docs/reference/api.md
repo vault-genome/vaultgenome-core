@@ -200,6 +200,7 @@ integration surface; the shapes are `internal/console`'s.
 | `GET /v1/console/jobs/{id}` | people | A job without its model output |
 | `POST /v1/console/restore-check` | `operator`, `owner` | A gate job on the named sealed genome or the newest, `requester_identity` `person:<name>` |
 | `PUT /v1/console/stop` | `owner` | A stop list signed under the operator key; refused unless newer than the one in force |
+| `GET /v1/console/people` | `owner` | The people list by itself; the state of a check has it too |
 | `POST /v1/console/invites` | `owner` | A new single-use code |
 | `POST /v1/console/people/remove` | `owner` | Takes a person off the list; not the holder of the stop |
 | `POST /v1/console/move` | `owner` | Carries out an order signed under the operator key: verifies the target's chip here, wraps the key to the key it names, sends the bundle and the envelope |
@@ -207,3 +208,19 @@ integration surface; the shapes are `internal/console`'s.
 
 A refusal is `{"code","message"}`. What a person changes is a `CONSOLE_ACTION` audit
 event written before it takes effect: 503 `audit_unavailable` means nothing changed.
+
+### On a machine that keeps a fleet's keys
+
+`crosscloud.custody.console.listen_address` starts the same kind of listener in a
+custodian's `sagvd failover`
+([ADR 0046](../adr/0046-a-persons-console-asks-the-fleets-custodians.md)). Its
+certificate is issued by the machine, under the signing key the operator's policy
+names for it. The operator, whose key the policy is signed under, is an `owner`
+on no list.
+
+| Route | Who | What |
+| - | - | - |
+| `POST /v1/console/join` | any key | Redeems a pass's single-use code |
+| `POST /v1/console/fleet` | everyone listed | What the machine knows of the fleet, over the asker's number, signed under its key: `vault-genome/fleet-view/v1`. 503 `fleet_untold` where it cannot tell now |
+| `PUT /v1/console/stop` | `owner` | A stop list signed under the operator key. A stop takes effect first and is recorded after; a lift is recorded first. The list in force again is a 200 |
+| `GET /v1/console/people`, `POST /v1/console/invites`, `POST /v1/console/people/remove` | `owner` | Who is let in; a new code; a person off the list |

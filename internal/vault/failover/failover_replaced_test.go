@@ -128,6 +128,7 @@ func (x *replacingRig) restoredBy(reports []Report, errs []error, rec sentinel.S
 // from the two, restores the generation and gates it; each confirms its
 // own release. Nothing is a fault, and no machine of the set held the key.
 func TestCustodians_FailOverAfterAReplacement(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 1)
 	x.lineages = lineagesAt(x.carrier)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
@@ -197,6 +198,7 @@ func TestCustodians_FailOverAfterAReplacement(t *testing.T) {
 // and hears the set it shows — the machine that came in, in that same
 // handshake. The key is assembled from its share and custodian two's.
 func TestCustodians_FailOverAfterAReplacementTheStandbysCopyDoesNotShow(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 1)
 	x.lineages = lineagesAt(x.carrier)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
@@ -240,6 +242,22 @@ func TestCustodians_FailOverAfterAReplacementTheStandbysCopyDoesNotShow(t *testi
 		!slices.ContainsFunc(members, func(m Custodian) bool { return m.Index == 3 && m.SigningKeyID == string(in1.c.kid) }) {
 		t.Fatalf("what the standby's copy keeps of the lineage after the failover: %+v, %v, %v", members, redealings, err)
 	}
+	// A fleet server holds a primary's words to the set the same lineage
+	// shows, with the verifiers of its machines by their places
+	// (HeardSet); with no lineage, to the policy's own set; with one that
+	// does not hold, to the policy's own set, and says why.
+	same := func(a, b Custodian) bool { return a.Index == b.Index && a.SigningKeyID == b.SigningKeyID }
+	heard, verifiers, err := x.pol.HeardSet(x.machines, kept)
+	if err != nil || len(heard) != 3 || verifiers[3] == nil ||
+		!slices.ContainsFunc(heard, func(m Custodian) bool { return m.Index == 3 && m.SigningKeyID == string(in1.c.kid) }) {
+		t.Fatalf("the set a fleet server hears by the lineage: %+v, %v", heard, err)
+	}
+	if own, _, err := x.pol.HeardSet(x.machines, nil); err != nil || !slices.EqualFunc(own, x.pol.Custody.Custodians, same) {
+		t.Fatalf("the set a fleet server hears with no lineage: %+v, %v", own, err)
+	}
+	if own, _, err := x.pol.HeardSet(x.machines, []byte("junk")); err == nil || !slices.EqualFunc(own, x.pol.Custody.Custodians, same) {
+		t.Fatalf("the set a fleet server hears by a lineage that does not hold: %+v, %v", own, err)
+	}
 }
 
 // A generation dealt to the policy's set before a replacement is held after
@@ -257,6 +275,7 @@ func TestCustodians_FailOverAfterAReplacementTheStandbysCopyDoesNotShow(t *testi
 // Custodian two's keeper last read its log before the replacement: what the
 // failover holds the generation to is what the log says when it asks.
 func TestCustodians_FailOverToAGenerationAReplacementDealtAnew(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 1)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}

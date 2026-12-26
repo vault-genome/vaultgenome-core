@@ -32,6 +32,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // NewDaemon refuses to wire a daemon that is missing any of its parts,
@@ -238,7 +239,7 @@ func TestDaemon_RecordRefusal(t *testing.T) {
 	d.audit = audit
 	d.recordRefusal("handshake", "127.0.0.1:2", shared_errors.Authority("handshake_failure", "y", nil))
 	require.Equal(t, 1, audit.Len())
-	require.Contains(t, string(audit.chain.Events()[0].Payload), `"phase":"handshake"`)
+	require.Contains(t, string(audittest.Events(t, audit.chain)[0].Payload), `"phase":"handshake"`)
 
 	require.NoError(t, audit.Close())
 	d.recordRefusal("handshake", "127.0.0.1:3", shared_errors.Authority("handshake_failure", "z", nil))
@@ -267,7 +268,7 @@ func tlsFixture(t *testing.T, more ...func(*Config)) (*daemonFixture, tls.Certif
 // that left before one, in order.
 func (f *daemonFixture) auditTrust() []trustPayload {
 	var out []trustPayload
-	for _, e := range f.audit.chain.Events() {
+	for _, e := range audittest.Events(f.t, f.audit.chain) {
 		var p trustPayload
 		if e.Kind == "TRUST_EVALUATED" && len(e.Payload) > 0 {
 			_ = json.Unmarshal(e.Payload, &p)

@@ -347,15 +347,15 @@ type TEEConfig struct {
 	// VTPMSealPCRs is the PCR selection the escrow key is sealed to on a
 	// host whose TEE gives no sealing key of its own — gcp-tdx and
 	// azure-cgpu seal to the guest's vTPM (ADR 0022). "sha256:<n>,<n>,...";
-	// empty means every PCR the azure-cgpu quote covers (sha256:0-14).
+	// empty means every PCR the azure-cgpu quote covers (0 to 14).
 	VTPMSealPCRs string `json:"vtpm_seal_pcrs,omitempty"`
 
 	// VTPMQuotePCRs is the PCR selection the vTPM quotes where the quote
-	// carries the boot (ADR 0037): gcp-sev-snp-vtpm (empty means sha256:0-9,
-	// the firmware's and GRUB's — the kernel, its command line and initrd
-	// among them), azure-sev-snp and azure-cgpu (empty means sha256:0-14;
-	// `acpctl provision` writes sha256:0-9,11-14, the boot without IMA's
-	// PCR 10, so the pinned boot holds across a restart).
+	// carries the boot (ADR 0037): gcp-sev-snp-vtpm (empty means PCRs 0 to
+	// 9, the firmware's and GRUB's — the kernel, its command line and
+	// initrd among them), azure-sev-snp and azure-cgpu (empty means 0 to 14;
+	// `acpctl provision` writes tee.TPMBootPCRsWithoutIMA, the boot without
+	// IMA's PCR 10, so the pinned boot holds across a restart).
 	VTPMQuotePCRs string `json:"vtpm_quote_pcrs,omitempty"`
 
 	// AKIntermediatesPath is a PEM file of the certificates between the
@@ -437,8 +437,9 @@ type PeerTEEConfig struct {
 
 	// AMDCertChainPath is the AMD ASK+ARK certificate chain (PEM) the
 	// worker's VCEK must chain to — the chip's product line, as AMD KDS
-	// serves it (`acpctl tee fetch-amd-chain`); its root must be one of
-	// the AMD roots the binary pins (ADR 0024). Required for gcp-sev-snp
+	// serves it (`acpctl tee fetch-amd-chain`), or the chains of every line
+	// its chip may be of; each root must be one of the AMD roots the
+	// binary pins (ADR 0024). Required for gcp-sev-snp
 	// and azure-cgpu and azure-sev-snp peers. For an aws-sev-snp peer it
 	// is the ASVK+ARK chain a VLEK chains to (`acpctl tee fetch-amd-chain
 	// --signer vlek`; ADR 0038).
@@ -448,9 +449,10 @@ type PeerTEEConfig struct {
 	// peers only.
 	AMDKDSURL string `json:"amd_kds_url,omitempty"`
 
-	// VCEKCacheDir keeps fetched VCEK certificates on disk so each chip
-	// is asked of AMD KDS once; a cached certificate is still checked
-	// against the pinned chain on every use. gcp-sev-snp peers only.
+	// VCEKCacheDir keeps on disk the VCEK certificates that reports have
+	// verified under, so each chip's is asked of AMD KDS once; one read back
+	// is checked as a fresh one is. Not for an aws-sev-snp peer, whose VLEK
+	// travels with its report.
 	VCEKCacheDir string `json:"vcek_cache_dir,omitempty"`
 
 	// MinReportedTCB is the lowest REPORTED_TCB accepted from the
@@ -495,7 +497,7 @@ type PeerTEEConfig struct {
 	PCRDigests []string `json:"pcr_digests,omitempty"`
 
 	// PCRSelection is the selection a gcp-sev-snp-vtpm peer's quote must
-	// cover; empty means sha256:0-9. GCEProjectIDs, when set, are the
+	// cover; empty means PCRs 0 to 9. GCEProjectIDs, when set, are the
 	// Compute Engine projects such a peer may be an instance of, as its
 	// vTPM's attestation-key certificate names them. GCEEKAKRootsPath adds
 	// roots (PEM) to Google's EK/AK root, which the binary pins.
@@ -861,7 +863,7 @@ func validateTEE(t TEEConfig) []error {
 			errs = append(errs, errors.New("tee.peer.public_key_path applies to a simulated peer only; an Azure SEV-SNP VM's report is signed by the chip's VCEK"))
 		}
 		if t.Peer.AMDCertChainPath == "" && !t.Peer.Verifier.delegated() {
-			errs = append(errs, errors.New("tee.peer.amd_cert_chain_path required when tee.peer.provider=azure-sev-snp (the AMD ASK+ARK chain of the chip's product, Milan or Genoa as the report says)"))
+			errs = append(errs, errors.New("tee.peer.amd_cert_chain_path required when tee.peer.provider=azure-sev-snp (the AMD ASK+ARK chain of the chip's product line; Azure chooses it, Milan or Genoa, so both: acpctl tee fetch-amd-chain --product milan,genoa)"))
 		}
 		if t.Peer.PCSURL != "" || t.Peer.PCSCacheDir != "" || len(t.Peer.AcceptableTCBStatuses) > 0 {
 			errs = append(errs, errors.New("tee.peer.pcs_url, pcs_cache_dir and acceptable_tcb_statuses apply to a gcp-tdx peer only"))
@@ -1288,11 +1290,19 @@ type CustodianHostConfig struct {
 	// there: keep it, as keys_dir, on storage that is neither snapshotted
 	// nor backed up.
 	RedealingsDir string `json:"redealings_dir,omitempty"`
+
+	// Console is where people's consoles reach this machine, under a policy
+	// that names a fleet (ADR 0046): to be told what it knows of the fleet,
+	// and to bring it the operator's stop list. An address of its own, and a
+	// directory of its own: a daemon on this host with a console has
+	// another. crosscloud.operator_stop.list_path is written by it: the
+	// process needs its directory writable.
+	Console ConsoleConfig `json:"console,omitempty"`
 }
 
 // Set reports whether the section says anything.
 func (c CustodianHostConfig) Set() bool {
-	return c.KeysDir != "" || c.ListenAddress != "" || c.TLS.Enabled || c.PeerCA != "" || c.RedealingsDir != ""
+	return c.KeysDir != "" || c.ListenAddress != "" || c.TLS.Enabled || c.PeerCA != "" || c.RedealingsDir != "" || c.Console != ConsoleConfig{}
 }
 
 // OperatorStopConfig points at the operator's stop list and the public
@@ -1695,6 +1705,17 @@ func (c Config) Validate() error {
 			}
 			if h.TLS.Enabled && (h.TLS.ServerCert == "" || h.TLS.ServerKey == "") {
 				errs = append(errs, errors.New("crosscloud.custody.tls.server_cert and server_key required when crosscloud.custody.tls.enabled=true"))
+			}
+			if d := h.Console; d != (ConsoleConfig{}) {
+				if d.ListenAddress == "" || d.Dir == "" {
+					errs = append(errs, errors.New("crosscloud.custody.console: listen_address and dir go together"))
+				}
+				if d.Dir != "" && c.Console.Dir != "" && filepath.Clean(d.Dir) == filepath.Clean(c.Console.Dir) {
+					errs = append(errs, errors.New("crosscloud.custody.console.dir and console.dir must be different directories: each console has its own certificate, people and invites"))
+				}
+				if sameListenPort(d.ListenAddress, h.ListenAddress, c.Console.ListenAddress, c.Vault.ListenAddress, c.HTTPAPI.ListenAddress, c.Health.ListenAddress) {
+					errs = append(errs, errors.New("crosscloud.custody.console.listen_address must not share a port with crosscloud.custody.listen_address, console.listen_address, vault.listen_address, http_api.listen_address or health.listen_address"))
+				}
 			}
 		}
 	}

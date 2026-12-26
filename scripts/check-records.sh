@@ -22,29 +22,37 @@ set -euo pipefail
 
 TOOL="$(cd "$(dirname "$0")" && pwd)/hardware-test/redact-record.py"
 
-FILES=()
-while IFS= read -r -d '' f; do
-  FILES+=("$f")
-done < <(
-  find . -type f \
-    -not -path './.git/*' -not -name '.git' -not -path './vendor/*' -not -path './dist/*' -not -path './bin/*' \
-    -not -path './test/doctrine/*' \
-    -not -name '*.go' -not -name '*.py' -not -name '*.sh' -not -name '*.ts' -not -name '*.js' \
-    -not -name '*.mjs' -not -name '*.cjs' -not -name '*.rs' -not -name '*.c' -not -name '*.h' \
-    -print0
-)
+# A list that could not be made fails the check: nothing was read.
+LIST="$(mktemp)"
+trap 'rm -f "$LIST"' EXIT
+if ! find . -type f \
+  -not -path './.git/*' -not -name '.git' -not -path './vendor/*' -not -path './dist/*' -not -path './bin/*' \
+  -not -path './test/doctrine/*' \
+  -not -name '*.go' -not -name '*.py' -not -name '*.sh' -not -name '*.ts' -not -name '*.js' \
+  -not -name '*.mjs' -not -name '*.cjs' -not -name '*.rs' -not -name '*.c' -not -name '*.h' \
+  -print0 > "$LIST"
+then
+  echo "check-records: FAIL — the files to read could not be listed"
+  exit 1
+fi
 
-if [ "${#FILES[@]}" -eq 0 ]; then
+if [ ! -s "$LIST" ]; then
   echo "check-records: PASS (no file to read)"
   exit 0
 fi
 
 # The tool says each file it would change, and fails when there is one;
-# xargs may run it more than once, so what it said is what counts.
-NAMED="$(printf '%s\0' "${FILES[@]}" | xargs -0 python3 "$TOOL" --check || true)"
+# xargs may run it more than once, so what it said is what counts. One that
+# failed and named no file did not read them all.
+READ=0
+NAMED="$(xargs -0 python3 "$TOOL" --check < "$LIST")" || READ=$?
 if [ -n "$NAMED" ]; then
   echo "check-records: FAIL — files that name an account of a workstation or of the person at it (redact them with scripts/hardware-test/redact-record.py):"
   printf '%s\n' "$NAMED" | sed 's/^/  /'
   exit 1
 fi
-echo "check-records: PASS (${#FILES[@]} files read)"
+if [ "$READ" -ne 0 ]; then
+  echo "check-records: FAIL — the files could not all be read"
+  exit 1
+fi
+echo "check-records: PASS ($(tr -cd '\0' < "$LIST" | wc -c | tr -d ' ') files read)"

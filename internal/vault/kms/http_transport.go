@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -230,6 +231,52 @@ func (t *HTTPTransport) FetchRestoreReceipt(ctx context.Context, endpoint string
 		"kms.HTTPTransport.FetchRestoreReceipt: the destination answered no receipt, and nothing its TEE signed", said)
 }
 
+// RestoreGone asks the destination whether the restore of key kid done at
+// restoredAt, by its receipt — one this authority confirmed
+// (ConfirmRestore) —, is there no more. It is gone when the destination
+// gives the receipt of another restore of the key, or says that it restores
+// the key now, that this failed, or that no release of the key is here: a
+// server of a fleet destroys what it restored once the decisions the key
+// came under have ended with it not gone on (ADR 0045, decision 7), and one
+// that lost its disk holds nothing. The answer is not attested, and nothing
+// rests on it but that this authority comes to the destination again: it
+// releases its share to what it verifies, and confirms what that signs.
+// Any other answer, and none, says nothing of the restore: that is the
+// error.
+func (t *HTTPTransport) RestoreGone(ctx context.Context, endpoint string, kid ids.KeyID, restoredAt time.Time) (bool, error) {
+	signed, err := t.FetchRestoreReceipt(ctx, endpoint, kid)
+	switch {
+	case HasKey(err) || says(err, receipt.CodeKeyNotReleased):
+		return true, nil
+	case err != nil:
+		return false, err
+	}
+	rc, err := receipt.Parse(signed.Receipt)
+	if err != nil {
+		return false, shared_errors.Operational(shared_errors.CodeResourceExhausted, "kms.HTTPTransport.RestoreGone: the destination's receipt does not read", err)
+	}
+	return !rc.RestoredAt.Equal(restoredAt), nil
+}
+
+// HasKey reports whether err is a destination's answer in place of a
+// receipt that says it has the key whole, or had it: that it restores it
+// now, or that its restore failed. It is the destination's own word, which
+// nobody signed; what is final comes under its TEE (FetchRestoreReceipt).
+func HasKey(err error) bool {
+	return errors.As(err, new(*RestoreFailed)) || says(err, receipt.CodeRestoreInProgress, receipt.CodeRestoreFailed)
+}
+
+// says reports whether err, or what caused it, carries one of codes: what a
+// destination's answer in place of a receipt says of itself.
+func says(err error, codes ...string) bool {
+	for ; err != nil; err = errors.Unwrap(err) {
+		if slices.Contains(codes, shared_errors.CodeOf(err)) {
+			return true
+		}
+	}
+	return false
+}
+
 // RestoreFailed is a destination's answer that its restore failed, with
 // what it gave beside it as its TEE's word on that: final once that word
 // verifies (ConfirmRestore), and no word before.
@@ -367,6 +414,18 @@ func (t *HTTPTransport) FetchHolding(ctx context.Context, endpoint string, query
 	return t.postJSON(ctx, joinEndpoint(endpoint, "/v1/crosscloud/holding"), query)
 }
 
+// FetchStatement sends a signed question — what do you say of yourself? —
+// to a server of a fleet and returns its answer as it came: POST
+// <endpoint>/v1/crosscloud/statement (ADR 0044, decision 3). Neither is
+// read here. The statement carries the report of the server's TEE and the
+// signature of its sentinel's key over the question's number, and whoever
+// asked holds it to both (sentinel.ParseStatement). The answer is read
+// within limit bytes: the most a statement is under the asker's policy
+// (sentinel.StatementBytesFor).
+func (t *HTTPTransport) FetchStatement(ctx context.Context, endpoint string, query []byte, limit int64) ([]byte, error) {
+	return t.doWithin(ctx, http.MethodPost, joinEndpoint(endpoint, "/v1/crosscloud/statement"), query, limit)
+}
+
 // postJSON is the shared POST + classified-error helper.
 func (t *HTTPTransport) postJSON(ctx context.Context, url string, body []byte) ([]byte, error) {
 	return t.do(ctx, http.MethodPost, url, body)
@@ -388,14 +447,14 @@ func (t *HTTPTransport) doWithin(ctx context.Context, method, url string, body [
 	return respBody, nil
 }
 
-// exchange is one request and its answer: the status and the body, read
-// within limit bytes. An error is the request's own — it could not be
-// made, or no answer came —, never what the destination answered.
-func (t *HTTPTransport) exchange(ctx context.Context, method, url string, body []byte, limit int64) (int, []byte, error) {
+// request makes one request — the transport's bearer on it, within its
+// timeout — and returns the answer with its body still to be read; done
+// closes the body and ends the request. An error is the request's own: it
+// could not be made, or no answer came.
+func (t *HTTPTransport) request(ctx context.Context, method, url string, body []byte, accept string) (*http.Response, func(), error) {
+	cancel := func() {}
 	if t.timeout > 0 {
-		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, t.timeout)
-		defer cancel()
 	}
 	var reqBody io.Reader
 	if body != nil {
@@ -403,7 +462,8 @@ func (t *HTTPTransport) exchange(ctx context.Context, method, url string, body [
 	}
 	httpReq, err := http.NewRequestWithContext(ctx, method, url, reqBody)
 	if err != nil {
-		return 0, nil, shared_errors.Structural(
+		cancel()
+		return nil, nil, shared_errors.Structural(
 			shared_errors.CodeFieldValueInvalid,
 			"kms.HTTPTransport: build request failed",
 			err,
@@ -412,20 +472,90 @@ func (t *HTTPTransport) exchange(ctx context.Context, method, url string, body [
 	if body != nil {
 		httpReq.Header.Set("Content-Type", "application/json")
 	}
-	httpReq.Header.Set("Accept", "application/json")
+	httpReq.Header.Set("Accept", accept)
 	if t.bearerToken != "" {
 		httpReq.Header.Set("Authorization", "Bearer "+t.bearerToken)
 	}
 
 	resp, err := t.httpClient.Do(httpReq)
 	if err != nil {
-		return 0, nil, shared_errors.Operational(
+		cancel()
+		return nil, nil, shared_errors.Operational(
 			shared_errors.CodeResourceExhausted,
 			fmt.Sprintf("kms.HTTPTransport: %s %s failed", method, url),
-			err,
+			bare(err),
 		)
 	}
-	defer func() { _ = resp.Body.Close() }()
+	return resp, func() { _ = resp.Body.Close(); cancel() }, nil
+}
+
+// bare is why a request came to nothing without what net/http puts before
+// the reason: the method and the address, which the transport says itself.
+func bare(err error) error {
+	var sent *url.Error
+	if errors.As(err, &sent) {
+		return sent.Err
+	}
+	return err
+}
+
+// CopyPath is where a server of a fleet gives the files of the copies of
+// outboxes it holds (ADR 0044, decision 7).
+const CopyPath = "/v1/fleet/copy"
+
+// ErrCopyAbsent says that the server asked holds no such file of that
+// chain: there is nothing of it to take from there.
+var ErrCopyAbsent = errors.New("kms: the server holds no such file of that chain")
+
+// ErrCopyRefused says that the server asked is at work and answered, and does
+// not give the file at this question: why not stands beside it.
+var ErrCopyRefused = errors.New("kms: the server does not give the file")
+
+// OpenCopy sends a signed question for one file of a chain (sentinel
+// .CopyQuery) to a server of a fleet and returns the answer to be read —
+// the file's bytes, from the byte the question names —: POST
+// <endpoint>/v1/fleet/copy. Whoever asked reads no more of it than the
+// file may be, closes it, and holds what came to the sentinel's record:
+// nothing is verified here, and nothing is written. An answer that stops
+// short of what the server said it would send ends in an error as it is
+// read. ErrCopyAbsent when the server holds no such file, ErrCopyRefused when
+// it answered anything else; any other error is a server that gave no answer.
+func (t *HTTPTransport) OpenCopy(ctx context.Context, endpoint string, question []byte) (io.ReadCloser, error) {
+	url := joinEndpoint(endpoint, CopyPath)
+	resp, done, err := t.request(ctx, http.MethodPost, url, question, "application/octet-stream")
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		defer done()
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
+		says := ErrCopyRefused
+		if resp.StatusCode == http.StatusNotFound {
+			says = ErrCopyAbsent
+		}
+		return nil, fmt.Errorf("%w: %w", says, classifyHTTPError(resp.StatusCode, body, url))
+	}
+	return answered{resp.Body, done}, nil
+}
+
+// answered is an answer's body as its asker reads it: closing it ends the
+// request it came by.
+type answered struct {
+	io.Reader
+	done func()
+}
+
+func (a answered) Close() error { a.done(); return nil }
+
+// exchange is one request and its answer: the status and the body, read
+// within limit bytes. An error is the request's own — it could not be
+// made, or no answer came —, never what the destination answered.
+func (t *HTTPTransport) exchange(ctx context.Context, method, url string, body []byte, limit int64) (int, []byte, error) {
+	resp, done, err := t.request(ctx, method, url, body, "application/json")
+	if err != nil {
+		return 0, nil, err
+	}
+	defer done()
 
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
@@ -461,6 +591,10 @@ type httpHandshakeResponse struct {
 // error taxonomy. The destination may return a structured
 // classified-error JSON body; if so, we preserve the category and
 // code. Otherwise we fall back to status-code heuristics.
+//
+// What the destination says here nobody signed, and it goes with the error
+// into this authority's log and onto its records: no more of it than what a
+// receipt and a signed failure may carry of a reason.
 func classifyHTTPError(status int, body []byte, url string) error {
 	// Try to decode the destination's classified error envelope.
 	type classifiedEnvelope struct {
@@ -472,19 +606,20 @@ func classifyHTTPError(status int, body []byte, url string) error {
 	}
 	var env classifiedEnvelope
 	if json.Unmarshal(body, &env) == nil && env.Error.Code != "" {
+		code := receipt.Reason(env.Error.Code)
 		msg := fmt.Sprintf("kms.HTTPTransport: destination %s returned %d (%s/%s): %s",
-			url, status, env.Error.Category, env.Error.Code, env.Error.Message)
+			url, status, receipt.Reason(env.Error.Category), code, receipt.FailureReason(env.Error.Message))
 		switch strings.ToLower(env.Error.Category) {
 		case "structural":
-			return shared_errors.Structural(env.Error.Code, msg, nil)
+			return shared_errors.Structural(code, msg, nil)
 		case "authority":
-			return shared_errors.Authority(env.Error.Code, msg, nil)
+			return shared_errors.Authority(code, msg, nil)
 		case "operational":
-			return shared_errors.Operational(env.Error.Code, msg, nil)
+			return shared_errors.Operational(code, msg, nil)
 		case "integrity":
-			return shared_errors.Integrity(env.Error.Code, msg, nil)
+			return shared_errors.Integrity(code, msg, nil)
 		case "incident":
-			return shared_errors.Incident(env.Error.Code, msg, nil)
+			return shared_errors.Incident(code, msg, nil)
 		}
 	}
 

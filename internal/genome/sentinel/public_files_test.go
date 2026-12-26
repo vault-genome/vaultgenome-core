@@ -52,12 +52,14 @@ func TestCheckSharesNeedsNoBundle(t *testing.T) {
 	}
 }
 
-// The outbox's records and shares files are what one holder of a copy
-// gives another; a bundle, or any other path, is not among them.
+// The outbox's records and shares files, and the lineage it keeps, are
+// what one holder of a copy gives another; a bundle, or any other path, is
+// not among them.
 func TestPublicFilesOfAnOutbox(t *testing.T) {
 	for name, want := range map[string]bool{
 		"gen-000000.seal.json": true, "gen-000123.genome.shares": true, "gen-1234567.seal.json": true,
-		HeartbeatFile: true, CompromiseFile: true,
+		HeartbeatFile: true, CompromiseFile: true, LineageFile(7): true, LineageFile(1234567): true,
+		"custody-lineage-.json": false, "custody-lineage-7.json.tmp": false, ".custody-lineage-7.json.tmp": false, "custody-lineage-x.json": false,
 		"gen-000000.genome": false, "gen-000000.genome.escrow": false, "gen-00.seal.json": false,
 		"../gen-000000.seal.json": false, "a/gen-000000.seal.json": false, "gen-000000.seal.json.tmp": false,
 		".heartbeat.json.tmp": false, "": false, "heartbeat.json\x00": false,
@@ -78,7 +80,7 @@ func TestPublicFilesOfAnOutbox(t *testing.T) {
 	must(t, err)
 	heartbeat, err := ReadPublicFile(r.outbox, HeartbeatFile)
 	must(t, err)
-	if _, err := ReadPublicFile(r.outbox, BundleName(0)); err == nil || !strings.Contains(err.Error(), "is not a record or a shares file") {
+	if _, err := ReadPublicFile(r.outbox, BundleName(0)); err == nil || !strings.Contains(err.Error(), "is not a record, a shares file or the lineage of an outbox") {
 		t.Fatalf("a bundle was read as a public file: %v", err)
 	}
 	if _, err := ReadPublicFile(r.outbox, RecordName(7)); !errors.Is(err, ErrAbsent) {
@@ -297,7 +299,16 @@ func TestPublicFiles_AreHeldToTheBoundOfWhatTheyAre(t *testing.T) {
 	if err := ReplacePublicFile(dir, SharesName(2), over); err == nil {
 		t.Fatal("a shares file over its bound put in place")
 	}
-	if MaxPublicFileBytes(SharesName(1)) != int64(escrow.MaxSharesBytes(keyshare.MaxShares)) || MaxPublicFileBytes(RecordName(1)) != maxRecordBytes {
+	if MaxPublicFileBytes(SharesName(1)) != int64(escrow.MaxSharesBytes(keyshare.MaxShares)) || MaxPublicFileBytes(RecordName(1)) != maxRecordBytes ||
+		MaxPublicFileBytes(LineageFile(7)) != MaxLineageBytes {
 		t.Fatal("the bounds of the outbox's files are not what they are")
+	}
+	// A lineage is bounded by what a lineage may be, not by a record's.
+	must(t, ReplacePublicFile(dir, LineageFile(7), long))
+	if got, err := ReadPublicFile(dir, LineageFile(7)); err != nil || !bytes.Equal(got, long) {
+		t.Fatalf("the lineage read is not the one put in place: %v", err)
+	}
+	if err := ReplacePublicFile(dir, LineageFile(7), make([]byte, MaxLineageBytes+1)); err == nil || !strings.Contains(err.Error(), "such a file is 1 to") {
+		t.Fatalf("a lineage over its bound: %v", err)
 	}
 }

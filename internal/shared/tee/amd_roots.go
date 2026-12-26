@@ -10,7 +10,8 @@ package tee
 // in one of them: a chain whose root is self-signed but not AMD's is
 // refused, however well its signatures check (ADR 0024). The same bytes
 // are the fixtures under testdata/amd/, whose README records how the three
-// fingerprints were read from three independent sources on 2026-10-15.
+// fingerprints were read from three independent sources on 2026-10-15. An
+// intermediate that AMD has revoked is refused under any of them.
 
 import (
 	"bytes"
@@ -20,6 +21,8 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"math/big"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -215,6 +218,23 @@ func errForeignAMDRoot(ark *x509.Certificate) error {
 		ark.Subject.CommonName, certFingerprintSHA256(ark))
 }
 
+// amdRevokedReadOn is the day AMD's revocation lists were read for the table
+// below. They are read anew with the bulletins (ADR 0033), in the way
+// docs/compliance/sev-snp-tcb-floors.md says.
+const amdRevokedReadOn = "2026-09-30"
+
+// amdRevoked are the intermediates AMD has revoked, by the product line of the
+// root that signed them and lists them (/vcek/v1/<product>/crl). The binary
+// carries them as it does the roots, so a verifier with no route to AMD refuses
+// them too (ADR 0024).
+var amdRevoked = []struct {
+	Product string
+	Serial  int64
+	On      string
+}{
+	{Product: "Genoa", Serial: 0x020001, On: "2022-10-31"},
+}
+
 // The two kinds of AMD endorsement key a chain vouches for: the VCEK of a
 // chip, under the ASK (CN SEV-<product>); the VLEK a cloud provider loads
 // on its hosts, under the ASVK (CN SEV-VLEK-<product>). Both intermediates
@@ -257,7 +277,7 @@ func amdIntermediateName(signer string) string {
 	return "the ASK (SEV-<product>)"
 }
 
-// AMDChainInfo is what VerifyAMDCertChain learned about a chain.
+// AMDChainInfo is what VerifyAMDCertChains learned about a chain.
 type AMDChainInfo struct {
 	// Product is the line whose pinned root the chain ends in: Milan,
 	// Genoa or Turin.
@@ -273,18 +293,44 @@ type AMDChainInfo struct {
 	ARKFingerprintSHA256 string
 }
 
-// VerifyAMDCertChain checks an ASK+ARK bundle (PEM, either order) the way
-// the verifiers will use it: the ASK signed by the ARK, the ARK
-// self-signed, and the ARK one of the roots this build pins. The daemons
-// call it when they load amd_cert_chain_path, so a wrong file is refused
-// at start, not at the first handshake.
-func VerifyAMDCertChain(chainPEM []byte) (AMDChainInfo, error) {
-	ask, ark, err := parseASKARK(chainPEM)
+// VerifyAMDCertChains checks the chains of a file (PEM) the way the
+// verifiers will use them, and names them in the order of their roots in it:
+// each intermediate signed by the ARK it names, the ARK self-signed and one
+// of the roots this build pins, all for one kind of leaf. A file holds one
+// chain of each product line whose chips the verifier is to accept: a cloud
+// gives a machine the host it has, and the machines of one fleet stand on
+// chips of more than one. The daemons call it when they load
+// amd_cert_chain_path, so a wrong file is refused at start, not at the first
+// handshake.
+func VerifyAMDCertChains(chainPEM []byte) ([]AMDChainInfo, error) {
+	chains, err := parseAMDChains(chainPEM)
 	if err != nil {
-		return AMDChainInfo{}, err
+		return nil, err
 	}
+	infos := make([]AMDChainInfo, len(chains))
+	for i, c := range chains {
+		if infos[i], err = c.verify(); err != nil {
+			return nil, err
+		}
+		if first := infos[0]; infos[i].Signer != first.Signer {
+			return nil, fmt.Errorf("the intermediate %q vouches for %ss and %q for %ss: a file holds chains for one kind of leaf",
+				first.ASKSubjectCN, strings.ToUpper(first.Signer), infos[i].ASKSubjectCN, strings.ToUpper(infos[i].Signer))
+		}
+	}
+	return infos, nil
+}
+
+// amdChain is the chain of one product line: the intermediate its leaves are
+// signed by, an ASK or an ASVK, and the ARK that signed it.
+type amdChain struct{ ask, ark *x509.Certificate }
+
+// verify holds the chain to AMD's root for its product line, and to what AMD
+// has revoked.
+func (c amdChain) verify() (AMDChainInfo, error) {
+	ask, ark := c.ask, c.ark
+	signer := amdIntermediateSigner(ask)
 	if err := ark.CheckSignature(ask.SignatureAlgorithm, ask.RawTBSCertificate, ask.Signature); err != nil {
-		return AMDChainInfo{}, fmt.Errorf("ASK not signed by ARK: %w", err)
+		return AMDChainInfo{}, fmt.Errorf("%s not signed by ARK: %w", amdIntermediateShort(signer), err)
 	}
 	if err := ark.CheckSignature(ark.SignatureAlgorithm, ark.RawTBSCertificate, ark.Signature); err != nil {
 		return AMDChainInfo{}, fmt.Errorf("ARK not self-signed (root mismatch): %w", err)
@@ -293,12 +339,16 @@ func VerifyAMDCertChain(chainPEM []byte) (AMDChainInfo, error) {
 	if product == "" {
 		return AMDChainInfo{}, errForeignAMDRoot(ark)
 	}
-	signer := amdIntermediateSigner(ask)
 	if signer == "" {
 		return AMDChainInfo{}, fmt.Errorf("the intermediate %q is neither an ASK (SEV-<product>) nor an ASVK (SEV-VLEK-<product>)", ask.Subject.CommonName)
 	}
 	if !strings.HasSuffix(ask.Subject.CommonName, "-"+product) {
 		return AMDChainInfo{}, fmt.Errorf("the intermediate %q is not of the product line of the root %q", ask.Subject.CommonName, ark.Subject.CommonName)
+	}
+	for _, r := range amdRevoked {
+		if r.Product == product && ask.SerialNumber.Cmp(big.NewInt(r.Serial)) == 0 {
+			return AMDChainInfo{}, fmt.Errorf("AMD revoked the intermediate %q of serial %#x on %s: `acpctl tee fetch-amd-chain` takes the one in its place", ask.Subject.CommonName, r.Serial, r.On)
+		}
 	}
 	return AMDChainInfo{
 		Product:              product,
@@ -309,6 +359,68 @@ func VerifyAMDCertChain(chainPEM []byte) (AMDChainInfo, error) {
 	}, nil
 }
 
+// parseAMDChains reads the chains of a file, each ARK with the intermediate
+// that names it as its issuer, in whatever order the certificates are. One that
+// is there twice counts once.
+func parseAMDChains(chainPEM []byte) ([]amdChain, error) {
+	var arks, asks []*x509.Certificate
+	for rest := chainPEM; ; {
+		var blk *pem.Block
+		if blk, rest = pem.Decode(rest); blk == nil {
+			break
+		}
+		if blk.Type != "CERTIFICATE" {
+			continue
+		}
+		c, err := x509.ParseCertificate(blk.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("parse chain cert: %w", err)
+		}
+		of := &asks
+		if bytes.Equal(c.RawSubject, c.RawIssuer) {
+			of = &arks
+		}
+		if !slices.ContainsFunc(*of, c.Equal) {
+			*of = append(*of, c)
+		}
+	}
+	if len(arks) == 0 && len(asks) == 0 {
+		return nil, errors.New("no certificate: a chain is an intermediate (ASK or ASVK) and the ARK that signed it, PEM, as AMD KDS serves them")
+	}
+	var chains []amdChain
+	for _, ark := range arks {
+		i := slices.IndexFunc(asks, func(c *x509.Certificate) bool { return bytes.Equal(c.RawIssuer, ark.RawSubject) })
+		if i < 0 {
+			return nil, fmt.Errorf("the root %q is there with no intermediate (ASK or ASVK) that names it", ark.Subject.CommonName)
+		}
+		chains = append(chains, amdChain{ask: asks[i], ark: ark})
+		asks = slices.Delete(asks, i, i+1)
+	}
+	if len(asks) > 0 {
+		return nil, fmt.Errorf("the intermediate %q is there with no root (ARK) of its own: a file holds one chain of a product line", asks[0].Subject.CommonName)
+	}
+	return chains, nil
+}
+
+// amdChainOf is the chain, PEM, that a chip of a product line is held to among
+// those of a file. The line is the one the report names, and its floors with it
+// (ADR 0033): no chip passes by the chain of another line.
+func amdChainOf(chainPEM []byte, product string) ([]byte, error) {
+	chains, err := parseAMDChains(chainPEM)
+	if err != nil {
+		return nil, err
+	}
+	var held []string
+	for _, c := range chains {
+		of := pinnedAMDRootFor(c.ark)
+		if of == product {
+			return append(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.ask.Raw}), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: c.ark.Raw})...), nil
+		}
+		held = append(held, of)
+	}
+	return nil, fmt.Errorf("the chip is of AMD's product line %s, and amd_cert_chain_path holds the chain of %s: `acpctl tee fetch-amd-chain --product` takes every line it is to hold", product, strings.Join(held, " and "))
+}
+
 // amdProductName canonicalises a product line name as KDS spells it.
 func amdProductName(product string) (string, error) {
 	for _, p := range AMDProducts {
@@ -317,6 +429,28 @@ func amdProductName(product string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("unknown AMD product line %q (one of milan, genoa, turin)", product)
+}
+
+// FetchAMDCertChains fetches the chains of the product lines a list names,
+// separated by commas ("milan,genoa"), as one file for amd_cert_chain_path, in
+// the list's order: each as FetchAMDCertChainSigned gives it.
+func FetchAMDCertChains(baseURL, products, signer string) ([]byte, []AMDChainInfo, error) {
+	var file []byte
+	var infos []AMDChainInfo
+	for _, product := range strings.Split(products, ",") {
+		chain, info, err := FetchAMDCertChainSigned(baseURL, strings.TrimSpace(product), signer)
+		if err != nil {
+			return nil, nil, err
+		}
+		if slices.Contains(infos, info) {
+			continue
+		}
+		if len(file) > 0 && !bytes.HasSuffix(file, []byte("\n")) {
+			file = append(file, '\n')
+		}
+		file, infos = append(file, chain...), append(infos, info)
+	}
+	return file, infos, nil
 }
 
 // FetchAMDCertChain fetches the ASK+ARK bundle of a product line from AMD
@@ -348,9 +482,13 @@ func FetchAMDCertChainSigned(baseURL, product, signer string) ([]byte, AMDChainI
 	if err != nil {
 		return nil, AMDChainInfo{}, fmt.Errorf("fetch %s %s chain: %w", p, signer, err)
 	}
-	info, err := VerifyAMDCertChain(chain)
+	infos, err := VerifyAMDCertChains(chain)
 	if err != nil {
 		return nil, AMDChainInfo{}, fmt.Errorf("the %s chain served does not verify: %w", p, err)
+	}
+	info := infos[0]
+	if len(infos) != 1 {
+		return nil, AMDChainInfo{}, fmt.Errorf("the server returned %d chains for %s", len(infos), p)
 	}
 	if info.Product != p {
 		return nil, AMDChainInfo{}, errors.New("the server returned a " + info.Product + " chain for " + p)

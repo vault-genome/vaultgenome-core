@@ -737,3 +737,26 @@ func TestStandingKeyWithoutADirectory(t *testing.T) {
 		t.Fatalf("the standing key's file: %v", err)
 	}
 }
+
+// A word's number stands in no line for a key: while the store makes one,
+// seals it or opens it — on a host that seals to its chip and its vTPM,
+// seconds —, a word takes its number.
+func TestWordSeqWaitsForNoKey(t *testing.T) {
+	h := newHost(t)
+	s := h.open()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	took := make(chan error, 1)
+	go func() {
+		_, err := s.NextWordSeq()
+		took <- err
+	}()
+	select {
+	case err := <-took:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a word waited for a key to take its number")
+	}
+}

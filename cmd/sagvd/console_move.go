@@ -27,6 +27,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/idle"
 )
 
 // Moving a model (ADR 0039, the planned move). The holder of the stop signs an
@@ -279,6 +280,7 @@ func (s *consoleServer) dialTarget(to console.MoveTarget) (*consolePeer, error) 
 	return &consolePeer{base: "https://" + address, certDER: der, client: &http.Client{Transport: &http.Transport{
 		TLSClientConfig:     &tls.Config{RootCAs: pool, ServerName: console.ServerName, Certificates: []tls.Certificate{s.cert}, MinVersion: tls.VersionTLS13},
 		TLSHandshakeTimeout: 30 * time.Second,
+		IdleConnTimeout:     idle.Asker,
 	}}}, nil
 }
 

@@ -31,6 +31,7 @@ import (
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // stateDir is a sentinel's source: a directory, read the way `acpctl
@@ -257,7 +258,7 @@ func TestFailoverCmd_GoesOnAfterTheFailover(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = xcc.Close() }()
 	var kinds []string
-	for _, e := range xcc.AuditChain.Events() {
+	for _, e := range audittest.Events(t, xcc.AuditChain) {
 		kinds = append(kinds, string(e.Kind))
 	}
 	require.Equal(t, []string{"FAILOVER_DECIDED", "CROSS_CLOUD_RESTORE_COMPLETED", "POLICY_IN_FORCE", "CHAIN_CONTINUED", "FAILOVER_DECIDED"}, kinds,
@@ -465,7 +466,7 @@ func TestFailoverCmd_ACustodianGoesOnAfterTheFailover(t *testing.T) {
 		require.NoError(t, err)
 		defer func() { _ = xcc.Close() }()
 		var kinds []string
-		for _, e := range xcc.AuditChain.Events() {
+		for _, e := range audittest.Events(t, xcc.AuditChain) {
 			kinds = append(kinds, string(e.Kind))
 		}
 		return kinds
@@ -490,6 +491,7 @@ func TestFailoverCmd_ACustodianGoesOnAfterTheFailover(t *testing.T) {
 		mat, err := LoadMaterials(f.cfg, clock)
 		require.NoError(t, err)
 		defer func() { mat.Store.Zeroize(); _ = mat.Close() }()
+		require.NoError(t, mat.holdCrossCloud(f.cfg, clock))
 		keys, err := openCustodianKeys(f.cfg, mat, pol)
 		require.NoError(t, err)
 		primary, err := primaryVerifier(f.cfg, pol)
@@ -692,7 +694,7 @@ func TestFailoverCmd_ACustodianStartedAgainGoesOnWithItsOpenDecision(t *testing.
 		require.NoError(t, err)
 		defer func() { _ = xcc.Close() }()
 		var out []string
-		for _, e := range xcc.AuditChain.Events() {
+		for _, e := range audittest.Events(t, xcc.AuditChain) {
 			out = append(out, string(e.Kind))
 		}
 		return out

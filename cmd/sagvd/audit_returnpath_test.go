@@ -21,6 +21,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // newTestAudit opens a Return Path audit log in a temp dir under a fresh
@@ -65,7 +66,7 @@ func TestReturnPathAudit_RefusalsAndFlowEventsShareOneVerifiedLog(t *testing.T) 
 	_, err := f.Admit(trustPeer(), 0)
 	require.NoError(t, err)
 
-	events := a.chain.Events()
+	events := audittest.Events(t, a.chain)
 	var kinds []audit_event.Kind
 	for _, e := range events {
 		kinds = append(kinds, e.Kind)

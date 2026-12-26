@@ -22,6 +22,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // The audit log in segments (ADR 0027): a trigger closes the live file
@@ -72,7 +73,7 @@ func archivesOf(t *testing.T, cfg Config) []store.Archive {
 // it against the archive it names.
 func closingRecord(t *testing.T, a *returnPathAudit, idx int) store.ClosedSegment {
 	t.Helper()
-	evt, ok := a.persistent.EventAt(idx)
+	evt, ok := audittest.EventAt(t, a.persistent, idx)
 	require.True(t, ok, "event #%d", idx)
 	require.Equal(t, audit_event.KindAuditSegmentClosed, evt.Kind)
 	var closed store.ClosedSegment

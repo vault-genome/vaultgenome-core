@@ -20,6 +20,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // ---- test fixtures -------------------------------------------------------
@@ -799,7 +800,7 @@ func TestOrchestrator_InvariantMirror_AuditFirstClass(t *testing.T) {
 	// the chain length is fully deterministic at this point.
 	require.Equal(t, 3, ch.Len(),
 		"expected 2 DISCLOSURE_RECEIVED + 1 RECONSTITUTION_DECIDED = 3 audit events")
-	events := ch.Events()
+	events := audittest.Events(t, ch)
 	require.Equal(t, audit_event.KindDisclosureReceived, events[0].Kind)
 	require.Equal(t, audit_event.KindDisclosureReceived, events[1].Kind)
 	require.Equal(t, audit_event.KindReconstitutionDecided, events[2].Kind)

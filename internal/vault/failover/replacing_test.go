@@ -38,9 +38,18 @@ type replacer struct {
 	c      *custodian
 	named  Custodian
 	keeper *Keeper
-	dir    string
-	store  *kept.Store
-	rs     *Replacements
+	// beside are the keepers of the chains the machine tends closed beside
+	// its keeper — under a fleet, those of the turns before —: with it, the
+	// machine's keepers (machine).
+	beside []*Keeper
+	// copies is the machine's own copy of the chains it tends (ChainCopy),
+	// where the drill gives it one; records are, by their names, the chains of
+	// its copy that were closed before the policy in force (chainsBefore).
+	copies  *ChainCopy
+	records map[string]*ChainRecords
+	dir     string
+	store   *kept.Store
+	rs      *Replacements
 	// stood is how many records that something is in force this machine's
 	// last round gave, by re-dealing: when there are more, its keeper is
 	// told.
@@ -51,6 +60,32 @@ type replacer struct {
 	// unlearned is why the machine, asked into a set it had not been shown,
 	// could not be shown it at its last round: none, when it could.
 	unlearned error
+}
+
+// machine is what the machine holds by, as its host has it: its keeper and
+// those beside it, as one (Keepers) — none for a machine of the reserve
+// that no re-dealing has asked in yet.
+func (m *replacer) machine() Keepers {
+	if m.keeper == nil {
+		return Keepers(m.beside)
+	}
+	return append(Keepers{m.keeper}, m.beside...)
+}
+
+// tendMachine is one pass of every keeper of a machine, as its host passes
+// them (Keepers.Tend): each is told of what a pass before it put on the log
+// they share. The standby may be asked in every pass, as tend has it.
+func tendMachine(t *testing.T, machine Keepers) {
+	t.Helper()
+	for _, k := range machine {
+		k.nextAsk = time.Time{}
+	}
+	defer func() {
+		if p := recover(); p != nil {
+			t.Fatalf("a pass brought a keeper down: %v", p)
+		}
+	}()
+	must(t, machine.Tend(context.Background()))
 }
 
 // hands is a carrier from hand to hand: each machine by the endpoint the
@@ -309,33 +344,34 @@ func (x *replacingRig) wire(c *custodian, place uint32, was *replacer) *replacer
 	return m
 }
 
-// round is one pass of a machine's keeper and one round of it in a
-// re-dealing: the generations it deals are those its keeper holds. Before
-// the round a machine that was asked into a set it has not been shown asks
-// how that set came to be; one that has not been shown it yet takes no
-// round, and nothing is kept of the re-dealing. It returns what the round
-// came to.
+// round is one pass of a machine's keepers and one round of it in a
+// re-dealing: the generations it deals are those its keepers hold
+// (machine). Before the round a machine that was asked into a set it has
+// not been shown asks how that set came to be; one that has not been shown
+// it yet takes no round, and nothing is kept of the re-dealing. It returns
+// what the round came to.
 func (x *replacingRig) round(m *replacer, r statement.Redealing) replace.Turned {
 	x.t.Helper()
-	tend(x.t, m.keeper)
+	machine := m.machine()
+	tendMachine(x.t, machine)
 	var carrier Carrier = x.carrier
 	if m.out != nil {
 		carrier = m.out
 	}
-	held, err := m.keeper.Held()
+	held, err := machine.Held()
 	must(x.t, err)
 	// What it is given for the lineage may not hold yet — the custodian it
 	// asks has not the word of a second member that the set stands —: it
 	// asks again at its next round.
-	m.unlearned = m.rs.Learn(context.Background(), asking{Carrier: carrier, t: x.t, me: m.named})
-	turned, err := m.rs.Round(context.Background(), r, asking{Carrier: carrier, t: x.t, me: m.named}, held)
+	m.unlearned = m.rs.Learn(context.Background(), asking{Carrier: carrier, t: x.t, me: m.named}, nil)
+	turned, err := m.rs.Round(context.Background(), r, asking{Carrier: carrier, t: x.t, me: m.named}, held, nil)
 	if errors.Is(err, ErrNotShown) {
 		return replace.Turned{}
 	}
 	must(x.t, err)
 	if n := len(turned.Parcel.InForce); n != m.stood[r.ID()] {
 		m.stood[r.ID()] = n
-		m.keeper.Changed()
+		machine.Changed()
 	}
 	return turned
 }
@@ -368,6 +404,7 @@ func (x *replacingRig) stands(m *replacer, r statement.Redealing, keyIDs ...stri
 // held the shares replaced are destroyed; and whoever was no part of it is
 // shown the new set by the lineage any member gives.
 func TestReplacing_TheMachinesReplaceACustodianThatIsLost(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 1)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
@@ -492,8 +529,8 @@ func TestReplacing_TheMachinesReplaceACustodianThatIsLost(t *testing.T) {
 		m.keeper.Changed()
 		tend(t, m.keeper)
 		for _, g := range gens {
-			if got := m.keeper.ChainOf(g.KeyID); got != sid {
-				t.Fatalf("%s: its keeper has generation %d of the chain %q, want %s", m.c.kid, g.Generation, got, sid)
+			if got := m.keeper.ChainOf(g.KeyID); got != (replace.Chain{Sentinel: sid}) {
+				t.Fatalf("%s: its keeper has generation %d of the chain %+v, want %s", m.c.kid, g.Generation, got, sid)
 			}
 		}
 	}
@@ -681,6 +718,7 @@ func (x *replacingRig) replaced(r statement.Redealing, members []*replacer, keyI
 // on with what it keeps: it asks for the keys again, and nothing is done
 // twice.
 func TestReplacing_AGenerationDealtToTheOldSetIsDealtAnew(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 1)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
@@ -749,6 +787,7 @@ func TestReplacing_AGenerationDealtToTheOldSetIsDealtAnew(t *testing.T) {
 // stay, who take their rounds before the machine that came in has its
 // share; generation 2 is taken by the machine that came in first.
 func TestReplacing_AGenerationDealtToTheNewSetIsNotDealtAnew(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 1)
 	x.lineages = lineagesAt(x.carrier)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
@@ -836,6 +875,7 @@ func TestReplacing_AGenerationDealtToTheNewSetIsNotDealtAnew(t *testing.T) {
 // next, which keeps both records, names the replacement, and its lineage
 // shows the set the replacement left; then the first does too.
 func TestReplacing_AWordNamesOnlyAReDealingItsMakerCanShow(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 1)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
@@ -924,6 +964,7 @@ func TestReplacing_AWordNamesOnlyAReDealingItsMakerCanShow(t *testing.T) {
 // Neither takes any further part in the first: another re-dealing of the
 // set stands for them.
 func TestReplacing_ALateDealingOfAnotherReDealingOfTheSetIsNobodysFault(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 2)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
@@ -1026,6 +1067,7 @@ func anotherDigest(d string) string {
 // the machine at one rank, into another place, it takes part in. And what
 // Replacements is not made of.
 func TestReplacing_WhatAMachineTakesNoPartIn(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 2)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	in := x.wire(x.reserve[0], 3, nil)
@@ -1073,7 +1115,7 @@ func TestReplacing_WhatAMachineTakesNoPartIn(t *testing.T) {
 	} {
 		// By its own round, which is how a machine begins: nothing is kept of
 		// what it takes no part in.
-		_, err := c.of.rs.Round(context.Background(), c.r, x.carrier, nil)
+		_, err := c.of.rs.Round(context.Background(), c.r, x.carrier, nil, nil)
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want %q", name, err, c.want)
 		}
@@ -1246,7 +1288,7 @@ func TestReplacing_WhatAMachineTakesNoPartIn(t *testing.T) {
 	dry.Rand = bytes.NewReader(nil)
 	drawn, err := NewReplacements(dry)
 	must(t, err)
-	if _, err := drawn.Round(context.Background(), r, x.carrier, nil); !errors.Is(err, io.EOF) {
+	if _, err := drawn.Round(context.Background(), r, x.carrier, nil, nil); !errors.Is(err, io.EOF) {
 		t.Fatalf("a round of a machine whose source gives nothing: %v", err)
 	}
 	// Made with no source of its own, a machine draws what it deals from the
@@ -1283,7 +1325,7 @@ func TestReplacing_ARoundThatCannotTellTheKeysItWantsGoesOn(t *testing.T) {
 		t.Fatalf("a parcel before any round: %v", err)
 	}
 	tend(t, one.keeper)
-	turned, err := one.rs.Round(context.Background(), r, x.carrier, []string{"no genome key"})
+	turned, err := one.rs.Round(context.Background(), r, x.carrier, []string{"no genome key"}, nil)
 	if err != nil {
 		t.Fatalf("a round that cannot tell the keys it wants: %v", err)
 	}
@@ -1303,6 +1345,7 @@ func TestReplacing_ARoundThatCannotTellTheKeysItWantsGoesOn(t *testing.T) {
 // it: a round says what did not get through, and the next one brings it
 // again. The replacement stands when the member answers.
 func TestReplacing_AMemberThatDoesNotAnswerDelaysAndLosesNothing(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 1)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
@@ -1362,6 +1405,7 @@ func TestReplacing_AMemberThatDoesNotAnswerDelaysAndLosesNothing(t *testing.T) {
 // not brought down, nothing is on its log, and the replacement goes
 // through.
 func TestReplacing_WhatIsGivenForAParcelAndIsNobodysIsNotTaken(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 1)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
@@ -1529,6 +1573,7 @@ func (f from) Statement(ctx context.Context, to Custodian, redealing, digest str
 // machine held for the length of its round would have the two wait on each
 // other.
 func TestReplacing_TwoMachinesThatAskEachOtherAtOneMomentAnswerEachOther(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 1)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
@@ -1552,7 +1597,7 @@ func TestReplacing_TwoMachinesThatAskEachOtherAtOneMomentAnswerEachOther(t *test
 		held, err := c.keeper.Held()
 		must(t, err)
 		go func() {
-			turned, err := c.rs.Round(context.Background(), r, asking{Carrier: from{m, c.named.Endpoint}, t: t, me: c.named}, held)
+			turned, err := c.rs.Round(context.Background(), r, asking{Carrier: from{m, c.named.Endpoint}, t: t, me: c.named}, held, nil)
 			done <- ended{c, turned, err}
 		}()
 	}

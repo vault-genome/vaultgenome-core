@@ -14,6 +14,7 @@ import (
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // sealRefusal is one skeleton the chain must refuse to seal: either the
@@ -210,22 +211,22 @@ func TestPersistentChain_EventAtAndEvents(t *testing.T) {
 	}
 
 	for _, idx := range []int{-1, 3, 42} {
-		_, ok := c.EventAt(idx)
+		_, ok := audittest.EventAt(t, c, idx)
 		require.Falsef(t, ok, "index %d must be out of range", idx)
 	}
-	got, ok := c.EventAt(1)
+	got, ok := audittest.EventAt(t, c, 1)
 	require.True(t, ok)
 	require.Equal(t, sealed[1], got)
 	got.Payload[0] = 'X'
 	got.Hash[0] ^= 0xff
-	again, ok := c.EventAt(1)
+	again, ok := audittest.EventAt(t, c, 1)
 	require.True(t, ok)
 	require.Equal(t, sealed[1], again, "EventAt hands out a copy")
 
-	all := c.Events()
+	all := audittest.Events(t, c)
 	require.Equal(t, sealed, all)
 	all[0].Signature[0] ^= 0xff
 	all[2].PrevHash[0] ^= 0xff
-	require.Equal(t, sealed, c.Events(), "Events hands out copies")
+	require.Equal(t, sealed, audittest.Events(t, c), "Events hands out copies")
 	require.NoError(t, c.Verify(signer))
 }

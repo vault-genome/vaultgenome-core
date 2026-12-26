@@ -15,7 +15,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
-	"errors"
 	"io"
 	"log/slog"
 	"math/big"
@@ -43,6 +42,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 	"github.com/vault-genome/vaultgenome-core/test/porttest"
 )
 
@@ -341,7 +341,7 @@ func loopbackCertificate(t *testing.T, dir string) (certPath, keyPath string, po
 	require.NoError(t, err)
 	tmpl := &x509.Certificate{
 		SerialNumber: big.NewInt(7), Subject: pkix.Name{CommonName: "custodian"},
-		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(2 * time.Hour),
 		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		IPAddresses: []net.IP{net.ParseIP("127.0.0.1")}, BasicConstraintsValid: true, IsCA: true,
 	}
@@ -469,6 +469,7 @@ func TestCustodianHost_AHostThatFails(t *testing.T) {
 	mat, err := LoadMaterials(f.cfg, clock)
 	require.NoError(t, err)
 	defer func() { mat.Store.Zeroize(); _ = mat.Close() }()
+	require.NoError(t, mat.holdCrossCloud(f.cfg, clock))
 
 	// No sealer, no key of the directory: said before anything is opened.
 	sealer, mode := mat.sealer, mat.tee.Sealer
@@ -495,15 +496,15 @@ func TestCustodianHost_AHostThatFails(t *testing.T) {
 	// What the keeper asks the standby with, and the operator's stop it
 	// destroys nothing under, are held to the configuration before it
 	// starts: the verifier registry, a verifier for the standby's TEE, the
-	// transport to the standby, the profile the stop list is verified
-	// under.
-	noRegistry, noTransport, noProfile, otherStandby := f.cfg, f.cfg, f.cfg, pol
+	// profile the stop list is verified under. The transport to the
+	// standby is the one the command holds from its start: one that does
+	// not build is known at the hold (TestMaterials_HoldTheCrossCloudKeysOnce).
+	noRegistry, noProfile, otherStandby := f.cfg, f.cfg, pol
 	// And the operator's stop list is read before the host is anything: a
 	// custodian does not start on a list it cannot verify.
 	noStop := f.cfg
 	noStop.CrossCloud.OperatorStop.ListPath = filepath.Join(f.dir, "absent-stop.json")
 	noRegistry.CrossCloud.VerifierRegistryPath = filepath.Join(f.dir, "absent-registry.json")
-	noTransport.CrossCloud.TransportTLS = TLSClientConfig{Enabled: true, ClientCert: filepath.Join(f.dir, "absent.crt"), ClientKey: filepath.Join(f.dir, "absent.key"), CABundle: filepath.Join(f.dir, "absent-ca.crt")}
 	noProfile.Crypto.Profile = "no-such-profile"
 	otherStandby.Standby.Kind = string(tee.ProviderGCPSEVSNP)
 	for name, tc := range map[string]struct {
@@ -513,7 +514,6 @@ func TestCustodianHost_AHostThatFails(t *testing.T) {
 	}{
 		"no verifier registry":        {noRegistry, pol, "verifier_registry_path"},
 		"no verifier for the standby": {f.cfg, otherStandby, "this authority has no verifier for it"},
-		"no transport to the standby": {noTransport, pol, "load mTLS client cert/key"},
 		"no such profile":             {noProfile, pol, "failover: crypto"},
 		"no stop list":                {noStop, pol, "failover: crosscloud.operator_stop: sagvd: operator_stop: list_path"},
 	} {
@@ -528,17 +528,17 @@ func TestCustodianHost_AHostThatFails(t *testing.T) {
 	require.NoError(t, err)
 	read, _, err := newOperatorStopSource(f.cfg.CrossCloud.OperatorStop, sigPol)
 	require.NoError(t, err)
-	stops := operatorStops(read)
-	stopped, _, err := stops(tee.ProviderSimulated, nil)
+	stops := failover.StopList(read)
+	stopped, _, _, err := stops.Denies(tee.ProviderSimulated, nil)
 	require.NoError(t, err)
 	require.False(t, stopped)
 	writeStopList(t, f.cfg.CrossCloud.OperatorStop.ListPath, f.operator, revocation.List{Serial: 2, StopAll: true, Reason: "an intrusion is being looked into"})
-	stopped, why, err := stops(tee.ProviderSimulated, nil)
+	stopped, why, _, err := stops.Denies(tee.ProviderSimulated, nil)
 	require.NoError(t, err)
 	require.True(t, stopped)
 	require.Contains(t, why, "an intrusion is being looked into")
 	require.NoError(t, os.WriteFile(f.cfg.CrossCloud.OperatorStop.ListPath, []byte("{"), 0o644))
-	_, _, err = stops(tee.ProviderSimulated, nil)
+	_, _, _, err = stops.Denies(tee.ProviderSimulated, nil)
 	require.Error(t, err)
 	writeStopList(t, f.cfg.CrossCloud.OperatorStop.ListPath, f.operator, revocation.List{Serial: 3})
 
@@ -570,6 +570,7 @@ func TestCustodianHost_HasOneReaderOfTheStopList(t *testing.T) {
 	mat, err := LoadMaterials(f.cfg, clock)
 	require.NoError(t, err)
 	defer func() { mat.Store.Zeroize(); _ = mat.Close() }()
+	require.NoError(t, mat.holdCrossCloud(f.cfg, clock))
 	keys, err := openCustodianKeys(f.cfg, mat, pol)
 	require.NoError(t, err)
 	path := f.cfg.CrossCloud.OperatorStop.ListPath
@@ -592,7 +593,7 @@ func TestCustodianHost_HasOneReaderOfTheStopList(t *testing.T) {
 	readers := func(h *custodianHost) map[string]func() (said, error) {
 		return map[string]func() (said, error){
 			keeper: func() (said, error) {
-				stopped, _, err := h.keeperConfig().Stop(tee.ProviderSimulated, nil)
+				stopped, _, _, err := h.keeperConfig().Stop.Denies(tee.ProviderSimulated, nil)
 				return said{stopped: stopped, removed: -1}, err
 			},
 			rounds: func() (said, error) {
@@ -888,7 +889,7 @@ func TestFailoverCmd_ACustodianTakesItsSharesAndSaysSo(t *testing.T) {
 	xcc, err := LoadCrossCloudMaterials(f.cfg, shared_time.NewSystemClock())
 	require.NoError(t, err)
 	kinds := map[audit_event.Kind]int{}
-	for _, e := range xcc.AuditChain.Events() {
+	for _, e := range audittest.Events(t, xcc.AuditChain) {
 		kinds[e.Kind]++
 	}
 	require.NoError(t, xcc.Close())
@@ -1150,7 +1151,7 @@ func custodianSeesTheFailure(t *testing.T, edit func(t *testing.T, c *failover.C
 	xcc, err := LoadCrossCloudMaterials(f.cfg, shared_time.NewSystemClock())
 	require.NoError(t, err)
 	kinds := map[audit_event.Kind]int{}
-	for _, e := range xcc.AuditChain.Events() {
+	for _, e := range audittest.Events(t, xcc.AuditChain) {
 		kinds[e.Kind]++
 	}
 	require.NoError(t, xcc.Close())
@@ -1173,6 +1174,7 @@ func TestCustodianHost_TheWatchReturnsOnceTheTendingIsOver(t *testing.T) {
 	mat, err := LoadMaterials(f.cfg, clock)
 	require.NoError(t, err)
 	defer func() { mat.Store.Zeroize(); _ = mat.Close() }()
+	require.NoError(t, mat.holdCrossCloud(f.cfg, clock))
 	keys, err := openCustodianKeys(f.cfg, mat, pol)
 	require.NoError(t, err)
 	host, err := newCustodianHost(f.cfg, clock, mat, pol, keys, slog.New(slog.DiscardHandler))
@@ -1227,6 +1229,7 @@ func TestCustodianHost_TheKeepersReadOnWhatTheRunRecords(t *testing.T) {
 	mat, err := LoadMaterials(f.cfg, clock)
 	require.NoError(t, err)
 	defer func() { mat.Store.Zeroize(); _ = mat.Close() }()
+	require.NoError(t, mat.holdCrossCloud(f.cfg, clock))
 	keys, err := openCustodianKeys(f.cfg, mat, pol)
 	require.NoError(t, err)
 	logger := slog.New(slog.DiscardHandler)
@@ -1290,110 +1293,34 @@ func TestCustodianHost_ARedealingThatWaitsIsSaidAfterThePolicysTime(t *testing.T
 	require.Empty(t, none, "said while nothing waits")
 }
 
-// logged is a keeper as it says which chain a generation is of: what it has
-// read of the machine's log.
-type logged map[string]string
-
-func (l logged) ChainOf(keyID string) string { return l[keyID] }
-
-// Which chain a generation is of — what a machine names in its dealings and
-// on its records of a re-dealing (replace.Member.Chain) — its own log says,
-// as its keepers have read it: every keeper reads the one log, each as far
-// as its last pass, and the first that has the generation says. Nothing
-// says it of a generation that is on no keeper's reading of the log.
-func TestCustodianHost_WhichChainAGenerationIsOf(t *testing.T) {
-	const standbys, primarys = "sentinel-00000000000000a1", "sentinel-00000000000000a2"
-	tends := logged{"taken-from-the-standbys": standbys, "read-by-both": standbys, "read-apart": standbys}
-	closed := logged{"taken-from-the-primarys": primarys, "read-by-both": standbys, "read-by-the-second-alone": primarys, "read-apart": primarys}
-	for keyID, want := range map[string]string{
-		"taken-from-the-standbys":  standbys,
-		"taken-from-the-primarys":  primarys,
-		"read-by-both":             standbys,
-		"read-by-the-second-alone": primarys,
-		"read-apart":               standbys, // the keeper that tends is asked first
-		"on-no-log":                "",
-	} {
-		require.Equal(t, want, chainOf(keyID, []logged{tends, closed}), keyID)
-	}
-	require.Empty(t, chainOf("taken-from-the-primarys", []logged{tends}), "a keeper that has not read it says nothing")
-	require.Empty(t, chainOf("taken-from-the-primarys", []logged(nil)), "with no keeper nothing says")
-}
-
-// told is a keeper as the tending has it pass: what each of its passes puts
-// on the log, in turn; how often it was told that something was put there
-// beside it; and how often it had been told when each of its passes began.
-type told struct {
-	puts    []uint64
-	put     uint64
-	changed int
-	began   []int
-	err     error
-}
-
-func (k *told) Tend(context.Context) error {
-	if n := len(k.began); n < len(k.puts) {
-		k.put += k.puts[n]
-	}
-	k.began = append(k.began, k.changed)
-	return k.err
-}
-
-func (k *told) Recorded() uint64 { return k.put }
-func (k *told) Changed()         { k.changed++ }
-
-// The keepers of a tending read one log, the custodian's. When a pass of
-// one has put something on it — a share taken, a fault, a destruction —,
-// each of the others is told before its own next pass, and reads the log on
-// then: what one took with a key the others count that key by
-// (failover.Keeper). The keeper that put it there is not told of its own
-// records, and nobody is told of a pass that put nothing there. A pass that
-// fails is a pass still: the others are told of what it put on the log
-// before it failed, each passes, and the error is the round's.
-func TestCustodianHost_AKeeperIsToldWhenAnotherPutSomethingOnTheLog(t *testing.T) {
-	tends, closed, before := &told{puts: []uint64{1, 0, 2}}, &told{puts: []uint64{0, 3, 0}}, &told{}
-	keepers := []*told{tends, closed, before}
-	for round, want := range [][3][]int{
-		// The keeper that tends took a share: the two beside it are told
-		// before they pass.
-		{{0}, {1}, {1}},
-		// The keeper of the closed chain destroyed a key: the keeper that
-		// tends is told for its next pass, the third for this one.
-		{{0, 0}, {1, 1}, {1, 2}},
-		{{0, 0, 1}, {1, 1, 2}, {1, 2, 3}},
-		// A round that put nothing on the log tells nobody.
-		{{0, 0, 1, 1}, {1, 1, 2, 2}, {1, 2, 3, 3}},
-	} {
-		require.NoError(t, tendEach(t.Context(), keepers))
-		for i, k := range keepers {
-			require.Equal(t, want[i], k.began, "round %d, keeper %d: how often it had been told when each of its passes began", round+1, i+1)
-		}
-	}
-	require.Equal(t, []int{1, 2, 3}, []int{tends.changed, closed.changed, before.changed})
-
-	failing, last := &told{puts: []uint64{1}, err: errors.New("the copy of the standby's outbox is not read")}, &told{}
-	require.ErrorIs(t, tendEach(t.Context(), []*told{failing, last}), failing.err)
-	require.Equal(t, []int{1}, last.began, "the keeper after one whose pass failed was told of what that pass put on the log, and passed")
-	require.Zero(t, failing.changed)
-	require.NoError(t, tendEach(t.Context(), []*told(nil)))
-}
-
 // Beside the keeper that tends, the keeper of this policy's chain closed
 // after its failover counts the chains before this policy, as the keeper
 // of the chain counted them before the failover (tending.before); the
 // keeper of a chain before this policy counts nothing. Both act under the
 // tending's gate.
 func TestCustodianHost_AfterTheFailoverTheClosedChainCountsTheChainsBefore(t *testing.T) {
-	h := &custodianHost{}
+	h := &custodianHost{records: map[string]*failover.ChainRecords{"sentinel-00000000000000b4": nil}}
 	tt := &tending{host: h}
-	before := []string{"sentinel-00000000000000b4"}
-	closed := tt.beside(failover.KeeperConfig{Closed: true}, before)
+	closed := tt.beside(failover.KeeperConfig{Closed: true})
 	require.NotNil(t, closed.Before, "this policy's chain closed after its failover counts no chain before it")
-	require.Equal(t, before, closed.Earlier, "this policy's chain closed after its failover counts the generations of no chain before it")
+	require.Equal(t, []string{"sentinel-00000000000000b4"}, closed.Earlier(), "this policy's chain closed after its failover counts the generations of no chain before it")
 	require.NotNil(t, closed.Acts)
-	earlier := tt.beside(failover.KeeperConfig{Closed: true, Under: 3}, before)
+	earlier := tt.beside(failover.KeeperConfig{Closed: true, Under: 3})
 	require.Nil(t, earlier.Before, "a keeper of a chain before this policy was given chains before its own")
 	require.Nil(t, earlier.Earlier, "a keeper of a chain before this policy was given chains to count")
 	require.NotNil(t, earlier.Acts)
+	// Of a ring, the keeper of the turn the ring is in counts for every turn
+	// before it: a closed one counts nothing, under whichever policy.
+	turn := uint64(2)
+	for what, cc := range map[string]failover.KeeperConfig{
+		"whose move is done under this policy": {Closed: true, Turn: &turn, Server: 1},
+		"before this policy":                   {Closed: true, Turn: &turn, Server: 1, Under: 3},
+	} {
+		ofTurn := tt.beside(cc)
+		require.Nil(t, ofTurn.Before, "a keeper of a turn %s was given chains before its own", what)
+		require.Nil(t, ofTurn.Earlier, "a keeper of a turn %s was given chains to count", what)
+		require.NotNil(t, ofTurn.Acts, what)
+	}
 	// Each acts through the tending's gate (tending.acts; one act at a time:
 	// TestCustodianHost_ActsOneAtATimeAndNoneOnceItHasLeft).
 	ran := 0
@@ -1402,32 +1329,78 @@ func TestCustodianHost_AfterTheFailoverTheClosedChainCountsTheChainsBefore(t *te
 	require.Equal(t, 2, ran)
 
 	// What the keepers of a tending are made with (tending.given): the
-	// chains before this policy are those of the keepers that tend a chain
-	// under a policy after its own, by their sentinels. The keeper that
+	// chains before this policy are every one this machine keeps a copy of,
+	// by the names its log has for them — also one it has no keeper of, and
+	// one it took from the others since the keepers were made. The keeper that
 	// tends counts their generations with its own, and so does the keeper of
 	// this policy's chain closed after its failover; a keeper of a chain
 	// before counts none.
-	under := func(key byte) failover.KeeperConfig {
-		return failover.KeeperConfig{Closed: true, Under: 3, Policy: failover.Policy{Serial: 2, SentinelPublicKey: bytes.Repeat([]byte{key}, 32)}}
-	}
-	_, one := under(1).Policy.Sentinel()
-	_, two := under(2).Policy.Sentinel()
-	require.NotEqual(t, one, two)
-	tends, beside := tt.given(failover.KeeperConfig{Continued: true}, []failover.KeeperConfig{{Closed: true}, under(1), under(2)})
-	require.Equal(t, []string{one, two}, tends.Earlier, "the keeper that tends")
+	const one, two = "sentinel-00000000000000a1", "sentinel-00000000000000a2"
+	h.records = map[string]*failover.ChainRecords{one: nil}
+	tends, beside := tt.given(failover.KeeperConfig{Continued: true}, []failover.KeeperConfig{{Closed: true}, {Closed: true, Under: 3}})
+	require.Equal(t, []string{one}, tends.Earlier(), "the keeper that tends")
 	require.NotNil(t, tends.Before)
 	require.NotNil(t, tends.Acts)
-	require.Len(t, beside, 3)
-	require.Equal(t, []string{one, two}, beside[0].Earlier, "the keeper of this policy's chain, closed after its failover")
+	require.Len(t, beside, 2)
+	require.Equal(t, []string{one}, beside[0].Earlier(), "the keeper of this policy's chain, closed after its failover")
 	require.NotNil(t, beside[0].Before)
-	for _, cc := range beside[1:] {
-		require.Nil(t, cc.Earlier, "a keeper of a chain before this policy")
-		require.Nil(t, cc.Before)
-		require.NotNil(t, cc.Acts)
+	require.Nil(t, beside[1].Earlier, "a keeper of a chain before this policy")
+	require.Nil(t, beside[1].Before)
+	require.NotNil(t, beside[1].Acts)
+	h.records = map[string]*failover.ChainRecords{one: nil, two: nil}
+	for _, counts := range []failover.KeeperConfig{tends, beside[0]} {
+		require.ElementsMatch(t, []string{one, two}, counts.Earlier(), "a chain whose copy came while the keepers were at work")
 	}
+	h.records = nil
 	alone, none := tt.given(failover.KeeperConfig{}, nil)
-	require.Empty(t, alone.Earlier, "with no chain before this policy")
+	require.Empty(t, alone.Earlier(), "with no chain before this policy")
 	require.Empty(t, none)
+	ofTheRing, _ := tt.given(failover.KeeperConfig{Turn: &turn}, nil)
+	require.NotNil(t, ofTheRing.Before)
+	require.Nil(t, ofTheRing.Earlier, "the keeper of the turn a ring is in knows the chains before its own by their turns")
+}
+
+// A machine counts the generations of every chain before this policy that it
+// keeps a copy of, also of one whose policy gave it no place: it came into its
+// place under a later policy, and what a re-dealing dealt it of that chain is
+// no keeper's of the chain. A chain whose policy named it a custodian has a
+// keeper of its own as well.
+func TestCustodianHost_CountsTheChainsOfAPolicyThatGaveItNoPlace(t *testing.T) {
+	f := newFailoverFixture(t)
+	f.asCustodianHost(t)
+	mine := f.mine(t, 2)
+	pol := f.readPolicy(t, f.custodyPolicyWith(t, "failover-custody-now.json", mine))
+	clock := shared_time.NewSystemClock()
+	mat, err := LoadMaterials(f.cfg, clock)
+	require.NoError(t, err)
+	defer func() { mat.Store.Zeroize(); _ = mat.Close() }()
+	require.NoError(t, mat.holdCrossCloud(f.cfg, clock))
+	keys, err := openCustodianKeys(f.cfg, mat, pol)
+	require.NoError(t, err)
+	host, err := newCustodianHost(f.cfg, clock, mat, pol, keys, slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+
+	var chains []string
+	for _, tc := range []struct {
+		edit    func(c *failover.Custody)
+		keepers int // of the chains before, once this one is among them
+		what    string
+	}{
+		{nil, 0, "a chain whose policy gave this machine no place"},
+		{mine, 1, "and one whose policy named it a custodian"},
+	} {
+		before := f.readPolicy(t, f.custodyPolicyWith(t, "failover-custody-before.json", tc.edit))
+		before.Serial = pol.Serial - 1
+		before, err := failover.Sign(before, f.operator)
+		require.NoError(t, err)
+		_, sid := before.Sentinel()
+		require.NoError(t, host.chains.KeepPolicy(sid, before))
+		chains = append(chains, sid)
+		made, err := host.chainsBefore(host.keeperConfig().Stop)
+		require.NoError(t, err)
+		require.Len(t, made, tc.keepers, tc.what)
+		require.ElementsMatch(t, chains, (&tending{host: host}).chains(), tc.what)
+	}
 }
 
 // The host lets one thing at a time change the custodian's log, keys or

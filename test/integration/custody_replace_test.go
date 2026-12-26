@@ -48,7 +48,7 @@ type machineWord struct {
 // wordOf is the word the machine answers with at its listener; false while
 // it gives none.
 func wordOf(c *custodianHost) (machineWord, bool) {
-	resp, err := http.Get("http://" + c.listen + "/v1/custody/word")
+	resp, err := c.get("/v1/custody/word")
 	if err != nil {
 		return machineWord{}, false
 	}
@@ -97,7 +97,7 @@ type lineageStep struct {
 // lineageOf is how the machine says its set came to be, oldest step first.
 func lineageOf(t *testing.T, c *custodianHost) []lineageStep {
 	t.Helper()
-	resp, err := http.Get("http://" + c.listen + "/v1/custody/lineage")
+	resp, err := c.get("/v1/custody/lineage")
 	if err != nil {
 		t.Fatalf("%s: lineage: %v", c.kid, err)
 	}

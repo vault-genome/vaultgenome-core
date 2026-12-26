@@ -229,6 +229,9 @@ func TestSentinelAttestsEveryRecord(t *testing.T) {
 	cfg.Attestor, cfg.AttestorKind = attestor, tee.ProviderSimulated
 	s, err := New(cfg)
 	must(t, err)
+	if at, heard := s.LastHeartbeat(); heard {
+		t.Fatalf("a sentinel that has not run says it last beat at %s", at)
+	}
 	r.tickFor(s, 3*time.Second)
 
 	chain := r.chain()
@@ -243,6 +246,9 @@ func TestSentinelAttestsEveryRecord(t *testing.T) {
 		t.Fatalf("heartbeat attested %x: %v", m, err)
 	}
 	seq := h.Seq
+	if at, heard := s.LastHeartbeat(); !heard || !at.Equal(h.At) {
+		t.Fatalf("the sentinel says it last beat at %s (%v); its heartbeat says %s", at, heard, h.At)
+	}
 
 	// The chip stops answering: heartbeats stop, a change is not sealed.
 	attestor.broken = true
@@ -250,6 +256,9 @@ func TestSentinelAttestsEveryRecord(t *testing.T) {
 	r.tickFor(s, 4*time.Second)
 	if got := r.heartbeat().Seq; got != seq {
 		t.Fatalf("heartbeat seq moved to %d without the chip", got)
+	}
+	if at, _ := s.LastHeartbeat(); !at.Equal(h.At) {
+		t.Fatalf("a heartbeat the chip did not vouch for moved the last heartbeat to %s", at)
 	}
 	if n := len(r.chain()); n != 1 {
 		t.Fatalf("sealed generation %d without the chip", n-1)

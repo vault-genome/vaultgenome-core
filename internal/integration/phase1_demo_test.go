@@ -85,6 +85,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/incident"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/session"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // ---- fixture constants (phase1_*) -----------------------------------------
@@ -886,9 +887,9 @@ func TestPhase1Demo_LoRAAdapter_FullLifecycle(t *testing.T) {
 	// incident service ever re-orders these, the operator narration
 	// above (stage S.3) becomes misleading; this check keeps the
 	// narrative and the ledger in lockstep.
-	evt4, ok := auditChain.EventAt(3)
+	evt4, ok := audittest.EventAt(t, auditChain, 3)
 	require.True(t, ok)
-	evt5, ok := auditChain.EventAt(4)
+	evt5, ok := audittest.EventAt(t, auditChain, 4)
 	require.True(t, ok)
 	require.Equal(t, audit_event.KindIncidentDetected, evt4.Kind)
 	require.Equal(t, audit_event.KindIncidentTerminated, evt5.Kind)
@@ -903,7 +904,7 @@ func TestPhase1Demo_LoRAAdapter_FullLifecycle(t *testing.T) {
 		audit_event.KindValidationCompleted,
 	}
 	for i, k := range expectedValKinds {
-		e, ok := auditChain.EventAt(11 + i) // 0-indexed; event 12 is index 11
+		e, ok := audittest.EventAt(t, auditChain, 11+i) // 0-indexed; event 12 is index 11
 		require.True(t, ok)
 		require.Equalf(t, k, e.Kind,
 			"validation segment event %d should be %s, got %s", 11+i, k, e.Kind)

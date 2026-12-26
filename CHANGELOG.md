@@ -32,6 +32,1045 @@ given release can still open.
   `go.mod`, the seven workflows and the three builder images move
   together; the next release's binaries are built with it.
 
+### Added
+
+- **A fleet and a rule; the stop halts the ring: two decisions, proposed**
+  (ADR 0044, ADR 0045; stage 4 of the plan). A policy of schema v5 names a
+  fleet of the operator's servers and a rule for choosing among them; the
+  custodians choose, each from what it verified itself, and the genome
+  moves turn after turn with no new signature, one server going on a turn.
+  The operator's stop reaches the sentinel and the model, and a primary
+  that cannot hear the custodians halts itself. The text only: no code
+  reads a fleet yet.
+- **The ring, modelled before it is built** (ADR 0044, ADR 0045;
+  `formal/README.md`, part nine): thirty-one models and 216 verdicts in
+  six families — choosing a server and going on in one turn, a share
+  released twice, the copies, the ring under the operator's stop, a later
+  turn and the operator's next policy, and the lease. The recorded run is
+  now of 150 models and 998 verdicts, the 119 before it with the same
+  verdicts. With the fleet as the policy pins it the key stays secret, a
+  share leaves a custodian only for a server the fleet names, and one
+  server goes on a turn; each protection is taken away in a model of its
+  own, and in each the tool finds the attack. The models changed ADR 0045:
+  its lease counted a custodian's word from when it arrived, and a word
+  kept back on the way, or given before the custodians moved, kept at
+  work a primary they had moved from. A heartbeat now carries a number, a
+  word names the heartbeat it answers, and the lease counts from that
+  heartbeat; the bound that remains with one custodian in the attacker's
+  hands is stated in decision 6.
+- **A policy may name a fleet: schema v5** (ADR 0044, decision 1;
+  `internal/vault/failover`). `fleet` stands where `standby` stood: three
+  servers or more, in two places or more, each with a label, a place, its
+  TEE and measurements, the pin its family gives — the chip where the
+  report names one, the provider on EC2, a floor under the firmware — and
+  a sentinel key of its own; the server the ring starts on; and the rule:
+  how fresh a server's statement and its copy must be, what a server must
+  have, what the parts of a score count for, and the lease, shorter than
+  the heartbeat timeout by a third of it. A v5 policy names custodians,
+  and neither a standby nor a sentinel nor a primary beside the fleet.
+  `acpctl failover issue --fleet-server` signs one from the file each
+  server's `acpctl sentinel identity` printed, and `failover verify`
+  prints where the ring starts and what pins every server. A policy of
+  schema v1 to v4 is what it was, to the byte: four policies signed
+  before the change verify, and are written again as they were. Nothing
+  carries a fleet policy out yet: the failover host, the destination and
+  the sentinel under custodians refuse it by name.
+- **A record names its turn** (ADR 0044, decision 2;
+  `internal/genome/sentinel`). Under a policy that names a fleet a
+  sentinel is started as the primary's of one turn of the ring, and says
+  that turn in everything it writes: a seal record
+  (`vault-genome/seal-record/v3`) and a heartbeat
+  (`vault-genome/heartbeat/v4`) beside the policy their custodians are
+  under, a compromise report (`vault-genome/compromise/v3`) with that
+  policy. A custodian's word names the turn it is given in
+  (`vault-genome/custody-word/v2`), and a sentinel takes a word of its
+  own turn only. A server may be the primary of more than one turn, under
+  one sentinel key: an outbox is of one turn, the sentinel of a later
+  turn goes on from the generation restored on its server in an outbox of
+  its own, and under the operator's next policy the ring begins again at
+  turn 0. A record that names no turn is what it was, to the byte: the
+  records, heartbeats, report and words that a sentinel and its
+  custodians wrote before the change verify, and are written and signed
+  again as they were. No command starts a sentinel in a turn yet.
+- **A share is released in a turn, and the receipt names it** (ADR 0044,
+  decision 2; `internal/contracts/key_release_token`,
+  `internal/vault/kms`, `internal/bootstrap/crosscloud`,
+  `internal/genome/receipt`). A custodian under a policy that names a
+  fleet releases its share in a turn of the ring: the token is of
+  schema 4 and names the policy and the turn under the custodian's
+  signature, and the record of the release (`KEY_RELEASE_AUTHORIZED`)
+  keeps both. A server of a fleet takes such a share only under the
+  policy it stands under, assembles a key from shares of one turn — the
+  latest that has as many as give the key back — and takes no share of a
+  turn before one it assembled a key in; what it signs for the restore
+  (`vault-genome/restore-receipt/v3`) names the turn, and so does the
+  custodian's record of the restore. A custodian confirms a restore only
+  by a receipt of the turn it released in, whether its share gave the key
+  or came late. A token of shares and a receipt under a policy that
+  names no fleet are what they were, to the byte: the bytes of a
+  schema-3 token under its signature and on the wire are pinned, and
+  every receipt recorded on servers reads and writes as it did. No
+  destination is told that it is a server of a fleet yet.
+- **A custodian reads the ring from its own log, and watches the primary
+  of its turn** (ADR 0044, decision 2; `internal/vault/failover`,
+  `ring.go`). Under a policy that names a fleet a decision
+  (`FAILOVER_DECIDED`) names its turn and the fleet server its move goes
+  to, a decision closed (`FAILOVER_NOT_COMPLETED`) its turn, and a
+  continuation (`CHAIN_CONTINUED`) the turn it completes and the server
+  the genome went to. `ReadProgress` reads the ring from them: the
+  continuations in their order are the moves of turn 0, 1, 2 and so on,
+  the turn the custodian is in is the one after the last, and its primary
+  the server the last move went to — which may be one the ring was on
+  before. What is left is that turn: one decision open at the most, and
+  whether its restore is confirmed. A restore confirmed is not a move
+  done: a decision whose life ran out before the server went on is closed,
+  and the turn is still to be moved. A log that does not hold together is
+  refused, record by record. `NewRingWatcher` watches the primary of a
+  turn and counts what its sentinel says in that turn alone: a heartbeat
+  or a compromise report of a turn before, under the same key and with a
+  higher number, moves nothing, and a heartbeat kept from a turn before
+  is not taken up. In turn 0 it counts the sentinel's last turn under the
+  policy before as well (`Watcher.CountsBefore`). The records of a policy
+  that names one standby name no turn, and are written as they were. No
+  executor carries a fleet policy out yet.
+- **A custodian keeps its shares by the turn** (ADR 0044, decision 2;
+  `internal/vault/failover`, `keeper.go`). Under a policy that names a
+  fleet a keeper tends the chain of one turn of the ring
+  (`KeeperConfig.Turn`, `Server`): what that turn's primary's sentinel
+  says and seals in the turn, and nothing its key signed in another turn,
+  under another policy of the serial, or under none. Its word names the
+  turn and offers a key the keeper made itself, so that no key is offered
+  in two turns; the record of a share it takes (`KEY_SHARE_HELD`) and of a
+  fault it finds (`CUSTODY_FAULT`) names the turn, and the word beside a
+  share is held to the turn of the share's record. A keeper is of a turn
+  by its custodian's own log: it tends the chain of the turn the ring is
+  in; closed, the chain of a turn whose move is done, up to the generation
+  that move restored; and the chain of the turn after, on the server the
+  custodian's open decision moves to, once the restore there is
+  confirmed — with a word that names the generation restored, given for as
+  long as the decision stands open. A keeper whose turn is over gives no
+  word. `Policy.RingSentinelCustody` gives a fleet server's sentinel the
+  custody of its turn: in every turn it seals its first generation only
+  once it holds the words of as many custodians as give a key back, so
+  that no share of a turn goes to an escrow key of the policy its
+  custodian may hold no more. Under a fleet a keeper destroys no key on the
+  policy's count and takes no part in a re-dealing of its set, and is
+  given nothing for them. The records of a policy that names one standby
+  name no turn, and are written as they were.
+- **A custodian carries out the move of a turn** (ADR 0044, decision 2;
+  `internal/vault/failover`). Under a policy that names a fleet an
+  executor is of the turn its custodian's log has the ring in, on that
+  turn's primary: its copy of each fleet server's outbox in a turn comes
+  by `Config.Fleet`, and the server a move goes to is chosen when a
+  trigger is decided on (`Config.Chooser`). The decision names the turn
+  and the server, and the share is released in the turn, under that
+  decision and to that server alone: `NewRingGate` narrows a release to
+  the decision open on the custodian's log in the turn the ring is in, so
+  nothing is released to another server of the fleet, under a decision
+  that was closed, or once the move of the turn is done. A restore
+  confirmed is waited on for as long as the decision lives
+  (`Executor.Continue`): the move is done by the first record of the turn
+  after in that server's outbox — under the server's sentinel and chip,
+  naming this policy and that turn, its parent the generation released,
+  and beside its shares the words of as many custodians as give a key
+  back, each of that turn and naming the generation restored. A server
+  that restored and did not go on has not taken the turn: the decision is
+  closed (`ErrDidNotGoOn`), and the custodian decides again on the alarm
+  that stands. A custodian that released nothing, or whose decision moved
+  elsewhere, follows by the same record on whichever server of the fleet
+  it stands, and a custodian's log holds the move of a turn once. With
+  the keeper of a turn, three moves in a row — from one server to a
+  second, to a third and back to the first — are carried out in the
+  package's tests with no new signature. No command carries a fleet
+  policy out yet.
+- **A custodian's copy of its chains is kept by the turn** (ADR 0044,
+  decision 2; `internal/vault/failover`, `chaincopy.go`). A fleet
+  server's sentinel seals a chain in each turn it is the primary of,
+  under one key, and two of them may hold records of the same generation
+  numbers. The custodian's own copy keeps the chain of a turn in a place
+  of its own, named by the sentinel, the policy's serial and the turn,
+  with the records the sentinel sealed in that turn and no other, and
+  with the policy whose ring the turn is of; under the operator's next
+  policy the chain is tended on from there, closed, as a chain before the
+  policy in force is. A chain of a sentinel under a policy that names one
+  standby is kept where it was.
+- **A verifier pinned to one machine** (`internal/shared/tee`,
+  `pinned.go`). `VerifierSpec.PinnedTo` holds a verifier to a list of
+  measurements and to one machine (`MachinePin`): the chip whose
+  identifier the report carries, on Compute Engine with and without the
+  vTPM and on Azure; on EC2, where the report names no chip, the
+  providers whose key may sign it; and a floor under that machine's
+  firmware. The floor stands beside the floors of the security bulletins
+  (`SEVSNPPolicy.AlsoAbove`) and never in their place: a report is held
+  to both. The pin narrows what the anchors accept and widens nothing — a
+  chip or a provider the anchors do not accept is refused when the
+  verifier is built. Proven on the bytes each family's own tests stand
+  on — the boot captured on Compute Engine, the first capture on EC2, the
+  chip-and-vTPM fixture for Azure: the machine of the report verifies
+  under its own pin, and not under the pin of another chip or of another
+  provider; and the machine captured on Compute Engine not under a floor
+  above its own firmware.
+- **A fleet server is verified as the policy pins it** (ADR 0044,
+  decision 1; `internal/vault/failover`, `internal/vault/kms`). An image
+  is not a machine: another machine that runs a fleet server's image
+  attests the same measurement. `Policy.FleetVerifiers` builds, from a
+  server's entry and the anchors of whoever verifies, what verifies the
+  reports of the server's own TEE and of its sentinel — each at the
+  measurements the entry names for it, both on the one machine the entry
+  pins: its chip, or its provider, and its firmware floor. A custodian's
+  keeper, watcher and executor take anchors (`KeeperConfig.Anchors`,
+  `Config.Anchors`, `NewRingWatcher`) and no verifier ready made. A share
+  is released under the verifier of the server its decision names, and
+  the receipt of the restore is held to the same verifier
+  (`kms.CoordinationRequest.Verifier`, `kms.ConfirmRequest.Verifier`,
+  which stand in the place of the registry's verifier for the family); an
+  executor that holds no verifier of the server its move goes to releases
+  nothing and takes no receipt. In the package's tests a fleet runs one
+  image on every server, and the chip of another server answers at the
+  endpoint of the one a move goes to: no custodian releases a share to
+  it, and with the server's own chip there the move is carried out. A
+  fleet server of a family this build pins no verifier for (`azure-cgpu`)
+  is refused when the policy is read.
+- **What a machine has, read from its system** (ADR 0044, decision 3;
+  `internal/shared/machine`). A fleet server says in its statement what
+  its machine has, and a custodian chooses a server by it. `machine.Read`
+  reads it on Linux from the system's own account: the processors online
+  and the model they name (`/proc/cpuinfo`), the memory in all and what a
+  program started now could have without swapping (`MemTotal`,
+  `MemAvailable`), the room on the file system a directory stands on
+  (`statfs`), and the accelerators — the PCI functions whose class is a
+  3D controller or a processing accelerator, each with its address,
+  class, vendor and device. A VGA compatible controller is a display, and
+  is not counted. Nothing is guessed: a list is read whole or the read
+  fails, what is read is held to bounds a receiver applies again
+  (`Resources.Validate`), and on a system that is not read `Read` returns
+  `ErrNotRead`, so that a statement says nothing of the machine in the
+  place of a number nobody read.
+- **A fleet server's statement of itself: the documents** (ADR 0044,
+  decision 3; `internal/genome/sentinel`, `statement.go`).
+  `StatementQuery` is a question to one server of a fleet, signed under
+  the key the policy names for who asks — a custodian's signing key, or
+  the sentinel key of another server of the fleet — with a number of the
+  asker's own. `Statement` is the answer: the policy and the server, the
+  asker and the number, the latest turn a genome key was assembled on the
+  server in, the serial of the stop list its sentinel holds, the newest
+  generation it holds whole with the time it was sealed, and what its
+  machine has; under the report of the server's TEE, and over the report
+  the signature of the server's sentinel key. What a server does not know
+  is absent from its statement. `ParseStatement` takes a statement only
+  of the server that was asked, to this asker and this number, under that
+  server's sentinel key and its chip: the key without the chip, or the
+  chip without the key, makes none. No program asks or answers yet.
+- **A fleet server answers with its statement, and those the policy names
+  ask** (ADR 0044, decision 3; `internal/bootstrap/crosscloud`,
+  `internal/vault/failover`, `internal/vault/kms`). A server of a fleet
+  answers `POST /v1/crosscloud/statement` (`Custody.Statement`,
+  `Receiver.HandleStatementQuery`): to a custodian of the set in force or
+  to another server of the fleet, each no more often than once a second;
+  with the latest turn a genome key was assembled on it in, the generation
+  it holds whole and when it was sealed (`Restorer.HeldWhole`), and what
+  its machine has where the system says it; under the report of its TEE
+  and its sentinel's key. A question changes nothing on the server.
+  `failover.StatementAsk` asks for one the policy names, over
+  `kms.HTTPTransport.FetchStatement`, and takes a statement only when it
+  is the server's own to this question: of the server as the policy pins
+  it (`Policy.FleetVerifiers`), under the sentinel key the policy names
+  for it, with the asker's number. It returns the statement with when the
+  question was asked and how long the answer took, by the asker's clock.
+  In the package's tests a custodian and another server of the fleet are
+  answered; a key the policy does not name, another machine of the
+  server's image at its endpoint with the server's sentinel key in its
+  hands, an earlier statement given to a later question, and another
+  server's statement are not taken. No command asks or answers yet: the
+  daemons still refuse a fleet policy by name.
+- **A fleet server's line on a custodian's board** (ADR 0044, decision 4;
+  `internal/vault/failover`, `board.go`). `Policy.BoardLine` counts, for
+  one server, the filters and the score from the last statement of the
+  server the custodian verified and from what the custodian knows by
+  itself (`BoardOwn`): its clock, its own records of the generations, its
+  copy of the stop list, its log. A server that fails a filter has the
+  score 0, and the line names the filter and the fact: the primary of
+  the turn and a server whose sentinel reported a compromise first, then
+  the statement and its age, the copy, the machine, the place and the
+  stop list. The copy is held to the custodian's own record of the
+  generation the server names, and the time of sealing is that record's.
+  A server that passes is scored 1 to 100 by the rule's weights: how far
+  its copy is behind, how long its answer took against `fresh_seconds`,
+  what its machine has above what is asked, and whether its processor is
+  the one the newest generation was sealed on. The line keeps what it
+  stood on, for the record of a decision made by it.
+- **A custodian's board of the fleet** (ADR 0044, decision 4;
+  `internal/vault/failover`, `board_keep.go`). `Board` keeps, for every
+  fleet server, the last statement of the server its custodian verified,
+  and asks each at a pace of its own: `Tend` asks whoever is due — a
+  third of `fresh_seconds` apart unless told otherwise —, waits for
+  nobody, and gives a question up after `fresh_seconds`; `Ask` asks one
+  server now. `View` counts the board as it stands: the turn and its
+  primary by the custodian's own log, the generations by its own copy of
+  that primary's outbox — read by the one rule a keeper reads its chain
+  by —, the stop list as it reads now, and a compromise report by the
+  decisions on its log, taken or declined. A statement that verified
+  stays through a question that brought none, and once it is too old the
+  board says what the last question came to. No program keeps a board
+  yet.
+- **A custodian's board as it is given** (ADR 0044, decision 4;
+  `internal/vault/failover`, `board_document.go`). `BoardQuery` is one
+  custodian's question for another's board: a number of its own, under
+  its signing key (`SignBoardQuery`, `ParseBoardQuery`). `SignedBoard`
+  answers that question and no other, under the signing key of the
+  custodian whose board it is (`SignBoard`, `ParseBoard`): every fleet
+  server's score, the filter a server did not pass, the turn and its
+  primary — and nothing of why. A question is taken only from a
+  custodian of the policy; a board, only under the policy, of the
+  policy's fleet server by server, from the custodian asked and in
+  answer to the question asked. Nothing asks for a board or gives one
+  yet.
+- **The custodians' boards, given and ranked** (ADR 0044, decision 4;
+  `internal/vault/failover`, `board_order.go`). A `Board` that is given
+  a way to the other custodians (`BoardConfig.Boards`; over HTTP,
+  `HTTPCarrier.Board` to `BoardPath`, `/v1/custody/board`) asks each of
+  them for its board at the pace it asks the servers at, and gives its
+  own to the custodians of its policy (`Give`, `ServeBoard`), each no
+  more often than once a second: 403 for a question that is not taken,
+  429 for one asked too soon, 503 when it has no board to give now.
+  `Order` ranks the servers that pass the custodian's own filters, and
+  no others, by the median of their scores on the boards that count —
+  its own, and each other custodian's board of the same turn and
+  primary whose question is no older than `fresh_seconds` —: the lower
+  of the two middle scores where the boards are even in number, ties to
+  the lower index. The order keeps every board's score of each server,
+  and why a board did not count. No program asks for a board or serves
+  one yet.
+- **The fleet's rule says how long a custodian waits for a server's
+  answer at a trigger** (ADR 0044, decision 5; `fleet.rule.answer_seconds`
+  in a v5 policy, `acpctl failover issue --fleet-answer`). Five seconds
+  when the policy does not say, and no longer than `fresh_seconds`: a
+  server that has not answered by then is not chosen on that trigger.
+  `failover verify` prints it with the rule. A policy that does not say
+  it is written as it was.
+- **A fleet server's statement says what it assembles and what it gave
+  up** (ADR 0044, decisions 3 and 5; `internal/genome/sentinel`,
+  `statement.go`). `Statement.Assembling` names, for each genome key and
+  turn of the ring the server holds a share of, the custodians whose
+  shares those are and whether the key was assembled from them;
+  `Statement.GaveUp`, the shares it gave up at their custodians' asking:
+  whose, of which turn, under which decision. A custodian's question may
+  carry `GiveUp` — its own share of a turn, released under a decision of
+  its — under the question's signature; a fleet server's question may
+  not. A statement or a question that says neither is written as it was.
+- **A fleet server says what it holds of shares, and gives a share up at
+  its custodian's asking** (ADR 0044, decisions 3 and 5;
+  `internal/bootstrap/crosscloud`, `internal/vault/failover`). The
+  server's statement names, by turn and key, the custodians whose shares
+  it holds and whether a key was assembled from them. A custodian's
+  question that asks its share to be given up (`StatementAsk.GiveUp`)
+  has the server erase the share that custodian released to it under
+  that decision — only one it has assembled no key with, whatever other
+  custodians released to it —, mark the decision for as long as a share
+  may be kept, and take no
+  share under it while the mark stands, also one that was still on its
+  way. The statement to that custodian says what was given up
+  (`AskedStatement.GaveUp`). Such a question has a pace of its own. No
+  program asks so yet.
+- **At a trigger a custodian chooses by its board** (ADR 0044, decision
+  5; `internal/vault/failover`, `board_choice.go`). `Board.Choose` takes
+  the custodian's order and asks every server of it for a statement now
+  — all at once, waiting no longer than `answer_seconds`; a server asked
+  within the second before is not asked again, and a question on its way
+  is waited for. It chooses among the servers whose statement is of now
+  and that pass the custodian's filters as they stand then: the one that
+  already holds another custodian's share of this turn, the lowest index
+  of two, and otherwise the first in the order. What chooses for an
+  executor (`Config.Chooser`; a custodian's board does) gives the choice
+  with what it stood on, and `FAILOVER_DECIDED` keeps it
+  (`chosen`): the order with every board's score, each server's line and
+  whose shares of the turn it holds, the newest generation, the other
+  custodians' boards, the server and the rule it was chosen by. A
+  trigger on which no server could be chosen is declined with the same
+  record. No program is given a board yet.
+- **A custodian's decision moves within its turn on the first server's
+  statement, and on nothing else** (ADR 0044, decision 5, "a share
+  released twice"; `internal/vault/failover`, `ring_moves.go`). Beside
+  the carrying out of its decision a custodian watches whether the turn
+  comes together on another server (`Board.Elsewhere`): one of its order
+  lower in index than the one its decision went to, that answers now,
+  passes its filters and holds another custodian's share of the turn.
+  The carrying out waits for no server but its own. When the custodian
+  sees such a server it asks its own to give its share up
+  (`Board.GiveUp`); on that server's statement that it did, the decision
+  is closed with the statement as it came
+  (`FAILOVER_NOT_COMPLETED.gave_up`) and taken anew on the same trigger
+  to the other server (`FAILOVER_DECIDED.moved_from`, with what the
+  choice stood on). Without the statement the decision stays where it
+  went, and why is in the custodian's log once. The rule is held where
+  the ring is read from the custodian's log: a log on which a decision of
+  a turn was taken while another of that turn bound the custodian still —
+  closed before its life ran out, with a share released under it, on no
+  statement of its server under that server's sentinel key — is read by
+  neither the gate of the custodian's releases nor its executor. A
+  custodian that a closed decision binds so (`Progress.Bound`) declines
+  an alarm, on its record, until that life has run out. No program is
+  given a board yet.
+- **The alarm a move was made on reaches the custodian that follows**
+  (ADR 0044, decision 6; `internal/genome/sentinel`,
+  `internal/vault/failover`). A custodian's word in the turn after a
+  move names, beside the generation restored, the alarm the move was
+  made on (`cause`: the kind of the trigger, the sentinel it came from,
+  the SHA-256 of that sentinel's record) — by its own decision, or by
+  the words it followed. A custodian that released nothing keeps what
+  each word named in its record of the continuation
+  (`CHAIN_CONTINUED.followed_by[].cause`), and its board names a server
+  whose sentinel reported a compromise by such a word as it does by a
+  decision of its own: one word is enough. A word that names no alarm
+  is written as before.
+- **A copy of an outbox takes a bundle under the record that names it**
+  (ADR 0044, decision 7; `internal/genome/sentinel`, `copies.go`). What
+  one holder of a copy of an outbox gives another under a fleet is its
+  public files and its bundles (`IsCopyFile`), opened as they stand
+  (`OpenCopyFile`). A bundle is taken beside the outbox's files under a
+  name no reader of them looks at (`TakeBundle`), gone on with where a
+  taking stopped, and put under the bundle's name only when all of it
+  came and it is what the record describes — its SHA-256, its size, its
+  header (`BundlePart.Keep`); what came whole and is not that is
+  removed. Nothing takes a bundle so yet.
+- **The question for a file of a chain** (ADR 0044, decision 7;
+  `internal/genome/sentinel`, `copy_query.go`; `internal/vault/kms`).
+  `CopyQuery` asks one fleet server for one file of a chain it holds a
+  copy of — the chain by its sentinel and its turn, the file by its
+  name, a bundle from the byte its taking stopped at — under the key the
+  policy names for who asks; a custodian asks for no bundle.
+  `HTTPTransport.OpenCopy` sends it (`POST /v1/fleet/copy`) and gives
+  the answer to be read as it comes; a bundle's bytes go into the copy
+  from there (`BundlePart.ReadFrom`). A question to a fleet server, for
+  its statement or for a file, is held to who asks in one place. No
+  server answers the question yet.
+- **A fleet server gives the files of the copies it holds** (ADR 0044,
+  decision 7; `internal/bootstrap/crosscloud`, `copies.go`;
+  `internal/genome/sentinel`). With `Custody.Copies` a server of a fleet
+  answers the question for a file (`Receiver.OpenCopy`,
+  `POST /v1/fleet/copy`): to one its policy names, as its statement is
+  given, within `CopyQuestionLife` (two minutes) of the time the
+  question names; one file at a time to one asker, and no more than
+  `BundlesAtOnce` bundles at once (two by default). The chains it holds
+  are its host's to say (`CopiesConfig.Chain`). A file it does not hold
+  is answered 404 (`ErrNoSuchCopy`). The file gives itself from the byte
+  asked for (`sentinel.GivenFile`). No program gives copies yet.
+- **A holder takes what it lacks of the chains of a fleet** (ADR 0044,
+  decision 7; `internal/genome/copies`; `internal/vault/failover`,
+  `fleet_copies.go`). A `copies.Copier` passes over the chains its host
+  says — what a fleet server's sentinel sealed in a turn — and takes
+  what the copy lacks: the newest heartbeat of the chain's turn, its
+  compromise report, its records down to the chain's first generation,
+  the shares each names, and for a fleet server the bundles of the
+  generations a failover under the policy may restore, the newest
+  first, going on with a bundle from where a taking stopped, on another
+  server too. It asks the chain's own server first, then the others.
+  What it keeps is under the sentinel's key, of the chain's turn, and
+  reported on by the chip and the measurement the policy pins
+  (`Policy.CopyChain`, the one place a chain is built from the policy);
+  every other file by the digest a record names. What came and was not
+  kept, and what no server gave, is said. No program runs a copier yet.
+- **A board counts the compromise report its copies hold** (ADR 0044,
+  decisions 6 and 7; `internal/vault/failover`, `board_keep.go`). Beside
+  what its custodian's log names, a board reads the custodian's own copy
+  of the chain of every turn of the ring — its primary's — and of the
+  turn it is in: a compromise report there under that sentinel's key,
+  armed as the policy counts arming, reported on by the chip and the
+  measurement the policy pins, naming that turn under this policy, names
+  its server so (`FilterCompromised`). A report written after the genome
+  moved away counts too, whatever the move was made on; so does one a
+  custodian whose decision named no alarm finds in its copy.
+- **The sentinel says how many custodians' words it holds, and when it
+  last beat** (ADR 0045, decision 1; `internal/genome/sentinel`).
+  `WordsHeld` counts the words it took — held to their checks: after a
+  failover each names the generation restored, under a fleet the
+  sentinel's turn — and `LastHeartbeat` is when it last wrote a heartbeat,
+  which a heartbeat the chip would not vouch for does not move: the
+  sentinel as its custodians hear it. They are what the ring's hand reads.
+- **The ring's hand** (ADR 0045, decision 1; `internal/bootstrap/hand`).
+  It runs the server's sentinel and the operator's two command lines, the
+  one that trains and the one that answers: the model starts once the
+  sentinel holds the words of as many custodians as give a key back, and
+  stops when the sentinel stops, ends or is not heard for longer than the
+  policy's heartbeat timeout — each process asked first, with SIGTERM to
+  the group it leads, and killed with it after the grace. When the daemon
+  stops, or the sentinel is not heard, the model stops before the
+  sentinel, so that it watches until the model is down. A process that
+  fails is started again after a pause that doubles for each failure in a
+  row, up to sixty first pauses; one that ends with status 0 is not; what
+  a process leaves running when it ends is killed with it. Output goes on
+  line by line under the process's name, and each exit keeps its last
+  2 KiB.
+- **A fleet server says what it is, and a primary shows the words it went
+  on with** (ADR 0044, decision 3; `internal/genome/sentinel`,
+  `internal/bootstrap/crosscloud`, `internal/vault/failover`,
+  `internal/vault/kms`). A statement now says whether its server is the
+  primary of its turn, standing by, or halted; a primary carries as many of
+  the custodians' words its sentinel holds as give a key back, and says
+  the turn its sentinel went on in. Whoever asks — a custodian, another
+  fleet server — takes a server for the primary only when each word
+  verifies as its custodian's, under the key and chip the policy pins, to
+  that server's sentinel in that turn, each custodian once, all naming the
+  generation the move restored (none in turn 0). A statement is read
+  within a bound the policy's threshold sets (`StatementBytesFor`), in the
+  transport too; a primary that holds fewer words says nothing. This is
+  what a fleet server learns the ring's primary from (ADR 0045,
+  decision 6).
+- **A fleet server views its ring** (ADR 0044, decisions 3 and 7; ADR 0045,
+  decision 6; `internal/vault/failover`, `RingView`). The custodians' logs
+  say which turn the ring is in and which server is its primary; a fleet
+  server learns it from its policy — the server the ring starts on is the
+  primary of turn 0 —, from its own sentinel, and from what the other
+  servers of the fleet say of themselves, asked as itself under its
+  sentinel's key: a statement that says its server is the primary of a
+  turn, taken on the custodians' words it carries. A view goes to a later
+  turn, and in one turn to the server of the lower index, and never back;
+  a server standing by shows nothing, whatever turn its records keep. A
+  pass reports what each server said, and what was not taken. The
+  three-turn drill holds every server's view to each move.
+- **The TLS a daemon dials another with, in one place**
+  (`internal/shared/tlsclient`). A client certificate and its key, the CA
+  bundle the server's certificate is held to, the server's name, TLS 1.3:
+  sagvd builds on it, with the same messages; a fleet server will dial the
+  other servers of its fleet the same way.
+- **A fleet server's receiving side** (ADR 0044; `internal/bootstrap/fleet`,
+  `restorer.LastRingTurn`). It takes the move of the turn its view of the
+  ring shows — the custodians' shares of that turn, the key of the newest
+  generation it holds whole of that turn's primary's chain, restored from
+  its copy — into a directory of that turn's own, says of itself and gives
+  the copies it holds; when the view shows another turn, or another
+  primary, it takes that move instead and stops the restorer of the one
+  before. The latest turn a key was restored on it before a start it
+  reads from the signed receipts of every turn of its policy's serial:
+  under the next policy the ring begins again. The ring drills now run
+  their fleet servers on it.
+- **acp-bootstrap is a server of a fleet** (ADR 0044; `cmd/acp-bootstrap`,
+  `genome.ring`). Under a policy that names a fleet, `genome.ring` says
+  which of its servers this destination is: its index, the file of its
+  sentinel's seed, the directory its copies of the ring's chains are kept
+  in, and how it asks the other servers — the fleet's bearer token, its
+  client certificate and the CA their certificates are held to — and how
+  often. Before it serves it is held to the policy: the seed must give the
+  sentinel key the policy names for that index, and a report of its TEE,
+  on a nonce of its own, must verify under what the policy pins for that
+  server — the image, the chip or the provider, the floor under the
+  firmware. Then it views the ring, copies the chain of the turn its view
+  shows — from that turn's primary first, then from the others, never
+  from itself, with the bundles a failover may restore — and takes the
+  move of that turn, saying of itself, under its sentinel's key, to the
+  servers of the fleet that ask; the ring view, the copier and the
+  receiving side above run in it. A fleet server needs custody and a gate
+  that is required, and neither `genome.bundle_dir` nor
+  `genome.after_restore`; a policy of a fleet with a reserve of
+  custodians, a policy of a fleet with no `genome.ring`, and
+  `genome.ring` under a policy of one standby are refused by name, and a
+  fleet's sentinel keys are held to the crypto profile. `seal-keys` seals
+  the sentinel's seed, the client key and the token. A chain's directory
+  is named in one place (`copies.ChainName`). The ring's hand does not run
+  in it yet.
+- **A sentinel says the turn it went on in, and stands on the arming it is
+  given** (ADR 0044, decisions 1 and 3; `internal/genome/sentinel`). `Went`
+  is the turn of the ring the sentinel went on in — its first seal there,
+  under the words of as many custodians as give a key back, or the chain
+  it sealed there when started again — and those words as the custodians
+  said them, in the order of their places: what a fleet server shows when
+  it says it is the primary. Holding the words is not going on.
+  `Config.Arming` is the signed arming record a sentinel stands on in an
+  outbox it has not run in, in place of arming its tripwires on what it
+  finds: a fleet server's sentinel is armed once, before the policy names
+  its arming, and each turn of the ring has an outbox of its own; in
+  every one it stands on that record, its tripwires held to it, and what
+  changed since the arming fires at the first tick. A record of another
+  key, or other tripwires, is not stood on; in an outbox that holds
+  another record than the one given the sentinel does not start — the
+  policy names the one given, and a sentinel on another reports what the
+  custodians do not count —; `Arm` and `Rearm` make an arming and are
+  given none.
+- **A directory as the sentinel watches it, and a copy of one as a restore
+  extracts it** (ADR 0045, decision 1; `internal/contentdir`). `Source` is
+  a directory as a sentinel watches and seals it: acpctl's seal and
+  sentinel take it, and so does the ring's hand. `Copy` puts a tree in a
+  directory that is not there: the payload a seal of it captures,
+  streamed into the extraction a restore makes, confined by `safetar`;
+  the snapshot it returns names what was written, and its payload digest
+  is the one a bundle sealed of the tree carries.
+- **The latest restore of the ring whose gate passed** (ADR 0045,
+  decision 1; `internal/bootstrap/restorer`, `LatestRingRestore`). Of the
+  restores whose gate ran and passed, the one of the latest turn of the
+  ring of the policy's serial, as its signed receipt says it — the tree,
+  the generation, the digests of the bundle and of the payload: what the
+  ring's hand goes on from. A restore whose gate failed, or that no gate
+  looked at, is not.
+- **The ring's hand on a fleet server** (ADR 0045, decision 1; ADR 0044,
+  decision 3; `internal/bootstrap/fleet`, `Hand`). A fleet server follows
+  its latest restore whose gate passed: it puts the genome restored in
+  the model's directory — a copy held to the payload the receipt names,
+  the restored tree kept — and runs the sentinel of the next turn over
+  it, going on from the bundle the restore came from, and the operator's
+  commands once the sentinel holds the words of as many custodians as
+  give a key back; on the server the ring starts on, turn 0 over the
+  model as provisioned; started again, the turn it was in — the genome
+  not put again where its sentinel armed in that turn's outbox. A
+  turn's hand is tried once in a run of the server: one whose sentinel
+  ended, or could not be made, is not tried again, nor its genome copied
+  again; a later turn's move stops the hand before it; a turn the view
+  shows the ring went on past is not run. What the server says it is
+  comes from its hand: the primary of the turn its sentinel went on in,
+  with the words it holds, while the hand runs; halted once a hand it
+  tried is not running — its sentinel stopped, or could not be made —;
+  standing by before. The three-turn drill runs on the servers' hands:
+  every move made by the hand of the server the ring moves to, under the
+  custodians' words, its training sealing the turn's first generation;
+  a server started again in a turn, before its first generation there
+  and after it, goes on with that turn.
+- **The custodians' client in one place, and an arming that says whether
+  tripwires are its own** (`internal/genome/sentinel`).
+  `CustodianClient` is the client a sentinel asks its custodians with —
+  TLS 1.3, their certificates held to a CA bundle or the system's roots,
+  no redirect followed —: acpctl's sentinel asks with it, and so does the
+  ring's hand. `Arming.Fits` says whether tripwires are the ones an
+  arming was armed with, as a start holds them to it, adopting nothing.
+- **acp-bootstrap runs the ring's hand** (ADR 0045, decision 1;
+  `cmd/acp-bootstrap`, `genome.ring`). `genome.ring` names the model's
+  directory, the commands that train and answer, the grace a command is
+  given to stop, and the sentinel: its pace, the custodians' CA, its
+  tripwires and probes, and the arming record it stands on in every
+  turn's outbox. The sentinel of each turn is made under the policy —
+  the custodians of that turn, asked over TLS —, watches the model's
+  directory under the server's sentinel key and chip, and goes on from
+  the genome a move restored; the commands stop when it is not heard for
+  the policy's heartbeat timeout. What the server is armed with is held
+  when it starts: the record the policy names, of its sentinel's key, of
+  the tripwires configured. The view of the ring takes the server for
+  the primary of the turn it went on in.
+- **The word answers the heartbeat, names the turn's primary, and
+  carries the operator's stop list** (ADR 0045, decisions 2, 3 and 5;
+  `internal/genome/sentinel`, `internal/vault/failover`). A heartbeat in
+  a turn of a fleet's ring carries a number of its own, drawn at random
+  for it, and may say the serial of the operator's stop list its
+  sentinel holds and why it halted: under the list, the custodians not
+  heard, or the ring moved on. A custodian's word in a turn carries the
+  list as the custodian reads it — the operator's signed document,
+  whole —, the index of the turn's primary, and the number of the
+  newest heartbeat of that primary it holds; it is said anew for each
+  heartbeat, and not at all while the list cannot be read. One reader
+  of the list (`failover.StopList`) serves the keeper, the board and
+  the word. The schemas of the ring's word (v2) and heartbeat (v4) are
+  extended in place: neither is in a release yet.
+- **The sentinel of a ring halts under the operator's stop, goes on
+  under the lease, and ends when the ring moved on** (ADR 0045,
+  decisions 3 to 6; `internal/genome/sentinel`,
+  `internal/vault/failover`, `cmd/acp-bootstrap`). The sentinel holds
+  the stop list a custodian's answer carries to the key the policy is
+  signed with, keeps the highest serial in its outbox and refuses a
+  lower one; while the list stops everything or revokes its server's
+  measurement it seals the state once, settled from the halt, says
+  in its heartbeats that it is stopped under that serial, and seals
+  nothing more, until a later list lifts it. It goes on only while
+  as many custodians as give a key back answer, in words that name its
+  server the primary, a heartbeat it wrote within the rule's lease;
+  with fewer it halts, the custodians not heard, and goes on when such
+  words come again. Words of a later turn from as many custodians, or
+  the hand's word that another server went on, end its run, its last
+  heartbeat saying where the ring is. A heartbeat names a halt only
+  while the sentinel runs halted, and when the ring moved on from it;
+  its tripwires are armed again only after it ended. The policy gives
+  its ring's sentinel the operator's key, the lease and the server's
+  index; a custodian's keeper answers a primary's heartbeat before its
+  first generation.
+- **The hand stops the model while its sentinel is halted** (ADR
+  0045, decisions 3, 4 and 6; `internal/bootstrap/hand`,
+  `internal/bootstrap/fleet`). Under the operator's stop, or with its
+  custodians not heard, the model is asked to stop and killed after
+  the grace; when the sentinel goes on and holds the words, the model
+  starts again on the same server and in the same turn, each process
+  paused after a failure as at its first start. The hand's report says
+  each halt and its lift. A fleet server whose view shows the ring went
+  on elsewhere has its running hand's sentinel stand down; it says
+  `halted` while its sentinel is halted and `standing_by` after the
+  ring moved on from it, and its statement names the stop list its
+  sentinel holds.
+- **The custodians of a ring decide no move under the operator's stop**
+  (ADR 0045, decisions 3, 5 and 7; `internal/vault/failover`,
+  `internal/genome/sentinel`). While the stop list a custodian holds
+  stops everything, or revokes the measurement the record of the
+  turn's primary attests, a trigger is recorded once as not acted on,
+  with the list's serial, and decided anew after the lift; a decision
+  the stop comes in the middle of carrying out, before the restore is
+  confirmed, is closed as not completed with the serial, nothing more
+  is released under it, no restore is confirmed and the turn is not
+  spent; every closing of a ring's decision under the stop names the
+  serial, and a list that cannot be read stops the custodian at what
+  it was doing. A sentinel of a ring that halted by itself — its
+  custodians not heard, or the ring moved on — is silent
+  to the custodians: no grace, the silence counted from its last
+  heartbeat at work. The executor of a ring is made only with the
+  reader of the stop list.
+- **Under the operator's stop no word goes to the sentinel a move goes
+  to** (ADR 0045, decision 7; `internal/vault/failover`). While the stop
+  list is in force for the ring, the keeper of the turn after a restore
+  its custodian confirmed withdraws its word, and gives it again after
+  the lift; the executor closes the confirmed decision at once as not
+  completed with the stop's serial, and the turn is not spent. The
+  executor and the keeper hold the ring to one rule.
+- **A restore whose move did not go on is destroyed when its decision
+  ends** (ADR 0045, decision 7; `internal/bootstrap/fleet`,
+  `internal/bootstrap/restorer`, `internal/bootstrap/crosscloud`,
+  `internal/genome/receipt`). The receiver hands the end of the key's
+  decision with the delivery and the restorer keeps it beside the
+  restore; at that end a fleet server whose sentinel of the next turn
+  sealed nothing stops that turn's hand, destroys the turn's outbox, the
+  model's copy and the restored tree, and closes the restore: it is gone
+  on from no more, and the server stands by. The receipt package writes
+  the two records kept beside the restore, whole or not at all.
+- **The ring's sentinel and hand are held to the policy's lease at the
+  start** (ADR 0045, decisions 4 and 5; `cmd/acp-bootstrap`). A fleet
+  server does not start when its sentinel's pace would lose the lease,
+  or when the hand's grace would let the model answer past the heartbeat
+  timeout; a grace not configured is what the window between the lease
+  and the timeout leaves, thirty seconds at the most.
+- **A primary lost under the operator's stop is moved after the lift**
+  (ADR 0045, decisions 3 and 7; `internal/vault/failover`,
+  `internal/genome/sentinel`). A sentinel halted under the stop list
+  speaks on, and its custodians count its silence as a working
+  sentinel's; they stand down for the stopped grace only before the
+  operator's stop of the sentinel's process.
+- **The ring's drills on the servers' hands** (ADR 0045, decisions 3 to
+  7; `internal/vault/failover`). The operator's stop halts the ring, and
+  its lift lets the same sentinel go on in the turn; a primary lost
+  under the stop is moved after the lift; a primary cut off from its
+  custodians halts before they move; and an attacker's word with an
+  uninformed custodian's keeps a primary only until the new primary's
+  statement comes.
+- **A custodian's board counts what the fleet holds whole** (ADR 0044,
+  decision 8; `internal/vault/failover`): the newest generation that
+  servers in two places or more hold whole, by statements the custodian
+  verified itself and held to its own records, the primary not counted.
+  A line of a board and this count hold a statement to one rule.
+- **Under a fleet a custodian destroys old shares** (ADR 0044, decision
+  8; `internal/vault/failover`): its keeper of the turn the ring is in
+  destroys a key the policy no longer keeps once servers in two places
+  hold a later generation whole by its own board's count, over the
+  chains of the turns before; nothing while a move of the turn is open
+  or the operator's stop is in force for the ring.
+- **A replacement the ring goes on with, modelled before it is built**
+  (ADR 0044, decision 9; `formal/README.md`, part nine): seven models in
+  a seventh family. The recorded run is now of 157 models and 1026
+  verdicts, the 150 before it with the same verdicts. The set of
+  custodians in force and its lineage outlive the turn: a custodian's
+  handshake with a fleet server carries its lineage, the copies carry the
+  one the primary's sentinel keeps, and the server that goes on deals to
+  the set it shows; with the lost machine and one custodian of the set in
+  force the attacker's, the next generation stays secret. The models
+  changed ADR 0044: a ring whose turns each dealt to the set the policy
+  names dealt the lost machine's place to the lost machine. Decision 9
+  states the two limits that remain: the window of ADR 0042, and two
+  machines of the set before the replacement against a server that holds
+  nothing past it.
+- **Under a fleet a reserve changes the set of custodians in force**
+  (ADR 0044, decision 9; `acp-bootstrap`, `internal/bootstrap/fleet`): a
+  policy of a fleet may name a reserve, and the receiver of every turn a
+  fleet server takes the move of follows the set in force — the lineage
+  its copy of the turn's primary's chain keeps, and the one a custodian
+  carries in its handshake, kept in that copy before the set it shows is
+  heard. The machine that was replaced is heard there no more.
+- **The copies of a chain carry the lineage its heartbeat names** (ADR
+  0044, decisions 7 and 9; `internal/genome/copies`,
+  `internal/genome/sentinel`): the lineage of the set of custodians a
+  sentinel deals to is one of the outbox's public files, bounded by what a
+  lineage may be, and a holder takes, with a chain's newest heartbeat, the
+  lineage that heartbeat names by its digest, and no other bytes under
+  its name. A fleet server whose copies reach past a replacement holds
+  the set it left in force.
+- **The sentinel of a turn deals to the set its server held at the move**
+  (ADR 0044, decision 9; `internal/bootstrap/fleet`): before the sentinel
+  of a turn that goes on from a restore is made, the lineage kept beside
+  the chain the move restored is held to the policy and put in the turn's
+  outbox, so the turn's first generation goes to the set in force; on a
+  lineage that does not hold no sentinel is made.
+- **A re-dealing names the turn each generation's chain is of** (ADR
+  0044, decision 2; `internal/vault/redeal`, `internal/vault/failover`):
+  under a fleet a chain is a sentinel's in a turn of the ring, and a
+  dealing, the records of a re-dealing and a keeper now name the turn
+  beside the sentinel. A custodian of the ring could deal nothing anew
+  before: the name it gave its chain was no sentinel's ID, which the
+  form of a dealing asks for. A dealing under a policy of one standby
+  is unchanged.
+- **A keeper of a turn above 0 holds where its chain begins** (ADR 0044,
+  decision 2; `internal/vault/failover`): by the record of the move
+  into its turn on its custodian's log, which names the first
+  generation the turn's sentinel sealed. The run of the key of that
+  generation now shows whole once the sentinel deals to a later key —
+  what the keeper of a turn after counts by, and what the key of a
+  share a re-dealing replaced goes by; before, it never did.
+- **Under a fleet a keeper tends a re-dealing, and the keeper of the
+  ring's turn destroys what it leaves** (ADR 0044, decisions 8 and 9;
+  `internal/vault/failover`): a keeper of a turn is given the place,
+  the machines of re-dealings, the lineage it was shown and the shares
+  a re-dealing made, and inherits no re-dealing of a policy before.
+  What a re-dealing has a custodian destroy — a share kept past the
+  count, the key of a share it replaced, the keys offered in it — the
+  keeper of the turn the ring is in destroys, over the chains of the
+  turns before, never while a decision of that turn is open or the
+  operator's stop is in force for the ring; the records name the
+  turn, and a share's the fleet's count.
+- **sagvd hosts a custodian of the ring** (ADR 0044, ADR 0045;
+  `cmd/sagvd`). Under a policy that names a fleet `sagvd failover` runs
+  a custodian of the ring — and a machine of its reserve once a
+  re-dealing brings it into the set — from turn to turn. It keeps its
+  own copies of the fleet's outboxes, by the ring its log has, in
+  `crosscloud.custody.keys_dir/fleet`; it keeps a board of the fleet and
+  gives it to the other custodians at `POST /v1/custody/board`; it tends
+  the keeper of the turn the ring is in, which counts by the board, with
+  the keepers of the turns before closed beside it. On a trigger it
+  decides, chooses the server by its board and releases under the
+  ring's gate; once the restore there is confirmed it gives that
+  server's sentinel its word for the turn after, waits for it with its
+  log closed, and records the move. A move the others carried out it
+  follows; a decision declined it decides anew once its board has asked
+  the fleet again. Under a fleet `-outbox`, `-standby-outbox`,
+  `-confirm-wait` and `-ask-standby-every` are refused.
+- **A ring of built programs moves three times in a row**
+  (`test/integration`): four fleet servers — acp-bootstrap in fleet
+  mode, each on a simulated chip of its own, with a model that trains —
+  and three custodians — sagvd failover under the policy that names the
+  fleet. The primary of each turn is destroyed, and the custodians move
+  the genome to a server their boards choose, which goes on under their
+  words; three times, each on the primary the move before made.
+- **The ring of built programs stands under the operator's stop in its
+  third move** (`test/integration`): while the restore on the server
+  chosen stands at its gate, the operator stops everything; every
+  custodian closes its decision under the stop, and nothing moves until
+  the lift, after which the trigger is decided anew and the move is done.
+- **A stranger at an address of the ring's list** (`test/integration`):
+  an acp-bootstrap on another chip refuses to start as a fleet server
+  the policy pins, and a fleet server's machine answering at another's
+  address has no place on any custodian's board; the move goes to a
+  server where the policy has it.
+- **A primary of the ring cut off from its custodians stops by itself**
+  (`test/integration`): with the custodians and the primary behind relays
+  the test cuts, the primary's sentinel, its lease not renewed, halts;
+  every custodian decides after it, and the move goes to a server their
+  boards choose once they are heard again.
+- **A custodian of the ring replaced by the reserve mid-ring**
+  (`test/integration`): a custodian lost in turn 0 is replaced by the
+  machine of the reserve in its place, the sentinel of the turn deals to
+  the new set, and the next move takes its key from that set's shares.
+- **The shares of a move of the ring split and come together**
+  (`test/integration`): with one share on each of two servers, the
+  custodian whose share went to the server higher in index has it given
+  up there and takes its decision anew to the lower; the key comes
+  together on that one server.
+- **A server of a fleet prints what its entry in the policy pins** (ADR
+  0044, decision 1; `acp-bootstrap identity -fleet`): from the server's
+  own configuration, the form `acpctl failover issue --fleet-server
+  identity=` reads — its TEE and measurement, the attestation key of a
+  simulated TEE, its sentinel's key under `-signature-suite` — and the
+  CHIP_ID its reports name (`chip_id_hex`: gcp-sev-snp, gcp-sev-snp-vtpm,
+  azure-sev-snp) or, on EC2, the provider whose VLEK signs them
+  (`csp_id`). Every family a fleet admits is printed so, where `acpctl
+  sentinel identity` runs gcp-sev-snp and simulated, and no command
+  printed the chip a fleet entry pins. `acpctl sentinel identity` prints
+  the chip too, and `--fleet-server` holds `chip=` and `csp=` to what the
+  identity names. The ring's built servers are pinned by what they print.
+- **The ring of built programs runs as it runs on machines**
+  (`test/integration`): every custodian and machine of the reserve
+  answers its word over TLS under its own deployment's CA, held to the
+  bundle of those CAs by the others (`peer_ca`) and by every server's
+  sentinel (`genome.ring.sentinel.custodian_ca`); each server's sentinel
+  stands on the arming the policy names (`arming=`,
+  `genome.ring.sentinel.arming`).
+- **A copy behind is left out; the stop before an alarm**
+  (`test/integration`): a server whose copy of the primary's chain fell
+  behind by more than the rule's lag is left out by every custodian's
+  board, and each decision says so; under the operator's stop the
+  primary's sentinel halts and the hand stops the model, at the lift both
+  go on in the same turn with nothing moved, and a primary lost under the
+  stop is moved from only after the lift.
+- **A kit for the ring, its dry run, and its run on machines** (ADR 0044,
+  ADR 0045; `scripts/hardware-test/fleet-ring`). A fleet of five servers —
+  the ring starts on the first — and three custodians, and eight modes,
+  each a scenario the integration tests also run on the built programs:
+  `ring` (three moves in a row, nobody acting between; before each the
+  candidate the boards would choose first is made worse — its copy falls
+  behind, or on machines its machine's memory is held — and every
+  custodian leaves it out, saying why;
+  the operator's stop in the middle of the third, and its lift), `stale`,
+  `split`, `stranger`, `stop`, `cut`, `lift` and `replace`. The kit
+  carries no copy and no word: it makes the machines, signs the policy and
+  the stop lists, destroys, holds, takes from and cuts off a machine as a
+  mode says, and reads the public records each machine leaves; `check.sh`
+  holds the record to them. The policy is the one a run on machines signs
+  — every server at the identity it printed of itself and the arming it
+  was armed on, words over TLS, the rule by default. `dry-run.sh` runs a
+  mode on one workstation, with a simulated TEE. `run.sh` runs every mode
+  on machines of the clouds, each on its chip — every machine on Compute
+  Engine, or the stage's fleet and
+  custodians on Compute Engine, EC2 and Azure — with the same machine
+  scripts, modes and `check.sh`; every machine and rule it makes it
+  removes, on the record, and should the runner go down first each cloud
+  ends the run's machines by itself (`VG_MAX_RUN`).
+- **A person's console asks the fleet's custodians: a decision, proposed**
+  (ADR 0046, which amends ADR 0039). Under a fleet there is no one server
+  to ask. Each machine that keeps the fleet's keys answers a person's
+  console at a listener of its own, with what it knows signed under its
+  key; the console puts the answers together on that person's computer and
+  shows what as many custodians say as give a key back. The stop of
+  everything is one signature of the operator's there, brought to every
+  machine. The application has a window of its own beside the browser's
+  page.
+- **What a custodian tells a person's console, signed under its key**
+  (ADR 0046, decisions 2 and 3; `internal/vault/failover`,
+  `internal/shared/crypto`). `vault-genome/fleet-view/v1` answers one
+  question of one person's console, asked with a random number, and names
+  the policy, the machine and its place, and that person's key. It carries
+  the turn and its primary; the latest moves, eight at most, and the one
+  under way, with the time of each step by the custodian's log; every
+  server's line on the custodian's board, its score with the four parts it
+  is made of or the filter it did not pass; the last heartbeat the
+  custodian's watch counted, as the sentinel signed it, and since when it
+  counts the silence; until when a closed decision still binds the
+  custodian, which decides no move before (ADR 0044, decision 5); and the
+  stop list in force, as the operator signed it. Its reader holds each of
+  them to the policy (`ParseFleetView`, `RingSeen.Heard`,
+  `StopSeen.InForce`); a machine under another policy than the reader's
+  answers as that, under its key. The certificate of the
+  listener a console calls is issued by the machine itself, under the
+  signing key the policy names for it (`ConsoleCertificate`), and the
+  policy gives a console that issuer and no other (`Policy.ConsoleIssuer`).
+  No command gives a view yet.
+- **One door for the consoles' listeners** (ADR 0046, decision 1;
+  `cmd/sagvd`). What the daemon's console has of a listener — the
+  certificate it shows, the people list, the single-use codes, the roles,
+  and the record made before a person's change takes effect — is a part of
+  its own now, which another command can have behind its own port. An owner
+  may read the people list by itself (`GET /v1/console/people`). A
+  deployment's directory, its people and the passes it gave are what they
+  were.
+- **A custodian answers the consoles of the fleet's people** (ADR 0046,
+  decisions 1, 2, 3 and 6; `cmd/sagvd`). `crosscloud.custody.console`
+  (`listen_address`, `dir`) opens a listener of its own in `sagvd failover
+  custodian`, under a policy that names a fleet: on every custodian, and on
+  a machine of the reserve before it has a place. `POST /v1/console/fleet`
+  gives a person what the machine knows of the fleet. The ring is counted
+  for it once a second at most, beside the custodian's acts: while one of
+  them has the log, an older count is told for up to 15 seconds, with the
+  moment it was made, and after that the machine says that it cannot tell.
+  `PUT /v1/console/stop` takes the operator's next stop list. A stop is in
+  force first and on the record after, so that no act on the log keeps it
+  back; what is not recorded yet is kept beside, through a restart too. A
+  lift is on the record first. The operator is an owner with no invitation,
+  by the key that signs the policy and the list; a machine whose operator's
+  key is not Ed25519 does not start a console. Off by default.
+- **The pass of a fleet, and the fleet put together on a person's computer**
+  (ADR 0046, decisions 4 and 5; `internal/console`, `cmd/acpctl`). `acpctl
+  console fleet-pass` makes `vault-genome/fleet-pass/v1` from the signed
+  policy and the operator's public key: what a console needs to ask the
+  machines of the custody, each at its address and held to the key the
+  policy names for it. `FleetPass.Take` verifies what one machine answered:
+  its view, the primary's heartbeat, the stop list. `FleetPass.See` puts
+  the answers together: the turn, a move and each of its steps once as many
+  custodians say it as give a key back; the scores and the primary's
+  silence as the median of theirs; how long it is until the custodians move
+  the model, as each of them counts it: from the primary's last word, or,
+  after a stop in the middle of a move, to the end of the decision that
+  still binds them; "stopped" on the word of the primary's
+  sentinel, or when it is silent for longer than its lease could last and
+  the custodians hold the stop. Where they do not agree, or too few answer,
+  that is the state.
+- **The fleet on one screen, and the stop of everything** (ADR 0046,
+  decisions 4, 5 and 6; `cmd/vgconsole`). A person who opens the pass of a
+  fleet has one screen: the state in one word, every server with its score,
+  which of them the model is on and which is next, a move with the time of
+  each step, and, for whoever holds the operator's key, one button. The
+  stop is one list signed on that computer. It waits for nobody's answer,
+  and is brought to every machine of the custody, the reserve too, each on
+  a connection of its own; the screen says how many have it, and that the
+  model stands once its sentinel says so. A list the operator signed
+  elsewhere, or that reached only a machine that is silent now, is found
+  and signed over, so that nobody who did not know of a stop undoes it.
+  Every list signed there is kept in its own bytes, and brought as it was
+  signed after the program was started again. While the primary is silent
+  the screen counts down to the move, or says that no server is ready to
+  take the model.
+  Beside the page the operator has `vgconsole key`, `invite`, `people` and
+  `remove`. A pass opened while the program runs goes to the one that runs.
+- **On macOS the console has a window of its own** (ADR 0046, decision 7;
+  `deploy/console`). `make-macos-app.sh` makes `Vault Genome.app` for Apple
+  silicon and Intel in one: the page in the system's WebKit, and
+  `vgconsole` inside, which does all of the work. A double click on a pass
+  opens it there. When the window is gone the program leaves by itself, and
+  not while a stop signed there is on its way. The icon is drawn by a
+  program of the tree (`deploy/console/icon`), for macOS, Windows and
+  Linux.
+- **The kit's operator sits at the console** (ADR 0046;
+  `scripts/hardware-test/fleet-ring`). In every mode the operator now has
+  `vgconsole` on their own computer, with the pass of the run's fleet and
+  the operator's key, and presses Stop and Resume there; each custodian
+  answers it on a listener for people, open to that computer alone, and
+  has the list from nowhere else. `screen.py` asks the program once a
+  second for what its page draws and keeps it in the record
+  (`operator/screen.jsonl`), and `check.sh` holds that to what the machines
+  and the custodians' logs say: the server the model was on, every step of
+  each move at its time, the count down to each decision, why a candidate
+  made worse was not ready, and each press on every custodian's log. The
+  integration drill of a stop before an alarm and its lift presses at the
+  same program (`TestLiveRing_TheStopBeforeAnAlarmAndItsLift`).
+- **`acpctl failover issue --after` signs the next policy of a running
+  fleet** (`cmd/acpctl`; ADR 0044, decision 2). `--after` names the policy
+  before it, `--after-turn` the turn the ring is in, and `--fleet-primary`
+  the server it is on. The three go together and none has a default: the
+  operator reads the turn and the server in a custodian's report
+  (`ring.turn`, `ring.primary`), and every machine holds what was signed to
+  what it knows itself. `failover verify` says which ring a policy goes on
+  with, in which turn and on which server. Guide 07 says what a report's
+  `ring` holds.
+- **The next policy of a ring, tried on the built programs**
+  (`test/integration`; ADR 0044, decision 2). Four drills, each machine a
+  process of its own. The next policy, with another machine in the place of a
+  lost server, is brought while the ring runs, one machine after another, and
+  the change is left as it is after each of them for longer than an alarm
+  takes. It is brought to all of them under the operator's stop, in the other
+  order, and gives the servers other numbers. The primary is lost once two
+  custodians have the next policy, and its own server had not; and it is lost
+  as the change begins, when one custodian has it. Each time the ring goes on
+  with nobody's help, and what was sealed under the policy before is
+  restored.
+- **The ring's kit brings the operator's next policy** (`renew`;
+  `scripts/hardware-test/fleet-ring/`; ADR 0044, decision 2). A policy stands
+  for 30 days by default, so a fleet comes to its next one within a month of
+  its first, while the model works. The operator signs the policy of serial 2,
+  which goes on with the ring in turn 0, on server 1; each machine is started
+  again under it, one after another, in the order the decision gives; the
+  operator opens the new pass at the console that runs; and server 1 is
+  destroyed. `check.sh` holds the record to it: every machine went over before
+  the loss and no custodian decided anything meanwhile, server 1 sealed on in
+  one line of generations across the two policies, each custodian spent, by
+  the count, a key it took under the policy before, and the ring moved under
+  serial 2.
+- **The console is an application on Windows and Linux too** (ADR 0046,
+  decision 7; `deploy/console`). For Windows 10 and 11 an installer, one
+  file for x64 and Arm, that asks for no administrator; for Debian and
+  Ubuntu a package for each of two processors; for macOS a disk image now.
+  Each is a window on the engine the system has, WebView2, WebKitGTK or
+  WebKit, around the same `vgconsole`, which does all of the work: a double
+  click on a pass opens it there. A page that lost its program, could not be
+  loaded, or that the engine died under comes back by itself, and a pass
+  waits for it. A file is saved where the person says; on Windows and macOS,
+  which hide a file's kind at first, a name without one gets it. On Windows
+  the engine's lookups at SmartScreen and its crash dumps, which would go to
+  Microsoft, are off. The same tests watch the three from outside
+  (`window_test.go`, `window_page_test.go`).
+- **The console's applications are made on machines of their systems**
+  (`.github/workflows/apps.yml`): built, installed as a person installs
+  them, opened, watched and taken off, on every change as the gate's
+  nineteenth check and again at a release. The same packages are then tried
+  on other machines they are for: Windows on Arm, a later Ubuntu, an older
+  macOS, and at a release a Mac with Apple silicon. The release holds the
+  `vgconsole` inside each to the one it builds itself, and signs, lists and
+  attests the four packages as every other file. The `release-deploy` kit
+  checks them.
+
 ### Changed
 
 - **The rig's sentinel says what it did when a test fails**
@@ -42,7 +1081,6 @@ given release can still open.
   a buffer now, and a test that fails prints it once the sentinel has
   stopped, as the integration tests print each daemon's output. Tests
   only.
-
 - **The keeper's tests' rig waits for what the sentinel holds**
   (`internal/vault/failover`). The rig had the sentinel seal generation 0
   at once, and a sentinel deals a custodian's share to its escrow key in
@@ -56,7 +1094,6 @@ given release can still open.
   for every test that does not deal otherwise, and the rig waits for a
   word by the sentinel's heartbeat, not by the word's file, which the
   sentinel writes before it holds the word. Tests only.
-
 - **The integration test of the next policy waits for the state, not for
   the generation first sealed** (`test/integration`). A sentinel started
   under the operator's next policy may seal the same state anew for a
@@ -65,6 +1102,214 @@ given release can still open.
   that custodian could never hold. It waits for the state in one sharing
   now, and holds the sentinel to having said that it sealed anew. Tests
   only.
+- **What carries a failover out reads the two ends of its move in one
+  place** (`internal/vault/failover`, `ends.go`). A watcher, a keeper,
+  the reader of a chain and the executor each read the primary's sentinel
+  and the standby from the policy's own fields, and the standby's
+  sentinel was watched through a copy of the policy with the standby's
+  key written where the primary's stands. They read a sentinel as the
+  policy pins it — its key, its TEE, its arming — and a destination now,
+  both made from the policy in one place: the ends a policy that names a
+  fleet gives turn by turn (ADR 0044, decision 2) are to be the same two
+  values. No behaviour changed, and no test but the one that read the
+  copy.
+- **The keepers of one machine hold as one in `failover`, for the host
+  and the ring's rig alike** (`internal/vault/failover`, `keepers.go`;
+  `cmd/sagvd`). What a machine's keepers hold — of the chain it answers
+  with and of the chains it tends closed beside it — it holds once: a
+  round deals it, its opening names it, and a re-dealing asks a share
+  or the sentinel's record of whichever keeper has it. The host's
+  tending did that merging alone; it is `failover.Keepers` now, which
+  the tending gives its keepers by, and the ring's rig will run a
+  re-dealing over the keepers of two turns with. A machine with no
+  keeper holds nothing, and gives no share. Nothing the host does
+  changed. The tests moved with the merging, and the keepers of one
+  machine are tested as the machine has them: two of one chain, and
+  two of two turns of the ring, the later asked first and holding
+  nothing of the earlier.
+- **The ring's drill replaces a custodian in the middle of the ring**
+  (`internal/vault/failover`, tests). The ring's rig takes a reserve,
+  and the machines of a replacement under the ring hold by the keepers
+  of the turns their logs have, as one. In turn 1 a custodian is lost;
+  the first machine of the reserve, asked into its place, takes the
+  dealings of turn 0's generations at once, and that of turn 1's after
+  it has followed the ring's move — the record of that generation is
+  turn 1's chain's. The replacement stands with every generation of
+  both chains in force, and the sentinel of turn 1 seals the state anew
+  for the set in force and deals the next generation to it. Only tests
+  changed.
+- **The ring's drill moves on to turn 2 with the set the replacement
+  left** (`internal/vault/failover`, tests). The ring's fleet servers
+  hear the set in force as acp-bootstrap has them under a policy that
+  names a reserve. The sentinel of turn 1 is compromised; fleet server 3
+  assembles the key from the shares of custodian 1 and of the machine
+  that came in, in its place, as its receipt names them; custodian 2
+  follows; the sentinel of turn 2 deals to the set in force. Only tests
+  changed.
+- **A board follows the set in force** (ADR 0044, decision 9;
+  `internal/vault/failover`, `board_keep.go`, `board_order.go`,
+  `board_document.go`). A machine of the policy's reserve that a
+  re-dealing put in a place keeps its board there (`BoardConfig.Place`),
+  and a board reads the set in force as its machine's keeper holds it
+  (`BoardConfig.Set`, required under a policy that names a reserve): it
+  is given to and taken from the members of that set, a board taken from
+  a machine that holds its place no more is not counted, and the
+  documents of boards are verified by the member at the place they name.
+  A board asks under the key the policy names for its machine.
+- **A primary's words, a closing and a fleet server's set follow the set
+  in force** (ADR 0044, decision 9; `internal/vault/failover`,
+  `statement.go`, `ring.go`, `ring_moves.go`, `set.go`;
+  `cmd/acp-bootstrap`). The words in a primary's statement are held to
+  the machine in each place of the set in force as the asker reads it
+  (`StatementAsk.Set`, which a board now reads its set from): a machine
+  of the reserve that took a place gives its word there. The closing of a
+  decision is held to the statement said to the machine in its place in
+  the set in force then, which the log itself shows. A fleet server hears
+  the set by the lineage its copy of the turn's primary's chain keeps
+  (`Policy.HeardSet`) and holds a primary's words to it.
+- **The ring's drill of a replacement spends the re-dealing's keys by the
+  ring's count** (`internal/vault/failover`, tests). The ring's rig takes
+  the number of its fleet's servers, and the drill runs on four, so that
+  in turn 2 — the primary on server 3, the sentinel of server 2
+  compromised — servers in two places can hold its chain whole. Each
+  machine of the set counts the fleet on a board of its own, and its
+  keeper of turn 2, given the chains of the turns before as its host gives
+  them, destroys the shares of the generations the re-dealing dealt anew
+  once servers in two places hold the first generation of turn 2 whole,
+  spending the keys it offered for them; the keys that stay go once a
+  second generation of turn 2 is held whole. Each board holds the
+  primary's statement of turn 2 with the word of the machine that came
+  in. Only tests changed.
+- **A custodian's host looks for the move of the ring outside its log**
+  (`internal/vault/failover`). The words that let the server a move went
+  to go on are acts on the custodian's log, and the executor of the ring
+  waited for that server with the log open: a host that runs its keepers'
+  acts on the same log could not have given them. The first record of
+  the turn after is now looked for outside the log
+  (`Policy.FindRingContinuation`), and so is the move to follow
+  (`Policy.FindRingFollowing`); one look under the log records the move,
+  or closes a decision whose life ran out with the server not gone on
+  (`Executor.ContinueOnce`, `OpenDecision.Closes`). `Executor.Continue`
+  and the executor's following go through the same code. A board counts
+  nothing by a log it cannot read: its custodian's log is read with an
+  error (`BoardConfig.Events`), for no log is no turn, and an empty one
+  would be turn 0.
+- **`acpctl tee prefetch` fills an Azure confidential VM's VCEK cache**
+  (`cmd/acpctl`). On `azure-sev-snp` it takes the report the host's vTPM
+  holds and verifies it as the configured peer verifier would, pinned to
+  this host's own measurement and to the boot its vTPM measured
+  (ADR 0037), with AMD reachable: the VCEK of this chip at its TCB is
+  then in `tee.peer.vcek_cache_dir`. Before, prefetch covered Compute
+  Engine's families alone, and an operator who fills the certificate of
+  every chip a custodian verifies before arming (`07_failover.md`) had
+  no way to fill an Azure chip's but to run the daemon once.
+- **A package of the unit tests is given 45 minutes, and the longest
+  takes less** (`Makefile`, `.github/workflows/vault-gate.yml`). Under
+  the race detector `internal/vault/redeal/replace` and
+  `internal/vault/failover` took 1284 s and 1246 s of the 1500 s a
+  package had on a CI runner. Forty-one tests of the second, which carry
+  re-dealings through and spend their time on the processor, run at once
+  after the others: on four processors of one machine its 440 tests take
+  552 s, where they took 770 s one after another. `UNIT_TIMEOUT` is 45
+  minutes, under the 75 of the job that runs the tests.
+- **Decided anew: the operator's next policy goes on with the ring**
+  (ADR 0044, decision 2, and with it 4 to 9; ADR 0042, decisions 8 and
+  11; ADR 0045, decision 1; `formal/`). The ring was to begin again at turn
+  0 under the next policy, on a chain of its own from generation 0; the
+  entries of this release that say so say how it was until here. A policy
+  stands thirty days unless the operator says otherwise, so every fleet
+  comes to that day, and in it the loss of the primary lost the model to
+  the fleet: from the start of the second custodian under the new policy
+  until the first generation sealed under it was held and whole on other
+  servers. The next policy names the ring it goes on with now, and the turn
+  that ring is in. A turn's number is used once in a ring's life, and a
+  turn has one chain under every policy it stands under: nothing is sealed,
+  dealt or copied anew for a signature. The machines go over one after
+  another while the model works, a question for a file of a copy calls them
+  by their keys, which no policy changes (decision 7), and in the order the
+  decision gives the ring can move by itself at every moment of the change.
+  Part nine of the formal models has the later turn and the next policy so,
+  in nine models where there were six: the set is 160 models and 1035
+  verdicts.
+- **A custodian's report names the ring as it names the rest** (`sagvd
+  failover -report`, `internal/vault/failover`). `ring` had the names of the
+  code — `Turn`, `Primary`, `Moves` — where every other name of the report
+  is in small letters. It has `turn`, `primary` and `moves`, and a move its
+  `turn`, `from`, `to`, `decision_id`, `continued` and `cause`. The
+  fleet-ring kit reads them so.
+- **A running fleet is changed by a signature** (`internal/genome/sentinel`,
+  `internal/genome/copies`, `internal/vault/failover`, `internal/bootstrap`,
+  `internal/console`, `cmd/sagvd`, `cmd/acp-bootstrap`; ADR 0044, decision
+  2). `fleet.goes_on` in a policy names the policy its ring began under, by
+  serial and digest, and the turn the policy takes the ring up in. The
+  primary's sentinel goes on in the outbox it has: the next generation, its
+  parent the last, the heartbeats numbered on. Where the outbox holds no
+  generation of that turn it does not start. A custodian holds the policy to
+  its own log before anything else. One that begins a ring where the log has
+  one, has it in a turn it has left, or on another server than the turn's,
+  is refused, and the refusal says what to sign in its place. A custodian
+  releases what was sealed under the policy before, and a decision left open
+  under that one binds it until the decision's life is over (`open_until` in
+  `FAILOVER_DECIDED`). A server runs the turn over the model it has, and
+  closes a restore that a move under the policy before left open. The chains
+  of the turns before are tended closed, from the custodian's own copy; a
+  machine of the reserve that comes in takes them from the dealers, and what
+  a replacement made under the policy before is inherited. While the machines
+  go over one after another, those under the next policy take the primary's
+  heartbeats and generations from its server under the policy before: a
+  question for a file of a copy (`sentinel.CopyQuery`) names the server and
+  who asks by their keys, and no policy and no number. The screen counts
+  the turns on, and shows a last move once there is one under the policy. A
+  custodian's report says in which turn the policy took the ring up
+  (`since`).
+- **`vgconsole check` asks the fleet too** (`cmd/vgconsole`,
+  `internal/console`; ADR 0046, decision 7). With the pass of a fleet and of
+  no server it asked nobody, printed nothing and exited 0. Now it asks every
+  machine that keeps the fleet's keys, all of them at the same time, and
+  prints what the page draws; it exits 0 only when each proved itself and the
+  custodians agree on where the model is. With no pass at all it fails. The
+  view names the `turn` beside the `primary`: the operator signs the fleet's
+  next policy with both (`acpctl failover issue --after-turn`,
+  `--fleet-primary`). A check keeps, signs and brings no stop list, which is
+  the open page's to do.
+- **What stands in the way of a copy or a question is in the log, once**
+  (`internal/shared/trouble`, `internal/genome/copies`,
+  `internal/vault/failover`, `internal/vault/kms`,
+  `internal/bootstrap/crosscloud`). A fleet server that could not reach the
+  others said so at debug only, and one that could not keep a file of a
+  copy — its disk full, or read-only — said so at every pass, every two
+  seconds. Each is now said at the level the daemons run at, with its
+  reason, when it begins and when it has become something else; and that it
+  is over is said once. Where a reason reads otherwise at every try, three
+  lines are said at once and then one a minute. A custodian's lines on a
+  server or a custodian that gives it nothing have the whole reason: they
+  were cut to the room a word has for one, 256 bytes, which the address took,
+  said twice. The board keeps how such a reason begins and how it ends. Three
+  lines that came without end under a fleet are bounded too: why no key is
+  destroyed yet, whose reason has how old a server's statement is, and a
+  refused question for a copy, a statement or a holding keep to the same
+  three and then one a minute; and a custodian's own word is a line for what
+  is new in it, not for every heartbeat it answers.
+- **A fleet's policy outlives no certificate of its machines**
+  (`internal/vault/failover`, `cmd/acp-bootstrap`, `cmd/sagvd`; ADR 0044,
+  decision 2). A machine reads its certificates as it starts, and under a
+  policy it may run to that policy's end. On the day one ends every other
+  machine turns this one away, and machines made ready on one day have
+  certificates that end on one day: the words reach nobody, the lease runs
+  out, and the model stands with no move left to decide. A fleet server and a
+  custodian of a ring now refuse to start under a policy that stands longer
+  than a certificate they present, or an authority's beside it in the file,
+  and name the certificate and both days.
+- **The live tests are given 70 minutes, and the CI job that runs the
+  tests 90** (`Makefile`, `.github/workflows/vault-gate.yml`). With
+  seventeen scenarios of a ring the package takes 1920 s on an Apple M4
+  Pro, past half of the 60 minutes it had.
+- **The ring's record holds each custodian's audit log itself**, with the
+  public key it verifies under (`scripts/hardware-test/fleet-ring`), and
+  `check.sh` replays it by `tools/auditor`, which has nothing of the product
+  in it: its events, their count and its tip are held to what the machine
+  read. The record had the events as `acpctl` listed them, and the word of
+  the run that the log was whole.
 
 ### Fixed
 
@@ -78,7 +1323,6 @@ given release can still open.
   its usage, wrote the reference of the old ones. The rules now ask the
   Go tool every time; it compiles nothing again that did not change. A
   fresh checkout — CI, a release — has no `bin/` and was never affected.
-
 - **A job is counted before it is seen completed.** `sagvd` completed a
   job in its queue and moved the job's counters after it
   (`sagvd_jobs_completed_total`, `sagvd_release_decisions_total`,
@@ -89,7 +1333,6 @@ given release can still open.
   a test that failed under load, `TestDaemon_ValidationRefusesWhatTheGatePassed`;
   a test now holds the queue at the moment a job is completed and finds
   the counters moved and the job still running.
-
 - **The Azure deployment reads the guest's serial log as bytes**
   (`deploy/azure/deploy.sh`, `deploy/azure/make-template.sh`,
   `deploy/azure/azuredeploy.json`). `az vm boot-diagnostics get-boot-log`
@@ -101,7 +1344,6 @@ given release can still open.
   fetches the log by the address `get-boot-log-uris` gives and decodes it
   with what does not decode replaced; the command the template's outputs
   give a person reads it the same way.
-
 - **C63 has its anchor** (`VERIFIABLE-CLAIMS.md`). The custodians' record
   on hardware was the one claim with no `<a id>` above its heading, and the
   seven links to it — from the README, `docs/STATUS.md`, `KNOWN_ISSUES.md`,
@@ -109,6 +1351,445 @@ given release can still open.
   register at its top. A test of the tree holds every claim to its anchor
   now, and every link into the register to a place it has
   (`test/doctrine/claims_test.go`).
+- **The Azure runbooks name the boot PCRs as the daemons take them**
+  (`docs/operator/runbooks`, `docs/operator/08_upgrading.md`, ADR 0022,
+  ADR 0037). For an image that runs IMA they told an operator who
+  configures a host by hand to write `sha256:0-9,11-14` as
+  `tee.vtpm_quote_pcrs` and `tee.vtpm_seal_pcrs`; a selection is a list of
+  single PCRs, as tpm2-tools take it, and every daemon refuses a range.
+  They give the value `acpctl provision` writes,
+  `sha256:0,1,2,3,4,5,6,7,8,9,11,12,13,14`. The fleet-ring kit had taken
+  the short form from them, and its first run in three clouds ended at the
+  Azure server's configuration; what the kit writes for every family of
+  chip now goes through the programs' own tests.
+- **A custodian of the ring renews its word beside its work**
+  (`internal/vault/failover`, `internal/genome/sharekeys`, `cmd/sagvd`).
+  Under a fleet the primary goes on only while its custodians' words
+  answer its newest heartbeats, and a word was said by a pass of the
+  custodian's keeper alone, at its end, on the custodian's log: the
+  lease stood in line for whatever the custodian did there and in the
+  re-dealings of its set, whose keys each go to the chip and its vTPM
+  and back. In the run that replaced custodian 3 on machines and passed,
+  a custodian gave no new word for 9.9 s; the sentinel had halted when
+  every custodian's word paused for 10.8 to 12.3 s. What a pass finds
+  the word to say now stands until the next one, and a renewal beside
+  the passes gives it again for each newer heartbeat, the operator's
+  stop list read anew: it takes no log, no key and nothing of the
+  re-dealings. It vouches for no longer than the policy holds a silent
+  custodian there, a word taken back is not renewed, and a custodian
+  that has left its tending — as it does before it decides on a failover
+  — renews none. While an act holds the log, the custodian copies the
+  chains the log last had it copy: the heartbeats go on coming.
+- **The cross-cloud keys are unsealed once, where a command starts**
+  (`cmd/sagvd`). Every act on a custodian's audit log — each record of
+  its keeper, of its hearing and of its re-dealings, and each reading on
+  after a failover put something there — opened the cross-cloud
+  materials anew, and each opening unsealed two keys: the audit-signing
+  seed and the transport's client key. The custodians of the run that
+  replaced custodian 3 sealed them to their chip and their vTPM; what
+  read their logs beside the acts found a log held longer than a second,
+  again and again, a custodian's word to the sentinel came up to 77 s
+  apart against a lease of 20 s, and the ring moved three times off live
+  servers. As ADR 0023 has a daemon's keys — in memory while it runs,
+  unsealed at start, zeroed on exit — `sagvd failover` now unseals both
+  where it starts and holds them with the authority's keys: every act
+  opens the log with them and unseals nothing, the standby and the
+  fleet are asked by the one transport, and the audit key is zeroed when
+  the command ends. A key that does not open is known at the start. The
+  commands of one act, `sagvd crosscloud restore` and `sagvd crosscloud
+  confirm`, unseal theirs for that act and zero them after it.
+- **A log that cannot be read is not read as an empty one**
+  (`internal/audit/chain`, `internal/vault/failover`, `cmd/sagvd`). The
+  persistent audit chain answered a store it could not read with no
+  events (`Events`), and with an index out of range (`EventAt`), and its
+  readers took that for what the log holds: on such a log a failover
+  policy read as one that had carried out no failover, an operator's stop
+  list as no older than the newest the log had applied, the progress of a
+  ring as none, and the console as having put no stop list in force — the
+  serial under which it refuses an older one. A closed store is such a
+  log. Both now answer with the store's error, and so does the executor's
+  `Config.Events`; every reader in the product takes it for the error it
+  is, and decides nothing on a log it did not read. A fault of a share is
+  recorded even when the log does not say whether it is on it: twice at
+  worst, and never not at all.
+- **A server holds an idle connection longer than the machines that ask
+  it** (`internal/shared/idle`; `cmd/sagvd`, `cmd/acp-bootstrap`,
+  `cmd/vgconsole`, `internal/genome/sentinel`,
+  `internal/observability/health`, `internal/shared/awskms`,
+  `internal/shared/tee`). The custodians' server named no time for a
+  connection that carries nothing, and net/http held one for the server's
+  ReadTimeout, 10 s; on servers the custodians asked each other every
+  10 s, on a client that held a connection for 90 s. A question written
+  on a connection as the other's server let go of it ended in EOF, and
+  net/http does not send a POST again once it was written: in the run
+  that replaced custodian 3, five questions of the custodians ended so,
+  and a statement of a release posted to a fleet server, which held an
+  idle connection for 60 s, on a client that held one with no limit.
+  Every server of the product now holds an idle connection for
+  `idle.Server`, 2 min; every transport it makes holds one for
+  `idle.Asker`, 30 s, or none; net/http's own transport holds one for
+  90 s. The doctrine tests hold every server and every transport of the
+  product to it.
+- **A custodian's word keeps its pace while a round of a re-dealing
+  waits** (`cmd/sagvd`, `internal/vault/failover`; ADR 0042, decision 8;
+  ADR 0045, decision 2). A custodian took its rounds after a pass of its
+  keeper, and its next pass once the rounds were over; a round waits for
+  a member as long as the policy's time for an answer, a sixth of the
+  time after which a silent custodian is held lost. Under a fleet the
+  word a pass makes answers the newest heartbeat of the turn's sentinel:
+  on servers, while custodian 3 was replaced and a member of the
+  re-dealing answered slowly, the custodians that stayed gave no new word
+  for a minute, the sentinel of the turn halted, not heard, and the ring
+  moved. While a round waits for the others — and while a custodian waits
+  for the lineage of its set, for the others' word on one it holds lost,
+  for the copies of the chains its dealers keep — the keeper's passes now
+  go on, a poll apart, in the same goroutine (`failover.Meanwhile`): what
+  a round reads of the keeper it still reads when no pass does. A test of
+  the ring replaces a custodian while the machine of the reserve is held
+  still, the time for an answer longer than the lease; as first built its
+  sentinel halted.
+- **A release the operator's stop comes at closes a move of the ring**
+  (`internal/vault/failover`; ADR 0045, decision 7). A stop that came
+  between a custodian's look at the list and its release had the release
+  refused, and the refusal was taken for final: the custodian's run
+  ended. Under a fleet the decision is now closed as one the stop came
+  in the middle of, and the turn is still to be moved.
+- **The keeper a custodian's failover holds by reads the log**
+  (`cmd/sagvd`). It was made with no log to read, and under a fleet a
+  keeper holds its turn to the log when it is made: an empty log is turn
+  0, and a decision of a custodian of the ring in turn 1 ended its run.
+  It reads the log through the failover's handle, and writes nothing
+  there.
+- **A holder keeps each chain, and its heartbeat, on runs of their own**
+  (`internal/genome/copies`, `internal/bootstrap/crosscloud`; ADR 0044,
+  decision 7). On the ring as built, with the primary of a turn
+  destroyed, a holder's questions for files of its chain waited out the
+  transport's timeout there, and the newest heartbeat of the sentinel the
+  move went to reached a custodian's copy too late for its lease: the
+  sentinel halted before it sealed the generation that does the move.
+  Each chain's heartbeat and its other files are now taken on runs of
+  their own, and a server gives one asker, of a chain, one file at a time
+  and the chain's heartbeat beside it.
+- **A copier makes the place of the copy it keeps**
+  (`internal/genome/copies`). A fleet server's copier wrote the files of
+  its copy of another server's chain into the directory its host named
+  for that chain, and nothing made that directory: as built, the server
+  would have kept no such copy. The ring's drills made it themselves. The
+  copier now makes it at its first pass over the chain, a directory of the
+  holder's alone; one it cannot make is said in the pass's report, and
+  nothing of the chain is asked.
+- **The hand's tests give a process that stops when asked the time to say
+  so** (`internal/bootstrap/hand`, tests). A grace of 300 ms between the
+  ask and the kill was less than a busy machine takes to run a process's
+  trap, and a commit's run read that as a process that did not say it
+  was asked. The rig's grace is three seconds, with its reason beside it;
+  no rule of a test changed.
+- **A custodian no longer comes to the standby again, in the last moments
+  of its decision, for what the standby let go at the end of its own
+  count** (`internal/vault/failover`). The standby holds a custodian's
+  share or refusal from its answer to the handshake for what the decision
+  had left when the custodian gave it, so its count ends before the
+  custodian's decision does, by the time between the two. A custodian
+  took a standby that held nothing of it in that gap for one started
+  again, and came again: a handshake, and a refusal or a share the
+  standby did not take, went on its record, and the close of its decision
+  named that come-again's failure instead of its refusal. The live suite
+  met it once in a full run
+  (`TestLiveCustody_ASpoiledShareIsNamedAndTheOthersRestore`: the look
+  fell 7 ms before the decision's end). A custodian now comes again — with
+  a share the standby lacks, a refusal it does not count, or to a standby
+  that names no key — only while the standby must still hold what it last
+  gave, by a bound it takes from its own clock (`heldUntil`: the release's
+  start, and what the decision had left at its end less the millisecond
+  the open time is counted down by); what the standby held comes with the
+  custodian's next decision. ADR 0042 says so. The tests widen the gap to
+  300 ms, and hold a refusal, a share and a standby that names no key to
+  it.
+- **A fault found at a failover is on a custodian's log once**
+  (`internal/vault/failover`, `keeper.go`). A share that does not open is
+  recorded by whichever finds it first, the custodian's keeper at a pass
+  or the custodian itself when it opens its envelope at a failover. The
+  second kind is recorded with its reason whole, and a keeper that came
+  after read that reason as another than the one a word carries: it
+  recorded the same fault a second time, and one started again after it
+  would have put a reason longer than a word takes into the custodian's
+  word. The keeper now reads a fault back with the reason as a word
+  carries it.
+- **A server is let in again after its time on another's list ran out**
+  (`cmd/sagvd`). For a move from the console the target lets the source in
+  for an hour. A console that ended before it took the source off the list
+  left its entry there, and the invitation of the next move was answered
+  with that entry, whose time was over: the source was told it was in, and
+  each of its requests was refused. A new invitation now takes the place of
+  an entry whose time has run out.
+- **An alarm a custodian declined is decided anew once it may be**
+  (`internal/vault/failover`, `cmd/sagvd`; ADR 0044, decision 5). Under a
+  fleet a custodian declines an alarm under the operator's stop, while a
+  decision closed early still binds it, and with no server to go to. It
+  then made its watch of the turn anew: it looked at nothing for a round
+  of its board, counted the primary's silence from the start, and only
+  then came to the alarm again. On machines in three clouds it decided 42 s
+  after the life of the closed decision had run out, with 17 records of
+  the one alarm declined on its log. The watch of a turn is one now, from
+  the custodian's coming into the turn to the end of it. An alarm is on
+  the record once for each thing it was declined for, and is decided anew
+  within a poll of the end of that: another stop list in force, the life of
+  the closed decision over, a server in the custodian's order again.
+- **A restore that ended with its decisions is done anew for the
+  decisions open then** (`internal/bootstrap/restorer`,
+  `internal/bootstrap/fleet`, `internal/vault/kms`,
+  `internal/vault/failover`, `cmd/sagvd`; ADR 0045, decision 7). The
+  custodians of a turn do not decide in one moment, and a server destroys
+  what it restored once the last of the decisions its key came under has
+  ended and it did not go on. A custodian that had decided anew shortly
+  before, on the same alarm, confirmed that restore under its new decision
+  and lost it moments later: it waited for a server with nothing left to go
+  on from until that decision had run out as well, 15 minutes by default;
+  and a key that came to the server in those moments was taken for the one
+  it had, and went with it. A server now tells of a restore only while the
+  decisions it came of live, and restores a key given under newer ones
+  anew, with a receipt of its own. A custodian that waits for its server to
+  go on asks it whether the restore it confirmed stands, and brings its
+  share again under the same decision when it does not.
+- **A move that comes to nothing on its server goes to another**
+  (`internal/vault/failover`, `internal/vault/kms`, `internal/bootstrap`,
+  `cmd/sagvd`, `cmd/acp-bootstrap`; ADR 0044, decisions 4 and 5; ADR 0045,
+  decision 7). Under a fleet a restore that failed on the server a turn
+  went to, a verdict of its gate below the one the policy releases on, or
+  a server that did not prove itself ended the custodian's program. A
+  server that took no share, or whose hand could not go on, was waited out
+  for the life of the decision and then chosen again, as the best by the
+  board, for as long as it stood so and with others ready beside it. A
+  custodian now leaves such a server: at once on what the server's TEE
+  signed, and one that takes no share after `fresh_seconds`. The server
+  lets go of a key whose restore failed and gives the shares up. The record
+  that closes the decision names what the move came to there
+  (`server_fault` in `FAILOVER_NOT_COMPLETED`), the turn is decided anew at
+  once, and that server is left out of the custodian's choice for as long
+  as a decision lives. No answer that nobody signed ends a custodian's run.
+  On the built programs, with one custodian of three gone, the two others
+  left a server whose gate could not run 0.27 s after they had decided for
+  it, and had decided for the next within 0.06 s.
+- **A server the operator withdraws in the middle of the move to it does
+  not go on** (`internal/vault/failover`; ADR 0045, decision 7). A stop
+  list that revoked the measurement of the server a move was going to, and
+  not the primary's, came to that server's sentinel in the words that let
+  it go on. It sealed one generation, then halted on the list: the ring was
+  in the next turn on a server that stood stopped, and the custodians
+  decide no move while such a list is in force. They now confirm no restore
+  on that server and give its sentinel no word, and the turn goes to
+  another.
+- **A turn of the ring begins with what was restored**
+  (`internal/genome/sentinel`; ADR 0044, decision 2). A move is done
+  by the first generation the new server's sentinel seals in its turn,
+  and the sentinel sealed nothing while the state was what the server
+  had restored. A model that trains ended its move with its first new
+  state, minutes after it was at work again; the server lost in
+  between, the custodians waited its decision out. A model that only
+  answers changes nothing: its move was never done, its server stopped
+  it and destroyed what it had restored when the decision's life ran
+  out, and the ring took it to the next server, and the next. The
+  sentinel now seals what was restored as the turn's first generation,
+  under a key of its own, as soon as its custodians hear it. One of
+  them whose word is missing then is waited for, a quarter of the lease
+  and no longer, so that its share goes to a key it holds.
+- **After a move the copies wait for no server that is gone**
+  (`internal/genome/copies`; ADR 0044, decision 7). A holder of a chain
+  of a later turn asked, at every pass, for the generation before the
+  chain's first: it did not know where the chain begins. No server has
+  that generation in that chain, every server was asked for it, and the
+  one the ring had just left did not answer: each pass waited for it, ten
+  seconds, before the shares and the bundles of what is new. So a
+  custodian recorded a move some ten seconds after the new server had
+  gone on, and every copy of its chain lagged as much, for as long as the
+  old server stayed gone. The custodians' words beside the shares say
+  where the chain begins, and nothing before it is asked for. The first
+  heartbeat of a new turn waited in the same way: the server that writes
+  it is now asked beside the others, not after them. And a holder whose
+  copy was behind when the primary was lost asked that server first for
+  every file: a server that gave no answer is now asked after the others,
+  until it answers again.
+- **A chip whose maker is slow to answer holds up no other**
+  (`internal/shared/tee`; ADR 0018). The verifier of AMD SEV-SNP reports
+  held its lock while it asked AMD for the certificate of a chip it did
+  not know, up to forty seconds, and the reports of every other chip
+  waited for that. A certificate is now asked for with no lock held, and
+  once, however many reports of that chip wait for it. And a verifier of
+  Intel TDX quotes with no `pcs_cache_dir` asked Intel for two documents
+  at every quote: it now keeps them in memory while they are current,
+  each still checked like a fresh one on every use.
+- **A machine that is gone holds up no other in a ring**
+  (`internal/genome/sentinel`, `internal/vault/failover`,
+  `cmd/acp-bootstrap`; ADR 0042, decision 4; ADR 0045, decision 5). The
+  primary's sentinel asked its custodians for their words one after
+  another, and waited ten seconds for one that did not answer. With two
+  of five gone a round was as long as the lease, and the primary stopped
+  the model, not heard, though three custodians were there and heard it.
+  Each custodian is now asked beside the others. A server's view of the
+  ring asked the other servers in a row too, and learned of a move ten
+  seconds late for each that was gone: it now looks at each beside the
+  others. The operator's stop is acted on as soon as a custodian's answer
+  brings it, not at the sentinel's next look at the model, and a fleet
+  server's sentinel asks every two seconds where `ask_every_seconds` says
+  nothing; it was five.
+- **The ring's kit says why a chip could not be read**
+  (`scripts/hardware-test/fleet-ring`). A run on machines ended with
+  "custodian-3's chip could not be read" and nothing else: neither the
+  package manager's last word nor the vTPM's was kept, and a host whose
+  chip is of a product the kit has no chain for ended the run in the same
+  way. Such a host is now given up and another asked for; any other
+  failure still ends the run, with its reason in `steps.txt`.
+- **A server whose disk hangs stops its model when its lease runs out**
+  (`internal/genome/sentinel`; ADR 0045, decisions 3 and 5). The hand
+  learned that the lease had run out from the sentinel's run, at that
+  run's next look at the model. Held up by a disk that did not answer, or
+  by a state that took long to seal, the run said nothing, and the model
+  answered until the heartbeat timeout and its own grace after it, when
+  the custodians already move it to another server. The hand now reads the
+  lease and the stop at each of its looks. The operator's stop is in force
+  at the sentinel when an answer brings it, and in its outbox after: it
+  used to wait for the disk, and a list that could not be written was not
+  taken.
+- **A server's model ends with the daemon that runs it**
+  (`internal/bootstrap/hand`; ADR 0045, decision 1). When the daemon of
+  a fleet's server was killed, crashed or stood still, nothing stopped
+  the processes of its model: the model answered on with no sentinel,
+  and after the heartbeat timeout the custodians moved it to another
+  server beside it. Each command of the model now runs under a guard, a
+  process of the daemon's own program between the two, which kills the
+  command and whatever it started once the daemon is gone, or has not
+  looked for half of the heartbeat timeout. On Linux a stop now also
+  reaches the processes that left the command's group, as the workers of
+  a training launcher do: they used to run on.
+- **Chips of several AMD product lines verify side by side**
+  (`internal/shared/tee`, `cmd/acpctl`; ADR 0024, amended). A cloud
+  gives a machine the host it has, and the machines of one fleet stand
+  on processors of more than one generation; `amd_cert_chain_path` held
+  the chain of one product line, so the reports of the others were
+  refused. It now holds one chain of each line that is accepted, which
+  `acpctl tee fetch-amd-chain --product milan,genoa` writes as one file,
+  and each chip is held to its own line's.
+- **A chip's certificate is held to its report** (`internal/shared/tee`;
+  ADR 0024, amended). The certificate a report is verified under was
+  held to AMD's root, and not to the chip, the firmware and the time: a
+  wrong or damaged file in `vcek_cache_dir` had every report of its chip
+  refused and was never asked for anew, and what AMD's service gave was
+  kept whatever the report it was asked for was worth. It must now be of
+  the chip and of the TCB the report names, in its validity, and is kept
+  once a report has verified under it.
+- **Turin, Turin Dense, Bergamo and Siena chips are asked for as AMD's
+  service has them** (`internal/shared/tee`). A Turin's certificate was
+  asked for with a Milan's identity and parameters, and the reports of a
+  Turin Dense, a Bergamo or a Siena were of no product line at all,
+  though their TCB floors were on record.
+- **An intermediate that AMD has revoked is refused**
+  (`internal/shared/tee`; ADR 0024, amended;
+  `docs/compliance/sev-snp-tcb-floors.md`). AMD revoked the first
+  intermediate of its Genoa line on 2022-10-31, and a chain through it
+  would have been accepted. The binary now carries what AMD's revocation
+  lists name, as it carries AMD's roots, and refuses such a chain with a
+  route to AMD or without.
+- **A check that cannot read what it checks fails** (`scripts/`). The
+  terminology, licence header and records checks printed PASS where the
+  list of files could not be made, the first and the last also where a
+  file could not be read, and the sign-off check for a range of commits
+  git does not know. Each now fails and says so.
+- **The commands' help says what a ring takes** (`acpctl`, `sagvd`,
+  `acp-bootstrap`, `acp-compute`, `vgconsole`). `sagvd failover` told of an
+  outbox that a custodian of a ring is not given, `acpctl` left out
+  `sentinel arm` and three more, `acp-bootstrap` three of its routes, and
+  `vgconsole` had no help. A daemon's command asked for its help no longer
+  ends as a failure on the log. `docs/reference/cli.md` is held to the
+  programs' own words by their tests, and has `acp-keygen` and `vgconsole`
+  too.
+- **A machine that came in destroys what it was dealt of the chains before**
+  (`internal/vault/failover`, `cmd/sagvd`; ADR 0042, decision 11). A machine
+  of the reserve that came into its place under a later policy than a
+  chain's is dealt shares of that chain's generations, and it counted none
+  of them: they stayed on it when the others destroyed theirs by the
+  policy's count. It destroys them by the same count now. v0.15.0 has the
+  fault, with one standby.
+- **A machine named in the reserve again waits to be asked in**
+  (`cmd/sagvd`). A replacement that came to nothing left the machine it had
+  asked in with that re-dealing. Named in the reserve again by the
+  operator's next policy, the machine took the place at its start, with
+  nobody asking it. A place in the set is of the policy it was given under
+  now. v0.15.0 has the fault.
+- **What a server sealed that was lost before its move was done goes by the
+  count** (`internal/vault/failover`; ADR 0044, decision 8). A server a move
+  went to can seal the turn's first generation, and be lost once the
+  custodians took their shares of it and before any of them has the move as
+  done. The turn goes to another server, and no keeper counted what the
+  first one had sealed: its shares stayed. The keeper of a turn counts the
+  chains of every turn up to its own now, by what the custodian's log says
+  of each generation.
+- **A server that reported a compromise stays out under every policy of the
+  ring** (`internal/vault/failover`; ADR 0044, decisions 4 and 6). It was
+  left out of the custodians' choice under the policy its report was made
+  under, and the next one, signed because its time had come, let it in
+  again. The report counts under every policy the ring goes round under now,
+  by the custodian's own log and by its own copies of the chains. It is of
+  the sentinel by its key: a server the operator trusts again is named with
+  a new one, and a new image, machine or arming alone takes no report back.
+- **A holder of copies waits for a server that is gone once**
+  (`internal/genome/copies`, `internal/bootstrap/crosscloud`,
+  `internal/vault/kms`, `cmd/sagvd`, `cmd/acp-bootstrap`; ADR 0044, decision
+  7). A holder's two runs over a chain could ask the new primary at one
+  moment, for the chain's compromise report and for the shares of a
+  generation, and the server refused the second. The holder took the refusal
+  for silence, put that server after the ones that were gone, and waited for
+  each of them for as long as a request may take, thirty seconds by default,
+  for one file after another. In a drill one custodian of three stood 41
+  seconds so after a move the other two had done, closed its decision as not
+  completed and raised a false alarm. A chain's heartbeat and compromise
+  report are counted apart from its other files now, and a refusal is an
+  answer. A server that has not begun to answer within the rule's lease is
+  waited for no longer, and for three times as long as it cost is asked for
+  nothing but the heartbeat of its own chain.
+- **A policy put back is refused from the first start under the next one**
+  (`cmd/sagvd`, `internal/vault/failover`). A host records its start under a
+  policy (`POLICY_IN_FORCE`), and refuses one of a lower serial from then on,
+  however quiet it was under it. The record was made at the first alarm, and
+  not at the start: a host that had met no alarm under the newer policy, and
+  taken no share, took the older file for its policy again. The one release
+  authority, a custodian, a machine of the reserve and a custodian of a ring
+  put it on their log as they start, once the policy is found to stand there.
+  v0.15.0 has the fault.
+- **The help of `genome seal`, `genome gate` and `provision` names every flag
+  they take** (`cmd/acpctl`). `genome seal -h` ended in `[...]` for five of
+  its flags, `--json` among them, which guide 06 has a person use, and `genome
+  gate -h` did not name `--timeout`. The help of `genome seal` also called the
+  bundle it writes v3: it writes v4 (ADR 0030). `provision -h` showed its
+  forms and no flags, and named `-h` as the place to find them; those of the
+  form for one host stand below it now. `test/doctrine` holds every command
+  that writes its own help to the flags it defines.
+- **A share does not come again to a server whose restore failed**
+  (`internal/vault/failover`; ADR 0044, decision 5). A custodian asked a server
+  first whether its restore is done, and then what it holds. Where the restore
+  failed between the two questions, the server held nothing any more, and the
+  custodian brought its share again, only to have it given up a moment later.
+  What the server says of itself is asked first now, and what its TEE signed
+  after it, before a share is brought.
+- **A custodian's log is not closed while somebody reads it** (`cmd/sagvd`).
+  A custodian's board, its copier and its console take its log beside a
+  failover through the handle the failover has it open by. When the failover
+  ended it closed the log, whoever was at it: a reader found it gone, and in
+  the moment between two instructions the program would have ended. The
+  handle is taken back before that, once nobody is at the log through it.
+  The race detector named it on GitHub's machines, where the branch was tried
+  before its pull request.
+- **A lost primary's last heartbeat reaches the custodians at once.**
+  (`internal/genome/copies`; ADR 0044, decision 7.) In one of the nine moves
+  the ring made on machines of three clouds the custodians decided 53 seconds
+  after the primary's last heartbeat; in the other eight the first of them
+  decided after 30 to 32, under a timeout of 30. The primary was lost with
+  questions on their way, and a holder asked the other servers for its
+  heartbeat only once its own question had run out: after up to the rule's
+  lease, 20 seconds. The last heartbeat went then from the server that had
+  heard it to another, and from that one to the custodians, who count the
+  silence from the last heartbeat that comes to them. The others are asked now
+  as soon as the answer is late by one pass, all of them, and the newest is
+  kept.
 
 ## [0.15.0] — 2026-11-29
 

@@ -48,8 +48,8 @@ type Choice struct {
 // trusted. When the policy pins the primary, the chosen record must also
 // carry the primary TEE's report, verified under primary.
 func Choose(outbox string, p Policy, t Trigger, escrowTag string, primary tee.Verifier) (Choice, string, error) {
-	pub, _ := p.Sentinel()
-	chain, rejected, err := sentinel.ReadChain(outbox, pub)
+	from := p.primarySentinel()
+	chain, rejected, err := sentinel.ReadChain(outbox, from.Key)
 	if err != nil {
 		return Choice{}, "", err
 	}
@@ -80,10 +80,10 @@ func Choose(outbox string, p Policy, t Trigger, escrowTag string, primary tee.Ve
 				Reason: fmt.Sprintf("sealed at %s, after the cutoff %s", rec.SealedAt.Format(time.RFC3339Nano), cutoff.Format(time.RFC3339Nano))})
 			continue
 		}
-		if p.PinsPrimary() {
+		if from.Pinned {
 			m, err := rec.Attested(primary)
-			if err == nil && !p.PrimaryAllows(m) {
-				err = fmt.Errorf("attested by %s measurement %x, which the policy does not pin as the primary", p.Primary.Kind, m)
+			if err == nil && !from.Allows(m) {
+				err = fmt.Errorf("attested by %s measurement %x, which the policy does not pin as the primary", from.Kind, m)
 			}
 			if err != nil {
 				c.SetAside = append(c.SetAside, sentinel.Rejected{File: sentinel.RecordName(rec.Generation), Reason: err.Error()})

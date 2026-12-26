@@ -277,7 +277,7 @@ func TestFailoverStopsWhenTheDecisionCannotBeRecorded(t *testing.T) {
 		"no decision id":    {func(c *Config) { c.IDs = failingIDs{} }, "id source down"},
 		"record refused":    {func(c *Config) { c.Audit = &refusingAudit{memAudit: d.audit, refuse: audit_event.KindFailoverDecided} }, "audit log refused the record"},
 	} {
-		cfg := Config{Policy: d.policy(), Outbox: d.outbox, Escrow: d.escrow, Coordinator: d.coord, Audit: d.audit, Events: d.audit.Events,
+		cfg := Config{Policy: d.policy(), Outbox: d.outbox, Escrow: d.escrow, Coordinator: d.coord, Audit: d.audit, Events: d.audit.read,
 			IDs: &seqIDs{}, Clock: shared_time.NewSystemClock(), Poll: 20 * time.Millisecond, ConfirmWait: time.Second}
 		tc.mutate(&cfg)
 		ex, err := New(cfg)
@@ -406,7 +406,7 @@ func TestFailoverFailsOnWhatFollowsTheRelease(t *testing.T) {
 		},
 		"release missing from the log": {
 			arrange: func(t *testing.T, d *drill, cfg *Config) (context.Context, *stuckReceipts) {
-				cfg.Events = func() []audit_event.AuditEvent { return nil }
+				cfg.Events = func() ([]audit_event.AuditEvent, error) { return nil, nil }
 				return context.Background(), nil
 			},
 			want: "no authorized release",
@@ -420,7 +420,7 @@ func TestFailoverFailsOnWhatFollowsTheRelease(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			d, tr := compromised(t)
-			cfg := Config{Policy: d.policy(), Outbox: d.outbox, Escrow: d.escrow, Coordinator: d.coord, Audit: d.audit, Events: d.audit.Events,
+			cfg := Config{Policy: d.policy(), Outbox: d.outbox, Escrow: d.escrow, Coordinator: d.coord, Audit: d.audit, Events: d.audit.read,
 				IDs: &seqIDs{}, Clock: shared_time.NewSystemClock(), Poll: 20 * time.Millisecond, ConfirmWait: 20 * time.Second}
 			ctx, stuck := tc.arrange(t, d, &cfg)
 			ex, err := New(cfg)

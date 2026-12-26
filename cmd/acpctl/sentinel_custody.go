@@ -5,8 +5,6 @@ package main
 
 import (
 	"bytes"
-	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"flag"
 	"fmt"
@@ -84,6 +82,11 @@ func (f *sentinelCustodyFlags) custody(key *crypto.SigningKey, attestorKind tee.
 	}
 	pol, err := failover.Parse(raw, operator, *f.operatorKID)
 	if err != nil {
+		return fail(fmt.Errorf("--policy: %w", err))
+	}
+	// A policy with a fleet is a ring's (ADR 0044). This sentinel deals to
+	// the custodians of a policy with one primary and one standby.
+	if err := pol.OneStandby(); err != nil {
 		return fail(fmt.Errorf("--policy: %w", err))
 	}
 	if pol.Custody == nil {
@@ -200,17 +203,16 @@ func (f *sentinelCustodyFlags) anchors() (func(tee.Provider) *tee.VerifierSpec, 
 // answer that sends the sentinel to another address is that answer, with
 // its status, and no request to the other address.
 func (f *sentinelCustodyFlags) client() (*http.Client, error) {
-	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13}, ResponseHeaderTimeout: 10 * time.Second}
+	var pemBytes []byte
 	if *f.ca != "" {
-		pemBytes, err := os.ReadFile(*f.ca)
-		if err != nil {
+		var err error
+		if pemBytes, err = os.ReadFile(*f.ca); err != nil {
 			return nil, fmt.Errorf("--custodian-ca: %w", err)
 		}
-		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(pemBytes) {
-			return nil, fmt.Errorf("--custodian-ca: %s holds no certificate", *f.ca)
-		}
-		transport.TLSClientConfig.RootCAs = pool
 	}
-	return &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, nil
+	client, err := sentinel.CustodianClient(pemBytes)
+	if err != nil {
+		return nil, fmt.Errorf("--custodian-ca %s: %w", *f.ca, err)
+	}
+	return client, nil
 }

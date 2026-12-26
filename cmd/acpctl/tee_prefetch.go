@@ -13,9 +13,11 @@ package main
 // — and keeps the answers in the cache directories its configuration
 // names (tee.peer.vcek_cache_dir, tee.peer.pcs_cache_dir), checking each
 // on use exactly like a fresh one. prefetch fills those caches with what
-// this host's own evidence needs: it takes this host's report through
-// configfs-tsm and verifies it as the configured peer verifier would,
-// pinned to this host's own measurement, with the vendors reachable. The
+// this host's own evidence needs: it takes this host's report — through
+// configfs-tsm, or on an Azure confidential VM the one its vTPM holds —
+// and verifies it as the configured peer verifier would, pinned to this
+// host's own measurement (on Azure, and to the boot its vTPM measured),
+// with the vendors reachable. The
 // two daemons of one host (the Return Path kits' shape) then have what
 // they need for each other; a peer on another chip fills its own host's
 // caches the same way, and the operator copies the files — a cache is
@@ -37,13 +39,17 @@ import (
 )
 
 // teeConfigFile is the part of a daemon's configuration prefetch and
-// cache-status read: the host's own TEE and the peer verifier's caches.
-// sagvd, acp-compute and acp-bootstrap name these fields alike.
+// cache-status read: the host's own TEE — on Azure, the tools, the key and
+// the PCRs its vTPM is read with — and the peer verifier's caches. sagvd,
+// acp-compute and acp-bootstrap name these fields alike.
 type teeConfigFile struct {
 	TEE struct {
-		Provider     string `json:"provider"`
-		TSMReportDir string `json:"tsm_report_dir"`
-		Peer         struct {
+		Provider      string `json:"provider"`
+		TSMReportDir  string `json:"tsm_report_dir"`
+		TPM2ToolsDir  string `json:"tpm2_tools_dir"`
+		AKHandle      string `json:"ak_handle"`
+		VTPMQuotePCRs string `json:"vtpm_quote_pcrs"`
+		Peer          struct {
 			Provider              string   `json:"provider"`
 			AMDCertChainPath      string   `json:"amd_cert_chain_path"`
 			AMDKDSURL             string   `json:"amd_kds_url"`
@@ -125,6 +131,17 @@ func teePrefetchCmd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	spec.ExpectedMeasurement = producer.Measurement()
+	if own == tee.ProviderAzureSEVSNP {
+		// Azure's launch measurement is its paravisor and firmware, and
+		// says nothing of the OS: the verifier pins the boot too, this
+		// host's own as its vTPM measured it (ADR 0037).
+		_, digest, ok := tee.VTPMBootOf(producer)
+		if !ok {
+			fmt.Fprintln(stderr, "acpctl tee prefetch: this host's vTPM gave no boot to pin")
+			return 1
+		}
+		spec.AzureSEVSNP.AcceptablePCRDigests = [][]byte{digest}
+	}
 	nonce := make(tee.Nonce, 32)
 	if _, err := rand.Read(nonce); err != nil {
 		fmt.Fprintf(stderr, "acpctl tee prefetch: nonce: %v\n", err)
@@ -199,7 +216,7 @@ func prefetchSpec(cfg teeConfigFile, family tee.Provider) (tee.VerifierSpec, err
 	p := cfg.TEE.Peer
 	spec := tee.VerifierSpec{Provider: family}
 	switch family {
-	case tee.ProviderGCPSEVSNP:
+	case tee.ProviderGCPSEVSNP, tee.ProviderAzureSEVSNP:
 		if p.VCEKCacheDir == "" {
 			return spec, errors.New("tee.peer.vcek_cache_dir is not set: the verifier keeps no VCEK on disk, so there is nothing to fill")
 		}
@@ -208,16 +225,20 @@ func prefetchSpec(cfg teeConfigFile, family tee.Provider) (tee.VerifierSpec, err
 		}
 		chain, err := os.ReadFile(p.AMDCertChainPath)
 		if err != nil {
-			return spec, fmt.Errorf("read tee.peer.amd_cert_chain_path (%q): %w — `acpctl tee fetch-amd-chain --product <milan|genoa|turin> --out %s` writes it while a route to AMD KDS exists", p.AMDCertChainPath, err, p.AMDCertChainPath)
+			return spec, fmt.Errorf("read tee.peer.amd_cert_chain_path (%q): %w — `acpctl tee fetch-amd-chain --product milan,genoa --out %s` writes it, with the product lines its peer's chip may be of (milan, genoa, turin), while a route to AMD KDS exists", p.AMDCertChainPath, err, p.AMDCertChainPath)
 		}
-		spec.GCPSEV = tee.GCPSEVVerifierConfig{AMDRootPEM: chain, AMDKDSURL: p.AMDKDSURL, VCEKCacheDir: p.VCEKCacheDir, MinReportedTCB: p.MinReportedTCB}
+		if family == tee.ProviderGCPSEVSNP {
+			spec.GCPSEV = tee.GCPSEVVerifierConfig{AMDRootPEM: chain, AMDKDSURL: p.AMDKDSURL, VCEKCacheDir: p.VCEKCacheDir, MinReportedTCB: p.MinReportedTCB}
+		} else {
+			spec.AzureSEVSNP = tee.AzureSEVSNPVerifierConfig{AMDRootPEM: chain, AMDKDSURL: p.AMDKDSURL, VCEKCacheDir: p.VCEKCacheDir, MinReportedTCB: p.MinReportedTCB}
+		}
 	case tee.ProviderGCPTDX:
 		if p.PCSCacheDir == "" {
 			return spec, errors.New("tee.peer.pcs_cache_dir is not set: the verifier keeps no PCS document on disk, so there is nothing to fill")
 		}
 		spec.GCPTDX = tee.GCPTDXVerifierConfig{PCSURL: p.PCSURL, PCSCacheDir: p.PCSCacheDir, AcceptableTCBStatuses: p.AcceptableTCBStatuses}
 	default:
-		return spec, fmt.Errorf("prefetch covers gcp-sev-snp and gcp-tdx; for %s run the daemon once with the vendors reachable — any attestation fills its caches — then `acpctl tee cache-status`", family)
+		return spec, fmt.Errorf("prefetch covers gcp-sev-snp, azure-sev-snp and gcp-tdx; for %s run the daemon once with the vendors reachable — any attestation fills its caches — then `acpctl tee cache-status`", family)
 	}
 	return spec, nil
 }
@@ -230,6 +251,8 @@ func prefetchProducer(cfg teeConfigFile, family tee.Provider) (tee.Producer, err
 		return tee.NewGCPSEVProducer(tee.GCPSEVProducerConfig{TSMReportDir: cfg.TEE.TSMReportDir})
 	case tee.ProviderGCPTDX:
 		return tee.NewGCPTDXProducer(tee.GCPTDXProducerConfig{TSMReportDir: cfg.TEE.TSMReportDir})
+	case tee.ProviderAzureSEVSNP:
+		return tee.NewAzureSEVSNPProducer(tee.AzureSEVSNPProducerConfig{TPM2ToolsDir: cfg.TEE.TPM2ToolsDir, AKHandle: cfg.TEE.AKHandle, PCRs: cfg.TEE.VTPMQuotePCRs})
 	default:
 		return nil, fmt.Errorf("no producer for %s", family)
 	}

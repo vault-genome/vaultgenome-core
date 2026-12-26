@@ -714,7 +714,10 @@ var forbiddenWriteSelectors = map[string]struct{}{
 //     place. TestInvariant_07c_AuthorityLinksNoMaterialisation keeps it —
 //     and safetar — out of the sagvd authority and the acp-compute worker.
 //   - restore receipts (genome/receipt): public statements — digests,
-//     identifiers and TEE Evidence — that carry no genome material.
+//     identifiers and TEE Evidence — that carry no genome material; and,
+//     beside a restore at a server of a fleet, when the decision its key
+//     came under ends and, once the restore is closed, why (ADR 0045,
+//     decision 7): a key's identifier, times and a reason.
 //   - the sentinel's outbox (genome/sentinel, ADR 0012): escrow envelopes —
 //     a genome key encapsulated to the release authority, ciphertext to
 //     everyone else — or, under custody (ADR 0042), the shares of that key,

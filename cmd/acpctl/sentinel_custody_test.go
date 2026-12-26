@@ -27,6 +27,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
+	"github.com/vault-genome/vaultgenome-core/test/fleettest"
 )
 
 // wordCustodian is one custodian of a test policy: its signing key, its
@@ -311,6 +312,8 @@ func TestSentinel_WatchRefusesAPolicyItCannotDealBy(t *testing.T) {
 	anotherSentinel, _, _, _ := custodyPolicy(t, otherDir, otherPub, nil)
 	oneAuthorityDir := t.TempDir()
 	oneAuthority, oneAuthorityOperator, _, _ := custodyPolicy(t, oneAuthorityDir, pub, func(p *failover.Policy) { p.Custody = nil })
+	fleetDir := t.TempDir()
+	withFleet, withFleetOperator, _, _ := custodyPolicy(t, fleetDir, pub, func(p *failover.Policy) { fleettest.Of(t, p) })
 	pinnedDir := t.TempDir()
 	pinned, pinnedOperator, _, _ := custodyPolicy(t, pinnedDir, pub, func(p *failover.Policy) {
 		p.Primary = &failover.Primary{Kind: "simulated", Measurements: []string{hex.EncodeToString(bytes.Repeat([]byte{0x77}, 32))}, AttestorPublicKey: bytes.Repeat([]byte{0x01}, 32)}
@@ -378,6 +381,7 @@ func TestSentinel_WatchRefusesAPolicyItCannotDealBy(t *testing.T) {
 		"a policy of another signer":            {with("--policy", policyPath, "--operator-pub", operatorPub, "--operator-kid", "operator-2"), "this authority trusts operator key"},
 		"a policy under another key":            {with("--policy", policyPath, "--operator-pub", oneAuthorityOperator, "--operator-kid", "operator-1"), "signature does not verify"},
 		"a policy without custodians":           {with("--policy", oneAuthority, "--operator-pub", oneAuthorityOperator, "--operator-kid", "operator-1"), "names no custodians"},
+		"a policy with a fleet":                 {with("--policy", withFleet, "--operator-pub", withFleetOperator, "--operator-kid", "operator-1"), "names a fleet of 3 servers"},
 		"a policy for another sentinel":         {with("--policy", anotherSentinel, "--operator-pub", filepath.Join(otherDir, "operator.pem"), "--operator-kid", "operator-1"), "this sentinel's key is sentinel-"},
 		"a pinned primary and no TEE":           {with("--policy", pinned, "--operator-pub", pinnedOperator, "--operator-kid", "operator-1", "--insecure-simulated-custodians"), "this sentinel attests nothing"},
 		"a pinned primary and another TEE":      {with("--policy", pinned, "--operator-pub", pinnedOperator, "--operator-kid", "operator-1", "--insecure-simulated-custodians", "--tee", "simulated", "--tee-seed", teeSeed), "no record of this sentinel would count"},

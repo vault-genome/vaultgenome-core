@@ -32,6 +32,7 @@ import (
 // place three, or pins another measurement for the machine there, inherits
 // nothing.
 func TestCustodians_TheNextPolicyInheritsAReplacement(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 2)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
@@ -181,6 +182,7 @@ func TestCustodians_TheNextPolicyInheritsAReplacement(t *testing.T) {
 // names it in its own place (finding N7): custodian two releases its share
 // of generation 2 all the same.
 func TestCustodians_FailOverUnderTheNextPolicyAfterAReplacement(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 1)
 	x.lineages = lineagesAt(x.carrier)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
@@ -297,6 +299,7 @@ func TestCustodians_FailOverUnderTheNextPolicyAfterAReplacement(t *testing.T) {
 // the key from the two, restores the generation and gates it. Were the
 // record no word to them, the failover would wait on it for good.
 func TestCustodians_UnderANextPolicyThatPinsAnotherMeasurementTheNewestGenerationIsReleased(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 1)
 	x.lineages = lineagesAt(x.carrier)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)

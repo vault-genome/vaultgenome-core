@@ -156,6 +156,9 @@
 //   - last_success_unix               (gauge)
 //   - start_unix                      (gauge)
 //
+// A job's outcome is counted before the job is seen finished: whoever
+// reads a finished job (GET /v1/jobs/{id}) reads its counts.
+//
 // # Operational notes
 //
 // Graceful shutdown: SIGINT / SIGTERM flip health to 503, drain the

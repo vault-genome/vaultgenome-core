@@ -83,11 +83,11 @@ type GCPSEVVerifierConfig struct {
 	AMDKDSURL string
 
 	// AMDRootPEM is the ASK+ARK chain (PEM) the worker's VCEK must chain
-	// to — the operator's amd_cert_chain_path, as AMD KDS serves it. Its
-	// root must be one of the AMD roots this build pins (ARK-Milan,
-	// ARK-Genoa, ARK-Turin; amd_roots.go, ADR 0024): the file names the
-	// product line, the binary names the trust anchor. There is no
-	// configured override.
+	// to — the operator's amd_cert_chain_path, as AMD KDS serves it; one
+	// of each product line whose chips are accepted. Its root must be one
+	// of the AMD roots this build pins (ARK-Milan, ARK-Genoa, ARK-Turin;
+	// amd_roots.go, ADR 0024): the file names the product lines, the
+	// binary names the trust anchor. There is no configured override.
 	AMDRootPEM []byte
 
 	// AcceptableMeasurements lists every launch measurement the verifier
@@ -113,14 +113,16 @@ type GCPSEVVerifierConfig struct {
 	// report requested from any other level is refused. Default 0.
 	VMPL uint32
 
-	// VCEKCacheDir, when set, keeps every VCEK fetched from AMD KDS on
-	// disk (one DER file per CHIP_ID and TCB) and reads it back instead
-	// of asking KDS again — KDS rate-limits (HTTP 429) quickly, and a
-	// one-shot verifier such as `sagvd crosscloud-restore` would
-	// otherwise ask on every run. A cached certificate is checked
-	// against the pinned AMD chain on every use, exactly like a fresh
-	// one, so the cache is never trusted on its own. Operators may
-	// pre-fill it for verifiers that cannot reach KDS.
+	// Now is the clock a VCEK's validity is checked at; nil means time.Now.
+	Now func() time.Time
+
+	// VCEKCacheDir, when set, keeps the VCEKs that reports have verified
+	// under on disk (one DER file per CHIP_ID and TCB) and reads them back
+	// instead of asking AMD KDS again — KDS rate-limits (HTTP 429)
+	// quickly, and a one-shot verifier such as `sagvd crosscloud-restore`
+	// would otherwise ask on every run. A certificate read back is checked
+	// exactly like a fresh one, so the cache is never trusted on its own.
+	// Operators may pre-fill it for verifiers that cannot reach KDS.
 	VCEKCacheDir string
 
 	// AcceptableHostData, if non-empty, restricts which host
@@ -135,6 +137,7 @@ type GCPSEVProducer struct {
 	cfg         GCPSEVProducerConfig
 	measurement Measurement // launch MEASUREMENT (full 48-byte SHA-384)
 	policy      uint64      // guest POLICY, as the launch report carries it
+	chipID      [64]byte    // CHIP_ID, as the launch report names it (ChipOf)
 
 	mu  sync.Mutex
 	tsm tsmReporter // nil once closed
@@ -148,8 +151,7 @@ type GCPSEVVerifier struct {
 	minReportedTCB uint64
 	maxClockSkew   time.Duration
 
-	mu        sync.Mutex
-	vcekCache map[string][]byte // CHIP_ID+TCB → VCEK PEM
+	chips *chipCertificates
 }
 
 // GCPSEVSealer implements Sealer with a key the firmware derives for
@@ -208,6 +210,7 @@ func newGCPSEVProducer(cfg GCPSEVProducerConfig, tsm tsmReporter) (*GCPSEVProduc
 	// length (no truncation to 32 — ADR-0007).
 	p.measurement = append(Measurement(nil), report.Measurement[:]...)
 	p.policy = report.Policy
+	p.chipID = report.ChipID
 	return p, nil
 }
 
@@ -216,7 +219,7 @@ func NewGCPSEVVerifier(_ crypto.PublicKey, expected Measurement, cfg GCPSEVVerif
 	if len(cfg.AMDRootPEM) > 0 {
 		// A chain that will be refused at the first handshake is refused
 		// here, where the operator sees it at start.
-		if _, err := VerifyAMDCertChain(cfg.AMDRootPEM); err != nil {
+		if _, err := VerifyAMDCertChains(cfg.AMDRootPEM); err != nil {
 			return nil, shared_errors.Structural(shared_errors.CodeFieldValueInvalid, "gcp-sev-snp: AMDRootPEM", err)
 		}
 	}
@@ -236,7 +239,7 @@ func NewGCPSEVVerifier(_ crypto.PublicKey, expected Measurement, cfg GCPSEVVerif
 		acceptable:     acc,
 		minReportedTCB: cfg.MinReportedTCB,
 		maxClockSkew:   cfg.MaxClockSkew,
-		vcekCache:      map[string][]byte{},
+		chips:          &chipCertificates{chainPEM: cfg.AMDRootPEM, kdsURL: cfg.AMDKDSURL, now: cfg.Now, cache: vcekCache{dir: cfg.VCEKCacheDir}},
 	}, nil
 }
 
@@ -361,29 +364,12 @@ func (v *GCPSEVVerifier) verify(ev Evidence, nonce Nonce) (Measurement, *SEVSNPR
 		)
 	}
 
-	// Fetch + verify VCEK certificate chain (cached per CHIP_ID + TCB).
-	vcekPEM, err := v.fetchVCEK(report.ChipID, report.ReportedTCB)
-	if err != nil {
+	// The chip's certificate to AMD's root, and the ECDSA-P384 signature
+	// over the report (excluding the signature field) under it.
+	if err := v.chips.verify(report, fmt.Sprintf("%x-%d", report.ChipID, report.ReportedTCB)); err != nil {
 		return zero, nil, shared_errors.Integrity(
 			shared_errors.CodeSignatureInvalid,
-			"gcp-sev: fetch VCEK",
-			err,
-		)
-	}
-	if err := verifyAMDChain(vcekPEM, v.cfg.AMDRootPEM); err != nil {
-		return zero, nil, shared_errors.Integrity(
-			shared_errors.CodeSignatureInvalid,
-			"gcp-sev: AMD chain",
-			err,
-		)
-	}
-
-	// Verify ECDSA-P384 signature over the report (excluding the
-	// signature field).
-	if err := verifySEVReportSignature(report, vcekPEM); err != nil {
-		return zero, nil, shared_errors.Integrity(
-			shared_errors.CodeSignatureInvalid,
-			"gcp-sev: report signature",
+			"gcp-sev",
 			err,
 		)
 	}
@@ -532,37 +518,6 @@ func (v *GCPSEVVerifier) VerifyDetailed(ev Evidence, nonce Nonce) (Measurement, 
 	return m, &AttestationDetail{Provider: ProviderGCPSEVSNP, Product: d.Product, ChipIDHex: d.ChipIDHex, ReportedTCB: d.ReportedTCBRaw, SEVSNP: d}, nil
 }
 
-// fetchVCEK returns the VCEK certificate for a CHIP_ID + TCB: from memory,
-// then from VCEKCacheDir, then from AMD KDS (stored back to both). The
-// caller verifies whatever comes back against the pinned AMD chain.
-func (v *GCPSEVVerifier) fetchVCEK(chipID [64]byte, tcb uint64) ([]byte, error) {
-	key := fmt.Sprintf("%x-%d", chipID, tcb)
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if c, ok := v.vcekCache[key]; ok {
-		return c, nil
-	}
-	var file string
-	if v.cfg.VCEKCacheDir != "" {
-		file = filepath.Join(v.cfg.VCEKCacheDir, key+".der")
-		if c, err := os.ReadFile(file); err == nil && len(c) > 0 {
-			v.vcekCache[key] = c
-			return c, nil
-		}
-	}
-	cert, err := amdKDSGetVCEK(v.cfg.AMDKDSURL, chipID, tcb)
-	if err != nil {
-		return nil, err
-	}
-	v.vcekCache[key] = cert
-	if file != "" {
-		// Best effort: a cache that cannot be written only costs a
-		// KDS round trip next time.
-		_ = writeFileAtomic(file, cert)
-	}
-	return cert, nil
-}
-
 // writeFileAtomic writes data to path via a temporary file and rename,
 // so a concurrent reader never sees a partial certificate.
 func writeFileAtomic(path string, data []byte) error {
@@ -691,11 +646,6 @@ var sevSNPGuestReportWithData = func(tsm tsmReporter, reportData [64]byte, vmpl 
 
 var parseSEVSNPReport = func(_ []byte) (*sevSNPReport, error) {
 	return nil, errors.New("parseSEVSNPReport: not yet wired (Phase 2 — fixed-offset binary parse)")
-}
-
-// amdKDSGetVCEK GET https://kdsintf.amd.com/vcek/v1/Milan/<CHIP_ID>?...
-var amdKDSGetVCEK = func(_ string, _ [64]byte, _ uint64) ([]byte, error) {
-	return nil, errors.New("amdKDSGetVCEK: not yet wired (Phase 2 — net/http GET to AMD KDS)")
 }
 
 var verifyAMDChain = func(_ []byte, _ []byte) error {

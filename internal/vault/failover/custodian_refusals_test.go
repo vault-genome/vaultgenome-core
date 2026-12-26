@@ -459,6 +459,11 @@ func TestCustodians_HowARunEndsOtherwise(t *testing.T) {
 	if declined.Decision != DecisionDeclined || declined.PrimaryMeasurementHex == "" || declined.Generation != nil {
 		t.Fatalf("the decision on record %+v", declined)
 	}
+	// Under a policy that names one standby the record of a trigger
+	// declined names it, as every decision does: there is nowhere else.
+	if declined.StandbyEndpoint == "" || declined.StandbyKind == "" || declined.StandbyEndpoint != q.pol.Standby.Endpoint {
+		t.Fatalf("the standby in the record of the trigger declined: %q, %q", declined.StandbyKind, declined.StandbyEndpoint)
+	}
 
 	// Nothing to name the decision by, or a log that does not take it:
 	// nothing moves.
@@ -571,7 +576,7 @@ func TestCustodians_HowARunEndsOtherwise(t *testing.T) {
 	// A log that no longer shows this custodian's own release cannot hold
 	// a receipt to it: the run ends, and says why.
 	c3 := q.custodians[2]
-	ex, err = q.executorWith(3, func(c *Config) { c.Events = func() []audit_event.AuditEvent { return nil } })
+	ex, err = q.executorWith(3, func(c *Config) { c.Events = func() ([]audit_event.AuditEvent, error) { return nil, nil } })
 	must(t, err)
 	if rep, err = ex.Failover(ctx, trigger); err == nil || !strings.Contains(err.Error(), "records no authorized release of key "+`"`+chain[1].KeyID+`"`) {
 		t.Fatalf("a release that is not on the record: %+v, %v", rep, err)

@@ -27,7 +27,7 @@ package tee
 // primary key is deterministic for the hierarchy's seed, so the same
 // object loads after a reboot as long as the owner hierarchy is not
 // cleared. The PCR selection is the operator's: by default the fifteen
-// PCRs the azure-cgpu registry pin covers (sha256:0-14), so the escrow key
+// PCRs the azure-cgpu registry pin covers (0 to 14), so the escrow key
 // opens only on the boot the operator pinned.
 
 import (

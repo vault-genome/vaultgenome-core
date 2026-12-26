@@ -149,6 +149,14 @@ func TestStartedAgainTheSentinelAsksBeforeItSeals(t *testing.T) {
 	if got := len(r.chain()); got != 2 {
 		t.Fatalf("started again, the sentinel sealed before it had asked its custodians once: %d generations, want 2", got)
 	}
+	// Nor once it has asked some of them: a word said meanwhile may be of
+	// one it has still to ask.
+	again.askPlace(context.Background(), 1)
+	again.askPlace(context.Background(), 2)
+	r.tickFor(again, 6*time.Second)
+	if got := len(r.chain()); got != 2 {
+		t.Fatalf("started again, the sentinel sealed before it had asked custodian one: %d generations, want 2", got)
+	}
 	again.AskCustodians(context.Background())
 	r.tickFor(again, 6*time.Second)
 	chain := r.chain()

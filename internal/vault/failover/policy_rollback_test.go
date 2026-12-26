@@ -66,8 +66,9 @@ func TestAHostThatRanUnderANewerPolicyRefusesAnOlderOne(t *testing.T) {
 // log names that policy so, and a start under an older one is refused by
 // that record from then on — even when the host did nothing else under
 // the newer one, as a quiet host does for weeks (finding A6-8). A start
-// under the same policy again records nothing more. So for the one release
-// authority and for a custodian.
+// under the same policy again records nothing more; one under another policy
+// of the same serial does, for the log has each by its digest. So for the one
+// release authority and for a custodian.
 func TestAStartUnderAPolicyIsOnTheRecord(t *testing.T) {
 	_, op := operatorKey(t)
 	pPub, _ := operatorKey(t)
@@ -81,7 +82,7 @@ func TestAStartUnderAPolicyIsOnTheRecord(t *testing.T) {
 	must(t, err)
 	log := &memAudit{}
 	config := func(p Policy) Config {
-		return Config{Policy: p, Outbox: t.TempDir(), Escrow: key, Coordinator: &kms.Coordinator{}, Audit: log, Events: log.Events, IDs: &seqIDs{},
+		return Config{Policy: p, Outbox: t.TempDir(), Escrow: key, Coordinator: &kms.Coordinator{}, Audit: log, Events: log.read, IDs: &seqIDs{},
 			Clock: shared_time.NewSystemClock(), Poll: time.Millisecond, ConfirmWait: time.Second}
 	}
 	starts := func(kinds []audit_event.Kind) (n int) {
@@ -102,6 +103,15 @@ func TestAStartUnderAPolicyIsOnTheRecord(t *testing.T) {
 	}
 	if _, err := New(config(older)); err == nil || !strings.Contains(err.Error(), "policy serial 7 is older than serial 9 already applied in the audit log (audit event") {
 		t.Fatalf("the one authority started again under serial 7: %v", err)
+	}
+	p.Reason = "signed anew under the serial of another"
+	other, err := Sign(p, op)
+	must(t, err)
+	if _, err := New(config(other)); err != nil {
+		t.Fatalf("the one authority under another policy of serial 9: %v", err)
+	}
+	if got := log.kinds(); len(got) != 2 || starts(got) != 2 {
+		t.Fatalf("a start under each of two policies of one serial: %v", got)
 	}
 
 	q := newQuorum(t)

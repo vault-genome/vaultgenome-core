@@ -5,6 +5,7 @@ package tee
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
@@ -71,6 +72,94 @@ func (s VerifierSpec) Pinned(measurements []Measurement) (VerifierSpec, error) {
 		s.AWSSEVSNP.SEV.AcceptableMeasurements = pins
 	case ProviderAzureSEVSNP:
 		s.AzureSEVSNP.AcceptableMeasurements = pins
+	}
+	return s, nil
+}
+
+// MachinePin is what a policy pins of one machine beside the measurements
+// its report may attest (VerifierSpec.PinnedTo): the chip, where the
+// family's report names it; the providers whose key may sign the report,
+// where it names none; and the firmware the report must be at or above.
+type MachinePin struct {
+	// ChipID is the chip the report must name (CHIP_ID).
+	ChipID *[64]byte
+	// CSPIDs are the providers whose key may sign the report, as a VLEK's
+	// CSP_ID extension spells them.
+	CSPIDs []string
+	// TCBFloor is held beside the verifier's own floor — its entry's, or the
+	// bulletins' —, and never in its place.
+	TCBFloor *SEVTCBFloor
+}
+
+// PinnedTo is s held to measurements (Pinned) and to one machine. A family
+// whose report names its chip is held to that chip: an image is not a
+// machine, and another machine that runs the same image attests the same
+// measurement. The family whose report names no chip — EC2's, signed by the
+// provider's key — is held to the providers named. The pin narrows what s
+// accepts and widens nothing: a chip or a provider s's own entry does not
+// accept is refused here, and the firmware floor stands beside the entry's.
+// s itself is left as it was.
+func (s VerifierSpec) PinnedTo(measurements []Measurement, pin MachinePin) (VerifierSpec, error) {
+	s, err := s.Pinned(measurements)
+	if err != nil {
+		return VerifierSpec{}, err
+	}
+	refuse := func(msg string) (VerifierSpec, error) {
+		return VerifierSpec{}, shared_errors.Structural(shared_errors.CodeFieldValueInvalid, "tee: "+msg, nil)
+	}
+	var pol *SEVSNPPolicy
+	switch s.Provider {
+	case ProviderGCPSEVSNP:
+		pol = &s.GCPSEV.SEVSNP
+	case ProviderGCPSEVSNPVTPM:
+		pol = &s.GCPSEVVTPM.SEV.SEVSNP
+	case ProviderAWSSEVSNP:
+		pol = &s.AWSSEVSNP.SEV.SEVSNP
+	case ProviderAzureSEVSNP:
+		pol = &s.AzureSEVSNP.SEVSNP
+	}
+	if byProvider := s.Provider == ProviderAWSSEVSNP; byProvider {
+		switch {
+		case pin.ChipID != nil:
+			return refuse(fmt.Sprintf("a %s report names no chip: the machine is pinned by the providers whose key may sign it, and by no chip", s.Provider))
+		case len(pin.CSPIDs) == 0:
+			return refuse(fmt.Sprintf("a %s machine is pinned by the providers whose key may sign its report: none was named", s.Provider))
+		}
+		var named []string
+		for _, id := range pin.CSPIDs {
+			id = strings.TrimSpace(id)
+			if id == "" {
+				return refuse(fmt.Sprintf("a %s machine is pinned to a provider with no name", s.Provider))
+			}
+			if own := s.AWSSEVSNP.CSPIDs; len(own) == 0 || slices.Contains(own, id) {
+				named = append(named, id)
+			}
+		}
+		if len(named) == 0 {
+			return refuse(fmt.Sprintf("a %s machine is pinned to providers this verifier's own entry does not accept", s.Provider))
+		}
+		s.AWSSEVSNP.CSPIDs = named
+	} else {
+		switch {
+		case pin.ChipID == nil:
+			return refuse(fmt.Sprintf("a %s machine is pinned by its chip (CHIP_ID): none was named", s.Provider))
+		case len(pin.CSPIDs) != 0:
+			return refuse(fmt.Sprintf("a %s report is signed by its chip's own key: there is no provider to pin", s.Provider))
+		case len(pol.ChipIDs) > 0 && !slices.Contains(pol.ChipIDs, *pin.ChipID):
+			return refuse(fmt.Sprintf("a %s machine is pinned to a chip this verifier's own entry does not accept", s.Provider))
+		}
+		pol.ChipIDs = [][64]byte{*pin.ChipID}
+	}
+	if pin.TCBFloor != nil {
+		floor := *pin.TCBFloor
+		if floor == (SEVTCBFloor{}) {
+			return refuse(fmt.Sprintf("a %s machine is pinned to a firmware floor that names no component", s.Provider))
+		}
+		if was := pol.AlsoAbove; was != nil {
+			floor = SEVTCBFloor{FMC: max(floor.FMC, was.FMC), BootLoader: max(floor.BootLoader, was.BootLoader), TEE: max(floor.TEE, was.TEE),
+				SNP: max(floor.SNP, was.SNP), Microcode: max(floor.Microcode, was.Microcode)}
+		}
+		pol.AlsoAbove = &floor
 	}
 	return s, nil
 }

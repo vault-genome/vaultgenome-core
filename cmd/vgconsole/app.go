@@ -30,12 +30,14 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/console"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/idle"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
-// App is this person's console: their key and the servers they may reach.
+// App is this person's console: their key, the servers they may reach, and the
+// fleet they watch.
 type App struct {
 	dir  string
 	seed []byte
@@ -44,6 +46,10 @@ type App struct {
 
 	mu      sync.Mutex
 	servers map[string]*server
+	// fleet is the fleet this person watches, and attending says that its
+	// machines are asked (attend).
+	fleet     *fleet
+	attending bool
 }
 
 // server is one server this person reached, and what was last verified of it.
@@ -127,6 +133,9 @@ func newApp(dir string) (*App, error) {
 		s.you = st.You
 		a.servers[s.id] = s
 	}
+	if err := a.loadFleet(); err != nil {
+		return nil, err
+	}
 	return a, nil
 }
 
@@ -146,9 +155,8 @@ func selfSigned(priv ed25519.PrivateKey) (tls.Certificate, error) {
 	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: priv}, nil
 }
 
-func (a *App) publicKeyHex() string {
-	return console.PublicKeyHex(a.priv.Public().(ed25519.PublicKey))
-}
+func (a *App) publicKey() ed25519.PublicKey { return a.priv.Public().(ed25519.PublicKey) }
+func (a *App) publicKeyHex() string         { return console.PublicKeyHex(a.publicKey()) }
 
 // newServer builds the connection a pass describes: the listener's
 // certificate pinned, the verifier and the audit key from the pass.
@@ -181,11 +189,23 @@ func (a *App) newServer(pass console.Pass) (*server, error) {
 	}
 	pool := x509.NewCertPool()
 	pool.AddCert(leaf)
-	client := &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{
-		TLSClientConfig:     &tls.Config{RootCAs: pool, ServerName: console.ServerName, Certificates: []tls.Certificate{a.cert}, MinVersion: tls.VersionTLS13},
-		TLSHandshakeTimeout: 15 * time.Second,
-	}}
-	return &server{id: id, base: "https://" + address, pass: pass, certDER: der, client: client, cacheDir: cacheDir, provider: provider, verifier: verifier, resolver: resolver}, nil
+	return &server{id: id, base: "https://" + address, pass: pass, certDER: der, client: a.caller(pool, 60*time.Second), cacheDir: cacheDir, provider: provider, verifier: verifier, resolver: resolver}, nil
+}
+
+// caller is what this computer calls one listener with: this person's key in
+// the handshake, and nothing sent before the listener has shown a certificate
+// under roots. A listener has no other place to send a person to: an answer
+// that does is a refusal like any other, and is not followed.
+func (a *App) caller(roots *x509.CertPool, within time.Duration) *http.Client {
+	return &http.Client{
+		Timeout:       within,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		Transport: &http.Transport{
+			TLSClientConfig:     &tls.Config{RootCAs: roots, ServerName: console.ServerName, Certificates: []tls.Certificate{a.cert}, MinVersion: tls.VersionTLS13},
+			TLSHandshakeTimeout: 15 * time.Second,
+			IdleConnTimeout:     idle.Asker,
+		},
+	}
 }
 
 // apiError is the listener saying no.
@@ -206,58 +226,48 @@ type noAnswer struct{ err error }
 func (e *noAnswer) Error() string { return e.err.Error() }
 func (e *noAnswer) Unwrap() error { return e.err }
 
-// call makes one request of the listener.
-func (s *server) call(ctx context.Context, method, path string, body []byte, out any) error {
-	req, err := http.NewRequestWithContext(ctx, method, s.base+path, bytes.NewReader(body))
+// exchange makes one request over client, and is the body of the answer. An
+// answer longer than most is cut there: what is cut does not read.
+func exchange(ctx context.Context, client *http.Client, method, url string, body []byte, most int64) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := s.client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
-		return &noAnswer{err}
+		return nil, &noAnswer{err}
 	}
 	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, most))
 	if err != nil {
-		return &noAnswer{err}
+		return nil, &noAnswer{err}
 	}
 	if resp.StatusCode >= 300 {
 		e := &apiError{Status: resp.StatusCode}
 		_ = json.Unmarshal(raw, &e.ErrorBody)
-		return e
+		return nil, e
 	}
-	if out == nil {
-		return nil
-	}
-	return json.Unmarshal(raw, out)
+	return raw, nil
+}
+
+// call makes one request of the listener.
+func (s *server) call(ctx context.Context, method, path string, body []byte, out any) error {
+	return s.ask(ctx, s.client, method, path, body, 64<<20, out)
 }
 
 // longCall is a call without the client's usual time limit: a large model takes
 // as long as it takes, under ctx.
 func (s *server) longCall(ctx context.Context, method, path string, body []byte, out any) error {
-	req, err := http.NewRequestWithContext(ctx, method, s.base+path, bytes.NewReader(body))
-	if err != nil {
+	patient := *s.client
+	patient.Timeout = 0
+	return s.ask(ctx, &patient, method, path, body, 1<<20, out)
+}
+
+func (s *server) ask(ctx context.Context, client *http.Client, method, path string, body []byte, most int64, out any) error {
+	raw, err := exchange(ctx, client, method, s.base+path, body, most)
+	if err != nil || out == nil {
 		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	client := &http.Client{Transport: s.client.Transport}
-	resp, err := client.Do(req)
-	if err != nil {
-		return &noAnswer{err}
-	}
-	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return &noAnswer{err}
-	}
-	if resp.StatusCode >= 300 {
-		e := &apiError{Status: resp.StatusCode}
-		_ = json.Unmarshal(raw, &e.ErrorBody)
-		return e
-	}
-	if out == nil {
-		return nil
 	}
 	return json.Unmarshal(raw, out)
 }

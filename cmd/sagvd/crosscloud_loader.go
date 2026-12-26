@@ -5,7 +5,6 @@ package main
 
 import (
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -17,9 +16,13 @@ import (
 
 	"github.com/vault-genome/vaultgenome-core/internal/audit/chain"
 	"github.com/vault-genome/vaultgenome-core/internal/audit/store"
+	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/idle"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tlsclient"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
@@ -81,6 +84,11 @@ type crossCloudMaterials struct {
 	// auditLog is the durable store behind AuditChain; Close releases it.
 	auditLog *store.BBoltStore
 
+	// owned are the cross-cloud keys an opening of one act unsealed for
+	// itself (LoadCrossCloudMaterials): Close zeroes them. Nil for an
+	// opening on the keys a command holds.
+	owned *crossCloudKeys
+
 	// IDGenerator produces fresh RequestID / DecisionID per
 	// cross-cloud invocation, backed by crypto/rand.
 	IDGenerator kms.IDGenerator
@@ -90,12 +98,36 @@ type crossCloudMaterials struct {
 	NonceSource kms.NonceSource
 }
 
-// Close releases the audit log. Safe on a nil receiver.
+// Close releases the audit log, and zeroes the keys an opening of one act
+// owns. Safe on a nil receiver.
 func (m *crossCloudMaterials) Close() error {
-	if m == nil || m.auditLog == nil {
+	if m == nil {
 		return nil
 	}
-	return m.auditLog.Close()
+	var err error
+	if m.auditLog != nil {
+		err = m.auditLog.Close()
+	}
+	_ = m.owned.Close()
+	return err
+}
+
+// record puts one event on the log these materials hold open.
+func (m *crossCloudMaterials) record(kind audit_event.Kind, payload []byte) error {
+	_, err := m.AuditEmitter.Emit(kind, payload, "", "", "")
+	return err
+}
+
+// operatorKey is the pinned operator key, of a suite this host accepts.
+func operatorKey(cfg OperatorStopConfig, pol kms.SignaturePolicy) (crypto.SuitePublicKey, error) {
+	pub, err := loadSigningPublicKey(cfg.PublicKeyPath)
+	if err == nil {
+		err = pol.CheckAcceptedKey("operator key "+cfg.KeyID, pub.Suite)
+	}
+	if err != nil {
+		return crypto.SuitePublicKey{}, fmt.Errorf("public_key_path %q: %w", cfg.PublicKeyPath, err)
+	}
+	return pub, nil
 }
 
 // loadOperatorStop reads the operator's stop list and verifies it under
@@ -108,12 +140,9 @@ func loadOperatorStop(cfg OperatorStopConfig, pol kms.SignaturePolicy) (revocati
 // readOperatorStop is loadOperatorStop that gives the list's bytes too, as
 // they were read and verified.
 func readOperatorStop(cfg OperatorStopConfig, pol kms.SignaturePolicy) (revocation.List, []byte, error) {
-	pub, err := loadSigningPublicKey(cfg.PublicKeyPath)
+	pub, err := operatorKey(cfg, pol)
 	if err != nil {
-		return revocation.List{}, nil, fmt.Errorf("public_key_path %q: %w", cfg.PublicKeyPath, err)
-	}
-	if err := pol.CheckAcceptedKey("operator key "+cfg.KeyID, pub.Suite); err != nil {
-		return revocation.List{}, nil, fmt.Errorf("public_key_path %q: %w", cfg.PublicKeyPath, err)
+		return revocation.List{}, nil, err
 	}
 	raw, err := os.ReadFile(cfg.ListPath)
 	if err != nil {
@@ -133,9 +162,94 @@ type allowListFile struct {
 	Allowed map[string][]string `json:"allowed"`
 }
 
-// LoadCrossCloudMaterials reads the cross-cloud configuration from
-// disk, builds the audit chain + emitter, and returns a fully-wired
-// bundle. Returns nil, nil when CrossCloud.Enabled is false.
+// crossCloudKeys are the cross-cloud keys a command holds while it runs,
+// as ADR 0023 has a daemon's keys — in memory while the daemon runs,
+// unsealed at start, zeroed on exit —: the audit-signing key, in a store
+// of its own, and the transport to the destinations, the operator's
+// client key in it when mTLS is on. They are unsealed once, where the
+// command starts (materials.holdCrossCloud), and every opening of the
+// cross-cloud materials after takes them as they are held and unseals
+// nothing (openCrossCloudMaterials). As first built each opening unsealed
+// both anew: on a host that seals to its chip and its vTPM an act on a
+// custodian's log took seconds, and acts in a row held the custodian's
+// word to the sentinel back past the sentinel's lease.
+type crossCloudKeys struct {
+	auditKID   ids.KeyID
+	auditStore *keys.InMemoryStore
+	// auditPublic is the audit key's public half: what verifies the log,
+	// and signs nothing (resolver).
+	auditPublic keys.VerifyingKey
+	transport   *kms.HTTPTransport
+}
+
+// loadCrossCloudKeys unseals the cross-cloud keys of cfg (crossCloudKeys):
+// the transport's client key when mTLS is on, and the audit-signing seed.
+func loadCrossCloudKeys(cfg Config, clock shared_time.Clock) (*crossCloudKeys, error) {
+	if clock == nil {
+		return nil, errors.New("sagvd: the cross-cloud keys: clock required")
+	}
+	transport, err := buildHTTPTransport(cfg.TEE, cfg.CrossCloud)
+	if err != nil {
+		return nil, err
+	}
+	auditKey, err := loadSigningKey(cfg.TEE, cfg.Keys.AuditSigning, "keys.audit_signing")
+	if err != nil {
+		return nil, err
+	}
+	auditKID := ids.KeyID(cfg.Keys.AuditSigning.KeyID)
+	auditStore := keys.NewInMemoryStore(clock)
+	vk, err := auditStore.RegisterSigningKey(auditKID, keys.PurposeSigningAudit, auditKey)
+	if err != nil {
+		auditKey.Zeroize()
+		return nil, fmt.Errorf("sagvd: register audit signing key: %w", err)
+	}
+	return &crossCloudKeys{auditKID: auditKID, auditStore: auditStore, transport: transport,
+		auditPublic: keys.VerifyingKey{KeyID: auditKID, Purpose: keys.PurposeSigningAudit, Suite: vk.Suite, PublicKey: vk.PublicKey}}, nil
+}
+
+// resolver is the audit key by its public half (auditKeyResolver).
+func (k *crossCloudKeys) resolver() keys.Resolver { return auditKeyResolver{key: k.auditPublic} }
+
+// Close zeroes the audit key (keys.InMemoryStore.Zeroize): it signs
+// nothing after. The transport's client key is the TLS stack's, held as
+// every TLS key of the daemon is. Safe on a nil receiver.
+func (k *crossCloudKeys) Close() error {
+	if k != nil {
+		k.auditStore.Zeroize()
+	}
+	return nil
+}
+
+// LoadCrossCloudMaterials is openCrossCloudMaterials for a command of one
+// act — `sagvd crosscloud restore`, `sagvd crosscloud confirm` —: the
+// cross-cloud keys unsealed for this one opening, and zeroed when it is
+// closed. Returns nil, nil when CrossCloud.Enabled is false.
+func LoadCrossCloudMaterials(cfg Config, clock shared_time.Clock) (*crossCloudMaterials, error) {
+	if !cfg.CrossCloud.Enabled {
+		return nil, nil
+	}
+	if clock == nil {
+		return nil, fmt.Errorf("sagvd: the cross-cloud materials: clock required when crosscloud.enabled=true")
+	}
+	k, err := loadCrossCloudKeys(cfg, clock)
+	if err != nil {
+		return nil, err
+	}
+	m, err := openCrossCloudMaterials(cfg, clock, k)
+	if err != nil {
+		_ = k.Close()
+		return nil, err
+	}
+	m.owned = k
+	return m, nil
+}
+
+// openCrossCloudMaterials reads the cross-cloud configuration from disk —
+// the verifier registry, the allow-list and the operator's stop list, which
+// change while a command runs and are read anew at each opening —, opens
+// the audit log under the audit key k holds, builds the audit chain and
+// emitter, and returns a fully-wired bundle, the transport k's. It unseals
+// nothing. Returns nil, nil when CrossCloud.Enabled is false.
 //
 // File formats (all JSON):
 //
@@ -155,12 +269,15 @@ type allowListFile struct {
 //     a new version label).
 //
 // Returns Structural errors for missing/malformed inputs.
-func LoadCrossCloudMaterials(cfg Config, clock shared_time.Clock) (*crossCloudMaterials, error) {
+func openCrossCloudMaterials(cfg Config, clock shared_time.Clock, k *crossCloudKeys) (*crossCloudMaterials, error) {
 	if !cfg.CrossCloud.Enabled {
 		return nil, nil
 	}
 	if clock == nil {
-		return nil, fmt.Errorf("sagvd: LoadCrossCloudMaterials: clock required when crosscloud.enabled=true")
+		return nil, fmt.Errorf("sagvd: the cross-cloud materials: clock required when crosscloud.enabled=true")
+	}
+	if k == nil {
+		return nil, errors.New("sagvd: the cross-cloud materials: no cross-cloud keys are held (materials.holdCrossCloud)")
 	}
 
 	registry, err := loadVerifierRegistry(cfg.CrossCloud.VerifierRegistryPath, cfg.CrossCloud.InsecureSimulatedDestinations)
@@ -173,23 +290,10 @@ func LoadCrossCloudMaterials(cfg Config, clock shared_time.Clock) (*crossCloudMa
 		return nil, err
 	}
 
-	transport, err := buildHTTPTransport(cfg.TEE, cfg.CrossCloud)
-	if err != nil {
-		return nil, err
-	}
-
 	// The durable audit log: opened and verified end to end under the
 	// stable audit key before anything is appended. A log that does not
 	// verify stops every release (fail closed).
-	auditKey, err := loadSigningKey(cfg.TEE, cfg.Keys.AuditSigning, "keys.audit_signing")
-	if err != nil {
-		return nil, err
-	}
-	auditKID := ids.KeyID(cfg.Keys.AuditSigning.KeyID)
-	auditStore := keys.NewInMemoryStore(clock)
-	if _, err := auditStore.RegisterSigningKey(auditKID, keys.PurposeSigningAudit, auditKey); err != nil {
-		return nil, fmt.Errorf("sagvd: register audit signing key: %w", err)
-	}
+	auditKID, auditStore := k.auditKID, k.auditStore
 	logStore, err := store.Open(cfg.CrossCloud.AuditLogPath)
 	if err != nil {
 		return nil, fmt.Errorf("sagvd: open crosscloud.audit_log_path: %w", err)
@@ -222,7 +326,10 @@ func LoadCrossCloudMaterials(cfg Config, clock shared_time.Clock) (*crossCloudMa
 	}
 	stopList, err := loadOperatorStop(cfg.CrossCloud.OperatorStop, sigPol)
 	if err == nil {
-		err = revocation.CheckNotRolledBack(stopList, auditChain.Events())
+		var events []audit_event.AuditEvent
+		if events, err = auditChain.Events(); err == nil {
+			err = revocation.CheckNotRolledBack(stopList, events)
+		}
 	}
 	if err != nil {
 		_ = logStore.Close()
@@ -235,7 +342,7 @@ func LoadCrossCloudMaterials(cfg Config, clock shared_time.Clock) (*crossCloudMa
 		StopSerial:       stopList.Serial,
 		AllowList:        policy,
 		StopList:         stopList,
-		Transport:        transport,
+		Transport:        k.transport,
 		AuditChain:       auditChain,
 		AuditEmitter:     emitter,
 		auditStore:       auditStore,
@@ -243,6 +350,25 @@ func LoadCrossCloudMaterials(cfg Config, clock shared_time.Clock) (*crossCloudMa
 		IDGenerator:      newCryptoRandIDGenerator("xcc-req-", "xcc-dec-"),
 		NonceSource:      freshNonceSource(),
 	}, nil
+}
+
+// readAuditEvents is the audit log read alone, for what reads it often — a
+// custodian's board, its copier, the ring's progress: the log's file
+// opened, its chain verified end to end under resolver — the audit key's
+// public half —, and closed again. It reads nothing secret and asks
+// nothing of the chip; an act on the log loads LoadCrossCloudMaterials.
+func readAuditEvents(cfg CrossCloudConfig, resolver keys.Resolver) ([]audit_event.AuditEvent, error) {
+	logStore, err := store.Open(cfg.AuditLogPath)
+	if err != nil {
+		return nil, fmt.Errorf("sagvd: open crosscloud.audit_log_path: %w", err)
+	}
+	defer func() { _ = logStore.Close() }()
+	c, err := chain.OpenPersistentChain(logStore, resolver)
+	if err != nil {
+		return nil, fmt.Errorf("sagvd: crosscloud.audit_log_path %q: %w", cfg.AuditLogPath, err)
+	}
+	// Read before the file is closed: the chain loads its events from it.
+	return c.Events()
 }
 
 // loadVerifierRegistry reads the JSON file at path and constructs a
@@ -323,7 +449,7 @@ func buildHTTPTransport(teeCfg TEEConfig, cfg CrossCloudConfig) (*kms.HTTPTransp
 		if err != nil {
 			return nil, err
 		}
-		httpClient.Transport = &http.Transport{TLSClientConfig: tlsConfig}
+		httpClient.Transport = &http.Transport{TLSClientConfig: tlsConfig, IdleConnTimeout: idle.Asker}
 	}
 	httpClient.Timeout = cfg.RequestTimeout() + 5*time.Second // outer ceiling > per-request timeout
 	return kms.NewHTTPTransport(kms.HTTPTransportConfig{
@@ -334,7 +460,7 @@ func buildHTTPTransport(teeCfg TEEConfig, cfg CrossCloudConfig) (*kms.HTTPTransp
 }
 
 // buildClientTLSConfig assembles a *tls.Config from the operator-
-// supplied client certificate, key, and CA bundle.
+// supplied client certificate, key, and CA bundle (tlsclient.Build).
 func buildClientTLSConfig(teeCfg TEEConfig, cfg TLSClientConfig) (*tls.Config, error) {
 	certPEM, err := os.ReadFile(cfg.ClientCert)
 	if err != nil {
@@ -345,22 +471,16 @@ func buildClientTLSConfig(teeCfg TEEConfig, cfg TLSClientConfig) (*tls.Config, e
 	if err != nil {
 		return nil, fmt.Errorf("sagvd: load mTLS client cert/key: %w", err)
 	}
-	clientCert, err := tls.X509KeyPair(certPEM, keyPEM)
-	if err != nil {
-		return nil, fmt.Errorf("sagvd: load mTLS client cert/key: %w", err)
-	}
 	caRaw, err := os.ReadFile(cfg.CABundle)
 	if err != nil {
 		return nil, fmt.Errorf("sagvd: read mTLS ca_bundle %q: %w", cfg.CABundle, err)
 	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(caRaw) {
-		return nil, fmt.Errorf("sagvd: ca_bundle %q contained no valid PEM certificates", cfg.CABundle)
+	tc, err := tlsclient.Build(tlsclient.Config{CertPEM: certPEM, KeyPEM: keyPEM, CABundlePEM: caRaw, ServerName: cfg.ServerName})
+	switch {
+	case errors.Is(err, tlsclient.ErrKeyPair):
+		return nil, fmt.Errorf("sagvd: load mTLS client cert/key: %w", err)
+	case err != nil:
+		return nil, fmt.Errorf("sagvd: ca_bundle %q: %w", cfg.CABundle, err)
 	}
-	return &tls.Config{
-		Certificates: []tls.Certificate{clientCert},
-		RootCAs:      roots,
-		ServerName:   cfg.ServerName,
-		MinVersion:   tls.VersionTLS13, // acp-bootstrap accepts nothing older
-	}, nil
+	return tc, nil
 }

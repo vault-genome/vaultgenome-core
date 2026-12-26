@@ -44,9 +44,22 @@ Both pass the default policy, as did the two Milan hosts of the kits' runs of 20
 (SNP 0x1d, microcode 0xde, the alias check complete, mitigation vector 0xb; C46), one of
 which then refused a release under a floor of 0x1e. No Turin chip has been on record.
 
+The intermediates AMD has revoked. AMD signs the certificate of a chip's key with an
+intermediate of its own, one of a product line, and lists the ones it has revoked at
+`https://kdsintf.amd.com/vcek/v1/<product>/crl`, signed by the line's root. The verifier
+refuses a chain through one of them, with or without a route to AMD. Read on 2026-09-30
+(the day `amdRevokedReadOn` in `internal/shared/tee/amd_roots.go` names); the lists stand
+as served in `internal/shared/tee/testdata/amd/`, and `TestAMDRevoked_IsWhatAMDLists`
+holds the code's table and this one to them.
+
+| Product | Serial | Revoked on | In its place |
+|---|---|---|---|
+| Genoa | 0x20001 | 2022-10-31 | 0x20002, which AMD serves |
+
 How to refresh. Read the live bulletins (the site refuses non-browser fetches; the
 library's `wayback_latest_fetch.py` takes the archive's byte-exact copy), save them to
 the library with their hashes, then change this table, the table in
 `sev_snp_policy.go` and `sevBulletinsReadOn` in one commit; the test refuses a
-mismatch. A value a bulletin withdraws lowers no floor by itself — the operator decides,
+mismatch. AMD's revocation lists are read on the same day: put them in the place of the
+ones in `testdata/amd/`, and `amdRevoked` and `amdRevokedReadOn` after them. A value a bulletin withdraws lowers no floor by itself — the operator decides,
 with `tcb_floor` and `accept_below_bulletin` on the record.

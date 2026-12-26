@@ -80,7 +80,11 @@ type SEVTCB struct {
 }
 
 func (t SEVTCB) String() string {
-	return fmt.Sprintf("bootloader %#x tee %#x snp %#x microcode %#x", t.BootLoader, t.TEE, t.SNP, t.Microcode)
+	fmc := ""
+	if t.FMC != 0 {
+		fmc = fmt.Sprintf("fmc %#x ", t.FMC)
+	}
+	return fmc + fmt.Sprintf("bootloader %#x tee %#x snp %#x microcode %#x", t.BootLoader, t.TEE, t.SNP, t.Microcode)
 }
 
 // sevTCBFromRaw decomposes a TCB_VERSION for the product line.
@@ -188,6 +192,10 @@ type SEVSNPPolicy struct {
 	// ChipIDs, when set, are the only chips accepted (ADR 0033: which
 	// machine); empty accepts any chip the rest of the policy admits.
 	ChipIDs [][64]byte
+	// AlsoAbove is a floor held beside the one above — the operator's own
+	// or the bulletins' —, and never in its place: what a policy pins for
+	// one machine (VerifierSpec.PinnedTo). A report under either is refused.
+	AlsoAbove *SEVTCBFloor
 }
 
 // SEVSNPPolicyConfig is SEVSNPPolicy as the daemons' configuration files
@@ -441,6 +449,11 @@ func checkSEVSNPPolicy(r *sevSNPReport, pol SEVSNPPolicy, family string) (*SEVSN
 	}{{"reported", d.TCB.Reported}, {"current", d.TCB.Current}, {"committed", d.TCB.Committed}, {"launch", d.TCB.Launch}} {
 		if why := floor.below(t.tcb); why != "" {
 			return deny(fmt.Sprintf("TCB floor: %s TCB %s (%s)", t.name, why, d.FloorSource))
+		}
+		if pol.AlsoAbove != nil {
+			if why := pol.AlsoAbove.below(t.tcb); why != "" {
+				return deny(fmt.Sprintf("TCB floor pinned for this machine: %s TCB %s", t.name, why))
+			}
 		}
 	}
 

@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/shared/awssigv4"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/idle"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/safejson"
 )
 
@@ -126,6 +127,7 @@ func New(cfg Config) (*Client, error) {
 		ForceAttemptHTTP2:      false,
 		TLSHandshakeTimeout:    timeout,
 		ResponseHeaderTimeout:  timeout,
+		IdleConnTimeout:        idle.Asker,
 		MaxResponseHeaderBytes: maxResponseBytes,
 		DisableCompression:     true,
 	}

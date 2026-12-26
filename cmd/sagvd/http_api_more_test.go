@@ -21,6 +21,7 @@ import (
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/jobstore"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/orchestration"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // The REST server is not wired without its queue or its registry; a
@@ -220,7 +221,7 @@ func TestHTTPAPI_ResumesStoredJobsAndAnswersForKeptViews(t *testing.T) {
 
 	// The record of the re-admission says why it is one.
 	var resumedRecords int
-	for _, e := range fx.audit.Chain().Events() {
+	for _, e := range audittest.Events(t, fx.audit.Chain()) {
 		if e.Kind == "REQUEST_RECEIVED" && strings.Contains(string(e.Payload), `"resumed":{"attempt":2,`) {
 			resumedRecords++
 		}

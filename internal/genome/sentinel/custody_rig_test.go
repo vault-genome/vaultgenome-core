@@ -95,6 +95,26 @@ func (b *wordBook) rounds() int {
 	return b.asked
 }
 
+// AskCustodians is one asking of every custodian for its word, all of them
+// at once, as askLoop does it again and again: it returns when each has
+// answered or has let its time go by, and has asked how the set came to be
+// where a word names a re-dealing the sentinel does not know.
+func (s *Sentinel) AskCustodians(ctx context.Context) {
+	var asking sync.WaitGroup
+	for i := range s.custody.asking {
+		asking.Go(func() { s.askPlace(ctx, i) })
+	}
+	asking.Wait()
+	s.learn(ctx)
+}
+
+// inForce is the set of custodians the sentinel deals to now.
+func (s *Sentinel) inForce() []CustodianConfig {
+	s.custody.mu.Lock()
+	defer s.custody.mu.Unlock()
+	return s.custody.set
+}
+
 func (r *rig) book() *wordBook {
 	if r.words == nil {
 		r.words = &wordBook{words: map[string][]byte{}}

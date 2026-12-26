@@ -15,6 +15,7 @@ import (
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // Property tests for /internal/audit/chain.
@@ -111,7 +112,7 @@ func TestProperty_AppendLinksEveryEvent(t *testing.T) {
 				t.Parallel()
 				c, _, _ := buildRandomChain(t, seed, n)
 
-				events := c.Events()
+				events := audittest.Events(t, c)
 				require.Len(t, events, n)
 
 				// Genesis: first event's PrevHash is all zero.

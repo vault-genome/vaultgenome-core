@@ -21,8 +21,9 @@ import (
 // as it does with one generation within it.
 func TestCustodians_UnderAQuarantineMoreGenerationsWithinItThanAReceiptNamesSteppedBackFrom(t *testing.T) {
 	q := newQuorum(t, 1.5, -2)
+	q.primaryClock = q.clock.Now
 	q.resign(func(p *Policy) {
-		p.QuarantineSeconds = 3
+		p.QuarantineSeconds = int64(drillQuarantine / time.Second)
 		c := *p.Custody
 		c.DecisionSeconds = 30
 		p.Custody = &c
@@ -32,7 +33,7 @@ func TestCustodians_UnderAQuarantineMoreGenerationsWithinItThanAReceiptNamesStep
 	must(t, err)
 	results := q.sentinel(context.Background())
 	gen0 := q.waitChain(1)[0]
-	time.Sleep(3500 * time.Millisecond)
+	q.pass(drillQuarantine + time.Second)
 	within := receipt.MaxSteppedBack + 1
 	start := time.Now()
 	for i := 1; i <= within; i++ {

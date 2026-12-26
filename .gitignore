@@ -54,6 +54,9 @@ coverage.txt
 # chains from KDS and the ASVK/ARK as snpguest wrote them — certificates, not
 # keys; the family's fixture and the corpus's source of VLEK-signed reports.
 !internal/shared/tee/testdata/aws-sev-snp/**/*.pem
+# AMD's certificate chains as its key service gives them, of the chips' own keys
+# and of a cloud provider's: certificates, not keys.
+!internal/shared/tee/testdata/amd/*.pem
 
 # Key material provisioned by deploy/compose/keygen (NEVER commit)
 /deploy/compose/secrets/

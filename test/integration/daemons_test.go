@@ -48,7 +48,7 @@ const (
 
 // bins holds the binaries TestMain builds once per run.
 var bins struct {
-	sagvd, worker, bootstrap, acpctl, keygen, fakedoor string
+	sagvd, worker, bootstrap, acpctl, keygen, console, fakedoor string
 }
 
 func TestMain(m *testing.M) {
@@ -76,6 +76,7 @@ func buildAndRun(m *testing.M) (int, error) {
 	bins.bootstrap = filepath.Join(dir, "acp-bootstrap")
 	bins.acpctl = filepath.Join(dir, "acpctl")
 	bins.keygen = filepath.Join(dir, "keygen")
+	bins.console = filepath.Join(dir, "vgconsole")
 	bins.fakedoor = filepath.Join(dir, "fakedoor")
 	for _, b := range []struct{ out, dir, pkg string }{
 		{bins.sagvd, root, "./cmd/sagvd"},
@@ -83,6 +84,7 @@ func buildAndRun(m *testing.M) (int, error) {
 		{bins.bootstrap, root, "./cmd/acp-bootstrap"},
 		{bins.acpctl, root, "./cmd/acpctl"},
 		{bins.keygen, root, "./cmd/acp-keygen"},
+		{bins.console, root, "./cmd/vgconsole"},
 		{bins.fakedoor, root, "./test/integration/fakedoor"},
 	} {
 		cmd := exec.Command("go", "build", "-o", b.out, b.pkg)
@@ -1277,9 +1279,11 @@ func (p *proc) hold(t *testing.T) (goOn func()) {
 	return goOn
 }
 
-// stop sends SIGTERM (the daemons' graceful-shutdown path) and escalates
-// to SIGKILL after 10 s. It reports how long the process took to exit and
-// whether it had to be killed.
+// stop sends SIGTERM (the daemons' graceful-shutdown path) and kills a
+// process that has not ended after 10 s: with SIGQUIT first, at which its
+// runtime writes where every goroutine stands into the log a failed test
+// prints, and with SIGKILL when that does not end it either. It reports how
+// long the process was given to exit and whether it had to be killed.
 func (p *proc) stop() (time.Duration, bool) {
 	select {
 	case <-p.exited:
@@ -1292,10 +1296,16 @@ func (p *proc) stop() (time.Duration, bool) {
 	case <-p.exited:
 		return time.Since(start), false
 	case <-time.After(10 * time.Second):
+	}
+	took := time.Since(start)
+	_ = p.cmd.Process.Signal(syscall.SIGQUIT)
+	select {
+	case <-p.exited:
+	case <-time.After(5 * time.Second):
 		_ = p.cmd.Process.Kill()
 		<-p.exited
-		return time.Since(start), true
 	}
+	return took, true
 }
 
 // waitReady polls url until it answers 200, failing fast if p exits.

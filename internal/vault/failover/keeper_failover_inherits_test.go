@@ -17,6 +17,7 @@ import (
 // replacement made are what this custodian holds of its generations, and
 // what it releases of them.
 func TestKeeper_TheFailoversKeeperTakesWhatItsPolicyCameToInheritInTheRun(t *testing.T) {
+	t.Parallel()
 	x, was, r, gens, _, _ := unfinished(t, standsForTheNewcomer(t))
 	x.nextPolicyOf(r.To)
 	members := x.startedAgain(was)

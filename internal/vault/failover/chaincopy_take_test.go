@@ -92,7 +92,7 @@ func TestChainCopy_TakesFromEveryDealerAtOnceWithinTheTimeForAnAnswer(t *testing
 	dealers = append(dealers, b)
 	taker, err := OpenChainCopy(filepath.Join(t.TempDir(), "chains"))
 	must(t, err)
-	how := ChainsTake{Operator: q.operator.Public(), OperatorKID: "operator-1", Before: q.pol.Serial + 1, Wait: 500 * time.Millisecond}
+	how := ChainsTake{Policy: Policy{Serial: q.pol.Serial + 1}, Operator: q.operator.Public(), OperatorKID: "operator-1", Wait: 500 * time.Millisecond}
 	type taken struct {
 		took bool
 		err  error

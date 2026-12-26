@@ -5,6 +5,7 @@ package failover
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -289,5 +290,32 @@ func TestKeeper_TheKeepersOfOneMachineHoldItsSharingsInOneOrder(t *testing.T) {
 		if !slices.Equal(got, want) {
 			t.Fatalf("%s: the machine holds generation 0 by %v; %v was to be", order, got, want)
 		}
+	}
+
+	// As the machine has its keepers (Keepers): its opening is what the two
+	// hold together, a round deals generation 0 once, and its share of
+	// generation 0 in the replacement's sharing comes from the keeper of the
+	// chain before, which holds it — the keeper of the policy in force, asked
+	// first, does not.
+	machine := Keepers{inForce, before}
+	opening, err := machine.Holdings()
+	must(t, err)
+	merged, err := MergeHeld(a, b)
+	must(t, err)
+	if !reflect.DeepEqual(opening, OpeningOf(merged)) {
+		t.Fatalf("the machine's opening names %+v; the two hold %+v together", opening, OpeningOf(merged))
+	}
+	dealt, err := machine.Held()
+	must(t, err)
+	if n := slices.Index(dealt, gen0.KeyID); n < 0 || slices.Contains(dealt[n+1:], gen0.KeyID) {
+		t.Fatalf("a round of the machine deals %v: generation 0 once was to be", dealt)
+	}
+	if _, err := inForce.ShareOf(gen0.KeyID, first.ID()); err == nil {
+		t.Fatal("the keeper of the policy in force gives a share of the replacement's sharing: the test is of one that does not")
+	}
+	share, err := machine.ShareOf(gen0.KeyID, first.ID())
+	must(t, err)
+	if want, err := before.ShareOf(gen0.KeyID, first.ID()); err != nil || !reflect.DeepEqual(share, want) {
+		t.Fatalf("the machine's share of generation 0 in the replacement's sharing is not the one the keeper of the chain before holds (%v)", err)
 	}
 }

@@ -38,6 +38,8 @@
 //     (ADR 0012); identity prints what the operator pins.
 //   - console invite: a pass, the single-use file a person opens in vgconsole
 //     (ADR 0039)
+//   - console fleet-pass: the pass of a fleet, which its operator opens in
+//     vgconsole to watch the fleet and to stop it (ADR 0046)
 //   - failover issue|verify: the operator's signed failover policy — the
 //     sentinel's key, the primary's TEE, the one standby, the triggers, the
 //     grace on `stopped`, the quarantine, the required gate; and, in place
@@ -57,7 +59,7 @@
 //     and pinned on the other side, the operator's token and audit key
 //     are kept, each daemon's key files are sealed; provision.json says
 //     what was done.
-//   - tee fetch-amd-chain: the ASK+ARK chain of an AMD product line from
-//     AMD KDS, verified against the roots this build pins (ADR 0024),
-//     written for the daemons' amd_cert_chain_path.
+//   - tee fetch-amd-chain: the ASK+ARK chain of an AMD product line, or of
+//     several in one file, from AMD KDS, verified against the roots this
+//     build pins (ADR 0024), written for the daemons' amd_cert_chain_path.
 package main

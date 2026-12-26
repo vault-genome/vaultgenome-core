@@ -33,6 +33,7 @@ func idsOf(rs []statement.Redealing) []string {
 // the one before is done; and of two re-dealings of one set, the one that
 // stands is taken, not the other.
 func TestReplacing_WhatAMachineTakesItsRoundsIn(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 2)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
@@ -152,7 +153,7 @@ func TestReplacing_WhatAMachineTakesItsRoundsIn(t *testing.T) {
 	if got := taking(in2); len(got) != 0 {
 		t.Fatalf("not shown its set, the machine that comes in takes its rounds in %v", got)
 	}
-	must(t, in2.rs.Learn(context.Background(), x.carrier))
+	must(t, in2.rs.Learn(context.Background(), x.carrier, nil))
 	question, err = asker.Ask(1, "", bytes.Repeat([]byte{7}, statement.NumberSize))
 	must(t, err)
 	if _, err := in2.rs.Asked(question); err != nil {

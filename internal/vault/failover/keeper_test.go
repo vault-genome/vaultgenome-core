@@ -26,6 +26,8 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
 // keeperWords is what the custodians answer when the sentinel asks: each
@@ -151,6 +153,27 @@ func (h *holder) FetchHolding(_ context.Context, endpoint string, raw []byte) ([
 	return sentinel.EncodeHolding(answer)
 }
 
+// stopList is the operator's stop list custodian c reads, as its host
+// reads it: signed under the operator's key, the key the policy is signed
+// with. A test says what the operator decided (custodian.stop), and the
+// list read is that decision, signed — issued at t0 unless it says when.
+// The zero list is none.
+func (q *quorum) stopList(c *custodian) StopList {
+	return func() (revocation.List, error) {
+		l := c.stop
+		if l.Serial == 0 {
+			return l, nil
+		}
+		if l.IssuedAt.IsZero() {
+			l.IssuedAt = t0
+		}
+		if l.SigningKeyID == "" {
+			l.SigningKeyID = q.pol.SigningKeyID
+		}
+		return revocation.Sign(l, q.operator)
+	}
+}
+
 // keeperConfig is custodian i's keeper as `sagvd failover` wires it on
 // its host: its keys, its signing key, its chip and its own audit log,
 // the way to the standby and the operator's stop list.
@@ -169,10 +192,7 @@ func (q *quorum) keeperConfigOf(c *custodian, clock shared_time.Clock) KeeperCon
 		Sign: func(msg []byte) ([]byte, error) { return c.signer.Sign(c.kid, keys.PurposeSigningAuthority, msg) },
 		Chip: c.chip, ChipKind: tee.ProviderSimulated, Clock: clock,
 		Standby: q.holder, StandbyVerifier: tee.NewSimulatedVerifier(q.standby.PublicKey(), q.standby.Measurement()),
-		Stop: func(kind tee.Provider, measurement []byte) (bool, string, error) {
-			stopped, why := c.stop.Denies(kind, measurement)
-			return stopped, why, nil
-		},
+		Stop: q.stopList(c),
 		Journal: func(act func([]audit_event.AuditEvent, func(audit_event.Kind, []byte) error) error) error {
 			return act(c.audit.Events(), func(kind audit_event.Kind, payload []byte) error {
 				_, err := c.audit.Emit(kind, payload, "", "", "")
@@ -562,8 +582,13 @@ func TestKeeper_UnderAQuarantineTheAnchorIsKept(t *testing.T) {
 	var err error
 	q.verifiers, err = q.pol.CustodianVerifiers(simulatedAnchor)
 	must(t, err)
-	// The primary's clock leaps two hours after generation 1.
+	// The primary's clock is set a second into a segment of the quarantine's
+	// time, so that generations 0 and 1, sealed one after the other, are of
+	// one run at whatever hour the test is run; it leaps two hours after
+	// generation 1.
+	start := aSecondIntoASegment(t, q.pol.Retention())
 	var leap atomic.Int64
+	leap.Store(int64(start))
 	q.primaryClock = func() time.Time { return time.Now().Add(time.Duration(leap.Load())) }
 	own := shared_time.NewFakeClock(time.Now().UTC())
 	ks := q.keepers(own)
@@ -572,14 +597,19 @@ func TestKeeper_UnderAQuarantineTheAnchorIsKept(t *testing.T) {
 	only := []*Keeper{ks[0], nil, nil}
 	gen0 := q.next(only, 1, "weights v1")
 	tend(t, ks[0])
-	q.next(only, 2, "weights v2")
+	gen1 := q.next(only, 2, "weights v2")
 	tend(t, ks[0])
+	// What the test stands on, by the product's own rule: the two are of
+	// one run, and generation 0 is its first.
+	if anchor, ok := q.pol.Retention().Anchor([]sentinel.SealRecord{gen0, gen1}, gen1.SealedAt); !ok || anchor != gen0.Generation {
+		t.Fatalf("generations 0 and 1, sealed at %s and %s, are not of one run of the quarantine", gen0.SealedAt, gen1.SealedAt)
+	}
 	// Within the quarantine by everyone's clock: nothing is destroyed.
 	store := q.store(q.custodians[0])
 	if key, _ := store.Lookup(gen0.Custody.Custodians[0].EscrowKey); !key.Held() {
 		t.Fatal("a key was destroyed within the quarantine")
 	}
-	leap.Store(int64(2 * time.Hour))
+	leap.Store(int64(start + 2*time.Hour))
 	q.next(only, 3, "weights v3")
 	tend(t, ks[0])
 	q.next(only, 4, "weights v4")
@@ -609,6 +639,42 @@ func TestKeeper_UnderAQuarantineTheAnchorIsKept(t *testing.T) {
 	if n := kindsOf(q.custodians[0])[audit_event.KindKeyShareDestroyed]; n != 1 || store.Standing().Held() {
 		t.Fatalf("%d destructions on record, want the escrow key of the policy alone", n)
 	}
+}
+
+// aSecondIntoASegment is how far ahead of the system's clock a primary's
+// clock is set for this moment to fall a second into a segment of the
+// quarantine's time, with the rest of the segment before it. The segments
+// are counted from the Unix epoch, the same for every reader
+// (sentinel.Retention): whether two generations sealed one after the other
+// are of one run, or the second begins a run, turns on where a boundary
+// falls — on the time of day a test is run at, unless the test sets the
+// primary's clock by this. The boundary is found by the product's own rule
+// (Retention.Anchor), to a millisecond.
+func aSecondIntoASegment(t *testing.T, r sentinel.Retention) time.Duration {
+	t.Helper()
+	now := time.Now()
+	together := func(a, b time.Time) bool {
+		anchor, ok := r.Anchor([]sentinel.SealRecord{{Generation: 0, SealedAt: a}, {Generation: 1, SealedAt: b}}, b)
+		return ok && anchor == 0
+	}
+	// A quarantine away is another segment; the boundary of this one lies
+	// between the moments that are of it and those that are not.
+	in, out := time.Duration(0), r.Quarantine
+	if together(now, now.Add(out)) {
+		t.Fatalf("a moment a quarantine of %s away is of the same segment", r.Quarantine)
+	}
+	for out-in > time.Millisecond {
+		if mid := in + (out-in)/2; together(now, now.Add(mid)) {
+			in = mid
+		} else {
+			out = mid
+		}
+	}
+	ahead := out + time.Second
+	if !together(now.Add(ahead), now.Add(ahead+30*time.Second)) {
+		t.Fatalf("a segment of a quarantine of %s leaves no half minute after its first second", r.Quarantine)
+	}
+	return ahead
 }
 
 // A share that does not check, in the file the sentinel's record names, is
@@ -641,8 +707,8 @@ func TestKeeper_AFaultIsSaidAndAnswered(t *testing.T) {
 	// the record of a share taken does: the keeper has the generation of
 	// that chain from then on, and so has one started again.
 	_, sid := q.pol.Sentinel()
-	if now, again := ks[1].ChainOf(gen0.KeyID), q.keeper(2, clock).ChainOf(gen0.KeyID); now != sid || again != sid {
-		t.Fatalf("after the fault the keeper has generation 0 of the chain %q; started again, of %q; want %s", now, again, sid)
+	if now, again := ks[1].ChainOf(gen0.KeyID), q.keeper(2, clock).ChainOf(gen0.KeyID); now != (replace.Chain{Sentinel: sid}) || again != (replace.Chain{Sentinel: sid}) {
+		t.Fatalf("after the fault the keeper has generation 0 of the chain %+v; started again, of %+v; want %s", now, again, sid)
 	}
 	// The same fault at the next pass is on record already.
 	tend(t, ks[1])

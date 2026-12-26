@@ -55,13 +55,16 @@ type Chain interface {
 	// Len returns the number of events currently in the chain.
 	Len() int
 
-	// EventAt returns a copy of the event at index idx. The second return
-	// value is false if idx is out of range.
-	EventAt(idx int) (audit_event.AuditEvent, bool)
+	// EventAt returns a copy of the event at index idx. The bool is false
+	// if idx is out of range; the error is that of a log that cannot be
+	// read, which does not say that idx is out of range.
+	EventAt(idx int) (audit_event.AuditEvent, bool, error)
 
-	// Events returns a copy of every event in insertion order. Intended for
-	// export and bulk verification; for large chains prefer streaming.
-	Events() []audit_event.AuditEvent
+	// Events returns a copy of every event in insertion order, or the
+	// error of a log that cannot be read: a log it cannot read is no
+	// empty log. Intended for export and bulk verification; for large
+	// chains prefer streaming.
+	Events() ([]audit_event.AuditEvent, error)
 }
 
 // ---- in-memory chain ------------------------------------------------------
@@ -187,24 +190,24 @@ func (c *InMemoryChain) Len() int {
 }
 
 // EventAt implements Chain.
-func (c *InMemoryChain) EventAt(idx int) (audit_event.AuditEvent, bool) {
+func (c *InMemoryChain) EventAt(idx int) (audit_event.AuditEvent, bool, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	if idx < 0 || idx >= len(c.events) {
-		return audit_event.AuditEvent{}, false
+		return audit_event.AuditEvent{}, false, nil
 	}
-	return cloneEvent(c.events[idx]), true
+	return cloneEvent(c.events[idx]), true, nil
 }
 
-// Events implements Chain.
-func (c *InMemoryChain) Events() []audit_event.AuditEvent {
+// Events implements Chain: the events in memory are always read.
+func (c *InMemoryChain) Events() ([]audit_event.AuditEvent, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	out := make([]audit_event.AuditEvent, len(c.events))
 	for i := range c.events {
 		out[i] = cloneEvent(c.events[i])
 	}
-	return out
+	return out, nil
 }
 
 // cloneEvent returns a deep copy of evt. The PrevHash, Hash, Signature,

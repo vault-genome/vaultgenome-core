@@ -188,10 +188,10 @@ func TestChainCopy_TakesWhatIsGivenOnlyAsItHolds(t *testing.T) {
 	// The records.
 	otherSentinel, _ := operatorKey(t)
 	name0, name1 := sentinel.RecordName(gens[0].Generation), sentinel.RecordName(gens[1].Generation)
-	if err := taker.AdoptRecord(sid, name0, file(name0), otherSentinel); err == nil {
+	if err := taker.AdoptRecord(sid, name0, file(name0), otherSentinel, nil); err == nil {
 		t.Fatal("a record was taken under another key than the sentinel's")
 	}
-	if err := taker.AdoptRecord(sid, name0, file(name1), pub); err == nil || !strings.Contains(err.Error(), "the record of generation 1") {
+	if err := taker.AdoptRecord(sid, name0, file(name1), pub, nil); err == nil || !strings.Contains(err.Error(), "the record of generation 1") {
 		t.Fatalf("the record of generation 1 was taken as generation 0's: %v", err)
 	}
 	// The record of a generation has one name. The same number in another
@@ -201,7 +201,7 @@ func TestChainCopy_TakesWhatIsGivenOnlyAsItHolds(t *testing.T) {
 	held, err := taker.Outbox(sid)
 	must(t, err)
 	for _, odd := range []string{fmt.Sprintf("gen-%07d.seal.json", gens[0].Generation), fmt.Sprintf("gen-%020d.seal.json", gens[0].Generation)} {
-		if err := taker.AdoptRecord(sid, odd, file(name0), pub); err == nil || !strings.Contains(err.Error(), "names no seal record") {
+		if err := taker.AdoptRecord(sid, odd, file(name0), pub, nil); err == nil || !strings.Contains(err.Error(), "names no seal record") {
 			t.Fatalf("the record of generation %d was taken under the name %s: %v", gens[0].Generation, odd, err)
 		}
 		if _, err := os.Stat(filepath.Join(held, odd)); !errors.Is(err, os.ErrNotExist) {
@@ -209,19 +209,19 @@ func TestChainCopy_TakesWhatIsGivenOnlyAsItHolds(t *testing.T) {
 		}
 	}
 	for _, name := range []string{name0, name1} {
-		must(t, taker.AdoptRecord(sid, name, file(name), pub))
-		must(t, taker.AdoptRecord(sid, name, file(name), pub))
+		must(t, taker.AdoptRecord(sid, name, file(name), pub, nil))
+		must(t, taker.AdoptRecord(sid, name, file(name), pub, nil))
 	}
 	if _, ok := records.Sealed(gens[0].KeyID); ok {
 		t.Fatal("records were held as the sentinel's before its heartbeat was there")
 	}
 
 	// The heartbeat, forward only.
-	if err := taker.AdoptHeartbeat(sid, file(sentinel.HeartbeatFile), otherSentinel); err == nil {
+	if err := taker.AdoptHeartbeat(sid, file(sentinel.HeartbeatFile), otherSentinel, nil); err == nil {
 		t.Fatal("a heartbeat was taken under another key than the sentinel's")
 	}
 	older := file(sentinel.HeartbeatFile)
-	must(t, taker.AdoptHeartbeat(sid, older, pub))
+	must(t, taker.AdoptHeartbeat(sid, older, pub, nil))
 	for _, rec := range gens {
 		s, ok := records.Sealed(rec.KeyID)
 		if !ok || s.Commitments.ID() != rec.Custody.Commitments.ID() {
@@ -239,8 +239,8 @@ func TestChainCopy_TakesWhatIsGivenOnlyAsItHolds(t *testing.T) {
 	if newer.Seq == 0 {
 		t.Fatal("no later heartbeat")
 	}
-	must(t, taker.AdoptHeartbeat(sid, newerRaw, pub))
-	must(t, taker.AdoptHeartbeat(sid, older, pub))
+	must(t, taker.AdoptHeartbeat(sid, newerRaw, pub, nil))
+	must(t, taker.AdoptHeartbeat(sid, older, pub, nil))
 	if have, err := os.ReadFile(filepath.Join(dir, sentinel.HeartbeatFile)); err != nil || bytes.Equal(have, older) {
 		t.Fatalf("an older heartbeat given took the place of the later one: %v", err)
 	}

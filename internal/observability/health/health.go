@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/observability/metrics"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/idle"
 )
 
 // State is a small atomic latch shared between a daemon's main loop
@@ -117,6 +118,7 @@ func (s *Server) Start() error {
 	s.srv = &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       idle.Server,
 	}
 
 	s.logger.Info("health server listening", "addr", ln.Addr().String())

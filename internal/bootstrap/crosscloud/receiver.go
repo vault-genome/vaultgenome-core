@@ -14,6 +14,7 @@ import (
 	cchr "github.com/vault-genome/vaultgenome-core/internal/contracts/cross_cloud_handshake_request"
 	krt "github.com/vault-genome/vaultgenome-core/internal/contracts/key_release_token"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
@@ -167,6 +168,12 @@ type Delivery struct {
 	// refused for it until then. DecisionID, RequestID and TokenID are
 	// then empty: there is no one release.
 	Custody *receipt.Custody
+	// Until, for a key assembled from shares, is when the last of the
+	// decisions its shares came under ends, by this destination's count
+	// (keptUntil): the key is erased then, and at a server of a fleet what
+	// a restore from it gave is destroyed then, unless the server went on
+	// (ADR 0045, decision 7). Zero for a key of one release.
+	Until time.Time
 }
 
 // Receiver handles cross-cloud handshake requests and key-release
@@ -219,6 +226,10 @@ type Receiver struct {
 	custody    *Custody
 	assemblies map[ids.KeyID]*assembly
 	assembling []ids.KeyID
+	// lastTurn is, at a server of a fleet, the latest turn of the ring a
+	// key was assembled here in since this daemon was started; nil while
+	// none was (custody.go).
+	lastTurn *uint64
 	// named is the key this destination last said it is assembling; empty
 	// before it has named one, and from the moment it steps back from the
 	// one it named until its next handshake.
@@ -232,6 +243,25 @@ type Receiver struct {
 	// heldAsked is when each custodian was last answered what this
 	// destination holds whole, by its signing key ID.
 	heldAsked map[string]time.Time
+	// statementAsked is when each asker — a custodian, or a server of the
+	// fleet — was last given this server's statement of itself.
+	statementAsked map[sentinel.Asker]time.Time
+	// giveUpAsked is when each custodian last asked this server to give a
+	// share up, and gaveUp the shares it gave up at their custodians'
+	// asking: by the custodian's place and the decision the share was
+	// released under, for as long as a share may be kept here. While the
+	// mark stands no share under that decision is taken (giveUpLocked).
+	giveUpAsked map[sentinel.Asker]time.Time
+	gaveUp      map[gaveUpKey]gaveUpMark
+	// copyGiving is who is being given a file of which chain of the copies
+	// this server holds, and bundlesGiving how many bundles are being given
+	// (OpenCopy).
+	copyGiving    map[copyGivingKey]bool
+	bundlesGiving int
+	// servers are the other servers of the fleet as the policy numbers them,
+	// by the digests of their sentinels' keys: under these their questions
+	// for files are signed (askerOf).
+	servers map[string]uint32
 	// inForce is the set of custodians this destination hears, by the
 	// signing key ID of the machine in each place: the policy's, until a
 	// lineage its copy of the outbox keeps shows another (Custody.Lineage,
@@ -325,6 +355,10 @@ func NewReceiver(cfg Config) (*Receiver, error) {
 		custody:          custody,
 		assemblies:       make(map[ids.KeyID]*assembly),
 		heldAsked:        make(map[string]time.Time),
+		statementAsked:   make(map[sentinel.Asker]time.Time),
+		giveUpAsked:      make(map[sentinel.Asker]time.Time),
+		gaveUp:           make(map[gaveUpKey]gaveUpMark),
+		copyGiving:       make(map[copyGivingKey]bool),
 		refusals:         make(map[ids.KeyID]map[uint32]*countedRefusal),
 	}
 	if r.clock == nil {
@@ -341,6 +375,7 @@ func NewReceiver(cfg Config) (*Receiver, error) {
 	}
 	if custody != nil {
 		r.inForce = maps.Clone(custody.Custodians)
+		r.servers = custody.Statement.others()
 	}
 	return r, nil
 }

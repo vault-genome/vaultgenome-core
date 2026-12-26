@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -21,10 +22,20 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
-// withReserve has the operator's policy name a reserve of n machines, each
-// provisioned as a custodian is: a signing key, an escrow key and a chip of
-// its own, an empty log, a copy of the outbox, and a place of its own.
+// withReserve has the operator's policy name a reserve of n machines
+// (provideReserve), and the standby hear the set in force
+// (followingStandby).
 func (q *quorum) withReserve(n int) {
+	q.t.Helper()
+	q.provideReserve(n)
+	q.followingStandby()
+}
+
+// provideReserve has the operator's policy name a reserve of n machines,
+// each provisioned as a custodian is: a signing key, an escrow key and a
+// chip of its own, an empty log, a copy of the outbox, and a place of its
+// own. Under a fleet no standby follows the set: the fleet servers do.
+func (q *quorum) provideReserve(n int) {
 	q.t.Helper()
 	var named []Custodian
 	for i := 1; i <= n; i++ {
@@ -52,7 +63,6 @@ func (q *quorum) withReserve(n int) {
 	var err error
 	q.verifiers, err = q.pol.CustodianVerifiers(simulatedAnchor)
 	must(q.t, err)
-	q.followingStandby()
 }
 
 // followingStandby has the standby hear the set of custodians in force, as
@@ -62,28 +72,49 @@ func (q *quorum) withReserve(n int) {
 // every machine's signing key known to it.
 func (q *quorum) followingStandby() {
 	q.t.Helper()
-	pol, machines := q.pol, q.machineVerifiers()
-	resolver, indices := custodianKeys{}, map[ids.KeyID]uint32{}
-	for _, c := range q.custodians {
-		resolver[c.kid], indices[c.kid] = c.vk, c.index
-	}
-	for _, c := range q.reserve {
-		resolver[c.kid] = c.vk
-	}
+	pol := q.pol
+	resolver, indices := q.signers()
 	q.serve(resolver, &crosscloud.Custody{Threshold: pol.Custody.Threshold, Custodians: indices,
 		Lineage:     func() ([]byte, error) { return q.rest.Lineage(pol.Serial) },
 		KeepLineage: func(raw []byte) error { return q.rest.KeepLineage(pol.Serial, raw) },
-		SetOf: func(raw []byte) (crosscloud.InForce, error) {
-			members, redealings, err := pol.HoldLineage(machines, raw)
-			if err != nil {
-				return crosscloud.InForce{}, err
-			}
-			in := crosscloud.InForce{Custodians: map[ids.KeyID]uint32{}, Redealings: redealings}
-			for _, m := range members {
-				in.Custodians[ids.KeyID(m.SigningKeyID)] = m.Index
-			}
-			return in, nil
-		}})
+		SetOf:       heardSet(pol, q.machineVerifiers())})
+}
+
+// signers resolves the signing key of every machine the policy in force
+// names — its custodians and the machines of its reserve — and gives each of
+// its custodians its place, as a destination of a move knows them.
+func (q *quorum) signers() (custodianKeys, map[ids.KeyID]uint32) {
+	resolver, indices := custodianKeys{}, map[ids.KeyID]uint32{}
+	for _, c := range slices.Concat(q.custodians, q.reserve) {
+		named, ok := q.pol.machine(string(c.kid))
+		if !ok {
+			continue
+		}
+		resolver[c.kid] = c.vk
+		if named.Index != 0 {
+			indices[c.kid] = named.Index
+		}
+	}
+	return resolver, indices
+}
+
+// heardSet is how a destination hears the set of custodians in force under
+// a policy that names a reserve, as acp-bootstrap has it: a lineage held
+// to the policy with every machine's TEE verified, and the set it shows —
+// the machine in each place, and the lineage's re-dealings
+// (crosscloud.Custody.SetOf).
+func heardSet(pol Policy, machines MachineVerifiers) func(raw []byte) (crosscloud.InForce, error) {
+	return func(raw []byte) (crosscloud.InForce, error) {
+		members, redealings, err := pol.HoldLineage(machines, raw)
+		if err != nil {
+			return crosscloud.InForce{}, err
+		}
+		in := crosscloud.InForce{Custodians: map[ids.KeyID]uint32{}, Redealings: redealings}
+		for _, m := range members {
+			in.Custodians[ids.KeyID(m.SigningKeyID)] = m.Index
+		}
+		return in, nil
+	}
 }
 
 // The policy's side of a set in force: the set it names, the machines a
