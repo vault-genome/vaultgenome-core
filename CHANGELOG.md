@@ -48,6 +48,9 @@ given release can still open.
   2026-10-28 and of Amazon EC2 since 2026-10-29 show every fix the default
   policy asks for. No host of Azure's shows four of them (below, under
   "Changed").
+- **AMD's revocation lists read anew on 2026-12-26.** They were issued on 24
+  November 2026 and revoke the one intermediate the verifiers refuse already,
+  Genoa's of serial 0x20001.
 
 ### Added
 

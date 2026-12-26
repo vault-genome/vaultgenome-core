@@ -137,7 +137,7 @@ vector equals the current one. No Turin chip has been on record.
 AMD signs the certificate of a chip's key with an
 intermediate of its own, one of a product line, and lists the ones it has revoked at
 `https://kdsintf.amd.com/vcek/v1/<product>/crl`, signed by the line's root. The verifier
-refuses a chain through one of them, with or without a route to AMD. Read on 2026-09-30
+refuses a chain through one of them, with or without a route to AMD. Read on 2026-12-26
 (the day `amdRevokedReadOn` in `internal/shared/tee/amd_roots.go` names); the lists stand
 as served in `internal/shared/tee/testdata/amd/`, and `TestAMDRevoked_IsWhatAMDLists`
 holds the code's table and this one to them.

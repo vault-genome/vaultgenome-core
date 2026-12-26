@@ -221,7 +221,7 @@ func errForeignAMDRoot(ark *x509.Certificate) error {
 // amdRevokedReadOn is the day AMD's revocation lists were read for the table
 // below. They are read anew with the bulletins (ADR 0033), in the way
 // docs/compliance/sev-snp-tcb-floors.md says.
-const amdRevokedReadOn = "2026-09-30"
+const amdRevokedReadOn = "2026-12-26"
 
 // amdRevoked are the intermediates AMD has revoked, by the product line of the
 // root that signed them and lists them (/vcek/v1/<product>/crl). The binary
