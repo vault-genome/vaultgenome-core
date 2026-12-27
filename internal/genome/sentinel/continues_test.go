@@ -4,6 +4,7 @@
 package sentinel
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -41,6 +42,21 @@ func TestSentinel_ThatGoesOnHoldsWordsToWhatItGoesOnFrom(t *testing.T) {
 	if s.restored == nil || *s.restored != want || s.check(0, cfg.Custody.Custodians[0]).Restored != s.restored {
 		t.Fatalf("on an empty outbox it goes on from %+v; want %+v", s.restored, want)
 	}
+	// The words it holds are those that name what it goes on from: the
+	// ring's hand counts them before the model starts (WordsHeld).
+	c1 := r.custodians[1]
+	r.say(c1, s.ID(), nil, nil)
+	s.AskCustodians(context.Background())
+	if n := s.WordsHeld(); n != 0 {
+		t.Fatalf("a word that names no restore is counted: %d held", n)
+	}
+	named := c1.word(s.ID(), nil, nil)
+	named.Restored = &want
+	r.book().put(c1.endpoint(), c1.said(named))
+	s.AskCustodians(context.Background())
+	if n := s.WordsHeld(); n != 1 {
+		t.Fatalf("the word that names the restore: %d held", n)
+	}
 	// What the standby trains next is its first generation.
 	write(t, filepath.Join(r.state, "adapter.safetensors"), "weights trained on the standby")
 	r.tickFor(s, 3*time.Second)
@@ -66,6 +82,12 @@ func TestSentinel_ThatGoesOnHoldsWordsToWhatItGoesOnFrom(t *testing.T) {
 	// One that does not go on.
 	s, err = New(prim.custody(2, pubs))
 	must(t, err)
+	// And one with no custodians holds no word.
+	escrowed, err := New(newRig(t).config())
+	must(t, err)
+	if n := escrowed.WordsHeld(); n != 0 {
+		t.Fatalf("a sentinel with no custodians holds %d words", n)
+	}
 	if s.restored != nil || s.check(0, prim.custody(2, pubs).Custody.Custodians[0]).Restored != nil {
 		t.Fatalf("the primary's sentinel holds words to %+v", s.restored)
 	}

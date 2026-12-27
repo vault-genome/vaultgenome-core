@@ -397,15 +397,36 @@ func TestCustodians_NothingGoesIntoTheCopyPastARecordOfTheKeyAlone(t *testing.T)
 // cutoff names the older at once (TestCustodians_UnderAQuarantineMore…).
 func quarantined(t *testing.T) (q *quorum, gen0, gen1 sentinel.SealRecord) {
 	t.Helper()
+	return quarantinedWith(t, nil)
+}
+
+// drillQuarantine is the quarantine of the drills that have one. They keep
+// the primary's time by their clock too, and move it past the quarantine
+// (pass) where a generation is to be older; what is to come within it has
+// two minutes of the machine the tests run on. A quarantine of a second,
+// or of three, by the system's clock was over before the last generation
+// meant to be within it was sealed: on GitHub's runner, and on a Mac that
+// ran the package twice at once.
+const drillQuarantine = 2 * time.Minute
+
+// quarantinedWith is quarantined under a policy edited first.
+func quarantinedWith(t *testing.T, edit func(*Policy)) (q *quorum, gen0, gen1 sentinel.SealRecord) {
+	t.Helper()
 	q = newQuorum(t, 1.5, -2)
 	q.standbyNoCutoff.Store(true)
-	q.resign(func(p *Policy) { p.QuarantineSeconds = 1 })
+	q.primaryClock = q.clock.Now
+	q.resign(func(p *Policy) {
+		p.QuarantineSeconds = int64(drillQuarantine / time.Second)
+		if edit != nil {
+			edit(p)
+		}
+	})
 	var err error
 	q.verifiers, err = q.pol.CustodianVerifiers(simulatedAnchor)
 	must(t, err)
 	results := q.sentinel(context.Background())
 	gen0 = q.waitChain(1)[0]
-	time.Sleep(1500 * time.Millisecond)
+	q.pass(drillQuarantine + time.Second)
 	writeModel(t, q.state, "weights v2", 1.5, -2)
 	gen1 = q.waitChain(2)[1]
 	must(t, os.WriteFile(q.canary, []byte("read by an intruder"), 0o600))
@@ -508,7 +529,7 @@ func TestCustodians_ARefusalTheStandbyNoLongerCountsIsGivenAgain(t *testing.T) {
 	run := func(standby func(StandbyReader) StandbyReader, wait time.Duration) (given int, counted []crosscloud.RefusedView) {
 		t.Helper()
 		q, _, gen1 := quarantined(t)
-		trigger := *NewWatcher(q.pol, q.outbox, time.Now, nil).Observe()
+		trigger := *NewWatcher(q.pol, q.outbox, q.clock.Now, nil).Observe()
 		ex, err := q.executorWith(1, func(c *Config) {
 			if standby != nil {
 				c.Standby = standby(c.Standby)

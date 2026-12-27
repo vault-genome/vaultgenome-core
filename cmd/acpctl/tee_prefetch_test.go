@@ -154,8 +154,16 @@ func TestTeePrefetch_RefusalsBeforeAnyHardwareIsTouched(t *testing.T) {
 		t.Fatalf("missing chain: exit %d: %s", code, e)
 	}
 	// A family prefetch does not cover.
-	if code, _, e := run(map[string]any{"provider": "azure-cgpu", "peer": map[string]any{"provider": "azure-cgpu", "vcek_cache_dir": dir}}); code != 1 || !strings.Contains(e, "prefetch covers gcp-sev-snp and gcp-tdx") {
+	if code, _, e := run(map[string]any{"provider": "azure-cgpu", "peer": map[string]any{"provider": "azure-cgpu", "vcek_cache_dir": dir}}); code != 1 || !strings.Contains(e, "prefetch covers gcp-sev-snp, azure-sev-snp and gcp-tdx") {
 		t.Fatalf("uncovered family: exit %d: %s", code, e)
+	}
+	// An Azure confidential VM is held to the same as Compute Engine's
+	// SEV-SNP: a VCEK cache to fill and the AMD chain on disk.
+	if code, _, e := run(map[string]any{"provider": "azure-sev-snp", "peer": map[string]any{"provider": "azure-sev-snp", "amd_cert_chain_path": filepath.Join(dir, "chain.pem")}}); code != 1 || !strings.Contains(e, "vcek_cache_dir is not set") {
+		t.Fatalf("azure, no vcek cache: exit %d: %s", code, e)
+	}
+	if code, _, e := run(map[string]any{"provider": "azure-sev-snp", "peer": map[string]any{"provider": "azure-sev-snp", "amd_cert_chain_path": filepath.Join(dir, "missing.pem"), "vcek_cache_dir": dir}}); code != 1 || !strings.Contains(e, "fetch-amd-chain") {
+		t.Fatalf("azure, missing chain: exit %d: %s", code, e)
 	}
 	// Nothing set.
 	if code, _, e := run(map[string]any{"peer": map[string]any{"provider": "gcp-sev-snp"}}); code != 1 || !strings.Contains(e, "tee.provider is not set") {
@@ -166,6 +174,24 @@ func TestTeePrefetch_RefusalsBeforeAnyHardwareIsTouched(t *testing.T) {
 	}
 	if code := teeCmd([]string{"prefetch"}, &out, &errOut); code != 2 {
 		t.Fatalf("no --config: exit %d", code)
+	}
+}
+
+// With what it needs, an Azure confidential VM's report is the one its
+// vTPM holds, read with the tools the configuration names: off a vTPM, the
+// refusal says so, and names where it looked.
+func TestTeePrefetch_OnAzureTheReportIsTheOneTheVTPMHolds(t *testing.T) {
+	dir, tools := t.TempDir(), t.TempDir()
+	chain := filepath.Join(dir, "amd-chain.pem")
+	if err := os.WriteFile(chain, []byte("not read before the report"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := writeTEEConfig(t, dir, map[string]any{"provider": "azure-sev-snp", "tpm2_tools_dir": tools,
+		"peer": map[string]any{"provider": "azure-sev-snp", "amd_cert_chain_path": chain, "vcek_cache_dir": dir}})
+	var out, errOut bytes.Buffer
+	if code := teeCmd([]string{"prefetch", "--config", cfg}, &out, &errOut); code != 1 ||
+		!strings.Contains(errOut.String(), "read the HCL report from the vTPM") || !strings.Contains(errOut.String(), tools) {
+		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 }
 

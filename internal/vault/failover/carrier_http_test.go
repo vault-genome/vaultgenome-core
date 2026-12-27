@@ -66,6 +66,7 @@ func (rt routed) RoundTrip(req *http.Request) (*http.Response, error) {
 // answering at its own. Any two of the three new shares give the key the
 // sentinel sealed.
 func TestHTTPCarrier_TheMachinesReplaceACustodianOverHTTP(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 2)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
@@ -130,6 +131,7 @@ func TestHTTPCarrier_TheMachinesReplaceACustodianOverHTTP(t *testing.T) {
 // set to it, into another place. And what the carrier does not read: an
 // answer past the length it was given, and a refusal past its bound.
 func TestHTTPCarrier_WhatIsRefusedAndWhatIsNotRead(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 2)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}

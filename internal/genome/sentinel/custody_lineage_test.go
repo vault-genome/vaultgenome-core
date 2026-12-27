@@ -263,8 +263,9 @@ func machinesOf(rec SealRecord) []string {
 // carries the lineage held no further or goes another way, one larger than
 // a lineage is, and no answer at all. Each is said, and the sentinel asks
 // the next custodian whose word names a re-dealing it does not know. What a
-// custodian gave is not fetched again under the same word; one that did not
-// answer is asked again.
+// custodian gave is not fetched again under the same word, nor for a while
+// under one it says after that names the same re-dealing, as each does under
+// a ring for every heartbeat; one that did not answer is asked again.
 func TestALineageThatIsNotTakenChangesNothing(t *testing.T) {
 	r := newRig(t)
 	_, pubs := custodianKeys(t, 4)
@@ -323,6 +324,15 @@ func TestALineageThatIsNotTakenChangesNothing(t *testing.T) {
 		if asked := len(lineages.askedOf()) - before; asked != want {
 			t.Fatalf("%s: asked %d times more under the same word, want %d", name, asked, want)
 		}
+		// Nor, for a while, under one that names the same re-dealing.
+		r.clock.advance(LineageAgainAfter - time.Second)
+		r.sayAt(c1, 1, s.ID(), firstRedealing, holds(gen0))
+		before = len(lineages.askedOf())
+		s.AskCustodians(context.Background())
+		if asked := len(lineages.askedOf()) - before; asked != want {
+			t.Fatalf("%s: asked %d times under a word said again, want %d", name, asked, want)
+		}
+		r.clock.advance(time.Second)
 	}
 
 	// A lineage that holds and that the outbox cannot keep is not taken: the
@@ -340,6 +350,7 @@ func TestALineageThatIsNotTakenChangesNothing(t *testing.T) {
 	must(t, os.Remove(file))
 
 	// The first custodian's lineage is not taken; the second's is.
+	r.clock.advance(LineageAgainAfter)
 	r.sayAt(c1, 1, s.ID(), firstRedealing, holds(gen0))
 	r.sayAt(c2, 2, s.ID(), firstRedealing, holds(gen0))
 	lineages.put(c1.endpoint(), []byte("junk"))
@@ -357,8 +368,13 @@ func TestALineageThatIsNotTakenChangesNothing(t *testing.T) {
 	// one that goes another way, changes nothing.
 	for name, given := range map[string]string{"the same lineage": "same", "a lineage another way": "another"} {
 		lineages.put(c1.endpoint(), []byte(given))
+		r.clock.advance(LineageAgainAfter)
 		r.sayAt(c1, 1, s.ID(), secondRedealing, holds(gen0))
+		before := len(lineages.askedOf())
 		s.AskCustodians(context.Background())
+		if asked := lineages.askedOf()[before:]; !slices.Equal(asked, []string{c1.endpoint()}) {
+			t.Fatalf("%s: asked %v", name, asked)
+		}
 		if !slices.Equal(s.custody.lineage, []string{firstRedealing}) {
 			t.Fatalf("%s: the sentinel deals by %v", name, s.custody.lineage)
 		}

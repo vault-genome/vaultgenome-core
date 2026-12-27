@@ -90,6 +90,7 @@ func TestKeeper_TheKeysOfARedealingGoByTheCountOfTheSetItDealtAnew(t *testing.T)
 // whether one is over by the count is the keeper's to judge
 // (Keeper.spendOver).
 func TestKeptShares_SpendOverOnceEveryShareIsGone(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 1)
 	var err error
 	x.verifiers, err = x.pol.CustodianVerifiers(simulatedAnchor)

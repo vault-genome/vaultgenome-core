@@ -72,7 +72,7 @@ func attestNitroCmd(args []string, stdout, stderr io.Writer) int {
 	var (
 		docPath      = fs.String("doc", "", "The captured attestation document, raw COSE_Sign1 bytes (required)")
 		at           = fs.String("at", "capture", "When to check the chain's validity: capture (the document's timestamp), now, or an RFC 3339 time")
-		expectedPCR0 = fs.String("expected-pcr0", "", "PCR0 the document must carry, hex (from `nitro-cli describe-eif`); a mismatch exits 5")
+		expectedPCR0 = fs.String("expected-pcr0", "", "PCR0 the document must carry, `hex` (from nitro-cli describe-eif); a mismatch exits 5")
 		rootPath     = fs.String("root", "", "PEM file with the root certificate(s) to pin instead of the built-in AWS Nitro Enclaves Root G1")
 		jsonOut      = fs.Bool("json", false, "Emit machine-readable JSON output")
 	)

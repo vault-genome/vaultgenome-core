@@ -77,6 +77,7 @@ func TestKeeper_HasTheCustodiansCopyHoldTheChainItTends(t *testing.T) {
 
 	// The copy cannot be written: the pass says so, once, and takes its share
 	// all the same.
+	skipAsRoot(t)
 	must(t, os.Chmod(dir, 0o500))
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 	gen2 := q.next(ks, 3, "weights v3")

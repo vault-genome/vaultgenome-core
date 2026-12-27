@@ -11,10 +11,10 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
-	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
@@ -72,15 +72,23 @@ func (t Trigger) reportedLast() *sentinel.Link {
 	return nil
 }
 
-// Watcher turns what the primary's outbox holds into a trigger. It trusts
-// only what verifies under the policy's sentinel key; everything else it
-// notes, once, as ignored.
+// Watcher turns what the outbox of the sentinel in force holds into a
+// trigger. It trusts only what verifies under that sentinel's key as the
+// policy pins it (SentinelPin); everything else it notes, once, as
+// ignored.
 type Watcher struct {
-	policy  Policy
-	outbox  string
-	pub     crypto.SuitePublicKey
-	primary tee.Verifier
-	now     func() time.Time
+	policy Policy
+	outbox string
+	// pin is the sentinel watched, and verifier what verifies its TEE's
+	// reports when the policy pins that TEE.
+	pin      SentinelPin
+	verifier tee.Verifier
+	now      func() time.Time
+	// turn is, under a policy that names a fleet, the turn of the ring the
+	// watch is of (ADR 0044, decision 2): a heartbeat and a compromise
+	// report count only when they are of it (Policy.RingChain). Nil under a
+	// policy that names one standby, where a word counts whatever it names.
+	turn *sentinel.RingChain
 
 	hb    *sentinel.Heartbeat
 	hbRaw []byte
@@ -92,7 +100,7 @@ type Watcher struct {
 	// kept was taken up.
 	aliveAt   time.Time
 	quietFrom time.Time
-	stoppedAt time.Time // when the executor first saw the sentinel say stopped
+	stoppedAt time.Time // when the executor first saw the sentinel say its operator stopped it
 	seen      map[string]bool
 	// subject is the machine watched, as the states and notes name it:
 	// the primary — or the standby, once it is the one that goes on.
@@ -115,6 +123,10 @@ type Watcher struct {
 	unheldErr error
 	recalled  bool
 	log       *slog.Logger
+	// heard is what the watch of a turn held at its last look (Heard).
+	heard atomic.Pointer[Heard]
+	// declined is the alarm Watch holds back (Declined); nil for none.
+	declined *declinedAlarm
 
 	// Ignored lists the records that were present but did not count.
 	Ignored []string
@@ -125,9 +137,116 @@ type Watcher struct {
 // NewWatcher watches outbox under p. primary verifies the records' TEE
 // reports when p pins the primary; it is ignored otherwise.
 func NewWatcher(p Policy, outbox string, now func() time.Time, primary tee.Verifier) *Watcher {
-	pub, _ := p.Sentinel()
-	return &Watcher{policy: p, outbox: outbox, pub: pub, primary: primary, now: now, seen: map[string]bool{}, subject: "primary",
+	return newWatcher(p, p.primarySentinel(), "primary", outbox, now, primary)
+}
+
+// newWatcher watches the outbox of the sentinel pin names, under p's
+// triggers; subject is the machine it runs on, as states and notes name it.
+func newWatcher(p Policy, pin SentinelPin, subject, outbox string, now func() time.Time, verifier tee.Verifier) *Watcher {
+	return &Watcher{policy: p, outbox: outbox, pin: pin, verifier: verifier, now: now, seen: map[string]bool{}, subject: subject,
 		log: slog.New(slog.DiscardHandler)}
+}
+
+// NewRingWatcher watches, under a policy that names a fleet, the outbox of
+// the primary of the turn the ring is in (ADR 0044, decision 2): the
+// sentinel of that fleet server, as the policy pins it — its key, its
+// measurements, and the chip or the provider the server is pinned to
+// (Policy.FleetVerifiers), with the anchors of whoever watches. A heartbeat
+// and a compromise report count only when they are of this turn
+// (Policy.RingChain) — under this policy, or under one before it the ring
+// has gone round under: the custodians are given the operator's next policy
+// one after another, as the sentinel is, and until it is started under it
+// the sentinel speaks under the policy before, in the turn the ring is in.
+//
+// A server may be the primary of more than one turn, under one sentinel
+// key, and its sentinel numbers its heartbeats from the start in the
+// outbox of each. Counted by its key alone, a heartbeat of a turn before
+// would stand in the way of every one of this turn until their numbers
+// passed it — the watch would read silence, and move a genome from a server
+// that is at work —, and a word of a turn before that says the sentinel was
+// stopped by its operator would stand the watch down while the primary is
+// lost. So what the sentinel said in another turn is no word of this one:
+// it is noted, once, and the watch goes on from what it holds.
+func NewRingWatcher(p Policy, ring Ring, outbox string, now func() time.Time, anchor func(kind tee.Provider) *tee.VerifierSpec) (*Watcher, error) {
+	if !p.NamesFleet() {
+		return nil, fmt.Errorf("failover: policy serial %d names no fleet: its primary is watched by NewWatcher", p.Serial)
+	}
+	pin, err := p.sentinelOf(ring.Primary)
+	if err != nil {
+		return nil, err
+	}
+	// The sentinel's reports are held to the server as the policy pins it:
+	// its sentinel's measurements, on its own chip (Policy.FleetVerifiers).
+	_, verifier, err := p.FleetVerifiers(ring.Primary, anchor)
+	if err != nil {
+		return nil, err
+	}
+	w := newWatcher(p, pin, "primary", outbox, now, verifier)
+	of := p.RingChain(ring.Turn)
+	w.turn = &of
+	return w, nil
+}
+
+// said is what a word of the sentinel's — a heartbeat, a compromise report
+// — names itself under: the operator's policy, by serial and digest, and
+// the turn of its ring. named is false for a word that names no policy.
+type said struct {
+	named  bool
+	serial uint64
+	digest string
+	turn   *uint64
+}
+
+// saidBy is what a heartbeat names itself under: the policy its custodians
+// are under, and its turn.
+func saidBy(h sentinel.Heartbeat) said {
+	if h.Custody == nil {
+		return said{}
+	}
+	return said{named: true, serial: h.Custody.PolicySerial, digest: h.Custody.PolicySHA256, turn: h.Custody.Turn}
+}
+
+// saidIn is what a compromise report names itself under.
+func saidIn(c sentinel.Compromise) said {
+	if c.Ring == nil {
+		return said{}
+	}
+	turn := c.Ring.Turn
+	return said{named: true, serial: c.Ring.PolicySerial, digest: c.Ring.PolicySHA256, turn: &turn}
+}
+
+func (s said) String() string {
+	of := "no turn"
+	if s.turn != nil {
+		of = fmt.Sprintf("turn %d", *s.turn)
+	}
+	if !s.named {
+		return of + ", under no policy it names"
+	}
+	digest := s.digest
+	if len(digest) > 12 {
+		digest = digest[:12] + "…"
+	}
+	return fmt.Sprintf("%s under policy serial %d (%s)", of, s.serial, digest)
+}
+
+// in is the turn of a ring a word names; nil for a word that names none.
+func (s said) in() *sentinel.RingTurn {
+	if !s.named || s.turn == nil {
+		return nil
+	}
+	return &sentinel.RingTurn{PolicySerial: s.serial, PolicySHA256: s.digest, Turn: *s.turn}
+}
+
+// ofTheTurn says whether a word of the sentinel's counts by what it names
+// itself under: under a policy that names a fleet, the turn the watch is of,
+// under this policy or one before it of the same ring. Under a policy that
+// names one standby every word counts, as it always did.
+func (w *Watcher) ofTheTurn(s said) error {
+	if w.turn == nil || w.turn.Has(s.in()) {
+		return nil
+	}
+	return fmt.Errorf("it is of %s; this watch is of %s", s, w.turn)
 }
 
 // keptHeartbeat is a heartbeat as it was read from where a watcher keeps
@@ -183,12 +302,12 @@ func (w *Watcher) Keep(dir string, log *slog.Logger) error {
 	if log != nil {
 		w.log = log
 	}
-	place := filepath.Join(dir, sentinel.KeyID(w.pub))
+	place := filepath.Join(dir, w.pin.ID)
 	if err := os.MkdirAll(place, 0o700); err != nil {
 		return fmt.Errorf("failover: where the last heartbeat of the %s's sentinel is kept: %w", w.subject, err)
 	}
 	w.kept = place
-	h, raw, err := sentinel.ReadHeartbeat(place, w.pub)
+	h, raw, err := sentinel.ReadHeartbeat(place, w.pin.Key)
 	var unread *fs.PathError
 	switch {
 	case errors.Is(err, sentinel.ErrAbsent):
@@ -211,6 +330,13 @@ func (w *Watcher) Keep(dir string, log *slog.Logger) error {
 // of the heartbeat then, and it is asked again.
 func (w *Watcher) recall(now time.Time) bool {
 	k := w.unheld
+	// A heartbeat kept in another turn is no word of this one: the watch
+	// waits for a first heartbeat of its own turn.
+	if err := w.ofTheTurn(saidBy(k.h)); err != nil {
+		w.unheld, w.unheldErr = nil, nil
+		w.notTaken(err)
+		return true
+	}
 	m, err := w.attested(k.h, k.h.Arming)
 	switch {
 	case errors.Is(err, tee.ErrUnreachable):
@@ -228,7 +354,7 @@ func (w *Watcher) recall(now time.Time) bool {
 	w.unheld, w.unheldErr = nil, nil
 	w.hb, w.hbRaw, w.hbAt, w.quietFrom, w.recalled = &h, k.raw, m, now, true
 	w.keptSeq, w.keptOK = h.Seq, true
-	if h.Status == sentinel.StatusStopped {
+	if h.ProcessStopped() {
 		w.stoppedAt = now
 	}
 	w.log.Info("the sentinel's last word is taken up from this authority's record", slog.String("watching", "the "+w.subject),
@@ -272,22 +398,23 @@ type attestedRecord interface {
 }
 
 // attested checks a word of the sentinel's — a heartbeat, a compromise
-// report — against what the policy pins: the arming it says it stands on
-// (ADR 0043), and its TEE report against the pinned primary. It returns
-// the measurement the report attests; nil when the policy pins no TEE.
+// report — against what the policy pins for it: the arming it says it
+// stands on (ADR 0043), and its TEE report against the pinned TEE. It
+// returns the measurement the report attests; nil when the policy pins no
+// TEE.
 func (w *Watcher) attested(rec attestedRecord, arming string) (tee.Measurement, error) {
-	if err := w.policy.CountsArming(arming); err != nil {
+	if err := w.pin.CountsArming(arming); err != nil {
 		return nil, err
 	}
-	if !w.policy.PinsPrimary() {
+	if !w.pin.Pinned {
 		return nil, nil
 	}
-	m, err := rec.Attested(w.primary)
+	m, err := rec.Attested(w.verifier)
 	if err != nil {
 		return nil, err
 	}
-	if !w.policy.PrimaryAllows(m) {
-		return nil, fmt.Errorf("attested by %s measurement %x, which the policy does not pin as the %s", w.policy.Primary.Kind, m, w.subject)
+	if !w.pin.Allows(m) {
+		return nil, fmt.Errorf("attested by %s measurement %x, which the policy does not pin as the %s", w.pin.Kind, m, w.subject)
 	}
 	return m, nil
 }
@@ -300,14 +427,44 @@ func (w *Watcher) ignore(file string, err error) {
 	}
 }
 
-// Watch polls the outbox every poll until a trigger fires or ctx ends.
+// declinedAlarm is an alarm that was declined: the kind of its trigger, and
+// what says that what it was declined for is over.
+type declinedAlarm struct {
+	kind TriggerKind
+	over func() bool
+}
+
+// Declined has Watch hold back an alarm that whoever watches has declined:
+// a trigger of that kind fires again once over says that what it was
+// declined for is over. over is asked at every look at which the alarm
+// stands. The watch goes on meanwhile as it did — the silence is counted
+// from the last word it heard, and a new word ends the alarm —, and what is
+// another alarm fires at once: a trigger of another kind, and one of this
+// kind after a look at which there was none.
+func (w *Watcher) Declined(kind TriggerKind, over func() bool) {
+	w.declined = &declinedAlarm{kind: kind, over: over}
+}
+
+// heldBack says whether t, what the watch saw at this look, is the alarm
+// that was declined, and what it was declined for is not over (Declined).
+func (w *Watcher) heldBack(t *Trigger) bool {
+	if d := w.declined; d != nil && t != nil && t.Kind == d.kind && !d.over() {
+		w.State = fmt.Sprintf("the alarm stands (%s) and was declined: it is decided anew once what it was declined for is over", t.Kind)
+		return true
+	}
+	w.declined = nil
+	return false
+}
+
+// Watch polls the outbox every poll until a trigger fires or ctx ends. An
+// alarm that was declined is held back (Declined).
 func (w *Watcher) Watch(ctx context.Context, poll time.Duration, log *slog.Logger) (*Trigger, error) {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
 	state := ""
 	for {
-		if t := w.Observe(); t != nil {
+		if t := w.Observe(); !w.heldBack(t) && t != nil {
 			log.Warn("failover triggered", slog.String("trigger", string(t.Kind)), slog.Time("at", t.At))
 			return t, nil
 		}
@@ -330,17 +487,43 @@ func (w *Watcher) Watch(ctx context.Context, poll time.Duration, log *slog.Logge
 // had kept (Keep) — so no clock skew between the machines moves it.
 func (w *Watcher) Observe() *Trigger {
 	t := w.observe()
+	if w.turn != nil && w.hb != nil {
+		w.heard.Store(&Heard{Turn: w.turn.Turn, Sentinel: w.pin.ID, Heartbeat: w.hbRaw, Since: w.quietFrom})
+	}
 	if t != nil {
 		t.Ignored = append([]string(nil), w.Ignored...)
 	}
 	return t
 }
 
+// Heard is what the watch of a turn holds of the turn's primary, as it
+// stood at the watch's last look: for what is told of it beside the watch
+// (Board.Seen).
+type Heard struct {
+	// Turn is the turn the watch is of, and Sentinel the key ID of the
+	// sentinel it watches.
+	Turn     uint64
+	Sentinel string
+	// Heartbeat is the last heartbeat it counted, as the sentinel signed it,
+	// and Since the moment it counts the silence from, by the authority's
+	// clock (Observe).
+	Heartbeat []byte
+	Since     time.Time
+}
+
+// Heard is what a ring's watch held at its last look; nil before it has
+// counted a heartbeat, and for a watch of no turn. It may be asked while
+// the watch goes on.
+func (w *Watcher) Heard() *Heard { return w.heard.Load() }
+
 func (w *Watcher) observe() *Trigger {
 	now := w.now().UTC()
 	if w.policy.Triggers.CompromiseReport {
-		c, raw, err := sentinel.ReadCompromise(w.outbox, w.pub)
+		c, raw, err := sentinel.ReadCompromise(w.outbox, w.pin.Key)
 		var m tee.Measurement
+		if err == nil {
+			err = w.ofTheTurn(saidIn(c))
+		}
 		if err == nil {
 			m, err = w.attested(c, c.Arming)
 		}
@@ -358,15 +541,29 @@ func (w *Watcher) observe() *Trigger {
 		w.State = fmt.Sprintf("holding the heartbeat this authority kept to the %s's chip: %v", w.subject, w.unheldErr)
 		return nil
 	}
-	h, raw, err := sentinel.ReadHeartbeat(w.outbox, w.pub)
+	h, raw, err := sentinel.ReadHeartbeat(w.outbox, w.pin.Key)
 	var m tee.Measurement
 	if err == nil && (w.hb == nil || h.Seq > w.hb.Seq) {
-		m, err = w.attested(h, h.Arming)
+		if err = w.ofTheTurn(saidBy(h)); err == nil {
+			m, err = w.attested(h, h.Arming)
+		}
 	}
 	switch {
 	case err == nil && (w.hb == nil || h.Seq > w.hb.Seq):
-		w.hb, w.hbRaw, w.hbAt, w.aliveAt, w.quietFrom, w.recalled = &h, raw, m, now, now, false
-		if h.Status != sentinel.StatusStopped {
+		alive, quiet := now, now
+		if h.Status == sentinel.StatusStopped && !h.StoppedByOperator() {
+			// A sentinel of a ring that halted because its custodians do not
+			// hear it, or because the ring moved on, speaks on and is silent
+			// all the same: the silence, and the last sign of life, are
+			// counted from its last heartbeat that was not so (ADR 0045,
+			// decision 5) — from now, for the first this watch takes.
+			alive, quiet = w.aliveAt, w.quietFrom
+			if quiet.IsZero() {
+				quiet = now
+			}
+		}
+		w.hb, w.hbRaw, w.hbAt, w.aliveAt, w.quietFrom, w.recalled = &h, raw, m, alive, quiet, false
+		if !h.ProcessStopped() {
 			w.stoppedAt = time.Time{}
 		} else if w.stoppedAt.IsZero() {
 			w.stoppedAt = now
@@ -384,12 +581,12 @@ func (w *Watcher) observe() *Trigger {
 	trigger := func(kind TriggerKind) *Trigger {
 		return &Trigger{Kind: kind, At: w.hb.At, ObservedAt: now, AliveObservedAt: w.aliveAt, Kept: w.recalled, Evidence: w.hbRaw, Heartbeat: w.hb, PrimaryMeasurement: w.hbAt}
 	}
-	switch w.hb.Status {
-	case sentinel.StatusCompromised:
+	switch {
+	case w.hb.Status == sentinel.StatusCompromised:
 		if w.policy.Triggers.CompromiseReport {
 			return trigger(TriggerCompromise)
 		}
-	case sentinel.StatusStopped:
+	case w.hb.ProcessStopped():
 		grace := time.Duration(w.policy.Triggers.StoppedGraceSeconds) * time.Second
 		if grace <= 0 {
 			w.State = fmt.Sprintf("the %s's sentinel was stopped by its operator: standing down", w.subject)
@@ -403,6 +600,20 @@ func (w *Watcher) observe() *Trigger {
 	}
 	if t := w.policy.Triggers.HeartbeatTimeoutSeconds; t > 0 && now.Sub(w.quietFrom) >= time.Duration(t)*time.Second {
 		return trigger(TriggerHeartbeatTimeout)
+	}
+	switch h := w.hb.Halt; {
+	case h != nil && h.Reason == sentinel.HaltOperator:
+		// Halted under the operator's stop list, it speaks on: every
+		// heartbeat it writes is a sign of life, and its silence is counted
+		// as a working sentinel's. One lost under the stop is a trigger its
+		// custodians record as not acted on, and decide anew after the lift
+		// (ADR 0045, decisions 3 and 7).
+		w.State = fmt.Sprintf("the %s's sentinel is halted under the operator's stop list serial %d: it speaks on, and its silence is counted", w.subject, w.hb.StopSerial)
+		return nil
+	case h != nil:
+		// Halted by itself, and not by its operator: the count runs on.
+		w.State = fmt.Sprintf("the %s's sentinel halted (%s): its silence is counted from its last heartbeat that was not so", w.subject, h.Reason)
+		return nil
 	}
 	w.State = "watching"
 	return nil

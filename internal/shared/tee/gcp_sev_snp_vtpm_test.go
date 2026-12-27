@@ -29,6 +29,9 @@ type gceBootFixture struct {
 
 const gceBootBDigestHex = "0f9d00f40688ca1485c732168b7cccd3b8d852f8e2a33ab3a2e7b93701317864"
 
+// gceBootBDay is a moment of the boot's day, for whoever verifies it.
+func gceBootBDay() time.Time { return time.Date(2026, 10, 24, 17, 0, 0, 0, time.UTC) }
+
 func loadGCEBootB(t *testing.T) gceBootFixture {
 	t.Helper()
 	ev, err := os.ReadFile("testdata/gce-vtpm/boot-b/evidence.json")
@@ -53,7 +56,7 @@ func (f gceBootFixture) verifier(t *testing.T, mutate func(*GCPSEVVTPMVerifierCo
 	cfg := GCPSEVVTPMVerifierConfig{
 		SEV:                  GCPSEVVerifierConfig{AMDRootPEM: f.chain, VCEKCacheDir: f.cacheDir, AMDKDSURL: "http://127.0.0.1:1"},
 		AcceptablePCRDigests: [][]byte{f.digest},
-		Now:                  func() time.Time { return time.Date(2026, 10, 24, 17, 0, 0, 0, time.UTC) },
+		Now:                  gceBootBDay,
 	}
 	if mutate != nil {
 		mutate(&cfg)

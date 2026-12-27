@@ -18,7 +18,6 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
-	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
 
@@ -501,7 +500,7 @@ func (v deafAtFirst) Verify(e tee.Evidence, n tee.Nonce) (tee.Measurement, error
 func TestWatcherCountsNothingWhileTheWordItKeptIsNotHeldToItsChip(t *testing.T) {
 	d := newDrill(t)
 	primary, verifier := primaryTEE(t)
-	pol := d.pinned(primary)
+	pol := d.pinned(primary, silentAfter(1))
 	pub := d.sentinelKey.Public()
 	ctx, cancel := context.WithCancel(context.Background())
 	results := d.attested(ctx, primary)
@@ -662,13 +661,10 @@ func TestWatcherKeepRefusesAPlaceItCannotMakeOrRead(t *testing.T) {
 // the policy's grace from its start, and then the failover, to the
 // generation sealed before.
 func TestFailoverByAnAuthorityStartedAgainAfterTheTripwiresWereArmedAgain(t *testing.T) {
-	d, gen0, arming, p := armedDrill(t)
+	d, gen0, arming, p := armedDrill(t, 60)
 	place := t.TempDir()
-	executor := func() *Executor {
-		ex, err := New(Config{
-			Policy: p, Outbox: d.outbox, Escrow: d.escrow, Coordinator: d.coord, Audit: d.audit, Events: d.audit.Events,
-			IDs: &seqIDs{}, Clock: shared_time.NewSystemClock(), Poll: 20 * time.Millisecond, ConfirmWait: 20 * time.Second, LastWord: place,
-		})
+	executor := func(logged *lines) *Executor {
+		ex, err := d.executor(p, func(cfg *Config) { cfg.LastWord, cfg.Log = place, slog.New(slog.NewTextHandler(logged, nil)) })
 		must(t, err)
 		return ex
 	}
@@ -676,7 +672,7 @@ func TestFailoverByAnAuthorityStartedAgainAfterTheTripwiresWereArmedAgain(t *tes
 	// word, and is stopped there.
 	before, stop := context.WithCancel(context.Background())
 	ran := make(chan error, 1)
-	go func() { _, err := executor().Run(before); ran <- err }()
+	go func(ex *Executor) { _, err := ex.Run(before); ran <- err }(executor(&lines{}))
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 		if _, ok := keptIn(t, place, d.sentinelKey.Public()); ok {
 			break
@@ -687,7 +683,7 @@ func TestFailoverByAnAuthorityStartedAgainAfterTheTripwiresWereArmedAgain(t *tes
 	}
 	stop()
 	if err := <-ran; err == nil {
-		t.Fatal("the authority acted before it was stopped: the run did not keep its timing, and shows nothing")
+		t.Fatal("the authority acted within the policy's grace")
 	}
 
 	must(t, os.WriteFile(d.canary, []byte("read by an intruder"), 0o600))
@@ -700,11 +696,19 @@ func TestFailoverByAnAuthorityStartedAgainAfterTheTripwiresWereArmedAgain(t *tes
 		t.Fatalf("the sentinel's heartbeat stands on %q (%v), want the new arming %s", h.Arming, err, again.Digest())
 	}
 
-	// Started again.
-	within, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	// Started again: the grace passes from there.
+	within, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	rep, err := executor().Run(within)
-	if err != nil {
+	var rep Report
+	logged := &lines{}
+	go func(ex *Executor) {
+		var err error
+		rep, err = ex.Run(within)
+		ran <- err
+	}(executor(logged))
+	logged.until(t, "sentinel was stopped by its operator")
+	d.time.pass(time.Minute)
+	if err := <-ran; err != nil {
 		t.Fatalf("started again while the sentinel speaks on an arming no policy names, the authority did not fail over: %v", err)
 	}
 	if rep.Status != StatusRestored || rep.Trigger.Kind != TriggerStoppedOverdue || !rep.Trigger.Kept || rep.Trigger.AliveObservedAt != nil || rep.Genome.KeyID != gen0.KeyID {

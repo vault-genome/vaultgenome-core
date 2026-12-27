@@ -314,8 +314,15 @@ func TestHCLReportHelpersRefuseWhatTheyShould(t *testing.T) {
 	require.Equal(t, "Milan", sevProductName(report(2, 0x19, 0x11)), "before version 3 the family is not in the report")
 	require.Equal(t, "Milan", sevProductName(report(3, 0x19, 0x01)))
 	require.Equal(t, "Genoa", sevProductName(report(3, 0x19, 0x11)))
+	require.Equal(t, "Genoa", sevProductName(report(3, 0x19, 0xA0)), "Bergamo and Siena")
 	require.Equal(t, "Turin", sevProductName(report(3, 0x1A, 0x02)))
+	require.Equal(t, "Turin", sevProductName(report(3, 0x1A, 0x10)))
 	require.Equal(t, "family-0x19-model-0x99", sevProductName(report(3, 0x19, 0x99)))
+	require.Equal(t, "family-0x1a-model-0x50", sevProductName(report(3, 0x1A, 0x50)))
+	require.Equal(t, "family-0x17-model-0x1", sevProductName(report(3, 0x17, 0x01)))
+	for _, row := range sevBulletinFloors {
+		require.Equal(t, row.Product, sevProductName(report(3, row.Family, row.Model)), "%s: the line whose chain its floors stand beside", row.Variant)
+	}
 
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)

@@ -92,8 +92,10 @@ WORKER_PKG="genome-worker-$TAG.tar.gz"
 # artifacts are the ones it names. The kit keeps no list of its own — the
 # one it kept, acpctl and acp-keygen for five platforms, did not know
 # 0.15.0's console —, and 2b holds the list's tools for the other
-# platforms to those the tag's Makefile builds.
-FIPS_BINARIES=""; CROSS_BINARIES=""; PY_DIST=""
+# platforms to those the tag's Makefile builds. From 0.16.0 the console's
+# applications are among them: a disk image for macOS, an installer for
+# Windows, a package for Debian and Ubuntu on each of two processors.
+FIPS_BINARIES=""; CROSS_BINARIES=""; APPS=""; PY_DIST=""
 CHECKSUMS=""; [ -f "$DL/checksums-$TAG.txt" ] && CHECKSUMS="checksums-$TAG.txt"
 if [ -n "$CHECKSUMS" ]; then
   out="$( ( cd "$DL" && retry cosign verify-blob --signature "$CHECKSUMS.sig" --certificate "$CHECKSUMS.cert" \
@@ -109,6 +111,7 @@ if [ -n "$CHECKSUMS" ]; then
     case "$n" in
       sagvd|acp-compute|acpctl|acp-bootstrap|acp-keygen|"$WORKER_PKG") ;;
       vaultgenome-*-py3-none-any.whl|vaultgenome-*.tar.gz) PY_DIST="$PY_DIST $n" ;;
+      Vault-Genome-"$TAG".dmg|Vault-Genome-"$TAG"-setup.exe|vault-genome_"${TAG#v}"_*.deb) APPS="$APPS $n" ;;
       *-fips) FIPS_BINARIES="$FIPS_BINARIES $n" ;;
       *-linux-*|*-darwin-*|*-windows-*) CROSS_BINARIES="$CROSS_BINARIES $n" ;;
       *) echo "ERROR: the signed list names $n, an artifact this kit does not know"; exit 1 ;;
@@ -131,7 +134,7 @@ fi
 N_SIG=$((N_ART * 2)); N_PROV=$N_ART
 [ -n "$CHECKSUMS" ] && { N_SIG=$((N_SIG + 1)); N_PROV=$((N_PROV + 1)); }
 # shellcheck disable=SC2086
-for b in sagvd acp-compute acpctl acp-bootstrap acp-keygen $FIPS_BINARIES $CROSS_BINARIES $PY_DIST "$WORKER_PKG"; do
+for b in sagvd acp-compute acpctl acp-bootstrap acp-keygen $FIPS_BINARIES $CROSS_BINARIES $APPS $PY_DIST "$WORKER_PKG"; do
   sbom="$b.sbom.spdx.json"; sbomsig="$b.sbom.sig"; sbomcert="$b.sbom.cert"
   [ "$b" = "$WORKER_PKG" ] && { sbom="genome-worker-$TAG.sbom.spdx.json"; sbomsig="genome-worker-$TAG.sbom.sig"; sbomcert="genome-worker-$TAG.sbom.cert"; }
   for f in "$b" "$sbom"; do
@@ -166,7 +169,7 @@ if [ "$(ls "$DL"/*.sigstore.json 2>/dev/null | wc -l | tr -d ' ')" -ge 12 ]; the
   echo "  trusted_root.json: sha256 $(shasum -a 256 "$DL/trusted_root.json" | awk '{print $1}')" | rec tools.txt
   if command -v sandbox-exec >/dev/null 2>&1; then NONET=(sandbox-exec -p '(version 1)(allow default)(deny network*)' env TUF_ROOT=/nonexistent); echo "  the bundle check runs with the network denied (sandbox-exec)"; else NONET=(env); echo "  the bundle check runs with the route (no sandbox-exec here)"; fi
   # shellcheck disable=SC2086
-  for b in sagvd acp-compute acpctl acp-bootstrap acp-keygen $FIPS_BINARIES $CROSS_BINARIES $PY_DIST "$WORKER_PKG" $CHECKSUMS; do
+  for b in sagvd acp-compute acpctl acp-bootstrap acp-keygen $FIPS_BINARIES $CROSS_BINARIES $APPS $PY_DIST "$WORKER_PKG" $CHECKSUMS; do
     sbom="$b.sbom.spdx.json"; sbombundle="$b.sbom.sigstore.json"
     [ "$b" = "$WORKER_PKG" ] && { sbom="genome-worker-$TAG.sbom.spdx.json"; sbombundle="genome-worker-$TAG.sbom.sigstore.json"; }
     [ "$b" = "$CHECKSUMS" ] && sbom=""   # the list has no SBOM of its own
@@ -232,6 +235,16 @@ done
   done
   r=$(sha256sum "$REBUILD/$WORKER_PKG" | awk '{print $1}'); d=$(sha256sum "$DL/$WORKER_PKG" | awk '{print $1}')
   if [ "$r" = "$d" ]; then echo "$WORKER_PKG: repacked sha256 equals the released file ($d)"; else echo "$WORKER_PKG: MISMATCH repacked=$r released=$d"; fi
+  # An application carries the time it was made and is not rebuilt. The
+  # program in a Debian package, which can be opened anywhere, is the one
+  # the release carries by itself; the release job held the programs of
+  # every application to its own before they were packed.
+  for f in $APPS; do
+    case "$f" in *.deb) ;; *) echo "$f: signed and attested; not rebuilt"; continue ;; esac
+    b="${f##*_}"; b="vgconsole-linux-${b%.deb}"
+    r=$(python3 -I "$HERE/deb_program.py" "$DL/$f" ./usr/lib/vault-genome/vgconsole); d=$(sha256sum "$DL/$b" | awk '{print $1}')
+    if [ "$r" = "$d" ]; then echo "$f: the program in it is the released $b ($d)"; else echo "$f: MISMATCH the program in it=$r released $b=$d"; fi
+  done
   for f in $PY_DIST; do
     r=$(sha256sum "$REBUILD/pydist/$f" | awk '{print $1}'); d=$(sha256sum "$DL/$f" | awk '{print $1}')
     if [ "$r" = "$d" ]; then echo "$f: rebuilt sha256 equals the released file ($d)"; else echo "$f: MISMATCH rebuilt=$r released=$d"; fi

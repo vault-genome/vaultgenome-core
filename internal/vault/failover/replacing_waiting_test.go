@@ -19,6 +19,7 @@ import (
 // acceptance of the openings, at least. Once every machine takes its
 // rounds and the replacement is in force, nothing waits.
 func TestReplacing_WhatWaitsInAReplacement(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 1)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}

@@ -39,6 +39,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // asReserve makes a machine of the policy's reserve this authority as it
@@ -221,7 +222,7 @@ func heardOf(t *testing.T, f *failoverFixture) []string {
 	require.NoError(t, err)
 	defer func() { _ = xcc.Close() }()
 	out := []string{}
-	for _, e := range xcc.AuditChain.Events() {
+	for _, e := range audittest.Events(t, xcc.AuditChain) {
 		if e.Kind != audit_event.KindCustodianLost && e.Kind != audit_event.KindCustodianHeard {
 			continue
 		}
@@ -676,7 +677,9 @@ func TestFailoverCmd_TheHostsReplaceACustodianTheOperatorRemoves(t *testing.T) {
 // its word says so. Stopped before the replacement stands for it, it ends
 // as a custodian stopped ends: exit code 0, its report "stopped". Started
 // again, it is in place 3 again before anybody asks it anything: it reads
-// that from where it keeps the replacement.
+// that from where it keeps the replacement. Under the next policy, which
+// names it in the reserve again, it is in no place until a replacement under
+// that policy asks it in.
 func TestFailoverCmd_AMachineOfTheReserveBeforeItComesIn(t *testing.T) {
 	f := newFailoverFixture(t)
 	addr := f.asCustodianHost(t)
@@ -731,15 +734,19 @@ func TestFailoverCmd_AMachineOfTheReserveBeforeItComesIn(t *testing.T) {
 			return r.code, out
 		}
 	}
+	answers := func() {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			resp, err := http.Get(at + sentinel.WordPath)
+			if err != nil {
+				return false
+			}
+			_ = resp.Body.Close()
+			return true
+		}, 10*time.Second, 10*time.Millisecond, "the machine of the reserve never answered at the endpoint the policy gives it")
+	}
 	stop := start()
-	require.Eventually(t, func() bool {
-		resp, err := http.Get(at + sentinel.WordPath)
-		if err != nil {
-			return false
-		}
-		_ = resp.Body.Close()
-		return true
-	}, 10*time.Second, 10*time.Millisecond, "the machine of the reserve never answered at the endpoint the policy gives it")
+	answers()
 	require.Contains(t, string(got(t, at+sentinel.WordPath, http.StatusNotFound)), "no word yet")
 	resp, err := http.Post(at+hearing.QuestionPath, "application/json", strings.NewReader("{}"))
 	require.NoError(t, err)
@@ -752,41 +759,45 @@ func TestFailoverCmd_AMachineOfTheReserveBeforeItComesIn(t *testing.T) {
 		require.Empty(t, e.all(), "custodian %d was asked something by a machine of the reserve that no replacement asked in", i+1)
 	}
 
-	// Custodian 1 deals in the replacement of custodian 3 by the first
+	// Custodian 1 deals in the replacement of another custodian by the first
 	// machine of the reserve, and asks it for a key.
-	r, err := pol.Replacement(pol.Set(), 3, 1)
-	require.NoError(t, err)
-	q, err := statement.SignQuestion(statement.Question{PolicySerial: r.PolicySerial, PolicySHA256: r.PolicySHA256, From: "custodian-1",
-		SigningKey: statement.KeyDigest(one.key.Public()), Place: 1, To: spare.SigningKeyID, About: statement.AboutOffer,
-		Redealing: &r, Number: bytes.Repeat([]byte{3}, statement.NumberSize), At: time.Now().UTC()}, one.key.Public(), one.key.Sign)
-	require.NoError(t, err)
-	question, err := statement.EncodeQuestion(q)
-	require.NoError(t, err)
-	resp, err = http.Post(at+failover.OfferPath, "application/json", bytes.NewReader(question))
-	require.NoError(t, err)
-	raw, err := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	require.NoError(t, err)
-	require.Equal(t, http.StatusOK, resp.StatusCode, "%s", raw)
-	var offer struct {
-		From      string `json:"from"`
-		Place     uint32 `json:"place"`
-		To        string `json:"to"`
-		Redealing string `json:"redealing"`
+	askedInto := func(pol failover.Policy, place uint32) {
+		t.Helper()
+		r, err := pol.Replacement(pol.Set(), place, 1)
+		require.NoError(t, err)
+		q, err := statement.SignQuestion(statement.Question{PolicySerial: r.PolicySerial, PolicySHA256: r.PolicySHA256, From: "custodian-1",
+			SigningKey: statement.KeyDigest(one.key.Public()), Place: 1, To: spare.SigningKeyID, About: statement.AboutOffer,
+			Redealing: &r, Number: bytes.Repeat([]byte{3}, statement.NumberSize), At: time.Now().UTC()}, one.key.Public(), one.key.Sign)
+		require.NoError(t, err)
+		question, err := statement.EncodeQuestion(q)
+		require.NoError(t, err)
+		resp, err := http.Post(at+failover.OfferPath, "application/json", bytes.NewReader(question))
+		require.NoError(t, err)
+		raw, err := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		require.NoError(t, err)
+		require.Equal(t, http.StatusOK, resp.StatusCode, "%s", raw)
+		var offer struct {
+			From      string `json:"from"`
+			Place     uint32 `json:"place"`
+			To        string `json:"to"`
+			Redealing string `json:"redealing"`
+		}
+		require.NoError(t, json.Unmarshal(raw, &offer))
+		require.Equal(t, spare.SigningKeyID, offer.From)
+		require.Equal(t, place, offer.Place, "the machine of the reserve offers a key in the place the replacement gives it")
+		require.Equal(t, "custodian-1", offer.To)
+		require.Equal(t, r.ID(), offer.Redealing)
 	}
-	require.NoError(t, json.Unmarshal(raw, &offer))
-	require.Equal(t, spare.SigningKeyID, offer.From)
-	require.EqualValues(t, 3, offer.Place, "the machine of the reserve offers a key in the place the replacement gives it")
-	require.Equal(t, "custodian-1", offer.To)
-	require.Equal(t, r.ID(), offer.Redealing)
-	inPlace := func() {
+	inPlace := func(pol failover.Policy, place uint32) {
 		t.Helper()
 		require.Eventually(t, func() bool {
 			w, ok := wordAt(t, addr)
-			return ok && w.Custodian == spare.SigningKeyID && w.Index == 3 && len(w.Held) == 0
-		}, 10*time.Second, 20*time.Millisecond, "the machine of the reserve never kept shares in place 3")
+			return ok && w.PolicySerial == pol.Serial && w.Custodian == spare.SigningKeyID && w.Index == place && len(w.Held) == 0
+		}, 10*time.Second, 20*time.Millisecond, "the machine of the reserve never kept shares in place %d under policy serial %d", place, pol.Serial)
 	}
-	inPlace()
+	askedInto(pol, 3)
+	inPlace(pol, 3)
 	for i, e := range endpoints {
 		require.NotContains(t, e.all(), "POST "+hearing.QuestionPath, "custodian %d was asked whether it is there by a machine of the reserve", i+1)
 	}
@@ -797,10 +808,33 @@ func TestFailoverCmd_AMachineOfTheReserveBeforeItComesIn(t *testing.T) {
 	require.Equal(t, pol.Serial, out.PolicySerial)
 
 	stop = start()
-	inPlace()
+	inPlace(pol, 3)
 	code, out = stop()
 	require.Equal(t, failoverExitRestored, code)
 	require.Equal(t, "stopped", out.Status)
+
+	// The replacement came to nothing, and the next policy names the machine
+	// in the reserve again. What it keeps of that replacement gives it no place
+	// under this policy: it is in none, until a replacement under this policy
+	// asks it in — custodian 2's, to place 2.
+	next := pol
+	next.Schema, next.Signature, next.Serial = "", nil, pol.Serial+1
+	next, err = failover.Sign(next, f.operator)
+	require.NoError(t, err)
+	signed, err := json.Marshal(next)
+	require.NoError(t, err)
+	policy = writeFile(t, f.dir, "failover-reserve-after.json", signed)
+	stop = start()
+	answers()
+	require.Never(t, func() bool {
+		_, ok := wordAt(t, addr)
+		return ok
+	}, time.Second, 20*time.Millisecond, "the machine of the reserve has a word under the next policy, and nothing under it asked it in")
+	askedInto(next, 2)
+	inPlace(next, 2)
+	code, out = stop()
+	require.Equal(t, failoverExitRestored, code)
+	require.Equal(t, next.Serial, out.PolicySerial)
 }
 
 // The plan's step 11, a second loss after the first, by the programs: five
@@ -943,6 +977,7 @@ func TestFailoverCmd_TheHostsReplaceASecondLostCustodian(t *testing.T) {
 		clock := shared_time.NewSystemClock()
 		mat, err := LoadMaterials(f.cfg, clock)
 		require.NoError(t, err)
+		require.NoError(t, mat.holdCrossCloud(f.cfg, clock))
 		keys, err := openCustodianKeys(f.cfg, mat, next)
 		require.NoError(t, err)
 		host, err := newCustodianHost(f.cfg, clock, mat, next, keys, slog.New(slog.DiscardHandler))

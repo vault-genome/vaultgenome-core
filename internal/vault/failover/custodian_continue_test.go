@@ -157,14 +157,7 @@ func wordTaken(t *testing.T, side *standbySide, i int, k *Keeper) {
 // a keeper takes what the heartbeat names.
 func (s *standbySide) named(t *testing.T, g uint64) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		if h, _, err := sentinel.ReadHeartbeat(s.outbox, s.key.Public()); err == nil && h.Last != nil && h.Last.Generation >= g {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("no heartbeat of the standby's sentinel names generation %d", g)
+	namedIn(t, s.outbox, s.key.Public(), g)
 }
 
 // The plan's acceptance with the standby going on: the primary and a
@@ -584,6 +577,7 @@ func TestKeeper_OfAStandbysChainRefusals(t *testing.T) {
 func TestCustodians_StartedAgainAndATriggerOnTheStandby(t *testing.T) {
 	q := newQuorum(t, 1.5, -2)
 	side := newStandbySide(t)
+	q.resign(silentAfter(30)) // the standby's sentinel is watched while it runs (drill.policy)
 	q.turning(side)
 	chain := q.compromised()
 	_, reports, released := q.failedOver(side, 1, 3)

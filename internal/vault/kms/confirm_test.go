@@ -307,6 +307,57 @@ func TestHTTPTransport_FetchRestoreReceipt(t *testing.T) {
 	require.False(t, errors.Is(err, context.Canceled))
 }
 
+// Whether a restore this authority confirmed is there no more is what the
+// destination answers in place of its receipt: another restore's, or that
+// it has none — it restores the key now, that failed, or no release of the
+// key is here. No answer, one that does not read, and an error of the
+// destination's say nothing of the restore.
+func TestHTTPTransport_RestoreGone(t *testing.T) {
+	t.Parallel()
+	f := makeFixture(t)
+	rc := receiptFor(AuthorizedRelease{DecisionID: "d", RequestID: "r", TokenID: "t", DestinationKind: tee.ProviderSimulated, DestinationMeasurement: f.destMeasure}, "genome-x")
+	signed, err := json.Marshal(sign(t, rc, f.destProducer))
+	require.NoError(t, err)
+	failure, err := receipt.SignFailure(receipt.Failure{Schema: receipt.FailureSchema, KeyID: "genome-x", DestinationKind: string(tee.ProviderSimulated),
+		DestinationMeasurement: hex.EncodeToString(f.destMeasure), Reason: "the bundle did not open", FailedAt: rc.RestoredAt}, f.destProducer)
+	require.NoError(t, err)
+	failed, err := json.Marshal(map[string]any{"error": map[string]string{"category": "integrity", "code": receipt.CodeRestoreFailed, "message": "restore failed"}, "failure": failure})
+	require.NoError(t, err)
+	for name, tc := range map[string]struct {
+		status  int
+		body    string
+		done    stdtime.Time
+		gone    bool
+		unknown bool
+	}{
+		"its receipt":                       {status: http.StatusOK, body: string(signed), done: rc.RestoredAt},
+		"its receipt, in another time zone": {status: http.StatusOK, body: string(signed), done: rc.RestoredAt.In(stdtime.FixedZone("", 3600))},
+		"the receipt of a later restore":    {status: http.StatusOK, body: string(signed), done: rc.RestoredAt.Add(-stdtime.Millisecond), gone: true},
+		"no release of the key":             {status: http.StatusNotFound, body: `{"error":{"category":"operational","code":"key_not_released","message":"no key genome-x was released to this destination"}}`, gone: true},
+		"it is restored now":                {status: http.StatusConflict, body: `{"error":{"category":"operational","code":"restore_in_progress","message":"restore not complete"}}`, gone: true},
+		"that failed":                       {status: http.StatusUnprocessableEntity, body: string(failed), gone: true},
+		"that failed, unsigned":             {status: http.StatusUnprocessableEntity, body: `{"error":{"category":"integrity","code":"restore_failed","message":"restore failed"}}`, gone: true},
+		"an error of the destination's":     {status: http.StatusInternalServerError, body: `{"error":"cannot tell whether the restore of key genome-x stands"}`, unknown: true},
+		"a refusal of the caller":           {status: http.StatusUnauthorized, body: `{"error":"bearer token missing or invalid"}`, unknown: true},
+		"no such route":                     {status: http.StatusNotFound, body: "404 page not found", unknown: true},
+		"no receipt":                        {status: http.StatusOK, body: `{}`, unknown: true},
+		"a receipt that does not read":      {status: http.StatusOK, body: `{"receipt":"bm8=","evidence":"bm8="}`, unknown: true},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			require.Equal(t, "genome-x", r.URL.Query().Get("key_id"))
+			w.WriteHeader(tc.status)
+			_, _ = w.Write([]byte(tc.body))
+		}))
+		gone, err := NewHTTPTransport(HTTPTransportConfig{HTTPClient: srv.Client()}).RestoreGone(context.Background(), srv.URL, "genome-x", tc.done)
+		srv.Close()
+		require.Equal(t, tc.gone, gone, name)
+		require.Equal(t, tc.unknown, err != nil, "%s: %v", name, err)
+	}
+	gone, err := NewHTTPTransport(HTTPTransportConfig{}).RestoreGone(context.Background(), "http://127.0.0.1:1", "genome-x", rc.RestoredAt)
+	require.Error(t, err, "nobody there")
+	require.False(t, gone)
+}
+
 // A source can require the destination to have proved the model works.
 func TestConfirmRestore_RequiresAGateVerdict(t *testing.T) {
 	t.Parallel()

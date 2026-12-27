@@ -234,7 +234,7 @@ func TestKeyReleaseToken_ShareRefusals(t *testing.T) {
 
 	// A schema this build does not know, and a share section with a field it does not know.
 	tok := shareFixture()
-	tok.SchemaVersion = SchemaVersionShares + 1
+	tok.SchemaVersion = SchemaVersionMax + 1
 	require.Equal(t, shared_errors.CodeSchemaVersionUnsupported, shared_errors.CodeOf(tok.Validate()))
 	raw, err := json.Marshal(shareFixture())
 	require.NoError(t, err)

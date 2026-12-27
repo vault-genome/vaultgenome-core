@@ -31,6 +31,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/incident"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/orchestration"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // daemonFixture is a sagvd Daemon wired in process — its keys, its
@@ -217,7 +218,7 @@ func (f *daemonFixture) waitJob(id, want string) JobView {
 }
 
 func (f *daemonFixture) kinds() []string {
-	events := f.audit.chain.Events()
+	events := audittest.Events(f.t, f.audit.chain)
 	out := make([]string, 0, len(events))
 	for _, e := range events {
 		out = append(out, string(e.Kind))
@@ -384,7 +385,7 @@ func TestDaemon_StaleEvidenceIsToldToAttestAgain(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, JobStatusQueued, view.Status, "the job kept its place")
 	require.Equal(t, []string{"REQUEST_RECEIVED", "TRUST_EVALUATED"}, f.kinds())
-	require.Contains(t, string(f.audit.chain.Events()[1].Payload), `"code":"evidence_stale"`)
+	require.Contains(t, string(audittest.Events(t, f.audit.chain)[1].Payload), `"code":"evidence_stale"`)
 
 	// A fresh session gets it.
 	require.NoError(t, f.worker(ctx, func(string) []byte { return f.sealed.rightOutput(t, nil) }))

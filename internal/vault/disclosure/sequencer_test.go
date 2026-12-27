@@ -53,6 +53,7 @@ import (
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/disclosure"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // ---- test harness ---------------------------------------------------------
@@ -284,7 +285,7 @@ func TestStagedSequencer_Run_HappyPath_EmitsOneAuditEventPerMessage(t *testing.T
 
 	// Events are DISCLOSURE_AUTHORIZED in insertion order.
 	for i := 0; i < fx.auditChn.Len(); i++ {
-		evt, ok := fx.auditChn.EventAt(i)
+		evt, ok := audittest.EventAt(t, fx.auditChn, i)
 		require.True(t, ok)
 		require.Equal(t, audit_event.KindDisclosureAuthorized, evt.Kind)
 		require.Equal(t, result.AuditEventIDs[i], evt.EventID,
@@ -307,7 +308,7 @@ func TestStagedSequencer_Run_AuditPayload_CommitsToSealedCiphertext(t *testing.T
 	require.NoError(t, err)
 
 	for i, msg := range result.Messages {
-		evt, ok := fx.auditChn.EventAt(i)
+		evt, ok := audittest.EventAt(t, fx.auditChn, i)
 		require.True(t, ok)
 
 		// The payload is canonical JSON; we do not re-parse the full

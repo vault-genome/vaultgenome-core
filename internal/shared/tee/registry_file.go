@@ -40,16 +40,17 @@ type RegistryEntry struct {
 
 	// SEV-SNP (provider "gcp-sev-snp"): the AMD ASK+ARK certificate
 	// chain the VCEK must chain to (PEM, as AMD KDS serves it at
-	// /vcek/v1/<product>/cert_chain; `acpctl tee fetch-amd-chain`), whose
-	// root must be one the binary pins (ADR 0024); an optional KDS mirror;
+	// /vcek/v1/<product>/cert_chain; `acpctl tee fetch-amd-chain`), or the
+	// chains of every product line the destinations' chips are of, whose
+	// roots must be ones the binary pins (ADR 0024); an optional KDS mirror;
 	// and the minimum REPORTED_TCB to accept.
 	AMDCertChainPath string `json:"amd_cert_chain_path,omitempty"`
 	AMDKDSURL        string `json:"amd_kds_url,omitempty"`
 	MinReportedTCB   uint64 `json:"min_reported_tcb,omitempty"`
 	// SEVSNP holds the destination's report to the attack record (ADR 0033).
 	SEVSNP *SEVSNPPolicyConfig `json:"sev_snp,omitempty"`
-	// VCEKCacheDir keeps fetched VCEK certificates between runs so each
-	// chip's certificate is asked of AMD KDS once (KDS rate-limits).
+	// VCEKCacheDir keeps the VCEK certificates reports have verified under
+	// between runs, so each chip's is asked of AMD KDS once (KDS rate-limits).
 	VCEKCacheDir string `json:"vcek_cache_dir,omitempty"`
 	// CSPIDs (provider "aws-sev-snp") are the providers whose VLEK may sign
 	// the destination's report, as the VLEK's CSP_ID spells them; empty
@@ -65,9 +66,9 @@ type RegistryEntry struct {
 	PCSCacheDir           string   `json:"pcs_cache_dir,omitempty"`
 	AcceptableTCBStatuses []string `json:"acceptable_tcb_statuses,omitempty"`
 	// NRASJWKSURL, NRASCacheDir and GPUPolicy configure an azure-cgpu
-	// verifier, with the AMD fields above (the Genoa chain). PCRDigests are
-	// the boots an azure-cgpu, azure-sev-snp or gcp-sev-snp-vtpm destination
-	// may run, required for each (ADR 0037).
+	// verifier, with the AMD fields above. PCRDigests are the boots an
+	// azure-cgpu, azure-sev-snp or gcp-sev-snp-vtpm destination may run,
+	// required for each (ADR 0037).
 	NRASJWKSURL  string           `json:"nras_jwks_url,omitempty"`
 	NRASCacheDir string           `json:"nras_cache_dir,omitempty"`
 	GPUPolicy    *GPUPolicyConfig `json:"gpu_policy,omitempty"`
@@ -75,7 +76,7 @@ type RegistryEntry struct {
 
 	// gcp-sev-snp-vtpm (ADR 0037), with the AMD fields above: the boots the
 	// destination may run, required (pcr_digests); the selection its quote
-	// covers (default sha256:0-9); the Compute Engine projects it may be an
+	// covers (default PCRs 0 to 9); the Compute Engine projects it may be an
 	// instance of; roots added to Google's pinned EK/AK root.
 	PCRSelection     string   `json:"pcr_selection,omitempty"`
 	GCEProjectIDs    []string `json:"gce_project_ids,omitempty"`
@@ -205,7 +206,7 @@ func LoadRegistrySpecs(path string, allowSimulated bool) ([]RegistrySpec, error)
 			spec.GCPTDX = GCPTDXVerifierConfig{PCSURL: e.PCSURL, PCSCacheDir: e.PCSCacheDir, AcceptableTCBStatuses: e.AcceptableTCBStatuses}
 		case ProviderAzureSEVSNP:
 			if e.AMDCertChainPath == "" {
-				return nil, fmt.Errorf("verifier_registry[%d]: azure-sev-snp requires amd_cert_chain_path (the AMD ASK+ARK chain of the chip's product, Milan or Genoa as the report says)", i)
+				return nil, fmt.Errorf("verifier_registry[%d]: azure-sev-snp requires amd_cert_chain_path (the AMD ASK+ARK chain of the chip's product line; Azure chooses it, Milan or Genoa, so both: acpctl tee fetch-amd-chain --product milan,genoa)", i)
 			}
 			chain, err := os.ReadFile(e.AMDCertChainPath)
 			if err != nil {

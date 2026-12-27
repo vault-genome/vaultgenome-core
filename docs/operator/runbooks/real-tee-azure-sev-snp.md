@@ -50,9 +50,9 @@ the paravisor and firmware Azure measures — the same for every VM of the
 same generation, not the OS. The OS is in the vTPM's PCRs, which the quote
 records; `identity` prints what this boot measured as
 `vtpm.pcr_digest_hex` (the digest over the PCRs the quote selects —
-`tee.vtpm_quote_pcrs`: `sha256:0-14` by default, `sha256:0-9,11-14` as
-`acpctl provision` writes it — as TPM2_Quote computes it), and a peer pins
-it with `pcr_digests`, which is required: the launch measurement says
+`tee.vtpm_quote_pcrs`: PCRs 0 to 14 by default, the same without PCR 10 as
+`acpctl provision` writes it, §C — as TPM2_Quote computes it), and a peer
+pins it with `pcr_digests`, which is required: the launch measurement says
 nothing of the OS (ADR 0037).
 
 The report is issued at boot, so its own REPORT_DATA is Azure's (the
@@ -79,14 +79,16 @@ The daemon on the VM (root, or a user that may read the vTPM):
 
 - `vtpm_quote_pcrs` and `vtpm_seal_pcrs` (set both, to the same): the
   PCRs the quote covers and the key files are sealed to. The default is
-  `sha256:0-14`, and PCR 10 is IMA's runtime log, which the Ubuntu 24.04
+  PCRs 0 to 14, and PCR 10 is IMA's runtime log, which the Ubuntu 24.04
   Confidential VM image extends as files are first read: a pin or a seal
   over it does not hold across a restart — after `az vm restart` both
-  daemons die in a restart loop (`the vTPM refused to unseal`). Name
-  `sha256:0-9,11-14`, as `acpctl provision` does (ADR 0037, amendment of
-  2026-10-28), before `identity` and `seal-keys`: the digest is over the
-  PCRs selected, so a pin taken under one selection does not match a quote
-  under another.
+  daemons die in a restart loop (`the vTPM refused to unseal`). Name the
+  boot without it,
+  `sha256:0,1,2,3,4,5,6,7,8,9,11,12,13,14`, as `acpctl provision`
+  does (ADR 0037, amendment of 2026-10-28), before `identity` and
+  `seal-keys`: the digest is over the PCRs selected, so a pin taken under
+  one selection does not match a quote under another. A selection is a list
+  of single PCRs, as tpm2-tools take it: a range (`0-9`) is refused.
 - `tpm2_tools_dir` and `ak_handle` are optional: tpm2-tools on PATH, and
   the attestation key found among the persistent handles by its public
   key (`0x81000003` on the machines measured).
@@ -95,11 +97,13 @@ The daemon on the VM (root, or a user that may read the vTPM):
   measured, in East US Milan; the report's CPUID family and model say
   which (`scripts/hardware-test/azure-sev-snp/scripts/02b-cryptographic-attestation.sh`
   reads them; the kit below reads them before it fetches the chain).
-  `acpctl tee fetch-amd-chain --product milan|genoa` fetches the chain
-  from AMD KDS and verifies it against the roots the binary pins (ADR
-  0024); Azure's IMDS THIM endpoint
+  `acpctl tee fetch-amd-chain --product milan,genoa` fetches the chains of
+  both into one file, for Azure may start the machine again on the other,
+  and verifies them against the roots the binary pins (ADR 0024); Azure's
+  IMDS THIM endpoint
   (`169.254.169.254/metadata/THIM/amd/certification`) serves the same
-  chain and the VCEK for this chip. A Milan chain refuses a Genoa VCEK.
+  chain and the VCEK for this chip. A chip is held to the chain of its own
+  line, and one of a line the file does not hold is refused by its name.
 - `vcek_cache_dir`: fill it at deploy time (one handshake); with it empty
   and AMD KDS unreachable the verifier refuses.
 - `pcr_digests` (required): what the peer's vTPM measured of its boot —

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -139,7 +140,15 @@ func TestConfirmRestore_OfADestinationThatSteppedBack(t *testing.T) {
 	require.ErrorContains(t, err, "records no refusal ref-2")
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryIntegrity), "%v", err)
 	require.Equal(t, back, asked)
-	require.Len(t, f.auditChain.events, before, "nothing is recorded for a receipt that is refused")
+
+	// Or it says that the restore is none to confirm yet.
+	req.SteppedBack = func([]receipt.SteppedBack) error {
+		return fmt.Errorf("refusal ref-2: %w", shared_errors.Operational(shared_errors.CodeResourceExhausted, "given in the move before this one", nil))
+	}
+	_, err = f.coord.ConfirmRestore(context.Background(), req)
+	require.ErrorContains(t, err, "refusal ref-2: ")
+	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational), "%v", err)
+	require.Len(t, f.auditChain.events, before, "nothing is recorded for a receipt that is refused, or put off")
 
 	req.SteppedBack = func([]receipt.SteppedBack) error { return nil }
 	res, err := f.coord.ConfirmRestore(context.Background(), req)
@@ -245,6 +254,14 @@ func TestConfirmRestore_OfAnEarlierReleaseOfTheSameShare(t *testing.T) {
 	require.ErrorContains(t, err, "which does not count for decision")
 	require.ErrorContains(t, err, "it was made under a decision about another alarm")
 	require.Equal(t, shared_errors.CategoryIntegrity, shared_errors.CategoryOf(err))
+
+	// Or that it does not count yet: the restore is one to ask for again.
+	req.Own = func(receipt.Release) (AuthorizedRelease, error) {
+		return AuthorizedRelease{}, fmt.Errorf("the restore of another alarm stands there: %w", shared_errors.Operational(shared_errors.CodeResourceExhausted, "until its decisions end", nil))
+	}
+	_, err = f.coord.ConfirmRestore(context.Background(), req)
+	require.ErrorContains(t, err, "the restore of another alarm stands there")
+	require.Equal(t, shared_errors.CategoryOperational, shared_errors.CategoryOf(err))
 
 	// What it answers with has to be the release the receipt names: another
 	// token, another share, another key or another TEE is none.

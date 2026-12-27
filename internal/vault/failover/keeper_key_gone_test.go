@@ -52,6 +52,17 @@ func (q *quorum) withoutTheKeyOf(i int, rec sentinel.SealRecord) (tag string, re
 	}
 }
 
+// sealOnWords has the rig's sentinel seal generation 0 once it holds every
+// custodian's word (CustodyConfig.WordsBeforeFirstSeal). These tests take
+// away the key a share of generation 0 was dealt to, and that is a key of
+// its custodian's word. Sealed at once, generation 0 went to an escrow key
+// of the policy whenever the sentinel sealed it before that word came in:
+// once in a run of the whole package here, with the other packages' tests
+// beside it.
+func (q *quorum) sealOnWords() {
+	q.dealing = func(cc *sentinel.CustodyConfig) { cc.WordsBeforeFirstSeal = len(cc.Custodians) }
+}
+
 // A custodian that is started again without a key its log has it hold a
 // share under — the file of the key gone from its keys, and no record of
 // the key destroyed — can give that share no more. It says so: a fault on
@@ -64,6 +75,7 @@ func TestKeeper_AShareWhoseKeyIsGoneIsAFault(t *testing.T) {
 	clock := shared_time.NewSystemClock()
 	ks := q.keepers(clock)
 	tend(t, ks...)
+	q.sealOnWords()
 	q.sentinel(context.Background())
 	gen0 := q.next(ks, 1, "weights v1")
 	tend(t, ks...)
@@ -162,6 +174,7 @@ func TestKeeper_AShareOfAClosedChainWhoseKeyIsGoneIsNoFault(t *testing.T) {
 	clock := shared_time.NewSystemClock()
 	ks := q.keepers(clock)
 	tend(t, ks...)
+	q.sealOnWords()
 	q.sentinel(context.Background())
 	gen0 := q.next(ks, 1, "weights v1")
 	tend(t, ks...)
@@ -197,6 +210,7 @@ func TestKeeper_AKeyGoneOfAGenerationARedealingPutInForceIsNoFault(t *testing.T)
 	kept := redealt{}
 	ks := []*Keeper{q.keeperOf(1, clock, kept), q.keeperOf(2, clock, kept), q.keeperOf(3, clock, kept)}
 	tend(t, ks...)
+	q.sealOnWords()
 	q.sentinel(context.Background())
 	gen0 := q.next(ks, 1, "weights v1")
 	tend(t, ks...)

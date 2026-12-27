@@ -79,14 +79,29 @@ type CustodyConfig struct {
 	// sentinel deals by: a custodian's word is taken only under it.
 	PolicySerial uint64
 	PolicySHA256 string
+	// Turn is, under a policy that names a fleet, the turn of the ring this
+	// sentinel is the primary's of (ADR 0044, decision 2): every record it
+	// writes names it, and a custodian's word is taken only of it. Nil under
+	// a policy that names no fleet.
+	//
+	// From is the turn the policy takes the ring up in, and Began the policy
+	// that ring began under. The ring begins with a policy in turn 0, and
+	// Began is that policy; the operator's next policy goes on with it in the
+	// turn it is in, and there the sentinel goes on in the outbox that holds
+	// its chain. In every turn after From the sentinel is on the server the
+	// move before went to, and goes on from the generation restored there
+	// (Continues).
+	Turn  *uint64
+	From  uint64
+	Began PolicyName
 	// Custodians are the custodians in the order of the indices their
 	// shares take from 1.
 	Custodians []CustodianConfig
-	// Ask asks a custodian for its word.
+	// Ask asks a custodian for its word; several are asked at one time.
 	Ask WordSource
-	// AskEvery is the time between two rounds of asking, the sentinel's
-	// Interval when zero; AskTimeout bounds one custodian's answer, ten
-	// seconds when zero.
+	// AskEvery is the time between two askings of one custodian, the
+	// sentinel's Interval when zero; AskTimeout bounds one custodian's
+	// answer, ten seconds when zero.
 	AskEvery   time.Duration
 	AskTimeout time.Duration
 	// WordsBeforeFirstSeal is how many custodians' words the sentinel must
@@ -123,6 +138,22 @@ type CustodyConfig struct {
 	Lineage  LineageSource
 	SetOf    func(lineage []byte) (InForce, error)
 	SetTaken func(lineage []byte) (InForce, error)
+	// Operator and OperatorKey are, under a policy that names a fleet, the
+	// key the operator signs the policy with and its ID: the operator's stop
+	// list a custodian's answer carries is held to them, and to nothing the
+	// custodian says (ADR 0045, decision 3). Lease is the policy's lease
+	// (rule.lease_seconds): the sentinel goes on only while it holds, from
+	// as many custodians as give a key back, a word that answers a heartbeat
+	// it wrote no longer ago than that, by its own clock (decision 5). The
+	// three under a policy that names a fleet, and under no other.
+	Operator    crypto.SuitePublicKey
+	OperatorKey string
+	Lease       time.Duration
+	// Server, for the sentinel of a fleet's ring, is the index of the fleet
+	// server it runs on: a custodian's word counts toward the lease only
+	// when it names this server the primary of the turn (ADR 0045,
+	// decision 5). Zero under a policy that names no fleet.
+	Server uint32
 }
 
 // LineageDigest names a lineage as a heartbeat names the one its sentinel
@@ -175,6 +206,16 @@ func (c *CustodyConfig) validate() error {
 	switch {
 	case c.PolicySerial == 0 || !hexDigestRE.MatchString(c.PolicySHA256):
 		return errors.New("sentinel: the custodians are named by the operator's policy: its serial and its digest required")
+	case c.Turn == nil && (c.From != 0 || c.Began != PolicyName{}):
+		return errors.New("sentinel: the turn a policy takes a ring up in, and the policy the ring began under, are a fleet's: a sentinel of a policy that names no fleet is given none")
+	case c.From > 0 && c.Began.Serial == c.PolicySerial:
+		return fmt.Errorf("sentinel: a ring that begins with policy serial %d begins in turn 0, and not in turn %d", c.PolicySerial, c.From)
+	case c.Turn != nil && *c.Turn < c.From:
+		return fmt.Errorf("sentinel: policy serial %d takes the ring up in turn %d: it has no sentinel for turn %d", c.PolicySerial, c.From, *c.Turn)
+	case c.Turn != nil && *c.Turn > c.From && !c.Continues:
+		return fmt.Errorf("sentinel: the sentinel of a turn the ring moved into goes on from the generation the move before it restored (ADR 0044, decision 6): turn %d", *c.Turn)
+	case c.Turn != nil && *c.Turn == c.From && c.Continues:
+		return fmt.Errorf("sentinel: turn %d is where policy serial %d takes the ring up: its sentinel goes on from no generation restored under that policy (ADR 0044, decision 2)", c.From, c.PolicySerial)
 	case c.Ask == nil:
 		return errors.New("sentinel: a way to ask the custodians for their words required")
 	case c.AskEvery < 0 || c.AskTimeout < 0:
@@ -183,6 +224,10 @@ func (c *CustodyConfig) validate() error {
 		return fmt.Errorf("sentinel: the words to hold before the first seal are %d; there are %d custodians", c.WordsBeforeFirstSeal, len(c.Custodians))
 	case (c.Lineage == nil) != (c.SetOf == nil) || (c.Lineage == nil) != (c.SetTaken == nil):
 		return errors.New("sentinel: a sentinel that is told of a set in force asks a custodian for its lineage, holds it to the policy, and reads again the one it held: all three, or none")
+	case c.Turn != nil && (!c.Operator.Suite.Valid() || len(c.Operator.Bytes) == 0 || c.OperatorKey == "" || c.Lease <= 0 || c.Server == 0):
+		return errors.New("sentinel: the sentinel of a fleet's ring holds the operator's stop list to the key the policy is signed with, and goes on under the policy's lease while words name its server the primary: the operator's key, its ID, the lease and the server's index required (ADR 0045)")
+	case c.Turn == nil && (len(c.Operator.Bytes) != 0 || c.OperatorKey != "" || c.Lease != 0 || c.Server != 0):
+		return errors.New("sentinel: the operator's key, the lease and the server's index are a fleet's ring's: a sentinel of a policy that names no fleet is given none")
 	}
 	seen := make(map[string]bool, len(c.Custodians))
 	for i, m := range c.Custodians {
@@ -198,7 +243,51 @@ func (c *CustodyConfig) validate() error {
 		}
 		seen[m.Custodian] = true
 	}
+	if chain := c.chain(); chain != nil {
+		return chain.Validate()
+	}
 	return nil
+}
+
+// chain is the chain of the ring the sentinel seals: the turn's, for as long
+// as the ring goes round. Nil under a policy that names no fleet.
+func (c *CustodyConfig) chain() *RingChain {
+	if c.Turn == nil {
+		return nil
+	}
+	return &RingChain{Turn: *c.Turn, Began: c.Began, Policy: PolicyName{Serial: c.PolicySerial, SHA256: c.PolicySHA256}}
+}
+
+// goesOn says whether the sentinel is the one a policy takes a ring up with
+// that began under a policy before it: it goes on in the outbox that holds the
+// chain of the turn, and in no other.
+func (c *CustodyConfig) goesOn() bool {
+	return c.Turn != nil && *c.Turn == c.From && c.Began.Serial != c.PolicySerial
+}
+
+// heldToChain holds a start to the chain the outbox is of, by what a record
+// or a heartbeat in it names itself under. The outbox of a turn of the ring
+// holds the records of that turn, under whatever policies of the operator's
+// the turn stood: its sentinel is the primary's until the genome moves on,
+// and when the ring comes back to the server — the same sentinel key, in a
+// later turn — the sentinel goes on from the generation restored there, in an
+// outbox of its own. So the records and the heartbeats of two turns never
+// stand in one chain under one key, and whoever reads the outbox counts each
+// by the turn it names. A sentinel of a policy that names no fleet goes on in
+// the outbox it has under another policy's records, and is not started in one
+// whose records name a turn of its own policy.
+func (c *CustodyConfig) heldToChain(outbox string, named *RingTurn) error {
+	chain := c.chain()
+	switch {
+	case chain == nil && (named == nil || named.PolicySerial != c.PolicySerial), chain != nil && chain.Has(named):
+		return nil
+	case chain == nil:
+		return fmt.Errorf("sentinel: %s holds this sentinel's records of turn %d of a ring under policy serial %d, and it is started as the sentinel of no turn under that policy (ADR 0044, decision 2)", outbox, named.Turn, named.PolicySerial)
+	case named == nil:
+		return fmt.Errorf("sentinel: %s holds this sentinel's records of no turn of a ring, and it is started as the primary's of %s: a turn of the ring has an outbox of its own (ADR 0044, decision 2)", outbox, chain)
+	}
+	return fmt.Errorf("sentinel: %s holds this sentinel's records of turn %d under policy serial %d (%s), and it is started as the primary's of %s: a turn of the ring has an outbox of its own, and the sentinel of a later turn goes on there from the generation restored (ADR 0044, decision 2)",
+		outbox, named.Turn, named.PolicySerial, shortDigest(named.PolicySHA256), chain)
 }
 
 // check is what the word of custodian m, in place i of the set (i from 0),
@@ -206,7 +295,7 @@ func (c *CustodyConfig) validate() error {
 func (s *Sentinel) check(i int, m CustodianConfig) WordCheck {
 	c := s.cfg.Custody
 	return WordCheck{
-		PolicySerial: c.PolicySerial, PolicySHA256: c.PolicySHA256, Sentinel: s.id,
+		PolicySerial: c.PolicySerial, PolicySHA256: c.PolicySHA256, Turn: c.Turn, Sentinel: s.id,
 		Custodian: m.Custodian, Index: uint32(i + 1), Key: m.Key, Suite: m.Standing.Suite(),
 		Verifier: m.Verifier, Measurements: m.Measurements, Restored: s.restored,
 	}
@@ -227,17 +316,19 @@ type heldWord struct {
 	// for one under this word, and that the lineage was judged: taken, or
 	// refused for what asking again cannot change. It is not asked again
 	// until it says another word (learn). lineageAgain is the moment before
-	// which it is not asked again after an answer that could not be judged.
+	// which it is not asked again for the lineage of the re-dealing this word
+	// names, whatever word names it: under a ring a custodian says its word
+	// anew for every heartbeat.
 	lineageGiven bool
 	lineageAgain time.Time
 }
 
-// LineageAgainAfter is how long a custodian is not asked for its lineage
-// again after one it gave could not be judged: it held, and the outbox
-// could not be written. Such an answer says nothing of the lineage, and the
-// same one is asked for again; the wait keeps a lineage of sixteen
-// megabytes from being fetched and held at every round while the outbox
-// cannot be written.
+// LineageAgainAfter is how long a custodian that gave a lineage is not
+// asked for it again, while the re-dealing its word names is the same: one
+// that was refused, under a word it said again since; and one that could not
+// be judged — it held, and the outbox could not be written —, which says
+// nothing of the lineage. The wait keeps a lineage of sixteen megabytes from
+// being fetched and held at every asking.
 const LineageAgainAfter = time.Minute
 
 // dealing is one generation dealt under custody, as words name it.
@@ -249,12 +340,20 @@ type dealing struct {
 // custodyState is what a sentinel knows of its custodians.
 type custodyState struct {
 	mu sync.Mutex
-	// asking is held while the sentinel asks its custodians (AskCustodians):
-	// two askings at once run one after the other. Only an asking changes
-	// the set the sentinel deals to (learn), so the set an asking goes
-	// through is the one in force until it is done, and a lineage it takes
-	// carries further the one held when it takes it.
-	asking sync.Mutex
+	// asking is held, place by place, while the machine there is asked for
+	// its word (askPlace): two askings of one place at once run one after the
+	// other, and those of two places beside each other, so that a machine that
+	// is gone, or whose chip's maker is slow to answer for it, keeps no
+	// other's word from the sentinel.
+	asking []sync.Mutex
+	// holding is held from the check of a word's key against those of the
+	// other custodians until the word is held (take): of two words that offer
+	// one key one is taken.
+	holding sync.Mutex
+	// learning is held while the sentinel asks how its set came to be (learn).
+	// Only that changes the set it deals to, so a lineage it takes carries
+	// further the one held when it takes it.
+	learning sync.Mutex
 	// set are the custodians the sentinel deals to, in the order of their
 	// places: those CustodyConfig names, until a lineage shows another set
 	// in force; lineage are the IDs of that lineage's re-dealings, none
@@ -269,15 +368,16 @@ type custodyState struct {
 	refused    map[string]string
 	words      []heldWord
 	dealt      map[uint64]dealing
-	// asked says that an asking of the custodians has ended since the
-	// sentinel started: each was asked once, answered or not. A sentinel
-	// that continues a chain seals nothing before that (awaitsAsking).
-	asked bool
-	// unasked says that a machine came into the set in force (inForceNow)
-	// and the set has not been asked since; unaskedSaid, that the log has
-	// said what waits for it. The state is not sealed anew for the set
-	// before (maybeResealForTheSet).
-	unasked, unaskedSaid bool
+	// asked says, place by place, that the machine there was asked for its
+	// word since the sentinel started, answered or not. A sentinel that
+	// continues a chain seals nothing before each was (awaitsAsking).
+	asked []bool
+	// unasked says, place by place, that a machine came into the set in force
+	// there (inForceNow) and has not been asked since; unaskedSaid, that the
+	// log has said what waits for it. The state is not sealed anew for the
+	// set before (maybeResealForTheSet).
+	unasked     []bool
+	unaskedSaid bool
 	// resealed is, for each custodian, the generation sealed anew for a
 	// fault of its own: until it holds that generation or a later one, a
 	// further fault of that custodian seals nothing.
@@ -342,6 +442,7 @@ func (s *Sentinel) loadCustody(chain []SealRecord, was *Heartbeat) error {
 	c := s.cfg.Custody
 	n := len(c.Custodians)
 	st := &custodyState{set: c.Custodians, refused: map[string]string{}, words: make([]heldWord, n), dealt: map[uint64]dealing{}, resealed: make([]*uint64, n),
+		asking: make([]sync.Mutex, n), asked: make([]bool, n), unasked: make([]bool, n),
 		anewAt: make([]time.Time, n), anewWait: make([]time.Duration, n), waitSaid: make([]bool, n)}
 	raw, err := readLineage(s.cfg.Outbox, LineageFile(c.PolicySerial))
 	switch {
@@ -479,48 +580,47 @@ func (s *Sentinel) clashes(i int, next escrow.PublicKey) error {
 	return nil
 }
 
-// AskCustodians asks every custodian for its word, once, and takes each
-// word that verifies and is newer than the one the sentinel holds: it is
-// written to the outbox first, so a restart finds it. A custodian that
-// does not answer, or whose answer is not taken, changes nothing: its
-// next share goes where the last would have.
-//
-// Then, when a word it holds names a re-dealing that is not of the lineage
-// it deals by, it asks how the set came to be (learn). Two askings at once
-// run one after the other.
-func (s *Sentinel) AskCustodians(ctx context.Context) {
-	c := s.cfg.Custody
-	if c == nil {
+// askPlace asks the machine in place i of the set in force (i from 0) for
+// its word, and takes one that verifies and is newer than the one the
+// sentinel holds: it is written to the outbox first, so a restart finds it.
+// A custodian that does not answer, or whose answer is not taken, changes
+// nothing: its next share goes where the last would have.
+func (s *Sentinel) askPlace(ctx context.Context, i int) {
+	c, st := s.cfg.Custody, s.custody
+	st.asking[i].Lock()
+	defer st.asking[i].Unlock()
+	if ctx.Err() != nil {
 		return
 	}
-	timeout := c.AskTimeout
-	if timeout == 0 {
-		timeout = defaultAskTimeout
+	st.mu.Lock()
+	m := st.set[i]
+	st.mu.Unlock()
+	actx, cancel := context.WithTimeout(ctx, c.askTimeout())
+	raw, err := c.Ask.Word(actx, m.Endpoint)
+	cancel()
+	if ctx.Err() != nil {
+		return
 	}
-	s.custody.asking.Lock()
-	defer s.custody.asking.Unlock()
-	for i, m := range s.inForce() {
-		actx, cancel := context.WithTimeout(ctx, timeout)
-		raw, err := c.Ask.Word(actx, m.Endpoint)
-		cancel()
-		if ctx.Err() != nil {
-			return
-		}
-		s.take(i, m, raw, err)
-	}
-	s.custody.mu.Lock()
-	s.custody.asked, s.custody.unasked = true, false
-	s.custody.mu.Unlock()
-	s.learn(ctx, timeout)
-}
-
-// inForce is the set of custodians the sentinel deals to now.
-func (s *Sentinel) inForce() []CustodianConfig {
-	st := s.custody
+	s.take(i, m, raw, err)
 	st.mu.Lock()
 	defer st.mu.Unlock()
-	return st.set
+	if st.has(i, m) {
+		st.asked[i], st.unasked[i] = true, false
+	}
 }
+
+// askTimeout is how long one custodian's answer is waited for.
+func (c *CustodyConfig) askTimeout() time.Duration {
+	if c.AskTimeout == 0 {
+		return defaultAskTimeout
+	}
+	return c.AskTimeout
+}
+
+// has says whether m is the machine in place i of the set in force: an
+// answer of the one that was there before a lineage put another in its place
+// is no word of the one there now. The caller holds the lock.
+func (st *custodyState) has(i int, m CustodianConfig) bool { return st.set[i].Custodian == m.Custodian }
 
 // take holds the answer of custodian m, in place i of the set in force, to
 // what a word must be and takes it.
@@ -531,9 +631,10 @@ func (s *Sentinel) inForce() []CustodianConfig {
 // for as long as the chip's maker takes to answer. Whoever holds one
 // custodian's signing key can name a chip whose certificates are slow to
 // come, and the heartbeat every custodian watches does not wait on that.
-// It runs inside an asking (AskCustodians), and only an asking changes what
-// is held: what it read of this custodian before the report was verified
-// is what is held when it has been.
+// It runs inside the asking of its place (askPlace), and nothing else
+// changes what is held of that place but a lineage that puts another machine
+// there: what it read of this custodian before the report was verified is
+// what is held when it has been, or the word is nobody's in the set by then.
 func (s *Sentinel) take(i int, m CustodianConfig, raw []byte, err error) {
 	st := s.custody
 	st.mu.Lock()
@@ -551,16 +652,36 @@ func (s *Sentinel) take(i int, m CustodianConfig, raw []byte, err error) {
 	if err == nil && len(raw) > escrow.MaxWordBytes {
 		err = fmt.Errorf("sentinel: an answer of %d bytes; a word is at most %d", len(raw), escrow.MaxWordBytes)
 	}
+	if err == nil && s.ring != nil {
+		// Under a fleet an answer brings the operator's stop list, taken or
+		// not as the word is, and may be the custodian's word of a later turn
+		// of the ring: what moves this sentinel off it, and no word it deals
+		// by (ADR 0045, decisions 3 and 6).
+		s.stopIn(raw, i+1)
+		var later bool
+		if later, err = s.laterWord(i, m, raw); later && err == nil {
+			st.mu.Lock()
+			st.words[i].refused = ""
+			st.mu.Unlock()
+			return
+		}
+	}
 	if err == nil {
 		w, next, err = ParseWord(raw, s.check(i, m))
 	}
 	if err == nil && held.ok && w.Seq <= held.word.Seq {
 		err = fmt.Errorf("sentinel: custodian %d's word has sequence number %d; the sentinel holds its word %d", i+1, w.Seq, held.word.Seq)
 	}
-	if err == nil {
-		st.mu.Lock()
+	st.holding.Lock()
+	defer st.holding.Unlock()
+	st.mu.Lock()
+	there := st.has(i, m)
+	if there && err == nil {
 		err = s.clashes(i, next)
-		st.mu.Unlock()
+	}
+	st.mu.Unlock()
+	if !there {
+		return
 	}
 	if err == nil {
 		// Into the outbox first, so that a restart finds it; a disk's time
@@ -576,8 +697,17 @@ func (s *Sentinel) take(i int, m CustodianConfig, raw []byte, err error) {
 		}
 		return
 	}
-	st.words[i] = heldWord{ok: true, raw: raw, sum: WordDigest(raw), word: w, next: next}
-	s.log.Info("a custodian's word taken", slog.Int("custodian", i+1), slog.Uint64("seq", w.Seq), slog.String("next_key", escrow.KeyTag(next)))
+	now := heldWord{ok: true, raw: raw, sum: WordDigest(raw), word: w, next: next}
+	if was := st.words[i]; was.ok && was.word.InForce == w.InForce {
+		now.lineageAgain = was.lineageAgain
+	}
+	st.words[i] = now
+	said := s.log.Info
+	if held.ok && held.next.Equal(next) {
+		// Said again, as it is under a ring for every heartbeat.
+		said = s.log.Debug
+	}
+	said("a custodian's word taken", slog.Int("custodian", i+1), slog.Uint64("seq", w.Seq), slog.String("next_key", escrow.KeyTag(next)))
 }
 
 // learn asks how the set in force came to be, when the word of a custodian
@@ -595,35 +725,40 @@ func (s *Sentinel) take(i int, m CustodianConfig, raw []byte, err error) {
 // that is taken. What is not taken is said, once for a reason. A custodian
 // that is behind — its word names a re-dealing of the lineage held, or
 // none — is asked nothing; nor is one that gave a lineage under the word
-// the sentinel holds of it, until it says another: what it gives is
+// the sentinel holds of it, until it says another, and no sooner than
+// LineageAgainAfter where that names the same re-dealing: what it gives is
 // fetched and judged once for a word, however large and however often the
-// sentinel asks. One that did not answer is asked again at the next round;
+// sentinel asks. One that did not answer is asked again at the next asking;
 // one whose lineage could not be judged — it held, and the outbox could not
 // be written — after LineageAgainAfter.
 //
-// It runs inside an asking (AskCustodians): the words it reads and the
-// lineage it holds are not changed by anything else while it runs.
-func (s *Sentinel) learn(ctx context.Context, timeout time.Duration) {
+// It is one at a time, and nothing else changes the lineage the sentinel
+// holds and the set it deals to. The words are asked for beside it: a word
+// that came meanwhile and names another re-dealing is not taken for the one
+// the lineage was given under.
+func (s *Sentinel) learn(ctx context.Context) {
 	c, st := s.cfg.Custody, s.custody
 	if c.Lineage == nil {
 		return
 	}
+	st.learning.Lock()
+	defer st.learning.Unlock()
 	type unknown struct {
-		place               int
-		custodian, endpoint string
+		place                          int
+		custodian, endpoint, redealing string
 	}
 	now := s.now()
 	st.mu.Lock()
 	var ask []unknown
 	for i, w := range st.words {
 		if w.ok && !w.lineageGiven && !now.Before(w.lineageAgain) && w.word.InForce != "" && !slices.Contains(st.lineage, w.word.InForce) {
-			ask = append(ask, unknown{place: i, custodian: st.set[i].Custodian, endpoint: st.set[i].Endpoint})
+			ask = append(ask, unknown{place: i, custodian: st.set[i].Custodian, endpoint: st.set[i].Endpoint, redealing: w.word.InForce})
 		}
 	}
 	held := st.lineage
 	st.mu.Unlock()
 	for _, u := range ask {
-		actx, cancel := context.WithTimeout(ctx, timeout)
+		actx, cancel := context.WithTimeout(ctx, c.askTimeout())
 		raw, err := c.Lineage.Lineage(actx, u.endpoint)
 		cancel()
 		if ctx.Err() != nil {
@@ -656,10 +791,8 @@ func (s *Sentinel) learn(ctx context.Context, timeout time.Duration) {
 		}
 		if answered {
 			st.mu.Lock()
-			if unjudged {
-				st.words[u.place].lineageAgain = s.now().Add(LineageAgainAfter)
-			} else {
-				st.words[u.place].lineageGiven = true
+			if w := &st.words[u.place]; w.word.InForce == u.redealing {
+				w.lineageGiven, w.lineageAgain = !unjudged, s.now().Add(LineageAgainAfter)
 			}
 			st.mu.Unlock()
 		}
@@ -679,43 +812,81 @@ func (s *Sentinel) learn(ctx context.Context, timeout time.Duration) {
 
 // inForceNow has the sentinel deal to the set a lineage shows in force from
 // now on. A place whose machine changed starts over: no word of the machine
-// there is held, and no fault of the one before it counts.
+// there is held, it is to be asked, and no fault of the one before it counts.
 func (s *Sentinel) inForceNow(in InForce, lineage string) {
 	st := s.custody
+	st.holding.Lock()
+	defer st.holding.Unlock()
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	var changed []int
 	for i, m := range in.Custodians {
 		if st.set[i].Custodian != m.Custodian {
-			st.words[i], st.resealed[i] = heldWord{}, nil
+			st.words[i], st.unasked[i], st.resealed[i] = heldWord{}, true, nil
 			st.anewAt[i], st.anewWait[i], st.waitSaid[i] = time.Time{}, 0, false
 			changed = append(changed, i)
+			if r := s.ring; r != nil {
+				r.mu.Lock()
+				r.moved[i] = RingPlace{}
+				r.mu.Unlock()
+			}
 		}
 	}
 	st.set, st.lineage, st.lineageSum = in.Custodians, in.Redealings, lineage
 	if len(changed) > 0 {
-		st.unasked, st.unaskedSaid = true, false
+		st.unaskedSaid = false
 	}
 	s.log.Info("the sentinel deals to the set of custodians a lineage shows in force",
 		slog.Int("redealings", len(in.Redealings)), slog.String("by", st.by()), slog.Any("places_changed", indices(changed)))
 }
 
-// askLoop asks the custodians until ctx ends.
+// askLoop asks the custodians for their words until ctx ends, each of them
+// beside the others and AskEvery after it was asked last, or as soon as it
+// has answered where that takes longer; and, beside them all, how the set
+// came to be.
 func (s *Sentinel) askLoop(ctx context.Context) {
 	every := s.cfg.Custody.AskEvery
 	if every == 0 {
 		every = s.cfg.Interval
 	}
-	ticker := time.NewTicker(every)
-	defer ticker.Stop()
-	for {
-		s.AskCustodians(ctx)
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
+	var asking sync.WaitGroup
+	keep := func(ask func()) {
+		asking.Go(func() {
+			ticker := time.NewTicker(every)
+			defer ticker.Stop()
+			for {
+				ask()
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+				}
+			}
+		})
 	}
+	for i := range s.custody.asking {
+		keep(func() { s.askPlace(ctx, i) })
+	}
+	keep(func() { s.learn(ctx) })
+	asking.Wait()
+}
+
+// WordsHeld is how many of its custodians the sentinel holds a word of
+// that it took: each held to its checks (WordCheck) — for a sentinel that
+// goes on after a failover, a word that names the generation restored,
+// and under a policy that names a fleet, one of the sentinel's turn that
+// answers a heartbeat it wrote within the lease (ADR 0045, decision 5). It
+// is what the ring's hand waits for before it starts the model on a fleet
+// server: the words of as many custodians as give a key back, each naming
+// that restore (decision 1). Zero for a sentinel that has no custodians.
+func (s *Sentinel) WordsHeld() int {
+	switch {
+	case s.custody == nil:
+		return 0
+	case s.ring != nil:
+		return s.fresh(s.now())
+	}
+	return s.wordsHeld()
 }
 
 // wordsHeld is how many custodians the sentinel holds a word of.
@@ -749,7 +920,7 @@ func (s *Sentinel) awaitsAsking() bool {
 	}
 	st := s.custody
 	st.mu.Lock()
-	asked := st.asked
+	asked := !slices.Contains(st.asked, false)
 	st.mu.Unlock()
 	if asked {
 		return false
@@ -779,6 +950,24 @@ func (s *Sentinel) awaitsWords() bool {
 			slog.Int("words_needed", c.WordsBeforeFirstSeal), slog.Int("words_held", held))
 	}
 	return true
+}
+
+// awaitsRest reports whether the sentinel of a turn of the ring, heard by as
+// many custodians as give a key back, still waits for the words of the
+// others before it seals the first generation of the turn. A custodian gives
+// its word of the turn when it has confirmed the restore, each at its own
+// pace; and the share of one whose word is not there goes to its escrow key
+// in the policy, which it may have destroyed in a turn before. They are
+// waited for no longer than a quarter of the lease from when the sentinel was
+// heard: one of them may be gone, with the server the move was from.
+func (s *Sentinel) awaitsRest() bool {
+	r := s.ring
+	if r == nil || s.last != nil || s.cfg.Custody.WordsBeforeFirstSeal == 0 || s.wordsHeld() == len(s.custody.words) {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return s.now().Before(r.heardAt.Add(s.cfg.Custody.Lease / 4))
 }
 
 // recipients is where the shares of the next generation go — for each
@@ -835,6 +1024,10 @@ func (s *Sentinel) holders() *HeartbeatCustody {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	out := &HeartbeatCustody{PolicySerial: c.PolicySerial, PolicySHA256: c.PolicySHA256, InForce: st.by(), LineageSHA256: st.lineageSum, Holders: make([]Holder, len(st.set))}
+	if c.Turn != nil {
+		turn := *c.Turn
+		out.Turn = &turn
+	}
 	for i, m := range st.set {
 		h := Holder{Index: uint32(i + 1), Custodian: m.Custodian}
 		if w := st.words[i]; w.ok {
@@ -949,7 +1142,7 @@ func (s *Sentinel) maybeReseal() {
 // anew, it is held by that set, the machine that came in among them. Once
 // for a set: the generation it seals is dealt to the set in force.
 //
-// It waits until the set has been asked once since a machine came into it
+// It waits until each machine that came into the set has been asked once
 // (unasked), answered or not, as a sentinel started again does before it
 // seals (awaitsAsking): the share of a machine that answered goes to the
 // key its word offers, not to its escrow key in the policy, which a word
@@ -964,7 +1157,7 @@ func (s *Sentinel) maybeResealForTheSet() {
 	}
 	st := s.custody
 	st.mu.Lock()
-	by, set, unasked, said := st.by(), st.set, st.unasked, st.unaskedSaid
+	by, set, unasked, said := st.by(), st.set, slices.Contains(st.unasked, true), st.unaskedSaid
 	if unasked {
 		st.unaskedSaid = true
 	}

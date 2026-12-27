@@ -151,20 +151,23 @@ func rsaFromJWK(n, e string) (*rsa.PublicKey, error) {
 }
 
 // sevProductName names the AMD product a report version 3 came from, by
-// the CPUID family and model it carries; AMD KDS serves the VCEK and the
-// certificate chain per product. Reports before version 3 carry no CPUID
-// and are taken as Milan, the only product they were issued on.
+// the CPUID family and extended model it carries (AMD 57230, table 4), as
+// AMD KDS has it: it serves the VCEK and the certificate chain per product.
+// The table names Siena apart, under Genoa's root and intermediate; KDS
+// answers that name as it does one that never was (404, 2026-12-25), and a
+// Siena is a Genoa to it. Reports before version 3 carry no CPUID and are
+// taken as Milan, the only product they were issued on.
 func sevProductName(report *sevSNPReport) string {
 	if len(report.Raw) < sevOffCPUIDFam+3 || binary.LittleEndian.Uint32(report.Raw[0:4]) < 3 {
 		return "Milan"
 	}
 	fam, model := report.Raw[sevOffCPUIDFam], report.Raw[sevOffCPUIDFam+1]
-	switch {
-	case fam == 0x19 && model == 0x01:
+	switch extended := model >> 4; {
+	case fam == 0x19 && extended == 0x0:
 		return "Milan"
-	case fam == 0x19 && model == 0x11:
+	case fam == 0x19 && (extended == 0x1 || extended == 0xA):
 		return "Genoa"
-	case fam == 0x1A && model == 0x02:
+	case fam == 0x1A && extended <= 0x1:
 		return "Turin"
 	}
 	return fmt.Sprintf("family-%#x-model-%#x", fam, model)

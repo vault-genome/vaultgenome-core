@@ -5,13 +5,40 @@ package sentinel
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/idle"
 )
+
+// CustodianClient is the client a sentinel asks its custodians with: TLS
+// 1.3; the certificates of the custodians' endpoints held to the CA bundle
+// caPEM, or to the system's roots when it is nil; the head of an answer
+// waited for no longer than ten seconds; an idle connection let go of
+// before the custodian's server lets go of it (internal/shared/idle); and
+// no redirect followed — a custodian answers at the endpoint the
+// operator's policy names, and an answer that sends the sentinel to
+// another address is that answer, with its status, and no request to the
+// other address. acpctl's sentinel and a fleet server's hand ask with it
+// alike.
+func CustodianClient(caPEM []byte) (*http.Client, error) {
+	transport := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13}, ResponseHeaderTimeout: 10 * time.Second, IdleConnTimeout: idle.Asker}
+	if caPEM != nil {
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(caPEM) {
+			return nil, errors.New("sentinel: the custodians' CA bundle holds no certificate")
+		}
+		transport.TLSClientConfig.RootCAs = pool
+	}
+	return &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, nil
+}
 
 // WordPath is where a custodian serves its word, under the endpoint the
 // operator's policy gives for it.

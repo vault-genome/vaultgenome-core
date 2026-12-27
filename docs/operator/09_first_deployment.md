@@ -195,8 +195,11 @@ In the order the reference guest script does it
    suite's form under the same names. The AMD chain the
    verifiers need comes from `acpctl tee fetch-amd-chain --product
    <milan|genoa|turin> --out <file>`, which verifies it against the roots
-   the binary pins before writing it (ADR 0024). A host that will lose its
-   route to the vendors fills its verifiers' caches now — `acpctl tee
+   the binary pins before writing it (ADR 0024). Where the cloud chooses
+   the chip a machine gets, as Azure does, name every product line it may
+   be of (`--product milan,genoa`): one file holds their chains, and each
+   chip is held to its own. A host that will lose its route to the
+   vendors fills its verifiers' caches now — `acpctl tee
    prefetch --config <daemon config>` for each daemon, `acpctl tee
    cache-status` for what is there and until when
    ([runbooks/air_gap.md](runbooks/air_gap.md)). Then seal the key files
@@ -213,8 +216,8 @@ In the order the reference guest script does it
    `acp-compute identity -config worker.json` read each daemon's launch
    measurement from the chip; each goes into the other's
    `tee.peer.measurement_path`, with the vendor chain the provider needs
-   (the AMD chain for the chip's product line, Intel's PCS cache, NVIDIA's
-   key set). `sagvd identity` also prints the audit public key
+   (the AMD chain of each product line the chip may be of, Intel's PCS
+   cache, NVIDIA's key set). `sagvd identity` also prints the audit public key
    (`audit_public_key_pem`): keep it off the host — it is what an auditor
    verifies the log with.
 4. **A genome to gate.** Seal one with `acpctl genome seal --content-dir

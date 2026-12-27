@@ -262,6 +262,14 @@ type GenerationDealing struct {
 	// from names (replace.Member); nothing else of the re-dealing goes by
 	// it.
 	Sentinel string `json:"sentinel,omitempty"`
+	// Turn is, under a policy that names a fleet, the turn of the ring the
+	// generation was sealed in, under the policy the re-dealing names (ADR
+	// 0044, decision 2): a server may be the primary of more than one turn
+	// under one sentinel key, and what it seals in each is a chain of its
+	// own, in an outbox of its own, which a machine that comes in takes the
+	// records of. None under a policy that names no fleet, and none without
+	// a sentinel.
+	Turn *uint64 `json:"turn,omitempty"`
 	// Sharing is the ID of the commitments of the sharing being replaced.
 	Sharing string `json:"sharing"`
 	// Fresh are the dealer's commitments to its fresh dealing
@@ -391,6 +399,8 @@ func (d *Dealing) form() error {
 			return fmt.Errorf("statement: a dealing of %q names no genome key, or no sharing of it", g.KeyID)
 		case g.Sentinel != "" && !sentinel.IsKeyID(g.Sentinel):
 			return fmt.Errorf("statement: the dealing of %s names its chain by what is no sentinel's ID", g.KeyID)
+		case g.Turn != nil && g.Sentinel == "":
+			return fmt.Errorf("statement: the dealing of %s names a turn of the ring and no sentinel whose chain of that turn it is", g.KeyID)
 		case seen && Order(last, g.KeyID) >= 0:
 			return errors.New("statement: the generations of a dealing are in order — oldest first, and two of one number by their keys —, each once")
 		case len(g.Fresh) < keyshare.MinThreshold-1:

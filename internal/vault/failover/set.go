@@ -87,6 +87,24 @@ func (v MachineVerifiers) In(set []Custodian) CustodianVerifiers {
 	return out
 }
 
+// HeardSet is the set in force a lineage shows, held to the policy with
+// every machine's TEE verified (HoldLineage), with the verifiers of its
+// machines by their places (In): what a fleet server holds the custodians'
+// words in a primary's statement to. With no lineage it is the policy's
+// own set; a lineage that does not hold gives the policy's own set, and
+// why.
+func (p Policy) HeardSet(machines MachineVerifiers, lineage []byte) ([]Custodian, CustodianVerifiers, error) {
+	own := p.Custody.Custodians
+	if len(lineage) == 0 {
+		return own, machines.In(own), nil
+	}
+	members, _, err := p.HoldLineage(machines, lineage)
+	if err != nil {
+		return own, machines.In(own), err
+	}
+	return members, machines.In(members), nil
+}
+
 // ReserveFor returns this machine among the machines of the policy's
 // reserve — by its escrow key and the signing key it signs under —, and
 // whether it is one of them: a machine that takes the place of a lost

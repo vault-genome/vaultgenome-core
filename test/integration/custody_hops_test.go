@@ -374,10 +374,10 @@ func (h *hop) nextWith(t *testing.T, r *custodyRig, seedByte byte, whileDown fun
 		"--standby-kind", "simulated", "--standby-endpoint", "https://" + dest.HTTP.ListenAddress, "--standby-measurement", id["measurement_hex"],
 		"--heartbeat-timeout", "5s", "--lost-after", "20s", "--require-gate", "EQUIVALENT", "--reason", fmt.Sprintf("hop %d", serial), "--threshold", "2", "--out", n.policy}
 	for _, c := range n.set {
-		issue = append(issue, "--custodian", fmt.Sprintf("identity=%s,endpoint=http://%s,place=%s", c.identity, c.listen, c.site))
+		issue = append(issue, "--custodian", fmt.Sprintf("identity=%s,endpoint=%s,place=%s", c.identity, c.endpoint(c.listen), c.site))
 	}
 	for _, c := range n.reserve {
-		issue = append(issue, "--reserve", fmt.Sprintf("identity=%s,endpoint=http://%s,place=%s", c.identity, c.listen, c.site))
+		issue = append(issue, "--reserve", fmt.Sprintf("identity=%s,endpoint=%s,place=%s", c.identity, c.endpoint(c.listen), c.site))
 	}
 	acpctl(t, append(issue, standbySentinel...)...)
 	x.startDestination(t, destCfg)

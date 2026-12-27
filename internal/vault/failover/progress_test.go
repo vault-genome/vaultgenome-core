@@ -33,7 +33,7 @@ func TestTheAuthorityGoesOnFromItsLog(t *testing.T) {
 	pol := d.turning(side)
 	config := func() Config {
 		return Config{
-			Policy: pol, Outbox: d.outbox, Escrow: d.escrow, Coordinator: d.coord, Audit: d.audit, Events: d.audit.Events,
+			Policy: pol, Outbox: d.outbox, Escrow: d.escrow, Coordinator: d.coord, Audit: d.audit, Events: d.audit.read,
 			IDs: &seqIDs{}, Clock: shared_time.NewSystemClock(), Poll: 20 * time.Millisecond, ConfirmWait: 20 * time.Second,
 			StandbyOutbox: side.outbox, StandbySentinel: side.verifier,
 		}
@@ -260,7 +260,7 @@ func TestResumeNeedsAConfirmedFailoverToGoOnFrom(t *testing.T) {
 		log := &memAudit{events: events}
 		verifier := newStandbySide(t).verifier
 		return Config{
-			Policy: p, Outbox: t.TempDir(), Escrow: key, Coordinator: &kms.Coordinator{}, Audit: log, Events: log.Events, IDs: &seqIDs{},
+			Policy: p, Outbox: t.TempDir(), Escrow: key, Coordinator: &kms.Coordinator{}, Audit: log, Events: log.read, IDs: &seqIDs{},
 			Clock: shared_time.NewSystemClock(), Poll: time.Millisecond, ConfirmWait: time.Second, StandbyOutbox: t.TempDir(), StandbySentinel: verifier,
 		}
 	}
@@ -271,7 +271,7 @@ func TestResumeNeedsAConfirmedFailoverToGoOnFrom(t *testing.T) {
 	}
 	// The start under the policy is on the record, as New puts it there
 	// (finding A6-8).
-	if got := resumed.Events(); len(got) != 3 || got[2].Kind != audit_event.KindPolicyInForce {
+	if got, err := resumed.Events(); err != nil || len(got) != 3 || got[2].Kind != audit_event.KindPolicyInForce {
 		t.Fatalf("the log after the start: %v", got)
 	}
 	unwired := config(v2, decided(v2), restored)

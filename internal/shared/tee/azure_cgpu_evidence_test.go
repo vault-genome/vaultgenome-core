@@ -51,8 +51,8 @@ func azureCGPUCapturedVerifier(t *testing.T, chain []byte, mutate func(*AzureCGP
 	require.NotNil(t, block)
 	oldFetch, oldGet := amdKDSGetVCEKFor, nrasHTTPGet
 	t.Cleanup(func() { amdKDSGetVCEKFor, nrasHTTPGet = oldFetch, oldGet })
-	amdKDSGetVCEKFor = func(_ string, product string, _ [64]byte, _ uint64) ([]byte, error) {
-		require.Equal(t, "Genoa", product, "an NCC H100 v5 is a Genoa chip")
+	amdKDSGetVCEKFor = func(_ string, report *sevSNPReport) ([]byte, error) {
+		require.Equal(t, "Genoa", sevProductName(report), "an NCC H100 v5 is a Genoa chip")
 		return block.Bytes, nil
 	}
 	nrasHTTPGet = func(string) ([]byte, error) { return nil, os.ErrNotExist }

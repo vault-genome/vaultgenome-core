@@ -4,7 +4,7 @@
 package tee
 
 // What a verifier keeps on disk so that it need not ask a vendor again:
-// the VCEKs it fetched from AMD KDS (one DER per CHIP_ID and TCB), the TCB
+// the VCEKs AMD KDS gave it (one DER per CHIP_ID and TCB), the TCB
 // info and QE identity it fetched from Intel PCS (each with the issuer
 // chain it came with), NVIDIA's NRAS key set, the RIM manifests and the
 // OCSP answers. Every cached document is checked on use exactly like a
@@ -113,7 +113,8 @@ func listDir(dir string) []os.DirEntry {
 	return entries
 }
 
-// vcekCacheStatus: <chip id hex>-<tcb>.der, a certificate each.
+// vcekCacheStatus: <chip id hex>-<tcb>.der, a certificate each; the azure
+// families put the chip's product line before it.
 func vcekCacheStatus(dir string, now time.Time) []CacheEntry {
 	var out []CacheEntry
 	for _, f := range listDir(dir) {
@@ -136,8 +137,8 @@ func vcekCacheStatus(dir string, now time.Time) []CacheEntry {
 		e.Subject = cert.Subject.CommonName
 		e.NotBefore, e.NotAfter = cert.NotBefore, cert.NotAfter
 		e.Current = !now.Before(cert.NotBefore) && now.Before(cert.NotAfter)
-		if key := strings.TrimSuffix(f.Name(), ".der"); len(key) > 128 && key[128] == '-' {
-			e.Note = fmt.Sprintf("chip %s…, TCB %s", key[:16], key[129:])
+		if key := strings.Split(strings.TrimSuffix(f.Name(), ".der"), "-"); len(key) > 1 && len(key[len(key)-2]) == 128 {
+			e.Note = fmt.Sprintf("chip %s…, TCB %s", key[len(key)-2][:16], key[len(key)-1])
 		}
 		out = append(out, e)
 	}

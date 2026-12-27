@@ -22,7 +22,7 @@ import (
 //   - Wrapped is non-empty (no token releases zero keys).
 //   - Each WrappedKey:
 //   - KeyID non-zero
-//   - Purpose == PurposeSealing in schemas 1 and 2; in schema 3
+//   - Purpose == PurposeSealing in schemas 1 and 2; in schemas 3 and 4
 //     (ADR 0042) PurposeSealingShare, with the Share section: a scheme,
 //     an index from 1 and at least two commitments. A token holds keys
 //     or shares, never both, and no two shares of one sharing of a key:
@@ -32,10 +32,12 @@ import (
 //   - Suite non-empty from schema 2, empty in schema 1 (ADR 0029)
 //   - Ciphertext non-empty
 //   - AAD non-empty (binds wrap to token)
-//   - DecisionOpenMillis is 1 to MaxDecisionOpenMillis in schema 3 — a
-//     share is released under a custodian's open decision, and says for
-//     how many more milliseconds it stays open — and absent in a token of
-//     keys.
+//   - DecisionOpenMillis is 1 to MaxDecisionOpenMillis in a token of
+//     shares — a share is released under a custodian's open decision, and
+//     says for how many more milliseconds it stays open — and absent in a
+//     token of keys.
+//   - Ring is present exactly in schema 4 (ADR 0044): the policy by a
+//     serial from 1 and a digest of 32 bytes, and the turn.
 //   - PolicyVersion is non-empty (audit payload requires it).
 //   - AuthorizedAt is non-zero.
 //   - Signature is non-empty (sign-before-send required).
@@ -88,7 +90,7 @@ func (t KeyReleaseToken) Validate() error {
 			nil,
 		)
 	}
-	shares := t.SchemaVersion == SchemaVersionShares
+	shares := t.SchemaVersion >= SchemaVersionShares
 	// The sharings of each key the token carries a share of, by the digest
 	// of their commitments: a second share of one is found in one look,
 	// however many shares the token carries — this runs before the
@@ -102,7 +104,7 @@ func (t KeyReleaseToken) Validate() error {
 				nil,
 			)
 		}
-		if err := w.validateShare(i, shares); err != nil {
+		if err := w.validateShare(i, t.SchemaVersion); err != nil {
 			return err
 		}
 		if shares {
@@ -162,6 +164,32 @@ func (t KeyReleaseToken) Validate() error {
 			nil,
 		)
 	}
+	switch ring := t.Ring; {
+	case t.SchemaVersion == SchemaVersionRing && ring == nil:
+		return shared_errors.Structural(
+			shared_errors.CodeRequiredFieldMissing,
+			fmt.Sprintf("key_release_token: ring required in a schema-%d token: the policy and the turn its shares are released in", SchemaVersionRing),
+			nil,
+		)
+	case t.SchemaVersion != SchemaVersionRing && ring != nil:
+		return shared_errors.Structural(
+			shared_errors.CodeCrossFieldInconsistent,
+			fmt.Sprintf("key_release_token: ring is a schema-%d section; a schema-%d token has none", SchemaVersionRing, t.SchemaVersion),
+			nil,
+		)
+	case ring != nil && ring.PolicySerial == 0:
+		return shared_errors.Structural(
+			shared_errors.CodeFieldValueInvalid,
+			"key_release_token: ring.policy_serial is from 1",
+			nil,
+		)
+	case ring != nil && len(ring.PolicySHA256) != sha256.Size:
+		return shared_errors.Structural(
+			shared_errors.CodeFieldValueInvalid,
+			fmt.Sprintf("key_release_token: ring.policy_sha256 must be %d bytes; got %d", sha256.Size, len(ring.PolicySHA256)),
+			nil,
+		)
+	}
 	if t.PolicyVersion == "" {
 		return shared_errors.Structural(
 			shared_errors.CodeRequiredFieldMissing,
@@ -216,10 +244,10 @@ func (t KeyReleaseToken) Validate() error {
 }
 
 // validateShare holds a wrapped entry to what its token is: a key in
-// schemas 1 and 2, with no share section; a share in schema 3, with
-// one in its form.
-func (w WrappedKey) validateShare(i int, shares bool) error {
-	if !shares {
+// schemas 1 and 2, with no share section; a share in schemas 3 and 4,
+// with one in its form.
+func (w WrappedKey) validateShare(i int, schema uint16) error {
+	if schema < SchemaVersionShares {
 		if w.Purpose != PurposeSealing {
 			return shared_errors.Structural(
 				shared_errors.CodeFieldValueInvalid,
@@ -239,7 +267,7 @@ func (w WrappedKey) validateShare(i int, shares bool) error {
 	if w.Purpose != PurposeSealingShare {
 		return shared_errors.Structural(
 			shared_errors.CodeFieldValueInvalid,
-			fmt.Sprintf("key_release_token: wrapped[%d].purpose must be %d (a share of a sealing key) in a schema-%d token; got %d", i, PurposeSealingShare, SchemaVersionShares, w.Purpose),
+			fmt.Sprintf("key_release_token: wrapped[%d].purpose must be %d (a share of a sealing key) in a schema-%d token; got %d", i, PurposeSealingShare, schema, w.Purpose),
 			nil,
 		)
 	}

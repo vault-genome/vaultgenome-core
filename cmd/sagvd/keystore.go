@@ -94,6 +94,10 @@ type materials struct {
 	sealer     tee.Sealer
 	sealerKind tee.SealerKind
 	closers    []io.Closer
+
+	// crossCloud are the cross-cloud keys the command holds from its
+	// start (holdCrossCloud); nil where it holds none.
+	crossCloud *crossCloudKeys
 }
 
 // SealerKind says which sealer TEESealer builds on this host, without
@@ -132,6 +136,28 @@ func (m *materials) Close() error {
 	}
 	m.closers = nil
 	return errors.Join(errs...)
+}
+
+// holdCrossCloud unseals the cross-cloud keys of cfg and holds them with
+// the rest of the command's keys, zeroed when the materials are closed
+// (crossCloudKeys; ADR 0023): where a command that acts on the cross-cloud
+// audit log more than once starts — `sagvd failover`. A key that does not
+// open is known then, not at the first act. Nothing when cross-cloud is
+// off.
+func (m *materials) holdCrossCloud(cfg Config, clock shared_time.Clock) error {
+	if !cfg.CrossCloud.Enabled {
+		return nil
+	}
+	if m.crossCloud != nil {
+		return errors.New("sagvd: the cross-cloud keys are held already")
+	}
+	k, err := loadCrossCloudKeys(cfg, clock)
+	if err != nil {
+		return err
+	}
+	m.crossCloud = k
+	m.closers = append(m.closers, k)
+	return nil
 }
 
 // LoadMaterials reads all key material referenced by cfg from disk,

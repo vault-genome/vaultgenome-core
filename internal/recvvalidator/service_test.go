@@ -19,6 +19,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // ---- service-level fixtures ----------------------------------------------
@@ -200,9 +201,9 @@ func TestValidate_HappyPath(t *testing.T) {
 
 	// Two audit events appended in order.
 	require.Equal(t, 2, sf.chain.Len())
-	started, ok := sf.chain.EventAt(0)
+	started, ok := audittest.EventAt(t, sf.chain, 0)
 	require.True(t, ok)
-	completed, ok := sf.chain.EventAt(1)
+	completed, ok := audittest.EventAt(t, sf.chain, 1)
 	require.True(t, ok)
 	require.Equal(t, audit_event.KindRecvValidationStarted, started.Kind)
 	require.Equal(t, audit_event.KindRecvValidationCompleted, completed.Kind)
@@ -264,8 +265,8 @@ func TestValidate_OperationalFail_ProducesFailVerdict(t *testing.T) {
 	// carries the fail verdict so an auditor sees the failure
 	// regardless of caller behaviour.
 	require.Equal(t, 2, sf.chain.Len())
-	started, _ := sf.chain.EventAt(0)
-	completed, _ := sf.chain.EventAt(1)
+	started, _ := audittest.EventAt(t, sf.chain, 0)
+	completed, _ := audittest.EventAt(t, sf.chain, 1)
 	require.Equal(t, audit_event.KindRecvValidationStarted, started.Kind)
 	require.Equal(t, audit_event.KindRecvValidationCompleted, completed.Kind)
 
@@ -299,7 +300,7 @@ func TestValidate_CounterIsolationBetweenCalls(t *testing.T) {
 	require.Equal(t, 4, sf.chain.Len())
 	seen := map[ids.AuditEventID]struct{}{}
 	for i := 0; i < sf.chain.Len(); i++ {
-		e, ok := sf.chain.EventAt(i)
+		e, ok := audittest.EventAt(t, sf.chain, i)
 		require.True(t, ok)
 		_, dup := seen[e.EventID]
 		require.Falsef(t, dup, "duplicate EventID %q at index %d", e.EventID, i)
@@ -364,10 +365,10 @@ func (c *failingChain) Append(evt audit_event.AuditEvent, signer keys.Signer) (a
 func (c *failingChain) Verify(r keys.Resolver) error { return c.inner.Verify(r) }
 func (c *failingChain) Tip() []byte                  { return c.inner.Tip() }
 func (c *failingChain) Len() int                     { return c.inner.Len() }
-func (c *failingChain) EventAt(i int) (audit_event.AuditEvent, bool) {
+func (c *failingChain) EventAt(i int) (audit_event.AuditEvent, bool, error) {
 	return c.inner.EventAt(i)
 }
-func (c *failingChain) Events() []audit_event.AuditEvent { return c.inner.Events() }
+func (c *failingChain) Events() ([]audit_event.AuditEvent, error) { return c.inner.Events() }
 
 // TestValidate_AuditChainStartedFailure_Propagates — if the STARTED
 // audit append fails, the service aborts without running the
@@ -423,7 +424,7 @@ func TestValidate_AuditChainCompletedFailure_Propagates(t *testing.T) {
 
 	// Exactly one event in the chain: STARTED.
 	require.Equal(t, 1, fc.inner.Len())
-	started, ok := fc.inner.EventAt(0)
+	started, ok := audittest.EventAt(t, fc.inner, 0)
 	require.True(t, ok)
 	require.Equal(t, audit_event.KindRecvValidationStarted, started.Kind)
 }

@@ -55,21 +55,23 @@ type Replacing struct {
 	// Store is where this machine keeps re-dealings, and the lineage it was
 	// shown when it came into a set.
 	Store *kept.Store
-	// Holds, Share, Sealed and Lineage are its keeper's: the sharings this
-	// machine holds a checked share of (Keeper.Holdings), its share of a
-	// genome key in one of them by the sharing (Keeper.ShareOf), the
-	// commitments of the sharing the sentinel dealt of a genome key
-	// (Keeper.Sealed), and the sets of its lineage with the re-dealings
-	// that stand for it (Keeper.Lineage). Chain is the chain a genome key's
-	// generation is of, by the ID of its sentinel, as this machine's own log
-	// has it (Keeper.ChainOf) — none when its log says nothing of the
-	// generation: what its dealings name for a generation, and its records
-	// of a re-dealing (replace.Member.Chain).
+	// Holds, Share, Sealed and Chain are its keepers', as one machine has
+	// them (Keepers): the sharings this machine holds a checked share of
+	// (Keepers.Holdings), its share of a genome key in one of them by the
+	// sharing (Keepers.ShareOf), the commitments of the sharing the sentinel
+	// dealt of a genome key (Keepers.Sealed), and the chain a genome key's
+	// generation is of — the ID of its sentinel and, under a fleet, its turn
+	// — as this machine's own log has it (Keepers.ChainOf): none when its log
+	// says nothing of the generation. That chain is what its dealings name
+	// for a generation, and its records of a re-dealing
+	// (replace.Member.Chain). Lineage is the sets of its lineage with the
+	// re-dealings that stand for it, as the keeper whose word the machine
+	// answers with has them (Keeper.Lineage).
 	Holds   func() ([]statement.Holding, error)
 	Share   func(keyID, sharing string) (keyshare.Share, error)
 	Sealed  func(keyID string) (replace.Sealed, bool)
 	Lineage func() ([][]statement.Seat, []string)
-	Chain   func(keyID string) string
+	Chain   func(keyID string) replace.Chain
 	// Journal opens this machine's audit log for the time of act, and Clock
 	// is its clock. Rand is what a dealing draws from: the system's when
 	// nil.
@@ -284,8 +286,10 @@ type Carrier interface {
 // Replacements are the re-dealings a machine takes part in, each carried
 // out round by round. What a machine does in a re-dealing it does in its
 // rounds, one after another, and what it reads of its keeper it reads
-// there: the caller has a round run when no pass of the keeper does. What
-// the other members have for it, the machine fetches in its rounds; what
+// there: the caller has a round run when no pass of the keeper does — but
+// while the round waits for the others, when it reads nothing of the
+// keeper and the caller may take the keeper's passes (Meanwhile). What the
+// other members have for it, the machine fetches in its rounds; what
 // reaches it between them is a question for a key, answered at once to the
 // custodian whose question it is, and a request for what its parcel holds,
 // for a statement of it, or for the lineage of its set, which anybody may
@@ -780,8 +784,11 @@ func (rs *Replacements) Known() []statement.Redealing {
 // statement of it, together. A member that answers slowly, or not at all,
 // costs a round that time and no more, and keeps nothing of the others from
 // coming in it; what did not come by then comes again with the next round.
-// The caller does not have two rounds of one machine run at once.
-func (rs *Replacements) Round(ctx context.Context, r statement.Redealing, carrier Carrier, keyIDs []string) (replace.Turned, error) {
+// While it waits, the caller does what meanwhile has it do — its keeper's
+// passes, at their pace —, and the round takes what came, and its turn,
+// once the wait is over. The caller does not have two rounds of one
+// machine run at once.
+func (rs *Replacements) Round(ctx context.Context, r statement.Redealing, carrier Carrier, keyIDs []string, meanwhile Meanwhile) (replace.Turned, error) {
 	questions, others, asked, err := rs.asks(r, keyIDs)
 	if err != nil {
 		return replace.Turned{}, err
@@ -808,7 +815,7 @@ func (rs *Replacements) Round(ctx context.Context, r statement.Redealing, carrie
 			brought[i], laters[i] = h, later
 		})
 	}
-	asking.Wait()
+	meanwhile.Wait(asking.Wait)
 	later := asked
 	for _, l := range laters {
 		later = append(later, l...)
@@ -1053,8 +1060,9 @@ func (rs *Replacements) Asked(question []byte) ([]byte, error) {
 // question was under its key; what it gives is held to the policy all the
 // same, and a lineage that does not hold, or ends in another set, is not
 // kept. The caller has Learn run as it has a round run: when no pass of the
-// keeper does.
-func (rs *Replacements) Learn(ctx context.Context, carrier Carrier) error {
+// keeper does, but while it waits for the lineage, when the caller does
+// what meanwhile has it do.
+func (rs *Replacements) Learn(ctx context.Context, carrier Carrier, meanwhile Meanwhile) error {
 	rs.mu.Lock()
 	asked := rs.unshown
 	rs.mu.Unlock()
@@ -1062,7 +1070,11 @@ func (rs *Replacements) Learn(ctx context.Context, carrier Carrier) error {
 		return nil
 	}
 	actx, cancel := context.WithTimeout(ctx, rs.c.Policy.Custody.AnswerWait())
-	raw, err := carrier.Lineage(actx, asked.by)
+	var (
+		raw []byte
+		err error
+	)
+	meanwhile.Wait(func() { raw, err = carrier.Lineage(actx, asked.by) })
 	cancel()
 	if err != nil {
 		return fmt.Errorf("ask %s how its set came to be: %w", asked.by.SigningKeyID, err)

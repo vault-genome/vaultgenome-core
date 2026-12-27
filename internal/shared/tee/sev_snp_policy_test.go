@@ -152,6 +152,41 @@ func TestSEVSNPPolicy_TCBFloorRefusals(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "tee.peer.sev_snp.tcb_floor", d.FloorSource)
 	})
+	t.Run("a floor pinned for the machine stands beside the bulletins', and not in their place", func(t *testing.T) {
+		// The Milan of the record is at boot loader 4, SNP 0x1d, microcode 0xde.
+		at := SEVSNPPolicy{AlsoAbove: &SEVTCBFloor{BootLoader: 0x04, SNP: 0x1D, Microcode: 0xDE}}
+		d, err := checkSEVSNPPolicy(parseRaw(t, milanAtFloor().bytes()), at, "sev-snp")
+		require.NoError(t, err)
+		require.Equal(t, SEVTCBFloor{SNP: 0x1B, Microcode: 0xDE}, d.Floor, "the floor on the record is still the bulletins'")
+		for name, above := range map[string]SEVTCBFloor{
+			"boot loader": {BootLoader: 0x05},
+			"snp":         {SNP: 0x1E},
+			"microcode":   {Microcode: 0xDF},
+		} {
+			_, err := checkSEVSNPPolicy(parseRaw(t, milanAtFloor().bytes()), SEVSNPPolicy{AlsoAbove: &above}, "sev-snp")
+			denied(t, err, "TCB floor pinned for this machine: reported TCB")
+			require.NotContains(t, err.Error(), "AMD-SB", name)
+		}
+		// A pinned floor that says nothing of SNP leaves the bulletins' on it.
+		r := milanAtFloor()
+		r.tcb = milanGenoaTCB(0x04, 0x00, 0x1A, 0xDE)
+		_, err = checkSEVSNPPolicy(parseRaw(t, r.bytes()), SEVSNPPolicy{AlsoAbove: &SEVTCBFloor{BootLoader: 0x04}}, "sev-snp")
+		denied(t, err, "TCB floor: reported TCB snp 0x1a below 0x1b", "AMD-SB-3020")
+		// And beside the operator's own floor: both are held.
+		pol, err := (&SEVSNPPolicyConfig{TCBFloor: &SEVTCBFloor{SNP: 0x1D, Microcode: 0xDE}}).Policy()
+		require.NoError(t, err)
+		pol.AlsoAbove = &SEVTCBFloor{BootLoader: 0x05}
+		_, err = checkSEVSNPPolicy(parseRaw(t, milanAtFloor().bytes()), pol, "sev-snp")
+		denied(t, err, "TCB floor pinned for this machine: reported TCB bootloader 0x4 below 0x5")
+		pol.AlsoAbove = &SEVTCBFloor{BootLoader: 0x04}
+		_, err = checkSEVSNPPolicy(parseRaw(t, milanAtFloor().bytes()), pol, "sev-snp")
+		require.NoError(t, err)
+		// The launch TCB is held to it as the reported one is.
+		r = milanAtFloor()
+		r.launchTCB = milanGenoaTCB(0x03, 0x00, 0x1D, 0xDE)
+		_, err = checkSEVSNPPolicy(parseRaw(t, r.bytes()), SEVSNPPolicy{AlsoAbove: &SEVTCBFloor{BootLoader: 0x04}}, "sev-snp")
+		denied(t, err, "TCB floor pinned for this machine: launch TCB bootloader 0x3 below 0x4")
+	})
 	t.Run("a chip the table does not know is refused until the operator names a floor", func(t *testing.T) {
 		r := milanAtFloor()
 		r.model = 0x12

@@ -16,9 +16,27 @@ APACHE_DIRS='^\./(pkg/teeconformance|tools/corpus-harness|test/corpus/sev-snp)/'
 REQUIRED_COPYRIGHT="Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin"
 FAILED=0
 CHECKED=0
+# A list that could not be made fails the check: nothing was checked.
+LIST="$(mktemp)"
+trap 'rm -f "$LIST"' EXIT
+if ! find . -type f \( -name '*.go' -o -name '*.py' -o -name '*.sh' \) \
+       -not -path './vendor/*' \
+       -not -path './bin/*' \
+       -not -path './dist/*' \
+       -not -path '*/node_modules/*' \
+       -not -path '*/.venv/*' \
+       -not -path '*/.terraform/*' \
+       -print0 > "$LIST"
+then
+  echo "license_header_check: FAIL — the files to check could not be listed"
+  exit 1
+fi
 while IFS= read -r -d '' f; do
   CHECKED=$((CHECKED + 1))
-  HEAD=$(head -n 10 "$f")
+  if ! HEAD=$(head -n 10 "$f"); then
+    echo "license_header_check: FAIL — not readable: $f"
+    exit 1
+  fi
   WANT="$REQUIRED_LICENSE"
   if [[ "$f" =~ $APACHE_DIRS ]]; then
     WANT="$APACHE_LICENSE"
@@ -31,14 +49,7 @@ while IFS= read -r -d '' f; do
     echo "license_header_check: missing copyright statement: $f"
     FAILED=1
   fi
-done < <(find . -type f \( -name '*.go' -o -name '*.py' -o -name '*.sh' \) \
-           -not -path './vendor/*' \
-           -not -path './bin/*' \
-           -not -path './dist/*' \
-           -not -path '*/node_modules/*' \
-           -not -path '*/.venv/*' \
-           -not -path '*/.terraform/*' \
-           -print0)
+done < "$LIST"
 if [ "$FAILED" -ne 0 ]; then
   echo "license_header_check: FAIL"
   echo "Every Go, Python and shell file MUST start (after a shebang, if any) with:"

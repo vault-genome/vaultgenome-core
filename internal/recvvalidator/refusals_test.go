@@ -14,6 +14,7 @@ import (
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/validation/equivalence"
 	"github.com/vault-genome/vaultgenome-core/internal/validation/reconstruction"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // TestSubChecks_MissingInputsRefused proves that every sub-check refuses
@@ -155,10 +156,10 @@ func TestValidate_ZeroNowFallsBackToClock(t *testing.T) {
 
 	want := sf.clock.Now().UTC()
 	require.Equal(t, want, result.ValidatedAt)
-	started, ok := sf.chain.EventAt(0)
+	started, ok := audittest.EventAt(t, sf.chain, 0)
 	require.True(t, ok)
 	require.Equal(t, want, started.OccurredAt)
-	completed, ok := sf.chain.EventAt(1)
+	completed, ok := audittest.EventAt(t, sf.chain, 1)
 	require.True(t, ok)
 	require.Equal(t, want, completed.OccurredAt)
 }
@@ -186,7 +187,7 @@ func TestValidate_BehavioralEmptyLadderIsCallerFault(t *testing.T) {
 	require.Equal(t, shared_errors.CodeRequiredFieldMissing, shared_errors.CodeOf(err))
 
 	require.Equal(t, 1, sf.chain.Len(), "STARTED is recorded before the ladder runs")
-	started, ok := sf.chain.EventAt(0)
+	started, ok := audittest.EventAt(t, sf.chain, 0)
 	require.True(t, ok)
 	require.Equal(t, audit_event.KindRecvValidationStarted, started.Kind)
 }
@@ -247,7 +248,7 @@ func TestNewValidationService_CustomPrefixesKept(t *testing.T) {
 	require.True(t, len(result.ValidationResultID) > len("site-a-vr-"))
 	require.Equal(t, "site-a-vr-", string(result.ValidationResultID)[:len("site-a-vr-")])
 	for i := 0; i < sf.chain.Len(); i++ {
-		e, ok := sf.chain.EventAt(i)
+		e, ok := audittest.EventAt(t, sf.chain, i)
 		require.True(t, ok)
 		require.Equal(t, "site-a-audit-", string(e.EventID)[:len("site-a-audit-")])
 	}

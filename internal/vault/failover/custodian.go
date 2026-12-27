@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
@@ -32,6 +33,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
 // Under a policy that names custodians (ADR 0042) the executor is one of
@@ -190,7 +192,10 @@ func (p Policy) dealtToPlace(set []Custodian, i int, c *sentinel.Custody, doc es
 	if err != nil {
 		return err
 	}
-	check.Earlier, check.Later = true, true
+	// The word beside a share is of the turn its record names, when the
+	// record names one (ADR 0044, decision 2): the sentinel that dealt the
+	// share took a word of its own turn only.
+	check.Earlier, check.Later, check.Turn = true, true, c.Turn
 	_, next, err := sentinel.ParseWord(doc.Shares[i].Word, check)
 	switch {
 	case errors.Is(err, tee.ErrUnreachable):
@@ -256,8 +261,11 @@ type CustodyReport struct {
 // event: a share that is not what its record says it is.
 type custodyFaultPayload struct {
 	PolicySerial uint64 `json:"policy_serial"`
-	// Sentinel is the sentinel whose generation the share is of.
+	// Sentinel is the sentinel whose generation the share is of, and Turn,
+	// under a policy that names a fleet, the turn of the ring that
+	// generation was sealed in (shareHeldPayload.Turn).
 	Sentinel   string    `json:"sentinel,omitempty"`
+	Turn       *uint64   `json:"turn,omitempty"`
 	Index      uint32    `json:"index"`
 	Generation uint64    `json:"generation"`
 	KeyID      ids.KeyID `json:"key_id"`
@@ -295,25 +303,42 @@ var errReleased = errors.New("this custodian has released its share of that key 
 // 0042, decision 5).
 func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, error) {
 	p := e.cfg.Policy
-	_, sid := p.Sentinel()
+	sid := e.from.ID
 	evidence := sha256.Sum256(t.Evidence)
 	rep := newReport(p, sid, t, evidence[:], t.Ignored)
 	rep.Custody = &CustodyReport{Index: e.me.Index, Threshold: p.Custody.Threshold, Custodians: len(p.Custody.Custodians)}
 	now := func() *Trigger { return &t }
-	pr, err := ReadProgress(p, e.cfg.Events())
+	pr, err := e.progress()
 	switch {
 	case err != nil:
 		return rep.fail(err), err
-	case pr.Followed != nil:
+	case e.ring == nil && pr.Followed != nil:
 		err := fmt.Errorf("failover: this custodian follows the standby's chain under policy serial %d (audit event %s); moving again needs a new policy", p.Serial, pr.Continued.AuditID)
 		return rep.fail(err), err
-	case pr.Spent():
+	case e.ring == nil && pr.Spent():
 		err := fmt.Errorf("failover: policy serial %d already carried out a failover (decision %s); moving again needs a new policy", p.Serial, pr.DecisionID)
 		return rep.fail(err), err
+	case e.ring != nil && pr.Spent() && e.cfg.Clock.Now().Before(e.closes(*pr.Open)):
+		// The restore of this turn's move is confirmed, and its decision is
+		// open: what is left is for the server it went to to go on (Continue),
+		// and nothing is decided beside it — unless the operator's stop
+		// closes the decision (stoppedAfterConfirm).
+		if next, closed, err := e.stoppedAfterConfirm(rep, *pr.Open); closed || err != nil {
+			return next, err
+		}
+		events, err := e.cfg.Events()
+		if err == nil {
+			err = CheckNotSpent(p, events)
+		}
+		return rep.fail(err), err
 	case pr.Open != nil && e.cfg.Clock.Now().Before(e.closes(*pr.Open)):
-		return e.carryOut(ctx, now, e.takenUp(rep, *pr.Open), *pr.Open)
+		return e.carryOut(ctx, now, e.takenUp(rep, *pr.Open), *pr.Open, nil)
 	case pr.Open != nil:
-		if err := e.closeDecision(*pr.Open, "its life ran out while this custodian was not carrying it out"); err != nil {
+		reason, fault := "its life ran out while this custodian was not carrying it out", ServerFault("")
+		if e.ring != nil && pr.Released != nil {
+			reason, fault = e.didNotGoOn(*pr.Open, *pr.Released), FaultNotGoneOn
+		}
+		if err := e.closeDecision(*pr.Open, reason, fault); err != nil {
 			return rep.fail(err), err
 		}
 	}
@@ -330,11 +355,63 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 	if err := p.ActiveAt(e.cfg.Clock.Now()); err != nil {
 		why = err.Error()
 	}
+	var stopSerial uint64
+	if e.ring != nil && why == "" {
+		// Under the operator's stop no move is decided (ADR 0045, decision
+		// 3): the trigger is recorded as not acted on, with the stop's
+		// serial — once for each kind of trigger under each serial in the
+		// turn —, and after the lift it is decided anew.
+		s, err := e.stopFor(t.PrimaryMeasurement)
+		if err != nil {
+			return rep.fail(err), err
+		}
+		if s.stops {
+			if prev, ok, err := e.notActedOn(rep, t.Kind, s.list.Serial); err != nil || ok {
+				return prev, err
+			}
+			why, stopSerial = fmt.Sprintf("the operator's stop list serial %d is in force (%s): no move of turn %d is decided while it is, and this trigger is not acted on",
+				s.list.Serial, s.why, e.ring.Turn), s.list.Serial
+		}
+	}
+	var stoodOn *ChosenRecord
+	if e.ring != nil && why == "" {
+		// Under a fleet the move goes to a server chosen now, at the trigger
+		// (ADR 0044, decision 5). No server to go to is no move: the trigger
+		// is declined on the record, and the turn is still to be moved.
+		chosen, err := e.cfg.Chooser.Choose(ctx)
+		stoodOn = chosen.Record
+		if err == nil {
+			err = e.goesTo(chosen.Server)
+		}
+		if err != nil {
+			why = fmt.Sprintf("no server of the fleet for the move of turn %d to go to: %v", e.ring.Turn, err)
+		}
+	}
 	decidedAt := e.cfg.Clock.Now().UTC()
+	var boundUntil time.Time
+	if b := pr.Bound; why == "" && b != nil && decidedAt.Before(b.Until) {
+		// A share released twice (ADR 0044, decision 5): a decision of this
+		// turn that was closed before its life ran out, on no statement of
+		// its server that it gave the share up, binds until then; and so does
+		// one of a policy before this, that this custodian left behind
+		// (Policy.boundBefore).
+		whose, was := "", "closed"
+		if b.PolicySerial != p.Serial {
+			whose, was = fmt.Sprintf(" of policy serial %d", b.PolicySerial), "left behind"
+		}
+		why = fmt.Sprintf("custodian %d's share released under decision %s%s may be held by fleet server %d until %s — that decision was %s before its life ran out, on no statement of the server that it gave the share up —: nothing more is released for the move of turn %d before then",
+			e.me.Index, b.DecisionID, whose, b.Server, b.Until.UTC().Format(time.RFC3339), was, e.ring.Turn)
+		boundUntil = b.Until.UTC()
+	}
+	if e.ring != nil && why != "" {
+		// No move is decided, and the record names no server it goes to.
+		e.to, e.toMachine, e.cfg.StandbyOutbox, e.cfg.StandbySentinel = Destination{}, nil, "", nil
+	}
 	payload := decidedPayload{
 		Decision: DecisionFailover, PolicySerial: p.Serial, PolicySHA256: p.Digest(), Sentinel: sid,
 		Trigger: t.Kind, TriggerAt: t.At, EvidenceSHA256: evidence[:],
-		StandbyKind: tee.Provider(p.Standby.Kind), StandbyEndpoint: p.Standby.Endpoint, DecidedAt: decidedAt,
+		StandbyKind: tee.Provider(e.to.Kind), StandbyEndpoint: e.to.Endpoint, DecidedAt: decidedAt,
+		Turn: e.turnOf(), Server: e.to.Server, Chosen: stoodOn, StopSerial: stopSerial,
 	}
 	if len(t.PrimaryMeasurement) > 0 {
 		payload.PrimaryMeasurementHex = hex.EncodeToString(t.PrimaryMeasurement)
@@ -349,6 +426,7 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 		if payload.DecisionID, err = e.cfg.IDs.NewDecisionID(); err != nil {
 			return rep.fail(err), err
 		}
+		payload.OpenUntil = e.openUntil(decidedAt)
 		payload.Reason = fmt.Sprintf("%s under failover policy serial %d: release custodian %d's share of the generation the standby assembles", t.Kind, p.Serial, e.me.Index)
 	}
 	raw, err := json.Marshal(payload)
@@ -359,14 +437,105 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 	if err != nil {
 		return rep.fail(err), err
 	}
-	rep.Decision = &DecisionReport{Decision: payload.Decision, Reason: payload.Reason, DecisionID: payload.DecisionID, AuditID: auditID, DecidedAt: decidedAt}
+	rep.Decision = &DecisionReport{Decision: payload.Decision, Reason: payload.Reason, DecisionID: payload.DecisionID, AuditID: auditID, DecidedAt: decidedAt,
+		StopSerial: stopSerial, BoundUntil: boundUntil}
 	if payload.Decision == DecisionDeclined {
 		e.log.Warn("failover declined", slog.String("reason", why))
 		rep.Status = StatusDeclined
 		return rep, nil
 	}
 	e.log.Warn("failover decided", slog.String("decision_id", string(payload.DecisionID)), slog.Uint64("custodian", uint64(e.me.Index)))
-	return e.carryOut(ctx, now, rep, OpenDecision{DecisionID: payload.DecisionID, DecidedAt: decidedAt, TriggerAt: t.At, AuditID: auditID})
+	return e.carryOut(ctx, now, rep, OpenDecision{DecisionID: payload.DecisionID, DecidedAt: decidedAt, TriggerAt: t.At, AuditID: auditID, Server: e.to.Server,
+		Trigger: payload.Trigger, Sentinel: payload.Sentinel, EvidenceSHA256: payload.EvidenceSHA256, PrimaryMeasurementHex: payload.PrimaryMeasurementHex, ReportedLast: payload.ReportedLast}, nil)
+}
+
+// notActedOn finds on this custodian's log the record that a trigger of
+// kind was not acted on in the turn under the operator's stop list of
+// serial (custodianFailover): a trigger that stands under the stop is
+// recorded once for each kind under each serial, and seen again it is
+// reported on that record.
+func (e *Executor) notActedOn(rep Report, kind TriggerKind, serial uint64) (Report, bool, error) {
+	p := e.cfg.Policy
+	events, err := e.cfg.Events()
+	if err != nil {
+		return rep.fail(err), false, err
+	}
+	for _, ev := range events {
+		if ev.Kind != audit_event.KindFailoverDecided {
+			continue
+		}
+		var d decidedPayload
+		if json.Unmarshal(ev.Payload, &d) != nil {
+			err := fmt.Errorf("failover: audit event %s does not decode", ev.EventID)
+			return rep.fail(err), false, err
+		}
+		if d.Decision == DecisionDeclined && d.StopSerial == serial && d.Trigger == kind && d.PolicySerial == p.Serial && d.Turn != nil && *d.Turn == e.ring.Turn {
+			rep.Decision = &DecisionReport{Decision: d.Decision, Reason: d.Reason, AuditID: ev.EventID, DecidedAt: d.DecidedAt, StopSerial: d.StopSerial}
+			rep.Status = StatusDeclined
+			return rep, true, nil
+		}
+	}
+	return rep, false, nil
+}
+
+// haltedMove closes open, a decision whose move the operator's stop came
+// in the middle of (ADR 0045, decision 7), and reports so: not completed,
+// the stop's serial on the record, and the turn not spent. A share this
+// custodian released under it binds it still until the decision's life
+// runs out (Progress.Bound): by then the server it went to has destroyed
+// what it held. After the lift the trigger, if it still stands, is decided
+// anew.
+func (e *Executor) haltedMove(rep Report, open OpenDecision, s ringStop) (Report, error) {
+	reason := fmt.Sprintf("the operator's stop list serial %d came in the middle of the move of turn %d to fleet server %d (%s): no more is released under this decision and no restore is confirmed",
+		s.list.Serial, e.ring.Turn, open.Server, s.why)
+	if err := e.recordClosedUnder(open, reason, nil, "", s); err != nil {
+		return rep.fail(err), err
+	}
+	e.log.Warn("the operator's stop came in the middle of the move: the decision is closed as not completed, and the turn is still to be moved",
+		slog.String("decision_id", string(open.DecisionID)), slog.Uint64("stop_serial", s.list.Serial))
+	rep.Status, rep.Error = StatusNotCompleted, fmt.Sprintf("failover: custodian %d: %s", e.me.Index, reason)
+	return rep, nil
+}
+
+// stoppedAfterConfirm closes open — a decision whose restore this
+// custodian confirmed, and whose server has not gone on — when the
+// operator's stop is in force for the ring (ADR 0045, decision 7): the
+// server's sentinel is given no word (Keeper.say), and the move is not
+// done. As one the stop comes in the middle of carrying out (haltedMove),
+// the decision is closed now as not completed, the stop's serial on the
+// record, and the turn is not spent; the share this custodian released
+// binds it until the decision's life runs out (Progress.Bound). closed is
+// false, and nothing is recorded, when no stop is in force.
+func (e *Executor) stoppedAfterConfirm(rep Report, open OpenDecision) (Report, bool, error) {
+	m, err := open.measurement()
+	if err != nil {
+		return rep.fail(err), true, err
+	}
+	s, err := e.stopFor(m)
+	if err != nil {
+		return rep.fail(err), true, err
+	}
+	if !s.stops {
+		return rep, false, nil
+	}
+	reason := fmt.Sprintf("the operator's stop list serial %d came after the restore of the move of turn %d on fleet server %d was confirmed, before that server went on (%s): its sentinel is given no word, and the move is not done",
+		s.list.Serial, e.ring.Turn, open.Server, s.why)
+	if err := e.recordClosedUnder(open, reason, nil, "", s); err != nil {
+		return rep.fail(err), true, err
+	}
+	e.log.Warn("the operator's stop came after the restore was confirmed: the decision is closed as not completed, and the turn is still to be moved",
+		slog.String("decision_id", string(open.DecisionID)), slog.Uint64("stop_serial", s.list.Serial))
+	rep.Status, rep.Error = StatusNotCompleted, fmt.Sprintf("failover: custodian %d: %s", e.me.Index, reason)
+	return rep, true, nil
+}
+
+// didNotGoOn is why a decision of a turn is closed whose restore was
+// confirmed: the move of a turn is done when the server it went to goes on,
+// and that server did not within the decision's life (ADR 0044, decision
+// 2). The turn is still to be moved.
+func (e *Executor) didNotGoOn(open OpenDecision, released Released) string {
+	return fmt.Sprintf("fleet server %d restored generation %d and its sentinel did not go on from it within %s of the decision: the move of turn %d is not done",
+		open.Server, released.Generation, e.cfg.Policy.Custody.DecisionLife(), e.ring.Turn)
 }
 
 // TakeUp carries out the decision that is open on this custodian's log,
@@ -379,21 +548,65 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 // custodian sees it now. ok is false when no decision is open, and for
 // the one release authority.
 func (e *Executor) TakeUp(ctx context.Context, observe func() *Trigger) (rep Report, ok bool, err error) {
+	return e.takeUp(ctx, observe, false)
+}
+
+// CarryOutAgain is TakeUp of the decision of a move whose restore this
+// custodian confirmed, once its host finds that restore gone from the
+// server the move went to (kms.HTTPTransport.RestoreGone). A server keeps
+// what it restored for as long as the decisions live whose shares gave it
+// the key, and destroys it then if it did not go on (ADR 0045, decision 7).
+// A custodian's decision may live longer than those: its share was not
+// needed, or it decided anew and confirmed what an earlier share of its own
+// had given. It brings its share again and confirms the restore done anew,
+// and that one is its decision's from then on (ReadProgress). While the
+// decision is open nothing else would: the custodian would wait out its
+// life, and the turn with it.
+func (e *Executor) CarryOutAgain(ctx context.Context, observe func() *Trigger) (Report, error) {
+	rep, open, err := e.takeUp(ctx, observe, true)
+	if err == nil && !open {
+		err = errors.New("failover: no decision is open on this custodian's log: there is none to carry out again")
+		return rep.fail(err), err
+	}
+	return rep, err
+}
+
+// takeUp is TakeUp, and CarryOutAgain when the restore of the decision, if
+// the log has one confirmed, is known to be gone.
+func (e *Executor) takeUp(ctx context.Context, observe func() *Trigger, gone bool) (rep Report, ok bool, err error) {
 	if e.me == nil {
 		return Report{}, false, nil
 	}
 	p := e.cfg.Policy
-	_, sid := p.Sentinel()
+	sid := e.from.ID
 	rep = Report{PolicySerial: p.Serial, PolicySHA256: hex.EncodeToString(p.Digest()), Sentinel: sid,
 		Custody: &CustodyReport{Index: e.me.Index, Threshold: p.Custody.Threshold, Custodians: len(p.Custody.Custodians)}}
-	pr, err := ReadProgress(p, e.cfg.Events())
+	pr, err := e.progress()
 	switch {
 	case err != nil:
 		return rep.fail(err), true, err
 	case pr.Open == nil:
 		return Report{}, false, nil
+	case e.ring != nil && pr.Released != nil:
+		// Its restore is confirmed: what is left is for the server it went to
+		// to go on (Resume, Continue) — unless the operator's stop closes the
+		// decision while its life is open (stoppedAfterConfirm), or the
+		// restore is gone.
+		if e.cfg.Clock.Now().Before(e.closes(*pr.Open)) {
+			if next, closed, err := e.stoppedAfterConfirm(e.takenUp(rep, *pr.Open), *pr.Open); closed || err != nil {
+				return next, true, err
+			}
+		}
+		if gone {
+			break
+		}
+		events, err := e.cfg.Events()
+		if err == nil {
+			err = CheckNotSpent(p, events)
+		}
+		return rep.fail(err), true, err
 	}
-	rep, err = e.carryOut(ctx, observe, e.takenUp(rep, *pr.Open), *pr.Open)
+	rep, err = e.carryOut(ctx, observe, e.takenUp(rep, *pr.Open), *pr.Open, pr.Released)
 	return rep, true, err
 }
 
@@ -408,11 +621,8 @@ func (e *Executor) takenUp(rep Report, open OpenDecision) Report {
 	return rep
 }
 
-// closes is when a custodian's decision is closed: the policy's decision
-// life after it was recorded, by this custodian's clock.
-func (e *Executor) closes(open OpenDecision) time.Time {
-	return open.DecidedAt.Add(e.cfg.Policy.Custody.DecisionLife())
-}
+// closes is when a custodian's decision is closed (OpenDecision.Closes).
+func (e *Executor) closes(open OpenDecision) time.Time { return open.Closes(e.cfg.Policy) }
 
 // carryOut carries a custodian's open decision out, until it is closed:
 // its share released to the standby, and the standby's receipt confirmed.
@@ -421,8 +631,9 @@ func (e *Executor) closes(open OpenDecision) time.Time {
 // the custodian sees now: nothing is released while it sees none. A
 // decision that runs out with no restore confirmed is closed on the
 // record (notCompleted), and that is no error: the custodian watches
-// again.
-func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Report, open OpenDecision) (Report, error) {
+// again. gone is the restore this custodian confirmed under the decision
+// and that is there no more (CarryOutAgain), nil when it confirmed none.
+func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Report, open OpenDecision, gone *Released) (Report, error) {
 	p := e.cfg.Policy
 	closes := e.closes(open)
 	answered := map[ids.KeyID]vouched{} // the keys this run released a share of
@@ -431,12 +642,61 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 	var refused ids.KeyID // the key last named that this custodian did not vouch for
 	var last error
 	var t *Trigger
+	// What this custodian finds, under a fleet, of the server its decision
+	// went to: once the move came to nothing there the decision is closed,
+	// and does not wait for its life to run out.
+	var there atServer
+	var asked time.Time // when the server was last asked, for that, to give the share up
 	// A share the standby says it no longer holds is brought again, at a
-	// pace of its own: what says so is not attested.
+	// pace of its own: what says so is not attested. And only while the
+	// standby must still hold what this custodian last gave it (heldUntil):
+	// past that it may have come to the end of its own count of this
+	// decision, as it should, and what it held comes with the custodian's
+	// next decision.
 	bringAgain, notBefore := e.cfg.Poll, time.Time{}
+	var held time.Time
+	// Beside this loop, which waits for no server but the one its decision
+	// went to, the custodian watches whether the turn comes together on
+	// another server (watchElsewhere): from when it sees the alarm, and no
+	// longer than this decision is carried out.
+	var elsewhere chan Chosen
+	var said string // why the decision last stayed where it went, as the log has it
+	stays := func(what string, err error) {
+		if why := err.Error(); why != said {
+			said = why
+			e.log.Warn(what+", and this custodian's decision stays where it went", slog.String("reason", why))
+		}
+	}
+	beside, stop := context.WithCancel(ctx)
+	var watching sync.WaitGroup
+	end := func() { stop(); watching.Wait() }
+	defer end()
+	var primary []byte // what the decision's record attests of the turn's primary
+	if e.ring != nil {
+		there.within = p.Fleet.Rule.Fresh()
+		var err error
+		if primary, err = open.measurement(); err != nil {
+			return rep.fail(err), err
+		}
+	}
 	for {
+		// Under the operator's stop (ADR 0045, decision 7) the custodian
+		// releases no more under the decision and confirms no restore: the
+		// decision is closed now as not completed, and the turn is still to
+		// be moved.
+		var list revocation.List // the operator's stop list, as this look reads it
+		if e.ring != nil {
+			s, err := e.stopFor(primary)
+			if err != nil {
+				return rep.fail(err), err
+			}
+			if s.stops {
+				return e.haltedMove(rep, open, s)
+			}
+			list = s.list
+		}
 		if !e.cfg.Clock.Now().Before(closes) {
-			return e.notCompleted(rep, open, last)
+			return e.notCompleted(rep, open, gone, last, there)
 		}
 		// The generation may be restored without this custodian's share —
 		// it did not open, or this custodian refused it and the others did
@@ -453,7 +713,14 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 			}
 		}
 
-		// Release, when there is a reason to come to the standby: at the
+		// As a share is released only on the alarm the custodian sees now,
+		// so its decision moves only on it.
+		if t != nil && e.ring != nil && elsewhere == nil {
+			elsewhere = make(chan Chosen, 1)
+			watching.Go(func() { e.watchElsewhere(beside, open.Server, elsewhere) })
+		}
+
+		// There is a reason to come to the standby with a share: at the
 		// start; whenever it says it is assembling another key than those
 		// this custodian has answered for; when it says it holds no share
 		// of this custodian's of the key it is assembling, or counts no
@@ -462,85 +729,54 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 		// held is gone — or it has stepped back from the key it named
 		// (decision 6): a standby that names nothing names a key at its
 		// next handshake, and this custodian answers for that key anew,
-		// whichever it is.
-		if t != nil {
-			come, again := len(answered) == 0 && refused == "", bring{}
-			if !come && follow {
-				if at, err := e.cfg.Standby.FetchAssembling(ctx, p.Standby.Endpoint); err == nil {
-					_, done := answered[at.KeyID]
-					paced := !e.cfg.Clock.Now().Before(notBefore)
-					switch {
-					case at.KeyID == "":
-						if paced {
-							come, again = true, bring{any: true}
-						}
-					case at.KeyID == refused:
-						// The standby still names the generation this custodian
-						// refused. Its refusal stands there, or the standby was
-						// started again and is told again.
-						if !at.Assembled && !at.CountsRefusal(refused, e.me.Index) && paced {
-							come, again = true, bring{any: true}
-						}
-					case !done:
-						come = true
-					case at.Lacks(e.me.Index) && paced:
-						come, again = true, bring{kid: at.KeyID}
-					}
-					if again != (bring{}) {
-						notBefore, bringAgain = e.cfg.Clock.Now().Add(bringAgain), min(2*bringAgain, 30*time.Second)
-					}
-				}
-			}
-			if come {
-				v, res, err := e.releaseShare(ctx, open, *t, answered, again)
+		// whichever it is. That holds while the standby must still hold
+		// what this custodian last gave it: it counts it from its answer to
+		// the handshake for what the decision had left when the custodian
+		// gave it, so its count ends before this decision does, and a
+		// standby that holds nothing of it after that has come to the end of
+		// its count — it was not started again. Then this custodian comes
+		// with its next decision.
+		asks := t != nil && there.signed == nil
+		come, again := asks && len(answered) == 0 && refused == "", bring{}
+		if asks && !come && follow {
+			if at, err := e.cfg.Standby.FetchAssembling(ctx, e.to.Endpoint); err == nil {
+				there.hadKey = there.hadKey || at.Assembled
+				_, done := answered[at.KeyID]
+				now := e.cfg.Clock.Now()
+				paced, holding := !now.Before(notBefore), now.Before(held)
 				switch {
-				case err == nil:
-					if _, before := answered[v.keyID]; !before {
-						rep.Custody.Released = append(rep.Custody.Released, v.keyID)
+				case at.KeyID == "":
+					if paced && holding {
+						come, again = true, bring{any: true}
 					}
-					answered[v.keyID] = v
-					rep.Genome = e.genomeOf(v)
-					rep.Release = &ReleaseReport{
-						RequestID: res.HandshakeRequestID, TokenID: res.TokenID, DestinationKind: p.Standby.Kind,
-						DestinationMeasurement: hex.EncodeToString(res.DestinationMeasurement), PolicyVersion: res.PolicyVersion,
-						AuthorizedAt: res.DispatchedAt, AuditID: res.KeyReleaseAuditID,
+				case at.KeyID == refused:
+					// The standby still names the generation this custodian
+					// refused. Its refusal stands there; or the standby was
+					// started again and is told again; or its count of the
+					// refusal has ended, and the next decision tells it.
+					if !at.Assembled && !at.CountsRefusal(refused, e.me.Index) && paced && holding {
+						come, again = true, bring{any: true}
 					}
-					refused, wait, last = "", e.cfg.Poll, nil
-					e.log.Info("this custodian's share released to the standby", slog.String("key_id", string(v.keyID)), slog.Uint64("generation", v.rec.Generation), slog.Int("sharings", len(v.shares)), slog.Bool("again", again != (bring{})))
-				case errors.Is(err, errReleased):
-					// The standby's attested word is a key already answered
-					// for; its unattested word said otherwise, and is not
-					// followed again.
-					follow = false
-				case shared_errors.Is(err, shared_errors.CategoryOperational):
-					// The standby could not be reached, or holds nothing whole
-					// yet, or moved on between the handshake and the token; or
-					// this custodian could not hold the generation to its
-					// checks — a record, or the word of the sentinel's the
-					// standby named, did not come. Nothing is said of the
-					// generation, and whoever runs this custodian reads here
-					// what it waits for.
-					last, wait = err, min(2*wait, 30*time.Second)
-					e.log.Warn("no share released, and no word on the generation: this custodian comes again", slog.String("reason", err.Error()), slog.Duration("in", wait))
-				case errors.As(err, new(*kms.NotVouched)):
-					// Not this custodian's generation to release, and the
-					// standby has its word on it; it comes again when the
-					// standby names another.
-					var nv *kms.NotVouched
-					errors.As(err, &nv)
-					refused, last = nv.KeyID, err
-					e.log.Warn("no share released: this custodian refused the generation, and told the standby", slog.String("key_id", logSafe(string(nv.KeyID))),
-						slog.String("refusal_id", logSafe(string(res.RefusalID))), slog.String("reason", logSafe(nv.Error())))
-				default:
-					return rep.fail(err), err // the operator's stop, a standby that does not attest: final
+				case !done:
+					come = true
+				case at.Lacks(e.me.Index) && paced && holding:
+					come, again = true, bring{kid: at.KeyID}
+				}
+				if again != (bring{}) {
+					notBefore, bringAgain = e.cfg.Clock.Now().Add(bringAgain), min(2*bringAgain, 30*time.Second)
 				}
 			}
 		}
 
 		// Confirm: the receipt of a key this custodian released a share of
 		// under this decision — in this run or, by its record, before it
-		// was started again.
-		confirmed, v, err := e.confirmReleased(ctx, open, answered)
+		// was started again. After the standby was asked what it holds, and
+		// before anything more is released: a fleet server whose restore
+		// failed signs that it did, and then lets go of the key. Asked in the
+		// other order the failure could fall between the two, and a share
+		// come again to a server that is to be left.
+		var of *kms.DestinationError
+		confirmed, v, err := e.confirmReleased(ctx, open, answered, list)
 		switch {
 		case err == nil && confirmed != nil:
 			rc := confirmed.Receipt
@@ -577,33 +813,343 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 			}
 			e.log.Info("failover complete: the standby restored the genome", attrs...)
 			return rep, nil
-		case err != nil && !shared_errors.Is(err, shared_errors.CategoryOperational):
+		case err == nil:
+		case e.ring != nil && errors.As(err, &of):
+			// Under a fleet nothing the server answers ends this custodian's
+			// run: the turn is still to be moved, there or to another server.
+			there.answered(of)
+			if last == nil || of.Attested {
+				last = err
+			}
+		case !shared_errors.Is(err, shared_errors.CategoryOperational):
 			return rep.fail(err), err
-		case err != nil && last == nil:
+		case last == nil:
 			last = err
 		}
 
-		// The next look, and no later than the decision's end.
-		pause := wait
-		if left := closes.Sub(e.cfg.Clock.Now()); left < pause {
-			pause = max(left, time.Millisecond)
+		if come && there.signed == nil {
+			began := e.cfg.Clock.Now()
+			v, res, err := e.releaseShare(ctx, open, *t, answered, again)
+			gave := heldUntil(began, e.cfg.Clock.Now(), closes)
+			there.released(err, e.cfg.Clock.Now())
+			switch {
+			case err == nil:
+				if _, before := answered[v.keyID]; !before {
+					rep.Custody.Released = append(rep.Custody.Released, v.keyID)
+				}
+				answered[v.keyID] = v
+				rep.Genome = e.genomeOf(v)
+				rep.Release = &ReleaseReport{
+					RequestID: res.HandshakeRequestID, TokenID: res.TokenID, DestinationKind: e.to.Kind,
+					DestinationMeasurement: hex.EncodeToString(res.DestinationMeasurement), PolicyVersion: res.PolicyVersion,
+					AuthorizedAt: res.DispatchedAt, AuditID: res.KeyReleaseAuditID,
+				}
+				refused, wait, last, held = "", e.cfg.Poll, nil, gave
+				e.log.Info("this custodian's share released to the standby", slog.String("key_id", string(v.keyID)), slog.Uint64("generation", v.rec.Generation), slog.Int("sharings", len(v.shares)), slog.Bool("again", again != (bring{})))
+				// It may have been the last share the key needed, or the key
+				// is restored already: the receipt is asked for at once.
+				continue
+			case errors.Is(err, errReleased):
+				// The standby's attested word is a key already answered
+				// for; its unattested word said otherwise, and is not
+				// followed again.
+				follow = false
+			case shared_errors.Is(err, shared_errors.CategoryOperational):
+				// The standby could not be reached, or holds nothing whole
+				// yet, or moved on between the handshake and the token; or
+				// this custodian could not hold the generation to its
+				// checks — a record, or the word of the sentinel's the
+				// standby named, did not come. Nothing is said of the
+				// generation, and whoever runs this custodian reads here
+				// what it waits for.
+				last, wait = err, min(2*wait, 30*time.Second)
+				e.log.Warn("no share released, and no word on the generation: this custodian comes again", slog.String("reason", err.Error()), slog.Duration("in", wait))
+			case errors.As(err, new(*kms.NotVouched)):
+				// Not this custodian's generation to release, and the
+				// standby has its word on it; it comes again when the
+				// standby names another.
+				var nv *kms.NotVouched
+				errors.As(err, &nv)
+				refused, last, held = nv.KeyID, err, gave
+				e.log.Warn("no share released: this custodian refused the generation, and told the standby", slog.String("key_id", logSafe(string(nv.KeyID))),
+					slog.String("refusal_id", logSafe(string(res.RefusalID))), slog.String("reason", logSafe(nv.Error())))
+			default:
+				// Under a fleet the operator's stop that came between this
+				// custodian's look at the list and its release refuses the
+				// release: read again, the list closes the decision as one
+				// the stop came in the middle of (ADR 0045, decision 7), and
+				// nothing of it is final — the turn is still to be moved.
+				// Nor is a server that does not attest, or that nothing is
+				// released to: the move came to nothing there (leave).
+				if e.ring != nil {
+					if s, serr := e.stopFor(primary); serr == nil && s.stops {
+						return e.haltedMove(rep, open, s)
+					}
+					if errors.As(err, &of) {
+						last, wait = err, min(2*wait, 30*time.Second)
+						e.log.Warn("no share released: the fleet server did not prove itself one this custodian releases to", slog.String("reason", logSafe(err.Error())))
+						break
+					}
+				}
+				return rep.fail(err), err // the operator's stop, a standby that does not attest: final
+			}
 		}
-		select {
-		case <-ctx.Done():
-			return rep.fail(ctx.Err()), ctx.Err()
-		case <-time.After(pause):
+
+		// The move came to nothing on the server before the decision's life
+		// ran out: the decision is closed now, so that the turn is moved to
+		// another server and not waited out on this one.
+		if e.ring != nil {
+			now := e.cfg.Clock.Now()
+			if fault, why := there.over(now); why != nil && now.Sub(asked) >= sentinel.StatementEvery {
+				asked = now
+				gaveUp, err := e.unbound(ctx, open, "the move having come to nothing there")
+				if err == nil {
+					return e.leave(rep, open, gaveUp, fault, why)
+				}
+				stays("the move came to nothing on the server it went to", err)
+			}
+		}
+
+		// The next look, and no later than the decision's end, nor than the
+		// end of the time a server that takes no share is waited for. A share
+		// released twice (ADR 0044, decision 5): when, meanwhile, the turn
+		// is seen to come together on another server, the server this
+		// decision went to is asked to give this custodian's share up. On
+		// its statement that it did, and on nothing else, the decision is
+		// closed and taken anew to that other server, and carried out from
+		// its beginning. Without the statement nothing more is released
+		// for the turn while this decision is open.
+		now, until := e.cfg.Clock.Now(), closes
+		if end, counting := there.waited(); counting && now.Before(end) && end.Before(until) {
+			until = end
+		}
+		pause := max(min(wait, until.Sub(now)), time.Millisecond)
+		for next := time.After(pause); next != nil; {
+			select {
+			case <-ctx.Done():
+				return rep.fail(ctx.Err()), ctx.Err()
+			case <-next:
+				next = nil
+			case to := <-elsewhere:
+				if s, err := e.stopFor(primary); err != nil || s.stops || there.signed != nil {
+					// No move is taken anew under the operator's stop: the
+					// next look closes this decision on it, or says why the
+					// list cannot be read. And once the move came to nothing
+					// where it went, the next look asks for the share.
+					continue
+				}
+				gaveUp, err := e.unbound(ctx, open, fmt.Sprintf("the turn coming together on fleet server %d", to.Server))
+				if err != nil {
+					stays("the turn comes together on another server", err)
+					continue
+				}
+				moved, err := e.moveOn(&rep, open, to, gaveUp)
+				if err != nil {
+					return rep.fail(err), err
+				}
+				end() // the watch beside the decision that is closed
+				return e.carryOut(ctx, observe, rep, moved, nil)
+			}
 		}
 	}
 }
 
+// watchElsewhere watches, for as long as ctx stands, whether the turn comes
+// together on another server than from, the one this custodian's open
+// decision went to (ADR 0044, decision 5; Chooser.Elsewhere), and says so
+// on found each time it sees it — a server lower in index, so that every
+// move goes down the fleet, and one the move of the turn may go to (endOf).
+// It looks once in the time a server answers one asker in. What it could
+// not find out it says in the log, once.
+func (e *Executor) watchElsewhere(ctx context.Context, from uint32, found chan<- Chosen) {
+	var said string
+	for {
+		to, there, err := e.cfg.Chooser.Elsewhere(ctx, from)
+		switch {
+		case err != nil || !there:
+		case to.Server >= from:
+			err = fmt.Errorf("failover: the turn is said to come together on fleet server %d, which is not lower in index than fleet server %d, where this custodian's decision went", to.Server, from)
+		default:
+			_, err = e.endOf(to.Server)
+		}
+		switch {
+		case ctx.Err() != nil:
+			return
+		case err != nil:
+			if why := err.Error(); why != said {
+				said = why
+				e.log.Warn("whether the turn comes together on another server could not be found out: this custodian looks again", slog.String("reason", why))
+			}
+		case there:
+			select {
+			case found <- to:
+			default: // the one before is still to be taken
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(sentinel.StatementEvery):
+		}
+	}
+}
+
+// unbound is what lets this custodian close its open decision before the
+// decision's life runs out, and decide anew in the turn, for the reason
+// because (ADR 0044, decision 5). Where it released nothing under the
+// decision, nothing binds it to the server the decision went to: nil. A
+// share it released binds it until that server states that it gave the share
+// up, asked for it here (Chooser.GiveUp, AskedStatement.GaveUp): that
+// statement, as it came. A server that has a key assembled with the share
+// does not say so, and one that does not answer says nothing: the share
+// stays where it is, and the decision with it.
+func (e *Executor) unbound(ctx context.Context, open OpenDecision, because string) (*GaveUpStatement, error) {
+	released, err := e.releasedUnder(open.DecisionID)
+	if err != nil || !released {
+		return nil, err
+	}
+	turn := e.ring.Turn
+	said, err := e.cfg.Chooser.GiveUp(ctx, open.Server, turn, open.DecisionID)
+	switch {
+	case err != nil:
+		return nil, fmt.Errorf("failover: fleet server %d was asked to give up custodian %d's share of turn %d under decision %s, %s: %w",
+			open.Server, e.me.Index, turn, open.DecisionID, because, err)
+	case !said.GaveUp(e.me.Index, turn, open.DecisionID):
+		return nil, fmt.Errorf("failover: fleet server %d does not give up custodian %d's share of turn %d under decision %s, %s: nothing more is released for the turn while this decision is open",
+			open.Server, e.me.Index, turn, open.DecisionID, because)
+	}
+	return &GaveUpStatement{Server: open.Server, Statement: said.Raw}, nil
+}
+
+// releasedUnder says whether this custodian's log holds a release of its
+// share under a decision: whatever came of it at the server, the share may
+// have reached it.
+func (e *Executor) releasedUnder(decision ids.DecisionID) (bool, error) {
+	events, err := e.cfg.Events()
+	if err != nil {
+		return false, err
+	}
+	releases, err := kms.AuthorizedReleases(events)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(releases, func(r kms.AuthorizedRelease) bool { return r.DecisionID == decision }), nil
+}
+
+// leave closes open before its life runs out, the move having come to
+// nothing on the fleet server it went to, for why, and nothing binding this
+// custodian to that server any more (unbound). The record names what the
+// move came to there, the turn is still to be moved, and the alarm, which
+// stands, is decided on anew at once: to another server, this one left out
+// for as long as a decision lives (Board, CameToNothing).
+func (e *Executor) leave(rep Report, open OpenDecision, gaveUp *GaveUpStatement, fault ServerFault, why error) (Report, error) {
+	held := "nothing was released to it under this decision"
+	if gaveUp != nil {
+		held = fmt.Sprintf("it gave custodian %d's share up", e.me.Index)
+	}
+	reason := fmt.Sprintf("the move of turn %d came to nothing on fleet server %d, and %s: %v", e.ring.Turn, open.Server, held, why)
+	if err := e.recordClosed(open, reason, gaveUp, fault); err != nil {
+		return rep.fail(err), err
+	}
+	e.log.Warn("the move came to nothing on the server it went to: the decision is closed, and the turn is decided anew",
+		slog.String("decision_id", string(open.DecisionID)), slog.Uint64("server", uint64(open.Server)), slog.String("fault", string(fault)), slog.String("reason", logSafe(why.Error())))
+	rep.Status, rep.Error = StatusNotCompleted, fmt.Sprintf("failover: custodian %d: %s", e.me.Index, reason)
+	return rep, nil
+}
+
+// moveOn moves this custodian's open decision to another server of the
+// turn (ADR 0044, decision 5): the decision is closed on what lets it be
+// closed now (unbound) — the statement of the server it went to that it gave
+// the custodian's share up, which goes on the record as it came; or that
+// nothing was released under it —, and taken anew, on the same trigger, to
+// the server the turn comes together on, with what that choice stood on. It
+// returns the new decision, open. A fault after the first decision is closed
+// leaves the custodian with none: it decides again on the alarm that stands.
+func (e *Executor) moveOn(rep *Report, open OpenDecision, to Chosen, gaveUp *GaveUpStatement) (OpenDecision, error) {
+	p := e.cfg.Policy
+	from := open.Server
+	held := fmt.Sprintf("nothing was released to fleet server %d under decision %s", from, open.DecisionID)
+	if gaveUp != nil {
+		held = fmt.Sprintf("fleet server %d gave the share up under decision %s", from, open.DecisionID)
+	}
+	reason := fmt.Sprintf("the move of turn %d comes together on fleet server %d: %s, and the decision is taken anew", e.ring.Turn, to.Server, held)
+	if err := e.recordClosed(open, reason, gaveUp, ""); err != nil {
+		return OpenDecision{}, err
+	}
+	if err := e.goesTo(to.Server); err != nil {
+		return OpenDecision{}, err
+	}
+	decidedAt := e.cfg.Clock.Now().UTC()
+	payload := decidedPayload{
+		Decision: DecisionFailover, PolicySerial: p.Serial, PolicySHA256: p.Digest(), Sentinel: open.Sentinel,
+		Trigger: open.Trigger, TriggerAt: open.TriggerAt, EvidenceSHA256: open.EvidenceSHA256,
+		PrimaryMeasurementHex: open.PrimaryMeasurementHex, ReportedLast: open.ReportedLast,
+		StandbyKind: tee.Provider(e.to.Kind), StandbyEndpoint: e.to.Endpoint, DecidedAt: decidedAt,
+		Turn: e.turnOf(), Server: e.to.Server, MovedFrom: open.DecisionID, Chosen: to.Record, OpenUntil: e.openUntil(decidedAt),
+	}
+	var err error
+	if payload.DecisionID, err = e.cfg.IDs.NewDecisionID(); err != nil {
+		return OpenDecision{}, err
+	}
+	payload.Reason = fmt.Sprintf("%s under failover policy serial %d: custodian %d's share of the move of turn %d goes to fleet server %d, where the turn comes together; %s",
+		open.Trigger, p.Serial, e.me.Index, e.ring.Turn, to.Server, held)
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return OpenDecision{}, err
+	}
+	auditID, err := e.cfg.Audit.Emit(audit_event.KindFailoverDecided, raw, "", "", "")
+	if err != nil {
+		return OpenDecision{}, err
+	}
+	rep.Decision = &DecisionReport{Decision: payload.Decision, Reason: payload.Reason, DecisionID: payload.DecisionID, AuditID: auditID, DecidedAt: decidedAt}
+	rep.Release, rep.Genome, rep.Custody.Released = nil, nil, nil
+	e.log.Warn("the failover is decided anew within its turn: the turn comes together on another server", slog.String("decision_id", string(payload.DecisionID)),
+		slog.String("moved_from", string(open.DecisionID)), slog.Uint64("from_server", uint64(from)), slog.Uint64("to_server", uint64(to.Server)))
+	return OpenDecision{DecisionID: payload.DecisionID, DecidedAt: decidedAt, TriggerAt: open.TriggerAt, AuditID: auditID, Server: e.to.Server,
+		Trigger: open.Trigger, Sentinel: open.Sentinel, EvidenceSHA256: open.EvidenceSHA256, PrimaryMeasurementHex: open.PrimaryMeasurementHex, ReportedLast: open.ReportedLast}, nil
+}
+
+// heldUntil is, by a custodian's clock, until when the standby holds for
+// certain what the custodian gave it — a share, a refusal — in a release
+// that began at began and ended at ended, under a decision that closes at
+// closes. The standby holds it from its own answer to the handshake, which
+// came after began, for as long as the decision had left when the
+// custodian gave it: asked before ended, and said in whole milliseconds
+// counted down (kms.CoordinationRequest.OpenFor). Its count so ends before
+// the decision does, by the time between its answer and the custodian's
+// word. A standby that holds nothing of it before then has lost it — it was
+// started again —; one that holds nothing of it after may have come to the
+// end of its count.
+func heldUntil(began, ended, closes time.Time) time.Time {
+	return began.Add(closes.Sub(ended) - time.Millisecond)
+}
+
 // notCompleted closes a decision that ran out its life with no restore
-// confirmed, and reports so. The policy is not spent by it.
-func (e *Executor) notCompleted(rep Report, open OpenDecision, last error) (Report, error) {
-	reason := fmt.Sprintf("no confirmed restore within %s of the decision", e.cfg.Policy.Custody.DecisionLife())
+// confirmed, or with the one that was gone and no other confirmed after it,
+// and reports so. The policy is not spent by it. there is what the
+// custodian found of the fleet server the decision went to.
+func (e *Executor) notCompleted(rep Report, open OpenDecision, gone *Released, last error, there atServer) (Report, error) {
+	life := e.cfg.Policy.Custody.DecisionLife()
+	reason := fmt.Sprintf("no confirmed restore within %s of the decision", life)
+	switch {
+	case e.ring != nil && gone != nil:
+		reason = fmt.Sprintf("the restore of generation %d on fleet server %d, done at %s and confirmed, was gone before that server went on, and no other was confirmed within %s of the decision: the move of turn %d is not done",
+			gone.Generation, open.Server, gone.RestoredAt.UTC().Format(time.RFC3339), life, e.ring.Turn)
+	case e.ring != nil:
+		reason = fmt.Sprintf("no confirmed restore on fleet server %d within %s of the decision: the move of turn %d is not done", open.Server, life, e.ring.Turn)
+	}
 	if last != nil {
 		reason += ": " + last.Error()
 	}
-	if err := e.closeDecision(open, reason); err != nil {
+	var fault ServerFault
+	if e.ring != nil {
+		released, err := e.releasedUnder(open.DecisionID)
+		if err != nil {
+			return rep.fail(err), err
+		}
+		fault = there.atTheEnd(released, gone != nil)
+	}
+	if err := e.closeDecision(open, reason, fault); err != nil {
 		return rep.fail(err), err
 	}
 	rep.Status, rep.Error = StatusNotCompleted, fmt.Sprintf("failover: custodian %d: %s", e.me.Index, reason)
@@ -611,10 +1157,11 @@ func (e *Executor) notCompleted(rep Report, open OpenDecision, last error) (Repo
 }
 
 // closeDecision puts on this custodian's record that a decision of its
-// own came to nothing (FAILOVER_NOT_COMPLETED): from then on it is open
-// no more, and the custodian is free to decide again.
-func (e *Executor) closeDecision(open OpenDecision, reason string) error {
-	if err := e.recordClosed(open, reason); err != nil {
+// own came to nothing (FAILOVER_NOT_COMPLETED), its life run out: from then
+// on it is open no more, and the custodian is free to decide again. fault
+// is what the move came to on the fleet server it went to (recordClosed).
+func (e *Executor) closeDecision(open OpenDecision, reason string, fault ServerFault) error {
+	if err := e.recordClosed(open, reason, nil, fault); err != nil {
 		return err
 	}
 	e.log.Warn("the failover was not completed: the decision is closed, and this custodian watches again",
@@ -623,11 +1170,42 @@ func (e *Executor) closeDecision(open OpenDecision, reason string) error {
 }
 
 // recordClosed is the record closeDecision makes, and nothing said in the
-// log: what the custodian does next is its caller's to say.
-func (e *Executor) recordClosed(open OpenDecision, reason string) error {
+// log: what the custodian does next is its caller's to say. gaveUp is the
+// statement of the server the decision went to that it gave this
+// custodian's share up, where the decision is closed on it (unbound); fault,
+// what the move came to there by that server's doing (ServerFault), empty
+// where it did not. None goes on the record while the operator's stop is in
+// force for the ring; nor one found by time alone where the list in force
+// was issued since the decision was taken: what did not happen then may be
+// the operator's doing.
+func (e *Executor) recordClosed(open OpenDecision, reason string, gaveUp *GaveUpStatement, fault ServerFault) error {
+	var s ringStop
+	if e.ring != nil {
+		m, err := open.measurement()
+		if err != nil {
+			return err
+		}
+		if s, err = e.stopFor(m); err != nil {
+			return err
+		}
+		if s.stops || (fault.byTime() && s.list.IssuedAt.After(open.DecidedAt)) {
+			fault = ""
+		}
+	}
+	return e.recordClosedUnder(open, reason, gaveUp, fault, s)
+}
+
+// recordClosedUnder is recordClosed under s, the operator's stop list as
+// the custodian read it: where the list is in force for the ring, the
+// record names its serial (ADR 0045, decision 7).
+func (e *Executor) recordClosedUnder(open OpenDecision, reason string, gaveUp *GaveUpStatement, fault ServerFault, s ringStop) error {
 	p := e.cfg.Policy
-	raw, err := json.Marshal(notCompletedPayload{DecisionID: open.DecisionID, PolicySerial: p.Serial, PolicySHA256: p.Digest(), Index: e.me.Index,
-		Reason: reason, DecidedAt: open.DecidedAt, ClosedAt: e.cfg.Clock.Now().UTC()})
+	payload := notCompletedPayload{DecisionID: open.DecisionID, PolicySerial: p.Serial, PolicySHA256: p.Digest(), Index: e.me.Index,
+		Reason: reason, DecidedAt: open.DecidedAt, ClosedAt: e.cfg.Clock.Now().UTC(), Turn: e.turnOf(), GaveUp: gaveUp, ServerFault: fault}
+	if s.stops {
+		payload.StopSerial = s.list.Serial
+	}
+	raw, err := json.Marshal(payload)
 	if err == nil {
 		_, err = e.cfg.Audit.Emit(audit_event.KindFailoverNotCompleted, raw, "", "", "")
 	}
@@ -697,16 +1275,21 @@ func (e *Executor) carried() []byte {
 // handshake carries this custodian's lineage, once a re-dealing made its set
 // (carried).
 func (e *Executor) releaseShare(ctx context.Context, open OpenDecision, t Trigger, answered map[ids.KeyID]vouched, again bring) (vouched, kms.CoordinationResult, error) {
-	p := e.cfg.Policy
 	var (
 		v      vouched
 		named  ids.KeyID
 		reason error
 	)
+	machine, err := e.heldTo()
+	if err != nil {
+		return vouched{}, kms.CoordinationResult{}, err
+	}
 	res, err := e.cfg.Coordinator.CoordinateRestore(ctx, kms.CoordinationRequest{
 		DecisionID:          open.DecisionID,
-		DestinationKind:     tee.Provider(p.Standby.Kind),
-		DestinationEndpoint: p.Standby.Endpoint,
+		DestinationKind:     tee.Provider(e.to.Kind),
+		DestinationEndpoint: e.to.Endpoint,
+		Verifier:            machine,
+		Ring:                e.releasedIn(),
 		Lineage:             e.carried(),
 		Share: func(said kms.Named) ([]kms.KeyMaterial, error) {
 			named = said.KeyID
@@ -756,14 +1339,52 @@ func (e *Executor) releaseShare(ctx context.Context, open OpenDecision, t Trigge
 		fmt.Sprintf("failover: custodian %d could not hold key %s, which the standby is assembling, to its checks", e.me.Index, named), reason)
 }
 
+// heldTo is what the report of the machine a move goes to is held to, at
+// the release of a share and at the receipt of its restore. Under a policy
+// that names a fleet it is the verifier of the one server the move goes
+// to, as the policy pins it (Policy.FleetVerifiers), and a move that has
+// none is not carried out: the coordinator's registry verifies a family of
+// chips, and is never asked in a fleet server's place. Under a policy that
+// names one standby it is nil: the registry and the gate hold the standby.
+func (e *Executor) heldTo() (tee.Verifier, error) {
+	switch {
+	case e.ring == nil:
+		return nil, nil
+	case e.toMachine == nil:
+		return nil, shared_errors.Integrity(shared_errors.CodeFieldValueInvalid,
+			fmt.Sprintf("failover: custodian %d holds no verifier of the fleet server the move of turn %d goes to: nothing is released to it, and no receipt is taken from it", e.me.Index, e.ring.Turn), nil)
+	}
+	return e.toMachine, nil
+}
+
+// releasedIn is the turn a share is released in, under a policy that names
+// a fleet: the token names the policy and the turn under this custodian's
+// signature, and the server takes it by them (ADR 0044, decision 2). None
+// under a policy that names one standby.
+func (e *Executor) releasedIn() *krt.Ring {
+	if e.ring == nil {
+		return nil
+	}
+	return &krt.Ring{PolicySerial: e.cfg.Policy.Serial, PolicySHA256: e.cfg.Policy.Digest(), Turn: e.ring.Turn}
+}
+
 // confirmReleased asks the standby once for the receipt of each key this
 // custodian has, by its record, released a share of under the open
 // decision — the key released last first — and holds what comes to that
 // record. It returns the first restore that confirms, with the generation
 // it is of; nil while none does; and the first error that is not "not
-// yet", or else the first of those.
-func (e *Executor) confirmReleased(ctx context.Context, open OpenDecision, answered map[ids.KeyID]vouched) (*kms.ConfirmResult, vouched, error) {
-	events := e.cfg.Events()
+// yet", or else the first of those. Where list, the operator's stop list,
+// revokes what a fleet server attested when the share was released to it, no
+// restore there is confirmed (ADR 0045, decision 7).
+func (e *Executor) confirmReleased(ctx context.Context, open OpenDecision, answered map[ids.KeyID]vouched, list revocation.List) (*kms.ConfirmResult, vouched, error) {
+	machine, err := e.heldTo()
+	if err != nil {
+		return nil, vouched{}, err
+	}
+	events, err := e.cfg.Events()
+	if err != nil {
+		return nil, vouched{}, err
+	}
 	all, err := kms.AuthorizedReleases(events)
 	if err != nil {
 		return nil, vouched{}, err
@@ -773,6 +1394,12 @@ func (e *Executor) confirmReleased(ctx context.Context, open OpenDecision, answe
 	for _, rel := range all {
 		if rel.DecisionID != open.DecisionID || len(rel.Shares) == 0 {
 			continue
+		}
+		if e.ring != nil {
+			if why := withdrawn(list, open.Server, e.ring.Turn, RestoredIn{Kind: rel.DestinationKind, Measurement: rel.DestinationMeasurement}); why != "" {
+				return nil, vouched{}, &kms.DestinationError{Attested: true, Err: shared_errors.Authority(shared_errors.CodeAttestationDenied,
+					fmt.Sprintf("failover: the operator's stop list serial %d is in force (%s): no restore there is confirmed", list.Serial, why), errWithdrawn)}
+			}
 		}
 		for _, kid := range rel.KeyIDs {
 			if seen[kid] {
@@ -791,7 +1418,7 @@ func (e *Executor) confirmReleased(ctx context.Context, open OpenDecision, answe
 				}
 			}
 			res, err := e.cfg.Coordinator.ConfirmRestore(ctx, kms.ConfirmRequest{
-				Release: rel, DestinationEndpoint: e.cfg.Policy.Standby.Endpoint, KeyID: kid,
+				Release: rel, DestinationEndpoint: e.to.Endpoint, Verifier: machine, KeyID: kid,
 				Expect: &v.expected, RequireGate: e.cfg.Policy.RequireGate, Own: e.ownRelease(open, events, all, kid),
 				SteppedBack: e.steppedBack(open, events, rel.DestinationMeasurement),
 			})
@@ -831,7 +1458,10 @@ func (e *Executor) confirmReleased(ctx context.Context, open OpenDecision, answe
 // sentinel that spoke on for longer than that after the earlier alarm
 // was alive, and what the standby restored then is no restore of the
 // failover decided now: the standby holds a restore from another alarm,
-// and moving to it takes the operator.
+// and moving to it takes the operator. A server of a fleet holds it no
+// longer than the decisions it was restored under live, and restores anew
+// under those open then (ADR 0045, decision 7): in the move of a turn such
+// a receipt is no word yet, and is asked for again.
 func (e *Executor) ownRelease(open OpenDecision, events []audit_event.AuditEvent, all []kms.AuthorizedRelease, kid ids.KeyID) func(receipt.Release) (kms.AuthorizedRelease, error) {
 	return func(named receipt.Release) (kms.AuthorizedRelease, error) {
 		var own *kms.AuthorizedRelease
@@ -847,7 +1477,10 @@ func (e *Executor) ownRelease(open OpenDecision, events []audit_event.AuditEvent
 		case own.DecisionID == open.DecisionID:
 			return *own, nil
 		}
-		if err := e.oneAlarm(open, events, own.DecisionID); err != nil {
+		switch err := e.oneAlarm(open, events, own.DecisionID); {
+		case err != nil && e.ring != nil:
+			return kms.AuthorizedRelease{}, fmt.Errorf("%w, and what fleet server %d restored on the first is no restore of this move: this custodian waits for the one done under the decisions open now", err, open.Server)
+		case err != nil:
 			return kms.AuthorizedRelease{}, fmt.Errorf("%w, and what the standby restored on the first is no restore of this failover. The standby holds key %s from the earlier alarm; moving to it takes a new policy (ADR 0042, decision 5)", err, kid)
 		}
 		return *own, nil
@@ -857,7 +1490,9 @@ func (e *Executor) ownRelease(open OpenDecision, events []audit_event.AuditEvent
 // oneAlarm says why an earlier decision of this custodian's is not about
 // the alarm the open one is about, or nil: the sentinel's word the open
 // decision was taken on lies, by the sentinel's own clock, no further
-// from the word the earlier one was taken on than a decision lives.
+// from the word the earlier one was taken on than a decision lives. Two
+// alarms of one turn of a ring are an Operational error: what was restored
+// on the first is closed when its decisions end, and is waited out.
 func (e *Executor) oneAlarm(open OpenDecision, events []audit_event.AuditEvent, decision ids.DecisionID) error {
 	p := e.cfg.Policy
 	earlier, ok, err := decisionOnRecord(p, events, decision)
@@ -869,8 +1504,12 @@ func (e *Executor) oneAlarm(open OpenDecision, events []audit_event.AuditEvent, 
 	}
 	life := p.Custody.DecisionLife()
 	if apart := open.TriggerAt.Sub(earlier.TriggerAt); apart > life || apart < -life {
-		return fmt.Errorf("it was made under decision %s, taken on the sentinel's word of %s; the decision being carried out, %s, was taken on the sentinel's word of %s — %s apart by the sentinel's own clock, and a decision lives %s: the two are about two alarms",
+		two := fmt.Sprintf("it was made under decision %s, taken on the sentinel's word of %s; the decision being carried out, %s, was taken on the sentinel's word of %s — %s apart by the sentinel's own clock, and a decision lives %s: the two are about two alarms",
 			decision, earlier.TriggerAt.Format(time.RFC3339), open.DecisionID, open.TriggerAt.Format(time.RFC3339), apart.Round(time.Second), life)
+		if e.ring != nil {
+			return shared_errors.Operational(shared_errors.CodeResourceExhausted, two, nil)
+		}
+		return errors.New(two)
 	}
 	return nil
 }
@@ -949,8 +1588,7 @@ func (e *Executor) steppedBack(open OpenDecision, events []audit_event.AuditEven
 // restore of it has to be, for a share this custodian released before it
 // was started again.
 func (e *Executor) onRecord(kid ids.KeyID) (vouched, error) {
-	pub, _ := e.cfg.Policy.Sentinel()
-	chain, _, err := sentinel.ReadChain(e.cfg.Outbox, pub)
+	chain, _, err := sentinel.ReadChain(e.cfg.Outbox, e.from.Key)
 	if err != nil {
 		return vouched{}, err
 	}
@@ -1004,11 +1642,17 @@ func (e *Executor) vouch(ctx context.Context, t Trigger, named kms.Named) (vouch
 	return v, err
 }
 
-// took says whether this custodian took its share of a generation by this
-// very record, as its own log has it now (tookByLog): the record whose
-// report its keeper held to the chip as it read it.
-func (e *Executor) took(rec sentinel.SealRecord) bool {
-	return tookByLog(e.cfg.Events(), rec)
+// tookOnTheLog says, of a record, whether this custodian took its share of
+// a generation by that very record, as its own log has it now — read
+// once, here (tookByLog): the record whose report its keeper held to the
+// chip as it read it. A log that cannot be read says nothing of any
+// record, and its error is the answer.
+func (e *Executor) tookOnTheLog() (func(sentinel.SealRecord) bool, error) {
+	events, err := e.cfg.Events()
+	if err != nil {
+		return nil, err
+	}
+	return func(rec sentinel.SealRecord) bool { return tookByLog(events, rec) }, nil
 }
 
 // hold is vouch's checks; what it finds is marked found.
@@ -1060,7 +1704,7 @@ func (e *Executor) hold(ctx context.Context, t Trigger, named kms.Named) (vouche
 	if limit := time.Duration(p.MaxRPOSeconds) * time.Second; limit > 0 && at.Sub(rec.SealedAt) > limit {
 		return vouched{}, found{fmt.Errorf("generation %d was sealed %s before the sentinel's last word; the policy allows at most %s", generation, at.Sub(rec.SealedAt).Round(time.Millisecond), limit)}
 	}
-	if p.PinsPrimary() {
+	if e.from.Pinned {
 		// The record's report is held to the primary's chip as the failover
 		// finds it — unless this custodian took its share by this very
 		// record: its own log names it, and its keeper held the report to the
@@ -1071,7 +1715,11 @@ func (e *Executor) hold(ctx context.Context, t Trigger, named kms.Named) (vouche
 		// a maker that does not answer (ADR 0042, "What a later reader cannot
 		// check"; finding N10).
 		read := rec.Attested
-		if e.took(rec) {
+		took, err := e.tookOnTheLog()
+		if err != nil {
+			return vouched{}, fmt.Errorf("generation %d: whether this custodian took its share by the record, as its log has it now: %w", generation, err)
+		}
+		if took(rec) {
 			read = rec.Claimed
 		}
 		m, err := read(e.cfg.Primary)
@@ -1080,8 +1728,8 @@ func (e *Executor) hold(ctx context.Context, t Trigger, named kms.Named) (vouche
 			// The chip's maker did not answer: the record's report was
 			// neither found the primary's nor found another's.
 			return vouched{}, fmt.Errorf("generation %d: the report of the primary's chip on its record could not be verified: %w", generation, err)
-		case err == nil && !p.PrimaryAllows(m):
-			err = fmt.Errorf("attested by %s measurement %x, which the policy does not pin as the primary", p.Primary.Kind, m)
+		case err == nil && !e.from.Allows(m):
+			err = fmt.Errorf("attested by %s measurement %x, which the policy does not pin as the primary", e.from.Kind, m)
 		}
 		if err != nil {
 			return vouched{}, found{err}
@@ -1166,12 +1814,16 @@ func (e *Executor) hold(ctx context.Context, t Trigger, named kms.Named) (vouche
 func (e *Executor) shares(rec sentinel.SealRecord, doc escrow.Shares) ([]kms.KeyMaterial, error) {
 	p := e.cfg.Policy
 	if e.cfg.Held != nil {
-		if err := e.cfg.Held.ReadOn(e.cfg.Events()); err != nil {
+		events, err := e.cfg.Events()
+		if err == nil {
+			err = e.cfg.Held.ReadOn(events)
+		}
+		if err != nil {
 			return nil, fmt.Errorf("generation %d: what this custodian holds, as its log has it now: %w", rec.Generation, err)
 		}
 	}
 	set, verifiers, known := e.setIn(rec.Custody.InForce)
-	_, sid := p.Sentinel()
+	sid := e.from.ID
 	// Dealt under a policy before this one to its own set, which names
 	// another machine than this policy's in a place: there what the
 	// sentinel dealt is none of this set's, and the generation is this
@@ -1315,7 +1967,11 @@ func (e *Executor) inForceNow() ([]Custodian, error) {
 	if e.cfg.Held == nil {
 		return e.cfg.Policy.Custody.Custodians, nil
 	}
-	if err := e.cfg.Held.ReadOn(e.cfg.Events()); err != nil {
+	events, err := e.cfg.Events()
+	if err == nil {
+		err = e.cfg.Held.ReadOn(events)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("failover: the set in force for this custodian, as its log has it now: %w", err)
 	}
 	set, _ := e.cfg.Held.InForce()
@@ -1338,7 +1994,11 @@ func (e *Executor) inForceWith() ([]Custodian, CustodianVerifiers) {
 // record of the primary's is when a release is made from it.
 func (e *Executor) setsNow() (SetResolver, error) {
 	if e.cfg.Held != nil {
-		if err := e.cfg.Held.ReadOn(e.cfg.Events()); err != nil {
+		events, err := e.cfg.Events()
+		if err == nil {
+			err = e.cfg.Held.ReadOn(events)
+		}
+		if err != nil {
 			return nil, fmt.Errorf("failover: what this custodian holds, as its log has it now: %w", err)
 		}
 	}
@@ -1359,12 +2019,17 @@ func shareMaterial(keyID string, share keyshare.Share, of keyshare.Commitments) 
 // its keeper found at a pass (Keeper.Tend), is the one found here, and is
 // not recorded a second time. It is said in the log either way.
 func (e *Executor) fault(rec sentinel.SealRecord, reason error) {
-	_, sid := e.cfg.Policy.Sentinel()
 	fault := custodyFaultPayload{
-		PolicySerial: e.cfg.Policy.Serial, Sentinel: sid, Index: e.me.Index, Generation: rec.Generation, KeyID: ids.KeyID(rec.KeyID),
+		PolicySerial: e.cfg.Policy.Serial, Sentinel: e.from.ID, Turn: e.turnOf(), Index: e.me.Index, Generation: rec.Generation, KeyID: ids.KeyID(rec.KeyID),
 		Sharing: rec.Custody.Commitments.ID(), Reason: reason.Error(), FoundAt: e.cfg.Clock.Now().UTC(),
 	}
-	if !e.faultOnRecord(fault) {
+	// A log that cannot be read does not say the fault is on it: it is
+	// recorded, once more at worst, rather than not at all.
+	on, err := e.faultOnRecord(fault)
+	if err != nil {
+		e.log.Error("this custodian's log could not be read for the faults on it", slog.String("err", err.Error()))
+	}
+	if !on {
 		raw, err := json.Marshal(fault)
 		if err == nil {
 			_, err = e.cfg.Audit.Emit(audit_event.KindCustodyFault, raw, "", "", "")
@@ -1382,8 +2047,12 @@ func (e *Executor) fault(rec sentinel.SealRecord, reason error) {
 // as far as a word carries a reason, which is how far a keeper records
 // one. A fault of another key, of another sentinel's chain or for another
 // reason is another fault, and is recorded.
-func (e *Executor) faultOnRecord(fault custodyFaultPayload) bool {
-	for _, ev := range e.cfg.Events() {
+func (e *Executor) faultOnRecord(fault custodyFaultPayload) (bool, error) {
+	events, err := e.cfg.Events()
+	if err != nil {
+		return false, err
+	}
+	for _, ev := range events {
 		if ev.Kind != audit_event.KindCustodyFault {
 			continue
 		}
@@ -1392,10 +2061,10 @@ func (e *Executor) faultOnRecord(fault custodyFaultPayload) bool {
 			continue
 		}
 		if p.Sentinel == fault.Sentinel && p.KeyID == fault.KeyID && bounded(p.Reason) == bounded(fault.Reason) {
-			return true
+			return true, nil
 		}
 	}
-	return false
+	return false, nil
 }
 
 // catchUp returns the verified chain of this custodian's copy of the
@@ -1428,8 +2097,7 @@ func (e *Executor) faultOnRecord(fault custodyFaultPayload) bool {
 // attested, and bytes that came by it and are not the sentinel's say
 // nothing of the generation.
 func (e *Executor) catchUp(ctx context.Context, generation uint64) (chain []sentinel.SealRecord, inCopy bool, err error) {
-	p := e.cfg.Policy
-	pub, _ := p.Sentinel()
+	pub := e.from.Key
 	chain, _, err = sentinel.ReadChain(e.cfg.Outbox, pub)
 	if err != nil {
 		return nil, false, err
@@ -1460,7 +2128,7 @@ func (e *Executor) catchUp(ctx context.Context, generation uint64) (chain []sent
 	// so that the copy is one chain at every moment.
 	for len(chain) > 0 && generation < chain[0].Generation {
 		g := chain[0].Generation - 1
-		raw, err := e.cfg.Standby.FetchOutboxFile(ctx, p.Standby.Endpoint, sentinel.RecordName(g), sentinel.MaxPublicFileBytes(sentinel.RecordName(g)))
+		raw, err := e.fromStandby(ctx, sentinel.RecordName(g), sentinel.MaxPublicFileBytes(sentinel.RecordName(g)))
 		if err != nil {
 			return nil, false, fmt.Errorf("this custodian's copy of the outbox begins after generation %d, and the standby gave no record of generation %d: %w", generation, g, err)
 		}
@@ -1495,7 +2163,7 @@ func (e *Executor) catchUp(ctx context.Context, generation uint64) (chain []sent
 		}
 	}
 	for g := next; g <= generation; g++ {
-		raw, err := e.cfg.Standby.FetchOutboxFile(ctx, p.Standby.Endpoint, sentinel.RecordName(g), sentinel.MaxPublicFileBytes(sentinel.RecordName(g)))
+		raw, err := e.fromStandby(ctx, sentinel.RecordName(g), sentinel.MaxPublicFileBytes(sentinel.RecordName(g)))
 		if err != nil {
 			return nil, false, fmt.Errorf("this custodian's copy of the outbox ends before generation %d, and the standby gave no record of generation %d: %w", generation, g, err)
 		}
@@ -1534,7 +2202,7 @@ func (e *Executor) catchUp(ctx context.Context, generation uint64) (chain []sent
 	if haveErr == nil && sharesOf(have) {
 		return chain, inCopy, nil
 	}
-	raw, err := e.cfg.Standby.FetchOutboxFile(ctx, p.Standby.Endpoint, sentinel.SharesName(generation), sentinel.MaxSharesFileBytes(rec.Custody))
+	raw, err := e.fromStandby(ctx, sentinel.SharesName(generation), sentinel.MaxSharesFileBytes(rec.Custody))
 	if err == nil {
 		_, err = sentinel.CheckSharesBytes(rec, raw)
 	}
@@ -1555,13 +2223,23 @@ func (e *Executor) catchUp(ctx context.Context, generation uint64) (chain []sent
 	return chain, inCopy, nil
 }
 
+// fromStandby is a file of the standby's copy of the outbox, as it gives
+// it, of at most limit bytes. That it gives none is its doing
+// (kms.DestinationError).
+func (e *Executor) fromStandby(ctx context.Context, name string, limit int64) ([]byte, error) {
+	raw, err := e.cfg.Standby.FetchOutboxFile(ctx, e.to.Endpoint, name, limit)
+	if err != nil {
+		return nil, &kms.DestinationError{Err: err}
+	}
+	return raw, nil
+}
+
 // underTheChip says whether a record or a word of the sentinel's is under
 // the primary's chip at a measurement the policy pins: so it is of every
 // one under a policy that pins no chip. An error, and false, when the
 // chip's maker did not answer: that is not found out.
 func (e *Executor) underTheChip(rec attestedRecord) (bool, error) {
-	p := e.cfg.Policy
-	if !p.PinsPrimary() {
+	if !e.from.Pinned {
 		return true, nil
 	}
 	m, err := rec.Attested(e.cfg.Primary)
@@ -1571,7 +2249,7 @@ func (e *Executor) underTheChip(rec attestedRecord) (bool, error) {
 	case err != nil:
 		return false, nil
 	}
-	return p.PrimaryAllows(m), nil
+	return e.from.Allows(m), nil
 }
 
 // recordOf says whether a file is the sentinel's seal record of that
@@ -1639,8 +2317,7 @@ func (e *Executor) adopt(name string, raw []byte, valid func(have []byte) bool) 
 // own watch would (standsDown; finding A6-6) — unless a report of a
 // compromise is the last word beside it.
 func (e *Executor) lastWord(ctx context.Context, t Trigger, named []kms.OutboxWord) (*sentinel.Link, time.Time, error) {
-	p := e.cfg.Policy
-	pub, _ := p.Sentinel()
+	pub := e.from.Key
 	last, at := t.reportedLast(), t.At
 	if t.Compromise != nil {
 		// The custodian's own word is the sentinel's report of a compromise:
@@ -1651,7 +2328,7 @@ func (e *Executor) lastWord(ctx context.Context, t Trigger, named []kms.OutboxWo
 	// counts: on the arming it names and under the chip it pins. An error
 	// when the chip's maker did not answer: that is not found out.
 	counts := func(rec attestedRecord, arming string) (bool, error) {
-		if p.CountsArming(arming) != nil {
+		if e.from.CountsArming(arming) != nil {
 			return false, nil
 		}
 		return e.underTheChip(rec)
@@ -1668,9 +2345,9 @@ func (e *Executor) lastWord(ctx context.Context, t Trigger, named []kms.OutboxWo
 			if w.Name != name {
 				continue
 			}
-			raw, err := e.cfg.Standby.FetchOutboxWord(ctx, p.Standby.Endpoint, w)
+			raw, err := e.cfg.Standby.FetchOutboxWord(ctx, e.to.Endpoint, w)
 			if err != nil {
-				return nil, time.Time{}, fmt.Errorf("the standby holds a word of the sentinel's (%s, sha256 %s), and it could not be read there: %w", w.Name, w.SHA256, err)
+				return nil, time.Time{}, fmt.Errorf("the standby holds a word of the sentinel's (%s, sha256 %s), and it could not be read there: %w", w.Name, w.SHA256, &kms.DestinationError{Err: err})
 			}
 			var (
 				said    *sentinel.Link
@@ -1729,10 +2406,15 @@ func (e *Executor) lastWord(ctx context.Context, t Trigger, named []kms.OutboxWo
 // first learned of the stop — one run of stopped words, which a later
 // word that is not stopped ends —, and then the stop is overdue and the
 // word is the last. A custodian whose own trigger is the stop overdue has
-// counted the grace already. Standing down is an error and no finding:
-// nothing is refused, and the custodian comes again.
+// counted the grace already. A sentinel of a ring that halted by itself —
+// its custodians not heard, or the ring moved on — stands nothing down
+// (ADR 0045, decision 5), and neither does one halted under the
+// operator's stop list, which speaks on (decision 3): only the operator's
+// stop of the sentinel's process does (sentinel.Heartbeat.ProcessStopped).
+// Standing down is an error and no finding: nothing is refused, and the
+// custodian comes again.
 func (e *Executor) standsDown(t Trigger, h sentinel.Heartbeat) error {
-	if h.Status != sentinel.StatusStopped {
+	if !h.ProcessStopped() {
 		e.stoppedFrom = time.Time{}
 		return nil
 	}

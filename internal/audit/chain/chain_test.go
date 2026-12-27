@@ -14,6 +14,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 func newAuditStore(t *testing.T, kid ids.KeyID) *keys.InMemoryStore {
@@ -81,14 +82,14 @@ func TestInMemoryChain_AppendAndVerify(t *testing.T) {
 	require.NoError(t, c.Verify(store))
 
 	// Spot-check EventAt and Events.
-	e0, ok := c.EventAt(0)
+	e0, ok := audittest.EventAt(t, c, 0)
 	require.True(t, ok)
 	require.Equal(t, first.EventID, e0.EventID)
 
-	_, ok = c.EventAt(99)
+	_, ok = audittest.EventAt(t, c, 99)
 	require.False(t, ok)
 
-	all := c.Events()
+	all := audittest.Events(t, c)
 	require.Len(t, all, 3)
 }
 
@@ -161,7 +162,7 @@ func TestInMemoryChain_Events_AreDefensiveCopies(t *testing.T) {
 	_, err := c.Append(skeleton("evt-1", kid), store)
 	require.NoError(t, err)
 
-	snap := c.Events()
+	snap := audittest.Events(t, c)
 	require.Len(t, snap, 1)
 
 	// Mutate the copy — the chain must not be affected.

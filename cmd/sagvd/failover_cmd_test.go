@@ -185,7 +185,7 @@ func TestFailoverCmd_RefusesBeforeWatching(t *testing.T) {
 		args []string
 		want string
 	}{
-		"no flags":       {nil, "-config, -policy and -outbox required"},
+		"no flags":       {nil, "-config and -policy required"},
 		"bad poll":       {[]string{"-config", f.cfgPath, "-policy", good, "-outbox", f.outbox, "-poll", "0s"}, "must be positive"},
 		"bad pace":       {[]string{"-config", f.cfgPath, "-policy", good, "-outbox", f.outbox, "-ask-standby-every", "0s"}, "-ask-standby-every must be positive"},
 		"missing config": {[]string{"-config", filepath.Join(f.dir, "absent.json"), "-policy", good, "-outbox", f.outbox}, "absent.json"},

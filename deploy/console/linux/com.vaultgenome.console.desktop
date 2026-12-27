@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Vault Genome
+Comment=The fleet, and the stop of everything
+Exec=vault-genome %F
+Icon=com.vaultgenome.console
+MimeType=application/vnd.vaultgenome.pass+json;
+Categories=System;Monitor;
+StartupNotify=true
+StartupWMClass=vault-genome
+DBusActivatable=false

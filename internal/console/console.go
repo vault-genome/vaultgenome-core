@@ -52,6 +52,11 @@ const (
 	bindingDomain = "vault-genome/console-check/v1\x00"
 )
 
+// FleetPath is where a machine that keeps a fleet's keys tells a person's
+// console what it knows of the fleet (failover.FleetView), asked with a
+// CheckRequest: beside the door's own addresses (ADR 0046).
+const FleetPath = "/v1/console/fleet"
+
 // Role is what a person may do. A viewer looks; an operator also runs a
 // restore check; an owner also invites people, and the first owner holds
 // the operator key that signs the stop list. A peer is no person: it is
@@ -512,6 +517,11 @@ type InviteResponse struct {
 // JoinRequest redeems a pass.
 type JoinRequest struct {
 	Code string `json:"code"`
+}
+
+// PeopleList is who is on a machine's people list, as an owner is told.
+type PeopleList struct {
+	People []Person `json:"people"`
 }
 
 // RemoveRequest removes a person.

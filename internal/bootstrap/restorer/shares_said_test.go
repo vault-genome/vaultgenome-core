@@ -113,6 +113,11 @@ func TestWhole_ASharesFileThatIsNotTheRecordsIsSaidOnce(t *testing.T) {
 	_, ok, err := f.r.Whole(p.key.Public())
 	require.NoError(t, err)
 	require.False(t, ok)
+	// Nor does it say of itself that it holds one, with a time of sealing.
+	held, ok, err := f.r.HeldWhole(p.key.Public())
+	require.NoError(t, err)
+	require.False(t, ok)
+	require.Equal(t, sentinel.HeldWhole{}, held)
 	require.Equal(t, []uint64{1}, kept())
 	require.Equal(t, 4, said(), f.logs.String())
 }

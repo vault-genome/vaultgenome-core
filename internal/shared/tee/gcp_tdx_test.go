@@ -243,7 +243,7 @@ func TestTDXTCBEvaluation(t *testing.T) {
 	require.NoError(t, err)
 	platform, err := parsePCKExtension(chain[0])
 	require.NoError(t, err)
-	client := pcsClient{cache: pcsCache{dir: tdxCacheDir(t)}, now: func() time.Time { return tdxCaptureTime }}
+	client := pcsClient{cache: &pcsCache{dir: tdxCacheDir(t)}, now: func() time.Time { return tdxCaptureTime }}
 	info, err := client.tcbInfo(platform.FMSPC)
 	require.NoError(t, err)
 	require.Len(t, info.TCBLevels, 6)
@@ -345,17 +345,17 @@ func TestTDXPCSDocumentsAreVerifiedBeforeUse(t *testing.T) {
 		return pcsDocument{Body: body, IssuerChain: chain}, nil
 	}
 	t.Cleanup(func() { tdxPCSGet = prev })
-	c := pcsClient{cache: pcsCache{dir: dir}, now: now}
+	c := pcsClient{cache: &pcsCache{dir: dir}, now: now}
 	fmspc := [6]byte{0x00, 0x80, 0x6f, 0x05, 0, 0}
 	_, err = c.tcbInfo(fmspc)
 	require.NoError(t, err)
 	require.Equal(t, 0, fetched, "served from the cache")
-	later := pcsClient{cache: pcsCache{dir: dir}, now: func() time.Time { return tdxCaptureTime.AddDate(0, 2, 0) }}
+	later := pcsClient{cache: &pcsCache{dir: dir}, now: func() time.Time { return tdxCaptureTime.AddDate(0, 2, 0) }}
 	_, err = later.tcbInfo(fmspc)
 	require.ErrorContains(t, err, "not current")
 	require.Equal(t, 1, fetched, "the stale cache was refreshed from PCS, which served the same stale document")
 	tdxPCSGet = func(u string) (pcsDocument, error) { return pcsDocument{Body: edited, IssuerChain: chain}, nil }
-	empty := pcsClient{cache: pcsCache{dir: t.TempDir()}, now: now}
+	empty := pcsClient{cache: &pcsCache{dir: t.TempDir()}, now: now}
 	_, err = empty.tcbInfo(fmspc)
 	require.ErrorContains(t, err, "does not verify")
 	tdxPCSGet = func(u string) (pcsDocument, error) { return pcsDocument{}, errors.New("PCS down") }
@@ -369,6 +369,19 @@ func TestTDXPCSDocumentsAreVerifiedBeforeUse(t *testing.T) {
 	require.NoError(t, err)
 	_, err = os.Stat(filepath.Join(empty.cache.dir, "tdx-tcb-00806f050000.json"))
 	require.NoError(t, err)
+	// With no directory a verifier asks Intel for a document once, and goes
+	// on with it while it is current though Intel does not answer: under a
+	// ring it verifies the word of a custodian every few seconds.
+	at := tdxCaptureTime
+	running := pcsClient{cache: &pcsCache{}, now: func() time.Time { return at }}
+	_, err = running.tcbInfo(fmspc)
+	require.NoError(t, err)
+	tdxPCSGet = func(string) (pcsDocument, error) { return pcsDocument{}, errors.New("PCS down") }
+	_, err = running.tcbInfo(fmspc)
+	require.NoError(t, err)
+	at = tdxCaptureTime.AddDate(0, 2, 0)
+	_, err = running.tcbInfo(fmspc)
+	require.ErrorContains(t, err, "PCS down")
 }
 
 // fakeTDXTSM answers configfs-tsm requests with the captured quotes: the

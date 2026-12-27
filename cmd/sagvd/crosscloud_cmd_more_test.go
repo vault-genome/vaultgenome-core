@@ -32,6 +32,7 @@ import (
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // A key release crosses the network only under TLS, or to this host.
@@ -183,7 +184,7 @@ func (x *crossCloudFixture) events(t *testing.T) []audit_event.Kind {
 	require.NoError(t, err)
 	defer func() { _ = xcc.Close() }()
 	var kinds []audit_event.Kind
-	for _, e := range xcc.AuditChain.Events() {
+	for _, e := range audittest.Events(t, xcc.AuditChain) {
 		kinds = append(kinds, e.Kind)
 	}
 	return kinds

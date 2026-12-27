@@ -159,6 +159,10 @@ type Store struct {
 	sealing  Sealing
 	standing string
 
+	// words is held for the number of a word alone (NextWordSeq): a word
+	// waits for no key that is being made, sealed or opened.
+	words sync.Mutex
+
 	mu   sync.Mutex
 	keys []Key // in the order of Seq
 	// unsynced is the number of the last key whose file this process put in
@@ -590,8 +594,8 @@ func destroyedRecord(k Key, at time.Time) ([]byte, error) {
 // one more than the last, which the store keeps across restarts so that a
 // word never takes a number an earlier one had.
 func (s *Store) NextWordSeq() (uint64, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.words.Lock()
+	defer s.words.Unlock()
 	var last uint64
 	raw, err := readBounded(filepath.Join(s.dir, wordSeqFile))
 	switch {

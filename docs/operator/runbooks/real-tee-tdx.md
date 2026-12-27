@@ -174,7 +174,7 @@ is refused on any hardware TEE (ADR 0016). Since ADR 0022 `sagvd` seals
 the escrow key to the guest's vTPM: `tpm2-tools` on the guest (`apt-get
 install tpm2-tools`; `/dev/tpmrm0` on a GCP `c3` Trust Domain), the key
 held by the vTPM under a policy of this boot's PCRs
-(`tee.vtpm_seal_pcrs`, default sha256:0-14), the recovery ceremony
+(`tee.vtpm_seal_pcrs`, PCRs 0 to 14 by default), the recovery ceremony
 unchanged, and `sagvd seal-keys` / `acp-compute seal-keys` /
 `acp-bootstrap seal-keys` seal the daemons' other secret files — seeds,
 TLS keys, tokens — the same way (ADR 0023). A TDX host is a worker,

@@ -49,7 +49,10 @@ func (p Policy) StandbySentinelAllows(measurement tee.Measurement) bool {
 // follow.
 type Released struct {
 	// DecisionID is the failover's, as FAILOVER_DECIDED recorded it.
-	DecisionID   ids.DecisionID
+	DecisionID ids.DecisionID
+	// KeyID is the key the generation is sealed under, by the record of the
+	// restore; empty when it is not known.
+	KeyID        ids.KeyID
 	Generation   uint64
 	BundleSHA256 string
 	// RestoredAt is when the standby restored it, by the standby's clock;
@@ -63,7 +66,7 @@ func ReleasedBy(rep Report) (Released, error) {
 	if rep.Status != StatusRestored || rep.Decision == nil || rep.Decision.DecisionID.IsZero() || rep.Genome == nil || rep.Restore == nil {
 		return Released{}, errors.New("failover: there is no confirmed restore for the standby to go on from")
 	}
-	return Released{DecisionID: rep.Decision.DecisionID, Generation: rep.Genome.Generation, BundleSHA256: rep.Genome.BundleSHA256, RestoredAt: rep.Restore.RestoredAt}, nil
+	return Released{DecisionID: rep.Decision.DecisionID, KeyID: ids.KeyID(rep.Genome.KeyID), Generation: rep.Genome.Generation, BundleSHA256: rep.Genome.BundleSHA256, RestoredAt: rep.Restore.RestoredAt}, nil
 }
 
 // Continuation is the generation the standby's own sentinel sealed after
@@ -94,7 +97,11 @@ type Continuation struct {
 // earlier chain under the same key, or a later generation that arrived
 // first, is not what the authority waits for.
 func FindContinuation(outbox string, p Policy, released Released, escrowTag string, verifier tee.Verifier) (*Continuation, *sentinel.Rejected, error) {
-	return findContinuation(outbox, p, released, verifier, func(rec sentinel.SealRecord) (bool, error) {
+	own := p.standby().Sentinel
+	if own == nil {
+		return nil, nil, errors.New("failover: the policy names no standby sentinel")
+	}
+	return findContinuation(outbox, *own, released, verifier, func(rec sentinel.SealRecord) (bool, error) {
 		_, env, err := sentinel.CheckGenome(outbox, rec)
 		if err == nil && env.EscrowKey != escrowTag {
 			err = fmt.Errorf("its key is escrowed to %s, not to this authority's %s", env.EscrowKey, escrowTag)
@@ -148,10 +155,33 @@ func FindCustodianContinuation(outbox string, p Policy, released Released, sets 
 	if p.Custody == nil {
 		return nil, nil, fmt.Errorf("failover: policy serial %d names no custodians", p.Serial)
 	}
-	_, sid, _ := p.StandbySentinel()
-	return findContinuation(outbox, p, released, verifier, func(rec sentinel.SealRecord) (bool, error) {
+	own := p.standby().Sentinel
+	if own == nil {
+		return nil, nil, errors.New("failover: the policy names no standby sentinel")
+	}
+	return findCustodianContinuation(outbox, p, *own, nil, released, sets, verifier)
+}
+
+// findCustodianContinuation is FindCustodianContinuation for the sentinel
+// own, the destination's: the sentinel that goes on with the chain where
+// the genome went.
+//
+// Under a policy that names a fleet the record is the first of a turn of
+// the ring, in (ADR 0044, decision 2): it names that turn of this policy,
+// and beside its shares stand the words of as many custodians as give a
+// key back, each of that turn and naming the generation released as the one
+// restored — the move of the turn before is done by a generation sealed
+// under those words, and by no other.
+func findCustodianContinuation(outbox string, p Policy, own SentinelPin, in *sentinel.RingTurn, released Released, sets SetResolver, verifier tee.Verifier) (*Continuation, *sentinel.Rejected, error) {
+	sid := own.ID
+	return findContinuation(outbox, own, released, verifier, func(rec sentinel.SealRecord) (bool, error) {
 		if rec.Custody == nil {
 			return false, errors.New("its key is escrowed to one authority, not held in shares by the policy's custodians")
+		}
+		if in != nil {
+			if err := sealedIn(rec, *in); err != nil {
+				return false, err
+			}
 		}
 		doc, err := sentinel.CheckShares(outbox, rec)
 		switch {
@@ -164,25 +194,58 @@ func FindCustodianContinuation(outbox string, p Policy, released Released, sets 
 		if !known {
 			return true, nil
 		}
-		return false, p.dealtTo(set, rec.Custody, doc, sid, verifiers)
+		if err := p.dealtTo(set, rec.Custody, doc, sid, verifiers); err != nil || in == nil {
+			return false, err
+		}
+		by, err := p.wordsBeside(set, rec.Custody, doc, sid, verifiers, &sentinel.RestoredGeneration{Generation: released.Generation, BundleSHA256: released.BundleSHA256})
+		if err == nil && len(by) < p.Custody.Threshold {
+			err = fmt.Errorf("the words of %d custodian(s) of turn %d, naming generation %d as the one restored, stand beside its shares; the move is done under the words of %d",
+				len(by), in.Turn, released.Generation, p.Custody.Threshold)
+		}
+		return false, err
 	})
 }
 
-// findContinuation reads the record that can continue the chain and holds
-// it to what does not depend on who reads it: the standby sentinel's key,
-// the generation, the parent, the chip. held then says whether the
-// generation's key is held as the reader needs it — or, with wait, that
-// what would say so has not arrived yet.
-func findContinuation(outbox string, p Policy, released Released, verifier tee.Verifier, held func(sentinel.SealRecord) (wait bool, err error)) (*Continuation, *sentinel.Rejected, error) {
-	pub, _, ok := p.StandbySentinel()
-	if !ok {
-		return nil, nil, errors.New("failover: the policy names no standby sentinel")
+// sealedIn holds a record to the turn of the ring it is to be sealed in:
+// it names that turn, under that policy.
+func sealedIn(rec sentinel.SealRecord, in sentinel.RingTurn) error {
+	switch named := rec.Turn(); {
+	case named == nil:
+		return fmt.Errorf("names no turn; it is to be sealed in turn %d of policy serial %d", in.Turn, in.PolicySerial)
+	case *named != in:
+		return fmt.Errorf("is sealed in turn %d of policy serial %d (policy %.12s); it is to be sealed in turn %d of policy serial %d (policy %.12s)",
+			named.Turn, named.PolicySerial, named.PolicySHA256, in.Turn, in.PolicySerial, in.PolicySHA256)
 	}
+	return nil
+}
+
+// turnAfter is the turn the move of this executor's turn makes: the one the
+// server it goes to seals in. None under a policy that names one standby.
+func (e *Executor) turnAfter() *sentinel.RingTurn {
+	if e.ring == nil {
+		return nil
+	}
+	return &sentinel.RingTurn{PolicySerial: e.cfg.Policy.Serial, PolicySHA256: hex.EncodeToString(e.cfg.Policy.Digest()), Turn: e.ring.Turn + 1}
+}
+
+// ErrDidNotGoOn is what Continue returns under a policy that names a fleet
+// when the server a move went to did not go on within the life of the
+// decision: the decision is closed on this custodian's record, the move of
+// the turn is not done, and the turn is still to be moved (ADR 0044,
+// decision 2).
+var ErrDidNotGoOn = errors.New("failover: the server the move went to did not go on within the life of the decision: the decision is closed, and the turn is still to be moved")
+
+// findContinuation reads the record that can continue the chain and holds
+// it to what does not depend on who reads it: the key of the sentinel that
+// goes on where the genome went (own), the generation, the parent, the
+// chip. held then says whether the generation's key is held as the reader
+// needs it — or, with wait, that what would say so has not arrived yet.
+func findContinuation(outbox string, own SentinelPin, released Released, verifier tee.Verifier, held func(sentinel.SealRecord) (wait bool, err error)) (*Continuation, *sentinel.Rejected, error) {
 	generation := released.Generation + 1
 	setAside := func(reason string) (*Continuation, *sentinel.Rejected, error) {
 		return nil, &sentinel.Rejected{File: sentinel.RecordName(generation), Reason: reason}, nil
 	}
-	rec, raw, err := sentinel.ReadRecord(outbox, generation, pub)
+	rec, raw, err := sentinel.ReadRecord(outbox, generation, own.Key)
 	switch {
 	case errors.Is(err, sentinel.ErrAbsent):
 		return nil, nil, nil
@@ -192,8 +255,8 @@ func findContinuation(outbox string, p Policy, released Released, verifier tee.V
 		return setAside(fmt.Sprintf("names bundle %s as its parent; generation %d was released as bundle %s", rec.ParentBundleSHA256, released.Generation, released.BundleSHA256))
 	}
 	m, err := rec.Attested(verifier)
-	if err == nil && !p.StandbySentinelAllows(m) {
-		err = fmt.Errorf("attested by %s measurement %x, which the policy does not pin for the standby's sentinel", p.Standby.Kind, m)
+	if err == nil && !own.Allows(m) {
+		err = fmt.Errorf("attested by %s measurement %x, which the policy does not pin for the standby's sentinel", own.Kind, m)
 	}
 	if err != nil {
 		return setAside(err.Error())
@@ -234,6 +297,14 @@ type continuedPayload struct {
 	// beside the record's shares it went by. Such a record has no
 	// DecisionID: the custodian carried no failover out.
 	FollowedBy []FollowedWord `json:"followed_by,omitempty"`
+	// Turn and Server, under a policy that names a fleet (ADR 0044,
+	// decision 2): the turn of the ring whose move the record completes, and
+	// the index of the fleet server the genome went to, whose sentinel
+	// Sentinel is. With this record the custodian is in the next turn, and
+	// that server is its primary. Absent under a policy that names one
+	// standby.
+	Turn   *uint64 `json:"turn,omitempty"`
+	Server uint32  `json:"server,omitempty"`
 }
 
 // ContinuationReport is the chain the standby continued, as recorded.
@@ -300,19 +371,38 @@ func continuedOnRecord(events []audit_event.AuditEvent, decisionID ids.DecisionI
 // record as another bundle is an error, not a second record.
 func (e *Executor) RecordContinuation(c Continuation, released Released) (ContinuationReport, error) {
 	p := e.cfg.Policy
-	_, sid, ok := p.StandbySentinel()
+	own := e.to.Sentinel
 	switch {
-	case !ok:
+	case own == nil:
 		return ContinuationReport{}, errors.New("failover: the policy names no standby sentinel")
 	case released.DecisionID.IsZero():
 		return ContinuationReport{}, errors.New("failover: a continuation is recorded under the decision ID of its failover")
 	case c.Record.Generation != released.Generation+1 || c.Record.ParentBundleSHA256 != released.BundleSHA256:
 		return ContinuationReport{}, fmt.Errorf("failover: generation %d does not follow the released generation %d", c.Record.Generation, released.Generation)
 	}
-	pr, err := ReadProgress(p, e.cfg.Events())
-	switch {
-	case err != nil:
+	events, err := e.cfg.Events()
+	if err != nil {
 		return ContinuationReport{}, err
+	}
+	pr, err := ReadProgress(p, events)
+	if err != nil {
+		return ContinuationReport{}, err
+	}
+	if e.ring != nil {
+		// The move of this executor's turn, when the log has it as done: the
+		// ring is in a later turn by it.
+		if n := e.ring.Turn; pr.Ring.moveOf(n) != nil {
+			was := pr.Ring.moveOf(n)
+			if was.DecisionID != released.DecisionID || was.Continued.BundleSHA256 != c.Record.BundleSHA256 {
+				return ContinuationReport{}, fmt.Errorf("failover: audit event %s already records the move of turn %d as done with generation %d (bundle %s) on fleet server %d; this is another", was.Continued.AuditID, n, was.Continued.Generation, was.Continued.BundleSHA256, was.To)
+			}
+			return was.Continued, nil
+		}
+		if err := sealedIn(c.Record, *e.turnAfter()); err != nil {
+			return ContinuationReport{}, fmt.Errorf("failover: generation %d %w", c.Record.Generation, err)
+		}
+	}
+	switch {
 	case pr.Released == nil || pr.Released.DecisionID != released.DecisionID || pr.Released.Generation != released.Generation || pr.Released.BundleSHA256 != released.BundleSHA256:
 		return ContinuationReport{}, fmt.Errorf("failover: the audit log holds no confirmed restore of generation %d under decision %s for the standby to go on from", released.Generation, released.DecisionID)
 	}
@@ -326,8 +416,8 @@ func (e *Executor) RecordContinuation(c Continuation, released Released) (Contin
 		PolicySerial:       p.Serial,
 		PolicySHA256:       p.Digest(),
 		DecisionID:         released.DecisionID,
-		Sentinel:           sid,
-		StandbyKind:        tee.Provider(p.Standby.Kind),
+		Sentinel:           own.ID,
+		StandbyKind:        tee.Provider(e.to.Kind),
 		MeasurementHex:     hex.EncodeToString(c.Measurement),
 		Generation:         c.Record.Generation,
 		BundleSHA256:       c.Record.BundleSHA256,
@@ -337,6 +427,8 @@ func (e *Executor) RecordContinuation(c Continuation, released Released) (Contin
 		ParentBundleSHA256: released.BundleSHA256,
 		RecordSHA256:       c.RecordSHA256,
 		RecordedAt:         e.cfg.Clock.Now().UTC(),
+		Turn:               e.turnOf(),
+		Server:             e.to.Server,
 	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
@@ -346,7 +438,7 @@ func (e *Executor) RecordContinuation(c Continuation, released Released) (Contin
 	if err != nil {
 		return ContinuationReport{}, err
 	}
-	e.log.Info("the standby continues the chain", slog.String("decision_id", string(released.DecisionID)), slog.String("standby_sentinel", sid),
+	e.log.Info("the standby continues the chain", slog.String("decision_id", string(released.DecisionID)), slog.String("standby_sentinel", own.ID),
 		slog.Uint64("generation", c.Record.Generation), slog.String("bundle_sha256", c.Record.BundleSHA256))
 	return payload.report(auditID, pr.Released.RestoredAt), nil
 }
@@ -355,45 +447,19 @@ func (e *Executor) RecordContinuation(c Continuation, released Released) (Contin
 // released, and records it. It returns the record made — or, when ctx ends
 // first, ctx's error. A record of that generation that fails a check is
 // noted once, in the log and in the report, and waited past: a file still
-// being copied checks out when it is whole.
+// being copied checks out when it is whole. It looks as ContinueOnce does,
+// once each poll.
 func (e *Executor) Continue(ctx context.Context, released Released) (ContinuationReport, error) {
-	p := e.cfg.Policy
-	switch {
-	case !p.ContinuesChain():
-		return ContinuationReport{}, errors.New("failover: the policy names no standby sentinel: there is no chain to wait for")
-	case e.cfg.StandbyOutbox == "" || e.cfg.StandbySentinel == nil:
-		return ContinuationReport{}, errors.New("failover: the standby's outbox and a verifier for its TEE are required to record the chain it continues")
-	case released.DecisionID.IsZero():
-		return ContinuationReport{}, errors.New("failover: there is no confirmed restore for the standby to go on from")
-	}
-	// One authority looks for a generation escrowed to it; a custodian, for
-	// one dealt to the set of custodians the record names, as its log has
-	// that set now.
-	find := func() (*Continuation, *sentinel.Rejected, error) {
-		sets, err := e.setsNow()
-		if err != nil {
-			return nil, nil, err
-		}
-		return FindCustodianContinuation(e.cfg.StandbyOutbox, p, released, sets, e.cfg.StandbySentinel)
-	}
-	if e.me == nil {
-		tag := escrow.KeyTag(e.cfg.Escrow.PublicKey())
-		find = func() (*Continuation, *sentinel.Rejected, error) {
-			return FindContinuation(e.cfg.StandbyOutbox, p, released, tag, e.cfg.StandbySentinel)
-		}
-	}
 	var setAside []sentinel.Rejected
 	seen := map[string]bool{}
 	for {
-		c, rejected, err := find()
-		if err != nil {
+		cr, done, rejected, err := e.ContinueOnce(released)
+		switch {
+		case errors.Is(err, ErrDidNotGoOn):
+			return ContinuationReport{SetAside: setAside}, err
+		case err != nil:
 			return ContinuationReport{}, err
-		}
-		if c != nil {
-			cr, err := e.RecordContinuation(*c, released)
-			if err != nil {
-				return ContinuationReport{}, err
-			}
+		case done:
 			cr.SetAside = setAside
 			return cr, nil
 		}
@@ -408,4 +474,105 @@ func (e *Executor) Continue(ctx context.Context, released Released) (Continuatio
 		case <-time.After(e.cfg.Poll):
 		}
 	}
+}
+
+// ContinueOnce is one look of Continue: done says the generation after
+// the one released is on the log as continuing the chain — recorded now
+// from the standby's outbox, or as it was recorded before —; otherwise
+// nothing continues the chain yet, and aside is a record there that does
+// not, with why. Under a policy that names a fleet the move is waited for
+// as long as its decision lives, and no longer: a decision whose life has
+// run out with the server not gone on is closed on the record, and the
+// error is ErrDidNotGoOn.
+//
+// A custodian's host that holds its log open for nothing while it waits —
+// the words that let the server go on are acts on that log (KeeperConfig.
+// Acts) — looks outside it (FindRingContinuation, FindCustodianContinuation)
+// and opens it for this alone: to record what it found, and to close the
+// decision when its life has run out (OpenDecision.Closes).
+func (e *Executor) ContinueOnce(released Released) (cr ContinuationReport, done bool, aside *sentinel.Rejected, err error) {
+	p := e.cfg.Policy
+	own := e.to.Sentinel
+	switch {
+	case own == nil:
+		return ContinuationReport{}, false, nil, errors.New("failover: the policy names no standby sentinel: there is no chain to wait for")
+	case e.cfg.StandbyOutbox == "" || e.cfg.StandbySentinel == nil:
+		return ContinuationReport{}, false, nil, errors.New("failover: the standby's outbox and a verifier for its TEE are required to record the chain it continues")
+	case released.DecisionID.IsZero():
+		return ContinuationReport{}, false, nil, errors.New("failover: there is no confirmed restore for the standby to go on from")
+	}
+	if e.ring != nil {
+		events, err := e.cfg.Events()
+		if err != nil {
+			return ContinuationReport{}, false, nil, err
+		}
+		pr, err := ReadProgress(p, events)
+		switch {
+		case err != nil:
+			return ContinuationReport{}, false, nil, err
+		case pr.Ring.moveOf(e.ring.Turn) != nil:
+			// The move is on the log as done: under this decision, as it was
+			// recorded — or by the words of the others, elsewhere.
+			was := pr.Ring.moveOf(e.ring.Turn)
+			if was.DecisionID != released.DecisionID {
+				return ContinuationReport{}, false, nil, fmt.Errorf("failover: this custodian's log has the move of turn %d done on fleet server %d (audit event %s), and not under decision %s", e.ring.Turn, was.To, was.Continued.AuditID, released.DecisionID)
+			}
+			return was.Continued, true, nil, nil
+		case pr.Open == nil || pr.Open.DecisionID != released.DecisionID || pr.Released == nil:
+			return ContinuationReport{}, false, nil, fmt.Errorf("failover: this custodian's log holds no open decision %s with a confirmed restore: there is nothing for fleet server %d to go on from", released.DecisionID, e.to.Server)
+		case !e.cfg.Clock.Now().Before(pr.Open.Closes(p)):
+			if err := e.closeDecision(*pr.Open, e.didNotGoOn(*pr.Open, *pr.Released), FaultNotGoneOn); err != nil {
+				return ContinuationReport{}, false, nil, err
+			}
+			return ContinuationReport{}, false, nil, ErrDidNotGoOn
+		}
+	}
+	// One authority looks for a generation escrowed to it; a custodian, for
+	// one dealt to the set of custodians the record names, as its log has
+	// that set now.
+	var c *Continuation
+	switch {
+	case e.me == nil:
+		c, aside, err = FindContinuation(e.cfg.StandbyOutbox, p, released, escrow.KeyTag(e.cfg.Escrow.PublicKey()), e.cfg.StandbySentinel)
+	case e.ring != nil:
+		var sets SetResolver
+		if sets, err = e.setsNow(); err == nil {
+			c, aside, err = p.FindRingContinuation(e.cfg.StandbyOutbox, e.ring.Turn, e.to.Server, released, sets, e.cfg.StandbySentinel)
+		}
+	default:
+		var sets SetResolver
+		if sets, err = e.setsNow(); err == nil {
+			c, aside, err = findCustodianContinuation(e.cfg.StandbyOutbox, p, *own, nil, released, sets, e.cfg.StandbySentinel)
+		}
+	}
+	switch {
+	case err != nil:
+		return ContinuationReport{}, false, nil, err
+	case c == nil:
+		return ContinuationReport{}, false, aside, nil
+	}
+	if cr, err = e.RecordContinuation(*c, released); err != nil {
+		return ContinuationReport{}, false, nil, err
+	}
+	return cr, true, nil, nil
+}
+
+// FindRingContinuation is FindCustodianContinuation under a policy that
+// names a fleet: in outbox, this custodian's copy of the outbox fleet
+// server to has in the turn after turn, the first record of that turn —
+// the record that does the move of turn, going on from released —, held
+// to the set of custodians it names as sets has it, and its reports to the
+// server's sentinel by verifier (Policy.FleetVerifiers). It is what a
+// custodian's host looks for outside its log while the move is under way,
+// before it records it (Executor.ContinueOnce).
+func (p Policy) FindRingContinuation(outbox string, turn uint64, to uint32, released Released, sets SetResolver, verifier tee.Verifier) (*Continuation, *sentinel.Rejected, error) {
+	if !p.NamesFleet() {
+		return nil, nil, fmt.Errorf("failover: policy serial %d names no fleet: its move goes to the standby it names (FindCustodianContinuation)", p.Serial)
+	}
+	own, err := p.sentinelOf(to)
+	if err != nil {
+		return nil, nil, err
+	}
+	after := sentinel.RingTurn{PolicySerial: p.Serial, PolicySHA256: hex.EncodeToString(p.Digest()), Turn: turn + 1}
+	return findCustodianContinuation(outbox, p, own, &after, released, sets, verifier)
 }

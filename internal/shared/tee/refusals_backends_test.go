@@ -12,6 +12,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -605,18 +606,21 @@ func sevReport(nonce []byte, measurement []byte) []byte {
 func TestGCPSEVVerifierRefusesEachDefectAfterTheSignature(t *testing.T) {
 	teeFakeMu.Lock()
 	t.Cleanup(teeFakeMu.Unlock)
-	fetch, chain, sig := amdKDSGetVCEK, verifyAMDChain, verifySEVReportSignature
-	t.Cleanup(func() { amdKDSGetVCEK, verifyAMDChain, verifySEVReportSignature = fetch, chain, sig })
+	fetch, chain, sig := amdKDSGetVCEKFor, verifyAMDChain, verifySEVReportSignature
+	t.Cleanup(func() { amdKDSGetVCEKFor, verifyAMDChain, verifySEVReportSignature = fetch, chain, sig })
 	fetches := 0
-	amdKDSGetVCEK = func(string, [64]byte, uint64) ([]byte, error) { fetches++; return []byte("vcek"), nil }
+	amdKDSGetVCEKFor = func(_ string, report *sevSNPReport) ([]byte, error) {
+		fetches++
+		return vcekOf(t, report), nil
+	}
 	verifyAMDChain = func([]byte, []byte) error { return nil }
 	verifySEVReportSignature = func(*sevSNPReport, []byte) error { return nil }
 
 	nonce := Nonce("a thirty-two byte challenger nonce!")
 	measurement := bytes.Repeat([]byte{0xA5}, 48)
 	good := sevReport(nonce, measurement)
-	cache := t.TempDir()
-	v, err := NewGCPSEVVerifier(nil, Measurement(measurement), GCPSEVVerifierConfig{VCEKCacheDir: cache, MinReportedTCB: 1})
+	cache, milan := t.TempDir(), amdFixtureChain(t, "Milan")
+	v, err := NewGCPSEVVerifier(nil, Measurement(measurement), GCPSEVVerifierConfig{AMDRootPEM: milan, VCEKCacheDir: cache, MinReportedTCB: 1})
 	require.NoError(t, err)
 	m, err := v.Verify(good, nonce)
 	require.NoError(t, err)
@@ -624,7 +628,7 @@ func TestGCPSEVVerifierRefusesEachDefectAfterTheSignature(t *testing.T) {
 	_, err = v.Verify(good, nonce)
 	require.NoError(t, err)
 	require.Equal(t, 1, fetches, "the VCEK is fetched once and then served from memory")
-	again, err := NewGCPSEVVerifier(nil, Measurement(measurement), GCPSEVVerifierConfig{VCEKCacheDir: cache})
+	again, err := NewGCPSEVVerifier(nil, Measurement(measurement), GCPSEVVerifierConfig{AMDRootPEM: milan, VCEKCacheDir: cache})
 	require.NoError(t, err)
 	_, err = again.Verify(good, nonce)
 	require.NoError(t, err)
@@ -656,7 +660,7 @@ func TestGCPSEVVerifierRefusesEachDefectAfterTheSignature(t *testing.T) {
 		t.Log(e.name)
 	}
 
-	hostData, err := NewGCPSEVVerifier(nil, Measurement(measurement), GCPSEVVerifierConfig{AcceptableHostData: [][32]byte{{0x22}}})
+	hostData, err := NewGCPSEVVerifier(nil, Measurement(measurement), GCPSEVVerifierConfig{AMDRootPEM: milan, AcceptableHostData: [][32]byte{{0x22}}})
 	require.NoError(t, err)
 	_, err = hostData.Verify(good, nonce)
 	requireIntegrityErr(t, err, "HOST_DATA")
@@ -664,21 +668,21 @@ func TestGCPSEVVerifierRefusesEachDefectAfterTheSignature(t *testing.T) {
 	for i := range pinned {
 		pinned[i] = 0x11
 	}
-	hostData, err = NewGCPSEVVerifier(nil, Measurement(measurement), GCPSEVVerifierConfig{AcceptableHostData: [][32]byte{pinned}})
+	hostData, err = NewGCPSEVVerifier(nil, Measurement(measurement), GCPSEVVerifierConfig{AMDRootPEM: milan, AcceptableHostData: [][32]byte{pinned}})
 	require.NoError(t, err)
 	_, err = hostData.Verify(good, nonce)
 	require.NoError(t, err)
-	other, err := NewGCPSEVVerifier(nil, Measurement(bytes.Repeat([]byte{0x5A}, 48)), GCPSEVVerifierConfig{})
+	other, err := NewGCPSEVVerifier(nil, Measurement(bytes.Repeat([]byte{0x5A}, 48)), GCPSEVVerifierConfig{AMDRootPEM: milan})
 	require.NoError(t, err)
 	_, err = other.Verify(good, nonce)
 	requireIntegrityErr(t, err, "not in acceptable set")
 
-	amdKDSGetVCEK = func(string, [64]byte, uint64) ([]byte, error) { return nil, errors.New("kds unreachable") }
-	fresh, err := NewGCPSEVVerifier(nil, Measurement(measurement), GCPSEVVerifierConfig{})
+	amdKDSGetVCEKFor = func(string, *sevSNPReport) ([]byte, error) { return nil, errors.New("kds unreachable") }
+	fresh, err := NewGCPSEVVerifier(nil, Measurement(measurement), GCPSEVVerifierConfig{AMDRootPEM: milan})
 	require.NoError(t, err)
 	_, err = fresh.Verify(good, nonce)
 	requireIntegrityErr(t, err, "fetch VCEK")
-	amdKDSGetVCEK = func(string, [64]byte, uint64) ([]byte, error) { return []byte("vcek"), nil }
+	amdKDSGetVCEKFor = func(_ string, report *sevSNPReport) ([]byte, error) { return vcekOf(t, report), nil }
 	verifyAMDChain = func([]byte, []byte) error { return errors.New("not AMD's") }
 	_, err = fresh.Verify(good, nonce)
 	requireIntegrityErr(t, err, "AMD chain")
@@ -798,15 +802,16 @@ func TestAMDChainAndReportSignatureRefusals(t *testing.T) {
 	require.ErrorContains(t, err, "no PEM block")
 	_, err = parseCert([]byte{1, 2, 3})
 	require.Error(t, err)
-	_, _, err = parseASKARK(certPEM(ark))
-	require.ErrorContains(t, err, "expected 2 certs")
-	_, _, err = parseASKARK(certPEM(ark, ark))
-	require.ErrorContains(t, err, "could not identify")
-	_, _, err = parseASKARK(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("junk")}))
+	_, err = parseAMDChains(certPEM(ark))
+	require.ErrorContains(t, err, `the root "ARK" is there with no intermediate`)
+	_, err = parseAMDChains(certPEM(ark, ark))
+	require.ErrorContains(t, err, `the root "ARK" is there with no intermediate`, "a certificate that is there twice counts once")
+	_, err = parseAMDChains(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("junk")}))
 	require.ErrorContains(t, err, "parse chain cert")
 
 	require.ErrorContains(t, realVerifyAMDChain([]byte{1}, certPEM(ask, ark)), "parse VCEK")
-	require.ErrorContains(t, realVerifyAMDChain(vcek, certPEM(ark)), "expected 2 certs")
+	require.ErrorContains(t, realVerifyAMDChain(vcek, certPEM(ark)), `the root "ARK" is there with no intermediate`)
+	require.ErrorContains(t, realVerifyAMDChain(vcek, amdChains(t, "Milan", "Genoa")), "2 chains where a VCEK is held to one")
 	otherKey, otherASK := issuedP384(t, "ASK", ark, arkKey)
 	require.ErrorContains(t, realVerifyAMDChain(vcek, certPEM(otherASK, ark)), "VCEK not signed by ASK")
 	_, otherARK := selfSignedP384(t, "ARK", nil)
@@ -833,14 +838,13 @@ func TestAMDChainAndReportSignatureRefusals(t *testing.T) {
 	require.ErrorContains(t, realVerifySEVReportSignature(report, vcek), "signature verification failed")
 }
 
+// AMD's service is asked for a chip's certificate as its interface says (57230,
+// tables 4 and 13): under the chip's product, by its identity and by the parts
+// of the TCB that product has.
 func TestAMDKDSClientAgainstALocalServer(t *testing.T) {
-	var chipID [64]byte
-	for i := range chipID {
-		chipID[i] = byte(i)
-	}
-	var paths []string
+	var asked string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		paths = append(paths, r.URL.String())
+		asked = r.URL.String()
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/cert_chain"):
 			_, _ = w.Write([]byte("chain"))
@@ -851,24 +855,34 @@ func TestAMDKDSClientAgainstALocalServer(t *testing.T) {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	tcb := uint64(0x0B000000000000C0) | 2<<8 | 3<<48
-	body, err := realAMDKDSGetVCEK(srv.URL, chipID, tcb)
-	require.NoError(t, err)
-	require.Equal(t, []byte("vcek"), body)
-	body, err = realAMDKDSGetVCEKFor(srv.URL, "Genoa", chipID, tcb)
-	require.NoError(t, err)
-	require.Equal(t, []byte("vcek"), body)
-	body, err = realAMDKDSGetCertChain(srv.URL)
+	report := &sevSNPReport{ReportedTCB: 0x0807060504030201} // its first byte is 1, its last 8
+	for i := range report.ChipID {
+		report.ChipID[i] = byte(i)
+	}
+	whole := hex.EncodeToString(report.ChipID[:])
+	for _, tc := range []struct {
+		chip       string
+		fam, model byte
+		want       string
+	}{
+		{"Milan", 0x19, 0x01, "/vcek/v1/Milan/" + whole + "?blSPL=1&snpSPL=7&teeSPL=2&ucodeSPL=8"},
+		{"Genoa", 0x19, 0x11, "/vcek/v1/Genoa/" + whole + "?blSPL=1&snpSPL=7&teeSPL=2&ucodeSPL=8"},
+		{"Siena", 0x19, 0xA0, "/vcek/v1/Genoa/" + whole + "?blSPL=1&snpSPL=7&teeSPL=2&ucodeSPL=8"},
+		{"Turin", 0x1A, 0x02, "/vcek/v1/Turin/0001020304050607?blSPL=2&fmcSPL=1&snpSPL=4&teeSPL=3&ucodeSPL=8"},
+		{"Turin Dense", 0x1A, 0x10, "/vcek/v1/Turin/0001020304050607?blSPL=2&fmcSPL=1&snpSPL=4&teeSPL=3&ucodeSPL=8"},
+	} {
+		report.Raw = make([]byte, sevReportLen)
+		binary.LittleEndian.PutUint32(report.Raw[0:], 3)
+		report.Raw[sevOffCPUIDFam], report.Raw[sevOffCPUIDFam+1] = tc.fam, tc.model
+		body, err := realAMDKDSGetVCEKFor(srv.URL, report)
+		require.NoError(t, err, tc.chip)
+		require.Equal(t, []byte("vcek"), body, tc.chip)
+		require.Equal(t, tc.want, asked, tc.chip)
+	}
+	body, err := realAMDKDSGetCertChainFor(srv.URL, "Milan")
 	require.NoError(t, err)
 	require.Equal(t, []byte("chain"), body)
-	require.Len(t, paths, 3)
-	require.Contains(t, paths[0], "/vcek/v1/Milan/000102")
-	require.Contains(t, paths[0], "blSPL=192")
-	require.Contains(t, paths[0], "teeSPL=2")
-	require.Contains(t, paths[0], "snpSPL=3")
-	require.Contains(t, paths[0], "ucodeSPL=11")
-	require.Contains(t, paths[1], "/vcek/v1/Genoa/")
-	require.Equal(t, "/vcek/v1/Milan/cert_chain", paths[2])
+	require.Equal(t, "/vcek/v1/Milan/cert_chain", asked)
 	_, err = httpGet(srv.URL + "/nothing")
 	require.ErrorContains(t, err, "HTTP 404")
 }
@@ -1139,21 +1153,24 @@ func TestTDXHelpers(t *testing.T) {
 
 	var cache pcsCache
 	_, ok := cache.load("x")
-	require.False(t, ok, "no directory, no cache")
-	cache.store("x", pcsDocument{})
-	cache = pcsCache{dir: t.TempDir()}
-	_, ok = cache.load("x")
 	require.False(t, ok)
-	require.NoError(t, os.WriteFile(filepath.Join(cache.dir, "x.json"), []byte("{}"), 0o600))
-	_, ok = cache.load("x")
+	cache.store("x", pcsDocument{Body: []byte("{}")})
+	d, ok := cache.load("x")
+	require.True(t, ok, "with no directory a document is kept in memory")
+	require.Equal(t, []byte("{}"), d.Body)
+	dir := t.TempDir()
+	_, ok = (&pcsCache{dir: dir}).load("x")
+	require.False(t, ok)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "x.json"), []byte("{}"), 0o600))
+	_, ok = (&pcsCache{dir: dir}).load("x")
 	require.False(t, ok, "a body without its issuer chain is not a document")
-	cache.store("y", pcsDocument{Body: []byte("{}"), IssuerChain: []byte("pem")})
-	d, ok := cache.load("y")
-	require.True(t, ok)
+	(&pcsCache{dir: dir}).store("y", pcsDocument{Body: []byte("{}"), IssuerChain: []byte("pem")})
+	d, ok = (&pcsCache{dir: dir}).load("y")
+	require.True(t, ok, "the next run finds it on disk")
 	require.Equal(t, []byte("pem"), d.IssuerChain)
 	file := filepath.Join(t.TempDir(), "file")
 	require.NoError(t, os.WriteFile(file, []byte("x"), 0o600))
-	pcsCache{dir: filepath.Join(file, "under")}.store("z", pcsDocument{Body: []byte("{}")})
+	(&pcsCache{dir: filepath.Join(file, "under")}).store("z", pcsDocument{Body: []byte("{}")})
 
 	require.False(t, documentCurrent([]byte("not json"), time.Now()))
 }

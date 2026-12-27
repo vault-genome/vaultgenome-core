@@ -9,6 +9,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -118,6 +120,42 @@ func TestKeeper_AStandbyThatIsBehindLosesNothing(t *testing.T) {
 			t.Fatalf("custodian %d destroyed %+v with the standby whole", i+1, d)
 		}
 	}
+}
+
+// Why no key is destroyed is said once for as long as it stands, and three times
+// and then once a minute when it reads otherwise at every pass: it says how old a
+// server's statement is. Once nothing stood in the way it is said anew.
+func TestKeeper_SaysWhyNoKeyIsDestroyedOnce(t *testing.T) {
+	clock := shared_time.NewFakeClock(time.Date(2026, time.December, 25, 13, 0, 0, 0, time.UTC))
+	var log bytes.Buffer
+	k := &Keeper{cfg: KeeperConfig{Clock: clock}, log: slog.New(slog.NewTextHandler(&log, nil))}
+	lines := func(want int, what string) {
+		t.Helper()
+		if n := strings.Count(log.String(), "no key is destroyed yet"); n != want {
+			t.Fatalf("%s: %d lines, want %d:\n%s", what, n, want, log.String())
+		}
+	}
+	for i := 0; i < 90; i++ {
+		reason := fmt.Sprintf("its statement was asked for %ds ago", i)
+		k.wait(reason)
+		if k.waiting != reason {
+			t.Fatalf("the keeper waits because %q, want %q", k.waiting, reason)
+		}
+		clock.Step(time.Second)
+	}
+	lines(4, "a reason that reads otherwise at every pass, for a minute and a half")
+	clock.Step(time.Hour)
+	for i := 0; i < 90; i++ {
+		k.wait("the standby is not reachable")
+		clock.Step(time.Second)
+	}
+	lines(5, "a reason that stands")
+	k.waitsNoMore()
+	if k.waiting != "" {
+		t.Fatalf("nothing stands in the way, and the keeper waits because %q", k.waiting)
+	}
+	k.wait("the standby is not reachable")
+	lines(6, "the same reason, once nothing stood in the way")
 }
 
 // What is not the standby's word destroys nothing: a standby that does not
@@ -273,8 +311,8 @@ func TestKeeper_NothingIsDestroyedUnderTheOperatorsStop(t *testing.T) {
 
 	// A stop list that cannot be read: nothing that cannot be undone.
 	stop := k.cfg.Stop
-	k.cfg.Stop = func(tee.Provider, []byte) (bool, string, error) {
-		return false, "", errors.New("the list does not verify")
+	k.cfg.Stop = func() (revocation.List, error) {
+		return revocation.List{}, errors.New("the list does not verify")
 	}
 	k.nextAsk = time.Time{}
 	wantErr(t, "a stop list that cannot be read", k.Tend(context.Background()), "the operator's stop list: the list does not verify")

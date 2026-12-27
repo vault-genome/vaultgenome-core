@@ -18,7 +18,6 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
-	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 )
 
 // recordedV1 is a list that removes no custodian, as the code before
@@ -212,10 +211,4 @@ func TestDigest_IsOfTheSignedList(t *testing.T) {
 	unsigned := l
 	unsigned.Signature = nil
 	require.NotEqual(t, l.Digest(), unsigned.Digest(), "the signature is of the digest")
-}
-
-// A removal names a machine as the statements of the custodians name it.
-func TestRemoval_ASigningKeyIDIsBoundAsAStatementBoundsIt(t *testing.T) {
-	t.Parallel()
-	require.Equal(t, statement.MaxMachineID, maxKeyID)
 }

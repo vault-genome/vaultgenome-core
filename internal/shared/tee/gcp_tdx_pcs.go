@@ -19,9 +19,10 @@ package tee
 // whose chain the service returns in a response header; the signature is
 // ECDSA-P256 over the exact bytes of the inner object as served. The
 // verifier checks that signature under the chain, chained to the pinned
-// Intel root, before it reads a byte of the document. A cache directory
-// keeps the documents between runs (PCS rate-limits); a cached document
-// is re-fetched once past its nextUpdate, and is checked like a fresh one.
+// Intel root, before it reads a byte of the document. It keeps the documents
+// in memory, and in a cache directory between runs (PCS rate-limits); a
+// cached document is re-fetched once past its nextUpdate, and is checked
+// like a fresh one.
 
 import (
 	"bytes"
@@ -35,6 +36,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -119,12 +121,21 @@ func realPCSGet(u string) (pcsDocument, error) {
 	return pcsDocument{Body: body, IssuerChain: []byte(decoded)}, nil
 }
 
-// pcsCache keeps documents on disk: <name>.json and <name>.issuer-chain.pem.
-type pcsCache struct{ dir string }
+// pcsCache keeps documents in memory, and on disk where a directory is
+// configured: <name>.json and <name>.issuer-chain.pem.
+type pcsCache struct {
+	dir string
 
-func (c pcsCache) load(name string) (pcsDocument, bool) {
-	if c.dir == "" {
-		return pcsDocument{}, false
+	mu   sync.Mutex
+	held map[string]pcsDocument
+}
+
+func (c *pcsCache) load(name string) (pcsDocument, bool) {
+	c.mu.Lock()
+	d, ok := c.held[name]
+	c.mu.Unlock()
+	if ok || c.dir == "" {
+		return d, ok
 	}
 	body, err := os.ReadFile(filepath.Join(c.dir, name+".json"))
 	if err != nil {
@@ -137,7 +148,13 @@ func (c pcsCache) load(name string) (pcsDocument, bool) {
 	return pcsDocument{Body: body, IssuerChain: chain}, true
 }
 
-func (c pcsCache) store(name string, d pcsDocument) {
+func (c *pcsCache) store(name string, d pcsDocument) {
+	c.mu.Lock()
+	if c.held == nil {
+		c.held = map[string]pcsDocument{}
+	}
+	c.held[name] = d
+	c.mu.Unlock()
 	if c.dir == "" {
 		return
 	}
@@ -270,7 +287,7 @@ type qeIdentity struct {
 // pcsClient fetches and verifies PCS documents through the cache.
 type pcsClient struct {
 	baseURL      string
-	cache        pcsCache
+	cache        *pcsCache
 	rootOverride []byte
 	now          func() time.Time
 }

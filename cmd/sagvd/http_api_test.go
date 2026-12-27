@@ -20,6 +20,7 @@ import (
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/intake"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/orchestration"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // --- test fixtures --------------------------------------------------------
@@ -365,7 +366,7 @@ func TestHTTPAPI_PostJobs_IsOnTheRecordFirst(t *testing.T) {
 	if err := json.Unmarshal(body, &out); err != nil {
 		t.Fatalf("decode: %v (%s)", err, body)
 	}
-	events := fx.audit.chain.Events()
+	events := audittest.Events(t, fx.audit.chain)
 	if len(events) != 1 || events[0].Kind != "REQUEST_RECEIVED" || string(events[0].RequestID) != out.RequestID {
 		t.Fatalf("audit log after one job: %+v", events)
 	}

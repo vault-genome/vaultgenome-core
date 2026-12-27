@@ -1,0 +1,460 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vault Genome</title>
+<style>
+:root{--paper:#fbfbfd;--ink:#1d1d1f;--graphite:#6e6e73;--soft:rgba(0,0,0,.05);--warn:#b25f00;
+--night:#000;--snow:#f5f5f7;--fog:#a1a1a6;--dim:#7c7c82;--link:#0071e3;--light:#2997ff;--ok:#30d158;--amber:#ffb340;--alert:#e0342a;
+--font:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI Variable Display","Segoe UI",system-ui,"Helvetica Neue",Helvetica,Arial,sans-serif;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--paper:#1c1c1e;--ink:#f5f5f7;--graphite:#a1a1a6;--soft:rgba(255,255,255,.08);--warn:#ffb340;--link:#0a84ff;--alert:#ff453a;color-scheme:dark}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{background:var(--paper);color:var(--ink);font:400 15px/1.4 var(--font);letter-spacing:-.012em;-webkit-font-smoothing:antialiased;overflow:hidden;cursor:default;-webkit-user-select:none;user-select:none}
+button{font:inherit;letter-spacing:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer}
+:focus-visible{outline:2px solid var(--light);outline-offset:4px;border-radius:14px}
+.win{height:100%;display:grid;grid-template-rows:52px auto minmax(0,1fr) auto}
+.bar{display:flex;align-items:center;justify-content:flex-end;gap:18px;padding:0 24px;color:var(--graphite);font-size:13px}
+.bar span{display:flex;align-items:center;gap:6px}
+.bar svg{width:13px;height:13px;stroke:var(--ok);fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+.warn{color:var(--warn)!important}
+.head{text-align:center;padding:clamp(0px,2.2vh,22px) 24px clamp(20px,4.2vh,38px)}
+h1{margin:0 0 -.16em;padding:0 .06em .16em;min-height:1.2em;font-weight:600;font-size:clamp(52px,12.4vh,104px);line-height:1.04;letter-spacing:-.045em;text-wrap:balance}
+h1.lit{background:linear-gradient(100deg,var(--ink) 0 40%,#3b6cff 48%,#8a5cff 53%,var(--ink) 61% 100%);background-size:320% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:sheen 1.8s ease-out both}
+@keyframes sheen{from{background-position:100% 0}to{background-position:0 0}}
+.head p{margin:8px auto 0;max-width:44em;min-height:1.4em;font-size:clamp(17px,2.6vh,22px);color:var(--graphite);font-variant-numeric:tabular-nums;text-wrap:balance}
+.stage{position:relative;margin:0 24px;border-radius:28px;background:var(--night);color:var(--snow);display:grid;grid-template-rows:minmax(0,1fr) auto;overflow:hidden}
+.row{--s:132px;align-self:center;justify-self:center;display:flex;flex-wrap:wrap;justify-content:center;gap:28px clamp(16px,3.6vw,46px);padding:44px 28px 22px;z-index:1}
+.srv{width:var(--s);align-self:flex-start;text-align:center;transition:opacity .5s}
+.slab{position:relative;display:block;width:var(--s);height:var(--s);transition:transform .7s cubic-bezier(.3,1.3,.5,1)}
+.body{position:absolute;inset:0;border-radius:27%;background:radial-gradient(circle at 30% 16%,#313137 0,#19191c 46%,#0c0c0e 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,.09),inset 0 0 0 1px rgba(255,255,255,.05);transition:box-shadow .8s}
+.core{position:absolute;inset:17%;border-radius:30%;opacity:0;background:radial-gradient(circle,#4aaaff,rgba(41,151,255,.72) 45%,rgba(41,151,255,.16) 100%);filter:blur(calc(var(--s)*.07));transition:opacity .9s}
+.ring{position:absolute;inset:-7px;width:calc(100% + 14px);height:calc(100% + 14px);fill:none;stroke-width:2.6;stroke-linecap:round;overflow:visible}
+.ring path{stroke:var(--ok);stroke-dasharray:0 100;transition:stroke-dasharray .8s ease,stroke .5s,opacity .5s}
+.face{position:absolute;inset:0;display:grid;place-items:center;font-weight:600;font-size:calc(var(--s)*.27);letter-spacing:-.03em;font-variant-numeric:tabular-nums;transition:color .5s,opacity .5s}
+.face.word{font-size:calc(var(--s)*.125);letter-spacing:.08em}
+.name{display:block;margin-top:18px;font-weight:600;font-size:15px}
+.place,.note{display:block;font-size:13px;color:var(--fog)}
+.place{white-space:pre-line}
+.note{min-height:18px;margin:3px -14px 0;white-space:nowrap;color:var(--amber);font-variant-numeric:tabular-nums}
+.srv.off .face{color:var(--dim)}
+.srv.off .name{color:var(--fog)}
+.srv.off .place{color:var(--dim)}
+.srv.next .note{color:var(--light)}
+.srv.live .slab{transform:scale(1.09)}
+.srv.live .core{opacity:1;animation:breathe 4.5s ease-in-out infinite}
+.srv.live .face{text-shadow:0 0 18px rgba(41,151,255,.6)}
+.srv.live .body{box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 0 90px -6px rgba(41,151,255,.62)}
+.srv.live .note,.srv.sealed .note{color:var(--fog)}
+.srv.sealed .core{opacity:.26}
+.srv.quiet .face,.srv.quiet .ring{opacity:0}
+.srv.count .ring path{stroke:var(--amber);transition:stroke-dasharray 1s linear}
+.srv.count .face{color:var(--amber)}
+.srv.alarm .face,.srv.alarm .note{color:var(--alert)}
+.srv[aria-pressed=true] .body{box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.6)}
+.row.dense .place,.row.dense .note,.row.tiny .name{display:none}
+.row.dense{gap:18px 16px}
+.row.tiny{gap:14px;max-width:1040px}
+.row.dense .name{margin-top:12px;font-size:12px}
+.row.dense .srv.next .name,.row.tiny .srv.next .face{color:var(--light)}
+.row.tiny .ring{inset:-4px;width:calc(100% + 8px);height:calc(100% + 8px);stroke-width:5}
+.row.tiny .face.word{font-size:9px;letter-spacing:.02em}
+@keyframes breathe{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.7;transform:scale(.95)}}
+.trace{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.rail{fill:none;stroke:rgba(255,255,255,.13);stroke-width:1.5;stroke-dasharray:2 7;stroke-linecap:round}
+.run{fill:none;stroke:url(#g);stroke-width:2.5;stroke-linecap:round}
+.spark{position:absolute;left:0;top:0;width:26px;height:26px;margin:-13px;border-radius:50%;pointer-events:none;opacity:0;z-index:2;background:radial-gradient(circle,#fff 0 12%,#6cc0ff 26%,rgba(41,151,255,.55) 46%,transparent 72%);transition:opacity .4s}
+.more{display:grid;grid-template-rows:0fr;transition:grid-template-rows .45s cubic-bezier(.3,.9,.3,1);z-index:1}
+.more.open{grid-template-rows:1fr}
+.more>div{overflow:hidden;min-height:0}
+.cols{display:flex;justify-content:center;flex-wrap:wrap;gap:14px clamp(26px,5vw,64px);margin:0 28px;padding:20px 0 26px;border-top:1px solid rgba(255,255,255,.12)}
+.col{min-width:92px;text-align:center;font-variant-numeric:tabular-nums}
+.col b{display:block;font-weight:600;font-size:21px;letter-spacing:-.02em}
+.col span{display:block;font-size:13px;color:var(--fog);white-space:pre-line}
+.col.wait b,.col.wait span{color:#5b5b61}
+.col.now b{color:var(--light)}
+.col.bad b{color:var(--amber)}
+.drop{align-self:center;justify-self:center;text-align:center;z-index:1}
+.drop .slab{--s:148px;width:var(--s);height:var(--s);margin:0 auto}
+.drop .face{font-weight:300;color:var(--fog)}
+.drop .name{font-size:17px}
+.drop.over .core{opacity:1}
+.drop.over .slab{transform:scale(1.09)}
+.foot{display:flex;align-items:center;gap:34px;padding:20px 28px 24px;min-height:88px}
+.fact{display:flex;align-items:center;gap:10px;color:var(--graphite);border-radius:10px;font-variant-numeric:tabular-nums}
+.fact b{color:var(--ink);font-weight:600}
+.fact:hover,.fact[aria-pressed=true]{color:var(--ink)}
+.dots{display:flex;gap:5px}
+.dots i{width:9px;height:9px;border-radius:50%;background:var(--ok)}
+.dots i.bad{background:var(--amber)}
+.act{margin-left:auto;display:flex;gap:10px}
+.pill{border-radius:980px;padding:11px 24px;font-size:17px;font-weight:500;color:#fff;background:var(--link);white-space:nowrap;transition:filter .2s,background .2s}
+.pill:hover{filter:brightness(1.08)}
+.pill.danger{background:var(--alert)}
+.pill.plain{background:var(--soft);color:var(--ink)}
+.pill:disabled{background:var(--soft);color:var(--graphite);cursor:default;filter:none}
+@media (max-width:860px){.row{--s:104px;gap:22px 20px}.stage{margin:0 14px}}
+@media (max-width:620px){
+body{overflow:auto}
+.win{height:auto;min-height:100%}
+.row{--s:82px;padding:34px 12px 14px}
+.foot{flex-wrap:wrap;gap:14px 24px;padding:18px 20px 26px}
+.act{margin:0;width:100%}
+.act .pill{flex:1}
+.name{margin-top:14px}
+.trace,.spark{display:none}
+h1{font-size:60px}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="win">
+  <div class="bar"><span class="warn" id="ends" hidden></span><span id="checked" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8.6 6.2 12.2 13.5 4.4"/></svg>Verified on this computer</span></div>
+  <div class="head"><h1 id="state" role="status"></h1><p id="where"></p></div>
+  <section class="stage" id="stage" aria-label="Servers">
+    <svg class="trace" id="trace" aria-hidden="true"><defs><linearGradient id="g" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#2997ff" stop-opacity="0"/><stop offset="1" stop-color="#6cc0ff"/></linearGradient></defs><path class="rail" id="rail"/><path class="run" id="run"/></svg>
+    <div class="spark" id="spark"></div>
+    <div class="row" id="row"></div>
+    <button class="drop" id="drop" hidden><span class="slab"><span class="body"></span><span class="core"></span><span class="face">+</span></span><span class="name">Choose the file or drop it here</span></button>
+    <div class="more" id="more"><div><div class="cols" id="cols"></div></div></div>
+  </section>
+  <div class="foot">
+    <button class="fact" id="f-cust" aria-pressed="false"><span class="dots" id="dots"></span><span><b id="n-cust"></b> custodians</span></button>
+    <button class="fact" id="f-move" aria-pressed="false"><span><b id="t-move"></b> last move</span></button>
+    <div class="act" id="act"></div>
+  </div>
+</div>
+<input type="file" id="file" accept=".vgpass,application/json" hidden>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+
+// The token comes in the address's fragment, which never leaves the browser,
+// and stays for this tab only.
+let token="";
+try{token=sessionStorage.getItem("vg-token")||""}catch{}
+const given=/^#t=([0-9A-Za-z_-]+)$/.exec(location.hash);
+if(given){token=given[1];try{sessionStorage.setItem("vg-token",token);history.replaceState(null,"",location.pathname)}catch{}}
+
+async function api(path,body){
+  const r=await fetch(path,{method:body===undefined?"GET":"POST",headers:{"X-VG-Token":token},body,signal:AbortSignal.timeout(20000)});
+  if(r.status===403)throw Object.assign(new Error("This page is out of date. Open Vault Genome again."),{away:true});
+  const answer=await r.json();
+  if(!r.ok)throw new Error(answer.error);
+  return answer;
+}
+
+// ---- what the program on this computer has verified of the fleet, asked for once a second while the page is open ----
+let view=null,got=0,opened=Date.now(),timer=0;
+// why it does not answer: said when it has not for three seconds, and at once where it turns this page away
+let lost="",away=false;
+function take(answer){view=answer;got=Date.now();lost=""}
+async function ask(){
+  clearTimeout(timer);
+  try{take(await api("/api/fleet"))}catch(e){away=e.away;lost=e instanceof TypeError||e.name==="TimeoutError"?"Open Vault Genome again":e.message}
+  draw();
+  timer=setTimeout(ask,view&&view.state==="asking"?150:1000);
+}
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)ask()});
+// a length of time that ran on, or ran out, since that answer
+const past=()=>Math.max(0,(Date.now()-got)/1000);
+
+// ---- words ----
+const day=t=>new Date(t*1000).toLocaleDateString("en-GB",{day:"numeric",month:"short"});
+const today=t=>new Date(t*1000).toDateString()===new Date().toDateString();
+const time=(t,digits)=>new Date(t*1000).toTimeString().slice(0,digits);
+const hm=t=>today(t)?time(t,5):day(t);
+const hms=t=>today(t)?time(t,8):day(t)+" "+time(t,5);
+const clock=s=>Math.floor(s/60)+":"+String(Math.floor(s%60)).padStart(2,"0");
+const span=s=>s<60?Math.round(s)+" s":s<3600?Math.floor(s/60)+" min":s<86400?Math.floor(s/3600)+" h":Math.floor(s/86400)+" d";
+const full=s=>s<60?Math.round(s)+" s":s<3600?Math.floor(s/60)+" min "+Math.floor(s%60)+" s":Math.floor(s/3600)+" h "+Math.floor(s%3600/60)+" min";
+const WORD={asking:"Connecting",unreached:"No connection",split:"No agreement",other_policy:"Rules changed",closed:"No access",waiting:"Not started",
+  running:"Running",silent:"No answer",moving:"Moving",stopping:"Stopping",stopped:"Stopped",resuming:"Resuming",revoked:"Stopped",alarm:"Alarm",off:"Switched off"};
+
+const nobody="No server is ready to take over";
+
+// what is left of the wait, for the clock on the screen
+const waits=v=>Math.max(0,v.wait-past()),toGo=v=>clock(Math.ceil(waits(v)));
+
+// the line under the state, and whether it is a warning
+function line(v,went){
+  const p=v.servers.find(s=>s.n===v.primary),[answer,placed]=answering(v);
+  const at=p&&`Server ${p.n} · `,have=placed.filter(c=>c.stop).length;
+  // where the custodians show no picture of the fleet, what became of a stop comes first
+  if(!p&&v.stop_all&&v.state!=="asking")return[`Stop signed · ${have} of ${placed.length} custodians have it`,placed.length-have>=v.needed];
+  switch(v.state){
+  case"asking":return["Asking the custodians"];
+  case"unreached":return[`${answer} of ${placed.length} custodians answer · ${v.needed} needed`,1];
+  case"split":return["The custodians name different servers",1];
+  case"other_policy":{const n=Math.max(...v.custodians.map(c=>c.policy||0));
+    return[n>v.policy?`The custodians go by policy ${n}, your pass by ${v.policy} · Open the new pass`:`Your pass has policy ${v.policy}, the custodians still go by ${n}`,1]}
+  case"closed":return["The custodians do not know you · Ask your IT department for a new pass",1];
+  case"waiting":return[`${at}${p.place}`];
+  case"running":return v.next?[at+p.place]:[at+nobody,1];
+  case"stopped":return[at+p.place];
+  case"revoked":return[`${at}Withdrawn by the operator`,1];
+  case"alarm":if(!v.next||!v.bound)return[`${at}An intrusion was reported${v.next?"":" · "+nobody}`,1];
+  case"silent":case"off":if(!v.next&&v.limit)return[at+nobody,1];
+    if(v.bound)return[`${at}Moves in ${toGo(v)} · The key given before the stop must expire first`];break;
+  case"moving":return[v.target?`Server ${p.n} → Server ${v.target} · ${clock(went)}`:at+clock(went)];
+  }
+  return[at+clock(went)];
+}
+// the custodians in their places, and how many of them answer: by the policy they go by, where that is not the pass's
+function answering(v){
+  const placed=v.custodians.filter(c=>c.n),changed=v.state==="other_policy";
+  return[placed.filter(c=>c.state==="answers"||c.state==="locked"||changed&&c.state==="other_policy").length,placed];
+}
+
+// why a server is not ready, in a few words
+function why(s){
+  switch(s.failed){
+  case"copy":return s.lag?`Copy ${span(s.lag)} behind`:"No copy yet";
+  case"statement":return s.quiet?`Silent ${span(s.quiet)}`:"No answer";
+  case"resources":return"Not enough room";
+  case"place":return"Beside the live one";
+  case"compromised":return"Intrusion reported";
+  case"stop":return"Withdrawn";
+  case"move":return"Did not take over";
+  }
+  return"";
+}
+
+// ---- the screen: it draws the answer, and holds nothing of its own but what a person opened ----
+let open=null,sure=false,busy=false,problem="",until=0,was="";
+const tiles=new Map();
+const put=(e,text)=>{if(e.textContent!==text)e.textContent=text};
+const css=(e,name)=>{if(e.className!==name)e.className=name};
+function make(tag,name,...inside){const e=document.createElement(tag);if(name)e.className=name;e.append(...inside);return e}
+
+const RING="M70 2H102A36 36 0 0 1 138 38V102A36 36 0 0 1 102 138H38A36 36 0 0 1 2 102V38A36 36 0 0 1 38 2Z";
+function tile(n){
+  let e=tiles.get(n);
+  if(e)return e;
+  e=make("button","srv");
+  e.innerHTML=`<span class="slab"><span class="body"></span><span class="core"></span><svg class="ring" viewBox="0 0 140 140" aria-hidden="true"><path d="${RING}" pathLength="100"/></svg><span class="face"></span></span><span class="name"></span><span class="place"></span><span class="note"></span>`;
+  e.onclick=()=>toggle("s"+n);
+  $("row").append(e);tiles.set(n,e);
+  return e;
+}
+function toggle(what){open=open===what?null:what;draw()}
+
+function headline(word,text,warn){
+  const h=$("state");
+  if(was!==word){
+    h.classList.remove("lit");
+    if(word==="Running"&&was){void h.offsetWidth;h.classList.add("lit")}
+    was=word;sure=false;
+    document.title=word+" · Vault Genome";
+  }
+  put(h,word);
+  if(problem&&Date.now()<until)[text,warn]=[problem,1];
+  put($("where"),text);
+  css($("where"),warn?"warn":"");
+}
+
+function draw(){
+  if(lost&&(away||Date.now()-Math.max(got,opened)>3000))return none("Closed",lost);
+  if(!view||view.state==="asking"&&Date.now()-opened<700)return;
+  if(!view.pass)return none("Open your pass","The file your IT department sent. Its name ends in .vgpass");
+  $("drop").hidden=true;
+  const v=view,went=v.elapsed+past();
+  $("row").hidden=$("f-cust").hidden=false;
+  $("checked").hidden=!v.primary;
+  headline(WORD[v.state],...line(v,went));
+  const left=v.policy_ends-Date.now()/1000;
+  $("ends").hidden=left>14*86400;
+  put($("ends"),left>0?`Policy ends ${day(v.policy_ends)}`:"The policy has ended");
+  servers(v,went);
+  columns(v);
+  foot(v);
+  way(v);
+}
+
+// none is the screen with no fleet on it: the first one, and the one left when the program has gone.
+function none(word,text){
+  headline(word,text);
+  $("drop").hidden=word==="Closed";
+  for(const id of["row","f-cust","f-move","checked","ends"])$(id).hidden=true;
+  $("more").classList.remove("open");
+  act();way(null);
+}
+
+// a machine's place in words: with its cloud under it, where they stand in more than one
+function where(machines){
+  const clouds=new Set(machines.map(m=>m.cloud||"")).size>1;
+  return m=>clouds&&m.cloud?`${m.place}\n${m.cloud}`:m.place;
+}
+
+function servers(v,went){
+  const N=v.servers.length,row=$("row"),size=N>60?"38px":N>24?"54px":N>12?"72px":N>6?"96px":"";
+  if(size)row.style.setProperty("--s",size);else row.style.removeProperty("--s");
+  row.classList.toggle("dense",N>12);row.classList.toggle("tiny",N>24);
+  const held=["stopped","stopping","resuming","revoked"].includes(v.state),known=v.primary>0;
+  const named=where(v.servers);
+  for(const s of v.servers){
+    const e=tile(s.n),ring=e.querySelector("path"),wait=waits(v);
+    let name="srv",face=String(s.score),arc=s.score,note="";
+    if(!known)name+=" quiet off";
+    else if(s.n===v.primary){
+      arc=0;
+      switch(v.state){
+      case"running":name+=" live";face="LIVE";note=v.since?"since "+hm(v.since):"";break;
+      case"stopping":name+=" live";face="LIVE";break;
+      case"silent":case"off":
+        name+=" count";note=(v.state==="off"?"Off ":"Silent ")+clock(went);
+        if(v.limit){face=v.bound?toGo(v):String(Math.ceil(wait));arc=100*wait/v.limit}else face="OFF";
+        break;
+      case"alarm":name+=" alarm";face="ALARM";break;
+      case"moving":name+=" off";face="0";note=v.move&&v.move.trigger==="compromise-report"?"Intrusion reported":"Silent "+clock(went);break;
+      case"waiting":name+=" off";face="–";break;
+      default:name+=" sealed";face="SEALED";
+      }
+    }
+    else if(held)name+=" quiet off";
+    else if(s.n===v.target)name+=" next";
+    else if(!s.score){name+=" off";note=why(s)}
+    else if(s.n===v.next){name+=" next";note="Next"}
+    css(e,name);
+    const told=name.includes("quiet")?"":", "+(face==="LIVE"?"running the model":face),next=note==="Next";
+    // a tile with no room for its server's name has the server's number in place of the score
+    if(N>24&&s.n!==v.primary)face=next?"NEXT":String(s.n);
+    const f=e.querySelector(".face");
+    put(f,face);css(f,/[A-Z]/.test(face)?"face word":"face");
+    ring.style.strokeDasharray=`${arc} 100`;ring.style.opacity=arc?1:0;
+    put(e.querySelector(".name"),N>12&&next?s.n+" · Next":"Server "+s.n);
+    put(e.querySelector(".place"),named(s));
+    put(e.querySelector(".note"),note);
+    e.setAttribute("aria-pressed",open==="s"+s.n);
+    e.setAttribute("aria-label",`Server ${s.n}, ${s.place}${told}${note?", "+note:""}`);
+  }
+}
+
+// what a person opened, in columns; and in a move, its steps by themselves
+const steps=m=>[[m.trigger==="compromise-report"?"Intrusion reported":m.trigger==="stopped-overdue"?"Switched off":"No answer",m.said],["Chosen",m.chosen],["Key",m.released],["Answers checked",m.restored],["Running",m.running]];
+function columns(v){
+  let cols=[];
+  const s=open&&open[0]==="s"&&v.servers.find(x=>"s"+x.n===open);
+  if(open==="cust"){const named=where(v.custodians);cols=v.custodians.map(c=>custodian(c,v,named(c)))}
+  else if(open==="move"&&v.state!=="moving"&&v.last)cols=steps(v.last).map(([what,at])=>[at?hms(at):"–",what]);
+  else if(v.move&&(!open||open==="move")){
+    let now="now";
+    cols=steps(v.move).map(([what,at])=>{if(at)return[hms(at),what];const c=[now?"…":"–",what,now||"wait"];now="";return c});
+  }
+  else if(s&&s.n===v.primary)cols=v.last&&v.last.to===s.n
+    ?[[hms(v.last.running),"Running since"],["Server "+v.last.from,"Moved from"],...(took(v.last)?[[took(v.last),"Move took"]]:[])]
+    :[["First","Of the fleet"]];
+  else if(s&&s.parts)cols=[[s.parts.copy,"Copy · "+(s.lag<1?"fresh":span(s.lag)+" behind")],[s.parts.answer,`Answer · ${s.took_ms} ms`],[s.parts.headroom,"Room"],[s.parts.processor,"Processor"]].map(([n,what])=>[String(Math.round(n)),what]);
+  else if(s&&s.failed==="copy"&&s.lag)cols=[[full(s.lag),"Copy behind"],[span(v.lag_limit),"Limit"]];
+  else if(s&&s.failed==="statement"&&s.quiet)cols=[[full(s.quiet),"Silent"],[span(v.fresh_limit),"Limit"]];
+  else if(s&&s.failed)cols=[["0",why(s)]];
+  // in a large fleet a tile has no room for its server's name and place
+  if(s&&v.servers.length>12)cols.unshift(["Server "+s.n,where(v.servers)(s)]);
+  if(cols.length){
+    const drawn=JSON.stringify(cols),box=$("cols");
+    if(box.dataset.k!==drawn){box.dataset.k=drawn;box.replaceChildren(...cols.map(([a,b,c])=>make("div","col "+(c||""),make("b","",a),make("span","",b))))}
+  }
+  $("more").classList.toggle("open",cols.length>0);
+}
+const took=m=>m.said&&m.running>m.said?Math.round(m.running-m.said)+" s":"";
+
+function custodian(c,v,place){
+  const bad={asking:"…",silent:"Silent",busy:"Busy",other_policy:"Policy "+c.policy,closed:"No access",unproven:"Not genuine",locked:"Locked",replaced:"Replaced"}[c.state];
+  let word="Ready",mark="";
+  if(v.stop_all&&c.stop)word="Stopped";
+  else if(bad){word=bad;mark=c.state==="asking"||c.state==="replaced"?"wait":"bad"}
+  else if(v.stop_all)[word,mark]=["Not yet","now"];
+  else if(v.state==="moving"&&c.released){word=hms(c.released);mark="now"}
+  else if(v.state==="resuming")[word,mark]=c.stop?["Resumed",""]:["Not yet","now"];
+  return[word,`${c.n?"Custodian "+c.n:"Reserve"} · ${place}`,mark];
+}
+
+function foot(v){
+  const[answer,placed]=answering(v);
+  if($("dots").childElementCount!==placed.length)$("dots").replaceChildren(...placed.map(()=>make("i")));
+  placed.forEach((c,i)=>css($("dots").children[i],c.state==="answers"?"":"bad"));
+  put($("n-cust"),answer===placed.length?String(answer):`${answer} of ${placed.length}`);
+  $("f-cust").setAttribute("aria-pressed",open==="cust");
+  $("f-move").hidden=!v.last;
+  if(v.last)put($("t-move"),took(v.last)||hm(v.last.running));
+  $("f-move").setAttribute("aria-pressed",open==="move");
+  const does=v.state==="closed"||v.state==="other_policy"?["open"]:[];
+  if(!v.can_stop)return act(...does);
+  if(v.stop_all||v.state==="stopped")does.push(busy||v.state==="stopping"&&v.elapsed+past()<4?"wait":"resume");
+  else does.push(busy?"wait":sure?"ask":"stop");
+  act(...does);
+}
+
+// what a person can do now. Asked whether they mean it, they stand on the button that does nothing.
+const ACTS={
+  open:[["Open a pass","pill",choose]],
+  stop:[["Stop everything","pill danger",()=>surely(true)]],
+  ask:[["Cancel","pill plain",()=>surely(false)],["Stop now","pill danger",()=>press(true)]],
+  resume:[["Resume","pill",()=>press(false)]],
+  wait:[["Resume","pill",null]],
+};
+function act(...which){
+  const box=$("act"),k=which.join(" ");
+  if(box.dataset.k===k)return;
+  box.dataset.k=k;
+  box.replaceChildren(...which.flatMap(w=>ACTS[w]).map(([text,name,does])=>{const b=make("button",name,text);b.onclick=does;b.disabled=!does;return b}));
+}
+function surely(on){sure=on;draw();$("act").querySelector(on?".plain":".danger").focus({preventScroll:true})}
+function say(text){problem=text;until=Date.now()+8000}
+async function press(stop){
+  busy=true;sure=false;open=null;problem="";draw();
+  try{take(await api("/api/fleet/stop",JSON.stringify({stop})))}catch(e){say(e.message)}
+  busy=false;draw();
+}
+
+// ---- opening a pass: the button, or a file dropped anywhere on the window ----
+function choose(){$("file").value="";$("file").click()}
+// says whether it goes to another page
+async function openPass(file){
+  if(!file)return false;
+  try{location.assign((await api("/api/open",await file.text())).page);return true}catch(e){say(e.message);draw();return false}
+}
+$("file").onchange=()=>openPass($("file").files[0]);
+$("drop").onclick=choose;
+addEventListener("dragover",e=>{e.preventDefault();$("drop").classList.add("over")});
+addEventListener("dragleave",e=>{if(!e.relatedTarget)$("drop").classList.remove("over")});
+addEventListener("drop",e=>{e.preventDefault();$("drop").classList.remove("over");openPass(e.dataTransfer.files[0])});
+
+$("f-cust").onclick=()=>toggle("cust");
+$("f-move").onclick=()=>toggle("move");
+addEventListener("keydown",e=>{if(e.key==="Escape"){sure=false;open=null;draw()}});
+
+// ---- the model's way from server to server: a rail, and in a move a light on it that stands where the last proven step left it ----
+let at=0,goal=0,drawn="",gliding=false;
+function way(v){
+  const m=v&&(v.move||v.last),shown=m&&m.to&&v.primary&&v.servers.length<=12&&!["stopped","stopping","resuming","revoked"].includes(v.state);
+  let d="";
+  if(shown){
+    const box=$("stage").getBoundingClientRect();
+    const top=n=>{const r=tiles.get(n).firstChild.getBoundingClientRect();return[r.left-box.left+r.width/2,r.top-box.top-8]};
+    const a=top(m.from),b=top(m.to),lift=Math.min(64,22+Math.abs(b[0]-a[0])*.09);
+    if(Math.abs(a[1]-b[1])<40)d=`M${a[0]} ${a[1]}C${a[0]} ${a[1]-lift} ${b[0]} ${b[1]-lift} ${b[0]} ${b[1]}`;
+    $("g").setAttribute("x1",a[0]);$("g").setAttribute("x2",b[0]);$("g").setAttribute("y1",0);$("g").setAttribute("y2",0);
+  }
+  if(d!==drawn){drawn=d;$("rail").setAttribute("d",d);$("run").setAttribute("d",d)}
+  if(!d||!v.move){at=goal=0;$("run").style.opacity=0;$("spark").style.opacity=0;return}
+  goal=m.restored?.86:m.released?.5:.2;
+  $("run").style.opacity=1;
+  if(!gliding){gliding=true;requestAnimationFrame(glide)}
+}
+function glide(){
+  if(!goal){gliding=false;return}
+  at+=(goal-at)*.03;
+  const run=$("run"),length=run.getTotalLength(),p=run.getPointAtLength(length*at),spark=$("spark");
+  run.style.strokeDasharray=`${length*at} ${length}`;
+  spark.style.opacity=1;
+  spark.style.transform=`translate(${p.x}px,${p.y}px) scale(${1+.12*Math.sin(performance.now()/260)})`;
+  requestAnimationFrame(glide);
+}
+
+ask();setInterval(draw,250);addEventListener("resize",draw);
+</script>
+</body>
+</html>

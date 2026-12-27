@@ -73,7 +73,7 @@ type materials struct {
 //   - Session sealing key file: 32 bytes (AES-256 key, pre-shared with sagvd)
 //   - Peer TEE pubkey file:     32 bytes (Ed25519 public key; simulated peer only)
 //   - Peer TEE measurement:     32 bytes (simulated) or 48 bytes (SEV-SNP launch measurement)
-//   - Peer AMD cert chain:      PEM, ASK then ARK (SEV-SNP peer only)
+//   - Peer AMD cert chain:      PEM, ASK and ARK of each product line accepted (SEV-SNP peer only)
 //
 // Every file is read with strict length checking; anything else is a
 // Structural configuration error. Modes are not inspected here — operator

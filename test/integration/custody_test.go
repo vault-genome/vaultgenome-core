@@ -113,6 +113,10 @@ type custodianHost struct {
 	// site is the place a policy names it at (place=…), its own wherever
 	// the machine stands.
 	site string
+	// ca is its deployment's CA, which its word's certificate is of; and
+	// wordCAs, when it answers its word over TLS, the bundle a client holds
+	// it to (custodyRig.wordCAs).
+	ca, wordCAs string
 	// teeSeed is the file the key of its (simulated) chip comes from
 	// (tee.seed_path): what signs its chip's reports, and nothing else —
 	// the chip's measurement is of the image it runs.
@@ -125,6 +129,10 @@ type custodianHost struct {
 	// pinned as the standby it releases to: what an operator changes on a
 	// custodian's host when the next policy names the next standby.
 	configFor func(name string, standby map[string]string) string
+	// stopList is the file it reads the operator's stop list in: the rig's,
+	// which every machine reads, or one of its own; and console is then
+	// where it answers people's consoles (custodyRig.consoles).
+	stopList, console string
 }
 
 type custodyRig struct {
@@ -146,8 +154,17 @@ type custodyRig struct {
 	// redealings says that every machine keeps the re-dealings of its set.
 	reserve    []*custodianHost
 	redealings bool
-	door       string // the gate command of a standby of this rig
-	destCfg    string // the standby's configuration: what it is started with, and started again
+	// wordCAs, when the rig names it, is the bundle of every machine's CA:
+	// each machine answers its word over TLS under a certificate of its own
+	// deployment's CA and holds the others to the bundle (peer_ca), as
+	// machines that do not share one loopback do.
+	wordCAs string
+	// consoles says that every machine answers people's consoles (ADR 0046)
+	// and has the operator's stop list in a file of its own, which its
+	// console writes: a list the operator issues reaches it from there alone.
+	consoles bool
+	door     string // the gate command of a standby of this rig
+	destCfg  string // the standby's configuration: what it is started with, and started again
 	// What the standby goes on with after a restore (ADR 0041 under ADR
 	// 0042, decision 11), when the rig has it do so: its own sentinel's
 	// key and (simulated) TEE, as the policy names them, its outbox, its
@@ -300,7 +317,7 @@ func newCustodyRigWith(t *testing.T, timeout string, o custodyRigOptions) *custo
 		c := r.newCustodian(t, i, id)
 		c.site = fmt.Sprintf("site-%d", i)
 		r.custodians = append(r.custodians, c)
-		issue = append(issue, "--custodian", fmt.Sprintf("identity=%s,endpoint=http://%s,place=%s", c.identity, c.listen, c.site))
+		issue = append(issue, "--custodian", fmt.Sprintf("identity=%s,endpoint=%s,place=%s", c.identity, c.endpoint(c.listen), c.site))
 	}
 	image := vaultDescriptor
 	if o.reserveOn != "" {
@@ -314,7 +331,7 @@ func newCustodyRigWith(t *testing.T, timeout string, o custodyRigOptions) *custo
 		if image != vaultDescriptor {
 			pinned = pinnedTo(t, c, r.custodians[0])
 		}
-		issue = append(issue, "--reserve", fmt.Sprintf("identity=%s,endpoint=http://%s,place=%s", pinned, c.listen, c.site))
+		issue = append(issue, "--reserve", fmt.Sprintf("identity=%s,endpoint=%s,place=%s", pinned, c.endpoint(c.listen), c.site))
 	}
 	r.seed = filepath.Join(t.TempDir(), "sentinel.seed")
 	pub := filepath.Join(t.TempDir(), "sentinel.pem")
@@ -393,8 +410,9 @@ func (r *custodyRig) newMachine(t *testing.T, i int, kid string, standby map[str
 func (r *custodyRig) newMachineOn(t *testing.T, i int, kid string, standby map[string]string, image string) *custodianHost {
 	t.Helper()
 	x := r.x
-	c := &custodianHost{index: i, kid: kid, outbox: r.outbox}
+	c := &custodianHost{index: i, kid: kid, outbox: r.outbox, wordCAs: r.wordCAs}
 	tree := keygenSuite(t, "")
+	c.ca = filepath.Join(tree, "shared", "tls", "ca.crt")
 	c.teeSeed = filepath.Join(tree, "sagvd", "tee_seed")
 	dir := t.TempDir()
 	if r.redealings {
@@ -407,6 +425,20 @@ func (r *custodyRig) newMachineOn(t *testing.T, i int, kid string, standby map[s
 	allow := writeJSON(t, "allow.json", map[string]any{"version": "drill-policy-v1", "allowed": map[string]any{standby["tee_provider"]: []string{standby["measurement_hex"]}}})
 	c.auditLog = filepath.Join(dir, "xcc-audit.db")
 	c.keysDir, c.listen = filepath.Join(dir, "share-keys"), loopback(t)
+	c.stopList = x.stopList
+	if r.consoles {
+		first, err := os.ReadFile(x.stopList)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.console, c.stopList = loopback(t), filepath.Join(dir, "operator", "stop.json")
+		if err := os.Mkdir(filepath.Dir(c.stopList), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(c.stopList, first, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
 	// Every machine of a rig is held, when its test ends, to the rule of
 	// every key it destroyed (unnamedShares): the processes of the test are
 	// stopped by then, and the log is where it was.
@@ -427,7 +459,7 @@ func (r *custodyRig) newMachineOn(t *testing.T, i int, kid string, standby map[s
 		keys["audit_signing"].(map[string]any)["kid"] = c.kid + "-audit"
 		xc := map[string]any{
 			"enabled": true, "audit_log_path": c.auditLog,
-			"operator_stop":                   map[string]any{"kid": "operator-1", "public_key_path": x.operatorPEM, "list_path": x.stopList},
+			"operator_stop":                   map[string]any{"kid": "operator-1", "public_key_path": x.operatorPEM, "list_path": c.stopList},
 			"policy_version":                  "drill-policy-v1",
 			"insecure_simulated_destinations": true,
 			"policy_allow_list_path":          allow,
@@ -446,6 +478,14 @@ func (r *custodyRig) newMachineOn(t *testing.T, i int, kid string, standby map[s
 			custody := map[string]any{"keys_dir": c.keysDir, "listen_address": c.listen}
 			if c.redealings != "" {
 				custody["redealings_dir"] = c.redealings
+			}
+			if c.console != "" {
+				custody["console"] = map[string]any{"listen_address": c.console, "dir": filepath.Join(dir, "console")}
+			}
+			if c.wordCAs != "" {
+				custody["tls"] = map[string]any{"enabled": true, "server_cert": filepath.Join(tree, "sagvd", "tls", "server.crt"),
+					"server_key": filepath.Join(tree, "sagvd", "tls", "server.key")}
+				custody["peer_ca"] = c.wordCAs
 			}
 			xc["custody"] = custody
 		}
@@ -487,6 +527,34 @@ func (r *custodyRig) newMachineOn(t *testing.T, i int, kid string, standby map[s
 	c.auditPEM = filepath.Join(dir, "audit.pem")
 	writeSecret(t, c.auditPEM, []byte(id["audit_public_key_pem"]))
 	return c
+}
+
+// endpoint is where the machine answers its word as a policy names it: at
+// addr, its listener or a relay in front of it; over TLS when it answers
+// so.
+func (c *custodianHost) endpoint(addr string) string {
+	if c.wordCAs != "" {
+		return "https://" + addr
+	}
+	return "http://" + addr
+}
+
+// get asks the machine at its listener what another machine asks it: over
+// TLS, holding it to the rig's bundle of CAs, when it answers so.
+func (c *custodianHost) get(path string) (*http.Response, error) {
+	if c.wordCAs == "" {
+		return http.Get(c.endpoint(c.listen) + path)
+	}
+	raw, err := os.ReadFile(c.wordCAs)
+	if err != nil {
+		return nil, err
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(raw) {
+		return nil, fmt.Errorf("%s holds no certificate", c.wordCAs)
+	}
+	client := &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS13}}}
+	return client.Get(c.endpoint(c.listen) + path)
 }
 
 // pinnedTo is the identity the operator's policy pins c by when the
@@ -2209,7 +2277,7 @@ func TestLiveCustody_TheStandbyGoesOnAndTheChainMovesAgain(t *testing.T) {
 		"--standby-kind", "simulated", "--standby-endpoint", "https://" + dest.HTTP.ListenAddress, "--standby-measurement", id2["measurement_hex"],
 		"--heartbeat-timeout", "30s", "--require-gate", "EQUIVALENT", "--reason", "the next hop", "--threshold", "2", "--out", policy2}
 	for i, c := range r.custodians {
-		issue = append(issue, "--custodian", fmt.Sprintf("identity=%s,endpoint=http://%s,place=site-%d", c.identity, c.listen, i+1))
+		issue = append(issue, "--custodian", fmt.Sprintf("identity=%s,endpoint=%s,place=site-%d", c.identity, c.endpoint(c.listen), i+1))
 	}
 	acpctl(t, issue...)
 	x.startDestination(t, destCfg)

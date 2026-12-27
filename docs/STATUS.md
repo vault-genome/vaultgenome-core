@@ -14,11 +14,11 @@ a destination that bootstraps itself) is deferred to V2 per resolution
 R-11.
 **Doctrine invariants:** 11 of 11 CI-enforced (asserted as tests in
 `test/doctrine/`; [ADR 0004](adr/0004-doctrine-invariants-as-tests.md)).
-**CI gate:** `vault-gate` with 18 sub-checks (fmt, vet, build, unit, race,
+**CI gate:** `vault-gate` with 19 sub-checks (fmt, vet, build, unit, race,
 integration, coverage, lint, terminology, govulncheck, osv-scanner,
 gitleaks, sbom, license-headers, doctrine-tests, dep-allowlist, dep-depth,
-verify-reproducible), plus CodeQL, Semgrep, a benchmark comparison, the
-Python worker's tests and OpenSSF Scorecard.
+verify-reproducible, the console's applications), plus CodeQL, Semgrep, a
+benchmark comparison, the Python worker's tests and OpenSSF Scorecard.
 **Module path:** `github.com/vault-genome/vaultgenome-core`. **Go:** 1.26.
 **Hardware measured:** AMD SEV-SNP (GCP, Azure, AWS EC2), Intel TDX (GCP), an
 NVIDIA H100 in confidential-computing mode (Azure); NVIDIA L4 and T4 and
@@ -32,7 +32,11 @@ Intel Xeon CPUs for the determinism measurements.
   another server as buttons; the journal in plain words, every record verified
   there; people added by a single-use pass under a role the listener enforces
   ([ADR 0039](adr/0039-the-console-a-persons-hands-verified-on-their-computer.md),
-  [C60](../VERIFIABLE-CLAIMS.md#c60)).
+  [C60](../VERIFIABLE-CLAIMS.md#c60)). Of a fleet it shows one screen, put
+  together on that computer from what each custodian signs: the state in one
+  word, every server with its score, the move under way, and one button that
+  stops everything ([ADR 0046](adr/0046-a-persons-console-asks-the-fleets-custodians.md);
+  tested on simulated chips, and not on hardware yet).
 - **Training that goes on after the machine is lost** — a genome carries the
   state training stood in, and `vg-genome finetune --continue` goes on from a
   restored genome to where the recipe would be
@@ -212,8 +216,11 @@ Intel Xeon CPUs for the determinism measurements.
   (C58) and the button on the release (C59), with a stop and a start, not
   a reboot in place — in one region, on one instance type.
 - The console has run against EC2 SEV-SNP, in two regions, from the tree's
-  binaries (C60); it is built for six platforms and has been opened on macOS on
-  Apple silicon. The buttons do not turn it on yet ([KNOWN_ISSUES](../KNOWN_ISSUES.md) 20).
+  binaries (C60). It is built for six platforms, and on macOS, Windows, Debian
+  and Ubuntu it is an application with a window of its own, which is made,
+  installed, opened and watched on a machine of each system on every change
+  (`.github/workflows/apps.yml`). The buttons do not turn it on yet
+  ([KNOWN_ISSUES](../KNOWN_ISSUES.md) 20).
 - A standby goes on by itself for one hop (C62): the next hop takes a new
   policy and an operator's signature, and what it started does not come
   back after the standby reboots unless the operator's command sees to it.

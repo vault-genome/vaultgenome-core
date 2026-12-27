@@ -179,6 +179,7 @@ var (
 	oidAMDTeeSPL      = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 3704, 1, 3, 2}
 	oidAMDSnpSPL      = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 3704, 1, 3, 3}
 	oidAMDUcodeSPL    = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 3704, 1, 3, 8}
+	oidAMDFmcSPL      = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 3704, 1, 3, 9} // from family 1Ah on
 	oidAMDHWID        = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 3704, 1, 4}
 	oidAMDCSPID       = asn1.ObjectIdentifier{1, 3, 6, 1, 4, 1, 3704, 1, 5}
 )
@@ -238,7 +239,8 @@ func amdExtensionString(c *x509.Certificate, oid asn1.ObjectIdentifier) (string,
 // product, for the report's TCB, with the provider named and no chip
 // identity, in its validity. The report's signature and the chain to
 // AMD's root are checked by the caller.
-func checkVLEK(vlekDER []byte, report *sevSNPReport, product string, now time.Time) (*VLEKDetail, error) {
+func checkVLEK(vlekDER []byte, report *sevSNPReport, now time.Time) (*VLEKDetail, error) {
+	product := sevProductName(report)
 	cert, err := x509.ParseCertificate(vlekDER)
 	if err != nil {
 		return nil, fmt.Errorf("the VLEK does not parse: %w", err)
@@ -273,32 +275,45 @@ func checkVLEK(vlekDER []byte, report *sevSNPReport, product string, now time.Ti
 		return d, errors.New("the VLEK's CSP_ID is empty")
 	}
 	d.CSPID = csp
-	turin := len(report.Raw) >= sevOffCPUIDFam+1 && report.Raw[sevOffCPUIDFam] == 0x1A
+	d.TCB, err = amdCertTCB(cert, "VLEK", report)
+	return d, err
+}
+
+// amdCertTCB is the TCB an AMD certificate, a VCEK or a VLEK as name says, was
+// issued for. It is the one the report it signed says it was signed at.
+func amdCertTCB(cert *x509.Certificate, name string, report *sevSNPReport) (SEVTCB, error) {
+	turin := sevProductName(report) == "Turin"
 	reported := sevTCBFromRaw(report.ReportedTCB, turin)
-	for _, c := range []struct {
+	type part struct {
 		name string
 		oid  asn1.ObjectIdentifier
+		of   *uint8
 		want uint8
-		set  func(uint8)
-	}{
-		{"bootloader", oidAMDBlSPL, reported.BootLoader, func(v uint8) { d.TCB.BootLoader = v }},
-		{"tee", oidAMDTeeSPL, reported.TEE, func(v uint8) { d.TCB.TEE = v }},
-		{"snp", oidAMDSnpSPL, reported.SNP, func(v uint8) { d.TCB.SNP = v }},
-		{"microcode", oidAMDUcodeSPL, reported.Microcode, func(v uint8) { d.TCB.Microcode = v }},
-	} {
-		v, err := amdExtensionInt(cert, c.oid)
+	}
+	var tcb SEVTCB
+	parts := []part{
+		{"bootloader", oidAMDBlSPL, &tcb.BootLoader, reported.BootLoader},
+		{"tee", oidAMDTeeSPL, &tcb.TEE, reported.TEE},
+		{"snp", oidAMDSnpSPL, &tcb.SNP, reported.SNP},
+		{"microcode", oidAMDUcodeSPL, &tcb.Microcode, reported.Microcode},
+	}
+	if turin {
+		parts = append(parts, part{"fmc", oidAMDFmcSPL, &tcb.FMC, reported.FMC})
+	}
+	for _, p := range parts {
+		v, err := amdExtensionInt(cert, p.oid)
 		if err != nil {
-			return d, fmt.Errorf("the VLEK's %s SPL: %w", c.name, err)
+			return tcb, fmt.Errorf("the %s's %s SPL: %w", name, p.name, err)
 		}
 		if v < 0 || v > 255 {
-			return d, fmt.Errorf("the VLEK's %s SPL is %d", c.name, v)
+			return tcb, fmt.Errorf("the %s's %s SPL is %d", name, p.name, v)
 		}
-		c.set(uint8(v))
-		if uint8(v) != c.want {
-			return d, fmt.Errorf("the VLEK is for %s SPL %#x, the report says REPORTED_TCB %s %#x", c.name, v, c.name, c.want)
+		*p.of = uint8(v)
+		if uint8(v) != p.want {
+			return tcb, fmt.Errorf("the %s is for %s SPL %#x, the report says REPORTED_TCB %s %#x", name, p.name, v, p.name, p.want)
 		}
 	}
-	return d, nil
+	return tcb, nil
 }
 
 // ----------------------------------------------------------------------------
@@ -361,7 +376,7 @@ func newAWSSEVSNPProducer(chip *GCPSEVProducer, now func() time.Time) (*AWSSEVSN
 		_ = chip.Close()
 		return nil, err
 	}
-	d, err := checkVLEK(env.VLEK, report, sevProductName(report), now())
+	d, err := checkVLEK(env.VLEK, report, now())
 	if err != nil {
 		_ = chip.Close()
 		return nil, shared_errors.Structural(shared_errors.CodeFieldValueInvalid, "aws-sev-snp: the VLEK this host shows does not hold to its own report", err)
@@ -473,11 +488,11 @@ func NewAWSSEVSNPVerifier(pub crypto.PublicKey, expected Measurement, cfg AWSSEV
 	if len(cfg.SEV.AMDRootPEM) == 0 {
 		return nil, structural("AMDRootPEM: the VLEK chain (ASVK and ARK; acpctl tee fetch-amd-chain --signer vlek) is required", nil)
 	}
-	info, err := VerifyAMDCertChain(cfg.SEV.AMDRootPEM)
+	infos, err := VerifyAMDCertChains(cfg.SEV.AMDRootPEM)
 	if err != nil {
 		return nil, structural("AMDRootPEM", err)
 	}
-	if info.Signer != AMDSignerVLEK {
+	if info := infos[0]; info.Signer != AMDSignerVLEK {
 		return nil, structural(fmt.Sprintf("AMDRootPEM is the %s chain (%s); an EC2 report is signed by a VLEK, which chains through the ASVK (SEV-VLEK-%s): acpctl tee fetch-amd-chain --signer vlek", strings.ToUpper(info.Signer), info.ASKSubjectCN, info.Product), nil)
 	}
 	if len(cfg.SEV.SEVSNP.ChipIDs) > 0 {
@@ -572,14 +587,18 @@ func (v *AWSSEVSNPVerifier) VerifyEvidence(ev Evidence, nonce Nonce) (*AWSSEVSNP
 			fmt.Sprintf("report signed with algorithm %d by the %s; this verifier accepts ECDSA P-384 (1) by a VLEK (1) — a report signed by the chip's VCEK is gcp-sev-snp's, not this family's", report.SignatureAlgo, sevSigningKeyName(report.SigningKey)), nil)
 	}
 	product := sevProductName(report)
-	vlekDetail, err := checkVLEK(env.VLEK, report, product, v.cfg.Now())
+	vlekDetail, err := checkVLEK(env.VLEK, report, v.cfg.Now())
 	if err != nil {
 		return nil, integrity(shared_errors.CodeSignatureInvalid, "the VLEK: "+err.Error(), err)
 	}
 	if len(v.csps) > 0 && !v.csps[vlekDetail.CSPID] {
 		return nil, integrity(shared_errors.CodeAttestationDenied, fmt.Sprintf("the VLEK was loaded by %q, which the policy's csp_ids does not name", vlekDetail.CSPID), nil)
 	}
-	if err := verifyAMDChainVLEK(env.VLEK, v.cfg.SEV.AMDRootPEM); err != nil {
+	chain, err := amdChainOf(v.cfg.SEV.AMDRootPEM, product)
+	if err == nil {
+		err = verifyAMDChainVLEK(env.VLEK, chain)
+	}
+	if err != nil {
 		return nil, integrity(shared_errors.CodeSignatureInvalid, "AMD chain", err)
 	}
 	if err := verifySEVReportSignature(report, env.VLEK); err != nil {

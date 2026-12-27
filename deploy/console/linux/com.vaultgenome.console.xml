@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/vnd.vaultgenome.pass+json">
+    <comment>Vault Genome pass</comment>
+    <sub-class-of type="application/json"/>
+    <icon name="com.vaultgenome.console"/>
+    <glob pattern="*.vgpass"/>
+  </mime-type>
+</mime-info>

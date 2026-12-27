@@ -96,8 +96,9 @@ verifier, offline except for Intel's two documents:
 
 Refusals name the step. A verifier that cannot reach Intel and has no
 usable cached document fails closed, as the SEV-SNP verifier does without
-AMD KDS; `pcs_cache_dir` keeps the two documents between runs, each checked
-like a fresh one on every use, so a burst of handshakes asks Intel once.
+AMD KDS; `pcs_cache_dir` keeps the two documents between runs, as the
+verifier's memory does within one, each checked like a fresh one on every
+use, so a burst of handshakes asks Intel once.
 
 ### No sealer
 

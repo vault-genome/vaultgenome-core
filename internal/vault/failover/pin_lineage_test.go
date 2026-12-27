@@ -27,6 +27,7 @@ import (
 // member of its new set alone says stands, and a lineage of a machine no
 // verifier is given for, give none.
 func TestPolicy_TheSentinelHoldsALineageToThePolicy(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 2)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
@@ -108,6 +109,7 @@ func TestPolicy_TheSentinelHoldsALineageToThePolicy(t *testing.T) {
 // re-dealings than one may, a lineage under another policy, and one of a
 // machine no verifier is given for — shows none read again either.
 func TestPolicy_TheSentinelReadsAgainTheLineageItHeld(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 2)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}

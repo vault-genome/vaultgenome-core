@@ -110,11 +110,11 @@ func (c *Coordinator) refuse(ctx context.Context, req CoordinationRequest, reque
 		return "", err
 	}
 	if err := c.transport.SendKeyReleaseRefusal(ctx, req.DestinationEndpoint, out); err != nil {
-		return "", shared_errors.Operational(
+		return "", onItsAnswer(shared_errors.Operational(
 			shared_errors.CodeResourceExhausted,
 			fmt.Sprintf("kms.CoordinateRestore: the refusal of key %q (%s) is on this authority's record and the destination did not take it", kid, refusalID),
 			err,
-		)
+		))
 	}
 	return refusalID, refusal
 }

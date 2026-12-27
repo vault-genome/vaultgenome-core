@@ -154,20 +154,7 @@ func (x *replacingRig) nextPolicyOf(set []statement.Seat) Policy {
 	x.t.Helper()
 	p := x.pol
 	p.Schema, p.Signature, p.Serial = "", nil, x.pol.Serial+1
-	c := *x.pol.Custody
-	named := map[string]bool{}
-	c.Custodians = nil
-	for _, seat := range set {
-		m, ok := x.pol.machine(seat.ID)
-		if !ok {
-			x.t.Fatalf("the policy names no machine %s", seat.ID)
-		}
-		m.Index = seat.Place
-		c.Custodians = append(c.Custodians, m)
-		named[seat.ID] = true
-	}
-	c.Reserve = slices.DeleteFunc(slices.Clone(c.Reserve), func(m Custodian) bool { return named[m.SigningKeyID] })
-	p.Custody = &c
+	p.Custody = custodyLeft(x.t, x.pol, set)
 	next, err := Sign(p, x.operator)
 	must(x.t, err)
 	machines, err := next.MachineVerifiers(simulatedAnchor)
@@ -176,6 +163,27 @@ func (x *replacingRig) nextPolicyOf(set []statement.Seat) Policy {
 	must(x.t, err)
 	x.pol, x.verifiers, x.machines = next, verifiers, machines
 	return next
+}
+
+// custodyLeft is the custody of the policy after p whose custodians are the set
+// a replacement under p left: each machine in its place, and the rest of p's
+// reserve in its order.
+func custodyLeft(t *testing.T, p Policy, set []statement.Seat) *Custody {
+	t.Helper()
+	c := *p.Custody
+	named := map[string]bool{}
+	c.Custodians = nil
+	for _, seat := range set {
+		m, ok := p.machine(seat.ID)
+		if !ok {
+			t.Fatalf("the policy names no machine %s", seat.ID)
+		}
+		m.Index = seat.Place
+		c.Custodians = append(c.Custodians, m)
+		named[seat.ID] = true
+	}
+	c.Reserve = slices.DeleteFunc(slices.Clone(c.Reserve), func(m Custodian) bool { return named[m.SigningKeyID] })
+	return &c
 }
 
 // startedAgain is each machine started again under the policy the rig
@@ -284,6 +292,7 @@ func finishedUnderTheNext(t *testing.T, x *replacingRig, was []*replacer, r stat
 // go on with it under the next policy, as they took part in it under the
 // policy before, and it is finished.
 func TestReplacing_TheNextPolicyFinishesAReplacementInForceForOneMember(t *testing.T) {
+	t.Parallel()
 	x, was, r, gens, keys, lost := unfinished(t, inForceForTheNewcomer(t))
 	x.nextPolicyOf(r.To)
 	// The two that stayed hold the words of as many members as the
@@ -312,6 +321,7 @@ func TestReplacing_TheNextPolicyFinishesAReplacementInForceForOneMember(t *testi
 // as it took part in it under the policy before: it comes to stand for the
 // three, the next policy inherits it from then on, and it is finished.
 func TestReplacing_TheNextPolicyFinishesAReplacementThatStandsForOneMember(t *testing.T) {
+	t.Parallel()
 	x, was, r, gens, keys, lost := unfinished(t, standsForTheNewcomer(t))
 	x.nextPolicyOf(r.To)
 	for _, m := range was {
@@ -329,6 +339,7 @@ func TestReplacing_TheNextPolicyFinishesAReplacementThatStandsForOneMember(t *te
 // names as the set it left, and deals anew a set this machine was never
 // shown, is refused, and nothing is kept of it.
 func TestReplacing_UnderTheNextPolicyNoReDealingOfThePolicyBeforeIsTakenUpAnew(t *testing.T) {
+	t.Parallel()
 	x, was, r, _, _, _ := unfinished(t, func(x *replacingRig, one, two, in *replacer, r statement.Redealing, keyIDs []string) {
 		x.replaced(r, []*replacer{one, two, in}, keyIDs...)
 	})
@@ -347,7 +358,7 @@ func TestReplacing_UnderTheNextPolicyNoReDealingOfThePolicyBeforeIsTakenUpAnew(t
 	x.nextPolicyOf(r.To)
 	members := x.startedAgain(was)
 	for _, m := range members {
-		_, err := m.rs.Round(context.Background(), fake, x.carrier, nil)
+		_, err := m.rs.Round(context.Background(), fake, x.carrier, nil, nil)
 		if !errors.Is(err, ErrNoMember) || !strings.Contains(err.Error(), "this machine took no part in it under that policy") {
 			t.Fatalf("%s's round under the next policy in a re-dealing of the policy before it took no part in: %v", m.c.kid, err)
 		}
@@ -369,6 +380,7 @@ func TestReplacing_UnderTheNextPolicyNoReDealingOfThePolicyBeforeIsTakenUpAnew(t
 // custodian one, lost and of that sharing, would open each generation with
 // it.
 func TestReplacing_TheNextPolicyFinishesASecondReplacementAndWhatTheFirstMadeGoes(t *testing.T) {
+	t.Parallel()
 	x := newReplacingRig(t, 2)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
 	ks := []*Keeper{one.keeper, two.keeper, three.keeper}

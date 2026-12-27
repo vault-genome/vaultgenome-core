@@ -59,13 +59,12 @@ const (
 
 func init() {
 	// Wire the network-free real implementations into the package vars.
-	// (amdKDSGetVCEK / verifyAMDChain do network + X.509 and are wired too;
-	// integration tests override all of these with a fake SEV guest.)
+	// (verifyAMDChain does X.509 and is wired too; integration tests
+	// override all of these with a fake SEV guest.)
 	parseSEVSNPReport = realParseSEVSNPReport
 	verifySEVReportSignature = realVerifySEVReportSignature
 	verifyAMDChain = realVerifyAMDChain
 	verifyAMDChainVLEK = realVerifyAMDChainVLEK
-	amdKDSGetVCEK = realAMDKDSGetVCEK
 }
 
 // verifyAMDChainVLEK is the VLEK chain check, a var so integration tests
@@ -136,6 +135,16 @@ func realVerifySEVReportSignature(report *sevSNPReport, vcekCert []byte) error {
 	return nil
 }
 
+// sevHWID is the report's CHIP_ID as AMD names the chip by it: the whole field
+// for family 19h, its first eight bytes from family 1Ah on (AMD 57230,
+// section 3.1).
+func sevHWID(report *sevSNPReport) []byte {
+	if sevProductName(report) == "Turin" {
+		return report.ChipID[:8]
+	}
+	return report.ChipID[:]
+}
+
 // realVerifyAMDChain validates VCEK <- ASK <- ARK (self-signed). chainPEM is
 // the AMD KDS cert_chain (ASK then ARK, PEM). Signatures are checked directly
 // (RSASSA-PSS) so CA/key-usage policy quirks in AMD certs do not block a
@@ -161,72 +170,53 @@ func realVerifyAMDChainSigned(leafCert []byte, chainPEM []byte, signer string) e
 	if err != nil {
 		return fmt.Errorf("parse %s: %w", leafName, err)
 	}
-	ask, ark, err := parseASKARK(chainPEM)
+	chains, err := parseAMDChains(chainPEM)
 	if err != nil {
 		return err
 	}
+	if len(chains) != 1 {
+		return fmt.Errorf("%d chains where a %s is held to one", len(chains), leafName)
+	}
+	ask := chains[0].ask
 	if err := ask.CheckSignature(leaf.SignatureAlgorithm, leaf.RawTBSCertificate, leaf.Signature); err != nil {
 		if got := amdIntermediateSigner(ask); got != "" && got != signer {
 			return fmt.Errorf("%s not signed by the chain's intermediate %q, which vouches for %ss; a %s chains through %s: %w", leafName, ask.Subject.CommonName, strings.ToUpper(got), leafName, amdIntermediateName(signer), err)
 		}
 		return fmt.Errorf("%s not signed by %s %q: %w", leafName, amdIntermediateShort(signer), ask.Subject.CommonName, err)
 	}
-	if err := ark.CheckSignature(ask.SignatureAlgorithm, ask.RawTBSCertificate, ask.Signature); err != nil {
-		return fmt.Errorf("%s not signed by ARK: %w", amdIntermediateShort(signer), err)
+	// The chain is AMD's when its root is one of the certificates this build
+	// pins (ADR 0024), and its intermediate is of the kind the leaf needs: an
+	// ASK vouches for a VCEK, an ASVK for a VLEK, and AMD names them apart
+	// (ADR 0038).
+	info, err := chains[0].verify()
+	if err != nil {
+		return err
 	}
-	if err := ark.CheckSignature(ark.SignatureAlgorithm, ark.RawTBSCertificate, ark.Signature); err != nil {
-		return fmt.Errorf("ARK not self-signed (root mismatch): %w", err)
-	}
-	// A self-signed root is only a root; the chain is AMD's when the root
-	// is one of the certificates this build pins (ADR 0024).
-	if pinnedAMDRootFor(ark) == "" {
-		return errForeignAMDRoot(ark)
-	}
-	// The intermediate is of the kind the leaf needs: an ASK vouches for a
-	// VCEK, an ASVK for a VLEK, and AMD names them apart (ADR 0038).
-	if got := amdIntermediateSigner(ask); got != signer {
-		return fmt.Errorf("the chain's intermediate is %q (a %s chain); a %s chains through %s", ask.Subject.CommonName, strings.ToUpper(got), leafName, amdIntermediateName(signer))
+	if info.Signer != signer {
+		return fmt.Errorf("the chain's intermediate is %q (a %s chain); a %s chains through %s", info.ASKSubjectCN, strings.ToUpper(info.Signer), leafName, amdIntermediateName(signer))
 	}
 	return nil
 }
 
-// realAMDKDSGetVCEK fetches the VCEK certificate (DER) from the AMD KDS for a
-// given CHIP_ID and reported TCB. TCB is decomposed into the four SPL bytes
-// AMD's endpoint expects.
-func realAMDKDSGetVCEK(baseURL string, chipID [64]byte, reportedTCB uint64) ([]byte, error) {
+// realAMDKDSGetVCEKFor fetches the VCEK certificate (DER) from the AMD KDS for
+// the chip and the TCB a report names, under its product's own path: the chip as
+// AMD names it, the TCB taken apart into the SPL parameters the product has (AMD
+// 57230, table 13).
+func realAMDKDSGetVCEKFor(baseURL string, report *sevSNPReport) ([]byte, error) {
 	if baseURL == "" {
 		baseURL = "https://kdsintf.amd.com"
 	}
-	bl := byte(reportedTCB)
-	tee := byte(reportedTCB >> 8)
-	snp := byte(reportedTCB >> 48)
-	ucode := byte(reportedTCB >> 56)
+	product := sevProductName(report)
+	tcb := sevTCBFromRaw(report.ReportedTCB, product == "Turin")
 	q := url.Values{}
-	q.Set("blSPL", fmt.Sprintf("%d", bl))
-	q.Set("teeSPL", fmt.Sprintf("%d", tee))
-	q.Set("snpSPL", fmt.Sprintf("%d", snp))
-	q.Set("ucodeSPL", fmt.Sprintf("%d", ucode))
-	u := fmt.Sprintf("%s/vcek/v1/Milan/%x?%s", baseURL, chipID[:], q.Encode())
-	return httpGet(u)
-}
-
-// realAMDKDSGetVCEKFor is realAMDKDSGetVCEK for a named product (Milan,
-// Genoa, Turin): AMD KDS serves each product's VCEKs under its own path.
-func realAMDKDSGetVCEKFor(baseURL, product string, chipID [64]byte, reportedTCB uint64) ([]byte, error) {
-	if baseURL == "" {
-		baseURL = "https://kdsintf.amd.com"
+	if product == "Turin" {
+		q.Set("fmcSPL", strconv.Itoa(int(tcb.FMC)))
 	}
-	q := url.Values{}
-	q.Set("blSPL", fmt.Sprintf("%d", byte(reportedTCB)))
-	q.Set("teeSPL", fmt.Sprintf("%d", byte(reportedTCB>>8)))
-	q.Set("snpSPL", fmt.Sprintf("%d", byte(reportedTCB>>48)))
-	q.Set("ucodeSPL", fmt.Sprintf("%d", byte(reportedTCB>>56)))
-	return httpGet(fmt.Sprintf("%s/vcek/v1/%s/%x?%s", baseURL, product, chipID[:], q.Encode()))
-}
-
-// realAMDKDSGetCertChain fetches the Milan ASK+ARK PEM bundle from AMD KDS.
-func realAMDKDSGetCertChain(baseURL string) ([]byte, error) {
-	return realAMDKDSGetCertChainFor(baseURL, "Milan")
+	q.Set("blSPL", strconv.Itoa(int(tcb.BootLoader)))
+	q.Set("teeSPL", strconv.Itoa(int(tcb.TEE)))
+	q.Set("snpSPL", strconv.Itoa(int(tcb.SNP)))
+	q.Set("ucodeSPL", strconv.Itoa(int(tcb.Microcode)))
+	return httpGet(fmt.Sprintf("%s/vcek/v1/%s/%x?%s", baseURL, product, sevHWID(report), q.Encode()))
 }
 
 // realAMDKDSGetCertChainFor fetches the ASK+ARK PEM bundle of a product
@@ -266,42 +256,6 @@ func parseCert(b []byte) (*x509.Certificate, error) {
 		b = blk.Bytes
 	}
 	return x509.ParseCertificate(b)
-}
-
-// parseASKARK returns (ASK, ARK) from a PEM bundle containing both, in either
-// order (ASK is the intermediate, ARK is self-signed / the root).
-func parseASKARK(chainPEM []byte) (ask, ark *x509.Certificate, err error) {
-	var certs []*x509.Certificate
-	rest := chainPEM
-	for {
-		var blk *pem.Block
-		blk, rest = pem.Decode(rest)
-		if blk == nil {
-			break
-		}
-		if blk.Type != "CERTIFICATE" {
-			continue
-		}
-		c, e := x509.ParseCertificate(blk.Bytes)
-		if e != nil {
-			return nil, nil, fmt.Errorf("parse chain cert: %w", e)
-		}
-		certs = append(certs, c)
-	}
-	if len(certs) < 2 {
-		return nil, nil, fmt.Errorf("expected 2 certs (ASK, ARK) in chain, got %d", len(certs))
-	}
-	for _, c := range certs {
-		if c.Subject.String() == c.Issuer.String() {
-			ark = c
-		} else {
-			ask = c
-		}
-	}
-	if ask == nil || ark == nil {
-		return nil, nil, errors.New("could not identify ASK (intermediate) and ARK (self-signed root)")
-	}
-	return ask, ark, nil
 }
 
 // kdsAttempts and kdsMaxWait bound how long a verifier waits out AMD KDS

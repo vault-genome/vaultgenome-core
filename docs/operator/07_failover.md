@@ -313,13 +313,17 @@ acpctl failover verify --in failover-1.json --pubkey operator.pem --kid operator
   of their own. `--decision-life` is how long a custodian's decision is
   open, and so how long a share it released waits at the standby for
   the others': fifteen minutes unless the policy says otherwise ("A
-  decision has a life", in §5). `--lost-after` is how long a custodian
-  goes without an answer of another before it holds it lost: five
-  minutes unless the policy says otherwise. Shorter, and a break in the
-  network between two custodians is taken for a loss; longer, and the
-  set stands a custodian short for that much longer. Such a policy is
-  carried out by the custodians themselves: "Under a policy that names
-  custodians", in §5.
+  decision has a life", in §5). Under a policy that names a fleet the
+  whole move must fit in it, on the slowest server of the list: the
+  restore, its gate, and the sealing of what was restored as the first
+  generation of the turn. A server that has not sealed by then closes
+  what it restored, and the turn is decided anew. `--lost-after` is how
+  long a custodian goes without an answer of another before it holds it
+  lost: five minutes unless the policy says otherwise. Shorter, and a
+  break in the network between two custodians is taken for a loss;
+  longer, and the set stands a custodian short for that much longer. Such
+  a policy is carried out by the custodians themselves: "Under a policy
+  that names custodians", in §5.
 - `--stopped-grace` bounds how long a sentinel that said `stopped` stands
   the authority down; not back watching within it, the primary fails over
   (`stopped-overdue`). Without it `stopped` is honoured indefinitely, and the
@@ -851,8 +855,9 @@ releases its own share, and the standby assembles the key inside its TEE.
   takes up the words its last heartbeat names without asking a chip's
   maker again, and seals nothing until it has asked every custodian
   once (`nothing is sealed yet: the sentinel was started again`, at
-  `INFO`): each custodian that does not answer delays that first seal
-  by the bound of an answer, ten seconds. Once a custodian was replaced
+  `INFO`). They are asked beside one another: custodians that do not
+  answer delay that first seal by the bound of an answer, ten seconds,
+  however many they are. Once a custodian was replaced
   the heartbeat names, beside the re-dealing its set came by
   (`custody.in_force`), the lineage the sentinel deals by
   (`custody.lineage_sha256`: the bytes of `custody-lineage-<serial>.json`
@@ -1151,9 +1156,9 @@ Six things about a custodian's keys are the operator's to decide:
   hold a later generation whole, or cannot be asked, the custodians
   destroy no key. That is right — it is what the standby could
   still need — and it is also keys kept longer than the policy meant. A
-  custodian that goes on logging `no key is destroyed yet` is the sign;
-  the cause is the replication of the bundles, or the way from the
-  custodians to the standby.
+  custodian that logs `no key is destroyed yet`, and no `this custodian
+  destroyed a key` after it, is the sign; the cause is the replication of
+  the bundles, or the way from the custodians to the standby.
 - **Keep a custodian's copy of the outbox whole.** A copy needs the
   sentinel's records and the shares files, not the bundles; what
   replicates it should add files and not remove them. A copy that has
@@ -1222,13 +1227,13 @@ moves.
 
 | Field | Meaning |
 | - | - |
-| `status`, `error` | `restored`, `declined` or `failed`, and for `failed` why. `integrity[restore_failed]` is the standby's own word that its restore failed, with its reason after it — a bundle that did not open, a required gate that could not be run; nothing was started there (§2). `operational[restore_in_progress]` is the last answer before `-confirm-wait` ran out. On a custodian also `not_completed` — its decision ran out its life with no restore confirmed; `error` says what it was last waiting for, and the command goes on — `stopped`, when it was stopped while its decision is open (§5) — and `followed`: it released nothing of the generation restored and follows the others by their words (§5, under a policy that names custodians), with `continued` and no restore of its own |
+| `status`, `error` | `restored`, `declined` or `failed`, and for `failed` why. `integrity[restore_failed]` is the standby's own word that its restore failed, with its reason after it — a bundle that did not open, a required gate that could not be run; nothing was started there (§2). `operational[restore_in_progress]` is the last answer before `-confirm-wait` ran out. On a custodian also `not_completed` — its decision ran out its life with no restore confirmed; `error` says what it was last waiting for, and the command goes on; under a fleet also one it closed before that, the move having come to nothing on the server it went to: the turn is decided anew at once, and `server_fault` of that `FAILOVER_NOT_COMPLETED` on the log names what it came to. Signed by the server's TEE: `restore_failed`, `restore_refused` (it restored something else than was released), `release_refused` (a machine the policy releases nothing to, or one the stop list revoked). Found by time alone: `not_taken` (it took no share), `not_restored` (it had the key, and no restore was confirmed), `not_gone_on` (it was confirmed, and the server did not go on). That server is left out of the choice for as long as a decision lives (ADR 0044, decision 5) — `stopped`, when it was stopped while its decision is open (§5) — and `followed`: it released nothing of the generation restored and follows the others by their words (§5, under a policy that names custodians), with `continued` and no restore of its own |
 | `trigger.kind`, `trigger.at` | `compromise-report` (when the sentinel detected it), `heartbeat-timeout` (the last heartbeat) or `stopped-overdue` (the stop that was not lifted in time), by the primary's clock |
 | `trigger.kept` | `true` when the heartbeat the trigger stands on is one this executor counted before it was started again, and took up from its own record: in this run it saw no heartbeat rise, and `timing.detect_seconds` is counted from that heartbeat's own time |
 | `trigger.primary_measurement_hex` | what the trigger record's TEE report attests, under a pinning policy |
 | `ignored` | records that did not count: unsigned, foreign, or — under a pinning policy — without the primary chip's report |
 | `trigger.tripped` | the wires that fired |
-| `decision` | `failover` or `declined`, the reason, and the decision ID the release carries |
+| `decision` | `failover` or `declined`, the reason, and the decision ID the release carries; under a fleet, of a trigger that was declined, `stop_serial` — the operator's stop list it was declined under — or `bound_until` — until when a decision that was closed early binds this custodian (ADR 0044, decision 5) |
 | `genome` | the generation restored, its bundle digest, key ID and seal time; `chain_end` is the newest verified generation in the outbox |
 | `set_aside` | records not chosen, and why (after the sentinel's last word, after the cutoff, unattested, damaged, outside the chain) |
 | `release.policy_version` | `…;failover=<serial>;revocation=<serial>` |
@@ -1237,6 +1242,7 @@ moves.
 | `continued` | the generation with which the standby continued the chain: its sentinel, the measurement its record was attested at, the generation, its bundle and its parent's, `sealed_after_restore_seconds` by the standby's clock, and `set_aside` — what the standby's outbox held as that generation and did not count; on a custodian that follows the others, `followed_by` — the custodians whose words it went by, each with the digest of the word |
 | `standby_trigger` | a trigger on the standby after the failover and the decision recorded for it (`declined`); its `primary_measurement_hex` is the standby's, the primary by then |
 | `custody` | on a custodian: its `index`, the policy's `threshold` and number of `custodians`; `taken_up` — this run went on with a decision it found open on its log; `released` — the keys this run released its share of; `share_used` — whether its share was among those the key was assembled from (with every custodian alive one of them is told `false`: a key needs only `threshold` shares, and the restore is confirmed all the same); `releases` and `refused` — what the standby's receipt names; `stepped_back` — the generations the standby stepped back from, the newest first, each with the custodians that refused it and why: what was sealed after the generation restored is not in the restore. A run that was started again and released nothing reports under `release` the release of its log that the restore was confirmed by, and no `trigger` or `timing` of its own |
+| `ring` | under a policy that names a fleet ([ADR 0044](../adr/0044-a-fleet-and-a-rule-the-ring.md)): `turn` and `primary`, the turn the ring is in and the number of the server it is on — what the operator signs the fleet's next policy with (`acpctl failover issue --after`) —; `since`, the turn this policy took the ring up in; and `moves`, the moves done under it, each with its `turn`, the servers it went `from` and `to`, the generation the new server `continued` with, this custodian's `decision_id` when it carried the move out itself, and the alarm it was made on (`cause`) |
 | `resumed` | this run took the failover up from the audit log; the trigger, the release and the timing are those of the run that carried it out — kept when `-report` names the file that run wrote, absent otherwise |
 | `audit_tip` | the log's tip after the last thing recorded; verify with `acpctl audit verify` |
 
@@ -1347,6 +1353,12 @@ incident review. `acpctl genome chain --dir` walks it offline.
   (`no share released, and no word on the generation: this custodian
   comes again`, with the reason), and it goes on once a valid list is
   in place. Write the list under another name and rename it into place.
+  Under a policy that names a fleet no custodian's run ends by the list.
+  With `--all` an open decision is closed as not completed, and after the
+  lift the turn is decided anew. A list that revokes the server a move is
+  going to takes the move away from it: no restore there is confirmed, its
+  sentinel is given no word, and the turn goes to another server (ADR
+  0045, decision 7).
 - A newer policy serial retires older ones: the executor refuses a serial below
   the highest on record — the highest it was started under
   (`POLICY_IN_FORCE`, written at the first start under each policy) or

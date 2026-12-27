@@ -201,7 +201,7 @@ func auditVerifyCmd(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	var (
 		auditPath = fs.String("audit", "", "Path to the audit bbolt file (required)")
-		pubKey    = fs.String("audit-pubkey", "", "Path to the audit public key: PEM as `sagvd identity` prints it (Ed25519, ECDSA P-384 or ML-DSA-87 — the suite is read from the key) or 32 raw bytes (Ed25519) (required)")
+		pubKey    = fs.String("audit-pubkey", "", "Path to the audit public key: PEM as sagvd identity prints it (Ed25519, ECDSA P-384 or ML-DSA-87 — the suite is read from the key) or 32 raw bytes (Ed25519) (required)")
 		pubKID    = fs.String("audit-kid", "", "KeyID under which the audit-signing key is registered (required)")
 		archive   = fs.String("archive-dir", "", "Directory of the log's closed segments, verified before the live file (default: \"archive\" beside --audit; ADR 0027)")
 		fromTip   = fs.String("from-tip", "", "Hash (hex) the oldest present segment continues from, when the segments before it were moved away and verified where they are")

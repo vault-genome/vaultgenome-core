@@ -45,6 +45,13 @@ func TestAssembling_UnderAQuarantineByTheCutoff(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, chain[1].KeyID, whole.KeyID, "what it holds whole is the newest")
+	// And so is what a server of a fleet says it holds whole: the newest,
+	// with its own time of sealing, not the one it would assemble.
+	held, ok, err := f.r.HeldWhole(p.key.Public())
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, chain[1].KeyID, held.KeyID)
+	require.Equal(t, chain[1].SealedAt, held.SealedAt)
 
 	// The report of a compromise, later than the heartbeat, is the last
 	// word: counted alone, with the heartbeat gone from the copy.

@@ -183,7 +183,12 @@ func openReturnPathAudit(cfg Config, clock shared_time.Clock, registry *metrics.
 	}
 	emitter.counter = uint64(c.Len())
 	a.emitter = emitter
-	if first, ok := c.EventAt(c.Base()); ok {
+	first, ok, err := c.EventAt(c.Base())
+	if err != nil {
+		_ = logStore.Close()
+		return nil, fmt.Errorf("sagvd: read the first event of the Return Path audit log: %w", err)
+	}
+	if ok {
 		a.firstAt = first.OccurredAt
 	}
 	if unrecorded != nil {
@@ -316,10 +321,11 @@ func (a *returnPathAudit) Tip() string {
 }
 
 // EventAt reads one event of the live segment by its index in the whole
-// log: the console serves the journal from here, so nothing pauses.
-func (a *returnPathAudit) EventAt(i int) (audit_event.AuditEvent, bool) {
+// log: the console serves the journal from here, so nothing pauses. A
+// log that cannot be read answers with its error.
+func (a *returnPathAudit) EventAt(i int) (audit_event.AuditEvent, bool, error) {
 	if a == nil || a.persistent == nil {
-		return audit_event.AuditEvent{}, false
+		return audit_event.AuditEvent{}, false, nil
 	}
 	return a.persistent.EventAt(i)
 }

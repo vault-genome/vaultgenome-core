@@ -35,6 +35,7 @@ import (
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // consoleFixture is the listener on loopback over a simulated chip, an audit
@@ -81,21 +82,33 @@ type consolePerson struct {
 
 func (f *consoleFixture) person(t *testing.T) *consolePerson {
 	t.Helper()
-	pub, priv, err := ed25519.GenerateKey(rand.Reader)
-	require.NoError(t, err)
-	serial, err := rand.Int(rand.Reader, big.NewInt(1<<62))
-	require.NoError(t, err)
-	tmpl := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: "test"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, pub, priv)
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 	leaf, err := x509.ParseCertificate(f.certDER)
 	require.NoError(t, err)
-	pool := x509.NewCertPool()
-	pool.AddCert(leaf)
-	return &consolePerson{priv: priv, base: "https://" + f.srv.Addr(), client: &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
-		TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: console.ServerName, MinVersion: tls.VersionTLS13,
+	pinned := x509.NewCertPool()
+	pinned.AddCert(leaf)
+	return newConsolePerson(t, priv, f.srv.Addr(), pinned)
+}
+
+// newConsolePerson is the console of whoever holds priv, which knows the
+// listener at addr by those issuers.
+func newConsolePerson(t *testing.T, priv ed25519.PrivateKey, addr string, issuers *x509.CertPool) *consolePerson {
+	t.Helper()
+	serial, err := rand.Int(rand.Reader, big.NewInt(1<<62))
+	require.NoError(t, err)
+	tmpl := &x509.Certificate{SerialNumber: serial, Subject: pkix.Name{CommonName: "test"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, priv.Public(), priv)
+	require.NoError(t, err)
+	return &consolePerson{priv: priv, base: "https://" + addr, client: &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{RootCAs: issuers, ServerName: console.ServerName, MinVersion: tls.VersionTLS13,
 			Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: priv}}},
 	}}}
+}
+
+// key is the person's public key, as a people list names it.
+func (p *consolePerson) key() string {
+	return console.PublicKeyHex(p.priv.Public().(ed25519.PublicKey))
 }
 
 func (p *consolePerson) do(t *testing.T, method, path string, body []byte) (int, []byte) {
@@ -168,10 +181,10 @@ func (p *consolePerson) signStop(t *testing.T, serial uint64, stop bool) []byte 
 	return raw
 }
 
-func (f *consoleFixture) actions() map[string]int {
+func (f *consoleFixture) actions(t *testing.T) map[string]int {
 	out := map[string]int{}
 	for i := f.srv.audit.Base(); i < f.srv.audit.Len(); i++ {
-		e, ok := f.srv.audit.EventAt(i)
+		e, ok := audittest.EventAt(t, f.srv.audit, i)
 		if !ok || e.Kind != audit_event.KindConsoleAction {
 			continue
 		}
@@ -223,7 +236,7 @@ func TestConsoleJoinIsSingleUse(t *testing.T) {
 	st := f.check(t, anna)
 	require.Equal(t, "Anna", st.You.Name)
 	require.Len(t, st.People, 1)
-	require.Equal(t, 1, f.actions()[console.ActionPersonJoined], "joining is on the record, once")
+	require.Equal(t, 1, f.actions(t)[console.ActionPersonJoined], "joining is on the record, once")
 
 	// The list survives a restart of the listener's process.
 	raw, err := os.ReadFile(f.srv.peoplePath())
@@ -362,7 +375,7 @@ func TestConsoleStop(t *testing.T) {
 	require.Equal(t, http.StatusConflict, status)
 	require.Equal(t, "list_old", errCode(t, raw))
 
-	acts := f.actions()
+	acts := f.actions(t)
 	require.Equal(t, 1, acts[console.ActionStopReady])
 	require.Equal(t, 1, acts[console.ActionStopSet])
 	require.Equal(t, 2, acts[console.ActionStopLifted])
@@ -397,7 +410,7 @@ func TestConsoleRoles(t *testing.T) {
 	// The journal says whose request it was.
 	found := false
 	for i := f.srv.audit.Base(); i < f.srv.audit.Len(); i++ {
-		e, ok := f.srv.audit.EventAt(i)
+		e, ok := audittest.EventAt(t, f.srv.audit, i)
 		if ok && e.Kind == audit_event.KindRequestReceived && strings.Contains(string(e.Payload), `"requester_identity":"person:Operator"`) {
 			found = true
 		}
@@ -446,7 +459,7 @@ func TestConsoleInviteAndRemove(t *testing.T) {
 	status, raw = anna.doJSON(t, http.MethodPost, "/v1/console/check", console.CheckRequest{NonceHex: strings.Repeat("00", console.NonceBytes)})
 	require.Equal(t, http.StatusForbidden, status)
 	require.Equal(t, "not_listed", errCode(t, raw))
-	acts := f.actions()
+	acts := f.actions(t)
 	require.Equal(t, 1, acts[console.ActionInviteMade])
 	require.Equal(t, 1, acts[console.ActionPersonRemoved])
 }
@@ -598,11 +611,11 @@ func TestConsoleMove(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, status)
 	require.Equal(t, "no_genome", errCode(t, raw))
 
-	acts := m.from.actions()
+	acts := m.from.actions(t)
 	require.Equal(t, 1, acts[console.ActionMoveOrdered])
 	require.Equal(t, 1, acts[console.ActionModelReleased])
 	require.Equal(t, 1, acts[console.ActionModelSent])
-	require.Equal(t, 2, m.to.actions()[console.ActionModelReceived], "the bundle and its envelope")
+	require.Equal(t, 2, m.to.actions(t)[console.ActionModelReceived], "the bundle and its envelope")
 
 	// One order, one move.
 	status, raw = m.owner.do(t, http.MethodPost, "/v1/console/move", m.order(t, "order-1", nil))
@@ -612,7 +625,7 @@ func TestConsoleMove(t *testing.T) {
 	status, raw = m.owner.do(t, http.MethodPost, "/v1/console/move", m.order(t, "order-2", nil))
 	require.Equal(t, http.StatusConflict, status)
 	require.Equal(t, "already_here", errCode(t, raw))
-	require.Equal(t, 1, m.from.actions()[console.ActionModelReleased], "no key is released for a model already there")
+	require.Equal(t, 1, m.from.actions(t)[console.ActionModelReleased], "no key is released for a model already there")
 }
 
 // Every way an order can be wrong is refused before anything moves.
@@ -673,7 +686,7 @@ func TestConsoleMoveRefusals(t *testing.T) {
 	// A target with no escrow key cannot receive one.
 	m.to.srv.mat.Escrow = nil
 	refused("no key to receive under", m.order(t, "h", nil), http.StatusConflict, "target_no_key")
-	require.Zero(t, m.from.actions()[console.ActionModelSent])
+	require.Zero(t, m.from.actions(t)[console.ActionModelSent])
 }
 
 // The door a model comes in by: a peer or an owner, a proper name, the hash the

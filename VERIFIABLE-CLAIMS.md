@@ -2151,17 +2151,17 @@ the published `.sig`/`.cert`.
 <a id="c10"></a>
 ### C10 — The stated CI gate is the CI gate
 
-**Claim.** `vault-gate` runs 18 sub-checks on every PR: fmt, vet, build, unit,
+**Claim.** `vault-gate` runs 19 sub-checks on every PR: fmt, vet, build, unit,
 race, integration, coverage, lint, terminology, govulncheck, osv-scanner,
 gitleaks, sbom, license-headers, doctrine-tests, dep-allowlist, dep-depth,
-verify-reproducible. Eleven of eleven doctrine invariants are asserted as
+verify-reproducible, applications. Eleven of eleven doctrine invariants are asserted as
 tests, so a violating change fails CI rather than being caught in review.
 
 **Evidence.** [`.github/workflows/vault-gate.yml`](.github/workflows/vault-gate.yml),
 [`test/doctrine/`](test/doctrine/), [`scripts/coverage_floors.txt`](scripts/coverage_floors.txt)
 (a ratchet — floors only rise).
 
-**Reproduce.** `make vault-gate` runs 14 of the 18 locally; the workflow badge
+**Reproduce.** `make vault-gate` runs 14 of the 19 locally; the workflow badge
 at the top of the README is live.
 
 ---

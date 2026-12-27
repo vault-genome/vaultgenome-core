@@ -70,7 +70,7 @@ type party struct {
 	names func() ([]statement.Holding, error)
 	// chain stands in the place of the machine's own log: which chain it
 	// has a genome key's generation of. Nothing, when nil.
-	chain func(keyID string) string
+	chain func(keyID string) Chain
 }
 
 // inForce says whether the machine's log has a re-dealing put a generation

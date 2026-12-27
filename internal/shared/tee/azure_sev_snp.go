@@ -47,9 +47,10 @@ type AzureSEVSNPProducerConfig struct {
 // AzureSEVSNPVerifierConfig configures the verifier, anywhere.
 type AzureSEVSNPVerifierConfig struct {
 	// AMDKDSURL overrides AMD KDS; AMDRootPEM is the ASK+ARK chain (PEM)
-	// of the chip's product (Milan or Genoa, as the report says), required,
-	// and its root must be one the binary pins (ADR 0024); VCEKCacheDir
-	// keeps fetched VCEKs; MinReportedTCB is the TCB floor.
+	// of the chip's product line, one of each line that is accepted,
+	// required, and its root must be one the binary pins (ADR 0024);
+	// VCEKCacheDir keeps the VCEKs that reports have verified under;
+	// MinReportedTCB is the TCB floor.
 	AMDKDSURL      string
 	AMDRootPEM     []byte
 	VCEKCacheDir   string
@@ -65,6 +66,8 @@ type AzureSEVSNPVerifierConfig struct {
 	// AcceptableMeasurements lists every SNP measurement accepted. When
 	// empty, falls back to VerifierSpec.ExpectedMeasurement.
 	AcceptableMeasurements []Measurement
+	// Now is the clock a VCEK's validity is checked at; nil means time.Now.
+	Now func() time.Time
 }
 
 // azureSEVSNPEvidence is the Evidence envelope.
@@ -154,7 +157,8 @@ type AzureSEVSNPVerdict struct {
 
 // NewAzureSEVSNPVerifier constructs the verifier.
 func NewAzureSEVSNPVerifier(_ crypto.PublicKey, expected Measurement, cfg AzureSEVSNPVerifierConfig) (*AzureSEVSNPVerifier, error) {
-	snp, err := newAzureSNPChecker(string(ProviderAzureSEVSNP), cfg.AMDRootPEM, cfg.AMDKDSURL, cfg.VCEKCacheDir, cfg.MinReportedTCB, cfg.AcceptablePCRDigests, cfg.SEVSNP)
+	chips := &chipCertificates{chainPEM: cfg.AMDRootPEM, kdsURL: cfg.AMDKDSURL, now: cfg.Now, cache: vcekCache{dir: cfg.VCEKCacheDir}}
+	snp, err := newAzureSNPChecker(string(ProviderAzureSEVSNP), chips, cfg.MinReportedTCB, cfg.AcceptablePCRDigests, cfg.SEVSNP)
 	if err != nil {
 		return nil, err
 	}

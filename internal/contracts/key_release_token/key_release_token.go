@@ -61,8 +61,13 @@ const (
 	// (SchemaVersionShares). A token of whole keys is still written as
 	// schema 2, to the byte, so a destination that has not moved reads
 	// what a single release authority sends as it did.
+	//
+	// Max is 4 since ADR 0044: a schema-4 token is a token of shares
+	// released in a turn of a fleet's ring (SchemaVersionRing). A token
+	// of shares released under a policy that names no fleet is still
+	// written as schema 3, to the byte.
 	SchemaVersionMin     uint16 = 1
-	SchemaVersionMax     uint16 = 3
+	SchemaVersionMax     uint16 = 4
 	SchemaVersionCurrent uint16 = 2
 
 	// SchemaVersionShares is the schema of a token whose wrapped
@@ -71,6 +76,13 @@ const (
 	// of which sharing it holds. A token holds keys or shares, never
 	// both.
 	SchemaVersionShares uint16 = 3
+
+	// SchemaVersionRing is the schema of a token of shares released in a
+	// turn of a fleet's ring (ADR 0044, decision 2). It is a token of
+	// shares in everything a schema-3 token is, and names in Ring the
+	// operator's policy and the turn under it its custodian released the
+	// shares in.
+	SchemaVersionRing uint16 = 4
 
 	// PurposeSealing is the keys.Purpose value (3) reserved for
 	// AES-256-GCM sealing keys. A WrappedKey delivered via Phase 4
@@ -154,6 +166,13 @@ type KeyReleaseToken struct {
 	// token of keys.
 	DecisionOpenMillis int64 `json:"decision_open_ms,omitempty"`
 
+	// Ring, in a token of shares released in a turn of a fleet's ring
+	// (schema 4), is that turn (ADR 0044, decision 2). The destination
+	// takes the shares only under the same policy, with shares of the same
+	// turn, and signs for the restore in that turn. Absent in every other
+	// token.
+	Ring *Ring `json:"ring,omitempty"`
+
 	SigningKeyID ids.KeyID `json:"signing_key_id"`
 	// Alg is the signature suite the signature was made under (ADR
 	// 0031): absent for ed25519, the suite id otherwise.
@@ -204,6 +223,19 @@ type WrappedKey struct {
 	// Share says which share the ciphertext holds: present exactly
 	// when Purpose is PurposeSealingShare (schema 3).
 	Share *Share `json:"share,omitempty"`
+}
+
+// Ring places a release in a fleet's ring (ADR 0044, decision 2): the
+// operator's policy that names the fleet, by its serial and the SHA-256
+// of the signed policy, and the turn under it, counted from 0, in which
+// the custodian that signs the token released its shares. One turn
+// performs at most one move, so a share is of the move of its turn: what
+// was released in one turn gives no key with what was released in
+// another.
+type Ring struct {
+	PolicySerial uint64 `json:"policy_serial"`
+	PolicySHA256 []byte `json:"policy_sha256"`
+	Turn         uint64 `json:"turn"`
 }
 
 // Share places a wrapped share in its sharing (ADR 0042): the scheme,

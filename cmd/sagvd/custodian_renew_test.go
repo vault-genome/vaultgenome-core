@@ -1,0 +1,175 @@
+// Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package main
+
+import (
+	"bytes"
+	"encoding/hex"
+	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
+	"github.com/vault-genome/vaultgenome-core/test/fleettest"
+)
+
+// aPrimary is the sentinel of fleet server 1 as the test's own: its key and
+// its chip, which the policy of a ring pins (ringWith).
+type aPrimary struct {
+	key  *crypto.SigningKey
+	chip *tee.Simulated
+	pol  failover.Policy
+	seq  uint64
+}
+
+// ringWith is custodian 2's host of a ring whose first primary is the
+// test's, in its place, at poll.
+func ringWith(t *testing.T, poll time.Duration) (*failoverFixture, *custodianHost, *aPrimary) {
+	t.Helper()
+	f := newFailoverFixture(t)
+	f.asCustodianHost(t)
+	key, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	require.NoError(t, err)
+	chip, err := tee.NewSimulated([]byte("fleet server 1"), bytes.Repeat([]byte{0x51}, 32))
+	require.NoError(t, err)
+	p := f.readPolicy(t, f.custodyPolicyWith(t, "failover-fleet-renewed.json", f.mine(t, 2)))
+	p.Schema, p.Signature = "", nil
+	fleettest.Of(t, &p)
+	p.Fleet.Servers[0].Sentinel = failover.FleetSentinel{PublicKey: key.Public().Bytes,
+		Measurements: []string{hex.EncodeToString(chip.Measurement())}, AttestorPublicKey: chip.PublicKey()}
+	pol, err := failover.Sign(p, f.operator)
+	require.NoError(t, err)
+	clock := shared_time.NewSystemClock()
+	mat := holdingMaterials(t, f.cfg, clock)
+	keys, err := openCustodianKeys(f.cfg, mat, pol)
+	require.NoError(t, err)
+	host, err := startRing(t.Context(), f.cfg, clock, mat, pol, keys, false, poll, slog.New(slog.DiscardHandler))
+	require.NoError(t, err)
+	t.Cleanup(host.Close)
+	return f, host, &aPrimary{key: key, chip: chip, pol: pol}
+}
+
+// beats writes the primary's next heartbeat of turn 0 where the host keeps
+// its copy of the primary's outbox, as its copier would, and gives the
+// heartbeat's number.
+func (p *aPrimary) beats(t *testing.T, h *custodianHost) []byte {
+	t.Helper()
+	p.seq++
+	turn, now := uint64(0), time.Now().UTC()
+	holders := make([]sentinel.Holder, len(p.pol.Custody.Custodians))
+	for i, c := range p.pol.Custody.Custodians {
+		holders[i] = sentinel.Holder{Index: c.Index, Custodian: string(c.SigningKeyID)}
+	}
+	hb := sentinel.Heartbeat{Sentinel: sentinel.KeyID(p.key.Public()), Seq: p.seq, At: now, StartedAt: now, Status: sentinel.StatusWatching, Wires: 1,
+		Custody: &sentinel.HeartbeatCustody{PolicySerial: p.pol.Serial, PolicySHA256: h.ring.digest, Turn: &turn, Holders: holders},
+		Nonce:   bytes.Repeat([]byte{byte(p.seq)}, sentinel.HeartbeatNonceBytes)}
+	hb, err := sentinel.AttestHeartbeat(hb, p.chip, tee.ProviderSimulated)
+	require.NoError(t, err)
+	hb, err = sentinel.SignHeartbeat(hb, p.key)
+	require.NoError(t, err)
+	raw, err := json.Marshal(hb)
+	require.NoError(t, err)
+	at := filepath.Join(h.fleetCopy(1, 0), sentinel.HeartbeatFile)
+	require.NoError(t, os.WriteFile(at+".new", raw, 0o600))
+	require.NoError(t, os.Rename(at+".new", at))
+	return hb.Nonce
+}
+
+// answers is the number of the heartbeat the host's word answers now, as
+// the sentinel is given it; nil for no word.
+func answers(t *testing.T, h *custodianHost) []byte {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.word(rec, httptest.NewRequest(http.MethodGet, sentinel.WordPath, nil))
+	if rec.Code != http.StatusOK {
+		return nil
+	}
+	var w sentinel.Word
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &w))
+	return w.Answers
+}
+
+// A custodian's word answers its primary's newest heartbeat while an act
+// holds the custodian's log, for as long as it takes: the lease the primary
+// goes on under stands in no line for the custodian's work. Once the
+// custodian has left its tending — as it does before it decides on a
+// failover — no word of its answers another heartbeat, whatever the
+// primary writes: nothing extends the lease of a primary it decides
+// against.
+func TestCustodianHost_ItsWordStandsInNoLineForItsLog(t *testing.T) {
+	const poll = 50 * time.Millisecond
+	_, host, primary := ringWith(t, poll)
+	first := primary.beats(t, host)
+	stop := host.tendBeside(t.Context(), poll, slog.New(slog.DiscardHandler))
+	require.Eventually(t, func() bool { return bytes.Equal(answers(t, host), first) }, 5*time.Second, poll/5)
+
+	host.floor.Lock()
+	for range 3 {
+		next := primary.beats(t, host)
+		require.Eventually(t, func() bool { return bytes.Equal(answers(t, host), next) }, 5*time.Second, poll/5,
+			"an act holds the log, and the word does not answer the primary's newest heartbeat")
+	}
+	host.floor.Unlock()
+
+	last := primary.beats(t, host)
+	require.Eventually(t, func() bool { return bytes.Equal(answers(t, host), last) }, 5*time.Second, poll/5)
+	stop()
+	primary.beats(t, host)
+	require.ErrorIs(t, host.tendingNow().keeper.Renew(), errLeft)
+	require.Never(t, func() bool { return !bytes.Equal(answers(t, host), last) }, 6*poll, poll/5,
+		"a custodian that left its tending answered a newer heartbeat")
+}
+
+// Between two decisions of its own a custodian brings what it knows up to
+// date, with no watch beside it (between): its word goes on then too,
+// while an act holds its log.
+func TestCustodianHost_ItsWordGoesOnBetweenItsDecisions(t *testing.T) {
+	const poll = 50 * time.Millisecond
+	_, host, primary := ringWith(t, poll)
+	primary.beats(t, host)
+	require.NoError(t, host.tendingNow().tend(t.Context()))
+	host.floor.Lock()
+	over := make(chan error, 1)
+	go func() { over <- host.between(t.Context(), poll) }()
+	for range 2 {
+		next := primary.beats(t, host)
+		require.Eventually(t, func() bool { return bytes.Equal(answers(t, host), next) }, 5*time.Second, poll/5)
+	}
+	host.floor.Unlock()
+	require.NoError(t, <-over)
+	said := answers(t, host)
+	primary.beats(t, host)
+	require.Never(t, func() bool { return !bytes.Equal(answers(t, host), said) }, 6*poll, poll/5, "a renewal went on once it was over")
+}
+
+// What brings the primary's heartbeats to a custodian stands in no line
+// for its log either: while an act holds it for longer than a moment, its
+// copier copies the chains the log last had it copy. A log it cannot read
+// is another thing: nothing is copied by it.
+func TestCustodianHost_ItsCopierStandsInNoLineForItsLog(t *testing.T) {
+	f, host, _ := ringWith(t, time.Hour)
+	chains := host.fleetChains()
+	require.Len(t, chains, 3)
+	host.floor.Lock()
+	held := host.fleetChains()
+	host.floor.Unlock()
+	require.Len(t, held, len(chains))
+	for i := range chains {
+		require.Equal(t, chains[i].Dir, held[i].Dir)
+	}
+
+	require.NoError(t, os.Truncate(f.cfg.CrossCloud.AuditLogPath, 10))
+	require.Empty(t, host.fleetChains(), "chains were copied by a log that does not read")
+}

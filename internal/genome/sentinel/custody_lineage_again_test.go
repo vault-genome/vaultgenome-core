@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
@@ -117,4 +118,82 @@ func TestALineageThatCouldNotBeJudgedIsAskedForAgain(t *testing.T) {
 	ask("under a new word, a lineage that does not hold", 1)
 	third.clock.advance(2 * LineageAgainAfter)
 	ask("after the wait, a lineage that was refused for what it is", 0)
+}
+
+// meanwhileBook is a book of lineages under which something happens while a
+// custodian is asked for its own.
+type meanwhileBook struct {
+	*lineageBook
+	meanwhile func()
+}
+
+func (b *meanwhileBook) Lineage(ctx context.Context, endpoint string) ([]byte, error) {
+	if happens := b.meanwhile; happens != nil {
+		b.meanwhile = nil
+		happens()
+	}
+	return b.lineageBook.Lineage(ctx, endpoint)
+}
+
+// A lineage given is given for the re-dealing the custodian's word named then.
+// A word that names another re-dealing has the custodian asked at once: one
+// that comes after the lineage was judged, and one that comes while it is
+// asked for, which that lineage was not given under.
+func TestALineageOfAnotherRedealingIsAskedForAtOnce(t *testing.T) {
+	for name, tc := range map[string]struct{ meanwhile bool }{
+		"a word that comes after it":  {false},
+		"a word that comes meanwhile": {true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			_, pubs := custodianKeys(t, 4)
+			c1, c2 := r.custodian(1, pubs[0]), r.custodian(2, pubs[1])
+			r.custodian(3, pubs[2])
+			reserve := r.custodian(4, pubs[3])
+			cfg, lineages := r.told(2, pubs[:3], map[string]InForce{"two": r.in([]string{secondRedealing}, c1, c2, reserve)})
+			book := &meanwhileBook{lineageBook: lineages}
+			cfg.Custody.Lineage = book
+			s, err := New(cfg)
+			must(t, err)
+			next := func() {
+				r.sayAt(c1, 1, s.ID(), secondRedealing, nil)
+				s.askPlace(t.Context(), 0)
+			}
+			if tc.meanwhile {
+				book.meanwhile = next
+			}
+			r.sayAt(c1, 1, s.ID(), firstRedealing, nil)
+			lineages.put(c1.endpoint(), []byte("one that does not hold"))
+			s.AskCustodians(t.Context())
+			if n := len(lineages.askedOf()); n != 1 || s.custody.by() != "" {
+				t.Fatalf("under the first word: asked %d times, and it deals by %q", n, s.custody.by())
+			}
+			if !tc.meanwhile {
+				next()
+			}
+			lineages.put(c1.endpoint(), []byte("two"))
+			s.AskCustodians(t.Context())
+			if n := len(lineages.askedOf()); n != 2 || s.custody.by() != secondRedealing || s.inForce()[2].Custodian != reserve.config().Custodian {
+				t.Fatalf("under a word that names another re-dealing: asked %d times, and it deals by %q to %+v", n, s.custody.by(), s.inForce())
+			}
+		})
+	}
+}
+
+// A sentinel that runs asks how its set came to be beside the words: it comes
+// to deal to the set in force by itself.
+func TestRunLearnsTheSetInForce(t *testing.T) {
+	r := newRig(t)
+	_, pubs := custodianKeys(t, 4)
+	c1, c2 := r.custodian(1, pubs[0]), r.custodian(2, pubs[1])
+	r.custodian(3, pubs[2])
+	reserve := r.custodian(4, pubs[3])
+	cfg, lineages := r.told(2, pubs[:3], map[string]InForce{"one": r.in([]string{firstRedealing}, c1, c2, reserve)})
+	cfg.Clock, cfg.Interval, cfg.Settle = nil, 5*time.Millisecond, 10*time.Millisecond
+	s, err := New(cfg)
+	must(t, err)
+	r.sayAt(c1, 1, s.ID(), firstRedealing, nil)
+	lineages.put(c1.endpoint(), []byte("one"))
+	runs(t, s)
+	within(t, "the set in force to be the one the lineage shows", func() bool { return s.inForce()[2].Custodian == reserve.config().Custodian })
 }

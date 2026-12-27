@@ -148,7 +148,9 @@ func TestLiveCustody_UnderTheNextPolicyAReplacementLeftUnfinishedIsFinished(t *t
 // state anew for the set the replacement left (ADR 0042, decision 8) and C
 // holds that whole, on the replacement or by the count, whichever comes first;
 // B's first on the replacement. So the share custodian 1 had of any generation
-// opens nothing with theirs. Then B and custodian 2 are lost at once: the
+// opens nothing with theirs. And the machine that came in destroys by the same
+// count, with the two, the share it was dealt of generation 1, of a chain it
+// was in no set of. Then B and custodian 2 are lost at once: the
 // machine that came in and custodian 3 give the key to C, which restores it,
 // EXACT.
 func TestLiveCustody_UnderTheNextPolicyAReplacementDealsTheChainBefore(t *testing.T) {
@@ -238,6 +240,10 @@ func TestLiveCustody_UnderTheNextPolicyAReplacementDealsTheChainBefore(t *testin
 			return gone(0) && gone(1) && slices.Contains(replaced[keys[c.kid][first]], first)
 		})
 	}
+	waitFor(t, 60*time.Second, fmt.Sprintf("%s to destroy by the count the share it was dealt of generation 1", in.kid), func() bool {
+		_, gone := countedOut(t, in, h2.serial).shares[1]
+		return gone
+	})
 
 	if g := h2.lose(t, 2); g < first {
 		t.Fatalf("C restored generation %d, want B's, %d or later", g, first)

@@ -101,17 +101,19 @@ func TestHTTPGet_MarksWhatCouldNotBeReached(t *testing.T) {
 	// Through a verifier: the refusal is of the class it was, and carries
 	// the mark when the service did not answer, and not when it answered
 	// that there is no such certificate.
-	fetch := amdKDSGetVCEK
-	t.Cleanup(func() { amdKDSGetVCEK = fetch })
+	fetch := amdKDSGetVCEKFor
+	t.Cleanup(func() { amdKDSGetVCEKFor = fetch })
 	nonce := Nonce("a thirty-two byte challenger nonce!")
 	measurement := bytes.Repeat([]byte{0xA5}, 48)
-	v, err := NewGCPSEVVerifier(nil, Measurement(measurement), GCPSEVVerifierConfig{})
+	v, err := NewGCPSEVVerifier(nil, Measurement(measurement), GCPSEVVerifierConfig{AMDRootPEM: amdFixtureChain(t, "Milan")})
 	require.NoError(t, err)
-	amdKDSGetVCEK = func(string, [64]byte, uint64) ([]byte, error) { return httpGet(closed) }
+	amdKDSGetVCEKFor = func(string, *sevSNPReport) ([]byte, error) { return httpGet(closed) }
 	_, err = v.Verify(sevReport(nonce, measurement), nonce)
 	requireIntegrityErr(t, err, "fetch VCEK")
 	require.ErrorIs(t, err, ErrUnreachable)
-	amdKDSGetVCEK = func(string, [64]byte, uint64) ([]byte, error) { return httpGet(answers(http.StatusNotFound)) }
+	amdKDSGetVCEKFor = func(string, *sevSNPReport) ([]byte, error) {
+		return httpGet(answers(http.StatusNotFound))
+	}
 	_, err = v.Verify(sevReport(nonce, measurement), nonce)
 	requireIntegrityErr(t, err, "fetch VCEK")
 	require.NotErrorIs(t, err, ErrUnreachable)
@@ -128,38 +130,35 @@ func TestKDSBackoff(t *testing.T) {
 
 // A one-shot verifier (a fresh process per restore) asks KDS once per chip
 // and TCB; later runs read the certificate back from VCEKCacheDir.
-func TestFetchVCEK_DiskCacheSparesKDS(t *testing.T) {
-	withRealSEVParse(t)
-	var fetches atomic.Int32
-	orig := amdKDSGetVCEK
-	amdKDSGetVCEK = func(string, [64]byte, uint64) ([]byte, error) {
-		fetches.Add(1)
-		return []byte("vcek-der-bytes"), nil
+func TestVCEKOf_DiskCacheSparesKDS(t *testing.T) {
+	teeFakeMu.Lock()
+	t.Cleanup(teeFakeMu.Unlock)
+	stubAMD(t, true)
+	fetches, get := 0, amdKDSGetVCEKFor
+	amdKDSGetVCEKFor = func(url string, report *sevSNPReport) ([]byte, error) {
+		fetches++
+		return get(url, report)
 	}
-	t.Cleanup(func() { amdKDSGetVCEK = orig })
-
 	dir := filepath.Join(t.TempDir(), "vcek")
-	chip := [64]byte{0xAB, 0xCD}
-	newVerifier := func() *GCPSEVVerifier {
-		v, err := NewGCPSEVVerifier(nil, make(Measurement, 48), GCPSEVVerifierConfig{VCEKCacheDir: dir})
+	nonce := Nonce("a thirty-two byte challenger nonce!")
+	measurement := bytes.Repeat([]byte{0xA5}, 48)
+	verified := func(raw []byte) {
+		v, err := NewGCPSEVVerifier(nil, Measurement(measurement), GCPSEVVerifierConfig{AMDRootPEM: amdFixtureChain(t, "Genoa"), VCEKCacheDir: dir})
 		require.NoError(t, err)
-		return v
+		_, err = v.Verify(raw, nonce)
+		require.NoError(t, err)
 	}
-
-	got, err := newVerifier().fetchVCEK(chip, 42)
-	require.NoError(t, err)
-	require.Equal(t, "vcek-der-bytes", string(got))
-	require.EqualValues(t, 1, fetches.Load())
+	raw := sevReport(nonce, measurement)
+	stampSEVReportAtFloors(raw, 0x19, 0x11, 0x01)
+	verified(raw)
+	require.Equal(t, 1, fetches)
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	require.Len(t, entries, 1, "one certificate file, no temporary leftovers")
+	verified(raw) // "the next process"
+	require.Equal(t, 1, fetches, "the cached certificate was used")
 
-	got, err = newVerifier().fetchVCEK(chip, 42) // "the next process"
-	require.NoError(t, err)
-	require.Equal(t, "vcek-der-bytes", string(got))
-	require.EqualValues(t, 1, fetches.Load(), "the cached certificate was used")
-
-	_, err = newVerifier().fetchVCEK(chip, 43) // another TCB is another certificate
-	require.NoError(t, err)
-	require.EqualValues(t, 2, fetches.Load())
+	raw[sevOffReportedTCB]++ // another TCB is another certificate
+	verified(raw)
+	require.Equal(t, 2, fetches)
 }

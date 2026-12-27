@@ -16,6 +16,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // ---- test fixtures --------------------------------------------------------
@@ -276,12 +277,12 @@ func TestHandleAttestationFailure_HappyPath(t *testing.T) {
 
 	// Chain: [DETECTED, TERMINATED], in order.
 	require.Equal(t, 2, f.ch.Len())
-	evt0, ok := f.ch.EventAt(0)
+	evt0, ok := audittest.EventAt(t, f.ch, 0)
 	require.True(t, ok)
 	require.Equal(t, audit_event.KindIncidentDetected, evt0.Kind)
 	require.Equal(t, res.DetectedEventID, evt0.EventID)
 
-	evt1, ok := f.ch.EventAt(1)
+	evt1, ok := audittest.EventAt(t, f.ch, 1)
 	require.True(t, ok)
 	require.Equal(t, audit_event.KindIncidentTerminated, evt1.Kind)
 	require.Equal(t, res.TerminatedEventID, evt1.EventID)
@@ -339,7 +340,7 @@ func TestHandleAuditAppendFailure_HappyPath_NoZeroize(t *testing.T) {
 	require.Len(t, f.invalidated, 1)
 	require.Equal(t, 0, f.zeroizes)
 
-	evt1, ok := f.ch.EventAt(1)
+	evt1, ok := audittest.EventAt(t, f.ch, 1)
 	require.True(t, ok)
 	require.Equal(t, audit_event.KindIncidentTerminated, evt1.Kind)
 	require.Equal(t, trig.SessionID, evt1.SessionID)
@@ -421,13 +422,13 @@ func (c *failingChain) Append(evt audit_event.AuditEvent, _ keys.Signer) (audit_
 func (c *failingChain) Verify(keys.Resolver) error { return nil }
 func (c *failingChain) Tip() []byte                { return make([]byte, audit_event.HashSize) }
 func (c *failingChain) Len() int                   { return len(c.events) }
-func (c *failingChain) EventAt(i int) (audit_event.AuditEvent, bool) {
+func (c *failingChain) EventAt(i int) (audit_event.AuditEvent, bool, error) {
 	if i < 0 || i >= len(c.events) {
-		return audit_event.AuditEvent{}, false
+		return audit_event.AuditEvent{}, false, nil
 	}
-	return c.events[i], true
+	return c.events[i], true, nil
 }
-func (c *failingChain) Events() []audit_event.AuditEvent { return c.events }
+func (c *failingChain) Events() ([]audit_event.AuditEvent, error) { return c.events, nil }
 
 func TestHandleAttestationFailure_DetectedAppendFails_NoSideEffects(t *testing.T) {
 	t.Parallel()
@@ -482,7 +483,7 @@ func TestHandleAttestationFailure_TerminatedAppendFails_SideEffectsStillRan(t *t
 	require.Equal(t, 1, invalidated, "DETECTED ok → invalidator ran")
 	require.Equal(t, 1, zeroized, "DETECTED ok + critical severity → zeroizer ran")
 	require.Equal(t, 1, fc1.Len(), "DETECTED survives on chain")
-	first, ok := fc1.EventAt(0)
+	first, ok := audittest.EventAt(t, fc1, 0)
 	require.True(t, ok)
 	require.Equal(t, audit_event.KindIncidentDetected, first.Kind)
 }
@@ -642,7 +643,7 @@ func TestDetectedPayload_CarriesCauseClassification(t *testing.T) {
 	_, err := f.svc.HandleValidationHardFail(trig)
 	require.NoError(t, err)
 
-	evt, ok := f.ch.EventAt(0)
+	evt, ok := audittest.EventAt(t, f.ch, 0)
 	require.True(t, ok)
 	require.Equal(t, audit_event.KindIncidentDetected, evt.Kind)
 	// The payload is canonical-JSON; rather than re-decoding we check
@@ -662,7 +663,7 @@ func TestTerminatedPayload_CitesDetectedEventIDAndSideEffectFlags(t *testing.T) 
 	res, err := f.svc.HandleAttestationFailure(goodTrigger())
 	require.NoError(t, err)
 
-	evt, ok := f.ch.EventAt(1)
+	evt, ok := audittest.EventAt(t, f.ch, 1)
 	require.True(t, ok)
 	require.Equal(t, audit_event.KindIncidentTerminated, evt.Kind)
 
@@ -683,7 +684,7 @@ func TestTerminatedPayload_RecordsInvalidationFailureCode(t *testing.T) {
 	_, err := f.svc.HandleValidationHardFail(goodTrigger())
 	require.NoError(t, err)
 
-	evt, ok := f.ch.EventAt(1)
+	evt, ok := audittest.EventAt(t, f.ch, 1)
 	require.True(t, ok)
 	require.Equal(t, audit_event.KindIncidentTerminated, evt.Kind)
 

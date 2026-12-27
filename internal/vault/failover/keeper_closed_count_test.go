@@ -172,8 +172,8 @@ func TestKeeper_TheCountIsOfNoGenerationItsLogGivesNoChain(t *testing.T) {
 	c.inForce(c2, 2, aRedealing, gen1.Generation, gen1.KeyID, gen1.Custody.Commitments.ID(), c.kept)
 
 	k := c.closedOf(2, c.clock, c.kept)
-	if got := []string{k.ChainOf(gen1.KeyID), k.ChainOf(later), k.ChainOf(unnamed), k.ChainOf(torn), k.ChainOf(tornToo)}; !slices.Equal(got, []string{sid, sid, "", "", ""}) {
-		t.Fatalf("the chains its log names: %q", got)
+	if got := []replace.Chain{k.ChainOf(gen1.KeyID), k.ChainOf(later), k.ChainOf(unnamed), k.ChainOf(torn), k.ChainOf(tornToo)}; !slices.Equal(got, []replace.Chain{{Sentinel: sid}, {Sentinel: sid}, {}, {}, {}}) {
+		t.Fatalf("the chains its log names: %+v", got)
 	}
 	gone := c.counts(func() *Keeper { return c.closedOf(2, c.clock, c.kept) })
 	want := []string{gen1.KeyID, later}
@@ -186,12 +186,15 @@ func TestKeeper_TheCountIsOfNoGenerationItsLogGivesNoChain(t *testing.T) {
 	}
 }
 
+// chainsNamed gives a keeper the chains before its own (KeeperConfig.Earlier).
+func chainsNamed(chains ...string) func() []string { return func() []string { return chains } }
+
 // The chains before the keeper's policy end where its own begins, and it
 // counts their generations with its own (ADR 0042, decision 11): a share of
 // a generation of such a chain goes on the count; one of a chain the keeper
 // was not given goes on none.
 func TestKeeper_TheCountIsOfTheChainsBeforeItsPolicy(t *testing.T) {
-	for name, earlier := range map[string][]string{"given": {standbysChain}, "not given": nil} {
+	for name, earlier := range map[string]func() []string{"given": chainsNamed(standbysChain), "not given": nil} {
 		t.Run(name, func(t *testing.T) {
 			c := newChainCount(t)
 			c2 := c.custodians[1]
@@ -220,8 +223,8 @@ func TestKeeper_AShareItTookSaysWhichChainItsGenerationIsOf(t *testing.T) {
 	c := newChainCount(t)
 	gen1 := c.gens[1]
 	_, sid := c.pol.Sentinel()
-	if got := c.ks[1].ChainOf(gen1.KeyID); got != sid {
-		t.Fatalf("the keeper that took the share of generation 1 has it of the chain %q", got)
+	if got := c.ks[1].ChainOf(gen1.KeyID); got != (replace.Chain{Sentinel: sid}) {
+		t.Fatalf("the keeper that took the share of generation 1 has it of the chain %+v", got)
 	}
 	// Shares kept of a re-dealing that never came in force: in the store,
 	// and on no record of the log that a re-dealing put them in force. One
@@ -237,8 +240,8 @@ func TestKeeper_AShareItTookSaysWhichChainItsGenerationIsOf(t *testing.T) {
 	c.acceptedOf(continued, standbysChain)
 	gone := c.counts(func() *Keeper {
 		k := c.closedOf(2, c.clock, c.kept)
-		if got := []string{k.ChainOf(gen1.KeyID), k.ChainOf(accepted), k.ChainOf(other), k.ChainOf(continued)}; !slices.Equal(got, []string{sid, sid, "", standbysChain}) {
-			t.Fatalf("started again, the chains its log names: %q", got)
+		if got := []replace.Chain{k.ChainOf(gen1.KeyID), k.ChainOf(accepted), k.ChainOf(other), k.ChainOf(continued)}; !slices.Equal(got, []replace.Chain{{Sentinel: sid}, {Sentinel: sid}, {}, {Sentinel: standbysChain}}) {
+			t.Fatalf("started again, the chains its log names: %+v", got)
 		}
 		return k
 	})

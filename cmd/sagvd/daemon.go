@@ -322,7 +322,7 @@ func (d *Daemon) Zeroize() {
 //  2. server.Accept the 4-frame handshake
 //  3. queue.Next — block until a job is available or ctx is done
 //  4. the flow's stages 2–9 around sess.ServeOneJobVerified
-//  5. queue.CompleteGated / CompleteFailure
+//  5. queue.CompleteGated / CompleteFailure, the outcome counted first
 //  6. sess.WriteShutdown + sess.Close
 //
 // Any error is logged with its classification; the connection is

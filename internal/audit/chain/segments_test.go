@@ -16,6 +16,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // A chain across segments (ADR 0027): the count and the tip are the
@@ -75,7 +76,7 @@ func TestPersistentChain_RotatesWithoutAGapInTheLinks(t *testing.T) {
 
 	require.Equal(t, 4, c.Len(), "the log counts the closing record")
 	require.Equal(t, 3, c.Base())
-	first, ok := c.EventAt(3)
+	first, ok := audittest.EventAt(t, c, 3)
 	require.True(t, ok)
 	require.Equal(t, audit_event.KindAuditSegmentClosed, first.Kind)
 	require.Equal(t, tip, first.PrevHash, "the closing record links to the archive's last event")
@@ -83,9 +84,9 @@ func TestPersistentChain_RotatesWithoutAGapInTheLinks(t *testing.T) {
 	require.NoError(t, json.Unmarshal(first.Payload, &payload))
 	require.Equal(t, closed.Segment, payload.Segment)
 	require.Equal(t, closed.SHA256Hex, payload.SHA256Hex)
-	_, ok = c.EventAt(2)
+	_, ok = audittest.EventAt(t, c, 2)
 	require.False(t, ok, "an archived event is not read from the live segment")
-	require.Len(t, c.Events(), 1)
+	require.Len(t, audittest.Events(t, c), 1)
 
 	fifth, err := c.Append(skeleton("evt-5", kid), ks)
 	require.NoError(t, err)

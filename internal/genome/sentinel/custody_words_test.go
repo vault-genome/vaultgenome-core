@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -230,6 +231,9 @@ func TestAWordThatIsNotTakenChangesNothing(t *testing.T) {
 			t.Fatalf("%s is in the outbox: %v", name, err)
 		}
 	}
+	if n := s.WordsHeld(); n != 1 {
+		t.Fatalf("the sentinel says it holds %d words: custodian one's, and none of those it did not take", n)
+	}
 	// The share of custodian two goes to its escrow key still.
 	gen1 := r.sealNext(s, "weights v3")
 	if gen1.Custody.Custodians[1].EscrowKey != escrow.KeyTag(pubs[1]) {
@@ -265,8 +269,8 @@ func TestAWordThatIsNotTakenChangesNothing(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(r.outbox, WordFile(3)), c3.said(clash), 0o644))
 	again, err := New(r.custody(2, pubs))
 	must(t, err)
-	if again.custody.words[0].ok || !again.custody.words[1].ok || again.custody.words[2].ok {
-		t.Fatalf("words taken up at the start: %v %v %v", again.custody.words[0].ok, again.custody.words[1].ok, again.custody.words[2].ok)
+	if again.custody.words[0].ok || !again.custody.words[1].ok || again.custody.words[2].ok || again.WordsHeld() != 1 {
+		t.Fatalf("words taken up at the start: %v %v %v (%d held)", again.custody.words[0].ok, again.custody.words[1].ok, again.custody.words[2].ok, again.WordsHeld())
 	}
 }
 
@@ -451,7 +455,14 @@ func TestRunAsksTheCustodiansBesideItsTicks(t *testing.T) {
 		t.Fatal("a sentinel with AskEvery left at zero asked no one")
 	}
 	plain := r.sentinelOnAnotherOutbox()
-	plain.AskCustodians(context.Background())
+	asked = r.book().rounds()
+	ctx3, cancel3 := context.WithTimeout(context.Background(), 60*time.Millisecond)
+	defer cancel3()
+	_, err = plain.Run(ctx3)
+	must(t, err)
+	if r.book().rounds() != asked {
+		t.Fatal("a sentinel with one release authority asked a custodian")
+	}
 	plain.maybeReseal()
 }
 
@@ -475,16 +486,17 @@ func TestAskingIsBounded(t *testing.T) {
 	cfg.Custody.Ask, cfg.Custody.AskTimeout = slow, 20*time.Millisecond
 	s, err := New(cfg)
 	must(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
 	start := time.Now()
-	s.AskCustodians(context.Background())
+	s.AskCustodians(ctx)
 	if took := time.Since(start); took > 2*time.Second || slow.asked != 3 {
 		t.Fatalf("asking three slow custodians took %s, asked %d", took, slow.asked)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	slow.asked = 0
 	s.AskCustodians(ctx)
-	if slow.asked != 1 {
+	if slow.asked != 0 {
 		t.Fatalf("after the run ended %d custodians were asked", slow.asked)
 	}
 	// The default bound.
@@ -496,10 +508,15 @@ func TestAskingIsBounded(t *testing.T) {
 	s.AskCustodians(ctx)
 }
 
-type slowSource struct{ asked int }
+type slowSource struct {
+	mu    sync.Mutex
+	asked int
+}
 
 func (s *slowSource) Word(ctx context.Context, _ string) ([]byte, error) {
+	s.mu.Lock()
 	s.asked++
+	s.mu.Unlock()
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
@@ -636,6 +653,9 @@ func TestTheFirstSealWaitsForTheCustodiansWords(t *testing.T) {
 	cfg.Custody.WordsBeforeFirstSeal = 2
 	s, err := New(cfg)
 	must(t, err)
+	if n := s.WordsHeld(); n != 0 {
+		t.Fatalf("a sentinel no custodian has answered holds %d words", n)
+	}
 	write(t, filepath.Join(r.state, "adapter.safetensors"), "weights v2, trained after the failover")
 	r.tickFor(s, 6*time.Second)
 	if n := len(r.chain()); n != 0 {
@@ -653,10 +673,16 @@ func TestTheFirstSealWaitsForTheCustodiansWords(t *testing.T) {
 	if n := len(r.chain()); n != 0 {
 		t.Fatalf("%d generations sealed with one word of the two needed", n)
 	}
+	if n := s.WordsHeld(); n != 1 {
+		t.Fatalf("the sentinel says it holds %d words; custodian one has given it one", n)
+	}
 
 	// Two are enough.
 	key3 := r.say(c3, s.ID(), nil, nil)
 	s.AskCustodians(context.Background())
+	if n := s.WordsHeld(); n != 2 {
+		t.Fatalf("the sentinel says it holds %d words; custodians one and three have given it theirs", n)
+	}
 	r.tickFor(s, 6*time.Second)
 	chain := r.chain()
 	if len(chain) != 1 {

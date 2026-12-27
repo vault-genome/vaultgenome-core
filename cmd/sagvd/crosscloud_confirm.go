@@ -118,7 +118,11 @@ func runCrossCloudConfirmCmd(args []string) error {
 	defer func() { _ = xcc.Close() }()
 
 	out := confirmOutput{Status: "ok", DecisionID: decisionID, KeyID: keyID}
-	release, err := kms.FindAuthorizedRelease(xcc.AuditChain.Events(), ids.DecisionID(decisionID))
+	events, err := xcc.AuditChain.Events()
+	if err != nil {
+		return printConfirm(out, xcc, err)
+	}
+	release, err := kms.FindAuthorizedRelease(events, ids.DecisionID(decisionID))
 	if err != nil {
 		return printConfirm(out, xcc, err)
 	}

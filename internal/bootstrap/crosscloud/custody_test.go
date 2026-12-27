@@ -392,6 +392,8 @@ func TestCustody_AShareLivesAsLongAsItsDecision(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, g.key, f.registered.key(g.kid))
 	require.Len(t, f.deliveries.all(), 1)
+	require.Equal(t, f.clock.Now().Add(4*stdtime.Minute).UTC(), f.deliveries.all()[0].Until,
+		"the delivery names when the last of the decisions its shares came under ends, by this destination's count")
 
 	// The life is counted from the destination's answer to the handshake,
 	// which it gave before the token was made: thirty seconds between the

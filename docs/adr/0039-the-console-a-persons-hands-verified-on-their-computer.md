@@ -1,10 +1,13 @@
 # ADR 0039 — The console: a person's hands on a deployment, verified on their own computer
 
-- **Status:** Accepted (2026-10-30) — implemented: `cmd/vgconsole`, `internal/console`, `cmd/sagvd/console_api.go`, `acpctl console invite`, `acpctl provision --console-listen`; on real hardware in `scripts/hardware-test/console/` (C60)
+- **Status:** Accepted (2026-10-30), amended by ADR 0046 (2026-12-24) — implemented: `cmd/vgconsole`, `internal/console`, `cmd/sagvd/console_api.go`, `acpctl console invite`, `acpctl provision --console-listen`; on real hardware in `scripts/hardware-test/console/` (C60)
 - **Date:** 2026-10-30
 - **Deciders:** Serhii Nikolaichuk, Rodion Sorokin
 - **Extends:** ADR 0010 (the operator's stop list), ADR 0014 (the audit log), ADR 0023 (key files sealed to the host), ADR 0027 (the log in segments)
 - **Amends:** audit_event schema v8 → v9 (new kind `CONSOLE_ACTION`)
+- **Amended by:** ADR 0046 — the application has a window of its own, on the
+  engine the system has (decision 1); under a policy that names a fleet a
+  person's console asks the custodians, and the stop halts the model
 
 ## Context
 
