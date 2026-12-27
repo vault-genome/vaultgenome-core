@@ -35,8 +35,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write       # for cosign keyless signing in the release workflow
-  pull-requests: read
 
 concurrency:
   group: vault-gate-${{ github.ref }}

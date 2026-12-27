@@ -106,6 +106,13 @@ given release can still open.
   answered 429 (`queue_full`), before its genome is opened and before anything
   of it is on the record. A job accepted before a restart is admitted again
   whatever the number.
+- **A workflow's token reads, and a job says what it writes**
+  (`.github/workflows`, `test/doctrine`). Every job of the merge gate could
+  ask for an identity token, and none does; the static analysis could write on
+  pull requests, and does not; the benchmarks' right to do so stood over the
+  whole file. At the top of a workflow a token only reads now, and each right
+  to write stands at the one job that needs it. A test names every such right
+  and what it is for, and fails on another.
 
 ### Added
 
