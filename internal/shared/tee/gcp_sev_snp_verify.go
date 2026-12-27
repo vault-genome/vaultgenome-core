@@ -270,14 +270,20 @@ var kdsSleep = time.Sleep
 
 // ErrUnreachable marks a verification that could not be carried out
 // because a service the verifier needs did not answer: AMD KDS gave no
-// certificate — no connection, an error of its own, or still limited or
-// unavailable after every attempt. The Evidence was then neither found
-// good nor found bad. A verifier still refuses, in the class it always
-// did; whoever acts on "this Evidence does not verify" as a finding — a
-// custodian that refuses a generation for it (ADR 0042, decision 6) —
-// tells the two apart with errors.Is. An answer that there is no such
-// certificate is AMD's word on the chip, and is not marked.
+// certificate, or Intel's PCS no document — no connection, an error of its
+// own, or still limited or unavailable after every attempt. The Evidence
+// was then neither found good nor found bad. A verifier still refuses, in
+// the class it always did; whoever acts on "this Evidence does not verify"
+// as a finding — a custodian that refuses a generation for it (ADR 0042,
+// decision 6) — tells the two apart with errors.Is. An answer that there is
+// no such certificate is the maker's word on the chip, and is not marked.
 var ErrUnreachable = errors.New("a service the verifier needs could not be reached")
+
+// gaveNoAnswer says that a service with that status did not say whether it has
+// what it was asked for: it limits who asks, or fails by itself.
+func gaveNoAnswer(status int) bool {
+	return status == http.StatusTooManyRequests || status >= http.StatusInternalServerError
+}
 
 func httpGet(u string) ([]byte, error) {
 	client := &http.Client{Timeout: 40 * time.Second}
@@ -309,8 +315,7 @@ func httpGet(u string) ([]byte, error) {
 		kdsSleep(kdsBackoff(attempt, retryAfter))
 	}
 	err := fmt.Errorf("AMD KDS returned HTTP %d for %s", status, u)
-	if status == http.StatusTooManyRequests || status >= http.StatusInternalServerError {
-		// It did not say: limited, unavailable, or failing by itself.
+	if gaveNoAnswer(status) {
 		return nil, fmt.Errorf("%w: %w", ErrUnreachable, err)
 	}
 	return nil, err

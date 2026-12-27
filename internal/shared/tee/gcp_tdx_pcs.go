@@ -83,7 +83,8 @@ type pcsDocument struct {
 }
 
 // tdxPCSGet fetches a PCS URL and returns the body with the issuer chain
-// its header carries. A var so tests serve captured documents.
+// its header carries; a service that gave no answer is ErrUnreachable. A var
+// so tests serve captured documents.
 var tdxPCSGet = realPCSGet
 
 func realPCSGet(u string) (pcsDocument, error) {
@@ -95,15 +96,19 @@ func realPCSGet(u string) (pcsDocument, error) {
 	client := &http.Client{Timeout: 60 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		return pcsDocument{}, err
+		return pcsDocument{}, fmt.Errorf("%w: %w", ErrUnreachable, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return pcsDocument{}, err
+		return pcsDocument{}, fmt.Errorf("%w: %w", ErrUnreachable, err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return pcsDocument{}, fmt.Errorf("PCS %s: HTTP %d", u, resp.StatusCode)
+		err := fmt.Errorf("PCS %s: HTTP %d", u, resp.StatusCode)
+		if gaveNoAnswer(resp.StatusCode) {
+			return pcsDocument{}, fmt.Errorf("%w: %w", ErrUnreachable, err)
+		}
+		return pcsDocument{}, err
 	}
 	var chain string
 	for k, v := range resp.Header {

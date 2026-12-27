@@ -1186,6 +1186,13 @@ func TestIntelPCSClientReadsTheIssuerChainHeader(t *testing.T) {
 		case "/bad-escape":
 			w.Header().Set("SGX-Enclave-Identity-Issuer-Chain", "%zz")
 			_, _ = w.Write([]byte(`{}`))
+		case "/limited":
+			w.WriteHeader(http.StatusTooManyRequests)
+		case "/failing":
+			w.WriteHeader(http.StatusBadGateway)
+		case "/cut":
+			w.Header().Set("Content-Length", "100")
+			_, _ = w.Write([]byte(`{`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -1201,10 +1208,29 @@ func TestIntelPCSClientReadsTheIssuerChainHeader(t *testing.T) {
 	require.ErrorContains(t, err, "issuer chain header")
 	_, err = realPCSGet(srv.URL + "/missing")
 	require.ErrorContains(t, err, "HTTP 404")
-	_, err = realPCSGet("http://127.0.0.1:1/unreachable")
-	require.Error(t, err)
+	require.NotErrorIs(t, err, ErrUnreachable, "it is Intel's word that there is none")
 	_, err = realPCSGet(":bad url")
 	require.Error(t, err)
+	require.NotErrorIs(t, err, ErrUnreachable)
+
+	// What gave no answer is no word on the chip, down to the verifier's
+	// refusal.
+	for _, url := range []string{"http://127.0.0.1:1/unreachable", srv.URL + "/limited", srv.URL + "/failing", srv.URL + "/cut"} {
+		_, err = realPCSGet(url)
+		require.ErrorIs(t, err, ErrUnreachable, url)
+	}
+	raw := tdxEvidence(t, "q1.quote.bin")
+	quote, err := parseTDXQuote(raw)
+	require.NoError(t, err)
+	empty := func(c *GCPTDXVerifierConfig) { c.PCSCacheDir = t.TempDir() }
+	ask := tdxPCSGet
+	t.Cleanup(func() { tdxPCSGet = ask })
+	for path, unreachable := range map[string]bool{"/failing": true, "/missing": false} {
+		tdxPCSGet = func(string) (pcsDocument, error) { return realPCSGet(srv.URL + path) }
+		_, err = tdxVerifier(t, tdxMeasurement(quote.MRTD, quote.RTMR), empty).Verify(raw, Nonce(tdxCaptureNonce))
+		requireIntegrityErr(t, err, "TCB info")
+		require.Equal(t, unreachable, errors.Is(err, ErrUnreachable), "%s: %v", path, err)
+	}
 }
 
 func TestTDXQuoteParserRefusesEachMalformedLayout(t *testing.T) {

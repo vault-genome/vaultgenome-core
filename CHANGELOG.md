@@ -1994,6 +1994,12 @@ given release can still open.
   shell now. A test runs the step that takes the applications in without each
   of them in turn, and with a program in each that is not the one built here
   (`test/doctrine`).
+- **Intel's service not answering is told from a report that is not genuine**
+  (`internal/shared/tee`). AMD's was already: a verifier that could not ask
+  marks its refusal so, and a custodian then asks again and sets no generation
+  aside for it (ADR 0042, decision 6). No connection to Intel's service, an
+  answer cut off, and its statuses 429 and 5xx are marked the same way now,
+  and the Return Path's daemons refuse as they did. So it was in v0.15.0.
 
 ## [0.15.0] — 2026-11-29
 
