@@ -285,7 +285,7 @@ func TestRing_AMoveLeavesAServerNothingIsReleasedTo(t *testing.T) {
 // when that time is over, however far off the next try would be.
 func TestRing_AMoveLeavesAServerThatTakesNoShare(t *testing.T) {
 	r := newRing(t)
-	r.resign(func(p *Policy) { p.Fleet.Rule.FreshSeconds, p.Fleet.Rule.AnswerSeconds = 3, 1 })
+	r.resign(func(p *Policy) { p.Fleet.Rule.FreshSeconds, p.Fleet.Rule.AnswerSeconds = 3, 3 })
 	r.between(2, func(w http.ResponseWriter, req *http.Request) bool {
 		if req.URL.Path != "/v1/crosscloud/handshake" {
 			return false
@@ -323,6 +323,7 @@ func TestRing_AServerThatFailedAndDoesNotGiveUpIsWaitedOut(t *testing.T) {
 	r.gates = map[uint32]*restorer.GateConfig{2: brokenGate()}
 	d := boardsOf(t, r)
 	d.intruded()
+	const took = 300 * time.Millisecond // from a question to its answer; the next comes a second after that
 	var asked atomic.Int32
 	times := &looks{}
 	of := d.boards[1]
@@ -330,6 +331,7 @@ func TestRing_AServerThatFailedAndDoesNotGiveUpIsWaitedOut(t *testing.T) {
 	one.Chooser = besides{firstTo: firstTo{2, of}, looked: new(atomic.Int32), asked: &asked,
 		giveUp: func(context.Context, uint32, uint64) (AskedStatement, error) {
 			times.began()
+			time.Sleep(took)
 			return AskedStatement{}, errors.New("the line to the server is down")
 		}}
 	ex, err := New(one)
@@ -342,7 +344,7 @@ func TestRing_AServerThatFailedAndDoesNotGiveUpIsWaitedOut(t *testing.T) {
 	two := d.moves(2)
 	c := d.custodians[0]
 	d.until("custodian 1 to ask for its share a third time", func() bool { return asked.Load() >= 3 })
-	if apart := times.apart(); apart < sentinel.StatementEvery/2 {
+	if apart := times.apart(); apart < took+sentinel.StatementEvery {
 		t.Errorf("custodian 1 asked for its share twice within %s", apart)
 	}
 	const stays = "the move came to nothing on the server it went to, and this custodian's decision stays where it went"

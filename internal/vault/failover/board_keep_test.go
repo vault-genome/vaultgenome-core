@@ -25,6 +25,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	hostmachine "github.com/vault-genome/vaultgenome-core/internal/shared/machine"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
@@ -389,6 +390,65 @@ func TestBoard_AServerThatDoesNotAnswer(t *testing.T) {
 	if b.patience != r.pol.Fleet.Rule.Fresh() {
 		t.Errorf("a question has %s to be answered in; the rule lets a statement be %s old", b.patience, r.pol.Fleet.Rule.Fresh())
 	}
+}
+
+// A round asks nobody who would refuse: a server and a custodian answer one
+// asker once a second, and count it from when its last question reached them.
+// The board has a clock of its own here.
+func TestBoard_ARoundAsksNobodyBeforeItAnswersAgain(t *testing.T) {
+	d := boardsAtWork(t)
+	d.pass(2 * time.Second)
+	way := &questions{via: d.custodians[0].transport, sent: map[string]int{}}
+	way.holds(d.pol.Fleet.Servers[1].Endpoint)
+	clock := shared_time.NewFakeClock(d.clock.Now())
+	one := d.board(1, way, func(cfg *BoardConfig) { cfg.Ask.Clock, cfg.Boards, cfg.Every = clock, d.gives, 2*time.Second })
+	d.gives.mu.Lock()
+	d.gives.lies[2] = func(ctx context.Context, query []byte) ([]byte, error) {
+		select {
+		case <-way.free:
+		case <-ctx.Done():
+		}
+		return d.boards[2].Give(query)
+	}
+	d.gives.mu.Unlock()
+	// asked is how many questions went to servers 2 and 3 and to custodians
+	// 2 and 3: the answers of the first of each two are long on their way.
+	asked := func() [4]int {
+		d.gives.mu.Lock()
+		defer d.gives.mu.Unlock()
+		return [4]int{way.to(d.ring, 2), way.to(d.ring, 3), d.gives.asked[2], d.gives.asked[3]}
+	}
+	before := asked()
+	round := func(on time.Duration, want [4]int, what string) {
+		t.Helper()
+		clock.Step(on)
+		d.pass(2 * time.Second) // whoever is asked answers
+		one.Tend(t.Context())
+		one.Wait()
+		now := asked()
+		for i := range now {
+			if now[i]-before[i] != want[i] {
+				t.Errorf("%s: servers 2 and 3 and custodians 2 and 3 were sent %v questions, before it %v", what, now, before)
+				break
+			}
+		}
+		before = now
+	}
+
+	one.Tend(t.Context())
+	d.until("the first round's questions", func() bool { return asked() == [4]int{before[0] + 1, before[1] + 1, before[2] + 1, before[3] + 1} })
+	d.until("the answers of server 3 and custodian 3", func() bool {
+		one.mu.Lock()
+		defer one.mu.Unlock()
+		return one.kept[3].last != nil && one.others[3].last != nil
+	})
+	before = asked()
+	clock.Step(1900 * time.Millisecond)
+	close(way.free)
+	one.Wait()
+	round(50*time.Millisecond, [4]int{}, "before the board's period is over")
+	round(50*time.Millisecond, [4]int{0, 1, 0, 1}, "once it is, and less than a second after two of the answers")
+	round(900*time.Millisecond, [4]int{1, 0, 1, 0}, "a second after those answers")
 }
 
 // The board is counted by what its custodian holds itself: the turn and

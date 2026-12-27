@@ -458,8 +458,10 @@ given release can still open.
   5; `internal/vault/failover`, `board_choice.go`). `Board.Choose` takes
   the custodian's order and asks every server of it for a statement now
   — all at once, waiting no longer than `answer_seconds`; a server asked
-  within the second before is not asked again, and a question on its way
-  is waited for. It chooses among the servers whose statement is of now
+  within the second before is not asked again, a question on its way is
+  waited for, and a server that gives no statement is asked again while
+  the time lasts, each time a second after its last question came back.
+  It chooses among the servers whose statement is of now
   and that pass the custodian's filters as they stand then: the one that
   already holds another custodian's share of this turn, the lowest index
   of two, and otherwise the first in the order. What chooses for an

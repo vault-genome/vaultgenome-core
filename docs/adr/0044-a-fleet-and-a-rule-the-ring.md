@@ -332,9 +332,11 @@ Each custodian keeps a board: for every fleet server the last statement it
 verified, when, and how long the answer took.
 
 It asks every server at a pace of its own — a third of `fresh_seconds`
-unless it is given another —, each server for itself: a server that is
-silent holds no other server's question back, and a question is given up
-after `fresh_seconds`. A question that brings no statement leaves the
+unless it is given another, and never sooner than a second after the
+last question came back, for a server answers one asker once in that
+time —, each server for itself: a server that is silent holds no other
+server's question back, and a question is given up after
+`fresh_seconds`. A question that brings no statement leaves the
 last statement that verified on the board, where it grows old, and the
 board says what the last question came to. What the board is counted by
 is the custodian's own: the turn and its primary are those of its log;
@@ -424,7 +426,10 @@ primary. On it a custodian, by itself:
    on this trigger. The servers are asked all at once; one that was asked
    within the second before is not asked again — a server answers one
    asker once in that time —, and a question that is on its way is
-   waited for;
+   waited for. One that gives no statement is asked again, each time a
+   second after its last question came back, for as long as that time
+   lasts: a question may come too soon for a server that counts its
+   second from when the last one reached it, and an answer may be lost;
 2. chooses: among the servers of its order whose statement is of now and
    that pass its own filters as they stand after the asking, the one that
    already holds another custodian's share of this turn, the lowest index

@@ -113,12 +113,13 @@ type boardKept struct {
 	// none has.
 	last *AskedStatement
 	// askedAt is when the server was last asked, and out is closed when
-	// that question comes back: nil when none is on its way. fault is why
-	// the last question that came back brought no statement — empty when
-	// it brought one —, faultAt when that question was asked, and said what
-	// the log was told of it.
+	// that question comes back: nil when none is on its way. back is when
+	// the last one came back. fault is why it brought no statement — empty
+	// when it brought one —, faultAt when that question was asked, and said
+	// what the log was told of it.
 	askedAt time.Time
 	out     chan struct{}
+	back    time.Time
 	fault   string
 	faultAt time.Time
 	said    trouble.Said
@@ -191,13 +192,11 @@ func NewBoard(cfg BoardConfig) (*Board, error) {
 // custodian's own, or the one a re-dealing gave a machine of the reserve.
 func (b *Board) Place() uint32 { return b.me.Index }
 
-// errOnItsWay: a server is asked one question at a time.
-var errOnItsWay = errors.New("is still on its way")
-
-// Ask asks one server of the fleet what it says of itself, now, and keeps
-// its statement when it verifies (StatementAsk.Of). A question that brings
-// none leaves the last statement that verified where it was — it grows old
-// there, and the board says so — and the board keeps why.
+// Ask asks one server of the fleet what it says of itself, now — one
+// question at a time —, and keeps its statement when it verifies
+// (StatementAsk.Of). A question that brings none leaves the last statement
+// that verified where it was — it grows old there, and the board says so —
+// and the board keeps why.
 func (b *Board) Ask(ctx context.Context, server uint32) error {
 	b.mu.Lock()
 	k, ok := b.kept[server]
@@ -207,7 +206,7 @@ func (b *Board) Ask(ctx context.Context, server uint32) error {
 		return fmt.Errorf("failover: policy serial %d names no fleet server of index %d", b.p.Serial, server)
 	case k.out != nil:
 		b.mu.Unlock()
-		return fmt.Errorf("failover: this custodian's last question to fleet server %d %w", server, errOnItsWay)
+		return fmt.Errorf("failover: this custodian's last question to fleet server %d is still on its way", server)
 	}
 	k.out, k.askedAt = make(chan struct{}), b.cfg.Ask.Clock.Now().UTC()
 	b.out++
@@ -222,7 +221,7 @@ func (b *Board) ask(ctx context.Context, server uint32, k *boardKept) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	close(k.out)
-	k.out = nil
+	k.out, k.back = nil, b.cfg.Ask.Clock.Now()
 	b.out--
 	b.idle.Broadcast()
 	if err != nil {
@@ -254,7 +253,8 @@ func brief(line string) string {
 
 // Tend asks every server of the fleet that is due a question — one never
 // asked, or last asked Every ago or longer, whose last question is not
-// still on its way — and does not wait for the answers: a server that is
+// still on its way, nor came back within the time the server answers one
+// asker once in — and does not wait for the answers: a server that is
 // silent holds no other server's question back. A question has the rule's
 // fresh_seconds to be answered in, and is given up then: an answer that
 // took longer would count for nothing. Wait waits for the questions that
@@ -268,7 +268,7 @@ func (b *Board) Tend(ctx context.Context) {
 	b.mu.Lock()
 	var due []uint32
 	for _, s := range b.p.Fleet.Servers {
-		if k := b.kept[s.Index]; k.out == nil && (k.askedAt.IsZero() || now.Sub(k.askedAt) >= b.every) {
+		if k := b.kept[s.Index]; k.out == nil && now.Sub(k.askedAt) >= b.every && now.Sub(k.back) >= sentinel.StatementEvery {
 			k.out, k.askedAt = make(chan struct{}), now
 			due = append(due, s.Index)
 		}
@@ -276,7 +276,7 @@ func (b *Board) Tend(ctx context.Context) {
 	var boards []Custodian
 	if set := b.setNow(); b.cfg.Boards != nil && b.seated(set) {
 		for _, c := range set {
-			if k, other := b.others[c.Index]; other && !k.onItsWay && (k.askedAt.IsZero() || now.Sub(k.askedAt) >= b.every) {
+			if k, other := b.others[c.Index]; other && !k.onItsWay && now.Sub(k.askedAt) >= b.every && now.Sub(k.back) >= BoardGiveEvery {
 				k.onItsWay, k.askedAt = true, now
 				boards = append(boards, c)
 			}

@@ -646,7 +646,7 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 	// went to: once the move came to nothing there the decision is closed,
 	// and does not wait for its life to run out.
 	var there atServer
-	var asked time.Time // when the server was last asked, for that, to give the share up
+	var asked time.Time // when the server last gave no share up, asked to for that
 	// A share the standby says it no longer holds is brought again, at a
 	// pace of its own: what says so is not attested. And only while the
 	// standby must still hold what this custodian last gave it (heldUntil):
@@ -901,11 +901,11 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 		if e.ring != nil {
 			now := e.cfg.Clock.Now()
 			if fault, why := there.over(now); why != nil && now.Sub(asked) >= sentinel.StatementEvery {
-				asked = now
 				gaveUp, err := e.unbound(ctx, open, "the move having come to nothing there")
 				if err == nil {
 					return e.leave(rep, open, gaveUp, fault, why)
 				}
+				asked = e.cfg.Clock.Now()
 				stays("the move came to nothing on the server it went to", err)
 			}
 		}

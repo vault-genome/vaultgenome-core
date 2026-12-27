@@ -121,7 +121,8 @@ var ErrNoServerToChoose = errors.New("failover: no server of this custodian's or
 // takes the custodian's order as it stands (Order); asks every server of
 // it for a statement now, all at once, and waits for an answer no longer
 // than the rule's answer_seconds — a server asked within the second before
-// is not asked again, for a server answers one asker once in that time —;
+// is not asked again, for a server answers one asker once in that time, and
+// one that gives none is asked again while the time lasts —;
 // counts its own board again; and chooses among the servers of the order
 // whose statement was asked for now and that pass its own filters: the one
 // whose statement says it holds another custodian's share of this turn,
@@ -272,14 +273,19 @@ func chosenAmong(candidates, holding []uint32) (server uint32, by string) {
 // askNow has the board hold a statement of the server that was asked for
 // now: at started, or within the second before it. A question that is on
 // its way is waited for; then, if the statement held is older, the server
-// is asked. It returns when one was asked for now, whatever it brought, or
-// when ctx is done.
+// is asked, until it gives one or ctx is done. It is asked no sooner than a
+// second after its last question came back: it answers one asker once in
+// that time, and counts it from when the last question it answered reached
+// it. That is later than the question was sent, so that one sent a second
+// after that may come too soon. And a question this custodian gave up may
+// have been answered since, to nobody: the next one is refused then, and the
+// one after it is not.
 func (b *Board) askNow(ctx context.Context, server uint32, started time.Time) {
 	for ctx.Err() == nil {
 		b.mu.Lock()
 		k := b.kept[server]
 		now := k.last != nil && !k.last.AskedAt.Before(started.Add(-sentinel.StatementEvery))
-		out := k.out
+		out, early := k.out, sentinel.StatementEvery-b.cfg.Ask.Clock.Now().Sub(k.back)
 		b.mu.Unlock()
 		switch {
 		case now:
@@ -289,10 +295,13 @@ func (b *Board) askNow(ctx context.Context, server uint32, started time.Time) {
 			case <-out:
 			case <-ctx.Done():
 			}
-		default:
-			if err := b.Ask(ctx, server); !errors.Is(err, errOnItsWay) {
-				return
+		case early > 0:
+			select {
+			case <-time.After(early):
+			case <-ctx.Done():
 			}
+		default:
+			_ = b.Ask(ctx, server) // the board keeps what it came to
 		}
 	}
 }

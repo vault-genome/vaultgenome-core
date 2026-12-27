@@ -67,12 +67,13 @@ type boardOther struct {
 	last *SignedBoard
 	at   time.Time
 	from string
-	// askedAt is when the custodian was last asked, and onItsWay whether
-	// that question is still out. fault is why the last question that came
-	// back brought no board — empty when it brought one —, and said what the
-	// log was told of it.
+	// askedAt is when the custodian was last asked, onItsWay whether that
+	// question is still out, and back when the last one came back. fault is
+	// why it brought no board — empty when it brought one —, and said what
+	// the log was told of it.
 	askedAt  time.Time
 	onItsWay bool
+	back     time.Time
 	fault    string
 	said     trouble.Said
 }
@@ -108,7 +109,7 @@ func (b *Board) askBoard(ctx context.Context, to Custodian, k *boardOther) error
 	taken, askedAt, err := b.boardOf(ctx, to)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	k.onItsWay = false
+	k.onItsWay, k.back = false, b.cfg.Ask.Clock.Now()
 	b.out--
 	b.idle.Broadcast()
 	if err != nil {
