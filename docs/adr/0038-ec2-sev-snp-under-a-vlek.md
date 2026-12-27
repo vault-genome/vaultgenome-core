@@ -88,7 +88,9 @@ for 2 and 4 vCPUs is exactly what the chips reported.
    `csp_ids` on a registry entry) names the providers whose VLEK may sign
    the peer's report, as the extension spells them, one per AWS region.
    Empty accepts any VLEK that chains to AMD's root, and the record says
-   whose it was. `sev_snp.chip_ids` is refused for this family at start:
+   whose it was. (`acpctl provision` writes the pin into both configurations
+   since 2026-12-27, and refuses an identity that names no provider; until then
+   only a worker that joined from a bundle had it.) `sev_snp.chip_ids` is refused for this family at start:
    there is no chip to name. What the report does carry per boot is
    REPORT_ID; the record now carries it for every SEV-SNP family
    (`SEVSNPReportDetail.report_id_hex`), with the signer's kind

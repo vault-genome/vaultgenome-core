@@ -113,6 +113,19 @@ EVENTS1="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["even
 REPORT1="$(sed -n 's/.* report_id=\([0-9a-f]*\).*/\1/p' "$EVIDENCE/deploy/guest/chip.txt" | head -1)"
 VLEK1="$(sed -n 's/.* vlek_sha256=\([0-9a-f]*\).*/\1/p' "$EVIDENCE/deploy/guest/chip.txt" | head -1)"
 log "deployed $TAG on $ID ($STACK, $REGION, $IP); $EVENTS1 audit events after the first job; REPORT_ID ${REPORT1:0:16}…, VLEK ${VLEK1:0:16}…"
+# The launch measurement is AWS's firmware's, the same for every customer:
+# each side is held to the other's provider as well (ADR 0038).
+python3 - "$EVIDENCE/deploy/guest" <<'PY' || { log "a side does not pin the provider of the other"; exit 1; }
+import json, sys
+guest = sys.argv[1]
+sides = json.load(open(guest + "/provision.json"))
+for own, other in (("sagvd", "worker"), ("acp-compute", "vault")):
+    pinned = json.load(open("%s/%s.json" % (guest, own)))["tee"]["peer"].get("csp_ids")
+    named = sides[other].get("vlek_csp_id")
+    if not named or pinned != [named]:
+        sys.exit("%s.json pins %s; the other side's reports are signed under %s" % (own, pinned, named))
+PY
+log "each side pins the provider whose key signs the other's reports"
 
 log "== 2. a stop and a start: the instance moves to another host — the services come back on their own, the sealed key files open again"
 T1=$(date +%s)

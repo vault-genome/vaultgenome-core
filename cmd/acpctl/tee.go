@@ -43,7 +43,7 @@ func teeCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "tee subcommands:")
 		fmt.Fprintln(stdout, "  fetch-amd-chain  — fetch an AMD product line's ASK+ARK chain (or, with --signer vlek, its ASVK+ARK chain), or those of several, from AMD KDS, verify each against the pinned roots, write them for amd_cert_chain_path")
 		fmt.Fprintln(stdout, "  prefetch         — fill the peer verifier's caches (the VCEK of this chip from AMD KDS; the TCB info and QE identity of this platform from Intel PCS) while the vendors are reachable: --config <daemon config>")
-		fmt.Fprintln(stdout, "  cache-status     — what the caches a configuration names hold, and until when: --config <daemon config>; exit 1 when anything is expired, unusable or missing")
+		fmt.Fprintln(stdout, "  cache-status     — what the caches a configuration names hold, and until when: --config <daemon config>; exit 1 when they are empty, or anything in them is expired or unusable")
 		return 0
 	default:
 		fmt.Fprintf(stderr, "acpctl tee: unknown subcommand %q\n", args[0])

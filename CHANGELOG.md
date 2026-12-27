@@ -113,6 +113,19 @@ given release can still open.
   whole file. At the top of a workflow a token only reads now, and each right
   to write stands at the one job that needs it. A test names every such right
   and what it is for, and fails on another.
+- **On Amazon EC2 each side pins the provider whose key signs the other's
+  reports** (`acpctl provision`, ADR 0038). The launch measurement there is
+  AWS's published firmware's, the same for every customer, and a report is
+  signed with the key that AMD issues to the provider. `provision` read the
+  provider's name and put it on the record; into a configuration it wrote it
+  on a worker that joined from a bundle alone, though the register and the
+  button's page said that both sides had it, so a daemon without it admitted a
+  peer of the pinned measurement under any provider's key that AMD's root
+  answers for. It writes `tee.peer.csp_ids` on both sides now, `pin-worker`
+  writes it on the authority, an identity that names no provider is refused,
+  and the button says by the configurations whether the pin is there. A
+  deployment that 0.14.0 or 0.15.0 made takes it by hand
+  (`docs/operator/08_upgrading.md`).
 
 ### Added
 
@@ -2012,6 +2025,16 @@ given release can still open.
   dashboard or an operator's page names, with its labels, to the daemons'
   code, and the operator's list of them (`docs/operator/04_observability.md`)
   to all that they count. So it was in v0.15.0.
+- **`vg` on a button's host reads the audit log as its page says**
+  (`deploy/{gcp,aws,azure}/guest.sh`). `vg events` printed the first events of
+  the log and prints the last ones now, `vg events 0` all of them;
+  `vg verify`, `vg audit` and `vg events` started both services after the
+  read, also where somebody had stopped them, and start again what ran.
+  `acpctl audit query` says how many matching events it did not print: asked
+  for every key release, it gave the oldest hundred and no word of the rest.
+  `acpctl provision` says, once the key files are sealed, that the authority's
+  keys have no other copy, and how to keep one (`--skip-seal`). A test runs
+  `vg` itself and holds it to the first two. So it was in v0.15.0.
 
 ## [0.15.0] — 2026-11-29
 

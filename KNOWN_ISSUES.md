@@ -664,7 +664,10 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
    sealing key is the fleet's.** The report is signed by the provider's VLEK
    and carries no CHIP_ID (sixty-four zero bytes), so a policy cannot pin an
    EC2 machine (`sev_snp.chip_ids` is refused for the family); it pins the
-   provider instead (`tee.peer.csp_ids`, the VLEK's CSP_ID, one per region)
+   provider instead (`tee.peer.csp_ids`, the VLEK's CSP_ID, one per region;
+   `acpctl provision` writes it on both sides from 0.16.0 on, and a deployment
+   made before has it only where somebody wrote it in:
+   [upgrading](docs/operator/08_upgrading.md))
    and the record carries REPORT_ID per boot. The firmware's derived key —
    the sealer on SEV-SNP — gave the same bytes on three EC2 hosts in two
    zones and across a reboot and two stop/starts (the first capture,
@@ -677,8 +680,8 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
    has GCP and Azure for that; the claim for EC2 (C58) is a deployment
    attested under AMD's root through the provider's key, gated EXACT, the
    audit log verified — once, in one region, on one instance type, from
-   the tree's binaries, without a reset; the one-button deployment on EC2
-   comes with the release that carries the family.
+   the tree's binaries, without a reset; the one-button deployment on EC2,
+   with a stop and a start, is C59.
 
 20. **The console (ADR 0039) is one person's hands, on what a deployment already
    does.** One holder of the stop and of the right to order a move: no second

@@ -208,7 +208,9 @@ Intel Xeon CPUs for the determinism measurements.
   end to end ([ROADMAP.md](../ROADMAP.md)).
 - An EC2 instance on AMD SEV-SNP (`aws-sev-snp`, ADR 0038) is attested
   through the provider's VLEK, not a chip's VCEK: the report names no
-  machine, so the policy pins AWS's CSP_ID per region, not a host; the key
+  machine, so a policy can pin AWS's CSP_ID per region, not a host
+  (`acpctl provision` writes that pin from 0.16.0 on; the runs on the record
+  have it on the record alone); the key
   files are sealed with a key the firmware derives for the fleet, which
   opens on any EC2 SEV-SNP guest of the same launch measurement and guest
   policy; no vTPM is combined with it in this build, so the boot is not

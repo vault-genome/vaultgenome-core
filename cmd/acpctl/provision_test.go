@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
@@ -42,6 +43,13 @@ func stubReleaseBoot(t *testing.T, measurementBytes int, identityProvider, boot 
 // identity says its vTPM quoted (empty: the identity does not say).
 func stubReleaseBootPCRs(t *testing.T, measurementBytes int, identityProvider, boot, pcrs string) (binDir, record string) {
 	t.Helper()
+	return stubReleaseSaying(t, measurementBytes, identityProvider, `"vtpm":{`+vtpmPCRsJSON(pcrs)+`"pcr_digest_hex":"`+boot+`"}`)
+}
+
+// stubReleaseSaying is stubRelease whose identity says that of its platform
+// besides the measurement: members of its JSON.
+func stubReleaseSaying(t *testing.T, measurementBytes int, identityProvider, platform string) (binDir, record string) {
+	t.Helper()
 	binDir = t.TempDir()
 	record = filepath.Join(binDir, "calls.log")
 	m := strings.Repeat("ab", measurementBytes)
@@ -59,7 +67,7 @@ echo "the-bearer-token-0123456789abcdef" > "$out/sagvd/api_token"
 		return `#!/bin/sh
 echo "` + name + ` $*" >> ` + record + `
 case "$1" in
-  identity) printf '%s\n' '{"tee_provider":"` + identityProvider + `","tee_measurement_hex":"` + m + `","sealer":"stub","audit_kid":"sagvd-audit-demo","audit_public_key_pem":"-----BEGIN PUBLIC KEY-----\nstub\n-----END PUBLIC KEY-----\n","authority_kid":"sagvd-authority-demo","vtpm":{` + vtpmPCRsJSON(pcrs) + `"pcr_digest_hex":"` + boot + `"}}' ;;
+  identity) printf '%s\n' '{"tee_provider":"` + identityProvider + `","tee_measurement_hex":"` + m + `","sealer":"stub","audit_kid":"sagvd-audit-demo","audit_public_key_pem":"-----BEGIN PUBLIC KEY-----\nstub\n-----END PUBLIC KEY-----\n","authority_kid":"sagvd-authority-demo",` + platform + `}' ;;
   escrow-provision) printf '%s\n' '{}' ;;
   seal-keys) printf '%s\n' '{"tee":"` + identityProvider + `","measurement_hex":"` + m + `","sealer":"stub","sealed":[{"name":"keys.one","path":"/x"},{"name":"keys.two","path":"/y"}]}' ;;
   *) echo "unknown $1" >&2; exit 2 ;;
@@ -197,6 +205,58 @@ func TestProvision_HardwareFamilyPinsTheChainAndTheMeasurement(t *testing.T) {
 	require.Equal(t, chain, res["amd_cert_chain"])
 }
 
+// On EC2 the launch measurement is that of AWS's firmware, the same for every
+// customer: each side pins the provider whose key signs the other's reports as
+// well, from the identity (ADR 0038). One that does not name it is not pinned
+// without it.
+func TestProvision_EC2PinsEachSidesProvider(t *testing.T) {
+	const ohio = "CN=cc-us-east-2.amazonaws.com"
+	chain := filepath.Join(t.TempDir(), "amd-milan-vlek-cert_chain.pem")
+	require.NoError(t, os.WriteFile(chain, []byte("-----BEGIN CERTIFICATE-----\nstub\n-----END CERTIFICATE-----\n"), 0o644))
+	named := `"aws_sev_snp":{"csp_id":"` + ohio + `"}`
+	provision := func(worker, authority string) (out, stdout, stderr string, code int) {
+		binDir, record := stubReleaseSaying(t, 48, "aws-sev-snp", worker)
+		sagvd := filepath.Join(binDir, "sagvd")
+		says, err := os.ReadFile(sagvd)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(sagvd, bytes.Replace(says, []byte(worker), []byte(authority), 1), 0o755))
+		out = filepath.Join(t.TempDir(), "deploy")
+		var said, told bytes.Buffer
+		code = provisionCmd([]string{"--out", out, "--bin-dir", binDir, "--provider", "aws-sev-snp", "--amd-cert-chain", chain,
+			"--door-python", "/opt/vg/bin/python3", "--base-model", "/opt/base", "--worker-package", "/opt/worker"}, &said, &told)
+		calls, err := os.ReadFile(record)
+		require.NoError(t, err)
+		require.Equal(t, code == 0, strings.Contains(string(calls), "seal-keys"), "nothing is sealed where a side is not pinned")
+		return out, said.String(), told.String(), code
+	}
+	out, stdout, stderr, code := provision(named, named)
+	require.Zero(t, code, stderr)
+	for _, name := range []string{"sagvd.json", "acp-compute.json"} {
+		peer := readJSON(t, filepath.Join(out, name))["tee"].(map[string]any)["peer"].(map[string]any)
+		require.Equal(t, "aws-sev-snp", peer["provider"], name)
+		require.Equal(t, []any{ohio}, peer["csp_ids"], name)
+		require.Nil(t, peer["pcr_digests"], name)
+	}
+	require.Contains(t, stdout, "sagvd pins acp-compute's provider: "+ohio)
+	require.Contains(t, stdout, "acp-compute pins sagvd's provider: "+ohio)
+	require.Contains(t, stdout, "there is no copy but the sealed ones", "whoever provisions is told while they can still keep one")
+	res := readJSON(t, filepath.Join(out, "provision.json"))
+	for key, path := range res["configs"].(map[string]any) {
+		raw, err := os.ReadFile(path.(string))
+		require.NoError(t, err)
+		sum := sha256.Sum256(raw)
+		require.Equal(t, hex.EncodeToString(sum[:]), res["configs_sha256"].(map[string]any)[key], "the digest of %s as it stands", key)
+	}
+
+	for _, one := range []struct{ worker, authority, whose string }{
+		{`"aws_sev_snp":{}`, named, "acp-compute's"}, {`"vtpm":{}`, named, "acp-compute's"}, {named, `"aws_sev_snp":{}`, "sagvd's"},
+	} {
+		_, _, stderr, code = provision(one.worker, one.authority)
+		require.Equal(t, 1, code)
+		require.Contains(t, stderr, one.whose+" identity: no aws_sev_snp.csp_id")
+	}
+}
+
 // Under Azure's paravisor the launch measurement says nothing of the OS:
 // each side pins the other's boot as well, from the identity, in place of
 // the placeholder the configurations start with (ADR 0037).
@@ -256,12 +316,14 @@ func TestProvision_AzurePinsEachSidesBoot(t *testing.T) {
 	require.Nil(t, readJSON(t, filepath.Join(args[1], "provision.json"))["worker"].(map[string]any)["vtpm_pcrs"])
 
 	// An identity whose vTPM digest is not a digest pins nothing.
-	binDir, _ = stubRelease(t, 48, "azure-sev-snp")
-	stdout.Reset()
-	stderr.Reset()
-	args[1], args[3] = filepath.Join(t.TempDir(), "deploy"), binDir
-	require.Equal(t, 1, provisionCmd(args, &stdout, &stderr))
-	require.Contains(t, stderr.String(), `vtpm.pcr_digest_hex "cafe" is not a 32-byte digest`)
+	for _, none := range []string{"cafe", boot + "zz"} {
+		binDir, _ = stubReleaseBoot(t, 48, "azure-sev-snp", none)
+		stdout.Reset()
+		stderr.Reset()
+		args[1], args[3] = filepath.Join(t.TempDir(), "deploy"), binDir
+		require.Equal(t, 1, provisionCmd(args, &stdout, &stderr))
+		require.Contains(t, stderr.String(), `vtpm.pcr_digest_hex "`+none+`" is not a 32-byte digest`)
+	}
 }
 
 // A flag about a chip that nothing would read — the AMD chain of a chip that is

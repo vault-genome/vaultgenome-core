@@ -4435,8 +4435,10 @@ auto` kept on both sides and the peer resolved to `aws-sev-snp`; the
 ASVK and the ARK `69d063b4…40bcd` this build pins
 (`amd-milan-vlek-cert_chain.pem`); both identities the chip's launch
 measurement `1d8ee9ba…bf5b` with `aws_sev_snp.csp_id`
-`CN=cc-us-east-2.amazonaws.com`, each pinned by the other side and the
-CSP_ID written into both `tee.peer.csp_ids`; eight key files sealed with
+`CN=cc-us-east-2.amazonaws.com`, the measurement pinned by the other side
+and the provider on the record alone: neither configuration has
+`tee.peer.csp_ids` (`sagvd.json`, `acp-compute.json`), which this command
+writes from 0.16.0 on; eight key files sealed with
 the firmware's derived key — five of the authority's, three of the
 worker's — each header naming `tee: aws-sev-snp` and `sealer:
 sev-snp-derived-key` (`sealed-files.txt`). A tiny base model was built on
@@ -4507,7 +4509,7 @@ go test ./internal/shared/tee/ -run 'AWSSEVSNP|VLEK' -count=1    # the verifier'
 ([C37](#c37)); the two-host form is `acpctl provision` with `--role` as in
 [C39](#c39), the authority's CSP_ID carried in the worker's bundle. The
 family is `aws-sev-snp` (ADR 0038): the report is signed by the key AMD
-issues to the provider, so the policy pins the provider — `CN=cc-<region>.amazonaws.com`,
+issues to the provider, so a policy can pin the provider — `CN=cc-<region>.amazonaws.com`,
 one per region — and **not a machine**: CHIP_ID is zero on EC2 and
 `sev_snp.chip_ids` is refused for the family; REPORT_ID names the boot on
 the record. The key files are sealed with the firmware's derived key,
@@ -4533,7 +4535,7 @@ here, with every line of the hardware green, and is not on the record.
 ---
 
 <a id="c59"></a>
-### C59 — The same button on AWS: one EC2 instance with AMD SEV-SNP stood up from the signed release under the provider's VLEK, proven and left running — the release verified on the deployer's machine and on the guest, `acpctl provision` resolving the family from the host and pinning AWS's CSP_ID, the key files sealed with the fleet's derived key, a gate job EXACT, the audit log verified, 328 s from the command to `PROVEN`; then a stop and a start — a move to another host — after which the services come back on their own, the sealed key files open again, a second job gates EXACT and one chain of 32 events verifies, under a new REPORT_ID, the same VLEK and the same launch measurement, which is AWS's published UEFI measured locally
+### C59 — The same button on AWS: one EC2 instance with AMD SEV-SNP stood up from the signed release under the provider's VLEK, proven and left running — the release verified on the deployer's machine and on the guest, `acpctl provision` resolving the family from the host and recording AWS's CSP_ID, the key files sealed with the fleet's derived key, a gate job EXACT, the audit log verified, 328 s from the command to `PROVEN`; then a stop and a start — a move to another host — after which the services come back on their own, the sealed key files open again, a second job gates EXACT and one chain of 32 events verifies, under a new REPORT_ID, the same VLEK and the same launch measurement, which is AWS's published UEFI measured locally
 
 **Claim.** On 2026-10-29, nine minutes after `v0.14.0` was published,
 `scripts/hardware-test/aws-deploy/run.sh v0.14.0 us-east-2 m6a.xlarge
@@ -4568,7 +4570,8 @@ wrote the deployment in 0.51 s: both sides `auto` resolved to
 `aws-sev-snp` from the host, the VLEK chain from AMD KDS under the pinned
 ARK (`amd-milan-vlek-cert_chain.pem`), both identities the launch
 measurement `1d8ee9ba…bf5b` and `aws_sev_snp.csp_id`
-`CN=cc-us-east-2.amazonaws.com`, each pinned by the other side, eight key
+`CN=cc-us-east-2.amazonaws.com`, the measurement pinned by the other side and
+the provider recorded and, before 0.16.0, not pinned ([C58](#c58)), eight key
 files sealed with the firmware's derived key — five of the authority's,
 three of the worker's — each header `tee: aws-sev-snp`, `sealer:
 sev-snp-derived-key` (`provision.json`, `sealed-files.txt`). A first
@@ -4652,8 +4655,9 @@ deploy/aws/deploy.sh --tag v0.15.0                                              
 **Scope.** One host with both daemons on it, as the reference deployment
 ([C37](#c37)); the two-host form is the three commands of [C39](#c39).
 The family is `aws-sev-snp` ([C58](#c58), ADR 0038): the report is
-signed by the key AMD issues to the provider, so the policy pins the
-provider's CSP_ID and no machine; the launch measurement is AWS's
+signed by the key AMD issues to the provider, so a policy can pin the
+provider's CSP_ID and no machine (the button writes that pin from 0.16.0 on,
+and no run here has it); the launch measurement is AWS's
 published firmware; the key files are sealed with the firmware's derived
 key, which on EC2 is the fleet's — that is why they open again on the
 other host, and why they would open on any EC2 SEV-SNP guest of the same
@@ -5170,8 +5174,9 @@ sentence we cannot defend.
    is Google's software, outside the TEE ([C53](#c53)).
    An EC2 instance under `aws-sev-snp` ([C58](#c58), ADR 0038) is attested
    through the provider's VLEK, not a chip's VCEK: the report names no
-   machine (CHIP_ID is zero), so the policy pins AWS's CSP_ID per region,
-   not a host; its key files are sealed with a key the firmware derives for
+   machine (CHIP_ID is zero), so a policy can pin AWS's CSP_ID per region,
+   not a host (`acpctl provision` writes that pin from 0.16.0 on, and neither
+   run below has it); its key files are sealed with a key the firmware derives for
    the fleet, which opens on any EC2 SEV-SNP guest of the same launch
    measurement and guest policy; no vTPM is combined with it in this build,
    so the boot is not pinned. Two runs on the record — the family from the

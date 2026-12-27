@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/vault-genome/vaultgenome-core/internal/audit/chain"
 	"github.com/vault-genome/vaultgenome-core/internal/audit/store"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
@@ -194,13 +195,28 @@ func TestAuditQueryCmd_TimeRange(t *testing.T) {
 	require.Equal(t, 3, count)
 }
 
+// Where the limit leaves events out, whoever asks is told so, and how many: a
+// list of the releases that ends in silence reads as all of them.
 func TestAuditQueryCmd_LimitsApplied(t *testing.T) {
 	t.Parallel()
 	auditPath, _, _, _ := buildAuditFixture(t, 10)
-	stdout := &bytes.Buffer{}
-	rc := auditCmd([]string{"query", "--audit", auditPath, "--limit", "3"}, stdout, &bytes.Buffer{})
-	require.Equal(t, 0, rc)
-	require.Contains(t, stdout.String(), "matched: 3 of 10")
+	query := func(args ...string) (stdout, stderr string) {
+		var out, told bytes.Buffer
+		require.Equal(t, 0, auditCmd(append([]string{"query", "--audit", auditPath}, args...), &out, &told))
+		return out.String(), told.String()
+	}
+	out, told := query("--limit", "3")
+	require.Equal(t, 3, strings.Count(out, "manifest="))
+	require.Contains(t, out, "matched: 10 of 10")
+	require.Contains(t, told, "the oldest 3 of 10 matching events are printed")
+	out, told = query("--limit", "3", "--json")
+	require.Equal(t, 3, strings.Count(out, "\n"), "and nothing but events")
+	require.Contains(t, told, "the oldest 3 of 10 matching events are printed")
+	for _, all := range [][]string{nil, {"--limit", "10"}, {"--limit", "0"}} {
+		out, told = query(all...)
+		require.Equal(t, 10, strings.Count(out, "manifest="))
+		require.Empty(t, told)
+	}
 }
 
 // --- audit verify ---------------------------------------------------------

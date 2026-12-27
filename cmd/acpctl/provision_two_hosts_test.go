@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
@@ -303,6 +304,128 @@ func TestProvisionPinWorker_CompletesTheDeployment(t *testing.T) {
 	require.Equal(t, 2, provisionCmd([]string{"pin-worker", "--out", out}, &stdout2, &stderr2))
 }
 
+// bundleOf is a worker's bundle of those files under that manifest.
+func bundleOf(t *testing.T, m workerBundle, files map[string][]byte) string {
+	t.Helper()
+	dir := t.TempDir()
+	var names []string
+	for name, data := range files {
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), data, 0o600))
+		names = append(names, name)
+	}
+	path := filepath.Join(dir, bundleName)
+	_, err := writeWorkerBundle(path, dir, names, m)
+	require.NoError(t, err)
+	return path
+}
+
+// Two hosts on EC2, each in a region of its own: the provider whose key signs
+// the authority's reports goes to the worker in the bundle, the worker's comes
+// back in its identity, and each configuration pins the other's (ADR 0038).
+func TestProvisionTwoHosts_EC2PinsTheProviders(t *testing.T) {
+	const ohio, ireland = "CN=cc-us-east-2.amazonaws.com", "CN=cc-eu-west-1.amazonaws.com"
+	of := func(provider string) string { return `"aws_sev_snp":{"csp_id":"` + provider + `"}` }
+	authorityBin, _ := stubReleaseSaying(t, 48, "aws-sev-snp", of(ohio))
+	workerBin, _ := stubReleaseSaying(t, 48, "aws-sev-snp", of(ireland))
+	nobodysBin, _ := stubReleaseSaying(t, 48, "aws-sev-snp", `"aws_sev_snp":{}`)
+	chain := filepath.Join(t.TempDir(), "amd-milan-vlek-cert_chain.pem")
+	require.NoError(t, os.WriteFile(chain, []byte("-----BEGIN CERTIFICATE-----\nstub\n-----END CERTIFICATE-----\n"), 0o644))
+	run := func(args ...string) (int, string, string) {
+		var stdout, stderr bytes.Buffer
+		code := provisionCmd(args, &stdout, &stderr)
+		return code, stdout.String(), stderr.String()
+	}
+	pinned := func(path string) any {
+		return readJSON(t, path)["tee"].(map[string]any)["peer"].(map[string]any)["csp_ids"]
+	}
+	provision := func(out, bin string) (int, string, string) {
+		return run("authority", "--out", out, "--bin-dir", bin, "--provider", "aws-sev-snp", "--amd-cert-chain", chain, "--own-amd-chain", chain,
+			"--vault-listen", "0.0.0.0:19443", "--vault-address", "10.0.0.5:19443")
+	}
+	join := func(out, bundle string) (int, string, string) {
+		return run("join", "--bundle", bundle, "--out", out, "--bin-dir", workerBin, "--provider", "aws-sev-snp", "--door-command", "/opt/door")
+	}
+
+	// 1. The authority names its provider in the bundle, or makes none.
+	nobodys := filepath.Join(t.TempDir(), "authority")
+	code, _, msg := provision(nobodys, nobodysBin)
+	require.Equal(t, 1, code)
+	require.Contains(t, msg, "sagvd identity: no aws_sev_snp.csp_id")
+	require.NoFileExists(t, filepath.Join(nobodys, bundleName))
+	authority := filepath.Join(t.TempDir(), "authority")
+	code, stdout, msg := provision(authority, authorityBin)
+	require.Zero(t, code, msg)
+	require.Contains(t, stdout, "there is no copy but the sealed ones")
+	m, files, err := readWorkerBundle(filepath.Join(authority, bundleName))
+	require.NoError(t, err)
+	require.Equal(t, ohio, m.Authority.CSPID)
+
+	// 2. The worker pins it, and joins no authority whose provider it is not told.
+	worker := filepath.Join(t.TempDir(), "worker")
+	code, stdout, msg = join(worker, filepath.Join(authority, bundleName))
+	require.Zero(t, code, msg)
+	require.NotContains(t, stdout, "there is no copy", "a worker is made anew, and pinned again")
+	require.Equal(t, []any{ohio}, pinned(filepath.Join(worker, "acp-compute.json")))
+	m.Authority.CSPID = ""
+	code, _, msg = join(filepath.Join(t.TempDir(), "worker"), bundleOf(t, m, files))
+	require.Equal(t, 1, code)
+	require.Contains(t, msg, "names no provider for the aws-sev-snp authority")
+
+	// 3. pin-worker: an identity that names no provider pins nothing, and the
+	// worker's own nothing where its provider cannot be pinned.
+	sagvdPath, own := filepath.Join(authority, "sagvd.json"), filepath.Join(worker, "acp-compute-identity.json")
+	refused := func(identity, why string) {
+		t.Helper()
+		code, _, msg := run("pin-worker", "--out", authority, "--identity", identity)
+		require.Equal(t, 1, code)
+		require.Contains(t, msg, why)
+		pin, err := os.ReadFile(filepath.Join(authority, "pins", "worker.measurement"))
+		require.NoError(t, err)
+		require.Equal(t, make([]byte, 48), pin, "nothing pinned by a refusal")
+	}
+	for _, platform := range []string{"", `,"aws_sev_snp":{}`} {
+		bare := filepath.Join(t.TempDir(), "acp-compute-identity.json")
+		require.NoError(t, os.WriteFile(bare, []byte(`{"tee_provider":"aws-sev-snp","tee_measurement_hex":"`+strings.Repeat("cd", 48)+`"`+platform+`}`), 0o600))
+		refused(bare, "--identity: no aws_sev_snp.csp_id")
+	}
+	require.Nil(t, pinned(sagvdPath))
+	require.NoError(t, os.Rename(sagvdPath, sagvdPath+".away"))
+	refused(own, sagvdPath)
+	require.NoError(t, os.Rename(sagvdPath+".away", sagvdPath))
+
+	// The worker's own pins its measurement and its provider. What cannot be
+	// written is said; and a record that somebody has cut short is made whole.
+	for _, name := range []string{"pins/worker.measurement", "acp-compute-identity.json"} {
+		file := filepath.Join(authority, name)
+		_ = os.Remove(file)
+		require.NoError(t, os.Mkdir(file, 0o700))
+		code, _, msg = run("pin-worker", "--out", authority, "--identity", own)
+		require.Equal(t, 1, code)
+		require.Contains(t, msg, file)
+		require.NoError(t, os.Remove(file))
+	}
+	record := readJSON(t, filepath.Join(authority, "provision.json"))
+	delete(record, "configs_sha256")
+	delete(record, "pins")
+	short, err := json.Marshal(record)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(authority, "provision.json"), short, 0o600))
+	code, stdout, msg = run("pin-worker", "--out", authority, "--identity", own)
+	require.Zero(t, code, msg)
+	require.Contains(t, stdout, "sagvd pins the worker's provider: "+ireland)
+	require.Equal(t, []any{ireland}, pinned(sagvdPath))
+	res := readJSON(t, filepath.Join(authority, "provision.json"))
+	require.Equal(t, ireland, res["worker"].(map[string]any)["vlek_csp_id"])
+	pin, err := os.ReadFile(res["pins"].(map[string]any)["worker"].(string))
+	require.NoError(t, err)
+	require.Equal(t, res["worker"].(map[string]any)["measurement_hex"], hex.EncodeToString(pin))
+	raw, err := os.ReadFile(sagvdPath)
+	require.NoError(t, err)
+	sum := sha256.Sum256(raw)
+	require.Equal(t, hex.EncodeToString(sum[:]), res["configs_sha256"].(map[string]any)["sagvd"], "the digest of sagvd.json as it stands")
+}
+
 // Two Azure hosts: the authority's boot goes to the worker in the bundle,
 // the worker's comes back in its identity, and each configuration pins the
 // other's (ADR 0037).
@@ -347,18 +470,8 @@ func TestProvisionTwoHosts_AzurePinsTheBoots(t *testing.T) {
 	require.Equal(t, tee.TPMBootPCRsWithoutIMA, teeOf(filepath.Join(worker, "acp-compute.json"))["vtpm_seal_pcrs"])
 
 	// A bundle that names no boot for an Azure authority is refused.
-	stale := t.TempDir()
-	names := []string{}
-	for name, data := range files {
-		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(stale, name)), 0o700))
-		require.NoError(t, os.WriteFile(filepath.Join(stale, name), data, 0o600))
-		names = append(names, name)
-	}
 	m.Authority.PCRDigestHex = ""
-	staleBundle := filepath.Join(stale, bundleName)
-	_, err = writeWorkerBundle(staleBundle, stale, names, m)
-	require.NoError(t, err)
-	code, _, msg = run("join", "--bundle", staleBundle, "--out", filepath.Join(t.TempDir(), "worker"), "--bin-dir", workerBin,
+	code, _, msg = run("join", "--bundle", bundleOf(t, m, files), "--out", filepath.Join(t.TempDir(), "worker"), "--bin-dir", workerBin,
 		"--provider", "azure-sev-snp", "--door-command", "/opt/door", "--skip-seal")
 	require.Equal(t, 1, code)
 	require.Contains(t, msg, "names no boot for the azure-sev-snp authority")
