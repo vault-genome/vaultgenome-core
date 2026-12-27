@@ -2002,6 +2002,16 @@ given release can still open.
   aside for it (ADR 0042, decision 6). No connection to Intel's service, an
   answer cut off, and its statuses 429 and 5xx are marked the same way now,
   and the Return Path's daemons refuse as they did. So it was in v0.15.0.
+- **The dashboards draw what the daemons count** (`deploy/grafana`). Three
+  panels of the daemon's overview, sessions opened, handshake failures and
+  jobs submitted, asked for names that no daemon gives, and stayed empty; so
+  did two of the TEE overview, for sealing, which nothing in the product
+  counted: those two are gone, with their numbers. The page's command for
+  Grafana's API sent an empty dashboard, and its alert on the rate of
+  attestation errors fired on any error. A test holds every number that a
+  dashboard or an operator's page names, with its labels, to the daemons'
+  code, and the operator's list of them (`docs/operator/04_observability.md`)
+  to all that they count. So it was in v0.15.0.
 
 ## [0.15.0] — 2026-11-29
 

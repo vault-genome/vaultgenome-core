@@ -1,6 +1,6 @@
 {
   "annotations": {"list": []},
-  "description": "Vault Genome — TEE attestation, sealing, and capability metrics across all 5 backends.",
+  "description": "Vault Genome — TEE attestation, by the family of the chip.",
   "editable": true,
   "graphTooltip": 1,
   "id": null,
@@ -55,39 +55,15 @@
     },
     {
       "datasource": {"type": "prometheus", "uid": "Prometheus"},
-      "description": "Sealing operations per second by provider and operation (seal vs unseal).",
-      "fieldConfig": {"defaults": {"custom": {"drawStyle": "line", "lineWidth": 2, "stacking": {"mode": "normal"}}, "unit": "ops"}},
-      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 16},
-      "id": 5,
-      "targets": [
-        {"expr": "sum by (provider, op) (rate(vg_tee_sealing_total[5m]))", "legendFormat": "{{provider}} {{op}}", "refId": "A"}
-      ],
-      "title": "Sealing rate by provider × op",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {"type": "prometheus", "uid": "Prometheus"},
-      "description": "P95 sealing latency. Cloud KMS-backed (aws-nitro) is naturally higher than enclave-local sealing (sgx, sev-snp).",
-      "fieldConfig": {"defaults": {"custom": {"drawStyle": "line", "lineWidth": 2}, "unit": "s"}},
-      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 16},
-      "id": 6,
-      "targets": [
-        {"expr": "histogram_quantile(0.95, sum by (provider, op, le) (rate(vg_tee_sealing_duration_seconds_bucket[5m])))", "legendFormat": "{{provider}} {{op}} p95", "refId": "A"}
-      ],
-      "title": "Sealing P95 latency",
-      "type": "timeseries"
-    },
-    {
-      "datasource": {"type": "prometheus", "uid": "Prometheus"},
-      "description": "TEE capability probe outcomes by provider. The daemon increments this once at startup; the table reads as a current state.",
+      "description": "The family each daemon attests as, counted once when it starts.",
       "fieldConfig": {"defaults": {"custom": {"align": "left"}}},
-      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 24},
-      "id": 7,
+      "gridPos": {"h": 8, "w": 24, "x": 0, "y": 16},
+      "id": 5,
       "options": {"showHeader": true},
       "targets": [
         {"expr": "vg_tee_capability_total", "format": "table", "instant": true, "refId": "A"}
       ],
-      "title": "TEE capability availability (per provider)",
+      "title": "What each daemon attests as",
       "type": "table"
     }
   ],

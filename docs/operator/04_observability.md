@@ -144,6 +144,7 @@ another address on a shared host), next to `/healthz` (`ok`) and `/readyz`
 | - | - |
 | `sagvd_http_requests_total{route,status}` | REST API requests |
 | `sagvd_jobs_submitted_total` | Jobs accepted by `POST /v1/jobs` |
+| `sagvd_jobs_resumed_total`, `sagvd_jobs_resume_failed_total` | Jobs of `queue.path` from before a restart: those taken up again, and those that could not be and failed on the record (ADR 0026) |
 | `sagvd_jobs_completed_total{outcome}` | Jobs finished: `success`, `reject` (operational or structural error, including a gate that refused the model), `fail` |
 | `sagvd_gate_verdicts_total{level}` | Gate verdicts on restored models: `EXACT`, `EQUIVALENT`, `FAIL`, `ERROR` (the answer could not be judged) |
 | `sagvd_audit_events_total{kind}` | Return Path audit events written to `audit.log_path`, by kind — every writer: the flow, the disclosure sequencer, the validation and incident services, the daemon's refusals (ADR 0014, 0015) |
@@ -159,7 +160,7 @@ another address on a shared host), next to `/healthz` (`ok`) and `/readyz`
 | `sagvd_queue_depth` | Jobs waiting for a worker; from `queue.max_waiting` on, a submission is answered 429 |
 | `sagvd_last_success_unix`, `sagvd_start_unix` | Timestamps |
 | `vg_tee_attestation_total{provider,result,role}`, `vg_tee_attestation_duration_seconds` | Return Path Evidence produced and verified; `provider` is the family of what was attested — the daemon's own for `produce`, the peer's for `verify` (an authority on SEV-SNP verifying an Azure worker counts it under `azure-sev-snp`) |
-| `vg_tee_capability_total{provider,available}` | Recorded once at startup as `simulated` / `true`; sagvd probes no hardware |
+| `vg_tee_capability_total{provider,available}` | Recorded once at startup for the family this daemon attests as, `available="true"`; sagvd probes for no other |
 
 acp-compute exports `acp_compute_jobs_total`,
 `acp_compute_handshake_failures_total`, `acp_compute_dial_failures_total`,
