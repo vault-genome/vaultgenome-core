@@ -1185,6 +1185,18 @@ given release can still open.
   and recorded its measurement alone. The record now has the chip's firmware,
   the floor it was held to and the bulletins it shows no fix for, as the
   record of a key released to another cloud does.
+- **Eleven more fuzz targets, seeded with what real machines signed, and
+  `make fuzz`** (`internal/shared/tee`,
+  `internal/compute/returnpath/transport`, `internal/shared/safejson`,
+  `scripts/fuzz.sh`). There were eleven, and of what a chip or its cloud signs
+  the Nitro enclave's document alone had one. New are an SEV-SNP report under
+  four policies and its certificate table, a TDX quote, a TPM quote, Azure's
+  and NVIDIA's reports, Google's attestation key template, the Return Path's
+  handshake from the server's side and its frames, and what every hand-written
+  file goes through. Each holds a reader to what it must keep to, and not only
+  to not falling: what passes shows what the policy asks, and nobody but the
+  machine the verifier knows gets a session. `make fuzz` runs each for 20
+  seconds.
 
 ### Changed
 

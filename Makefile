@@ -248,6 +248,13 @@ bench-compare:
 	@test -f "$(HEAD)" || { echo "HEAD=$(HEAD) does not exist"; exit 1; }
 	benchstat $(BASE) $(HEAD)
 
+# --- fuzzing -----------------------------------------------------------------
+
+# fuzz: every fuzz target of the tree, each for FUZZTIME (20s).
+.PHONY: fuzz
+fuzz:
+	@bash scripts/fuzz.sh
+
 # --- mutation testing ---------------------------------------------------------
 
 # Mutation testing exercises our test suite by automatically introducing

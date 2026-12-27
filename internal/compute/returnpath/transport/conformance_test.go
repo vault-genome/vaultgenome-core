@@ -42,7 +42,7 @@ type peerTEEs struct {
 // other's expected enclave" baseline; real-hardware Phase-3 swaps this
 // for SGX / TDX quote validation against an attestation appraisal
 // policy.
-func newPeerTEEs(t *testing.T) peerTEEs {
+func newPeerTEEs(t testing.TB) peerTEEs {
 	t.Helper()
 	clientSeed := bytes.Repeat([]byte{0x11}, crypto.Ed25519SeedSize)
 	serverSeed := bytes.Repeat([]byte{0x22}, crypto.Ed25519SeedSize)
