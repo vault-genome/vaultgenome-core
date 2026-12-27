@@ -252,6 +252,15 @@ func (c *PersistentChain) Base() int {
 	return c.base
 }
 
+// Head is the log at one moment: its count, the index of the live segment's
+// first event, and the hash of its last. Asked for one by one they may be of
+// three moments, with an append or a rotation between them.
+func (c *PersistentChain) Head() (n, base int, tip []byte) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.n, c.base, append([]byte(nil), c.tip...)
+}
+
 // EventAt implements Chain: the event is read from the store. An index
 // before the live segment answers as out of range; a store that cannot
 // be read answers with its error, as it is.

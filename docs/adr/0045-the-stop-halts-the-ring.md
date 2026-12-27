@@ -181,6 +181,14 @@ decision is closed as not completed, the stop's serial in the record, and
 the turn is not spent. After the lift the trigger, if it still stands, is
 decided anew.
 
+A custodian reads the list when it takes a trigger up, and again each time
+it has waited since: for the servers to answer when it chooses one, and for
+a server to give its share up (ADR 0044, decision 5). A stop that came
+while it waited is the one it acts on: no move is decided, and none is
+taken anew to another server. A decision that such a stop closes carries
+the server's statement that it gave the share up, where it did, so that
+nothing binds the custodian after the lift.
+
 A stop that comes after a custodian confirmed the restore, and before the
 server went on, finds nothing left to release. The custodian takes its
 word back from that server's sentinel and leaves the decision open: lifted

@@ -196,20 +196,25 @@ integration surface; the shapes are `internal/console`'s.
 
 | Route | Who | What |
 | - | - | - |
-| `POST /v1/console/join` | any key | Redeems a pass's single-use code; the key goes on the list |
+| `POST /v1/console/join` | any key | Redeems a pass's single-use code; the key goes on the list. A person who is on it already stays as they were; a server is on it for the time of the new code. `used_up` in the answer: whether the code was good until now, which it is no more |
 | `POST /v1/console/check` | everyone listed, a `peer` too | The state as bytes and the chip's evidence over the challenge, the listener's certificate and the state |
 | `GET /v1/console/journal?from=N` | people | Up to 500 records of the live segment, as signed |
 | `GET /v1/console/jobs/{id}` | people | A job without its model output |
-| `POST /v1/console/restore-check` | `operator`, `owner` | A gate job on the named sealed genome or the newest, `requester_identity` `person:<name>` |
-| `PUT /v1/console/stop` | `owner` | A stop list signed under the operator key; refused unless newer than the one in force |
+| `POST /v1/console/restore-check` | `operator`, `owner` | A gate job on the named sealed genome, or on the newest that opens here, `requester_identity` `person:<name>` |
+| `PUT /v1/console/stop` | the holder of the stop | A stop list signed under the operator key, by the name that the state of a check gives (`stop.sign_as`): 403 `not_the_holder` from anybody else, `list_refused` where the signature or the name is another. 409 `list_old` unless newer than the newest one the server went by (one that lies in the file's place and is refused for its name counts too: its holder may bring that very one), `list_unreadable` over one that nobody there can read, `stop_key_unreadable` where the operator's key cannot be read, is another than the record has for this name, or is gone and the record does not have it. The list in force again is a 200. 500 `list_not_written`: it is on the record and in force, and its file could not be written |
 | `GET /v1/console/people` | `owner` | The people list by itself; the state of a check has it too |
 | `POST /v1/console/invites` | `owner` | A new single-use code |
-| `POST /v1/console/people/remove` | `owner` | Takes a person off the list; not the holder of the stop |
-| `POST /v1/console/move` | `owner` | Carries out an order signed under the operator key: verifies the target's chip here, wraps the key to the key it names, sends the bundle and the envelope |
-| `PUT /v1/console/incoming/{name}` | `peer`, `owner` | One sealed file, with its hash in `X-Content-SHA256`; a name already here is refused |
+| `POST /v1/console/people/remove` | `owner` | Takes a person off the list; not the holder of the stop (409 `holder_not_removed`), and nobody while it cannot be told who that is (409 `stop_key_unreadable`) |
+| `POST /v1/console/move` | `owner` | Carries out an order signed under the operator key: verifies the target's chip here, sends the bundle, and last the model's key, wrapped to the key that chip names. `not_recorded` in the answer: the model is there, and that is not on the record here. 409 `order_used`, `order_too_early` (a segment of the log was closed since it was signed), `move_under_way`, `stopped`, `target_stopped`, `target_unproven`, `target_revoked`. 502 `target_refused`, `target_unverified` (the service of the chip's maker did not answer here), `key_on_its_way` (the key was being sent when the connection broke: it may be there), `move_failed` |
+| `PUT /v1/console/incoming/{name}` | `peer`, `owner` | One sealed file, with its hash in `X-Content-SHA256`; a name already here is refused, but for the very bundle that is here without its key. Nothing is taken while the stop is on |
 
 A refusal is `{"code","message"}`. What a person changes is a `CONSOLE_ACTION` audit
-event written before it takes effect: 503 `audit_unavailable` means nothing changed.
+event, with their name, the key it was done under (`by_key_hex`) and the stop list
+the server went by: its serial and digest (`stop_serial`, `stop_sha256`), and the
+name and the SHA-256 of the key it is signed under (`stop_key_id`,
+`stop_key_sha256`). It is written before it takes effect: 503 `audit_unavailable`
+means nothing changed. Whoever is taken off the list while their request is still
+being read, or waits, gets the 403 of somebody who is not on it, and nothing is done.
 
 ### On a machine that keeps a fleet's keys
 
@@ -224,5 +229,5 @@ on no list.
 | - | - | - |
 | `POST /v1/console/join` | any key | Redeems a pass's single-use code |
 | `POST /v1/console/fleet` | everyone listed | What the machine knows of the fleet, over the asker's number, signed under its key: `vault-genome/fleet-view/v1`. 503 `fleet_untold` where it cannot tell now |
-| `PUT /v1/console/stop` | `owner` | A stop list signed under the operator key. A stop takes effect first and is recorded after; a lift is recorded first. The list in force again is a 200 |
+| `PUT /v1/console/stop` | the operator | A stop list signed under the operator key; 403 `not_the_holder` from anybody else. A stop takes effect first and is recorded after; a lift is recorded first. The list in force again is a 200. `not_recorded` in the answer, and in the `stop` of the view until the record has it: why the machine's audit log has not taken the stop yet. 500 `list_not_written`: it is in force, and its file could not be written. 500 `stop_not_kept`: it is in force, and neither the log nor a note beside it has it, so that it ends with this run of the custodian, or stands by its file alone; the message says which |
 | `GET /v1/console/people`, `POST /v1/console/invites`, `POST /v1/console/people/remove` | `owner` | Who is let in; a new code; a person off the list |

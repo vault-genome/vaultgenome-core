@@ -336,7 +336,7 @@ func (x *replacingRig) wire(c *custodian, place uint32, was *replacer) *replacer
 		Sign: func(msg []byte) ([]byte, error) { return c.signer.Sign(c.kid, keys.PurposeSigningAuthority, msg) },
 		Chip: c.chip, ChipKind: tee.ProviderSimulated, Store: m.store,
 		Holds: m.keeper.Holdings, Share: m.keeper.ShareOf, Sealed: m.keeper.Sealed, Lineage: m.keeper.Lineage,
-		Chain:   m.keeper.ChainOf,
+		Chain: m.keeper.ChainOf, Stop: cfg.Stop,
 		Journal: cfg.Journal, Clock: x.clock,
 	})
 	must(x.t, err)
@@ -1262,19 +1262,21 @@ func TestReplacing_WhatAMachineTakesNoPartIn(t *testing.T) {
 		with func(c *Replacing)
 		want string
 	}{
-		"no store of re-dealings":       {func(c *Replacing) { c.Store = nil }, "a member of a re-dealing needs where it keeps re-dealings"},
-		"no signing key":                {func(c *Replacing) { c.Sign = nil }, "a member of a re-dealing needs where it keeps re-dealings"},
-		"no TEE":                        {func(c *Replacing) { c.Chip = nil }, "a member of a re-dealing needs where it keeps re-dealings"},
-		"no kind of TEE":                {func(c *Replacing) { c.ChipKind = "" }, "a member of a re-dealing needs where it keeps re-dealings"},
-		"no audit log":                  {func(c *Replacing) { c.Journal = nil }, "a member of a re-dealing needs where it keeps re-dealings"},
-		"no clock":                      {func(c *Replacing) { c.Clock = nil }, "a member of a re-dealing needs where it keeps re-dealings"},
-		"no share of its keeper's":      {func(c *Replacing) { c.Share = nil }, "a member of a re-dealing needs its keeper"},
-		"no holdings of its keeper's":   {func(c *Replacing) { c.Holds = nil }, "a member of a re-dealing needs its keeper"},
-		"no lineage of its keeper's":    {func(c *Replacing) { c.Lineage = nil }, "a member of a re-dealing needs its keeper"},
-		"no record of the sentinel's":   {func(c *Replacing) { c.Sealed = nil }, "a member of a re-dealing needs its keeper"},
-		"no chain of a genome key":      {func(c *Replacing) { c.Chain = nil }, "a member of a re-dealing needs its keeper"},
-		"a machine the policy does not": {func(c *Replacing) { c.SigningKeyID = "another-machine" }, "names no machine another-machine"},
-		"a policy with no custodians":   {func(c *Replacing) { c.Policy.Custody = nil }, "names no custodians"},
+		"no store of re-dealings":        {func(c *Replacing) { c.Store = nil }, "a member of a re-dealing needs where it keeps re-dealings"},
+		"no signing key":                 {func(c *Replacing) { c.Sign = nil }, "a member of a re-dealing needs where it keeps re-dealings"},
+		"no TEE":                         {func(c *Replacing) { c.Chip = nil }, "a member of a re-dealing needs where it keeps re-dealings"},
+		"no kind of TEE":                 {func(c *Replacing) { c.ChipKind = "" }, "a member of a re-dealing needs where it keeps re-dealings"},
+		"no audit log":                   {func(c *Replacing) { c.Journal = nil }, "a member of a re-dealing needs where it keeps re-dealings"},
+		"no clock":                       {func(c *Replacing) { c.Clock = nil }, "a member of a re-dealing needs where it keeps re-dealings"},
+		"no stop list of the operator's": {func(c *Replacing) { c.Stop = nil }, "a member of a re-dealing needs the operator's stop list"},
+		"no share of its keeper's":       {func(c *Replacing) { c.Share = nil }, "a member of a re-dealing needs its keeper"},
+		"no holdings of its keeper's":    {func(c *Replacing) { c.Holds = nil }, "a member of a re-dealing needs its keeper"},
+		"no lineage of its keeper's":     {func(c *Replacing) { c.Lineage = nil }, "a member of a re-dealing needs its keeper"},
+		"no record of the sentinel's":    {func(c *Replacing) { c.Sealed = nil }, "a member of a re-dealing needs its keeper"},
+		"no chain of a genome key":       {func(c *Replacing) { c.Chain = nil }, "a member of a re-dealing needs its keeper"},
+		"no stop list":                   {func(c *Replacing) { c.Stop = nil }, "a member of a re-dealing needs the operator's stop list"},
+		"a machine the policy does not":  {func(c *Replacing) { c.SigningKeyID = "another-machine" }, "names no machine another-machine"},
+		"a policy with no custodians":    {func(c *Replacing) { c.Policy.Custody = nil }, "names no custodians"},
 	} {
 		of := good
 		c.with(&of)

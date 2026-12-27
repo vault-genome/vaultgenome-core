@@ -8,16 +8,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/hearing"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
@@ -35,6 +41,29 @@ func replacing(t *testing.T, name string) (*failoverFixture, failover.Policy, *n
 // replacingWith is replacing with custodian 1 there or not, and with the
 // policy's time a silent custodian goes before it is held lost.
 func replacingWith(t *testing.T, name string, there bool, lostSeconds int64) (*failoverFixture, failover.Policy, *neighbour, chan []byte, func() (halt func())) {
+	t.Helper()
+	f, policy, pol, addr, one, asked := toReplace(t, name, there, lostSeconds)
+	start := func() func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			_, err := runFailoverCmd(ctx, []string{"-config", f.cfgPath, "-policy", policy, "-outbox", f.outbox, "-poll", "20ms",
+				"-report", filepath.Join(f.dir, "report.json")})
+			done <- err
+		}()
+		ask(t, http.DefaultClient, "http://"+addr)
+		return func() {
+			cancel()
+			require.NoError(t, <-done)
+		}
+	}
+	return f, pol, one, asked, start
+}
+
+// toReplace is what replacingWith's command is started on: the policy, by
+// its file and as it reads, the address the command answers at, and who else
+// is there.
+func toReplace(t *testing.T, name string, there bool, lostSeconds int64) (*failoverFixture, string, failover.Policy, string, *neighbour, chan []byte) {
 	t.Helper()
 	f := newFailoverFixture(t)
 	addr := f.asCustodianHost(t)
@@ -65,21 +94,29 @@ func replacingWith(t *testing.T, name string, there bool, lostSeconds int64) (*f
 	heard := make(chan struct{})
 	go func() { defer close(heard); one.h.Run(hearing) }()
 	t.Cleanup(func() { stop(); <-heard })
-	start := func() func() {
-		ctx, cancel := context.WithCancel(context.Background())
-		done := make(chan error, 1)
-		go func() {
-			_, err := runFailoverCmd(ctx, []string{"-config", f.cfgPath, "-policy", policy, "-outbox", f.outbox, "-poll", "20ms",
-				"-report", filepath.Join(f.dir, "report.json")})
-			done <- err
-		}()
-		ask(t, http.DefaultClient, "http://"+addr)
-		return func() {
-			cancel()
-			require.NoError(t, <-done)
-		}
-	}
-	return f, pol, one, asked, start
+	return f, policy, pol, addr, one, asked
+}
+
+// hostOf is the host of that custodian, which tends the primary's chain and
+// answers the others; the test takes its rounds itself.
+func hostOf(t *testing.T, f *failoverFixture, pol failover.Policy, logged io.Writer) (*custodianHost, *tending) {
+	t.Helper()
+	clock := shared_time.NewSystemClock()
+	mat, err := LoadMaterials(f.cfg, clock)
+	require.NoError(t, err)
+	t.Cleanup(func() { mat.Store.Zeroize(); _ = mat.Close() })
+	require.NoError(t, mat.holdCrossCloud(f.cfg, clock))
+	keys, err := openCustodianKeys(f.cfg, mat, pol)
+	require.NoError(t, err)
+	h, err := newCustodianHost(f.cfg, clock, mat, pol, keys, slog.New(slog.NewJSONHandler(logged, nil)))
+	require.NoError(t, err)
+	require.NoError(t, h.tendPrimary(f.outbox, nil, time.Second))
+	require.NoError(t, h.redeal())
+	require.NoError(t, h.listen())
+	t.Cleanup(h.Close)
+	tends := h.tendingNow()
+	require.NoError(t, tends.tend(t.Context()))
+	return h, tends
 }
 
 // A custodian that holds another lost decides with the others that it is,
@@ -250,4 +287,108 @@ func TestCustodianHost_RoundsGoOnlyOnAStopListThatStopsNothing(t *testing.T) {
 			require.ErrorContains(t, err, tc.want, name)
 		}
 	}
+}
+
+// The operator's stop comes in the middle of a custodian's rounds. Right
+// before the custodians would decide that one of them is lost, nothing is
+// decided: nobody is asked whether they hold it lost. Right after they have,
+// the round that would deal asks nobody for a key. Each time it is said once
+// that the stop stands; and once it is lifted, the rounds go on.
+func TestCustodianHost_AStopInTheMiddleOfItsRounds(t *testing.T) {
+	f, _, pol, _, one, asked := toReplace(t, "failover-custody-stop-in-the-middle.json", true, 1)
+	var logged syncBuffer
+	h, tends := hostOf(t, f, pol, &logged)
+	for who, hearing := range map[string]*hearing.Hearing{"custodian 1": one.h, "custodian 2": h.hearingNow()} {
+		require.Eventually(t, func() bool { return len(hearing.Lost()) == 1 }, 30*time.Second, 20*time.Millisecond, "%s never held custodian 3 lost", who)
+	}
+
+	serial := uint64(1)
+	signs := func(stop bool) {
+		serial++
+		l := revocation.List{Serial: serial, StopAll: stop}
+		if stop {
+			l.Reason = "an intrusion is being looked into"
+		}
+		writeStopList(t, f.cfg.CrossCloud.OperatorStop.ListPath, f.operator, l)
+	}
+	// The stop comes right after the list was read for that time.
+	comes, reads := 0, h.stopsAll
+	does := func() { signs(true) }
+	h.stopsAll = func() (bool, string, error) {
+		stopped, why, err := reads()
+		if comes--; comes == 0 {
+			does()
+		}
+		return stopped, why, err
+	}
+	goes := func() {
+		t.Helper()
+		require.NoError(t, h.rounds(t.Context(), tends, nil))
+	}
+	// Custodian 1 answers a question that comes too soon after the one before
+	// with a refusal: what the rounds are waited for comes with a later one.
+	until := func(what string, is func() bool, goes func()) {
+		t.Helper()
+		for by := time.Now().Add(30 * time.Second); !is(); time.Sleep(100 * time.Millisecond) {
+			require.True(t, time.Now().Before(by), what)
+			goes()
+		}
+	}
+	says := func(what string) int { return strings.Count(logged.String(), what) }
+	const stands, decided = "no re-dealing goes on while the operator's stop stands", "the custodians decided a custodian lost"
+
+	// A list that does not read any more is one that may have stopped.
+	comes, does = 1, func() { assert.NoError(t, os.WriteFile(f.cfg.CrossCloud.OperatorStop.ListPath, []byte("{"), 0o644)) }
+	require.ErrorIs(t, h.rounds(t.Context(), tends, nil), failover.ErrStopUnread)
+	require.Zero(t, says(stands))
+	require.Zero(t, one.lost.Load(), "custodian 1 was asked whether it holds another lost")
+	signs(false)
+
+	comes, does = 1, func() { signs(true) }
+	goes()
+	goes()
+	require.Zero(t, one.lost.Load(), "custodian 1 was asked whether it holds another lost")
+	require.Zero(t, says(decided))
+	require.Equal(t, 1, says(stands))
+	until("custodian 3 is never decided lost", func() bool { return says(decided) > 0 }, func() {
+		signs(false)
+		comes = 2
+		goes()
+	})
+	goes()
+	require.Equal(t, 2, says(stands))
+	require.Empty(t, one.offers)
+	require.Empty(t, asked)
+	signs(false)
+	until("nobody is asked for a key once the stop is lifted", func() bool { return len(one.offers) > 0 && len(asked) > 0 }, func() {
+		_ = h.rounds(t.Context(), tends, nil) // custodian 1 keeps no chains to give
+	})
+	require.Equal(t, 2, says(stands))
+}
+
+// A custodian that cannot say what it holds takes no round of a re-dealing: it
+// would deal less than it has. It asks nobody, and says why; and so it does
+// where the operator's list does not read once the round is under way.
+func TestCustodianHost_NoRoundWhileItCannotSayWhatItHolds(t *testing.T) {
+	f, _, pol, _, _, asked := toReplace(t, "failover-custody-unread-store.json", true, 1)
+	h, tends := hostOf(t, f, pol, io.Discard)
+	r, err := pol.Replacement(pol.Set(), 3, 1)
+	require.NoError(t, err)
+	other, err := pol.Replacement(pol.Set(), 1, 1)
+	require.NoError(t, err)
+	_, err = h.kept.Of(other)
+	require.NoError(t, err)
+	share := filepath.Join(f.cfg.CrossCloud.Custody.RedealingsDir, other.ID(), "share-"+strings.Repeat("0", 20)+"-"+strings.Repeat("ab", 8)+".json")
+	require.NoError(t, os.WriteFile(share, []byte("{"), 0o600))
+	require.ErrorContains(t, h.round(t.Context(), tends, r, nil), "kept: "+filepath.Base(share))
+	require.Empty(t, asked)
+	require.NoError(t, os.Remove(share))
+	list, err := os.ReadFile(f.cfg.CrossCloud.OperatorStop.ListPath)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(f.cfg.CrossCloud.OperatorStop.ListPath, []byte("{"), 0o644))
+	require.ErrorIs(t, h.round(t.Context(), tends, r, nil), failover.ErrStopUnread)
+	require.Empty(t, asked)
+	require.NoError(t, os.WriteFile(f.cfg.CrossCloud.OperatorStop.ListPath, list, 0o644))
+	_ = h.round(t.Context(), tends, r, nil) // custodian 1 keeps no chains to give
+	require.NotEmpty(t, asked)
 }

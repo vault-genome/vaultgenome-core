@@ -59,12 +59,14 @@ type keeper struct {
 	srv     *httptest.Server
 
 	// Under the custody's lock. policy is the one it stands under, and list
-	// the stop list it goes by, or unread why it can read none.
-	policy failover.Policy
-	list   []byte
-	unread string
-	people []console.Person
-	codes  map[string]console.Person
+	// the stop list it goes by, or unread why it can read none; unrecorded is
+	// why its record does not have that list yet.
+	policy     failover.Policy
+	list       []byte
+	unread     string
+	unrecorded string
+	people     []console.Person
+	codes      map[string]console.Person
 	// codesFor is how long the codes it makes are good.
 	codesFor time.Duration
 	// asked counts the requests that reached it, and instead answers in its
@@ -92,6 +94,16 @@ func newCustody(t *testing.T, edit ...func(p *failover.Policy)) *custody {
 		c.machines = append(c.machines, k)
 	}
 	return c
+}
+
+// nextPolicy is the one the operator signed after the fleet's.
+func (c *custody) nextPolicy() failover.Policy {
+	next, fleet := c.ring.Policy, *c.ring.Policy.Fleet
+	next.Serial, next.Fleet = c.ring.Policy.Serial+1, &fleet
+	fleet.GoesOn = &failover.GoesOn{PolicySerial: c.ring.Policy.Serial, PolicySHA256: hex.EncodeToString(c.ring.Policy.Digest())}
+	next, err := failover.Sign(next, c.ring.Operator)
+	require.NoError(c.t, err)
+	return next
 }
 
 // certificate is one that machine issues to a listener's new key.
@@ -229,7 +241,7 @@ func (k *keeper) view(as fleettest.Machine, ask failover.ConsoleAsk, at time.Tim
 		seen = c.ring.Seen(at, at.Add(-time.Hour), 1)
 		seen.Heartbeat, seen.HeardAt = c.heartbeat(at), at.UTC()
 	}
-	stop := failover.StopSeen{List: k.list}
+	stop := failover.StopSeen{List: k.list, NotRecorded: k.unrecorded}
 	if k.unread != "" {
 		stop = failover.StopSeen{Error: k.unread}
 	}
@@ -272,6 +284,8 @@ func (k *keeper) take(raw []byte) (int, any) {
 	}
 	cur := c.read(k.list)
 	switch {
+	case k.unread != "" && string(raw) == string(k.list): // the one its record names, put back in its place
+		k.unread = ""
 	case k.unread != "":
 		return http.StatusConflict, "list_unreadable"
 	case l.Serial == cur.Serial && string(l.Digest()) == string(cur.Digest()):
@@ -279,7 +293,7 @@ func (k *keeper) take(raw []byte) (int, any) {
 		return http.StatusConflict, "list_old"
 	}
 	k.list = raw
-	return http.StatusOK, console.StopState{Serial: l.Serial, StopAll: l.StopAll, List: raw}
+	return http.StatusOK, console.StopState{Serial: l.Serial, StopAll: l.StopAll, List: raw, NotRecorded: k.unrecorded}
 }
 
 // times is how often the machine was asked that.
@@ -700,11 +714,7 @@ func TestFleet_MachinesUnderAnotherPolicy(t *testing.T) {
 	t.Parallel()
 	c := newCustody(t)
 	f := c.operator()
-	next, fleet := c.ring.Policy, *c.ring.Policy.Fleet
-	next.Serial, next.Fleet = 8, &fleet
-	fleet.GoesOn = &failover.GoesOn{PolicySerial: 7, PolicySHA256: hex.EncodeToString(c.ring.Policy.Digest())}
-	next, err := failover.Sign(next, c.ring.Operator)
-	require.NoError(t, err)
+	next := c.nextPolicy()
 	stop := c.ring.StopList(5, true, time.Now())
 	first := c.machines[0]
 	c.does(func() {
@@ -874,6 +884,121 @@ func TestFleet_AListAMachineDoesNotTake(t *testing.T) {
 	brings(f)
 	require.False(t, f.bringing())
 	require.Equal(t, console.FleetStopped, asks(f).State)
+}
+
+// A custodian that goes by a stop may not have it on its record yet, and then
+// it can still lose it. The page says so, and the program stays, with nobody
+// looking too, and asks on, until enough have it for good. None that goes by
+// it is brought it again; one that lost it is.
+func TestFleet_AStopThatIsNotOnTheRecordYet(t *testing.T) {
+	t.Parallel()
+	c := newCustody(t)
+	f := c.operator()
+	c.does(func() { c.machines[2].policy = c.nextPolicy() }) // it tells of its list all the same
+	asks(f)
+	before := c.machines[0].list
+	c.does(func() {
+		for _, k := range c.machines {
+			k.unrecorded = "the log is held by another act"
+		}
+	})
+	require.NoError(t, f.Stop(true))
+	brings(f)
+	for range 2 {
+		brings(f)
+		shown := asks(f)
+		require.True(t, shown.StopAll)
+		for i, k := range c.machines {
+			require.Equal(t, 1, k.times(askStop))
+			require.True(t, shown.Custodians[i].Stop)
+			require.True(t, shown.Custodians[i].NotRecorded)
+		}
+		require.True(t, f.bringing(), "it has not arrived")
+	}
+
+	// Nobody looks at the page.
+	f.watched = wallClock().Add(-watchedFor)
+	ask := func() (asked int) {
+		before := c.machines[0].times(askFleet)
+		for _, m := range f.machines {
+			m.ask(context.Background())
+		}
+		return c.machines[0].times(askFleet) - before
+	}
+	c.does(func() { c.machines[0].unrecorded, c.machines[3].unrecorded = "", "" })
+	require.Equal(t, 1, ask())
+	require.True(t, f.bringing(), "one custodian has it for good, and the reserve does not count")
+	c.does(func() { c.machines[1].list = before }) // it was started again, and its stop is gone
+	require.Equal(t, 0, ask())
+	require.True(t, f.bringing())
+	f.machines[1].bring(context.Background())
+	require.Equal(t, 2, c.machines[1].times(askStop))
+	c.does(func() { c.machines[1].unrecorded = "" })
+	require.True(t, f.bringing())
+	ask()
+	require.False(t, f.bringing(), "two of three have it for good")
+	require.Zero(t, ask(), "and the third is asked no more, with nobody looking")
+
+	shown := asks(f)
+	recorded := func(shown console.FleetShown) (of []bool) {
+		for _, s := range shown.Custodians {
+			of = append(of, s.NotRecorded)
+		}
+		return of
+	}
+	require.Equal(t, []bool{false, false, true, false}, recorded(shown))
+	require.Equal(t, recorded(shown), recorded(f.check(context.Background())), "a check in a terminal tells the same")
+	c.does(func() { c.machines[2].unread = "it does not parse" })
+	require.Equal(t, []bool{false, false, false, false}, recorded(asks(f)), "of a machine that goes by no list it is not said")
+
+	// An answer that nobody can read says nothing of the record.
+	c.does(func() {
+		c.machines[2].unread, c.machines[2].unrecorded, c.machines[2].instead = "", "", func(w http.ResponseWriter, r *http.Request) bool {
+			if askStop != r.Method+" "+r.URL.Path {
+				return false
+			}
+			_, _ = io.WriteString(w, "taken")
+			return true
+		}
+	})
+	f.machines[2].bring(context.Background())
+	require.Equal(t, []bool{false, false, true, false}, recorded(f.See()))
+}
+
+// A machine that held the newest list and can read none now is brought it
+// again: it goes by none until its record's own is back in its place. So is
+// one that stands under another policy. Only the operator brings it.
+func TestFleet_AMachineWhoseListIsNotInItsPlace(t *testing.T) {
+	t.Parallel()
+	c := newCustody(t)
+	f, other := c.operator(), c.person("Anna")
+	asks(f)
+	require.NoError(t, f.Stop(true))
+	brings(f)
+	require.Equal(t, console.FleetStopped, asks(f).State)
+	asks(other)
+	was := c.machines[1].times(askStop)
+	require.Equal(t, was, c.machines[2].times(askStop))
+	c.does(func() {
+		c.machines[1].unread = "rollback refused"
+		c.machines[2].unread, c.machines[2].policy = "rollback refused", c.nextPolicy()
+	})
+	shown := asks(f)
+	require.Equal(t, console.MachineLocked, shown.Custodians[1].State)
+	require.False(t, shown.Custodians[1].Stop)
+	require.Equal(t, console.MachineOtherPolicy, shown.Custodians[2].State)
+	require.False(t, shown.Custodians[2].Stop)
+	asks(other)
+	brings(other)
+	require.Equal(t, was, c.machines[1].times(askStop))
+	require.Equal(t, was, c.machines[2].times(askStop))
+	brings(f)
+	require.Equal(t, was+1, c.machines[1].times(askStop))
+	require.Equal(t, was+1, c.machines[2].times(askStop))
+	shown = asks(f)
+	require.Equal(t, console.MachineAnswers, shown.Custodians[1].State)
+	require.True(t, shown.Custodians[1].Stop)
+	require.True(t, shown.Custodians[2].Stop)
 }
 
 // To lift a stop takes as many custodians as give a key back, each of whom
@@ -1077,14 +1202,32 @@ func TestFleet_TheNextPass(t *testing.T) {
 	require.Equal(t, "reserve-1-Boris", a.Fleet().machines[3].code, "the new pass's own code")
 	require.Equal(t, uint64(8), c.again(a.Fleet()).pass.Policy().Serial)
 
-	// A file that does not read is no fleet that is not there.
+	// A file that does not read is no fleet that is not there: the person is told
+	// until they have opened its pass again.
 	require.NoError(t, os.WriteFile(a.fleetPath(), []byte("{}"), 0o600))
-	_, err := newApp(a.dir)
-	require.ErrorIs(t, err, console.ErrNotAPass)
-	require.NoError(t, os.WriteFile(a.fleetPath(), c.pass(""), 0o600))
+	p := startedOver(t, a.dir)
+	require.Nil(t, p.app.Fleet())
+	told := p.act("en", "fleet.json", actOpen)
+	require.NotNil(t, told)
+	require.Equal(t, "The fleet was not opened", told.Title)
+	require.Contains(t, told.Text, "Open the fleet's pass again")
+	require.NotEqual(t, told.Title, p.act("ru", "fleet.json", actOpen).Title)
+	_, page := p.do(http.MethodGet, "/", "", nil)
+	require.Equal(t, string(indexHTML), page, "and is told where that is said")
+	require.NoError(t, p.app.Open(c.pass("Boris")))
+	require.NotNil(t, p.app.Fleet())
+	require.Nil(t, p.act("en", "fleet.json", actOpen))
+
+	// Without the stop lists that this computer keeps, no fleet is opened: one of
+	// them may not have reached the custodians yet.
 	require.NoError(t, os.WriteFile(a.stopsPath(), []byte("{"), 0o600))
-	_, err = newApp(a.dir)
-	require.ErrorContains(t, err, a.stopsPath())
+	p = startedOver(t, a.dir)
+	require.NotNil(t, p.act("en", "fleet.json", actOpen))
+	require.ErrorIs(t, p.app.Open(c.pass("Boris")), errStopsUnread)
+	require.NoError(t, os.Remove(a.stopsPath()))
+	require.NoError(t, os.Mkdir(a.stopsPath(), 0o700))
+	require.ErrorIs(t, p.app.Open(c.pass("Boris")), errStopsUnread)
+	require.Nil(t, p.app.Fleet())
 }
 
 // attended has the machines of a person's fleet asked and brought to by

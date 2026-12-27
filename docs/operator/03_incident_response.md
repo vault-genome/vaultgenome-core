@@ -204,9 +204,16 @@ procedure below.
 2. Capture the current state to an external medium: a copy of the audit log
    file and the output of `acpctl audit verify … --json` (event count, tip),
    signed separately from the Vault's keys.
-3. Stop key releases: sign a stop list with `acpctl stop issue … -all -reason
-   "…"` and install it at `crosscloud.operator_stop.list_path`; every later
-   `crosscloud-restore` run refuses.
+3. Stop key releases and gate jobs: sign a stop list with `acpctl stop issue …
+   -all -reason "…"` and install it at both paths that a server goes by. The key
+   releases go by `crosscloud.operator_stop.list_path`: every later
+   `crosscloud-restore` run refuses. The gate jobs go by `operator_stop.list_path`,
+   which the daemon reads again before it admits a job, discloses to a worker or
+   releases an answer. A daemon whose configuration has no `operator_stop`
+   (`acpctl provision` writes one only with `--console-listen`) goes by no list:
+   stop it, as in step 4. On a server with a console, whoever holds its emergency
+   stop presses it there in place of the second list ([10](10_console.md)): that
+   stops its gate jobs and a move of its model.
 4. Take the Vault offline. "Offline" in the full sense: stop the process
    (SIGTERM shuts sagvd down gracefully and wipes its in-memory keys) and stop
    accepting incoming connections, not merely mark it unhealthy.

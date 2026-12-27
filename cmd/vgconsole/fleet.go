@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/console"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/durable"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
@@ -101,12 +102,14 @@ type machine struct {
 	told   *console.Told
 	state  console.MachineState
 	policy uint64
-	// holds is the number of the stop list it holds, listed when it last
-	// said so, and refused the one it did not take, until then.
-	holds   uint64
-	listed  time.Time
-	refused uint64
-	until   time.Time
+	// holds is the number of the stop list it holds, 0 where it can read
+	// none, unrecorded that its record does not have that list yet, listed when
+	// it last said so, and refused the one it did not take, until then.
+	holds      uint64
+	unrecorded bool
+	listed     time.Time
+	refused    uint64
+	until      time.Time
 }
 
 func (a *App) fleetPath() string { return filepath.Join(a.dir, "fleet.json") }
@@ -136,6 +139,10 @@ func (a *App) loadFleet() error {
 	return err
 }
 
+// errStopsUnread says that the lists the operator signed here cannot be read.
+// The fleet is not opened without them: one may not have reached the custodians.
+var errStopsUnread = errors.New("the stop lists of the fleet that this computer keeps cannot be read")
+
 // newFleet is the fleet of a pass, with the stop lists of it this console
 // keeps. Nobody is asked yet.
 func (a *App) newFleet(pass console.FleetPass) (*fleet, error) {
@@ -144,10 +151,10 @@ func (a *App) newFleet(pass console.FleetPass) (*fleet, error) {
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
-		return nil, err
+		return nil, fmt.Errorf("%w: %w", errStopsUnread, err)
 	default:
 		if f.stops, err = readStopLists(raw, pass.Operator(), pass.OperatorKeyID); err != nil {
-			return nil, fmt.Errorf("%s: %w", a.stopsPath(), err)
+			return nil, fmt.Errorf("%w: %s: %w", errStopsUnread, a.stopsPath(), err)
 		}
 	}
 	policy := pass.Policy()
@@ -194,6 +201,7 @@ func (a *App) openFleet(raw []byte) error {
 	}
 	if err == nil {
 		a.fleet = next
+		a.unopened = slices.DeleteFunc(a.unopened, func(u unopened) bool { return u.fleet })
 	}
 	if a.attending && a.fleet != nil {
 		a.fleet.attend()
@@ -240,27 +248,7 @@ func (f *fleet) keepPass() error {
 	if err != nil {
 		return err
 	}
-	return keepFile(f.app.fleetPath(), raw)
-}
-
-// keepFile writes a file of this person's whole, or leaves it as it was.
-func keepFile(path string, raw []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".keep-*") // 0600
-	if err != nil {
-		return err
-	}
-	defer func() { _ = os.Remove(tmp.Name()) }()
-	_, err = tmp.Write(raw)
-	if err == nil {
-		err = tmp.Sync()
-	}
-	if closed := tmp.Close(); err == nil {
-		err = closed
-	}
-	if err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return durable.Replace(f.app.fleetPath(), raw, 0o600)
 }
 
 // attend has the machines of this person's fleet asked while the page is
@@ -363,7 +351,7 @@ func (f *fleet) See() console.FleetShown {
 func (f *fleet) now() console.FleetShown {
 	asked := make([]console.Asked, len(f.machines))
 	for i, m := range f.machines {
-		asked[i] = console.Asked{Told: m.told, State: m.state, Policy: m.policy, Holds: m.holds}
+		asked[i] = console.Asked{Told: m.told, State: m.state, Policy: m.policy, Holds: m.holds, NotRecorded: m.unrecorded}
 	}
 	var last *revocation.List
 	if newest := f.stops.newest(); newest != nil {
@@ -373,11 +361,11 @@ func (f *fleet) now() console.FleetShown {
 }
 
 // ask has the machine tell of the fleet, while the page is open, and while a
-// list is on its way to it.
+// list is on its way to it, or to its record.
 func (m *machine) ask(ctx context.Context) {
 	f := m.fleet
 	f.mu.Lock()
-	wanted := lately(f.watched, watchedFor) || m.lacks() != nil
+	wanted := lately(f.watched, watchedFor) || m.lacks() != nil || m.unrecorded && f.onItsWay()
 	f.mu.Unlock()
 	if !wanted {
 		return
@@ -454,9 +442,9 @@ func (m *machine) came(told *console.Told, err error) {
 	f := m.fleet
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var list *signedList
 	m.state = stateOf(err)
-	list, m.policy = f.holds(told, err)
+	stop := f.stopAt(told, err)
+	m.policy = stop.policy
 	switch m.state {
 	case console.MachineAnswers:
 		m.told = told
@@ -465,32 +453,45 @@ func (m *machine) came(told *console.Told, err error) {
 	}
 	// What a machine told that is silent or busy now counts for a while yet
 	// (console.AnswerKept).
-	if list != nil {
-		m.lists(*list)
+	switch {
+	case stop.list != nil:
+		m.lists(*stop.list, stop.unrecorded)
+	case stop.unread:
+		m.holds, m.unrecorded, m.listed = 0, false, wallClock()
 	}
 	if m.state == console.MachineAnswers {
 		f.overtake()
 	}
 }
 
-// holds is the stop list a machine says it goes by, nil where it says none,
-// and the policy it stands under, where that is another than the pass's: such
-// a machine tells of no fleet, and of its list all the same.
-func (f *fleet) holds(told *console.Told, err error) (list *signedList, policy uint64) {
+// stopToldOf is what a machine says of the stop list it goes by.
+type stopToldOf struct {
+	list       *signedList // nil where it says none
+	unrecorded bool        // its record does not have that list yet
+	unread     bool        // it says that it can read none
+	policy     uint64      // the one it stands under, where that is another than the pass's
+}
+
+// stopAt is what a question to a machine told of its stop list. One that
+// stands under another policy than the pass's tells of no fleet, and of its
+// list all the same.
+func (f *fleet) stopAt(told *console.Told, err error) (t stopToldOf) {
 	if err == nil {
 		if told.Stop != nil {
-			list = &signedList{List: *told.Stop, raw: told.View.Stop.List}
+			t.list = &signedList{List: *told.Stop, raw: told.View.Stop.List}
 		}
-		return list, 0
+		t.unrecorded, t.unread = told.View.Stop.NotRecorded != "", t.list == nil
+		return t
 	}
 	var under *failover.OtherPolicyError
 	if !errors.As(err, &under) {
-		return nil, 0
+		return t
 	}
 	if l, ok, err := under.Stop.InForce(f.pass.Operator(), f.pass.OperatorKeyID); err == nil && ok {
-		list = &signedList{List: l, raw: under.Stop.List}
+		t.list = &signedList{List: l, raw: under.Stop.List}
 	}
-	return list, under.PolicySerial
+	t.unrecorded, t.unread, t.policy = under.Stop.NotRecorded != "", under.Stop.Error != "", under.PolicySerial
+	return t
 }
 
 // check asks every machine once, all of them at the same time, and gives the
@@ -498,32 +499,33 @@ func (f *fleet) holds(told *console.Told, err error) (list *signedList, policy u
 // its own that keeps the operator's lists and brings them: here none is kept,
 // signed or brought.
 func (f *fleet) check(ctx context.Context) console.FleetShown {
-	asked, lists := make([]console.Asked, len(f.machines)), make([]*signedList, len(f.machines))
+	asked, stops := make([]console.Asked, len(f.machines)), make([]stopToldOf, len(f.machines))
 	var asking sync.WaitGroup
 	for i, m := range f.machines {
 		asking.Go(func() {
 			told, err := m.question(ctx)
-			asked[i] = console.Asked{Told: told, State: stateOf(err)}
-			lists[i], asked[i].Policy = f.holds(told, err)
+			stops[i] = f.stopAt(told, err)
+			asked[i] = console.Asked{Told: told, State: stateOf(err), Policy: stops[i].policy, NotRecorded: stops[i].unrecorded}
 		})
 	}
 	asking.Wait()
 	f.mu.Lock()
 	newest := f.stops.newest()
 	f.mu.Unlock()
-	for _, l := range lists {
-		if l != nil && (newest == nil || l.Serial > newest.Serial) {
-			newest = l
+	for _, s := range stops {
+		if s.list != nil && (newest == nil || s.list.Serial > newest.Serial) {
+			newest = s.list
 		}
 	}
 	if newest == nil {
 		return f.pass.See(asked, nil, wallClock())
 	}
-	for i, l := range lists {
-		// Two lists may have one number, signed without knowing of each other
-		// (stopLists.learn): who holds the other does not hold the newest.
-		if l != nil && (l.Serial < newest.Serial || newest.is(l.List)) {
-			asked[i].Holds = l.Serial
+	for i, s := range stops {
+		// Who holds an older list does not hold the newest, nor who holds
+		// another of its number: two may have one, signed without knowing of
+		// each other (stopLists.learn).
+		if s.list != nil && newest.is(s.list.List) {
+			asked[i].Holds = s.list.Serial
 		}
 	}
 	return f.pass.See(asked, &newest.List, wallClock())
@@ -582,7 +584,7 @@ func (f *fleet) overtake() {
 		}
 	}
 	if err := f.sign(true); err != nil {
-		complain(err)
+		complain("the stop lists of the fleet", err)
 	}
 }
 
@@ -647,7 +649,7 @@ func (f *fleet) sign(stop bool) error {
 			f.stops = was
 			return err
 		}
-		complain(err)
+		complain("the stop lists of the fleet", err)
 	}
 	for _, m := range f.machines {
 		wake(m.carry)
@@ -664,13 +666,14 @@ func (f *fleet) keepStops() error {
 	if err != nil {
 		return err
 	}
-	return keepFile(f.app.stopsPath(), raw)
+	return durable.Replace(f.app.stopsPath(), raw, 0o600)
 }
 
-// lists takes the list the machine holds. The fleet's lock is held.
-func (m *machine) lists(l signedList) {
+// lists takes the list the machine holds, and whether its record does not have
+// it yet. The fleet's lock is held.
+func (m *machine) lists(l signedList, unrecorded bool) {
 	f := m.fleet
-	m.holds, m.listed = l.Serial, wallClock()
+	m.holds, m.unrecorded, m.listed = l.Serial, unrecorded, wallClock()
 	again, stop, news := f.stops.learn(l)
 	if newest := f.stops.newest(); newest.Serial > f.stops.Arrived && f.arrived(newest) {
 		f.stops.Arrived, news = newest.Serial, true
@@ -683,22 +686,24 @@ func (m *machine) lists(l signedList) {
 		err = f.keepStops()
 	}
 	if err != nil {
-		complain(err)
+		complain("the stop lists of the fleet", err)
 	}
 }
 
-// complain says what went wrong where nobody asked for it.
-func complain(err error) { fmt.Fprintln(os.Stderr, "vgconsole: the stop lists of the fleet:", err) }
+// complain says what went wrong with something, where nobody asked for it.
+func complain(with string, err error) { fmt.Fprintf(os.Stderr, "vgconsole: %s: %v\n", with, err) }
 
-// arrived says whether that list, the operator's newest, is in force. A stop
-// is, once fewer custodians lack it than give a key back, and any other list
-// once as many hold it. The fleet's lock is held.
+// arrived says whether that list, the operator's newest, is in force to stay.
+// A stop is, once fewer custodians lack it than give a key back, and any other
+// list once as many hold it. One that goes by a stop and does not have it on
+// its record yet may still lose it, and counts as lacking it. The fleet's lock
+// is held.
 func (f *fleet) arrived(newest *signedList) bool {
 	holding, lacking, needed := 0, 0, f.pass.Policy().Custody.Threshold
 	for i, m := range f.machines {
 		switch {
 		case !f.placed(i):
-		case m.holds >= newest.Serial:
+		case m.holds >= newest.Serial && !m.unrecorded:
 			holding++
 		default:
 			lacking++
@@ -736,22 +741,29 @@ func (m *machine) bring(ctx context.Context) {
 	if list == nil {
 		return
 	}
-	_, err := m.call(ctx, http.MethodPut, "/v1/console/stop", list.raw, maxAnswer)
+	raw, err := m.call(ctx, http.MethodPut, "/v1/console/stop", list.raw, maxAnswer)
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	var said *apiError
+	var (
+		said *apiError
+		now  console.StopState
+	)
 	switch {
 	case err == nil:
-		m.lists(*list)
+		m.lists(*list, json.Unmarshal(raw, &now) != nil || now.NotRecorded != "")
 	case errors.As(err, &said) && said.Status < http.StatusInternalServerError:
 		m.refused, m.until = list.Serial, wallClock().Add(bringAgain)
 	}
 }
 
-// bringing says that the operator's newest list is on its way from here, and
-// not in force yet.
+// bringing says that the operator's newest list is on its way from here
+// (onItsWay).
 func (f *fleet) bringing() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.operator && f.stops.last() > f.stops.Arrived
+	return f.onItsWay()
 }
+
+// onItsWay says that the operator's newest list is on its way from here, and
+// has not arrived yet. The fleet's lock is held.
+func (f *fleet) onItsWay() bool { return f.operator && f.stops.last() > f.stops.Arrived }

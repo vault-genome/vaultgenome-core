@@ -7,12 +7,12 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -22,12 +22,13 @@ import (
 	"regexp"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/console"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/durable"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/idle"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
-	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
 // The door of a console's listener (ADR 0039, ADR 0046): the certificate it
@@ -60,8 +61,9 @@ const (
 var consoleNameRE = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N} ._'()-]{0,63}$`)
 
 // consoleHouse is what a door asks of its house. It is asked with the
-// door's lock held: what a house changes of its own behind the door, a
-// person who comes in at that moment waits for.
+// door's lock held: what a house changes of its own under that lock, a
+// person who joins at that moment waits for. Only knows is asked without it,
+// of everybody who comes to the door.
 type consoleHouse interface {
 	// record puts what a person changes on the house's audit log. The
 	// change takes effect once it is there.
@@ -71,11 +73,12 @@ type consoleHouse interface {
 	knows(keyHex string) (console.Person, bool)
 	// stopHolder is the key, in hex, that signs the house's stop list;
 	// empty while nobody holds it. Whoever holds it is not taken off the
-	// people list.
-	stopHolder() string
+	// people list, and nobody is while it cannot be told who does.
+	stopHolder() (string, error)
 	// stopFor gives the emergency stop to the owner who joins with that
-	// key, while nobody holds it; nil where there is none to give.
-	stopFor(owner ed25519.PublicKey) (give func() error)
+	// key, while nobody holds it; nil where there is none to give. It is
+	// theirs once the record says so, whatever comes of their joining.
+	stopFor(owner ed25519.PublicKey) (give func())
 }
 
 // consoleDoor is the door of one house.
@@ -85,8 +88,14 @@ type consoleDoor struct {
 	clock shared_time.Clock
 	log   *slog.Logger
 
-	mu     sync.Mutex // the people list and its file, the invites, the daemon's stop list
-	people []console.Person
+	// mu is held by whoever changes the people list, the invites, or the
+	// daemon's stop list, until the change is on the record and in its file.
+	mu sync.Mutex
+	// people is the people list in force: nobody changes it, and another takes
+	// its place, under mu. Whoever comes to the door is looked up in it and
+	// waits for nobody: a stop does not stand behind the changes of others
+	// that wait for a custodian's log.
+	people atomic.Pointer[[]console.Person]
 
 	// cert is what the listener shows, and what a person's console knows the
 	// house by. The house gives it before it opens the door.
@@ -101,21 +110,32 @@ func newConsoleDoor(cfg ConsoleConfig, house consoleHouse, clock shared_time.Clo
 	if err := os.MkdirAll(filepath.Join(cfg.Dir, "invites"), 0o700); err != nil {
 		return nil, fmt.Errorf("sagvd: console.dir: %w", err)
 	}
-	d := &consoleDoor{cfg: cfg, house: house, clock: clock, log: logger}
-	raw, err := os.ReadFile(d.peoplePath())
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
-		return nil, fmt.Errorf("sagvd: console people list: %w", err)
-	default:
-		if err := json.Unmarshal(raw, &d.people); err != nil {
-			return nil, fmt.Errorf("sagvd: console people list: %w", err)
-		}
+	people, err := peopleOf(cfg)
+	if err != nil {
+		return nil, err
 	}
+	d := &consoleDoor{cfg: cfg, house: house, clock: clock, log: logger}
+	d.people.Store(&people)
 	return d, nil
 }
 
-func (d *consoleDoor) peoplePath() string { return filepath.Join(d.cfg.Dir, "people.json") }
+// peopleOf is the people list that a console keeps in its directory: empty
+// before anybody has joined.
+func peopleOf(cfg ConsoleConfig) (people []console.Person, err error) {
+	raw, err := os.ReadFile(peoplePath(cfg))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(raw, &people)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("sagvd: console people list: %w", err)
+	}
+	return people, nil
+}
+
+func peoplePath(cfg ConsoleConfig) string { return filepath.Join(cfg.Dir, "people.json") }
 
 func (d *consoleDoor) invitePath(code string) string {
 	return filepath.Join(d.cfg.Dir, "invites", console.InviteKey(code)+".json")
@@ -123,11 +143,8 @@ func (d *consoleDoor) invitePath(code string) string {
 
 // writeConsoleFile writes a file whole or not at all.
 func writeConsoleFile(path string, data []byte, mode os.FileMode) error {
-	if err := replaceFile(path, data); err != nil {
+	if err := durable.Replace(path, data, mode); err != nil {
 		return fmt.Errorf("sagvd: console: write %s: %w", path, err)
-	}
-	if err := os.Chmod(path, mode); err != nil {
-		return fmt.Errorf("sagvd: console: chmod %s: %w", path, err)
 	}
 	return nil
 }
@@ -160,7 +177,7 @@ func (d *consoleDoor) serve(mux *http.ServeMux) error {
 			d.log.Error("sagvd console listener stopped", "err", err.Error())
 		}
 	}()
-	d.log.Info("sagvd console listener", "address", d.listener.Addr().String(), "people", len(d.people))
+	d.log.Info("sagvd console listener", "address", d.listener.Addr().String(), "people", len(*d.people.Load()))
 	return nil
 }
 
@@ -193,26 +210,32 @@ func callerKey(r *http.Request) (ed25519.PublicKey, bool) {
 	return pub, ok
 }
 
-func (d *consoleDoor) lookup(pub ed25519.PublicKey) (console.Person, bool) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.letsIn(console.PublicKeyHex(pub))
-}
-
 // letsIn is the person the house, or the people list, lets in by that key
-// now: one whose time on the list has run out is let in no more. The door's
-// lock is held.
+// now: one whose time on the list has run out is let in no more.
 func (d *consoleDoor) letsIn(keyHex string) (console.Person, bool) {
 	if p, ok := d.house.knows(keyHex); ok {
 		return p, true
 	}
 	now := d.clock.Now()
-	for _, p := range d.people {
+	for _, p := range *d.people.Load() {
 		if p.PublicKeyHex == keyHex && (p.ExpiresAt == nil || !now.After(*p.ExpiresAt)) {
 			return p, true
 		}
 	}
 	return console.Person{}, false
+}
+
+// admits says whether the door lets in whoever has that key now, with at least
+// min, and tells them where it does not. Whoever has sent all that they ask for,
+// and has waited for their turn, is asked about once more before it is done: the
+// list may be another by then, and they may be off it.
+func (d *consoleDoor) admits(w http.ResponseWriter, keyHex string, min console.Role) (p console.Person, ok bool) {
+	if p, ok = d.letsIn(keyHex); !ok {
+		consoleError(w, http.StatusForbidden, "not_listed", "this key is not on the people list")
+	} else if ok = p.Role.Allows(min); !ok {
+		consoleError(w, http.StatusForbidden, "role_refused", "this person's role does not allow it")
+	}
+	return p, ok
 }
 
 // listed admits a caller the house or the people list knows, with at least
@@ -224,16 +247,9 @@ func (d *consoleDoor) listed(min console.Role, h func(http.ResponseWriter, *http
 			consoleError(w, http.StatusForbidden, "key_required", "this console needs an Ed25519 key")
 			return
 		}
-		p, ok := d.lookup(pub)
-		if !ok {
-			consoleError(w, http.StatusForbidden, "not_listed", "this key is not on the people list")
-			return
+		if p, ok := d.admits(w, console.PublicKeyHex(pub), min); ok {
+			h(w, r, p)
 		}
-		if !p.Role.Allows(min) {
-			consoleError(w, http.StatusForbidden, "role_refused", "this person's role does not allow it")
-			return
-		}
-		h(w, r, p)
 	}
 }
 
@@ -291,11 +307,20 @@ func (d *consoleDoor) handleJoin(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	keyHex := console.PublicKeyHex(pub)
-	if p, ok := d.letsIn(keyHex); ok {
-		writeJSON(w, http.StatusOK, p)
+	path := d.invitePath(req.Code)
+	if p, ok := d.letsIn(keyHex); ok && p.Role != console.RolePeer {
+		// They are in already and stay as they are. A pass that was not used
+		// yet is used up all the same: whoever else read it could come in. A
+		// server is in for a time, and a new code gives it a new one: below.
+		err := os.Remove(path)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			consoleError(w, http.StatusInternalServerError, "invite_not_consumed", "the pass could not be used up")
+			return
+		}
+		used := err == nil
+		writeJSON(w, http.StatusOK, console.JoinResponse{Person: p, UsedUp: &used})
 		return
 	}
-	path := d.invitePath(req.Code)
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		consoleError(w, http.StatusForbidden, "invite_unknown", "this pass is not known or was used already")
@@ -312,7 +337,7 @@ func (d *consoleDoor) handleJoin(w http.ResponseWriter, r *http.Request) {
 		consoleError(w, http.StatusForbidden, "invite_expired", "this pass has expired")
 		return
 	}
-	var giveStop func() error
+	var giveStop func()
 	if inv.Role == console.RoleOwner {
 		giveStop = d.house.stopFor(pub)
 	}
@@ -321,49 +346,44 @@ func (d *consoleDoor) handleJoin(w http.ResponseWriter, r *http.Request) {
 		expires := inv.ExpiresAt
 		person.ExpiresAt = &expires
 	}
-	if !d.onRecord(w, console.ActionPayload{Action: console.ActionPersonJoined, Person: person.Name, Role: person.Role, PublicKeyHex: keyHex, HoldsStop: giveStop != nil}) {
+	if !d.onRecord(w, console.ActionPayload{Action: console.ActionPersonJoined, Person: person.Name, ByKeyHex: keyHex, Role: person.Role, PublicKeyHex: keyHex, HoldsStop: giveStop != nil}) {
 		return
+	}
+	if giveStop != nil {
+		giveStop()
 	}
 	if err := os.Remove(path); err != nil {
 		consoleError(w, http.StatusInternalServerError, "invite_not_consumed", "the pass could not be used up")
 		return
 	}
-	if giveStop != nil {
-		if err := giveStop(); err != nil {
-			d.log.Error("sagvd console: the operator key was not written", "err", err.Error())
-			consoleError(w, http.StatusInternalServerError, "stop_key_not_written", "the emergency stop could not be given to this person")
-			return
-		}
-	}
-	people := append(slices.DeleteFunc(slices.Clone(d.people), func(p console.Person) bool { return p.PublicKeyHex == keyHex }), person)
+	people := append(slices.DeleteFunc(slices.Clone(*d.people.Load()), func(p console.Person) bool { return p.PublicKeyHex == keyHex }), person)
 	if err := d.savePeople(people); err != nil {
 		consoleError(w, http.StatusInternalServerError, "people_not_written", "the people list could not be written")
 		return
 	}
-	d.people = people
+	d.people.Store(&people)
 	d.log.Info("sagvd console: a person joined", "name", logSafe(person.Name), "role", string(person.Role), "holds_stop", giveStop != nil)
-	writeJSON(w, http.StatusOK, person)
+	used := true
+	writeJSON(w, http.StatusOK, console.JoinResponse{Person: person, UsedUp: &used})
 }
 
-// stopHolderOf is the key, in hex, that signs a host's stop list; empty
-// while there is none to read.
-func stopHolderOf(cfg OperatorStopConfig) string {
-	pub, err := loadSigningPublicKey(cfg.PublicKeyPath)
-	if err != nil {
-		return ""
+// takesStop answers whoever brings a stop list to the house, which takes it.
+// The answer has the list in it, and is written once the house is done: for as
+// long as whoever asked is reading, it keeps nobody waiting.
+func takesStop(take func(p console.Person, raw []byte) (console.StopState, *stopRefused)) func(http.ResponseWriter, *http.Request, console.Person) {
+	return func(w http.ResponseWriter, r *http.Request, p console.Person) {
+		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, consoleMaxBody))
+		if err != nil {
+			consoleError(w, http.StatusBadRequest, "decode_body", "the list is too long")
+			return
+		}
+		now, refused := take(p, raw)
+		if refused != nil {
+			refused.tell(w)
+			return
+		}
+		writeJSON(w, http.StatusOK, now)
 	}
-	return hex.EncodeToString(pub.Bytes)
-}
-
-// stopAction is a stop list a person brought, as the record names it.
-func stopAction(p console.Person, list revocation.List, raw []byte) console.ActionPayload {
-	action := console.ActionStopLifted
-	if list.StopAll {
-		action = console.ActionStopSet
-	}
-	sum := sha256.Sum256(raw)
-	return console.ActionPayload{Action: action, Person: p.Name, Role: p.Role,
-		Serial: list.Serial, StopAll: list.StopAll, Reason: list.Reason, ListSHA256: hex.EncodeToString(sum[:])}
 }
 
 func (d *consoleDoor) savePeople(people []console.Person) error {
@@ -371,16 +391,13 @@ func (d *consoleDoor) savePeople(people []console.Person) error {
 	if err != nil {
 		return err
 	}
-	return writeConsoleFile(d.peoplePath(), append(raw, '\n'), 0o600)
+	return writeConsoleFile(peoplePath(d.cfg), append(raw, '\n'), 0o600)
 }
 
 // handlePeople is the people list, to an owner: who came in, as what, and
 // by which key each is taken off it.
 func (d *consoleDoor) handlePeople(w http.ResponseWriter, _ *http.Request, _ console.Person) {
-	d.mu.Lock()
-	people := append([]console.Person{}, d.people...)
-	d.mu.Unlock()
-	writeJSON(w, http.StatusOK, console.PeopleList{People: people})
+	writeJSON(w, http.StatusOK, console.PeopleList{People: append([]console.Person{}, *d.people.Load()...)})
 }
 
 // handleInvite makes a single-use code for a new person.
@@ -411,7 +428,8 @@ func (d *consoleDoor) handleInvite(w http.ResponseWriter, r *http.Request, p con
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if !d.onRecord(w, console.ActionPayload{Action: console.ActionInviteMade, Person: p.Name, Role: req.Role, Subject: req.Name}) {
+	p, ok := d.admits(w, p.PublicKeyHex, console.RoleOwner)
+	if !ok || !d.onRecord(w, console.ActionPayload{Action: console.ActionInviteMade, Person: p.Name, ByKeyHex: p.PublicKeyHex, Role: req.Role, Subject: req.Name}) {
 		return
 	}
 	if err := writeConsoleFile(d.invitePath(code), raw, 0o600); err != nil {
@@ -430,28 +448,33 @@ func (d *consoleDoor) handleRemove(w http.ResponseWriter, r *http.Request, p con
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if holder := d.house.stopHolder(); holder != "" && holder == req.PublicKeyHex {
+	p, ok := d.admits(w, p.PublicKeyHex, console.RoleOwner)
+	if !ok {
+		return
+	}
+	holder, err := d.house.stopHolder()
+	switch {
+	case err != nil:
+		stopKeyUnreadable(err).tell(w)
+		return
+	case holder != "" && holder == req.PublicKeyHex:
 		consoleError(w, http.StatusConflict, "holder_not_removed", "this person holds the emergency stop")
 		return
 	}
-	idx := -1
-	for i, q := range d.people {
-		if q.PublicKeyHex == req.PublicKeyHex {
-			idx = i
-		}
-	}
+	in := *d.people.Load()
+	idx := slices.IndexFunc(in, func(q console.Person) bool { return q.PublicKeyHex == req.PublicKeyHex })
 	if idx < 0 {
 		consoleError(w, http.StatusNotFound, "not_listed", "no such person")
 		return
 	}
-	if !d.onRecord(w, console.ActionPayload{Action: console.ActionPersonRemoved, Person: p.Name, Role: d.people[idx].Role, Subject: d.people[idx].Name, PublicKeyHex: req.PublicKeyHex}) {
+	if !d.onRecord(w, console.ActionPayload{Action: console.ActionPersonRemoved, Person: p.Name, ByKeyHex: p.PublicKeyHex, Role: in[idx].Role, Subject: in[idx].Name, PublicKeyHex: req.PublicKeyHex}) {
 		return
 	}
-	people := append(append([]console.Person(nil), d.people[:idx]...), d.people[idx+1:]...)
+	people := slices.Delete(slices.Clone(in), idx, idx+1)
 	if err := d.savePeople(people); err != nil {
 		consoleError(w, http.StatusInternalServerError, "people_not_written", "the people list could not be written")
 		return
 	}
-	d.people = people
+	d.people.Store(&people)
 	writeJSON(w, http.StatusOK, map[string]int{"people": len(people)})
 }

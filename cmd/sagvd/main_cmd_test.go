@@ -5,8 +5,10 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"encoding/hex"
 	"encoding/json"
-	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -23,6 +25,11 @@ import (
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 	"github.com/vault-genome/vaultgenome-core/test/porttest"
 )
@@ -158,6 +165,8 @@ func TestRunDaemon_RefusesBeforeServing(t *testing.T) {
 	noAuditDir.Audit.LogPath = filepath.Join(absent, "rp.db")
 	noStopList := cfg
 	noStopList.OperatorStop.ListPath = absent
+	noConsoleDir := cfg
+	noConsoleDir.Console = ConsoleConfig{ListenAddress: "127.0.0.1:0", Dir: cfg.TEE.SeedPath}
 	apiTaken := cfg
 	apiTaken.HTTPAPI.ListenAddress = taken.Addr().String()
 	healthTaken := cfg
@@ -175,6 +184,7 @@ func TestRunDaemon_RefusesBeforeServing(t *testing.T) {
 		"materials missing":    {[]string{"-config", writeConfig(t, f.dir, "nopeer.json", noPeer)}, "tee.peer.measurement_path"},
 		"audit log unopenable": {[]string{"-config", writeConfig(t, f.dir, "noaudit.json", noAuditDir)}, "open audit.log_path"},
 		"stop list missing":    {[]string{"-config", writeConfig(t, f.dir, "nostop.json", noStopList)}, "sagvd: operator_stop"},
+		"console.dir a file":   {[]string{"-config", writeConfig(t, f.dir, "noconsole.json", noConsoleDir)}, "sagvd: console.dir"},
 		"api address taken":    {[]string{"-config", writeConfig(t, f.dir, "apitaken.json", apiTaken)}, "HTTP API listen"},
 		"health address taken": {[]string{"-config", writeConfig(t, f.dir, "healthtaken.json", healthTaken)}, "sagvd: health server"},
 	} {
@@ -257,6 +267,115 @@ func TestRunDaemon_ServesUntilSignalled(t *testing.T) {
 	})
 	require.NoError(t, runErr)
 	require.Equal(t, http.StatusServiceUnavailable, submitCode, "gate jobs are not configured")
+}
+
+// workerOf is a worker of the daemon that cfg describes: tee.peer pins its
+// TEE, the registry has its signing key, and it holds the session-sealing key.
+func workerOf(t *testing.T, f *materialFixture, cfg Config) *daemonFixture {
+	t.Helper()
+	clock := shared_time.NewSystemClock()
+	w := &daemonFixture{t: t, clock: clock, workerStore: keys.NewInMemoryStore(clock)}
+	var err error
+	w.vaultSim, err = tee.NewSimulated([]byte(cfg.TEE.WorkloadDescriptor), f.teeSeed)
+	require.NoError(t, err)
+	w.workerSim, err = tee.NewSimulated([]byte("a worker"), nil)
+	require.NoError(t, err)
+	f.rewrite(t, cfg.TEE.Peer.PublicKeyPath, w.workerSim.PublicKey())
+	f.rewrite(t, cfg.TEE.Peer.MeasurementPath, w.workerSim.Measurement())
+	signs, err := w.workerStore.GenerateSigning("worker-1", keys.PurposeSigningAuthority)
+	require.NoError(t, err)
+	registry, err := json.Marshal(WorkerRegistryFile{Workers: []WorkerEntry{{KeyID: "worker-1", SigningPublicKeyHex: hex.EncodeToString(signs.PublicKey)}}})
+	require.NoError(t, err)
+	f.rewrite(t, cfg.Workers.RegistryPath, registry)
+	sealing, err := os.ReadFile(cfg.Keys.SessionSealing.MaterialPath)
+	require.NoError(t, err)
+	require.NoError(t, w.workerStore.RegisterSealing(ids.KeyID(cfg.Keys.SessionSealing.KeyID), sealing))
+	return w
+}
+
+// The daemon holds its gate jobs to the operator's stop as its configuration
+// has one. With none, and under a list that stops nothing, a job goes through
+// to its answer; under a stop it is refused at trust, for the operator's
+// reason.
+func TestRunDaemon_HoldsItsJobsToTheOperatorsStop(t *testing.T) {
+	for name, tc := range map[string]struct {
+		stop *revocation.List // nil: the configuration has no operator_stop
+		ends JobStatus
+	}{
+		"no operator_stop":          {nil, JobStatusSucceeded},
+		"a list that stops nothing": {&revocation.List{Serial: 2}, JobStatusSucceeded},
+		"a stop":                    {&revocation.List{Serial: 2, StopAll: true, Reason: "incident 12"}, JobStatusFailed},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, cfg := daemonConfig(t)
+			cfg.Vault.ListenAddress, cfg.HTTPAPI.ListenAddress, cfg.Health.ListenAddress = freePort(t), freePort(t), freePort(t)
+			cfg.OperatorStop = OperatorStopConfig{}
+			if tc.stop != nil {
+				k := newStopKept(t)
+				k.place(t, k.sign(t, *tc.stop))
+				cfg.OperatorStop = k.cfg
+			}
+			w, genome := workerOf(t, f, cfg), sealTestGenome(t, f.dir, genomeOptions{})
+			answer := genome.rightOutput(t, nil)
+
+			ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
+			defer cancel()
+			asks := func(method, url, body string, into any) error {
+				req, err := http.NewRequestWithContext(ctx, method, url, strings.NewReader(body))
+				if err != nil {
+					return err
+				}
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					return err
+				}
+				defer func() { _ = resp.Body.Close() }()
+				if resp.StatusCode >= 300 {
+					return errors.New(resp.Status)
+				}
+				if into == nil {
+					return nil
+				}
+				return json.NewDecoder(resp.Body).Decode(into)
+			}
+			var job JobView
+			carried := func() error {
+				var sent submitResponse
+				jobs := "http://" + cfg.HTTPAPI.ListenAddress + "/v1/jobs"
+				if err := asks(http.MethodPost, jobs, `{"genome":{"bundle":"`+genome.Bundle+`","key_file":"`+genome.KeyFile+`"}}`, &sent); err != nil {
+					return err
+				}
+				conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", cfg.Vault.ListenAddress)
+				if err != nil {
+					return err
+				}
+				served := w.workerConn(ctx, conn, func(string) ([]byte, error) { return answer, nil })
+				for job.Status != JobStatusSucceeded && job.Status != JobStatusFailed {
+					if err := asks(http.MethodGet, jobs+"/"+sent.JobID, "", &job); err != nil {
+						return errors.Join(err, served)
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+				return nil
+			}
+			var failed error
+			require.NoError(t, runUntilSignalled(t, writeConfig(t, f.dir, "daemon.json", cfg), func() bool {
+				if asks(http.MethodGet, "http://"+cfg.Health.ListenAddress+"/readyz", "", nil) != nil {
+					return false
+				}
+				failed = carried()
+				return true
+			}))
+			require.NoError(t, failed)
+			require.Equal(t, tc.ends, job.Status, "%+v", job.Error)
+			if tc.ends == JobStatusFailed {
+				require.Equal(t, CodeTrustDenied, job.Error.Code)
+				require.Contains(t, job.Error.Message, "incident 12")
+			} else {
+				require.Equal(t, answer, mustHex(t, job.Result.BytesHex))
+			}
+		})
+	}
 }
 
 // The logger follows log.level and log.format: the level gates what is

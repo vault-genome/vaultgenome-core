@@ -48,7 +48,7 @@ const (
 	hPolicy   = ids.PolicyVersion("gate-policy/v1;atol=0.01")
 )
 
-func newHarness(t *testing.T, c chain.Chain) *harness {
+func newHarness(t *testing.T, c chain.Chain, with ...func(*AuthorityOptions)) *harness {
 	t.Helper()
 	clock := shared_time.NewFakeClock(time.Date(2026, 9, 16, 12, 0, 0, 0, time.UTC))
 	store := keys.NewInMemoryStore(clock)
@@ -62,11 +62,15 @@ func newHarness(t *testing.T, c chain.Chain) *harness {
 		c = chain.NewInMemoryChain()
 	}
 	h := &harness{clock: clock, store: store, audit: audit, chain: c}
-	h.authority, err = NewAuthority(AuthorityOptions{
+	opts := AuthorityOptions{
 		Clock: clock, Signer: store, Sealer: store, Resolver: store, AuthorityKeyID: hAuthKID, RecipientKeyID: hSealKID,
 		Audit: c, AuditSigner: audit, AuditKeyID: hAuditKID, PolicyVersion: hPolicy, Profiles: []string{"gate"},
 		Zeroizer: incident.ZeroizerFunc(func() { h.zeroized++ }), IDNonce: "t1",
-	})
+	}
+	for _, w := range with {
+		w(&opts)
+	}
+	h.authority, err = NewAuthority(opts)
 	require.NoError(t, err)
 	h.peer = trust.Peer{Provider: tee.ProviderSimulated, Measurement: make([]byte, 32), RemoteAddr: "127.0.0.1:9", EvidenceAt: clock.Now()}
 	return h

@@ -83,7 +83,11 @@ sign handshakes and tokens that every destination pinning that key accepts.
 2. **Stop sagvd's releases too**: sign a stop list with `-all`
    (`acpctl stop issue -key operator.seed -kid <kid> -serial <next> -all
    -reason "authority key compromise" -out stop.json`) and install it at
-   `crosscloud.operator_stop.list_path`.
+   `crosscloud.operator_stop.list_path`, which the key releases go by, and at
+   `operator_stop.list_path`, which the daemon's gate jobs go by. A daemon whose
+   configuration has no `operator_stop` goes by no list: stop it. On a server
+   with a console, whoever holds its emergency stop presses it there in place of
+   the second list ([10](../10_console.md)).
 3. **Notify**: page the security incident response on-call;
    notify customers within 1 hour (BAA / SLA dependent).
 
@@ -124,8 +128,8 @@ sign handshakes and tokens that every destination pinning that key accepts.
    refused from then on (06, "Rotating what you trust").
 5. **Restart sagvd**. At startup it logs `sagvd authority signing identity`
    with the new `kid` and `pubkey_hex`.
-6. **Lift the stop** with a stop list of a higher serial when you are ready
-   to release again.
+6. **Lift the stop** with a stop list of a higher serial, at both paths (on a
+   server with a console: there), when you are ready to release again.
 
 ### Post-mortem
 

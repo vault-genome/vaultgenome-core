@@ -174,6 +174,14 @@ func (q *quorum) stopList(c *custodian) StopList {
 	}
 }
 
+// goesBy is how custodian c's records name the list its host reads now.
+func (q *quorum) goesBy(c *custodian) revocation.Under {
+	q.t.Helper()
+	list, err := q.stopList(c)()
+	must(q.t, err)
+	return list.Under()
+}
+
 // keeperConfig is custodian i's keeper as `sagvd failover` wires it on
 // its host: its keys, its signing key, its chip and its own audit log,
 // the way to the standby and the operator's stop list.

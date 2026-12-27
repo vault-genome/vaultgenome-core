@@ -11,13 +11,15 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
-	"github.com/stretchr/testify/require"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
+	"github.com/vault-genome/vaultgenome-core/internal/console"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
@@ -574,6 +576,169 @@ func simulatedCrossCloudConfig(t *testing.T, dir string) Config {
 	cfg := Config{CrossCloud: CrossCloudConfig{Enabled: true, PolicyVersion: "v1", PolicyAllowListPath: allow, VerifierRegistryPath: reg, InsecureSimulatedDestinations: true}}
 	withAuditLog(t, dir, &cfg)
 	return cfg
+}
+
+// A command that releases keys with the configuration of a server whose
+// console keeps its stop list takes a list by the names that the console
+// takes it by: the one that servers share, and the server's own. Any other
+// command takes it by the configured key ID alone, and that may be the
+// server's own name.
+func TestLoadCrossCloudMaterials_BesideAConsole(t *testing.T) {
+	f := newConsoleFixture(t)
+	owner := f.join(t, "Serhii", console.RoleOwner)
+	cfg := simulatedCrossCloudConfig(t, t.TempDir())
+	cfg.CrossCloud.OperatorStop, cfg.OperatorStop, cfg.Console = f.stop, f.stop, f.cfg.Console
+	opens := func(cfg Config) (uint64, error) {
+		m, err := LoadCrossCloudMaterials(cfg, shared_time.NewSystemClock())
+		if err != nil {
+			return 0, err
+		}
+		return m.StopSerial, m.Close()
+	}
+	for serial, name := range []string{console.StopKeyID, f.own()} {
+		owner.puts(t, owner.signStopAs(t, name, revocation.List{Serial: uint64(serial) + 1}))
+		went, err := opens(cfg)
+		require.NoError(t, err, name)
+		require.EqualValues(t, serial+1, went)
+	}
+
+	for name, other := range map[string]func(c *Config){
+		"with no console":                  func(c *Config) { c.Console = ConsoleConfig{} },
+		"whose console is shut":            func(c *Config) { c.Console.ListenAddress = "" },
+		"whose console has another list":   func(c *Config) { c.OperatorStop.ListPath += ".another" },
+		"whose console has another name":   func(c *Config) { c.OperatorStop.KeyID = "another" },
+		"a custodian's, with one of these": func(c *Config) { c.CrossCloud.Custody.KeysDir = t.TempDir() },
+	} {
+		c := cfg
+		other(&c)
+		_, err := opens(c)
+		require.ErrorContains(t, err, "list is signed by", name)
+		c.CrossCloud.OperatorStop.KeyID = f.own()
+		went, err := opens(c)
+		require.NoError(t, err, name)
+		require.EqualValues(t, 2, went, name)
+	}
+
+	// The name is of the certificate that is this server's by its key: by any
+	// other, and by none, nothing is released.
+	cert, key := filepath.Join(f.dir, consoleCertFile), filepath.Join(f.dir, consoleKeyFile)
+	others := newConsoleFixture(t)
+	for _, tc := range []struct {
+		path string
+		put  func(path string) error
+		why  string
+	}{
+		{cert, func(p string) error { return os.WriteFile(p, []byte("no certificate"), 0o644) }, "failed to find any PEM data in certificate input"},
+		{cert, func(p string) error {
+			theirs, err := os.ReadFile(filepath.Join(others.dir, consoleCertFile))
+			require.NoError(t, err)
+			return os.WriteFile(p, theirs, 0o644)
+		}, "private key does not match public key"},
+		{cert, func(p string) error { return nil }, "no such file"},
+		{cert, func(p string) error { return os.Mkdir(p, 0o700) }, "is a directory"},
+		{key, func(p string) error { return nil }, consoleKeyName},
+	} {
+		was, err := os.ReadFile(tc.path)
+		require.NoError(t, err)
+		require.NoError(t, os.Remove(tc.path))
+		require.NoError(t, tc.put(tc.path))
+		_, err = opens(cfg)
+		require.ErrorContains(t, err, "this server's stop lists are named by the certificate of its console")
+		require.ErrorContains(t, err, tc.why)
+		require.NoError(t, os.RemoveAll(tc.path))
+		require.NoError(t, os.WriteFile(tc.path, was, 0o600))
+		_, err = opens(cfg)
+		require.NoError(t, err)
+	}
+}
+
+// besideConsole is `sagvd crosscloud-restore` run with the configuration of a
+// server that has a console: it goes by the stop that a person sets there.
+type besideConsole struct {
+	*consoleFixture
+	owner *consolePerson
+	x     *crossCloudFixture
+	args  []string
+}
+
+func newBesideConsole(t *testing.T) *besideConsole {
+	t.Helper()
+	b := &besideConsole{consoleFixture: newConsoleFixture(t), x: newCrossCloudFixture(t)}
+	b.owner = b.join(t, "Olena", console.RoleOwner)
+	cfg := b.x.cfg
+	cfg.OperatorStop, cfg.CrossCloud.OperatorStop, cfg.Console, cfg.Audit.LogPath = b.stop, b.stop, b.cfg.Console, b.fx.log.Audit.LogPath
+	kid, key, _ := sealedGenomeKey(t, b.x.dir)
+	b.args = []string{"-config", b.x.write(t, "beside.json", cfg), "-decision-id", "dec-1", "-destination-kind", "simulated",
+		"-destination-endpoint", b.x.dest.srv.URL, "-key-file", kid + ":" + key}
+	return b
+}
+
+// asked runs the command, and gives how many keys have left the server by
+// then.
+func (b *besideConsole) asked(t *testing.T) (keys int, err error) {
+	t.Helper()
+	captureStdout(t, func() { err = runCrossCloudRestoreCmd(b.args) })
+	return len(b.x.dest.deliveries()), err
+}
+
+// What is on the log of a release command is a stop to it as to the daemon
+// beside it: whoever writes files on that server, and signs nothing with its
+// holder's key, lifts it for neither. Not with a key and a list of their own
+// under the server's own name; not with a list that the holder signed for
+// other hosts, whether the certificate that names this server's lists is taken
+// away or is another server's.
+func TestCrossCloudRestoreCmd_NobodyLiftsTheStopBesideAConsole(t *testing.T) {
+	put := func(t *testing.T, path string, raw []byte) {
+		t.Helper()
+		require.NoError(t, os.WriteFile(path, raw, 0o644))
+	}
+	for name, tc := range map[string]struct {
+		does func(t *testing.T, b *besideConsole)
+		why  string
+	}{
+		"a stranger's key and list": {func(t *testing.T, b *besideConsole) {
+			stranger := b.person(t)
+			put(t, b.stop.PublicKeyPath, stranger.keyFile(t))
+			put(t, b.stop.ListPath, stranger.signStopAs(t, b.own(), revocation.List{Serial: 9}))
+		}, "this is not the key that signs the lists under"},
+		"the holder's list for other hosts, and no certificate": {func(t *testing.T, b *besideConsole) {
+			put(t, b.stop.ListPath, b.owner.signStopAs(t, console.StopKeyID, revocation.List{Serial: 9}))
+			require.NoError(t, os.Remove(filepath.Join(b.dir, consoleCertFile)))
+		}, "this server's stop lists are named by the certificate of its console"},
+		"the holder's list for another server, and its certificate": {func(t *testing.T, b *besideConsole) {
+			other := newConsoleFixture(t)
+			put(t, b.stop.ListPath, b.owner.signStopAs(t, other.own(), revocation.List{Serial: 9}))
+			cert, err := os.ReadFile(filepath.Join(other.dir, consoleCertFile))
+			require.NoError(t, err)
+			put(t, filepath.Join(b.dir, consoleCertFile), cert)
+		}, "private key does not match public key"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBesideConsole(t)
+			b.owner.puts(t, b.owner.signStopAs(t, b.own(), revocation.List{Serial: 8, StopAll: true, Reason: "incident"}))
+			keys, err := b.asked(t)
+			require.ErrorContains(t, err, "incident")
+			require.Zero(t, keys)
+
+			tc.does(t, b)
+			require.Error(t, b.srv.mayGo(chip{}), "the daemon goes by the stop")
+			for range 2 {
+				keys, err = b.asked(t)
+				require.ErrorContains(t, err, tc.why)
+				require.Zero(t, keys)
+			}
+		})
+	}
+
+	// The holder lifts it for both.
+	b := newBesideConsole(t)
+	b.owner.puts(t, b.owner.signStopAs(t, b.own(), revocation.List{Serial: 8, StopAll: true, Reason: "incident"}))
+	_, err := b.asked(t)
+	require.ErrorContains(t, err, "incident")
+	b.owner.puts(t, b.owner.signStopAs(t, b.own(), revocation.List{Serial: 9}))
+	keys, err := b.asked(t)
+	require.NoError(t, err)
+	require.Equal(t, 1, keys)
 }
 
 // The audit log is one chain across runs: a second crosscloud-restore

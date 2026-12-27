@@ -37,6 +37,7 @@ type testHTTPFixture struct {
 	dir    string     // genome.bundle_dir
 	genome testGenome // a sealed genome in dir
 	audit  *returnPathAudit
+	log    Config // what audit was opened with
 	ta     *testAuthority
 }
 
@@ -79,7 +80,7 @@ func newTestFixtureWith(t *testing.T, bearer string, gateJobs bool) *testHTTPFix
 		full.Genome.BundleDir = dir
 		full.Runtime = runtime
 		genomes = newGenomeJobs(full, clock, nil, false)
-		fx.audit, _ = newTestAudit(t)
+		fx.audit, fx.log = newTestAudit(t)
 		fx.ta = newTestAuthority(t, fx.audit)
 	}
 	var authority *orchestration.Authority

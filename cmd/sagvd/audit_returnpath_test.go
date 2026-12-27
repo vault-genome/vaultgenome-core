@@ -156,6 +156,19 @@ func TestReturnPathAudit_ClosedLogStopsTheDecision(t *testing.T) {
 	require.Empty(t, none.KeyID())
 }
 
+// What the disk does not take is not on the record: nothing is decided for
+// it, the log has not grown, and it names no stop list that it does not hold.
+func TestReturnPathAudit_ADiskThatTakesNothingStopsTheDecision(t *testing.T) {
+	a, _ := newTestAudit(t)
+	require.NoError(t, a.emit(audit_event.KindTrustEvaluated, map[string]any{"stop_serial": 3}))
+	require.NoError(t, a.log.Close())
+	err := a.emit(audit_event.KindTrustEvaluated, map[string]any{"stop_serial": 4})
+	require.ErrorIs(t, err, store.ErrStoreClosed)
+	require.Equal(t, 1, a.Len())
+	require.EqualValues(t, 3, a.StopOnRecord().Serial)
+	require.ErrorIs(t, a.stopBefore(nil), store.ErrStoreClosed, "nor is a list looked for in a log that does not read")
+}
+
 func TestReturnPathAudit_RefusesAnEditedLogAndNeedsItsKey(t *testing.T) {
 	a, cfg := newTestAudit(t)
 	require.NoError(t, a.TrustRefused("tls", "", tee.ProviderSimulated, shared_errors.Operational("x", "y", nil)))
@@ -181,4 +194,21 @@ func TestReturnPathAudit_RefusesAnEditedLogAndNeedsItsKey(t *testing.T) {
 	got, err := openReturnPathAudit(none, shared_time.NewSystemClock(), nil, nil)
 	require.NoError(t, err)
 	require.Nil(t, got)
+}
+
+// Len, Base and Tip are what Head gives together, one at a time: for a test,
+// in which nothing else writes.
+func (a *returnPathAudit) Len() int {
+	events, _, _ := a.Head()
+	return events
+}
+
+func (a *returnPathAudit) Base() int {
+	_, base, _ := a.Head()
+	return base
+}
+
+func (a *returnPathAudit) Tip() string {
+	_, _, tip := a.Head()
+	return tip
 }

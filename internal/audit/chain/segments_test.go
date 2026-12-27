@@ -92,6 +92,11 @@ func TestPersistentChain_RotatesWithoutAGapInTheLinks(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, first.Hash, fifth.PrevHash)
 	require.Equal(t, 5, c.Len())
+	n, base, last := c.Head()
+	require.Equal(t, []any{5, 3, fifth.Hash}, []any{n, base, last})
+	last[0] ^= 1
+	_, _, last = c.Head()
+	require.Equal(t, fifth.Hash, last, "what was given out is the caller's own")
 	require.NoError(t, c.Verify(ks))
 
 	// Reopened, the live segment verifies from the archive's tip and

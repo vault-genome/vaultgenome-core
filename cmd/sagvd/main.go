@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"flag"
@@ -228,14 +229,15 @@ func runDaemon(args []string) error {
 	}
 	defer func() { _ = audit.Close() }()
 	if audit != nil {
+		events, base, tip := audit.Head()
 		logger.Info("sagvd audit log open",
 			"path", cfg.Audit.LogPath,
-			"events", audit.Len(),
-			"live_segment_events", audit.Len()-audit.Base(),
+			"events", events,
+			"live_segment_events", events-base,
 			"segment_events", cfg.Audit.SegmentEvents,
 			"segment_max_age_seconds", cfg.Audit.SegmentMaxAgeSeconds,
 			"archive_dir", cfg.Audit.ArchiveDirectory(),
-			"tip", audit.Tip(),
+			"tip", tip,
 			"audit_kid", cfg.Keys.AuditSigning.KeyID,
 		)
 	} else {
@@ -249,26 +251,21 @@ func runDaemon(args []string) error {
 	// artifacts are signed under the authority key, its disclosures are
 	// sealed to the workers' session-sealing key.
 	var authority *orchestration.Authority
+	var consoleCert tls.Certificate
+	if cfg.Console.Enabled() {
+		if consoleCert, err = consoleTLSCertificate(cfg, mat, clock); err != nil {
+			return err
+		}
+	}
+	stopReader, err := daemonStop(cfg, audit, genomes != nil, consoleCert, logger)
+	if err != nil {
+		return err
+	}
 	if genomes != nil {
 		var stopList trust.StopListSource
-		if cfg.OperatorStopEnabled() {
-			sigPol, err := cfg.Crypto.SignaturePolicy()
-			if err != nil {
-				return fmt.Errorf("sagvd: crypto: %w", err)
-			}
-			if cfg.Console.Enabled() {
-				stopList = newConsoleStopSource(cfg.OperatorStop, sigPol)
-				logger.Info("sagvd operator stop list in force for gate jobs once an owner holds it",
-					"list_path", cfg.OperatorStop.ListPath, "kid", cfg.OperatorStop.KeyID)
-			} else {
-				src, serial, err := newOperatorStopSource(cfg.OperatorStop, sigPol)
-				if err != nil {
-					return err
-				}
-				stopList = src
-				logger.Info("sagvd operator stop list in force for gate jobs",
-					"list_path", cfg.OperatorStop.ListPath, "kid", cfg.OperatorStop.KeyID, "serial", serial)
-			}
+		var stopHold func() (done func())
+		if stopReader != nil {
+			stopList, stopHold = stopReader.list, stopReader.hold
 		}
 		authority, err = orchestration.NewAuthority(orchestration.AuthorityOptions{
 			Clock:          clock,
@@ -283,6 +280,7 @@ func runDaemon(args []string) error {
 			PolicyVersion:  ids.PolicyVersion(cfg.PolicyVersion()),
 			Profiles:       []string{PolicyProfileGate},
 			StopList:       stopList,
+			StopHold:       stopHold,
 			Zeroizer:       incident.ZeroizerFunc(mat.Store.Zeroize),
 		})
 		if err != nil {
@@ -327,7 +325,7 @@ func runDaemon(args []string) error {
 	// The console's listener (ADR 0039), when configured.
 	var consoleAPI *consoleServer
 	if cfg.Console.Enabled() {
-		consoleAPI, err = newConsoleServer(cfg, mat, httpAPI, queue, audit, clock, logger)
+		consoleAPI, err = newConsoleServer(cfg, mat, httpAPI, queue, audit, stopReader, consoleCert, clock, logger)
 		if err != nil {
 			return err
 		}

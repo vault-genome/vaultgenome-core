@@ -17,10 +17,17 @@
 // one that removes none is of version 1, byte for byte as before, so that
 // a reader of version 1 reads every list it could read.
 //
-// Lists carry a serial. The serial a release was decided under is
-// written into the signed audit log (as part of the policy version), and
-// a list older than the newest serial on record is refused, so a stop
-// cannot be undone by putting an earlier list back.
+// Lists carry a serial, and a host goes by the newest it ever went by: its
+// signed audit log is the memory of it (Newest). A release decided or a gate
+// job admitted under a list names it by its serial and digest, and its signer
+// (Under); a list a person put in force at a console is on the record whole.
+// An older list put back in its place undoes nothing (Newest.InForce), nor
+// does another key put in the place of the one that signs them (Holder).
+//
+// A list names no host: it is of every host that trusts its key under the
+// name it is signed under. Hosts that take one sequence of lists share that
+// name. A server whose stop a person holds at its console has a sequence of
+// its own, and a name of its own for it (Signer).
 package revocation
 
 import (
@@ -31,14 +38,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
@@ -127,6 +131,11 @@ type List struct {
 	// absent for ed25519, the suite id otherwise.
 	Alg       crypto.SignatureSuite `json:"alg,omitempty"`
 	Signature []byte                `json:"signature,omitempty"`
+
+	// by is the key that this reader verified the signature under, or made it
+	// with; zero for a list that nobody here verified. It is no part of the
+	// list: what is done under the list names it (Under).
+	by crypto.SuitePublicKey
 }
 
 func (l List) signedBytes() ([]byte, error) {
@@ -228,6 +237,7 @@ func Sign(l List, key *crypto.SigningKey) (List, error) {
 	if err != nil {
 		return List{}, err
 	}
+	l.by = key.Public()
 	return l, nil
 }
 
@@ -261,7 +271,44 @@ func Parse(raw []byte, pub crypto.SuitePublicKey, kid string) (List, error) {
 	if err != nil {
 		return List{}, err
 	}
-	return l, l.signedBy(pub, kid)
+	return l.signedBy(pub, kid)
+}
+
+// Signer is the operator, as one host takes lists from them.
+type Signer struct {
+	// Key verifies the operator's lists.
+	Key crypto.SuitePublicKey
+	// KeyID is the name the lists of this host are signed under.
+	KeyID string
+	// Shared is a name that lists of other hosts are signed under with the
+	// same key; empty where KeyID is the one name there is. A list under it,
+	// or under a name made of it for another host (Shared, "@" and what
+	// names that host), is this host's own where its record has that list,
+	// and where the operator brings it in person (Parse).
+	Shared string
+}
+
+// Parse is a list that the operator brings to this host in person, held to
+// their key: under this host's own name, or under the one it shares.
+func (s Signer) Parse(raw []byte) (List, error) {
+	l, err := decode(raw)
+	if err != nil {
+		return List{}, err
+	}
+	if l.SigningKeyID == s.Shared {
+		return l.signedBy(s.Key, s.Shared)
+	}
+	return l.signedBy(s.Key, s.KeyID)
+}
+
+// GoesBy reports whether name is one that this host's lists may be signed
+// under.
+func (s Signer) GoesBy(name string) bool { return name == s.KeyID || s.knows(name) }
+
+// knows reports whether name is one that the operator signs the lists of
+// hosts like this one under: the name they share, or one of them's own.
+func (s Signer) knows(name string) bool {
+	return s.Shared != "" && (name == s.Shared || strings.HasPrefix(name, s.Shared+"@"))
 }
 
 // Verify holds a list read inside another document — a custodian's word
@@ -271,23 +318,25 @@ func (l List) Verify(pub crypto.SuitePublicKey, kid string) error {
 	if err := l.validate(); err != nil {
 		return err
 	}
-	return l.signedBy(pub, kid)
+	_, err := l.signedBy(pub, kid)
+	return err
 }
 
 // signedBy holds a list to kid as its signer, and to its signature under
-// pub.
-func (l List) signedBy(pub crypto.SuitePublicKey, kid string) error {
+// pub, and gives it back as one that was: with that key.
+func (l List) signedBy(pub crypto.SuitePublicKey, kid string) (List, error) {
 	if l.SigningKeyID != kid {
-		return fmt.Errorf("revocation: list is signed by %q; this authority trusts %q", l.SigningKeyID, kid)
+		return l, fmt.Errorf("revocation: list is signed by %q; this authority trusts %q", l.SigningKeyID, kid)
 	}
 	msg, err := l.signedBytes()
 	if err != nil {
-		return err
+		return l, err
 	}
 	if err := pub.VerifyRecord(l.Alg, msg, l.Signature); err != nil {
-		return fmt.Errorf("revocation: signature does not verify under the operator key: %w", err)
+		return l, fmt.Errorf("revocation: signature does not verify under the operator key: %w", err)
 	}
-	return nil
+	l.by = pub
+	return l, nil
 }
 
 // Denies reports whether the list refuses a release to measurement on
@@ -331,6 +380,13 @@ func (l List) Digest() []byte {
 	return sum[:]
 }
 
+// Is reports whether raw is this very list, in whatever form its JSON is
+// written.
+func (l List) Is(raw []byte) bool {
+	var o List
+	return json.Unmarshal(raw, &o) == nil && bytes.Equal(l.Digest(), o.Digest())
+}
+
 // Gate applies an operator list in front of a release policy: whatever
 // the list refuses is refused before the inner policy is consulted.
 //
@@ -343,6 +399,7 @@ func (l List) Digest() []byte {
 type Gate struct {
 	inner kms.KeyReleasePolicy
 	read  func() (List, error)
+	hold  func() (done func())
 
 	mu   sync.Mutex
 	list List
@@ -362,6 +419,22 @@ func NewGate(inner kms.KeyReleasePolicy, list List) *Gate {
 // verdict is recorded of it).
 func NewLiveGate(inner kms.KeyReleasePolicy, first List, read func() (List, error)) *Gate {
 	return &Gate{inner: inner, list: first, read: read}
+}
+
+// HeldBy has the gate hold back, by hold, any other list from coming into
+// force on this host between its answer and the record of the release it was
+// asked for (kms.HeldPolicy).
+func (g *Gate) HeldBy(hold func() (done func())) *Gate {
+	g.hold = hold
+	return g
+}
+
+// Hold implements kms.HeldPolicy.
+func (g *Gate) Hold() (done func()) {
+	if g.hold == nil {
+		return func() {}
+	}
+	return g.hold()
 }
 
 // current is the list this decision is taken under: the one the gate was
@@ -404,48 +477,15 @@ func (g *Gate) AuthorizeKeyRelease(kind tee.Provider, measurement []byte, decisi
 // gate that reads the list anew, the list its last decision was taken
 // under.
 func (g *Gate) PolicyVersion() string {
-	return fmt.Sprintf("%s;revocation=%d", g.inner.PolicyVersion(), g.Serial())
+	version, _ := g.Under()
+	return version
 }
 
-// Serial returns the serial of the list the gate applies: the one its
-// last decision was taken under.
-func (g *Gate) Serial() uint64 {
+// Under implements kms.ListedPolicy.
+func (g *Gate) Under() (version string, list kms.PolicyList) {
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.list.Serial
-}
-
-var serialInPolicyVersion = regexp.MustCompile(`;revocation=(\d+)$`)
-
-// HighestSerial returns the newest operator-list serial any release
-// decision in events was made under (0 if none). events should come from
-// a verified audit log.
-func HighestSerial(events []audit_event.AuditEvent) uint64 {
-	var highest uint64
-	for _, e := range events {
-		if e.Kind != audit_event.KindKeyReleaseAuthorized && e.Kind != audit_event.KindKeyReleaseDenied {
-			continue
-		}
-		var p struct {
-			PolicyVersion string `json:"policy_version"`
-		}
-		if json.Unmarshal(e.Payload, &p) != nil {
-			continue
-		}
-		if m := serialInPolicyVersion.FindStringSubmatch(p.PolicyVersion); m != nil {
-			if n, err := strconv.ParseUint(m[1], 10, 64); err == nil && n > highest {
-				highest = n
-			}
-		}
-	}
-	return highest
-}
-
-// CheckNotRolledBack refuses a list older than the newest serial a
-// recorded release decision was made under.
-func CheckNotRolledBack(l List, events []audit_event.AuditEvent) error {
-	if highest := HighestSerial(events); l.Serial < highest {
-		return fmt.Errorf("revocation: list serial %d is older than serial %d already applied in the audit log (rollback refused)", l.Serial, highest)
-	}
-	return nil
+	under := g.list.Under()
+	g.mu.Unlock()
+	return fmt.Sprintf("%s;revocation=%d", g.inner.PolicyVersion(), under.StopSerial),
+		kms.PolicyList{StopSHA256: under.StopSHA256, StopKeyID: under.StopKeyID, StopKeySHA256: under.StopKeySHA256}
 }

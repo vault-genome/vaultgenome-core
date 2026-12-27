@@ -38,6 +38,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/kept"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/trust"
 )
 
@@ -628,9 +629,14 @@ func newCustodianHost(cfg Config, clock shared_time.Clock, mat *materials, pol f
 	if err != nil {
 		return nil, fmt.Errorf("failover: crypto: %w", err)
 	}
-	// A custodian does not start on a stop list it cannot verify: without a
-	// valid list nothing is released, and nothing destroyed.
-	if h.stop, err = openOperatorStop(cfg.CrossCloud.OperatorStop, sigPol); err != nil {
+	// A custodian does not start on a stop list it cannot verify, or on an
+	// older one than its log names: without a valid list nothing is
+	// released, and nothing destroyed.
+	events, err := h.readLog()
+	if err != nil {
+		return nil, fmt.Errorf("failover: the stop lists on this host's audit log: %w", err)
+	}
+	if h.stop, err = openOperatorStop(cfg.CrossCloud.OperatorStop, sigPol, revocation.OnRecord(events), logger); err != nil {
 		return nil, fmt.Errorf("failover: crosscloud.operator_stop: %w", err)
 	}
 	h.stops = h.stop.list
@@ -800,6 +806,7 @@ func (h *custodianHost) redeal() error {
 			}
 			return replace.Chain{}
 		},
+		Stop:    kc.Stop,
 		Journal: h.redealJournal(kc.Journal),
 		Clock:   h.clock,
 	})
@@ -817,7 +824,9 @@ func (h *custodianHost) redeal() error {
 
 // rounds takes this machine's rounds in the re-dealings of its set (ADR
 // 0042, decision 8), after a pass of its keeper and never beside one
-// (failover.Replacements): none while the operator's stop stands. It asks
+// (failover.Replacements): none while the operator's stop stands, which it
+// asks again before each step, since the rounds wait for the others between
+// them (stands; failover.Replacements.Stopped). It asks
 // how its set came to be when a question reached it of a set it had not
 // been shown (Learn); opens the replacement of a custodian it holds lost,
 // once as many custodians as the threshold have decided with it that it is
@@ -845,13 +854,8 @@ func (h *custodianHost) rounds(ctx context.Context, t *tending, meanwhile failov
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	stopped, why, err := h.stopsAll()
-	switch {
-	case err != nil:
-		return fmt.Errorf("failover: the operator's stop list could not be read, and no re-dealing goes on: %w", err)
-	case stopped:
-		h.sayOnce("stop", "no re-dealing goes on while the operator's stop stands", why)
-		return nil
+	if stopped, err := h.stands(); err != nil || stopped {
+		return err
 	}
 	if err := rs.Refresh(); err != nil {
 		return err
@@ -884,6 +888,9 @@ func (h *custodianHost) rounds(ctx context.Context, t *tending, meanwhile failov
 			errs = append(errs, err)
 			continue
 		}
+		if stopped, err := h.stands(); err != nil || stopped {
+			return errors.Join(append(errs, err)...)
+		}
 		if err := decide(ctx, hh, lost.Place, meanwhile); err != nil {
 			h.sayOnce(fmt.Sprintf("decide %d", lost.Place), "a custodian held lost is not decided lost yet", err.Error())
 			continue
@@ -913,6 +920,17 @@ func (h *custodianHost) rounds(ctx context.Context, t *tending, meanwhile failov
 	return errors.Join(errs...)
 }
 
+// stands says whether the operator's stop stands now, and says it once on
+// this host's log: again when it stands anew, or for another reason.
+func (h *custodianHost) stands() (bool, error) {
+	stopped, why, err := h.stopsAll()
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", failover.ErrStopUnread, err)
+	}
+	h.sayOnce("stop", "no re-dealing goes on while the operator's stop stands", why)
+	return stopped, nil
+}
+
 // decide has this custodian decide with the others that the custodian in
 // place is lost (hearing.Hearing.Decide). While it waits for their word it
 // does what meanwhile has it do: the keeper's passes go on there
@@ -935,7 +953,12 @@ func (h *custodianHost) round(ctx context.Context, t *tending, r statement.Redea
 		return err
 	}
 	turned, err := h.replacing.Round(ctx, r, h.carrier, held, meanwhile)
-	if err != nil {
+	switch {
+	case errors.Is(err, failover.ErrStopStands):
+		// It came while the round waited, or since the one before.
+		_, err = h.stands()
+		return err
+	case err != nil:
 		return fmt.Errorf("failover: a round in the re-dealing %.12s: %w", r.ID(), err)
 	}
 	if n := len(turned.Parcel.InForce); n != h.inForce[r.ID()] {
@@ -1900,8 +1923,8 @@ func (h *custodianHost) listen() error {
 }
 
 // operatorRemovals gives what the operator's stop list removes of the
-// custodians of failover policies (ADR 0042, decision 8), and the list by
-// its serial and digest. The list is read, and verified under the pinned
+// custodians of failover policies (ADR 0042, decision 8), and the list as a
+// record names it. The list is read, and verified under the pinned
 // operator key, each time it is asked: the hearing holds lost a member its
 // policy's removal names, and its holding ends when the operator's newer
 // list no longer has the removal. read is the host's one reader of the
@@ -1912,7 +1935,8 @@ func operatorRemovals(read trust.StopListSource) func() (hearing.Removals, error
 		if err != nil {
 			return hearing.Removals{}, err
 		}
-		out := hearing.Removals{Serial: list.Serial, SHA256: hex.EncodeToString(list.Digest())}
+		u := list.Under()
+		out := hearing.Removals{Serial: u.StopSerial, SHA256: u.StopSHA256, KeyID: u.StopKeyID, KeySHA256: u.StopKeySHA256}
 		for _, r := range list.RemovedCustodians {
 			out.Of = append(out.Of, hearing.Removal{PolicySerial: r.PolicySerial, PolicySHA256: r.PolicySHA256, Place: r.Place, ID: r.SigningKeyID})
 		}

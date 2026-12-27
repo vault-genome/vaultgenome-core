@@ -14,6 +14,7 @@ import (
 
 	"github.com/vault-genome/vaultgenome-core/internal/audit/chain"
 	"github.com/vault-genome/vaultgenome-core/internal/audit/store"
+	"github.com/vault-genome/vaultgenome-core/internal/console"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/idle"
@@ -48,18 +49,20 @@ type crossCloudMaterials struct {
 	// destination this authority may release keys to.
 	VerifierRegistry *tee.Registry
 
-	// Policy is the release policy: the operator's stop list in front
-	// of the allow-list. Its PolicyVersion names both, and is written
-	// into every release decision on record.
+	// Policy is the release policy: the operator's stop list, read anew at
+	// every decision, in front of the allow-list. Its PolicyVersion names
+	// both, and is written into every release decision on record.
 	Policy kms.KeyReleasePolicy
 
-	// StopSerial is the serial of the operator stop list in force.
+	// StopSerial is the serial of the operator stop list that was in force
+	// when the log was opened.
 	StopSerial uint64
 
-	// AllowList and StopList are Policy's parts, for callers that put a
-	// narrower policy between them (sagvd failover).
+	// AllowList is Policy's part, and stop what reads the other, held to the
+	// newest list this log names: for callers that put a narrower policy
+	// between them (sagvd failover).
 	AllowList kms.KeyReleasePolicy
-	StopList  revocation.List
+	stop      *operatorStop
 
 	// Transport is the HTTPTransport configured against
 	// CrossCloud.TransportTLS / TransportBearerToken /
@@ -129,31 +132,6 @@ func operatorKey(cfg OperatorStopConfig, pol kms.SignaturePolicy) (crypto.SuiteP
 	return pub, nil
 }
 
-// loadOperatorStop reads the operator's stop list and verifies it under
-// the pinned operator key.
-func loadOperatorStop(cfg OperatorStopConfig, pol kms.SignaturePolicy) (revocation.List, error) {
-	list, _, err := readOperatorStop(cfg, pol)
-	return list, err
-}
-
-// readOperatorStop is loadOperatorStop that gives the list's bytes too, as
-// they were read and verified.
-func readOperatorStop(cfg OperatorStopConfig, pol kms.SignaturePolicy) (revocation.List, []byte, error) {
-	pub, err := operatorKey(cfg, pol)
-	if err != nil {
-		return revocation.List{}, nil, err
-	}
-	raw, err := os.ReadFile(cfg.ListPath)
-	if err != nil {
-		return revocation.List{}, nil, fmt.Errorf("list_path: %w (without a valid list nothing is released)", err)
-	}
-	list, err := revocation.Parse(raw, pub, cfg.KeyID)
-	if err != nil {
-		return revocation.List{}, nil, err
-	}
-	return list, raw, nil
-}
-
 // allowListFile is the on-disk JSON schema for
 // CrossCloud.PolicyAllowListPath.
 type allowListFile struct {
@@ -179,13 +157,22 @@ type crossCloudKeys struct {
 	// and signs nothing (resolver).
 	auditPublic keys.VerifyingKey
 	transport   *kms.HTTPTransport
+	// stopName is the name of this server's own stop lists, where the
+	// command runs beside its console (stopNameBeside).
+	stopName string
 }
 
 // loadCrossCloudKeys unseals the cross-cloud keys of cfg (crossCloudKeys):
-// the transport's client key when mTLS is on, and the audit-signing seed.
+// the transport's client key when mTLS is on, and the audit-signing seed. The
+// key of the console's certificate is opened to see that the certificate is
+// this server's, and is not kept.
 func loadCrossCloudKeys(cfg Config, clock shared_time.Clock) (*crossCloudKeys, error) {
 	if clock == nil {
 		return nil, errors.New("sagvd: the cross-cloud keys: clock required")
+	}
+	stopName, err := stopNameBeside(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("sagvd: crosscloud.operator_stop: %w", err)
 	}
 	transport, err := buildHTTPTransport(cfg.TEE, cfg.CrossCloud)
 	if err != nil {
@@ -202,7 +189,7 @@ func loadCrossCloudKeys(cfg Config, clock shared_time.Clock) (*crossCloudKeys, e
 		auditKey.Zeroize()
 		return nil, fmt.Errorf("sagvd: register audit signing key: %w", err)
 	}
-	return &crossCloudKeys{auditKID: auditKID, auditStore: auditStore, transport: transport,
+	return &crossCloudKeys{auditKID: auditKID, auditStore: auditStore, transport: transport, stopName: stopName,
 		auditPublic: keys.VerifyingKey{KeyID: auditKID, Purpose: keys.PurposeSigningAudit, Suite: vk.Suite, PublicKey: vk.PublicKey}}, nil
 }
 
@@ -323,12 +310,13 @@ func openCrossCloudMaterials(cfg Config, clock shared_time.Clock, k *crossCloudK
 	if err != nil {
 		return nil, fmt.Errorf("sagvd: crypto: %w", err)
 	}
-	stopList, err := loadOperatorStop(cfg.CrossCloud.OperatorStop, sigPol)
+	var stopList revocation.List
+	var stop *operatorStop
+	events, err := auditChain.Events()
 	if err == nil {
-		var events []audit_event.AuditEvent
-		if events, err = auditChain.Events(); err == nil {
-			err = revocation.CheckNotRolledBack(stopList, events)
-		}
+		stop = newOperatorStop(cfg.CrossCloud.OperatorStop, sigPol, revocation.OnRecord(events), nil)
+		stop.own = k.stopName
+		stopList, err = stop.list()
 	}
 	if err != nil {
 		_ = logStore.Close()
@@ -337,10 +325,10 @@ func openCrossCloudMaterials(cfg Config, clock shared_time.Clock, k *crossCloudK
 
 	return &crossCloudMaterials{
 		VerifierRegistry: registry,
-		Policy:           revocation.NewGate(policy, stopList),
+		Policy:           revocation.NewLiveGate(policy, stopList, stop.list),
 		StopSerial:       stopList.Serial,
 		AllowList:        policy,
-		StopList:         stopList,
+		stop:             stop,
 		Transport:        k.transport,
 		AuditChain:       auditChain,
 		AuditEmitter:     emitter,
@@ -349,6 +337,27 @@ func openCrossCloudMaterials(cfg Config, clock shared_time.Clock, k *crossCloudK
 		IDGenerator:      newCryptoRandIDGenerator("xcc-req-", "xcc-dec-"),
 		NonceSource:      freshNonceSource(),
 	}, nil
+}
+
+// stopNameBeside is the name of a server's own stop lists, for a command that
+// releases keys beside the server's daemon and goes by the list that a person
+// keeps at its console (operatorStop.own). It is empty where the command goes
+// by a list of its own, and on a custodian: the operator signs one list for
+// all of a policy's. The name is made of the console's certificate, and that
+// is taken as the daemon takes it, with its key: by another server's, which
+// that server shows to everybody, or by none, the command would go by lists
+// that were signed for other hosts.
+func stopNameBeside(cfg Config) (string, error) {
+	kid := cfg.OperatorStop.KeyID
+	if !cfg.Console.Enabled() || cfg.CrossCloud.Custody.Set() ||
+		cfg.CrossCloud.OperatorStop.KeyID != kid || cfg.CrossCloud.OperatorStop.ListPath != cfg.OperatorStop.ListPath {
+		return "", nil
+	}
+	shows, err := consoleCertificate(cfg)
+	if err != nil {
+		return "", fmt.Errorf("this server's stop lists are named by the certificate of its console, which its daemon makes when it starts for the first time: %w", err)
+	}
+	return console.StopKeyIDAt(kid, shows.Certificate[0]), nil
 }
 
 // readAuditEvents is the audit log read alone, for what reads it often — a

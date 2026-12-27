@@ -75,7 +75,8 @@ type stopLists struct {
 	Signed []signedList `json:"signed,omitempty"`
 	Taken  uint64       `json:"taken,omitempty"`
 	// Arrived is the number of the newest list that enough custodians are
-	// known to have held for it to be in force: one after it is on its way.
+	// known to have held, and to have had on their record, for it to be in
+	// force: one after it is on its way.
 	Arrived uint64 `json:"arrived,omitempty"`
 	// pressed is the number of the newest list that was known when a person
 	// last pressed here.

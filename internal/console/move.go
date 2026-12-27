@@ -22,6 +22,19 @@ const MoveOrderSchema = "vault-genome/console-move-order/v1"
 // MoveOrderMaxAge is how long an order may be carried out after it is signed.
 const MoveOrderMaxAge = 15 * time.Minute
 
+// MoveOrderSkew is how far ahead of this server's clock the computer that
+// signed an order may be.
+const MoveOrderSkew = 5 * time.Minute
+
+// MoveMaxTime is the longest a server may take to hand a model over, the
+// model's own way to the other server included.
+const MoveMaxTime = 6 * time.Hour
+
+// MovePeerHours is for how many hours the target of a move lets its source
+// in: until an order that is carried out at the last moment has taken the
+// longest it may. The model's key goes last.
+const MovePeerHours = int((MoveOrderMaxAge + MoveMaxTime + time.Hour - 1) / time.Hour)
+
 // MoveOrder is the holder's written order: this server shall hand this model
 // to that server, which must prove itself by this pin. It is signed on the
 // holder's computer with the key that signs the stop list, so the people who
@@ -110,7 +123,8 @@ func SignMoveOrder(o MoveOrder, key *crypto.SigningKey) (MoveOrder, error) {
 }
 
 // ParseMoveOrder accepts an order only if it is well formed, signed under pub
-// as kid, addressed to the listener with this certificate, and in its time.
+// as kid or as this server's own name made of it (StopKeyIDAt), addressed to
+// the listener with this certificate, and in its time.
 func ParseMoveOrder(raw []byte, pub crypto.SuitePublicKey, kid string, certDER []byte, now time.Time) (MoveOrder, error) {
 	var o MoveOrder
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -121,7 +135,7 @@ func ParseMoveOrder(raw []byte, pub crypto.SuitePublicKey, kid string, certDER [
 	if err := o.validate(); err != nil {
 		return MoveOrder{}, err
 	}
-	if o.SigningKeyID != kid {
+	if o.SigningKeyID != kid && o.SigningKeyID != StopKeyIDAt(kid, certDER) {
 		return MoveOrder{}, fmt.Errorf("console: the order is signed by %q, this server trusts %q", o.SigningKeyID, kid)
 	}
 	msg, err := o.signedBytes()
@@ -134,7 +148,7 @@ func ParseMoveOrder(raw []byte, pub crypto.SuitePublicKey, kid string, certDER [
 	if o.FromCertSHA256 != CertSHA256(certDER) {
 		return MoveOrder{}, errors.New("console: the order is addressed to another server")
 	}
-	if now.After(o.ExpiresAt) || now.Before(o.IssuedAt.Add(-5*time.Minute)) {
+	if now.After(o.ExpiresAt) || now.Before(o.IssuedAt.Add(-MoveOrderSkew)) {
 		return MoveOrder{}, errors.New("console: the order is out of its time")
 	}
 	return o, nil
@@ -154,6 +168,10 @@ type MoveResponse struct {
 	TargetMeasurement string  `json:"target_measurement_hex"`
 	EscrowKey         string  `json:"escrow_key"`
 	Seconds           float64 `json:"seconds"`
+	// NotRecorded says why the source could not put on its record that the
+	// model has arrived; empty where it did. The release of the model's key
+	// is on the record before it.
+	NotRecorded string `json:"not_recorded,omitempty"`
 }
 
 // RestoreRequest names which sealed model a restore check is for; empty means

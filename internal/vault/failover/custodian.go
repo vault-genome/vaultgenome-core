@@ -355,22 +355,27 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 	if err := p.ActiveAt(e.cfg.Clock.Now()); err != nil {
 		why = err.Error()
 	}
-	var stopSerial uint64
-	if e.ring != nil && why == "" {
-		// Under the operator's stop no move is decided (ADR 0045, decision
-		// 3): the trigger is recorded as not acted on, with the stop's
-		// serial — once for each kind of trigger under each serial in the
-		// turn —, and after the lift it is decided anew.
+	var under revocation.Under
+	// Under the operator's stop no move is decided (ADR 0045, decision 3): the
+	// trigger is recorded as not acted on, with the list — once for each kind
+	// of trigger under each serial in the turn: told gives that record again —,
+	// and after the lift it is decided anew.
+	var told Report
+	stopped := func() (recorded bool, err error) {
 		s, err := e.stopFor(t.PrimaryMeasurement)
-		if err != nil {
-			return rep.fail(err), err
+		if !s.stops { // nor does a list that cannot be read, and err says so
+			return false, err
 		}
-		if s.stops {
-			if prev, ok, err := e.notActedOn(rep, t.Kind, s.list.Serial); err != nil || ok {
-				return prev, err
-			}
-			why, stopSerial = fmt.Sprintf("the operator's stop list serial %d is in force (%s): no move of turn %d is decided while it is, and this trigger is not acted on",
-				s.list.Serial, s.why, e.ring.Turn), s.list.Serial
+		why, under = fmt.Sprintf("the operator's stop list serial %d is in force (%s): no move of turn %d is decided while it is, and this trigger is not acted on",
+			s.list.Serial, s.why, e.ring.Turn), s.list.Under()
+		told, recorded, err = e.notActedOn(rep, t.Kind, s.list.Serial)
+		return recorded, err
+	}
+	if e.ring != nil {
+		if recorded, err := stopped(); err != nil {
+			return rep.fail(err), err
+		} else if recorded {
+			return told, nil
 		}
 	}
 	var stoodOn *ChosenRecord
@@ -385,6 +390,16 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 		}
 		if err != nil {
 			why = fmt.Sprintf("no server of the fleet for the move of turn %d to go to: %v", e.ring.Turn, err)
+		}
+		// The choice waited for servers to answer, and the stop may have come
+		// meanwhile: what was chosen is of no use then.
+		if recorded, err := stopped(); err != nil {
+			return rep.fail(err), err
+		} else if recorded {
+			return told, nil
+		}
+		if under.StopSerial != 0 {
+			stoodOn = nil
 		}
 	}
 	decidedAt := e.cfg.Clock.Now().UTC()
@@ -411,7 +426,7 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 		Decision: DecisionFailover, PolicySerial: p.Serial, PolicySHA256: p.Digest(), Sentinel: sid,
 		Trigger: t.Kind, TriggerAt: t.At, EvidenceSHA256: evidence[:],
 		StandbyKind: tee.Provider(e.to.Kind), StandbyEndpoint: e.to.Endpoint, DecidedAt: decidedAt,
-		Turn: e.turnOf(), Server: e.to.Server, Chosen: stoodOn, StopSerial: stopSerial,
+		Turn: e.turnOf(), Server: e.to.Server, Chosen: stoodOn, Under: under,
 	}
 	if len(t.PrimaryMeasurement) > 0 {
 		payload.PrimaryMeasurementHex = hex.EncodeToString(t.PrimaryMeasurement)
@@ -438,7 +453,7 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 		return rep.fail(err), err
 	}
 	rep.Decision = &DecisionReport{Decision: payload.Decision, Reason: payload.Reason, DecisionID: payload.DecisionID, AuditID: auditID, DecidedAt: decidedAt,
-		StopSerial: stopSerial, BoundUntil: boundUntil}
+		StopSerial: under.StopSerial, BoundUntil: boundUntil}
 	if payload.Decision == DecisionDeclined {
 		e.log.Warn("failover declined", slog.String("reason", why))
 		rep.Status = StatusDeclined
@@ -483,12 +498,16 @@ func (e *Executor) notActedOn(rep Report, kind TriggerKind, serial uint64) (Repo
 // the stop's serial on the record, and the turn not spent. A share this
 // custodian released under it binds it still until the decision's life
 // runs out (Progress.Bound): by then the server it went to has destroyed
-// what it held. After the lift the trigger, if it still stands, is decided
-// anew.
-func (e *Executor) haltedMove(rep Report, open OpenDecision, s ringStop) (Report, error) {
+// what it held. One that the server gave up before the stop came binds it no
+// longer: gaveUp is that server's statement of it, or nil. After the lift the
+// trigger, if it still stands, is decided anew.
+func (e *Executor) haltedMove(rep Report, open OpenDecision, gaveUp *GaveUpStatement, s ringStop) (Report, error) {
 	reason := fmt.Sprintf("the operator's stop list serial %d came in the middle of the move of turn %d to fleet server %d (%s): no more is released under this decision and no restore is confirmed",
 		s.list.Serial, e.ring.Turn, open.Server, s.why)
-	if err := e.recordClosedUnder(open, reason, nil, "", s); err != nil {
+	if gaveUp != nil {
+		reason += fmt.Sprintf("; that server gave custodian %d's share up", e.me.Index)
+	}
+	if err := e.recordClosedUnder(open, reason, gaveUp, "", s); err != nil {
 		return rep.fail(err), err
 	}
 	e.log.Warn("the operator's stop came in the middle of the move: the decision is closed as not completed, and the turn is still to be moved",
@@ -691,7 +710,7 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 				return rep.fail(err), err
 			}
 			if s.stops {
-				return e.haltedMove(rep, open, s)
+				return e.haltedMove(rep, open, nil, s)
 			}
 			list = s.list
 		}
@@ -883,7 +902,7 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 				// released to: the move came to nothing there (leave).
 				if e.ring != nil {
 					if s, serr := e.stopFor(primary); serr == nil && s.stops {
-						return e.haltedMove(rep, open, s)
+						return e.haltedMove(rep, open, nil, s)
 					}
 					if errors.As(err, &of) {
 						last, wait = err, min(2*wait, 30*time.Second)
@@ -943,7 +962,17 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 					stays("the turn comes together on another server", err)
 					continue
 				}
-				moved, err := e.moveOn(&rep, open, to, gaveUp)
+				// That server was waited for, and the stop may have come
+				// meanwhile: the decision is closed on it, and none is taken
+				// anew. The list both records are made under is this one.
+				s, err := e.stopFor(primary)
+				if err != nil {
+					return rep.fail(err), err
+				}
+				if s.stops {
+					return e.haltedMove(rep, open, gaveUp, s)
+				}
+				moved, err := e.moveOn(&rep, open, to, gaveUp, s)
 				if err != nil {
 					return rep.fail(err), err
 				}
@@ -1063,9 +1092,11 @@ func (e *Executor) leave(rep Report, open OpenDecision, gaveUp *GaveUpStatement,
 // the custodian's share up, which goes on the record as it came; or that
 // nothing was released under it —, and taken anew, on the same trigger, to
 // the server the turn comes together on, with what that choice stood on. It
-// returns the new decision, open. A fault after the first decision is closed
-// leaves the custodian with none: it decides again on the alarm that stands.
-func (e *Executor) moveOn(rep *Report, open OpenDecision, to Chosen, gaveUp *GaveUpStatement) (OpenDecision, error) {
+// returns the new decision, open. s is the operator's stop list both are
+// recorded under: one that is not in force for the ring. A fault after the
+// first decision is closed leaves the custodian with none: it decides again on
+// the alarm that stands.
+func (e *Executor) moveOn(rep *Report, open OpenDecision, to Chosen, gaveUp *GaveUpStatement, s ringStop) (OpenDecision, error) {
 	p := e.cfg.Policy
 	from := open.Server
 	held := fmt.Sprintf("nothing was released to fleet server %d under decision %s", from, open.DecisionID)
@@ -1073,7 +1104,7 @@ func (e *Executor) moveOn(rep *Report, open OpenDecision, to Chosen, gaveUp *Gav
 		held = fmt.Sprintf("fleet server %d gave the share up under decision %s", from, open.DecisionID)
 	}
 	reason := fmt.Sprintf("the move of turn %d comes together on fleet server %d: %s, and the decision is taken anew", e.ring.Turn, to.Server, held)
-	if err := e.recordClosed(open, reason, gaveUp, ""); err != nil {
+	if err := e.recordClosedUnder(open, reason, gaveUp, "", s); err != nil {
 		return OpenDecision{}, err
 	}
 	if err := e.goesTo(to.Server); err != nil {
@@ -1197,13 +1228,13 @@ func (e *Executor) recordClosed(open OpenDecision, reason string, gaveUp *GaveUp
 
 // recordClosedUnder is recordClosed under s, the operator's stop list as
 // the custodian read it: where the list is in force for the ring, the
-// record names its serial (ADR 0045, decision 7).
+// record names it (ADR 0045, decision 7).
 func (e *Executor) recordClosedUnder(open OpenDecision, reason string, gaveUp *GaveUpStatement, fault ServerFault, s ringStop) error {
 	p := e.cfg.Policy
 	payload := notCompletedPayload{DecisionID: open.DecisionID, PolicySerial: p.Serial, PolicySHA256: p.Digest(), Index: e.me.Index,
 		Reason: reason, DecidedAt: open.DecidedAt, ClosedAt: e.cfg.Clock.Now().UTC(), Turn: e.turnOf(), GaveUp: gaveUp, ServerFault: fault}
 	if s.stops {
-		payload.StopSerial = s.list.Serial
+		payload.Under = s.list.Under()
 	}
 	raw, err := json.Marshal(payload)
 	if err == nil {

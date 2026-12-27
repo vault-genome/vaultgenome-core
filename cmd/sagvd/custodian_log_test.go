@@ -59,4 +59,10 @@ func TestCustodianHost_ReadsItsLogWithNothingSecret(t *testing.T) {
 		Suite: suite, PublicKey: other.Public().Bytes}}
 	_, err = h.readLog()
 	require.Error(t, err, "under another public key the log does not read")
+
+	// A custodian that cannot read which stop lists its log names does not
+	// start.
+	require.NoError(t, os.WriteFile(f.cfg.CrossCloud.AuditLogPath, []byte("no log"), 0o600))
+	_, err = newCustodianHost(f.cfg, clock, mat, pol, custodianKeys, slog.New(slog.DiscardHandler))
+	require.ErrorContains(t, err, "the stop lists on this host's audit log")
 }

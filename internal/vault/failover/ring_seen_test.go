@@ -12,6 +12,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
 // watches is a watch of a turn over what custodian i holds of the outbox of
@@ -288,7 +289,7 @@ func TestSeen_UntilWhenAClosedDecisionBinds(t *testing.T) {
 			r.emit(c, audit_event.KindKeyReleaseAuthorized, map[string]any{"decision_id": id, "authorized_at": r.clock.Now().UTC()})
 		}
 		r.emit(c, audit_event.KindFailoverNotCompleted, notCompletedPayload{DecisionID: ids.DecisionID(id), PolicySerial: r.pol.Serial, PolicySHA256: r.pol.Digest(), Index: 1,
-			DecidedAt: s.Moving.DecidedAt, ClosedAt: r.clock.Now().UTC(), Turn: turnOf(0), StopSerial: 2})
+			DecidedAt: s.Moving.DecidedAt, ClosedAt: r.clock.Now().UTC(), Turn: turnOf(0), Under: revocation.List{Serial: 2, StopAll: true}.Under()})
 		return s.Moving.DecidedAt
 	}
 

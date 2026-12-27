@@ -193,10 +193,10 @@ func TestGateReleasesOnlyToTheStandby(t *testing.T) {
 	if v.Authorized || !strings.Contains(v.Reason, "operator stop") {
 		t.Fatalf("stopped standby: %+v", v)
 	}
-	// Serial anti-rollback still finds the stop serial.
+	// The record of a release under it still names the stop list.
 	raw, err := json.Marshal(map[string]string{"policy_version": g.PolicyVersion()})
 	must(t, err)
-	if revocation.HighestSerial([]audit_event.AuditEvent{{Kind: audit_event.KindKeyReleaseAuthorized, Payload: raw}}) != 3 {
+	if revocation.Named(audit_event.AuditEvent{Kind: audit_event.KindKeyReleaseAuthorized, Payload: raw}).Serial != 3 {
 		t.Fatal("the stop serial is no longer readable from the policy version")
 	}
 }

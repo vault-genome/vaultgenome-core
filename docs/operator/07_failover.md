@@ -506,8 +506,9 @@ releases its own share, and the standby assembles the key inside its TEE.
   answers the other machines of the policy — `POST /v1/custody/offer`, a
   question for a key; `GET /v1/custody/parcel` and
   `/v1/custody/parcel/statement`, what its parcel of a re-dealing holds
-  and each statement of it — and the sentinel,
-  `GET /v1/custody/lineage`: how its set came to be. Each of these is
+  and each statement of it; all three with `423` while the operator's
+  stop stands, and with `503` while it cannot read the stop list — and
+  the sentinel, `GET /v1/custody/lineage`: how its set came to be. Each of these is
   under its maker's signature and its chip's report, and is believed for
   that alone. It asks the other machines of a re-dealing the same
   way, all of them at once, and waits for each a sixth of the
@@ -652,10 +653,11 @@ releases its own share, and the standby assembles the key inside its TEE.
 
   **A machine of the reserve that does not answer is gone past.** Once
   the machine a replacement brings in has kept silent to a custodian
-  that stays for longer than `lost_after` — since its last answer, its
-  offer or the contents of its parcel, or since the custodian's first
-  round in the replacement when none came; a machine that answers only
-  that it has nothing yet is silent —, the custodian says once, at
+  that stays for longer than `lost_after` — three rounds in a row or
+  more that brought neither its offer nor the contents of its parcel,
+  the last more than that time after the first; a machine that answers
+  only that it has nothing yet is silent, one that says that the
+  operator's stop stands there is not —, the custodian says once, at
   `INFO`, "the machine of the reserve a replacement brings in has kept
   silent to this custodian longer than the policy's time to hold a
   custodian lost, and is gone past", naming the machine, the re-dealing,
@@ -1236,7 +1238,7 @@ moves.
 | `trigger.primary_measurement_hex` | what the trigger record's TEE report attests, under a pinning policy |
 | `ignored` | records that did not count: unsigned, foreign, or — under a pinning policy — without the primary chip's report |
 | `trigger.tripped` | the wires that fired |
-| `decision` | `failover` or `declined`, the reason, and the decision ID the release carries; under a fleet, of a trigger that was declined, `stop_serial` — the operator's stop list it was declined under — or `bound_until` — until when a decision that was closed early binds this custodian (ADR 0044, decision 5) |
+| `decision` | `failover` or `declined`, the reason, and the decision ID the release carries; under a fleet, of a trigger that was declined, `stop_serial` and `stop_sha256` — the operator's stop list it was declined under, by its number and by the digest that `acpctl stop verify` prints —, with the name and the key it is signed under (`stop_key_id`, `stop_key_sha256`), or `bound_until` — until when a decision that was closed early binds this custodian (ADR 0044, decision 5) |
 | `genome` | the generation restored, its bundle digest, key ID and seal time; `chain_end` is the newest verified generation in the outbox |
 | `set_aside` | records not chosen, and why (after the sentinel's last word, after the cutoff, unattested, damaged, outside the chain) |
 | `release.policy_version` | `…;failover=<serial>;revocation=<serial>` |
@@ -1347,18 +1349,29 @@ incident review. `acpctl genome chain --dir` walks it offline.
   refuses the release at the next attempt, including one in progress: a
   custodian whose decision is open reads the list anew before every
   release, and its run ends as failed. The refusal is recorded
-  (`KEY_RELEASE_DENIED`, under the serial of the list that refused).
+  (`KEY_RELEASE_DENIED`, with the serial and the digest of the list that
+  refused).
   Under a policy that names custodians it also stops every custodian it
   has reached from destroying a key: what the stop finds is still there
   when it is lifted. A custodian reads the list anew before every
-  destruction. A list it cannot read, and one with a lower serial than a
-  list it has gone by, releases and destroys nothing: its log says so
+  destruction, with its log open. A list it cannot read, one with a lower
+  serial than a list it has gone by, another of the same serial, and one
+  that another key signed under the same key ID, releases and destroys
+  nothing: its log says so
   (`no share released, and no word on the generation: this custodian
   comes again`, with the reason), and it goes on once a valid list is
   in place. Write the list under another name and rename it into place.
+  No custodian replaces another under the stop: none is decided lost, no
+  round of a replacement is taken, and one under way ends (`no re-dealing
+  goes on while the operator's stop stands`, once, with the list's serial
+  and reason). It goes on from there when the stop is lifted.
   Under a policy that names a fleet no custodian's run ends by the list.
   With `--all` an open decision is closed as not completed, and after the
-  lift the turn is decided anew. A list that revokes the server a move is
+  lift the turn is decided anew. A stop that comes while a custodian waits
+  for the servers' answers keeps it from deciding, whatever they answer. A
+  custodian that trusts no record of the server the turn is on destroys no
+  key, with or without a stop: it cannot tell whether the list revokes that
+  server. A list that revokes the server a move is
   going to takes the move away from it: no restore there is confirmed, its
   sentinel is given no word, and the turn goes to another server (ADR
   0045, decision 7).

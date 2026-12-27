@@ -4,6 +4,7 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/hex"
 	"os"
 	"path/filepath"
@@ -21,7 +22,7 @@ import (
 )
 
 // The host gives a custodian's hearing what the operator's stop list
-// removes, and the list by its serial and digest, reading it anew each
+// removes, and the list as a record names it, reading it anew each
 // time by the host's one reader of the list; a list it cannot read is an
 // error, on which the hearing keeps what it holds — and so is a list older
 // than one the host has gone by, whoever of the host went by it: the
@@ -32,7 +33,7 @@ func TestOperatorRemovals_GiveWhatTheStopListRemoves(t *testing.T) {
 	require.NoError(t, err)
 	cfg := OperatorStopConfig{KeyID: "operator-test", PublicKeyPath: writeFile(t, dir, "op.pub", key.Public().Bytes), ListPath: filepath.Join(dir, "stop.json")}
 	// A host does not start on a list it cannot read.
-	_, _, err = newOperatorStopSource(cfg, kms.DefaultSignaturePolicy())
+	_, err = openOperatorStop(cfg, kms.DefaultSignaturePolicy(), revocation.Newest{}, nil)
 	require.ErrorContains(t, err, "list_path")
 
 	digest := strings.Repeat("ab", 32)
@@ -40,15 +41,15 @@ func TestOperatorRemovals_GiveWhatTheStopListRemoves(t *testing.T) {
 		{PolicySerial: 7, PolicySHA256: digest, Place: 3, SigningKeyID: "authority-3"},
 		{PolicySerial: 7, PolicySHA256: digest, Place: 1, SigningKeyID: "authority-1"},
 	}})
-	source, serial, err := newOperatorStopSource(cfg, kms.DefaultSignaturePolicy())
+	stop, err := openOperatorStop(cfg, kms.DefaultSignaturePolicy(), revocation.Newest{}, nil)
 	require.NoError(t, err)
-	require.Equal(t, uint64(4), serial)
-	read, stops := operatorRemovals(source), failover.StopList(source)
+	read, stops := operatorRemovals(stop.list), failover.StopList(stop.list)
 	got, err := read()
 	require.NoError(t, err)
-	list, err := loadOperatorStop(cfg, kms.DefaultSignaturePolicy())
+	list, err := stop.list()
 	require.NoError(t, err)
-	require.Equal(t, hearing.Removals{Serial: 4, SHA256: hex.EncodeToString(list.Digest()), Of: []hearing.Removal{
+	operator := sha256.Sum256(key.Public().Bytes)
+	require.Equal(t, hearing.Removals{Serial: 4, SHA256: hex.EncodeToString(list.Digest()), KeyID: "operator-test", KeySHA256: hex.EncodeToString(operator[:]), Of: []hearing.Removal{
 		{PolicySerial: 7, PolicySHA256: digest, Place: 1, ID: "authority-1"},
 		{PolicySerial: 7, PolicySHA256: digest, Place: 3, ID: "authority-3"},
 	}}, got)
@@ -72,7 +73,7 @@ func TestOperatorRemovals_GiveWhatTheStopListRemoves(t *testing.T) {
 	require.Contains(t, why, "an intrusion is being looked into")
 	writeStopList(t, cfg.ListPath, key, revocation.List{Serial: 5})
 	_, err = read()
-	require.ErrorContains(t, err, "list serial 5 is older than serial 6 already consulted (rollback refused)")
+	require.ErrorContains(t, err, "list serial 5 is older than serial 6 this host went by (rollback refused)")
 	_, _, _, err = stops.Denies(tee.ProviderSimulated, nil)
 	require.ErrorContains(t, err, "rollback refused", "a stop is not lifted by putting an earlier list back")
 }

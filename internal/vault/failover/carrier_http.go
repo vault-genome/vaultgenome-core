@@ -68,6 +68,23 @@ func (c HTTPCarrier) Lineage(ctx context.Context, to Custodian) ([]byte, error) 
 	return c.do(ctx, http.MethodGet, to.Endpoint, sentinel.LineagePath, nil, nil, sentinel.MaxLineageBytes)
 }
 
+// refused is what another machine said when it did not give what it was
+// asked for. Under the operator's stop (http.StatusLocked) it is
+// ErrStopStands, as the machine has it itself.
+type refused struct {
+	where  string
+	status int
+	said   string
+}
+
+func (r *refused) Error() string {
+	return fmt.Sprintf("failover: %s answered HTTP %d: %s", r.where, r.status, r.said)
+}
+
+func (r *refused) Is(target error) bool {
+	return target == ErrStopStands && r.status == http.StatusLocked
+}
+
 // do makes one request and reads its answer, no more than n bytes. A
 // refusal is an error that says the status and what the machine said.
 func (c HTTPCarrier) do(ctx context.Context, method, endpoint, path string, query url.Values, body []byte, n int) ([]byte, error) {
@@ -98,7 +115,7 @@ func (c HTTPCarrier) do(ctx context.Context, method, endpoint, path string, quer
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		said, _ := io.ReadAll(io.LimitReader(resp.Body, maxRefusal))
-		return nil, fmt.Errorf("failover: %s answered HTTP %d: %s", where, resp.StatusCode, strings.TrimSpace(string(said)))
+		return nil, &refused{where: where, status: resp.StatusCode, said: strings.TrimSpace(string(said))}
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, int64(n)+1))
 	switch {
@@ -135,6 +152,8 @@ func answer(w http.ResponseWriter, raw []byte) {
 //	409  this machine does not know yet the set the re-dealing deals anew:
 //	     it asks the custodian that asked how that set came to be, and
 //	     answers once it has been shown
+//	423  the operator's stop stands
+//	503  the operator's stop list cannot be read
 func (rs *Replacements) ServeOffer(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
@@ -148,6 +167,7 @@ func (rs *Replacements) ServeOffer(w http.ResponseWriter, r *http.Request) {
 	}
 	offer, err := rs.Asked(raw)
 	switch {
+	case stopped(w, err):
 	case errors.Is(err, ErrNotShown):
 		refuse(w, http.StatusConflict, err)
 	case errors.Is(err, ErrNoMember):
@@ -164,17 +184,21 @@ func (rs *Replacements) ServeOffer(w http.ResponseWriter, r *http.Request) {
 //
 //	400  the re-dealing is named by no digest
 //	404  this machine has no parcel of it
+//	423  the operator's stop stands
+//	503  the operator's stop list cannot be read
 func (rs *Replacements) ServeContents(w http.ResponseWriter, r *http.Request) {
 	id, ok := digestParam(w, r, "redealing")
 	if !ok {
 		return
 	}
 	raw, err := rs.Contents(id)
-	if err != nil {
+	switch {
+	case stopped(w, err):
+	case err != nil:
 		refuse(w, http.StatusNotFound, err)
-		return
+	default:
+		answer(w, raw)
 	}
-	answer(w, raw)
 }
 
 // ServeStatement gives one statement of this machine's parcel of the
@@ -182,6 +206,8 @@ func (rs *Replacements) ServeContents(w http.ResponseWriter, r *http.Request) {
 //
 //	400  the re-dealing or the statement is named by no digest
 //	404  this machine has no parcel of it, or its parcel no such statement
+//	423  the operator's stop stands
+//	503  the operator's stop list cannot be read
 func (rs *Replacements) ServeStatement(w http.ResponseWriter, r *http.Request) {
 	id, ok := digestParam(w, r, "redealing")
 	if !ok {
@@ -192,11 +218,29 @@ func (rs *Replacements) ServeStatement(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	raw, err := rs.Statement(id, digest)
-	if err != nil {
+	switch {
+	case stopped(w, err):
+	case err != nil:
 		refuse(w, http.StatusNotFound, err)
-		return
+	default:
+		answer(w, raw)
 	}
-	answer(w, raw)
+}
+
+// stopped answers whoever asks a machine that the operator's stop keeps
+// from giving anything (Replacements.Stopped), and says whether it is one.
+// The operator's reason, and what is wrong with a list that cannot be read,
+// stay with the machine: its own log says them.
+func stopped(w http.ResponseWriter, err error) bool {
+	switch {
+	case errors.Is(err, ErrStopStands):
+		refuse(w, http.StatusLocked, ErrStopStands)
+	case errors.Is(err, ErrStopUnread):
+		refuse(w, http.StatusServiceUnavailable, ErrStopUnread)
+	default:
+		return false
+	}
+	return true
 }
 
 // ServeLineage gives how the set in force for this machine came to be

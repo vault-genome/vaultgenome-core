@@ -23,6 +23,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
 // Decisions recorded in FAILOVER_DECIDED.
@@ -517,10 +518,10 @@ type decidedPayload struct {
 	// server was chosen by. In a declined decision, what was found when no
 	// server could be chosen.
 	Chosen *ChosenRecord `json:"chosen,omitempty"`
-	// StopSerial, in a decision declined under the operator's stop (ADR
-	// 0045, decision 3), is the serial of the stop list in force: the
-	// trigger is not acted on, and is decided anew after the lift.
-	StopSerial uint64 `json:"stop_serial,omitempty"`
+	// Under, in a decision declined under the operator's stop (ADR 0045,
+	// decision 3), is the stop list in force: the trigger is not acted on,
+	// and is decided anew after the lift.
+	revocation.Under
 	// OpenUntil, under a policy that names a fleet, is when a decision to
 	// move stands open no more: the policy's decision life after it was
 	// taken. The server has destroyed by then what was released to it under

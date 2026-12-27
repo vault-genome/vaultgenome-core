@@ -1483,6 +1483,20 @@ func (c Config) Validate() error {
 	if sigPol, err := c.Crypto.SignaturePolicy(); err != nil {
 		errs = append(errs, fmt.Errorf("crypto: %w", err))
 	} else {
+		// A person's console signs with Ed25519 keys alone, the operator's
+		// stop among what it signs (ADR 0039): under a profile that accepts
+		// none, the first owner to join would hold a stop whose key the
+		// daemon refuses, and nothing would be released any more.
+		for _, at := range []struct {
+			field   string
+			console ConsoleConfig
+		}{{"console.listen_address", c.Console}, {"crosscloud.custody.console.listen_address", c.CrossCloud.Custody.Console}} {
+			if at.console.Enabled() {
+				if err := sigPol.CheckAcceptedKey(at.field+": a person's key", crypto.SuiteEd25519); err != nil {
+					errs = append(errs, err)
+				}
+			}
+		}
 		if suite, err := c.Keys.AuthoritySigning.signatureSuite(); err == nil {
 			if err := sigPol.CheckSigningKey("keys.authority_signing", suite); err != nil {
 				errs = append(errs, err)

@@ -16,7 +16,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/console"
@@ -212,7 +211,7 @@ func (d *drill) run(passRaw, secondRaw []byte, work string) {
 	events := append([]audit_event.AuditEvent(nil), srv.events...)
 	first := srv.first
 	srv.mu.Unlock()
-	d.record("the journal verifies on this computer, with both services running", len(events) == res.State.Audit.Events-first,
+	d.record("the journal verifies on this computer, with both services running", first+len(events) >= res.State.Audit.Events,
 		fmt.Sprintf("%d records, tip %s", len(events), res.State.Audit.TipHex), start)
 	if len(events) > 0 {
 		tampered := append([]audit_event.AuditEvent(nil), events...)
@@ -251,11 +250,11 @@ func (d *drill) run(passRaw, secondRaw []byte, work string) {
 	_, err = viewerSrv.restoreCheck(ctx, "")
 	d.refusal("the viewer cannot start a restore", err, "role_refused")
 	if vres != nil {
-		// The viewer's own computer signs nothing over a list it did not
-		// sign; and a list in the viewer's hands, sent all the same, is
+		// The viewer's own computer signs nothing for a stop that is another
+		// person's; and a list in the viewer's hands, sent all the same, is
 		// refused by the server for the viewer's role.
 		err = viewer.setStop(ctx, viewerSrv, vres.State.Stop, true, "not mine")
-		d.record("the viewer's computer signs no stop over a list it did not sign", err != nil && strings.Contains(err.Error(), "not one this person signed"), fmt.Sprint(err), time.Time{})
+		d.record("the viewer's computer signs no stop that is another person's", errors.Is(err, errNotHolder), fmt.Sprint(err), time.Time{})
 		if key, kerr := crypto.LoadSigningKey(crypto.SuiteEd25519, viewer.seed); kerr == nil {
 			mine, _ := revocation.Sign(revocation.List{Serial: vres.State.Stop.Serial + 1, IssuedAt: time.Now().UTC().Truncate(time.Second), StopAll: true, Reason: "not mine", SigningKeyID: vres.State.Stop.KeyID}, key)
 			key.Zeroize()
@@ -380,14 +379,14 @@ func (d *drill) move(ctx context.Context, owner *App, from *server, secondRaw []
 		d.record("a check of the first server", false, err.Error(), time.Time{})
 		return
 	}
-	if len(src.State.Genomes) == 0 {
+	bundle := src.State.Newest()
+	if bundle == "" {
 		d.record("the first server has a sealed model", false, "", time.Time{})
 		return
 	}
-	bundle := src.State.Genomes[0]
 	target := func(pin console.Pin) console.MoveTarget {
 		var code console.InviteResponse
-		if err := to.callJSON(ctx, http.MethodPost, "/v1/console/invites", console.InviteRequest{Name: "Drill Source (server)", Role: console.RolePeer, Hours: 1}, &code); err != nil {
+		if err := to.callJSON(ctx, http.MethodPost, "/v1/console/invites", console.InviteRequest{Name: "Drill Source (server)", Role: console.RolePeer, Hours: console.MovePeerHours}, &code); err != nil {
 			d.record("the second server makes a code", false, err.Error(), time.Time{})
 		}
 		return console.MoveTarget{Label: to.pass.ServerLabel, Address: to.pass.Address, ServerCertPEM: to.pass.ServerCertPEM, Pin: pin, JoinCode: code.Code}
@@ -461,9 +460,6 @@ func (d *drill) move(ctx context.Context, owner *App, from *server, secondRaw []
 	d.refusal("the same model cannot be sent over it", err, "already_here")
 
 	// The second server's own journal says it, verified here.
-	if err := to.forgetPeers(ctx); err != nil {
-		d.record("the second server forgets the first", false, err.Error(), time.Time{})
-	}
 	final, err := to.check(ctx)
 	if err == nil {
 		err = to.refreshJournal(ctx)
@@ -568,12 +564,18 @@ func (d *drill) restore(ctx context.Context, srv *server, bundle, step string) (
 	}
 }
 
+// byStop says that the emergency stop refused a restore check, as the page
+// tells it.
+func byStop(code, message string) bool {
+	return refusalText("en", console.JobSummary{ErrorCode: code, ErrorMessage: message}) == stoppedText("en")
+}
+
 // restoreRefused starts a restore check that must end refused by the stop.
 func (d *drill) restoreRefused(ctx context.Context, srv *server) (console.JobSummary, error) {
 	r, err := srv.restoreCheck(ctx, "")
 	if err != nil {
 		var api *apiError
-		if errors.As(err, &api) && containsStop(api.Code+api.Message) {
+		if errors.As(err, &api) && byStop(api.Code, api.Message) {
 			return console.JobSummary{}, nil
 		}
 		return console.JobSummary{}, err
@@ -594,7 +596,7 @@ func (d *drill) restoreRefused(ctx context.Context, srv *server) (console.JobSum
 		if j.Status == "failed" {
 			raw, _ := json.MarshalIndent(j, "", "  ")
 			d.keep("job-refused-"+r.JobID+".json", append(raw, '\n'))
-			if containsStop(j.ErrorCode + j.ErrorMessage) {
+			if byStop(j.ErrorCode, j.ErrorMessage) {
 				return j, nil
 			}
 			return j, fmt.Errorf("failed for another reason: %s %s", j.ErrorCode, j.ErrorMessage)

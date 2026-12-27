@@ -242,6 +242,25 @@ func TestMoveOrder(t *testing.T) {
 	_, err = ParseMoveOrder(badAlg, key.Public(), StopKeyID, cert, now)
 	require.ErrorContains(t, err, "alg")
 
+	// A console that signs under the server's own name does so here too; the
+	// name of another server is another signer's.
+	good.SigningKeyID = StopKeyIDAt(StopKeyID, cert)
+	signed, err = SignMoveOrder(good, key)
+	require.NoError(t, err)
+	raw, err = json.Marshal(signed)
+	require.NoError(t, err)
+	got, err = ParseMoveOrder(raw, key.Public(), StopKeyID, cert, now)
+	require.NoError(t, err)
+	require.Equal(t, StopKeyID+"@"+CertSHA256(cert), got.SigningKeyID)
+	of := good
+	of.SigningKeyID = StopKeyIDAt(StopKeyID, []byte("another listener"))
+	signed, err = SignMoveOrder(of, key)
+	require.NoError(t, err)
+	raw, err = json.Marshal(signed)
+	require.NoError(t, err)
+	_, err = ParseMoveOrder(raw, key.Public(), StopKeyID, cert, now)
+	require.ErrorContains(t, err, "signed by")
+
 	_, err = SignMoveOrder(good, nil)
 	require.Error(t, err)
 	for name, mutate := range map[string]func(*MoveOrder){
@@ -303,6 +322,18 @@ func TestAddresses(t *testing.T) {
 	cert := "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
 	_, err := ParsePass([]byte(`{"schema":"` + PassSchema + `","address":"evil.example/path:1","server_cert_pem":"` + strings.ReplaceAll(cert, "\n", "\\n") + `","audit_public_key_pem":"x","audit_key_id":"k"}`))
 	require.ErrorContains(t, err, "host and a port")
+}
+
+// A model that arrived here with no key of its own opens nowhere, and is no
+// newest one.
+func TestState_Newest(t *testing.T) {
+	for want, s := range map[string]State{
+		"c.genome": {Genomes: []string{"c.genome", "b.genome"}, Keyless: []string{"b.genome"}},
+		"b.genome": {Genomes: []string{"c.genome", "b.genome"}, Keyless: []string{"c.genome"}},
+		"":         {Genomes: []string{"c.genome"}, Keyless: []string{"c.genome"}},
+	} {
+		require.Equal(t, want, s.Newest())
+	}
 }
 
 func TestBundleNames(t *testing.T) {

@@ -11,6 +11,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -37,6 +38,7 @@ type doorHouse struct {
 	recorded []console.ActionPayload
 	known    console.Person // whom the house lets in by itself
 	holder   string         // whose key signs its stop list
+	unread   error          // why it cannot say whose does
 }
 
 func (h *doorHouse) record(p console.ActionPayload) error {
@@ -48,13 +50,13 @@ func (h *doorHouse) knows(keyHex string) (console.Person, bool) {
 	return h.known, h.known.PublicKeyHex == keyHex
 }
 
-func (h *doorHouse) stopHolder() string { return h.holder }
+func (h *doorHouse) stopHolder() (string, error) { return h.holder, h.unread }
 
-func (h *doorHouse) stopFor(owner ed25519.PublicKey) func() error {
+func (h *doorHouse) stopFor(owner ed25519.PublicKey) func() {
 	if h.holder != "" {
 		return nil
 	}
-	return func() error { h.holder = console.PublicKeyHex(owner); return nil }
+	return func() { h.holder = console.PublicKeyHex(owner) }
 }
 
 func newDoorHouse(t *testing.T) *doorHouse {
@@ -108,12 +110,14 @@ func (h *doorHouse) invited(name string, role console.Role, until time.Time) (co
 	return code
 }
 
-// joins has p use that code, and gives who p is from then on.
-func (h *doorHouse) joins(p *consolePerson, code string) (is console.Person) {
+// joins has p use that code, and gives who p is from then on, and whether
+// there was a pass with this code to be used up.
+func (h *doorHouse) joins(p *consolePerson, code string) (is console.JoinResponse) {
 	h.t.Helper()
 	status, raw := p.doJSON(h.t, http.MethodPost, "/v1/console/join", console.JoinRequest{Code: code})
 	require.Equal(h.t, http.StatusOK, status, string(raw))
 	require.NoError(h.t, json.Unmarshal(raw, &is))
+	require.NotNil(h.t, is.UsedUp)
 	return is
 }
 
@@ -130,9 +134,45 @@ func (h *doorHouse) inside(p *consolePerson) string {
 	return is.Name
 }
 
+// A pass that cannot be used up lets nobody in, and whoever is in already is
+// told that it still can.
+func TestConsoleDoor_APassThatCannotBeUsedUp(t *testing.T) {
+	h := newDoorHouse(t)
+	soon := h.clock.Now().Add(time.Hour)
+	anna, borys := h.person(), h.person()
+	h.joins(anna, h.invited("Anna", console.RoleOperator, soon))
+	code := h.invited("Borys", console.RoleOperator, soon)
+	invites := filepath.Dir(h.door.invitePath(code))
+	require.NoError(t, os.Chmod(invites, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(invites, 0o700) })
+	for _, p := range []*consolePerson{anna, borys} {
+		status, raw := p.doJSON(t, http.MethodPost, "/v1/console/join", console.JoinRequest{Code: code})
+		require.Equal(t, http.StatusInternalServerError, status)
+		require.Equal(t, "invite_not_consumed", errCode(t, raw))
+	}
+	require.Equal(t, "Anna", h.inside(anna))
+	require.Empty(t, h.inside(borys))
+	require.NoError(t, os.Chmod(invites, 0o700))
+	require.Equal(t, "Borys", h.joins(borys, code).Name)
+
+	// What the record says is so, whatever comes after it: the first owner has
+	// the stop, and comes in by the same pass once it can be used up.
+	owner, code := h.person(), h.invited("Owner", console.RoleOwner, soon)
+	require.NoError(t, os.Chmod(invites, 0o500))
+	status, _ := owner.doJSON(t, http.MethodPost, "/v1/console/join", console.JoinRequest{Code: code})
+	require.Equal(t, http.StatusInternalServerError, status)
+	require.True(t, h.recorded[len(h.recorded)-1].HoldsStop)
+	require.Equal(t, owner.key(), h.holder)
+	require.NoError(t, os.Chmod(invites, 0o700))
+	h.joins(owner, code)
+	require.False(t, h.recorded[len(h.recorded)-1].HoldsStop, "it is given once")
+	require.Equal(t, owner.key(), h.holder)
+}
+
 // The house's stop is given to the first owner who comes, and to nobody of
-// another role; whom the house knows by itself uses nobody's invitation; and
-// what is let in as a server is let in for the time its invitation says.
+// another role; whom the house knows by itself comes in as who they are, and
+// the invitation they showed is used up; and what is let in as a server is
+// let in for the time its invitation says.
 func TestConsoleDoor_WhoComesIn(t *testing.T) {
 	h := newDoorHouse(t)
 	soon := h.clock.Now().Add(time.Hour)
@@ -150,9 +190,20 @@ func TestConsoleDoor_WhoComesIn(t *testing.T) {
 	operator, anna := h.person(), h.person()
 	h.known = console.Person{Name: "the operator", Role: console.RoleOwner, PublicKeyHex: operator.key()}
 	forAnna := h.invited("Anna", console.RoleViewer, soon)
-	require.Equal(t, "the operator", h.joins(operator, forAnna).Name)
+	came := h.joins(operator, forAnna)
+	require.Equal(t, "the operator", came.Name)
+	require.True(t, *came.UsedUp)
 	require.Equal(t, "the operator", h.inside(operator))
-	require.Equal(t, "Anna", h.joins(anna, forAnna).Name)
+	require.NoFileExists(t, h.door.invitePath(forAnna))
+	came = h.joins(operator, forAnna)
+	require.Equal(t, "the operator", came.Name)
+	require.False(t, *came.UsedUp, "somebody has used it before")
+	forAnna = h.invited("Anna", console.RoleViewer, soon)
+	came = h.joins(anna, forAnna)
+	require.Equal(t, "Anna", came.Name)
+	require.True(t, *came.UsedUp)
+	require.False(t, *h.joins(anna, forAnna).UsedUp)
+	require.False(t, *h.joins(anna, "nobody gave this one").UsedUp)
 
 	server := h.person()
 	is := h.joins(server, h.invited("Another server", console.RolePeer, soon))
@@ -160,9 +211,42 @@ func TestConsoleDoor_WhoComesIn(t *testing.T) {
 	require.Nil(t, h.joins(anna, forAnna).ExpiresAt, "a person stays")
 }
 
-// A server whose time on the list has run out comes in again by a new
-// invitation, for that one's time, and is on the list once. The old place is
-// not its way in, and uses up no invitation.
+// Whoever is taken off the list, or is on it as another since, is given nothing
+// more by what they had asked for before.
+func TestConsoleDoor_NothingIsDoneForWhoIsOffTheList(t *testing.T) {
+	h := newDoorHouse(t)
+	olena, ivan := h.person(), h.person()
+	h.joins(olena, h.invited("Olena", console.RoleOwner, h.clock.Now().Add(time.Hour)))
+	h.joins(ivan, h.invited("Ivan", console.RoleViewer, h.clock.Now().Add(time.Hour)))
+	for path, asks := range map[string]any{
+		"/v1/console/invites":       console.InviteRequest{Name: "Petro again", Role: console.RoleOwner},
+		"/v1/console/people/remove": console.RemoveRequest{PublicKeyHex: ivan.key()},
+	} {
+		body, err := json.Marshal(asks)
+		require.NoError(t, err)
+		for code, comesBack := range map[string]bool{"not_listed": false, "role_refused": true} {
+			petro := h.person()
+			h.joins(petro, h.invited("Petro", console.RoleOwner, h.clock.Now().Add(time.Hour)))
+			var done int
+			status, raw := petro.waitsInside(t, http.MethodPost, path, body, func() {
+				status, raw := olena.doJSON(t, http.MethodPost, "/v1/console/people/remove", console.RemoveRequest{PublicKeyHex: petro.key()})
+				require.Equal(t, http.StatusOK, status, string(raw))
+				if comesBack {
+					h.joins(petro, h.invited("Petro", console.RoleViewer, h.clock.Now().Add(time.Hour)))
+				}
+				done = len(h.recorded)
+			})
+			require.Equal(t, http.StatusForbidden, status, path)
+			require.Equal(t, code, errCode(t, raw), path)
+			require.Len(t, h.recorded, done, "nothing was done, and nothing recorded")
+		}
+	}
+	require.Equal(t, "Ivan", h.inside(ivan))
+}
+
+// A server comes in again by a new invitation, for that one's time, whether
+// or not its time on the list has run out, and is on the list once. The old
+// place is not its way in, and uses up no invitation.
 func TestConsoleDoor_AServerComesAgain(t *testing.T) {
 	h := newDoorHouse(t)
 	owner, server := h.person(), h.person()
@@ -190,6 +274,21 @@ func TestConsoleDoor_AServerComesAgain(t *testing.T) {
 	require.Equal(t, []string{"Owner", "Again (server)"}, []string{listed.People[0].Name, listed.People[1].Name})
 	require.Len(t, listed.People, 2)
 	require.Len(t, h.recorded, 3)
+
+	// Its time has not run out yet, and the next invitation is for longer.
+	h.clock.Step(time.Hour)
+	require.Equal(t, "Again (server)", h.inside(server))
+	until = h.clock.Now().Add(2 * time.Hour)
+	code = h.invited("Once more (server)", console.RolePeer, until)
+	require.Equal(t, until, *h.joins(server, code).ExpiresAt)
+	require.NoFileExists(t, h.door.invitePath(code))
+	h.clock.Step(2 * time.Hour)
+	require.Equal(t, "Once more (server)", h.inside(server), "to that one's last second")
+	require.Len(t, *h.door.people.Load(), 2)
+	require.Len(t, h.recorded, 4)
+	status, raw = server.doJSON(t, http.MethodPost, "/v1/console/join", console.JoinRequest{Code: code})
+	require.Equal(t, http.StatusForbidden, status)
+	require.Equal(t, "invite_unknown", errCode(t, raw), "an invitation is used once")
 }
 
 // The door is for a key shown under TLS 1.3, and for requests of their shape.
@@ -227,17 +326,50 @@ func TestConsoleDoor_ThePeopleOutliveTheProgram(t *testing.T) {
 	require.Empty(t, h.inside(h.person(anna)))
 	require.Equal(t, "Boris", h.inside(h.person(boris)))
 
-	refuses := func() {
+	refuses := func(why string) {
 		t.Helper()
 		_, err := newConsoleDoor(ConsoleConfig{Dir: h.dir}, h, h.clock, nil)
-		require.ErrorContains(t, err, "console people list")
+		require.ErrorContains(t, err, "console people list: "+why)
 	}
 	list := filepath.Join(h.dir, "people.json")
 	require.NoError(t, os.WriteFile(list, []byte("{"), 0o600))
-	refuses()
+	refuses("unexpected end of JSON input")
 	require.NoError(t, os.Remove(list))
 	require.NoError(t, os.Mkdir(list, 0o700))
-	refuses()
+	refuses("read " + list)
+}
+
+// Whoever holds the emergency stop stays on the list. While it cannot be told
+// who that is, nobody is taken off it.
+func TestConsoleDoor_WhoHoldsTheStopStays(t *testing.T) {
+	h := newDoorHouse(t)
+	soon := h.clock.Now().Add(time.Hour)
+	owner, anna := h.person(), h.person()
+	h.joins(owner, h.invited("Owner", console.RoleOwner, soon))
+	h.joins(anna, h.invited("Anna", console.RoleOwner, soon))
+	refused := func(p *consolePerson, code string) {
+		t.Helper()
+		status, raw := owner.doJSON(t, http.MethodPost, "/v1/console/people/remove", console.RemoveRequest{PublicKeyHex: p.key()})
+		require.Equal(t, http.StatusConflict, status)
+		require.Equal(t, code, errCode(t, raw))
+	}
+	refused(owner, "holder_not_removed")
+	h.unread = errors.New("the key's file: permission denied")
+	refused(owner, "stop_key_unreadable")
+	refused(anna, "stop_key_unreadable")
+	require.Len(t, h.recorded, 2, "nothing was changed, and nothing recorded")
+
+	h.unread = nil
+	status, raw := owner.doJSON(t, http.MethodPost, "/v1/console/people/remove", console.RemoveRequest{PublicKeyHex: anna.key()})
+	require.Equal(t, http.StatusOK, status, string(raw))
+	require.Empty(t, h.inside(anna))
+	require.Equal(t, "Owner", h.inside(owner))
+
+	// While nobody holds it, whoever is named by no key is nobody.
+	h.holder = ""
+	status, raw = owner.doJSON(t, http.MethodPost, "/v1/console/people/remove", console.RemoveRequest{})
+	require.Equal(t, http.StatusNotFound, status)
+	require.Equal(t, "not_listed", errCode(t, raw))
 }
 
 // An invitation is good for three days, or for as long as its maker says, up

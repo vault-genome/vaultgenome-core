@@ -23,6 +23,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath/transport"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/disclosure_message"
 	rjm "github.com/vault-genome/vaultgenome-core/internal/contracts/reconstruction_job_manifest"
+	"github.com/vault-genome/vaultgenome-core/internal/contracts/release_decision"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/validation_result"
 	"github.com/vault-genome/vaultgenome-core/internal/observability/health"
 	"github.com/vault-genome/vaultgenome-core/internal/observability/metrics"
@@ -100,7 +101,7 @@ type Daemon struct {
 // are exposed together on /metrics.
 type daemonMetrics struct {
 	jobsCompleted    *metrics.Counter // labels: outcome={success|reject|fail}
-	gateVerdicts     *metrics.Counter // labels: level={EXACT|EQUIVALENT|FAIL|ERROR}
+	gateVerdicts     *metrics.Counter // labels: level={EXACT|EQUIVALENT|FAIL}
 	releases         *metrics.Counter // labels: decision={release|refuse|trust_denied}
 	sessionsOpened   *metrics.Counter // unlabeled
 	sessionsActive   *metrics.Gauge   // sessions holding a slot now
@@ -478,7 +479,7 @@ func (d *Daemon) serveOne(parent context.Context, raw net.Conn) {
 		return
 	}
 	if !dec.Allowed {
-		d.refuseAtTrust(job, dec, sess, log)
+		d.refuseAtTrust(job, sess, log)
 		return
 	}
 
@@ -496,6 +497,10 @@ func (d *Daemon) serveOne(parent context.Context, raw net.Conn) {
 		return
 	}
 	msgs, err := flow.Disclose(components)
+	if shared_errors.CodeOf(err) == orchestration.CodeTrustWithdrawn {
+		d.refuseAtTrust(job, sess, log)
+		return
+	}
 	if err != nil {
 		d.abortJob(job, "disclose", err, sess, log)
 		return
@@ -583,6 +588,10 @@ func (d *Daemon) serveOne(parent context.Context, raw net.Conn) {
 		d.abortJob(job, "seal", err, sess, log)
 		return
 	}
+	if decision.Reason == release_decision.ReasonTrustDenied {
+		d.refusedAtTrust(job, sess, log) // the operator's stop came while the job ran
+		return
+	}
 
 	// A job is counted before the queue shows it completed: whoever polls
 	// a job to its end and then reads the metrics finds it there.
@@ -639,11 +648,11 @@ func (d *Daemon) serveOne(parent context.Context, raw net.Conn) {
 	)
 }
 
-// refuseAtTrust ends a job Trust Admission denied: the release decision
-// on record refuses it citing the attestation, the flow is sealed, the
-// worker is released for the next job.
-func (d *Daemon) refuseAtTrust(job Job, dec trust.Decision, sess *server.Session, log *slog.Logger) {
-	err := shared_errors.Authority(CodeTrustDenied, "trust admission denied the request: "+dec.Detail, nil)
+// refuseAtTrust ends a job Trust Admission denied, at its start or before
+// anything was disclosed: the release decision on record refuses it citing
+// the attestation, the flow is sealed, the worker is released for the next
+// job.
+func (d *Daemon) refuseAtTrust(job Job, sess *server.Session, log *slog.Logger) {
 	if _, decErr := job.Flow.Decide(); decErr != nil {
 		d.abortJob(job, "decide", decErr, sess, log)
 		return
@@ -652,6 +661,14 @@ func (d *Daemon) refuseAtTrust(job Job, dec trust.Decision, sess *server.Session
 		d.abortJob(job, "seal", sealErr, sess, log)
 		return
 	}
+	d.refusedAtTrust(job, sess, log)
+}
+
+// refusedAtTrust is the end of a job whose refusal at trust is decided and
+// sealed.
+func (d *Daemon) refusedAtTrust(job Job, sess *server.Session, log *slog.Logger) {
+	dec := job.Flow.Trust()
+	err := shared_errors.Authority(CodeTrustDenied, "trust admission denied the request: "+dec.Detail, nil)
 	d.metrics.releases.Inc(metrics.Label{Name: "decision", Value: "trust_denied"})
 	d.metrics.jobsCompleted.Inc(metrics.Label{Name: "outcome", Value: "fail"})
 	d.queue.CompleteFailure(job.ID, err)
@@ -819,7 +836,7 @@ func registerDaemonMetrics(r *metrics.Registry, clock shared_time.Clock) *daemon
 		),
 		gateVerdicts: r.NewCounter(
 			"sagvd_gate_verdicts_total",
-			"Gate verdicts on restored models, labelled by level (EXACT, EQUIVALENT, FAIL, ERROR).",
+			"Gate verdicts on restored models, labelled by level (EXACT, EQUIVALENT, FAIL).",
 		),
 		releases: r.NewCounter(
 			"sagvd_release_decisions_total",

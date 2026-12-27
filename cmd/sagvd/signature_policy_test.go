@@ -6,6 +6,7 @@ package main
 import (
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,6 +37,22 @@ func TestSignaturePolicy_TheProfileDecidesTheSuite(t *testing.T) {
 		err := cfg.Validate()
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "keys.authority_signing is a ed25519 key, but the cnsa profile signs with ecdsa-p384-sha384")
+	})
+
+	t.Run("no person's console under a profile that does not accept its keys", func(t *testing.T) {
+		f := newMaterialFixture(t)
+		for profile, refused := range map[string]bool{"general": false, "fips": false, "cnsa": true} {
+			cfg := f.cfg
+			cfg.Crypto.Profile = profile
+			cfg.Console.ListenAddress = "127.0.0.1:9"
+			cfg.CrossCloud.Custody.Console.ListenAddress = "127.0.0.1:10"
+			said := fmt.Sprint(cfg.Validate())
+			for _, field := range []string{"console.listen_address", "crosscloud.custody.console.listen_address"} {
+				require.Equal(t, refused, strings.Contains(said, "kms: "+field+": a person's key is a ed25519 key, which the "+profile+" profile does not accept"), "%s: %s", profile, said)
+			}
+			cfg.Console, cfg.CrossCloud.Custody.Console = ConsoleConfig{}, ConsoleConfig{}
+			require.NotContains(t, fmt.Sprint(cfg.Validate()), "a person's key", profile)
+		}
 	})
 
 	t.Run("a pick outside the profile is refused", func(t *testing.T) {
@@ -114,12 +131,12 @@ func TestSignaturePolicy_TheProfileDecidesTheSuite(t *testing.T) {
 		require.NoError(t, err)
 		edCfg := OperatorStopConfig{KeyID: "operator-ed", PublicKeyPath: writeFile(t, dir, "ed.pem", edPEM), ListPath: filepath.Join(dir, "stop-ed.json")}
 		writeStopList(t, edCfg.ListPath, edKey, revocation.List{Serial: 1})
-		_, err = loadOperatorStop(edCfg, pol)
+		_, err = newOperatorStop(edCfg, pol, revocation.Newest{}, nil).list()
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "operator key operator-ed is a ed25519 key, which the cnsa profile does not accept")
 		ecCfg := OperatorStopConfig{KeyID: "operator-test", PublicKeyPath: writeFile(t, dir, "ec.pem", ecPEM), ListPath: filepath.Join(dir, "stop-ec.json")}
 		writeStopList(t, ecCfg.ListPath, ecKey, revocation.List{Serial: 1})
-		list, err := loadOperatorStop(ecCfg, pol)
+		list, err := newOperatorStop(ecCfg, pol, revocation.Newest{}, nil).list()
 		require.NoError(t, err)
 		require.Equal(t, crypto.SuiteECDSAP384SHA384, list.Alg)
 

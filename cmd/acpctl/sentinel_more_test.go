@@ -238,27 +238,6 @@ func TestReadPrivateFile(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
 
-// replaceFile swaps the file's bytes whole, private, leaving no temporary
-// file, and writes nothing where it cannot.
-func TestReplaceFile(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	p := filepath.Join(dir, "seed")
-	require.NoError(t, os.WriteFile(p, []byte("old"), 0o644))
-	require.NoError(t, replaceFile(p, []byte("new")))
-	got, err := os.ReadFile(p)
-	require.NoError(t, err)
-	require.Equal(t, []byte("new"), got)
-	info, err := os.Stat(p)
-	require.NoError(t, err)
-	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
-	entries, err := os.ReadDir(dir)
-	require.NoError(t, err)
-	require.Len(t, entries, 1)
-
-	require.Error(t, replaceFile(filepath.Join(dir, "absent", "seed"), []byte("x")))
-}
-
 func TestPrintJSONAndZero(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer

@@ -18,6 +18,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
 // Under a policy that names the standby's sentinel the authority's work
@@ -162,11 +163,11 @@ type notCompletedPayload struct {
 	// custodian decides again in the turn before the decision's life has
 	// run out.
 	GaveUp *GaveUpStatement `json:"gave_up,omitempty"`
-	// StopSerial, where the operator's stop list was in force for the ring
-	// when the decision was closed (ADR 0045, decision 7), is its serial: a
-	// move the stop came in the middle of, or one whose server did not go
-	// on under it. The turn is not spent.
-	StopSerial uint64 `json:"stop_serial,omitempty"`
+	// Under, where the operator's stop list was in force for the ring when
+	// the decision was closed (ADR 0045, decision 7), is that list: a move
+	// the stop came in the middle of, or one whose server did not go on under
+	// it. The turn is not spent.
+	revocation.Under
 	// ServerFault, under a policy that names a fleet, is what the move came
 	// to on the server it went to, where it came to nothing by that server's
 	// doing: the custodian leaves the server out for as long as a decision

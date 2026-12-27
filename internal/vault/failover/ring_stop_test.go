@@ -38,9 +38,16 @@ func TestRingExecutor_DecidesNoMoveUnderTheOperatorsStop(t *testing.T) {
 	// The drill names no server: a trigger that comes as far as the choice
 	// is declined for that, and for no stop.
 	r.goes.Store(0)
+	chosen := 0 // how often a server was chosen: never under a stop that stands already
+	config := func() Config {
+		cfg := r.executorConfig(1)
+		board := cfg.Chooser
+		cfg.Chooser = chooses{board, func() (Chosen, error) { chosen++; return board.Choose(ctx) }}
+		return cfg
+	}
 	failover := func(kind TriggerKind, measurement []byte) Report {
 		t.Helper()
-		ex, err := New(r.executorConfig(1))
+		ex, err := New(config())
 		must(t, err)
 		rep, err := ex.Failover(ctx, Trigger{Kind: kind, At: r.clock.Now().UTC(), Evidence: []byte("the sentinel's word: " + string(kind)), PrimaryMeasurement: measurement})
 		must(t, err)
@@ -73,7 +80,7 @@ func TestRingExecutor_DecidesNoMoveUnderTheOperatorsStop(t *testing.T) {
 		t.Fatalf("a trigger under the stop: %+v, decision %+v", rep, rep.Decision)
 	}
 	d, first := recorded()
-	if d.Decision != DecisionDeclined || d.StopSerial != 2 || d.Server != 0 || d.StandbyEndpoint != "" || d.Turn == nil || *d.Turn != 0 || d.Trigger != TriggerCompromise || rep.Decision.AuditID != first || decided() != 1 {
+	if d.Decision != DecisionDeclined || d.Under != r.goesBy(c) || d.Server != 0 || d.StandbyEndpoint != "" || d.Turn == nil || *d.Turn != 0 || d.Trigger != TriggerCompromise || rep.Decision.AuditID != first || decided() != 1 {
 		t.Fatalf("the record of a trigger not acted on: %+v (%s; reported %s; %d decisions)", d, first, rep.Decision.AuditID, decided())
 	}
 	// Seen again under the same serial, it is reported on that record, and
@@ -105,6 +112,9 @@ func TestRingExecutor_DecidesNoMoveUnderTheOperatorsStop(t *testing.T) {
 	if rep := failover(TriggerCompromise, primary); rep.Status != StatusDeclined || !strings.Contains(rep.Decision.Reason, "serial 4 is in force (it revokes the measurement fleet server 1 attests, the primary of turn 0: image withdrawn)") || decided() != 4 {
 		t.Fatalf("a trigger on a primary whose measurement the list revokes: %+v, %d decisions", rep.Decision, decided())
 	}
+	if chosen != 0 {
+		t.Fatalf("under the stop a server was chosen %d times", chosen)
+	}
 	if rep := failover(TriggerHeartbeatTimeout, other); rep.Status != StatusDeclined || !strings.Contains(rep.Decision.Reason, "the drill names no server") || rep.Decision.StopSerial != 0 || !rep.Decision.BoundUntil.IsZero() || decided() != 5 {
 		t.Fatalf("a trigger on a primary whose measurement the list does not revoke: %+v, %d decisions", rep.Decision, decided())
 	}
@@ -125,15 +135,205 @@ func TestRingExecutor_DecidesNoMoveUnderTheOperatorsStop(t *testing.T) {
 	}
 
 	// A list that cannot be read decides nothing, and records nothing.
-	cfg := r.executorConfig(1)
+	cfg := config()
 	cfg.Stop = func() (revocation.List, error) {
 		return revocation.List{}, errors.New("the list on the disk is older than one read before")
 	}
 	ex, err := New(cfg)
 	must(t, err)
 	if _, err := ex.Failover(ctx, Trigger{Kind: TriggerCompromise, At: r.clock.Now().UTC(), Evidence: []byte("the sentinel's word")}); err == nil ||
-		!strings.Contains(err.Error(), "custodian 1: the operator's stop list: the list on the disk is older than one read before") || decided() != 6 {
-		t.Fatalf("a trigger under a list that cannot be read: %v, %d decisions", err, decided())
+		!strings.Contains(err.Error(), "custodian 1: the operator's stop list: the list on the disk is older than one read before") || decided() != 6 || chosen != 2 {
+		t.Fatalf("a trigger under a list that cannot be read: %v, %d decisions, %d choices", err, decided(), chosen)
+	}
+}
+
+// A decision that the log does not take the closing of stays open: none is
+// taken in its place, and the run ends with what keeps it.
+func TestRingExecutor_ADecisionWhoseClosingIsNotRecordedStaysOpen(t *testing.T) {
+	r := newRing(t)
+	c := r.custodians[0]
+	open := OpenDecision{DecisionID: "a decision", Server: 3, DecidedAt: r.clock.Now(), Trigger: TriggerCompromise}
+	stop := ringStop{stops: true, why: "it stops everything", list: revocation.List{Serial: 2, StopAll: true}}
+	for name, ends := range map[string]func(e *Executor, rep *Report) error{
+		"under the stop": func(e *Executor, rep *Report) (err error) {
+			*rep, err = e.haltedMove(*rep, open, nil, stop)
+			return err
+		},
+		"for another server": func(e *Executor, rep *Report) error {
+			_, err := e.moveOn(rep, open, Chosen{Server: 4}, nil, ringStop{})
+			return err
+		},
+		"as one that came to nothing": func(e *Executor, rep *Report) (err error) {
+			*rep, err = e.leave(*rep, open, nil, "", errors.New("the drill"))
+			return err
+		},
+	} {
+		cfg := r.executorConfig(1)
+		cfg.Audit = &refusingAudit{c.audit, audit_event.KindFailoverNotCompleted}
+		e, err := New(cfg)
+		must(t, err)
+		var rep Report
+		if err := ends(e, &rep); err == nil || !strings.Contains(err.Error(), "audit log refused the record") || rep.Status == StatusNotCompleted {
+			t.Errorf("%s: %v, %+v", name, err, rep)
+		}
+		if n := kindsOf(c)[audit_event.KindFailoverDecided]; n != 0 {
+			t.Errorf("%s: %d decisions are on the log", name, n)
+		}
+	}
+}
+
+// chooses is a custodian's board, but for how it chooses a server.
+type chooses struct {
+	Chooser
+	choose func() (Chosen, error)
+}
+
+func (c chooses) Choose(context.Context) (Chosen, error) { return c.choose() }
+
+// A custodian waits for the fleet's servers as it chooses one of them, and
+// the operator's stop may come meanwhile. The trigger is recorded then as it
+// is under a stop that stood before: not acted on, under that list, once, with
+// no server and nothing of the choice — whatever the choice came to. A list
+// that cannot be read by then decides nothing.
+func TestRingExecutor_AStopWhileTheServerIsChosen(t *testing.T) {
+	r := newRing(t)
+	c := r.custodians[0]
+	const notActed = "the operator's stop list serial 2 is in force (it stops everything: incident review): no move of turn 0 is decided while it is, and this trigger is not acted on"
+	chosen, asked := Chosen{Server: 3, Record: &ChosenRecord{Server: 3, By: ChosenHolds}}, 0
+	stops := func() { c.stop = revocation.List{Serial: 2, StopAll: true, Reason: "incident review"} }
+	run := func(kind TriggerKind, choose func() (Chosen, error)) (Report, error) {
+		t.Helper()
+		c.stop = revocation.List{Serial: 1}
+		cfg := r.executorConfig(1)
+		cfg.Chooser = chooses{cfg.Chooser, func() (Chosen, error) { asked++; return choose() }}
+		signed := cfg.Stop
+		cfg.Stop = func() (revocation.List, error) {
+			if c.stop.Reason == "away" {
+				return revocation.List{}, errUnread
+			}
+			return signed()
+		}
+		ex, err := New(cfg)
+		must(t, err)
+		return ex.Failover(context.Background(), Trigger{Kind: kind, At: r.clock.Now().UTC(), Evidence: []byte("the sentinel's word"), PrimaryMeasurement: nil})
+	}
+	made := func() (evs []audit_event.AuditEvent) {
+		for _, e := range c.audit.Events() {
+			if e.Kind == audit_event.KindFailoverDecided {
+				evs = append(evs, e)
+			}
+		}
+		return evs
+	}
+	var first ids.AuditEventID
+	for i, tc := range []struct {
+		kind   TriggerKind
+		choose func() (Chosen, error)
+	}{
+		{TriggerCompromise, func() (Chosen, error) { stops(); return chosen, nil }},
+		{TriggerHeartbeatTimeout, func() (Chosen, error) { stops(); return chosen, errors.New("no server answers") }},
+		{TriggerCompromise, func() (Chosen, error) { stops(); return chosen, nil }}, // it has its record under that list
+	} {
+		rep, err := run(tc.kind, tc.choose)
+		must(t, err)
+		if rep.Status != StatusDeclined || rep.Decision == nil || rep.Decision.Reason != notActed || rep.Decision.StopSerial != 2 || asked != i+1 {
+			t.Fatalf("trigger %d, with a stop that came while the server was chosen: %+v, decision %+v; %d choices", i, rep, rep.Decision, asked)
+		}
+		evs := made()
+		if want := min(i+1, 2); len(evs) != want {
+			t.Fatalf("trigger %d: %d records, want %d", i, len(evs), want)
+		}
+		switch i {
+		case 0:
+			first = rep.Decision.AuditID
+		case 2:
+			if rep.Decision.AuditID != first {
+				t.Errorf("the trigger is reported on record %s, and it has %s", rep.Decision.AuditID, first)
+			}
+			continue
+		}
+		var d decidedPayload
+		must(t, json.Unmarshal(evs[i].Payload, &d))
+		if d.Decision != DecisionDeclined || d.Trigger != tc.kind || d.Under != r.goesBy(c) || d.Server != 0 || d.StandbyEndpoint != "" || d.Chosen != nil || d.DecisionID != "" || d.OpenUntil != nil {
+			t.Errorf("trigger %d is recorded as %+v", i, d)
+		}
+	}
+	rep, err := run(TriggerCompromise, func() (Chosen, error) { c.stop.Reason = "away"; return chosen, nil })
+	if !errors.Is(err, errUnread) || rep.Decision != nil || len(made()) != 2 {
+		t.Fatalf("with a list that cannot be read once the server is chosen: %v, decision %+v, %d records", err, rep.Decision, len(made()))
+	}
+}
+
+func TestRingExecutor_AStopWhileAShareIsAskedBack(t *testing.T) {
+	// run has custodian 1's share asked back from fleet server 3, and list be
+	// the one its host goes by from the moment the server has answered.
+	run := func(t *testing.T, list func() (revocation.List, error)) (*boardsDrill, Report, error) {
+		d := boardsAtWork(t)
+		ctx, end := context.WithTimeout(context.Background(), 60*time.Second)
+		d.intruded()
+		d.pass(2 * time.Second)
+		var answered atomic.Bool
+		one := d.executorConfig(1)
+		one.Stop = func() (revocation.List, error) {
+			if answered.Load() {
+				return list()
+			}
+			return revocation.List{Serial: 1}, nil
+		}
+		var looked, asked atomic.Int32
+		one.Chooser = besides{firstTo: firstTo{3, d.boards[1]}, looked: &looked, asked: &asked,
+			giveUp: func(ctx context.Context, server uint32, turn uint64) (AskedStatement, error) {
+				said, err := d.boards[1].GiveUp(ctx, server, turn, "custodian-1-d-dec-1")
+				answered.Store(true)
+				return said, err
+			}}
+		d.goes.Store(2)
+		two, err := New(d.executorConfig(2))
+		must(t, err)
+		other := make(chan struct{})
+		go func() {
+			defer close(other)
+			_, _ = two.Run(ctx) // nobody completes the key with it on server 2
+		}()
+		defer func() { end(); <-other }()
+		ex, err := New(one)
+		must(t, err)
+		rep, err := ex.Run(ctx)
+		if asked.Load() != 1 {
+			t.Fatalf("the share was asked back %d times: %+v, %v", asked.Load(), rep, err)
+		}
+		return d, rep, err
+	}
+
+	stop := revocation.List{Serial: 2, StopAll: true, Reason: "incident"}
+	d, rep, err := run(t, func() (revocation.List, error) { return stop, nil })
+	must(t, err)
+	if rep.Status != StatusNotCompleted {
+		t.Fatalf("with a stop that came while the share was asked back: %+v", rep)
+	}
+	c := d.custodians[0]
+	if k := kindsOf(c); k[audit_event.KindFailoverDecided] != 1 || k[audit_event.KindFailoverNotCompleted] != 1 || k[audit_event.KindKeyReleaseAuthorized] != 1 {
+		t.Fatalf("under the stop: %v", k)
+	}
+	servers, closings := decisionsOf(t, c)
+	if len(servers) != 1 || servers[0] != 3 || len(closings) != 1 {
+		t.Fatalf("under the stop: decided for %v, closed %+v", servers, closings)
+	}
+	if closed := closings[0]; closed.DecisionID != "custodian-1-d-dec-1" || closed.Under != stop.Under() || closed.GaveUp == nil || closed.GaveUp.Server != 3 ||
+		!strings.Contains(closed.Reason, "serial 2 came in the middle of the move of turn 0 to fleet server 3 (it stops everything: incident)") || !strings.HasSuffix(closed.Reason, "; that server gave custodian 1's share up") {
+		t.Fatalf("the decision is closed as %+v", closed)
+	}
+	pr, err := ReadProgress(d.pol, c.audit.Events())
+	must(t, err)
+	if pr.Open != nil || pr.Bound != nil || pr.Ring.Turn != 0 {
+		t.Fatalf("after the stop: open %+v, bound %+v, ring %+v", pr.Open, pr.Bound, pr.Ring)
+	}
+
+	// Of a list that cannot be read by then nothing is known: the decision
+	// stays as it is, and none is taken.
+	d, rep, err = run(t, func() (revocation.List, error) { return revocation.List{}, errUnread })
+	if k := kindsOf(d.custodians[0]); !errors.Is(err, errUnread) || k[audit_event.KindFailoverDecided] != 1 || k[audit_event.KindFailoverNotCompleted] != 0 {
+		t.Fatalf("with a list that cannot be read once the share is given up: %s, %v; %v", rep.Status, err, k)
 	}
 }
 
@@ -183,7 +383,7 @@ func TestRingExecutor_TheStopInTheMiddleOfAMoveClosesItsDecision(t *testing.T) {
 		t.Fatalf("a decision the stop came in the middle of: %+v", rep)
 	}
 	got, n := closed()
-	if n != 1 || got.DecisionID != "d-1" || got.StopSerial != 2 || got.Turn == nil || *got.Turn != 0 || got.Reason != why {
+	if n != 1 || got.DecisionID != "d-1" || got.Under != r.goesBy(c) || got.Turn == nil || *got.Turn != 0 || got.Reason != why {
 		t.Fatalf("its record: %+v (%d closed)", got, n)
 	}
 	if k := kindsOf(c); k[audit_event.KindKeyReleaseAuthorized] != 0 || k[audit_event.KindCrossCloudRestoreCompleted] != 0 {

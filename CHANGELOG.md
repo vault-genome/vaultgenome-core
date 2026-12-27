@@ -126,6 +126,162 @@ given release can still open.
   and the button says by the configurations whether the pin is there. A
   deployment that 0.14.0 or 0.15.0 made takes it by hand
   (`docs/operator/08_upgrading.md`).
+- **An operator's stop outlives the file it was written to**
+  (`internal/vault/revocation`, `cmd/sagvd`; ADR 0010 and ADR 0039, amended).
+  Whoever could write one file on a server, and sign nothing, had a way round
+  a stop that a person had pressed: the list from before it, put back in its
+  file's place, undid it, while the daemon ran or at its next start. So did
+  the operator's key file taken away, and a disk that did not take the new
+  list left the stop on the record and out of force. A host has one reader of
+  the list now, and its memory is the signed audit log: every record made
+  under a list names it by its number, its digest and who signed it, the
+  record of one that a person put in force holds it whole, and so does the
+  record that opens each new segment of the log. Where the list's file is
+  still what it was before the newest, the newest is in force from the record.
+  Any other list that is not the newest is refused, a file that was taken away
+  as well, and nothing is released. The first record of a segment that v0.15.0
+  closed does not say which list was the newest: the closed segments are read
+  for it at the start. In v0.15.0 a server with a console was open to all of
+  this; a daemon without one could be started again on an older list since
+  v0.2.0.
+- **A stop list is of one server, and is taken from whoever holds its stop**
+  (`internal/vault/revocation`, `internal/console`, `cmd/sagvd`; ADR 0010 and
+  ADR 0039, amended). A list named no server, and a person signs for all of
+  theirs with one key: one signed for another of their servers lifted the stop
+  here where its number was higher, from the file or from the hands of any
+  owner. The lists of a server with a console are signed under a name of their
+  own now, the configured key ID with the listener's certificate, and its
+  console takes them from the holder of the stop and from nobody else. One
+  under the plain key ID, as v0.15.0 signed them, stays in force where the
+  server's record names it, or names none. After an upgrade a list that was
+  put in its place by hand under the plain name, and is newer than the newest
+  on the record, is refused, and nothing is released until its holder brings
+  it at the console, signs the next one there, or signs it under the server's
+  name (`docs/operator/10_console.md`). v0.15.0 reads no list under a server's
+  own name: before going back to it the holder signs the next one by hand
+  under the plain key ID. A host without a console goes by its key ID as
+  before. So it was in v0.15.0.
+- **A stop list is taken under the key that its name has on the record**
+  (`internal/vault/revocation`, `internal/vault/kms`, `cmd/sagvd`; ADR 0010
+  and ADR 0039, amended). A host took its stop lists under whatever key the
+  key file had: another key put in its place, with a list signed by it, lifted
+  a stop. The audit log ties the key to the name of the lists now. On a server
+  with a console the record of the first owner says whose they are, and on
+  every host each record that names a list says who signed it, by the name and
+  the SHA-256 of the key (`stop_key_id`, `stop_key_sha256`). No other key
+  reads a list under that name: a new key takes a new key ID
+  (`docs/operator/06_cross_cloud_restore.md`, and for a server with a console
+  "Handing the stop on" in `10_console.md`). A server with a console puts a
+  key file that is gone back itself, where it knows the key whole; where it
+  does not, it gives the stop to nobody else while its people list has an
+  owner. A `crosscloud-restore` that is run beside such a server, with its
+  configuration, has the lists' name from the console's certificate together
+  with its key, and releases nothing where either is gone. A host that was
+  upgraded is bound from the first release, job or act on that it records
+  under a list. So it was in v0.15.0.
+- **A stop reaches what is under way** (`internal/vault/trust`,
+  `internal/vault/orchestration`, `internal/vault/kms`,
+  `internal/vault/failover`, `cmd/sagvd`; ADR 0010 and ADR 0042, amended). The
+  list was asked once, when a gate job was admitted: after a stop one that had
+  been admitted got the model's parts and gave its answer. It is asked again
+  before the disclosures and before an answer is released, and a job that is
+  stopped there ends as one that trust refused. A custodian asked before a
+  round of another's replacement: a stop that came during the round did not
+  end it, and the custodian went on giving what it had dealt. It asks before
+  every step now, once it has waited for whatever it waits for, and gives
+  nothing of it while the stop stands. A custodian that destroys a key asks
+  with its log open: a stop that came while it waited for that log kept no
+  key. No list comes into force between the question and the record of a
+  release, so that in a host's log none stands after a stop. A daemon asked
+  once for each job since v0.2.0.
+- **A stop pressed in the middle of a move keeps the model's key**
+  (`cmd/sagvd`, the console's moves; ADR 0039, amended). A move of a model to
+  another server asked for the stop once, at its beginning. The model's file
+  goes before its key and can take hours, and a stop pressed meanwhile did not
+  keep the key. The key leaves now at the moment the new server takes it, and
+  only where the list still lets it; its release is on the record before it. A
+  stop ends the move under way and what is arriving, and where the key had
+  left already the source says so. The list was asked for the stop alone: a
+  model went to a machine whose measurement it revokes, and does not any more.
+  A server takes no model in while its own stop is on or cannot be read. One
+  signed order could move a model a second time once the server was started
+  again, and is good for one move now. Where a move was stopped, or broke off,
+  before the key left, the next order goes on from there: the server answered
+  that the model was there already. So it was in v0.15.0.
+- **The page's buttons act on the server that it shows** (`cmd/vgconsole`; ADR
+  0039, amended). With two servers in the window, a press on the other one's
+  tab changed at once which server the buttons acted on. The page went on
+  showing the first one until the other had answered, which takes seconds the
+  first time, and a minute where it does not answer; and an answer of the
+  first that came late was shown again. An emergency stop pressed then went to
+  the other server. While one server was slow to answer, or brought a model
+  back, the stop was shut at both. What is shown and what is waited for is
+  kept by server now, only a stop on its way shuts the stop's button, and with
+  two servers the question before a stop names the one it is about. It had
+  said that the model could then be brought back on no server; with two it
+  says that the stop is of that one alone. An answer that tells of the time
+  before a stop is not shown over the one after it. So it was in v0.15.0.
+- **A stop outlives the page it was pressed on** (`cmd/vgconsole`; ADR 0039,
+  amended). The page's request carried it: one that was closed, or loaded
+  anew, before the server had answered took the stop with it. The application
+  carries it out now. Its button is there from the start, for whoever held the
+  stop when that was last known: there was none until a check had passed. To a
+  server that does not answer it goes out again for two minutes, and it waits
+  for no check of the chip, for all that a signed stop can do in anybody's
+  hands is to stop. A lift goes to a server that has proved itself, and lifts
+  the list that the person saw; a stop pressed over it goes out at once. No
+  page waits for a server any more but with a pass, an invitation and an
+  access that is closed, for a browser makes six requests at a time, and a
+  stop would wait behind them. A check and a test of bringing the model back
+  are the application's too, and every page shows how they go. An order that
+  was refused, or not answered, is told on every page until the person closes
+  the note, also after the application was started again. One whose answer was
+  lost is told as one that the server may have taken, and not as refused. A
+  stop that the server took was shown as not there where the check after it
+  failed. A server of v0.15.0 whose disk is full goes on by the list before
+  the stop, and says that the new one was not written: the window tells the
+  person that the stop is not in force there, and numbers the next ones above
+  all that were refused there. The first list of a server, which stops
+  nothing, was signed only while the first owner's pass was being opened:
+  where the server could not be checked just then it released nothing. It is
+  signed at the first check that passes and shows that the server never had
+  one. Where a server has lost its list the window says that there is no
+  decision, and signs the next at a person's press alone. So it was in
+  v0.15.0.
+- **The window says when records are missing from a server's journal**
+  (`cmd/vgconsole`, `internal/audit/chain`; ADR 0039, amended). An older copy
+  of the journal put back on the server was read as whole. The window keeps on
+  the person's computer how far it has verified the journal, the number of
+  records and the last one's hash, and holds it to that when it is started
+  again too: one that became shorter, or another, is damaged, and the page
+  says what is missing. It goes on saying so, whatever the server shows later,
+  until the person opens a new pass for that server; one that was used up
+  begins nothing anew. A journal that could not be read just then was called
+  intact, and is called unread. After the server had closed a segment while
+  nobody looked, the page called a journal with nothing wrong damaged, and
+  went on saying so: it begins again at the live segment. The server names the
+  number of records and the last one's hash at one moment. So it was in
+  v0.15.0.
+- **A daemon whose profile does not accept a person's key does not start with
+  a console** (`cmd/sagvd`; ADR 0039, amended). A person's console signs with
+  Ed25519, which `cnsa` does not accept, and the configuration took both. The
+  first owner to join was given the stop, their key became the operator's, and
+  from then on the server refused its own stop list and released nothing. The
+  two are refused together at the start, on a server and on a custodian. So it
+  was in v0.15.0.
+- **A pass is used up by whoever opens it** (`cmd/sagvd`; ADR 0039, amended).
+  One that somebody opened who was on the console's list already stayed good
+  until it ran out, 72 hours unless said otherwise, for whoever else had read
+  it. The answer says whether the pass was good until then (`used_up`), and
+  the window begins no journal anew for one that was not. So it was in
+  v0.15.0.
+- **A console's record names the key that acted, and the stop list it acted
+  under** (`internal/console`, `cmd/sagvd`; ADR 0039, amended). A
+  `CONSOLE_ACTION` said who did it by a name and a role, and two people may be
+  let in under one name. It has their key as well (`by_key_hex`), the stop
+  pressed at a custodian and a model that another server sent among them, and
+  the list that the host went by, by its number and its digest (`stop_serial`,
+  `stop_sha256`). Earlier readers pass the new fields over.
 
 ### Added
 
@@ -1491,6 +1647,16 @@ given release can still open.
   policy pins for the machine, where that raises one. 0.15.0 wrote
   `tee.peer.sev_snp.tcb_floor` for the whole of a floor, also where the
   setting stood in a registry's entry.
+- **What a program writes whole is on the disk before it has its name**
+  (`internal/shared/durable`; `cmd/sagvd`, `cmd/acp-bootstrap`,
+  `cmd/acp-compute`, `cmd/acpctl`, `cmd/vgconsole`). The keys sealed to a
+  chip, the people a console lets in, the stop list, a sealed model that
+  another server sent and a person's passes on their computer were written in
+  place, or beside and renamed, and nothing had them on the disk first: a
+  power cut could leave the name with an empty file. One writer does it for
+  all of them, and flushes the file and its directory. The rule that no key
+  and no opened genome is written raw (`test/doctrine`, invariant 07) reads
+  the three daemons' own commands now as well as `internal/`.
 
 ### Fixed
 
@@ -2035,6 +2201,69 @@ given release can still open.
   `acpctl provision` says, once the key files are sealed, that the authority's
   keys have no other copy, and how to keep one (`--skip-seal`). A test runs
   `vg` itself and holds it to the first two. So it was in v0.15.0.
+- **Two servers may hand each other a model at one time** (`cmd/sagvd`, the
+  console's moves). Each held its door for the whole of its own move, and the
+  two waited for each other until the move's limit of six hours. No arrival
+  waits for a move now; a server hands over one model at a time, and says so
+  to whoever orders another. What a transfer left when the daemon was cut off
+  is removed at the next start, and a server whose configuration names no
+  `genome.bundle_dir` takes no model in, where it wrote it into its working
+  directory. A move whose end could not be put on the record was answered as
+  one that had failed, with the model and its key on the new server: it is
+  answered as done, and says what is not recorded. So it was in v0.15.0.
+- **A move may take the time it is given** (`cmd/vgconsole`, `cmd/sagvd`; ADR
+  0039, amended). The target let the source in for one hour, and the model's
+  key goes last: a model that was longer on its way arrived, and its key was
+  refused. The source is let in for seven hours now, as a move may take six,
+  and a new code gives it a new time where an older place of it still holds.
+  So it was in v0.15.0.
+- **A move goes on without its page** (`cmd/vgconsole`; ADR 0039, amended). A
+  page waited for the whole move in one request and asked nothing meanwhile,
+  and the application goes after twenty minutes in which no page has asked
+  anything: in a browser it left in the middle of a move that took longer, and
+  the move ended there (0.15.0). A page that was closed or loaded anew ended
+  it as well, and until it was over every button was shut, the emergency
+  stop's among them. The application carries the move out now, with the
+  restore check on the new server, and does not leave before it is over. A
+  page asks how it goes, one that is opened later goes on from there, and the
+  stop can be pressed at any time. How the move ended stays on the page until
+  the person closes the note, and a move that the application did not live to
+  see the end of is told as cut off when it is started again. A page whose
+  application has ended says so. A window that has a fleet and single servers
+  leads from each of its two pages to the other, and marks what waits for the
+  person there. When a move is over the application takes this one source off
+  the new server's list, and no longer every server on it.
+- **One damaged file keeps nobody from the other servers** (`cmd/vgconsole`).
+  A server's file in the application's directory that did not read, or did not
+  suit it, ended the application before it had opened a page. That server is
+  named on the page now and the others are there as ever; its pass, opened
+  again, brings it back. A copy of a server's file, left beside it under
+  another name, could take that server's place, with the address and the
+  people of another day, and is not read. `vgconsole check` says what it could
+  not open, and exits 1. So it was in v0.15.0.
+- **The page's line on the last restore check is of that check**
+  (`cmd/vgconsole`). It was put together from the last sixty-four records of
+  the server's journal, whatever jobs they were of. Where several ran at once
+  it could show the comparison of another job, and say that the check had
+  taken no time: so for 24 of the 72 checks in this repository's journals of
+  six parallel runs. It goes by the request and the session of the check
+  itself now, back to its first record, and what the journal does not say is
+  left out. So it was in v0.15.0.
+- **The window and a move tell a silent service from a false server**
+  (`cmd/vgconsole`, `cmd/sagvd`; ADR 0039, amended). Where the service of the
+  chip's maker did not answer, the page said that the server had not proved
+  itself and was not to be trusted, and a move was refused as to a server that
+  is not genuine. The page says that the server cannot be checked now, and the
+  source answers `target_unverified`. A refusal by the server is told as one,
+  and no longer as a server that does not answer. So it was in v0.15.0.
+- **A machine of the reserve is silent by the rounds it left unanswered**
+  (`internal/vault/failover`; ADR 0042, amended). A custodian that replaces
+  another counted the silence of the machine that comes in by the clock, over
+  a time in which nobody asked it: after a stop, a failover or a pause longer
+  than the policy's `lost_seconds` a machine that was there was gone past, and
+  the next one of the reserve was used up. Silent are three rounds in a row or
+  more now, the last of them more than that time after the first. So it was in
+  v0.15.0.
 
 ## [0.15.0] — 2026-11-29
 

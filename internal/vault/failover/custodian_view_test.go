@@ -85,7 +85,7 @@ func TestFleetView_AMachineOfTheCustodyAnswersAPerson(t *testing.T) {
 	must(t, err)
 
 	ask, at := personAsks(1), r.clock.Now()
-	v, err := SignFleetView(r.pol, &ring, StopSeen{List: rawList}, ask, at, two, signsWith(c))
+	v, err := SignFleetView(r.pol, &ring, StopSeen{List: rawList, NotRecorded: "the log is another act's"}, ask, at, two, signsWith(c))
 	must(t, err)
 	given, err := EncodeFleetView(v)
 	must(t, err)
@@ -173,6 +173,7 @@ func TestParseFleetView_Refusals(t *testing.T) {
 		"with no ring":                         {from(func(v *FleetView) { v.Ring = nil }), "tells of its ring"},
 		"with no stop list and no reason":      {from(func(v *FleetView) { v.Stop = StopSeen{} }), "tells of the stop list it holds"},
 		"with a stop list and a reason":        {from(func(v *FleetView) { v.Stop.List = []byte("{}") }), "tells of the stop list it holds"},
+		"with no stop list that is unrecorded": {from(func(v *FleetView) { v.Stop.NotRecorded = "the disk is full" }), "tells of the stop list it holds"},
 		"of a primary the fleet has not":       {ring(func(s *RingSeen) { s.Primary = 9 }), "names no such server"},
 		"counted at no time":                   {ring(func(s *RingSeen) { s.CountedAt = time.Time{} }), "says when it counted"},
 		"with a heartbeat heard at no time":    {ring(func(s *RingSeen) { s.Heartbeat = []byte("{}") }), "are told together"},

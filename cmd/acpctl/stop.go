@@ -93,7 +93,7 @@ func stopIssueCmd(args []string, stdout, stderr io.Writer) int {
 	suiteFlag := addSuiteFlag(fs)
 	kid := fs.String("kid", "", "Operator key ID the release host trusts (required)")
 	serial := fs.Uint64("serial", 0, "List serial; must be higher than any list issued before (required)")
-	all := fs.Bool("all", false, "Stop every cross-cloud key release")
+	all := fs.Bool("all", false, "Stop everything that goes by this list: key releases, gate jobs, moves of a model, a fleet")
 	reason := fs.String("reason", "", "Why; recorded with every refusal the list causes")
 	out := fs.String("out", "", "Where to write the signed list (required)")
 	fs.Var(&revoke, "revoke", "Revoke a destination measurement, as provider:hex (repeatable)")

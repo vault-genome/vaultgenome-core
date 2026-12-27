@@ -121,8 +121,9 @@ func TestReplacing_ALossAfterAReplacementThatNeverStood(t *testing.T) {
 	}
 }
 
-// A machine of the reserve that answers is not gone past, however long ago
-// the first round was: the time is counted from its last answer.
+// A machine of the reserve that answers is not gone past, however long it
+// kept silent before: the time is counted from the first round it left
+// without an answer since its last one.
 func TestReplacing_AMachineOfTheReserveThatAnswersIsNotGonePast(t *testing.T) {
 	t.Parallel()
 	x := newReplacingRig(t, 2)
@@ -139,25 +140,34 @@ func TestReplacing_AMachineOfTheReserveThatAnswersIsNotGonePast(t *testing.T) {
 	first, err := x.pol.Replacement(x.pol.Set(), 1, 1)
 	must(t, err)
 	in := x.wire(x.reserve[0], 1, nil)
-	x.round(two, first)
-	x.round(in, first)
-	// The policy's time passes since the first round, and the machine of the
-	// reserve, which took its round, answers in the round after it.
-	clock.Step(13 * time.Second)
-	x.round(two, first)
-	next, past, err := two.rs.Next(1, string(x.custodians[0].kid))
-	must(t, err)
-	if next.ID() != first.ID() || len(past) != 0 {
-		t.Fatalf("custodian two goes past a machine of the reserve that answered a moment ago: the next is %.12s, rank %d, past %+v", next.ID(), next.Rank, past)
+	next := func() (statement.Redealing, []Silence) {
+		t.Helper()
+		next, past, err := two.rs.Next(1, string(x.custodians[0].kid))
+		must(t, err)
+		return next, past
+	}
+	for range 3 {
+		// Two rounds without an answer, over the policy's time, and then the
+		// machine of the reserve answers.
+		delete(x.carrier, in.named.Endpoint)
+		x.round(two, first)
+		clock.Step(13 * time.Second)
+		x.round(two, first)
+		x.carrier[in.named.Endpoint] = in.rs
+		x.round(two, first)
+		x.round(in, first)
+		if next, past := next(); next.ID() != first.ID() || len(past) != 0 {
+			t.Fatalf("custodian two goes past a machine of the reserve that answered a moment ago: the next is %.12s, rank %d, past %+v", next.ID(), next.Rank, past)
+		}
 	}
 }
 
-// The first machine of the reserve does not answer: once it has kept silent
-// to the custodians that stay for longer than the policy's time to hold a
-// custodian lost, the next replacement is by the second machine of the
-// reserve, into the same place, and it comes to stand (A4-1 (a)). Before
-// that time the next is still the first: a machine of the reserve that is
-// slow is not gone past.
+// The first machine of the reserve does not answer: once it has left the
+// rounds of the custodians that stay without an answer for longer than the
+// policy's time to hold a custodian lost, the next replacement is by the
+// second machine of the reserve, into the same place, and it comes to stand
+// (A4-1 (a)). Before that time the next is still the first: a machine of the
+// reserve that is slow is not gone past.
 func TestReplacing_ASilentMachineOfTheReserveIsGonePast(t *testing.T) {
 	t.Parallel()
 	x := newReplacingRig(t, 2)
@@ -178,11 +188,18 @@ func TestReplacing_ASilentMachineOfTheReserveIsGonePast(t *testing.T) {
 	first, err := x.pol.Replacement(x.pol.Set(), 1, 1)
 	must(t, err)
 	lost := string(x.custodians[0].kid)
-	for _, m := range []*replacer{two, three} {
-		x.round(m, first)
+	rounds := func() {
+		t.Helper()
+		for _, m := range []*replacer{two, three} {
+			x.round(m, first)
+		}
 	}
+	rounds()
 	began := clock.Now()
-	clock.Step(12 * time.Second)
+	for range 4 {
+		clock.Step(3 * time.Second)
+		rounds()
+	}
 	for _, m := range []*replacer{two, three} {
 		next, past, err := m.rs.Next(1, lost)
 		must(t, err)
@@ -194,6 +211,7 @@ func TestReplacing_ASilentMachineOfTheReserveIsGonePast(t *testing.T) {
 	// The policy's time passes with no answer of it: the first is gone past,
 	// silent since the first round.
 	clock.Step(time.Second)
+	rounds()
 	second, err := x.pol.Replacement(x.pol.Set(), 1, 2)
 	must(t, err)
 	for _, m := range []*replacer{two, three} {
@@ -276,7 +294,10 @@ func TestReplacing_PastTheLastMachineOfTheReserveThereIsNone(t *testing.T) {
 	must(t, err)
 	x.round(two, first)
 	began := clock.Now()
-	clock.Step(13 * time.Second)
+	for range 2 {
+		clock.Step(7 * time.Second)
+		x.round(two, first)
+	}
 	_, past, err := two.rs.Next(1, string(x.custodians[0].kid))
 	if err == nil || !strings.Contains(err.Error(), "the machine at rank 1 of the reserve has kept silent") || !strings.Contains(err.Error(), "none at rank 2") {
 		t.Fatalf("the next replacement past the last machine of the reserve: %v", err)

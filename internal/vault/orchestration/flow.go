@@ -31,6 +31,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/incident"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/intake"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/session"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/trust"
 )
@@ -46,12 +47,17 @@ import (
 //	stage 1  Intake          REQUEST_RECEIVED           unstarted → request → trust
 //	stage 2  Admit           TRUST_EVALUATED            trust → session | release
 //	stage 3  IssueSession    SESSION_ISSUED             session → disclosure
-//	stage 4  Disclose        DISCLOSURE_AUTHORIZED ×n   (sequencer)
+//	stage 4  Disclose        DISCLOSURE_AUTHORIZED ×n   (sequencer; → release where the stop list denies the peer by now)
 //	stage 5  IssueManifest   MANIFEST_ISSUED            disclosure → external_compute
 //	stage 6  CandidateReceived CANDIDATE_RECEIVED       external_compute → return → validation
 //	stage 7  Validate        VALIDATION_*               validation → release
 //	stage 8  Decide          RELEASE_DECIDED            release → audit
 //	stage 9  Seal            (INCIDENT_*, SESSION_INVALIDATED on refusal)  audit → terminal
+//
+// The operator's stop list is asked at stage 2, and again before anything is
+// let go: at stage 4, and at stage 8 before a release. A list that has come to
+// deny the peer meanwhile is a second TRUST_EVALUATED and a
+// SESSION_INVALIDATED, and the flow ends in a refusal at trust.
 //
 // A Flow that fails between stages is Aborted: an incident on the record,
 // its session invalidated, the machine terminated. A log that cannot take
@@ -67,6 +73,11 @@ const CodeAuditUnavailable = "audit_unavailable"
 
 // CodeFlowEnded (Structural): a stage was asked of a flow that is over.
 const CodeFlowEnded = "orchestration.flow_ended"
+
+// CodeTrustWithdrawn (Authority): the operator's stop list has come to deny
+// the peer that was admitted, before anything was disclosed to it. The flow
+// has a refusal to decide on.
+const CodeTrustWithdrawn = "orchestration.trust_withdrawn"
 
 // AuthorityOptions wires an Authority.
 type AuthorityOptions struct {
@@ -97,6 +108,12 @@ type AuthorityOptions struct {
 	// is the operator's stop list trust consults (ADR 0010).
 	Profiles []string
 	StopList trust.StopListSource
+	// StopHold comes with StopList, and only with it: it keeps any other list
+	// from coming into force on this host until the function it gives is
+	// called. A flow holds the list it has asked until what it then lets go is
+	// on the record: on it nothing stands after a stop that was in force before
+	// it.
+	StopHold func() (done func())
 
 	// Zeroizer is what a Critical incident wipes. Required.
 	Zeroizer incident.Zeroizer
@@ -125,6 +142,7 @@ type Authority struct {
 
 	intake     *intake.Intake
 	trust      *trust.Admission
+	stopHold   func() (done func())
 	sessions   *session.Issuer
 	validation *valservice.ValidationService
 	incidents  *incident.Service
@@ -134,8 +152,9 @@ type Authority struct {
 	flows   map[ids.SessionID]*Flow // live flows by session, for the incident invalidator
 }
 
-// NewAuthority wires the stage drivers. Every option but Intake, StopList
-// and IDNonce is required.
+// NewAuthority wires the stage drivers. Every option but Intake, StopList,
+// StopHold and IDNonce is required; and a stop list comes with its hold, or
+// not at all.
 func NewAuthority(opts AuthorityOptions) (*Authority, error) {
 	switch {
 	case opts.Clock == nil:
@@ -160,6 +179,8 @@ func NewAuthority(opts AuthorityOptions) (*Authority, error) {
 		return nil, missing("policy_version")
 	case opts.Zeroizer == nil:
 		return nil, missing("zeroizer")
+	case (opts.StopList == nil) != (opts.StopHold == nil):
+		return nil, missing("a stop list with its hold, or neither,")
 	}
 	nonce := opts.IDNonce
 	if nonce == "" {
@@ -173,7 +194,10 @@ func NewAuthority(opts AuthorityOptions) (*Authority, error) {
 		clock: opts.Clock, signer: opts.Signer, sealer: opts.Sealer, resolver: opts.Resolver,
 		authorityKID: opts.AuthorityKeyID, recipientKID: opts.RecipientKeyID,
 		chain: opts.Audit, auditSigner: opts.AuditSigner, auditKID: opts.AuditKeyID,
-		policy: opts.PolicyVersion, nonce: nonce, flows: map[ids.SessionID]*Flow{},
+		policy: opts.PolicyVersion, nonce: nonce, flows: map[ids.SessionID]*Flow{}, stopHold: opts.StopHold,
+	}
+	if a.stopHold == nil {
+		a.stopHold = func() (done func()) { return func() {} }
 	}
 	var err error
 	if a.intake, err = intake.New(opts.Clock, opts.Intake); err != nil {
@@ -304,7 +328,8 @@ type trustEvaluatedPayload struct {
 	PeerDetail *tee.AttestationDetail `json:"peer_detail,omitempty"`
 	RemoteAddr string                 `json:"remote_addr,omitempty"`
 	EvidenceAt *time.Time             `json:"evidence_at,omitempty"`
-	StopSerial uint64                 `json:"stop_serial,omitempty"`
+	// Under is the operator's stop list that was asked.
+	revocation.Under
 }
 
 type sessionIssuedPayload struct {
@@ -346,6 +371,9 @@ type releaseDecidedPayload struct {
 	ValidationResultID ids.ValidationResultID `json:"validation_result_id,omitempty"`
 	OverallVerdict     string                 `json:"overall_verdict,omitempty"`
 	AttestationID      ids.AttestationID      `json:"attestation_id,omitempty"`
+	// Under is the operator's stop list that let the answer be released, or
+	// denied it. A refusal by validation does not ask the list.
+	revocation.Under
 }
 
 type sessionInvalidatedPayload struct {
@@ -373,7 +401,8 @@ type Flow struct {
 
 	mu          sync.Mutex
 	request     recovery_request.RecoveryRequest
-	trust       *trust.Decision
+	peer        trust.Peer
+	trust       *trust.Decision // the one that stands (stillTrusted)
 	session     *session_object.SessionObject
 	disclosures []disclosure_message.DisclosureMessage
 	disclosureE []ids.AuditEventID
@@ -466,20 +495,13 @@ func (f *Flow) Admit(peer trust.Peer, ttl time.Duration) (trust.Decision, error)
 	if err := f.mustBe(StateTrust); err != nil {
 		return trust.Decision{}, err
 	}
+	defer f.a.stopHold()()
 	d, err := f.a.trust.Evaluate(f.request, peer, ttl)
 	if err != nil {
 		return trust.Decision{}, err
 	}
-	p := trustEvaluatedPayload{
-		Schema: AuditPayloadSchema, Outcome: string(d.Result.Outcome), Reason: d.Reason, Detail: d.Detail,
-		AttestationID: d.Result.AttestationID, TTLSeconds: d.Result.TTL.Seconds(), PeerProvider: string(d.PeerProvider),
-		PeerMeasurementHex: d.PeerMeasurementHex, PeerDetail: d.PeerDetail, RemoteAddr: peer.RemoteAddr, StopSerial: d.StopSerial,
-	}
-	if !peer.EvidenceAt.IsZero() {
-		at := peer.EvidenceAt.UTC()
-		p.EvidenceAt = &at
-	}
-	if _, err := f.a.emit(audit_event.KindTrustEvaluated, p, f.request.RequestID, "", ""); err != nil {
+	f.peer = peer
+	if err := f.evaluated(d); err != nil {
 		return trust.Decision{}, err
 	}
 	trigger := TriggerAttestationAllow
@@ -491,6 +513,68 @@ func (f *Flow) Admit(peer trust.Peer, ttl time.Duration) (trust.Decision, error)
 	}
 	f.trust = &d
 	return d, nil
+}
+
+// evaluated puts a decision on trust on the record. Called under f.mu.
+func (f *Flow) evaluated(d trust.Decision) error {
+	p := trustEvaluatedPayload{
+		Schema: AuditPayloadSchema, Outcome: string(d.Result.Outcome), Reason: d.Reason, Detail: d.Detail,
+		AttestationID: d.Result.AttestationID, TTLSeconds: d.Result.TTL.Seconds(), PeerProvider: string(d.PeerProvider),
+		PeerMeasurementHex: d.PeerMeasurementHex, PeerDetail: d.PeerDetail, RemoteAddr: f.peer.RemoteAddr, Under: d.Under,
+	}
+	if !f.peer.EvidenceAt.IsZero() {
+		at := f.peer.EvidenceAt.UTC()
+		p.EvidenceAt = &at
+	}
+	sessID, manID := f.issued()
+	_, err := f.a.emit(audit_event.KindTrustEvaluated, p, f.request.RequestID, sessID, manID)
+	return err
+}
+
+// issued names the flow's session and manifest, as far as it has them. Called
+// under f.mu.
+func (f *Flow) issued() (sessID ids.SessionID, manID ids.ManifestID) {
+	if f.session != nil {
+		sessID = f.session.SessionID
+	}
+	if f.manifest != nil {
+		manID = f.manifest.ManifestID
+	}
+	return sessID, manID
+}
+
+// reconsider asks the operator's stop list again before the flow lets
+// anything go, the model's side to a worker or an answer to whoever asked for
+// it: the peer may have been admitted long before. Where the list denies it
+// now, the admission is over: the denial is on the record, the session is
+// invalidated, and f.trust is a refusal to decide on. Called under f.mu and
+// under the hold on the list.
+func (f *Flow) reconsider() error {
+	d, err := f.a.trust.Reconsider(*f.trust, f.peer)
+	if err != nil {
+		return err
+	}
+	if !d.Allowed {
+		if err := f.evaluated(d); err != nil {
+			return err
+		}
+		if err := f.a.invalidateSession(f.session.SessionID, d.Reason); err != nil {
+			return err
+		}
+	}
+	f.trust = &d
+	return nil
+}
+
+// Trust is the decision on trust that stands: the flow's admission, or the
+// denial that ended it.
+func (f *Flow) Trust() trust.Decision {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.trust == nil {
+		return trust.Decision{}
+	}
+	return *f.trust
 }
 
 // IssueSession is stage 3: a signed SessionObject bound to the request
@@ -533,7 +617,9 @@ type Component struct {
 // under the session, signed, and on the record (DISCLOSURE_AUTHORIZED
 // before each message is surfaced), through the staged sequencer. The
 // messages are returned in order; the machine stays at disclosure until
-// the manifest is issued.
+// the manifest is issued. The operator's stop list is asked again first:
+// where it denies the peer now nothing is disclosed, the machine moves to
+// release, for a refusal, and the error is CodeTrustWithdrawn.
 func (f *Flow) Disclose(components []Component) ([]disclosure_message.DisclosureMessage, error) {
 	// The caller's plaintext is wiped on every exit: when the sequencer ran
 	// it has wiped it already, and when a refusal came first (a session that
@@ -550,6 +636,16 @@ func (f *Flow) Disclose(components []Component) ([]disclosure_message.Disclosure
 	}
 	if f.disclosures != nil {
 		return nil, shared_errors.Structural(CodeIllegalTransition, "orchestration: the flow already disclosed", nil)
+	}
+	defer f.a.stopHold()()
+	if err := f.reconsider(); err != nil {
+		return nil, err
+	}
+	if !f.trust.Allowed {
+		if _, err := f.machine.Advance(TriggerAttestationDeny, f.a.clock.Now()); err != nil {
+			return nil, err
+		}
+		return nil, shared_errors.Authority(CodeTrustWithdrawn, "orchestration: nothing is disclosed: "+f.trust.Detail, nil)
 	}
 	issuer, err := disclosure.NewStagedIssuer(f.a.clock, f.a.signer, f.a.sealer, f.a.resolver,
 		f.a.authorityKID, f.a.recipientKID, *f.session, f.a.policy, disclosure.StagedOptions{IDPrefix: "disc-"})
@@ -722,8 +818,9 @@ func (f *Flow) Validate(p ValidateParams) (validation_result.ValidationResult, e
 
 // Decide is stage 8: the RELEASE_DECIDED event first, then the signed
 // ReleaseDecision citing it — release on a passing validation, refusal
-// on a failing one, refusal citing the attestation when trust denied.
-// The machine moves to audit.
+// on a failing one, refusal citing the attestation when trust denied: at the
+// admission, before the disclosure, or now, since the operator's stop list is
+// asked again before an answer is released. The machine moves to audit.
 func (f *Flow) Decide() (release_decision.ReleaseDecision, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -740,16 +837,20 @@ func (f *Flow) Decide() (release_decision.ReleaseDecision, error) {
 		SigningKeyID:  f.a.authorityKID,
 	}
 	p := releaseDecidedPayload{Schema: AuditPayloadSchema, DecisionID: d.DecisionID}
-	var sessID ids.SessionID
-	var manID ids.ManifestID
+	defer f.a.stopHold()()
+	if f.validation != nil && f.validation.OverallVerdict == validation_result.VerdictPass {
+		if err := f.reconsider(); err != nil {
+			return release_decision.ReleaseDecision{}, err
+		}
+		p.Under = f.trust.Under
+	}
 	switch {
 	case f.trust != nil && !f.trust.Allowed:
 		d.Reason, d.Release, d.AttestationID = release_decision.ReasonTrustDenied, false, f.trust.Result.AttestationID
-		p.AttestationID = d.AttestationID
+		p.AttestationID, p.Under = d.AttestationID, f.trust.Under
 	case f.validation != nil:
 		d.SessionID, d.ManifestID, d.ValidationResultID = f.validation.SessionID, f.validation.ManifestID, f.validation.ValidationResultID
 		d.AttestationID = f.trust.Result.AttestationID
-		sessID, manID = d.SessionID, d.ManifestID
 		p.ValidationResultID, p.OverallVerdict, p.AttestationID = d.ValidationResultID, string(f.validation.OverallVerdict), d.AttestationID
 		switch f.validation.OverallVerdict {
 		case validation_result.VerdictPass:
@@ -763,6 +864,7 @@ func (f *Flow) Decide() (release_decision.ReleaseDecision, error) {
 		return release_decision.ReleaseDecision{}, shared_errors.Structural(CodeIllegalTransition, "orchestration: nothing to decide on", nil)
 	}
 	p.Release, p.Reason = d.Release, string(d.Reason)
+	sessID, manID := f.issued()
 	evt, err := f.a.emit(audit_event.KindReleaseDecided, p, f.request.RequestID, sessID, manID)
 	if err != nil {
 		return release_decision.ReleaseDecision{}, err
@@ -783,9 +885,11 @@ func (f *Flow) Decide() (release_decision.ReleaseDecision, error) {
 }
 
 // Seal is stage 9: the audit chain's tip after the decision is the
-// flow's seal. A refusal after validation is the R-15 validation-hard-fail
+// flow's seal. A refusal by validation is the R-15 validation-hard-fail
 // incident: INCIDENT_DETECTED, the session invalidated (on the record),
-// INCIDENT_TERMINATED. The machine reaches its terminal state.
+// INCIDENT_TERMINATED. A stop of the operator's is no incident: its denial is
+// on the record, and the session invalidated with it. The machine reaches its
+// terminal state.
 func (f *Flow) Seal() (State, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -796,7 +900,7 @@ func (f *Flow) Seal() (State, error) {
 		f.finish()
 		return f.machine.Advance(TriggerAuditSealedRelease, f.a.clock.Now())
 	}
-	if f.session != nil && f.validation != nil {
+	if f.decision.Reason != release_decision.ReasonTrustDenied {
 		code := string(f.decision.Reason)
 		if fd := firstFinding(f.validation); fd != nil {
 			code = fd.Code
@@ -840,14 +944,7 @@ func (f *Flow) Abort(stage string, err error) error {
 		return nil
 	}
 	rec := AbortRecord{Stage: stage, Category: shared_errors.CategoryOf(err).String(), Code: shared_errors.CodeOf(err), Reason: err.Error()}
-	var sessID ids.SessionID
-	var manID ids.ManifestID
-	if f.session != nil {
-		sessID = f.session.SessionID
-	}
-	if f.manifest != nil {
-		manID = f.manifest.ManifestID
-	}
+	sessID, manID := f.issued()
 	var auditErr error
 	switch shared_errors.CategoryOf(err) {
 	case shared_errors.CategoryIntegrity, shared_errors.CategoryIncident:

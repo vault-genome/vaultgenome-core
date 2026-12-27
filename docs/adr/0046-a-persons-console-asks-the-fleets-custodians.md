@@ -121,7 +121,9 @@ machine of the custody, the reserve too, and to one that does not answer
 as soon as it does. The words of the custodians carry it to the primary
 (ADR 0045). A stop has arrived when fewer custodians lack it than give a
 key back: without one that holds it they can move nothing. A lift has
-arrived when as many as give a key back hold it.
+arrived when as many as give a key back hold it. A custodian holds a list
+once its log has it: one that goes by a stop and could not record it yet
+says so, and is asked and shown as that (*Not recorded yet*).
 
 - Pressing it needs nobody's answer. A list replaces the one before it as
   a whole, so it carries on what that one revokes and removes.
@@ -137,10 +139,30 @@ arrived when as many as give a key back hold it.
   Where the primary says it stands under a number above the stop's, the
   stop is signed again over that number. One more than 16 past the newest
   list the custodians told of is not believed.
+- A machine that says it can read no list gives nothing out. The operator's
+  open window brings it the newest one again, which the machine takes where
+  its log has that list whole.
 
-On a custodian a stop is in force first and on the record after: one whose
-record could not be written yet is kept beside, and recorded as soon as it
-can be. A lift is on the record first.
+A custodian takes a list from the operator's console and from nobody else's:
+an owner who was let in there watches, and keeps the people. On a custodian a
+stop is in force first and on the record after: one whose record could not be
+written yet is kept beside, and recorded as soon as it can be. The answer to it
+says so, and so does what the custodian signs of itself from then on, until the
+record has it (`not_recorded`, with the reason). What is kept
+beside is the signed list and nothing else, and it is held to the operator's
+key when it is read back: whoever writes to that file puts nothing on the
+record that the operator did not sign. A stop that the disk took in neither
+place is answered as not kept (`stop_not_kept`): it is in force while the
+custodian runs, which goes on trying for both, and after that by its file alone,
+where the disk took that. A custodian that starts, or looks again, and finds a stop
+in force that nothing but its file has, puts it on the record as found there
+(`found_in_place`), before the console answers anybody: whoever puts the file before
+it back undoes it no more. A lift is on the record first.
+
+Whoever is on the list waits at a custodian's door for nobody. A pass that was
+being made waited there for the log, and kept everybody else out meanwhile: the
+operator's stop came into force only after the passes that had been asked for
+before it.
 
 ### 7. The program and its window
 

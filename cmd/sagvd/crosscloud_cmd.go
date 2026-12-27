@@ -176,7 +176,7 @@ func runCrossCloudRestoreCmd(args []string) error {
 	out := buildCoordinationOutput(res, coordErr, xcc.AuditChain.Len())
 	out.CryptoProfile = string(suites.Profile())
 	out.AuditTip = hex.EncodeToString(xcc.AuditChain.Tip())
-	out.StopSerial = xcc.StopSerial
+	out.StopSerial = xcc.stop.goesBy().Serial
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(out); err != nil {
