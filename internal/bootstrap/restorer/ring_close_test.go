@@ -128,25 +128,85 @@ func TestRestorer_KeepsTheEndOfTheDecisionBesideTheRestore(t *testing.T) {
 
 // A key of a ring's turn whose end of decision is not known, or cannot be
 // kept beside its restore, is not restored: nothing would destroy what it
-// gave if its move did not go on.
-func TestRestorer_DoesNotRestoreAKeyWhoseEndCannotBeKept(t *testing.T) {
+// gave if its move did not go on. Its custodians do not wait for that end: the
+// TEE signs at once that the restore failed, and the turn goes to another server.
+func TestRestorer_AKeyWhoseEndCannotBeKeptFailsAtOnce(t *testing.T) {
 	f := newFixture(t)
-	f.r = f.goingOn(exactDoor(t), nil)
-	notKnown, _ := f.deliverInRing(3, time.Time{})
-	_, kept, err := Ends(f.restores, notKnown)
-	require.NoError(t, err)
-	require.False(t, kept)
-	for _, rec := range f.r.Records() {
-		require.NotEqual(t, notKnown, rec.KeyID, "a key whose end is not known is queued")
+	clock := shared_time.NewFakeClock(time.Now().UTC().Truncate(time.Second))
+	let := f.lettingGo(clock, nil)
+	fails := func(kid string, until time.Time, why string) {
+		t.Helper()
+		*let = nil
+		f.r.work(context.Background())
+		require.Equal(t, StateFailed, f.record(kid).State)
+		said := f.saidFailed(kid)
+		require.Contains(t, said, "the end of the decision of key "+kid+" is not kept beside its restore: ")
+		require.Contains(t, said, why)
+		require.NotContains(t, said, f.restores)
+		require.Equal(t, []letGo{{ids.KeyID(kid), until}}, *let)
+		require.Contains(t, f.logs.String(), `msg="genome restore failed" key_id=`+kid)
+		require.NoDirExists(t, filepath.Join(f.restores, kid))
 	}
+	notKnown, _ := f.deliverInRing(3, time.Time{})
+	require.NoError(t, os.Remove(filepath.Join(f.bundles, notKnown+".genome"))) // nor does it wait for a bundle first
+	fails(notKnown, time.Time{}, "")
 	if os.Geteuid() == 0 {
 		t.Skip("root writes in a directory regardless of its mode")
 	}
-	require.NoError(t, os.Chmod(f.restores, 0o500))
-	kid, _ := f.deliverInRing(3, time.Now().Add(time.Hour))
-	require.NoError(t, os.Chmod(f.restores, 0o700))
-	for _, rec := range f.r.Records() {
-		require.NotEqual(t, kid, rec.KeyID, "a key whose end could not be kept is queued")
+	shut := func(meanwhile func()) {
+		t.Helper()
+		require.NoError(t, os.Chmod(f.restores, 0o500))
+		defer func() { require.NoError(t, os.Chmod(f.restores, 0o700)) }()
+		meanwhile()
+	}
+	until := clock.Now().Add(15 * time.Minute)
+	var kid string
+	var dek []byte
+	shut(func() {
+		kid, dek = f.deliverInRing(3, until)
+		fails(kid, until, "permission denied")
+	})
+	left, err := os.ReadDir(f.restores)
+	require.NoError(t, err)
+	require.Empty(t, left)
+
+	// Delivered again, it is restored; and what comes while that stands, and
+	// cannot have its end kept once that is closed, fails then.
+	f.keys.EraseSealing(ids.KeyID(kid)) // the receiver's, when it is let go of
+	f.redeliver(kid, dek, 3, until)
+	f.r.work(context.Background())
+	require.Equal(t, StateRestored, f.record(kid).State, f.record(kid).Error)
+	later := until.Add(time.Minute)
+	f.redeliver(kid, dek, 3, later)
+	require.NoError(t, CloseRing(f.restores, kid, clock.Now(), "the move did not go on"))
+	shut(func() {
+		f.r.forget(kid)
+		fails(kid, later, "permission denied")
+	})
+}
+
+// An end that does not read is told of when a server starts: of a restore that it
+// did not go on from, or cannot tell. Nobody asks for the end of another.
+func TestNew_AnEndThatDoesNotRead(t *testing.T) {
+	f := newFixture(t)
+	f.r = f.goingOn(exactDoor(t), nil)
+	kid, _ := f.deliverInRing(2, time.Now().Add(time.Hour))
+	f.r.work(context.Background())
+	require.Equal(t, StateRestored, f.record(kid).State, f.record(kid).Error)
+	require.NoError(t, os.WriteFile(filepath.Join(f.restores, kid+endsSuffix), []byte("no end"), 0o600))
+	for name, tc := range map[string]struct {
+		wentOn func() (bool, error)
+		told   bool
+	}{
+		"it went on":      {func() (bool, error) { return true, nil }, false},
+		"it did not":      {func() (bool, error) { return false, nil }, true},
+		"it cannot tell":  {func() (bool, error) { return true, errors.New("the outbox does not read") }, true},
+		"it does not say": {nil, true},
+	} {
+		f.logs.Reset()
+		f.r = f.serverOf(shared_time.NewSystemClock(), tc.wentOn, nil)
+		require.Equal(t, tc.told, strings.Contains(f.logs.String(), `level=ERROR msg="the end of the decisions a restore here came under does not read" key_id=`+kid), name)
+		require.Equal(t, StateRestored, f.record(kid).State, name)
 	}
 }
 
@@ -154,7 +214,7 @@ func TestRestorer_DoesNotRestoreAKeyWhoseEndCannotBeKept(t *testing.T) {
 // goes, why is kept beside it with the end of its decision, and its
 // receipt under a closed name — no hand goes on from it, and it is none of
 // the ring's restores any more; its turn still counts as one a key was
-// assembled in. The restorer that held it, let go of it (Forget), serves
+// assembled in. The restorer that held it, let go of it (forget), serves
 // it no more and restores the key anew when it is delivered again.
 // Closing what is closed in part — the tree gone, the receipt still
 // there — does the rest.
@@ -206,7 +266,7 @@ func TestCloseRing_ClosesARestoreWhoseMoveDidNotGoOn(t *testing.T) {
 	// again is restored anew.
 	_, _, held := f.r.Receipt(kid)
 	require.True(t, held)
-	f.r.Forget(kid)
+	f.r.forget(kid)
 	_, _, held = f.r.Receipt(kid)
 	require.False(t, held)
 	for _, rec := range f.r.Records() {
@@ -415,8 +475,7 @@ func TestRestorer_AKeyAssembledAgainIsRestoredAnewOnceTheEarlierRestoreIsClosed(
 	require.Equal(t, http.StatusNotFound, status, "nobody is told of it")
 
 	<-f.r.wake // the delivery's
-	require.NoError(t, CloseRing(f.restores, kid, clock.Now(), "the move did not go on"))
-	f.r.Forget(kid)
+	f.closes(kid, clock.Now(), "the move did not go on", false)
 	ends, kept, err = Ends(f.restores, kid)
 	require.NoError(t, err)
 	require.True(t, kept && ends.Equal(second), "the end of the newer decisions: %s", ends)
@@ -443,8 +502,7 @@ func TestRestorer_AKeyAssembledAgainIsRestoredAnewOnceTheEarlierRestoreIsClosed(
 	clock.Step(15 * time.Minute)
 	f.redeliver(kid, dek, 2, clock.Now().Add(time.Second))
 	clock.Step(time.Second)
-	require.NoError(t, CloseRing(f.restores, kid, clock.Now(), "the move did not go on"))
-	f.r.Forget(kid)
+	f.closes(kid, clock.Now(), "the move did not go on", false)
 	require.Empty(t, f.r.Records())
 }
 
@@ -482,8 +540,7 @@ func TestRestorer_AKeyAssembledAgainWhileItsEarlierRestoreRuns(t *testing.T) {
 				require.Equal(t, http.StatusConflict, status, "the key is on its way again")
 				require.Nil(t, said.Failure)
 			} else {
-				require.NoError(t, CloseRing(f.restores, kid, clock.Now(), "the move did not go on"))
-				f.r.Forget(kid)
+				f.closes(kid, clock.Now(), "the move did not go on", false)
 			}
 			require.Equal(t, StateWaiting, f.record(kid).State)
 			ends, kept, err := Ends(f.restores, kid)

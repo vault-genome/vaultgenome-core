@@ -151,8 +151,9 @@ type Custody struct {
 	//
 	// LastTurn, with Ring, is the latest turn of the ring of the policy's
 	// serial a key was assembled here in before this daemon was started, as
-	// its own records keep it; false when they keep none. A turn of another
-	// serial's ring is none of it. Nil: nothing is kept across a start.
+	// its own records keep it; false when they keep none. A turn whose
+	// records do not read may be one. A turn of another serial's ring is none
+	// of it. Nil: nothing is kept across a start.
 	Ring     bool
 	LastTurn func() (turn uint64, known bool)
 	// Statement, with Ring, is what this server says of itself with when

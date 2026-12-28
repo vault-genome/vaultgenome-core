@@ -170,10 +170,14 @@ type Server struct {
 	cfg Config
 	mu  sync.Mutex
 	at  *taking
-	// last is the latest turn a key was restored here in, by the receipts
-	// of the turns before this run; known says there is one.
-	last  uint64
-	known bool
+	// last is the latest turn a key was restored here in, by the receipts as
+	// they were last read (readLast); known says there is one. unread is that
+	// this turn does not read, and was taken for one; passed is what the log was
+	// told of it. Run's loop alone reads those two and writes them.
+	last   uint64
+	known  bool
+	unread bool
+	passed trouble.Said
 	// tried is the hand of the latest turn this run of the server tried one
 	// of; nil before the first. held is one more than the turn whose hand
 	// was last held back, that being said once (tend).
@@ -199,7 +203,12 @@ type taking struct {
 }
 
 // New is a fleet server's receiving side, taking the move of the turn its
-// view shows now.
+// view shows now. The view of a server that just started shows the turn the
+// policy takes the ring up in, until it has looked. Where a later one was taken
+// here that turn is over, and what was kept here of it keeps no server from
+// starting: where it cannot be taken up, the server takes the move of none until
+// its view shows another, or that one can (Look). Nor does another turn that is
+// over, and does not read (readLast). Where the latest does not, no server starts.
 func New(cfg Config) (*Server, error) {
 	if err := cfg.check(); err != nil {
 		return nil, err
@@ -207,15 +216,42 @@ func New(cfg Config) (*Server, error) {
 	if err := os.MkdirAll(cfg.RestoreRoot, 0o700); err != nil {
 		return nil, fmt.Errorf("fleet: %w", err)
 	}
+	if cfg.Hand != nil {
+		if err := cfg.Hand.takesAModel(); err != nil {
+			return nil, err
+		}
+	}
 	s := &Server{cfg: cfg, unkept: map[string]bool{}}
-	if err := s.readLast(); err != nil {
+	turns, err := s.turns()
+	if err != nil {
 		return nil, err
+	}
+	if err := s.readLast(turns); err != nil {
+		if s.last == turns[0] {
+			return nil, err
+		}
+		s.says(&s.passed, turnUnread, err)
 	}
 	turn, primary := cfg.View()
 	if err := s.take(turn, primary); err != nil {
-		return nil, err
+		var kept *restorer.KeptError
+		if over := len(turns) > 0 && turns[0] > turn; !over || !errors.As(err, &kept) {
+			return nil, err
+		}
+		s.at = takesNone(turn, primary)
 	}
 	return s, nil
+}
+
+// takesNone is what a server takes that can take the move of no turn yet: it
+// answers so to whatever is asked.
+func takesNone(turn uint64, primary uint32) *taking {
+	t := &taking{turn: turn, primary: primary, stop: func() {}, stopped: make(chan struct{})}
+	close(t.stopped)
+	t.routes = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "this server takes the move of no turn yet", http.StatusServiceUnavailable)
+	})
+	return t
 }
 
 // turnDir is where the restores of turn t's move go.
@@ -249,26 +285,36 @@ func (s *Server) turns() ([]uint64, error) {
 	return turns, nil
 }
 
+// turnUnread is what the log is told of a turn that readLast passed over.
+const turnUnread = "a turn that is over does not read here: it is taken for one that a key was assembled here in"
+
 // readLast reads the latest turn of the ring a key was restored here in, from
-// the receipts in the turns' directories.
-func (s *Server) readLast() error {
-	turns, err := s.turns()
-	if err != nil {
-		return err
-	}
+// the receipts in the directories of these turns, the latest first. One that does
+// not read is taken for a turn that a key was assembled here in, so that no share
+// of a turn before it is taken, and is the error. It is read again until it does
+// (Look): it may be of another ring, which went further than this one has yet.
+func (s *Server) readLast(turns []uint64) error {
+	var (
+		last  uint64
+		known bool
+		err   error
+	)
 	for _, turn := range turns {
-		if s.last, s.known, err = restorer.LastRingTurn(s.cfg.ofTheRing, s.turnDir(turn)); err != nil {
-			return fmt.Errorf("fleet: %w", err)
+		if last, known, err = restorer.LastRingTurn(s.cfg.ofTheRing, s.turnDir(turn)); err != nil {
+			last, known, err = turn, true, fmt.Errorf("fleet: %w", err)
 		}
-		if s.known {
+		if known {
 			break
 		}
 	}
-	return nil
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.last, s.known, s.unread = last, known, err != nil
+	return err
 }
 
 // lastTurn is crosscloud.Custody.LastTurn: the latest turn a key was
-// assembled here in before this run, by its receipts.
+// assembled here in, by the receipts here as they were last read (readLast).
 func (s *Server) lastTurn() (uint64, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -276,12 +322,24 @@ func (s *Server) lastTurn() (uint64, bool) {
 }
 
 // take makes the receiving of a turn's move, from the copy of that turn's
-// primary's chain, and puts it in place of the one before.
+// primary's chain, and puts it in place of the one before. Two primaries' moves
+// of one turn go into one directory. What restores there now ends first, for
+// whoever takes a directory up removes what a restore left there that did not end.
 func (s *Server) take(turn uint64, primary uint32) error {
 	c := s.cfg
 	from, ok := c.SentinelOf(primary)
 	if !ok {
 		return fmt.Errorf("fleet: the view names fleet server %d the primary of turn %d, and the fleet has no sentinel of that server", primary, turn)
+	}
+	s.mu.Lock()
+	before := s.at
+	s.mu.Unlock()
+	if before != nil && before.turn == turn {
+		before.stop()
+		<-before.stopped
+		s.mu.Lock()
+		s.at = takesNone(turn, primary)
+		s.mu.Unlock()
 	}
 	t := &taking{turn: turn, primary: primary, dir: s.turnDir(turn)}
 	var receiver *crosscloud.Receiver
@@ -353,7 +411,6 @@ func (s *Server) take(turn uint64, primary uint32) error {
 	go func() { rest.Run(ctx); close(t.stopped) }()
 
 	s.mu.Lock()
-	before := s.at
 	s.at = t
 	s.mu.Unlock()
 	if before != nil {
@@ -409,14 +466,16 @@ func (s *Server) Taking() (turn uint64, primary uint32) {
 	return s.at.turn, s.at.primary
 }
 
-// Receiver is the receiver of the turn this server takes the move of now.
+// Receiver is the receiver of the turn this server takes the move of now; nil
+// where it takes none yet (New).
 func (s *Server) Receiver() *crosscloud.Receiver {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.at.receiver
 }
 
-// Restorer is the restorer of the turn this server takes the move of now.
+// Restorer is the restorer of the turn this server takes the move of now; nil
+// where it takes none yet (New).
 func (s *Server) Restorer() *restorer.Restorer {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -433,10 +492,19 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // Look looks at the view once, and takes the move of the turn it shows
-// when that is another turn, or another primary, than the one it takes.
+// when that is another turn, or another primary, than the one it takes. Before
+// that it reads again a turn that did not when the server was started: which
+// shares are taken rests on it.
 func (s *Server) Look() error {
+	if s.unread {
+		turns, err := s.turns()
+		if err == nil {
+			err = s.readLast(turns)
+		}
+		s.says(&s.passed, turnUnread, err)
+	}
 	turn, primary := s.cfg.View()
-	if at, from := s.Taking(); at == turn && from == primary {
+	if at, from := s.Taking(); at == turn && from == primary && s.Receiver() != nil {
 		return nil
 	}
 	return s.take(turn, primary)
@@ -458,7 +526,7 @@ func (s *Server) Close() {
 // nothing before it (closeNotGoneOn), and, with a hand, running the hand of
 // the turn this server is in (tend) —, and then stops both (Close).
 func (s *Server) Run(ctx context.Context) {
-	var taken, closed, tended trouble.Said
+	var taken, closed, aside, tended trouble.Said
 	tick := time.NewTicker(s.cfg.Every)
 	defer tick.Stop()
 	s.cfg.Logger.Info("this fleet server takes the move of the turn its view of the ring shows", slog.Duration("looks_every", s.cfg.Every))
@@ -471,26 +539,33 @@ func (s *Server) Run(ctx context.Context) {
 			s.says(&taken, "the move of the turn the view shows cannot be taken", s.Look())
 			// Before the hand runs: a restore whose move did not go on here by
 			// the end of its decision is no turn to run.
-			if s.says(&closed, "what a restore gave here whose move did not go on cannot be destroyed", s.closeNotGoneOn()) {
-				s.cfg.Logger.Info("nothing is left here any more of a restore whose move did not go on")
-			}
+			s.says(&closed, "what a restore gave here whose move did not go on cannot be destroyed", s.closeNotGoneOn())
 			if s.cfg.Hand == nil {
 				continue
 			}
-			s.says(&tended, "the ring's hand cannot run the turn this server is in", s.tend())
+			gone, err := s.cfg.Hand.clearAside()
+			for _, was := range gone {
+				s.cfg.Logger.Info("a model that was here before a move is removed", slog.String("dir", was))
+			}
+			s.says(&aside, "a model that was here before a move cannot be removed: it stays beside the model's directory", err)
+			err = s.tend()
+			if errors.Is(err, errNotMade) {
+				s.cfg.Logger.Error("the ring's hand cannot run the turn this server is in", slog.String("err", err.Error()))
+				err = nil // that is not tried again, and stands in the way of nothing
+			}
+			s.says(&tended, "which turn the ring's hand is to run cannot be read here: what runs goes on, and nothing else starts", err)
 		}
 	}
 }
 
 // says tells the log what a look came to nothing for: once for as long as the
-// reason stays the same, for the server looks again every Every (trouble.Said).
-// It reports whether one that went well ends what the log was told of.
-func (s *Server) says(said *trouble.Said, what string, err error) (over bool) {
-	if err == nil {
-		return said.Over()
-	}
-	if said.New(err.Error(), s.cfg.Clock.Now()) {
+// reason stays the same, for the server looks again every Every (trouble.Said);
+// and, once, that it is over.
+func (s *Server) says(said *trouble.Said, what string, err error) {
+	switch {
+	case err == nil && said.Over():
+		s.cfg.Logger.Info("this is over", slog.String("what", what))
+	case err != nil && said.New(err.Error(), s.cfg.Clock.Now()):
 		s.cfg.Logger.Error(what, slog.String("err", err.Error()))
 	}
-	return false
 }

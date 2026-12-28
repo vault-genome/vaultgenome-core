@@ -285,6 +285,26 @@ func TestNewDaemon_AFleetServer(t *testing.T) {
 	}
 }
 
+// A server of a fleet verifies the reports of every other. One that has nothing
+// to do that with for a server of another kind says so when it starts, and not
+// when the ring goes there.
+func TestNewDaemon_AFleetServerVerifiesEveryOther(t *testing.T) {
+	f := newAFleet(t, func(p *failover.Policy) {
+		s := &p.Fleet.Servers[2]
+		of := strings.Repeat("ab", 48)
+		s.Kind, s.Measurements = string(tee.ProviderGCPSEVSNP), []string{of}
+		s.Sentinel.Measurements, s.Sentinel.AttestorPublicKey = []string{of}, nil
+		s.Pin.ChipID = strings.Repeat("ab", 64)
+	})
+	_, err := newDaemon(f.config(), quietLog)
+	for _, want := range []string{"fleet server 3 on gcp-sev-snp, and nothing was given to verify a gcp-sev-snp report with",
+		"custody.custodian_verifiers needs an entry of each server's kind"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("a fleet with a server whose reports nothing here verifies: %v; want %q", err, want)
+		}
+	}
+}
+
 // A server that is reached and gives no answer — its port takes the
 // connection still, and nobody is at work behind it — is waited for as long as
 // the lease of the policy's rule, and no longer: the transport's own time for a
@@ -474,10 +494,11 @@ func TestRingChains(t *testing.T) {
 	f := newAFleet(t, nil)
 	p := f.fleetPolicy(t)
 	dir, _ := chainsIn("/var/lib/acp/chains", p)
-	chains, err := ringChains(p, 2, failover.Shown{Turn: 0, Primary: 1}, simulatedOnly, dir)
+	others, err := chainsOfOthers(p, 2, simulatedOnly)
 	if err != nil {
 		t.Fatal(err)
 	}
+	chains := ringChains(p, others, failover.Shown{Turn: 0, Primary: 1}, dir)
 	one, _ := p.FleetServer(1)
 	oneKey, _ := one.SentinelKey()
 	if len(chains) != 1 {
@@ -492,19 +513,28 @@ func TestRingChains(t *testing.T) {
 	// held to that policy.
 	next := after(p, 3, 1)
 	dir, _ = chainsIn("/var/lib/acp/chains", next)
-	chains, err = ringChains(next, 2, failover.Shown{Turn: 3, Primary: 1}, simulatedOnly, dir)
+	othersNext, err := chainsOfOthers(next, 2, simulatedOnly)
 	if err != nil {
 		t.Fatal(err)
 	}
+	chains = ringChains(next, othersNext, failover.Shown{Turn: 3, Primary: 1}, dir)
 	if len(chains) != 1 || chains[0].Of != next.RingChain(3) || chains[0].Of.Policy.Serial != p.Serial+1 || chains[0].Of.Began.Serial != p.Serial ||
 		chains[0].Dir != filepath.Join("/var/lib/acp/chains", sentinel.KeyID(oneKey)+"-p9-t3") {
 		t.Fatalf("the chain of turn 3 under the next policy: %+v", chains)
 	}
-	if own, err := ringChains(p, 2, failover.Shown{Turn: 1, Primary: 2}, simulatedOnly, dir); err != nil || len(own) != 0 {
-		t.Fatalf("the server's own chain: %+v, %v", own, err)
+	// One turn after another, of whichever server: each from its own primary
+	// first, and nothing of the chains made at the start is another's by then.
+	three := ringChains(p, others, failover.Shown{Turn: 1, Primary: 3}, dir)
+	again := ringChains(p, others, failover.Shown{Turn: 2, Primary: 1}, dir)
+	if len(three) != 1 || three[0].Of != p.RingChain(1) || three[0].Sources[0].Server != 3 || three[0].Sources[1].Server != 1 || len(three[0].Sources) != 2 ||
+		len(again) != 1 || again[0].Of != p.RingChain(2) || again[0].Dir != dir(sentinel.KeyID(oneKey), 2) || again[0].Sources[0].Server != 1 {
+		t.Fatalf("the chains of turns 1 and 2: %+v, %+v", three, again)
 	}
-	if _, err := ringChains(p, 2, failover.Shown{Turn: 1, Primary: 9}, simulatedOnly, dir); err == nil {
-		t.Fatal("a chain of a server the fleet has not")
+	if own := ringChains(p, others, failover.Shown{Turn: 1, Primary: 2}, dir); len(own) != 0 {
+		t.Fatalf("the server's own chain: %+v", own)
+	}
+	if of := ringChains(p, others, failover.Shown{Turn: 1, Primary: 9}, dir); len(of) != 0 {
+		t.Fatalf("a chain of a server the fleet has not: %+v", of)
 	}
 }
 

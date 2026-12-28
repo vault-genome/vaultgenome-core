@@ -205,8 +205,8 @@ EOF
     # step the genome says it is at; the next state takes the model's place
     # in two renames, which a stop (SIGTERM, to the whole group) does not
     # part: the renames ignore it, and a stop that comes in between is kept,
-    # and ends training once the model is whole again. The hand's own names
-    # (.next, .was) are its, not training's.
+    # and ends training once the model is whole again. The names that begin
+    # with .ring- behind the model's are the server's own, not training's.
     cat > train.sh <<EOF
 #!/bin/bash
 set -u

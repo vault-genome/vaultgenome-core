@@ -48,6 +48,10 @@ type Snapshot struct {
 	PayloadSHA256 string      `json:"payload_sha256"` // sha256 of the tar bytes
 }
 
+// ErrNoFiles is that a directory holds no regular file: there is no content
+// to capture.
+var ErrNoFiles = errors.New("contains no regular files")
+
 // CapturePayload reads every regular file under sourceDir (recursively),
 // packs them into a deterministic uncompressed tar, and returns the
 // snapshot metadata + the tar bytes. Symlinks, devices, and other
@@ -104,7 +108,7 @@ func Capture(sourceDir string, w io.Writer) (Snapshot, int64, error) {
 		return Snapshot{}, 0, fmt.Errorf("contentdir: walk: %w", err)
 	}
 	if len(rels) == 0 {
-		return Snapshot{}, 0, fmt.Errorf("contentdir: %s contains no regular files", abs)
+		return Snapshot{}, 0, fmt.Errorf("contentdir: %s %w", abs, ErrNoFiles)
 	}
 	// Deterministic tar order.
 	sort.Strings(rels)

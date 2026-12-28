@@ -4,6 +4,7 @@
 package restorer
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -106,6 +107,65 @@ func TestNew_RefusesToStartBesideATreeItCannotRemove(t *testing.T) {
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	require.Nil(t, r)
 	require.ErrorContains(t, err, "restorer: a tree without a receipt could not be removed")
+	var kept *KeptError
+	require.ErrorAs(t, err, &kept, "what is in the way was kept here, and is none of the configuration")
+	require.ErrorIs(t, err, fs.ErrPermission)
+	_, err = New(Config{BundleDir: f.bundles, RestoreDir: f.restores})
+	require.Error(t, err)
+	require.False(t, errors.As(err, &kept), "%v", err)
+}
+
+// What restores cut short left in a directory that none restores into any more
+// goes as what they left in a restorer's own: each that can, and that one cannot
+// is told. What a receipt stands beside stays, whether it reads or not.
+func TestSweep(t *testing.T) {
+	const cut, other, signed = "genome-0123456789ab-g1-0123456789ab", "genome-0123456789ab-g2-0123456789ab", "genome-0123456789ab-g3-0123456789ab"
+	const file = "genome-0123456789ab-g4-0123456789ab" // no tree, whoever put it there
+	var log bytes.Buffer
+	to := slog.New(slog.NewTextHandler(&log, nil))
+	dir := t.TempDir()
+	for _, tree := range []string{cut, other, signed, "notes"} {
+		writeTree(t, filepath.Join(dir, tree), adapter)
+	}
+	for _, name := range []string{cut + endsSuffix, signed + endsSuffix, signed + receiptSuffix, other + closedReceiptSuffix, other + closedSuffix, file} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("{"), 0o600))
+	}
+	require.NoError(t, Sweep(filepath.Join(dir, "absent"), to))
+	require.ErrorContains(t, Sweep(filepath.Join(dir, signed+receiptSuffix), to), "not a directory")
+	if os.Geteuid() != 0 { // root removes entries of a directory regardless of its mode
+		shut := filepath.Join(dir, cut)
+		require.NoError(t, os.Chmod(shut, 0o500))
+		err := Sweep(dir, to)
+		require.ErrorIs(t, err, fs.ErrPermission)
+		require.ErrorContains(t, err, "restorer: a tree without a receipt could not be removed: ")
+		require.DirExists(t, shut)
+		require.NoError(t, os.Chmod(shut, 0o700))
+
+		ends := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(ends, cut+endsSuffix), []byte("{}"), 0o600))
+		require.NoError(t, os.Chmod(ends, 0o500))
+		err = Sweep(ends, to)
+		require.ErrorIs(t, err, fs.ErrPermission)
+		require.ErrorContains(t, err, "restorer: the end of a decision kept beside no receipt could not be removed: ")
+		require.NoError(t, os.Chmod(ends, 0o700))
+		require.NoError(t, Sweep(ends, to))
+		require.NoFileExists(t, filepath.Join(ends, cut+endsSuffix))
+	} else {
+		require.NoError(t, Sweep(dir, to))
+	}
+	require.NoDirExists(t, filepath.Join(dir, other), "one that stays keeps no other")
+	require.NoError(t, Sweep(dir, to))
+	left, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	var names []string
+	for _, e := range left {
+		names = append(names, e.Name())
+	}
+	require.ElementsMatch(t, []string{signed, signed + endsSuffix, signed + receiptSuffix, other + closedReceiptSuffix, other + closedSuffix, file, "notes"}, names)
+	for _, kid := range []string{cut, other} {
+		require.Equal(t, 1, strings.Count(log.String(), `msg="genome tree without a receipt removed" key_id=`+kid+` why="its restore did not end"`), log.String())
+	}
+	require.NotContains(t, log.String(), signed)
 }
 
 // --- the work loop --------------------------------------------------------

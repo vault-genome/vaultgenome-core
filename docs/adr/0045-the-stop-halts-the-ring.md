@@ -239,7 +239,10 @@ stood. So:
   be made, ended with an error or reported a compromise before it sealed
   a generation — does not wait for the end of the decisions: it closes the
   restore, and signs that it failed. After a compromise its outbox stays,
-  with the report, and the server stays halted.
+  with the report, and the server stays halted;
+- a server that was stopped in the middle of a restore signed for nothing:
+  what it had written of the genome goes when it is started again, whatever
+  turn the ring is in by then.
 
 **A server withdrawn in the middle of the move to it.** A list may revoke
 the measurement of the server a move goes to, and not the primary's. Then

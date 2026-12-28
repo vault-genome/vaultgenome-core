@@ -12,6 +12,9 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/hand"
@@ -75,7 +78,86 @@ func (h *Hand) check() error {
 	case h.Grace <= 0 || h.Deaf <= 0 || h.Every <= 0 || 8*h.Every > h.Deaf:
 		return errors.New("fleet: the hand's grace, the heartbeat timeout, and a pace of an eighth of it at the most, required")
 	}
+	// What stands beside the directory is named after it (nextModel). With a slash
+	// at its end that would lie in it, and a link would be looked through.
+	h.ModelDir = filepath.Clean(h.ModelDir)
 	return nil
+}
+
+// renames is the system's own rename. os.Rename does not ask it where the new
+// name is a directory already.
+var renames = syscall.Rename
+
+// takesAModel holds the model's directory to what a move does to it (putModel):
+// the model is put together beside it, and takes its place by a rename. One that
+// is a link, that the system does not rename, or beside which nothing can be
+// written, is found out when the server starts, and not when a move comes. A copy
+// that a daemon stopped in the middle left beside it goes here.
+func (h *Hand) takesAModel() error {
+	at, err := os.Lstat(h.ModelDir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return fmt.Errorf("fleet: the model's directory: %w", err)
+	case !at.IsDir():
+		return fmt.Errorf("fleet: the model's directory %s is a link, or no directory: a model that a move brings takes its place by a rename. Name the directory itself", h.ModelDir)
+	}
+	try := h.ModelDir + tryModel
+	in := filepath.Join(try, tryModel)
+	// Each goes alone, and only where nothing is in it: whatever a rename did, now or
+	// at a start before that was cut short, no model goes with them.
+	drop := func() error {
+		for _, tried := range []string{in, try} {
+			if err := os.Remove(tried); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+		}
+		return nil
+	}
+	if err = drop(); errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("fleet: %s is not empty. A start of this server tries there whether the model's directory can be renamed, and one that was cut short leaves the model there. Where that is the model, put it back as %s; the server removes nothing of it", try, h.ModelDir)
+	}
+	if err == nil {
+		err = os.RemoveAll(h.ModelDir + nextModel)
+	}
+	if err == nil {
+		err = os.MkdirAll(in, 0o700)
+	}
+	if err == nil && at != nil {
+		if held := heldInPlace(h.ModelDir, try); held != nil {
+			_ = drop()
+			return fmt.Errorf("fleet: the model's directory %s cannot be renamed (%w): a model that a move brings takes its place by a rename. Name a directory of this daemon's own user below a mount, and not the mount itself, which a disk is, a container's volume, and a path of the service's ReadWritePaths", h.ModelDir, held)
+		}
+	}
+	if err == nil {
+		err = drop()
+	}
+	if err != nil {
+		return fmt.Errorf("fleet: a model that a move brings is put together beside the model's directory: %w", err)
+	}
+	return nil
+}
+
+// heldInPlace is why the system does not rename dir, or nil where it does. What is
+// asked for is a rename over full, a directory that is not empty, which cannot be
+// done: whatever else stands in the way of dir is the answer before that is. A mount
+// is busy; a directory of a container's image is on another device than what is
+// written there; another user's stays where only its owner may move it. (That is
+// Linux; macOS asks besides that dir itself can be written.) dir is where it was: a
+// file system that puts it in the place of full has it put back, and where it does
+// not the reason says where dir is.
+func heldInPlace(dir, full string) error {
+	switch err := renames(dir, full); {
+	case err == nil:
+		if err = renames(full, dir); err != nil {
+			err = fmt.Errorf("it is at %s now, and does not go back: %w", full, err)
+		}
+		return err
+	case errors.Is(err, fs.ErrExist):
+		return nil
+	default:
+		return err
+	}
 }
 
 // handRun is the hand of one turn: running until done is closed. moved and
@@ -147,6 +229,10 @@ func (s *Server) lastTry() *handTry {
 	return s.tried
 }
 
+// errNotMade is that the hand of a turn did not come about: what it needs could
+// not be made. It is not tried again (tend).
+var errNotMade = errors.New("fleet: the hand of the turn could not be made")
+
 // tend runs the hand of the turn this server is in, when it is not
 // running: the turn after its latest restore whose gate passed, or, on the
 // server the policy takes the ring up on, the turn it takes it up in
@@ -159,7 +245,9 @@ func (s *Server) lastTry() *handTry {
 // later turn's move came here; and a turn the view shows another server
 // went on in, or a later one, is not run. While a hand runs, the view
 // showing that has its sentinel stand down: the ring moved on (ADR 0045,
-// decision 6) — first, for it rests on nothing that is read here.
+// decision 6) — first, for it rests on nothing that is read here. Where the
+// restores here do not read, which turn is to run is not known: what runs goes
+// on, and nothing else starts.
 func (s *Server) tend() error {
 	last := s.lastTry()
 	shown, primary := s.cfg.View()
@@ -194,7 +282,7 @@ func (s *Server) tend() error {
 	if err != nil {
 		// What went wrong is this server's log's, with its paths; the reason
 		// is told to the custodians (closeOne).
-		try.why = "it could not be made"
+		try.why, err = "it could not be made", fmt.Errorf("%w: %w", errNotMade, err)
 	} else {
 		try.run = s.runHand(turn, sn, from != nil)
 	}
@@ -325,37 +413,95 @@ func (s *Server) sealedIn(outbox string) (bool, error) {
 	return len(chain) > 0, nil
 }
 
+// What a server puts beside the model's directory has the directory's name and one
+// of these behind it: a genome's copy on its way there; the model that a move found
+// there (putModel), of which there is more than one where one before could not be
+// removed; and what the start tries a rename on (takesAModel). The first two are
+// removed by their names, whatever has them. So they are names that nobody else
+// gives: what a person or training lays beside the model is theirs.
+const (
+	nextModel = ".ring-next"
+	wasModel  = ".ring-was"
+	tryModel  = ".ring-try"
+)
+
+var ofWasModel = regexp.MustCompile(`^\.ring-was(-[1-9][0-9]*)?$`)
+
 // putModel puts the genome restored in the model's directory: a copy of
 // the restored tree — which stays, the product's record under the receipt
 // — held to the payload the receipt names, put in place of what was there
-// at once.
+// at once. A copy that does not get there is not left beside it. The model that
+// was there is put aside, and goes at the next look (clearAside): one that this
+// user may not remove stands in the way of no move.
 func (s *Server) putModel(r restorer.RingRestore) error {
 	dir := s.cfg.Hand.ModelDir
-	next, was := dir+".next", dir+".was"
-	for _, stale := range []string{next, was} {
-		if err := os.RemoveAll(stale); err != nil {
-			return fmt.Errorf("fleet: %w", err)
-		}
+	next := dir + nextModel
+	// One that got there is here no more; what stays of one that did not goes with
+	// the restore (destroyModelOf).
+	defer func() { _ = os.RemoveAll(next) }()
+	if err := os.RemoveAll(next); err != nil {
+		return fmt.Errorf("fleet: %w", err)
 	}
 	snap, err := contentdir.Copy(r.Tree, next)
 	if err == nil && snap.PayloadSHA256 != r.PayloadSHA256 {
 		err = fmt.Errorf("the tree restored is %s, and its receipt names %s", snap.PayloadSHA256, r.PayloadSHA256)
 	}
 	if err != nil {
-		_ = os.RemoveAll(next)
 		return fmt.Errorf("fleet: the model of turn %d's move: %w", r.Turn, err)
 	}
-	if err := os.Rename(dir, was); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("fleet: %w", err)
+	aside, err := s.cfg.Hand.aside()
+	if err == nil {
+		err = os.Rename(dir, aside)
 	}
-	if err := os.Rename(next, dir); err != nil {
-		return fmt.Errorf("fleet: %w", err)
+	if err == nil || errors.Is(err, fs.ErrNotExist) {
+		err = os.Rename(next, dir)
 	}
-	if err := os.RemoveAll(was); err != nil {
+	if err != nil {
 		return fmt.Errorf("fleet: %w", err)
 	}
 	s.cfg.Logger.Info("the genome restored is the model", slog.Uint64("turn", r.Turn), slog.Uint64("generation", r.Generation), slog.String("model", dir))
 	return nil
+}
+
+// aside is a name beside the model's directory that nothing has, for the model
+// that a move finds there.
+func (h *Hand) aside() (string, error) {
+	name := h.ModelDir + wasModel
+	for n := 2; ; n++ {
+		switch _, err := os.Lstat(name); {
+		case errors.Is(err, fs.ErrNotExist):
+			return name, nil
+		case err != nil:
+			return "", err
+		}
+		name = fmt.Sprintf("%s%s-%d", h.ModelDir, wasModel, n)
+	}
+}
+
+// clearAside removes the models that moves here put aside, and returns where they
+// were. One that this user may not remove, for it is another's or something is
+// mounted in it, is the error, and keeps no other: a genome in the clear, of which
+// nobody else would say that it is left.
+func (h *Hand) clearAside() (gone []string, err error) {
+	above := filepath.Dir(h.ModelDir)
+	beside, err := os.ReadDir(above)
+	if err != nil {
+		return nil, fmt.Errorf("fleet: %w", err)
+	}
+	var left []error
+	for _, e := range beside {
+		rest, is := strings.CutPrefix(e.Name(), filepath.Base(h.ModelDir))
+		if !is || !ofWasModel.MatchString(rest) {
+			continue
+		}
+		was := filepath.Join(above, e.Name())
+		if err := os.RemoveAll(was); err != nil {
+			left = append(left, fmt.Errorf("fleet: %w", err))
+			continue
+		}
+		gone = append(gone, was)
+	}
+	return gone, errors.Join(left...)
 }
 
 // restoredBundle is the bundle a restore came from, in this server's copy

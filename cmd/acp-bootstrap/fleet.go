@@ -45,7 +45,6 @@ type fleetSide struct {
 	view    *failover.RingView
 	receive *fleet.Server
 	copier  *copies.Copier
-	log     *slog.Logger
 }
 
 // leastVerdict is the least verdict of its gate a fleet server's restore is
@@ -76,6 +75,10 @@ func newFleetSide(cfg Config, policy failover.Policy, signers keys.Resolver, cus
 		return nil, fmt.Errorf("acp-bootstrap: %w", err)
 	}
 	if err := isFleetServer(policy, ring.Server, anchors, producer); err != nil {
+		return nil, err
+	}
+	others, err := chainsOfOthers(policy, ring.Server, anchors)
+	if err != nil {
 		return nil, err
 	}
 	if err := policy.CheckPresented(presentedBy(cfg)...); err != nil {
@@ -160,20 +163,14 @@ func newFleetSide(cfg Config, policy failover.Policy, signers keys.Resolver, cus
 	copier, err := copies.New(copies.Config{
 		PolicySerial: policy.Serial, PolicySHA256: digest, Asker: sentinel.Asker{Server: ring.Server},
 		SigningKey: key.Public(), Sign: key.Sign,
-		Chains: func() []copies.Chain {
-			chains, err := ringChains(policy, ring.Server, view.Primary(), anchors, chainDir)
-			if err != nil {
-				logger.Error("the chain of the turn the ring is in cannot be copied", slog.String("err", err.Error()))
-			}
-			return chains
-		},
-		Open: transport, Clock: clock.Now, Every: ring.Every(), Silent: policy.Fleet.Rule.Lease(), Logger: logger,
+		Chains: func() []copies.Chain { return ringChains(policy, others, view.Primary(), chainDir) },
+		Open:   transport, Clock: clock.Now, Every: ring.Every(), Silent: policy.Fleet.Rule.Lease(), Logger: logger,
 	})
 	if err != nil {
 		receive.Close()
 		return nil, fmt.Errorf("acp-bootstrap: %w", err)
 	}
-	return &fleetSide{server: ring.Server, view: view, receive: receive, copier: copier, log: logger}, nil
+	return &fleetSide{server: ring.Server, view: view, receive: receive, copier: copier}, nil
 }
 
 // ringCustody is the custody the sentinel of a turn deals by on this fleet
@@ -350,23 +347,39 @@ func chainsIn(root string, policy failover.Policy) (dir func(sentinelID string, 
 	return dir, held
 }
 
-// ringChains is what a fleet server copies (ADR 0044, decision 7): the
-// chain of the turn its view shows, from that turn's primary first and
-// then from the other servers of the fleet, not from itself, with the
-// bundles a failover may restore; nothing when it is that turn's primary
-// itself — its own chain it seals, and does not copy.
-func ringChains(policy failover.Policy, server uint32, shown failover.Shown, anchors func(tee.Provider) *tee.VerifierSpec,
-	dir func(sentinelID string, turn uint64) string) ([]copies.Chain, error) {
-	if shown.Primary == server {
-		return nil, nil
+// chainsOfOthers are the chains of the other servers of a fleet, as this one
+// copies them in whichever turn one of them is the primary (ringChains): from
+// that server first and then from the others, not from itself, with the bundles
+// a failover may restore. A server for whose reports nothing was given to verify
+// them with is found out here, when this one starts, and not when the ring goes
+// there.
+func chainsOfOthers(policy failover.Policy, server uint32, anchors func(tee.Provider) *tee.VerifierSpec) (map[uint32]copies.Chain, error) {
+	others := map[uint32]copies.Chain{}
+	for _, s := range policy.Fleet.Servers {
+		if s.Index == server {
+			continue
+		}
+		ch, err := policy.CopyChain(s.Index, policy.RingFrom(), anchors)
+		if err != nil {
+			return nil, fmt.Errorf("acp-bootstrap: %w (a server of a fleet verifies the report of every other: custody.custodian_verifiers needs an entry of each server's kind)", err)
+		}
+		ch.Bundles = true
+		ch.Sources = slices.DeleteFunc(ch.Sources, func(s copies.Source) bool { return s.Server == server })
+		others[s.Index] = ch
 	}
-	ch, err := policy.CopyChain(shown.Primary, shown.Turn, anchors)
-	if err != nil {
-		return nil, fmt.Errorf("turn %d of fleet server %d: %w", shown.Turn, shown.Primary, err)
+	return others, nil
+}
+
+// ringChains is what a fleet server copies (ADR 0044, decision 7): the chain of
+// the turn its view shows; nothing when it is that turn's primary itself — its
+// own chain it seals, and does not copy.
+func ringChains(policy failover.Policy, others map[uint32]copies.Chain, shown failover.Shown, dir func(sentinelID string, turn uint64) string) []copies.Chain {
+	ch, another := others[shown.Primary]
+	if !another {
+		return nil
 	}
-	ch.Dir, ch.Bundles = dir(sentinel.KeyID(ch.Key), shown.Turn), true
-	ch.Sources = slices.DeleteFunc(ch.Sources, func(s copies.Source) bool { return s.Server == server })
-	return []copies.Chain{ch}, nil
+	ch.Of, ch.Dir = policy.RingChain(shown.Turn), dir(sentinel.KeyID(ch.Key), shown.Turn)
+	return []copies.Chain{ch}
 }
 
 // ringSentinelKey is this server's sentinel key, from genome.ring's seed:
@@ -479,11 +492,7 @@ func ringTransport(cfg Config) (*kms.HTTPTransport, error) {
 // ctx ends; the channel it returns is closed when all three have.
 func (f *fleetSide) run(ctx context.Context) <-chan struct{} {
 	var wg sync.WaitGroup
-	copying := func(ctx context.Context) {
-		if err := f.copier.Run(ctx); err != nil && ctx.Err() == nil {
-			f.log.Error("the copies of the ring's chains stopped", slog.String("err", err.Error()))
-		}
-	}
+	copying := func(ctx context.Context) { _ = f.copier.Run(ctx) } // it ends with ctx
 	for _, run := range []func(context.Context){f.view.Run, copying, f.receive.Run} {
 		wg.Add(1)
 		go func() {
