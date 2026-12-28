@@ -88,7 +88,7 @@ jobs:
         # "export data version 5 is greater than maximum supported
         # version 4" — spurious typecheck errors on every package. v2.14.0
         # is built with go1.27.0. Config: .golangci.yml (pinned).
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.14.0
           args: --timeout=5m
@@ -105,7 +105,7 @@ jobs:
 
       # 11 osv-scanner
       - name: osv-scanner
-        uses: google/osv-scanner-action/osv-scanner-action@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0
+        uses: google/osv-scanner-action/osv-scanner-action@b063649de1d90608953d3544d68935524358a428 # v2.8.1
         with:
           # Every list of packages in the tree by its name, so that an
           # advisory against none of them sits here unseen: the product's
@@ -120,7 +120,7 @@ jobs:
           # reachability is govulncheck's job (step 10, on the tree's own
           # toolchain). The scanner's Go call analysis is switched off
           # because it needs a Go at least as new as go.mod names, and the
-          # action's container carries golang 1.27.4 (v2.8.0) under
+          # action's container carries golang 1.27.4 (v2.8.1) under
           # setup-go's GOTOOLCHAIN=local; its failure is a general
           # error (exit 127) even when nothing is reported. An advisory
           # ignored by id stands in the osv-scanner.toml beside its list,

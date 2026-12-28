@@ -1619,10 +1619,11 @@ given release can still open.
   earlier release needs the four in its configuration before this one admits
   its chips.
 - Actions: `setup-go` 7.1.0, `sbom-action` 0.24.4, `docker/login-action`
-  4.8.0, `codeql-action` 4.39.7, `osv-scanner-action` 2.8.0,
-  `sticky-pull-request-comment` 4.0.2, `scorecard-action` 2.6.0 and
-  `cosign-installer` 4.1.4 (the pins Dependabot proposed in #248, committed
-  by hand so that each commit carries its sign-off).
+  4.8.0, `codeql-action` 4.39.7, `golangci-lint-action` 10.0.0,
+  `osv-scanner-action` 2.8.1, `sticky-pull-request-comment` 4.0.2,
+  `scorecard-action` 2.6.0 and `cosign-installer` 4.1.4 (the pins Dependabot
+  proposed in #248 and #256, committed by hand so that each commit carries
+  its sign-off).
 - **`go.etcd.io/bbolt` 1.5.1, `golang.org/x/crypto` 0.62.0 and
   `golang.org/x/sys` 0.51.0.** The one advisory the gate's osv-scanner
   ignored by id, GO-2026-5932 on `golang.org/x/crypto/openpgp`, is gone with
