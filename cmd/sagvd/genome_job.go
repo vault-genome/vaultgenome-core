@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"regexp"
@@ -69,7 +70,8 @@ const (
 	CodeQueueFull = "queue_full"
 
 	// CodeGenomeNotFound (Structural): the named bundle, key file or
-	// escrow envelope is not in genome.bundle_dir.
+	// escrow envelope is not in genome.bundle_dir, or cannot be read there:
+	// the message says which.
 	CodeGenomeNotFound = "genome_not_found"
 
 	// CodeBundleDirUnavailable (Operational): genome.bundle_dir cannot be
@@ -330,7 +332,7 @@ func (g *genomeJobs) open(ref genomeRef) (*openedGenome, error) {
 		return nil, shared_errors.Operational(CodeGenomeTooLarge,
 			fmt.Sprintf("genome %s is %d bytes; a gate job carries at most runtime.max_payload_bytes (%d)", name, size, g.maxPayload), nil)
 	case err != nil:
-		return nil, shared_errors.Structural(CodeGenomeNotFound, fmt.Sprintf("genome %s is not in genome.bundle_dir", name), nil)
+		return nil, notOpened("genome "+name, err)
 	}
 	rd, err := bundle.NewReader(bytes.NewReader(blob))
 	if err != nil {
@@ -406,7 +408,7 @@ func (g *genomeJobs) openKey(root *os.Root, ref genomeRef, bundleName, keyID str
 		}
 		f, err := root.Open(name)
 		if err != nil {
-			return nil, "", shared_errors.Structural(CodeGenomeNotFound, fmt.Sprintf("key file %s is not in genome.bundle_dir", name), nil)
+			return nil, "", notOpened("key file "+name, err)
 		}
 		defer func() { _ = f.Close() }()
 		info, err := f.Stat()
@@ -436,8 +438,7 @@ func (g *genomeJobs) openKey(root *os.Root, ref genomeRef, bundleName, keyID str
 	}
 	raw, _, err := readInRoot(root, bundleName+".escrow", maxEnvelopeBytes)
 	if err != nil {
-		return nil, "", shared_errors.Structural(CodeGenomeNotFound,
-			fmt.Sprintf("no key_file named and no envelope %s.escrow in genome.bundle_dir", bundleName), nil)
+		return nil, "", notOpened("no key_file named, and envelope "+bundleName+".escrow", err)
 	}
 	env, err := escrow.Parse(raw)
 	if err != nil {
@@ -463,6 +464,17 @@ func (g *genomeJobs) openKey(root *os.Root, ref genomeRef, bundleName, keyID str
 const maxEnvelopeBytes = 16 << 10
 
 var errFileTooLarge = errors.New("file too large")
+
+// notOpened refuses a job over a file that did not open. Whoever submits it
+// names another where the file is not there. Where it is, and the daemon
+// cannot read it, that is put right on the daemon's host.
+func notOpened(file string, err error) error {
+	why := "is not in genome.bundle_dir"
+	if !errors.Is(err, fs.ErrNotExist) {
+		why = "cannot be read: " + err.Error()
+	}
+	return shared_errors.Structural(CodeGenomeNotFound, file+" "+why, nil)
+}
 
 // readInRoot reads the regular file name inside root, refusing one larger
 // than limit before reading it. It returns the file's size with the error

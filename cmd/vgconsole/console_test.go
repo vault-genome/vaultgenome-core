@@ -644,7 +644,7 @@ func TestRefusedText(t *testing.T) {
 		require.True(t, codes[between], between)
 		delete(codes, between)
 	}
-	for _, code := range []string{"queue_full", "genome_not_found", "genome_invalid", "genome_key_invalid", "genome_too_large"} {
+	for _, code := range []string{"queue_full", "genome_not_found", "genome_invalid", "genome_key_invalid", "genome_too_large", "bundle_dir_unavailable"} {
 		codes[code] = true
 	}
 	for code := range codes {

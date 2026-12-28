@@ -229,7 +229,11 @@ func (s *consoleServer) handleMove(w http.ResponseWriter, r *http.Request, p con
 func (s *consoleServer) carryOut(ctx context.Context, away *moveAway, order console.MoveOrder, p console.Person) (console.MoveResponse, error) {
 	start := s.clock.Now()
 	var out console.MoveResponse
-	if !s.bundleHere(order.Bundle) {
+	bundles, read := s.bundles()
+	if !read {
+		return out, &moveFailure{status: http.StatusInternalServerError, code: "state_unreadable", message: "the sealed models here cannot be read"}
+	}
+	if !console.ValidBundleName(order.Bundle) || !slices.Contains(bundles, order.Bundle) {
 		return out, moveRefused("no_genome", "this sealed model is not on this server")
 	}
 	if s.api == nil || s.api.genomes == nil {
@@ -431,10 +435,6 @@ func modelReleased(p console.Person, order console.MoveOrder, to console.MoveRes
 		Schema: console.ActionSchema, Action: console.ActionModelReleased, Person: p.Name, ByKeyHex: p.PublicKeyHex, Subject: order.To.Label,
 		OrderID: order.OrderID, Bundle: order.Bundle, Measurement: to.TargetMeasurement, EscrowKey: to.EscrowKey, TargetDetail: verdict.Detail,
 	}
-}
-
-func (s *consoleServer) bundleHere(name string) bool {
-	return console.ValidBundleName(name) && slices.Contains(s.bundles(), name)
 }
 
 // keyFileOf is the file a sealed model's key is in beside it, where one is.
@@ -668,7 +668,7 @@ const incomingPrefix = ".incoming-"
 // dropPartFiles removes what files that were on their way here have left,
 // where the daemon was cut off before they had arrived.
 func (s *consoleServer) dropPartFiles() {
-	entries, _ := os.ReadDir(s.genomeDir) // of what does not read nothing is kept: bundles, handleIncoming
+	entries, _ := os.ReadDir(s.genomeDir) // where it does not read, bundles says so
 	for _, e := range entries {
 		if e.Type().IsRegular() && strings.HasPrefix(e.Name(), incomingPrefix) {
 			err := os.Remove(filepath.Join(s.genomeDir, e.Name()))

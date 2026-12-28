@@ -91,6 +91,48 @@ func TestGenomeJobs_RefusesMoreShapes(t *testing.T) {
 	}
 }
 
+// A file that is there and that the daemon cannot read is told from one that
+// is not there: whoever is told that it is not looks for a file that lies
+// before them.
+func TestGenomeJobs_SayWhatTheyCannotRead(t *testing.T) {
+	dir, aside := t.TempDir(), filepath.Join(t.TempDir(), "aside")
+	privPath, pubPath := escrowKeyPair(t, dir)
+	g := newTestGenomeJobs(t, dir, privPath)
+	keyed := sealTestGenome(t, dir, genomeOptions{name: "keyed"})
+	escrowed := sealTestGenome(t, dir, genomeOptions{name: "escrowed", escrowPub: pubPath})
+	for file, tc := range map[string]struct {
+		ref  genomeRef
+		what string
+	}{
+		keyed.Bundle:                {genomeRef{Bundle: keyed.Bundle, KeyFile: keyed.KeyFile}, "genome " + keyed.Bundle},
+		keyed.KeyFile:               {genomeRef{Bundle: keyed.Bundle, KeyFile: keyed.KeyFile}, "key file " + keyed.KeyFile},
+		escrowed.Bundle + ".escrow": {genomeRef{Bundle: escrowed.Bundle}, "no key_file named, and envelope " + escrowed.Bundle + ".escrow"},
+	} {
+		says := func(want string) {
+			t.Helper()
+			_, err := g.inspect(tc.ref)
+			require.Equal(t, CodeGenomeNotFound, shared_errors.CodeOf(err))
+			require.ErrorContains(t, err, tc.what+" "+want)
+		}
+		at := filepath.Join(dir, file)
+		if os.Geteuid() != 0 { // root reads every file
+			info, err := os.Stat(at)
+			require.NoError(t, err)
+			require.NoError(t, os.Chmod(at, 0))
+			says("cannot be read: openat " + file + ": permission denied")
+			require.NoError(t, os.Chmod(at, info.Mode()))
+		}
+		require.NoError(t, os.Rename(at, aside))
+		says("is not in genome.bundle_dir")
+		require.NoError(t, os.Symlink(aside, at)) // there, and it leads out of the folder
+		says("cannot be read: openat " + file + ": path escapes from parent")
+		require.NoError(t, os.Remove(at))
+		require.NoError(t, os.Rename(aside, at))
+		_, err := g.inspect(tc.ref)
+		require.NoError(t, err)
+	}
+}
+
 // With an escrow key, a job without a key file opens the envelope beside
 // its bundle: one that is not there, is not an envelope, holds another
 // genome's key, or was sealed to another authority is refused.
@@ -120,7 +162,7 @@ func TestGenomeJobs_EscrowEnvelopeRefusals(t *testing.T) {
 		code   string
 		want   string
 	}{
-		"no envelope":       {keyed.Bundle, CodeGenomeNotFound, "no envelope"},
+		"no envelope":       {keyed.Bundle, CodeGenomeNotFound, "no key_file named, and envelope keyed.genome.escrow is not in genome.bundle_dir"},
 		"not an envelope":   {garbage.Bundle, CodeGenomeKeyInvalid, "envelope"},
 		"another key":       {swapped.Bundle, CodeGenomeKeyInvalid, "holds key"},
 		"another authority": {stranger.Bundle, CodeGenomeKeyInvalid, "envelope"},

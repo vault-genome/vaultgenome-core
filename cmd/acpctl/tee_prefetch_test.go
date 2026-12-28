@@ -124,6 +124,18 @@ func TestTeeCacheStatus_RefusesWhatItCannotRead(t *testing.T) {
 	if code := teeCmd([]string{"cache-status", "--config", cfgPath}, &out, &errOut); code != 1 || !strings.Contains(errOut.String(), "the caches are empty") {
 		t.Fatalf("empty cache: exit %d: %s", code, errOut.String())
 	}
+	// One that is there and closed to whoever asks is not empty.
+	if os.Geteuid() != 0 {
+		out.Reset()
+		errOut.Reset()
+		if err := os.Mkdir(filepath.Join(dir, "pcs"), 0); err != nil {
+			t.Fatal(err)
+		}
+		if code := teeCmd([]string{"cache-status", "--config", cfgPath}, &out, &errOut); code != 1 || errOut.String() != "" ||
+			!strings.Contains(out.String(), "unreadable: open "+filepath.Join(dir, "pcs")+": permission denied") || !strings.Contains(out.String(), "0 of 1 current") {
+			t.Fatalf("closed cache: exit %d: %s%s", code, out.String(), errOut.String())
+		}
+	}
 	// No --config.
 	if code := teeCmd([]string{"cache-status"}, &out, &errOut); code != 2 {
 		t.Fatalf("no --config: exit %d", code)

@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -153,6 +154,34 @@ func TestCacheStatus_ReportsEveryKindWithItsValidity(t *testing.T) {
 		if e.File == "tdx-tcb-00806f050000.json" && e.Current {
 			t.Fatal("TCB info current past its nextUpdate")
 		}
+	}
+}
+
+// A cache that is there and cannot be read is not told as an empty one, which
+// somebody would go and fill.
+func TestCacheStatus_ADirectoryThatCannotBeRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads files whatever their mode")
+	}
+	dir := t.TempDir()
+	at := func(kind string) string {
+		d := filepath.Join(dir, kind)
+		if err := os.Mkdir(d, 0); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	entries := CacheStatus(CacheDirs{VCEK: at(CacheKindVCEK), PCS: at(CacheKindPCS), NRAS: at(CacheKindNRASJWKS), RIM: at(CacheKindRIM)}, time.Now())
+	var kinds []string
+	for _, e := range entries {
+		kinds = append(kinds, e.Kind)
+		want := filepath.Join(dir, e.Kind)
+		if e.Path() != want || e.Current || e.Note != "unreadable: open "+want+": permission denied" {
+			t.Errorf("%+v", e)
+		}
+	}
+	if want := []string{CacheKindNRASJWKS, CacheKindPCS, CacheKindRIM, CacheKindVCEK}; !slices.Equal(kinds, want) {
+		t.Fatalf("reported %v, want %v", kinds, want)
 	}
 }
 

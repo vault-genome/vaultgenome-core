@@ -17,7 +17,9 @@ package tee
 import (
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -70,8 +72,8 @@ func (e CacheEntry) Path() string { return filepath.Join(e.Dir, e.File) }
 
 // CacheStatus reads the cache directories and reports every document
 // found, sorted by kind and file. A directory that does not exist is an
-// empty cache, not an error; a file that does not parse is reported as
-// not current, with the reason.
+// empty cache, not an error; one that cannot be read is reported itself, and
+// that and a file that does not parse as not current, with the reason.
 func CacheStatus(dirs CacheDirs, now time.Time) []CacheEntry {
 	var out []CacheEntry
 	out = append(out, vcekCacheStatus(dirs.VCEK, now)...)
@@ -102,22 +104,24 @@ func EarliestExpiry(entries []CacheEntry) (time.Time, bool) {
 	return earliest, !earliest.IsZero()
 }
 
-func listDir(dir string) []os.DirEntry {
+// listDir lists a cache of a kind. What it reports by itself is a directory
+// that cannot be read: nobody is told that such a cache is empty.
+func listDir(kind, dir string) (files []os.DirEntry, out []CacheEntry) {
 	if dir == "" {
-		return nil
+		return nil, nil
 	}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
+	files, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		out = append(out, CacheEntry{Kind: kind, Dir: dir, Note: "unreadable: " + err.Error()})
 	}
-	return entries
+	return files, out
 }
 
 // vcekCacheStatus: <chip id hex>-<tcb>.der, a certificate each; the azure
 // families put the chip's product line before it.
 func vcekCacheStatus(dir string, now time.Time) []CacheEntry {
-	var out []CacheEntry
-	for _, f := range listDir(dir) {
+	files, out := listDir(CacheKindVCEK, dir)
+	for _, f := range files {
 		if f.IsDir() || !strings.HasSuffix(f.Name(), ".der") || strings.HasPrefix(f.Name(), ".") {
 			continue
 		}
@@ -149,8 +153,8 @@ func vcekCacheStatus(dir string, now time.Time) []CacheEntry {
 // <name>.issuer-chain.pem; the inner object carries issueDate and
 // nextUpdate.
 func pcsCacheStatus(dir string, now time.Time) []CacheEntry {
-	var out []CacheEntry
-	for _, f := range listDir(dir) {
+	files, out := listDir(CacheKindPCS, dir)
+	for _, f := range files {
 		if f.IsDir() || !strings.HasSuffix(f.Name(), ".json") || strings.HasPrefix(f.Name(), ".") {
 			continue
 		}
@@ -212,8 +216,8 @@ func pcsCacheStatus(dir string, now time.Time) []CacheEntry {
 // nrasCacheStatus: nras-jwks.json, NVIDIA's key set; it does not expire,
 // the verifier refreshes it when a token names a key it lacks.
 func nrasCacheStatus(dir string) []CacheEntry {
-	var out []CacheEntry
-	for _, f := range listDir(dir) {
+	files, out := listDir(CacheKindNRASJWKS, dir)
+	for _, f := range files {
 		if f.IsDir() || f.Name() != "nras-jwks.json" {
 			continue
 		}
@@ -243,8 +247,8 @@ func nrasCacheStatus(dir string) []CacheEntry {
 // RIM signing certificate on use; no expiry of its own), and
 // ocsp-<hash>.der, an OCSP answer each, good until its nextUpdate.
 func rimCacheStatus(dir string, now time.Time) []CacheEntry {
-	var out []CacheEntry
-	for _, f := range listDir(dir) {
+	files, out := listDir(CacheKindRIM, dir)
+	for _, f := range files {
 		if f.IsDir() || strings.HasPrefix(f.Name(), ".") {
 			continue
 		}

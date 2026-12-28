@@ -322,12 +322,19 @@ func (d *consoleDoor) handleJoin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	raw, err := os.ReadFile(path)
-	if err != nil {
+	if errors.Is(err, fs.ErrNotExist) {
 		consoleError(w, http.StatusForbidden, "invite_unknown", "this pass is not known or was used already")
 		return
 	}
 	var inv console.Invite
-	if err := json.Unmarshal(raw, &inv); err != nil || !inv.Role.Valid() {
+	if err == nil {
+		err = json.Unmarshal(raw, &inv)
+	}
+	if err == nil && !inv.Role.Valid() {
+		err = fmt.Errorf("it names the role %q", inv.Role)
+	}
+	if err != nil {
+		d.log.Error("sagvd console: an invite here cannot be read", "invite", filepath.Base(path), "err", err.Error())
 		consoleError(w, http.StatusInternalServerError, "invite_unreadable", "the invite on the server cannot be read")
 		return
 	}

@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -132,6 +133,42 @@ func (h *doorHouse) inside(p *consolePerson) string {
 	var is console.Person
 	require.NoError(h.t, json.Unmarshal(raw, &is))
 	return is.Name
+}
+
+// An invite that the server cannot read is not told as a pass that is not known
+// or was used already: a new pass might fare the same. The server's log says
+// what is wrong with it.
+func TestConsoleDoor_AnInviteThatCannotBeRead(t *testing.T) {
+	h := newDoorHouse(t)
+	logs := &syncBuffer{}
+	h.door.log = slog.New(slog.NewTextHandler(logs, nil))
+	borys := h.person()
+	code := h.invited("Borys", console.RoleOperator, h.clock.Now().Add(time.Hour))
+	at := h.door.invitePath(code)
+	good, err := os.ReadFile(at)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.Chmod(filepath.Dir(at), 0o700) })
+	for says, spoils := range map[string]func() error{
+		"unexpected end of JSON input": func() error { return os.WriteFile(at, good[:len(good)-1], 0o600) },
+		`it names the role \"king\"`: func() error {
+			return os.WriteFile(at, bytes.Replace(good, []byte(console.RoleOperator), []byte("king"), 1), 0o600)
+		},
+		"permission denied": func() error { return os.Chmod(filepath.Dir(at), 0) },
+	} {
+		if says == "permission denied" && os.Geteuid() == 0 {
+			continue // root reads files whatever their mode
+		}
+		require.NoError(t, spoils())
+		status, raw := borys.doJSON(t, http.MethodPost, "/v1/console/join", console.JoinRequest{Code: code})
+		require.Equal(t, http.StatusInternalServerError, status, says)
+		require.Equal(t, "invite_unreadable", errCode(t, raw), says)
+		require.Contains(t, logs.String(), "an invite here cannot be read\" invite="+filepath.Base(at))
+		require.Contains(t, logs.String(), says)
+		require.Empty(t, h.inside(borys))
+		require.NoError(t, os.Chmod(filepath.Dir(at), 0o700))
+		require.NoError(t, os.WriteFile(at, good, 0o600))
+	}
+	require.Equal(t, "Borys", h.joins(borys, code).Name)
 }
 
 // A pass that cannot be used up lets nobody in, and whoever is in already is

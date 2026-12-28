@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -1668,11 +1669,14 @@ func TestConsoleIncoming(t *testing.T) {
 	part := filepath.Join(f.fx.dir, incomingPrefix+"123")
 	require.NoError(t, os.WriteFile(part, body, 0o600))
 	require.NoError(t, os.Mkdir(filepath.Join(f.fx.dir, incomingPrefix+"dir"), 0o700))
-	here := f.srv.bundles()
+	here, read := f.srv.bundles()
+	require.True(t, read)
 	f.startedAgain(t, peer)
 	require.NoFileExists(t, part)
 	require.DirExists(t, filepath.Join(f.fx.dir, incomingPrefix+"dir"))
-	require.Equal(t, here, f.srv.bundles())
+	still, read := f.srv.bundles()
+	require.True(t, read)
+	require.Equal(t, here, still)
 
 	// A server that keeps no models takes none in, to no other place either.
 	t.Chdir(t.TempDir())
@@ -1681,6 +1685,57 @@ func TestConsoleIncoming(t *testing.T) {
 	require.Equal(t, http.StatusConflict, status)
 	require.Equal(t, "no_genomes_here", errCode(t, raw))
 	require.NoFileExists(t, "another.genome")
+	still, read = f.srv.bundles()
+	require.True(t, read, "it has none, and says so")
+	require.Empty(t, still)
+}
+
+// A server that cannot read where it keeps its sealed models does not say that
+// it has none: not at a check, and not where one is to be tried or moved.
+func TestConsole_ModelsThatItCannotRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads files whatever their mode")
+	}
+	m := newMoveFixture(t)
+	logs, at := &syncBuffer{}, m.from.fx.dir
+	m.from.srv.log = slog.New(slog.NewTextHandler(logs, nil))
+	t.Cleanup(func() { _ = os.Chmod(at, 0o700) })
+	for mode, says := range map[os.FileMode]string{0: "open " + at, 0o600: "lstat " + filepath.Join(at, m.bundle)} {
+		require.NoError(t, os.Chmod(at, mode))
+		st := m.from.check(t, m.owner)
+		require.True(t, st.GenomesUnread)
+		require.Empty(t, st.Genomes)
+		status, raw := m.owner.doJSON(t, http.MethodPost, "/v1/console/restore-check", nil)
+		require.Equal(t, http.StatusInternalServerError, status)
+		require.Equal(t, "state_unreadable", errCode(t, raw))
+		status, raw = m.owner.do(t, http.MethodPost, "/v1/console/move", m.order(t, fmt.Sprintf("closed-%o", mode), nil))
+		require.Equal(t, http.StatusInternalServerError, status)
+		require.Equal(t, "state_unreadable", errCode(t, raw))
+		require.Equal(t, 3, strings.Count(logs.String(), says+": permission denied"), logs.String())
+
+		require.NoError(t, os.Chmod(at, 0o700))
+		st = m.from.check(t, m.owner)
+		require.False(t, st.GenomesUnread)
+		require.Equal(t, []string{m.bundle}, st.Genomes)
+	}
+	require.Empty(t, m.to.check(t, m.toOwner).Genomes)
+}
+
+// The newest is first. One that goes while the list is made is not there.
+func TestSealedAmong(t *testing.T) {
+	dir := t.TempDir()
+	for i, name := range []string{"older.genome", "gone.genome", "newer.genome", "newer.key"} {
+		at, when := filepath.Join(dir, name), time.Now().Add(time.Duration(i)*time.Minute)
+		require.NoError(t, os.WriteFile(at, nil, 0o600))
+		require.NoError(t, os.Chtimes(at, when, when))
+	}
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "directory.genome"), 0o700))
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(filepath.Join(dir, "gone.genome")))
+	names, err := sealedAmong(entries)
+	require.NoError(t, err)
+	require.Equal(t, []string{"newer.genome", "older.genome"}, names)
 }
 
 // The hash of a file that does not read is no hash.

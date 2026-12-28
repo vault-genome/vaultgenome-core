@@ -875,7 +875,7 @@ func refusedText(lang string, e *apiError) string {
 	case "invite_expired":
 		return tr(lang, "Срок этого пропуска истёк. Попросите новый.", "This pass has expired. Ask for a new one.")
 	case "invite_unreadable":
-		return tr(lang, "Сервер не смог прочитать этот пропуск у себя. Попросите новый.", "The server could not read this pass on its side. Ask for a new one.")
+		return tr(lang, "Сервер не смог прочитать этот пропуск у себя.", "The server could not read this pass on its side.") + tellIT(lang)
 	case "invite_not_consumed":
 		return tr(lang, "Сервер не смог погасить пропуск на своём диске, поэтому не впустил.", "The server could not use the pass up on its disk, so it let nobody in.") + tellIT(lang)
 	case "invite_invalid":
@@ -894,7 +894,7 @@ func refusedText(lang string, e *apiError) string {
 		return tr(lang, "Сервер не помнит этой проверки. Чем она кончилась, видно в журнале.", "The server does not remember this check. The journal shows how it ended.")
 	case "job_unreadable":
 		return tr(lang, "Сервер не может сказать, как идёт проверка.", "The server cannot say how the check goes.") + tellIT(lang)
-	case "genome_not_found", "genome_invalid", "genome_key_invalid":
+	case "genome_not_found", "genome_invalid", "genome_key_invalid", "bundle_dir_unavailable":
 		return tr(lang, "Сервер не смог открыть запечатанную модель, которую нужно проверить.", "The server could not open the sealed model that was to be checked.") + tellIT(lang)
 	case "genome_too_large":
 		return tr(lang, "Запечатанная модель больше, чем может передать этот сервер.", "The sealed model is larger than this server can pass on.") + tellIT(lang)

@@ -145,6 +145,8 @@ func TestAMove(t *testing.T) {
 			title: "The move did not finish", text: "is not yours"},
 		"there is no model on the old server": {sets: func(h *handover) { h.old.says.Genomes = nil },
 			title: "The move did not finish", text: "There is no sealed model"},
+		"the old server cannot read its models": {sets: func(h *handover) { h.old.says.Genomes, h.old.says.GenomesUnread = nil, true },
+			title: "The move did not finish", text: "The server could not say what is on it. Tell your IT department."},
 		"there is only one without its key": {sets: func(h *handover) { h.old.says.Keyless = h.old.says.Genomes },
 			title: "The move did not finish", text: "There is no sealed model"},
 		"the old server has it signed under another's name": {sets: func(h *handover) { h.old.stop.SignAs = h.young.stop.SignAs },

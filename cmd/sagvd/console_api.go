@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"math/big"
 	"net/http"
@@ -267,11 +268,12 @@ func (s *consoleServer) handleCheck(w http.ResponseWriter, r *http.Request, p co
 }
 
 func (s *consoleServer) buildState(p console.Person) console.State {
+	genomes, read := s.bundles()
 	st := console.State{
 		Schema: console.StateSchema, At: s.clock.Now().UTC(), StartedAt: s.started.UTC(),
 		Version: version, Commit: commit, Provider: string(s.mat.Provider),
 		MeasurementHex: hex.EncodeToString(s.mat.Producer.Measurement()), You: p,
-		QueueDepth: s.queue.Depth(), Genomes: s.bundles(),
+		QueueDepth: s.queue.Depth(), Genomes: genomes, GenomesUnread: !read,
 	}
 	for _, name := range st.Genomes {
 		if s.keyless(name) {
@@ -290,12 +292,25 @@ func (s *consoleServer) buildState(p console.Person) console.State {
 	return st
 }
 
-// bundles lists the sealed genomes, newest first.
-func (s *consoleServer) bundles() []string {
-	entries, err := os.ReadDir(s.genomeDir)
-	if err != nil {
-		return nil
+// bundles lists the sealed genomes, newest first. False where the server
+// cannot read what it keeps them in: nobody is told then that it has none.
+func (s *consoleServer) bundles() (names []string, read bool) {
+	if s.genomeDir == "" { // it keeps none
+		return nil, true
 	}
+	entries, err := os.ReadDir(s.genomeDir)
+	if err == nil {
+		names, err = sealedAmong(entries)
+	}
+	if err != nil {
+		s.log.Error("sagvd console: the sealed models here cannot be read", "err", err.Error())
+	}
+	return names, err == nil
+}
+
+// sealedAmong names the sealed genomes among the files of a directory, newest
+// first. One that has gone since the directory was listed is none.
+func sealedAmong(entries []os.DirEntry) ([]string, error) {
 	type bundle struct {
 		name string
 		at   time.Time
@@ -306,8 +321,11 @@ func (s *consoleServer) bundles() []string {
 			continue
 		}
 		info, err := e.Info()
-		if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
 			continue
+		}
+		if err != nil {
+			return nil, err
 		}
 		found = append(found, bundle{e.Name(), info.ModTime()})
 	}
@@ -316,7 +334,7 @@ func (s *consoleServer) bundles() []string {
 	for _, b := range found {
 		out = append(out, b.name)
 	}
-	return out
+	return out, nil
 }
 
 // handleJournal serves a run of the live segment: events as they were
@@ -382,7 +400,11 @@ func (s *consoleServer) handleJob(w http.ResponseWriter, r *http.Request, _ cons
 // handleRestoreCheck starts a gate job on the newest sealed genome, the same
 // job the REST API takes, under the person's name.
 func (s *consoleServer) handleRestoreCheck(w http.ResponseWriter, r *http.Request, p console.Person) {
-	bundles := s.bundles()
+	bundles, read := s.bundles()
+	if !read {
+		consoleError(w, http.StatusInternalServerError, "state_unreadable", "the sealed models here cannot be read")
+		return
+	}
 	// The newest that opens here (State.Newest).
 	i := slices.IndexFunc(bundles, func(name string) bool { return !s.keyless(name) })
 	if i < 0 {

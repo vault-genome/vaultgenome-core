@@ -313,6 +313,9 @@ type State struct {
 	Audit          AuditState `json:"audit"`
 	Stop           StopState  `json:"stop"`
 	Genomes        []string   `json:"genomes"`
+	// GenomesUnread says that the server could not read where it keeps its
+	// sealed models: what it has of them is not known then.
+	GenomesUnread bool `json:"genomes_unread,omitempty"`
 	// Keyless are those of them that have no key here: a model whose move to
 	// this server was stopped, or cut off, before its key left the source
 	// (Newest passes them over).

@@ -739,6 +739,9 @@ func (a *App) Move(ctx context.Context, from, to *server) (console.MoveResponse,
 	if src.State.Stop.HolderPublicKeyHex != a.publicKeyHex() {
 		return out, errNotHolder
 	}
+	if src.State.GenomesUnread {
+		return out, &apiError{Status: 500, ErrorBody: console.ErrorBody{Code: "state_unreadable", Message: "the source cannot read its sealed models"}}
+	}
 	bundle := src.State.Newest()
 	if bundle == "" {
 		return out, &apiError{Status: 409, ErrorBody: console.ErrorBody{Code: "no_genome", Message: "no sealed model on the source"}}

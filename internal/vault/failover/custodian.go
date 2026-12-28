@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"path/filepath"
 	"slices"
@@ -282,7 +283,6 @@ type vouched struct {
 	keyID    ids.KeyID
 	shares   []kms.KeyMaterial
 	expected kms.ExpectedGenome
-	bundle   string // the bundle in this custodian's copy of the outbox, when it holds one
 	// lastWordAt is when the sentinel said its last word, as this custodian
 	// knew that word when it vouched: its own trigger's, or a later one the
 	// standby named (lastWord). What the generation does not hold is
@@ -1635,15 +1635,31 @@ func (e *Executor) onRecord(kid ids.KeyID) (vouched, error) {
 
 // expect sets what a restore of v's generation has to be: the bundle and
 // the payload its seal record names and, for a custodian that also holds
-// the bundle, the restored tree.
+// the bundle, the restored tree. A copy that is there and does not serve is
+// said to be so: the restore is held to the record alone then, as with none.
 func (e *Executor) expect(v *vouched) {
-	rec := v.rec
-	v.expected = kms.ExpectedGenome{BundleSHA256: rec.BundleSHA256, PayloadSHA256: rec.PayloadSHA256}
-	if id, err := bundle.Identify(filepath.Join(e.cfg.Outbox, rec.Bundle)); err == nil && id.SHA256 == rec.BundleSHA256 {
-		if files, err := tree.Files(id.Header); err == nil {
-			v.expected.TreeSHA256, v.bundle = tree.Digest(files), rec.Bundle
-		}
+	digest, err := treeIn(filepath.Join(e.cfg.Outbox, v.rec.Bundle), v.rec.BundleSHA256)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		e.log.Warn("this custodian's own copy of the bundle does not serve: the restore is held to the seal record alone", slog.String("err", err.Error()))
 	}
+	v.expected = kms.ExpectedGenome{BundleSHA256: v.rec.BundleSHA256, PayloadSHA256: v.rec.PayloadSHA256, TreeSHA256: digest}
+}
+
+// treeIn is the digest of the tree that the bundle at path holds, whose own
+// digest has to be that one.
+func treeIn(path, sum string) (string, error) {
+	id, err := bundle.Identify(path)
+	if err != nil {
+		return "", err
+	}
+	if id.SHA256 != sum {
+		return "", fmt.Errorf("%s hashes to %s, and its seal record says %s", path, id.SHA256, sum)
+	}
+	files, err := tree.Files(id.Header)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", path, err)
+	}
+	return tree.Digest(files), nil
 }
 
 // vouch holds the generation whose key the standby is assembling to this

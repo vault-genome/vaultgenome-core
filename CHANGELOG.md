@@ -2308,6 +2308,15 @@ given release can still open.
   whoever starts them. A new workflow, `images`, goes through the page's steps
   whenever an image, its base, the lab or the worker's runtime changes, and
   then once more with the images that a release makes.
+- **What cannot be read is not told as something that is not there.** A job
+  whose bundle, key file or escrow envelope was closed to `sagvd` was refused
+  with "is not in genome.bundle_dir". A person whose pass the server could not
+  read on its side was told that it was used already, and to ask for a new
+  one. A server that could not read where it keeps its sealed models said that
+  it had none. `acpctl tee cache-status` called a cache that it could not read
+  empty. A custodian whose own copy of a bundle did not read held the restore to
+  the seal record alone, and said nothing of it. Each says now that it could not
+  read it, and the reason stands in the daemon's log or in the command's answer.
 - **What our own rules of the code scanner find stops a change**
   (`.github/workflows/semgrep.yml`, `scripts/semgrep`). Semgrep's step let
   every change through, whatever it had found, and its version was of
