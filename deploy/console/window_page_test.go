@@ -11,7 +11,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -69,13 +71,7 @@ func showsWhat(t *testing.T, serves http.HandlerFunc) (home string, asked func(p
 	home = filepath.Join(t.TempDir(), "home")
 	require.NoError(t, os.Mkdir(home, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(home, "running.url"), []byte(program.URL+"/#t=it"), 0o600))
-	t.Cleanup(func() {
-		window := windowOf(home)
-		kills(window)
-		for _, of := range engine { // the next window would share what is left of it
-			require.Eventually(t, func() bool { return len(of(window)) == 0 }, time.Minute, 100*time.Millisecond)
-		}
-	})
+	t.Cleanup(func() { ends(t, windowOf(home)) })
 	runs(t, app, home)
 	asked = func(path string) int {
 		mu.Lock()
@@ -86,6 +82,16 @@ func showsWhat(t *testing.T, serves http.HandlerFunc) (home string, asked func(p
 	return home, asked
 }
 
+// ends kills a window, and is done once the engine's part of it is gone too: the next
+// window would share what is left of that.
+func ends(t *testing.T, window int) {
+	t.Helper()
+	kills(window)
+	for _, of := range engine {
+		require.Eventually(t, func() bool { return len(of(window)) == 0 }, time.Minute, 100*time.Millisecond)
+	}
+}
+
 // stays is for longer than a window waits before it runs a program again: the page
 // is there still, and is the one that came first.
 func stays(t *testing.T, asked func(string) int) {
@@ -94,6 +100,68 @@ func stays(t *testing.T, asked func(string) int) {
 	require.Eventually(t, func() bool { return asked("/still") >= by }, time.Minute, 100*time.Millisecond, "the page is there still")
 	require.Equal(t, 1, asked("/"), "its program was not run again")
 	require.Equal(t, 1, asked("/page"), "the page was not loaded anew")
+}
+
+// What a person opens is given to one page after another until one has answered for it.
+// The first page here goes to another with a pass, as it says, and is slow to: what is
+// opened meanwhile is for that other. That one is gone before it has answered, and the
+// third is given the same. Then the engine dies with a pass, and another waits. A page
+// may be given one twice, where it came as the page before it was: that does no harm.
+func TestWindowGivesEveryPass(t *testing.T) {
+	var mu sync.Mutex
+	var given []string
+	home, _ := showsWhat(t, func(w http.ResponseWriter, r *http.Request) {
+		if what, ok := strings.CutPrefix(r.URL.Path, "/given/"); ok {
+			mu.Lock()
+			given = append(given, what)
+			mu.Unlock()
+		} else if r.URL.Path == "/page" {
+			_, _ = io.WriteString(w, `<!doctype html><title>Vault Genome</title><body><script>
+const nth = Number(location.search.slice(1)) || 1, goes = () => location.assign("/page?" + (nth + 1)), never = new Promise(() => {});
+async function openPass(pass) {
+	const what = await pass.text() + nth;
+	await fetch("/given/" + what);
+	switch (what) {
+	case "anna1": setTimeout(goes, 5000); return true;
+	case "boris2": goes(); return never;
+	case "clara3": return never;
+	}
+	return false;
+}</script>`)
+		}
+	})
+	until := func(want ...string) {
+		t.Helper()
+		require.EventuallyWithT(t, func(c *assert.CollectT) {
+			mu.Lock()
+			defer mu.Unlock()
+			assert.Equal(c, want, slices.Compact(slices.Clone(given)))
+		}, time.Minute, 100*time.Millisecond)
+	}
+	opensPass(t, "anna")
+	until("anna1")
+	opensPass(t, "boris")
+	until("anna1", "boris2", "boris3")
+	opensPass(t, "clara")
+	until("anna1", "boris2", "boris3", "clara3")
+	opensPass(t, "dora")
+	for _, pid := range engine[0](windowOf(home)) {
+		kills(pid)
+	}
+	until("anna1", "boris2", "boris3", "clara3", "clara1", "dora1")
+	time.Sleep(3 * time.Second)
+	until("anna1", "boris2", "boris3", "clara3", "clara1", "dora1")
+}
+
+// opensPass has a person open a pass, which says no more than whose it is.
+func opensPass(t *testing.T, whose string) {
+	t.Helper()
+	pass := filepath.Join(t.TempDir(), whose+".vgpass")
+	require.NoError(t, os.WriteFile(pass, []byte(whose), 0o600))
+	ways := opens(os.Getenv("VG_APP"))
+	with := append(ways[len(ways)-1], pass)
+	said, err := exec.Command(with[0], with[1:]...).CombinedOutput()
+	require.NoError(t, err, "%s", said)
 }
 
 // The page gives a person a file, such as the pass of somebody they invited. The
@@ -129,6 +197,75 @@ func TestWindowShowsNothingElse(t *testing.T) {
 		`made("iframe", {src: there + "/framed"})`,
 		`made("iframe", {src: "/away"})`,
 	})
+}
+
+// So it is with a page that goes before all of it has come, or by an address of the
+// program's, or while it is on its way to another of its pages, and with one that gives
+// that way up. None of them has failed: the page that is there stays, and is given what a
+// person opened meanwhile. One that nobody answers has, and the program is run again.
+func TestWindowStaysHalfWay(t *testing.T) {
+	var elsewhere atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { elsewhere.Add(1) }))
+	t.Cleanup(other.Close)
+	rest, next := make(chan struct{}), make(chan string)
+	_, asked := showsWhat(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/rest":
+			<-rest
+		case "/slow":
+			<-r.Context().Done()
+		case "/away":
+			http.Redirect(w, r, other.URL, http.StatusFound)
+		case "/nobody":
+			panic(http.ErrAbortHandler)
+		case "/still":
+			select {
+			case script := <-next:
+				_, _ = io.WriteString(w, script)
+			default:
+			}
+		case "/page":
+			_, _ = fmt.Fprintf(w, `<!doctype html><title>Vault Genome</title><body><img src="/rest"><script>
+const there = %q;
+async function openPass(pass) { await fetch("/given/" + await pass.text()); return false; }
+setInterval(async () => eval(await (await fetch("/still")).text()), 1000);</script>`, other.URL)
+		}
+	})
+	comes := sync.OnceFunc(func() { close(rest) })
+	t.Cleanup(comes)
+	came := func(what string) {
+		t.Helper()
+		require.Eventually(t, func() bool { return asked(what) == 1 }, time.Minute, 100*time.Millisecond, "%s", what)
+	}
+	does := func(script string) {
+		t.Helper()
+		select {
+		case next <- script:
+		case <-time.After(time.Minute):
+			require.Fail(t, "the page asks no more", "%s", script)
+		}
+	}
+
+	does(`fetch("/state/" + document.readyState); location.assign(there)`)
+	came("/state/interactive")
+	opensPass(t, "anna")
+	comes()
+	came("/given/anna")
+
+	does(`location.assign("/away")`)
+	came("/away")
+	opensPass(t, "boris")
+	came("/given/boris")
+
+	does(`location.assign("/slow"); setTimeout(() => location.assign(there), 5000); setTimeout(() => stop(), 6000)`)
+	came("/slow")
+	opensPass(t, "clara")
+	came("/given/clara")
+	stays(t, asked)
+	require.Zero(t, elsewhere.Load(), "nobody came to another address")
+
+	does(`location.assign("/nobody")`)
+	require.Eventually(t, func() bool { return asked("/page") == 2 }, time.Minute, 100*time.Millisecond, "its program was run again")
 }
 
 // So it is with a form, which carries something there: by itself, sent on by the

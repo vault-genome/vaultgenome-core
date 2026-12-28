@@ -8,6 +8,8 @@ package console
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -156,4 +158,53 @@ func closes(t *testing.T, window int) {
 	t.Helper()
 	said, err := exec.Command("taskkill", "/PID", strconv.Itoa(window)).CombinedOutput()
 	require.NoError(t, err, "%s", said)
+}
+
+// A person opens a pass at the moment that the window which stands is leaving: the
+// system finds it still, and it takes nothing more. The one that was opened is the
+// window once the other is gone, and has the pass.
+func TestWindowOpenedAsAnotherLeaves(t *testing.T) {
+	home, asked := shows(t, `async function openPass(pass) { await fetch("/" + await pass.text()); return false; }`, "")
+	ends(t, windowOf(home))
+	pass := filepath.Join(t.TempDir(), "anna.vgpass")
+	require.NoError(t, os.WriteFile(pass, []byte("anna"), 0o600))
+	leaving(t, 3*time.Second)
+	cmd := exec.Command(os.Getenv("VG_APP"), "--data-dir", home, pass)
+	require.NoError(t, cmd.Start())
+	go func() { _ = cmd.Wait() }()
+	require.Eventually(t, func() bool { return asked("/anna") == 1 && windowOf(home) == cmd.Process.Pid }, time.Minute, 100*time.Millisecond)
+	require.Equal(t, 2, asked("/page"), "a page for each window")
+}
+
+// leaving is a window as the application's, which answers as the system does for one that
+// knows none of its messages: it takes nothing. It is gone after that long.
+func leaving(t *testing.T, after time.Duration) {
+	t.Helper()
+	user32 := syscall.NewLazyDLL("user32.dll")
+	name, err := syscall.UTF16PtrFromString("VaultGenome")
+	require.NoError(t, err)
+	made := make(chan uintptr)
+	go func() {
+		runtime.LockOSThread() // whose the window is
+		defer runtime.UnlockOSThread()
+		class := struct { // a WNDCLASSEXW
+			size, style                        uint32
+			does                               uintptr
+			classExtra, windowExtra            int32
+			instance, icon, cursor, background uintptr
+			menu, name                         *uint16
+			small                              uintptr
+		}{does: user32.NewProc("DefWindowProcW").Addr(), name: name}
+		class.size = uint32(unsafe.Sizeof(class))
+		class.instance, _, _ = syscall.NewLazyDLL("kernel32.dll").NewProc("GetModuleHandleW").Call(0)
+		_, _, _ = user32.NewProc("RegisterClassExW").Call(uintptr(unsafe.Pointer(&class)))
+		window, _, _ := user32.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(name)), 0, 0, 0, 0, 0, 0, 0, 0, class.instance, 0)
+		made <- window
+		var message [6]uintptr // a MSG
+		for until := time.Now().Add(after); time.Now().Before(until); time.Sleep(10 * time.Millisecond) {
+			_, _, _ = user32.NewProc("PeekMessageW").Call(uintptr(unsafe.Pointer(&message)), 0, 0, 0, 1) // PM_REMOVE
+		}
+		_, _, _ = user32.NewProc("DestroyWindow").Call(window)
+	}()
+	require.NotZero(t, <-made)
 }

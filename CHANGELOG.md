@@ -1323,13 +1323,16 @@ given release can still open.
   Ubuntu a package for each of two processors; for macOS a disk image now.
   Each is a window on the engine the system has, WebView2, WebKitGTK or
   WebKit, around the same `vgconsole`, which does all of the work: a double
-  click on a pass opens it there. A page that lost its program, could not be
-  loaded, or that the engine died under comes back by itself, and a pass
-  waits for it. A file is saved where the person says; on Windows and macOS,
-  which hide a file's kind at first, a name without one gets it. On Windows
-  the engine's lookups at SmartScreen and its crash dumps, which would go to
-  Microsoft, are off. The same tests watch the three from outside
-  (`window_test.go`, `window_page_test.go`).
+  click on a pass opens it there. There is one window for a person: opened
+  again on Windows or Linux, the application gives the pass to the window
+  that stands, or is the window itself where that one is leaving. A page
+  that lost its program, could not be loaded, or that the engine died under
+  comes back by itself, and a pass waits until a page has answered for it. A
+  file is saved where the person says; on Windows and macOS, which hide a
+  file's kind at first, a name without one gets it. On Windows the engine's
+  lookups at SmartScreen and its crash dumps, which would go to Microsoft,
+  are off. The same tests watch the three from outside (`window_test.go`,
+  `window_page_test.go`).
 - **The console's applications are made on machines of their systems**
   (`.github/workflows/apps.yml`): built, installed as a person installs
   them, opened, watched and taken off, on every change as the gate's

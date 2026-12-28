@@ -37,6 +37,7 @@ constexpr wchar_t kClass[] = L"VaultGenome";            // of the window: how a 
 constexpr wchar_t kKey[] = L"Software\\VaultGenome";    // where the window was, in the person's own registry
 constexpr UINT kSaid = WM_APP;                          // the program said its first line
 constexpr UINT kSave = WM_APP + 1;                      // the page gives a person a file
+constexpr UINT kStands = WM_APP + 2;                    // asked by a second start: whether the window is not leaving
 constexpr UINT_PTR kAgain = 1;                          // the timer: the pause is over
 constexpr ULONGLONG kPause = 10'000;                    // from one run of the program to the next, at least
 constexpr COLORREF kPaper[] = {RGB(0xfb, 0xfb, 0xfd), RGB(0x1c, 0x1c, 0x1e)};  // the page's, by day and by night
@@ -170,6 +171,8 @@ class Console {
         DeleteObject(paper);
         return 1;
       }
+      case kStands:
+        return !leaving_;
       case WM_COPYDATA: {  // a pass that a person opened while this window stands
         const auto& d = *reinterpret_cast<COPYDATASTRUCT*>(b);
         passes_.emplace_back(static_cast<const wchar_t*>(d.lpData), d.cbData / sizeof(wchar_t));
@@ -188,6 +191,7 @@ class Console {
         save();
         return 0;
       case WM_DESTROY: {
+        leaving_ = true;
         WINDOWPLACEMENT p{sizeof p};
         GetWindowPlacement(w, &p);
         RegSetKeyValueW(HKEY_CURRENT_USER, kKey, L"Window", REG_BINARY, &p, sizeof p);
@@ -325,9 +329,6 @@ class Console {
       if (ours(uri)) {
         ready_ = false;
         going_ = which;
-      } else if (which == going_) {  // an address of the program's sends it there: the page that stands stays
-        ready_ = true;
-        going_ = 0;
       }
       if (refused(to, uri)) to->put_Cancel(TRUE);
       CoTaskMemFree(uri);
@@ -341,13 +342,20 @@ class Console {
       CoTaskMemFree(uri);
       return S_OK;
     }).Get(), &unused);
+    // Another page is in the place of the one that was, which answers for no pass any more. Where nobody answers it is one of
+    // the engine's own.
+    web_->add_ContentLoading(Callback<ICoreWebView2ContentLoadingEventHandler>([this](ICoreWebView2*, ICoreWebView2ContentLoadingEventArgs* what) -> HRESULT {
+      giving_ = 0;
+      return what->get_NavigationId(&came_);
+    }).Get(), &unused);
     web_->add_NavigationCompleted(Callback<ICoreWebView2NavigationCompletedEventHandler>([this](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs* how) -> HRESULT {
       BOOL there = FALSE;
       UINT64 which = 0;
       how->get_NavigationId(&which);
       if (which != going_) return S_OK;  // it gave way to another, or there was nothing
       how->get_IsSuccess(&there);
-      (there ? ready_ : failed_) = true;  // nobody answers where the page is
+      // A way that brought no page leaves the one that is there: it was given up, or led elsewhere.
+      (there || (came_ && came_ != which) ? ready_ : failed_) = true;
       again();
       return S_OK;
     }).Get(), &unused);
@@ -366,14 +374,12 @@ class Console {
       what->get_ProcessFailedKind(&kind);
       if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED) {
         failed_ = true;
-        giving_ = false;
         again();
       }
       if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED) {
         web_.Reset();
         control_.Reset();
         page_.clear();
-        giving_ = false;
         soon();
       }
       return S_OK;
@@ -524,25 +530,32 @@ class Console {
     page_ = line;
     origin_ = line.substr(0, path + 1);
     ready_ = failed_ = false;
+    came_ = 0;
     web_->Navigate(page_.c_str());
   }
 
   // Passes.
 
   /// Gives the page one pass after another. It opens them as it does a file chosen or dropped there, and says itself what
-  /// is wrong with one. Where it goes to another page with a pass, that page is given the next. While the page is lost
-  /// the passes wait.
+  /// is wrong with one. Where it goes to another page with a pass, that page is given the next. Where it goes, or dies,
+  /// before it has answered for one, the page that comes is given that one again: a pass opened twice is open. While the
+  /// page is lost the passes wait.
   void give() {
     if (page_.empty() || !ready_ || giving_ || passes_.empty() || lost()) return;
-    giving_ = true;
+    giving_ = ++given_;
     const std::wstring raw = wide(contents(passes_.front()));
-    passes_.pop_front();
     const std::wstring ask = L"openPass(new Blob([" + literal(raw) + L"])).then(went => went === true)";
     const std::wstring with = L"{\"expression\":" + literal(ask) + L",\"awaitPromise\":true,\"returnByValue\":true}";
     web_->CallDevToolsProtocolMethod(L"Runtime.evaluate", with.c_str(),
-        Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>([this](HRESULT, LPCWSTR answer) -> HRESULT {
-          giving_ = false;
-          if (!answer || std::wstring_view(answer).find(L"\"value\":true") == std::wstring_view::npos) give();
+        Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>([this, nth = giving_](HRESULT, LPCWSTR answer) -> HRESULT {
+          if (nth != giving_) return S_OK;  // another page has the pass by now
+          giving_ = 0;
+          const std::wstring_view said = answer ? answer : L"";
+          const bool goes = said.find(L"\"value\":true") != said.npos, stays = said.find(L"\"value\":false") != said.npos;
+          if (!goes && !(stays && ready_)) return S_OK;  // the next page is given it
+          passes_.pop_front();
+          ready_ = !goes;
+          give();
           return S_OK;
         }).Get());
   }
@@ -562,10 +575,11 @@ class Console {
   ULONGLONG began_ = 0;
   std::wstring page_, origin_;
 
-  std::deque<std::wstring> passes_;
-  UINT64 going_ = 0;                     // the engine's number for the way to the page
+  std::deque<std::wstring> passes_;      // that a person opened, and no page has answered for yet
+  UINT64 going_ = 0, came_ = 0;          // the engine's numbers: of the last way to a page, and of the one that brought what is there
   bool ready_ = false, failed_ = false;  // the page is there; it could not be loaded, or not be kept
-  bool giving_ = false;
+  UINT64 giving_ = 0, given_ = 0;        // the number of the giving that is not over yet, or 0, and of the last one
+  bool leaving_ = false;  // the window is being closed
 };
 
 Given arguments() {
@@ -585,18 +599,27 @@ Given arguments() {
 int WINAPI wWinMain(HINSTANCE app, HINSTANCE, wchar_t*, int) {
   if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
   Given given = arguments();
-  // Opened again, it gives the passes to the window that stands, and shows it. Of two opened at once one makes the
-  // window, and the other waits for it.
+  // Opened again, it gives the passes to the window that stands, and shows it. One that is leaving has not taken them:
+  // then this one is the window, once the other is gone. Of two opened at once one makes the window, and the other waits
+  // for it.
   const HANDLE making = CreateMutexW(nullptr, FALSE, kClass);
   WaitForSingleObject(making, 10'000);
-  if (HWND first = FindWindowW(kClass, nullptr)) {
+  const ULONGLONG since = GetTickCount64();
+  while (HWND first = FindWindowW(kClass, nullptr)) {
     for (const auto& pass : given.passes) {
       COPYDATASTRUCT d{0, static_cast<DWORD>(pass.size() * sizeof(wchar_t)), const_cast<wchar_t*>(pass.data())};
       SendMessageW(first, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&d));
     }
-    if (IsIconic(first)) ShowWindow(first, SW_RESTORE);
-    SetForegroundWindow(first);
-    return 0;
+    DWORD_PTR stands = 0;
+    SetLastError(ERROR_SUCCESS);
+    const DWORD why = SendMessageTimeoutW(first, kStands, 0, 0, SMTO_NORMAL, 5'000, &stands) ? ERROR_SUCCESS : GetLastError();
+    if (stands || why == ERROR_TIMEOUT || why == ERROR_ACCESS_DENIED) {  // it hangs, or was run as an administrator
+      if (IsIconic(first)) ShowWindow(first, SW_RESTORE);
+      SetForegroundWindow(first);
+      return 0;
+    }
+    if (GetTickCount64() - since > kPause) break;  // it does not go
+    Sleep(50);
   }
   Console console(std::move(given));
   if (!console.open(app)) return 1;

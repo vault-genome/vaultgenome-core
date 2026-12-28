@@ -10,6 +10,8 @@
 #include <gtk/gtk.h>
 #include <webkit2/webkit2.h>
 
+#define NAME "com.vaultgenome.console"
+
 static struct {
     GtkWindow *window;
     WebKitWebView *web;
@@ -20,8 +22,8 @@ static struct {
     gint64 began;
     char *page, *origin;
     gboolean ready, failed; // the page is there; it could not be loaded, or not be kept
-    GQueue passes; // that a person opened, and the page has not been given yet
-    gboolean giving;
+    GQueue passes; // that a person opened, and no page has answered for yet
+    guint giving, given; // the number of the giving that is not over yet, or 0, and of the last one
 } console = {.passes = G_QUEUE_INIT};
 
 static void fail(const char *why) {
@@ -83,26 +85,31 @@ static gboolean again(gpointer unused) {
 
 // ---- passes ----
 
-static void given(GObject *web, GAsyncResult *result, gpointer unused) {
-    (void)unused;
-    g_autoptr(JSCValue) went = webkit_web_view_call_async_javascript_function_finish(WEBKIT_WEB_VIEW(web), result, NULL);
-    console.giving = FALSE;
-    if (!went || !jsc_value_to_boolean(went)) give();
+static void answers(GObject *web, GAsyncResult *result, gpointer nth) {
+    g_autoptr(JSCValue) answer = webkit_web_view_call_async_javascript_function_finish(WEBKIT_WEB_VIEW(web), result, NULL);
+    if (GPOINTER_TO_UINT(nth) != console.giving) return; // another page has the pass by now
+    console.giving = 0;
+    gboolean goes = answer && jsc_value_to_boolean(answer);
+    if (!goes && !(answer && console.ready)) return; // the next page is given it
+    g_object_unref(g_queue_pop_head(&console.passes));
+    console.ready = !goes;
+    give();
 }
 
 // Gives the page one pass after another. It opens them as it does a file chosen or dropped there, and says itself what is
-// wrong with one. Where it goes to another page with a pass, that page is given the next. While the page is lost the
-// passes wait.
+// wrong with one. Where it goes to another page with a pass, that page is given the next. Where it goes, or dies, before
+// it has answered for one, the page that comes is given that one again: a pass opened twice is open. While the page is
+// lost the passes wait.
 static void give(void) {
     if (!console.page || !console.ready || lost() || console.giving || g_queue_is_empty(&console.passes)) return;
-    console.giving = TRUE;
-    g_autoptr(GFile) pass = g_queue_pop_head(&console.passes);
+    console.giving = ++console.given;
     g_autofree char *raw = NULL;
     gsize size = 0;
-    g_file_load_contents(pass, NULL, &raw, &size, NULL, NULL);
+    g_file_load_contents(g_queue_peek_head(&console.passes), NULL, &raw, &size, NULL, NULL);
     g_autofree char *text = g_utf8_make_valid(raw ? raw : "", size);
     webkit_web_view_call_async_javascript_function(console.web, "return await openPass(new Blob([raw])) === true", -1,
-                                                   g_variant_new_parsed("{'raw': <%s>}", text), NULL, NULL, NULL, given, NULL);
+                                                   g_variant_new_parsed("{'raw': <%s>}", text), NULL, NULL, NULL, answers,
+                                                   GUINT_TO_POINTER(console.giving));
 }
 
 // ---- the page ----
@@ -121,6 +128,7 @@ static gboolean decides(WebKitWebView *web, WebKitPolicyDecision *decision, WebK
 
 static void loads(WebKitWebView *web, WebKitLoadEvent at) {
     (void)web;
+    if (at == WEBKIT_LOAD_COMMITTED) console.giving = 0; // another page is in the place of the one that had the pass
     console.ready = at == WEBKIT_LOAD_FINISHED;
     if (console.ready) give();
 }
@@ -193,8 +201,9 @@ static void activate(GApplication *app) {
     if (console.window) return gtk_window_present(console.window);
 
     console.window = GTK_WINDOW(gtk_application_window_new(GTK_APPLICATION(app)));
+    g_signal_connect(console.window, "destroy", G_CALLBACK(gtk_widget_destroyed), &console.window);
     gtk_window_set_title(console.window, "Vault Genome");
-    gtk_window_set_icon_name(console.window, "com.vaultgenome.console");
+    gtk_window_set_icon_name(console.window, NAME);
     gtk_window_set_default_size(console.window, 1180, 780);
     gtk_window_set_geometry_hints(console.window, NULL, &(GdkGeometry){.min_width = 820, .min_height = 620}, GDK_HINT_MIN_SIZE);
     GtkWidget *bar = gtk_header_bar_new();
@@ -226,12 +235,46 @@ static void opened(GApplication *app, GFile **files, int n) {
     give();
 }
 
+// ---- one window for a person ----
+
+// Opened again, the application gives what it was opened with to the window that stands, and that one is shown. It may be
+// leaving at that moment: its name on the session's bus is its own until it has left, and what comes to it then is lost.
+// So the one that was opened asks until the name is answered for, or is its own; and one that gave something away is done
+// once that was taken, or else begins anew. *gives is whether another window has the name.
+static int registers(GApplication *app, GVariantDict *options, gboolean *gives) {
+    (void)options;
+    for (int i = 1;; i++) {
+        g_autoptr(GError) error = NULL;
+        if (g_application_register(app, NULL, &error)) {
+            *gives = g_application_get_is_remote(app);
+            return -1; // and on with it
+        }
+        if (error->domain != G_DBUS_ERROR || i == 100) { // it is not leaving: it hangs, or there is no bus any more
+            g_printerr("vault-genome: %s\n", error->message);
+            return 1;
+        }
+        g_usleep(G_USEC_PER_SEC / 20);
+    }
+}
+
+// The window that stands answers each in its turn: this one, once it has taken what came before.
+static gboolean taken(GDBusConnection *bus) {
+    g_autoptr(GVariant) answer = g_dbus_connection_call_sync(bus, NAME, "/com/vaultgenome/console", "org.gtk.Actions", "DescribeAll", NULL, NULL,
+                                                             G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL);
+    return answer != NULL;
+}
+
 int main(int argc, char **argv) {
-    // One window per person: opened again, it gives its passes to the one that stands, and shows it.
-    g_autoptr(GtkApplication) app = gtk_application_new("com.vaultgenome.console", G_APPLICATION_HANDLES_OPEN);
     const GOptionEntry options[] = {{"data-dir", 0, 0, G_OPTION_ARG_FILENAME, &console.home, "Where this person's key and servers are kept", "DIR"}, {0}};
-    g_application_add_main_option_entries(G_APPLICATION(app), options);
-    g_signal_connect(app, "activate", G_CALLBACK(activate), NULL);
-    g_signal_connect(app, "open", G_CALLBACK(opened), NULL);
-    return g_application_run(G_APPLICATION(app), argc, argv);
+    g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL); // the one that the application asks on too
+    for (;;) {
+        gboolean gives = FALSE;
+        g_autoptr(GtkApplication) app = gtk_application_new(NAME, G_APPLICATION_HANDLES_OPEN);
+        g_application_add_main_option_entries(G_APPLICATION(app), options);
+        g_signal_connect(app, "handle-local-options", G_CALLBACK(registers), &gives);
+        g_signal_connect(app, "activate", G_CALLBACK(activate), NULL);
+        g_signal_connect(app, "open", G_CALLBACK(opened), NULL);
+        int status = g_application_run(G_APPLICATION(app), argc, argv);
+        if (!gives || taken(bus)) return status;
+    }
 }
