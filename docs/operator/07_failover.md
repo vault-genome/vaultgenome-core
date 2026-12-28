@@ -888,7 +888,7 @@ releases its own share, and the standby assembles the key inside its TEE.
   one that says in turn that it holds its share and that it could not
   take it is not doing what a custodian does. So has a custodian that is started again without a key
   it took a share with: when the key's file is gone from its
-  `share_keys_dir` and its log holds no destruction of that key, it logs
+  `keys_dir` and its log holds no destruction of that key, it logs
   `this custodian can give a share it held no more` (`ERROR`), records
   the `CUSTODY_FAULT` once, and holds its share of the state sealed anew
   under a key it has. Look at the custodian's disk: a key's file leaves
