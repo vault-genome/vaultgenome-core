@@ -790,7 +790,7 @@ func TestFailoverCmd_ACustodianTakesItsSharesAndSaysSo(t *testing.T) {
 	require.NoError(t, err)
 	custody, err := pol.SentinelCustody(machines)
 	require.NoError(t, err)
-	custody.Ask, custody.AskEvery, custody.AskTimeout, custody.Lineage = sentinel.HTTPWords{}, 10*time.Millisecond, 500*time.Millisecond, sentinel.HTTPLineage{}
+	custody.Ask, custody.AskEvery, custody.Lineage = sentinel.HTTPWords{}, 10*time.Millisecond, sentinel.HTTPLineage{}
 	primaryOutbox := filepath.Join(f.dir, "primary-outbox")
 	mirror(t, primaryOutbox, f.outbox)
 	state := modelState(t, "weights v1")
@@ -1113,7 +1113,7 @@ func custodianSeesTheFailure(t *testing.T, edit func(t *testing.T, c *failover.C
 	require.NoError(t, err)
 	custody, err := pol.SentinelCustody(machines)
 	require.NoError(t, err)
-	custody.Ask, custody.AskEvery, custody.AskTimeout, custody.Lineage = sentinel.HTTPWords{}, 10*time.Millisecond, 500*time.Millisecond, sentinel.HTTPLineage{}
+	custody.Ask, custody.AskEvery, custody.Lineage = sentinel.HTTPWords{}, 10*time.Millisecond, sentinel.HTTPLineage{}
 	state := modelState(t, "weights v1")
 	_, canary := sealing(t, sentinel.Config{Source: stateDir{state}, Outbox: f.outbox, Key: f.sentinel, Custody: custody}, 0)
 
