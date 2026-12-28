@@ -219,7 +219,7 @@ says what each check proves.
 
 ## How it works
 
-![Architecture overview](docs/diagrams/architecture-overview.svg)
+![From one window a person checks, moves and stops the model. The model works on one server of a fleet, and goes on at the next one when that is lost. Three custodians hold its key in shares, and two of them give it back to a server that has proved its chip. Every decision is in a signed log.](docs/diagrams/architecture-overview.svg)
 
 Seven binaries, one flow. The nine governed stages — Recovery Request →
 Trust Admission → Trusted Session → Staged Disclosure → Delegated External
@@ -229,21 +229,27 @@ code under `internal/`, and `sagvd` drives them for every job
 
 | Binary | Role |
 | - | - |
-| `sagvd` | The authority. Releases a genome's key only to an attested destination the policy admits, gates every restore, confirms it, and writes every decision to the signed, hash-chained audit log before it takes effect. Runs the operator's REST API and the Return Path. |
+| `sagvd` | The authority. Releases a genome's key only to an attested destination the policy admits, gates every restore, confirms it, and writes every decision to the signed, hash-chained audit log before it takes effect. Runs the operator's REST API and the Return Path. `sagvd failover` is one of the custodians that hold a key in shares. |
 | `acp-compute` | The worker. Dials the authority over mutual TLS, attests with its chip, restores the sealed genome's model in memory and answers the genome's own reference prompts; nothing of the genome touches its disk. |
-| `acp-bootstrap` | The destination of a cross-cloud key release. Attests, receives the key, restores the genome, proves the model works through the door, signs a receipt with its TEE. |
+| `acp-bootstrap` | The destination of a cross-cloud key release. Attests, receives the key, restores the genome, proves the model works through the door, signs a receipt with its TEE. On a server of a fleet it also runs the model and seals it. |
 | `acpctl` | The operator's CLI: seal, open and verify genomes; the sentinel that keeps a running model sealed and reports an intrusion; policies, stop lists, escrow ceremonies, audit verification. |
 | `acp-keygen` | The key material a deployment starts from: the signing seeds, the session sealing key, the Return Path's private mTLS PKI, the REST API token and the worker registry. |
 | `vgconsole` | The console: the application a person without a terminal opens on their own computer, verifying there what it shows ([ADR 0039](docs/adr/0039-the-console-a-persons-hands-verified-on-their-computer.md)). |
 | `acp-demo` | The one-command demonstration above. |
 
-A sentinel on the primary seals every new state of a running model with its
-key escrowed to the authority and attests every record with the primary's
-chip; when a tripwire fires, the authority moves the last clean generation
-to the one standby the operator's policy names, and confirms it by the
-standby's TEE-signed gate verdict
-([ADR 0012](docs/adr/0012-sentinel-and-policy-driven-failover.md),
-[ADR 0017](docs/adr/0017-limits-on-the-primarys-word.md)). The determinism
+A sentinel beside a running model seals every new state of it and attests
+every record with the server's chip. The key is escrowed to the authority,
+or in shares to three custodians, two of whom give it back
+([ADR 0042](docs/adr/0042-the-authority-is-a-set-of-custodians.md)). When a
+tripwire fires or the server falls silent, the last clean generation moves to
+the standby the operator's policy names, which confirms it by a gate verdict
+its TEE signs ([ADR 0012](docs/adr/0012-sentinel-and-policy-driven-failover.md),
+[ADR 0017](docs/adr/0017-limits-on-the-primarys-word.md)). A policy that names
+a fleet names no standby: the custodians choose the server, each by what it
+verified itself, and choose again when that one is lost, with no new
+signature ([ADR 0044](docs/adr/0044-a-fleet-and-a-rule-the-ring.md)); one stop
+of the operator's halts all of it
+([ADR 0045](docs/adr/0045-the-stop-halts-the-ring.md)). The determinism
 ladder finds a door that reproduces the sealed references — pinned float,
 reproducible float, or the byte-portable integer forward
 ([ADR 0008](docs/adr/0008-equivalence-gate.md), [ADR 0020](docs/adr/0020-the-integer-door-for-the-lora-worker.md))
@@ -284,7 +290,7 @@ summary is [`docs/STATUS.md`](docs/STATUS.md). In short:
 | [`docs/adr/`](docs/adr/README.md) | The architecture decision records, from the frozen TEE interface (0001) on; the index gives each one's status |
 | [`docs/operator/`](docs/operator/00_overview.md) | The operator guides, from the overview (00) on — the first deployment measured against the reference and the console among them — and the real-TEE runbooks |
 | [`docs/security/`](docs/security/threat_model.md) | The threat model and the supply chain |
-| [`docs/doctrine/`](docs/doctrine/terminology.md) | The canonical vocabulary (enforced by CI) and the CI security policy |
+| [`docs/doctrine/`](docs/doctrine/README.md) | The canonical vocabulary (enforced by CI) and the CI security policy |
 | [`docs/testing/`](docs/testing/cross-hardware-determinism.md) | Cross-hardware determinism and mutation testing |
 | [`docs/compliance/`](docs/compliance/README.md), [`docs/reference-designs/`](docs/reference-designs/README.md) | The control catalogue, the sector maps and four reference designs |
 | [`docs/spec/`](docs/spec/draft-vault-genome-tap-00.md) | The TEE-Agnostic Attestation Protocol draft |

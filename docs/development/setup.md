@@ -19,7 +19,7 @@ contribution faster and surfaces failures earlier.
 | `golangci-lint`     | Static lint (errcheck, govet, ineffassign, staticcheck, unused; `.golangci.yml`) | https://golangci-lint.run/usage/install/ — v2.14.0, the version the gate pins |
 | `govulncheck`       | Upstream CVE scan against go.mod                      | `go install golang.org/x/vuln/cmd/govulncheck@latest`                |
 | `benchstat`         | Compare two `go test -bench` runs statistically       | `go install golang.org/x/perf/cmd/benchstat@latest`                  |
-| `go-mutesting`      | Mutation testing (weekly CI; on-demand local)         | `go install github.com/avito-tech/go-mutesting/cmd/go-mutesting@latest` |
+| `go-mutesting`      | Mutation testing (weekly CI; on-demand local)         | the version `.github/workflows/mutation.yml` installs |
 | `syft`              | Generate SBOM (release-time; preview locally)         | `curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh \| sh -s -- -b /usr/local/bin` |
 | `cosign`            | Verify release-binary signatures                      | `go install github.com/sigstore/cosign/v2/cmd/cosign@latest`         |
 | `pre-commit`        | Run hooks at commit time (see below)                  | `pip install pre-commit` (or `brew install pre-commit`)              |
@@ -71,7 +71,7 @@ the [editorconfig extension](https://marketplace.visualstudio.com/items?itemName
 | `make bench-quick`      | Before opening a PR that touches a hot path                |
 | `make license-headers`  | Before committing new source files                         |
 | `make terminology`      | Before committing prose changes                            |
-| `make vault-gate`       | Before pushing to remote — runs every CI sub-check         |
+| `make vault-gate`       | Before pushing: the checks of the gate that run on your own machine |
 
 ## Editor configs
 
@@ -123,7 +123,7 @@ pre-commit install        # opt-in commit-time checks
 ### Investigating a failing CI run
 
 ```bash
-make vault-gate           # mirrors CI exactly
+make vault-gate           # the gate's checks that run on your own machine
 # OR isolate the failure:
 make test-doctrine        # invariants
 make test-race            # races

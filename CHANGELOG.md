@@ -2315,7 +2315,7 @@ given release can still open.
   the packages that signatures, keys and the audit log rest on, asks their
   tests whether they notice, and does the same with the next place. Its tool
   refused an argument that the make target gave it, a pipe hid that, and every
-  run from 20 September to 20 December 2026 was green within a minute, over
+  run from 20 September to 27 December 2026 was green within a minute, over
   nothing. A package whose tests were asked nothing now fails the run, and so
   does one that notices less than its floor. The operator's stop is asked
   about too, and the four files that every verdict on an AMD chip goes
@@ -2518,6 +2518,16 @@ given release can still open.
   measurement; that a daemon which runs goes on over an audit log that no
   longer verifies; that an alarm on `ERROR` alone hears of no peer refused.
   The runbooks of the day after on AWS and Azure are written anew.
+- **The front page shows the product as it is** (`README.md`,
+  `docs/diagrams`). Its drawing was of May: five TEE backends, one simulated
+  and two that the product refuses, and a page that is gone. It shows a
+  person's window, the servers of a fleet, the custodians and the log now, and
+  the words under it tell of the custodians and of a fleet.
+  `docs/doctrine/README.md` says where the rules stand that comments name by
+  two papers which were never in this repository. The pages on bbolt, on
+  determinism across machines and on setting up a workstation say what is so
+  today, and the three reference designs of May, of which no run was made, say
+  so at their top.
 
 ## [0.15.0] — 2026-11-29
 

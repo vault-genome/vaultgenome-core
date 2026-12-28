@@ -1,5 +1,10 @@
 # Reference design 04 — Frontier AI lab, model continuity at training scale
 
+> Of 6 May 2026. Single lines were put right since; the design was not revised. It stands on a training plane the product does not have, and no run of it was
+> made: an architecture to discuss, not a deployment to order. What runs, and what
+> was measured, is in [design 01](01-tier1-bank-model-continuity.md) and in
+> [`VERIFIABLE-CLAIMS.md`](../../VERIFIABLE-CLAIMS.md).
+
 | Profile        | Frontier AI research lab; ~600 researchers; ~$200M annual compute spend |
 |----------------|--------------------------------------------------------------------------|
 | Workload       | Long-running pretraining runs (28-day jobs over 8K H100 GPUs); ongoing finetune campaigns |

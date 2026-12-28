@@ -11,8 +11,7 @@ only. NOT imported by contract, chain, session, keys, or policy packages.
 
 The audit store is an append-only, crash-consistent log of the signed
 `AuditEvent` records produced by the vault's decision pipeline. The
-store's doctrinal role (see `docs/doctrine/bootstrap-contracts.md` §4.3
-and `docs/doctrine/open-decisions-resolved.md` R-5) requires:
+store's role (rule R-5 of [the doctrine](../doctrine/README.md)) requires:
 
 1. Single-writer, many-reader on-disk persistence with a file-lock
    handshake the OS enforces (so a second vault process can't corrupt
@@ -43,8 +42,9 @@ services.
 - **BadgerDB**: much larger (LSM-tree based), more dependencies, more
   background goroutines, pull-through cache — optimised for write
   throughput we don't need. Transitive depth also exceeds §3.2 cap.
-- **SQLite (mattn/go-sqlite3)**: cgo dependency blocked by our no-cgo
-  policy in `../../../docs/security/threat_model.md` §7 (cgo expands the attested TCB).
+- **SQLite (mattn/go-sqlite3)**: needs cgo, and the programs are built
+  without it (`CGO_ENABLED=0` in the `Makefile`): a C library would widen
+  what an attested measurement stands for.
 - **Pebble** (CockroachDB): same LSM trade-offs as Badger plus
   substantially larger dependency surface.
 
@@ -63,15 +63,11 @@ No other transitive imports are pulled in.
 
 ## Compatibility & upgrade policy
 
-- v1.3.x is the current stable minor series; we pin to v1.3.10 because
-  it includes the 2024 fixes for fsync-on-close on macOS which the
-  audit-store crash-consistency tests exercise directly.
-- Patch upgrades within v1.3.x are acceptable with a simple bump PR.
-- Minor upgrades require re-running the full audit-store test suite
-  including the `TestBBoltStore_CrashAndReopen_PreservesAllEvents`
-  E2E test in `/internal/audit/store/store_test.go`.
-- A major upgrade (hypothetical v2) would be treated as a new
-  dependency — full re-review.
+- A patch or a minor version comes in by Dependabot's request and through the
+  same gate as any change. `TestBBoltStore_CrashAndReopen_PreservesAllEvents`
+  (`internal/audit/store/store_test.go`) is in it: every event whose `Append`
+  returned is there after a crash.
+- A major version is a new dependency: a full review.
 
 ## Removal condition
 
@@ -85,9 +81,4 @@ that swap a single-package change.
 
 - Proposed: 2026-04-21 — Stage G, Iteration 4 (task #69).
 - Reviewed by: Serhii Nikolaichuk, Rodion Sorokin.
-- Status: approved for Stage G MVP.
-- Post-review action: `go mod tidy` MUST be run locally to regenerate
-  `go.sum` entries; this is intentionally not done in the same commit
-  as the source additions because the sandbox toolchain that authored
-  the package lacks network access, and `sum.golang.org` verification
-  is a policy-mandated part of the change record.
+- Status: approved.

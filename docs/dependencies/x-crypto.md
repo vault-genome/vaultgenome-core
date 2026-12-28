@@ -53,4 +53,4 @@ SSH, or any of the module's other packages. The dependency-depth check
 
 ## Review
 
-Sign-off: both founders on the PR that adds it (policy §3.1).
+Sign-off: both founders on the PR that adds it (policy §3.3).
