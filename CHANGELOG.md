@@ -1376,6 +1376,12 @@ given release can still open.
   (`cmd/{acp-bootstrap,acpctl,sagvd}/fleet_page_test.go`); every command of
   the operator's pages is held to the programs' own help
   (`TestOperatorPages_NameWhatTheProgramsTake`).
+- **An upgrade, machine by machine** (`make test-upgrade`,
+  `scripts/upgrade_drill.sh`). The live tests of a standby and its
+  custodians run with the programs of the release before on some of the
+  machines, in five ways; from 0.15.0 the machines go over one after
+  another, in any order, and back
+  ([08](docs/operator/08_upgrading.md)).
 
 ### Changed
 

@@ -45,6 +45,7 @@ var mayPassOver = []struct {
 	{words: `^set VG_GENOME_WORKER `, where: ".github/workflows/genome-worker.yml", says: "VG_GENOME_WORKER: "},
 	{words: `^VG_VERAISON_URL not set`, where: "scripts/hardware-test/veraison-live/run.sh", says: "export VG_VERAISON_URL="},
 	{words: `^asked at a release: make bulletins-fresh$`, where: ".github/workflows/release.yml", says: "run: make bulletins-fresh"},
+	{words: `^VG_EARLIER names no earlier release$`, where: "scripts/upgrade_drill.sh", says: `VG_EARLIER="$WORK/programs"`},
 	// A process that another test starts.
 	{words: `^the helper process of `, where: "test/porttest/porttest_test.go", says: `"PORTTEST_HELPER=1"`},
 }

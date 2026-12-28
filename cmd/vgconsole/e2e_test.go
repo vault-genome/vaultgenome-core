@@ -129,6 +129,7 @@ func freePorts(t *testing.T, n int) []string {
 
 type deployment struct {
 	dir     string
+	bins    string // where its programs are
 	address string
 	cmd     *exec.Cmd
 }
@@ -144,7 +145,12 @@ func run(t *testing.T, name string, args ...string) string {
 // with a model, one sealed genome is in its genome directory.
 func startDeployment(t *testing.T, withModel bool) *deployment {
 	t.Helper()
-	bins := binaries(t)
+	return startDeploymentOf(t, binaries(t), withModel)
+}
+
+// startDeploymentOf is startDeployment with the programs in bins.
+func startDeploymentOf(t *testing.T, bins string, withModel bool) *deployment {
+	t.Helper()
 	dir, err := os.MkdirTemp("", "vgc")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
@@ -161,7 +167,7 @@ func startDeployment(t *testing.T, withModel bool) *deployment {
 		run(t, filepath.Join(bins, "acpctl"), "genome", "seal", "--content-dir", content,
 			"--output", filepath.Join(dir, "d", "genomes", "gen-0.genome"), "--key-out", filepath.Join(dir, "d", "genomes", "gen-0.key"))
 	}
-	d := &deployment{dir: dir, address: ports[0]}
+	d := &deployment{dir: dir, bins: bins, address: ports[0]}
 	d.start(t)
 	return d
 }
@@ -169,7 +175,7 @@ func startDeployment(t *testing.T, withModel bool) *deployment {
 // start starts the daemon, and waits for its console's listener.
 func (d *deployment) start(t *testing.T) {
 	t.Helper()
-	cmd := exec.CommandContext(context.Background(), filepath.Join(binaries(t), "sagvd"), "-config", filepath.Join(d.dir, "d", "sagvd.json"))
+	cmd := exec.CommandContext(context.Background(), filepath.Join(d.bins, "sagvd"), "-config", filepath.Join(d.dir, "d", "sagvd.json"))
 	require.NoError(t, cmd.Start())
 	d.cmd = cmd
 	t.Cleanup(func() {
@@ -205,7 +211,7 @@ func (d *deployment) startedAgain(t *testing.T) {
 func (d *deployment) pass(t *testing.T, name string, role console.Role) []byte {
 	t.Helper()
 	out := filepath.Join(t.TempDir(), "p.vgpass")
-	run(t, filepath.Join(binaries(t), "acpctl"), "console", "invite", "--sagvd-config", filepath.Join(d.dir, "d", "sagvd.json"), "--worker-config", filepath.Join(d.dir, "d", "acp-compute.json"),
+	run(t, filepath.Join(d.bins, "acpctl"), "console", "invite", "--sagvd-config", filepath.Join(d.dir, "d", "sagvd.json"), "--worker-config", filepath.Join(d.dir, "d", "acp-compute.json"),
 		"--address", d.address, "--label", name+"'s server", "--name", name, "--role", string(role), "--out", out)
 	raw, err := os.ReadFile(out)
 	require.NoError(t, err)

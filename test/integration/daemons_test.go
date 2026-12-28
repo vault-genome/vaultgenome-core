@@ -94,6 +94,9 @@ func buildAndRun(m *testing.M) (int, error) {
 			return 0, fmt.Errorf("go build %s: %w\n%s", b.pkg, err, out)
 		}
 	}
+	if err := withEarlierRelease(); err != nil {
+		return 0, err
+	}
 	return m.Run(), nil
 }
 
@@ -1226,7 +1229,7 @@ type proc struct {
 func startProc(t *testing.T, name, bin string, args ...string) *proc {
 	t.Helper()
 	p := &proc{name: name, log: &syncBuffer{}, exited: make(chan struct{})}
-	p.cmd = exec.Command(bin, args...)
+	p.cmd = exec.Command(programOf(t, name, bin, args), args...)
 	p.cmd.Stdout = p.log
 	p.cmd.Stderr = p.log
 	if err := p.cmd.Start(); err != nil {
