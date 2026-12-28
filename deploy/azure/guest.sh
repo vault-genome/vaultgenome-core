@@ -109,23 +109,36 @@ if [ ! -f "$INSTALLED" ]; then
   tpm2_nvread -C o 0x1400001 -o "$WORK/hcl-report.bin" 2> "$OUT/hcl-nvread.err" || fail "no HCL report in the vTPM (NV index 0x1400001): not an Azure Confidential VM?"
   # The product line decides the AMD chain: the report's CPUID family and
   # model (report version 3 and later), as the capture kit reads them.
-  PRODUCT=$(python3 - "$WORK/hcl-report.bin" <<'PY'
+  PRODUCT=$(python3 - "$WORK/hcl-report.bin" 2> "$OUT/product.err" <<'PY'
 import sys
 b = open(sys.argv[1], "rb").read()
-assert b[:4] == b"HCLA", "not an HCL report"
+if b[:4] != b"HCLA":
+    sys.exit("not an HCL report")
 r = b[32:32 + 1184]
 version = int.from_bytes(r[0:4], "little")
+if version == 0:
+    sys.exit("the vTPM holds no report of the chip")
 if version < 3:
-    sys.exit("report version %d carries no CPUID family" % version)
+    sys.exit("a report of version %d does not say which chip it is of" % version)
 fam, mod = r[0x188], r[0x189]
 if fam == 0x19 and mod <= 0x0F: print("milan")
 elif fam == 0x19 and (0x10 <= mod <= 0x1F or 0xA0 <= mod <= 0xAF): print("genoa")
-elif fam == 0x1A and mod <= 0x11: print("turin")
+elif fam == 0x1A and mod <= 0x1F: print("turin")
 else: sys.exit("CPUID family 0x%02x model 0x%02x: not a known SEV-SNP product line" % (fam, mod))
 PY
-) || fail "the chip's product could not be read from the HCL report"
+) || {
+    reason="$(tail -1 "$OUT/product.err")"
+    case "$reason" in
+      *"does not say which chip it is of"*)
+        # ADR 0033: the verifier holds a chip to what AMD's bulletins say of
+        # its product, and refuses a report that names none. The host is
+        # Azure's choice, not this deployment's.
+        fail "REFUSED for the host Azure chose, not for anything in this deployment: $reason, and the verifier takes none that does not (ADR 0033). Its firmware is too old. Destroy this deployment and deploy again: Azure places the VM on another host";;
+      *) fail "the chip's product could not be read from the HCL report: $reason";;
+    esac
+  }
   echo "$PRODUCT" > "$VAR/.product"; note "product=$PRODUCT"
-  rm -f "$WORK/hcl-report.bin"
+  rm -f "$WORK/hcl-report.bin" "$OUT/product.err"
 
   step "the release $TAG, verified on this guest: the signed list under the release workflow's identity, then the files against the list"
   mark download_start

@@ -138,15 +138,17 @@ settle() {
   return 1
 }
 # unfit <machine>: why the ring cannot have the host of a machine on Azure:
-# its chip is of an AMD product the kit has no chain of; or in the verifier's
-# words, its report lacks what a bulletin of AMD's names, and the bulletin is
-# none of those the ring accepts Azure's chips without. Nothing, where it
-# can. It fails, and says why, when the chip could not be looked at.
+# its chip is of an AMD product the kit has no chain of; its firmware is so
+# old that the report does not say which chip it is of, and the verifier
+# refuses such a one; or in the verifier's words, its report lacks what a
+# bulletin of AMD's names, and the bulletin is none of those the ring accepts
+# Azure's chips without. Nothing, where it can. It fails, and says why, when
+# the chip could not be looked at.
 unfit() {
   local m="$1" said
   if ! said="$(look_at "$m")"; then
     echo "$said"
-    case "$said" in *"no product this kit knows"*) return 0 ;; *) return 1 ;; esac
+    case "$said" in *"no product this kit knows"* | *"does not say which chip it is of"*) return 0 ;; *) return 1 ;; esac
   fi
   if ! said="$(on "$m" "$(script_of "$m")" prefetch 2>&1)"; then
     echo "$said" | tr -s '\n ' '  ' | cut -c1-600

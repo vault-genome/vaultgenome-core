@@ -2285,6 +2285,13 @@ given release can still open.
   (`internal/recvvalidator`). Beside a fail and a conditional fail it took
   every other operational verdict for a pass. None of our programs has this
   package in it.
+- **The button for Azure says what is wrong with a host it cannot use**
+  (`deploy/azure`). Azure chooses the host of a confidential VM. With firmware
+  so old that the chip's report is below version 3, a host does not say which
+  chip it has, and the verifier refuses such a report. The guest stopped there
+  and said only that the chip's product could not be read. It says what the
+  host is now, and to deploy again, as it does for a host that lacks a fix of
+  AMD's.
 
 ## [0.15.0] — 2026-11-29
 

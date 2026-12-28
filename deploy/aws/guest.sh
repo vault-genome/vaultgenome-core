@@ -138,7 +138,7 @@ if version < 3:
 fam, mod = r[0x188], r[0x189]
 if fam == 0x19 and mod <= 0x0F: print("milan")
 elif fam == 0x19 and (0x10 <= mod <= 0x1F or 0xA0 <= mod <= 0xAF): print("genoa")
-elif fam == 0x1A and mod <= 0x11: print("turin")
+elif fam == 0x1A and mod <= 0x1F: print("turin")
 else: sys.exit("CPUID family 0x%02x model 0x%02x: not a known SEV-SNP product line" % (fam, mod))
 PY
 ) || fail "the chip's report: ${PRODUCT:-see above}"

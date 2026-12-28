@@ -99,8 +99,11 @@ b = open(sys.argv[1], "rb").read()
 if b[:4] != b"HCLA":
     sys.exit("not an HCL report")
 r = b[32:32 + 1184]
-if int.from_bytes(r[0:4], "little") < 3:
-    sys.exit("the report carries no CPUID family")
+version = int.from_bytes(r[0:4], "little")
+if version == 0:
+    sys.exit("the vTPM holds no report of the chip")
+if version < 3:
+    sys.exit("a report of version %d does not say which chip it is of" % version)
 fam, mod = r[0x188], r[0x189]
 if fam == 0x19 and mod <= 0x0F:
     print("milan")
@@ -111,7 +114,7 @@ elif fam == 0x1A and mod <= 0x1F:
 else:
     sys.exit("family %#x model %#x: no product this kit knows" % (fam, mod))
 PY
-)"
+)" || return 1
   fi
   chain="amd-$product-cert_chain.pem"
   [ "$VG_TEE" != aws-sev-snp ] || chain="amd-$product-vlek-cert_chain.pem"

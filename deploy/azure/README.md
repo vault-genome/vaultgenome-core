@@ -115,6 +115,8 @@ to it.
 A host that lacks any other fix is refused at the handshake, and the
 guest's record names the bulletins it lacks — `REFUSED by the verifier,
 not by this deployment: … TCB floor: reported TCB snp 0x17 below 0x1b …`.
+One with firmware older still gives a report that does not say which chip it is
+of, and is refused before that: `REFUSED for the host Azure chose …`.
 The host is Azure's choice, not the template's: of the 63 machines of the
 DCasv5 family the project's runs got in West Europe on 2026-12-25, 18 stood
 on a host with SNP firmware 0x1C and 45 on one with 0x17. Run `destroy.sh`
