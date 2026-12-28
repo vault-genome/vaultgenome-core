@@ -11,9 +11,9 @@ d5579f34260aad10a998c9a503690aee8183bd78ade6b4a6a6ab82e59bbb7395  ./after-move/j
 b268c5a3a337aa65f69ab6d8de763b367f782f3d8e5e76a0c2f100aa1aa3d3ff  ./after-move/status-live.txt
 bc68a48d1e604f33fd2f081329ffff3ed8af0839db8da68a148c096d2bd06b4e  ./after-move/status.txt
 739d705b84547c22e6dc42afe105312ffa86d24d835a87f80a7af0f42b8c1d33  ./after-move/submit.txt
-00b7f0acb6beb9857e5564c71035e06668ad453a36a0673e7479e69d8914f5b6  ./deploy.out
+ba457a2bd3c5ae6514b86f6ec5615c9518092df606484ac711527a62bf162777  ./deploy.out
 a7b359887506781520b1ce0a7a5f840f6897b0b66b0ac5d2649d7357082a1a54  ./deploy/deployment-outputs.json
-7750ca3069f861aec29f74f0299a790b661b81029832817d45b25b3ef6268bf3  ./deploy/deployment.txt
+22232091f805af0fe961c90ece43baf4799948712b847356358be339112d23d2  ./deploy/deployment.txt
 bf0d7450749c55cdca3ce8cce827f5628fdf057f3838700232a785338f0d3965  ./deploy/guest/acp-compute-identity.json
 4ff4ffa5f0cefe553fdc4c48570f5f523fccd63cbe6bb9bf8e159446a0d9be00  ./deploy/guest/acp-compute-metrics.txt
 02dceeb5f63439524da7d6ceb91efdc3df44690862aef6f70ada9e911e110756  ./deploy/guest/acp-compute.json

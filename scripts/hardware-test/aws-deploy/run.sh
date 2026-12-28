@@ -203,6 +203,10 @@ if grep -rEl 'arn:aws:|\b(ABIA|ACCA|AGPA|AIDA|AIPA|AKIA|ANPA|ANVA|APKA|AROA|ASCA
 fi
 ACCT="$(aws sts get-caller-identity --query Account --output text 2>/dev/null || true)"
 if [ -n "$ACCT" ] && grep -rl -- "$ACCT" "$EVIDENCE" 2>/dev/null | grep .; then log "the record carries the account number (above): not kept"; exit 1; fi
+# The record names no account of whoever ran the kit, nor the address it was
+# run from (redact-record.py; scripts/check-records.sh holds the tree to
+# that). Before the sums.
+python3 "$HERE/../redact-record.py" "$EVIDENCE" 2> /dev/null
 ( cd "$EVIDENCE" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256 > "$WORK/sha256sums.txt" ) && mv "$WORK/sha256sums.txt" "$EVIDENCE/sha256sums.txt"
 FINAL="$HERE/evidence/$STAMP"; mkdir -p "$HERE/evidence"
 mv "$EVIDENCE" "$FINAL"; EVIDENCE="$FINAL"; KEPT=1

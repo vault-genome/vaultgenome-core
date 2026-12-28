@@ -7,7 +7,7 @@ Vault Genome v0.14.0 → AWS, stack vg-button-20261029t211714z in us-east-2; the
   slsa-verifier: 5 of 5 provenances passed against github.com/vault-genome/vaultgenome-core@v0.14.0
   tag: Good "git" signature for 164888036+Nikolaichuk7@users.noreply.github.com with ED25519 key SHA256:8semTUTf1WWEk/WrIjvAA09PltKOJpiH5hjo1Gmb670
 == 3. the stack, the template, the address
-  one m6a.xlarge with AmdSevSnp enabled, Ubuntu 24.04 (Canonical's current AMI, UEFI), 32 GB encrypted disk, ssh from 104.14.24.198/32: about USD 0.19 an hour for an m6a.xlarge in Ohio (the on-demand rate plus AWS's 10 percent for SEV-SNP) while it runs; destroy.sh removes the stack
+  one m6a.xlarge with AmdSevSnp enabled, Ubuntu 24.04 (Canonical's current AMI, UEFI), 32 GB encrypted disk, ssh from <runner>/32: about USD 0.19 an hour for an m6a.xlarge in Ohio (the on-demand rate plus AWS's 10 percent for SEV-SNP) while it runs; destroy.sh removes the stack
 == 4. the instance
   i-0148450046e9781f2 is up at 18.188.108.40 (us-east-2c); the guest is reading the chip, installing, provisioning and proving — about five minutes
 == 5. waiting for the guest's record (up to 30 minutes)

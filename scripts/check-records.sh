@@ -8,9 +8,11 @@
 # home (/Users/<name>/...), the folder of an agent there
 # (.../claude-<uid>/.../scratchpad, -Users-<name>-...), a user that a
 # machine's guest agent made for a key or updated the keys of, the owner
-# a macOS `ls -l` names. The records of the kits' runs are read by others;
-# a name in one is redacted with that tool before the record is committed
-# (redact-record.py PATH...), and the kits keep a console through it.
+# a macOS `ls -l` names; or the address on the internet that a run was made
+# from (ssh_from=, ssh from, runner_ip=). The records of the kits' runs are
+# read by others; what one names is redacted with that tool before the record
+# is committed (redact-record.py PATH...), and the kits keep a console
+# through it.
 #
 # Scope: every file under the directory it is run in, but source code — a
 # test of code may set a home of its own —, .git (the folder, or the file
@@ -47,7 +49,7 @@ fi
 READ=0
 NAMED="$(xargs -0 python3 "$TOOL" --check < "$LIST")" || READ=$?
 if [ -n "$NAMED" ]; then
-  echo "check-records: FAIL — files that name an account of a workstation or of the person at it (redact them with scripts/hardware-test/redact-record.py):"
+  echo "check-records: FAIL — files that name an account of a workstation or of the person at it, or its address (redact them with scripts/hardware-test/redact-record.py):"
   printf '%s\n' "$NAMED" | sed 's/^/  /'
   exit 1
 fi

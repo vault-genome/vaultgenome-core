@@ -96,9 +96,10 @@ while it may (ADR 0045, decision 7; ADR 0044, decision 5). On a workstation
 7. The record: the operator's, each machine's public records and logs, the
    custodians' audit logs once they are stopped, each with its public key
    and with what `acpctl audit query` and `audit verify` say of it, no
-   bundle and no secret key; names of whoever ran it written out
-   (`redact-record.py`); the sums. Then `check.sh`, which also holds what the
-   operator's screen said to what the machines and the custodians' logs say
+   bundle and no secret key; names of whoever ran it, and the address it was
+   run from, written out (`redact-record.py`); the sums. Then `check.sh`,
+   which also holds what the operator's screen said to what the machines and
+   the custodians' logs say
    (`screen.py check`): the server the model was on, every step of each move
    at its time, the count down to each decision, why a candidate made worse
    was not ready, and each press on every custodian's log.

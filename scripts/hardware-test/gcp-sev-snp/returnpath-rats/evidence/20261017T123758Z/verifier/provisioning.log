@@ -19,5 +19,5 @@ INFO	gin	[GIN-debug] [WARNING] You trusted all proxies, this is NOT safe. We rec
 INFO	gin	Please check https://pkg.go.dev/github.com/gin-gonic/gin#readme-don-t-trust-all-proxies for details.
 INFO	gin	
 2026/10/17 12:43:46 http: TLS handshake error from 127.0.0.1:40914: unexpected EOF
-INFO	gin	[GIN] 2026/10/17 - 12:43:57 | 200 |    36.64406ms |   104.14.24.198 | POST     "/endorsement-provisioning/v1/submit"
+INFO	gin	[GIN] 2026/10/17 - 12:43:57 | 200 |    36.64406ms |   <runner> | POST     "/endorsement-provisioning/v1/submit"
 INFO	gin	

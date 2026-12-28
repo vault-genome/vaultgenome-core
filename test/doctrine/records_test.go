@@ -4,7 +4,11 @@
 package doctrine
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -34,6 +38,9 @@ func Test_Regression_RecordsScriptCatchesEachForm(t *testing.T) {
 		"kit/evidence/c/listing.txt":             "-rw-r--r--@ 1 someone  staff  2.7M Oct 29 20:12 genome.tar\n",
 		"kit/evidence/d/steps.txt":               "the oracle: /private/tmp/claude-501/-Users-someone-Desktop-X/12345678-1234-1234-1234-123456789abc/scratchpad/bin/oracle\n",
 		"docs/notes.md":                          "the plan (`~/.claude/projects/-Users-someone-Desktop-X/plan.md`)\n",
+		"kit/evidence/e/deployment.txt":          "ip=198.18.0.9\nssh_from=198.18.0.7/32\n",
+		"kit/evidence/e/runner.log":              "boot the worker (Standard_DC4as_v5, westeurope; ssh from 198.18.0.5 only)\n",
+		"kit/evidence/e/metadata.txt":            "runner_ip=198.18.0.6\n",
 	}
 	for rel, content := range planted {
 		p := filepath.Join(tree, rel)
@@ -82,6 +89,9 @@ func Test_Regression_RecordsScriptPassesCleanTree(t *testing.T) {
 		"-rw-r--r--@ 1 (owner)  staff  2.7M Oct 29 20:12 genome.tar",
 		"the oracle: <scratch>/bin/oracle",
 		"a shared file: /Users/Shared/vg/notes.txt",
+		"ssh_from=<runner>/32", "runner_ip=<runner>", "ssh from <runner> only", "ssh_from=*",
+		"ssh from 192.168.1.7, ssh from 10.0.0.7, ssh from 172.16.0.7, ssh from 127.0.0.1, ssh from 203.0.113.7",
+		"the machine's own address: ip=198.18.0.9; ssh to 198.18.0.9",
 		"",
 	}, "\n")
 	p := filepath.Join(tree, "kit", "evidence", "a", "steps.txt")
@@ -97,6 +107,84 @@ func Test_Regression_RecordsScriptPassesCleanTree(t *testing.T) {
 	}
 	if !strings.Contains(out, "check-records: PASS") {
 		t.Fatalf("check-records.sh returned zero but did not say PASS\noutput:\n%s", out)
+	}
+}
+
+// A record is redacted in place: every name goes, and its lists of sums are
+// written again for what changed, and for nothing else. An address that one of
+// its files says is the runner's goes from all of them, and so does the one a
+// kit knows; another machine's stays. What the tool writes in a name's place
+// stays too, though the account be named by a word of it, as on a machine of CI.
+func TestRecords_AreRedactedInPlace(t *testing.T) {
+	t.Parallel()
+	for _, account := range []string{"someone-else", "runner"} {
+		t.Run(account, func(t *testing.T) { redactedInPlace(t, account) })
+	}
+}
+
+func redactedInPlace(t *testing.T, account string) {
+	tool := filepath.Join(locateModuleRoot(t), "scripts", "hardware-test", "redact-record.py")
+	record, bin := filepath.Join(t.TempDir(), "kit", "evidence", "20261227T000000Z"), t.TempDir()
+	if out, err := exec.Command("sh", "-c", `printf '#!/bin/sh\necho %s\n' "$1" > "$0" && chmod 755 "$0"`, filepath.Join(bin, "id"), account).CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	env := append(os.Environ(), "VG_RUNNER_ADDRESS=198.18.0.8", "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	sum := func(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
+	const (
+		of, ofNow   = "ip=198.18.0.9\nssh_from=198.18.0.7/32\n", "ip=198.18.0.9\nssh_from=<runner>/32\n"
+		log, logNow = "from 198.18.0.7:56674: EOF\nfrom 198.18.0.70:1: EOF\nfrom 1198.18.0.7, 9.198.18.0.7, 198.18.0.7.1\nknown 198.18.0.8: /Users/someone/x\n",
+			"from <runner>:56674: EOF\nfrom 198.18.0.70:1: EOF\nfrom 1198.18.0.7, 9.198.18.0.7, 198.18.0.7.1\nknown <runner>: ~/x\n"
+		others, othersNow = "from 198.18.0.7\n", "from <runner>\n"
+		same, bytesOnly   = "ip=198.18.0.9, 198.18.0-7, 198-18.0.7\n", "\x00ssh_from=198.18.0.7/32"
+		whoever           = "(an account of whoever runs the kit)"
+	)
+	files := map[string][2]string{
+		"deployment.txt": {of, ofNow}, "guest/sagvd.log": {log, logNow}, "guest/same.txt": {same, same}, "report.bin": {bytesOnly, bytesOnly},
+		"guest/others.txt": {others, othersNow}, "guest/who.txt": {account + " ran it from 198.18.0.7\n", whoever + " ran it from <runner>\n"},
+		"guest/sha256sums.txt": {sum(log) + "  sagvd.log\n" + sum(same) + "  same.txt\n", sum(logNow) + "  sagvd.log\n" + sum(same) + "  same.txt\n"},
+	}
+	files["sha256sums.txt"] = [2]string{
+		sum(of) + "  ./deployment.txt\n" + sum(log) + " *guest/sagvd.log\n" + sum(bytesOnly) + "  ./report.bin\n",
+		sum(ofNow) + "  ./deployment.txt\n" + sum(logNow) + " *guest/sagvd.log\n" + sum(bytesOnly) + "  ./report.bin\n",
+	}
+	for name, was := range files {
+		p := filepath.Join(record, filepath.FromSlash(name))
+		if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o755), os.WriteFile(p, []byte(was[0]), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(args ...string) (string, error) {
+		cmd := exec.Command("python3", append([]string{tool}, args...)...)
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	out, err := run("--check", filepath.Join(record, "guest"))
+	if err == nil || !strings.Contains(out, "sagvd.log") || strings.Contains(out, "same.txt") {
+		t.Errorf("an address the kit knows is looked for: %v\n%s", err, out)
+	}
+	if out, err = run("--check", record); err == nil || !strings.Contains(out, "deployment.txt") || !strings.Contains(out, "others.txt") || strings.Contains(out, "same.txt") {
+		t.Errorf("a file that names the address and does not say whose it is, is named too: %v\n%s", err, out)
+	}
+	if out, err = run(record); err != nil || !strings.Contains(out, "redacted 4 file(s); 3 line(s) of sums lists written again") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if out, err = run(record); err != nil || !strings.Contains(out, "redacted 0 file(s); 0 line(s) of sums lists written again") {
+		t.Errorf("a record that is clean stays as it is: %v\n%s", err, out)
+	}
+	for name, now := range files {
+		raw, err := os.ReadFile(filepath.Join(record, filepath.FromSlash(name)))
+		if err != nil || string(raw) != now[1] {
+			t.Errorf("%s: %v\n%q, want\n%q", name, err, raw, now[1])
+		}
+	}
+	if out, err = run("--check", record); err != nil {
+		t.Errorf("%v\n%s", err, out)
+	}
+	stream := exec.Command("python3", tool, "--stream")
+	stream.Env, stream.Stdin = env, strings.NewReader(account+" from 198.18.0.8, ssh from 198.18.0.7, from 198.18.0.9\n")
+	if raw, err := stream.Output(); err != nil || string(raw) != whoever+" from <runner>, ssh from <runner>, from 198.18.0.9\n" {
+		t.Errorf("%v: %q", err, raw)
 	}
 }
 

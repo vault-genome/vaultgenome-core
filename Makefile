@@ -297,8 +297,8 @@ terminology:
 	bash scripts/terminology_check.sh
 
 # The records of the hardware kits name no account of the workstation a run
-# was made from (scripts/check-records.sh; the doctrine tests hold the tree to
-# it: TestRecords_TheTreeNamesNoAccountOfAWorkstation).
+# was made from, nor its address (scripts/check-records.sh; the doctrine tests
+# hold the tree to it: TestRecords_TheTreeNamesNoAccountOfAWorkstation).
 .PHONY: check-records
 check-records:
 	bash scripts/check-records.sh

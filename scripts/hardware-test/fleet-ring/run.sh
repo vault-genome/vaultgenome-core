@@ -224,6 +224,7 @@ else
   cat "$EVIDENCE/quotas.txt"; note "FAILED: the machines do not fit Compute Engine's quotas with room left for the public clock's machine"; exit 1
 fi
 MYIP="$(curl -sS https://checkip.amazonaws.com | tr -d '[:space:]')"
+export VG_RUNNER_ADDRESS="$MYIP" # the record does not name it (redact-record.py)
 keys $MACHINES
 for m in $MACHINES; do mkdir -p "$W/$m"; done
 # Azure's first: they may take several rounds, and no other machine of the

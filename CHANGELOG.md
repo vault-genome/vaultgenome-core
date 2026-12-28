@@ -2363,6 +2363,9 @@ given release can still open.
   brackets, or the directory could not be listed at that moment, it found none,
   and removed them all. The directory is listed once now, for both, and a daemon
   that cannot list it does not start. In 0.15.0.
+- **The hardware records do not name the address that a run was made from**
+  (`scripts/hardware-test/redact-record.py`, `scripts/check-records.sh`), as
+  they name no account of whoever ran it.
 - **What our own rules of the code scanner find stops a change**
   (`.github/workflows/semgrep.yml`, `scripts/semgrep`). Semgrep's step let
   every change through, whatever it had found, and its version was of

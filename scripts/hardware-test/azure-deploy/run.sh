@@ -127,6 +127,10 @@ log "second job: $(tail -1 "$EVIDENCE/after-restart/submit.txt"); the chain veri
 for f in "$EVIDENCE/deploy.out" "$EVIDENCE/refused-host.out"; do
   if [ -f "$f" ]; then LC_ALL=C sed -i.tmp -e "s|$ROOT/||g" "$f"; rm -f "$f.tmp"; fi
 done
+# The record names no account of whoever ran the kit, nor the address it was
+# run from (redact-record.py; scripts/check-records.sh holds the tree to
+# that). Before the sums.
+python3 "$HERE/../redact-record.py" "$EVIDENCE" 2> /dev/null
 ( cd "$EVIDENCE" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256 > "$WORK/sha256sums.txt" ) && mv "$WORK/sha256sums.txt" "$EVIDENCE/sha256sums.txt"
 FINAL="$HERE/evidence/$STAMP"; mkdir -p "$HERE/evidence"
 mv "$EVIDENCE" "$FINAL"; EVIDENCE="$FINAL"; PUBLISHED=1

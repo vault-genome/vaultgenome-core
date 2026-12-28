@@ -31,7 +31,7 @@ case "$TEMPO" in '' | *[!0-9]*) TEMPO=1 ;; esac
 
 echo "== the record ($MODE)"
 holds "every file of the record is as its sums say" bash -c "cd '$R' && shasum -a 256 -c sha256sums.txt > /dev/null"
-holds "the record names no account of whoever ran it" python3 "$ROOT/scripts/hardware-test/redact-record.py" --check "$R"
+holds "the record names no account of whoever ran it, nor their address" python3 "$ROOT/scripts/hardware-test/redact-record.py" --check "$R"
 for f in mode.txt tempo.txt code-rev.txt binaries.sha256 kit.sha256 machines.txt steps.txt; do holds "$f is in the record" test -s "$R/$f"; done
 holds "the code it was built from had nothing uncommitted" test ! -s "$R/code-dirty.txt"
 

@@ -7,6 +7,6 @@ platform=aws-sev-snp
 release=v0.14.0
 admin=ubuntu
 ip=18.188.108.40
-ssh_from=104.14.24.198/32
+ssh_from=<runner>/32
 started=20261029T211717Z
 guest_stamp=20261029T211717Z

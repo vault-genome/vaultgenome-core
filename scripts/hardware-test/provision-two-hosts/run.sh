@@ -189,6 +189,10 @@ if grep -q 'gate_level=EXACT' "$EVIDENCE/authority/steps.txt" 2>/dev/null && gre
 mark run_end
 cp "$BUILD/timeline.txt" "$EVIDENCE/timeline.txt"
 cp "$BUILD/runner.log" "$EVIDENCE/runner.log"
+# The record names no account of whoever ran the kit, nor the address it was
+# run from (redact-record.py; scripts/check-records.sh holds the tree to
+# that). Before the sums.
+python3 "$HERE/../redact-record.py" "$EVIDENCE" 2> /dev/null
 ( cd "$EVIDENCE" && find . -type f ! -name sha256sums.txt -print0 | sort -z | xargs -0 shasum -a 256 > sha256sums.txt )
 echo "evidence: $EVIDENCE"
 [ "$OK" = 1 ] || { echo "the run did not reach EXACT with every step at exit 0"; exit 1; }
