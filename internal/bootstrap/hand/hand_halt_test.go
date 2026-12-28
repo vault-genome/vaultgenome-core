@@ -61,6 +61,27 @@ func TestHand_TheModelStopsWhileTheSentinelIsHaltedAndStartsAgain(t *testing.T) 
 	}
 }
 
+// A model that a halt has stopped is not stopped again, nor put on the report
+// again, when the daemon stops while the halt stands.
+func TestHand_AHaltedModelIsOnTheReportOnce(t *testing.T) {
+	s := newSentinel(t, 2)
+	s.beating()
+	r := newHandRig(t, s, obedient, "")
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	done := r.run(ctx)
+	r.until("the training said it started", func() bool { return strings.Contains(r.out.String(), "train: started\n") })
+	s.halt.Store(&sentinel.Halt{Reason: sentinel.HaltOperator})
+	r.gone("the training", r.starts(Train)[0])
+	looked := s.looked.Load()
+	r.until("the hand has looked at the sentinel again", func() bool { return s.looked.Load() > looked+1 })
+	stop()
+	rep := <-done
+	if len(rep.Exits) != 1 || rep.Exits[0].How != "stopped when asked" || len(rep.Halts) != 1 || !rep.Halts[0].Lifted.IsZero() {
+		t.Fatalf("the report: %+v, %+v", rep.Exits, rep.Halts)
+	}
+}
+
 // A sentinel whose run ended because the ring moved on stops the model,
 // and the report says the server stands by.
 func TestHand_ASentinelTheRingMovedOnFromStopsTheModel(t *testing.T) {

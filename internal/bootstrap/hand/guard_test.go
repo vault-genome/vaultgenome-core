@@ -222,9 +222,13 @@ func TestGuard_AGuardAskedToStopStays(t *testing.T) {
 // What a process started has the grace to end in as the process has, though
 // the process has ended before it, and is killed after it.
 func TestGuard_WhatAProcessStartedHasTheGrace(t *testing.T) {
-	for name, tc := range map[string]struct{ asked, said, how string }{
-		"it ends half a second after it was asked": {"sleep 0.5; echo child saved; exit 0", "child started\nchild saved\n", "stopped when asked"},
-		"it does not end":                          {"echo child asked", "child started\nchild asked\n", "stopped when asked; what it had started was killed after the grace of 1s"},
+	for name, tc := range map[string]struct {
+		asked, said string
+		grace       time.Duration
+		how         string
+	}{
+		"it ends half a second after it was asked": {"sleep 0.5; echo child saved; exit 0", "child started\nchild saved\n", time.Minute, "stopped when asked"}, // half a second and what a loaded machine adds
+		"it does not end":                          {"echo child asked", "child started\nchild asked\n", time.Second, "stopped when asked; what it had started was killed after the grace of 1s"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newSentinel(t, 2)
@@ -233,7 +237,7 @@ func TestGuard_WhatAProcessStartedHasTheGrace(t *testing.T) {
 			// not for an output that is still open.
 			r := newHandRig(t, s, `sh -c 'trap "`+tc.asked+`" TERM; echo child started; while :; do sleep 0.02; done' > "$MARK/child.said" 2>/dev/null & echo "$!" > "$MARK/$NAME.child"; `+
 				`echo "$$" >> "$MARK/$NAME.started"; trap 'exit 0' TERM; echo started; while :; do sleep 0.02; done`, "")
-			r.cfg.Grace = time.Second
+			r.cfg.Grace = tc.grace
 			said := func() string { raw, _ := os.ReadFile(r.mark + "/child.said"); return string(raw) }
 			done := r.run(context.Background())
 			r.until("the training and its child started", func() bool {
@@ -349,6 +353,9 @@ func TestGuard_AGuardThatStoodStillHearsFirst(t *testing.T) {
 // A guard that reads nothing holds up nobody: what the hand says to it once the
 // pipe is full is lost.
 func TestGuard_AGuardThatReadsNothingHoldsUpNobody(t *testing.T) {
+	was := killTime
+	killTime = 500 * time.Millisecond
+	t.Cleanup(func() { killTime = was })
 	r := newHandRig(t, newSentinel(t, 2), "", obedient)
 	p, err := startProc(Answer, r.cfg.Answer, &lines{w: r.out}, r.cfg, time.Now())
 	if err != nil {

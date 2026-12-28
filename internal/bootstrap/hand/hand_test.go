@@ -12,6 +12,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -379,7 +381,9 @@ func TestHand_AProcessGoesWithItsGroup(t *testing.T) {
 
 // A process that fails is started again after a pause that doubles for
 // each failure in a row; one that ran for sixty pauses starts the row
-// again. One that ends with status 0 is not started again.
+// again. One that ends with status 0 is not started again. How long a run
+// takes is the machine's: each pause is held to the runs before it, as the
+// report has them.
 func TestHand_AFailedProcessIsStartedAgainAfterAPause(t *testing.T) {
 	s := newSentinel(t, 2)
 	s.beating()
@@ -399,14 +403,24 @@ func TestHand_AFailedProcessIsStartedAgainAfterAPause(t *testing.T) {
 			t.Fatalf("run %d of the training: %+v", i+1, e)
 		}
 	}
-	gap := func(i int) time.Duration { return train[i+1].Started.Sub(train[i].Ended) }
 	// Pauses of 20, 40 and 80 ms after the first three; then the run of
 	// 1.4 s, after which the row starts again: 20 ms, not 160.
-	if gap(0) < 20*time.Millisecond || gap(1) < 40*time.Millisecond || gap(2) < 80*time.Millisecond {
-		t.Fatalf("pauses %s, %s, %s: each failure in a row doubles the pause", gap(0), gap(1), gap(2))
+	said := regexp.MustCompile(`it is started again after a pause" process=train how="ended by itself with status 3" in=(\S+)`).FindAllStringSubmatch(r.log.String(), -1)
+	if len(said) < 4 {
+		t.Fatalf("%d pauses in the log:\n%s", len(said), r.log.String())
 	}
-	if gap(3) >= 120*time.Millisecond {
-		t.Fatalf("after a run of %s the pause is %s: the row starts again", train[3].Ended.Sub(train[3].Started), gap(3))
+	pause := 20 * time.Millisecond
+	for i := range 4 {
+		took := train[i].Ended.Sub(train[i].Started)
+		if took >= 1200*time.Millisecond {
+			pause = 20 * time.Millisecond
+		} else if i == 3 {
+			t.Fatalf("the fourth run took %s", took)
+		}
+		if gap := train[i+1].Started.Sub(train[i].Ended); gap < pause || said[i][1] != pause.String() {
+			t.Fatalf("after run %d, of %s, the pause is %s, and the log says %s; want %s", i+1, took, gap, said[i][1], pause)
+		}
+		pause *= 2
 	}
 	answer := exitsOf(rep, Answer)
 	if len(answer) != 1 || answer[0].How != "ended by itself with status 0" || len(r.starts(Answer)) != 1 {
@@ -600,28 +614,37 @@ func TestHand_ASentinelThatEndsWithAnErrorStopsTheModel(t *testing.T) {
 }
 
 // The pause before a process that keeps failing is started again grows
-// to sixty first pauses, and no further.
+// to sixty first pauses, and no further; a process that ran for as long as
+// that starts the row again, and one that ran for a moment less does not. The
+// hand looks here at times that the test gives, once a millisecond: a process
+// that a busy machine runs for longer than it should would start the row again.
 func TestHand_ThePauseGrowsToSixtyFirstOnes(t *testing.T) {
-	s := newSentinel(t, 2)
-	s.beating()
-	r := newHandRig(t, s, failing, "")
+	r := newHandRig(t, newSentinel(t, 2), failing, "")
 	r.cfg.Pause = 5 * time.Millisecond
-	done := r.run(context.Background())
-	time.Sleep(2 * time.Second)
-	s.end <- ran{res: sentinel.Result{Outcome: sentinel.OutcomeStopped}}
-	rep := <-done
-	train := exitsOf(rep, Train)
-	if len(train) < 9 {
-		t.Fatalf("%d runs in two seconds", len(train))
+	s := &slot{name: Train, cmd: &Command{Argv: []string{filepath.Join(t.TempDir(), "absent")}}, pause: r.cfg.Pause}
+	h, rep := &hand{cfg: r.cfg, slots: []*slot{s}}, Report{}
+	at := time.Date(2026, 12, 27, 0, 0, 0, 0, time.UTC)
+	h.start(&rep, s, at)
+	for range 1300 {
+		at = at.Add(time.Millisecond)
+		h.tend(&rep, at)
 	}
-	longest := 60 * r.cfg.Pause
-	for i := 1; i < len(train); i++ {
-		if gap := train[i].Started.Sub(train[i-1].Ended); gap > longest+r.cfg.Every+100*time.Millisecond {
-			t.Fatalf("a pause of %s before run %d; at most %s", gap, i+1, longest)
+	var pauses []int64
+	for i := 1; i < len(rep.Exits); i++ {
+		pauses = append(pauses, rep.Exits[i].Started.Sub(rep.Exits[i-1].Ended).Milliseconds())
+	}
+	if want := []int64{5, 10, 20, 40, 80, 160, 300, 300, 300}; !slices.Equal(pauses, want) {
+		t.Fatalf("the pauses are %v ms; want %v", pauses, want)
+	}
+	for _, tc := range []struct{ ran, pause time.Duration }{
+		{299 * time.Millisecond, 300 * time.Millisecond},
+		{300 * time.Millisecond, 5 * time.Millisecond},
+		{0, 10 * time.Millisecond},
+	} {
+		h.failed(s, at.Add(-tc.ran), at, "it failed")
+		if pause := s.again.Sub(at); pause != tc.pause {
+			t.Errorf("after a run of %s the pause is %s; want %s", tc.ran, pause, tc.pause)
 		}
-	}
-	if last := train[len(train)-1].Started.Sub(train[len(train)-2].Ended); last < longest {
-		t.Fatalf("the last pause is %s: it grew to %s", last, longest)
 	}
 }
 

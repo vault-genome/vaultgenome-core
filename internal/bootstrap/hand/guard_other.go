@@ -14,13 +14,14 @@ import (
 // Where the hand runs for its tests alone, a guard holds what is in the group
 // of the command's process, and no more.
 
-func adopts() error { return nil }
+func adopts(uintptr) error { return nil }
+
+func session() int { return 0 }
 
 func guarded() *syscall.SysProcAttr { return &syscall.SysProcAttr{Setpgid: true} }
 
-func killsOnce(pid int) { _ = syscall.Kill(-pid, syscall.SIGKILL) }
-
-func asksStrays(int) {}
+// processes are the system's, whose list is not read here.
+var processes = func(func(pid int, p process)) error { return errors.ErrUnsupported }
 
 // outlives waits for the group of the command's process, pid, to be empty.
 func outlives(pid int) {

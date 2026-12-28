@@ -45,7 +45,18 @@ command lines are the operator's, as they are today.
 - Each command runs under a guard of its own: the daemon's program, run
   once more, which starts the command and ends once nothing that the
   command started is left. The workers that a launcher puts in sessions of
-  their own are stopped with it.
+  their own are stopped with it. Where a guard has not done so in time,
+  because it stands still, the hand kills it, and all that it held. So the
+  hand does where somebody else has killed the guard: what that held comes to
+  the daemon, and is killed before the command is started again. Hand and guard
+  kill each process the moment they have read of it, for of
+  processes that start one another all the time the next is there before a
+  list of them is whole; and neither ends before nothing goes on. A process
+  that does not end though it is killed, as one that waits for a device may
+  not, is a model that has not stopped: the hand waits, and its log says so.
+  Where the system's list of processes cannot be read for ten seconds, nobody
+  can tell whether something goes on: the hand goes on then, and its log says
+  that the model may not have stopped.
 - The model does not outlive the hand. The hand tells the guards at each
   of its looks that it is there. When the daemon is gone, killed or
   crashed, or has not looked for half of the heartbeat timeout, a guard
@@ -266,6 +277,9 @@ fleet servers' statements, each naming the stop its sentinel holds.
 - A machine's clock runs at the rate of the others' to within the margin
   between the lease and the timeout. No machine's time of day is trusted.
 - The hand, its guards and the sentinel are measured code on a proven chip.
+- The daemon and a guard of it are not killed at one and the same moment: of
+  the two, whichever is, the other ends the model. Where both are, what took a
+  session of its own ends with the daemon's service, or its container.
 - The hand stops what it started. A process an operator starts beside it
   is the operator's. So is one that a command asks another service for, a
   container of an engine's or a unit of the service manager's: the command
