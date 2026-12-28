@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/vault-genome/vaultgenome-core/internal/observability/metrics"
 	"github.com/vault-genome/vaultgenome-core/internal/observability/teemetrics"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
@@ -35,16 +36,6 @@ type stubVerifier struct {
 func (s *stubVerifier) Verify(_ tee.Evidence, _ tee.Nonce) (tee.Measurement, error) {
 	return s.measurement, s.err
 }
-
-type stubSealer struct {
-	sealOut   []byte
-	unsealOut []byte
-	sealErr   error
-	unsealErr error
-}
-
-func (s *stubSealer) Seal(_, _ []byte) ([]byte, error)   { return s.sealOut, s.sealErr }
-func (s *stubSealer) Unseal(_, _ []byte) ([]byte, error) { return s.unsealOut, s.unsealErr }
 
 func TestRecorder_WrapProducer_RecordsSuccessAndError(t *testing.T) {
 	t.Parallel()
@@ -93,53 +84,6 @@ func TestRecorder_WrapVerifier_DistinguishesRole(t *testing.T) {
 	require.NotContains(t, out, `role="produce"`)
 }
 
-func TestRecorder_WrapSealer_RecordsSealAndUnseal(t *testing.T) {
-	t.Parallel()
-	r := metrics.NewRegistry()
-	rec := teemetrics.New(r)
-
-	s := rec.WrapSealer("gcp-sev-snp", &stubSealer{
-		sealOut:   []byte("sealed"),
-		unsealOut: []byte("plain"),
-	})
-
-	for i := 0; i < 5; i++ {
-		_, _ = s.Seal([]byte("pt"), []byte("aad"))
-	}
-	for i := 0; i < 3; i++ {
-		_, _ = s.Unseal([]byte("sealed"), []byte("aad"))
-	}
-
-	var buf bytes.Buffer
-	require.NoError(t, r.WriteMetricsTo(&buf))
-	out := buf.String()
-	require.Contains(t, out,
-		`vg_tee_sealing_total{op="seal",provider="gcp-sev-snp",result="success"} 5`)
-	require.Contains(t, out,
-		`vg_tee_sealing_total{op="unseal",provider="gcp-sev-snp",result="success"} 3`)
-	require.Contains(t, out,
-		`vg_tee_sealing_duration_seconds_count{op="seal",provider="gcp-sev-snp"} 5`)
-	require.Contains(t, out,
-		`vg_tee_sealing_duration_seconds_count{op="unseal",provider="gcp-sev-snp"} 3`)
-}
-
-func TestRecorder_WrapSealer_TracksUnsealErrors(t *testing.T) {
-	t.Parallel()
-	r := metrics.NewRegistry()
-	rec := teemetrics.New(r)
-
-	s := rec.WrapSealer("intel-sgx-dcap", &stubSealer{
-		unsealErr: errors.New("AAD mismatch"),
-	})
-	_, err := s.Unseal([]byte("ct"), []byte("aad"))
-	require.Error(t, err)
-
-	var buf bytes.Buffer
-	require.NoError(t, r.WriteMetricsTo(&buf))
-	require.Contains(t, buf.String(),
-		`vg_tee_sealing_total{op="unseal",provider="intel-sgx-dcap",result="error"} 1`)
-}
-
 func TestRecorder_RecordCapability(t *testing.T) {
 	t.Parallel()
 	r := metrics.NewRegistry()
@@ -172,7 +116,6 @@ func TestRecorder_WrapNilSafe(t *testing.T) {
 	rec := teemetrics.New(r)
 	require.Nil(t, rec.WrapProducer("simulated", nil))
 	require.Nil(t, rec.WrapVerifier("simulated", nil))
-	require.Nil(t, rec.WrapSealer("simulated", nil))
 }
 
 func TestRecorder_FullPipelineOnSimulator(t *testing.T) {
@@ -190,7 +133,6 @@ func TestRecorder_FullPipelineOnSimulator(t *testing.T) {
 
 	p := rec.WrapProducer("simulated", sim)
 	v := rec.WrapVerifier("simulated", verifier)
-	s := rec.WrapSealer("simulated", sim)
 
 	nonce := bytes.Repeat([]byte{0xA1}, tee.NonceMinBytes)
 	ev, err := p.Quote(nonce)
@@ -199,20 +141,12 @@ func TestRecorder_FullPipelineOnSimulator(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, sim.Measurement(), got)
 
-	sealed, err := s.Seal([]byte("payload"), []byte("aad"))
-	require.NoError(t, err)
-	plain, err := s.Unseal(sealed, []byte("aad"))
-	require.NoError(t, err)
-	require.Equal(t, []byte("payload"), plain)
-
 	var buf bytes.Buffer
 	require.NoError(t, r.WriteMetricsTo(&buf))
 	out := buf.String()
-	// All four code paths recorded one observation.
+	// Both code paths recorded one observation.
 	require.Contains(t, out, `vg_tee_attestation_total{provider="simulated",result="success",role="produce"} 1`)
 	require.Contains(t, out, `vg_tee_attestation_total{provider="simulated",result="success",role="verify"} 1`)
-	require.Contains(t, out, `vg_tee_sealing_total{op="seal",provider="simulated",result="success"} 1`)
-	require.Contains(t, out, `vg_tee_sealing_total{op="unseal",provider="simulated",result="success"} 1`)
 	// Histogram +Inf bucket for each role/op exists.
 	require.True(t, strings.Contains(out, `_bucket{le="+Inf",provider="simulated",role="produce"} 1`))
 }

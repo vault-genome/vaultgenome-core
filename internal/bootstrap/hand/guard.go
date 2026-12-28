@@ -29,7 +29,9 @@ import (
 //     pipe between them closes, and when it stands still nothing more comes
 //     through it: the guard then kills everything it holds.
 //
-// A guard that is itself killed takes the command along (guarded).
+// A guard that is itself killed takes the command along (guarded), and what else
+// it held comes to the daemon, which kills it (proc.clears): of the two, whichever
+// is killed, the other ends the model.
 const guardName = "vault-genome-model-guard"
 
 // What the hand says to a guard, a byte each: that it is there, and that the
@@ -84,7 +86,7 @@ func guards() {
 	hand := json.NewEncoder(os.NewFile(3, "the hand"))
 	limit, err := time.ParseDuration(silence)
 	if err == nil {
-		err = adopts()
+		err = adopts(1)
 	}
 	if err == nil {
 		err = command.Start()
@@ -184,16 +186,27 @@ func hears() <-chan byte {
 	return said
 }
 
+// asksStrays asks the processes below the guard that are not in the group of
+// the command's process, pid, to stop. What it cannot read of is killed when the
+// grace is over.
+func asksStrays(pid int) {
+	_ = under(os.Getpid(), nobody, processes, func(p int, as process) {
+		if as.group != pid {
+			_ = syscall.Kill(p, syscall.SIGTERM)
+		}
+	})
+}
+
 // kills kills the command's process and everything it started, until nothing
-// is left: what a process started between the look and its end is found by
-// the next look.
+// is left: what a process started between a look and its end is found by the
+// next look.
 func kills(pid int, alone <-chan struct{}) {
-	for wait := 5 * time.Millisecond; ; wait = min(2*wait, time.Second) {
-		killsOnce(pid)
+	for h := hunts(os.Getpid(), pid, nobody, func(int, process) {}); ; { // who has ended is waited for already (watches)
+		_, fresh, _ := h.once()
 		select {
 		case <-alone:
 			return
-		case <-time.After(wait):
+		case <-time.After(h.pause(fresh)):
 		}
 	}
 }

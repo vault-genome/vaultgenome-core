@@ -20,11 +20,16 @@ from a demo, and what is EC2's own:
 2. **a second gate job** over ssh with `vg submit`, EXACT; `vg verify`
    replays the audit chain, which has grown across the move — one chain,
    every decision in order;
-3. **the launch measurement computed, not trusted**: AWS's published EC2
+3. **the provider pinned**: each side's recorded configuration names, in
+   `tee.peer.csp_ids`, the provider whose key signs the other side's reports
+   (ADR 0038). `acpctl provision` writes it from 0.16.0 on; a deployment of
+   0.14.0 or 0.15.0 stops the run here, and the records below of those two
+   were made before the run asked for it;
+4. **the launch measurement computed, not trusted**: AWS's published EC2
    UEFI (github.com/aws/uefi, the release and its SHA-256 pinned in
    `run.sh`) measured here with sev-snp-measure for the instance's vCPU
    count, equal to what the chip reported and both daemons pinned;
-4. the stack is deleted, always, also on failure; the record is checked
+5. the stack is deleted, always, also on failure; the record is checked
    for anything that names the account — an ARN, an IAM unique id, the
    twelve digits — before it is kept.
 

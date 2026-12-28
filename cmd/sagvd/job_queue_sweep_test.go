@@ -47,7 +47,7 @@ func TestJobQueue_FinishedJobsExpireFromTheStore(t *testing.T) {
 
 	a := submit("req-a")
 	complete(a)
-	if _, kept := q.GetRaw(a); !kept {
+	if _, kept, _ := q.GetRaw(a); !kept {
 		t.Fatal("a just-finished job is kept")
 	}
 	// A job in flight through the whole window.
@@ -58,10 +58,10 @@ func TestJobQueue_FinishedJobsExpireFromTheStore(t *testing.T) {
 	advance(2 * time.Hour)
 	b := submit("req-b")
 	complete(b)
-	if _, kept := q.GetRaw(a); kept {
+	if _, kept, _ := q.GetRaw(a); kept {
 		t.Fatal("a finished two hours ago, retention is one hour: still kept")
 	}
-	if _, kept := q.GetRaw(b); !kept {
+	if _, kept, _ := q.GetRaw(b); !kept {
 		t.Fatal("b, just finished, swept")
 	}
 	if _, ok := q.Get(inFlight); !ok {
@@ -81,18 +81,18 @@ func TestJobQueue_FinishedJobsExpireFromTheStore(t *testing.T) {
 	advance(30 * time.Second)
 	c := submit("req-c")
 	complete(c)
-	if _, kept := q.GetRaw(b); !kept {
+	if _, kept, _ := q.GetRaw(b); !kept {
 		t.Fatal("b swept within a minute of the last sweep")
 	}
 	advance(time.Minute)
 	d := submit("req-d")
 	complete(d)
 	for _, id := range []string{b, c} {
-		if _, kept := q.GetRaw(id); kept {
+		if _, kept, _ := q.GetRaw(id); kept {
 			t.Fatalf("%s still kept after the window", id)
 		}
 	}
-	if _, kept := q.GetRaw(d); !kept {
+	if _, kept, _ := q.GetRaw(d); !kept {
 		t.Fatal("d, just finished, swept")
 	}
 	if swept.Value() != 3 {
@@ -104,7 +104,7 @@ func TestJobQueue_FinishedJobsExpireFromTheStore(t *testing.T) {
 	advance(24 * time.Hour)
 	e := submit("req-e")
 	complete(e)
-	if _, kept := q.GetRaw(d); !kept {
+	if _, kept, _ := q.GetRaw(d); !kept {
 		t.Fatal("d swept with retention off")
 	}
 }

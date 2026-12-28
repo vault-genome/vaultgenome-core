@@ -26,6 +26,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1248,6 +1249,20 @@ func startProc(t *testing.T, name, bin string, args ...string) *proc {
 	return p
 }
 
+// lineTime is how long a line of a running program's log is waited for. The
+// program writes it after the act it tells of, and it comes here through a
+// pipe: a log that was looked at once and has it not may only be late.
+const lineTime = 10 * time.Second
+
+// says reports whether the log of a program that runs comes to hold each of
+// want. That a line is missing, as it has to be, is asked of the log itself.
+func (p *proc) says(want ...string) bool {
+	return comesTrue(lineTime, func() bool {
+		log := p.log.String()
+		return !slices.ContainsFunc(want, func(line string) bool { return !strings.Contains(log, line) })
+	})
+}
+
 // kill sends SIGKILL: the process dies without a word, as a host does.
 func (p *proc) kill() {
 	select {
@@ -1332,13 +1347,22 @@ func waitReady(t *testing.T, p *proc, url string) {
 
 func waitFor(t *testing.T, timeout time.Duration, what string, cond func() bool) {
 	t.Helper()
+	if !comesTrue(timeout, cond) {
+		t.Fatalf("timed out after %s waiting for: %s", timeout, what)
+	}
+}
+
+// comesTrue asks cond until it is true, and reports whether it was before the
+// time was over.
+func comesTrue(timeout time.Duration, cond func() bool) bool {
 	deadline := time.Now().Add(timeout)
 	for !cond() {
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out after %s waiting for: %s", timeout, what)
+			return false
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+	return true
 }
 
 // loopback is the address of a loopback port this test binary holds, as
@@ -1389,12 +1413,14 @@ func (b *syncBuffer) String() string {
 // back on the same configuration. With queue.path (ADR 0026) the job
 // that was in flight and the one behind it are admitted again — on the
 // record as such — and finish; the job that had finished before the
-// crash still answers, as it was.
+// crash still answers, as it was. One job may wait here
+// (queue.max_waiting): the submission that comes past it is refused, and
+// the restart, which finds two, takes both.
 func TestLiveDaemons_JobsSurviveAHardKillOfTheAuthority(t *testing.T) {
 	secrets := keygen(t)
 	queueFile := filepath.Join(t.TempDir(), "sagvd-jobs.db")
 	v := startVaultWith(t, secrets, func(cfg map[string]any) {
-		cfg["queue"] = map[string]any{"path": queueFile}
+		cfg["queue"] = map[string]any{"path": queueFile, "max_waiting": 1}
 	})
 	// A door that takes four seconds: long enough to catch a job in flight.
 	w, health := v.startWorkerWith(t, "acp-compute", workerIdentity{tlsFrom: secrets, teeFrom: secrets}, func(cfg map[string]any) {
@@ -1406,8 +1432,11 @@ func TestLiveDaemons_JobsSurviveAHardKillOfTheAuthority(t *testing.T) {
 	finished, _ := v.submitGenome(t, sealed)
 	v.waitJob(t, finished, "succeeded", jobTimeout)
 	inFlight, _ := v.submitGenome(t, sealed)
-	behind, _ := v.submitGenome(t, sealed)
 	v.waitJob(t, inFlight, "running", jobTimeout)
+	behind, _ := v.submitGenome(t, sealed)
+	if status, body := v.do(t, http.MethodPost, "/v1/jobs", v.token, jobBody(t, sealed)); status != http.StatusTooManyRequests || !bytes.Contains(body, []byte("queue_full")) {
+		t.Fatalf("a job past the one that may wait: status %d body %s, want 429 queue_full", status, body)
+	}
 
 	v.proc.kill()
 	v.restart(t)

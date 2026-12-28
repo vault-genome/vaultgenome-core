@@ -7,7 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,12 +15,15 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
 type failoverFixture struct {
@@ -239,4 +242,27 @@ func TestFailoverCmd_RefusesASpentPolicy(t *testing.T) {
 	code, err := runFailoverCmd(context.Background(), []string{"-config", f.cfgPath, "-policy", path, "-outbox", f.outbox})
 	require.Equal(t, failoverExitFailed, code)
 	require.ErrorContains(t, err, "already carried out a failover")
+}
+
+// A run opens its log anew for each act, and the one release authority goes by
+// one memory of the newest list all the same: a list from before the newest it
+// has read is refused at the next opening too, though nothing was released
+// under that one, so that the log does not name it.
+func TestFailoverRun_RemembersTheStopFromOneOpeningOfItsLogToTheNext(t *testing.T) {
+	f := newFailoverFixture(t)
+	pol := f.readPolicy(t, f.policy(t, string(tee.ProviderSimulated), f.operator))
+	clock := shared_time.NewSystemClock()
+	mat, err := LoadMaterials(f.cfg, clock)
+	require.NoError(t, err)
+	defer func() { mat.Store.Zeroize(); _ = mat.Close() }()
+	require.NoError(t, mat.holdCrossCloud(f.cfg, clock))
+	r := &failoverRun{cfg: f.cfg, pol: pol, clock: clock, mat: mat, logger: slog.New(slog.DiscardHandler), outbox: f.outbox, poll: time.Second, confirmWait: time.Second}
+	opens := func(serial uint64) error {
+		writeStopList(t, f.cfg.CrossCloud.OperatorStop.ListPath, f.operator, revocation.List{Serial: serial})
+		_, err := r.onTheLog(false, func(*failover.Executor) error { return nil })
+		return err
+	}
+	require.NoError(t, opens(2))
+	require.ErrorIs(t, opens(1), revocation.ErrRollback)
+	require.NoError(t, opens(3))
 }

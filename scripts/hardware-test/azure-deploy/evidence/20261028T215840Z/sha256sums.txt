@@ -13,7 +13,7 @@ fc0dff197d8a46c29e88f6484c35fdb335baebd1597ef4cbb1359f1bbbcce286  ./after-restar
 c805b55f785b621015c05fd8e4040df91b44d1d3542ed3b162356c1f5aad6ac5  ./after-restart/submit.txt
 f5a476bbf46e785e9e5e1f38eb73dd92727debb6ec003ec8b646f12d59d03602  ./deploy.out
 5f4c5ef78a57f7ab89d6b98410f4810fc664617b89ba34d8d8b284d6e77873fa  ./deploy/deployment-outputs.json
-594f1164ab1cb361a5d7df79d4687a9962cfb6376c26993a8e6fe40c62cbcdd4  ./deploy/deployment.txt
+e58101596554a5829478aa06340a78df900a2f14e5a73c1a7ff42d9a26832870  ./deploy/deployment.txt
 953b2b007008a20bd69e8dd7698529d5f8b9017cf95d80a58d4efbcd1a215b5e  ./deploy/guest/acp-compute-identity.json
 d013a96e00cb75cb9add51e77b4c28e049fb6343c7307edf19951297116c3768  ./deploy/guest/acp-compute-metrics.txt
 23333f50c7199566ecb0c4634ba9def7fa784f95bec30647da5a92b4fffdadab  ./deploy/guest/acp-compute.json
@@ -68,7 +68,7 @@ e06fbd59e5ff72cb28da406b367ee1585769aef0d5ebe45a359e8b3cc43743f1  ./deploy/verif
 80c1f7ac671d2bce3487aa57719b861977055d2d5d4f5fd9ce057e74978612aa  ./deploy/verify/tag.txt
 21540025a7a88f8a62a2dcb4ebcc06d8d88f8cb3225d12bc42c05702bde199ca  ./deploy/verify/tools.txt
 3d2fd4305b96b1f5b3ebfa87955899c81e9d2974dbc49aff8c2bd776a6e302a0  ./refused-host-record/20261028T214658Z/deployment-outputs.json
-073cb1f9de503253d2dc347e2a52e907bab0a5cc5239883abba9b331039203e0  ./refused-host-record/20261028T214658Z/deployment.txt
+9e4394b81d9d4a95967b9f4467caa572ba1bd01669d892090e85225fc0d5d643  ./refused-host-record/20261028T214658Z/deployment.txt
 f6d77984998e82f195018753cd4c183d62e988376a495b4e3717da925b78b240  ./refused-host-record/20261028T214658Z/serial-console.txt
 8d77ed476f84b78d251e6ae4d2ec50773e6b2402551960e2d9bb96b8f2a7be20  ./refused-host-record/20261028T214658Z/verify/assets.sha256
 7da8a9d1496ba503be1881c672d18250ea4be6da1f833daf27d8b3855fd7d842  ./refused-host-record/20261028T214658Z/verify/checksums.txt
@@ -77,7 +77,7 @@ e06fbd59e5ff72cb28da406b367ee1585769aef0d5ebe45a359e8b3cc43743f1  ./refused-host
 80c1f7ac671d2bce3487aa57719b861977055d2d5d4f5fd9ce057e74978612aa  ./refused-host-record/20261028T214658Z/verify/tag.txt
 1d0777e250806a5ef47b8963f5ae1f0a2016b45277ccc4770d18bb96af7c5407  ./refused-host-record/20261028T214658Z/verify/tools.txt
 4356b0ef6e4adf7388bbe4a466fbfd757b197d8730f6210bcdfb2ebc597c6511  ./refused-host-record/20261028T215840Z/deployment-outputs.json
-7b21c663b9574a495c4bdbd5c26289da1cd3178ae03b9b6a5327b2c73475a891  ./refused-host-record/20261028T215840Z/deployment.txt
+ab1cc099b698391b52d72936848b2fd522ae0abfbd024b1f5c55faf249fa41f4  ./refused-host-record/20261028T215840Z/deployment.txt
 9627e12511638827813114e21247fadccca0bee645e5bca58f05778eac87c5bf  ./refused-host-record/20261028T215840Z/serial-console.txt
 8d77ed476f84b78d251e6ae4d2ec50773e6b2402551960e2d9bb96b8f2a7be20  ./refused-host-record/20261028T215840Z/verify/assets.sha256
 7da8a9d1496ba503be1881c672d18250ea4be6da1f833daf27d8b3855fd7d842  ./refused-host-record/20261028T215840Z/verify/checksums.txt
@@ -86,7 +86,7 @@ e06fbd59e5ff72cb28da406b367ee1585769aef0d5ebe45a359e8b3cc43743f1  ./refused-host
 80c1f7ac671d2bce3487aa57719b861977055d2d5d4f5fd9ce057e74978612aa  ./refused-host-record/20261028T215840Z/verify/tag.txt
 b48bc87928c249c0a7c4b7b00874ce34ac41daa460010f3723e108c88f3bc750  ./refused-host-record/20261028T215840Z/verify/tools.txt
 5bb833e4b186603ffead0cd06773bf0de866e760b17ade11d3dab74ba549445f  ./refused-host-record/deployment-outputs.json
-809c08119e4b06617f14937c36bb8a646dcc18f020db7afe06b389ca175849b7  ./refused-host-record/deployment.txt
+a8c325c0cadb04ca4083590f919644efa6325c344ee1c2e2f1585640be45f696  ./refused-host-record/deployment.txt
 cb2d5696cf1779f4fae23262871a8c9ca9781e2937ef202a5f175413f9253e8c  ./refused-host-record/serial-console.txt
 e434e20d157a18a082d00e6813031e1fc9370eea4cd5245e7ab3fdfa839d589c  ./refused-host-record/verify/assets.sha256
 3053d1b09b7b65e205f391f1c22bd5989d0f44e0b8694d5ccd8936a50b611971  ./refused-host-record/verify/checksums.txt

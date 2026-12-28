@@ -18,9 +18,10 @@ what that family is supposed to do:
    milan --sealer auto`: both sides keep `tee.provider auto` and resolve
    the peer to `aws-sev-snp` from the host; the VLEK chain (ASVK + ARK)
    comes from AMD KDS and is held to the pinned root; each side's identity
-   carries `aws_sev_snp.csp_id`, which the other side pins; eight key files
-   are sealed with the firmware's derived key, each header naming the
-   family;
+   carries `aws_sev_snp.csp_id`, which the other side pins (since 2026-12-27:
+   the record below was made before, and has it recorded and not pinned);
+   eight key files are sealed with the firmware's derived key, each header
+   naming the family;
 4. **a real fine-tune** — a tiny base model built on the guest, a LoRA
    adapter trained on it and sealed;
 5. **both daemons on what provision wrote** — the session opened on the

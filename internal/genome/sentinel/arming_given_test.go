@@ -151,6 +151,42 @@ func TestSentinel_StandsOnTheArmingItIsGiven(t *testing.T) {
 	}
 }
 
+// An outbox that holds a seal record, and nothing else of the sentinel's, is one
+// that it ran in, whatever the folder is called: it is not armed on what is found
+// there now. One that is not there yet is; and of one that cannot be listed
+// nobody knows.
+func TestArm_KnowsAnOutboxThatTheSentinelRanIn(t *testing.T) {
+	r := newRig(t)
+	canary := filepath.Join(t.TempDir(), "canary")
+	write(t, canary, "do not touch")
+	in := func(outbox string) Config {
+		cfg := r.config(&PathWire{Path: canary})
+		cfg.Outbox = outbox
+		return cfg
+	}
+	for _, name := range []string{"outbox", "out[box", "out[a]box"} {
+		outbox := filepath.Join(t.TempDir(), name)
+		must(t, os.Mkdir(outbox, 0o700))
+		write(t, filepath.Join(outbox, RecordName(3)), "spoiled")
+		if _, err := Arm(in(outbox)); err == nil || !strings.Contains(err.Error(), "holds this sentinel's records and no arming record") {
+			t.Errorf("%s: armed on what was found there: %v", name, err)
+		}
+	}
+	if _, err := Arm(in(filepath.Join(t.TempDir(), "new"))); err != nil {
+		t.Errorf("one that is not there yet: %v", err)
+	}
+	if os.Geteuid() == 0 {
+		return // root lists every folder
+	}
+	closed := t.TempDir()
+	write(t, filepath.Join(closed, RecordName(3)), "spoiled")
+	must(t, os.Chmod(closed, 0o300))
+	t.Cleanup(func() { _ = os.Chmod(closed, 0o700) })
+	if _, err := Arm(in(closed)); err == nil || !strings.Contains(err.Error(), "whether it has run in "+closed+" before cannot be told: open "+closed) {
+		t.Errorf("one that cannot be listed: %v", err)
+	}
+}
+
 // An arming says whether tripwires are its own — each once, in any order,
 // none put in and none taken out — as a start holds them to it, and adopts
 // nothing in saying so: a fleet server holds its configured tripwires to

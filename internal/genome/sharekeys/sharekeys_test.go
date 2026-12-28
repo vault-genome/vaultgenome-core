@@ -687,6 +687,8 @@ func TestStoreFilesInTheWay(t *testing.T) {
 	_, err := s.Make(h.suite)
 	refused(t, err, "already exists")
 	must(t, os.Remove(filepath.Join(h.dir, "key-000001.json")))
+	// One of a name that cannot be looked for: it is too long.
+	refused(t, writeFile(h.dir, strings.Repeat("a", 300), []byte("{}"), true), "lstat ")
 	k1, err := s.Make(h.suite)
 	must(t, err)
 

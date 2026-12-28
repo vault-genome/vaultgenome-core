@@ -190,7 +190,7 @@ func Accept(cfg SessionConfig) (*Session, error) {
 		return nil, err
 	}
 
-	if err := cfg.Conn.SetDeadline(time.Now().Add(cfg.HandshakeTimeout)); err != nil {
+	if err := cfg.Conn.SetDeadline(time.Now().Add(cfg.HandshakeTimeout)); err != nil { // nosemgrep: vg-direct-time-now -- a connection's deadline is by the system's clock
 		return nil, shared_errors.Operational(
 			transport.CodeDeadlineExceeded,
 			"returnpath/server: SetDeadline for handshake failed", err)

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
@@ -27,7 +28,9 @@ import (
 const (
 	// FilterPrimary: the server is the primary of the turn, which a move
 	// leaves. FilterCompromised: the server's sentinel reported a
-	// compromise in the ring, under this policy or one before it.
+	// compromise in the ring, under this policy or one before it, or the
+	// custodian holds a report of it that it cannot read, or cannot hold to
+	// its chip yet.
 	FilterPrimary     = "primary"
 	FilterCompromised = "compromised"
 	// FilterStatement: the custodian holds no statement of the server it
@@ -65,9 +68,11 @@ type BoardOwn struct {
 	Record func(generation uint64) (sentinel.SealRecord, bool)
 	// Stop reads the operator's stop list as this custodian reads it.
 	Stop StopList
-	// Compromised says whether the server's sentinel reported a compromise
-	// under this policy, by the custodian's own log.
-	Compromised func(server uint32) bool
+	// Compromised says why a server is held for one whose sentinel reported a
+	// compromise: it did, by the custodian's own log or its copy of a chain of
+	// the ring; or a report is in that copy of which the custodian cannot tell
+	// yet. Empty for every other.
+	Compromised func(server uint32) string
 	// CameToNothing says, by the custodian's own log, what a move that went
 	// to the server less than a decision's life ago came to there, where it
 	// came to nothing by the server's doing (cameToNothing); empty for a
@@ -242,12 +247,12 @@ func (p Policy) BoardLine(server uint32, asked *AskedStatement, own BoardOwn) (B
 // the time of sealing is the record's, not the server's —, or the filter
 // the server did not pass and why.
 func (p Policy) wholeBy(server uint32, asked *AskedStatement, own BoardOwn) (sentinel.SealRecord, string, string) {
-	fresh := p.Fleet.Rule.Fresh()
+	fresh, compromised := p.Fleet.Rule.Fresh(), own.Compromised(server)
 	switch {
 	case server == own.Primary:
 		return sentinel.SealRecord{}, FilterPrimary, "it is the primary of the turn"
-	case own.Compromised(server):
-		return sentinel.SealRecord{}, FilterCompromised, "its sentinel reported a compromise"
+	case compromised != "":
+		return sentinel.SealRecord{}, FilterCompromised, compromised
 	case asked == nil:
 		return sentinel.SealRecord{}, FilterStatement, "no statement of it was verified"
 	}
@@ -285,9 +290,9 @@ func stopOf(entry FleetServer, asked *AskedStatement, own BoardOwn) (string, str
 	stopped, why, _, err := own.Stop.Denies(tee.Provider(entry.Kind), asked.Measurement)
 	switch {
 	case err != nil:
-		return FilterStop, bounded("this custodian could not read the operator's stop list: " + err.Error())
+		return FilterStop, brief("this custodian could not read the operator's stop list: " + shared_errors.ForPeer(err))
 	case stopped:
-		return FilterStop, bounded("the operator's stop list: " + why)
+		return FilterStop, brief("the operator's stop list: " + why)
 	}
 	return "", ""
 }

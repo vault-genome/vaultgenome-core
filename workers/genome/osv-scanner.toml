@@ -1,0 +1,15 @@
+# OSV-Scanner configuration for the worker's runtime: read beside the lists
+# of packages in this directory by the vault-gate's osv-scanner step. An
+# advisory is ignored here by id only, with the reason and a last day, after
+# which the gate fails and asks again (docs/doctrine/ci-security-policy.md §5).
+
+[[IgnoredVulns]]
+id = "GHSA-p9cj-vqc4-6qf6"
+ignoreUntil = 2027-03-31
+reason = """
+It is of the server that `transformers serve` starts, and nothing in this \
+tree starts it. The worker's own listener (`answer`) takes a prompt and \
+loads nothing by a caller's word; the worker reads local files only \
+(local_files_only=True, no trust_remote_code). The version is the one the \
+recorded measurements of the model stand on, and it is raised with them \
+(KNOWN_ISSUES #14)."""

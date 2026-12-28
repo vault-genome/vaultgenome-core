@@ -73,7 +73,7 @@
     },
     {
       "datasource": {"type": "prometheus", "uid": "Prometheus"},
-      "description": "Queue depth — bounded above by JobQueue capacity.",
+      "description": "Jobs waiting for a worker, up to queue.max_waiting.",
       "fieldConfig": {"defaults": {"unit": "short"}},
       "gridPos": {"h": 4, "w": 8, "x": 8, "y": 0},
       "id": 3,
@@ -98,7 +98,7 @@
       "fieldConfig": {"defaults": {"custom": {"drawStyle": "line", "lineWidth": 2}, "unit": "ops"}},
       "gridPos": {"h": 8, "w": 12, "x": 0, "y": 4},
       "id": 5,
-      "targets": [{"expr": "rate(sagvd_sessions_opened[5m])", "legendFormat": "sessions/s", "refId": "A"}],
+      "targets": [{"expr": "rate(sagvd_sessions_opened_total[5m])", "legendFormat": "sessions/s", "refId": "A"}],
       "title": "Sessions opened (rate, 5m)",
       "type": "timeseries"
     },
@@ -116,7 +116,7 @@
       "fieldConfig": {"defaults": {"custom": {"drawStyle": "bars", "stacking": {"mode": "normal"}}, "unit": "ops"}},
       "gridPos": {"h": 8, "w": 12, "x": 0, "y": 12},
       "id": 7,
-      "targets": [{"expr": "sum by (phase) (rate(sagvd_handshake_failure_total[5m]))", "legendFormat": "{{phase}}", "refId": "A"}],
+      "targets": [{"expr": "sum by (phase) (rate(sagvd_handshake_failures_total[5m]))", "legendFormat": "{{phase}}", "refId": "A"}],
       "title": "Handshake failures by phase (rate, 5m)",
       "type": "timeseries"
     },
@@ -125,7 +125,7 @@
       "fieldConfig": {"defaults": {"custom": {"drawStyle": "line", "lineWidth": 2}, "unit": "ops"}},
       "gridPos": {"h": 8, "w": 12, "x": 12, "y": 12},
       "id": 8,
-      "targets": [{"expr": "rate(http_jobs_submitted_total[5m])", "legendFormat": "submitted/s", "refId": "A"}],
+      "targets": [{"expr": "rate(sagvd_jobs_submitted_total[5m])", "legendFormat": "submitted/s", "refId": "A"}],
       "title": "HTTP /v1/jobs submission rate (5m)",
       "type": "timeseries"
     }

@@ -1,21 +1,11 @@
 # AI Continuity Platform — Mutation testing
 #
-# Runs go-mutesting against security-critical packages on a weekly
-# schedule (Sunday 03:00 UTC). Reports the kill rate per package and
-# uploads the full report as a workflow artefact.
-#
-# Why nightly, not per-PR: mutation testing is slow (~10 min/package);
-# running it on every PR would blow the CI budget. The weekly cadence
-# is enough to catch regressions in test-suite quality while staying
-# affordable.
-#
-# Interpreting results:
-#   - "passed N out of M mutations" — N mutations killed by tests.
-#     Lower is worse; aim for ≥ 80% kill rate on critical packages.
-#   - "skipped N out of M mutations" — go-mutesting could not apply
-#     the mutation (compilation error etc.); not counted against us.
-#   - Surviving mutations indicate weak tests; the fix is to add or
-#     strengthen tests until the mutation no longer survives.
+# Every Sunday, and on demand: the code of the packages in
+# scripts/mutation_floors.txt is changed in one small place at a time, and the
+# package's own tests are asked whether they notice. Weekly, and not for every
+# request, because of the time it takes. It fails where a package notices less
+# than its floor, and where its tests were asked nothing.
+# docs/testing/mutation_testing.md says how to read a run.
 
 name: mutation
 
@@ -30,9 +20,32 @@ permissions:
   actions: read
 
 jobs:
-  mutation:
+  # What the list names, each to have a job of its own: one after another they
+  # take hours, and where one is cut off nothing is known of those behind it.
+  list:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 5
+    outputs:
+      all: ${{ steps.read.outputs.all }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Read what is asked about
+        id: read
+        run: echo "all=$(bash scripts/mutation.sh --list)" >> "$GITHUB_OUTPUT"
+
+  mutation:
+    needs: list
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        what: ${{ fromJSON(needs.list.outputs.all) }}
     defaults:
       run:
         working-directory: .
@@ -44,7 +57,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27.5"
           cache: true
@@ -55,20 +68,20 @@ jobs:
           go install github.com/avito-tech/go-mutesting/cmd/go-mutesting@v0.0.0-20261002081621-9ce5f731e321
 
       - name: Run mutation testing
-        run: make mutation
+        env:
+          WHAT: ${{ matrix.what }}
+        run: bash scripts/mutation.sh "$WHAT"
 
       - name: Upload mutation report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: mutation-report-${{ github.run_id }}
-          path: dist/mutation.out
+          name: mutation-report-${{ github.run_id }}-${{ strategy.job-index }}
+          path: |
+            dist/mutation.out
+            dist/mutation.txt
           if-no-files-found: error
 
-      - name: Summarise results
+      - name: Say on the run's page what each package noticed
         if: always()
-        run: |
-          if [[ -f dist/mutation.out ]]; then
-            echo "=== Mutation testing summary ==="
-            grep -E "PASS|FAIL|skipped|passed" dist/mutation.out | tail -50 || true
-          fi
+        run: sed 's/^/- /' dist/mutation.txt >> "$GITHUB_STEP_SUMMARY"

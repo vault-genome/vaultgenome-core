@@ -10,10 +10,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 	"testing"
 	stdtime "time"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	cchr "github.com/vault-genome/vaultgenome-core/internal/contracts/cross_cloud_handshake_request"
 	krt "github.com/vault-genome/vaultgenome-core/internal/contracts/key_release_token"
@@ -115,6 +117,8 @@ type producerBackedTransport struct {
 	sentRefusals []rr.ReleaseRefusal
 	refusalErr   error
 	onRefusal    func()
+
+	onToken func() // called as a token arrives
 }
 
 func (t *producerBackedTransport) SendKeyReleaseRefusal(_ context.Context, _ string, refusal rr.ReleaseRefusal) error {
@@ -195,6 +199,9 @@ func (t *producerBackedTransport) SendKeyReleaseToken(
 	endpoint string,
 	token krt.KeyReleaseToken,
 ) error {
+	if t.onToken != nil {
+		t.onToken()
+	}
 	if t.tokenErr != nil {
 		return t.tokenErr
 	}
@@ -812,6 +819,121 @@ func TestCoordinateRestore_PolicyDeniesRelease(t *testing.T) {
 	require.Equal(t, []byte(f.destMeasure), p.DestinationMeasurement)
 	// No token dispatched on policy denial.
 	require.Empty(t, f.transport.sentTokens)
+}
+
+// heldPolicy is a policy that says when it is asked, and when what would
+// change its answer is held back.
+type heldPolicy struct {
+	KeyReleasePolicy
+	did func(what string)
+}
+
+func (p heldPolicy) AuthorizeKeyRelease(kind tee.Provider, m []byte, decision ids.DecisionID, keys []ids.KeyID) (PolicyVerdict, error) {
+	p.did("asked")
+	return p.KeyReleasePolicy.AuthorizeKeyRelease(kind, m, decision, keys)
+}
+
+func (p heldPolicy) Hold() func() {
+	p.did("held")
+	return sync.OnceFunc(func() { p.did("let go") })
+}
+
+// recordedAudit tells of the records of a release as they are made.
+type recordedAudit struct {
+	*fakeAuditChain
+	did func(what string)
+}
+
+func (a recordedAudit) Emit(kind audit_event.Kind, payload []byte, s ids.SessionID, m ids.ManifestID, r ids.RequestID) (ids.AuditEventID, error) {
+	if kind == audit_event.KindKeyReleaseAuthorized || kind == audit_event.KindKeyReleaseDenied {
+		a.did("recorded")
+	}
+	return a.fakeAuditChain.Emit(kind, payload, s, m, r)
+}
+
+// What would change the policy's answer, an operator's stop, is held back
+// from the last question until the release is on the record, and no longer:
+// the way of the token to its destination may take its time, and a stop does
+// not wait for that. A release that is refused, or that the record does not
+// take, lets it go too.
+func TestCoordinateRestore_HoldsThePolicyUntilTheReleaseIsOnTheRecord(t *testing.T) {
+	t.Parallel()
+	denyAll, err := NewAllowListPolicy("deny-all-v1", map[tee.Provider][][]byte{})
+	require.NoError(t, err)
+	for name, tc := range map[string]struct {
+		change func(*fixture)
+		want   []string
+	}{
+		"released":     {func(*fixture) {}, []string{"held", "asked", "recorded", "let go", "sent"}},
+		"refused":      {func(f *fixture) { f.coord.policy = denyAll }, []string{"held", "asked", "recorded", "let go"}},
+		"not recorded": {func(f *fixture) { f.auditChain.failKind = audit_event.KindKeyReleaseAuthorized }, []string{"held", "asked", "recorded", "let go"}},
+	} {
+		f := makeFixture(t)
+		tc.change(f)
+		var did []string
+		note := func(what string) { did = append(did, what) }
+		f.coord.policy = heldPolicy{f.coord.policy, note}
+		f.coord.auditChain = recordedAudit{f.auditChain, note}
+		f.transport.onToken = func() { note("sent") }
+		_, err := f.coord.CoordinateRestore(context.Background(), validRequest(f))
+		require.Equal(t, name == "released", err == nil, "%s: %v", name, err)
+		require.Equal(t, tc.want, did, name)
+	}
+}
+
+// listedPolicy goes by the operator's list, and by another one each time it is
+// asked by which.
+type listedPolicy struct {
+	KeyReleasePolicy
+	asked *int
+}
+
+func (p listedPolicy) Under() (version string, list PolicyList) {
+	*p.asked++
+	return fmt.Sprintf("allow-v1;revocation=%d", *p.asked), theList(*p.asked)
+}
+
+// theList is the list that a listedPolicy goes by when it is asked by which
+// for that time.
+func theList(asked int) PolicyList {
+	return PolicyList{StopSHA256: fmt.Sprintf("digest %d", asked), StopKeyID: "operator-1", StopKeySHA256: fmt.Sprintf("key %d", asked)}
+}
+
+// The record of a decision names the operator's list by its digest and by who
+// signed it, beside the policy's version, which has no more of it than a
+// number: all as they were at one moment, and so is what goes to the
+// destination.
+func TestCoordinateRestore_NamesTheOperatorsList(t *testing.T) {
+	t.Parallel()
+	f := makeFixture(t)
+	f.coord.policy = listedPolicy{f.coord.policy, new(int)}
+	res, err := f.coord.CoordinateRestore(context.Background(), validRequest(f))
+	require.NoError(t, err)
+	var released keyReleaseAuthorizedPayload
+	require.NoError(t, json.Unmarshal(f.auditChain.events[2].Payload, &released))
+	require.Equal(t, "allow-v1;revocation=1", released.PolicyVersion)
+	require.Equal(t, theList(1), released.PolicyList)
+	require.Equal(t, released.PolicyVersion, f.transport.sentTokens[0].PolicyVersion)
+	require.Equal(t, released.PolicyVersion, res.PolicyVersion)
+
+	denyAll, err := NewAllowListPolicy("deny-all-v1", map[tee.Provider][][]byte{})
+	require.NoError(t, err)
+	for policy, want := range map[KeyReleasePolicy]struct {
+		version string
+		list    PolicyList
+	}{
+		listedPolicy{denyAll, new(int)}: {"allow-v1;revocation=1", theList(1)},
+		denyAll:                         {"deny-all-v1", PolicyList{}}, // it goes by no list
+	} {
+		f := makeFixture(t)
+		f.coord.policy = policy
+		_, err = f.coord.CoordinateRestore(context.Background(), validRequest(f))
+		require.Error(t, err)
+		var refused keyReleaseDeniedPayload
+		require.NoError(t, json.Unmarshal(f.auditChain.events[2].Payload, &refused))
+		require.Equal(t, want.version, refused.PolicyVersion)
+		require.Equal(t, want.list, refused.PolicyList)
+	}
 }
 
 // A refusal that cannot be recorded is still a refusal.

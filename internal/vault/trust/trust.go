@@ -33,7 +33,7 @@ const (
 
 // CodeStopListUnavailable (Operational): the operator's stop list could
 // not be read or did not verify, so trust could not be decided. Nothing
-// is admitted while it lasts.
+// is admitted while it lasts, and nothing let go of what was.
 const CodeStopListUnavailable = "trust.stop_list_unavailable"
 
 // DefaultIDPrefix prefixes minted AttestationIDs.
@@ -131,8 +131,8 @@ func NewAdmission(clock shared_time.Clock, signer keys.Signer, signingKID ids.Ke
 	}, nil
 }
 
-// Decision is one trust admission: the signed AttestationResult and what
-// an audit payload needs to say about it.
+// Decision is one trust admission, or the end of one (Reconsider): the
+// signed AttestationResult and what an audit payload needs to say about it.
 type Decision struct {
 	Result attestation_result.AttestationResult
 	// Allowed is Result.Outcome == allow.
@@ -142,8 +142,8 @@ type Decision struct {
 	// Detail is the human-readable explanation (the stop list's own words,
 	// the profile named, ...).
 	Detail string
-	// StopSerial is the serial of the stop list consulted, 0 without one.
-	StopSerial uint64
+	// Under is the operator's stop list that was asked, zero without one.
+	revocation.Under
 	// PeerProvider and PeerMeasurementHex name the attested peer;
 	// PeerDetail is what its verifier said beyond the measurement.
 	PeerProvider       tee.Provider
@@ -169,22 +169,15 @@ func (a *Admission) Evaluate(req recovery_request.RecoveryRequest, peer Peer, tt
 
 	d := Decision{PeerProvider: peer.Provider, PeerMeasurementHex: hex.EncodeToString(peer.Measurement), PeerDetail: peer.Detail}
 	outcome := attestation_result.OutcomeAllow
-	switch {
-	case len(peer.Measurement) == 0:
+	if len(peer.Measurement) == 0 {
 		outcome, d.Reason, d.Detail = attestation_result.OutcomeDeny, ReasonPeerMissing, "no attested peer: the Return Path session carries no measurement"
-	case a.stopList != nil:
-		list, err := a.stopList()
+	} else {
+		denied, err := a.askStopList(&d, peer)
 		if err != nil {
-			return Decision{}, shared_errors.Operational(CodeStopListUnavailable,
-				"vault/trust: the operator's stop list could not be consulted; nothing is admitted", err)
+			return Decision{}, err
 		}
-		d.StopSerial = list.Serial
-		if denied, why := list.Denies(peer.Provider, peer.Measurement); denied {
-			outcome, d.Detail = attestation_result.OutcomeDeny, why
-			d.Reason = ReasonMeasurementRevoked
-			if list.StopAll {
-				d.Reason = ReasonOperatorStop
-			}
+		if denied {
+			outcome = attestation_result.OutcomeDeny
 		}
 	}
 	if outcome == attestation_result.OutcomeAllow {
@@ -197,7 +190,50 @@ func (a *Admission) Evaluate(req recovery_request.RecoveryRequest, peer Peer, tt
 		d.Reason = ReasonPeerAttested
 		d.Detail = fmt.Sprintf("peer attested with %s, measurement %s", peer.Provider, d.PeerMeasurementHex)
 	}
+	return a.signed(d, req.RequestID, outcome, ttl)
+}
 
+// Reconsider asks the operator's stop list again about a peer that was
+// admitted by d: what a request leads to comes in steps, and the list may have
+// changed since. d stands, with the serial of the list as it is now, unless
+// the list denies the peer: then the decision is another one, a deny, signed
+// and with an ID of its own. An error means that the list could not be asked.
+func (a *Admission) Reconsider(d Decision, peer Peer) (Decision, error) {
+	if !d.Allowed {
+		return d, nil
+	}
+	denied, err := a.askStopList(&d, peer)
+	if !denied {
+		return d, err
+	}
+	return a.signed(d, d.Result.RequestID, attestation_result.OutcomeDeny, d.Result.TTL)
+}
+
+// askStopList says whether the operator's stop list, as it stands, denies the
+// peer, and has d say by which list, and why.
+func (a *Admission) askStopList(d *Decision, peer Peer) (denied bool, err error) {
+	if a.stopList == nil {
+		return false, nil
+	}
+	list, err := a.stopList()
+	if err != nil {
+		return false, shared_errors.Operational(CodeStopListUnavailable,
+			"vault/trust: the operator's stop list could not be consulted; nothing is admitted", err)
+	}
+	d.Under = list.Under()
+	denied, why := list.Denies(peer.Provider, peer.Measurement)
+	if !denied {
+		return false, nil
+	}
+	d.Reason, d.Detail = ReasonMeasurementRevoked, why
+	if list.StopAll {
+		d.Reason = ReasonOperatorStop
+	}
+	return true, nil
+}
+
+// signed is d with its AttestationResult, signed and validated.
+func (a *Admission) signed(d Decision, of ids.RequestID, outcome attestation_result.Outcome, ttl time.Duration) (Decision, error) {
 	a.mu.Lock()
 	a.counter++
 	id := ids.AttestationID(fmt.Sprintf("%s%016x", a.idPrefix, a.counter))
@@ -206,7 +242,7 @@ func (a *Admission) Evaluate(req recovery_request.RecoveryRequest, peer Peer, tt
 	res := attestation_result.AttestationResult{
 		SchemaVersion: attestation_result.SchemaVersionCurrent,
 		AttestationID: id,
-		RequestID:     req.RequestID,
+		RequestID:     of,
 		Outcome:       outcome,
 		Reason:        d.Reason,
 		IssuedAt:      a.clock.Now().UTC(),

@@ -318,7 +318,11 @@ func TestLiveCustody_UnderTheNextPolicyASentinelStartedOnAChangedStateSealsItFor
 		}
 		return false
 	})
-	resealed := strings.Contains(h2.primary.log.String(), "a custodian could not take its share: the state is sealed anew")
+	const anew = "a custodian could not take its share: the state is sealed anew"
+	resealed := strings.Contains(h2.primary.log.String(), anew)
+	if held > before+1 {
+		resealed = h2.primary.says(anew)
+	}
 	if resealed != (held > before+1) {
 		t.Fatalf("the three hold the changed state as generation %d, the first sealed under the next policy being %d; the sentinel said it sealed anew: %v", held, before+1, resealed)
 	}

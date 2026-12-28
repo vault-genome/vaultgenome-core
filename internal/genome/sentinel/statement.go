@@ -292,9 +292,9 @@ type Statement struct {
 	Nonce []byte    `json:"nonce"`
 	At    time.Time `json:"at"`
 	// Turn is the latest turn of the policy's ring the server knows by its
-	// own records: the turn a genome key was last assembled on it in; a
-	// primary's, the turn its sentinel went on in. Absent when it knows
-	// none.
+	// own records: the turn a genome key was last assembled on it in, or a
+	// later one whose records do not read there; a primary's, the turn its
+	// sentinel went on in. Absent when it knows none.
 	Turn *uint64 `json:"turn,omitempty"`
 	// StopSerial is the serial of the operator's stop list the server's
 	// sentinel holds. Absent when it holds none.

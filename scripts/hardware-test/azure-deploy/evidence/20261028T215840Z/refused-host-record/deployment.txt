@@ -6,6 +6,6 @@ platform=azure-sev-snp
 release=v0.13.0-rc1
 admin=vgadmin
 ip=52.236.128.149
-ssh_from=104.14.24.198/32
+ssh_from=<runner>/32
 started=20261028T205034Z
 guest_stamp=20261028T205034Z

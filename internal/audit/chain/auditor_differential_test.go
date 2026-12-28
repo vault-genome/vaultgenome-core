@@ -235,9 +235,8 @@ type auditorResult struct {
 }
 
 func TestDifferential_Auditor(t *testing.T) {
-	if _, err := exec.LookPath("python3"); err != nil {
-		t.Skip("python3 not on PATH")
-	}
+	_, err := exec.LookPath("python3")
+	require.NoError(t, err)
 	bin := buildACPCTL(t)
 	dir := t.TempDir()
 	type tc struct {

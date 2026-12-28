@@ -43,7 +43,7 @@ func teeCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "tee subcommands:")
 		fmt.Fprintln(stdout, "  fetch-amd-chain  — fetch an AMD product line's ASK+ARK chain (or, with --signer vlek, its ASVK+ARK chain), or those of several, from AMD KDS, verify each against the pinned roots, write them for amd_cert_chain_path")
 		fmt.Fprintln(stdout, "  prefetch         — fill the peer verifier's caches (the VCEK of this chip from AMD KDS; the TCB info and QE identity of this platform from Intel PCS) while the vendors are reachable: --config <daemon config>")
-		fmt.Fprintln(stdout, "  cache-status     — what the caches a configuration names hold, and until when: --config <daemon config>; exit 1 when anything is expired, unusable or missing")
+		fmt.Fprintln(stdout, "  cache-status     — what the caches a configuration names hold, and until when: --config <daemon config>; exit 1 when they are empty, or anything in them is expired or unusable")
 		return 0
 	default:
 		fmt.Fprintf(stderr, "acpctl tee: unknown subcommand %q\n", args[0])
@@ -67,7 +67,7 @@ func teeFetchAMDChainCmd(args []string, stdout, stderr io.Writer) int {
 		flags.Usage()
 		return 2
 	}
-	if _, err := os.Stat(*out); err == nil && !*force {
+	if _, err := os.Lstat(*out); err == nil && !*force { // a link that leads nowhere too
 		fmt.Fprintf(stderr, "acpctl tee fetch-amd-chain: %s exists; pass --force to overwrite it\n", *out)
 		return 2
 	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {

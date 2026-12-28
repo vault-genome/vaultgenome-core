@@ -4,6 +4,7 @@
 package failover
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -194,9 +195,9 @@ func TestChainCopy_TakesTheTurnsBeforeAsTheyHold(t *testing.T) {
 		c, err := OpenChainCopy(filepath.Join(t.TempDir(), "chains"))
 		must(t, err)
 		var said []string
-		took, err := c.TakeFrom(t.Context(), HTTPCarrier{}, []Custodian{from}, ChainsTake{Policy: p, Operator: r.operator.Public(), OperatorKID: "operator-1",
+		took, later, err := c.TakeFrom(t.Context(), HTTPCarrier{}, []Custodian{from}, ChainsTake{Policy: p, Operator: r.operator.Public(), OperatorKID: "operator-1",
 			Wait: 10 * time.Second, Say: func(_, _, why string) { said = append(said, why) }})
-		must(t, err)
+		must(t, errors.Join(append(later, err)...))
 		return c, took, said
 	}
 
@@ -266,15 +267,26 @@ func TestChainCopy_TakesTheTurnsBeforeAsTheyHold(t *testing.T) {
 		t.Fatalf("of the chain of turn 2 it holds %v (%v)", files, err)
 	}
 
-	// The policy of another ring of that serial: with it nothing is taken.
-	given, err = OpenChainCopy(filepath.Join(t.TempDir(), "chains"))
+	// The policy of another ring of that serial, and one that the operator did not
+	// sign: with it nothing is taken.
+	stranger, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
 	must(t, err)
-	must(t, given.KeepPolicy(name0, signedBy(t, r.operator, anotherOf(r.pol))))
-	c, took, said = takes(second, given)
-	if took || len(said) != 1 || !strings.Contains(said[0], "policy serial 8 has the ring begin under policy serial 7 (") {
-		t.Fatalf("given a policy of another ring: took %v, and said %q", took, said)
-	}
-	if chains, err := c.Chains(); err != nil || len(chains) != 0 {
-		t.Fatalf("given a policy of another ring it holds the chains %v (%v)", chains, err)
+	for what, tc := range map[string]struct {
+		given Policy
+		why   string
+	}{
+		"of another ring": {signedBy(t, r.operator, anotherOf(r.pol)), "policy serial 8 has the ring begin under policy serial 7 ("},
+		"of a stranger's": {signedBy(t, stranger, r.pol), "signature does not verify under the operator key"},
+	} {
+		given, err := OpenChainCopy(filepath.Join(t.TempDir(), "chains"))
+		must(t, err)
+		must(t, given.KeepPolicy(name0, tc.given))
+		c, took, said := takes(second, given)
+		if took || len(said) != 1 || !strings.Contains(said[0], tc.why) {
+			t.Fatalf("given a policy %s: took %v, and said %q", what, took, said)
+		}
+		if chains, err := c.Chains(); err != nil || len(chains) != 0 {
+			t.Fatalf("given a policy %s it holds the chains %v (%v)", what, chains, err)
+		}
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
@@ -207,16 +209,17 @@ func TestOpen_RefusesEditedBundles(t *testing.T) {
 	for name, tc := range map[string]struct {
 		blob     []byte
 		released int // bytes a reader may see before the error
+		says     string
 	}{
-		"header":             {bytes.Replace(b, []byte("/models/adapter"), []byte("/models/ADAPTER"), 1), 0},
-		"first segment":      {join(prefix, flipped(segs[0]), segs[1], segs[2]), 0},
-		"middle segment":     {join(prefix, segs[0], flipped(segs[1]), segs[2]), MinSegmentBytes},
-		"swapped segments":   {join(prefix, segs[1], segs[0], segs[2]), 0},
-		"last dropped":       {join(prefix, segs[0], segs[1]), 2 * MinSegmentBytes},
-		"last repeated":      {join(prefix, segs[0], segs[1], segs[2], segs[2]), 3 * MinSegmentBytes},
-		"last moved earlier": {join(prefix, segs[0], lastAsMiddle, segs[2]), MinSegmentBytes},
-		"trailing byte":      {append(append([]byte(nil), b...), 0), 3 * MinSegmentBytes},
-		"cut mid-segment":    {b[:len(b)-100], 2 * MinSegmentBytes},
+		"header":             {bytes.Replace(b, []byte("/models/adapter"), []byte("/models/ADAPTER"), 1), 0, "bundle: segment 1 of 3 does not open under key "},
+		"first segment":      {join(prefix, flipped(segs[0]), segs[1], segs[2]), 0, "bundle: segment 1 of 3 does not open under key "},
+		"middle segment":     {join(prefix, segs[0], flipped(segs[1]), segs[2]), MinSegmentBytes, "bundle: segment 2 of 3 does not open under key "},
+		"swapped segments":   {join(prefix, segs[1], segs[0], segs[2]), 0, "bundle: segment 1 of 3 does not open under key "},
+		"last dropped":       {join(prefix, segs[0], segs[1]), 2 * MinSegmentBytes, "bundle: truncated in segment 3 of 3"},
+		"last repeated":      {join(prefix, segs[0], segs[1], segs[2], segs[2]), 3 * MinSegmentBytes, "bundle: data after the last segment"},
+		"last moved earlier": {join(prefix, segs[0], lastAsMiddle, segs[2]), MinSegmentBytes, "bundle: segment 2 of 3 does not open under key "},
+		"trailing byte":      {append(append([]byte(nil), b...), 0), 3 * MinSegmentBytes, "bundle: data after the last segment"},
+		"cut mid-segment":    {b[:len(b)-100], 2 * MinSegmentBytes, "bundle: truncated in segment 3 of 3"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, err := NewReader(bytes.NewReader(tc.blob))
@@ -224,7 +227,7 @@ func TestOpen_RefusesEditedBundles(t *testing.T) {
 			stream, err := r.PayloadWithKey(dek)
 			require.NoError(t, err)
 			got, err := io.ReadAll(stream)
-			require.Error(t, err)
+			require.ErrorContains(t, err, tc.says)
 			require.Len(t, got, tc.released)
 			require.Equal(t, p[:tc.released], got, "what was released is authentic")
 		})
@@ -282,6 +285,65 @@ func TestNewReader_RefusesMalformedBundles(t *testing.T) {
 			_, err := NewReader(bytes.NewReader(blob))
 			require.Error(t, err)
 		})
+	}
+}
+
+// A reading that fails is told as one, and not as a file of another kind:
+// what the file is, nobody knows then.
+func TestNewReader_TellsAReadingThatFails(t *testing.T) {
+	t.Parallel()
+	b, err := os.ReadFile("testdata/v3-fixture.bundle")
+	require.NoError(t, err)
+	r, err := NewReader(bytes.NewReader(b))
+	require.NoError(t, err)
+	gone, header := errors.New("the disk went away"), len(MagicV3)+4+len(r.HeaderBytes)
+	for _, read := range []int{0, 1, len(MagicV3), len(MagicV3) + 4, header - 1, header, header + noncePrefixSize - 1} {
+		_, err := NewReader(io.MultiReader(bytes.NewReader(b[:read]), iotest.ErrReader(gone)))
+		require.ErrorIs(t, err, gone, "after %d bytes", read)
+	}
+	for read, says := range map[int]string{
+		0:            "bundle: not a v3 or v4 Vault Genome bundle",
+		1:            "bundle: not a v3 or v4 Vault Genome bundle",
+		len(MagicV3): "bundle: truncated before the header",
+		header:       "bundle: truncated payload",
+		header + 1:   "bundle: truncated payload",
+	} {
+		_, err := NewReader(bytes.NewReader(b[:read]))
+		require.EqualError(t, err, says, "a file of %d bytes", read)
+	}
+	for _, end := range []error{io.EOF, io.ErrUnexpectedEOF} {
+		_, err := NewReader(iotest.ErrReader(fmt.Errorf("read model.genome: %w", end)))
+		require.EqualError(t, err, "bundle: not a v3 or v4 Vault Genome bundle", "an end that the reader wraps")
+	}
+}
+
+// So it is in the payload, wherever the reading fails: in a segment, between
+// two, and past the last one, where a file that goes on would be refused.
+func TestPayload_TellsAReadingThatFails(t *testing.T) {
+	t.Parallel()
+	v3, err := os.ReadFile("testdata/v3-fixture.bundle")
+	require.NoError(t, err)
+	v3Key, err := os.ReadFile("testdata/v3-fixture.dek.hex")
+	require.NoError(t, err)
+	v3DEK, err := hex.DecodeString(strings.TrimSpace(string(v3Key)))
+	require.NoError(t, err)
+	v4, v4DEK := seal(t, small(), bytes.Repeat([]byte("model weights "), 1000))
+	gone := errors.New("the disk went away")
+	for name, b := range map[string]struct{ blob, dek []byte }{"v3": {v3, v3DEK}, "v4": {v4, v4DEK}} {
+		for read, says := range map[int]string{
+			len(b.blob)/2 + 1: "bundle: segment 2 of 4: the disk went away",
+			len(b.blob) - 20:  "bundle: segment 4 of 4: the disk went away",
+			len(b.blob) - 1:   "bundle: segment 4 of 4: the disk went away",
+			len(b.blob):       "bundle: after the last segment: the disk went away",
+		} {
+			r, err := NewReader(io.MultiReader(bytes.NewReader(b.blob[:read]), iotest.ErrReader(gone)))
+			require.NoError(t, err)
+			stream, err := r.PayloadWithKey(b.dek)
+			require.NoError(t, err)
+			_, err = io.ReadAll(stream)
+			require.ErrorIs(t, err, gone, "%s, after %d of %d bytes", name, read, len(b.blob))
+			require.EqualError(t, err, says)
+		}
 	}
 }
 

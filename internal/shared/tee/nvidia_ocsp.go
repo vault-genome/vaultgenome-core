@@ -49,6 +49,22 @@ type OCSPStatus struct {
 	NextUpdate string `json:"next_update,omitempty"`
 	FromCache  bool   `json:"from_cache,omitempty"`
 	Error      string `json:"error,omitempty"`
+
+	err error // what Error says, where that is an error
+}
+
+// fails says that there is no answer of the responder's to go by, and why.
+func (st OCSPStatus) fails(err error) OCSPStatus {
+	st.Status, st.Error, st.err = "error", err.Error(), err
+	return st
+}
+
+// why is what Error says, as an error.
+func (st OCSPStatus) why() error {
+	if st.err != nil {
+		return st.err
+	}
+	return errors.New(st.Error)
 }
 
 // OCSPChecker asks NVIDIA's responder for the revocation status of the
@@ -75,9 +91,9 @@ type OCSPChecker struct {
 // answer was good. The leaf is recorded as not served.
 func (c *OCSPChecker) CheckChain(ctx context.Context, chain []*x509.Certificate) ([]OCSPStatus, bool) {
 	if len(chain) < 2 {
-		return []OCSPStatus{{Status: "error", Error: "nvidia: GPU chain too short for a revocation check"}}, false
+		return []OCSPStatus{OCSPStatus{}.fails(errors.New("nvidia: GPU chain too short for a revocation check"))}, false
 	}
-	now := time.Now()
+	now := time.Now() // nosemgrep: vg-direct-time-now -- where the caller gives no clock
 	if c.Now != nil {
 		now = c.Now()
 	}
@@ -102,25 +118,31 @@ func OCSPCacheName(cert *x509.Certificate) string {
 func (c *OCSPChecker) check(ctx context.Context, cert, issuer *x509.Certificate, now time.Time) OCSPStatus {
 	st := OCSPStatus{Subject: cert.Subject.CommonName}
 	var cachePath string
+	var kept error // why the one in the directory is not taken
 	if c.CacheDir != "" {
 		cachePath = filepath.Join(c.CacheDir, OCSPCacheName(cert))
-		if raw, err := os.ReadFile(cachePath); err == nil {
-			if resp, err := verifyOCSPResponse(raw, cert, issuer, nil, now); err == nil && resp.Status == ocsp.Good {
-				fill(&st, resp)
-				st.FromCache = true
-				return st
+		raw, err := os.ReadFile(cachePath)
+		if err == nil {
+			var resp *ocsp.Response
+			if resp, err = verifyOCSPResponse(raw, cert, issuer, nil, now); err == nil {
+				there := st
+				fill(&there, resp)
+				if resp.Status == ocsp.Good {
+					there.FromCache = true
+					return there
+				}
+				err = errors.New(there.Error) // the responder may say another thing by now
 			}
 		}
+		kept = err
 	}
 	nonce := make([]byte, 16)
 	if _, err := rand.Read(nonce); err != nil {
-		st.Status, st.Error = "error", "nvidia: ocsp nonce: "+err.Error()
-		return st
+		return st.fails(fmt.Errorf("nvidia: ocsp nonce: %w", err))
 	}
 	req, err := buildOCSPRequest(cert, issuer, nonce)
 	if err != nil {
-		st.Status, st.Error = "error", "nvidia: ocsp request: "+err.Error()
-		return st
+		return st.fails(fmt.Errorf("nvidia: ocsp request: %w", err))
 	}
 	url := c.URL
 	if url == "" {
@@ -131,13 +153,11 @@ func (c *OCSPChecker) check(ctx context.Context, cert, issuer *x509.Certificate,
 	}
 	raw, err := c.post(ctx, url, req)
 	if err != nil {
-		st.Status, st.Error = "error", "nvidia: ocsp "+url+": "+err.Error()
-		return st
+		return st.fails(fmt.Errorf("nvidia: ocsp %s: %w", url, besides(err, cachePath, kept)))
 	}
 	resp, err := verifyOCSPResponse(raw, cert, issuer, nonce, now)
 	if err != nil {
-		st.Status, st.Error = "error", "nvidia: ocsp "+url+": "+err.Error()
-		return st
+		return st.fails(fmt.Errorf("nvidia: ocsp %s: %w", url, err))
 	}
 	fill(&st, resp)
 	if resp.Status == ocsp.Good && cachePath != "" {
@@ -179,15 +199,30 @@ func (c *OCSPChecker) post(ctx context.Context, url string, body []byte) ([]byte
 	}
 	req.Header.Set("Content-Type", "application/ocsp-request")
 	req.Header.Set("Accept", "application/ocsp-response")
+	raw, status, err := answerOf(client, req, 1<<20)
+	switch {
+	case err != nil:
+		return nil, err
+	case gaveNoAnswer(status):
+		return nil, fmt.Errorf("%w: HTTP %d", ErrUnreachable, status)
+	case status != http.StatusOK:
+		return nil, fmt.Errorf("HTTP %d", status)
+	}
+	return raw, nil
+}
+
+// answerOf is what a service of NVIDIA's answers, no longer than most; without
+// a whole answer it is ErrUnreachable.
+func answerOf(client *http.Client, req *http.Request, most int64) (raw []byte, status int, err error) {
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, 0, fmt.Errorf("%w: %w", ErrUnreachable, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	if raw, err = io.ReadAll(io.LimitReader(resp.Body, most)); err != nil {
+		return nil, 0, fmt.Errorf("%w: %w", ErrUnreachable, err)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	return raw, resp.StatusCode, nil
 }
 
 // verifyOCSPResponse parses an answer for cert and holds it to what a

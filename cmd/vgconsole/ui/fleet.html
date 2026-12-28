@@ -19,6 +19,7 @@ button{font:inherit;letter-spacing:inherit;color:inherit;background:none;border:
 .bar{display:flex;align-items:center;justify-content:flex-end;gap:18px;padding:0 24px;color:var(--graphite);font-size:13px}
 .bar span{display:flex;align-items:center;gap:6px}
 .bar svg{width:13px;height:13px;stroke:var(--ok);fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+.bar a{color:inherit}
 .warn{color:var(--warn)!important}
 .head{text-align:center;padding:clamp(0px,2.2vh,22px) 24px clamp(20px,4.2vh,38px)}
 h1{margin:0 0 -.16em;padding:0 .06em .16em;min-height:1.2em;font-weight:600;font-size:clamp(52px,12.4vh,104px);line-height:1.04;letter-spacing:-.045em;text-wrap:balance}
@@ -111,7 +112,7 @@ h1{font-size:60px}}
 </head>
 <body>
 <div class="win">
-  <div class="bar"><span class="warn" id="ends" hidden></span><span id="checked" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8.6 6.2 12.2 13.5 4.4"/></svg>Verified on this computer</span></div>
+  <div class="bar"><a id="single" href="/servers" hidden>Single servers</a><span class="warn" id="ends" hidden></span><span id="checked" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 8.6 6.2 12.2 13.5 4.4"/></svg>Verified on this computer</span></div>
   <div class="head"><h1 id="state" role="status"></h1><p id="where"></p></div>
   <section class="stage" id="stage" aria-label="Servers">
     <svg class="trace" id="trace" aria-hidden="true"><defs><linearGradient id="g" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#2997ff" stop-opacity="0"/><stop offset="1" stop-color="#6cc0ff"/></linearGradient></defs><path class="rail" id="rail"/><path class="run" id="run"/></svg>
@@ -170,7 +171,7 @@ const hms=t=>today(t)?time(t,8):day(t)+" "+time(t,5);
 const clock=s=>Math.floor(s/60)+":"+String(Math.floor(s%60)).padStart(2,"0");
 const span=s=>s<60?Math.round(s)+" s":s<3600?Math.floor(s/60)+" min":s<86400?Math.floor(s/3600)+" h":Math.floor(s/86400)+" d";
 const full=s=>s<60?Math.round(s)+" s":s<3600?Math.floor(s/60)+" min "+Math.floor(s%60)+" s":Math.floor(s/3600)+" h "+Math.floor(s%3600/60)+" min";
-const WORD={asking:"Connecting",unreached:"No connection",split:"No agreement",other_policy:"Rules changed",closed:"No access",waiting:"Not started",
+const WORD={asking:"Connecting",unreached:"No connection",split:"No agreement",other_policy:"Rules changed",closed:"No access",pass_untaken:"Pass not taken",waiting:"Not started",
   running:"Running",silent:"No answer",moving:"Moving",stopping:"Stopping",stopped:"Stopped",resuming:"Resuming",revoked:"Stopped",alarm:"Alarm",off:"Switched off"};
 
 const nobody="No server is ready to take over";
@@ -191,6 +192,7 @@ function line(v,went){
   case"other_policy":{const n=Math.max(...v.custodians.map(c=>c.policy||0));
     return[n>v.policy?`The custodians go by policy ${n}, your pass by ${v.policy} · Open the new pass`:`Your pass has policy ${v.policy}, the custodians still go by ${n}`,1]}
   case"closed":return["The custodians do not know you · Ask your IT department for a new pass",1];
+  case"pass_untaken":return["The custodians cannot take your pass · Tell your IT department",1];
   case"waiting":return[`${at}${p.place}`];
   case"running":return v.next?[at+p.place]:[at+nobody,1];
   case"stopped":return[at+p.place];
@@ -255,8 +257,16 @@ function headline(word,text,warn){
   css($("where"),warn?"warn":"");
 }
 
+// a person may have single servers too, on a page of their own: the way there is marked where something is told on it
+function single(v){
+  const a=$("single");
+  a.hidden=!v||!v.servers_too;
+  put(a,v&&v.told?"Single servers •":"Single servers");css(a,v&&v.told?"warn":"");
+}
+
 function draw(){
-  if(lost&&(away||Date.now()-Math.max(got,opened)>3000))return none("Closed",lost);
+  if(lost&&(away||Date.now()-Math.max(got,opened)>3000)){single(null);return none("Closed",lost)}
+  single(view);
   if(!view||view.state==="asking"&&Date.now()-opened<700)return;
   if(!view.pass)return none("Open your pass","The file your IT department sent. Its name ends in .vgpass");
   $("drop").hidden=true;
@@ -361,14 +371,14 @@ function columns(v){
 const took=m=>m.said&&m.running>m.said?Math.round(m.running-m.said)+" s":"";
 
 function custodian(c,v,place){
-  const bad={asking:"…",silent:"Silent",busy:"Busy",other_policy:"Policy "+c.policy,closed:"No access",unproven:"Not genuine",locked:"Locked",replaced:"Replaced"}[c.state];
-  let word="Ready",mark="";
-  if(v.stop_all&&c.stop)word="Stopped";
+  const bad={asking:"…",silent:"Silent",busy:"Busy",other_policy:"Policy "+c.policy,closed:"No access",pass_untaken:"Pass not taken",unproven:"Not genuine",locked:"Locked",replaced:"Replaced"}[c.state];
+  let word="Ready",mark="",more="";
+  if(v.stop_all&&c.stop){word="Stopped";if(c.not_recorded){mark="bad";more="\nNot recorded yet"}}
   else if(bad){word=bad;mark=c.state==="asking"||c.state==="replaced"?"wait":"bad"}
   else if(v.stop_all)[word,mark]=["Not yet","now"];
   else if(v.state==="moving"&&c.released){word=hms(c.released);mark="now"}
   else if(v.state==="resuming")[word,mark]=c.stop?["Resumed",""]:["Not yet","now"];
-  return[word,`${c.n?"Custodian "+c.n:"Reserve"} · ${place}`,mark];
+  return[word,`${c.n?"Custodian "+c.n:"Reserve"} · ${place}${more}`,mark];
 }
 
 function foot(v){
@@ -380,7 +390,7 @@ function foot(v){
   $("f-move").hidden=!v.last;
   if(v.last)put($("t-move"),took(v.last)||hm(v.last.running));
   $("f-move").setAttribute("aria-pressed",open==="move");
-  const does=v.state==="closed"||v.state==="other_policy"?["open"]:[];
+  const does=["closed","pass_untaken","other_policy"].includes(v.state)?["open"]:[];
   if(!v.can_stop)return act(...does);
   if(v.stop_all||v.state==="stopped")does.push(busy||v.state==="stopping"&&v.elapsed+past()<4?"wait":"resume");
   else does.push(busy?"wait":sure?"ask":"stop");

@@ -35,8 +35,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write       # for cosign keyless signing in the release workflow
-  pull-requests: read
 
 concurrency:
   group: vault-gate-${{ github.ref }}
@@ -58,7 +56,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27.5'
           cache: true
@@ -90,7 +88,7 @@ jobs:
         # "export data version 5 is greater than maximum supported
         # version 4" — spurious typecheck errors on every package. v2.14.0
         # is built with go1.27.0. Config: .golangci.yml (pinned).
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.14.0
           args: --timeout=5m
@@ -107,29 +105,53 @@ jobs:
 
       # 11 osv-scanner
       - name: osv-scanner
-        uses: google/osv-scanner-action/osv-scanner-action@b1d267aea5211fa648d9d442fa64b90dbdcbdd36 # v2.7.0
+        uses: google/osv-scanner-action/osv-scanner-action@b063649de1d90608953d3544d68935524358a428 # v2.8.1
         with:
-          # Scan by lockfile: the product module (the single root Go
-          # module) and the one helper module with its own go.mod and
-          # go.sum — the AWS Nitro kit's vsock-attest — so that an advisory
-          # against the kit's dependencies cannot sit in the tree unseen
-          # (Scorecard reads every module; the gate reads the same ones).
-          # Not a recursive scan (`-r .`): that would also resolve
-          # workers/genome/requirements.txt transitively against the index
-          # of the day rather than the hash-pinned locks CI installs.
+          # Every list of packages in the tree by its name, so that an
+          # advisory against none of them sits here unseen: the product's
+          # module and the two helper modules beside it, the worker's
+          # runtime, the tools the Python distribution is built with, and
+          # what three kits install on their machines. A list that is not
+          # named here fails test/doctrine/package_lists_test.go. A lock is
+          # read as the requirements file it is (`requirements.txt:`), and
+          # nothing is resolved (`--no-resolve`): the answer is about what
+          # is pinned, not about the index of the day.
           # Presence-based, as docs/doctrine/ci-security-policy.md §5 says:
           # reachability is govulncheck's job (step 10, on the tree's own
           # toolchain). The scanner's Go call analysis is switched off
           # because it needs a Go at least as new as go.mod names, and the
-          # action's container carries golang 1.27.1 (v2.6.0 and v2.7.0)
-          # under setup-go's GOTOOLCHAIN=local; its failure is a general
-          # error (exit 127) even when nothing is reported. The one
-          # advisory ignored by id, with its reason, is in osv-scanner.toml.
+          # action's container carries golang 1.27.4 (v2.8.1) under
+          # setup-go's GOTOOLCHAIN=local; its failure is a general
+          # error (exit 127) even when nothing is reported. An advisory
+          # ignored by id stands in the osv-scanner.toml beside its list,
+          # with the reason and a last day: today one does, in
+          # workers/genome.
           scan-args: |-
             --lockfile
             go.mod
             --lockfile
+            tools/oracle/go.mod
+            --lockfile
             scripts/hardware-test/aws-nitro/vsock-attest/go.mod
+            --lockfile
+            requirements.txt:workers/genome/requirements.txt
+            --lockfile
+            requirements.txt:workers/genome/requirements-ci.lock
+            --lockfile
+            requirements.txt:workers/genome/requirements-cuda.lock
+            --lockfile
+            requirements.txt:workers/genome/requirements-torch-cpu.lock
+            --lockfile
+            requirements.txt:workers/genome/requirements-torch-cu126.lock
+            --lockfile
+            requirements.txt:python/requirements-build.lock
+            --lockfile
+            requirements.txt:scripts/hardware-test/aws-nitro/scripts/requirements-host.txt
+            --lockfile
+            requirements.txt:scripts/hardware-test/azure-sev-snp/scripts/requirements-maa.txt
+            --lockfile
+            requirements.txt:scripts/hardware-test/azure-sgx/scripts/requirements-maa.txt
+            --no-resolve
             --no-call-analysis=go
 
       # 12 gitleaks — secret scanning via the open-source gitleaks binary.
@@ -147,7 +169,7 @@ jobs:
       # 13 sbom (generated, uploaded as artifact; signed only in release.yml)
       - name: install syft
         id: syft
-        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           syft-version: v1.54.1
       - name: put syft on PATH
@@ -252,7 +274,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27.5'
           cache: true

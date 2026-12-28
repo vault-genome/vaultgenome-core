@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -221,15 +222,19 @@ func (cfg Config) armer() armer {
 // worked reports whether the sentinel has run in the outbox before: it
 // holds a seal record, a heartbeat or a compromise report. Whether those
 // verify is not asked — a file that was this sentinel's and was spoiled
-// still says that something ran here.
+// still says that something ran here. An outbox that cannot be listed is
+// not taken for one that holds none.
 func worked(dir string) (bool, error) {
 	for _, name := range []string{HeartbeatFile, CompromiseFile} {
 		if _, err := readRecord(dir, name); !errors.Is(err, ErrAbsent) {
 			return true, nil
 		}
 	}
-	matches, err := filepath.Glob(filepath.Join(dir, "gen-*.seal.json"))
-	return len(matches) > 0, err
+	held, err := os.ReadDir(dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return false, fmt.Errorf("sentinel: whether it has run in %s before cannot be told: %w", dir, err)
+	}
+	return slices.ContainsFunc(held, func(e os.DirEntry) bool { return recordNameRE.MatchString(e.Name()) }), nil
 }
 
 // make arms every wire on what it finds and returns the arming record of

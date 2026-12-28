@@ -142,7 +142,7 @@ by CLI invocation.
 | # | Stage | Authority holder | Package | Code today |
 | - | - | - | - | - |
 | 1 | Recovery Request | Vault — intake | `/internal/vault/intake` | `Intake.Admit`: well-formed, not a duplicate; `sagvd` at `POST /v1/jobs` (`REQUEST_RECEIVED`) |
-| 2 | Trust Admission | Vault — trust | `/internal/vault/trust` | `Admission.Evaluate`: the operator's stop list, the policy profile, the attested peer → signed `AttestationResult`; `sagvd` at dispatch (`TRUST_EVALUATED`) |
+| 2 | Trust Admission | Vault — trust | `/internal/vault/trust` | `Admission.Evaluate`: the operator's stop list, the policy profile, the attested peer → signed `AttestationResult`; `sagvd` at dispatch (`TRUST_EVALUATED`), and the stop list again before stage 4 and before a release |
 | 3 | Trusted Session | Vault — session | `/internal/vault/session` | In-memory session Issuer; `sagvd` issues one per admitted job (`SESSION_ISSUED`) |
 | 4 | Staged Disclosure | Vault — disclosure (StagedIssuer + StagedSequencer) | `/internal/vault/disclosure` | `sagvd` discloses the genome's model side to the session (`DISCLOSURE_AUTHORIZED` per component) |
 | 5 | Delegated External Compute | Compute plane — worker | `/internal/compute/worker` | `GenomeReconstructor`: the model restored in memory through the `vg_genome` door, used by `acp-compute` (ADR 0013); `sagvd` issues the signed manifest (`MANIFEST_ISSUED`) |

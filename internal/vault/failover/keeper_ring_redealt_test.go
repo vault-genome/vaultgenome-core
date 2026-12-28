@@ -328,6 +328,9 @@ func TestRingKeeper_AShareKeptOfARedealingGoesByTheFleetsCount(t *testing.T) {
 	if said := c2.log.String(); !strings.Contains(said, "servers in two places hold generation 3 whole: what opens it and the 1 before it is kept") {
 		t.Fatalf("custodian two's keeper of turn 1 said: %s", said)
 	}
+	// A store that cannot say what it keeps: the pass says so.
+	again.cfg.Redealt = unlisted{s.kept}
+	wantErr(t, "a store that cannot say what it keeps", again.Tend(context.Background()), "what this custodian keeps of re-dealings: the store is not read")
 	u := unkept(t, c2)
 	if len(u) != 2 {
 		t.Fatalf("custodian two recorded %d destructions of shares kept of re-dealings: %+v", len(u), u)

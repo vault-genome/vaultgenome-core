@@ -208,6 +208,11 @@ grep -q "===VERIFIER-END===" "$VSERIAL" && decode_block "$VSERIAL" VERIFIER "$GU
 tl verifier_done
 mv "$RUNNER" "$GUEST/runner"; rmdir "$EVID" 2>/dev/null || true
 { echo "run=$STAMP"; echo "tree=$(git -C "$ROOT" rev-parse HEAD)"; echo "project=$PROJECT zone=$ZONE"; echo "attester=$ATT verifier=$VER"; echo "runner_ip=$RUNNER_IP"; cat "$GUEST/runner/metadata.txt"; } > "$GUEST/runner/metadata.txt.new" && mv "$GUEST/runner/metadata.txt.new" "$GUEST/runner/metadata.txt"
-shasum -a 256 "$BUILD/amd-milan-cert_chain.pem" "$BUILD/veraison-src.tgz" "$GUEST/runner/corim.cbor" "$GUEST/runner/launch-report.bin" "$GUEST/runner/well-known.json" | sed "s|$BUILD/||; s|$GUEST/runner/||" > "$GUEST/runner/sha256sums.txt"
+# Nor the address: its own metadata and the Verifier's log have it. Before the sums.
+python3 "$REDACT" "$GUEST" 2> /dev/null
+# In the list: what is in the record. What was sent and is not ours is summed beside it.
+cp "$BUILD/amd-milan-cert_chain.pem" "$GUEST/runner/"
+shasum -a 256 "$BUILD/veraison-src.tgz" | sed "s|$BUILD/||" > "$GUEST/runner/inputs.sha256"
+shasum -a 256 "$GUEST/runner/amd-milan-cert_chain.pem" "$GUEST/runner/corim.cbor" "$GUEST/runner/launch-report.bin" "$GUEST/runner/well-known.json" | sed "s|$BUILD/||; s|$GUEST/runner/||" > "$GUEST/runner/sha256sums.txt"
 echo "evidence: $GUEST"
 grep -E "session opened|handshake_ms|job_status|gate_|rogue|policy refusal|verifier-down|trust_decisions|audit (verify|query)|elapsed" "$GUEST/steps.txt" | cut -c1-200

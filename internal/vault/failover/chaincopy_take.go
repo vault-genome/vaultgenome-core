@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -69,8 +71,9 @@ type givenFiles struct {
 // which may be thousands; and for its heartbeat, which goes on changing.
 // What did not come comes with the next taking, which asks only for what
 // still is not here. Then it takes what came, dealer by dealer (take), and
-// says whether it took a policy. An error says what did not come.
-func (c *ChainCopy) TakeFrom(ctx context.Context, giver ChainGiver, dealers []Custodian, t ChainsTake) (bool, error) {
+// says whether it took a policy. Later is what did not come. An error is what
+// this machine could not put into its copy: that is asked for again too.
+func (c *ChainCopy) TakeFrom(ctx context.Context, giver ChainGiver, dealers []Custodian, t ChainsTake) (took bool, later []error, err error) {
 	got := make([]given, len(dealers))
 	var asking sync.WaitGroup
 	for i, from := range dealers {
@@ -81,22 +84,19 @@ func (c *ChainCopy) TakeFrom(ctx context.Context, giver ChainGiver, dealers []Cu
 		})
 	}
 	t.Meanwhile.Wait(asking.Wait)
-	var errs []error
-	took := false
+	var own []error
 	for _, g := range got {
 		if g.err != nil {
-			errs = append(errs, g.err)
+			later = append(later, g.err)
 			continue
 		}
 		for _, gf := range g.chains {
+			later = append(later, gf.errs...)
 			ok, err := c.take(gf, t)
-			took = took || ok
-			if err != nil {
-				errs = append(errs, err)
-			}
+			took, own = took || ok, append(own, err)
 		}
 	}
-	return took, errors.Join(errs...)
+	return took, later, errors.Join(own...)
 }
 
 // ask asks one dealer, under ctx, for what TakeFrom takes of its chains: of
@@ -146,15 +146,18 @@ func (c *ChainCopy) ask(ctx context.Context, giver ChainGiver, from Custodian, p
 // of this —, then, under the newest of them, its records and its heartbeat,
 // each held to the sentinel as that policy names it, and to the turn of the
 // chain where it has one (Policy.of). It says whether it took a policy. What
-// the dealer did not give is said; what it gave and the copy does not hold is
-// said once (t.Say), and not asked for again at this taking: the dealer gave
-// it as it holds it.
+// the dealer gave and is none of the chain is said once (t.Say), and not asked
+// for again at this taking: the dealer gave it as it holds it. What this machine
+// could not put into its copy is an error.
 func (c *ChainCopy) take(gf givenFiles, t ChainsTake) (bool, error) {
 	ch := gf.ch
-	say := func(name, why string) {
-		if t.Say != nil {
-			t.Say("chain "+ch.Sentinel+" "+name, "a file given of a chain before this policy is not taken", why)
+	var own []error
+	not := func(name string, err error) {
+		if ofItsOwn(err) {
+			own = append(own, err)
+			return
 		}
+		t.Say("chain "+ch.Sentinel+" "+name, "a file given of a chain before this policy is not taken", err.Error())
 	}
 	var before *Policy
 	for _, name := range ch.Files {
@@ -164,7 +167,7 @@ func (c *ChainCopy) take(gf givenFiles, t ChainsTake) (bool, error) {
 		}
 		p, err := Parse(raw, t.Operator, t.OperatorKID)
 		if err != nil {
-			say(name, err.Error())
+			not(name, err)
 			continue
 		}
 		if p.Serial >= t.Policy.Serial || !p.sealsChain(ch.Sentinel) {
@@ -177,7 +180,7 @@ func (c *ChainCopy) take(gf givenFiles, t ChainsTake) (bool, error) {
 			p, err = c.AdoptPolicy(ch.Sentinel, raw, t.Operator, t.OperatorKID, t.Policy.Serial)
 		}
 		if err != nil {
-			say(name, err.Error())
+			not(name, err)
 			continue
 		}
 		if before == nil || p.Serial > before.Serial {
@@ -185,11 +188,11 @@ func (c *ChainCopy) take(gf givenFiles, t ChainsTake) (bool, error) {
 		}
 	}
 	if before == nil {
-		return false, errors.Join(gf.errs...)
+		return false, errors.Join(own...)
 	}
 	pub, turn, err := before.of(ch.Sentinel)
 	if err != nil {
-		return false, errors.Join(append(gf.errs, err)...)
+		return false, errors.Join(append(own, err)...)
 	}
 	for _, name := range ch.Files {
 		raw, ok := gf.files[name]
@@ -206,8 +209,15 @@ func (c *ChainCopy) take(gf givenFiles, t ChainsTake) (bool, error) {
 			continue
 		}
 		if err != nil {
-			say(name, err.Error())
+			not(name, err)
 		}
 	}
-	return true, errors.Join(gf.errs...)
+	return true, errors.Join(own...)
+}
+
+// ofItsOwn reports whether the reason why a file given is not in the copy lies with
+// this machine: its disk did not take it, or does not read, or what it keeps there
+// is no such file. What was given is judged before anything of it touches the disk.
+func ofItsOwn(err error) bool {
+	return errors.As(err, new(ownFault)) || errors.As(err, new(*fs.PathError)) || errors.As(err, new(*os.LinkError))
 }

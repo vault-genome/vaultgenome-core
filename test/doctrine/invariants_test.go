@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/validation_result"
 	"github.com/vault-genome/vaultgenome-core/internal/recvvalidator"
 	"github.com/vault-genome/vaultgenome-core/internal/validation/service"
@@ -152,7 +153,9 @@ func TestInvariant_01_VaultIsAuthority(t *testing.T) {
 // truth for legal progression in the nine-stage flow — and asserts the
 // trust-as-gate property against it. A future edit to the transition
 // table that loosens this property (e.g., introducing a "soft-deny"
-// that still progresses to session) trips this test.
+// that still progresses to session) trips this test. A denial may come
+// later than StateTrust, by the operator's stop list (ADR 0010): from
+// wherever it comes it is held to the same.
 func TestInvariant_02_TrustIsGateNotLog(t *testing.T) {
 	t.Parallel()
 	// Collect every transition out of StateTrust, grouped by trigger.
@@ -187,13 +190,14 @@ func TestInvariant_02_TrustIsGateNotLog(t *testing.T) {
 		orchestration.StateAudit:             {},
 		orchestration.StateReleaseAuthorized: {},
 	}
-	for _, gatingTrigger := range []string{"attestation.deny", "attestation.restrict"} {
-		for _, target := range byTrigger[gatingTrigger] {
-			_, gated := gatedTargets[target]
-			require.Falsef(t, gated,
-				"trigger %q must not reach %s — trust is a gate, deny/restrict short-circuits the pipeline",
-				gatingTrigger, target)
+	for _, tr := range orchestration.TransitionTable {
+		if tr.Trigger != "attestation.deny" && tr.Trigger != "attestation.restrict" {
+			continue
 		}
+		_, gated := gatedTargets[tr.To]
+		require.Falsef(t, gated,
+			"trigger %q must not reach %s from %s — trust is a gate, deny/restrict short-circuits the pipeline",
+			tr.Trigger, tr.To, tr.From)
 	}
 
 	// There must be no transition table entry that reaches StateSession from
@@ -318,9 +322,10 @@ func TestInvariant_04_DisclosureIsStaged(t *testing.T) {
 // ValidationResult. Enforcement has two layers:
 //
 //  1. State machine — transitions INTO StateRelease may come only from
-//     StateValidation (happy path) or StateTrust (fast-fail when trust
-//     is denied or restricted, at which point validation is moot because
-//     there is nothing to validate). No other predecessor is legal.
+//     StateValidation (happy path), or on a denial of trust, at which
+//     point validation is moot because there is nothing to validate: from
+//     StateTrust, and from StateDisclosure, before which trust is asked
+//     again. No other predecessor is legal, and no other trigger.
 //
 //  2. Contract — ReleaseDecision carries a required
 //     ValidationResultID field binding the decision to a specific
@@ -329,18 +334,18 @@ func TestInvariant_04_DisclosureIsStaged(t *testing.T) {
 func TestInvariant_05_ValidationPrecedesRelease(t *testing.T) {
 	t.Parallel()
 	// Layer 1 — predecessors of StateRelease.
-	allowedPredecessors := map[orchestration.State]struct{}{
-		orchestration.StateValidation: {},
-		orchestration.StateTrust:      {},
+	allowedPredecessors := map[orchestration.State][]string{
+		orchestration.StateValidation: {"validation.completed"},
+		orchestration.StateTrust:      {"attestation.deny", "attestation.restrict"},
+		orchestration.StateDisclosure: {"attestation.deny"},
 	}
 	sawValidation := false
 	for _, tr := range orchestration.TransitionTable {
 		if tr.To != orchestration.StateRelease {
 			continue
 		}
-		_, ok := allowedPredecessors[tr.From]
-		require.Truef(t, ok,
-			"StateRelease may be entered only from StateValidation or StateTrust; "+
+		require.Containsf(t, allowedPredecessors[tr.From], tr.Trigger,
+			"StateRelease may be entered only from StateValidation, or on a denial of trust; "+
 				"saw transition (%s → release) under trigger %q",
 			tr.From, tr.Trigger)
 		if tr.From == orchestration.StateValidation {
@@ -700,6 +705,12 @@ var forbiddenWriteSelectors = map[string]struct{}{
 //     absolute or symlink escape) exists once.
 //     TestInvariant_07_SafetarOnlyServesRestore pins its importers, so the
 //     allowance cannot be reused by any other package.
+//   - the writer of the programs' own small files (shared/durable): keys
+//     sealed to the chip before they are written, the people a console
+//     lets in and its certificate, the operator's signed stop list, a
+//     person's own passes on their computer. It writes what it is given;
+//     TestInvariant_07_DurableServesThePrograms pins who gives it
+//     anything.
 //   - the v3 genome bundle format (genome/bundle). It writes sealed
 //     ciphertext only — the payload leaves it AES-256-GCM-sealed under a
 //     DEK that is not in the file (ADR 0011) — and its io.Copy calls feed
@@ -745,11 +756,35 @@ var allowedWriteSinkPrefixes = []string{
 	"internal/contentdir/",       // client-side restore: directory-tree materialisation
 	"internal/ollama/",           // client-side restore: OLLAMA_MODELS materialisation
 	"internal/shared/safetar/",   // extraction step of the restore packages
+	"internal/shared/durable/",   // the programs' own small files; its importers are pinned
 	"internal/genome/bundle/",    // sealed ciphertext only
 	"internal/genome/restore/",   // materialisation of an authenticated, opened genome
 	"internal/genome/receipt/",   // restore receipts: public, no genome material
 	"internal/genome/sentinel/",  // outbox: escrow envelopes (ciphertext) and signed records
 	"internal/genome/sharekeys/", // a custodian's keys, sealed to its TEE; no share, no genome material
+}
+
+// daemonWriteSinks are the files of the daemons' own commands that invoke a
+// selector in forbiddenWriteSelectors, each with what it writes: none has an
+// opened genome, nor a key that is not sealed or in an envelope.
+var daemonWriteSinks = map[string]string{
+	"cmd/acp-bootstrap/nitro.go":    "in an enclave, whose disk is its memory: the key files its configuration names, as its parent handed them in",
+	"cmd/sagvd/console_move.go":     "a sealed model that a server of the operator's sends and its key's envelope, ciphertext as they came; the other copies feed hashes",
+	"cmd/sagvd/escrow_provision.go": "the escrow key sealed to this chip, its public half, and its recovery envelope",
+	"cmd/sagvd/failover_cmd.go":     "a failover's report: names, digests, times and counts",
+}
+
+// daemonCommands are the three daemons' own packages.
+var daemonCommands = []string{"cmd/sagvd", "cmd/acp-bootstrap", "cmd/acp-compute"}
+
+// durableImporters are the only packages permitted to import
+// internal/shared/durable; see allowedWriteSinkPrefixes.
+var durableImporters = []string{
+	"cmd/acp-bootstrap/",
+	"cmd/acp-compute/",
+	"cmd/acpctl/",
+	"cmd/sagvd/",
+	"cmd/vgconsole/",
 }
 
 // safetarImporters are the only packages permitted to import
@@ -779,16 +814,18 @@ var materialisingBinaries = map[string]bool{
 }
 
 // TestInvariant_07_NoRawExport asserts there is no code path under
-// /internal/ that writes unsealed AI Genome material to any sink other
-// than via the GCM sealing function inside /internal/vault/disclosure.
+// /internal/, or in the three daemons' own commands, that writes unsealed
+// AI Genome material to any sink other than via the GCM sealing function
+// inside /internal/vault/disclosure.
 //
 // Strategy — AST-level static audit of every non-test .go file:
 //
-//  1. Walk /internal/ and skip _test.go files (tests may write fixtures
-//     freely; they are not production code paths).
-//  2. For each file NOT under an allowedWriteSinkPrefixes entry, parse
-//     its AST and flag any call whose SelectorExpr matches a
-//     forbiddenWriteSelectors key.
+//  1. Walk /internal/ and the daemons' /cmd/ directories and skip _test.go
+//     files (tests may write fixtures freely; they are not production code
+//     paths).
+//  2. For each file NOT under an allowedWriteSinkPrefixes entry and not in
+//     daemonWriteSinks, parse its AST and flag any call whose SelectorExpr
+//     matches a forbiddenWriteSelectors key.
 //  3. Collect every hit and fail the test with a human-readable report.
 //
 // This is a syntactic check — it proves the absence of easy-to-spot
@@ -799,36 +836,41 @@ var materialisingBinaries = map[string]bool{
 //
 // If a new file legitimately needs a write sink, the reviewer's choice
 // is: (a) move the file under an allowlisted directory, or (b) extend
-// allowedWriteSinkPrefixes in a separate commit with a rationale
-// pointing at a specific patent / doctrinal paragraph.
+// allowedWriteSinkPrefixes, or daemonWriteSinks for a file of a daemon's own
+// command, in a separate commit with a rationale pointing at a specific
+// patent / doctrinal paragraph.
 func TestInvariant_07_NoRawExport(t *testing.T) {
 	t.Parallel()
 	root := locateModuleRoot(t)
-	internal := filepath.Join(root, "internal")
 
 	var violations []string
-	walkErr := filepath.WalkDir(internal, func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
+	writes := map[string]bool{}
+	for _, dir := range append([]string{"internal"}, daemonCommands...) {
+		walkErr := filepath.WalkDir(filepath.Join(root, dir), func(path string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return nil
+			}
+			rel, err := filepath.Rel(root, path)
+			if err != nil {
+				return err
+			}
+			if isAllowlistedSinkPath(rel) {
+				return nil
+			}
+			sinks := scanForRawSinks(t, path, rel)
+			if _, listed := daemonWriteSinks[filepath.ToSlash(rel)]; listed {
+				writes[filepath.ToSlash(rel)] = len(sinks) > 0
+				return nil
+			}
+			violations = append(violations, sinks...)
 			return nil
+		})
+		if walkErr != nil {
+			t.Fatalf("walking %s/: %v", dir, walkErr)
 		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
-			return nil
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		if isAllowlistedSinkPath(rel) {
-			return nil
-		}
-		violations = append(violations, scanForRawSinks(t, path, rel)...)
-		return nil
-	})
-	if walkErr != nil {
-		t.Fatalf("walking internal/: %v", walkErr)
 	}
 
 	if len(violations) > 0 {
@@ -838,8 +880,14 @@ func TestInvariant_07_NoRawExport(t *testing.T) {
 			t.Errorf("  %s", v)
 		}
 		t.Errorf("if the write is legitimate, either place the file under one of %v"+
-			" or extend allowedWriteSinkPrefixes with a doctrine-paragraph rationale",
+			" or extend allowedWriteSinkPrefixes, or daemonWriteSinks for a daemon's own command,"+
+			" with a doctrine-paragraph rationale",
 			allowedWriteSinkPrefixes)
+	}
+	for file := range daemonWriteSinks {
+		if !writes[file] {
+			t.Errorf("daemonWriteSinks names %s, which writes nothing: take it off the list", file)
+		}
 	}
 }
 
@@ -850,10 +898,26 @@ func TestInvariant_07_NoRawExport(t *testing.T) {
 // authority, the acp-compute worker, any vault package — fails here.
 func TestInvariant_07_SafetarOnlyServesRestore(t *testing.T) {
 	t.Parallel()
+	importedOnlyBy(t, "internal/shared/safetar", safetarImporters)
+}
+
+// TestInvariant_07_DurableServesThePrograms keeps the allowance granted to
+// internal/shared/durable from becoming the same: it writes what it is
+// given, and only the programs' own commands may give it anything.
+func TestInvariant_07_DurableServesThePrograms(t *testing.T) {
+	t.Parallel()
+	importedOnlyBy(t, "internal/shared/durable", durableImporters)
+}
+
+// importedOnlyBy holds a package of this module to the places that may
+// import it, each of which does.
+func importedOnlyBy(t *testing.T, pkg string, places []string) {
+	t.Helper()
 	root := locateModuleRoot(t)
-	const safetarPath = "github.com/vault-genome/vaultgenome-core/internal/shared/safetar"
+	want := "github.com/vault-genome/vaultgenome-core/" + pkg
 
 	var offenders []string
+	serves := map[string]bool{}
 	walkErr := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -879,13 +943,13 @@ func TestInvariant_07_SafetarOnlyServesRestore(t *testing.T) {
 		}
 		for _, imp := range f.Imports {
 			p, err := strconv.Unquote(imp.Path.Value)
-			if err != nil || p != safetarPath {
+			if err != nil || p != want {
 				continue
 			}
 			allowed := false
-			for _, prefix := range safetarImporters {
+			for _, prefix := range places {
 				if strings.HasPrefix(rel, prefix) {
-					allowed = true
+					allowed, serves[prefix] = true, true
 				}
 			}
 			if !allowed {
@@ -898,14 +962,19 @@ func TestInvariant_07_SafetarOnlyServesRestore(t *testing.T) {
 		t.Fatalf("walking module: %v", walkErr)
 	}
 	if len(offenders) > 0 {
-		t.Errorf("internal/shared/safetar imported outside %v: %v", safetarImporters, offenders)
+		t.Errorf("%s imported outside %v: %v", pkg, places, offenders)
+	}
+	for _, prefix := range places {
+		if !serves[prefix] {
+			t.Errorf("%s is not imported by %s: take it off the list", pkg, prefix)
+		}
 	}
 }
 
 // TestInvariant_07_ProductCodeImportsNoTestPackage keeps the packages
 // under test/ out of the product. They are the tests' own — what one of
 // them writes, as test/porttest writes its lock files, is no write of the
-// product's, and invariant 07 reads internal/ alone —, so no file outside
+// product's, and invariant 07 does not read them —, so no file outside
 // test/ but a test file imports one of them: a binary that linked one would
 // write where nothing holds it to the doctrine.
 func TestInvariant_07_ProductCodeImportsNoTestPackage(t *testing.T) {
@@ -1344,16 +1413,10 @@ func TestInvariant_09_ContractsFrozen(t *testing.T) {
 //  3. When the same tree contains only canonical terms, the script
 //     passes.
 //
-// The script is invoked with bash in a temp cwd; CI needs bash available,
-// which is true on the ubuntu-latest runner the vault-gate workflow uses.
-// The test is skipped if bash is not on PATH so developers on exotic
-// setups are not blocked; CI never skips because bash is guaranteed
-// there.
+// The script is invoked with bash in a temp cwd, as every check of the tree
+// is.
 func TestInvariant_10_TerminologyEnforced(t *testing.T) {
 	t.Parallel()
-	if _, err := exec.LookPath("bash"); err != nil {
-		t.Skipf("bash not available on PATH (%v); script-based meta-test cannot run", err)
-	}
 	root := locateModuleRoot(t)
 	script := filepath.Join(root, "scripts", "terminology_check.sh")
 	if _, err := os.Stat(script); err != nil {

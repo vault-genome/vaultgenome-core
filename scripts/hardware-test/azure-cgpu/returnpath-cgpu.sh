@@ -45,15 +45,17 @@ mkdir -p genomes audit vcek-cache nras-cache rim-cache
 head -c 48 /dev/zero > peer-vault.meas; head -c 48 /dev/zero > peer-worker.meas
 write_configs() { # $1/$2 = vault/worker measurement hex, $3/$4 = vault/worker boot (the vTPM's PCR digest)
   python3 - "$1" "$2" "$W" "$GPU_TOKEN" "$PROFILE" "$SIGSUITE" "$3" "$4" <<'PY'
-import json, sys, binascii
+import json, os, sys, binascii
 vault_meas, worker_meas, W, py, profile, sigsuite = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6]
+# The AMD bulletins whose fixes Azure's hosts do not show yet (deploy/azure): each daemon accepts the other's chip without them.
+without = [b for b in os.environ.get("VG_AZURE_WITHOUT", "").split(",") if b]
 vault_boot, worker_boot = sys.argv[7], sys.argv[8]
 S = W + "/secrets"
 open(W + "/peer-vault.meas", "wb").write(binascii.unhexlify(vault_meas))
 open(W + "/peer-worker.meas", "wb").write(binascii.unhexlify(worker_meas))
 gpu_cmd = [py, W + "/gpu-token.py"]
 peer = lambda meas, boot: {"provider": "azure-cgpu", "measurement_path": meas, "pcr_digests": [boot], "amd_cert_chain_path": W + "/amd-genoa-cert_chain.pem",
-                     "vcek_cache_dir": W + "/vcek-cache", "nras_cache_dir": W + "/nras-cache",
+                     "vcek_cache_dir": W + "/vcek-cache", "nras_cache_dir": W + "/nras-cache", "sev_snp": {"accept_without": without},
                      # both: NVIDIA's tokens and this verifier's own evaluation of the GPU's report (ADR 0021),
                      # the manifests fetched from NVIDIA's RIM service into rim-cache/
                      "gpu_policy": {"hw_models": ["GH100"], "evaluation": "both", "rim_cache_dir": W + "/rim-cache"}}

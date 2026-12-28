@@ -87,6 +87,10 @@ const (
 	MachineOtherPolicy MachineState = "other_policy"
 	// MachineClosed: it does not know this person.
 	MachineClosed MachineState = "closed"
+	// MachinePassUntaken: it cannot take the pass this person was given, for
+	// a reason of its own: what it keeps of the pass does not read there, or
+	// cannot be used up.
+	MachinePassUntaken MachineState = "pass_untaken"
 	// MachineUnproven: what answers at its address does not prove to be it,
 	// or an answer of it did not hold.
 	MachineUnproven MachineState = "unproven"
@@ -107,7 +111,9 @@ type Asked struct {
 	Policy uint64
 	// Holds is the number of the newest of the operator's stop lists that it
 	// is known to hold, whether or not it tells of the fleet; 0 for none.
-	Holds uint64
+	// NotRecorded says that its record does not have that list yet.
+	Holds       uint64
+	NotRecorded bool
 }
 
 // FleetState is the fleet in one word.
@@ -150,6 +156,8 @@ const (
 	FleetOtherPolicy FleetState = "other_policy"
 	// FleetClosed: so many do not know this person.
 	FleetClosed FleetState = "closed"
+	// FleetPassUntaken: so many cannot take the pass this person was given.
+	FleetPassUntaken FleetState = "pass_untaken"
 	// FleetAsking: the first questions are under way.
 	FleetAsking FleetState = "asking"
 	// FleetUnreached: fewer answer.
@@ -257,9 +265,11 @@ type CustodianShown struct {
 	// another than the pass's.
 	Policy uint64 `json:"policy,omitempty"`
 	// Released is when it released its share in the move under way, and
-	// Stop says whether it is known to hold the operator's last list.
-	Released float64 `json:"released"`
-	Stop     bool    `json:"stop"`
+	// Stop says whether it is known to hold the operator's last list, and
+	// NotRecorded that it goes by that list and has it on no record yet.
+	Released    float64 `json:"released"`
+	Stop        bool    `json:"stop"`
+	NotRecorded bool    `json:"not_recorded,omitempty"`
 }
 
 // See puts the fleet together from what each machine of the pass told, in
@@ -431,6 +441,8 @@ func (s *sight) disagree(machines []Asked) FleetState {
 		return FleetOtherPolicy
 	case came[MachineClosed] >= s.needed:
 		return FleetClosed
+	case came[MachinePassUntaken] >= s.needed:
+		return FleetPassUntaken
 	case came[MachineAsking] > 0:
 		return FleetAsking
 	}
@@ -720,6 +732,7 @@ func (s *sight) custodians(shown *FleetShown, machines []Asked) {
 	for i, m := range slices.Concat(s.p.Custody.Custodians, s.p.Custody.Reserve) {
 		c := CustodianShown{Custodian: uint32(slices.Index(s.holders, m.SigningKeyID) + 1), Stands: standsAt(m.Place), State: machines[i].State, Policy: machines[i].Policy,
 			Stop: s.last != nil && machines[i].Holds >= s.last.Serial}
+		c.NotRecorded = c.Stop && machines[i].NotRecorded
 		if t := s.fresh(machines[i]); t != nil {
 			if c.State = MachineAnswers; t.Stop == nil {
 				c.State = MachineLocked

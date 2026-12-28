@@ -90,10 +90,16 @@ evaluates it at dispatch and appends `TRUST_EVALUATED` before acting on it;
 a peer whose Evidence is older than `runtime.evidence_max_age_seconds` is
 told to attest again before it is considered.
 
+The stop list is asked again when something is about to go out: before the
+disclosures of stage 4, and before an answer is released at stage 8. Where it
+stops the job by then, a second `TRUST_EVALUATED` with outcome `deny` says so,
+the session is invalidated, and the decision is a refusal at trust.
+
 **State machine:** `allow` moves `StateTrust → StateSession`. `deny` and
 `restrict` both move `StateTrust → StateRelease`: a release decision without a
 session. There is no separate denied state, and nothing narrows a `restrict`
-admission to a subset of components.
+admission to a subset of components. A `deny` before the disclosures moves
+`StateDisclosure → StateRelease`.
 
 **Checked:** the AttestationResult signature verifies; `TRUST_EVALUATED` was
 appended. Later, `op.attestation_valid` fails any outcome other than `allow`.
@@ -246,9 +252,9 @@ whatever the verdict.
 SessionID it validates.
 
 **Doctrine:** "validation precedes release" (invariant #5). The transition
-table makes `StateRelease` reachable only from `StateValidation` or
-`StateTrust` (the `StateTrust → StateRelease` edges carry `deny` and
-`restrict` outcomes, which release a terminal decision without a session).
+table makes `StateRelease` reachable from `StateValidation`, and otherwise only
+by a refusal at trust: from `StateTrust` (`deny`, `restrict`) and from
+`StateDisclosure` (`deny`), to a terminal decision that releases nothing.
 
 **Package:** `/internal/validation/operational`.
 
@@ -311,9 +317,10 @@ passes at the end of the test (no gap in the hash chain).
 
 **Doctrine:**
 - "Audit is first-class" (#8) — `AuditEvent.Kind`
-  (`internal/contracts/audit_event/audit_event.go`) enumerates 23 kinds: the
-  14 release-side kinds above, 4 receive-side kinds (§7) and 5 cross-cloud
-  kinds (06). Release carries the AuditEventID of the authorising event;
+  (`internal/contracts/audit_event/audit_event.go`) names every kind there
+  is: the release side's above, the receive side's (§7), those of a restore in
+  another cloud (06), of custodians (07) and of the console (10), and the
+  log's own. Release carries the AuditEventID of the authorising event;
   audit append is synchronous with the authorising transition, not deferred.
 
 **Package:** `/internal/audit`.
@@ -325,8 +332,8 @@ passes at the end of the test (no gap in the hash chain).
 What the library provides:
 
 1. `session.Issuer.Invalidate` moves a session to `invalidated` and re-signs
-   it; the incident service calls it through its SessionInvalidator seam. The
-   `SESSION_INVALIDATED` kind exists, but no library code appends it yet.
+   it; the incident service calls it through its SessionInvalidator seam, and
+   `orchestration.Authority` appends `SESSION_INVALIDATED`.
 2. `StagedIssuer.Finalize()` closes the disclosure sequence: afterwards `Emit`
    refuses with `issuer_finalized`. It does not zeroize anything — plaintext
    is zeroized by `Emit` and by `StagedSequencer.Run` on every path. The
@@ -335,7 +342,8 @@ What the library provides:
    `SequencerOptions.FinalizeOnError` is set.
 3. A session nobody closes expires at its ExpiresAt.
 
-No binary keeps sessions, so there is nothing to close on a deployment.
+On a deployment `sagvd` keeps the sessions of its jobs and closes each this
+way: one whose job ends without an answer is invalidated, and any other expires.
 
 ---
 

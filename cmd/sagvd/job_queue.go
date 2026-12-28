@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -59,7 +60,9 @@ type JobError struct {
 }
 
 // newJobError classifies err through shared_errors and returns the
-// wire-ready JobError.
+// wire-ready JobError: whoever reads a job is told what was wrong with a file
+// of this host, and not where that is (shared_errors.ForPeer). The daemon's
+// log and the job's record have it whole.
 func newJobError(err error) JobError {
 	if err == nil {
 		return JobError{}
@@ -67,7 +70,7 @@ func newJobError(err error) JobError {
 	return JobError{
 		Category: shared_errors.CategoryOf(err).String(),
 		Code:     shared_errors.CodeOf(err),
-		Message:  err.Error(),
+		Message:  shared_errors.ForPeer(err),
 	}
 }
 
@@ -254,6 +257,12 @@ type JobQueue struct {
 	pending []string
 
 	clock shared_time.Clock
+	// maxWaiting bounds how many jobs may wait (SetMaxWaiting; 0: no
+	// bound), and reserved is how many submissions hold a place among
+	// them while they are being admitted (Reserve).
+	maxWaiting int
+	reserved   int
+
 	// pollInterval bounds how often Next() re-checks under its
 	// lock. Operators can tune this via Runtime.QueuePollMs.
 	pollInterval time.Duration
@@ -266,6 +275,8 @@ type JobQueue struct {
 	store     *jobstore.Store
 	maxResume int
 	log       *slog.Logger
+	// files are this host's, as its configuration names them.
+	files []string
 
 	// retain, when set, is how long a finished job's record and view
 	// stay in the store (ADR 0027). A sweep runs after a completion and
@@ -283,6 +294,34 @@ const (
 	// sweepBatch bounds one sweep's deletions, and so its transaction.
 	sweepBatch = 10_000
 )
+
+// SetMaxWaiting bounds how many jobs may wait for a worker at once
+// (queue.max_waiting); 0 sets no bound.
+func (q *JobQueue) SetMaxWaiting(n int) {
+	q.mu.Lock()
+	q.maxWaiting = n
+	q.mu.Unlock()
+}
+
+// Reserve takes a place among the jobs that wait, for a submission about
+// to be admitted, and says whether there was one. It comes before the
+// submission's genome is opened and before anything of it is on the
+// record, so that what comes past the bound costs the authority the
+// answer and no more. leave gives the place back: where the submission
+// was refused, and where its job waits, which is counted itself then.
+func (q *JobQueue) Reserve() (leave func(), ok bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.maxWaiting > 0 && len(q.pending)+q.reserved >= q.maxWaiting {
+		return nil, false
+	}
+	q.reserved++
+	return func() {
+		q.mu.Lock()
+		q.reserved--
+		q.mu.Unlock()
+	}, true
+}
 
 // SetRetention makes finished jobs expire from the store after retain
 // (0: never); swept, when not nil, counts the deleted jobs.
@@ -327,8 +366,10 @@ func (q *JobQueue) sweepIfDue() {
 
 // AttachStore puts the queue on disk: every submission and transition is
 // written to store, and Resume admits again what a previous process
-// left queued or running. Called once, before the queue is used.
-func (q *JobQueue) AttachStore(store *jobstore.Store, maxResume int, log *slog.Logger) {
+// left queued or running. Called once, before the queue is used. files are
+// this host's as its configuration names them (Config.files), for what a job
+// of a release before says of them (saidForPeer).
+func (q *JobQueue) AttachStore(store *jobstore.Store, maxResume int, log *slog.Logger, files ...string) {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -336,7 +377,7 @@ func (q *JobQueue) AttachStore(store *jobstore.Store, maxResume int, log *slog.L
 		maxResume = DefaultMaxResumeAttempts
 	}
 	q.mu.Lock()
-	q.store, q.maxResume, q.log = store, maxResume, log
+	q.store, q.maxResume, q.log, q.files = store, maxResume, log, files
 	q.mu.Unlock()
 }
 
@@ -489,24 +530,58 @@ func (q *JobQueue) Held() int {
 }
 
 // GetRaw returns the job's view as JSON: from memory for a job in
-// flight, or from the store for a finished one.
-func (q *JobQueue) GetRaw(id string) ([]byte, bool) {
+// flight, or from the store for a finished one; false where neither has it. After
+// a restart that is so of a job too whose view the store did not take. An error
+// is that this cannot be told: nobody is to hear then that there is no such job.
+// Up to v0.15.0 a job that failed was kept with its reason as the log has it:
+// whoever asks is told of that one as of those since (newJobError).
+func (q *JobQueue) GetRaw(id string) ([]byte, bool, error) {
 	if view, ok := q.Get(id); ok {
 		raw, err := json.Marshal(view)
-		if err != nil {
-			return nil, false
-		}
-		return raw, true
+		return raw, true, err
 	}
 	if q.store == nil {
-		return nil, false
+		return nil, false, nil
 	}
 	raw, ok, err := q.store.View(id)
-	if err != nil {
-		q.log.Error("sagvd job store could not read a view", "job_id", logSafe(id), "err", err)
-		return nil, false
+	var rec jobstore.Record
+	if err == nil {
+		rec, _, err = q.store.Get(id)
 	}
-	return raw, ok
+	if err != nil {
+		return nil, false, err
+	}
+	if rec.Status == jobstore.StatusFailed {
+		raw = q.saidForPeer(q.saidForPeer(raw, "error", "message"), "flow", "abort", "reason")
+	}
+	return raw, ok, nil
+}
+
+// saidForPeer is raw, a JSON object, with the text that stands in it at path as
+// whoever asks this host is told it (shared_errors.ForPeer; of its files it knows
+// those that its configuration names): raw itself where that is what stands there,
+// or nothing does. All else that raw holds stays, known to this release or not.
+func (q *JobQueue) saidForPeer(raw []byte, path ...string) []byte {
+	if len(path) == 0 {
+		var said string
+		if json.Unmarshal(raw, &said) != nil {
+			return raw
+		}
+		out, _ := json.Marshal(shared_errors.ForPeer(shared_errors.Naming(errors.New(said), q.files...)))
+		return out
+	}
+	var in map[string]json.RawMessage
+	if json.Unmarshal(raw, &in) != nil {
+		return raw
+	}
+	was := in[path[0]]
+	now := q.saidForPeer(was, path[1:]...)
+	if bytes.Equal(now, was) {
+		return raw
+	}
+	in[path[0]] = now
+	out, _ := json.Marshal(in) // what was read, and one text
+	return out
 }
 
 // Resume admits again every job the store holds as queued or running —
@@ -524,22 +599,22 @@ func (q *JobQueue) Resume(readmit func(rec jobstore.Record) error) (resumed, fai
 		return 0, 0, err
 	}
 	for _, rec := range pending {
-		var reason string
+		var why error
 		switch {
 		case len(rec.Request) == 0:
-			reason = "the job's request was not recorded, so it cannot be admitted again"
+			why = errors.New("the job's request was not recorded, so it cannot be admitted again")
 		case rec.Attempts >= q.maxResume:
-			reason = fmt.Sprintf("the job was admitted %d times and never finished (queue.max_resume_attempts %d)", rec.Attempts, q.maxResume)
+			why = fmt.Errorf("the job was admitted %d times and never finished (queue.max_resume_attempts %d)", rec.Attempts, q.maxResume)
 		default:
-			if rerr := readmit(rec); rerr != nil {
-				reason = "not admitted again: " + rerr.Error()
-			} else {
+			rerr := readmit(rec)
+			if rerr == nil {
 				resumed++
 				continue
 			}
+			why = fmt.Errorf("not admitted again: %w", rerr)
 		}
 		failed++
-		q.failOnRecord(rec, reason)
+		q.failOnRecord(rec, why)
 	}
 	q.sweepIfDue()
 	return resumed, failed, nil
@@ -547,9 +622,9 @@ func (q *JobQueue) Resume(readmit func(rec jobstore.Record) error) (resumed, fai
 
 // failOnRecord marks a record the resume could not admit as failed, with
 // a view that says why, so GET /v1/jobs/{id} answers for it.
-func (q *JobQueue) failOnRecord(rec jobstore.Record, reason string) {
-	now := q.clock.Now().UTC()
-	jerr := newJobError(shared_errors.Operational(shared_errors.CodeResourceExhausted, "sagvd: "+reason, nil))
+func (q *JobQueue) failOnRecord(rec jobstore.Record, why error) {
+	now, reason := q.clock.Now().UTC(), why.Error()
+	jerr := newJobError(shared_errors.Operational(shared_errors.CodeResourceExhausted, "sagvd", why))
 	view := JobView{
 		ID: rec.ID, Status: JobStatusFailed, SubmittedAt: rec.SubmittedAt, CompletedAt: &now, Error: &jerr,
 		ExpectedOutputKind: string(rjm.OutputKindBytesFixedLength),

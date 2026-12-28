@@ -101,10 +101,14 @@ func openAzureVTPM(family, toolsDir, akHandle, pcrs string, timeout time.Duratio
 	return v, nil
 }
 
+// quoteDir is what the directory that a quote is written in is named after.
+const quoteDir = "vg-quote-*"
+
 // quote runs tpm2_quote for a challenge and returns the message and the
 // raw signature.
 func (v *azureVTPM) quote(challenge [32]byte) (msg, sig []byte, err error) {
-	dir, err := os.MkdirTemp("", "vg-quote-*")
+	defer func() { err = shared_errors.Unnumbered(err, quoteDir) }()
+	dir, err := os.MkdirTemp("", quoteDir)
 	if err != nil {
 		return nil, nil, err
 	}

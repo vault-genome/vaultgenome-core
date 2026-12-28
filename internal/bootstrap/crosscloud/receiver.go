@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"crypto/subtle"
 	"fmt"
+	"log/slog"
 	"maps"
 	"sync"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/trouble"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
@@ -54,8 +56,8 @@ type HandshakeResponse struct {
 	// LineageTaken and LineageRefused say what came of the lineage the
 	// request carried (cchr.CrossCloudHandshakeRequest.CustodyLineage):
 	// taken — this destination hears the set it shows from now on —, or
-	// not taken, and why. For the destination's own log; neither goes on
-	// the wire.
+	// not taken, and why. For the destination's own log, and there beside a
+	// refusal of the handshake too; neither goes on the wire.
 	LineageTaken   bool
 	LineageRefused string
 }
@@ -124,6 +126,11 @@ type Config struct {
 
 	// Clock drives key expiry; nil selects the system clock.
 	Clock shared_time.Clock
+
+	// Logger is told what the custody view leaves out of why the lineage of
+	// the copy is not taken: where a file of it is on this host. Nil selects
+	// slog.Default().
+	Logger *slog.Logger
 
 	// OnDelivery, if set, is told about every token whose keys were all
 	// registered, before HandleKeyReleaseToken returns. It must not
@@ -267,19 +274,26 @@ type Receiver struct {
 	// lineage its copy of the outbox keeps shows another (Custody.Lineage,
 	// follow). lineage are the IDs of that lineage's re-dealings and
 	// lineageSum the digest of what it was read from; lineageRefused is why
-	// the last lineage read was not taken. keptHeld is the digest of the
-	// last lineage the copy kept that held to the policy and did not carry
-	// the lineage held further (follow); carried is, for each machine that
-	// carried a lineage in its handshake, the digest of the last it carried
-	// that had nothing to take (bring). followMu has one following run at a
-	// time (custody.go).
+	// the lineage that a machine carried in its handshake is not taken, and
+	// under the empty name the one the copy keeps, for as long as it is so.
+	// keptHeld is the digest of the last lineage the copy kept that held to
+	// the policy and did not carry the lineage held further, and keptRefused
+	// why that is a fault, where it is one (follow); carried is, for each
+	// machine that carried a lineage in its handshake, the digest of the last
+	// it carried that had nothing to take (bring). followMu has one following
+	// run at a time (custody.go).
 	inForce        map[ids.KeyID]uint32
 	lineage        []string
 	lineageSum     [32]byte
-	lineageRefused string
+	lineageRefused map[ids.KeyID]string
 	keptHeld       [32]byte
+	keptRefused    error
 	carried        map[ids.KeyID][32]byte
 	followMu       sync.Mutex
+	// log is told why the lineage the copy keeps is not taken, and untaken
+	// what it was told: every handshake and question comes by it (follow).
+	log     *slog.Logger
+	untaken trouble.Said
 }
 
 // pendingKey is one handshake's recipient key, waiting for its token.
@@ -342,6 +356,7 @@ func NewReceiver(cfg Config) (*Receiver, error) {
 		kind:             cfg.Kind,
 		registrar:        cfg.Registrar,
 		clock:            cfg.Clock,
+		log:              cfg.Logger,
 		ttl:              cfg.PendingTTL,
 		maxPending:       cfg.MaxPending,
 		maxAnswered:      cfg.MaxAnswered,
@@ -363,6 +378,9 @@ func NewReceiver(cfg Config) (*Receiver, error) {
 	}
 	if r.clock == nil {
 		r.clock = shared_time.NewSystemClock()
+	}
+	if r.log == nil {
+		r.log = slog.Default()
 	}
 	if r.ttl == 0 {
 		r.ttl = DefaultPendingTTL
@@ -412,7 +430,7 @@ func NewReceiver(cfg Config) (*Receiver, error) {
 // the measurement from the Evidence).
 func (r *Receiver) HandleHandshakeRequest(
 	req cchr.CrossCloudHandshakeRequest,
-) (HandshakeResponse, error) {
+) (resp HandshakeResponse, err error) {
 	if err := req.Validate(); err != nil {
 		return HandshakeResponse{}, err
 	}
@@ -458,10 +476,16 @@ func (r *Receiver) HandleHandshakeRequest(
 		}
 		taken, refused = r.bring(req.SigningKeyID, req.CustodyLineage)
 	}
+	// What came of the lineage is said whatever comes of the handshake.
+	defer func() {
+		resp.LineageTaken = taken
+		if refused != nil {
+			resp.LineageRefused = oneLine(refused.Error())
+		}
+	}()
 	if _, err := r.custodianOf(req.SigningKeyID, "crosscloud.HandleHandshakeRequest"); err != nil {
 		if refused != nil {
-			err = shared_errors.Authority(shared_errors.CodeAttestationDenied,
-				fmt.Sprintf("%s; the lineage the request carries was not taken: %s", err.Error(), oneLine(refused.Error())), nil)
+			err = fmt.Errorf("%w; the lineage the request carries was not taken: %s", err, oneLine(shared_errors.ForPeer(refused)))
 		}
 		return HandshakeResponse{}, err
 	}
@@ -517,19 +541,14 @@ func (r *Receiver) HandleHandshakeRequest(
 	}
 	measurementCopy := make([]byte, len(r.localMeasurement))
 	copy(measurementCopy, r.localMeasurement[:])
-	resp := HandshakeResponse{
+	return HandshakeResponse{
 		Evidence:           evidence,
 		MeasurementHint:    measurementCopy,
 		RecipientPublicKey: pub,
 		RecipientKeySuite:  string(suite),
 		Assembling:         assembling,
 		Words:              words,
-		LineageTaken:       taken,
-	}
-	if refused != nil {
-		resp.LineageRefused = oneLine(refused.Error())
-	}
-	return resp, nil
+	}, nil
 }
 
 // Suites returns the policy this destination chooses suites under.

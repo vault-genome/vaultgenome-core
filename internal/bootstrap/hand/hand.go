@@ -27,6 +27,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
@@ -183,10 +184,18 @@ type ran struct {
 // While the sentinel is halted the model is stopped, and it starts again
 // when the sentinel goes on and holds the words: the same server, the same
 // turn, from the state the sentinel sealed (ADR 0045, decision 4).
+//
+// While it runs, whatever loses its parent below this process comes to it: what
+// a guard that was killed has left, and what the program's other commands leave,
+// which is let go on, and waited for once it has ended.
 func Run(ctx context.Context, cfg Config) (Report, error) {
 	if err := cfg.check(); err != nil {
 		return Report{}, err
 	}
+	if err := adopts(1); err != nil {
+		return Report{}, fmt.Errorf("hand: %w", err)
+	}
+	defer func() { _ = adopts(0) }()
 	if cfg.Pause == 0 {
 		cfg.Pause = DefaultPause
 	}
@@ -207,9 +216,11 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 		ended <- ran{res, err}
 	}()
 	since := cfg.Clock()
-	tick := time.NewTicker(cfg.Every)
+	tick, reap := time.NewTicker(cfg.Every), time.NewTicker(reapEvery)
 	defer tick.Stop()
+	defer reap.Stop()
 	var rep Report
+	var ends reaper
 	for {
 		select {
 		case r := <-ended:
@@ -221,6 +232,9 @@ func Run(ctx context.Context, cfg Config) (Report, error) {
 			stopWatching()
 			h.await(&rep, ended)
 			return rep, nil
+		case <-reap.C:
+			ends.look()
+			continue
 		case <-tick.C:
 		}
 		h.looks()
@@ -407,11 +421,19 @@ func (h *hand) stop(rep *Report, why string) {
 	}
 	over, done := context.WithTimeout(context.Background(), killTime)
 	defer done()
-	for _, s := range running {
-		s.p.await(over.Done())
-		rep.Exits = append(rep.Exits, s.p.exit(h.cfg.Clock()))
-		s.p = nil
+	// Each beside the other: one whose end takes long keeps nobody from the
+	// other's.
+	exits := make([]Exit, len(running))
+	var ends sync.WaitGroup
+	for i, s := range running {
+		ends.Go(func() {
+			s.p.await(over.Done())
+			exits[i] = s.p.exit(h.cfg.Clock())
+			s.p = nil
+		})
 	}
+	ends.Wait()
+	rep.Exits = append(rep.Exits, exits...)
 }
 
 // wait waits for the processes that were asked to stop to end, for no longer

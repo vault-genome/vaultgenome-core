@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
@@ -131,6 +133,31 @@ func TestCustodians_WhatAGenerationIsHeldTo(t *testing.T) {
 	must(t, err)
 	if v.rec.Generation != 1 || v.keyID != kid1 || len(v.shares) != 1 || v.shares[0].KeyID != kid1 || v.shares[0].Share.Index != 1 || v.expected.BundleSHA256 != chain[1].BundleSHA256 || v.expected.TreeSHA256 == "" {
 		t.Fatalf("vouched %+v", v)
+	}
+	// A copy of the bundle that does not serve is said to be so, and the
+	// restore is held to the record alone, as where there is none.
+	whole, err := os.ReadFile(filepath.Join(q.outbox, chain[1].Bundle))
+	must(t, err)
+	for name, tc := range map[string]struct {
+		lays func(path string) error
+		says string
+	}{
+		"no copy":                 {func(string) error { return nil }, ""},
+		"one that cannot be read": {func(path string) error { return os.Mkdir(path, 0o700) }, "is a directory"},
+		"other bytes":             {func(path string) error { return os.WriteFile(path, append(bytes.Clone(whole), 0), 0o600) }, "and its seal record says " + chain[1].BundleSHA256},
+	} {
+		own, log := t.TempDir(), &lockedBuffer{}
+		must(t, os.CopyFS(own, os.DirFS(q.outbox)))
+		must(t, os.Remove(filepath.Join(own, chain[1].Bundle)))
+		must(t, tc.lays(filepath.Join(own, chain[1].Bundle)))
+		v, err := with(func(c *Config) { c.Outbox, c.Log = own, slog.New(slog.NewTextHandler(log, nil)) }).vouchKey(ctx, *tr, kid1)
+		must(t, err)
+		if v.expected.BundleSHA256 != chain[1].BundleSHA256 || v.expected.PayloadSHA256 != chain[1].PayloadSHA256 || v.expected.TreeSHA256 != "" {
+			t.Errorf("%s: it expects %+v", name, v.expected)
+		}
+		if said := strings.Contains(log.String(), "own copy of the bundle does not serve"); said != (tc.says != "") || !strings.Contains(log.String(), tc.says) {
+			t.Errorf("%s: its log says %q", name, log.String())
+		}
 	}
 	// An older generation, within the policy's bounds, passes too: the
 	// standby may hold no newer one.
@@ -296,6 +323,25 @@ func TestCustodians_WhatAGenerationIsHeldTo(t *testing.T) {
 	// no finding.
 	if _, err := with(func(c *Config) { c.Outbox = filepath.Join(behind, "gone") }).vouchKey(ctx, *tr, kid1); !errors.Is(err, os.ErrNotExist) || finding(err) {
 		t.Errorf("a copy that is not there: %v", err)
+	}
+}
+
+// Why a copy of a bundle does not serve is told with what it is: the bytes of
+// another, or a list of files that no restore may follow.
+func TestTreeIn_SaysWhyACopyDoesNotServe(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "gen-000001.genome")
+	blob, _, err := bundle.SealBytes(bundle.Header{ContentKind: bundle.ContentDir, ContentRef: "/m", ContentSnapshot: json.RawMessage(`{"components":[{"path":"../out"}]}`)}, []byte("weights"))
+	must(t, err)
+	must(t, os.WriteFile(path, blob, 0o600))
+	id, err := bundle.Identify(path)
+	must(t, err)
+	for sum, says := range map[string]string{
+		"sha256:00": path + " hashes to " + id.SHA256 + ", and its seal record says sha256:00",
+		id.SHA256:   path + `: tree: component path "../out" is not inside the restored directory`,
+	} {
+		if digest, err := treeIn(path, sum); digest != "" || err == nil || err.Error() != says {
+			t.Errorf("a copy whose seal record says %s: %q, %v", sum, digest, err)
+		}
 	}
 }
 

@@ -96,9 +96,10 @@ while it may (ADR 0045, decision 7; ADR 0044, decision 5). On a workstation
 7. The record: the operator's, each machine's public records and logs, the
    custodians' audit logs once they are stopped, each with its public key
    and with what `acpctl audit query` and `audit verify` say of it, no
-   bundle and no secret key; names of whoever ran it written out
-   (`redact-record.py`); the sums. Then `check.sh`, which also holds what the
-   operator's screen said to what the machines and the custodians' logs say
+   bundle and no secret key; names of whoever ran it, and the address it was
+   run from, written out (`redact-record.py`); the sums. Then `check.sh`,
+   which also holds what the operator's screen said to what the machines and
+   the custodians' logs say
    (`screen.py check`): the server the model was on, every step of each move
    at its time, the count down to each decision, why a candidate made worse
    was not ready, and each press on every custodian's log.
@@ -176,16 +177,20 @@ its chip before the ring starts (`acpctl tee prefetch`), and every machine is
 given them all: no verifier asks AMD for one when the ring starts, as each
 would at once, and AMD answers a burst with a wait.
 
+No host of Azure's shows the fixes of four of AMD's bulletins yet. The ring's
+verifiers accept a chip there without those four, by name and on the record,
+and hold it to all the others (`deploy/azure/accept-without.txt`, ADR 0033).
 Which host a machine stands on is Azure's to choose, and some of its hosts
-run chip firmware below AMD's floor, which the programs' verifier refuses
-(ADR 0033, `docs/compliance/sev-snp-tcb-floors.md`). So the run makes its
+run older chip firmware, which the programs' verifier refuses
+(`docs/compliance/sev-snp-tcb-floors.md`). So the run makes its
 machines on Azure first, one at a time, and has the verifier look at each
 chip (the same `acpctl tee prefetch`). A machine on a host it does not take is
 given up, and asked for again in the next zone (`VG_AZURE_ZONES`, `1 2 3` by
 default), `VG_AZURE_ROUNDS` times at most (18 by default); so is one whose chip
-is of a product the kit has no chain of AMD's certificates for. `steps.txt` has
-the reason each time, and also why a chip could not be read at all, which ends
-the run.
+is of a product the kit has no chain of AMD's certificates for, and one whose
+firmware is so old that the report does not say which chip it is of (a version
+below 3). `steps.txt` has the reason each time, and also why a chip could not
+be read at all, which ends the run.
 
 On a machine the daemons are root, whom a directory's mode does not stop: a
 copy a mode makes fall behind is made immutable there (`chattr +i`). The

@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,7 +79,8 @@ func TestFleet_AReserveHasTheServerFollowTheSetInForce(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(copied, sentinel.LineageFile(9)), []byte("junk"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	r := start(t, c)
+	said := &lockedLog{}
+	r := startTelling(t, c, slog.New(slog.NewTextHandler(said, nil)))
 	if turn, primary := r.d.fleet.receive.Taking(); turn != 0 || primary != 1 {
 		t.Fatalf("it takes the move of turn %d on fleet server %d", turn, primary)
 	}
@@ -101,5 +103,8 @@ func TestFleet_AReserveHasTheServerFollowTheSetInForce(t *testing.T) {
 	}
 	if !strings.Contains(view.LineageRefused, "a lineage that does not decode") || view.InForce != "" || len(view.Custodians) != 3 || view.Custodians[2].SigningKeyID != "custodian-3" {
 		t.Fatalf("the custody view with a lineage that does not hold: %+v", view)
+	}
+	if !said.has(`msg="crosscloud: the lineage this destination's copy of the outbox keeps is not taken" err=`) {
+		t.Fatalf("the daemon's log says nothing of it:\n%s", said)
 	}
 }

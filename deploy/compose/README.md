@@ -26,6 +26,9 @@ make demo-submit   # POST /v1/jobs naming the genome, poll the gate's verdict
 make demo-down     # stop and remove
 ```
 
+The keys are made once: `make demo-up` goes on with those that are there, and
+`make demo-certs-force` makes new ones for a pair that is down.
+
 `make demo-test` adds a health probe of both services around the
 round trip. `make demo-genome` needs the worker runtime on the host: on a
 Linux x86_64 host with CPython 3.12, from the hash-pinned locks the way
@@ -75,8 +78,9 @@ services:
     build: !reset null
 ```
 
-`docker compose -f docker-compose.yml -f docker-compose.release.yml up`.
-The rest — keys, certificates, the genome, the mounts — is the same.
+`ACP_USER="$(id -u):$(id -g)" docker compose -f docker-compose.yml -f docker-compose.release.yml up`,
+in `deploy/compose`. The rest — keys, certificates, the genome, the mounts — is
+the same, and `mkdir -p audit` before the first start.
 
 The images carry the daemons; the TEE they attest with is the host's.
 On a GCP SEV-SNP guest (Ubuntu 24.04, Docker 29, measured 2026-10-21 on
@@ -135,11 +139,13 @@ sealed bundles and their key files), `models/` (the base model) and
 `audit/` (the Return Path audit log sagvd writes, and its job store `sagvd-jobs.db`, from which a restarted sagvd admits again what was queued or in flight — ADR 0026). acp-keygen
 refuses to overwrite an existing tree without `-force`, because regenerating
 under a running pair desynchronises it (sealed material stops opening,
-evidence stops pinning, TLS stops verifying). Files are mode 0644 so the
-containers (uid 65532) can read them through the read-only bind mount; a
+evidence stops pinning, TLS stops verifying). Files are mode 0644; a
 production deployment takes its key material from a secrets manager instead.
 Genome key files are 0600, as `acpctl genome seal` writes them; sagvd refuses
-a key file other users can read.
+a key file other users can read. So the containers run as whoever starts them:
+the make targets set `ACP_USER` to your own user and group, and without it a
+container runs as uid 65532, the images' own, which on Linux can neither read
+that key nor write into `audit/`.
 
 The workload descriptors (`sagvd-phase1-demo-v1`,
 `acp-compute-phase1-demo-v1`) must match between the two `config.json`
@@ -204,6 +210,12 @@ measured, or `FAIL`. See [ADR 0013](../../docs/adr/0013-worker-restores-the-geno
 
 ## Verified by CI
 
+The steps of this page run in the `images` workflow whenever an image, its
+base, the worker's runtime or this folder changes: both images are built, the
+genome is sealed and comes back `EXACT`, and the audit log verifies. Then the
+images that a release makes (`deploy/image`) take the place of these two, by the
+override file above, and do the same.
+
 The same binaries, key tree and configuration shape run on every push in
 [`test/integration`](../../test/integration) (vault-gate sub-check 06): a
 gate-job round trip over mTLS ending in a signed `EXACT` verdict, a genome
@@ -242,8 +254,7 @@ real torch runs in the `genome-worker` workflow.
 - `sagvd/Dockerfile` — multi-stage build on `golang:1.27.5-alpine` →
   `distroless/static-debian12:nonroot`.
 - `acp-compute/Dockerfile` — the same builder → `python:3.12-slim` with the
-  pinned CPU torch and `vg_genome`, running as uid 65532: the worker needs a
-  door.
+  pinned CPU torch and `vg_genome`: the worker needs a door.
 - `sagvd/config.json`, `acp-compute/config.json` — in-container configs.
 - `scripts/make_genome.sh` — fine-tunes and seals the demo genome.
 - `scripts/submit_job.sh` — submit-and-poll helper (needs curl, jq).

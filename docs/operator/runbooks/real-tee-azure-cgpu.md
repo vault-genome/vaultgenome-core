@@ -77,6 +77,7 @@ GPU verifier):
             "amd_cert_chain_path": "/etc/acp/crosscloud/amd-genoa-cert_chain.pem",
             "vcek_cache_dir": "/var/lib/acp/vcek-cache",
             "nras_cache_dir": "/var/lib/acp/nras-cache",
+            "sev_snp": { "accept_without": ["AMD-SB-3037", "AMD-SB-3038", "AMD-SB-3059", "AMD-SB-3061"] },
             "gpu_policy": { "hw_models": ["GH100"], "driver_versions": ["595.71.05"] } } }
 ```
 
@@ -101,15 +102,18 @@ GPU verifier):
   chain the evidence carries (ADR 0021: the report's signature and nonce,
   the chain to NVIDIA's device root, the firmware id, every measurement
   against the driver and VBIOS manifests from NVIDIA's RIM service, kept
-  under `rim_cache_dir`; `rim_service_url` overrides the service;
+  under `rim_cache_dir`, one that does not hold asked for anew;
+  `rim_service_url` overrides the service;
   `nvidia_device_root_path` / `nvidia_rim_root_path` replace the pinned
-  roots), or `own`: this verifier's evaluation alone, NVIDIA's tokens
+  roots, and an empty file there is refused), or `own`: this verifier's evaluation alone, NVIDIA's tokens
   not required and no NVIDIA service on the path but the RIM service (or
   a warm `rim_cache_dir`) — the manifests' XML signatures are verified
   (goxmldsig, `docs/dependencies/goxmldsig.md`); note that the
   secure-boot and debug-mode claims come only from NVIDIA's tokens, so
   `own` does not assert them and `both` remains the stronger policy where
-  NRAS is reachable. With `both` or `own`, the guest's `gpu_attest_command` must
+  NRAS is reachable. Under `nras` nothing reads the settings of the
+  manifests, of the roots or of revocation, and one of them beside it is
+  refused at start. With `both` or `own`, the guest's `gpu_attest_command` must
   print the full form (`{"nras": …, "gpu_evidence": […]}`, as the kit's
   `gpu-token.py` does), or the handshake is refused for want of a report.
   What the verifier checked is on the audit record: the `TRUST_EVALUATED`
@@ -129,8 +133,12 @@ GPU verifier):
   under their delegated responder certificates and cached a day under
   `rim_cache_dir`; a revoked, unknown, stale or unverifiable answer
   refuses the handshake) or `off` (unchecked, and the audit record says
-  `revocation_checked: false`). The per-GPU leaf is not served by the
-  responder; its issuers' status stands for it.
+  `revocation_checked: false`; an `ocsp_url` beside it is refused, since
+  nobody is asked). The per-GPU leaf is not served by the responder; its
+  issuers' status stands for it.
+- `sev_snp.accept_without`: the AMD bulletins whose fixes Azure's hosts do
+  not show yet, accepted by name and on the record, as in the
+  `azure-sev-snp` runbook (§C).
 - `gpu_policy`: `hw_models`, `driver_versions`, `vbios_versions` pin what
   NVIDIA reports (`GH100`, `595.71.05`, `96.00.9F.00.04` on the machine
   measured); `allow_secure_boot_off`, `allow_debug`, `allow_unsigned_rim`

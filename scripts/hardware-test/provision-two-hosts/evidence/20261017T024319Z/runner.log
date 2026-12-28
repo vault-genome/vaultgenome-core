@@ -10,7 +10,7 @@ Copying file:///var/folders/3y/gqzv7lqn2xz97x45cvn_p8900000gn/T/tmp.0zq3OQlb8y/g
 .......................
 
 Average throughput: 21.0MiB/s
-boot the WORKER vg-p2-worker-20261017t024319z (Canonical:ubuntu-24_04-lts:cvm:24.04.202607310, Standard_DC4as_v5, westeurope; ssh from 104.14.24.198 only)
+boot the WORKER vg-p2-worker-20261017t024319z (Canonical:ubuntu-24_04-lts:cvm:24.04.202607310, Standard_DC4as_v5, westeurope; ssh from <runner> only)
 Selecting "uksouth" may reduce your costs. The region you've selected may cost more for the same services. You can disable this message in the future with the command "az config set core.display_region_identified=false". Learn more at https://go.microsoft.com/fwlink/?linkid=222571 
 
 WARNING: Consider upgrading security for your workloads using Azure Trusted Launch VMs. To know more about Trusted Launch, please visit https://aka.ms/TrustedLaunch.

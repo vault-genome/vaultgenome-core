@@ -10,8 +10,8 @@
 
 # ---- build stage ------------------------------------------------------------
 
-# Base images pinned by digest (the builder resolved 2026-12-19, the runtime
-# 2026-10-13); bump tag and digest together.
+# Base images pinned by digest: what each tag named on 2026-12-27. The next
+# ones are asked for by .github/dependabot.yml.
 FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS builder
 
 WORKDIR /src
@@ -35,7 +35,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 
 # ---- runtime stage ----------------------------------------------------------
 
-FROM python:3.12-slim-bookworm@sha256:34386ef0cb081344d7ec1c103ba398e6e9f64e9ab3a1509accc92a4e24a07258
+FROM python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2
 
 # The worker's pinned runtime (workers/genome/requirements.txt), installed
 # from the hash-pinned locks: every wheel is checked against its sha256, and

@@ -34,12 +34,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -51,9 +51,11 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/restore"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/trouble"
 )
 
 // DefaultMaxBundleBytes bounds a bundle received over the API when the
@@ -63,6 +65,10 @@ const DefaultMaxBundleBytes int64 = 1 << 30
 // DefaultRescan is how often the Restorer looks again for the bundle of
 // a key that arrived before its bundle did.
 const DefaultRescan = 5 * time.Second
+
+// idleLook is how often the Restorer looks at the bundles while no key waits
+// for one.
+const idleLook = time.Minute
 
 // DefaultBodyReadTimeout bounds how long a bundle received over the API
 // may take to arrive when the configuration sets no bound: the default
@@ -140,7 +146,7 @@ type Config struct {
 	// acp-bootstrap hands it the Receiver's.
 	RefusedShares func(kid ids.KeyID) []receipt.RefusedShare
 	// LateReleases, when set, tells which releases of the sharing a key
-	// came of reached this destination after the key was assembled, up to
+	// came of reached this destination and were not needed, up to
 	// now: the receipt names them (receipt.Custody.Late), so that a
 	// custodian whose share was not needed holds the restore to its own
 	// release (finding A6-9). A late release that comes after the receipt
@@ -271,8 +277,11 @@ type entry struct {
 	// while the restore of an earlier one ran or stood here: the key of
 	// that one was erased at the end of its decisions, and has been
 	// assembled again from shares released under newer ones. It is taken
-	// once the earlier restore has failed or is closed (Forget).
+	// once the earlier restore has failed or is closed (CloseRing).
 	next *crosscloud.Delivery
+	// unkept, at a server of a fleet, is why the end of the decision the key
+	// came under is not kept beside its restore: the restore fails for it.
+	unkept error
 }
 
 // indexed caches one bundle file's key ID, keyed by its size and mtime,
@@ -280,7 +289,7 @@ type entry struct {
 type indexed struct {
 	size  int64
 	mtime time.Time
-	kid   string // "" when the file is not a readable v3 bundle
+	kid   string // "" when the file is no v3 bundle
 	// sum is the file's SHA-256 (hex), read once for a file of this size
 	// and time; summed says that it was.
 	sum    string
@@ -311,14 +320,24 @@ type Restorer struct {
 	entries map[string]*entry
 	order   []string // key IDs in arrival order
 	index   map[string]indexed
-	wake    chan struct{}
+	// unread is why BundleDir, or a bundle file there, could not be read at
+	// the last scan, and at is where a bundle of each key was last read there;
+	// under scanMu.
+	unread map[string]string
+	at     map[string]string
+	wake   chan struct{}
 
 	// uploadMu orders bundles received over the API: the check that no
 	// other bundle carries the same key, and the rename that stores one.
 	uploadMu sync.Mutex
-	// resignMu orders the signings of a receipt again (LateCame): one
-	// after another, each from the receipt the one before kept.
-	resignMu sync.Mutex
+	// closeMu is held by whoever changes what stands of a restore that is
+	// over — its receipt signed again (LateCame), or all of it closed
+	// (CloseRing) — and by whoever begins one (begin): one after another,
+	// each from what the one before left. over, under it, says that Run has
+	// returned: a fleet's server left the turn, and closes what stands here
+	// without this restorer (the function CloseRing).
+	closeMu sync.Mutex
+	over    bool
 	// scanMu orders the readers of BundleDir's index: the restore loop
 	// and whoever asks what is held whole. It is not held while a bundle
 	// is read for its digest.
@@ -331,6 +350,10 @@ type Restorer struct {
 	// said is what this destination has read of the sentinel's words and
 	// named to the custodians (words.go).
 	said words
+
+	// faults is what the log was told of the questions at the doors that came
+	// to nothing for a reason of this host's own (fault).
+	faults trouble.Kinds
 
 	// sharesSaid is, for each generation whose shares file here was last
 	// found to be another than its record names, what was said of it
@@ -397,49 +420,67 @@ func New(cfg Config) (*Restorer, error) {
 		log:        log,
 		entries:    map[string]*entry{},
 		index:      map[string]indexed{},
+		at:         map[string]string{},
 		identify:   bundle.Identify,
 		sharesSaid: map[uint64]string{},
 		wake:       make(chan struct{}, 1),
 	}
-	if err := r.loadReceipts(); err != nil {
-		return nil, err
-	}
-	if err := r.sweep(); err != nil {
-		return nil, err
+	if err := r.takeUp(); err != nil {
+		return nil, &KeptError{err}
 	}
 	return r, nil
 }
 
-// sweep removes the trees no receipt stands beside: what a restore left
-// when the daemon was stopped between writing the tree and signing for
-// it; and the end of a decision kept beside no receipt, whose key went
-// with the daemon. Only directories named as genome keys, and those ends,
-// are the Restorer's to remove. A daemon that cannot remove one does not
-// start.
-func (r *Restorer) sweep() error {
-	names, err := os.ReadDir(r.cfg.RestoreDir)
+// KeptError is that a Restorer is not made for what RestoreDir holds of before:
+// it does not read, or what is to go of it cannot be removed.
+type KeptError struct{ err error }
+
+func (e *KeptError) Error() string { return e.err.Error() }
+func (e *KeptError) Unwrap() error { return e.err }
+
+// takeUp takes up what RestoreDir holds of before: the restores signed for
+// (loadReceipts), and what goes since no receipt stands beside it (sweep). What
+// it holds is listed once for both: a tree is not taken for one without a receipt
+// because the receipts were not found.
+func (r *Restorer) takeUp() error {
+	kept, err := os.ReadDir(r.cfg.RestoreDir)
 	if err != nil {
 		return fmt.Errorf("restorer: %w", err)
 	}
-	for _, n := range names {
+	if err := r.loadReceipts(kept); err != nil {
+		return err
+	}
+	return sweep(r.cfg.RestoreDir, kept, func(kid string) bool { return r.entries[kid] != nil }, r.log)
+}
+
+// sweep removes from dir, listed to hold kept, the trees no receipt stands
+// beside: what a restore left when the daemon was stopped between writing the
+// tree and signing for it; and the end of a decision kept beside no receipt,
+// whose key went with the daemon. Only directories named as genome keys, and
+// those ends, are a Restorer's to remove. A daemon that cannot remove one does
+// not start; what of the others can go does.
+func sweep(dir string, kept []os.DirEntry, signed func(kid string) bool, log *slog.Logger) error {
+	var stay []error
+	for _, n := range kept {
 		kid := n.Name()
 		if of, ok := strings.CutSuffix(kid, endsSuffix); ok && !n.IsDir() {
-			if _, signed := r.entries[of]; !signed {
-				if err := os.Remove(filepath.Join(r.cfg.RestoreDir, kid)); err != nil {
-					return fmt.Errorf("restorer: the end of a decision kept beside no receipt could not be removed: %w", err)
+			if !signed(of) {
+				if err := os.Remove(filepath.Join(dir, kid)); err != nil {
+					stay = append(stay, fmt.Errorf("restorer: the end of a decision kept beside no receipt could not be removed: %w", err))
 				}
 			}
 			continue
 		}
-		if _, signed := r.entries[kid]; signed || !n.IsDir() || !bundle.IsKeyID(kid) {
+		if signed(kid) || !n.IsDir() || !bundle.IsKeyID(kid) {
 			continue
 		}
-		if err := os.RemoveAll(filepath.Join(r.cfg.RestoreDir, kid)); err != nil {
-			return fmt.Errorf("restorer: a tree without a receipt could not be removed: %w", err)
+		if err := os.RemoveAll(filepath.Join(dir, kid)); err != nil {
+			stay = append(stay, fmt.Errorf("restorer: a tree without a receipt could not be removed: %w", err))
+			continue
 		}
-		r.log.Warn("genome tree without a receipt removed", slog.String("key_id", kid), slog.String("why", "its restore did not end"))
+		log.Warn("genome tree without a receipt removed", slog.String("key_id", kid), slog.String("why", "its restore did not end"))
 	}
-	return nil
+	return errors.Join(stay...)
 }
 
 // clear removes what restores of kid left under RestoreDir: the tree,
@@ -466,13 +507,17 @@ func (r *Restorer) clear(kid string) error {
 // a restorer told only of the shares refused signs again for them all the
 // same. What comes once the decisions the key came under have ended is no
 // part of that restore: it is of the key as it is assembled after them, and
-// the receipt of the restore done anew names it.
+// the receipt of the restore done anew names it. Nor is what comes once Run has
+// returned: whoever asked for that restore goes by the receipt that stood then.
 func (r *Restorer) LateCame(kid ids.KeyID) {
 	if r.cfg.LateReleases == nil && r.cfg.RefusedShares == nil {
 		return
 	}
-	r.resignMu.Lock()
-	defer r.resignMu.Unlock()
+	r.closeMu.Lock()
+	defer r.closeMu.Unlock()
+	if r.over {
+		return
+	}
 	r.mu.Lock()
 	e := r.entries[string(kid)]
 	var signed *receipt.Signed
@@ -505,10 +550,7 @@ func (r *Restorer) LateCame(kid ids.KeyID) {
 		return
 	}
 	r.mu.Lock()
-	if e := r.entries[string(kid)]; e != nil {
-		e.signed = &again
-		e.rec.Custody = &c
-	}
+	e.signed, e.rec.Custody = &again, &c // of a key that came again since, nothing is said
 	r.mu.Unlock()
 	r.log.Info("the receipt was signed again: it names what came after the key was assembled", slog.String("key_id", string(kid)), slog.Int("late", len(c.Late)), slog.Int("refused", len(c.Refused)))
 }
@@ -584,38 +626,48 @@ func ringRestoreOf(dir string, rc receipt.Receipt) RingRestore {
 
 // ringReceipts calls take with every receipt in dirs, under the names its
 // suffixes give, of a key assembled in a turn of the ring, and the directory
-// it is in; a receipt that does not read is an error.
+// it is in; a receipt that does not read is an error, and so is a directory
+// that does not, and neither keeps the others from being taken. A directory
+// that is not there holds none.
 func ringReceipts(of OfRing, dirs, suffixes []string, take func(dir string, rc receipt.Receipt)) error {
+	var unread []error
 	for _, dir := range dirs {
+		kept, err := os.ReadDir(dir)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			unread = append(unread, fmt.Errorf("restorer: %w", err))
+		}
 		var names []string
 		for _, suffix := range suffixes {
-			of, err := filepath.Glob(filepath.Join(dir, "*"+suffix))
-			if err != nil {
-				return fmt.Errorf("restorer: %w", err)
-			}
-			names = append(names, of...)
+			names = append(names, named(dir, kept, suffix)...)
 		}
 		for _, name := range names {
 			_, rc, err := receipt.Load(name)
 			if err != nil {
-				return fmt.Errorf("restorer: %w", err)
-			}
-			if c := rc.Custody; c != nil && c.Ring != nil && of(*c.Ring) {
+				unread = append(unread, fmt.Errorf("restorer: %w", err))
+			} else if c := rc.Custody; c != nil && c.Ring != nil && of(*c.Ring) {
 				take(dir, rc)
 			}
 		}
 	}
-	return nil
+	return errors.Join(unread...)
 }
 
-// loadReceipts reinstates completed restores from their receipts.
-func (r *Restorer) loadReceipts() error {
-	names, err := filepath.Glob(filepath.Join(r.cfg.RestoreDir, "*"+receiptSuffix))
-	if err != nil {
-		return fmt.Errorf("restorer: %w", err)
+// named are the paths of what dir was listed to hold under names that end so,
+// in the order of their names.
+func named(dir string, kept []os.DirEntry, suffix string) []string {
+	var names []string
+	for _, e := range kept {
+		if strings.HasSuffix(e.Name(), suffix) {
+			names = append(names, filepath.Join(dir, e.Name()))
+		}
 	}
-	sort.Strings(names)
-	for _, name := range names {
+	return names
+}
+
+// loadReceipts reinstates completed restores from their receipts, of what
+// RestoreDir was listed to hold.
+func (r *Restorer) loadReceipts(kept []os.DirEntry) error {
+	for _, name := range named(r.cfg.RestoreDir, kept, receiptSuffix) {
 		s, rc, err := receipt.Load(name)
 		if err != nil {
 			return fmt.Errorf("restorer: %w", err)
@@ -626,9 +678,10 @@ func (r *Restorer) loadReceipts() error {
 			state = StateGateFailed
 		}
 		// An end that does not read closes nothing, and the server says so at
-		// each of its looks; the receipt is served as one that keeps none.
+		// each of its looks; the receipt is served as one that keeps none. A
+		// restore that the server went on from has no more use for it.
 		ends, _, err := Ends(r.cfg.RestoreDir, rc.KeyID)
-		if err != nil {
+		if err != nil && !r.wentOn() {
 			r.log.Error("the end of the decisions a restore here came under does not read", slog.String("key_id", rc.KeyID), slog.String("err", logSafe(err.Error())))
 		}
 		r.entries[rc.KeyID] = &entry{
@@ -654,9 +707,9 @@ func (r *Restorer) loadReceipts() error {
 // not wait for the restore. A key assembled in a turn of a fleet's ring
 // has the end of its decision kept beside its restore first
 // (Delivery.Until): at a server of a fleet what is restored and does not
-// go on is destroyed then (ADR 0045, decision 7), and a key whose end is
-// not known or cannot be kept is not restored. Elsewhere nothing closes a
-// restore, and no end is kept.
+// go on is destroyed then (ADR 0045, decision 7), and the restore of a key
+// whose end is not known or cannot be kept fails before it begins. Elsewhere
+// nothing closes a restore, and no end is kept.
 //
 // A key whose restore runs or stands here is not restored again. At a
 // server of a fleet a delivery that finds one is of shares released under
@@ -696,12 +749,10 @@ func ofTheRing(d crosscloud.Delivery) bool { return d.Custody != nil && d.Custod
 // the lock.
 func (r *Restorer) takeLocked(kid string, d crosscloud.Delivery) {
 	var ends time.Time
+	var unkept error
 	if ofTheRing(d) {
 		ends = d.Until
-		if err := WriteEnds(r.cfg.RestoreDir, kid, ends); err != nil {
-			r.log.Error("genome key not restored: the end of its decision cannot be kept", slog.String("key_id", kid), slog.String("err", logSafe(err.Error())))
-			return
-		}
+		unkept = WriteEnds(r.cfg.RestoreDir, kid, ends)
 	}
 	if _, known := r.entries[kid]; !known {
 		r.order = append(r.order, kid)
@@ -709,7 +760,7 @@ func (r *Restorer) takeLocked(kid string, d crosscloud.Delivery) {
 	r.entries[kid] = &entry{rec: Record{
 		KeyID: kid, DecisionID: string(d.DecisionID), RequestID: string(d.RequestID), TokenID: string(d.TokenID), Custody: d.Custody,
 		State: StateWaiting, KeyReceivedAt: d.At, ends: ends,
-	}}
+	}, unkept: unkept}
 	if c := d.Custody; c != nil {
 		r.log.Info("genome key assembled here from custodians' shares; restore queued", slog.String("key_id", kid),
 			slog.String("sharing", c.Sharing), slog.Int("releases", len(c.Releases)), slog.Int("refused", len(c.Refused)))
@@ -728,7 +779,7 @@ func (r *Restorer) takeNextLocked(kid string) bool {
 		return false
 	}
 	r.takeLocked(kid, *e.next)
-	return r.entries[kid] != e
+	return true
 }
 
 // stir has the restore loop look again now, and not at the next rescan.
@@ -741,10 +792,20 @@ func (r *Restorer) stir() {
 
 // Run restores released genomes until ctx ends: at once when a key
 // arrives, and every Rescan for keys whose bundle has not arrived yet.
-// Restores run one at a time.
+// Restores run one at a time. It looks at the bundles when it starts, and
+// goes on to while no key waits (idleLook): what cannot be read is said
+// before a key comes for it, when somebody has the time to put it right. Once
+// it has returned nothing of a restore here changes any more.
 func (r *Restorer) Run(ctx context.Context) {
-	t := time.NewTicker(r.cfg.Rescan)
+	defer func() {
+		r.closeMu.Lock()
+		r.over = true
+		r.closeMu.Unlock()
+	}()
+	t, idle := time.NewTicker(r.cfg.Rescan), time.NewTicker(idleLook)
 	defer t.Stop()
+	defer idle.Stop()
+	r.scan()
 	for {
 		r.work(ctx)
 		select {
@@ -752,6 +813,8 @@ func (r *Restorer) Run(ctx context.Context) {
 			return
 		case <-r.wake:
 		case <-t.C:
+		case <-idle.C:
+			r.scan()
 		}
 	}
 }
@@ -766,10 +829,63 @@ func (r *Restorer) work(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if path, ok := found[kid]; ok {
+		path, ok := found[kid]
+		if !ok && r.inTheRing(kid) {
+			path, ok = r.wasAt(kid)
+		}
+		switch err := r.unkept(kid); {
+		case err != nil:
+			r.failed(kid, err, r.cfg.Clock.Now())
+		case ok:
 			r.restoreOne(kid, path)
 		}
 	}
+}
+
+// unkept is why the restore of kid, which waits, does not begin: the end of its
+// decision is not kept beside it.
+func (r *Restorer) unkept(kid string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if e := r.entries[kid]; e != nil {
+		return e.unkept
+	}
+	return nil
+}
+
+// begin takes the restore of kid in hand, from the bundle at path. It does not
+// where the key waits no more: its server closed what an earlier restore of it had
+// left, and let go of it (CloseRing).
+func (r *Restorer) begin(kid, path string, at time.Time) bool {
+	r.closeMu.Lock()
+	defer r.closeMu.Unlock()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e := r.entries[kid]
+	if e == nil || e.rec.State != StateWaiting {
+		return false
+	}
+	e.rec.State, e.rec.Bundle, e.rec.StartedAt = StateRestoring, path, &at
+	return true
+}
+
+// wasAt is where a bundle of that key was last read here. A server of a fleet
+// is given the key of a generation that it held whole and named. Where the
+// bundle is closed by then, or gone, the restore ends on that, and is not
+// waited for until the decision ends (restoreOne).
+func (r *Restorer) wasAt(kid string) (string, bool) {
+	r.scanMu.Lock()
+	defer r.scanMu.Unlock()
+	path, ok := r.at[kid]
+	return path, ok
+}
+
+// inTheRing: the key was assembled in a turn of a fleet's ring.
+func (r *Restorer) inTheRing(kid string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e := r.entries[kid]
+	return e != nil && e.rec.Custody != nil && e.rec.Custody.Ring != nil
 }
 
 func (r *Restorer) waiting() []string {
@@ -785,34 +901,74 @@ func (r *Restorer) waiting() []string {
 }
 
 // scan maps key IDs to the bundle files in BundleDir that carry them,
-// reading only the header of files it has not seen unchanged before.
+// reading only the header of files it has not seen unchanged before. A file
+// that cannot be read is not taken for another kind of file: it is looked at
+// again at every scan, for what is put right there may leave its size and its
+// time as they were. So may what closes a file: each is opened at every scan.
 func (r *Restorer) scan() map[string]string {
 	r.scanMu.Lock()
 	defer r.scanMu.Unlock()
-	names, err := filepath.Glob(filepath.Join(r.cfg.BundleDir, "*.genome"))
-	if err != nil {
-		r.log.Warn("genome bundle scan failed", slog.String("err", err.Error()))
-		return nil
+	entries, err := os.ReadDir(r.cfg.BundleDir)
+	return r.look(entries, err)
+}
+
+// look is scan, of what BundleDir was listed to hold. What cannot be read is
+// said once, for as long as the reason stays the same. scanMu is held.
+func (r *Restorer) look(entries []os.DirEntry, err error) map[string]string {
+	before := r.unread
+	r.unread = map[string]string{}
+	unread := func(path string, err error) bool {
+		if err == nil {
+			return false
+		}
+		r.unread[path] = err.Error()
+		if before[path] != err.Error() {
+			r.log.Warn("a genome bundle cannot be read here; it is looked at again", slog.String("path", path), slog.String("err", err.Error()))
+		}
+		return true
 	}
+	unread(r.cfg.BundleDir, err)
 	found := map[string]string{}
-	for _, name := range names {
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".genome") {
+			continue
+		}
+		name := filepath.Join(r.cfg.BundleDir, e.Name())
 		info, err := os.Stat(name)
-		if err != nil || !info.Mode().IsRegular() {
+		if errors.Is(err, fs.ErrNotExist) && e.Type()&fs.ModeSymlink == 0 {
+			continue // it has gone since: no link that leads nowhere
+		}
+		if err == nil && !info.Mode().IsRegular() {
 			continue
 		}
 		c, ok := r.index[name]
-		if !ok || c.size != info.Size() || !c.mtime.Equal(info.ModTime()) {
-			c = indexed{size: info.Size(), mtime: info.ModTime(), kid: headerKeyID(name)}
-			if c.kid == "" {
-				r.log.Warn("not a v3 genome bundle; ignored", slog.String("file", name))
+		switch {
+		case err != nil:
+		case ok && c.size == info.Size() && c.mtime.Equal(info.ModTime()):
+			err = opens(name)
+		default:
+			c = indexed{size: info.Size(), mtime: info.ModTime()}
+			if c.kid, err = headerKeyID(name); err == nil {
+				if c.kid == "" {
+					r.log.Warn("not a v3 genome bundle; ignored", slog.String("file", name))
+				}
+				r.index[name] = c
 			}
-			r.index[name] = c
 		}
-		if c.kid != "" {
-			found[c.kid] = name
+		if !unread(name, err) && c.kid != "" {
+			found[c.kid], r.at[c.kid] = name, name
 		}
 	}
 	return found
+}
+
+// opens is why a file does not open.
+func opens(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	return f.Close()
 }
 
 // Whole returns the newest generation this destination holds whole (ADR
@@ -1032,7 +1188,11 @@ func (r *Restorer) digest(path string, size int64) (sum string, first bool, err 
 	}
 	c, known := r.index[path]
 	if !known || c.size != before.Size() || !c.mtime.Equal(before.ModTime()) {
-		c = indexed{size: before.Size(), mtime: before.ModTime(), kid: headerKeyID(path)}
+		c = indexed{size: before.Size(), mtime: before.ModTime()}
+		if c.kid, err = headerKeyID(path); err != nil {
+			r.scanMu.Unlock()
+			return "", true, err
+		}
 	}
 	first, c.seen = !c.seen, true
 	switch {
@@ -1084,24 +1244,38 @@ func (r *Restorer) digest(path string, size int64) (sum string, first bool, err 
 	return rd.sum, first, rd.err
 }
 
-func headerKeyID(path string) string {
+// headerKeyID is the key ID that a bundle file's header names, "" where the
+// file is no v3 bundle. The error is that of a file that cannot be read:
+// what it is, is not known then.
+func headerKeyID(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	defer func() { _ = f.Close() }()
 	br, err := bundle.NewReader(bufio.NewReader(f))
-	if err != nil {
-		return ""
+	var failed *fs.PathError
+	switch {
+	case errors.As(err, &failed):
+		return "", err
+	case err != nil:
+		return "", nil
 	}
-	return br.Header.KeyID
+	return br.Header.KeyID, nil
 }
 
+// restoreOne restores the bundle at path with the key kid. One that does not
+// open leaves the key waiting: it was closed since the scan, or is gone, and
+// the next scan looks for it again. At a server of a fleet it ends the restore:
+// the turn goes on at another server (ADR 0044, decision 5).
 func (r *Restorer) restoreOne(kid, path string) {
+	if opens(path) != nil && !r.inTheRing(kid) {
+		return
+	}
 	started := r.cfg.Clock.Now().UTC()
-	r.update(kid, func(rec *Record) {
-		rec.State, rec.Bundle, rec.StartedAt = StateRestoring, path, &started
-	})
+	if !r.begin(kid, path, started) {
+		return
+	}
 	r.log.Info("genome restore started", slog.String("key_id", kid), slog.String("bundle", path))
 
 	target := filepath.Join(r.cfg.RestoreDir, kid)
@@ -1119,15 +1293,7 @@ func (r *Restorer) restoreOne(kid, path string) {
 		err = r.sign(kid, h, res, bundleSHA, started, finished, verdict)
 	}
 	if err != nil {
-		// A restore that fails is not signed for, and nothing of its key
-		// stays under RestoreDir: not the tree — whole, or the part a move
-		// that failed midway left — and not the receipt of an earlier
-		// restore of this key, which would speak for a tree that is gone.
-		if rmErr := r.clear(kid); rmErr != nil {
-			err = fmt.Errorf("%w; restorer: what the failed restore left could not be removed: %w", err, rmErr)
-		}
-		r.log.Error("genome restore failed", slog.String("key_id", kid), slog.String("err", err.Error()))
-		r.Fail(kid, r.byRole(err.Error()), finished)
+		r.failed(kid, err, finished)
 		return
 	}
 	r.log.Info("genome restored",
@@ -1145,7 +1311,19 @@ func (r *Restorer) restoreOne(kid, path string) {
 	}
 }
 
-// Fail is the end of kid's restore that failed at a time, for the reason
+// failed ends kid's restore, which came to err. It is not signed for, and
+// nothing of its key stays under RestoreDir: not the tree — whole, or the part a
+// move that failed midway left — and not the receipt of an earlier restore of
+// this key, which would speak for a tree that is gone.
+func (r *Restorer) failed(kid string, err error, at time.Time) {
+	if rmErr := r.clear(kid); rmErr != nil {
+		err = fmt.Errorf("%w; restorer: what the failed restore left could not be removed: %w", err, rmErr)
+	}
+	r.log.Error("genome restore failed", slog.String("key_id", kid), slog.String("err", err.Error()))
+	r.fail(kid, r.byRole(err), at)
+}
+
+// fail is the end of kid's restore that failed at a time, for the reason
 // why: it did not open, or its gate did not pass it; or it was signed for,
 // and its server, one of a fleet, cannot go on from it and closed it on the
 // disk (CloseRing). Nothing of the restore is left under RestoreDir by then.
@@ -1158,7 +1336,7 @@ func (r *Restorer) restoreOne(kid, path string) {
 // When the key came again meanwhile, under newer decisions, that delivery
 // is restored now: its custodians wait for a restore of their own, and hear
 // nothing of this one.
-func (r *Restorer) Fail(kid, why string, at time.Time) {
+func (r *Restorer) fail(kid, why string, at time.Time) {
 	at = at.UTC()
 	signed, err := receipt.SignFailure(receipt.Failure{
 		Schema: receipt.FailureSchema, KeyID: kid, DestinationKind: string(r.cfg.Kind),
@@ -1192,19 +1370,10 @@ func (r *Restorer) Fail(kid, why string, at time.Time) {
 // byRole is an error as the destination says it on the wire — in a
 // restore's record and in the failure the TEE signs, which every source
 // believes —: its directories named by what they are, not where they are
-// on this machine (finding A8-6). Its log keeps the error as it was. The
-// longer directory is named first: one may hold the other.
-func (r *Restorer) byRole(msg string) string {
-	type dir struct{ path, role string }
-	dirs := []dir{{filepath.Clean(r.cfg.BundleDir), "the bundle directory"}, {filepath.Clean(r.cfg.RestoreDir), "the restore directory"}}
-	sort.Slice(dirs, func(i, j int) bool { return len(dirs[i].path) > len(dirs[j].path) })
-	var pairs []string
-	for _, d := range dirs {
-		if d.path != "." && d.path != "/" {
-			pairs = append(pairs, d.path, d.role)
-		}
-	}
-	return strings.NewReplacer(pairs...).Replace(msg)
+// on this machine (finding A8-6), and no other file by where it is
+// (errors.ForPeer). Its log keeps the error as it was.
+func (r *Restorer) byRole(err error) string {
+	return shared_errors.ForPeer(shared_errors.Calling(err, map[string]string{r.cfg.BundleDir: "the bundle directory", r.cfg.RestoreDir: "the restore directory"}))
 }
 
 // onTheWire is the record as this destination gives it to whoever asks
@@ -1362,7 +1531,8 @@ func (r *Restorer) runGate(kid, target string) (*receipt.Gate, error) {
 // first, so a receipt that is served is also one that survives restarts.
 func (r *Restorer) sign(kid string, h bundle.Header, res restore.Result, bundleSHA string, started, finished time.Time, verdict *receipt.Gate) error {
 	r.mu.Lock()
-	rec := r.entries[kid].rec
+	e := r.entries[kid]
+	rec := e.rec
 	r.mu.Unlock()
 	// One release is signed for as v1, as before; a key assembled from
 	// shares as v2, which names every release that gave it and the shares
@@ -1410,23 +1580,23 @@ func (r *Restorer) sign(kid string, h bundle.Header, res restore.Result, bundleS
 	if verdict != nil && verdict.Level == receipt.GateFail {
 		state = StateGateFailed
 	}
-	r.update(kid, func(rec *Record) {
-		rec.State, rec.FinishedAt, rec.BundleSHA256, rec.Result, rec.Gate, rec.Custody = state, &finished, bundleSHA, &res, verdict, custody
-	})
+	// From here on the restore is over: its server may close it (CloseRing).
 	r.mu.Lock()
-	r.entries[kid].signed = &signed
+	e.rec.State, e.rec.FinishedAt, e.rec.BundleSHA256, e.rec.Result, e.rec.Gate, e.rec.Custody = state, &finished, bundleSHA, &res, verdict, custody
+	e.signed = &signed
 	r.mu.Unlock()
 	// A late release that came while the receipt was being signed is not in
-	// it, and LateCame found nothing signed to sign again: it is signed
-	// again now.
-	if custody != nil && r.cfg.LateReleases != nil && !slices.Equal(custody.Late, r.cfg.LateReleases(ids.KeyID(kid))) {
+	// it, nor is a share refused then, and LateCame found nothing signed to
+	// sign again: it is signed again now.
+	if custody != nil && (r.cfg.LateReleases != nil && !slices.Equal(custody.Late, r.cfg.LateReleases(ids.KeyID(kid))) ||
+		r.cfg.RefusedShares != nil && !slices.Equal(custody.Refused, r.cfg.RefusedShares(ids.KeyID(kid)))) {
 		r.LateCame(ids.KeyID(kid))
 	}
-	// Once the decisions the key came under have ended it is not this
-	// restore's to erase: the receiver erased it at that end, and a key of
-	// that name there now is one assembled since.
+	// Once the decisions the key came under have ended, or the restore is
+	// closed, it is not this restore's to erase: the receiver erased it then,
+	// and a key of that name there now is one assembled since.
 	r.mu.Lock()
-	ended := r.ended(r.entries[kid].rec)
+	ended := r.ended(rec) || r.entries[kid] != e
 	r.mu.Unlock()
 	if r.cfg.Erase != nil && !ended && r.cfg.Erase(ids.KeyID(kid)) {
 		r.log.Info("genome key erased after restore", slog.String("key_id", kid))
@@ -1470,6 +1640,16 @@ func (r *Restorer) Receipt(kid string) (receipt.Signed, Record, bool) {
 // ended, by this destination's count.
 func (r *Restorer) ended(rec Record) bool {
 	return !rec.ends.IsZero() && !r.cfg.Clock.Now().Before(rec.ends)
+}
+
+// wentOn: this server went on from the restore of its turn (Config.WentOn), as
+// far as that can be told.
+func (r *Restorer) wentOn() bool {
+	if r.cfg.WentOn == nil {
+		return false
+	}
+	went, err := r.cfg.WentOn()
+	return err == nil && went
 }
 
 // Failure returns the TEE's word that the restore of kid failed, when it

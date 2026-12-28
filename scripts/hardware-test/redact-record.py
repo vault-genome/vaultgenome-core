@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""What a record of a hardware run may not name: an account of whoever ran it.
+"""What a record of a hardware run may not name: an account of whoever ran it,
+or the address they ran it from.
 
 A record of a run on servers is evidence that others read. It names no
 account of the workstation the run was made from, nor of the person at it:
@@ -18,14 +19,18 @@ account of the workstation the run was made from, nor of the person at it:
     user, and the agent names that user on the machine's serial console;
   - the owner a macOS `ls -l` names, of the group staff or admin, is
     written "(owner)";
+  - the workstation's address on the internet is written <runner>: where the
+    words before it say whose it is (ssh_from=, ssh from, runner_ip=); then
+    wherever else it stands in the files it was given to read; and where a
+    kit knows it and says so (VG_RUNNER_ADDRESS), anywhere;
   - and, when it redacts on a workstation (--stream, or in place), the
     workstation's own user name (`id -un`), wherever it is left.
 
 Each but the last is told by its form, not by a name: the check holds a
 tree to them wherever it runs (scripts/check-records.sh, in CI as well),
-and needs to know nobody's name. It does not ask `id -un`: the user of a
-machine of CI is no account of a person, and its name may be a word of
-the text.
+and needs to know nobody's name nor address. It does not ask `id -un`: the
+user of a machine of CI is no account of a person, and its name may be a
+word of the text.
 
   redact-record.py --stream          stdin to stdout, as a kit keeps a console
   redact-record.py PATH...           files and folders in place; the lines of a
@@ -46,6 +51,10 @@ SLUG = re.compile(r"-Users-(?!Shared-)[A-Za-z0-9._]+(?=-)")
 HOME = re.compile(r"/Users/(?!Shared(?:/|\b))[A-Za-z0-9._-]*[A-Za-z0-9_-]")
 AGENT = re.compile(r"(Creating user|Updating keys for user|Adding user|Removing user) (?!\(an account of whoever runs the kit\))([A-Za-z0-9._-]*[A-Za-z0-9_-])")
 OWNER = re.compile(r"([-dlcbps][-rwxsStT]{9}[@+.]?\s+\d+\s+)(?!\(owner\))([A-Za-z0-9._-]+)(\s+(?:staff|admin)\s)")
+RUNNER = re.compile(r"\b(ssh[_ ]from[= ]|runner_ip=)((?:[0-9]{1,3}\.){3}[0-9]{1,3})(?![0-9]|\.[0-9])")
+# An address of a network of one's own, or of the ranges for examples in a text, is nobody's.
+NOBODYS = re.compile(r"(?:0|10|127)\.|169\.254\.|172\.(?:1[6-9]|2[0-9]|3[01])\.|192\.168\.|192\.0\.2\.|198\.51\.100\.|203\.0\.113\.")
+WRITTEN = re.compile("(" + "|".join(re.escape(m) for m in (PLACEHOLDER, "<scratch>", "<runner>", "(owner)")) + ")")
 SUMS = re.compile(r"(sha256sums|SHA256SUMS|\.sha256$|checksums|sums\.txt$)")
 
 
@@ -58,14 +67,20 @@ def local_name():
     return name if len(name) >= 6 else ""
 
 
-def redact(text, name):
+def addresses_in(text):
+    return {m.group(2) for m in RUNNER.finditer(text) if not NOBODYS.match(m.group(2))}
+
+
+def redact(text, name, addresses=()):
     text = SCRATCH.sub("<scratch>", text)
     text = HOME.sub("~", text)
     text = SLUG.sub("-Users-~", text)
     text = AGENT.sub(lambda m: m.group(1) + " " + PLACEHOLDER, text)
     text = OWNER.sub(lambda m: m.group(1) + "(owner)" + m.group(3), text)
-    if name:
-        text = text.replace(name, PLACEHOLDER)
+    for a in sorted(addresses_in(text).union(addresses)):
+        text = re.sub(r"(?<![0-9])(?<![0-9]\.)" + re.escape(a) + r"(?![0-9]|\.[0-9])", "<runner>", text)
+    if name:  # but not in what is written here in a name's place: a machine of CI has the user "runner"
+        text = "".join(t if WRITTEN.fullmatch(t) else t.replace(name, PLACEHOLDER) for t in WRITTEN.split(text))
     return text
 
 
@@ -124,21 +139,26 @@ def resum(changed):
 def main(argv):
     check = argv[:1] == ["--check"]
     name = "" if check else local_name()
+    addresses = {a for a in [os.environ.get("VG_RUNNER_ADDRESS", "")] if a}
     if argv[:1] == ["--stream"]:
         raw = sys.stdin.buffer.read()
-        sys.stdout.buffer.write(redact(raw.decode("utf-8", "surrogateescape"), name).encode("utf-8", "surrogateescape"))
+        sys.stdout.buffer.write(redact(raw.decode("utf-8", "surrogateescape"), name, addresses).encode("utf-8", "surrogateescape"))
         return 0
     paths = argv[1:] if check else argv
     if not paths:
         print(__doc__.strip().split("\n\n")[-1], file=sys.stderr)
         return 2
+    for f in files_under(paths):  # one file of a record says whose address it is, another only names it
+        raw = open(f, "rb").read()
+        if is_text(raw):
+            addresses |= addresses_in(raw.decode("utf-8", "surrogateescape"))
     changed = []
     for f in files_under(paths):
         raw = open(f, "rb").read()
         if not is_text(raw):
             continue
         text = raw.decode("utf-8", "surrogateescape")
-        out = redact(text, name)
+        out = redact(text, name, addresses)
         if out == text:
             continue
         changed.append(f)

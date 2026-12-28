@@ -18,5 +18,5 @@ INFO	gin
 INFO	gin	[GIN-debug] [WARNING] You trusted all proxies, this is NOT safe. We recommend you to set a value.
 INFO	gin	Please check https://pkg.go.dev/github.com/gin-gonic/gin#readme-don-t-trust-all-proxies for details.
 INFO	gin	
-INFO	gin	[GIN] 2026/10/17 - 12:43:57 | 200 |    36.64406ms |   104.14.24.198 | POST     "/endorsement-provisioning/v1/submit"
+INFO	gin	[GIN] 2026/10/17 - 12:43:57 | 200 |    36.64406ms |   <runner> | POST     "/endorsement-provisioning/v1/submit"
 INFO	gin	

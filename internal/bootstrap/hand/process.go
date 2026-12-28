@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -30,14 +31,27 @@ type proc struct {
 	// killed says that the hand had the process killed: the grace had passed.
 	killed bool
 	// done is closed once the guard has ended, and with it whatever the
-	// command started; last is then what the guard said last.
-	done chan struct{}
-	last word
+	// command started; last is then what the guard said last, and unsaid how
+	// one ended that had said nothing.
+	done   chan struct{}
+	last   word
+	unsaid string
+	// pid is the command's process, once the guard has named it.
+	pid atomic.Int64
+	// log is the hand's.
+	log *slog.Logger
 }
 
 // killTime is how long a guard has to kill what it holds before the hand
-// kills the guard.
+// kills the guard, and that.
 var killTime = 10 * time.Second
+
+// atWork are the guards that this process started and has not waited for yet. It
+// is held while one starts: nobody sees one that is not among them.
+var atWork = struct {
+	sync.Mutex
+	guards map[int]*proc
+}{guards: map[int]*proc{}}
 
 // itself is the program this process runs, which is its guards' too: on Linux
 // the very file, though another took its place since.
@@ -72,43 +86,50 @@ func startProc(name string, c *Command, out *lines, cfg Config, now time.Time) (
 		return nil, err
 	}
 	defer func() { _ = says.Close() }()
-	p := &proc{name: name, started: now, out: &output{name: name, to: out}, hand: hand, done: make(chan struct{})}
+	p := &proc{name: name, started: now, out: &output{name: name, to: out}, hand: hand, done: make(chan struct{}), log: cfg.Log}
 	p.guard = exec.CommandContext(context.Background(), program)
 	p.guard.Args = append([]string{guardName, (cfg.Deaf / 2).String(), path}, c.Argv...)
 	p.guard.Env = append(os.Environ(), c.Env...)
 	p.guard.Stdin, p.guard.Stdout, p.guard.Stderr, p.guard.ExtraFiles = orders, p.out, p.out, []*os.File{says}
-	p.guard.SysProcAttr, p.guard.WaitDelay = &syscall.SysProcAttr{Setpgid: true}, cfg.Grace
+	p.guard.SysProcAttr, p.guard.WaitDelay = &syscall.SysProcAttr{Setsid: true}, cfg.Grace // its session is what tells the model's processes (spares)
+	atWork.Lock()
+	defer atWork.Unlock()
 	if err := p.guard.Start(); err != nil {
 		_, _ = hand.Close(), words.Close()
 		return nil, err
 	}
-	go p.follow(words, cfg.Log)
+	atWork.guards[p.guard.Process.Pid] = p
+	go p.follow(words)
 	return p, nil
 }
 
-// follow hears what the guard says, until it has ended.
-func (p *proc) follow(words *os.File, log *slog.Logger) {
+// follow hears what the guard says, until it has ended; and where the guard was
+// killed, does what that did not.
+func (p *proc) follow(words *os.File) {
 	defer close(p.done)
-	said, pid := json.NewDecoder(words), 0
+	said := json.NewDecoder(words)
 	for {
 		var w word
 		if said.Decode(&w) != nil {
 			break // the guard has ended, and its end of the pipe is closed
 		}
 		if p.last = w; w.PID != 0 {
-			pid = w.PID
-			log.Info("a process of the model starts", slog.String("process", p.name), slog.Int("pid", pid))
+			p.pid.Store(int64(w.PID))
+			p.log.Info("a process of the model starts", slog.String("process", p.name), slog.Int("pid", w.PID))
 		}
 	}
-	if pid != 0 && p.last.Ended == nil {
-		// The guard was killed, and the process with it (guarded): what is
-		// left of its group is killed here.
-		_ = syscall.Kill(-pid, syscall.SIGKILL)
+	if p.last.Ended == nil && p.last.Failed == "" {
+		p.clears(p.leavings())
 	}
-	err := p.guard.Wait()
-	if pid == 0 && p.last.Failed == "" {
-		p.last.Failed = fmt.Sprintf("its guard ended first: %v", err)
+	guard := p.guard.Process.Pid
+	if err := p.guard.Wait(); p.last == (word{}) {
+		p.unsaid = fmt.Sprintf("its guard ended first: %v", err)
 	}
+	atWork.Lock()
+	if atWork.guards[guard] == p { // its ID may be another's by now
+		delete(atWork.guards, guard)
+	}
+	atWork.Unlock()
 	_, _ = words.Close(), p.hand.Close()
 	p.out.flush()
 }
@@ -146,14 +167,56 @@ func (p *proc) ended() bool {
 }
 
 // await waits for the end of a process that is stopped or killed: until over
-// is closed, when its guard is killed, and the process with it.
+// is closed, when the hand kills the guard, and does what that did not.
 func (p *proc) await(over <-chan struct{}) {
 	select {
 	case <-p.done:
 	case <-over:
 		_ = p.guard.Process.Kill()
+		p.clears(p.leavings())
 		<-p.done
 	}
+}
+
+// leavings is the hunt for what p's guard held and has not killed itself, because
+// it stands still, or was killed. What loses its guard comes to this process
+// (adopts), and is below it before as after: so the guard goes too, if it is there.
+func (p *proc) leavings() *hunt {
+	return hunts(os.Getpid(), int(p.pid.Load()), p.spares, func(pid int, is process) {
+		if is.parent == os.Getpid() && pid != p.guard.Process.Pid {
+			_, _ = syscall.Wait4(pid, nil, syscall.WNOHANG, nil) // it came here, and nobody else waits for it
+		}
+	})
+}
+
+// spares says that a process right below this one is not what p's guard left. It
+// is the guard of another; or this program runs it for something else: that one is
+// in this program's session, which nothing below a guard is in or comes to. What
+// else is here, in a session of its own, is taken for the model's.
+func (p *proc) spares(pid int, is process) bool {
+	if is.session == session() {
+		return true
+	}
+	atWork.Lock()
+	defer atWork.Unlock()
+	of := atWork.guards[pid]
+	return of != nil && of != p
+}
+
+// clears has h kill what p's guard did not. That ends when it is done, however
+// long it takes: a model of which something runs on has not stopped, and the hand
+// does not go on as if it had. Its log says so meanwhile. Only where the system's
+// list of processes is not to be read at all (down) does the hand go on without
+// knowing, and its log says that the model may not have stopped.
+func (p *proc) clears(h *hunt) {
+	h.down(func(left []int, err error) {
+		if err != nil {
+			p.log.Error("the model may not have stopped: the hand cannot list what its guard has left", slog.String("process", p.name), slog.Any("err", err))
+			return
+		}
+		p.log.Error("the model has not stopped: what a process of it started goes on, though the hand kills it",
+			slog.String("process", p.name), slog.Int("left", len(left)), slog.Any("pids", left[:min(len(left), 8)]))
+	})
 }
 
 // exit is how the process ended, once it has.
@@ -167,6 +230,8 @@ func (p *proc) exit(ended time.Time) Exit {
 	switch {
 	case p.last.Failed != "":
 		e.How = "did not start: " + p.last.Failed
+	case p.unsaid != "" && !p.killed:
+		e.How = "did not start: " + p.unsaid
 	case last == nil && !p.killed:
 		e.How = "killed: its guard was gone"
 	case last == nil:

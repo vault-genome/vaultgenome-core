@@ -5,38 +5,18 @@
 # match cleanly in Semgrep's grammar but are too narrow for upstream
 # rule packs.
 #
-# Each rule is paired with a doctrine paragraph or ADR.
+# Each rule has lines in rules.go that break it, and most have lines that
+# keep it. The check (.github/workflows/semgrep.yml) asks the rules about
+# that file first, and then what they find in the tree stops a change. A
+# place that is right as it is says so at its end, with the reason:
+# `// nosemgrep: <rule> -- <why>`.
+#
+# R-01 is gone. It looked for a quote asked for with a nonce whose length
+# the caller had not checked, and found none of those there were. Every
+# family's producer and verifier refuse a short nonce themselves
+# (internal/shared/tee/short_nonce_test.go).
 
 rules:
-
-  # -------------------------------------------------------------------
-  # R-01: Producer.Quote callers MUST validate nonce length
-  # -------------------------------------------------------------------
-  - id: vg-quote-without-nonce-length-check
-    languages: [go]
-    severity: WARNING
-    message: |
-      tee.Producer.Quote was called without an apparent nonce-length
-      check at the call site. The Producer-side enforces the floor,
-      but defence-in-depth is to validate length at every challenger
-      construction site too. See ADR-0001 §3.1 (R-10 doctrine).
-    pattern-either:
-      - patterns:
-          - pattern: $P.Quote($NONCE)
-          - pattern-not-inside: |
-              if len($NONCE) >= $MIN { ... }
-          - pattern-not-inside: |
-              if len($NONCE) < $MIN { ... }
-          - metavariable-pattern:
-              metavariable: $P
-              language: go
-              # heuristic: the variable is named *roducer or
-              # ends in *Producer
-              pattern-regex: ".*[Pp]roducer$"
-    paths:
-      exclude:
-        - "*_test.go"
-        - "internal/shared/tee/contract_test.go"
 
   # -------------------------------------------------------------------
   # R-02: Sealer.Seal callers MUST pass non-empty AAD
@@ -67,26 +47,37 @@ rules:
       Use %w so errors.Is / errors.As work downstream. The vault
       classifies errors by category (Structural / Integrity); losing
       the chain breaks that classification.
-    pattern: fmt.Errorf("...%s...", $E)
-    metavariable-pattern:
-      metavariable: $E
-      patterns:
-        - pattern-regex: '.*err.*'
+    patterns:
+      - pattern: fmt.Errorf($FMT, ..., $E)
+      - metavariable-regex:
+          metavariable: $E
+          regex: ^(\w+\.)*(err|err[A-Z]\w*|\w+Err)$
+      # the last verb is the last argument's
+      - metavariable-regex:
+          metavariable: $FMT
+          regex: ^.*%s[^%]*$
 
   # -------------------------------------------------------------------
-  # R-04: time.Now without explicit clock injection
+  # R-04: the system's clock asked where a daemon has one of its own
   # -------------------------------------------------------------------
   - id: vg-direct-time-now
     languages: [go]
     severity: WARNING
     message: |
-      Direct time.Now() call in production code. Use the injected
-      shared_time.Clock so tests can advance time deterministically.
-      See cmd/sagvd/daemon.go for the convention.
-    pattern: time.Now()
+      A daemon's code asks the system's clock itself. Use the injected
+      shared_time.Clock, so that every time on a daemon's records comes
+      from one clock, and tests can advance it. See cmd/sagvd/daemon.go
+      for the convention.
+    pattern-either:
+      - pattern: time.Now()
+      - pattern: time.Since(...)
+      - pattern: time.Until(...)
     paths:
       include:
         - "internal/**/*.go"
+        - "cmd/acp-bootstrap/**"
+        - "cmd/acp-compute/**"
+        - "cmd/sagvd/**"
       exclude:
         - "*_test.go"
         - "internal/shared/time/**"
@@ -101,10 +92,13 @@ rules:
       exec.Command should receive separate argv entries, not a
       shell-style string. Constructing the command via fmt.Sprintf
       that includes user-controlled data is a command-injection vector.
-    pattern-either:
-      - pattern: exec.Command("sh", "-c", $X)
-      - pattern: exec.Command("/bin/sh", "-c", $X)
-      - pattern: exec.Command("bash", "-c", $X)
+    patterns:
+      - pattern-either:
+          - pattern: exec.Command("$SHELL", "-c", ...)
+          - pattern: exec.CommandContext($CTX, "$SHELL", "-c", ...)
+      - metavariable-regex:
+          metavariable: $SHELL
+          regex: ^(.*/)?(sh|bash|dash|zsh)$
     paths:
       exclude:
         - "*_test.go"
@@ -144,14 +138,17 @@ rules:
       the allowed write-sink prefixes. This is a doctrine invariant
       (Freeze #6 — "no raw genome export"). The Go-AST test in
       test/doctrine/invariants_test.go (allowedWriteSinkPrefixes) is the
-      authoritative check and the list below mirrors it; this Semgrep rule
-      catches a violation earlier in developer iteration. A new prefix is
-      added to the test first, with its doctrinal rationale, then here.
+      authoritative check; test/doctrine/scanner_test.go holds the lists
+      below to it. A new prefix is added there first, with its doctrinal
+      rationale, then here.
     pattern-either:
       - pattern: os.WriteFile(...)
       - pattern: os.OpenFile(...)
       - pattern: os.Create(...)
+      - pattern: os.CreateTemp(...)
+      - pattern: ioutil.WriteFile(...)
       - pattern: io.Copy(...)
+      - pattern: io.CopyBuffer(...)
     paths:
       include:
         - "internal/**/*.go"
@@ -163,6 +160,7 @@ rules:
         - "internal/contentdir/**"
         - "internal/ollama/**"
         - "internal/shared/safetar/**"
+        - "internal/shared/durable/**"
         - "internal/genome/bundle/**"
         - "internal/genome/restore/**"
         - "internal/genome/receipt/**"

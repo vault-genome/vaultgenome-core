@@ -499,12 +499,12 @@ func (e *Executor) FollowIfCarriedOut() (rep Report, ok bool, err error) {
 func (e *Executor) followed(rep Report) (Report, bool, error) {
 	f, _, err := e.following()
 	if err != nil {
-		if why := err.Error(); why != e.notFollowed {
-			e.notFollowed = why
-			e.log.Warn("whether the others carried the failover out could not be found out; this custodian looks again", slog.String("reason", why))
+		if e.notFollowed.New(err.Error(), e.cfg.Clock.Now()) {
+			e.log.Warn("whether the others carried the failover out could not be found out; this custodian looks again", slog.String("reason", err.Error()))
 		}
 		return rep, false, nil
 	}
+	e.notFollowed.Over()
 	if f == nil {
 		return rep, false, nil
 	}

@@ -133,6 +133,7 @@ func TestRing_SharesOfTwoTurnsDoNotAddUp(t *testing.T) {
 		{Index: 3, Custodian: "custodian-3", DecisionID: "dec-of-custodian-3", RequestID: string(third.HandshakeRequestID), TokenID: string(third.TokenID)},
 	}, got[0].Custody.Releases)
 	require.Empty(t, f.view(t).Keys[0].Held, "nothing of a share stays once the key is assembled, of whatever turn")
+	require.Empty(t, f.receiver.Late(g.kid), "a share of a turn before is of no release of this one")
 
 	// The custodian that was behind takes up the turn and releases again:
 	// its share is checked, not needed, and named as one that came late.
@@ -170,6 +171,20 @@ func TestRing_TheLatestTurnWithSharesEnough(t *testing.T) {
 		"one share":                        {[]*heldShare{share(1, turnOf(2))}, nil},
 	} {
 		require.Equal(t, tc.want, indices(ofOneTurn(tc.shares, 2)), name)
+	}
+}
+
+// Two shares are of one turn where both name the same, or neither names any.
+func TestSameTurn(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		one, other *uint64
+		same       bool
+	}{
+		{nil, nil, true}, {turnOf(0), nil, false}, {nil, turnOf(0), false},
+		{turnOf(1), turnOf(1), true}, {turnOf(1), turnOf(2), false},
+	} {
+		require.Equal(t, tc.same, sameTurn(tc.one, tc.other), "%v and %v", tc.one, tc.other)
 	}
 }
 

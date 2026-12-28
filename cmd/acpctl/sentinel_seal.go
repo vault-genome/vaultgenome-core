@@ -12,9 +12,9 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/durable"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
@@ -106,7 +106,7 @@ func sentinelSealKeyCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "acpctl sentinel seal-key: the sealed file was not written: it does not open on this host: %v\n", err)
 		return 1
 	}
-	if err := replaceFile(*keyPath, blob); err != nil {
+	if err := durable.Replace(*keyPath, blob, 0o600); err != nil {
 		fmt.Fprintf(stderr, "acpctl sentinel seal-key: %v\n", err)
 		return 1
 	}
@@ -164,32 +164,6 @@ func readPrivateFile(path string) ([]byte, error) {
 		return nil, fmt.Errorf("%s is open to other users (mode %04o); chmod 600 it", path, perm)
 	}
 	return os.ReadFile(path)
-}
-
-// replaceFile writes data beside path, mode 0600, and renames it over
-// path: the old bytes are never half-replaced.
-func replaceFile(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*.tmp")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	err = f.Chmod(0o600)
-	if err == nil {
-		_, err = f.Write(data)
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(tmp, path)
-	}
-	if err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return nil
 }
 
 func zero(b []byte) {

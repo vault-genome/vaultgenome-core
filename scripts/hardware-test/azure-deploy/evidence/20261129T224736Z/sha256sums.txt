@@ -11,9 +11,9 @@ cd4369ae864a448a0efe89c0e32a60e811f3cd02dbf27fceae876ccb67d085c9  ./after-restar
 cbb8e477e9d7aeeaf48b58afb9df679dba63cb00f9d2968bcaa5368922733176  ./after-restart/status-live.txt
 6c70e98da2dcbe555377e6476aa7c5759edb2bdae4887666d1e586b5b39826aa  ./after-restart/status.txt
 98fdb39c4567a11251b6d58b9b6f88c31c00dfda0d8f14b5c89531dcd9e0dc3b  ./after-restart/submit.txt
-6f9e9daf459116b2b70455705fbd50bc1532cdebc5ebffbc9ee7214515d3f68c  ./deploy.out
+3d8619d390e2b7b13a901bf3e34622ae21b4bd1fb121f030acdb929ea64b4d9b  ./deploy.out
 d57996e985a179ff2db6eed8b1f8339ca6bd8cfd1522e25d1ad28d36809287f2  ./deploy/deployment-outputs.json
-6b1e05aaedc0dacec865e39d7d82e7777f93df5fe8f812fb4e14fe5e6fa8318c  ./deploy/deployment.txt
+f5af09e1b84040508cf0f814ea7e68ba3562edfbef5b75db59d98bd9c70fbc33  ./deploy/deployment.txt
 cc4338c95f1a9cc6bbba95c09aa6f54aebfc850bb316cb06b60b72a03647ac88  ./deploy/guest/acp-compute-identity.json
 c7254332170d1c6ed4fd22349f6e0af0a4a18676793607b61756b1be80352805  ./deploy/guest/acp-compute-metrics.txt
 2357fe0d3beb104745a4ecfb605d6b9781bd44198ae8f0675a844d11b77d1b22  ./deploy/guest/acp-compute.json

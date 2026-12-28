@@ -31,6 +31,257 @@ given release can still open.
   requires it through `mdlayher/vsock`.
   `go.mod`, the seven workflows and the three builder images move
   together; the next release's binaries are built with it.
+- **A SEV-SNP chip is held to AMD's bulletins one by one, as they stood on
+  2026-12-25** (`internal/shared/tee/sev_snp_bulletins.go`; ADR 0033,
+  amended; `docs/compliance/sev-snp-tcb-floors.md`). AMD published nine more
+  bulletins with a value a report shows on 2026-11-10, and the table of
+  0.15.0 was read on 2026-10-22: it admits a chip without their fixes and
+  does not say so. The binary now carries what each of twenty-four bulletins
+  prints — the versions of the boot loader and the SNP firmware for a
+  product line, the microcode of a chip, bits of the mitigation vector and
+  of PLATFORM_INFO — and a chip has to show all of it, in its four TCB
+  versions and in the mitigation vector at launch as well as in the current
+  one; ECC has to be on. A refusal names every bulletin asked for whose fix
+  the report does not show. The audit log says of a chip that is admitted or
+  given a key which ones its report does not show and which the policy
+  accepted it without (`bulletins`), and both daemons say it on the line of an
+  opened session. On this repository's record the hosts of Google Cloud since
+  2026-10-28 and of Amazon EC2 since 2026-10-29 show every fix the default
+  policy asks for. No host of Azure's shows four of them (below, under
+  "Changed").
+- **AMD's revocation lists read anew on 2026-12-26.** They were issued on 24
+  November 2026 and revoke the one intermediate the verifiers refuse already,
+  Genoa's of serial 0x20001.
+- **A firmware floor of the operator's own is held, or it is refused at
+  start** (`internal/shared/tee`, `cmd/sagvd`, `cmd/acp-compute`; ADR 0033,
+  amended). In 0.15.0 any `tcb_floor` admitted a report of version 2, which
+  does not say which chip it is of, and a chip the table does not list: under
+  `{"microcode": 225}` either came in with SNP firmware 0x05. A report that
+  names no chip is now refused whatever the policy, a chip that is not listed
+  needs a floor for both its SNP firmware and its microcode, and a floor that
+  names no version does not start. Nor does a setting that no report would be
+  held to, and that 0.15.0 took in silence: `sev_snp`, `min_reported_tcb` or
+  `acceptable_tcb_statuses` beside an outside Verifier
+  (`verifier.mode: rats`), which appraises the chip under a policy of its own;
+  a field of a verifier registry's entry that its kind of TEE does not read; a
+  second entry of one kind, of which the later one counted.
+- **What a file says of how a peer is verified is in force, or the file is
+  refused** (`internal/shared/safejson`, `internal/shared/tee`, the three
+  daemons; ADR 0033, amended on 2026-12-26). Go's decoder goes by the last of
+  two values under one name, also where the two differ in case, and says
+  nothing of the first: in 0.15.0 a `min_reported_tcb` of 9 with one of 1
+  further down was a floor of 1. What stood after the end of the document was
+  not looked at. A name given twice in one object, at any depth, and anything
+  after the end are refused now in the configurations of `sagvd`,
+  `acp-compute` and `acp-bootstrap`, the verifier registry, the list of
+  measurements a key may go to and the registry of workers.
+- **No pass that the console could not hold the server to** (`acpctl console
+  invite`, `internal/console`; ADR 0039, amended). The pin in a pass is made
+  of the worker's `tee.peer`, and the command passed over what it did not
+  know there: a misspelt setting, and a Verifier outside that appraises the
+  authority (`verifier.mode: rats`), were left out of the pass without a
+  word. It refuses both now, and a setting the authority's kind of TEE does
+  not read, and builds the verifier from the pin before it writes anything.
+  A console refuses a pin with such a setting as well.
+- **Every list of packages in the tree is read for known vulnerabilities, the
+  worker's Python runtime too** (`.github/workflows/vault-gate.yml`,
+  `workers/genome`, `tools/oracle`; KNOWN_ISSUES 14). The gate read two Go
+  modules and no other list, and the lists it did not read had advisories. Of
+  the worker's lock two helpers are raised: `filelock` 4.1.1 to 4.7.0 (44
+  advisories, of lock files where another user of the machine can write) and
+  `setuptools` 84.0.0 to 84.2.1 (one, on Windows). So are the packages of the
+  program that reads our reports with Google's library, `golang.org/x/crypto`
+  0.17.0 to 0.62.0 and `golang.org/x/sys` 0.15.0 to 0.51.0, and of the step
+  that checks Microsoft's token in two Azure kits, `pyjwt` 2.10.1 to 2.15.1
+  and `cryptography` 46.0.3 to 51.0.1. One advisory stays, with its reason and
+  a last day: GHSA-p9cj-vqc4-6qf6 against `transformers` 5.19.0. It is of a
+  server that nothing here starts, and the version is the one every recorded
+  measurement of the model stands on. A list that the scanner is not given
+  fails `test/doctrine`.
+- **How many jobs may wait is bounded** (`cmd/sagvd`, `queue.max_waiting`;
+  ADR 0026, amended). Nothing bounded the queue of jobs: whoever held the
+  API's token, or any program on the authority's own machine where the API
+  asks for none, could fill its memory and its disk. 1000 jobs may wait unless
+  the setting says otherwise, and the submission that comes past them is
+  answered 429 (`queue_full`), before its genome is opened and before anything
+  of it is on the record. A job accepted before a restart is admitted again
+  whatever the number.
+- **A workflow's token reads, and a job says what it writes**
+  (`.github/workflows`, `test/doctrine`). Every job of the merge gate could
+  ask for an identity token, and none does; the static analysis could write on
+  pull requests, and does not; the benchmarks' right to do so stood over the
+  whole file. At the top of a workflow a token only reads now, and each right
+  to write stands at the one job that needs it. A test names every such right
+  and what it is for, and fails on another.
+- **On Amazon EC2 each side pins the provider whose key signs the other's
+  reports** (`acpctl provision`, ADR 0038). The launch measurement there is
+  AWS's published firmware's, the same for every customer, and a report is
+  signed with the key that AMD issues to the provider. `provision` read the
+  provider's name and put it on the record; into a configuration it wrote it
+  on a worker that joined from a bundle alone, though the register and the
+  button's page said that both sides had it, so a daemon without it admitted a
+  peer of the pinned measurement under any provider's key that AMD's root
+  answers for. It writes `tee.peer.csp_ids` on both sides now, `pin-worker`
+  writes it on the authority, an identity that names no provider is refused,
+  and the button says by the configurations whether the pin is there. A
+  deployment that 0.14.0 or 0.15.0 made takes it by hand
+  (`docs/operator/08_upgrading.md`).
+- **An operator's stop outlives the file it was written to**
+  (`internal/vault/revocation`, `cmd/sagvd`; ADR 0010 and ADR 0039, amended).
+  Whoever could write one file on a server, and sign nothing, had a way round
+  a stop that a person had pressed: the list from before it, put back in its
+  file's place, undid it, while the daemon ran or at its next start. So did
+  the operator's key file taken away, and a disk that did not take the new
+  list left the stop on the record and out of force. A host has one reader of
+  the list now, and its memory is the signed audit log: every record made
+  under a list names it by its number, its digest and who signed it, the
+  record of one that a person put in force holds it whole, and so does the
+  record that opens each new segment of the log. Where the list's file is
+  still what it was before the newest, the newest is in force from the record.
+  Any other list that is not the newest is refused, a file that was taken away
+  as well, and nothing is released. The first record of a segment that v0.15.0
+  closed does not say which list was the newest: the closed segments are read
+  for it at the start. In v0.15.0 a server with a console was open to all of
+  this; a daemon without one could be started again on an older list since
+  v0.2.0.
+- **A stop list is of one server, and is taken from whoever holds its stop**
+  (`internal/vault/revocation`, `internal/console`, `cmd/sagvd`; ADR 0010 and
+  ADR 0039, amended). A list named no server, and a person signs for all of
+  theirs with one key: one signed for another of their servers lifted the stop
+  here where its number was higher, from the file or from the hands of any
+  owner. The lists of a server with a console are signed under a name of their
+  own now, the configured key ID with the listener's certificate, and its
+  console takes them from the holder of the stop and from nobody else. One
+  under the plain key ID, as v0.15.0 signed them, stays in force where the
+  server's record names it, or names none. After an upgrade a list that was
+  put in its place by hand under the plain name, and is newer than the newest
+  on the record, is refused, and nothing is released until its holder brings
+  it at the console, signs the next one there, or signs it under the server's
+  name (`docs/operator/10_console.md`). v0.15.0 reads no list under a server's
+  own name: before going back to it the holder signs the next one by hand
+  under the plain key ID. A host without a console goes by its key ID as
+  before. So it was in v0.15.0.
+- **A stop list is taken under the key that its name has on the record**
+  (`internal/vault/revocation`, `internal/vault/kms`, `cmd/sagvd`; ADR 0010
+  and ADR 0039, amended). A host took its stop lists under whatever key the
+  key file had: another key put in its place, with a list signed by it, lifted
+  a stop. The audit log ties the key to the name of the lists now. On a server
+  with a console the record of the first owner says whose they are, and on
+  every host each record that names a list says who signed it, by the name and
+  the SHA-256 of the key (`stop_key_id`, `stop_key_sha256`). No other key
+  reads a list under that name: a new key takes a new key ID
+  (`docs/operator/06_cross_cloud_restore.md`, and for a server with a console
+  "Handing the stop on" in `10_console.md`). A server with a console puts a
+  key file that is gone back itself, where it knows the key whole; where it
+  does not, it gives the stop to nobody else while its people list has an
+  owner. A `crosscloud-restore` that is run beside such a server, with its
+  configuration, has the lists' name from the console's certificate together
+  with its key, and releases nothing where either is gone. A host that was
+  upgraded is bound from the first release, job or act on that it records
+  under a list. So it was in v0.15.0.
+- **A stop reaches what is under way** (`internal/vault/trust`,
+  `internal/vault/orchestration`, `internal/vault/kms`,
+  `internal/vault/failover`, `cmd/sagvd`; ADR 0010 and ADR 0042, amended). The
+  list was asked once, when a gate job was admitted: after a stop one that had
+  been admitted got the model's parts and gave its answer. It is asked again
+  before the disclosures and before an answer is released, and a job that is
+  stopped there ends as one that trust refused. A custodian asked before a
+  round of another's replacement: a stop that came during the round did not
+  end it, and the custodian went on giving what it had dealt. It asks before
+  every step now, once it has waited for whatever it waits for, and gives
+  nothing of it while the stop stands. A custodian that destroys a key asks
+  with its log open: a stop that came while it waited for that log kept no
+  key. No list comes into force between the question and the record of a
+  release, so that in a host's log none stands after a stop. A daemon asked
+  once for each job since v0.2.0.
+- **A stop pressed in the middle of a move keeps the model's key**
+  (`cmd/sagvd`, the console's moves; ADR 0039, amended). A move of a model to
+  another server asked for the stop once, at its beginning. The model's file
+  goes before its key and can take hours, and a stop pressed meanwhile did not
+  keep the key. The key leaves now at the moment the new server takes it, and
+  only where the list still lets it; its release is on the record before it. A
+  stop ends the move under way and what is arriving, and where the key had
+  left already the source says so. The list was asked for the stop alone: a
+  model went to a machine whose measurement it revokes, and does not any more.
+  A server takes no model in while its own stop is on or cannot be read. One
+  signed order could move a model a second time once the server was started
+  again, and is good for one move now. Where a move was stopped, or broke off,
+  before the key left, the next order goes on from there: the server answered
+  that the model was there already. So it was in v0.15.0.
+- **The page's buttons act on the server that it shows** (`cmd/vgconsole`; ADR
+  0039, amended). With two servers in the window, a press on the other one's
+  tab changed at once which server the buttons acted on. The page went on
+  showing the first one until the other had answered, which takes seconds the
+  first time, and a minute where it does not answer; and an answer of the
+  first that came late was shown again. An emergency stop pressed then went to
+  the other server. While one server was slow to answer, or brought a model
+  back, the stop was shut at both. What is shown and what is waited for is
+  kept by server now, only a stop on its way shuts the stop's button, and with
+  two servers the question before a stop names the one it is about. It had
+  said that the model could then be brought back on no server; with two it
+  says that the stop is of that one alone. An answer that tells of the time
+  before a stop is not shown over the one after it. So it was in v0.15.0.
+- **A stop outlives the page it was pressed on** (`cmd/vgconsole`; ADR 0039,
+  amended). The page's request carried it: one that was closed, or loaded
+  anew, before the server had answered took the stop with it. The application
+  carries it out now. Its button is there from the start, for whoever held the
+  stop when that was last known: there was none until a check had passed. To a
+  server that does not answer it goes out again for two minutes, and it waits
+  for no check of the chip, for all that a signed stop can do in anybody's
+  hands is to stop. A lift goes to a server that has proved itself, and lifts
+  the list that the person saw; a stop pressed over it goes out at once. No
+  page waits for a server any more but with a pass, an invitation and an
+  access that is closed, for a browser makes six requests at a time, and a
+  stop would wait behind them. A check and a test of bringing the model back
+  are the application's too, and every page shows how they go. An order that
+  was refused, or not answered, is told on every page until the person closes
+  the note, also after the application was started again. One whose answer was
+  lost is told as one that the server may have taken, and not as refused. A
+  stop that the server took was shown as not there where the check after it
+  failed. A server of v0.15.0 whose disk is full goes on by the list before
+  the stop, and says that the new one was not written: the window tells the
+  person that the stop is not in force there, and numbers the next ones above
+  all that were refused there. The first list of a server, which stops
+  nothing, was signed only while the first owner's pass was being opened:
+  where the server could not be checked just then it released nothing. It is
+  signed at the first check that passes and shows that the server never had
+  one. Where a server has lost its list the window says that there is no
+  decision, and signs the next at a person's press alone. So it was in
+  v0.15.0.
+- **The window says when records are missing from a server's journal**
+  (`cmd/vgconsole`, `internal/audit/chain`; ADR 0039, amended). An older copy
+  of the journal put back on the server was read as whole. The window keeps on
+  the person's computer how far it has verified the journal, the number of
+  records and the last one's hash, and holds it to that when it is started
+  again too: one that became shorter, or another, is damaged, and the page
+  says what is missing. It goes on saying so, whatever the server shows later,
+  until the person opens a new pass for that server; one that was used up
+  begins nothing anew. A journal that could not be read just then was called
+  intact, and is called unread. After the server had closed a segment while
+  nobody looked, the page called a journal with nothing wrong damaged, and
+  went on saying so: it begins again at the live segment. The server names the
+  number of records and the last one's hash at one moment. So it was in
+  v0.15.0.
+- **A daemon whose profile does not accept a person's key does not start with
+  a console** (`cmd/sagvd`; ADR 0039, amended). A person's console signs with
+  Ed25519, which `cnsa` does not accept, and the configuration took both. The
+  first owner to join was given the stop, their key became the operator's, and
+  from then on the server refused its own stop list and released nothing. The
+  two are refused together at the start, on a server and on a custodian. So it
+  was in v0.15.0.
+- **A pass is used up by whoever opens it** (`cmd/sagvd`; ADR 0039, amended).
+  One that somebody opened who was on the console's list already stayed good
+  until it ran out, 72 hours unless said otherwise, for whoever else had read
+  it. The answer says whether the pass was good until then (`used_up`), and
+  the window begins no journal anew for one that was not. So it was in
+  v0.15.0.
+- **A console's record names the key that acted, and the stop list it acted
+  under** (`internal/console`, `cmd/sagvd`; ADR 0039, amended). A
+  `CONSOLE_ACTION` said who did it by a name and a role, and two people may be
+  let in under one name. It has their key as well (`by_key_hex`), the stop
+  pressed at a custodian and a model that another server sent among them, and
+  the list that the host went by, by its number and its digest (`stop_serial`,
+  `stop_sha256`). Earlier readers pass the new fields over.
 
 ### Added
 
@@ -376,8 +627,10 @@ given release can still open.
   5; `internal/vault/failover`, `board_choice.go`). `Board.Choose` takes
   the custodian's order and asks every server of it for a statement now
   — all at once, waiting no longer than `answer_seconds`; a server asked
-  within the second before is not asked again, and a question on its way
-  is waited for. It chooses among the servers whose statement is of now
+  within the second before is not asked again, a question on its way is
+  waited for, and a server that gives no statement is asked again while
+  the time lasts, each time a second after its last question came back.
+  It chooses among the servers whose statement is of now
   and that pass the custodian's filters as they stand then: the one that
   already holds another custodian's share of this turn, the lowest index
   of two, and otherwise the first in the order. What chooses for an
@@ -1070,6 +1323,51 @@ given release can still open.
   `vgconsole` inside each to the one it builds itself, and signs, lists and
   attests the four packages as every other file. The `release-deploy` kit
   checks them.
+- **A chip accepted without the fix of a bulletin, by the bulletin's name**
+  (`sev_snp.accept_without` of a peer and of a verifier registry's entry;
+  `acpctl provision --accept-without AMD-SB-…,AMD-SB-…`; ADR 0033, amended).
+  The clouds bring a fix to their hosts when they do, and until then the
+  operator decides, bulletin by bulletin. What a named one prints is not
+  asked for, what every other prints still is, and the record says which ones
+  a chip was accepted without. A name that is no bulletin of the table
+  is refused at start. Before this the only way was a lower `tcb_floor`,
+  which let every bulletin above it go and named none. The daemons of an
+  earlier release do not know the setting and refuse a configuration that has
+  it; its `acpctl` reads past it.
+- **`make bulletins-fresh`** holds the days AMD's bulletins and its
+  revocation lists were read for this build to the last fourteen. The
+  release's checklist asks it, and `release.yml` before it builds, so that no
+  release goes out on an older reading.
+- **A firmware floor for the chips of one variant**
+  (`sev_snp.tcb_floor_by_variant`; ADR 0033, amended). AMD counts the versions
+  of each product line apart, and `tcb_floor` is one number for every chip: the
+  one that raises Genoa's microcode by one is far below Milan's, so it could
+  only be written with `accept_below_bulletin`, which lowered Milan to it. A
+  floor under a variant's name is for its chips alone, and goes before
+  `tcb_floor` on what it names. The daemons of an earlier release refuse a
+  configuration that has it, as with `accept_without`.
+- **The line of an opened session says what the other side's chip showed**
+  (`cmd/sagvd`, `cmd/acp-compute`): the firmware it reported, the floor it was
+  held to, the bulletins whose fixes it does not show and the ones it was
+  accepted without. A worker keeps no audit log, and its line had none of it.
+- **A model moved from the console is on the record with the chip it went
+  to** (`target_detail` of the `CONSOLE_ACTION` `model_released`; ADR 0033,
+  amended). The source had verified the target's chip before it gave the key,
+  and recorded its measurement alone. The record now has the chip's firmware,
+  the floor it was held to and the bulletins it shows no fix for, as the
+  record of a key released to another cloud does.
+- **Eleven more fuzz targets, seeded with what real machines signed, and
+  `make fuzz`** (`internal/shared/tee`,
+  `internal/compute/returnpath/transport`, `internal/shared/safejson`,
+  `scripts/fuzz.sh`). There were eleven, and of what a chip or its cloud signs
+  the Nitro enclave's document alone had one. New are an SEV-SNP report under
+  four policies and its certificate table, a TDX quote, a TPM quote, Azure's
+  and NVIDIA's reports, Google's attestation key template, the Return Path's
+  handshake from the server's side and its frames, and what every hand-written
+  file goes through. Each holds a reader to what it must keep to, and not only
+  to not falling: what passes shows what the policy asks, and nobody but the
+  machine the verifier knows gets a session. `make fuzz` runs each for 20
+  seconds.
 
 ### Changed
 
@@ -1310,6 +1608,63 @@ given release can still open.
   in it: its events, their count and its tip are held to what the machine
   read. The record had the events as `acpctl` listed them, and the word of
   the run that the log was whole.
+- **A deployment on Azure names four bulletins its chip is accepted
+  without** (`deploy/azure/accept-without.txt`; ADR 0033, amended). By
+  2026-12-25 no host of Azure's on our record showed the fixes of
+  AMD-SB-3037, AMD-SB-3038, AMD-SB-3059 and AMD-SB-3061. The template of the
+  Deploy to Azure button has a parameter for them, `acceptWithout`, with
+  these four as its default, `deploy.sh` a flag, `--accept-without`, and the
+  project's own runs on Azure read the same file. A name goes from there when
+  Azure's hosts show its fix. A deployment on Azure that was configured by an
+  earlier release needs the four in its configuration before this one admits
+  its chips.
+- Actions: `setup-go` 7.1.0, `sbom-action` 0.24.4, `docker/login-action`
+  4.8.0, `codeql-action` 4.39.7, `golangci-lint-action` 10.0.0,
+  `osv-scanner-action` 2.8.1, `sticky-pull-request-comment` 4.0.2,
+  `scorecard-action` 2.6.0 and `cosign-installer` 4.1.4 (the pins Dependabot
+  proposed in #248 and #256, committed by hand so that each commit carries
+  its sign-off).
+- **The worker's images stand on today's Python image** (`deploy/image` and
+  `deploy/compose`, `acp-compute`): Python 3.12.16 and Debian's fixes up to
+  2026-12-19, OpenSSL's, glibc's and zlib's among them. From 0.6.1 to 0.15.0
+  they stood on the image of October, by a digest that nothing asked to
+  move. Dependabot looks at the bases of all five images every week from now
+  on, within the version each of them has, and each image says itself that
+  it runs as the user 65532.
+- **`go.etcd.io/bbolt` 1.5.1, `golang.org/x/crypto` 0.62.0 and
+  `golang.org/x/sys` 0.51.0.** The one advisory the gate's osv-scanner
+  ignored by id, GO-2026-5932 on `golang.org/x/crypto/openpgp`, is gone with
+  the update: the package left the module, and `osv-scanner.toml` ignores
+  nothing. This tree never imported it.
+- **GPU settings that nothing reads are refused at start** (`gpu_policy` of a
+  peer and of a verifier registry's entry; ADR 0021, amended). Under
+  `evaluation: nras`, the default, NVIDIA's tokens are the whole verdict:
+  `rim_service_url`, `rim_cache_dir`, `nvidia_device_root_path` and
+  `nvidia_rim_root_path` were taken beside it and read by nobody, and so was
+  an `ocsp_url` beside `revocation: off`.
+- **`acpctl provision` refuses a flag about a chip that nothing would read**
+  (`provision authority` as well): an AMD chain for a chip that is not AMD's
+  (`--amd-cert-chain`, `--fetch-amd-chain`, `--own-amd-chain`,
+  `--fetch-own-amd-chain`), Intel's cache for one that is not Intel's
+  (`--pcs-cache-dir`), a chain both named and fetched, of which the named one
+  was dropped without a word, and `--kds-url` where nothing is fetched.
+- **`floor_source` says of each number of a floor whose it is**
+  (`peer_detail`, `destination_detail`, the line of an opened session): the
+  operator's under `sev_snp.tcb_floor` or `sev_snp.tcb_floor_by_variant`, the
+  bulletins' with the one that prints it, and before them the floor a fleet's
+  policy pins for the machine, where that raises one. 0.15.0 wrote
+  `tee.peer.sev_snp.tcb_floor` for the whole of a floor, also where the
+  setting stood in a registry's entry.
+- **What a program writes whole is on the disk before it has its name**
+  (`internal/shared/durable`; `cmd/sagvd`, `cmd/acp-bootstrap`,
+  `cmd/acp-compute`, `cmd/acpctl`, `cmd/vgconsole`). The keys sealed to a
+  chip, the people a console lets in, the stop list, a sealed model that
+  another server sent and a person's passes on their computer were written in
+  place, or beside and renamed, and nothing had them on the disk first: a
+  power cut could leave the name with an empty file. One writer does it for
+  all of them, and flushes the file and its directory. The rule that no key
+  and no opened genome is written raw (`test/doctrine`, invariant 07) reads
+  the three daemons' own commands now as well as `internal/`.
 
 ### Fixed
 
@@ -1790,6 +2145,318 @@ given release can still open.
   silence from the last heartbeat that comes to them. The others are asked now
   as soon as the answer is late by one pass, all of them, and the newest is
   kept.
+- **A Turin Dense chip is known by its own CPUID** (`internal/shared/tee`).
+  The table had it as model 0x10 of family 0x1A, where AMD's signature
+  00B10F10 spells model 0x11, so a genuine one was refused as a chip not on
+  record. No such chip has been on ours. The seven chips of the table are now
+  made from the signatures AMD prints.
+- **An operator's `tcb_floor` speaks for the components it names, and for no
+  other** (`internal/shared/tee`; ADR 0033, amended). One that named the SNP
+  firmware alone took the bulletins' microcode away with it, and the
+  microcode was held to nothing; the other way round it was the same. The
+  components it does not name now stay with the bulletins, and one it names
+  below them still has to be said with `accept_below_bulletin`.
+- **`acpctl tee prefetch` reads this host's chip under the policy its
+  configuration names** (`cmd/acpctl`). It held the chip to the default
+  policy, whatever `tee.peer.sev_snp` said, and so ended with a refusal on a
+  host whose peers accept its chip under theirs. It reads the whole of
+  `tee.peer` as the daemons do: a name they do not have, one given twice, a
+  setting the peer's kind of TEE does not read and a Verifier outside are
+  refused.
+- **A worker holds an authority that has a GPU by the policy an authority
+  holds a worker to** (`cmd/acp-compute`; ADR 0021, amended). Its own copy of
+  `gpu_policy` was older than that decision's amendments: it refused
+  `evaluation: own`, `revocation` and `ocsp_url`, which `sagvd` takes. Both
+  read one type now.
+- **`identity` prints the policy the daemon's verifier holds its peer to**
+  (`cmd/sagvd`, `cmd/acp-compute`), with `min_reported_tcb`, which it left
+  out. It had read the configuration a second time.
+- **`acpctl tee cache-status` finds the cache of NVIDIA's manifests**
+  (`tee.peer.gpu_policy.rim_cache_dir`). It looked for the directory under a
+  name no configuration has, and said nothing of what is in it.
+- **A release stops at a command that fails inside a pipe too**
+  (`.github/workflows/release.yml`). The job that builds and signs named no
+  shell, and GitHub then takes a pipe for good when its last command is: a
+  console's application that was not there would have been left out of the
+  release, and the packing of the worker and the list of the provenance's
+  subjects would have gone on from half of what they read. The job names its
+  shell now. A test runs the step that takes the applications in without each
+  of them in turn, and with a program in each that is not the one built here
+  (`test/doctrine`).
+- **Intel's service not answering is told from a report that is not genuine**
+  (`internal/shared/tee`). AMD's was already: a verifier that could not ask
+  marks its refusal so, and a custodian then asks again and sets no generation
+  aside for it (ADR 0042, decision 6). No connection to Intel's service, an
+  answer cut off, and its statuses 429 and 5xx are marked the same way now,
+  and the Return Path's daemons refuse as they did. So it was in v0.15.0.
+- **The dashboards draw what the daemons count** (`deploy/grafana`). Three
+  panels of the daemon's overview, sessions opened, handshake failures and
+  jobs submitted, asked for names that no daemon gives, and stayed empty; so
+  did two of the TEE overview, for sealing, which nothing in the product
+  counted: those two are gone, with their numbers. The page's command for
+  Grafana's API sent an empty dashboard, and its alert on the rate of
+  attestation errors fired on any error. A test holds every number that a
+  dashboard or an operator's page names, with its labels, to the daemons'
+  code, and the operator's list of them (`docs/operator/04_observability.md`)
+  to all that they count. So it was in v0.15.0.
+- **`vg` on a button's host reads the audit log as its page says**
+  (`deploy/{gcp,aws,azure}/guest.sh`). `vg events` printed the first events of
+  the log and prints the last ones now, `vg events 0` all of them;
+  `vg verify`, `vg audit` and `vg events` started both services after the
+  read, also where somebody had stopped them, and start again what ran.
+  `acpctl audit query` says how many matching events it did not print: asked
+  for every key release, it gave the oldest hundred and no word of the rest.
+  `acpctl provision` says, once the key files are sealed, that the authority's
+  keys have no other copy, and how to keep one (`--skip-seal`). A test runs
+  `vg` itself and holds it to the first two. So it was in v0.15.0.
+- **Two servers may hand each other a model at one time** (`cmd/sagvd`, the
+  console's moves). Each held its door for the whole of its own move, and the
+  two waited for each other until the move's limit of six hours. No arrival
+  waits for a move now; a server hands over one model at a time, and says so
+  to whoever orders another. What a transfer left when the daemon was cut off
+  is removed at the next start, and a server whose configuration names no
+  `genome.bundle_dir` takes no model in, where it wrote it into its working
+  directory. A move whose end could not be put on the record was answered as
+  one that had failed, with the model and its key on the new server: it is
+  answered as done, and says what is not recorded. So it was in v0.15.0.
+- **A move may take the time it is given** (`cmd/vgconsole`, `cmd/sagvd`; ADR
+  0039, amended). The target let the source in for one hour, and the model's
+  key goes last: a model that was longer on its way arrived, and its key was
+  refused. The source is let in for seven hours now, as a move may take six,
+  and a new code gives it a new time where an older place of it still holds.
+  So it was in v0.15.0.
+- **A move goes on without its page** (`cmd/vgconsole`; ADR 0039, amended). A
+  page waited for the whole move in one request and asked nothing meanwhile,
+  and the application goes after twenty minutes in which no page has asked
+  anything: in a browser it left in the middle of a move that took longer, and
+  the move ended there (0.15.0). A page that was closed or loaded anew ended
+  it as well, and until it was over every button was shut, the emergency
+  stop's among them. The application carries the move out now, with the
+  restore check on the new server, and does not leave before it is over. A
+  page asks how it goes, one that is opened later goes on from there, and the
+  stop can be pressed at any time. How the move ended stays on the page until
+  the person closes the note, and a move that the application did not live to
+  see the end of is told as cut off when it is started again. A page whose
+  application has ended says so. A window that has a fleet and single servers
+  leads from each of its two pages to the other, and marks what waits for the
+  person there. When a move is over the application takes this one source off
+  the new server's list, and no longer every server on it.
+- **One damaged file keeps nobody from the other servers** (`cmd/vgconsole`).
+  A server's file in the application's directory that did not read, or did not
+  suit it, ended the application before it had opened a page. That server is
+  named on the page now and the others are there as ever; its pass, opened
+  again, brings it back. A copy of a server's file, left beside it under
+  another name, could take that server's place, with the address and the
+  people of another day, and is not read. `vgconsole check` says what it could
+  not open, and exits 1. So it was in v0.15.0.
+- **The page's line on the last restore check is of that check**
+  (`cmd/vgconsole`). It was put together from the last sixty-four records of
+  the server's journal, whatever jobs they were of. Where several ran at once
+  it could show the comparison of another job, and say that the check had
+  taken no time: so for 24 of the 72 checks in this repository's journals of
+  six parallel runs. It goes by the request and the session of the check
+  itself now, back to its first record, and what the journal does not say is
+  left out. So it was in v0.15.0.
+- **The window and a move tell a silent service from a false server**
+  (`cmd/vgconsole`, `cmd/sagvd`; ADR 0039, amended). Where the service of the
+  chip's maker did not answer, the page said that the server had not proved
+  itself and was not to be trusted, and a move was refused as to a server that
+  is not genuine. The page says that the server cannot be checked now, and the
+  source answers `target_unverified`. A refusal by the server is told as one,
+  and no longer as a server that does not answer. So it was in v0.15.0.
+- **A machine of the reserve is silent by the rounds it left unanswered**
+  (`internal/vault/failover`; ADR 0042, amended). A custodian that replaces
+  another counted the silence of the machine that comes in by the clock, over
+  a time in which nobody asked it: after a stop, a failover or a pause longer
+  than the policy's `lost_seconds` a machine that was there was gone past, and
+  the next one of the reserve was used up. Silent are three rounds in a row or
+  more now, the last of them more than that time after the first. So it was in
+  v0.15.0.
+- **The weekly mutation run asks the tests something** (`scripts/mutation.sh`,
+  `scripts/mutation_floors.txt`, `make mutation`,
+  `.github/workflows/mutation.yml`). It changes one small place in the code of
+  the packages that signatures, keys and the audit log rest on, asks their
+  tests whether they notice, and does the same with the next place. Its tool
+  refused an argument that the make target gave it, a pipe hid that, and every
+  run from 20 September to 20 December 2026 was green within a minute, over
+  nothing. A package whose tests were asked nothing now fails the run, and so
+  does one that notices less than its floor. The operator's stop is asked
+  about too, and the four files that every verdict on an AMD chip goes
+  through. What went unnoticed was gone through, change by change. In the first
+  true run that was 190 in five packages: 116 have a test now, 12 stood on
+  lines that have been written anew since, and 62 change nothing that a test
+  could see (`docs/testing/mutation_testing.md`). A second run found 15 more
+  there, and 14 have a test. A program of our own asked about each number and
+  each sign in the code of the operator's stop and of the person's
+  application: of 349 changes 102 had gone unnoticed, and 74 have a test now.
+- **A verdict that the receiving side does not know is no pass**
+  (`internal/recvvalidator`). Beside a fail and a conditional fail it took
+  every other operational verdict for a pass. None of our programs has this
+  package in it.
+- **The button for Azure says what is wrong with a host it cannot use**
+  (`deploy/azure`). Azure chooses the host of a confidential VM. With firmware
+  so old that the chip's report is below version 3, a host does not say which
+  chip it has, and the verifier refuses such a report. The guest stopped there
+  and said only that the chip's product could not be read. It says what the
+  host is now, and to deploy again, as it does for a host that lacks a fix of
+  AMD's.
+- **The lab starts by the steps of its own page** (`deploy/compose`,
+  `Makefile`). `make demo-up` had the keys made each time, and `acp-keygen`
+  writes over none: after `make demo-certs`, and at every second start, it
+  stopped there. They are made once now. On Linux the containers ran as a user
+  who could neither read the genome's key nor write the audit log; they run as
+  whoever starts them. A new workflow, `images`, goes through the page's steps
+  whenever an image, its base, the lab or the worker's runtime changes, and
+  then once more with the images that a release makes.
+- **What cannot be read is not told as something that is not there.** A job
+  whose bundle, key file or escrow envelope was closed to `sagvd` was refused
+  with "is not in genome.bundle_dir". A person whose pass the server could not
+  read on its side was told that it was used already, and to ask for a new
+  one. A server that could not read where it keeps its sealed models said that
+  it had none. `acpctl tee cache-status` called a cache that it could not read
+  empty. A custodian whose own copy of a bundle did not read held the restore to
+  the seal record alone, and said nothing of it. Each says now that it could not
+  read it, and the reason stands in the daemon's log or in the command's answer.
+- **What a server could not do for a person at its console is in its log, with
+  the reason.** The page told them to ask their IT department, and the log had
+  nothing for IT to go by: where the disk did not take the list of people or a
+  new pass, where a used pass could not be removed, where the audit log took no
+  record, and where the journal could not be read. So it was between custodians:
+  one whose TEE made no report for another's question had nothing of it in its
+  log, while the others came to hold it lost, and one that could not make the
+  key it was asked for told the other that the question was not taken. And a
+  sealed model that did not fit on the new server's disk was told as a file that
+  had not arrived whole. A list that was in its place, and that the disk did
+  not say to keep, was told as one not written: it counts now, and the log says
+  that a power cut may undo it. Where the disk did not take the list, a pass
+  was used up though nobody had come in by it: it stays good now. In 0.15.0, the
+  first release with a console.
+- **What cannot be looked at is not written over.** A look that failed was
+  taken for nothing there. A console that could not look at its certificate, as
+  where that was a link to a disk not mounted yet, made itself another and
+  wrote over the key of the one it had: no pass that was made before would have
+  let anybody in again (0.15.0). `acpctl genome seal` and `acpctl recover`
+  refuse to overwrite a file without `--force`, and went on where they could
+  not tell whether one was there, or found a link that leads nowhere;
+  `acpctl provision` took a directory that it could not list for an empty one,
+  and `acpctl sentinel arm` an outbox for one that no sentinel had run in. So it
+  was at the closing of a segment of the audit log, with the keys of a custodian
+  and the records of a sentinel. A name is free now only where the system says
+  that nothing is there. A server whose key of the emergency stop was a link that
+  led nowhere gave the stop to the next owner who joined (0.15.0): it is
+  somebody's now.
+- **A destination looks again at a bundle that it could not read.**
+  `acp-bootstrap` took a bundle in `genome.bundle_dir` that it could not open
+  (a file closed to the daemon, too many files open at that moment) for a file
+  of another kind. It said "not a v3 genome bundle; ignored" and did not look
+  at it again until its size or time changed: with the file's mode put right
+  the genome went on waiting until the daemon was started again. Of a
+  directory that it could not read it said nothing. It names what it cannot
+  read with the reason, once, and looks again at every scan. It looks when it
+  starts, and once a minute while no key waits, so that this is known before a
+  failover. In every release from 0.1.0. A bundle that comes over the API is
+  not taken while a stored one cannot be read, for that may be of the same key.
+- **A restored genome is not removed because its receipt was not found.** An
+  `acp-bootstrap` that was started again removed every restored genome without a
+  receipt, as what a restore that did not end had left. It looked for the
+  receipts by a pattern. Where the path of `genome.restore_dir` had a part in
+  brackets, or the directory could not be listed at that moment, it found none,
+  and removed them all. The directory is listed once now, for both, and a daemon
+  that cannot list it does not start. In 0.15.0.
+- **The hardware records do not name the address that a run was made from**
+  (`scripts/hardware-test/redact-record.py`, `scripts/check-records.sh`), as
+  they name no account of whoever ran it.
+- **What a hardware record's list of sums names is in the record.** 51 files
+  were not: `.gitignore` had kept signatures of vTPM quotes and what commands
+  printed out of the repository, and seven tests that hold the verifier to the
+  genuine evidence of a confidential GPU machine on Azure passed themselves
+  over for want of one of them. 45 are back, each as its list says. Six are
+  gone; `test/doctrine/records_test.go` names them with the reason, and holds
+  every record to its list. A test may pass itself over only for a reason that
+  `test/doctrine/skipped_tests_test.go` knows, and never for a file that the
+  repository should have.
+- **A refusal says why a document that is kept did not do.** Where AMD,
+  Intel or NVIDIA gave no answer, a verifier named the vendor alone, also
+  where the certificate or document lay in its cache and was past its time,
+  did not verify, or was closed to the daemon's user, or where a kept answer
+  of NVIDIA's says that a certificate is revoked. It names the file now, and
+  the reason. Whoever is at the other end of the handshake is told neither:
+  a path of this host stands in no refusal that goes out. What a worker's door
+  wrote of its failure still goes to the authority that asked for the job,
+  without where the worker keeps the door and the base model.
+- **An answer does not say where a host keeps its files.** A custodian whose own
+  disk failed it told whoever had asked, and anybody may ask, what was wrong and
+  at which path (0.15.0). It says that its log has the reason. A person at a
+  console, and whoever reads a job, one that failed under an earlier release too,
+  is told what is wrong and with which file, and not where that is. The log has
+  the whole, and so have the records of the audit log, which the journal of a
+  console shows as they were signed.
+- **What a person is told to take to their IT department is in the log.** Why the
+  stop at a console cannot be read stood on the screen alone (0.15.0).
+- **A worker says why its door failed, however much that wrote.** Of a door that
+  wrote more than 64 KiB before it failed the worker kept the beginning, and the
+  reason stands at the end. In every release from 0.2.0. The authority was told
+  the first 256 bytes of the worker's message. It is told up to 1024, and what is
+  longer loses its middle and not its end. So does a refusal that a door holds to
+  a length, and its reason on a receipt.
+- **A custodian's word is taken whatever characters its reason has.** A custodian
+  that could not take its share of a genome's key says why in its word, in no more
+  than 256 bytes, and the sentinel seals the model's state anew for it. Where that
+  length fell inside a character that is not ASCII, the sentinel took no word of
+  that custodian, and sealed nothing anew (0.15.0).
+- **`lineage_refused` goes once it is over.** A destination's view of the custody
+  (`/v1/crosscloud/custody`) went on to say why it did not take a lineage when
+  nothing was wrong with that any more, until it took another (0.15.0). Of the
+  lineage that its own copy keeps the log says when that begins, and when it is
+  over.
+- **A manifest of NVIDIA's that is kept and does not hold is asked for
+  anew.** The verifier's own evaluation of a GPU took what lay in
+  `gpu_policy.rim_cache_dir` and refused the machine where its signature did
+  not verify, at every handshake until somebody deleted the file. In every
+  release from 0.2.0. An empty file for a root of the operator's own
+  (`nvidia_device_root_path`, `nvidia_rim_root_path`) is refused; NVIDIA's
+  root was taken in its place without a word.
+- **`acpctl tee cache-status` tells of a document that a verifier would not
+  take.** It looked at the dates alone. Intel's documents and NVIDIA's
+  manifests are held to their signatures.
+- **A custodian's share that was not needed is named in the receipt.** Where
+  the shares of all three custodians lay at the destination before the key was
+  assembled from two of them, the receipt named the third neither among those
+  that gave the key, nor as late, nor as refused. Its custodian looks there
+  for its own release, and waited its decision out, up to 15 minutes, for a
+  restore that was done. The receipt names it as late now. A share refused
+  while the receipt was being signed was not in it either; the receipt is
+  signed again then. In v0.15.0, the first release with custodians.
+- **An error in the log of a daemon is one, and says what is so.** A segment of
+  the audit log that was due and could not be moved into `audit.archive_dir` was
+  told as a log that "refuses every append until the daemon is started again",
+  and at each event anew, while the log went on in it (0.6.0). It is told once,
+  with the reason, and the segment is closed as soon as it can be. A job that
+  the store could not read was answered 404, "no job with id" (0.4.3): the
+  answer is 500 `job_unreadable`, and the log has why. A bundle whose sender
+  hung up in the middle was "cannot store" (0.10.0), and a page of `/metrics`
+  whose reader did was an error too (0.1.0): the first is answered 400 and is
+  not in the log, the second is a warning. A custodian told as an error that it
+  could not tend its shares where another machine of its set had not answered,
+  and at each look anew where that one had broken the connection (0.15.0): what
+  another does not give is said once, at `INFO`.
+- **A custodian asks again for what its own disk did not take.** One that takes a
+  place in the set copies the chains that the others keep. It asked no more for a
+  file that its disk did not take, until it was started again (0.15.0).
+- **What our own rules of the code scanner find stops a change**
+  (`.github/workflows/semgrep.yml`, `scripts/semgrep`). Semgrep's step let
+  every change through, whatever it had found, and its version was of
+  September 2024 and read nine Go files only in part. Of our nine rules two
+  found nothing in code that broke them: the one on an error that is printed
+  with `%s`, and the one on a quote asked for with a nonce of unchecked
+  length. Two more missed a part of what they name: a shell started under a
+  context, and two of the calls that write a file. Nothing in the tree broke
+  the mended ones. The check asks them first about a file that breaks each of
+  them. The rule on nonces is gone: every family's producer and verifier
+  refuse a short one themselves, and `internal/shared/tee/short_nonce_test.go`
+  asks each. The rule on the system's clock covers the three daemons'
+  commands too, and the fourteen lines that ask it say why. What the
+  registry's rules find goes to the Security tab, as before.
 
 ## [0.15.0] — 2026-11-29
 

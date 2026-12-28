@@ -144,7 +144,10 @@ func TestSignatureSuite_SignVerifyRoundTrip(t *testing.T) {
 				require.Error(t, err)
 			}
 
+			// What can be wiped is wiped, and not only let go of.
+			seed, ed := k.seed, k.ed
 			k.Zeroize()
+			require.Equal(t, make([]byte, len(seed)+len(ed)), append(append([]byte{}, seed...), ed...))
 			_, err = k.Sign(msg)
 			require.Error(t, err)
 		})

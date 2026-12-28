@@ -44,7 +44,9 @@
 #      operator's token stay on the VM; none is ever printed.
 #
 # Inputs (the VM's tags, read from the instance metadata service): vg-tag,
-# vg-stamp, vg-sealer (auto|tpm2), vg-checksums-sha256 (optional).
+# vg-stamp, vg-sealer (auto|tpm2), vg-checksums-sha256 (optional),
+# vg-accept-without (optional): the AMD bulletins the host's chip is
+# accepted without, on the deployment's record.
 set -u
 LOG=/var/log/vaultgenome-deploy.log
 exec > >(tee -a "$LOG") 2>&1
@@ -70,6 +72,7 @@ TAG=$(tagv vg-tag)
 STAMP=$(tagv vg-stamp); case "$STAMP" in 20[0-9][0-9][01][0-9][0-3][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z) ;; *) STAMP=$(date -u +%Y%m%dT%H%M%SZ);; esac
 SEALER=$(tagv vg-sealer); case "$SEALER" in auto|tpm2) ;; *) SEALER=auto;; esac   # "tee" is refused on Azure: no derived key under the paravisor
 LIST_SHA_EXPECTED=$(tagv vg-checksums-sha256)
+WITHOUT=$(tagv vg-accept-without)
 WORK=/root/vg-deploy; OUT=$VAR/record/$STAMP; INSTALLED=$VAR/.installed
 mkdir -p "$WORK" "$OUT" "$BIN" "$VAR"; cd "$WORK" || exit 1
 T0=$(date +%s.%N)
@@ -106,23 +109,36 @@ if [ ! -f "$INSTALLED" ]; then
   tpm2_nvread -C o 0x1400001 -o "$WORK/hcl-report.bin" 2> "$OUT/hcl-nvread.err" || fail "no HCL report in the vTPM (NV index 0x1400001): not an Azure Confidential VM?"
   # The product line decides the AMD chain: the report's CPUID family and
   # model (report version 3 and later), as the capture kit reads them.
-  PRODUCT=$(python3 - "$WORK/hcl-report.bin" <<'PY'
+  PRODUCT=$(python3 - "$WORK/hcl-report.bin" 2> "$OUT/product.err" <<'PY'
 import sys
 b = open(sys.argv[1], "rb").read()
-assert b[:4] == b"HCLA", "not an HCL report"
+if b[:4] != b"HCLA":
+    sys.exit("not an HCL report")
 r = b[32:32 + 1184]
 version = int.from_bytes(r[0:4], "little")
+if version == 0:
+    sys.exit("the vTPM holds no report of the chip")
 if version < 3:
-    sys.exit("report version %d carries no CPUID family" % version)
+    sys.exit("a report of version %d does not say which chip it is of" % version)
 fam, mod = r[0x188], r[0x189]
 if fam == 0x19 and mod <= 0x0F: print("milan")
 elif fam == 0x19 and (0x10 <= mod <= 0x1F or 0xA0 <= mod <= 0xAF): print("genoa")
-elif fam == 0x1A and mod <= 0x11: print("turin")
+elif fam == 0x1A and mod <= 0x1F: print("turin")
 else: sys.exit("CPUID family 0x%02x model 0x%02x: not a known SEV-SNP product line" % (fam, mod))
 PY
-) || fail "the chip's product could not be read from the HCL report"
+) || {
+    reason="$(tail -1 "$OUT/product.err")"
+    case "$reason" in
+      *"does not say which chip it is of"*)
+        # ADR 0033: the verifier holds a chip to what AMD's bulletins say of
+        # its product, and refuses a report that names none. The host is
+        # Azure's choice, not this deployment's.
+        fail "REFUSED for the host Azure chose, not for anything in this deployment: $reason, and the verifier takes none that does not (ADR 0033). Its firmware is too old. Destroy this deployment and deploy again: Azure places the VM on another host";;
+      *) fail "the chip's product could not be read from the HCL report: $reason";;
+    esac
+  }
   echo "$PRODUCT" > "$VAR/.product"; note "product=$PRODUCT"
-  rm -f "$WORK/hcl-report.bin"
+  rm -f "$WORK/hcl-report.bin" "$OUT/product.err"
 
   step "the release $TAG, verified on this guest: the signed list under the release workflow's identity, then the files against the list"
   mark download_start
@@ -221,8 +237,13 @@ export PYTHONPATH=$VAR/worker/genome TOKENIZERS_PARALLELISM=false
 PRODUCT=$(cat "$VAR/.product" 2>/dev/null); [ -n "$PRODUCT" ] || fail "no product recorded by the first phase"
 
 step "acpctl provision: keys, configurations, the AMD $PRODUCT chain from KDS, identities and boots pinned, the key files sealed to the vTPM"
+# A release before v0.16.0 holds the chip to the bulletins it was built
+# with and has no such flag.
+ACCEPT=()
+if [ -n "$WITHOUT" ] && "$BIN/acpctl" provision -h 2>&1 | grep -q -e '-accept-without'; then ACCEPT=(--accept-without "$WITHOUT"); fi
+note "accept_without=${ACCEPT[1]:-none}"
 mark provision_start
-"$BIN/acpctl" provision --out "$ETC" --bin-dir "$BIN" --provider auto --sealer "$SEALER" --fetch-amd-chain "$PRODUCT" \
+"$BIN/acpctl" provision --out "$ETC" --bin-dir "$BIN" --provider auto --sealer "$SEALER" --fetch-amd-chain "$PRODUCT" "${ACCEPT[@]}" \
   --door-python "$VAR/venv/bin/python3" --base-model "$VAR/base" --worker-package "$VAR/worker/genome" \
   --genome-dir "$VAR/genomes" --audit-log "$VAR/audit/audit.db" --queue-path "$VAR/queue/jobs.db" \
   --vault-descriptor sagvd-azure-deploy-v1 --worker-descriptor acp-compute-azure-deploy-v1 > "$OUT/provision.out" 2> "$OUT/provision.err"
@@ -300,21 +321,31 @@ BIN=/opt/vaultgenome/bin; ETC=/etc/vaultgenome; VAR=/var/lib/vaultgenome
 API=http://127.0.0.1:9080
 kid() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["vault"]["audit_kid"])' "$ETC/provision.json"; }
 # The live audit segment is the authority's while it runs (ADR 0027): a
-# read of it pauses both services and starts them again — about 15 s.
-pause() { systemctl stop acp-compute.service sagvd.service; trap resume EXIT; }
-resume() {
-  systemctl start sagvd.service; local n=0
-  until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-  systemctl start acp-compute.service
-  echo "(the services were paused for the read and are back: sagvd ready after ${n}s)" >&2
+# read of it pauses both services and starts them again — about 15 s. One
+# that somebody has stopped stays stopped.
+ran() { case "$(systemctl is-active "$1.service")" in inactive|failed|deactivating|unknown) ;; *) echo yes;; esac; }
+pause() {
+  SAGVD=$(ran sagvd); COMPUTE=$(ran acp-compute)
+  trap resume EXIT; systemctl stop acp-compute.service sagvd.service
 }
+resume() {
+  local n=0
+  if [ -n "$SAGVD" ]; then
+    systemctl start sagvd.service
+    until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
+    echo "(sagvd was paused for the read and is back: ready after ${n}s)" >&2
+  fi
+  if [ -n "$COMPUTE" ]; then systemctl start acp-compute.service; echo "(acp-compute was paused for the read and is back)" >&2; fi
+}
+# The last n lines, or with 0 all of them.
+last() { if [ "$1" = 0 ]; then cat; else tail -n "$1"; fi; }
 case "${1:-help}" in
   health)  echo "sagvd: $(curl -fsS http://127.0.0.1:9081/readyz 2>&1)"; echo "acp-compute: $(curl -fsS http://127.0.0.1:9082/healthz 2>&1)"; systemctl --no-pager --lines=0 status sagvd acp-compute | grep -E '^\S|Active:' ;;
   status)  # live, from the daemons' metrics: no pause
            curl -s http://127.0.0.1:9081/metrics | grep -E '^(sagvd_sessions_(opened_total|active)|sagvd_jobs_(submitted|completed)_total|sagvd_gate_verdicts_total|sagvd_release_decisions_total|sagvd_audit_(events_total|segment_events|segments_closed_total)|sagvd_queue_depth|vg_tee_attestation_total)' ;;
   verify)  pause; "$BIN/acpctl" audit verify --audit "$VAR/audit/audit.db" --audit-pubkey "$ETC/operator/audit_public_key.pem" --audit-kid "$(kid)" --json ;;
   audit)   pause; "$BIN/acpctl" status --audit "$VAR/audit/audit.db" ;;
-  events)  pause; "$BIN/acpctl" audit query --audit "$VAR/audit/audit.db" --limit "${2:-20}" --json ;;
+  events)  pause; set -o pipefail; "$BIN/acpctl" audit query --audit "$VAR/audit/audit.db" --limit 0 --json | last "${2:-20}" ;;
   logs)    journalctl --unit "${2:-sagvd}" --no-pager -n "${3:-50}" -o cat ;;
   submit)  # vg submit <bundle name in /var/lib/vaultgenome/genomes> <key file name> [deadline seconds]
            [ $# -ge 3 ] || { echo "usage: vg submit <bundle> <key-file> [deadline-seconds]" >&2; exit 2; }
@@ -332,7 +363,7 @@ case "${1:-help}" in
 print("status=%s gate=%s rung=%s fixtures=%s n_exact=%s max_abs_err=%s signer=%s" % (j.get("status"), g.get("level"), g.get("rung"), g.get("fixtures"), v.get("n_exact"), v.get("max_abs_err"), g.get("signer_key_id")))' ;;
   job)     T=$(cat "$ETC/operator/api_token"); curl -sS -H "Authorization: Bearer $T" "$API/v1/jobs/${2:?job id}" ;;
   *)       echo "vg health | status | logs [sagvd|acp-compute] [n] | submit <bundle> <key-file> [deadline] | job <id>"
-           echo "   verify | audit | events [n]   — read the audit log: the services pause for about 15 s and come back" ;;
+           echo "   verify | audit | events [n]   — read the audit log (its last 20 events, or n; 0: all): the services pause for about 15 s and come back" ;;
 esac
 VG
 chmod 0755 "$BIN/vg"; ln -sf "$BIN/vg" /usr/local/bin/vg   # on sudo's path
@@ -352,13 +383,13 @@ if ! journalctl -u sagvd --no-pager -o cat | grep -q "sagvd session opened"; the
   reason="$(journalctl -u acp-compute --no-pager -o cat | grep 'return-path cycle failed' | tail -1 | python3 -c 'import json,sys
 l = sys.stdin.read(); i = l.find("{")
 try: print(json.loads(l[i:]).get("err", ""))
-except Exception: print("")' 2>/dev/null | sed 's/.*verification failed: //' | cut -c1-400)"
+except Exception: print("")' 2>/dev/null | sed 's/.*verification failed: //' | cut -c1-600)"
   case "$reason" in
-    *"TCB floor"*)
-      # ADR 0033: a chip whose SNP firmware or microcode is below AMD's
-      # bulletin level is refused at admission. The host is Azure's choice,
-      # not this deployment's: another deployment lands on another host.
-      fail "REFUSED by the verifier, not by this deployment: $reason — the host Azure chose runs chip firmware below AMD's floor (ADR 0033). Destroy this deployment and deploy again: Azure places the VM on another host, and the next is usually current";;
+    *"TCB floor"*|*"shows no fix for AMD-SB-"*)
+      # ADR 0033: a chip that lacks a fix AMD has published is refused at
+      # admission. The host is Azure's choice, not this deployment's:
+      # another deployment lands on another host.
+      fail "REFUSED by the verifier, not by this deployment: $reason — the host Azure chose lacks a fix AMD has published for its chip (ADR 0033). Destroy this deployment and deploy again: Azure places the VM on another host. A fix no host of Azure's has yet is named in the template's acceptWithout, or the chip is not accepted";;
     *) fail "the worker did not open a session with the authority in 120 s${reason:+: $reason}";;
   esac
 fi

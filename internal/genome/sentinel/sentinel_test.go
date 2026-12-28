@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 	"io"
 	"os"
 	"os/exec"
@@ -21,6 +20,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
 
 // dirSource is the sentinel's view of a directory, as acpctl builds it.
@@ -301,9 +301,7 @@ func TestTripwireStopsSealingAndReports(t *testing.T) {
 
 func TestProbeWire(t *testing.T) {
 	sh, err := execLookPath("sh")
-	if err != nil {
-		t.Skip("no sh")
-	}
+	must(t, err)
 	flag := filepath.Join(t.TempDir(), "healthy")
 	write(t, flag, "")
 	w := &ProbeWire{Argv: []string{sh, "-c", "test -e " + flag + " || { echo intrusion; exit 7; }"}}

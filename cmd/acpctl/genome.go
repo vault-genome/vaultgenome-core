@@ -246,8 +246,8 @@ func genomeSealCmd(args []string, stdout, stderr io.Writer) int {
 			if p == "" {
 				continue
 			}
-			if _, err := os.Stat(p); err == nil {
-				fmt.Fprintf(stderr, "acpctl genome seal: refusing to overwrite %s (pass --force)\n", p)
+			if err := nothingAt(p); err != nil {
+				fmt.Fprintf(stderr, "acpctl genome seal: %v\n", err)
 				return 2
 			}
 		}
@@ -398,6 +398,19 @@ func ollamaSource(ref, home string) payloadSource {
 		},
 		fingerprint: func() (string, error) { return ollama.Fingerprint(ref, home) },
 	}
+}
+
+// nothingAt is nil where nothing is at path, so that a file can go there: an
+// error where something is, a link that leads nowhere too, and where that
+// cannot be told.
+func nothingAt(path string) error {
+	switch _, err := os.Lstat(path); {
+	case err == nil:
+		return fmt.Errorf("refusing to overwrite %s (pass --force)", path)
+	case !errors.Is(err, os.ErrNotExist):
+		return fmt.Errorf("refusing to write %s, for whether something is there cannot be told (pass --force): %w", path, err)
+	}
+	return nil
 }
 
 // writeFileExclusive writes data with mode 0644, never over an existing

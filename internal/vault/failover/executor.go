@@ -22,7 +22,9 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/trouble"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
 // Decisions recorded in FAILOVER_DECIDED.
@@ -225,9 +227,9 @@ type Executor struct {
 	// standby is verified by the coordinator's registry and the gate.
 	machines, sentinels map[uint32]tee.Verifier
 	toMachine           tee.Verifier
-	// notFollowed is why this custodian last could not find out whether
-	// there is a chain for it to follow: said in the log once (follow.go).
-	notFollowed string
+	// notFollowed is what the log was told of why this custodian could not
+	// find out whether there is a chain for it to follow (follow.go).
+	notFollowed trouble.Said
 	// stoppedFrom is when this custodian first learned, from a heartbeat
 	// the standby named, that the sentinel was stopped by its operator, in
 	// the run of stopped words that stands now; zero when none stands
@@ -517,10 +519,10 @@ type decidedPayload struct {
 	// server was chosen by. In a declined decision, what was found when no
 	// server could be chosen.
 	Chosen *ChosenRecord `json:"chosen,omitempty"`
-	// StopSerial, in a decision declined under the operator's stop (ADR
-	// 0045, decision 3), is the serial of the stop list in force: the
-	// trigger is not acted on, and is decided anew after the lift.
-	StopSerial uint64 `json:"stop_serial,omitempty"`
+	// Under, in a decision declined under the operator's stop (ADR 0045,
+	// decision 3), is the stop list in force: the trigger is not acted on,
+	// and is decided anew after the lift.
+	revocation.Under
 	// OpenUntil, under a policy that names a fleet, is when a decision to
 	// move stands open no more: the policy's decision life after it was
 	// taken. The server has destroyed by then what was released to it under
@@ -667,10 +669,10 @@ func (e *Executor) Failover(ctx context.Context, t Trigger) (Report, error) {
 // confirm asks for the standby's receipt until it confirms, fails for a
 // reason other than "not yet", or ConfirmWait runs out.
 func (e *Executor) confirm(ctx context.Context, req kms.ConfirmRequest) (kms.ConfirmResult, error) {
-	deadline := time.Now().Add(e.cfg.ConfirmWait)
+	deadline := time.Now().Add(e.cfg.ConfirmWait) // nosemgrep: vg-direct-time-now -- how long it waits
 	for {
 		res, err := e.cfg.Coordinator.ConfirmRestore(ctx, req)
-		if err == nil || !shared_errors.Is(err, shared_errors.CategoryOperational) || !time.Now().Add(e.cfg.Poll).Before(deadline) {
+		if err == nil || !shared_errors.Is(err, shared_errors.CategoryOperational) || !time.Now().Add(e.cfg.Poll).Before(deadline) { // nosemgrep: vg-direct-time-now -- how long it waits
 			return res, err
 		}
 		select {

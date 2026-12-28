@@ -94,7 +94,9 @@ const (
 //   - HumanMessage: a short, non-sensitive diagnostic. MUST NOT
 //     contain plaintext model material, secrets, or other sensitive
 //     data — wire error envelopes are the one place a misbehaving
-//     receiver could log verbatim to an insecure log sink.
+//     receiver could log verbatim to an insecure log sink. It says
+//     nothing of where a file is on this host, nor what else is for
+//     this host alone (shared_errors.ForPeer).
 //   - ManifestID: optional correlator for audit purposes; zero-value
 //     means "not known at the point the error was raised".
 type ErrorEnvelope struct {
@@ -103,6 +105,11 @@ type ErrorEnvelope struct {
 	HumanMessage string `json:"human_message"`
 	ManifestID   string `json:"manifest_id,omitempty"`
 }
+
+// MaxHumanMessage bounds, in bytes, the text of an error that goes on the wire: a
+// longer one is a stack trace that leaked from a bug, or adversarial
+// amplification. It loses its middle (shared_errors.Brief).
+const MaxHumanMessage = 1024
 
 // categoryString maps a shared_errors.Category to its on-wire string.
 // CategoryUnknown maps to "structural" — we do NOT emit "unknown" on
@@ -151,14 +158,12 @@ func parseCategory(s string) shared_errors.Category {
 // NewErrorEnvelope builds an ErrorEnvelope from a classified error.
 // If err is not a shared_errors.Error, the envelope is filled with
 // Category="structural", Code="protocol_violation", and
-// HumanMessage=err.Error() — the same discipline as categoryString.
+// HumanMessage=the error's text — the same discipline as categoryString.
 //
 // manifestID is an optional correlator; pass the empty string when
 // unknown.
 //
-// HumanMessage is truncated to 1024 bytes; messages longer than that
-// are either stack traces that leaked from a bug or adversarial
-// amplification and are not useful on the wire.
+// HumanMessage is held to MaxHumanMessage.
 func NewErrorEnvelope(err error, manifestID string) ErrorEnvelope {
 	if err == nil {
 		return ErrorEnvelope{
@@ -173,14 +178,10 @@ func NewErrorEnvelope(err error, manifestID string) ErrorEnvelope {
 	if code == "" {
 		code = CodeProtocolViolation
 	}
-	msg := err.Error()
-	if len(msg) > 1024 {
-		msg = msg[:1024]
-	}
 	return ErrorEnvelope{
 		Category:     categoryString(cat),
 		Code:         code,
-		HumanMessage: msg,
+		HumanMessage: shared_errors.Brief(shared_errors.ForPeer(err), MaxHumanMessage),
 		ManifestID:   manifestID,
 	}
 }

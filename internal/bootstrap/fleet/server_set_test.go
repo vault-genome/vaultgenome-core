@@ -6,6 +6,7 @@ package fleet
 import (
 	"bytes"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -113,6 +114,19 @@ func TestServer_FollowsTheSetInForce(t *testing.T) {
 	}
 	if view, _ := s.Receiver().CustodyView(); view.InForce != "r1" || view.LineageRefused != "" || len(view.Custodians) != 3 {
 		t.Fatalf("the set the copy's lineage shows: %+v", view)
+	}
+
+	// Why the one the copy keeps is not taken is in this server's own log.
+	book := &logBook{}
+	s, _ = serve(func(c *Config) {
+		c.SetOf, c.Logger = known.setOf, slog.New(slog.NewTextHandler(book, nil))
+		dir := c.ChainDir(1, 0)
+		must(t, os.MkdirAll(dir, 0o700))
+		must(t, os.WriteFile(filepath.Join(dir, sentinel.LineageFile(c.PolicySerial)), []byte("lineage-r9"), 0o600))
+	})
+	_, _ = s.Receiver().HandleHandshakeRequest(handshake(t, store, "custodian-1", nil))
+	if n := book.count(`copy of the outbox keeps is not taken" err="a lineage the policy does not hold"`); n != 1 {
+		t.Fatalf("this server's log says %d times why the lineage is not taken: %s", n, &book.b)
 	}
 
 	// The lineage a custodian carries, kept in the copy before its set is

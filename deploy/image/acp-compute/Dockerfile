@@ -13,11 +13,11 @@
 # workers/genome (the repository's .dockerignore excludes bin/, so the
 # root cannot be the context; the rehearsal v0.6.1-rc1 found it).
 #
-# Base image pinned by digest (resolved 2026-10-13): bump tag and digest
-# together. The lab image that compiles from source is
-# deploy/compose/acp-compute/Dockerfile.
+# Base image pinned by digest: what its tag named on 2026-12-27. The next one
+# is asked for by .github/dependabot.yml. The lab image that compiles from
+# source is deploy/compose/acp-compute/Dockerfile.
 
-FROM python:3.12-slim-bookworm@sha256:34386ef0cb081344d7ec1c103ba398e6e9f64e9ab3a1509accc92a4e24a07258
+FROM python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2
 
 # The worker's pinned runtime (workers/genome/requirements.txt), installed
 # from the hash-pinned locks: every wheel is checked against its sha256, and

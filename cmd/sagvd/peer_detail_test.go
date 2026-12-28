@@ -4,32 +4,35 @@
 package main
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
-func TestPeerDetailLogFields(t *testing.T) {
-	t.Parallel()
-	require.Nil(t, peerDetailLogFields(nil), "a verifier with nothing beyond the measurement adds nothing")
+// saysMore is a verifier that says a SEV-SNP chip's word beside the
+// measurement, as the ones of the hardware families do.
+type saysMore struct{ tee.Verifier }
 
-	complete := tee.GPUEvaluation{ReportParsed: true, NonceMatch: true, ChainVerified: true, FWIDMatch: true, SignatureVerified: true,
-		DriverRIM:         tee.RIMStatus{Fetched: true, VersionMatch: true, ChainVerified: true, SignatureVerified: true},
-		VBIOSRIM:          tee.RIMStatus{Fetched: true, VersionMatch: true, ChainVerified: true, SignatureVerified: true},
-		MeasurementsMatch: true, HWModel: "GH100"}
-	d := &tee.AttestationDetail{Provider: tee.ProviderAzureCGPU, Product: "Genoa", PCRSelection: "sha256:0,1,2,3,4,5,6,7,8,9,10,11,12,13,14",
-		GPUs:        []tee.GPUVerdict{{Key: "GPU-0", HWModel: "GH100", DriverVersion: "580.95.05", VBIOSVersion: "96.00.9F.00.01", Issuer: "own evaluation"}},
-		Evaluations: []tee.GPUEvaluation{complete, {ReportParsed: true}}}
-	fields := peerDetailLogFields(d)
-	require.Equal(t, []any{
-		"peer_provider", "azure-cgpu",
-		"peer_product", "Genoa",
-		"peer_pcrs", "sha256:0,1,2,3,4,5,6,7,8,9,10,11,12,13,14",
-		"peer_gpus", "GPU-0 GH100 driver 580.95.05 vbios 96.00.9F.00.01 (own evaluation)",
-		"peer_gpu_evaluations", "1/2 complete",
-	}, fields)
+func (v saysMore) VerifyDetailed(ev tee.Evidence, nonce tee.Nonce) (tee.Measurement, *tee.AttestationDetail, error) {
+	m, err := v.Verify(ev, nonce)
+	return m, &tee.AttestationDetail{Provider: tee.ProviderAzureSEVSNP, Product: "Genoa", SEVSNP: &tee.SEVSNPReportDetail{
+		FloorSource: "the floor's source",
+		Bulletins:   &tee.SEVSNPBulletinsDetail{NotShown: []string{"AMD-SB-3016", "AMD-SB-3059"}, AcceptedWithout: []string{"AMD-SB-3059"}},
+	}}, err
+}
 
-	// A platform without GPUs says only what it has.
-	require.Equal(t, []any{"peer_provider", "gcp-tdx"}, peerDetailLogFields(&tee.AttestationDetail{Provider: tee.ProviderGCPTDX}))
+// The line of an opened session says what the worker's chip showed, beside
+// the measurement.
+func TestDaemon_TheSessionLineSaysWhatThePeersChipShowed(t *testing.T) {
+	f := newDaemonFixtureWith(t, nil, func(v tee.Verifier) tee.Verifier { return saysMore{v} })
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	id := f.submit(PolicyProfileGate)
+	require.NoError(t, f.worker(ctx, func(string) []byte { return f.sealed.rightOutput(t, nil) }))
+	f.waitJob(id, "succeeded")
+	require.Regexp(t, `msg="sagvd session opened".* peer_provider=azure-sev-snp peer_product=Genoa .*peer_fixes_not_shown="AMD-SB-3016 AMD-SB-3059" peer_accepted_without=AMD-SB-3059`, f.logs.String())
 }

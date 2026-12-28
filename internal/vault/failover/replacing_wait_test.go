@@ -276,7 +276,11 @@ func TestReplacing_ARoundWaitsForAMemberNoLongerThanThePolicysTimeForAnAnswer(t 
 	}
 	learnt, lineage := make(chan error, 1), &waits{}
 	go func() {
-		learnt <- in2.rs.Learn(context.Background(), stalls{hands: x.carrier, at: at(two), gone: gone, waits: lineage}, nil)
+		later, err := in2.rs.Learn(context.Background(), stalls{hands: x.carrier, at: at(two), gone: gone, waits: lineage}, nil)
+		if err != nil {
+			later = nil
+		}
+		learnt <- later
 	}()
 	select {
 	case err = <-learnt:

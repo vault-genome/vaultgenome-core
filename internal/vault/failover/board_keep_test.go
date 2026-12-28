@@ -25,6 +25,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	hostmachine "github.com/vault-genome/vaultgenome-core/internal/shared/machine"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
@@ -85,8 +86,9 @@ func (r *ring) board(i int, via StatementAsker, edit ...func(*BoardConfig)) *Boa
 func (r *ring) boardAs(c *custodian, holder string, ask StatementAsk, edit ...func(*BoardConfig)) *Board {
 	r.t.Helper()
 	cfg := BoardConfig{Ask: ask, Events: logOf(c),
-		Fleet: func(server uint32, turn uint64) string { return r.holderOutbox(holder, server, turn) },
-		Stop:  func() (revocation.List, error) { return c.stop, nil }}
+		Fleet:    func(server uint32, turn uint64) string { return r.holderOutbox(holder, server, turn) },
+		Stop:     func() (revocation.List, error) { return c.stop, nil },
+		Unserved: func(what string, err error) { r.t.Errorf("%s: %v", what, err) }}
 	for _, e := range edit {
 		e(&cfg)
 	}
@@ -391,6 +393,65 @@ func TestBoard_AServerThatDoesNotAnswer(t *testing.T) {
 	}
 }
 
+// A round asks nobody who would refuse: a server and a custodian answer one
+// asker once a second, and count it from when its last question reached them.
+// The board has a clock of its own here.
+func TestBoard_ARoundAsksNobodyBeforeItAnswersAgain(t *testing.T) {
+	d := boardsAtWork(t)
+	d.pass(2 * time.Second)
+	way := &questions{via: d.custodians[0].transport, sent: map[string]int{}}
+	way.holds(d.pol.Fleet.Servers[1].Endpoint)
+	clock := shared_time.NewFakeClock(d.clock.Now())
+	one := d.board(1, way, func(cfg *BoardConfig) { cfg.Ask.Clock, cfg.Boards, cfg.Every = clock, d.gives, 2*time.Second })
+	d.gives.mu.Lock()
+	d.gives.lies[2] = func(ctx context.Context, query []byte) ([]byte, error) {
+		select {
+		case <-way.free:
+		case <-ctx.Done():
+		}
+		return d.boards[2].Give(query)
+	}
+	d.gives.mu.Unlock()
+	// asked is how many questions went to servers 2 and 3 and to custodians
+	// 2 and 3: the answers of the first of each two are long on their way.
+	asked := func() [4]int {
+		d.gives.mu.Lock()
+		defer d.gives.mu.Unlock()
+		return [4]int{way.to(d.ring, 2), way.to(d.ring, 3), d.gives.asked[2], d.gives.asked[3]}
+	}
+	before := asked()
+	round := func(on time.Duration, want [4]int, what string) {
+		t.Helper()
+		clock.Step(on)
+		d.pass(2 * time.Second) // whoever is asked answers
+		one.Tend(t.Context())
+		one.Wait()
+		now := asked()
+		for i := range now {
+			if now[i]-before[i] != want[i] {
+				t.Errorf("%s: servers 2 and 3 and custodians 2 and 3 were sent %v questions, before it %v", what, now, before)
+				break
+			}
+		}
+		before = now
+	}
+
+	one.Tend(t.Context())
+	d.until("the first round's questions", func() bool { return asked() == [4]int{before[0] + 1, before[1] + 1, before[2] + 1, before[3] + 1} })
+	d.until("the answers of server 3 and custodian 3", func() bool {
+		one.mu.Lock()
+		defer one.mu.Unlock()
+		return one.kept[3].last != nil && one.others[3].last != nil
+	})
+	before = asked()
+	clock.Step(1900 * time.Millisecond)
+	close(way.free)
+	one.Wait()
+	round(50*time.Millisecond, [4]int{}, "before the board's period is over")
+	round(50*time.Millisecond, [4]int{0, 1, 0, 1}, "once it is, and less than a second after two of the answers")
+	round(900*time.Millisecond, [4]int{1, 0, 1, 0}, "a second after those answers")
+}
+
 // The board is counted by what its custodian holds itself: the turn and
 // its primary are its log's; a server whose sentinel reported a compromise
 // the custodian decided on — to move, or to decline — is named so, and one
@@ -479,7 +540,8 @@ func TestBoard_IsCountedByWhatTheCustodianHolds(t *testing.T) {
 		PolicySerial: r.pol.Serial - 1, PolicySHA256: r.pol.Digest(), Sentinel: sentinelThree, Trigger: TriggerCompromise, TriggerAt: now, DecidedAt: now})
 	r.emit(other, audit_event.KindFailoverDecided, decidedPayload{Decision: DecisionDeclined, Reason: "under another policy of the serial",
 		PolicySerial: r.pol.Serial, PolicySHA256: []byte("another policy of the serial"), Sentinel: sentinelThree, Trigger: TriggerCompromise, TriggerAt: now, DecidedAt: now, Turn: &turn})
-	second := r.board(2, nil)
+	var logged lockedBuffer
+	second := r.board(2, nil, func(cfg *BoardConfig) { cfg.Logger = slog.New(slog.NewTextHandler(&logged, nil)) })
 	second.Tend(ctx)
 	second.Wait()
 	v, err = second.View()
@@ -498,6 +560,47 @@ func TestBoard_IsCountedByWhatTheCustodianHolds(t *testing.T) {
 	must(t, err)
 	if v.Lines[0].Failed != FilterCompromised || v.Lines[1].Failed != FilterPrimary {
 		t.Errorf("the board once fleet server 1's sentinel reported after the move: %+v", v.Lines)
+	}
+	// A report that is there and does not read is not "none": server 1 is
+	// named by it still, the board says why, and so does the log, once.
+	report := filepath.Join(r.outboxOf(1, 0), sentinel.CompromiseFile)
+	must(t, os.Rename(report, report+".aside"))
+	must(t, os.Mkdir(report, 0o700))
+	for range 2 {
+		v, err = second.View()
+		must(t, err)
+		if l := v.Lines[0]; l.Failed != FilterCompromised || l.Why != "this custodian cannot tell whether its sentinel reported a compromise in turn 0: sentinel: "+sentinel.CompromiseFile+" is not a regular file" {
+			t.Errorf("the board over a report that does not read: %+v", l)
+		}
+	}
+	const cannot = "level=ERROR msg=\"a compromise report is there that this custodian cannot tell of: it chooses that server for no move\" server=1 reason=\"this custodian cannot tell"
+	if said := logged.String(); strings.Count(said, cannot) != 1 || strings.Contains(said, "can tell of the compromise report again") {
+		t.Errorf("the log of a report that does not read: %s", said)
+	}
+	must(t, os.Remove(report))
+	must(t, os.Rename(report+".aside", report))
+	// One that reads, and the maker of the sentinel's chip does not answer: a
+	// line of the board has room for how that begins and ends, the log for all.
+	knows := second.sentinels[1]
+	second.sentinels[1] = unreachable{}
+	v, err = second.View()
+	must(t, err)
+	if l := v.Lines[0]; l.Failed != FilterCompromised || len(l.Why) > sentinel.MaxWordFaultReason || !strings.HasPrefix(l.Why, "this custodian cannot tell whether its sentinel reported a compromise in turn 0: ") || !strings.HasSuffix(l.Why, "no route to AMD KDS") {
+		t.Errorf("the board while the maker of the sentinel's chip does not answer: %+v", l)
+	}
+	if said := logged.String(); strings.Count(said, cannot) != 2 || !strings.Contains(said, "a service the verifier needs could not be reached: no route to AMD KDS") {
+		t.Errorf("the log while the maker of the sentinel's chip does not answer: %s", said)
+	}
+	second.sentinels[1] = knows
+	for range 2 {
+		v, err = second.View()
+		must(t, err)
+		if l := v.Lines[0]; l.Failed != FilterCompromised || l.Why != "its sentinel reported a compromise" {
+			t.Errorf("the board over a report that reads again: %+v", l)
+		}
+	}
+	if said := logged.String(); strings.Count(said, cannot) != 2 || strings.Count(said, "level=INFO msg=\"this custodian can tell of the compromise report again\" server=1") != 1 {
+		t.Errorf("the log of a report that reads again: %s", said)
 	}
 
 	// A server may be the primary of more than one turn, under one
@@ -624,7 +727,7 @@ func TestNewBoard_Refusals(t *testing.T) {
 	q := newQuorum(t)
 	good := func() BoardConfig {
 		return BoardConfig{Ask: r.asksAs(1), Fleet: func(uint32, uint64) string { return "" },
-			Events: logOf(r.custodians[0]), Stop: func() (revocation.List, error) { return revocation.List{}, nil }}
+			Events: logOf(r.custodians[0]), Stop: func() (revocation.List, error) { return revocation.List{}, nil }, Unserved: func(string, error) {}}
 	}
 	if _, err := NewBoard(good()); err != nil {
 		t.Fatalf("a board as it is kept: %v", err)
@@ -641,6 +744,7 @@ func TestNewBoard_Refusals(t *testing.T) {
 		"no copies of the outboxes":              {func(c *BoardConfig) { c.Fleet = nil }, "is counted by what its custodian holds itself"},
 		"no log":                                 {func(c *BoardConfig) { c.Events = nil }, "is counted by what its custodian holds itself"},
 		"no stop list":                           {func(c *BoardConfig) { c.Stop = nil }, "is counted by what its custodian holds itself"},
+		"nobody to tell of its faults":           {func(c *BoardConfig) { c.Unserved = nil }, "needs somebody to tell why it was not given"},
 		"a pace below nothing":                   {func(c *BoardConfig) { c.Every = -time.Second }, "is not negative"},
 		"a fleet server":                         {func(c *BoardConfig) { c.Ask = r.serverAsks(2) }, "is kept by a custodian of policy serial"},
 		"a custodian of another place":           {func(c *BoardConfig) { c.Ask.Asker.Index = 2 }, "is kept by a custodian of policy serial"},
@@ -810,10 +914,11 @@ func TestBoard_ACompromiseItsCopiesHold(t *testing.T) {
 		must(t, os.WriteFile(filepath.Join(dir, sentinel.CompromiseFile), raw, 0o600))
 		dirs[fmt.Sprintf("%d/%d", server, turn)] = dir
 	}
+	var untold map[uint32]string // by the last call of reported
 	reported := func(b *Board, ring Ring, before ...turnBefore) map[uint32]bool {
 		b.cfg.Fleet = func(server uint32, turn uint64) string { return dirs[fmt.Sprintf("%d/%d", server, turn)] }
 		out := map[uint32]bool{}
-		b.reportedIn(ring, before, out)
+		untold = b.reportedIn(ring, before, out)
 		return out
 	}
 	moved := Ring{Turn: 1, Primary: 2, Moves: []Move{{Turn: 0, From: 1, To: 2}}}
@@ -836,10 +941,37 @@ func TestBoard_ACompromiseItsCopiesHold(t *testing.T) {
 		"under another sentinel's key":        remade(func(*sentinel.Compromise) {}, r.servers[2].key, r.servers[2].watch),
 	} {
 		place(1, 0, raw)
-		if got := reported(board(r.pol), moved); len(got) != 0 {
-			t.Errorf("a report %s: %v", name, got)
+		if got := reported(board(r.pol), moved); len(got) != 0 || len(untold) != 0 {
+			t.Errorf("a report %s: %v; not known: %v", name, got, untold)
 		}
 	}
+	// What is not known is told, and is no "none": the maker of the sentinel's
+	// chip does not answer, or a file is there that does not read.
+	place(1, 0, real)
+	silent := board(r.pol)
+	silent.sentinels[1] = unreachable{}
+	if got := reported(silent, moved); len(got) != 0 || len(untold) != 1 || !strings.HasPrefix(untold[1], "this custodian cannot tell whether its sentinel reported a compromise in turn 0: ") || !strings.HasSuffix(untold[1], "no route to AMD KDS") {
+		t.Errorf("a report whose chip's maker does not answer: %v; not known: %v", got, untold)
+	}
+	inTheWay := t.TempDir()
+	must(t, os.Mkdir(filepath.Join(inTheWay, sentinel.CompromiseFile), 0o700))
+	dirs["1/0"] = inTheWay
+	if got := reported(board(r.pol), moved); len(got) != 0 || !reflect.DeepEqual(untold, map[uint32]string{1: "this custodian cannot tell whether its sentinel reported a compromise in turn 0: sentinel: " + sentinel.CompromiseFile + " is not a regular file"}) {
+		t.Errorf("a report that does not read: %v; not known: %v", got, untold)
+	}
+	// A report of the same server that reads, of another turn, is one,
+	// whichever of the two is come to first: of the server it is known then.
+	back := Ring{Turn: 2, Primary: 1, Moves: []Move{{Turn: 0, From: 1, To: 2}, {Turn: 1, From: 2, To: 1}}}
+	place(1, 2, remade(func(c *sentinel.Compromise) { c.Ring.Turn = 2 }, r.servers[0].key, r.servers[0].watch))
+	if got := reported(board(r.pol), back); !reflect.DeepEqual(got, map[uint32]bool{1: true}) || len(untold) != 0 {
+		t.Errorf("a report that reads before one that does not: %v; not known: %v", got, untold)
+	}
+	place(1, 0, real)
+	dirs["1/2"] = inTheWay
+	if got := reported(board(r.pol), back); !reflect.DeepEqual(got, map[uint32]bool{1: true}) || len(untold) != 0 {
+		t.Errorf("a report that reads after one that does not: %v; not known: %v", got, untold)
+	}
+	delete(dirs, "1/2")
 	// A report whose chip's report verifies and attests a measurement the
 	// policy does not pin for the sentinel — the server's machine —: not
 	// counted. (A chip that pins the measurement itself never says one.)
@@ -855,12 +987,12 @@ func TestBoard_ACompromiseItsCopiesHold(t *testing.T) {
 	}
 	// None, or nothing that reads as a report.
 	delete(dirs, "1/0")
-	if got := reported(board(r.pol), moved); len(got) != 0 {
-		t.Errorf("no report in the copy: %v", got)
+	if got := reported(board(r.pol), moved); len(got) != 0 || len(untold) != 0 {
+		t.Errorf("no report in the copy: %v; not known: %v", got, untold)
 	}
 	place(1, 0, []byte("a compromise, it says"))
-	if got := reported(board(r.pol), moved); len(got) != 0 {
-		t.Errorf("what is no report: %v", got)
+	if got := reported(board(r.pol), moved); len(got) != 0 || len(untold) != 0 {
+		t.Errorf("what is no report: %v; not known: %v", got, untold)
 	}
 	// Under a policy that names the arming the sentinel goes by, a report
 	// that names none counts for nothing — as the watch of the turn reads

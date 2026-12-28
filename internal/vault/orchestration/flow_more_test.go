@@ -25,6 +25,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/incident"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/intake"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
@@ -48,6 +49,10 @@ func TestNewAuthority_NamesEachMissingDependency(t *testing.T) {
 		{"sealer", func(o *AuthorityOptions) { o.Sealer = nil }, shared_errors.CodeRequiredFieldMissing, "sealer is required"},
 		{"resolver", func(o *AuthorityOptions) { o.Resolver = nil }, shared_errors.CodeRequiredFieldMissing, "resolver is required"},
 		{"audit signer", func(o *AuthorityOptions) { o.AuditSigner = nil }, shared_errors.CodeRequiredFieldMissing, "audit signer is required"},
+		{"the hold of a stop list", func(o *AuthorityOptions) {
+			o.StopList = func() (revocation.List, error) { return revocation.List{Serial: 1}, nil }
+		}, shared_errors.CodeRequiredFieldMissing, "a stop list with its hold, or neither, is required"},
+		{"the list of a hold", func(o *AuthorityOptions) { o.StopHold = func() (done func()) { return func() {} } }, shared_errors.CodeRequiredFieldMissing, "a stop list with its hold, or neither, is required"},
 		{"intake capacity", func(o *AuthorityOptions) { o.Intake = intake.Options{Capacity: -1} }, shared_errors.CodeFieldValueInvalid, "vault/intake"},
 		{"intake window", func(o *AuthorityOptions) { o.Intake = intake.Options{Window: -time.Second} }, shared_errors.CodeFieldValueInvalid, "vault/intake"},
 	}

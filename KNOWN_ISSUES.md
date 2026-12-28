@@ -68,7 +68,10 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
    platform's alias check, the mitigation vector, the guest policy (no
    DEBUG, no migration agent), VMPL and the challenge binding (ADR 0033),
    and is proven offline against genuine GCP and Azure reports and on GCP
-   Milan hosts in both kits (2026-10-22, C46). The TDX producer and
+   Milan hosts in both kits (2026-10-22, C46). Azure's hosts do not show the
+   fixes of four of AMD's bulletins of 2026-11-10; a deployment there accepts
+   the chip without them by name, on the record
+   (`deploy/azure/accept-without.txt`). The TDX producer and
    verifier (ADR 0018, `tee.provider: "gcp-tdx"`) do the same for a TDX
    quote: the attestation key and the PCK chain to the pinned Intel SGX Root
    CA, Intel's signed TCB info and QE identity verified before use, the
@@ -506,6 +509,18 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
    to the built image's, the chain to AWS Nitro Root CA G1, the seal/open/
    verify round trip, the tamper refusal, the chain of six and byte-identical
    inference, as in May.
+   Advisories came out since (queried 2026-12-26): 44 against `filelock`
+   4.1.1 and one against `setuptools` 84.0.0, two helpers in the lock, and one
+   against `transformers` 5.19.0. The helpers are raised, to `filelock==4.7.0`
+   and `setuptools==84.2.1`: the runtime a genome's record names has neither of
+   them, and neither has a part in the arithmetic. `transformers` stays where
+   it is, for every record above stands on that version. Its advisory
+   (GHSA-p9cj-vqc4-6qf6, fixed in 5.25.0) is of the server that `transformers
+   serve` starts, and nothing here starts it; `workers/genome/osv-scanner.toml`
+   ignores it by id until 2027-03-31, and the version is raised together with
+   the measurements. Since the same day the gate reads every list of packages
+   in the tree (`docs/doctrine/ci-security-policy.md` §5); before, it read two
+   Go modules.
 
 15. **Release signatures are the `.sig` + `.cert` pair, on cosign 2.x pinned
    (2026-09-17).**
@@ -649,7 +664,10 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
    sealing key is the fleet's.** The report is signed by the provider's VLEK
    and carries no CHIP_ID (sixty-four zero bytes), so a policy cannot pin an
    EC2 machine (`sev_snp.chip_ids` is refused for the family); it pins the
-   provider instead (`tee.peer.csp_ids`, the VLEK's CSP_ID, one per region)
+   provider instead (`tee.peer.csp_ids`, the VLEK's CSP_ID, one per region;
+   `acpctl provision` writes it on both sides from 0.16.0 on, and a deployment
+   made before has it only where somebody wrote it in:
+   [upgrading](docs/operator/08_upgrading.md))
    and the record carries REPORT_ID per boot. The firmware's derived key —
    the sealer on SEV-SNP — gave the same bytes on three EC2 hosts in two
    zones and across a reboot and two stop/starts (the first capture,
@@ -662,8 +680,8 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
    has GCP and Azure for that; the claim for EC2 (C58) is a deployment
    attested under AMD's root through the provider's key, gated EXACT, the
    audit log verified — once, in one region, on one instance type, from
-   the tree's binaries, without a reset; the one-button deployment on EC2
-   comes with the release that carries the family.
+   the tree's binaries, without a reset; the one-button deployment on EC2,
+   with a stop and a start, is C59.
 
 20. **The console (ADR 0039) is one person's hands, on what a deployment already
    does.** One holder of the stop and of the right to order a move: no second

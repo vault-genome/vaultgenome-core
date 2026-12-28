@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -123,6 +124,27 @@ func TestChainCopy_GivesWhatAuthenticatesItself(t *testing.T) {
 	if _, err := (HTTPCarrier{}).ChainFile(context.Background(), from, "sentinel-00000000deadbeef", sentinel.RecordName(0)); err == nil || !strings.Contains(err.Error(), "HTTP 404") {
 		t.Fatalf("a record of a chain the copy keeps none of, over HTTP: %v", err)
 	}
+	// One that is there and does not read is this machine's fault, and where
+	// it is on this machine is nobody else's to know.
+	beat := filepath.Join(copies.dir, sid, sentinel.HeartbeatFile)
+	must(t, os.Rename(beat, beat+".aside"))
+	must(t, os.Mkdir(beat, 0o700))
+	told := make(chan string, 1)
+	copies.Unserved = func(what string, err error) { told <- what + ", " + err.Error() }
+	_, err = HTTPCarrier{}.ChainFile(context.Background(), from, sid, sentinel.HeartbeatFile)
+	if err == nil || !strings.HasSuffix(err.Error(), "HTTP 500: "+errUnserved.Error()) {
+		t.Fatalf("a heartbeat that does not read, asked for over HTTP: %v", err)
+	}
+	select {
+	case said := <-told: // before the one who asked
+		if !strings.HasPrefix(said, "a file of its copy of a chain, of the chain of "+sid+": ") || !strings.HasSuffix(said, "is a directory") {
+			t.Fatalf("told of a heartbeat that does not read: %q", said)
+		}
+	default:
+		t.Fatal("nobody was told of a heartbeat that does not read")
+	}
+	must(t, os.Remove(beat))
+	must(t, os.Rename(beat+".aside", beat))
 
 	// A machine that names more chains than are taken is not taken.
 	many := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -138,6 +160,92 @@ func TestChainCopy_GivesWhatAuthenticatesItself(t *testing.T) {
 	defer many.Close()
 	if _, err := (HTTPCarrier{}).Chains(context.Background(), Custodian{SigningKeyID: "custodian-2", Endpoint: many.URL}); err == nil {
 		t.Fatal("a machine that names more chains than are taken was taken")
+	}
+}
+
+// Whoever asks for what no machine is given is told so. What the copy holds, and
+// this machine cannot give, is this machine's fault, whatever it is: its log has
+// it.
+func TestChainCopy_WhoseFaultItIsThatAFileIsNotGiven(t *testing.T) {
+	copies, err := OpenChainCopy(filepath.Join(t.TempDir(), "chains"))
+	must(t, err)
+	const sid = "sentinel-00000000000000b4"
+	must(t, os.Mkdir(filepath.Join(copies.dir, sid), 0o700))
+	var told []string
+	copies.Unserved = func(what string, err error) { told = append(told, what+", "+err.Error()) }
+	asks := func(sentinelID, name string) int {
+		w := httptest.NewRecorder()
+		asked := url.Values{"sentinel": {sentinelID}, "name": {name}}
+		copies.ServeChain(w, httptest.NewRequest(http.MethodGet, ChainPath+"?"+asked.Encode(), nil))
+		return w.Code
+	}
+	for _, q := range []struct {
+		sentinelID, name string
+		code             int
+	}{
+		{sid, sentinel.SharesName(0), http.StatusBadRequest},
+		{"..", sentinel.HeartbeatFile, http.StatusBadRequest},
+		{sid, sentinel.HeartbeatFile, http.StatusNotFound},
+	} {
+		if code := asks(q.sentinelID, q.name); code != q.code || len(told) != 0 {
+			t.Fatalf("%s of %q: %d, and told %q; want %d", q.name, q.sentinelID, code, told, q.code)
+		}
+	}
+	beat := filepath.Join(copies.dir, sid, sentinel.HeartbeatFile)
+	must(t, os.WriteFile(beat, make([]byte, 1<<20), 0o600))
+	if code := asks(sid, sentinel.HeartbeatFile); code != http.StatusOK || len(told) != 0 {
+		t.Fatalf("a file as big as one may be: %d, and told %q", code, told)
+	}
+	must(t, os.WriteFile(beat, make([]byte, 1<<20+1), 0o600))
+	if code := asks(sid, sentinel.HeartbeatFile); code != http.StatusInternalServerError {
+		t.Fatalf("a file that is too big to be given: %d", code)
+	}
+	if want := "a file of its copy of a chain, of the chain of " + sid + ": failover: heartbeat.json of the chain of " + sid + " is over 1048576 bytes"; len(told) != 1 || told[0] != want {
+		t.Fatalf("told %q; want %q", told, want)
+	}
+}
+
+// What a machine cannot give of its copies, for a reason of its own, it tells
+// whoever keeps its log, with where that is.
+func TestChainCopy_TellsWhatItCannotGive(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "chains")
+	copies, err := OpenChainCopy(dir)
+	must(t, err)
+	const sid = "sentinel-00000000000000b4"
+	must(t, os.Mkdir(filepath.Join(dir, sid), 0o700))
+	asks := func() (int, string) {
+		w := httptest.NewRecorder()
+		copies.ServeChains(w, httptest.NewRequest(http.MethodGet, ChainsPath, nil))
+		return w.Code, w.Body.String()
+	}
+	if code, said := asks(); code != http.StatusOK || !strings.Contains(said, sid) {
+		t.Fatalf("the chains given: %d %s", code, said)
+	}
+	must(t, os.Rename(dir, dir+".aside"))
+	if code, said := asks(); code != http.StatusInternalServerError {
+		t.Fatalf("a copy that is gone, and nobody to tell: %d %s", code, said)
+	}
+	var told []string
+	copies.Unserved = func(what string, err error) { told = append(told, what+": "+err.Error()) }
+	if code, said := asks(); code != http.StatusInternalServerError {
+		t.Fatalf("a copy that is gone: %d %s", code, said)
+	}
+	if len(told) != 1 || !strings.HasPrefix(told[0], "which chains it keeps a copy of: ") || !strings.Contains(told[0], dir) {
+		t.Fatalf("told of a copy that is gone: %q", told)
+	}
+	must(t, os.Rename(dir+".aside", dir))
+	if code, said := asks(); code != http.StatusOK || len(told) != 1 {
+		t.Fatalf("a copy that is there again: %d %s, told %q", code, said, told)
+	}
+
+	notRoot(t)
+	must(t, os.Chmod(filepath.Join(dir, sid), 0))
+	defer func() { _ = os.Chmod(filepath.Join(dir, sid), 0o700) }()
+	if code, said := asks(); code != http.StatusInternalServerError {
+		t.Fatalf("a chain that does not read: %d %s", code, said)
+	}
+	if len(told) != 2 || !strings.HasPrefix(told[1], "which chains it keeps a copy of: ") || !strings.Contains(told[1], filepath.Join(dir, sid)) {
+		t.Fatalf("told of a chain that does not read: %q", told)
 	}
 }
 

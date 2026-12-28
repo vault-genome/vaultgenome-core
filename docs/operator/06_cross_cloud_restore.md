@@ -212,10 +212,15 @@ Exposure rules are enforced at startup; a config that breaks one does not start:
   all be put in place, a required gate cannot be run, the receipt cannot be
   signed — leaves nothing of its key there, and a tree whose restore the
   daemon did not live to end is removed when the daemon starts (one that
-  cannot remove it does not start). Copy
+  cannot remove it, or list the directory, does not start). Copy
   bundles in under another name and rename them to `*.genome`, so a
   half-written bundle is never picked up. A key that arrives before its bundle
-  waits for it (`rescan_seconds`, default 5). Where nobody else can write into
+  waits for it (`rescan_seconds`, default 5). A bundle that the daemon cannot
+  read, or the directory, is named in its log with the reason, and looked at
+  again at the same pace: once that is put right it needs no restart. The
+  daemon looks when it starts, and once a minute while no key waits, so that
+  this is known before a failover. Where
+  nobody else can write into
   `bundle_dir` — inside a Nitro enclave, which has no disk of its own — the
   source posts the sealed bundle to `POST /v1/genome/bundles` over the same
   authenticated API (ADR 0036): at most `max_bundle_bytes` (default 1 GiB),
@@ -627,12 +632,27 @@ Copy the signed `stop.json` to `list_path` on the release host. Every
   attestation_denied` and the list's serial and reason, and the refusal is in the
   audit log as `KEY_RELEASE_DENIED`;
 - a list that is missing, edited, or signed by another key stops every release;
-- a list older than the newest serial any recorded decision was made under is
-  refused (`rollback refused`) — lifting a stop takes a newer list;
+- a list older than the newest one that the run's audit log names is refused
+  (`rollback refused`), and so is another list of the same serial, of which the log
+  has the digest that `acpctl stop verify` prints (a log written before 0.16.0 has
+  the serial alone, until the next decision) — lifting a stop takes a newer list;
+- a list that another key signed under the same key ID is refused too: the log has
+  the key's SHA-256 (`this is not the key that signs the lists under "operator-1" by
+  this host's record`). A new key takes a new key ID ([below](#rotating-what-you-trust));
+- hosts that have one key ID go by one sequence of lists, and each takes a list
+  that was signed for another. A host that has to be stopped by itself gets a key
+  ID of its own. (A server with a console has one:
+  [10](10_console.md#when-something-is-wrong). A `crosscloud-restore` that is run
+  with that server's own configuration, `operator_stop` and
+  `crosscloud.operator_stop` naming one `kid` and one `list_path`, takes the lists
+  that its console signed.)
 - the report names the list in force as `operator_stop_serial`.
 
 Keep the operator seed off the release host: anyone holding it decides what the
-fleet may do.
+fleet may do. `public_key_path` says whose lists count until the audit log names
+one; from then on the log does, for the key ID in the configuration. Let nobody but
+the host's administrator write to the configuration, which names that ID and the
+log itself.
 
 ## Rotating what you trust
 
@@ -648,6 +668,15 @@ fleet may do.
 - **Authority key:** rotate the seed, run `sagvd identity`, re-pin
   `authority.pem` at every destination and restart `acp-bootstrap`; handshakes
   and tokens signed by the old key are then refused.
+- **The operator's key:** a new key takes a new key ID, for the audit log holds the
+  old one to the key it had. Put the new public key at `public_key_path`, give `kid`
+  a name that the host has not had, and put a list at `list_path` that is signed
+  under both and numbered above the last one. Until it is there nothing is
+  released. `sagvd failover` holds its policy to the same key: sign the next policy
+  under both as well. For a server with a console see
+  [10](10_console.md#handing-the-stop-on). Custodians keep the key they began with:
+  each has the policies before its own beside the model's copies, and reads them
+  under the key that is configured.
 - **Bearer token:** replace the file at the destination (restart
   `acp-bootstrap`) and the value at the source together; it is defence in depth
   on top of the signatures.

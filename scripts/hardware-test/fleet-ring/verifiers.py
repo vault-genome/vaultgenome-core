@@ -36,6 +36,8 @@ for a in json.load(open(anchors))["anchors"]:
         for key in ("csp_ids", "pcr_digests", "gce_project_ids"):
             if a.get(key):
                 v[key] = a[key]
+        if a.get("accept_without"):  # the bulletins the family's chips are accepted without
+            v["sev_snp"] = {"accept_without": a["accept_without"]}
     verifiers.append(v)
     if a.get("servers"):
         allowed[a["provider"]] = a["servers"]

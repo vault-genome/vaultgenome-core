@@ -9,9 +9,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -224,6 +226,370 @@ func eventually(t *testing.T, what string, ok func() bool) {
 	}
 }
 
+// A model that a move brings is put together beside the model's directory, and
+// takes its place by a rename. A server whose directory takes none that way does
+// not start, on whichever server the ring begins; and one that starts leaves the
+// directory as it was, and nothing beside it.
+func TestHand_AModelsDirectoryThatTakesNoMoveStopsTheStart(t *testing.T) {
+	started := func(t *testing.T, edit func(c *Config)) (Config, error) {
+		t.Helper()
+		c, _, _ := withHand(t, &shown{primary: 2}, 2)
+		edit(&c)
+		s, err := New(c)
+		if err == nil {
+			s.Close()
+		}
+		for _, name := range []string{".ring-next", ".ring-try"} {
+			if _, left := os.Lstat(c.Hand.ModelDir + name); !errors.Is(left, fs.ErrNotExist) && !errors.Is(left, fs.ErrPermission) {
+				t.Fatalf("what the start left beside the model's directory: %s, %v", name, left)
+			}
+		}
+		return c, err
+	}
+	refused := func(t *testing.T, want string, edit func(c *Config)) {
+		t.Helper()
+		if _, err := started(t, edit); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("the start: %v; want %q", err, want)
+		}
+	}
+	const byARename = ": a model that a move brings takes its place by a rename. Name "
+	for name, end := range map[string]string{"a link": "", "a link, with a slash at its end": "/"} {
+		t.Run(name, func(t *testing.T) {
+			refused(t, "model is a link, or no directory"+byARename+"the directory itself", func(c *Config) {
+				disk := filepath.Join(t.TempDir(), "disk")
+				must(t, os.Rename(c.Hand.ModelDir, disk))
+				must(t, os.Symlink(disk, c.Hand.ModelDir))
+				c.Hand.ModelDir += end
+			})
+		})
+	}
+	t.Run("a directory, with a slash at its end", func(t *testing.T) {
+		c, _, _ := withHand(t, &shown{turn: 1, primary: 1}, 1)
+		dir := c.Hand.ModelDir
+		c.Hand.ModelDir += "/"
+		genomeOfTurn(t, c, 1, "genome-key-1", "the genome of turn 1", time.Now().Add(time.Hour))
+		s, err := New(c)
+		must(t, err)
+		defer s.Close()
+		must(t, s.tend())
+		if gone, err := c.Hand.clearAside(); err != nil || !slices.Equal(gone, []string{dir + ".ring-was"}) {
+			t.Fatalf("removed: %v, %v", gone, err)
+		}
+		if raw, err := os.ReadFile(filepath.Join(dir, "adapter.bin")); err != nil || string(raw) != "the genome of turn 1" {
+			t.Fatalf("the model that a move brought: %q, %v", raw, err)
+		}
+		if beside, err := os.ReadDir(filepath.Dir(dir)); err != nil || len(beside) != 1 {
+			t.Fatalf("beside the model: %v, %v", beside, err)
+		}
+	})
+	t.Run("a file", func(t *testing.T) {
+		refused(t, "model is a link, or no directory"+byARename, func(c *Config) {
+			must(t, os.RemoveAll(c.Hand.ModelDir))
+			must(t, os.WriteFile(c.Hand.ModelDir, nil, 0o600))
+		})
+	})
+	provisioned := func(t *testing.T, c Config) {
+		t.Helper()
+		if raw, err := os.ReadFile(filepath.Join(c.Hand.ModelDir, "adapter.bin")); err != nil || string(raw) != "as provisioned" {
+			t.Fatalf("the model as provisioned: %q, %v", raw, err)
+		}
+	}
+	// asked has the system answer a rename as given, and holds what it is asked for:
+	// one that cannot be done, for something is in the directory it would replace.
+	asked := func(t *testing.T, answer func(from, to string) error) {
+		t.Helper()
+		system := renames
+		t.Cleanup(func() { renames = system })
+		renames = func(from, to string) error {
+			if in, err := os.ReadDir(to); err == nil && len(in) == 0 {
+				t.Errorf("%s is empty, and %s would take its place", to, from)
+			}
+			return answer(from, to)
+		}
+	}
+	for name, is := range map[string]syscall.Errno{"a mount": syscall.EBUSY, "a directory of a container's image": syscall.EXDEV, "another user's, where only its owner may move it": syscall.EPERM} {
+		t.Run(name, func(t *testing.T) {
+			refused(t, "model cannot be renamed ("+is.Error()+")"+byARename+"a directory of this daemon's own user below a mount, and not the mount itself", func(c *Config) {
+				// What a daemon stopped in the middle left goes all the same.
+				must(t, os.MkdirAll(filepath.Join(c.Hand.ModelDir+".ring-next", "half of a model"), 0o700))
+				asked(t, func(from, to string) error {
+					if from != c.Hand.ModelDir || to != from+".ring-try" {
+						t.Errorf("asked to rename %s to %s", from, to)
+					}
+					return is
+				})
+				t.Cleanup(func() { provisioned(t, *c) })
+			})
+		})
+	}
+	t.Run("a file system that puts it in the place of one that is not empty", func(t *testing.T) {
+		system := renames
+		asked(t, func(from, to string) error { return errors.Join(os.RemoveAll(to), system(from, to)) })
+		c, err := started(t, func(*Config) {})
+		must(t, err)
+		provisioned(t, c)
+	})
+	t.Run("one that does so, and does not put it back", func(t *testing.T) {
+		system := renames
+		asked(t, func(from, to string) error {
+			if strings.HasSuffix(from, ".ring-try") {
+				return syscall.EIO
+			}
+			return errors.Join(os.RemoveAll(to), system(from, to))
+		})
+		c, _, _ := withHand(t, &shown{primary: 2}, 2)
+		tried := c.Hand.ModelDir + ".ring-try"
+		if _, err := New(c); !errors.Is(err, syscall.EIO) || !strings.Contains(err.Error(), "cannot be renamed (it is at "+tried+" now, and does not go back: "+syscall.EIO.Error()+")") {
+			t.Fatalf("the start: %v", err)
+		}
+		// However often it is started, the model stays where that start left it, and it
+		// says where; once it is put back all goes on.
+		renames = system
+		for range 2 {
+			if raw, err := os.ReadFile(filepath.Join(tried, "adapter.bin")); err != nil || string(raw) != "as provisioned" {
+				t.Fatalf("the model as provisioned went with what was tried: %q, %v", raw, err)
+			}
+			if _, err := New(c); err == nil || !strings.HasPrefix(err.Error(), "fleet: "+tried+" is not empty.") || !strings.Contains(err.Error(), "put it back as "+c.Hand.ModelDir+";") {
+				t.Fatalf("the start: %v", err)
+			}
+		}
+		must(t, os.Rename(tried, c.Hand.ModelDir))
+		s, err := New(c)
+		must(t, err)
+		s.Close()
+		provisioned(t, c)
+	})
+	t.Run("what a trial that was cut short left goes", func(t *testing.T) {
+		c, err := started(t, func(c *Config) { must(t, os.MkdirAll(filepath.Join(c.Hand.ModelDir+".ring-try", ".ring-try"), 0o700)) })
+		must(t, err)
+		provisioned(t, c)
+	})
+	t.Run("nothing can be written beside it", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root writes directories whatever their mode")
+		}
+		refused(t, "is put together beside the model's directory: mkdir ", func(c *Config) {
+			beside := filepath.Dir(c.Hand.ModelDir)
+			must(t, os.Chmod(beside, 0o500))
+			t.Cleanup(func() { _ = os.Chmod(beside, 0o700) })
+		})
+	})
+	t.Run("it cannot be looked at", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root reads directories whatever their mode")
+		}
+		refused(t, "fleet: the model's directory: lstat ", func(c *Config) {
+			beside := filepath.Dir(c.Hand.ModelDir)
+			must(t, os.Chmod(beside, 0))
+			t.Cleanup(func() { _ = os.Chmod(beside, 0o700) })
+		})
+	})
+	t.Run("a copy left beside it that cannot be removed", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root removes what is in a directory whatever its mode")
+		}
+		c, _, _ := withHand(t, &shown{primary: 2}, 2)
+		half := filepath.Join(c.Hand.ModelDir+".ring-next", "adapter")
+		must(t, os.MkdirAll(half, 0o700))
+		must(t, os.WriteFile(filepath.Join(half, "adapter.bin"), nil, 0o600))
+		must(t, os.Chmod(half, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(half, 0o700) })
+		if _, err := New(c); !errors.Is(err, fs.ErrPermission) || !strings.Contains(err.Error(), "is put together beside the model's directory: unlinkat ") {
+			t.Fatalf("the start: %v", err)
+		}
+	})
+	t.Run("what was tried on cannot be removed", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root removes what is in a directory whatever its mode")
+		}
+		c, _, _ := withHand(t, &shown{primary: 2}, 2)
+		tried := c.Hand.ModelDir + ".ring-try"
+		must(t, os.MkdirAll(filepath.Join(tried, ".ring-try"), 0o700))
+		must(t, os.Chmod(tried, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(tried, 0o700) })
+		if _, err := New(c); !errors.Is(err, fs.ErrPermission) || !strings.Contains(err.Error(), "is put together beside the model's directory: remove "+tried) {
+			t.Fatalf("the start: %v", err)
+		}
+		provisioned(t, c)
+	})
+	t.Run("none yet, and a copy left beside it", func(t *testing.T) {
+		c, err := started(t, func(c *Config) {
+			c.Hand.ModelDir = filepath.Join(filepath.Dir(c.Hand.ModelDir), "models", "model")
+			must(t, os.MkdirAll(filepath.Join(c.Hand.ModelDir+".ring-next", "adapter"), 0o700))
+		})
+		must(t, err)
+		if _, err := os.Lstat(c.Hand.ModelDir); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("the model's directory that was not there: %v", err)
+		}
+	})
+	t.Run("nor the one above it", func(t *testing.T) {
+		c, err := started(t, func(c *Config) { c.Hand.ModelDir = filepath.Join(filepath.Dir(c.Hand.ModelDir), "models", "model") })
+		must(t, err)
+		if above, err := os.Stat(filepath.Dir(c.Hand.ModelDir)); err != nil || above.Mode() != fs.ModeDir|0o700 {
+			t.Fatalf("the directory above the model's: %v, %v", above, err)
+		}
+		if _, err := os.Lstat(c.Hand.ModelDir); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("the model's directory that was not there: %v", err)
+		}
+	})
+	t.Run("as provisioned", func(t *testing.T) {
+		c, err := started(t, func(*Config) {})
+		must(t, err)
+		provisioned(t, c)
+	})
+}
+
+// A model that is not this user's to remove, for another user laid it there or
+// something in it, stands in the way of no move: it stays beside the model's
+// directory, that is told, and it goes once it can. What a move brought goes with
+// the next, and what has another name than such a model is nobody's to remove.
+func TestHand_AModelThatCannotBeRemovedStopsNoMove(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root removes what is in a directory whatever its mode")
+	}
+	for name, in := range map[string]string{"its directory is another's": ".", "a directory in it is another's": "checkpoints"} {
+		t.Run(name, func(t *testing.T) {
+			view := &shown{turn: 0, primary: 1}
+			c, made, _ := withHand(t, view, 1)
+			model := c.Hand.ModelDir
+			must(t, os.MkdirAll(filepath.Join(model, in), 0o700))
+			must(t, os.WriteFile(filepath.Join(model, in, "one.bin"), nil, 0o600))
+			others := []string{model + ".ring-was-", model + ".ring-was-02", model + ".ring-was-2x", model + ".ring-wasted", filepath.Join(filepath.Dir(model), ".ring-was"), filepath.Join(filepath.Dir(model), "a-"+filepath.Base(model)+".ring-was"),
+				model + ".was", model + ".was-2", model + ".next", model + ".ring-try-2"}
+			for _, other := range others {
+				must(t, os.Mkdir(other, 0o700))
+			}
+			brought := func(s *Server, turn uint64, made *sentinels) {
+				t.Helper()
+				gave := "the genome of turn " + strconv.FormatUint(turn, 10)
+				genomeOfTurn(t, c, turn, "genome-key-"+strconv.FormatUint(turn, 10), gave, time.Now().Add(time.Hour))
+				view.set(turn, 1)
+				must(t, s.Look())
+				before := len(made.all())
+				must(t, s.tend())
+				if raw, err := os.ReadFile(filepath.Join(model, "adapter.bin")); err != nil || string(raw) != gave || len(made.all()) != before+1 {
+					t.Fatalf("the move of turn %d: the model is %q, %v, and %d sentinels were made", turn, raw, err, len(made.all())-before)
+				}
+			}
+			beside := func(want ...string) {
+				t.Helper()
+				for _, other := range others {
+					want = append(want, filepath.Base(other))
+				}
+				slices.Sort(want)
+				var is []string
+				entries, err := os.ReadDir(filepath.Dir(model))
+				must(t, err)
+				for _, e := range entries {
+					is = append(is, e.Name())
+				}
+				if !slices.Equal(is, want) {
+					t.Fatalf("beside the model stand %v; want %v", is, want)
+				}
+			}
+
+			s, err := New(c)
+			must(t, err)
+			defer s.Close()
+			must(t, os.Chmod(filepath.Join(model, in), 0o500))
+			t.Cleanup(func() {
+				for _, at := range []string{model, model + ".ring-was"} {
+					_ = os.Chmod(filepath.Join(at, in), 0o700)
+				}
+			})
+			brought(s, 0, made)
+			beside("model", "model.ring-was")
+			for range 2 {
+				if gone, err := s.cfg.Hand.clearAside(); !errors.Is(err, fs.ErrPermission) || !strings.Contains(err.Error(), filepath.Join(model+".ring-was", in, "")) || len(gone) != 0 {
+					t.Fatalf("a model that cannot be removed: %v, %v", gone, err)
+				}
+			}
+			brought(s, 2, made)
+			beside("model", "model.ring-was", "model.ring-was-2")
+			brought(s, 4, made)
+			beside("model", "model.ring-was", "model.ring-was-2", "model.ring-was-3")
+			if gone, err := s.cfg.Hand.clearAside(); !errors.Is(err, fs.ErrPermission) || !slices.Equal(gone, []string{model + ".ring-was-2", model + ".ring-was-3"}) {
+				t.Fatalf("a model that cannot be removed: %v, %v", gone, err)
+			}
+			beside("model", "model.ring-was") // what the moves brought is this user's
+
+			again, made2 := restart(t, c)
+			defer again.Close()
+			brought(again, 6, made2)
+			must(t, os.Chmod(filepath.Join(model+".ring-was", in), 0o700))
+			_, err = again.cfg.Hand.clearAside()
+			must(t, err)
+			beside("model")
+		})
+	}
+}
+
+// Whether a name beside the model's directory is free, and what stands there, is
+// not taken for granted where it cannot be looked at.
+func TestHand_WhatStandsBesideTheModelThatCannotBeLookedAt(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads directories whatever their mode")
+	}
+	h := &Hand{ModelDir: filepath.Join(t.TempDir(), "models", "model")}
+	above := filepath.Dir(h.ModelDir)
+	must(t, os.Mkdir(above, 0o700))
+	if name, err := h.aside(); err != nil || name != h.ModelDir+".ring-was" {
+		t.Fatalf("a name that is free: %q, %v", name, err)
+	}
+	must(t, os.Chmod(above, 0))
+	t.Cleanup(func() { _ = os.Chmod(above, 0o700) })
+	if name, err := h.aside(); name != "" || !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("a name that is free: %q, %v", name, err)
+	}
+	if gone, err := h.clearAside(); !errors.Is(err, fs.ErrPermission) || len(gone) != 0 {
+		t.Fatalf("what moves put aside: %v, %v", gone, err)
+	}
+}
+
+// What a move brought becomes the model only in the model's place. Where the way
+// there is not free the reason is told, the hand is not made, and the model that was
+// there stays. (A name has 255 bytes: here ".ring-next" goes behind the model's of
+// 245, and ".ring-was-2" does not.)
+func TestHand_AModelThatDoesNotGetItsPlace(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root removes what is in a directory whatever its mode")
+	}
+	for name, tc := range map[string]struct {
+		stands string
+		mode   os.FileMode
+		says   error
+		of     string
+	}{
+		"a copy that was cut short cannot be removed": {".ring-next/checkpoints", 0o500, fs.ErrPermission, ".ring-next/checkpoints/one.bin"},
+		"no name is left for the model that is there": {".ring-was/checkpoints", 0o700, syscall.ENAMETOOLONG, ".ring-was-2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, made, _ := withHand(t, &shown{primary: 1}, 1)
+			model := filepath.Join(filepath.Dir(c.Hand.ModelDir), strings.Repeat("m", 245))
+			must(t, os.Rename(c.Hand.ModelDir, model))
+			book := &logBook{}
+			c.Hand.ModelDir, c.Logger = model, slog.New(slog.NewTextHandler(book, nil))
+			genomeOfTurn(t, c, 0, "genome-0123456789ab-g0-0123456789ab", "the genome of turn 0", time.Now().Add(time.Hour))
+			s, err := New(c)
+			must(t, err)
+			defer s.Close()
+			stands := model + tc.stands
+			must(t, os.MkdirAll(stands, 0o700))
+			must(t, os.WriteFile(filepath.Join(stands, "one.bin"), nil, 0o600))
+			must(t, os.Chmod(stands, tc.mode))
+			t.Cleanup(func() { _ = os.Chmod(stands, 0o700) })
+
+			if err := s.tend(); !errors.Is(err, tc.says) || !strings.Contains(err.Error(), model+tc.of+": ") {
+				t.Fatalf("the hand of turn 1: %v", err)
+			}
+			raw, err := os.ReadFile(filepath.Join(model, "adapter.bin"))
+			if err != nil || string(raw) != "as provisioned" || len(made.all()) != 0 || book.count("the genome restored is the model") != 0 {
+				t.Fatalf("the model is %q, %v, and %d sentinels were made; the log: %s", raw, err, len(made.all()), book.b.String())
+			}
+		})
+	}
+}
+
 // A hand is made of a model's directory, an absolute path; the server the
 // ring starts on and its sentinel; a command or two; a grace, the
 // heartbeat timeout and a pace shorter than it. A server with a hand says
@@ -320,12 +686,17 @@ func TestHand_RunsTurnZeroOnTheServerTheRingStartsOn(t *testing.T) {
 	}
 
 	other, made2, _ := withHand(t, &shown{primary: 1}, 1)
+	book := &logBook{}
+	other.Logger = slog.New(slog.NewTextHandler(book, nil))
 	o, err := New(other)
 	must(t, err)
 	defer o.Close()
 	must(t, o.tend())
 	if n := len(made2.all()); n != 0 {
 		t.Fatalf("a server the ring does not start on, with no restore, made %d sentinels", n)
+	}
+	if n := book.count("its hand does not start"); n != 0 {
+		t.Fatalf("a server in no turn says %d times of one it would run that the ring went on", n)
 	}
 	if role, _, _ := o.Role(); role != sentinel.RoleStandingBy {
 		t.Fatalf("a server in no turn says %q", role)
@@ -470,8 +841,8 @@ func TestHand_GoesOnFromTheLatestRestore(t *testing.T) {
 	one, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
 	must(t, err)
 	sealIn(t, decoy, c.ChainDir(1, 0), one)
-	must(t, os.MkdirAll(c.Hand.ModelDir+".next", 0o700))
-	must(t, os.WriteFile(filepath.Join(c.Hand.ModelDir+".next", "half.bin"), []byte("half a copy"), 0o600))
+	must(t, os.MkdirAll(c.Hand.ModelDir+".ring-next", 0o700))
+	must(t, os.WriteFile(filepath.Join(c.Hand.ModelDir+".ring-next", "half.bin"), []byte("half a copy"), 0o600))
 	must(t, os.MkdirAll(c.ChainDir(2, 1), 0o700))
 
 	s, err := New(c)
@@ -492,7 +863,9 @@ func TestHand_GoesOnFromTheLatestRestore(t *testing.T) {
 	if _, err := os.Stat(tree); err != nil {
 		t.Fatalf("the restored tree is gone: %v", err)
 	}
-	for _, left := range []string{c.Hand.ModelDir + ".next", c.Hand.ModelDir + ".was"} {
+	_, err = c.Hand.clearAside()
+	must(t, err)
+	for _, left := range []string{c.Hand.ModelDir + ".ring-next", c.Hand.ModelDir + ".ring-was"} {
 		if _, err := os.Stat(left); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("%s is left: %v", left, err)
 		}
@@ -535,7 +908,7 @@ func TestHand_GoesOnFromTheLatestRestore(t *testing.T) {
 	if raw, err := os.ReadFile(filepath.Join(c.Hand.ModelDir, "adapter.bin")); err != nil || string(raw) != "trained since" {
 		t.Fatalf("the model was put in place of what was there: %q, %v", raw, err)
 	}
-	if _, err := os.Stat(c.Hand.ModelDir + ".next"); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(c.Hand.ModelDir + ".ring-next"); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("what was copied is left: %v", err)
 	}
 	spoiled.Close()

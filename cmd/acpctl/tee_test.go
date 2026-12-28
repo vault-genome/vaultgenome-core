@@ -63,10 +63,17 @@ func TestTeeFetchAMDChain_WritesTheVerifiedChain(t *testing.T) {
 	require.Contains(t, stdout.String(), "the Genoa VCEK chain")
 	require.Contains(t, stdout.String(), "CN=ARK-Genoa, sha256 4c6598d19c18719c5dfd4a7d335f674e5bfe1d8f800cea2cf270c10d103db2f1")
 
-	// An existing file is kept unless --force.
-	code = teeCmd([]string{"fetch-amd-chain", "--product", "milan", "--out", out, "--kds-url", srv.URL}, &stdout, &stderr)
-	require.Equal(t, 2, code)
-	require.Contains(t, stderr.String(), "exists; pass --force")
+	// An existing file is kept unless --force, and so is a link that leads
+	// nowhere: what it leads to may be on a disk that is not mounted yet.
+	link := filepath.Join(t.TempDir(), "chain.pem")
+	require.NoError(t, os.Symlink("not mounted", link))
+	for _, there := range []string{out, link} {
+		stderr.Reset()
+		code = teeCmd([]string{"fetch-amd-chain", "--product", "milan", "--out", there, "--kds-url", srv.URL}, &stdout, &stderr)
+		require.Equal(t, 2, code)
+		require.Contains(t, stderr.String(), there+" exists; pass --force")
+	}
+	require.NoFileExists(t, filepath.Join(filepath.Dir(link), "not mounted"))
 	stderr.Reset()
 	code = teeCmd([]string{"fetch-amd-chain", "--product", "milan", "--out", out, "--kds-url", srv.URL, "--force"}, &stdout, &stderr)
 	require.Equal(t, 0, code, stderr.String())

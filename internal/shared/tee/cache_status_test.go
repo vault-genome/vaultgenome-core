@@ -13,6 +13,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -44,7 +45,7 @@ func selfSignedDER(t *testing.T, cn string, notBefore, notAfter time.Time) ([]by
 }
 
 func TestCacheStatus_ReportsEveryKindWithItsValidity(t *testing.T) {
-	now := time.Date(2026, 10, 15, 21, 0, 0, 0, time.UTC)
+	now, tcbInfoEnds := captureTime, time.Date(2026, 10, 16, 3, 0, 2, 0, time.UTC) // the captured documents are good at that time
 	root := t.TempDir()
 	dirs := CacheDirs{VCEK: filepath.Join(root, "vcek"), PCS: filepath.Join(root, "pcs"), NRAS: filepath.Join(root, "nras"), RIM: filepath.Join(root, "rim")}
 	for _, d := range []string{dirs.VCEK, dirs.PCS, dirs.NRAS, dirs.RIM} {
@@ -69,13 +70,13 @@ func TestCacheStatus_ReportsEveryKindWithItsValidity(t *testing.T) {
 	write(dirs.VCEK, "junk.der", []byte("not a certificate"))
 
 	// A current TCB info with its issuer chain, and a QE identity whose chain file is missing.
-	write(dirs.PCS, "tdx-tcb-00806f050000.json", []byte(`{"tcbInfo":{"id":"TDX","version":3,"fmspc":"00806F050000","issueDate":"2026-10-01T00:00:00Z","nextUpdate":"2026-10-31T00:00:00Z"},"signature":"00"}`))
-	write(dirs.PCS, "tdx-tcb-00806f050000.issuer-chain.pem", []byte("-----BEGIN CERTIFICATE-----\n-----END CERTIFICATE-----\n"))
-	write(dirs.PCS, "tdx-qe-identity.json", []byte(`{"enclaveIdentity":{"id":"TD_QE","version":2,"issueDate":"2026-10-01T00:00:00Z","nextUpdate":"2026-11-01T00:00:00Z"},"signature":"00"}`))
+	write(dirs.PCS, "tdx-tcb-00806f050000.json", tdxEvidence(t, "tcb-info.json"))
+	write(dirs.PCS, "tdx-tcb-00806f050000.issuer-chain.pem", tdxEvidence(t, "tcb-info.json.issuer-chain.pem"))
+	write(dirs.PCS, "tdx-qe-identity.json", tdxEvidence(t, "qe-identity.json"))
 
 	// The NRAS key set, a RIM manifest and an OCSP answer good for a day.
 	write(dirs.NRAS, "nras-jwks.json", []byte(`{"keys":[{"kty":"RSA","kid":"a"},{"kty":"RSA","kid":"b"}]}`))
-	write(dirs.RIM, "NV_GPU_DRIVER_GH100_595.71.05.json", []byte(`{"rim":"x"}`))
+	write(dirs.RIM, "NV_GPU_DRIVER_GH100_595.71.05.json", rimResponse(t, capturedDriverRIM))
 	_, issuer, issuerKey := selfSignedDER(t, "NVIDIA test issuer", now.Add(-time.Hour), now.Add(24*time.Hour))
 	// SHA-256 for the issuer hashes: the library's default is SHA-1, which
 	// the cryptographic module refuses under fips140=only (ADR 0030).
@@ -119,10 +120,10 @@ func TestCacheStatus_ReportsEveryKindWithItsValidity(t *testing.T) {
 	check("tdx-tcb-00806f050000.json", CacheKindPCS, true, "tcbInfo TDX fmspc=00806f050000", "")
 	check("tdx-qe-identity.json", CacheKindPCS, false, "enclaveIdentity TD_QE", "issuer chain file missing")
 	check("nras-jwks.json", CacheKindNRASJWKS, true, "NRAS key set", "2 keys")
-	check("NV_GPU_DRIVER_GH100_595.71.05.json", CacheKindRIM, true, "NV_GPU_DRIVER_GH100_595.71.05", "does not expire")
+	check("NV_GPU_DRIVER_GH100_595.71.05.json", CacheKindRIM, true, "NV_GPU_DRIVER_GH100_595.71.05", "of version 595.71.05")
 	check("ocsp-0123.der", CacheKindOCSP, true, "serial 1234", "status good")
 
-	if e := byFile["tdx-tcb-00806f050000.json"]; !e.NotAfter.Equal(time.Date(2026, 10, 31, 0, 0, 0, 0, time.UTC)) {
+	if e := byFile["tdx-tcb-00806f050000.json"]; !e.NotAfter.Equal(tcbInfoEnds) {
 		t.Fatalf("TCB info nextUpdate: %v", e.NotAfter)
 	}
 	earliest, ok := EarliestExpiry(entries)
@@ -149,10 +150,38 @@ func TestCacheStatus_ReportsEveryKindWithItsValidity(t *testing.T) {
 			t.Fatal("TCB info not current a day later, before its nextUpdate")
 		}
 	}
-	for _, e := range CacheStatus(dirs, time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC)) {
-		if e.File == "tdx-tcb-00806f050000.json" && e.Current {
-			t.Fatal("TCB info current past its nextUpdate")
+	for _, e := range CacheStatus(dirs, tcbInfoEnds) {
+		if e.File == "tdx-tcb-00806f050000.json" && (e.Current || e.Note != "past nextUpdate: the verifier fetches it again") {
+			t.Fatalf("TCB info past its nextUpdate: %+v", e)
 		}
+	}
+}
+
+// A cache that is there and cannot be read is not told as an empty one, which
+// somebody would go and fill.
+func TestCacheStatus_ADirectoryThatCannotBeRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads files whatever their mode")
+	}
+	dir := t.TempDir()
+	at := func(kind string) string {
+		d := filepath.Join(dir, kind)
+		if err := os.Mkdir(d, 0); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+	entries := CacheStatus(CacheDirs{VCEK: at(CacheKindVCEK), PCS: at(CacheKindPCS), NRAS: at(CacheKindNRASJWKS), RIM: at(CacheKindRIM)}, time.Now())
+	var kinds []string
+	for _, e := range entries {
+		kinds = append(kinds, e.Kind)
+		want := filepath.Join(dir, e.Kind)
+		if e.Path() != want || e.Current || e.Note != "unreadable: open "+want+": permission denied" {
+			t.Errorf("%+v", e)
+		}
+	}
+	if want := []string{CacheKindNRASJWKS, CacheKindPCS, CacheKindRIM, CacheKindVCEK}; !slices.Equal(kinds, want) {
+		t.Fatalf("reported %v, want %v", kinds, want)
 	}
 }
 

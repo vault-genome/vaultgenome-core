@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -281,13 +282,19 @@ func TestKeeper_SharesItCannotTake(t *testing.T) {
 	must(t, os.WriteFile(q.canary, []byte("touched"), 0o600))
 	<-results
 	c2 := q.custodians[1]
+	var said strings.Builder
 	fresh := func() *Keeper {
 		t.Helper()
 		c2.audit = &memAudit{}
 		c2.outbox = t.TempDir()
 		copyOutbox(t, q.outbox, c2.outbox)
 		must(t, os.Remove(filepath.Join(c2.outbox, sentinel.CompromiseFile)))
-		return q.keeper(2, clock)
+		said.Reset()
+		cfg := q.keeperConfig(2, clock)
+		cfg.Log = slog.New(slog.NewTextHandler(&said, nil))
+		k, err := NewKeeper(cfg)
+		must(t, err)
+		return k
 	}
 	fault := func(k *Keeper) string {
 		t.Helper()
@@ -329,8 +336,8 @@ func TestKeeper_SharesItCannotTake(t *testing.T) {
 	// In its copy only, the file is another than the one the record names:
 	// nothing is found against the dealing, and nothing is held.
 	must(t, k.Tend(context.Background()))
-	if w := wordOf(t, k.Word()); len(w.Held) != 0 || len(w.Faults) != 0 || kindsOf(c2)[audit_event.KindCustodyFault] != 0 || !strings.Contains(k.unsure[gen0.KeyID], "not the shares file its seal record names") {
-		t.Fatalf("a shares file its record does not name: word %+v, log %v, said %q", w, kindsOf(c2), k.unsure[gen0.KeyID])
+	if w := wordOf(t, k.Word()); len(w.Held) != 0 || len(w.Faults) != 0 || kindsOf(c2)[audit_event.KindCustodyFault] != 0 || !strings.Contains(said.String(), "not the shares file its seal record names") {
+		t.Fatalf("a shares file its record does not name: word %+v, log %v, said %q", w, kindsOf(c2), said.String())
 	}
 	// Named by the sentinel's record, it is the sentinel's dealing, and at
 	// fault.
@@ -391,8 +398,8 @@ func TestKeeper_SharesItCannotTake(t *testing.T) {
 	must(t, err)
 	must(t, os.WriteFile(keyFile, []byte("not a key"), 0o600))
 	must(t, k.Tend(context.Background()))
-	if w := wordOf(t, k.Word()); len(w.Held) != 0 || len(w.Faults) != 0 || kindsOf(c2)[audit_event.KindCustodyFault] != 0 || !strings.Contains(k.unsure[gen0.KeyID], "sharekeys: key 0") {
-		t.Fatalf("a key of its own that does not read: word %+v, log %v, said %q", w, kindsOf(c2), k.unsure[gen0.KeyID])
+	if w := wordOf(t, k.Word()); len(w.Held) != 0 || len(w.Faults) != 0 || kindsOf(c2)[audit_event.KindCustodyFault] != 0 || !strings.Contains(said.String(), "sharekeys: key 0") {
+		t.Fatalf("a key of its own that does not read: word %+v, log %v, said %q", w, kindsOf(c2), said.String())
 	}
 	must(t, os.WriteFile(keyFile, sealed, 0o600))
 	must(t, k.Tend(context.Background()))
@@ -403,6 +410,21 @@ func TestKeeper_SharesItCannotTake(t *testing.T) {
 	// A reason longer than a word may carry is cut to it.
 	if got := bounded(strings.Repeat("r", 1000)); len(got) != sentinel.MaxWordFaultReason {
 		t.Fatalf("a long reason came as %d bytes", len(got))
+	}
+	// It is as long once the word was written and read again, and the same.
+	for reason, want := range map[string]string{
+		strings.Repeat("r", 254) + "éé":           strings.Repeat("r", 254) + "é",
+		strings.Repeat("r", 255) + "é":            strings.Repeat("r", 255),
+		strings.Repeat("r", 250) + "\xff\xfe\xff": strings.Repeat("r", 250) + "\ufffd\ufffd",
+		"no \xff\xfe": "no \ufffd\ufffd",
+	} {
+		var again string
+		raw, err := json.Marshal(bounded(reason))
+		must(t, err)
+		must(t, json.Unmarshal(raw, &again))
+		if got := bounded(reason); got != want || again != want || bounded(again) != want {
+			t.Fatalf("the reason %q is cut to %q, and read again as %q; want %q", reason, got, again, want)
+		}
 	}
 	_ = ks
 }

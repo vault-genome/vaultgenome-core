@@ -4,6 +4,7 @@
 package tee
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -347,6 +348,24 @@ func TestFetchAMDCertChain(t *testing.T) {
 	mux.HandleFunc("/both/vcek/v1/Milan/cert_chain", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write(slices.Concat(amdFixtureChain(t, "Milan"), amdFixtureChain(t, "Genoa")))
 	})
+	// One that has the providers' chains, whatever it is asked for, and one
+	// whose root is not AMD's.
+	mux.HandleFunc("/vlek/v1/Genoa/cert_chain", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(amdFixtureChain(t, "vlek-Genoa"))
+	})
+	mux.HandleFunc("/kind/vcek/v1/Genoa/cert_chain", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(amdFixtureChain(t, "vlek-Genoa"))
+	})
+	foreign, _ := foreignAMDChain(t)
+	mux.HandleFunc("/foreign/vcek/v1/Genoa/cert_chain", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(foreign)
+	})
+	mux.HandleFunc("/trimmed/vcek/v1/Genoa/cert_chain", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(bytes.TrimSpace(amdFixtureChain(t, "Genoa")))
+	})
+	mux.HandleFunc("/trimmed/vcek/v1/Milan/cert_chain", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(amdFixtureChain(t, "Milan"))
+	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 
@@ -365,5 +384,28 @@ func TestFetchAMDCertChain(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "unknown AMD product line")
 	_, _, err = FetchAMDCertChain(srv.URL+"/missing", "milan")
-	require.Error(t, err)
+	require.ErrorContains(t, err, "fetch Milan vcek chain: ")
+
+	chain, info, err := FetchAMDCertChainSigned(srv.URL, "genoa", AMDSignerVLEK)
+	require.NoError(t, err)
+	require.Equal(t, amdFixtureChain(t, "vlek-Genoa"), chain)
+	require.Equal(t, AMDSignerVLEK, info.Signer)
+	_, _, err = FetchAMDCertChain(srv.URL+"/kind", "genoa")
+	require.ErrorContains(t, err, "the server returned a vlek chain (SEV-VLEK-Genoa) for vcek")
+	_, _, err = FetchAMDCertChain(srv.URL+"/foreign", "genoa")
+	require.ErrorContains(t, err, "the Genoa chain served does not verify: ")
+
+	// Several lines are one file, each once, in the order asked for, and each
+	// certificate begins on a line of its own.
+	for _, at := range []string{"", "/trimmed"} {
+		file, infos, err := FetchAMDCertChains(srv.URL+at, "genoa, Genoa,milan", AMDSignerVCEK)
+		require.NoError(t, err)
+		require.Equal(t, string(bytes.TrimSpace(amdFixtureChain(t, "Genoa")))+"\n"+string(amdFixtureChain(t, "Milan")), string(file))
+		require.Len(t, infos, 2)
+		require.Equal(t, []string{"Genoa", "Milan"}, []string{infos[0].Product, infos[1].Product})
+	}
+	file, infos, err := FetchAMDCertChains(srv.URL, "milan,rome", AMDSignerVCEK)
+	require.ErrorContains(t, err, "unknown AMD product line")
+	require.Empty(t, file)
+	require.Empty(t, infos)
 }

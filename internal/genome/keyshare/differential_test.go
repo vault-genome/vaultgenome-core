@@ -26,9 +26,7 @@ import (
 // down (finding A1-9).
 func TestDifferential_SecondReader(t *testing.T) {
 	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 not on PATH")
-	}
+	require.NoError(t, err)
 	root, err := filepath.Abs("../../..")
 	require.NoError(t, err)
 	_, err = os.Stat(filepath.Join(root, "go.mod"))

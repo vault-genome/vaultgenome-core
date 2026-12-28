@@ -21,6 +21,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -800,14 +801,22 @@ func TestAMDChainAndReportSignatureRefusals(t *testing.T) {
 
 	_, err := parseCert([]byte("-----BEGIN JUNK"))
 	require.ErrorContains(t, err, "no PEM block")
-	_, err = parseCert([]byte{1, 2, 3})
-	require.Error(t, err)
+	_, err = parseCert([]byte("-----BEGIN"))
+	require.ErrorContains(t, err, "no PEM block")
+	for _, short := range []string{"", "\x01\x02\x03", "-----BEGI"} {
+		_, err = parseCert(slices.Clip([]byte(short)))
+		require.Error(t, err, short)
+	}
 	_, err = parseAMDChains(certPEM(ark))
 	require.ErrorContains(t, err, `the root "ARK" is there with no intermediate`)
 	_, err = parseAMDChains(certPEM(ark, ark))
 	require.ErrorContains(t, err, `the root "ARK" is there with no intermediate`, "a certificate that is there twice counts once")
 	_, err = parseAMDChains(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("junk")}))
 	require.ErrorContains(t, err, "parse chain cert")
+	chains, err := parseAMDChains(append(pem.EncodeToMemory(&pem.Block{Type: "X509 CRL", Bytes: []byte("a list")}), certPEM(ask, ark)...))
+	require.NoError(t, err, "what is no certificate is passed over")
+	require.Len(t, chains, 1)
+	require.Equal(t, [][]byte{ask, ark}, [][]byte{chains[0].ask.Raw, chains[0].ark.Raw})
 
 	require.ErrorContains(t, realVerifyAMDChain([]byte{1}, certPEM(ask, ark)), "parse VCEK")
 	require.ErrorContains(t, realVerifyAMDChain(vcek, certPEM(ark)), `the root "ARK" is there with no intermediate`)
@@ -869,7 +878,7 @@ func TestAMDKDSClientAgainstALocalServer(t *testing.T) {
 		{"Genoa", 0x19, 0x11, "/vcek/v1/Genoa/" + whole + "?blSPL=1&snpSPL=7&teeSPL=2&ucodeSPL=8"},
 		{"Siena", 0x19, 0xA0, "/vcek/v1/Genoa/" + whole + "?blSPL=1&snpSPL=7&teeSPL=2&ucodeSPL=8"},
 		{"Turin", 0x1A, 0x02, "/vcek/v1/Turin/0001020304050607?blSPL=2&fmcSPL=1&snpSPL=4&teeSPL=3&ucodeSPL=8"},
-		{"Turin Dense", 0x1A, 0x10, "/vcek/v1/Turin/0001020304050607?blSPL=2&fmcSPL=1&snpSPL=4&teeSPL=3&ucodeSPL=8"},
+		{"Turin Dense", 0x1A, 0x11, "/vcek/v1/Turin/0001020304050607?blSPL=2&fmcSPL=1&snpSPL=4&teeSPL=3&ucodeSPL=8"},
 	} {
 		report.Raw = make([]byte, sevReportLen)
 		binary.LittleEndian.PutUint32(report.Raw[0:], 3)
@@ -913,11 +922,11 @@ func TestAMDKDSRetriesWhenThrottled(t *testing.T) {
 	t.Cleanup(always.Close)
 	_, err = httpGet(always.URL)
 	require.ErrorContains(t, err, "HTTP 503")
-	require.Equal(t, kdsAttempts, hits, "a throttled server is asked a bounded number of times")
+	require.Equal(t, 4, hits, "a throttled server is asked a bounded number of times")
 
 	require.Equal(t, 2*time.Second, kdsBackoff(1, ""))
 	require.Equal(t, 16*time.Second, kdsBackoff(4, ""))
-	require.Equal(t, kdsMaxWait, kdsBackoff(1, "3600"))
+	require.Equal(t, 20*time.Second, kdsBackoff(1, "3600"))
 	require.Equal(t, 5*time.Second, kdsBackoff(1, " 5 "))
 	require.Equal(t, 2*time.Second, kdsBackoff(1, "-1"))
 }
@@ -1152,27 +1161,32 @@ func TestTDXHelpers(t *testing.T) {
 	require.ErrorContains(t, err, "no SGX extension")
 
 	var cache pcsCache
-	_, ok := cache.load("x")
+	_, ok := cache.inMemory("x")
 	require.False(t, ok)
 	cache.store("x", pcsDocument{Body: []byte("{}")})
-	d, ok := cache.load("x")
+	d, ok := cache.inMemory("x")
 	require.True(t, ok, "with no directory a document is kept in memory")
 	require.Equal(t, []byte("{}"), d.Body)
+	_, err = cache.onDisk("x")
+	require.ErrorIs(t, err, os.ErrNotExist, "and nowhere else")
+	require.NoFileExists(t, "x.json")
 	dir := t.TempDir()
-	_, ok = (&pcsCache{dir: dir}).load("x")
-	require.False(t, ok)
+	_, err = (&pcsCache{dir: dir}).onDisk("x")
+	require.ErrorIs(t, err, os.ErrNotExist)
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "x.json"), []byte("{}"), 0o600))
-	_, ok = (&pcsCache{dir: dir}).load("x")
-	require.False(t, ok, "a body without its issuer chain is not a document")
+	_, err = (&pcsCache{dir: dir}).onDisk("x")
+	require.ErrorContains(t, err, "its issuer chain: open "+filepath.Join(dir, "x.issuer-chain.pem"), "a body without its issuer chain is not a document")
+	require.NotErrorIs(t, err, os.ErrNotExist)
 	(&pcsCache{dir: dir}).store("y", pcsDocument{Body: []byte("{}"), IssuerChain: []byte("pem")})
-	d, ok = (&pcsCache{dir: dir}).load("y")
-	require.True(t, ok, "the next run finds it on disk")
-	require.Equal(t, []byte("pem"), d.IssuerChain)
+	d, err = (&pcsCache{dir: dir}).onDisk("y")
+	require.NoError(t, err, "the next run finds it on disk")
+	require.Equal(t, pcsDocument{Body: []byte("{}"), IssuerChain: []byte("pem")}, d)
 	file := filepath.Join(t.TempDir(), "file")
 	require.NoError(t, os.WriteFile(file, []byte("x"), 0o600))
 	(&pcsCache{dir: filepath.Join(file, "under")}).store("z", pcsDocument{Body: []byte("{}")})
 
-	require.False(t, documentCurrent([]byte("not json"), time.Now()))
+	require.False(t, datesOf([]byte("not json")).current(time.Now()))
+	require.False(t, datesOf([]byte(`{"issueDate":"2026-01-01T00:00:00Z"}`)).current(time.Now()), "one that names no end")
 }
 
 func TestIntelPCSClientReadsTheIssuerChainHeader(t *testing.T) {
@@ -1186,6 +1200,13 @@ func TestIntelPCSClientReadsTheIssuerChainHeader(t *testing.T) {
 		case "/bad-escape":
 			w.Header().Set("SGX-Enclave-Identity-Issuer-Chain", "%zz")
 			_, _ = w.Write([]byte(`{}`))
+		case "/limited":
+			w.WriteHeader(http.StatusTooManyRequests)
+		case "/failing":
+			w.WriteHeader(http.StatusBadGateway)
+		case "/cut":
+			w.Header().Set("Content-Length", "100")
+			_, _ = w.Write([]byte(`{`))
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -1201,10 +1222,30 @@ func TestIntelPCSClientReadsTheIssuerChainHeader(t *testing.T) {
 	require.ErrorContains(t, err, "issuer chain header")
 	_, err = realPCSGet(srv.URL + "/missing")
 	require.ErrorContains(t, err, "HTTP 404")
-	_, err = realPCSGet("http://127.0.0.1:1/unreachable")
-	require.Error(t, err)
+	require.NotErrorIs(t, err, ErrUnreachable, "it is Intel's word that there is none")
 	_, err = realPCSGet(":bad url")
 	require.Error(t, err)
+	require.NotErrorIs(t, err, ErrUnreachable)
+
+	// What gave no answer is no word on the chip, down to the verifier's
+	// refusal.
+	for _, url := range []string{"http://127.0.0.1:1/unreachable", srv.URL + "/limited", srv.URL + "/failing", srv.URL + "/cut"} {
+		_, err = realPCSGet(url)
+		require.ErrorIs(t, err, ErrUnreachable, url)
+		require.True(t, strings.HasPrefix(err.Error(), ErrUnreachable.Error()+": "), err)
+	}
+	raw := tdxEvidence(t, "q1.quote.bin")
+	quote, err := parseTDXQuote(raw)
+	require.NoError(t, err)
+	empty := func(c *GCPTDXVerifierConfig) { c.PCSCacheDir = t.TempDir() }
+	ask := tdxPCSGet
+	t.Cleanup(func() { tdxPCSGet = ask })
+	for path, unreachable := range map[string]bool{"/failing": true, "/missing": false} {
+		tdxPCSGet = func(string) (pcsDocument, error) { return realPCSGet(srv.URL + path) }
+		_, err = tdxVerifier(t, tdxMeasurement(quote.MRTD, quote.RTMR), empty).Verify(raw, Nonce(tdxCaptureNonce))
+		requireIntegrityErr(t, err, "TCB info")
+		require.Equal(t, unreachable, errors.Is(err, ErrUnreachable), "%s: %v", path, err)
+	}
 }
 
 func TestTDXQuoteParserRefusesEachMalformedLayout(t *testing.T) {

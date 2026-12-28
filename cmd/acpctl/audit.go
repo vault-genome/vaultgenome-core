@@ -68,7 +68,7 @@ func auditQueryCmd(args []string, stdout, stderr io.Writer) int {
 		untilStr  = fs.String("until", "", "Only events at or before this RFC3339 time")
 		reqFlag   = fs.String("request", "", "Filter by request ID — the id POST /v1/jobs returned beside the job id. Empty = all requests.")
 		archive   = fs.String("archive-dir", "", "Directory of the log's closed segments, read before the live file (default: \"archive\" beside --audit; ADR 0027)")
-		limit     = fs.Int("limit", 100, "Maximum number of events to return; <=0 means all")
+		limit     = fs.Int("limit", 100, "Print no more than this many matching events, the oldest first; 0 prints them all")
 		jsonOut   = fs.Bool("json", false, "Emit machine-readable JSON (one event per line)")
 	)
 	fs.Usage = func() {
@@ -106,20 +106,23 @@ func auditQueryCmd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	matched := 0
+	matched, printed := 0, 0
 	for i := range events {
 		evt := &events[i]
 		if !matchesFilters(evt, *kindFlag, *sessFlag, *manFlag, *reqFlag, since, until) {
 			continue
 		}
-		emitEvent(stdout, *jsonOut, evt)
-		matched++
-		if *limit > 0 && matched >= *limit {
-			break
+		if matched++; *limit > 0 && printed == *limit {
+			continue
 		}
+		emitEvent(stdout, *jsonOut, evt)
+		printed++
 	}
 	if !*jsonOut {
 		fmt.Fprintf(stdout, "\nmatched: %d of %d events\n", matched, len(events))
+	}
+	if printed < matched {
+		fmt.Fprintf(stderr, "acpctl audit query: the oldest %d of %d matching events are printed; --limit 0 prints them all\n", printed, matched)
 	}
 	return 0
 }

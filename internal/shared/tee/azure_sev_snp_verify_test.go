@@ -28,9 +28,7 @@ import (
 func TestRealSEVSNP_VerifiesGenuineAzureReport(t *testing.T) {
 	dir := "../../../scripts/hardware-test/azure-sev-snp/live-evidence"
 	raw, err := os.ReadFile(filepath.Join(dir, "report.bin"))
-	if err != nil {
-		t.Skip("azure live-evidence not present; skipping real-hardware verification test")
-	}
+	require.NoError(t, err)
 
 	// 1. Parse at fixed offsets; measurement + chip_id must be real.
 	report, err := realParseSEVSNPReport(raw)
@@ -39,22 +37,11 @@ func TestRealSEVSNP_VerifiesGenuineAzureReport(t *testing.T) {
 	require.False(t, isAllZero(report.Measurement[:]), "measurement must be non-zero")
 	require.False(t, isAllZero(report.ChipID[:]), "CHIP_ID must be real (mask_chip_key=0, production)")
 
-	// 2. VCEK + chain: cached (offline) or fetched live from AMD KDS.
-	vcekPath := filepath.Join(dir, "vcek.bin")
-	chainPath := filepath.Join(dir, "cert_chain.pem")
-	vcek, err1 := os.ReadFile(vcekPath)
-	chain, err2 := os.ReadFile(chainPath)
-	if err1 != nil || err2 != nil {
-		if testing.Short() {
-			t.Skip("no cached VCEK/chain and -short set (live fetch needs network)")
-		}
-		vcek, err = realAMDKDSGetVCEKFor("", report)
-		require.NoError(t, err, "fetch VCEK from AMD KDS")
-		chain, err = realAMDKDSGetCertChainFor("", "Milan")
-		require.NoError(t, err, "fetch cert chain from AMD KDS")
-		require.NoError(t, os.WriteFile(vcekPath, vcek, 0o644))
-		require.NoError(t, os.WriteFile(chainPath, chain, 0o644))
-	}
+	// 2. VCEK + chain, as AMD KDS gave them for this chip.
+	vcek, err := os.ReadFile(filepath.Join(dir, "vcek.bin"))
+	require.NoError(t, err)
+	chain, err := os.ReadFile(filepath.Join(dir, "cert_chain.pem"))
+	require.NoError(t, err)
 
 	// 3. ECDSA-P384 signature under the VCEK.
 	require.NoError(t, realVerifySEVReportSignature(report, vcek),

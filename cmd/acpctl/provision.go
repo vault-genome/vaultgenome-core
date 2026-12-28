@@ -126,6 +126,7 @@ type provisionOptions struct {
 	apiListen, vaultHealth, workerHealth             string
 	consoleListen                                    string
 	amdCertChain, fetchAMDChain, kdsURL, pcsCacheDir string
+	acceptWithout                                    string
 	ownAMDCertChain, fetchOwnAMDChain                string
 	doorPython, workerPackage, baseModel, device     string
 	doorCommand                                      stringList
@@ -144,11 +145,12 @@ func (o *provisionOptions) commonFlags(flags *flag.FlagSet) {
 	flags.StringVar(&o.out, "out", "", "the deployment directory to write (required; created 0700)")
 	flags.StringVar(&o.binDir, "bin-dir", "", "where the release's acp-keygen, sagvd and acp-compute are (default: beside acpctl, then PATH)")
 	flags.StringVar(&o.provider, "provider", "", "the TEE family the daemon(s) on this host attest with: gcp-sev-snp, aws-sev-snp, gcp-tdx, azure-sev-snp, simulated, or auto (configfs-tsm says which — on EC2 the machine's vendor — or the vTPM's HCL report under Azure's paravisor)")
+	flags.StringVar(&o.acceptWithout, "accept-without", "", "the AMD bulletins, separated by commas (AMD-SB-3059,AMD-SB-3061), a SEV-SNP peer's chip is accepted without, on the record: tee.peer.sev_snp.accept_without of the daemon(s) on this host. The verifier's refusal names the ones a chip lacks (ADR 0033)")
 	flags.StringVar(&o.sealer, "sealer", "auto", "tee.sealer for the daemon(s) on this host: auto, tee or tpm2 (ADR 0025 step 1b)")
 	flags.BoolVar(&o.insecureSimulation, "insecure-simulation", false, "allow the simulated TEE (development only; the daemons refuse it otherwise)")
 	flags.StringVar(&o.logLevel, "log-level", "info", "the daemons' log level")
 	flags.BoolVar(&o.force, "force", false, "overwrite an existing deployment directory's files")
-	flags.BoolVar(&o.skipSeal, "skip-seal", false, "write everything but leave the key files unsealed (seal them with the daemon's seal-keys)")
+	flags.BoolVar(&o.skipSeal, "skip-seal", false, "write everything but leave the key files unsealed: keep a copy of them off this host, then seal them with the daemon's seal-keys (the commands are in provision.json, under next)")
 }
 
 // authorityFlags are the flags of the authority's side.
@@ -407,8 +409,11 @@ func prepareOut(o provisionOptions, subdirs ...string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if st, err := os.Stat(out); err == nil && st.IsDir() && !o.force {
-		entries, _ := os.ReadDir(out)
+	if !o.force {
+		entries, err := os.ReadDir(out)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", fmt.Errorf("whether something is in %s already cannot be told: %w", out, err)
+		}
 		if len(entries) > 0 {
 			return "", fmt.Errorf("%s exists and is not empty; pass --force to write into it", out)
 		}
@@ -467,11 +472,67 @@ func amdChain(out, given, fetch, kdsURL, signer, what string, stdout io.Writer) 
 	return filepath.Abs(chain)
 }
 
+// onAMD reports whether a host of family is a SEV-SNP guest, whose report
+// an AMD chip signs.
+func onAMD(family tee.Provider) bool {
+	return family == tee.ProviderGCPSEVSNP || family == tee.ProviderAzureSEVSNP || family == tee.ProviderAWSSEVSNP
+}
+
+// chainFlags refuses a flag about the other side's chip, or about this host's,
+// that nothing would read: the chain of a chip that is not there, and the
+// second of two ways to one chain. It is asked before anything is written.
+func (o provisionOptions) chainFlags(peer, own tee.Provider) error {
+	if err := tee.ReadBy(peer, []tee.Setting{
+		{Name: "--amd-cert-chain", Set: o.amdCertChain != "", Of: tee.KindsOnSEVSNP},
+		{Name: "--fetch-amd-chain", Set: o.fetchAMDChain != "", Of: tee.KindsOnSEVSNP},
+		{Name: "--pcs-cache-dir", Set: o.pcsCacheDir != "", Of: tee.KindsOnTDX},
+	}); err != nil {
+		return fmt.Errorf("the other side's chip: %w", err)
+	}
+	if err := tee.ReadBy(own, []tee.Setting{
+		{Name: "--own-amd-chain", Set: o.ownAMDCertChain != "", Of: tee.KindsOnSEVSNP},
+		{Name: "--fetch-own-amd-chain", Set: o.fetchOwnAMDChain != "", Of: tee.KindsOnSEVSNP},
+	}); err != nil {
+		return fmt.Errorf("this host's chip: %w", err)
+	}
+	switch {
+	case o.amdCertChain != "" && o.fetchAMDChain != "":
+		return errors.New("--amd-cert-chain names the chain and --fetch-amd-chain fetches it: one of the two")
+	case o.ownAMDCertChain != "" && o.fetchOwnAMDChain != "":
+		return errors.New("--own-amd-chain names the chain and --fetch-own-amd-chain fetches it: one of the two")
+	case o.kdsURL != "" && o.fetchAMDChain == "" && o.fetchOwnAMDChain == "":
+		return errors.New("--kds-url says where a chain is fetched from, and none is to be fetched")
+	}
+	return nil
+}
+
+// peerPolicy is the policy for the chip of a peer of family
+// (tee.peer.sev_snp) the flags ask for: the bulletins it is accepted
+// without. Nil when they ask for none: the verifier's defaults hold it to
+// every one. It is read before anything is written, as the daemon will read
+// it.
+func (o provisionOptions) peerPolicy(family tee.Provider) (*tee.SEVSNPPolicyConfig, error) {
+	if o.acceptWithout == "" {
+		return nil, nil
+	}
+	if !onAMD(family) {
+		return nil, fmt.Errorf("--accept-without names bulletins on AMD's chips, and the peer is %s", family)
+	}
+	policy := &tee.SEVSNPPolicyConfig{AcceptWithout: strings.Split(o.acceptWithout, ",")}
+	if _, err := policy.Policy(); err != nil {
+		return nil, fmt.Errorf("--accept-without: %w", err)
+	}
+	return policy, nil
+}
+
 // peerConfig is the tee.peer configuration a daemon needs to verify a
-// peer of family: the AMD chain and VCEK cache for a SEV-SNP peer, the
-// Intel PCS cache for a TDX one.
-func peerConfig(out string, family tee.Provider, chain, pcsCacheDir string) (map[string]any, error) {
+// peer of family: the AMD chain, the VCEK cache and the policy for the chip
+// (peerPolicy) for a SEV-SNP peer, the Intel PCS cache for a TDX one.
+func peerConfig(out string, family tee.Provider, chain, pcsCacheDir string, policy *tee.SEVSNPPolicyConfig) (map[string]any, error) {
 	cfg := map[string]any{"provider": string(family)}
+	if policy != nil {
+		cfg["sev_snp"] = policy
+	}
 	switch family {
 	case tee.ProviderGCPSEVSNP, tee.ProviderAzureSEVSNP:
 		if chain == "" {
@@ -486,7 +547,7 @@ func peerConfig(out string, family tee.Provider, chain, pcsCacheDir string) (map
 	case tee.ProviderAWSSEVSNP:
 		// No VCEK to cache: the VLEK travels with the report; the chain is
 		// the ASVK+ARK bundle. csp_ids is pinned from the peer's identity
-		// (its VLEK's CSP_ID) once that is known.
+		// (its VLEK's CSP_ID) once that is known (pinPeer).
 		if chain == "" {
 			return nil, fmt.Errorf("a %s peer needs the AMD VLEK chain of its chip's product: --amd-cert-chain PATH or --fetch-amd-chain milan (ADR 0038)", family)
 		}
@@ -531,12 +592,28 @@ func bootPCRsFor(family tee.Provider) string {
 // every peer, as it does on the measurement's placeholder.
 var placeholderBoot = strings.Repeat("0", 2*sha256.Size)
 
-// pinBoot puts the peer's boot — the vTPM digest its identity printed — in
-// place of the placeholder in the configuration at path, and records the
-// configuration's new digest under key.
-func pinBoot(res *provisionResult, key, path, digestHex, peerName string, stdout io.Writer) error {
-	if d, err := hex.DecodeString(digestHex); err != nil || len(d) != sha256.Size {
-		return fmt.Errorf("%s identity: vtpm.pcr_digest_hex %q is not a 32-byte digest: %s pins the peer's boot as well as its measurement (ADR 0037)", peerName, digestHex, key)
+// pinPeer puts what the peer's identity says of its platform, besides the
+// measurement, into the configuration at path, and records the
+// configuration's new digest under key. Where the vTPM measures the OS that
+// is the peer's boot, in place of the placeholder (ADR 0037). On EC2 it is
+// the provider whose VLEK signs the peer's reports (ADR 0038): the launch
+// measurement there is that of AWS's firmware, the same for every customer.
+// Of the other families there is no more to pin.
+func pinPeer(res *provisionResult, key, path string, family tee.Provider, peer *provisionedSide, whose string, stdout io.Writer) error {
+	var setting, what, pin string
+	switch {
+	case bootPinned(family):
+		setting, what, pin = "pcr_digests", "boot", peer.VTPMPCRDigestHex
+		if d, err := hex.DecodeString(pin); err != nil || len(d) != sha256.Size {
+			return fmt.Errorf("%s identity: vtpm.pcr_digest_hex %q is not a 32-byte digest: %s pins the peer's boot as well as its measurement (ADR 0037)", whose, pin, key)
+		}
+	case family == tee.ProviderAWSSEVSNP:
+		setting, what, pin = "csp_ids", "provider", peer.VLEKCSPID
+		if pin == "" {
+			return fmt.Errorf("%s identity: no aws_sev_snp.csp_id: %s pins the provider whose VLEK signs the peer's reports (ADR 0038)", whose, key)
+		}
+	default:
+		return nil
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -551,9 +628,9 @@ func pinBoot(res *provisionResult, key, path, digestHex, peerName string, stdout
 	teeCfg, _ := cfg["tee"].(map[string]any)
 	peerCfg, _ := teeCfg["peer"].(map[string]any)
 	if peerCfg == nil {
-		return fmt.Errorf("%s: no tee.peer to pin the boot in", path)
+		return fmt.Errorf("%s: no tee.peer to pin the %s in", path, what)
 	}
-	peerCfg["pcr_digests"] = []string{digestHex}
+	peerCfg[setting] = []string{pin}
 	pinned, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
@@ -564,7 +641,7 @@ func pinBoot(res *provisionResult, key, path, digestHex, peerName string, stdout
 	if res.ConfigsSHA256[key], err = provisionDigest(path); err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "  %s pins %s boot: %s\n", key, peerName, digestHex)
+	fmt.Fprintf(stdout, "  %s pins %s %s: %s\n", key, whose, what, pin)
 	return nil
 }
 
@@ -789,6 +866,11 @@ func sealKeys(res *provisionResult, key, bin, cfg string, stdout io.Writer) erro
 	return nil
 }
 
+// sealedAlone is told where the authority's key files have been sealed as
+// they were made: nobody can bring that authority back on another host, or
+// here under another boot where the vTPM is the sealer.
+const sealedAlone = "  of the authority's key files there is no copy but the sealed ones: to be able to bring this authority back after the loss of this host, provision with --skip-seal and keep one before sealing\n"
+
 // writeAuditPublicKey keeps the audit public key for the operator.
 func writeAuditPublicKey(out string, res *provisionResult, stdout io.Writer) error {
 	if res.Vault.AuditPublicKeyPEM == "" {
@@ -853,6 +935,13 @@ func provision(o provisionOptions, stdout io.Writer) (*provisionResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := o.chainFlags(peer, family); err != nil {
+		return nil, err
+	}
+	policy, err := o.peerPolicy(peer)
+	if err != nil {
+		return nil, err
+	}
 	if err := checkSealer(o.sealer); err != nil {
 		return nil, err
 	}
@@ -894,7 +983,7 @@ func provision(o provisionOptions, stdout io.Writer) (*provisionResult, error) {
 		return nil, err
 	}
 	res.AMDCertChain = chain
-	peerCfg, err := peerConfig(out, peer, chain, o.pcsCacheDir)
+	peerCfg, err := peerConfig(out, peer, chain, o.pcsCacheDir, policy)
 	if err != nil {
 		return nil, err
 	}
@@ -928,20 +1017,18 @@ func provision(o provisionOptions, stdout io.Writer) (*provisionResult, error) {
 	printBootPCRs(stdout, family)
 
 	// 5. The identities, and the pins from them: each side pins the other,
-	// its measurement and, where the vTPM measures the OS, its boot.
+	// its measurement and what else its family has to pin (pinPeer).
 	if err := identify(out, "sagvd", bins["sagvd"], sagvdPath, vaultPin, "sagvd", family, local, &res.Vault, stdout); err != nil {
 		return nil, err
 	}
 	if err := identify(out, "acp-compute", bins["acp-compute"], workerPath, workerPin, "acp-compute", family, local, &res.Worker, stdout); err != nil {
 		return nil, err
 	}
-	if bootPinned(peer) {
-		if err := pinBoot(res, "sagvd", sagvdPath, res.Worker.VTPMPCRDigestHex, "acp-compute's", stdout); err != nil {
-			return nil, err
-		}
-		if err := pinBoot(res, "acp-compute", workerPath, res.Vault.VTPMPCRDigestHex, "sagvd's", stdout); err != nil {
-			return nil, err
-		}
+	if err := pinPeer(res, "sagvd", sagvdPath, peer, &res.Worker, "acp-compute's", stdout); err != nil {
+		return nil, err
+	}
+	if err := pinPeer(res, "acp-compute", workerPath, peer, &res.Vault, "sagvd's", stdout); err != nil {
+		return nil, err
 	}
 	if err := writeAuditPublicKey(out, res, stdout); err != nil {
 		return nil, err
@@ -956,6 +1043,7 @@ func provision(o provisionOptions, stdout io.Writer) (*provisionResult, error) {
 				return nil, err
 			}
 		}
+		fmt.Fprint(stdout, sealedAlone)
 	}
 	if o.consoleListen != "" {
 		if err := provisionConsoleEscrow(bins["sagvd"], sagvdPath, secrets, out, res, stdout); err != nil {
@@ -1214,6 +1302,13 @@ func provisionAuthority(o provisionOptions, stdout io.Writer) (*provisionResult,
 	if err != nil {
 		return nil, err
 	}
+	if err := o.chainFlags(worker, family); err != nil {
+		return nil, err
+	}
+	policy, err := o.peerPolicy(worker)
+	if err != nil {
+		return nil, err
+	}
 	if err := checkSealer(o.sealer); err != nil {
 		return nil, err
 	}
@@ -1253,12 +1348,12 @@ func provisionAuthority(o provisionOptions, stdout io.Writer) (*provisionResult,
 		return nil, err
 	}
 	res.AMDCertChain = chain
-	peerCfg, err := peerConfig(out, worker, chain, o.pcsCacheDir)
+	peerCfg, err := peerConfig(out, worker, chain, o.pcsCacheDir, policy)
 	if err != nil {
 		return nil, err
 	}
 	var ownChain string
-	if family == tee.ProviderGCPSEVSNP || family == tee.ProviderAzureSEVSNP || family == tee.ProviderAWSSEVSNP {
+	if onAMD(family) {
 		ownChain, err = amdChain(out, o.ownAMDCertChain, o.fetchOwnAMDChain, o.kdsURL, amdSignerFor(family), "this host's product, for the worker", stdout)
 		if err != nil {
 			return nil, err
@@ -1323,6 +1418,9 @@ func provisionAuthority(o provisionOptions, stdout io.Writer) (*provisionResult,
 		}
 		manifest.Authority.PCRDigestHex = res.Vault.VTPMPCRDigestHex
 	}
+	if family == tee.ProviderAWSSEVSNP && res.Vault.VLEKCSPID == "" {
+		return nil, fmt.Errorf("sagvd identity: no aws_sev_snp.csp_id: the worker pins the provider whose VLEK signs a %s authority's reports (ADR 0038)", family)
+	}
 	if ownChain != "" {
 		rel, err := filepath.Rel(out, ownChain)
 		if err != nil || strings.HasPrefix(rel, "..") {
@@ -1352,6 +1450,8 @@ func provisionAuthority(o provisionOptions, stdout io.Writer) (*provisionResult,
 		res.Next = append(res.Next, bins["sagvd"]+" seal-keys -config "+sagvdPath)
 	} else if err := sealKeys(res, "sagvd", bins["sagvd"], sagvdPath, stdout); err != nil {
 		return nil, err
+	} else {
+		fmt.Fprint(stdout, sealedAlone)
 	}
 	if o.consoleListen != "" {
 		if err := provisionConsoleEscrow(bins["sagvd"], sagvdPath, secrets, out, res, stdout); err != nil {
@@ -1428,6 +1528,10 @@ func provisionJoin(o provisionOptions, stdout io.Writer) (*provisionResult, erro
 	if family == tee.ProviderSimulated && !o.insecureSimulation {
 		return nil, errors.New("the simulated TEE is for development: pass --insecure-simulation to set it up")
 	}
+	policy, err := o.peerPolicy(authorityFamily)
+	if err != nil {
+		return nil, err
+	}
 	if err := checkSealer(o.sealer); err != nil {
 		return nil, err
 	}
@@ -1481,7 +1585,7 @@ func provisionJoin(o provisionOptions, stdout io.Writer) (*provisionResult, erro
 		chain = filepath.Join(out, filepath.FromSlash(m.Authority.AMDCertChain))
 		res.AMDCertChain = chain
 	}
-	peerCfg, err := peerConfig(out, authorityFamily, chain, o.pcsCacheDir)
+	peerCfg, err := peerConfig(out, authorityFamily, chain, o.pcsCacheDir, policy)
 	if err != nil {
 		return nil, fmt.Errorf("the authority is %s and the bundle carries no chain for it: %w", authorityFamily, err)
 	}
@@ -1492,9 +1596,12 @@ func provisionJoin(o provisionOptions, stdout io.Writer) (*provisionResult, erro
 		peerCfg["pcr_digests"] = []string{m.Authority.PCRDigestHex}
 		res.Vault.VTPMPCRDigestHex = m.Authority.PCRDigestHex
 	}
-	if authorityFamily == tee.ProviderAWSSEVSNP && m.Authority.CSPID != "" {
+	if authorityFamily == tee.ProviderAWSSEVSNP {
 		// The provider whose VLEK signs the authority's reports, pinned
 		// from the authority's own identity (ADR 0038).
+		if m.Authority.CSPID == "" {
+			return nil, fmt.Errorf("--bundle: the manifest names no provider for the %s authority (authority.csp_id): the worker pins whose VLEK signs its reports (ADR 0038); provision the authority again with this release", authorityFamily)
+		}
 		peerCfg["csp_ids"] = []string{m.Authority.CSPID}
 		res.Vault.VLEKCSPID = m.Authority.CSPID
 	}
@@ -1580,7 +1687,7 @@ func provisionPinWorker(o provisionOptions, stdout io.Writer) (*provisionResult,
 	if err != nil {
 		return nil, fmt.Errorf("--out: not a deployment provision authority wrote: %w", err)
 	}
-	var res provisionResult
+	res := provisionResult{ConfigsSHA256: map[string]string{}, Pins: map[string]string{}}
 	if err := json.Unmarshal(raw, &res); err != nil {
 		return nil, fmt.Errorf("--out: provision.json does not decode: %w", err)
 	}
@@ -1625,33 +1732,28 @@ func provisionPinWorker(o provisionOptions, stdout io.Writer) (*provisionResult,
 			return nil, fmt.Errorf("--identity: the worker's vTPM quoted %s, not the %s its configuration names (tee.vtpm_quote_pcrs): an acp-compute that predates the selection? the release's binaries go together", got, want)
 		}
 	}
-	pinPath := res.Pins["worker"]
-	if pinPath == "" {
-		pinPath = filepath.Join(out, "pins", "worker.measurement")
-	}
-	if err := os.WriteFile(pinPath, m, 0o600); err != nil {
-		return nil, err
-	}
-	if bootPinned(worker) {
-		cfgPath := res.Configs["sagvd"]
-		if cfgPath == "" {
-			cfgPath = filepath.Join(out, "sagvd.json")
-		}
-		if res.ConfigsSHA256 == nil {
-			res.ConfigsSHA256 = map[string]string{}
-		}
-		if err := pinBoot(&res, "sagvd", cfgPath, id.VTPM.PCRDigestHex, "the worker's", stdout); err != nil {
-			return nil, err
-		}
+	if worker == tee.ProviderAWSSEVSNP && (id.AWSSEVSNP == nil || id.AWSSEVSNP.CSPID == "") {
+		return nil, fmt.Errorf("--identity: no aws_sev_snp.csp_id: a %s worker is pinned to the provider whose VLEK signs its reports as well as to its measurement (ADR 0038)", worker)
 	}
 	idFile := filepath.Join(out, "acp-compute-identity.json")
-	if err := os.WriteFile(idFile, idRaw, 0o600); err != nil {
-		return nil, err
-	}
 	res.Worker = provisionedSide{Provider: id.TEEProvider, MeasurementHex: id.TEEMeasurementHex, Sealer: id.Sealer, IdentityFile: idFile, Warnings: warnings}
 	if id.VTPM != nil {
 		res.Worker.VTPMPCRDigestHex = id.VTPM.PCRDigestHex
 		res.Worker.VTPMPCRs = strings.Join(id.VTPM.PCRs, "+")
+	}
+	if id.AWSSEVSNP != nil {
+		res.Worker.VLEKCSPID = id.AWSSEVSNP.CSPID
+	}
+	// The measurement last: the worker is let in once all the rest is pinned.
+	if err := pinPeer(&res, "sagvd", orDefault(res.Configs["sagvd"], filepath.Join(out, "sagvd.json")), worker, &res.Worker, "the worker's", stdout); err != nil {
+		return nil, err
+	}
+	pinPath := orDefault(res.Pins["worker"], filepath.Join(out, "pins", "worker.measurement"))
+	if err := os.WriteFile(pinPath, m, 0o600); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(idFile, idRaw, 0o600); err != nil {
+		return nil, err
 	}
 	res.Pins["worker"] = pinPath
 	res.Phase = "complete"

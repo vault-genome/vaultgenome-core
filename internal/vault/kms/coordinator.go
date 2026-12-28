@@ -360,7 +360,8 @@ type keyReleaseDeniedPayload struct {
 	Stage                  string         `json:"stage"`
 	Reason                 string         `json:"reason"`
 	PolicyVersion          string         `json:"policy_version"`
-	DeniedAt               time.Time      `json:"denied_at"`
+	PolicyList
+	DeniedAt time.Time `json:"denied_at"`
 
 	// A custodian that found the generation the destination is assembling
 	// wanting tells the destination so, in a refusal under its signature
@@ -380,7 +381,8 @@ type keyReleaseDeniedPayload struct {
 // record puts a denial on this authority's log: what p says of it, under
 // the request's decision, destination and policy.
 func (c *Coordinator) record(req CoordinationRequest, requestID ids.RequestID, p keyReleaseDeniedPayload) (ids.AuditEventID, error) {
-	p.DecisionID, p.RequestID, p.DestinationKind, p.PolicyVersion = req.DecisionID, requestID, req.DestinationKind, c.policy.PolicyVersion()
+	p.DecisionID, p.RequestID, p.DestinationKind = req.DecisionID, requestID, req.DestinationKind
+	p.PolicyVersion, p.PolicyList = under(c.policy)
 	payload, err := json.Marshal(p)
 	if err != nil {
 		return "", err
@@ -425,12 +427,13 @@ type keyReleaseAuthorizedPayload struct {
 	Shares []ReleasedShare `json:"shares,omitempty"`
 	// DeliveryMode is the KEM suite the DEKs were encapsulated under
 	// (ADR 0029); CryptoProfile the profile that chose it.
-	DeliveryMode       string    `json:"delivery_mode"`
-	CryptoProfile      string    `json:"crypto_profile"`
-	RecipientKeySHA256 []byte    `json:"recipient_key_sha256"`
-	PolicyVersion      string    `json:"policy_version"`
-	PolicyReason       string    `json:"policy_reason"`
-	AuthorizedAt       time.Time `json:"authorized_at"`
+	DeliveryMode       string `json:"delivery_mode"`
+	CryptoProfile      string `json:"crypto_profile"`
+	RecipientKeySHA256 []byte `json:"recipient_key_sha256"`
+	PolicyVersion      string `json:"policy_version"`
+	PolicyList
+	PolicyReason string    `json:"policy_reason"`
+	AuthorizedAt time.Time `json:"authorized_at"`
 	// DecisionOpenMillis, with Shares: for how many more milliseconds the
 	// custodian's decision stayed open when the shares were released, as
 	// the token says it (ADR 0042, decision 5).
@@ -723,6 +726,11 @@ func (c *Coordinator) CoordinateRestore(
 	for _, k := range req.KeysToRelease {
 		keyIDs = append(keyIDs, k.KeyID)
 	}
+	settled := func() {}
+	if held, ok := c.policy.(HeldPolicy); ok {
+		settled = held.Hold()
+	}
+	defer settled()
 	verdict, err := c.policy.AuthorizeKeyRelease(req.DestinationKind, measurementBytes, req.DecisionID, keyIDs)
 	if err != nil {
 		return CoordinationResult{
@@ -817,6 +825,7 @@ func (c *Coordinator) CoordinateRestore(
 	}
 
 	authorizedAt := c.clock.Now().UTC()
+	policyVersion, list := under(c.policy)
 
 	// 8. Emit KindKeyReleaseAuthorized BEFORE dispatching token.
 	krPayload, err := json.Marshal(keyReleaseAuthorizedPayload{
@@ -830,7 +839,8 @@ func (c *Coordinator) CoordinateRestore(
 		DeliveryMode:           string(suite),
 		CryptoProfile:          string(c.suites.Profile()),
 		RecipientKeySHA256:     recipientKeyHash[:],
-		PolicyVersion:          c.policy.PolicyVersion(),
+		PolicyVersion:          policyVersion,
+		PolicyList:             list,
 		PolicyReason:           verdict.Reason,
 		AuthorizedAt:           authorizedAt,
 		DecisionOpenMillis:     openFor,
@@ -851,6 +861,7 @@ func (c *Coordinator) CoordinateRestore(
 		req.ManifestID,
 		requestID,
 	)
+	settled()
 	if err != nil {
 		return CoordinationResult{HandshakeRequestID: requestID, HandshakeAuditID: hsAuditID, AttestationAuditID: avAuditID, DestinationMeasurement: measurementBytes}, err
 	}
@@ -867,7 +878,7 @@ func (c *Coordinator) CoordinateRestore(
 		RequestID:              requestID,
 		DestinationMeasurement: measurementBytes,
 		Wrapped:                wrappedKeys,
-		PolicyVersion:          c.policy.PolicyVersion(),
+		PolicyVersion:          policyVersion,
 		AuthorizedAt:           authorizedAt,
 		DecisionOpenMillis:     openFor,
 		Ring:                   ringOf(req.Ring),
@@ -895,7 +906,7 @@ func (c *Coordinator) CoordinateRestore(
 		DestinationMeasurement: measurementBytes,
 		RecipientKeySHA256:     recipientKeyHash[:],
 		RecipientKeySuite:      suite,
-		PolicyVersion:          c.policy.PolicyVersion(),
+		PolicyVersion:          policyVersion,
 		TokenID:                tokenID,
 		DispatchedAt:           authorizedAt,
 	}, nil

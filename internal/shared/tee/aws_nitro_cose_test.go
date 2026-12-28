@@ -296,6 +296,17 @@ func TestAWSNitro_Verifier_AcceptableSetAndPCRIndex(t *testing.T) {
 	got, err = v2.Verify(ev, nonce)
 	require.NoError(t, err)
 	require.Equal(t, Measurement(pcr2), got)
+
+	// A document as old as the configuration allows is taken, and none that is older.
+	signed := now.Truncate(time.Millisecond)
+	ev = chain.sign(t, nitroTestDoc{Timestamp: signed, Nonce: nonce, PCRs: map[int][]byte{0: current}})
+	for older, taken := range map[time.Duration]bool{0: true, time.Nanosecond: false} {
+		v, err := NewAWSNitroVerifier(nil, current, AWSNitroVerifierConfig{PinnedRoots: [][]byte{chain.rootDER}, MaxClockSkew: time.Minute,
+			Now: func() time.Time { return signed.Add(time.Minute + older) }})
+		require.NoError(t, err)
+		_, err = v.Verify(ev, nonce)
+		require.Equal(t, taken, err == nil, "%v", err)
+	}
 }
 
 // TestAWSNitro_Verifier_ConstructorRefusals: bad configuration fails at
@@ -306,9 +317,12 @@ func TestAWSNitro_Verifier_ConstructorRefusals(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "not a DER certificate")
 	requireCauseOnce(t, err)
-	_, err = NewAWSNitroVerifier(nil, Measurement{}, AWSNitroVerifierConfig{PCRIndex: 32})
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "outside 0..31")
+	for _, index := range []int{-1, 32} {
+		_, err = NewAWSNitroVerifier(nil, Measurement{}, AWSNitroVerifierConfig{PCRIndex: index})
+		require.ErrorContains(t, err, "outside 0..31")
+	}
+	_, err = NewAWSNitroVerifier(nil, Measurement{}, AWSNitroVerifierConfig{PCRIndex: 31})
+	require.NoError(t, err)
 	v, err := NewAWSNitroVerifier(nil, Measurement{}, AWSNitroVerifierConfig{})
 	require.NoError(t, err, "the built-in root is the default")
 	require.Len(t, v.pinnedRoots, 1)

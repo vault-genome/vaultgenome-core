@@ -102,7 +102,7 @@ func (r *Restorer) Routes(bearerToken string) map[string]http.HandlerFunc {
 			case errors.Is(err, sentinel.ErrAbsent):
 				writeError(w, http.StatusNotFound, "this destination holds no "+name)
 			case err != nil:
-				r.log.Error("genome outbox: cannot read", slog.String("file", logSafe(name)), slog.String("err", logSafe(err.Error())))
+				r.fault("genome outbox: cannot read", err, slog.String("file", logSafe(name)))
 				writeError(w, http.StatusInternalServerError, "cannot read "+name)
 			case sum != "" && sha256Hex(raw) != sum:
 				writeError(w, http.StatusNotFound, "this destination holds no "+name+" of that digest")
@@ -130,7 +130,7 @@ func (r *Restorer) Routes(bearerToken string) map[string]http.HandlerFunc {
 			switch {
 			case err != nil:
 				// No word on the restore: whoever asks, asks again.
-				r.log.Error("whether a restore here stands cannot be told", slog.String("key_id", logSafe(kid)), slog.String("err", logSafe(err.Error())))
+				r.fault("whether a restore here stands cannot be told", err, slog.String("key_id", logSafe(kid)))
 				writeError(w, http.StatusInternalServerError, "cannot tell whether the restore of key "+kid+" stands")
 			case !ok && ended:
 				writeNoReceipt(w, http.StatusNotFound, shared_errors.CategoryOperational, receipt.CodeKeyNotReleased,
@@ -154,6 +154,15 @@ func (r *Restorer) Routes(bearerToken string) map[string]http.HandlerFunc {
 	}
 }
 
+// fault tells this host's log what a question at its door came to nothing for,
+// where the reason is the host's own. The custodians ask again and again: it is
+// said the first few times, and then once a minute (trouble.Kinds).
+func (r *Restorer) fault(line string, err error, about ...any) {
+	if r.faults.New(line, err.Error(), r.cfg.Clock.Now()) {
+		r.log.Error(line, append(about, slog.String("err", logSafe(err.Error())))...)
+	}
+}
+
 // receiveBundle takes a sealed bundle into BundleDir (ADR 0036) through
 // bundle.Store, which owns bundle files: at most MaxBundleBytes, the v3
 // header checked, stored as <sha256>.genome by a rename, one bundle per
@@ -173,6 +182,7 @@ func (r *Restorer) receiveBundle(w http.ResponseWriter, req *http.Request) {
 	// deadline is by the system's clock, as the runtime holds a connection
 	// to it.
 	if err := http.NewResponseController(w).SetReadDeadline(shared_time.NewSystemClock().Now().Add(r.cfg.BodyReadTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		r.fault("genome bundle: cannot bound the time it may take to come", err)
 		writeError(w, http.StatusInternalServerError, "cannot bound the time the bundle may take")
 		return
 	}
@@ -188,6 +198,9 @@ func (r *Restorer) receiveBundle(w http.ResponseWriter, req *http.Request) {
 	case errors.Is(err, os.ErrDeadlineExceeded):
 		writeError(w, http.StatusRequestTimeout, fmt.Sprintf("the bundle did not come within %s", r.cfg.BodyReadTimeout))
 		return
+	case errors.Is(err, bundle.ErrStoreCut):
+		writeError(w, http.StatusBadRequest, "the bundle did not arrive whole")
+		return
 	case errors.Is(err, bundle.ErrStoreTooLarge):
 		writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("the bundle exceeds the %d bytes this destination takes", max))
 		return
@@ -201,7 +214,7 @@ func (r *Restorer) receiveBundle(w http.ResponseWriter, req *http.Request) {
 		writeError(w, http.StatusConflict, fmt.Sprintf("another bundle for key %s is already here (%s)", taken.KeyID, taken.Existing))
 		return
 	case err != nil:
-		r.log.Error("genome bundle: cannot store", slog.String("err", err.Error()))
+		r.fault("genome bundle: cannot store", err)
 		writeError(w, http.StatusInternalServerError, "cannot store the bundle")
 		return
 	}

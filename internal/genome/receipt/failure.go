@@ -69,7 +69,7 @@ func (f Failure) Validate() error {
 }
 
 // FailureReason fits a reason to what a failure may carry: one line, of
-// at most MaxFailureReason bytes, cut between two characters.
+// at most MaxFailureReason bytes (Reason).
 func FailureReason(s string) string { return fitReason(s, MaxFailureReason) }
 
 // Marshal validates f and encodes it: the bytes the destination's TEE

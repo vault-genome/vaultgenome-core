@@ -4,12 +4,15 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -117,10 +120,33 @@ func TestFleetPage_WhichPageComesFirst(t *testing.T) {
 	a := c.person("Anna").app
 	f := a.fleet
 	p := pageOf(t, a)
-	a.servers["x"] = &server{id: "x"}
+	a.servers["x"] = &server{id: "x", known: &known{}}
 	_, body := p.do(http.MethodGet, "/", "", nil)
 	require.Equal(t, string(fleetHTML), body)
 	a.fleet = nil
+	_, body = p.do(http.MethodGet, "/", "", nil)
+	require.Equal(t, string(indexHTML), body)
+	a.fleet = f
+
+	// Of a person who has both, each page knows of the other, and the fleet's
+	// says where something is told on the one of the single servers.
+	fleet := func() (is fleetAnswer) {
+		t.Helper()
+		code, body := p.do(http.MethodGet, "/api/fleet", "", &is)
+		require.Equal(t, http.StatusOK, code, body)
+		return is
+	}
+	require.True(t, fleet().Servers)
+	require.False(t, fleet().Told)
+	require.True(t, a.actsNow("en").Fleet)
+	a.servers["x"].away = &modelMove{}
+	require.True(t, fleet().Servers && fleet().Told)
+	delete(a.servers, "x")
+	require.False(t, fleet().Servers || fleet().Told)
+	a.unopened = []unopened{{file: "servers/x.json"}}
+	require.True(t, fleet().Servers && fleet().Told)
+	a.fleet = nil
+	require.False(t, a.actsNow("en").Fleet)
 	_, body = p.do(http.MethodGet, "/", "", nil)
 	require.Equal(t, string(indexHTML), body)
 	a.fleet = f
@@ -221,6 +247,9 @@ func runs(t *testing.T, in io.Reader, args ...string) (url string, said func() s
 	raw, err := os.ReadFile(filepath.Join(home, "running.url"))
 	require.NoError(t, err)
 	require.Equal(t, url, string(raw))
+	info, err := os.Stat(filepath.Join(home, "running.url"))
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "it lets whoever reads it do what the person may")
 	return url, func() string { mu.Lock(); defer mu.Unlock(); return out.String() }, end
 }
 
@@ -289,6 +318,101 @@ func TestRunInAWindow(t *testing.T) {
 	<-gone
 }
 
+// A disk that does not take the program's address keeps nobody from the page: it
+// has the stop on it.
+func TestRunWhereItsAddressIsNotKept(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(home, "running.url", "in its place"), 0o700))
+	said, page := io.Pipe()
+	ctx, goes := context.WithCancel(t.Context())
+	defer goes()
+	ended := make(chan error, 1)
+	held, window := io.Pipe()
+	defer func() { _ = window.Close() }()
+	go func() {
+		err := runConsole(ctx, []string{"--data-dir", home, "--window", "--token", "tk"}, held, page)
+		_ = page.Close()
+		ended <- err
+	}()
+	url, err := bufio.NewReader(said).ReadString('\n')
+	require.NoError(t, err)
+	require.NoError(t, askRunning(strings.TrimSpace(url), http.MethodGet, "/api/acts", nil, 10*time.Second))
+	goes()
+	go func() { _, _ = io.Copy(io.Discard, said) }()
+	require.NoError(t, <-ended)
+	require.DirExists(t, filepath.Join(home, "running.url", "in its place"))
+}
+
+// The program is told to go while a page waits for a server that does not
+// answer, or while a browser holds a connection that it opened in advance and
+// has asked nothing over, and another whose question has come by half. The page
+// is not waited for. The other two are no error, and have two seconds.
+func TestRunEndsWhateverAPageIsAt(t *testing.T) {
+	t.Parallel()
+	silent, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer func() { _ = silent.Close() }()
+	p, s, _ := scripted(t, t.TempDir(), false)
+	s.pass.Address = silent.Addr().String()
+	require.NoError(t, s.keep())
+	opens := func(address string) net.Conn {
+		conn, err := net.Dial("tcp", address)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = conn.Close() })
+		return conn
+	}
+	starts := func() (page net.Conn, end func() error) {
+		url, _, end := runs(t, strings.NewReader(""), "--data-dir", p.app.dir, "--no-open")
+		return opens(strings.TrimSuffix(strings.TrimPrefix(url, "http://"), "/#t=tk")), end
+	}
+
+	page, end := starts()
+	const invite = `{"name":"Oleg","role":"viewer"}`
+	_, err = fmt.Fprintf(page, "POST /api/invite?server=%s HTTP/1.1\r\nHost: %s\r\n%s: tk\r\nContent-Length: %d\r\n\r\n%s", s.id, page.RemoteAddr(), tokenHeader, len(invite), invite)
+	require.NoError(t, err)
+	asked, err := silent.Accept()
+	require.NoError(t, err)
+	defer func() { _ = asked.Close() }()
+	began := time.Now()
+	require.NoError(t, end())
+	require.Less(t, time.Since(began), 2*time.Second)
+
+	idle, end := starts()
+	half := opens(idle.RemoteAddr().String())
+	_, err = fmt.Fprintf(half, "POST /api/seen HTTP/1.1\r\nHost: %s\r\n%s: tk\r\nContent-Length: 2\r\n\r\n{", half.RemoteAddr(), tokenHeader)
+	require.NoError(t, err)
+	// Connections are taken in the order in which they were opened: once one opened
+	// after those two is answered, the program has both. askRunning would ask over
+	// one that is kept from before them.
+	later := opens(idle.RemoteAddr().String())
+	_, err = fmt.Fprintf(later, "GET /api/ping HTTP/1.1\r\nHost: %s\r\n%s: tk\r\n\r\n", later.RemoteAddr(), tokenHeader)
+	require.NoError(t, err)
+	resp, err := http.ReadResponse(bufio.NewReader(later), nil)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	began = time.Now()
+	require.NoError(t, end())
+	require.GreaterOrEqual(t, time.Since(began), 2*time.Second, "what is on its way has so long to get there")
+}
+
+// A connection over which nothing is asked is given five seconds, and is not
+// kept: whoever opened enough of them would have them all.
+func TestAConnectionThatAsksNothingIsClosed(t *testing.T) {
+	t.Parallel()
+	url, _, end := runs(t, strings.NewReader(""), "--data-dir", t.TempDir(), "--no-open")
+	began := time.Now()
+	page, err := net.Dial("tcp", strings.TrimSuffix(strings.TrimPrefix(url, "http://"), "/#t=tk"))
+	require.NoError(t, err)
+	defer func() { _ = page.Close() }()
+	require.NoError(t, page.SetReadDeadline(began.Add(30*time.Second)))
+	_, err = page.Read(make([]byte, 1))
+	require.ErrorIs(t, err, io.EOF)
+	require.GreaterOrEqual(t, time.Since(began), 5*time.Second)
+	require.NoError(t, end())
+}
+
 // Told to go before the custodians have the operator's stop, the program says
 // so; the next one brings it (TestFleet_AStopWaitsForTheMachinesToComeBack).
 func TestRunSaysWhatIsStillOnItsWay(t *testing.T) {
@@ -330,7 +454,7 @@ func TestUnneeded(t *testing.T) {
 	t.Run("in a browser", func(t *testing.T) {
 		w := alone(t)
 		synctest.Test(t, func(t *testing.T) {
-			after(t, 7*time.Minute+time.Second+idleLimit, w, nil, func() {
+			after(t, 27*time.Minute+time.Second, w, nil, func() {
 				for range 7 {
 					time.Sleep(time.Minute)
 					asks(w)
@@ -342,7 +466,7 @@ func TestUnneeded(t *testing.T) {
 		w := alone(t)
 		synctest.Test(t, func(t *testing.T) {
 			window := make(chan struct{})
-			after(t, 9*time.Hour+31*time.Second+idleWindowGone, w, window, func() {
+			after(t, 9*time.Hour+2*time.Minute+time.Second, w, window, func() {
 				time.Sleep(9 * time.Hour) // under other windows its page may ask nothing
 				close(window)
 				time.Sleep(30 * time.Second)
@@ -364,6 +488,26 @@ func TestUnneeded(t *testing.T) {
 				f.stops.Arrived = f.stops.last()
 			})
 		})
+	})
+	t.Run("with a model on its way", func(t *testing.T) {
+		for _, window := range []bool{false, true} {
+			w := alone(t)
+			m := &modelMove{}
+			s := &server{id: "a", known: &known{away: m}}
+			w.app.servers[s.id] = s
+			synctest.Test(t, func(t *testing.T) {
+				limit := 20 * time.Minute
+				var gone chan struct{}
+				if window {
+					gone, limit = make(chan struct{}), 90*time.Second
+					close(gone)
+				}
+				after(t, 5*time.Hour+limit, w, gone, func() {
+					time.Sleep(5 * time.Hour)
+					s.with(func() { m.Over = true })
+				})
+			})
+		}
 	})
 	t.Run("told to go", func(t *testing.T) {
 		w := alone(t)

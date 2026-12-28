@@ -4,11 +4,9 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 	"io"
 	"net"
 	"os"
@@ -18,7 +16,9 @@ import (
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/shared/exposure"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/safejson"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
 
 // Config is the on-disk JSON configuration for acp-bootstrap.
@@ -419,7 +419,10 @@ type RingConfig struct {
 	// ModelDir is the model's directory (ADR 0045, decision 1): what this
 	// server's sentinel watches, where the operator's commands train and
 	// answer. On the server the ring begins on it holds the model as
-	// provisioned; a move puts there the genome restored.
+	// provisioned; a move puts there the genome restored. Beside it
+	// <model_dir>.ring-next, <model_dir>.ring-try, <model_dir>.ring-was and
+	// <model_dir>.ring-was-<n> are this server's own, and it removes what has
+	// the name of a copy (.ring-next) or of a model before a move (.ring-was).
 	ModelDir string `json:"model_dir"`
 	// Train and Answer are the operator's commands the ring's hand runs once
 	// the sentinel holds the custodians' words — the model's directory named
@@ -694,9 +697,7 @@ func DecodeConfig(r io.Reader) (Config, error) {
 		return Config{}, fmt.Errorf("acp-bootstrap: read config: %w", err)
 	}
 	c := DefaultConfig()
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&c); err != nil {
+	if err := safejson.Strict(raw, &c); err != nil {
 		return Config{}, fmt.Errorf("acp-bootstrap: decode config: %w", err)
 	}
 	var written struct {

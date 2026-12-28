@@ -6,16 +6,23 @@ package failover
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/kept"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 )
 
@@ -211,6 +218,77 @@ func TestHTTPCarrier_WhatIsRefusedAndWhatIsNotRead(t *testing.T) {
 		}
 	}
 
+	// What this machine cannot do for a reason of its own is no question that is
+	// wrong: it is answered as this machine's fault, and whoever keeps its log
+	// is told. Of a question that is not taken nobody is.
+	fresh := func(n byte) []byte {
+		t.Helper()
+		q, err := member.Ask(3, "", bytes.Repeat([]byte{n}, statement.NumberSize))
+		must(t, err)
+		return q
+	}
+	offered, err := filepath.Glob(filepath.Join(in.dir, "*", "offer-001.json"))
+	must(t, err)
+	if len(offered) != 1 {
+		t.Fatalf("the keys it holds offered custodian one: %q", offered)
+	}
+	key, err := os.ReadFile(offered[0])
+	must(t, err)
+	altered := func(n byte, change func(*statement.Question)) []byte {
+		t.Helper()
+		q, err := statement.PeekQuestion(fresh(n))
+		must(t, err)
+		change(&q)
+		raw, err := statement.EncodeQuestion(q)
+		must(t, err)
+		return raw
+	}
+	notTaken := map[string]struct {
+		question []byte
+		says     string
+	}{
+		"what is no question":                    {[]byte("{"), "statement: "},
+		"a question whether it is there":         {altered(15, func(q *statement.Question) { q.About, q.Redealing = statement.AboutHere, nil }), "the question names no re-dealing"},
+		"a question that its asker did not sign": {altered(16, func(q *statement.Question) { q.Signature[0] ^= 1 }), "the question's signature does not verify under the key of"},
+	}
+	was, told := in.rs.c, []string(nil)
+	for name, tc := range map[string]struct {
+		breaks func(c *Replacing)
+		number byte
+		says   string
+	}{
+		"its TEE makes no report": {func(c *Replacing) { c.Chip = noReport{c.Chip} }, 11, "the chip makes no report"},
+		"its key does not sign": {func(c *Replacing) {
+			c.Sign = func([]byte) ([]byte, error) { return nil, errors.New("the key does not sign") }
+		}, 12, "the key does not sign"},
+		"the key it offered does not read": {func(*Replacing) { must(t, os.WriteFile(offered[0], []byte("{"), 0o600)) }, 14, "kept: "},
+	} {
+		in.rs.c, told = was, nil
+		must(t, os.WriteFile(offered[0], key, 0o600))
+		tc.breaks(&in.rs.c)
+		in.rs.c.Unserved = func(what string, err error) { told = append(told, what+": "+err.Error()) }
+		code, said := status(http.MethodPost, at(in), offer, fresh(tc.number))
+		if code != http.StatusInternalServerError || strings.TrimSpace(said) != errUnserved.Error() {
+			t.Errorf("%s: HTTP %d %q; want 500 and %q", name, code, said, errUnserved)
+		}
+		if len(told) != 1 || !strings.HasPrefix(told[0], "its offer in a re-dealing: ") || !strings.Contains(told[0], tc.says) {
+			t.Errorf("%s: whoever keeps its log is told %q", name, told)
+		}
+		if code, said := status(http.MethodPost, at(in), offer, notIn); code != http.StatusNotFound || len(told) != 1 {
+			t.Errorf("%s: a question of a re-dealing that it takes no part in: HTTP %d %q, and its log is told %q", name, code, said, told)
+		}
+		for what, q := range notTaken {
+			if code, said := status(http.MethodPost, at(in), offer, q.question); code != http.StatusForbidden || !strings.Contains(said, q.says) || len(told) != 1 {
+				t.Errorf("%s: %s: HTTP %d %q, and its log is told %q", name, what, code, said, told)
+			}
+		}
+	}
+	in.rs.c = was
+	must(t, os.WriteFile(offered[0], key, 0o600))
+	if code, said := status(http.MethodPost, at(in), offer, fresh(13)); code != http.StatusOK {
+		t.Errorf("once nothing is wrong with it: HTTP %d %q", code, said)
+	}
+
 	// The carrier reads no answer past the length it was given, and no
 	// refusal past its bound.
 	long := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -263,4 +341,44 @@ func TestHTTPCarrier_WhatIsRefusedAndWhatIsNotRead(t *testing.T) {
 		}
 	}
 	_ = results
+}
+
+// noReport is a chip that makes no report.
+type noReport struct{ tee.Producer }
+
+func (noReport) Quote(tee.Nonce) (tee.Evidence, error) {
+	return nil, errors.New("the chip makes no report")
+}
+
+// What the rules of a re-dealing have a machine answer to a question that is
+// its asker's is no fault of the machine's: each is known by its error, also
+// where it is wrapped, and nothing else is.
+func TestByTheRules(t *testing.T) {
+	for _, rule := range []error{ErrNotShown, ErrNoMember, replace.ErrElsewhere, replace.ErrOtherSide, kept.ErrSpent, kept.ErrMostOffered} {
+		if !byTheRules(rule) || !byTheRules(fmt.Errorf("asked a key: %w", rule)) {
+			t.Errorf("%v is told as a fault of the machine asked", rule)
+		}
+	}
+	for _, fault := range []error{errors.New("the disk is full"), kept.ErrNotOffered, replace.ErrStopped} {
+		if byTheRules(fault) {
+			t.Errorf("%v is told as what the rules have", fault)
+		}
+	}
+}
+
+// Whoever is refused is told why, and nothing of where this machine keeps its
+// files.
+func TestRefuse_LeavesOutWhatIsForThisMachineAlone(t *testing.T) {
+	w := httptest.NewRecorder()
+	refuse(w, http.StatusForbidden, fmt.Errorf("the report is not proved: %w", shared_errors.Aside(errors.New("the chip's maker does not answer"), "; and the one in /var/lib/vault/"+strings.Repeat("x", 2*maxRefusal)+" is not taken")))
+	if got := w.Body.String(); w.Code != http.StatusForbidden || got != "the report is not proved: the chip's maker does not answer\n" {
+		t.Errorf("%d: %q", w.Code, got)
+	}
+
+	// One that is too long is told by how it begins and how it ends.
+	w = httptest.NewRecorder()
+	refuse(w, http.StatusForbidden, errors.New("the report is not proved: "+strings.Repeat("x", 600)+": no memory left"))
+	if said := strings.TrimSuffix(w.Body.String(), "\n"); len(said) != 512 || !strings.HasPrefix(said, "the report is not proved: x") || !strings.HasSuffix(said, "x: no memory left") {
+		t.Errorf("%d bytes: %q", len(said), said)
+	}
 }

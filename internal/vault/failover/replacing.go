@@ -72,12 +72,21 @@ type Replacing struct {
 	Sealed  func(keyID string) (replace.Sealed, bool)
 	Lineage func() ([][]statement.Seat, []string)
 	Chain   func(keyID string) replace.Chain
+	// Stop reads the operator's stop list, which stops the re-dealings where
+	// it stops everything. It is read anew before every step (Stopped): a
+	// round waits for the others, and for the log, and a stop may come while
+	// it does.
+	Stop StopList
 	// Journal opens this machine's audit log for the time of act, and Clock
 	// is its clock. Rand is what a dealing draws from: the system's when
 	// nil.
 	Journal func(act func(events []audit_event.AuditEvent, emit func(audit_event.Kind, []byte) error) error) error
 	Clock   shared_time.Clock
 	Rand    io.Reader
+	// Unserved is told what this machine could not give another, for a reason
+	// of its own (ServeOffer, ServeLineage, Shows): its log is where that
+	// belongs.
+	Unserved func(what string, err error)
 }
 
 // ErrNoMember says that a re-dealing is none this machine takes part in.
@@ -86,12 +95,17 @@ type Replacing struct {
 // which stands for this machine left, nor one it was shown the lineage of.
 // ErrNoParcel says that this machine has no parcel of a re-dealing: it has
 // taken no round in it since it was started. ErrNoStatement says that its
-// parcel holds no statement of that digest.
+// parcel holds no statement of that digest. ErrStopStands says that the
+// operator's stop stands, here or at the machine that was asked, and
+// ErrStopUnread that this machine cannot read the operator's stop list:
+// either way it takes no step of a re-dealing, and gives nothing of one.
 var (
 	ErrNoMember    = errors.New("failover: this machine is no member of that re-dealing")
 	ErrNotShown    = errors.New("failover: this machine does not know the set that re-dealing deals anew to have been in force")
 	ErrNoParcel    = errors.New("failover: this machine has no parcel of that re-dealing: it has taken no round in it")
 	ErrNoStatement = errors.New("failover: this machine's parcel of that re-dealing holds no statement of that digest")
+	ErrStopStands  = errors.New("failover: the operator's stop stands, and no re-dealing goes on")
+	ErrStopUnread  = errors.New("failover: the operator's stop list could not be read, and no re-dealing goes on")
 )
 
 // seat holds a re-dealing to the form of what this machine takes part in,
@@ -240,7 +254,7 @@ func (c Replacing) member(r statement.Redealing, earlier []statement.Redealing) 
 	m := replace.Member{
 		Redealing: r, Place: place, Threshold: c.Policy.Custody.Threshold, Suite: suite,
 		Maker:    statement.Maker{Place: place, Key: c.SigningKey, Sign: c.Sign, Producer: c.Chip, Kind: c.ChipKind},
-		Machines: seated, Rand: c.Rand, Kept: own, Journal: c.Journal, Clock: c.Clock,
+		Machines: seated, Rand: c.Rand, Kept: own, Journal: c.stoppable, Clock: c.Clock,
 		// What the sentinel dealt, which sharings this machine holds a
 		// checked share of, and its share of the one dealt anew: its
 		// keeper's.
@@ -348,14 +362,35 @@ type replacement struct {
 	// it holds, as they go to whoever asks; given is nil before the first.
 	given    *replace.Parcel
 	contents []byte
-	// began is when this machine took its first turn in the re-dealing, and
-	// answered when the machine that comes in last answered it — its offer,
-	// or the contents of its parcel —, by this machine's clock; zero while
-	// it has not. A custodian that stays goes on to the next machine of the
-	// reserve, into the same place, once the one this re-dealing brings in
-	// has kept silent longer than the policy's time to hold a custodian lost
-	// (Next).
-	began, answered time.Time
+	// unanswered is how many rounds in a row the machine that comes in left
+	// without an answer — its offer, or the contents of its parcel —, first
+	// is when this machine took the first of them, and last when it took the
+	// last, by its clock. A custodian that stays goes on to the next machine
+	// of the reserve, into the same place, once the one this re-dealing
+	// brings in has kept silent longer than the policy's time to hold a
+	// custodian lost (Next).
+	unanswered  int
+	first, last time.Time
+}
+
+// silentRounds is how many rounds in a row a machine of the reserve leaves
+// without an answer before it is held silent, however long they took. A
+// custodian takes no rounds while the operator's stop stands, nor while it
+// carries a failover out: one round before such a time and one after it say
+// nothing of the time between them, in which nobody asked.
+const silentRounds = 3
+
+// noted counts a round this machine took at that time, which the machine
+// that comes in answered or not.
+func (x *replacement) noted(answered bool, at time.Time) {
+	if answered {
+		x.unanswered = 0
+		return
+	}
+	if x.unanswered++; x.unanswered == 1 {
+		x.first = at
+	}
+	x.last = at
 }
 
 // NewReplacements wires a machine into the re-dealings of its policy's
@@ -366,6 +401,10 @@ func NewReplacements(c Replacing) (*Replacements, error) {
 		return nil, fmt.Errorf("failover: policy serial %d names no custodians", c.Policy.Serial)
 	case c.Store == nil || c.Sign == nil || c.Chip == nil || c.ChipKind == "" || c.Journal == nil || c.Clock == nil:
 		return nil, errors.New("failover: a member of a re-dealing needs where it keeps re-dealings, its signing key, its TEE, its audit log and its clock")
+	case c.Stop == nil:
+		return nil, errors.New("failover: a member of a re-dealing needs the operator's stop list, which it asks before every step")
+	case c.Unserved == nil:
+		return nil, errors.New("failover: a member of a re-dealing needs somebody to tell what it could not give another")
 	case c.Holds == nil || c.Share == nil || c.Sealed == nil || c.Lineage == nil || c.Chain == nil:
 		return nil, errors.New("failover: a member of a re-dealing needs its keeper: the sharings it holds a share of, its share of one, the sharing the sentinel dealt of a genome key, the chain a genome key is of, and the sets of its lineage")
 	}
@@ -381,6 +420,41 @@ func NewReplacements(c Replacing) (*Replacements, error) {
 		return nil, err
 	}
 	return rs, nil
+}
+
+// Stopped says why no re-dealing goes on now: the operator's stop stands
+// (ErrStopStands), or its list cannot be read (ErrStopUnread), which is no
+// leave to go on. Nil when they may go on. The machine asks it before a round
+// and again before its turn, once the round has waited for the others; in the
+// turn with its log open, before each record (stoppable); and before it gives
+// anything it has made in a re-dealing: its offer (Asked), what its parcel
+// holds and each statement of it (Contents, Statement), each once a turn
+// under way is over. So nothing of a re-dealing leaves it once the stop
+// stands, however long before the stop it was made.
+func (rs *Replacements) Stopped() error { return rs.c.stopped() }
+
+func (c Replacing) stopped() error {
+	stops, why, _, err := c.Stop.Denies("", nil)
+	switch {
+	case err != nil:
+		return fmt.Errorf("%w: %w", ErrStopUnread, err)
+	case stops:
+		return fmt.Errorf("%w: %s", ErrStopStands, why)
+	}
+	return nil
+}
+
+// stoppable is this machine's log for the steps of a re-dealing: with it open
+// the stop is asked once more, and where it stands the step is not taken. A
+// custodian's log is held by one act at a time, and a step may wait for it
+// longer than a moment.
+func (c Replacing) stoppable(act func([]audit_event.AuditEvent, func(audit_event.Kind, []byte) error) error) error {
+	return c.Journal(func(events []audit_event.AuditEvent, emit func(audit_event.Kind, []byte) error) error {
+		if err := c.stopped(); err != nil {
+			return err
+		}
+		return act(events, emit)
+	})
 }
 
 // Refresh has this machine read again what it knows of sets: from its
@@ -615,15 +689,14 @@ func (rs *Replacements) the(r statement.Redealing) (*replacement, replace.Member
 // that place, there is none: the machine held lost was replaced already.
 //
 // A machine of the reserve that keeps silent is gone past: once the one a
-// replacement this machine takes its turns in brings in has not answered it
-// for longer than the policy's time to hold a custodian lost — since its
-// last answer, or since the first turn when none came —, the next is the
-// replacement into the same place by the machine at the rank after it; and
-// what Next went past it returns, in the order of the ranks, with the
-// error too when none is after them. Of two such re-dealings one comes to
-// stand (internal/vault/redeal, the rule of the order): the first, should
-// its machine answer again, only behind a dealer of the second that it
-// stands for.
+// replacement this machine takes its rounds in brings in has left them
+// without an answer for longer than the policy's time to hold a custodian
+// lost (silent), the next is the replacement into the same place by the
+// machine at the rank after it; and what Next went past it returns, in the
+// order of the ranks, with the error too when none is after them. Of two
+// such re-dealings one comes to stand (internal/vault/redeal, the rule of
+// the order): the first, should its machine answer again, only behind a
+// dealer of the second that it stands for.
 func (rs *Replacements) Next(place uint32, id string) (statement.Redealing, []Silence, error) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
@@ -653,28 +726,26 @@ func (rs *Replacements) Next(place uint32, id string) (statement.Redealing, []Si
 }
 
 // Silence is a replacement whose machine of the reserve has kept silent to
-// this machine, which takes its turns in it, for longer than the policy's
-// time to hold a custodian lost, since Since: its last answer — its offer,
-// or the contents of its parcel —, or this machine's first turn in the
-// replacement when none came (Next).
+// this machine, which takes its rounds in it, for longer than the policy's
+// time to hold a custodian lost, since Since: the first round it left
+// without an answer — its offer, or the contents of its parcel — of those
+// since its last one (Next).
 type Silence struct {
 	Redealing statement.Redealing
 	Since     time.Time
 }
 
 // silent says whether the machine a replacement brings in has kept silent
-// so, and since when; never for one this machine has taken no turn in. It
-// is asked of the replacements Next goes through: of a place of the set
-// this machine holds, by a machine of the reserve.
+// so, and since when: it left at least silentRounds of this machine's rounds
+// in a row without an answer, and the last of them came more than the
+// policy's time to hold a custodian lost after the first. What is counted is
+// from round to round, never up to now: a machine that nobody asked was not
+// silent. One that answers that the operator's stop stands there is not
+// silent either (Round): it is there, and goes on when the stop is lifted. It
+// is asked of the replacements Next goes through: of a place of the set this
+// machine holds, by a machine of the reserve.
 func (rs *Replacements) silent(x *replacement) (time.Time, bool) {
-	if x.began.IsZero() {
-		return time.Time{}, false
-	}
-	since := x.began
-	if x.answered.After(since) {
-		since = x.answered
-	}
-	return since, rs.c.Clock.Now().Sub(since) > rs.c.Policy.Custody.LostAfter()
+	return x.first, x.unanswered >= silentRounds && x.last.Sub(x.first) > rs.c.Policy.Custody.LostAfter()
 }
 
 // Opened says whether this machine has opened the re-dealing: its opening
@@ -788,7 +859,15 @@ func (rs *Replacements) Known() []statement.Redealing {
 // passes, at their pace —, and the round takes what came, and its turn,
 // once the wait is over. The caller does not have two rounds of one
 // machine run at once.
+//
+// No round is taken while the operator's stop stands (Stopped), and one that
+// the stop comes into ends with it: what came is not taken, and no turn, and a
+// turn that has begun puts nothing more on the record. A round that ctx ended
+// counts for no silence of anybody (silent).
 func (rs *Replacements) Round(ctx context.Context, r statement.Redealing, carrier Carrier, keyIDs []string, meanwhile Meanwhile) (replace.Turned, error) {
+	if err := rs.Stopped(); err != nil {
+		return replace.Turned{}, err
+	}
 	questions, others, asked, err := rs.asks(r, keyIDs)
 	if err != nil {
 		return replace.Turned{}, err
@@ -812,6 +891,9 @@ func (rs *Replacements) Round(ctx context.Context, r statement.Redealing, carrie
 				h.answers = append(h.answers, answered{question: question, offer: offer})
 			}
 			h.parcel, h.came, later = rs.fetch(mctx, carrier, r, to, later)
+			// A machine that says that the operator's stop stands there has
+			// answered.
+			h.there = len(h.answers) > 0 || h.came || slices.ContainsFunc(later, func(err error) bool { return errors.Is(err, ErrStopStands) })
 			brought[i], laters[i] = h, later
 		})
 	}
@@ -820,7 +902,23 @@ func (rs *Replacements) Round(ctx context.Context, r statement.Redealing, carrie
 	for _, l := range laters {
 		later = append(later, l...)
 	}
+	if rs.Stopped() == nil && ctx.Err() == nil {
+		rs.note(r, brought)
+	}
 	return rs.turn(r, brought, keyIDs, later)
+}
+
+// note notes whether the machine that comes in by the re-dealing answered
+// the round that brought what it did (replacement.noted).
+func (rs *Replacements) note(r statement.Redealing, brought []heard) {
+	come, _ := r.Comes()
+	i := slices.IndexFunc(brought, func(h heard) bool { return h.from.Index == come.Place })
+	if i < 0 {
+		return // it is this machine
+	}
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	rs.of[r.ID()].noted(brought[i].there, rs.c.Clock.Now())
 }
 
 // fetch fetches, of the parcel of a member, what this machine does not keep:
@@ -863,13 +961,15 @@ func (rs *Replacements) missing(r statement.Redealing, from uint32, c replace.Co
 }
 
 // heard is what a round brought of one member: its offers for the
-// questions this machine asked it, each with its question, and what came
-// of its parcel, when its contents came.
+// questions this machine asked it, each with its question, what came of its
+// parcel, when its contents came, and whether it is there: a round that it
+// left without an answer counts for its silence (silent).
 type heard struct {
 	from    Custodian
 	answers []answered
 	parcel  replace.Parcel
 	came    bool
+	there   bool
 }
 
 // answered is a question this machine asked and the offer that came for it.
@@ -945,23 +1045,19 @@ func (rs *Replacements) asks(r statement.Redealing, keyIDs []string) (map[uint32
 
 // turn takes what a round brought — each offer as the answer to the
 // question this machine asked, each parcel statement by statement — and
-// takes the machine's turn.
+// takes the machine's turn, unless the operator's stop has come since the
+// round began (Stopped).
 func (rs *Replacements) turn(r statement.Redealing, brought []heard, keyIDs []string, later []error) (replace.Turned, error) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
+	if err := rs.Stopped(); err != nil {
+		return replace.Turned{}, err
+	}
 	x, m, err := rs.the(r)
 	if err != nil {
 		return replace.Turned{}, err
 	}
-	now := rs.c.Clock.Now()
-	if x.began.IsZero() {
-		x.began = now
-	}
-	come, comes := r.Comes()
 	for _, h := range brought {
-		if comes && h.from.Index == come.Place && (len(h.answers) > 0 || h.came) {
-			x.answered = now
-		}
 		for _, a := range h.answers {
 			bid, err := m.Bid(a.question, a.offer)
 			if err != nil {
@@ -998,34 +1094,47 @@ func (rs *Replacements) turn(r statement.Redealing, brought []heard, keyIDs []st
 // question is held to its asker — the signing key the policy names for the
 // custodian in that place — before anything is made for it or kept of the
 // re-dealing: a machine comes to keep a re-dealing by its own first round or
-// by the question of a custodian that deals in it, and by nothing else.
+// by the question of a custodian that deals in it, and by nothing else. No
+// offer is made while the operator's stop stands (Stopped).
 func (rs *Replacements) Asked(question []byte) ([]byte, error) {
+	offer, _, err := rs.asked(question)
+	return offer, err
+}
+
+// asked is Asked, and says besides whether what kept the offer from being made
+// is a fault of this machine's own. What is wrong with a question is none, and
+// nobody is told of a fault for a question that is not held to its asker yet:
+// anybody may send one.
+func (rs *Replacements) asked(question []byte) (offer []byte, fault bool, err error) {
 	peek, err := statement.PeekQuestion(question)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if peek.Redealing == nil {
-		return nil, errors.New("failover: the question names no re-dealing")
+		return nil, false, errors.New("failover: the question names no re-dealing")
 	}
 	_, seated, err := rs.c.seat(*peek.Redealing)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	// A question that reads is of a custodian that deals in the re-dealing
 	// it names (statement.Question): the place is one of the new set.
 	check, _, known := seated(peek.Place)
 	if !known {
-		return nil, fmt.Errorf("failover: no verifier for the TEE of the custodian in place %d, which asks", peek.Place)
+		return nil, false, fmt.Errorf("failover: no verifier for the TEE of the custodian in place %d, which asks", peek.Place)
 	}
 	q, err := statement.ParseQuestion(question, statement.QuestionCheck{PolicySerial: check.PolicySerial, PolicySHA256: check.PolicySHA256,
 		To: string(rs.c.SigningKeyID), From: check.From, Place: peek.Place, Key: check.Key})
 	if err != nil {
-		return nil, err
+		return nil, false, err
+	}
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	if err := rs.Stopped(); err != nil {
+		return nil, false, err
 	}
 	// The question is its asker's: only now is anything kept of the
 	// re-dealing it names, or of who asked.
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
 	_, m, err := rs.the(*peek.Redealing)
 	if errors.Is(err, ErrNotShown) {
 		// The machine that comes in by this re-dealing was no part of the
@@ -1039,10 +1148,18 @@ func (rs *Replacements) Asked(question []byte) ([]byte, error) {
 			}
 		}
 	}
-	if err != nil {
-		return nil, err
+	if err == nil {
+		offer, err = m.Offer(q)
 	}
-	return m.Offer(q)
+	return offer, err != nil && !byTheRules(err), err
+}
+
+// byTheRules says whether err is an answer that the rules of a re-dealing have
+// this machine give to a question that is its asker's: what else keeps its offer
+// from being made is a fault of its own.
+func byTheRules(err error) bool {
+	return slices.ContainsFunc([]error{ErrNotShown, ErrNoMember, replace.ErrElsewhere, replace.ErrOtherSide, kept.ErrSpent, kept.ErrMostOffered},
+		func(rule error) bool { return errors.Is(err, rule) })
 }
 
 // Learn has the machine that comes into a set ask how that set came to be,
@@ -1062,13 +1179,35 @@ func (rs *Replacements) Asked(question []byte) ([]byte, error) {
 // kept. The caller has Learn run as it has a round run: when no pass of the
 // keeper does, but while it waits for the lineage, when the caller does
 // what meanwhile has it do.
-func (rs *Replacements) Learn(ctx context.Context, carrier Carrier, meanwhile Meanwhile) error {
+//
+// Later is what kept the lineage from it for now: the machine asked did not
+// give it, or gave one that does not hold; it is asked again at the next round.
+// An error is of this machine's own.
+func (rs *Replacements) Learn(ctx context.Context, carrier Carrier, meanwhile Meanwhile) (later, err error) {
 	rs.mu.Lock()
 	asked := rs.unshown
 	rs.mu.Unlock()
 	if asked == nil {
-		return nil
+		return nil, nil
 	}
+	raw, later := rs.lineageOf(ctx, carrier, asked, meanwhile)
+	if later != nil {
+		return later, nil
+	}
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	if err := rs.c.Store.PutLineage(raw); err != nil {
+		return nil, err
+	}
+	if rs.unshown == asked {
+		rs.unshown = nil
+	}
+	return nil, rs.refresh()
+}
+
+// lineageOf is how the set of that question came to be, as the custodian that
+// asked it gives it, held to the policy and to the question (Learn).
+func (rs *Replacements) lineageOf(ctx context.Context, carrier Carrier, asked *unshown, meanwhile Meanwhile) ([]byte, error) {
 	actx, cancel := context.WithTimeout(ctx, rs.c.Policy.Custody.AnswerWait())
 	var (
 		raw []byte
@@ -1077,31 +1216,23 @@ func (rs *Replacements) Learn(ctx context.Context, carrier Carrier, meanwhile Me
 	meanwhile.Wait(func() { raw, err = carrier.Lineage(actx, asked.by) })
 	cancel()
 	if err != nil {
-		return fmt.Errorf("ask %s how its set came to be: %w", asked.by.SigningKeyID, err)
+		return nil, fmt.Errorf("ask %s how its set came to be: %w", asked.by.SigningKeyID, err)
 	}
 	if len(raw) > kept.MaxLineageBytes {
-		return fmt.Errorf("failover: a lineage of %d bytes; one is at most %d", len(raw), kept.MaxLineageBytes)
+		return nil, fmt.Errorf("failover: a lineage of %d bytes; one is at most %d", len(raw), kept.MaxLineageBytes)
 	}
 	l, err := replace.ParseLineage(raw)
 	if err != nil {
-		return fmt.Errorf("failover: what %s gives for a lineage does not decode: %w", asked.by.SigningKeyID, err)
+		return nil, fmt.Errorf("failover: what %s gives for a lineage does not decode: %w", asked.by.SigningKeyID, err)
 	}
 	set, err := rs.c.Policy.Named(rs.c.Machines).Set(l)
 	if err != nil {
-		return fmt.Errorf("failover: the lineage %s gives: %w", asked.by.SigningKeyID, err)
+		return nil, fmt.Errorf("failover: the lineage %s gives: %w", asked.by.SigningKeyID, err)
 	}
 	if !slices.Equal(set, asked.from) {
-		return fmt.Errorf("failover: the lineage %s gives ends in another set than the one it asks this machine into", asked.by.SigningKeyID)
+		return nil, fmt.Errorf("failover: the lineage %s gives ends in another set than the one it asks this machine into", asked.by.SigningKeyID)
 	}
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-	if err := rs.c.Store.PutLineage(raw); err != nil {
-		return err
-	}
-	if rs.unshown == asked {
-		rs.unshown = nil
-	}
-	return rs.refresh()
+	return raw, nil
 }
 
 // Lineage gives how the set in force for this machine came to be, for
@@ -1160,6 +1291,10 @@ func (rs *Replacements) Waiting(r statement.Redealing, keyIDs []string) (replace
 	return m.Waiting(keyIDs)
 }
 
+// ofItsSet is what a machine could not give when its lineage does not read
+// (Replacing.Unserved).
+const ofItsSet = "how its set came to be"
+
 // Shows is the last re-dealing of the lineage this machine gives (Lineage):
 // the last it can show whoever asks (showable). None when it can show none.
 // A custodian's word names its set by this, where it is a re-dealing that
@@ -1168,6 +1303,7 @@ func (rs *Replacements) Waiting(r statement.Redealing, keyIDs []string) (replace
 func (rs *Replacements) Shows() string {
 	steps, err := rs.c.steps(rs.lineageNow())
 	if err != nil {
+		rs.c.Unserved(ofItsSet, err)
 		return ""
 	}
 	if shown := rs.showable(steps); len(shown) > 0 {
@@ -1238,10 +1374,14 @@ func (c Replacing) steps(shown replace.Lineage, standing []statement.Redealing) 
 // and a share that is dealt in one lies in an envelope to its recipient's
 // key. Asking makes nothing and keeps nothing: of a re-dealing this machine
 // has taken no round in since it was started, it has no parcel
-// (ErrNoParcel).
+// (ErrNoParcel). Neither is given while the operator's stop stands
+// (Stopped): a share dealt before the stop stays here until it is lifted.
 func (rs *Replacements) Contents(redealing string) ([]byte, error) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
+	if err := rs.Stopped(); err != nil {
+		return nil, err
+	}
 	x, begun := rs.of[redealing]
 	if !begun || x.given == nil {
 		return nil, ErrNoParcel
@@ -1254,6 +1394,9 @@ func (rs *Replacements) Contents(redealing string) ([]byte, error) {
 func (rs *Replacements) Statement(redealing, digest string) ([]byte, error) {
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
+	if err := rs.Stopped(); err != nil {
+		return nil, err
+	}
 	x, begun := rs.of[redealing]
 	if !begun || x.given == nil {
 		return nil, ErrNoParcel

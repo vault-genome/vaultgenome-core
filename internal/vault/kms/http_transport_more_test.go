@@ -15,6 +15,7 @@ import (
 	stdtime "time"
 
 	"github.com/stretchr/testify/require"
+
 	cchr "github.com/vault-genome/vaultgenome-core/internal/contracts/cross_cloud_handshake_request"
 	krt "github.com/vault-genome/vaultgenome-core/internal/contracts/key_release_token"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
@@ -144,20 +145,23 @@ func TestHTTPTransport_ReportsATruncatedAnswer(t *testing.T) {
 	require.ErrorContains(t, err, "read response body failed")
 }
 
-// A long error body is quoted up to 256 characters; an envelope whose
+// A long error body is quoted within 256 bytes, in one line, by how it begins
+// and how it ends; an envelope whose
 // category is not one of ours is classified by its status instead.
 func TestClassifyHTTPError_SnippetAndUnknownCategory(t *testing.T) {
 	t.Parallel()
-	long := strings.Repeat("x", 300)
+	long := strings.Repeat("x", 200) + "\n" + strings.Repeat("y", 200)
 	err := classifyHTTPError(http.StatusBadGateway, []byte("  "+long+"  "), "https://x")
 	require.Equal(t, shared_errors.CategoryOperational, shared_errors.CategoryOf(err))
-	require.ErrorContains(t, err, strings.Repeat("x", 256)+"...")
-	require.NotContains(t, err.Error(), strings.Repeat("x", 257))
+	require.ErrorContains(t, err, "returned HTTP 502: "+strings.Repeat("x", 166)+" … "+strings.Repeat("y", 85))
+	require.NotContains(t, err.Error(), strings.Repeat("x", 167))
+	err = classifyHTTPError(http.StatusBadGateway, []byte("<html>\r\n  <b>no\xffway</b>\n"), "https://x")
+	require.ErrorContains(t, err, "returned HTTP 502: <html> <b>no\uFFFDway</b>")
 
 	exact := strings.Repeat("y", 256)
 	err = classifyHTTPError(http.StatusBadGateway, []byte(exact), "https://x")
 	require.ErrorContains(t, err, exact)
-	require.NotContains(t, err.Error(), "...")
+	require.NotContains(t, err.Error(), "…")
 
 	err = classifyHTTPError(http.StatusForbidden, []byte(`{"error":{"category":"cosmic","code":"c1","message":"m"}}`), "https://x")
 	require.Equal(t, shared_errors.CategoryAuthority, shared_errors.CategoryOf(err))

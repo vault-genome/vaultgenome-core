@@ -6,12 +6,15 @@ package tee
 import (
 	"bytes"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -50,7 +53,7 @@ func TestHTTPGet_WaitsOutKDSRateLimiting(t *testing.T) {
 	defer limited.Close()
 	_, err = httpGet(limited.URL)
 	require.ErrorContains(t, err, "HTTP 429")
-	require.Len(t, waits, kdsAttempts-1)
+	require.Equal(t, []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second}, waits, "four times in all")
 
 	// Other failures are not retried.
 	waits = nil
@@ -81,11 +84,18 @@ func TestHTTPGet_MarksWhatCouldNotBeReached(t *testing.T) {
 	gone := httptest.NewServer(http.NotFoundHandler())
 	closed := gone.URL
 	gone.Close()
+	short := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "10")
+		_, _ = w.Write([]byte("abc"))
+	}))
+	t.Cleanup(short.Close)
 	for name, tc := range map[string]struct {
 		url         string
 		unreachable bool
 	}{
 		"nothing listens":                     {closed, true},
+		"an answer cut short":                 {short.URL, true},
+		"no address":                          {"http://[::1", false},
 		"limited after every attempt":         {answers(http.StatusTooManyRequests), true},
 		"unavailable after every attempt":     {answers(http.StatusServiceUnavailable), true},
 		"an error of the service's own":       {answers(http.StatusInternalServerError), true},
@@ -97,6 +107,14 @@ func TestHTTPGet_MarksWhatCouldNotBeReached(t *testing.T) {
 		require.Error(t, err, name)
 		require.Equal(t, tc.unreachable, errors.Is(err, ErrUnreachable), "%s: %v", name, err)
 	}
+
+	// AMD asks who is asking.
+	var agent string
+	named := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { agent = r.UserAgent() }))
+	t.Cleanup(named.Close)
+	_, err := httpGet(named.URL)
+	require.NoError(t, err)
+	require.Equal(t, "vault-genome (+https://github.com/vault-genome/vaultgenome-core)", agent)
 
 	// Through a verifier: the refusal is of the class it was, and carries
 	// the mark when the service did not answer, and not when it answered
@@ -124,8 +142,9 @@ func TestKDSBackoff(t *testing.T) {
 	require.Equal(t, 2*time.Second, kdsBackoff(1, ""))
 	require.Equal(t, 4*time.Second, kdsBackoff(2, "soon"))
 	require.Equal(t, 7*time.Second, kdsBackoff(1, "7"))
-	require.Equal(t, kdsMaxWait, kdsBackoff(1, "3600"))
-	require.Equal(t, kdsMaxWait, kdsBackoff(10, ""))
+	require.Zero(t, kdsBackoff(1, "0"))
+	require.Equal(t, 20*time.Second, kdsBackoff(1, "3600"))
+	require.Equal(t, 20*time.Second, kdsBackoff(10, ""))
 }
 
 // A one-shot verifier (a fresh process per restore) asks KDS once per chip
@@ -161,4 +180,73 @@ func TestVCEKOf_DiskCacheSparesKDS(t *testing.T) {
 	raw[sevOffReportedTCB]++ // another TCB is another certificate
 	verified(raw)
 	require.Equal(t, 2, fetches)
+}
+
+// A question to the service has forty seconds, each time it is put, and no
+// answer's connection stays open.
+func TestHTTPGet_EndsAndLeavesNothingOpen(t *testing.T) {
+	withRealSEVParse(t) // serialises with tests that swap package vars
+	origin, sleep := http.DefaultTransport, kdsSleep
+	t.Cleanup(func() { http.DefaultTransport, kdsSleep = origin, sleep })
+	kdsSleep = func(time.Duration) {}
+	says := []int{http.StatusTooManyRequests, http.StatusServiceUnavailable, http.StatusOK}
+	asked, closed := 0, 0
+	http.DefaultTransport = answers(func(r *http.Request) (*http.Response, error) {
+		until, ends := r.Context().Deadline()
+		require.True(t, ends)
+		require.Equal(t, 40*time.Second, time.Until(until))
+		asked++
+		return &http.Response{StatusCode: says[asked-1], Body: counted{strings.NewReader("a certificate"), &closed}}, nil
+	})
+	synctest.Test(t, func(t *testing.T) {
+		got, err := httpGet("https://kds.example.test/")
+		require.NoError(t, err)
+		require.Equal(t, "a certificate", string(got))
+		require.Equal(t, []int{3, 3}, []int{asked, closed})
+	})
+}
+
+type counted struct {
+	io.Reader
+	closed *int
+}
+
+func (c counted) Close() error {
+	*c.closed++
+	return nil
+}
+
+type answers func(*http.Request) (*http.Response, error)
+
+func (a answers) RoundTrip(r *http.Request) (*http.Response, error) { return a(r) }
+
+// Where the operator names no server, the chip's certificate and the chains above it are
+// asked of AMD's own, by the paths AMD serves them under; a mirror is asked by the same.
+func TestKDS_IsAMDsWhereTheOperatorNamesNone(t *testing.T) {
+	withRealSEVParse(t) // serialises with tests that swap package vars
+	origin := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = origin })
+	var asked []string
+	http.DefaultTransport = answers(func(r *http.Request) (*http.Response, error) {
+		asked = append(asked, r.URL.String())
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("a certificate"))}, nil
+	})
+	report := parseRaw(t, milanAtFloor().bytes())
+	for named, at := range map[string]string{"": "https://kdsintf.amd.com", "https://kds.example.test": "https://kds.example.test"} {
+		asked = nil
+		for _, get := range []func() ([]byte, error){
+			func() ([]byte, error) { return realAMDKDSGetVCEKFor(named, report) },
+			func() ([]byte, error) { return realAMDKDSGetCertChainFor(named, "Genoa") },
+			func() ([]byte, error) { return realAMDKDSGetVLEKCertChainFor(named, "Turin") },
+		} {
+			got, err := get()
+			require.NoError(t, err)
+			require.Equal(t, "a certificate", string(got))
+		}
+		require.Equal(t, []string{
+			at + "/vcek/v1/Milan/" + strings.Repeat("11", 64) + "?blSPL=4&snpSPL=31&teeSPL=0&ucodeSPL=225",
+			at + "/vcek/v1/Genoa/cert_chain",
+			at + "/vlek/v1/Turin/cert_chain",
+		}, asked)
+	}
 }

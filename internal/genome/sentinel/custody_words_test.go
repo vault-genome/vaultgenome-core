@@ -4,12 +4,16 @@
 package sentinel
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -153,6 +157,49 @@ func mustRead(t *testing.T, path string) []byte {
 	raw, err := os.ReadFile(path)
 	must(t, err)
 	return raw
+}
+
+// broken is a way to the custodians whose every connection breaks: each had
+// another port of this machine's.
+type broken struct{ ports atomic.Int32 }
+
+func (b *broken) Word(context.Context, string) ([]byte, error) {
+	return nil, fmt.Errorf("read tcp 10.0.0.2:%d->10.0.0.3:8443: read: connection reset by peer", 50000+b.ports.Add(1))
+}
+
+func (b *broken) Lineage(ctx context.Context, endpoint string) ([]byte, error) {
+	return b.Word(ctx, endpoint)
+}
+
+// A custodian whose connections break is said once, however often it is asked: for
+// its word, and for how its set came to be.
+func TestACustodianWhoseConnectionsBreakIsSaidOnce(t *testing.T) {
+	r := newRig(t)
+	_, pubs := custodianKeys(t, 3)
+	says := func(what string, times int, asked func(cfg *Config), answers func(sid string)) {
+		t.Helper()
+		var said bytes.Buffer
+		cfg, _ := r.told(2, pubs, nil)
+		cfg.Log = slog.New(slog.NewTextHandler(&said, nil))
+		asked(&cfg)
+		s, err := New(cfg)
+		must(t, err)
+		answers(s.ID())
+		for range 3 {
+			s.AskCustodians(context.Background())
+		}
+		reason := `err="read tcp 10.0.0.2->10.0.0.3:8443: read: connection reset by peer"`
+		if n := strings.Count(said.String(), what); n != times || strings.Count(said.String(), reason) != times {
+			t.Fatalf("%s: said %d times, want %d:\n%s", what, n, times, said.String())
+		}
+	}
+	says("a custodian's word was not taken", 3, func(cfg *Config) { cfg.Custody.Ask = &broken{} }, func(string) {})
+	says("a custodian's lineage was not taken", 1, func(cfg *Config) { cfg.Custody.Lineage = &broken{} }, func(sid string) {
+		for i := 1; i <= 3; i++ {
+			r.say(r.custodians[i], sid, nil, nil)
+		}
+		r.sayAt(r.custodians[1], 1, sid, firstRedealing, nil)
+	})
 }
 
 // A word is taken only as a newer word of that custodian, under the

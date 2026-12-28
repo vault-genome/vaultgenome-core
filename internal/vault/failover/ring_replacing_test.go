@@ -115,8 +115,8 @@ func (rr *ringReplacing) machineOf(c *custodian, was ...*replacer) *replacer {
 			}
 			return m.keeper.Lineage()
 		},
-		Chain:   func(keyID string) replace.Chain { return m.machine().ChainOf(keyID) },
-		Journal: rr.keeperConfigOf(c, rr.x.clock).Journal, Clock: rr.x.clock,
+		Chain: func(keyID string) replace.Chain { return m.machine().ChainOf(keyID) }, Stop: rr.stopList(c),
+		Journal: rr.keeperConfigOf(c, rr.x.clock).Journal, Clock: rr.x.clock, Unserved: func(string, error) {},
 	})
 	must(t, err)
 	rr.x.carrier[named.Endpoint] = m.rs

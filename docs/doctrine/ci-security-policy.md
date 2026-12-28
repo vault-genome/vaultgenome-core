@@ -78,6 +78,17 @@ Each allowlisted direct dependency carries a short justification at
 `docs/dependencies/<module>.md` — why it is needed, what it is trusted to do,
 and the sign-off of both founders on the pull request that introduced it.
 
+### 3.4 Base images
+
+Every Dockerfile names each of its bases by tag and by digest, and the user its
+image runs as. A digest does not move by itself, so Dependabot looks at every
+base once a week and asks for what the tag names then, within the version it
+has: Go's moves with the toolchain (§2), and the worker's Python stays the one
+its measurements were made on. The `images` workflow builds all five images and
+uses them before such a change is merged. `test/doctrine/images_test.go` holds
+the Dockerfiles, the folders that Dependabot looks into and that workflow to
+this.
+
 ## 4. Terminology
 
 The terminology gate (`scripts/terminology_check.sh`) enforces the frozen
@@ -91,16 +102,22 @@ Two scanners run on every gate:
 
 - **govulncheck** — call-graph aware. It fails only on advisories the code can
   actually reach, across both module dependencies and the standard library,
-  in the root module and in the one helper module with its own go.mod and
-  go.sum (the AWS Nitro kit's `vsock-attest`). A reachable stdlib advisory is
-  fixed by the toolchain bump of §2.
-- **osv-scanner** — presence-based over the same two dependency manifests. It fails on a
-  known-vulnerable dependency version regardless of reachability, the stricter,
-  defence-in-depth complement to govulncheck. One exception is allowed, and
-  only in the open: an advisory that no release of the dependency fixes, for
-  a package the module does not import (`go mod why`; govulncheck: required,
-  not called), may be ignored by id in `osv-scanner.toml` with the reason and
-  an expiry date — the expiry re-asks the question.
+  in the root module and in the two helper modules with a go.mod and go.sum of
+  their own (`tools/oracle` and the AWS Nitro kit's `vsock-attest`). A
+  reachable stdlib advisory is fixed by the toolchain bump of §2.
+- **osv-scanner** — presence-based over every list of packages in the tree,
+  each given to it by name: the three modules, the worker's Python runtime,
+  the tools the Python distribution is built with, and what the kits install
+  on their machines. A list that is not named fails
+  `test/doctrine/package_lists_test.go`. It fails on a known-vulnerable
+  version regardless of reachability, the stricter, defence-in-depth
+  complement to govulncheck. Two exceptions are allowed, and only in the open,
+  by id in the `osv-scanner.toml` beside the list, with the reason and a last
+  day, which re-asks the question: an advisory that no release of the
+  dependency fixes, for a package the module does not import (`go mod why`;
+  govulncheck: required, not called); and one of a part of a package that
+  nothing here starts, in a version that recorded measurements stand on, until
+  they are made anew on the raised one.
 
 A repository that ships defensive infrastructure does not ship a dependency or
 a toolchain with a known, fixed advisory it could have taken.

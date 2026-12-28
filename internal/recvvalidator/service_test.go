@@ -419,7 +419,7 @@ func TestValidate_AuditChainCompletedFailure_Propagates(t *testing.T) {
 	require.NoError(t, err)
 
 	result, err := svc.Validate(ValidateInputs{OperationalInputs: f.inputs})
-	require.Error(t, err)
+	require.ErrorContains(t, err, "simulated audit append failure")
 	require.Nil(t, result)
 
 	// Exactly one event in the chain: STARTED.

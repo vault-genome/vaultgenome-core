@@ -374,6 +374,7 @@ func TestRun_AChainThatDoesNotAnswerHoldsUpNoOther(t *testing.T) {
 	}
 
 	// The chain that does not answer is asked; the other is copied beside it.
+	waitUntil("the chain that does not answer was not asked", func() bool { return way.questions(goneID) > 0 })
 	mu.Lock()
 	first := heartbeat
 	mu.Unlock()
@@ -385,9 +386,6 @@ func TestRun_AChainThatDoesNotAnswerHoldsUpNoOther(t *testing.T) {
 	newer := heartbeat
 	mu.Unlock()
 	waitUntil("the newer heartbeat of the chain that answers was not taken while the other waited", func() bool { return holds(newer) })
-	if way.questions(goneID) == 0 {
-		t.Fatal("the chain that does not answer was not asked")
-	}
 
 	// The host no longer says the chain that does not answer: it is let go
 	// — the question waiting for its server ends — and asked nothing more.

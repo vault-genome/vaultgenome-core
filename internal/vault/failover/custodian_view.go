@@ -105,6 +105,10 @@ type StopSeen struct {
 	// List is the list in force, byte for byte as the operator signed it.
 	List  []byte `json:"list,omitempty"`
 	Error string `json:"error,omitempty"`
+	// NotRecorded says of that list, a stop, why the machine's audit log does
+	// not have it yet. Until it does, whoever writes files on the machine may
+	// have the stop forgotten when the custodian is started again.
+	NotRecorded string `json:"not_recorded,omitempty"`
 }
 
 // InForce is the stop list the machine holds, held to the operator's key;
@@ -134,7 +138,7 @@ func (v FleetView) form(p Policy, m Custodian) error {
 		return errors.New("failover: a machine that has a place among the custodians tells of its ring, and one that has none tells of none")
 	case v.At.IsZero():
 		return errors.New("failover: a view of the fleet says when it was given")
-	case (len(v.Stop.List) == 0) == (v.Stop.Error == ""):
+	case (len(v.Stop.List) == 0) == (v.Stop.Error == ""), v.Stop.Error != "" && v.Stop.NotRecorded != "":
 		return errors.New("failover: a machine tells of the stop list it holds, or why it holds none")
 	}
 	if err := (ConsoleAsk{Asker: v.Asker, Nonce: v.Nonce}).form(); err != nil {

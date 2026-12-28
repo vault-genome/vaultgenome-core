@@ -151,8 +151,9 @@ type Custody struct {
 	//
 	// LastTurn, with Ring, is the latest turn of the ring of the policy's
 	// serial a key was assembled here in before this daemon was started, as
-	// its own records keep it; false when they keep none. A turn of another
-	// serial's ring is none of it. Nil: nothing is kept across a start.
+	// its own records keep it; false when they keep none. A turn whose
+	// records do not read may be one. A turn of another serial's ring is none
+	// of it. Nil: nothing is kept across a start.
 	Ring     bool
 	LastTurn func() (turn uint64, known bool)
 	// Statement, with Ring, is what this server says of itself with when
@@ -343,8 +344,9 @@ func (r *Receiver) signingKeyOf(kid ids.KeyID) (crypto.SuitePublicKey, bool) {
 // was taken (Custody.Lineage): held to the policy (Custody.SetOf), and
 // taken only when it shows a set of as many places as the policy's, each
 // place once, and carries the lineage held further. What is not taken
-// changes nothing, is said in the custody view, and is read again at the
-// next call: a lineage that could not be read or held now may be later.
+// changes nothing, is said in the custody view and, whole, in this host's
+// own log, and is read again at the next call: a lineage that could not be
+// read or held now may be later.
 // One following runs at a time, and the lineage is read and held outside
 // the lock the rest of the destination goes by.
 //
@@ -361,19 +363,16 @@ func (r *Receiver) follow() {
 	if c == nil || c.Lineage == nil {
 		return
 	}
-	if raw, err := c.Lineage(); err == nil && (raw == nil || r.knowsKept(sha256.Sum256(raw))) {
+	if raw, err := c.Lineage(); err == nil && r.knowsKept(raw) {
 		return
 	}
 	r.followMu.Lock()
 	defer r.followMu.Unlock()
 	raw, err := c.Lineage()
-	if err == nil && raw == nil {
-		return // no lineage kept: the set held stays
-	}
-	sum := sha256.Sum256(raw)
-	if err == nil && r.knowsKept(sum) {
+	if err == nil && r.knowsKept(raw) {
 		return
 	}
+	sum := sha256.Sum256(raw)
 	r.mu.Lock()
 	held := r.lineage
 	r.mu.Unlock()
@@ -388,29 +387,77 @@ func (r *Receiver) follow() {
 		err = c.placesOf(in)
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	switch {
 	case err != nil:
-		r.lineageRefused = oneLine("the lineage this destination's copy of the outbox keeps is not taken: " + err.Error())
 	case len(in.Redealings) > len(held) && slices.Equal(in.Redealings[:len(held)], held):
 		r.inForceNowLocked(in, sum)
 	case len(held) > 0 && slices.Equal(in.Redealings, held):
 		// Other bytes of the lineage held. What holds to the policy and does
 		// not carry the lineage held further does not as it grows either.
-		r.keptHeld = sum
+		r.keptHeld, r.keptRefused = sum, nil
 	default:
-		r.keptHeld = sum
-		r.lineageRefused = oneLine("the lineage this destination's copy of the outbox keeps is not taken: it does not carry further the lineage of the set this destination holds in force")
+		err = errors.New("it does not carry further the lineage of the set this destination holds in force")
+		r.keptHeld, r.keptRefused = sum, err
+	}
+	r.mu.Unlock()
+	r.saysOfTheCopy(err)
+}
+
+// knowsKept reports whether the copy of the outbox, as it was read just now,
+// keeps the lineage this destination holds, or the last it held to the policy
+// that did not carry it further (follow), or none: the set held stays then.
+func (r *Receiver) knowsKept(raw []byte) bool {
+	sum := sha256.Sum256(raw)
+	r.mu.Lock()
+	known, refused := true, error(nil)
+	switch {
+	case raw == nil, sum == r.lineageSum:
+	case sum == r.keptHeld:
+		refused = r.keptRefused
+	default:
+		known = false
+	}
+	r.mu.Unlock()
+	if known {
+		r.saysOfTheCopy(refused)
+	}
+	return known
+}
+
+// saysOfTheCopy has the custody view and the log say why the lineage that the
+// copy of the outbox keeps is not taken: the log once for as long as it is so,
+// and once that it is over.
+func (r *Receiver) saysOfTheCopy(refused error) {
+	const not = "the lineage this destination's copy of the outbox keeps is not taken"
+	r.mu.Lock()
+	begins, ends := false, false
+	if refused != nil {
+		begins = r.untaken.New(refused.Error(), r.clock.Now())
+	} else {
+		ends = r.untaken.Over()
+	}
+	r.refuseLineageLocked("", not, refused)
+	r.mu.Unlock()
+	switch {
+	case begins:
+		r.log.Warn("crosscloud: "+not, "err", oneLine(refused.Error()))
+	case ends:
+		r.log.Info("crosscloud: nothing stands in the way of the lineage this destination's copy of the outbox keeps any more")
 	}
 }
 
-// knowsKept reports whether the lineage of that digest, read from the
-// copy of the outbox, is the one this destination holds, or the last it
-// held to the policy that did not carry it further (follow).
-func (r *Receiver) knowsKept(sum [32]byte) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return sum == r.lineageSum || sum == r.keptHeld
+// refuseLineageLocked keeps for the custody view that the lineage a machine
+// carried is not taken, or the one the copy keeps, and why; that it is no longer
+// so where there is no reason. The caller holds the lock.
+func (r *Receiver) refuseLineageLocked(of ids.KeyID, not string, why error) {
+	if why == nil {
+		delete(r.lineageRefused, of)
+		return
+	}
+	if r.lineageRefused == nil {
+		r.lineageRefused = map[ids.KeyID]string{}
+	}
+	r.lineageRefused[of] = oneLine(not + ": " + shared_errors.ForPeer(why))
 }
 
 // bring has this destination take the lineage a custodian carried in its
@@ -425,8 +472,9 @@ func (r *Receiver) knowsKept(sum [32]byte) bool {
 // destination is started again. A lineage that shows the set heard, or a
 // set before it, has nothing to take, and is no fault. It returns whether
 // the lineage was taken, and why not when it was one to take and was not:
-// what is not taken changes nothing and is said in the custody view. One
-// following runs at a time.
+// what is not taken changes nothing and is said in the custody view, which
+// custodians read, without where this host keeps its files. One following runs
+// at a time.
 //
 // What the destination knows already costs nothing and waits for no
 // following under way (knows): the lineage it holds, and the bytes the
@@ -465,6 +513,7 @@ func (r *Receiver) bring(signer ids.KeyID, raw []byte) (bool, error) {
 			r.carried = map[ids.KeyID][32]byte{}
 		}
 		r.carried[signer] = sum
+		r.refuseLineageLocked(signer, "", nil)
 		r.mu.Unlock()
 		return false, nil
 	case len(in.Redealings) <= len(held) || !slices.Equal(in.Redealings[:len(held)], held):
@@ -475,7 +524,7 @@ func (r *Receiver) bring(signer ids.KeyID, raw []byte) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err != nil {
-		r.lineageRefused = oneLine("the lineage a custodian carried in its handshake is not taken: " + err.Error())
+		r.refuseLineageLocked(signer, "the lineage a custodian carried in its handshake is not taken", err)
 		return false, err
 	}
 	r.inForceNowLocked(in, sum)
@@ -488,8 +537,11 @@ func (r *Receiver) bring(signer ids.KeyID, raw []byte) (bool, error) {
 func (r *Receiver) knows(signer ids.KeyID, sum [32]byte) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	prior, ok := r.carried[signer]
-	return sum == r.lineageSum || (ok && prior == sum)
+	if sum != r.lineageSum && sum != r.carried[signer] {
+		return false
+	}
+	r.refuseLineageLocked(signer, "", nil)
+	return true
 }
 
 // placesOf says why a set is not one of as many places as the policy's,
@@ -532,7 +584,7 @@ func (r *Receiver) inForceNowLocked(in InForce, sum [32]byte) {
 		}
 	}
 	r.inForce = maps.Clone(in.Custodians)
-	r.lineage, r.lineageSum, r.lineageRefused = slices.Clone(in.Redealings), sum, ""
+	r.lineage, r.lineageSum, r.lineageRefused = slices.Clone(in.Redealings), sum, nil
 }
 
 // HandleHoldingQuery answers a custodian that asks which is the newest
@@ -905,9 +957,10 @@ type assembly struct {
 	// done is set once the key was assembled and registered: the sharing
 	// and the releases that gave it; until is when the last of their
 	// decisions closes, and the key is erased with the assembly
-	// (forgetLocked). late are the releases of its sharing that came
-	// after, the latest of each custodian whose share did not give it
-	// (Late).
+	// (forgetLocked). late are the releases of its sharing that it was not
+	// assembled from — those that came after, and those that lay here with
+	// the ones it was —, the latest of each custodian whose share did not
+	// give it (Late).
 	done  *receipt.Custody
 	until time.Time
 	late  map[uint32]receipt.Release
@@ -1305,10 +1358,7 @@ func (r *Receiver) takeShares(token krt.KeyReleaseToken, pk *pendingKey, custodi
 			// receipt binds the restore to this custodian's alarm by it
 			// (finding A6-9).
 			if !slices.ContainsFunc(a.done.Releases, func(rel receipt.Release) bool { return rel.Index == custodian }) {
-				if a.late == nil {
-					a.late = map[uint32]receipt.Release{}
-				}
-				a.late[custodian] = release
+				a.cameLate(custodian, release)
 				late = append(late, e.keyID)
 			}
 			continue
@@ -1672,21 +1722,27 @@ func (r *Receiver) assemble(kid ids.KeyID) bool {
 				r.lastTurn = &last
 			}
 		}
-		// What else is held gave nothing to the key: a share of the same
-		// sharing was not needed; one of another sharing is on record.
+		// What else is held gave nothing to the key. A share of the same
+		// sharing and turn was not needed: its release is named as one that
+		// came late is, or its custodian would find no word of its own in the
+		// receipt and wait its decision out for a restore that is done. One
+		// of another sharing is on record.
 		for _, index := range sortedIndices(a.held) {
 			for _, other := range sortedSharings(a.held[index]) {
-				h := a.held[index][other]
-				if h.sharing != sharing {
+				switch h := a.held[index][other]; {
+				case h.sharing != sharing:
 					a.refuseLocked(receipt.RefusedShare{
 						Index: index, Custodian: h.release.Custodian, TokenID: h.release.TokenID,
 						Reason: fmt.Sprintf("is of sharing %s; the key was assembled from sharing %s", short(h.sharing), short(sharing)),
 					})
+				case !slices.Contains(used, h) && sameTurn(h.turn, used[0].turn):
+					a.cameLate(index, h.release)
 				}
 			}
 			a.dropOf(index)
 		}
 		done.Refused = append([]receipt.RefusedShare(nil), a.refused...)
+		done.Late = a.lateReleases()
 		// What this destination stepped back from on its way to the key,
 		// with the refusals that stood as its shares were combined.
 		done.SteppedBack = over
@@ -1714,6 +1770,34 @@ func (r *Receiver) assemble(kid ids.KeyID) bool {
 		}
 		return true
 	}
+}
+
+// sameTurn: two shares were released in one turn of the ring, or neither in
+// any.
+func sameTurn(one, other *uint64) bool {
+	if one == nil || other == nil {
+		return one == other
+	}
+	return *one == *other
+}
+
+// cameLate names a release of the key's sharing that did not give the key:
+// the latest of its custodian takes the place of its earlier one.
+func (a *assembly) cameLate(custodian uint32, release receipt.Release) {
+	if a.late == nil {
+		a.late = map[uint32]receipt.Release{}
+	}
+	a.late[custodian] = release
+}
+
+// lateReleases are those releases, in the order of their custodians'
+// indices, as a receipt names them.
+func (a *assembly) lateReleases() []receipt.Release {
+	out := make([]receipt.Release, 0, len(a.late))
+	for _, index := range slices.Sorted(maps.Keys(a.late)) {
+		out = append(out, a.late[index])
+	}
+	return out
 }
 
 // ready returns the sharing that has shares enough, and those shares: as
@@ -1828,11 +1912,11 @@ func (r *Receiver) Refused(kid ids.KeyID) []receipt.RefusedShare {
 	return append([]receipt.RefusedShare(nil), a.refused...)
 }
 
-// Late are the releases of a key's sharing that reached this destination
-// after the key was assembled from it — checked, and not needed —, the
-// latest of each custodian whose share did not give the key, in the order
-// of their indices: what a receipt names as late (receipt.Custody.Late).
-// None of a key not assembled here.
+// Late are the releases of a key's sharing that were checked here and not
+// needed — they came after the key was assembled from it, or lay here when it
+// was, and others gave it —, the latest of each custodian whose share did not
+// give the key, in the order of their indices: what a receipt names as late
+// (receipt.Custody.Late). None of a key not assembled here.
 func (r *Receiver) Late(kid ids.KeyID) []receipt.Release {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -1840,11 +1924,7 @@ func (r *Receiver) Late(kid ids.KeyID) []receipt.Release {
 	if a == nil || a.done == nil {
 		return nil
 	}
-	out := make([]receipt.Release, 0, len(a.late))
-	for _, index := range slices.Sorted(maps.Keys(a.late)) {
-		out = append(out, a.late[index])
-	}
-	return out
+	return a.lateReleases()
 }
 
 // CustodyView is where the keys a destination takes in shares stand.
@@ -1852,7 +1932,8 @@ type CustodyView struct {
 	Threshold int `json:"threshold"`
 	// Custodians are those of the set in force: the policy's, or the set a
 	// lineage this destination holds shows, by the re-dealing InForce names.
-	// LineageRefused is why the last lineage read here was not taken.
+	// LineageRefused is why the lineage that its copy of the outbox keeps is
+	// not taken, or one that a machine carried here, for as long as it is so.
 	Custodians     []CustodianView `json:"custodians"`
 	InForce        string          `json:"in_force,omitempty"`
 	LineageRefused string          `json:"lineage_refused,omitempty"`
@@ -1932,7 +2013,10 @@ func (r *Receiver) CustodyView() (view CustodyView, ok bool) {
 	r.mu.Lock()
 	r.expireLocked(now)
 	defer r.mu.Unlock()
-	view = CustodyView{Threshold: r.custody.Threshold, Assembling: string(r.named), Keys: []AssemblyView{}, LineageRefused: r.lineageRefused}
+	view = CustodyView{Threshold: r.custody.Threshold, Assembling: string(r.named), Keys: []AssemblyView{}}
+	if len(r.lineageRefused) > 0 { // of the copy before that of a machine: its name is the empty one
+		view.LineageRefused = r.lineageRefused[slices.Min(slices.Collect(maps.Keys(r.lineageRefused)))]
+	}
 	if n := len(r.lineage); n > 0 {
 		view.InForce = r.lineage[n-1]
 	}
@@ -1956,7 +2040,7 @@ func (r *Receiver) CustodyView() (view CustodyView, ok bool) {
 		}
 		if a.done != nil {
 			v.State, v.Custody = "assembled", cloneCustody(a.done)
-			v.Custody.Refused = nil // listed once, beside it
+			v.Custody.Refused, v.Custody.Late = nil, a.lateReleases() // listed once, beside it; and as they are now
 		}
 		if len(a.failed) > 0 {
 			v.FailedSharings = make(map[string]string, len(a.failed))

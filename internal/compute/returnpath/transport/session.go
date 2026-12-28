@@ -226,7 +226,7 @@ func (c *Conn) WriteError(err error, manifestID string) error {
 // belongs to the audit chain on the server side and is stamped by
 // the caller of WriteShutdown, not by this frame.
 func (c *Conn) WriteShutdown(reason, humanMessage string) error {
-	return c.Write(NewShutdown(time.Now().UTC(), reason, humanMessage))
+	return c.Write(NewShutdown(time.Now().UTC(), reason, humanMessage)) // nosemgrep: vg-direct-time-now -- on the wire alone, as said above
 }
 
 // Close delegates to the underlying io.Closer if rw implements it.

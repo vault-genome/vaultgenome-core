@@ -138,7 +138,7 @@ if version < 3:
 fam, mod = r[0x188], r[0x189]
 if fam == 0x19 and mod <= 0x0F: print("milan")
 elif fam == 0x19 and (0x10 <= mod <= 0x1F or 0xA0 <= mod <= 0xAF): print("genoa")
-elif fam == 0x1A and mod <= 0x11: print("turin")
+elif fam == 0x1A and mod <= 0x1F: print("turin")
 else: sys.exit("CPUID family 0x%02x model 0x%02x: not a known SEV-SNP product line" % (fam, mod))
 PY
 ) || fail "the chip's report: ${PRODUCT:-see above}"
@@ -208,13 +208,16 @@ cp "$ETC/provision.json" "$OUT/provision.json"
 cp "$ETC/sagvd-identity.json" "$ETC/acp-compute-identity.json" "$ETC/sagvd.json" "$ETC/acp-compute.json" "$OUT/" 2>/dev/null || true
 cp "$ETC/operator/audit_public_key.pem" "$OUT/audit-public-key.pem"
 cp "$ETC"/amd-*-cert_chain.pem "$OUT/" 2>/dev/null || true
-python3 - "$OUT/provision.json" >> "$OUT/steps.txt" 2>&1 <<'PY'
+python3 - "$OUT/provision.json" "$OUT/sagvd.json" "$OUT/acp-compute.json" >> "$OUT/steps.txt" 2>&1 <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))
 print("provider=%s peer=%s sealer=%s" % (d["provider"], d["peer_provider"], d["sealer"]))
 print("vault_measurement=%s" % d["vault"]["measurement_hex"]); print("worker_measurement=%s" % d["worker"]["measurement_hex"])
 print("vault_sealer=%s worker_sealer=%s" % (d["vault"].get("sealer"), d["worker"].get("sealer")))
-print("vault_vlek_csp_id=%s worker_vlek_csp_id=%s" % (d["vault"].get("vlek_csp_id"), d["worker"].get("vlek_csp_id")))
+csp = d["vault"].get("vlek_csp_id")
+print("vault_vlek_csp_id=%s worker_vlek_csp_id=%s" % (csp, d["worker"].get("vlek_csp_id")))
+pins = [json.load(open(side))["tee"]["peer"].get("csp_ids") == [csp] for side in sys.argv[2:4]]
+print("provider_pin=%s %s" % (csp, "pinned on both sides" if csp and all(pins) else "read, and not pinned on both sides"))
 print("sealed_sagvd=%s" % ",".join(d.get("sealed", {}).get("sagvd", []))); print("sealed_worker=%s" % ",".join(d.get("sealed", {}).get("acp-compute", [])))
 print("amd_cert_chain=%s" % d.get("amd_cert_chain")); print("audit_kid=%s authority_kid=%s" % (d["vault"].get("audit_kid"), d["vault"].get("authority_kid")))
 PY
@@ -274,21 +277,31 @@ BIN=/opt/vaultgenome/bin; ETC=/etc/vaultgenome; VAR=/var/lib/vaultgenome
 API=http://127.0.0.1:9080
 kid() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["vault"]["audit_kid"])' "$ETC/provision.json"; }
 # The live audit segment is the authority's while it runs (ADR 0027): a
-# read of it pauses both services and starts them again — about 15 s.
-pause() { systemctl stop acp-compute.service sagvd.service; trap resume EXIT; }
-resume() {
-  systemctl start sagvd.service; local n=0
-  until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-  systemctl start acp-compute.service
-  echo "(the services were paused for the read and are back: sagvd ready after ${n}s)" >&2
+# read of it pauses both services and starts them again — about 15 s. One
+# that somebody has stopped stays stopped.
+ran() { case "$(systemctl is-active "$1.service")" in inactive|failed|deactivating|unknown) ;; *) echo yes;; esac; }
+pause() {
+  SAGVD=$(ran sagvd); COMPUTE=$(ran acp-compute)
+  trap resume EXIT; systemctl stop acp-compute.service sagvd.service
 }
+resume() {
+  local n=0
+  if [ -n "$SAGVD" ]; then
+    systemctl start sagvd.service
+    until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
+    echo "(sagvd was paused for the read and is back: ready after ${n}s)" >&2
+  fi
+  if [ -n "$COMPUTE" ]; then systemctl start acp-compute.service; echo "(acp-compute was paused for the read and is back)" >&2; fi
+}
+# The last n lines, or with 0 all of them.
+last() { if [ "$1" = 0 ]; then cat; else tail -n "$1"; fi; }
 case "${1:-help}" in
   health)  echo "sagvd: $(curl -fsS http://127.0.0.1:9081/readyz 2>&1)"; echo "acp-compute: $(curl -fsS http://127.0.0.1:9082/healthz 2>&1)"; systemctl --no-pager --lines=0 status sagvd acp-compute | grep -E '^\S|Active:' ;;
   status)  # live, from the daemons' metrics: no pause
            curl -s http://127.0.0.1:9081/metrics | grep -E '^(sagvd_sessions_(opened_total|active)|sagvd_jobs_(submitted|completed)_total|sagvd_gate_verdicts_total|sagvd_release_decisions_total|sagvd_audit_(events_total|segment_events|segments_closed_total)|sagvd_queue_depth|vg_tee_attestation_total)' ;;
   verify)  pause; "$BIN/acpctl" audit verify --audit "$VAR/audit/audit.db" --audit-pubkey "$ETC/operator/audit_public_key.pem" --audit-kid "$(kid)" --json ;;
   audit)   pause; "$BIN/acpctl" status --audit "$VAR/audit/audit.db" ;;
-  events)  pause; "$BIN/acpctl" audit query --audit "$VAR/audit/audit.db" --limit "${2:-20}" --json ;;
+  events)  pause; set -o pipefail; "$BIN/acpctl" audit query --audit "$VAR/audit/audit.db" --limit 0 --json | last "${2:-20}" ;;
   logs)    journalctl --unit "${2:-sagvd}" --no-pager -n "${3:-50}" -o cat ;;
   submit)  # vg submit <bundle name in /var/lib/vaultgenome/genomes> <key file name> [deadline seconds]
            [ $# -ge 3 ] || { echo "usage: vg submit <bundle> <key-file> [deadline-seconds]" >&2; exit 2; }
@@ -306,7 +319,7 @@ case "${1:-help}" in
 print("status=%s gate=%s rung=%s fixtures=%s n_exact=%s max_abs_err=%s signer=%s" % (j.get("status"), g.get("level"), g.get("rung"), g.get("fixtures"), v.get("n_exact"), v.get("max_abs_err"), g.get("signer_key_id")))' ;;
   job)     T=$(cat "$ETC/operator/api_token"); curl -sS -H "Authorization: Bearer $T" "$API/v1/jobs/${2:?job id}" ;;
   *)       echo "vg health | status | logs [sagvd|acp-compute] [n] | submit <bundle> <key-file> [deadline] | job <id>"
-           echo "   verify | audit | events [n]   — read the audit log: the services pause for about 15 s and come back" ;;
+           echo "   verify | audit | events [n]   — read the audit log (its last 20 events, or n; 0: all): the services pause for about 15 s and come back" ;;
 esac
 VG
 chmod 0755 "$BIN/vg"; ln -sf "$BIN/vg" /usr/local/bin/vg   # on sudo's path
@@ -326,13 +339,13 @@ if ! journalctl -u sagvd --no-pager -o cat | grep -q "sagvd session opened"; the
   reason="$(journalctl -u acp-compute --no-pager -o cat | grep 'return-path cycle failed' | tail -1 | python3 -c 'import json,sys
 l = sys.stdin.read(); i = l.find("{")
 try: print(json.loads(l[i:]).get("err", ""))
-except Exception: print("")' 2>/dev/null | sed 's/.*verification failed: //' | cut -c1-400)"
+except Exception: print("")' 2>/dev/null | sed 's/.*verification failed: //' | cut -c1-600)"
   case "$reason" in
-    *"TCB floor"*)
-      # ADR 0033: a chip whose SNP firmware or microcode is below AMD's
-      # bulletin level is refused at admission. The host is AWS's choice,
-      # not this deployment's: a stop and start lands the instance on another.
-      fail "REFUSED by the verifier, not by this deployment: $reason — the host AWS placed this instance on runs chip firmware below AMD's floor (ADR 0033). Stop and start the instance (it moves to another host) and run this script again, or deploy again";;
+    *"TCB floor"*|*"shows no fix for AMD-SB-"*)
+      # ADR 0033: a chip that lacks a fix AMD has published is refused at
+      # admission. The host is AWS's choice, not this deployment's: a stop
+      # and start lands the instance on another.
+      fail "REFUSED by the verifier, not by this deployment: $reason — the host AWS placed this instance on lacks a fix AMD has published for its chip (ADR 0033). Stop and start the instance (it moves to another host) and run this script again, or deploy again";;
     *) fail "the worker did not open a session with the authority in 120 s${reason:+: $reason}";;
   esac
 fi
@@ -430,7 +443,7 @@ sleep 3
   echo "Vault Genome $TAG on $(sed -n 's/^instance=//p' "$OUT/metadata.txt") ($(sed -n 's/^location=//p' "$OUT/metadata.txt"), $(sed -n 's/^machine=//p' "$OUT/metadata.txt")): Amazon EC2, AMD SEV-SNP ($PRODUCT) under the provider's key, a VLEK"
   echo "  release      the checksums list verified on this guest under $IDENTITY_PREFIX$TAG; $(kv checksums_ok)"
   echo "  chip         $(grep -o 'product=[^ ]* .*' "$OUT/chip.txt" | head -1)"
-  echo "  identities   vault $(kv vault_measurement | cut -c1-16)… = worker $(kv worker_measurement | cut -c1-16)… (the launch measurement: AWS's published UEFI for $(cat "$OUT/nproc.txt") vCPUs, pinned on both sides); the provider $(kv vault_vlek_csp_id | sed 's/ worker.*//') pinned on both sides"
+  echo "  identities   vault $(kv vault_measurement | cut -c1-16)… = worker $(kv worker_measurement | cut -c1-16)… (the launch measurement: AWS's published UEFI for $(cat "$OUT/nproc.txt") vCPUs, pinned on both sides); the provider $(kv provider_pin)"
   echo "  key files    sealed with the firmware's derived key ($(kv vault_sealer | sed 's/ worker.*//')) — on EC2 the fleet's: they open on any EC2 SEV-SNP guest of this measurement and policy (KNOWN_ISSUES 19); provision exit $(kv 'provision exit')"
   echo "  services     sagvd ready after $(kv sagvd_ready_after), the session open after $(kv session_opened_after); back after the audit read: ready $(kv restart_sagvd_ready_after), session $(kv restart_session_opened_after)"
   echo "  gate         $(sed -n 's/^gate_level=\([^ ]*\).*/\1/p' "$OUT/steps.txt" | head -1) at rung $(sed -n 's/^gate_level=.*rung=\([^ ]*\).*/\1/p' "$OUT/steps.txt" | head -1), $(sed -n 's/^gate_level=.*n_exact=\([^ ]*\).*/\1/p' "$OUT/steps.txt" | head -1) of $(sed -n 's/^gate_level=.*fixtures=\([^ ]*\).*/\1/p' "$OUT/steps.txt" | head -1) fixtures byte for byte, $(kv job_wait) after submission"

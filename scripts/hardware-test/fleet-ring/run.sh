@@ -45,7 +45,10 @@ mkdir -p "$BUILD" "$BIN" "$OP" "$EVIDENCE"
 # The machines are made, and set up, at their own pace: TEMPO is 1 until
 # the mode.
 TEMPO=1
-export W KIT BIN OP EVIDENCE MODE TEMPO
+# The bulletins of AMD's whose fixes Azure's hosts do not show yet: the ring
+# accepts their chips without them, on the record (deploy/azure).
+VG_AZURE_WITHOUT="$(cat "$ROOT/deploy/azure/accept-without.txt")"
+export W KIT BIN OP EVIDENCE MODE TEMPO VG_AZURE_WITHOUT
 # shellcheck source=lib.sh
 . "$KIT/lib.sh"
 # shellcheck source=clouds.sh
@@ -90,7 +93,7 @@ equip() {
     foreign) { echo "VG_INDEX='$V'"; echo "VG_PORTS='8443 8080'"; } > "$W/env.$m" ;;
     *) { echo "VG_KID='$m'"; echo "VG_PORTS='9443 9080 9081 8444 8445'"; echo "VG_RESERVE='$RESERVE'"; } > "$W/env.$m" ;;
   esac
-  { echo "VG_BIN='$BIN_ON'"; echo "VG_TEE='$(family_of "$m")'"; echo "VG_ADDR='$(cat "$W/ip.$m")'"; echo "VG_LISTEN='0.0.0.0'"; } >> "$W/env.$m"
+  { echo "VG_BIN='$BIN_ON'"; echo "VG_TEE='$(family_of "$m")'"; echo "VG_ADDR='$(cat "$W/ip.$m")'"; echo "VG_LISTEN='0.0.0.0'"; echo "VG_AZURE_WITHOUT='$VG_AZURE_WITHOUT'"; } >> "$W/env.$m"
   put "$m" "$W/env.$m" env
 }
 # look_at <machine>: its chip looked at, and a server's processor named. It
@@ -135,19 +138,21 @@ settle() {
   return 1
 }
 # unfit <machine>: why the ring cannot have the host of a machine on Azure:
-# its chip is of an AMD product the kit has no chain of; or in the verifier's
-# words, its firmware is below AMD's floor or lacks a mitigation AMD names.
-# Nothing, where it can. It fails, and says why, when the chip could not be
-# looked at.
+# its chip is of an AMD product the kit has no chain of; its firmware is so
+# old that the report does not say which chip it is of, and the verifier
+# refuses such a one; or in the verifier's words, its report lacks what a
+# bulletin of AMD's names, and the bulletin is none of those the ring accepts
+# Azure's chips without. Nothing, where it can. It fails, and says why, when
+# the chip could not be looked at.
 unfit() {
   local m="$1" said
   if ! said="$(look_at "$m")"; then
     echo "$said"
-    case "$said" in *"no product this kit knows"*) return 0 ;; *) return 1 ;; esac
+    case "$said" in *"no product this kit knows"* | *"does not say which chip it is of"*) return 0 ;; *) return 1 ;; esac
   fi
   if ! said="$(on "$m" "$(script_of "$m")" prefetch 2>&1)"; then
     echo "$said" | tr -s '\n ' '  ' | cut -c1-600
-    case "$said" in *"TCB floor"* | *ALIAS_CHECK_COMPLETE* | *CURRENT_MIT_VECTOR*) return 0 ;; *) return 1 ;; esac
+    case "$said" in *"shows no fix for AMD-SB-"*) return 0 ;; *) return 1 ;; esac
   fi
 }
 # In ring the candidate of the move of turn 1 falls behind by its machine's
@@ -219,6 +224,7 @@ else
   cat "$EVIDENCE/quotas.txt"; note "FAILED: the machines do not fit Compute Engine's quotas with room left for the public clock's machine"; exit 1
 fi
 MYIP="$(curl -sS https://checkip.amazonaws.com | tr -d '[:space:]')"
+export VG_RUNNER_ADDRESS="$MYIP" # the record does not name it (redact-record.py)
 keys $MACHINES
 for m in $MACHINES; do mkdir -p "$W/$m"; done
 # Azure's first: they may take several rounds, and no other machine of the

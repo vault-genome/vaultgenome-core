@@ -13,7 +13,7 @@ b2a2eec282e521e43747997124e8cba89a6d9fcfc9fde7bddd9127df9a241c6d  ./after-restar
 56af0c483072ae253842078dfeab05b4655d321b0a12ac939737abf537e7dbeb  ./after-restart/submit.txt
 2ddd373adedffdd9366cc27ee5a0873111e1571cf4d1238e894d053835ad3cc9  ./deploy.out
 ad665033812058e647407d762078e237fd1321eb9237cf90723bbe87198d2ac8  ./deploy/deployment-outputs.json
-9783f7f9a2e717b684714b9668366969db4b0ef412cd8b250bf83b6a1f1c1dd1  ./deploy/deployment.txt
+17f0dc91b6b6eadfc856f8d7094bb6506c951436042352a522f18245ff1253c3  ./deploy/deployment.txt
 8bab06ff819a9e7b3421f926bba782bc6f7229ef6fead3834da4f4078337f482  ./deploy/guest/acp-compute-identity.json
 3fca499141a61816a5246243ef6a9cecb38bd8ec326a93f2eee5f7d0c22f208d  ./deploy/guest/acp-compute-metrics.txt
 0bc9364486a995c6185f0a43e14edd4de48657124fd5cd405016d00dccf11a11  ./deploy/guest/acp-compute.json

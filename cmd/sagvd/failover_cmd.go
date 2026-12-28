@@ -24,7 +24,6 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
-	"github.com/vault-genome/vaultgenome-core/internal/vault/trust"
 )
 
 // Exit codes of sagvd failover.
@@ -629,9 +628,9 @@ type failoverRun struct {
 	// tends its shares and answers for its word with.
 	custodianKeys *failover.CustodianKeys
 	host          *custodianHost
-	// stops is the run's reader of the operator's stop list when it has no
-	// host (stopList).
-	stops trust.StopListSource
+	// stop is the run's reader of the operator's stop list when it has no
+	// host (stopOf).
+	stop *operatorStop
 }
 
 // onTheLog opens the audit log, verified end to end, builds the executor
@@ -659,11 +658,8 @@ func (r *failoverRun) onTheLog(resumed bool, act func(*failover.Executor) error)
 	// The operator's stop is read anew before every release (ADR 0042,
 	// decision 10): the log stays open for as long as a custodian's decision
 	// does, and a stop issued in that time stops its next release.
-	stops, err := r.stopList()
-	if err != nil {
-		return failoverOutput{}, err
-	}
-	stop, err := stops()
+	stop := r.stopOf(xcc)
+	inForce, err := stop.list()
 	if err != nil {
 		return failoverOutput{}, fmt.Errorf("failover: crosscloud.operator_stop: %w", err)
 	}
@@ -675,7 +671,7 @@ func (r *failoverRun) onTheLog(resumed bool, act func(*failover.Executor) error)
 		AuditChain:   xcc.AuditEmitter,
 		Signer:       r.mat.Store,
 		Verifiers:    xcc.VerifierRegistry,
-		Policy:       revocation.NewLiveGate(gate, stop, stops),
+		Policy:       revocation.NewLiveGate(gate, inForce, stop.list).HeldBy(stop.hold),
 		Transport:    xcc.Transport,
 		IDGenerator:  xcc.IDGenerator,
 		NonceSource:  xcc.NonceSource,
@@ -704,7 +700,7 @@ func (r *failoverRun) onTheLog(resumed bool, act func(*failover.Executor) error)
 		if board == nil {
 			return failoverOutput{}, errors.New("failover: this machine keeps no board of the fleet: it holds no place in the custodians' set")
 		}
-		fc.Fleet, fc.Anchors, fc.Chooser, fc.Stop = r.host.fleetCopy, r.host.ring.anchors, board, failover.StopList(stops)
+		fc.Fleet, fc.Anchors, fc.Chooser, fc.Stop = r.host.fleetCopy, r.host.ring.anchors, board, failover.StopList(stop.list)
 	} else {
 		fc.Outbox, fc.Primary, fc.StandbyOutbox, fc.StandbySentinel = r.outbox, r.primary, r.standbyOutbox, r.standbySentinel
 	}
@@ -762,25 +758,19 @@ func (r *failoverRun) gate(xcc *crossCloudMaterials) (kms.KeyReleasePolicy, erro
 	return failover.NewGate(xcc.AllowList, r.pol), nil
 }
 
-// stopList is this run's reader of the operator's stop list, as it stands
-// each time it is asked and verified: on a custodian's host the host's own,
-// so that its releases, its keepers and its re-dealings go by one memory of
-// the newest list any of them went by; for the one release authority, one
-// made at the first asking.
-func (r *failoverRun) stopList() (trust.StopListSource, error) {
+// stopOf is this run's reader of the operator's stop list, as it stands each
+// time it is asked and verified: on a custodian's host the host's own, so
+// that its releases, its keepers and its re-dealings go by one memory of the
+// newest list any of them went by; for the one release authority, that of
+// the log at its first opening.
+func (r *failoverRun) stopOf(xcc *crossCloudMaterials) *operatorStop {
 	if r.host != nil {
-		return r.host.stops, nil
+		return r.host.stop
 	}
-	if r.stops == nil {
-		sigPol, err := r.cfg.Crypto.SignaturePolicy()
-		if err != nil {
-			return nil, fmt.Errorf("failover: crypto: %w", err)
-		}
-		if r.stops, _, err = newOperatorStopSource(r.cfg.CrossCloud.OperatorStop, sigPol); err != nil {
-			return nil, fmt.Errorf("failover: crosscloud.operator_stop: %w", err)
-		}
+	if r.stop == nil {
+		r.stop = xcc.stop
 	}
-	return r.stops, nil
+	return r.stop
 }
 
 // carryOut is onTheLog for the failover itself. On a custodian's host it
@@ -860,7 +850,7 @@ func (r *failoverRun) goOn(ctx context.Context, out failoverOutput, released fai
 		if err := r.host.tendStandby(r.standbyOutbox, r.standbySentinel, released); err != nil {
 			return failoverExitFailed, err
 		}
-		stop := r.host.tendBeside(ctx, r.poll, r.logger)
+		stop := r.host.tendBeside(ctx, r.poll)
 		defer stop()
 		find = func() (*failover.Continuation, *sentinel.Rejected, error) {
 			return failover.FindCustodianContinuation(r.standbyOutbox, r.pol, released, r.host.setIn, r.standbySentinel)

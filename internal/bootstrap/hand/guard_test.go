@@ -95,6 +95,16 @@ func (r *rig) parentOf(pid int) int {
 	return parent
 }
 
+// named waits until the guards have named n processes to the hand: one says
+// that it started before its guard says so, and what no guard has named the
+// hand does not know of.
+func (r *rig) named(n int) {
+	r.t.Helper()
+	r.until("the guards named what they started", func() bool {
+		return strings.Count(r.log.String(), "a process of the model starts") >= n
+	})
+}
+
 // both waits until the training, whose child it returns too, and the
 // answering run.
 func (r *rig) both() (train, child, answer int) {
@@ -103,6 +113,7 @@ func (r *rig) both() (train, child, answer int) {
 		said := r.out.String()
 		return strings.Contains(said, "train: child started\n") && strings.Contains(said, "answer: started\n") && len(r.starts(Train)) == 1
 	})
+	r.named(2)
 	return r.starts(Train)[0], r.child(Train), r.starts(Answer)[0]
 }
 
@@ -144,11 +155,16 @@ func TestGuard_ADaemonThatStandsStillLosesItsModel(t *testing.T) {
 	if err := d.Signal(syscall.SIGCONT); err != nil {
 		t.Fatal(err)
 	}
-	if took < 1900*time.Millisecond || took > 2800*time.Millisecond {
+	// Its last look was before it stood still, and on a loaded machine not just before.
+	if took < 1500*time.Millisecond || took > 2800*time.Millisecond {
 		t.Errorf("the model was killed %s after the daemon stood still; its guards wait for %s", took, 2*time.Second)
 	}
 	r.until("the model runs again", func() bool { return len(r.starts(Train)) == 2 && len(r.starts(Answer)) == 2 })
-	if n := strings.Count(r.log.String(), `how="killed by its guard: the hand had not looked for 2s"`); n != 2 {
+	became := func() int {
+		return strings.Count(r.log.String(), `how="killed by its guard: the hand had not looked for 2s"`)
+	}
+	r.until("the log says what became of the model", func() bool { return became() >= 2 })
+	if n := became(); n != 2 {
 		t.Errorf("what became of the model is in the log %d times:\n%s", n, r.log.String())
 	}
 }
@@ -207,9 +223,13 @@ func TestGuard_AGuardAskedToStopStays(t *testing.T) {
 // What a process started has the grace to end in as the process has, though
 // the process has ended before it, and is killed after it.
 func TestGuard_WhatAProcessStartedHasTheGrace(t *testing.T) {
-	for name, tc := range map[string]struct{ asked, said, how string }{
-		"it ends half a second after it was asked": {"sleep 0.5; echo child saved; exit 0", "child started\nchild saved\n", "stopped when asked"},
-		"it does not end":                          {"echo child asked", "child started\nchild asked\n", "stopped when asked; what it had started was killed after the grace of 1s"},
+	for name, tc := range map[string]struct {
+		asked, said string
+		grace       time.Duration
+		how         string
+	}{
+		"it ends half a second after it was asked": {"sleep 0.5; echo child saved; exit 0", "child started\nchild saved\n", time.Minute, "stopped when asked"}, // half a second and what a loaded machine adds
+		"it does not end":                          {"echo child asked", "child started\nchild asked\n", time.Second, "stopped when asked; what it had started was killed after the grace of 1s"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := newSentinel(t, 2)
@@ -218,7 +238,7 @@ func TestGuard_WhatAProcessStartedHasTheGrace(t *testing.T) {
 			// not for an output that is still open.
 			r := newHandRig(t, s, `sh -c 'trap "`+tc.asked+`" TERM; echo child started; while :; do sleep 0.02; done' > "$MARK/child.said" 2>/dev/null & echo "$!" > "$MARK/$NAME.child"; `+
 				`echo "$$" >> "$MARK/$NAME.started"; trap 'exit 0' TERM; echo started; while :; do sleep 0.02; done`, "")
-			r.cfg.Grace = time.Second
+			r.cfg.Grace = tc.grace
 			said := func() string { raw, _ := os.ReadFile(r.mark + "/child.said"); return string(raw) }
 			done := r.run(context.Background())
 			r.until("the training and its child started", func() bool {
@@ -248,7 +268,9 @@ func TestGuard_CountsTheSilenceFromTheLastLook(t *testing.T) {
 			r := newHandRig(t, newSentinel(t, 2), "", obedient)
 			r.cfg.Deaf = 4 * time.Second
 			limit := r.cfg.Deaf / 2
-			p, err := startProc(Answer, r.cfg.Answer, &lines{w: r.out}, r.cfg, time.Now())
+			// The guard counts from between these two: no sooner than before, no later than last.
+			before := time.Now()
+			p, err := startProc(Answer, r.cfg.Answer, &lines{w: r.out}, r.cfg, before)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -259,6 +281,7 @@ func TestGuard_CountsTheSilenceFromTheLastLook(t *testing.T) {
 				if p.ended() {
 					t.Fatalf("killed before look %d, %s after the one before it", i+1, time.Since(last))
 				}
+				before = time.Now()
 				p.say(looks)
 				last = time.Now()
 			}
@@ -269,8 +292,8 @@ func TestGuard_CountsTheSilenceFromTheLastLook(t *testing.T) {
 				p.kill()
 				<-p.done
 			}
-			if took := time.Since(last); took < limit*9/10 || took > limit*13/10 {
-				t.Errorf("killed %s after the hand's last look; the limit is %s", took, limit)
+			if least, most := time.Since(before), time.Since(last); least < limit || most > limit*13/10 {
+				t.Errorf("killed %s to %s after the hand's last look; the limit is %s", most, least, limit)
 			}
 			if e := p.exit(time.Now()); e.How != "killed by its guard: the hand had not looked for 2s" || e.Code != -1 {
 				t.Errorf("the answering: %+v", e)
@@ -293,6 +316,7 @@ func TestGuard_AGuardThatDoesNothingIsKilledWithItsProcess(t *testing.T) {
 	r.until("the training's child said it started", func() bool {
 		return strings.Contains(r.out.String(), "train: child started\n") && len(r.starts(Train)) == 1
 	})
+	r.named(1)
 	train, child := r.starts(Train)[0], r.child(Train)
 	if err := syscall.Kill(r.parentOf(train), syscall.SIGSTOP); err != nil {
 		t.Fatal(err)
@@ -333,12 +357,16 @@ func TestGuard_AGuardThatStoodStillHearsFirst(t *testing.T) {
 // A guard that reads nothing holds up nobody: what the hand says to it once the
 // pipe is full is lost.
 func TestGuard_AGuardThatReadsNothingHoldsUpNobody(t *testing.T) {
+	was := killTime
+	killTime = 500 * time.Millisecond
+	t.Cleanup(func() { killTime = was })
 	r := newHandRig(t, newSentinel(t, 2), "", obedient)
 	p, err := startProc(Answer, r.cfg.Answer, &lines{w: r.out}, r.cfg, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
 	r.until("the answering said it started", func() bool { return strings.Contains(r.out.String(), "answer: started\n") })
+	r.named(1)
 	if err := p.guard.Process.Signal(syscall.SIGSTOP); err != nil {
 		t.Fatal(err)
 	}

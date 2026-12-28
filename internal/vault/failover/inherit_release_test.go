@@ -73,15 +73,26 @@ func TestCustodians_UnderTheNextPolicyAGenerationOfThePolicyBeforeIsReleasedByWh
 	r1, err := x.pol.Replacement(x.pol.Set(), 3, 1)
 	must(t, err)
 	in1 := x.wire(x.reserve[0], 3, nil)
-	// The operator's stop keeps the key of custodian two's envelope of
-	// generation 1 where it is while the replacement comes in force: what it
-	// releases of the generation is held to what it holds, not to a key that
-	// went.
-	two.c.stop = revocation.List{Serial: 2, StopAll: true, Reason: "an intrusion is being looked into"}
-	x.replaced(r1, []*replacer{one, two, in1}, gen0.KeyID, gen1.KeyID)
-	tend(t, one.keeper, two.keeper, in1.keeper)
-	two.c.stop = revocation.List{Serial: 3}
 	set := []*replacer{one, two, in1}
+	for rounds := 0; !x.stands(two, r1, gen0.KeyID, gen1.KeyID); rounds++ {
+		if rounds == 20 {
+			t.Fatal("the replacement did not come to stand for custodian two in 20 rounds")
+		}
+		for _, m := range set {
+			x.round(m, r1)
+		}
+	}
+	// The operator's stop comes once the replacement stands for custodian two,
+	// before its keeper has looked again: the key of its envelope of generation 1
+	// stays where it is. What it releases of the generation is held to what it
+	// holds, not to a key that went.
+	two.c.stop = revocation.List{Serial: 2, StopAll: true, Reason: "an intrusion is being looked into"}
+	x.replaced(r1, []*replacer{one, in1}, gen0.KeyID, gen1.KeyID)
+	tend(t, one.keeper, two.keeper, in1.keeper)
+	if gone := destructions(t, two.c); len(gone) != 0 {
+		t.Fatalf("custodian two destroyed %+v under the stop; the test is of a key that is there", gone)
+	}
+	two.c.stop = revocation.List{Serial: 3}
 	made, err := two.keeper.Redealt(gen1.KeyID)
 	must(t, err)
 	if len(made.Of) != 1 || made.Of[0].ID() == gen1.Custody.Commitments.ID() {

@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/vault-genome/vaultgenome-core/internal/observability/metrics"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/intake"
@@ -37,6 +39,7 @@ type testHTTPFixture struct {
 	dir    string     // genome.bundle_dir
 	genome testGenome // a sealed genome in dir
 	audit  *returnPathAudit
+	log    Config // what audit was opened with
 	ta     *testAuthority
 }
 
@@ -79,7 +82,7 @@ func newTestFixtureWith(t *testing.T, bearer string, gateJobs bool) *testHTTPFix
 		full.Genome.BundleDir = dir
 		full.Runtime = runtime
 		genomes = newGenomeJobs(full, clock, nil, false)
-		fx.audit, _ = newTestAudit(t)
+		fx.audit, fx.log = newTestAudit(t)
 		fx.ta = newTestAuthority(t, fx.audit)
 	}
 	var authority *orchestration.Authority
@@ -277,6 +280,36 @@ func TestHTTPAPI_GetJobByID_NotFound(t *testing.T) {
 	}
 }
 
+// A job whose record this host cannot read may be there all the same: whoever
+// asks is not told that there is none, and the log has why, at the pace at which
+// anybody may ask.
+func TestHTTPAPI_AJobThatCannotBeRead(t *testing.T) {
+	fx, logs := newTestFixture(t, ""), &syncBuffer{}
+	fx.server.log = slog.New(slog.NewTextHandler(logs, nil))
+	store := openTestStore(t)
+	fx.queue.AttachStore(store, 3, nil)
+	asks := func() (int, errorEnvelope) {
+		resp, err := fx.client.Get(fx.base + "/v1/jobs/" + strings.Repeat("a", 32))
+		require.NoError(t, err)
+		defer func() { _ = resp.Body.Close() }()
+		return resp.StatusCode, decodeErrorEnvelope(t, resp.Body)
+	}
+	status, env := asks()
+	require.Equal(t, http.StatusNotFound, status)
+	require.Equal(t, "job_not_found", env.Error.Code)
+	require.Empty(t, logs.String())
+	require.NoError(t, store.Close())
+	for range 5 {
+		status, env = asks()
+		require.Equal(t, http.StatusInternalServerError, status)
+		require.Equal(t, "operational", env.Error.Category)
+		require.Equal(t, "job_unreadable", env.Error.Code)
+		require.Equal(t, "the job could not be read", env.Error.Message)
+	}
+	require.Equal(t, 3, strings.Count(logs.String(), `level=ERROR msg="sagvd job store could not read a view" job_id=`+strings.Repeat("a", 32)+` err=`))
+	require.Contains(t, logs.String(), "jobstore: read view: database not open")
+}
+
 // --- tests: validation ----------------------------------------------------
 
 func TestHTTPAPI_PostJobs_RejectsWhatItCannotBuild(t *testing.T) {
@@ -331,6 +364,25 @@ func TestHTTPAPI_PostJobs_RejectsWhatItCannotBuild(t *testing.T) {
 	}
 	if n := fx.audit.Len(); n != 0 {
 		t.Fatalf("refused submissions were recorded: %d events", n)
+	}
+	late := fx.goodSubmit()
+	late.DeadlineSecondsFromNow = 3600
+	if _, data := fx.post(t, late.marshal(t)); !strings.Contains(string(data), `"deadline_seconds_from_now 3600 exceeds ceiling 60"`) {
+		t.Fatalf("a deadline above the ceiling: %s", data)
+	}
+	// What was sent for a file is not repeated: a path is told by its last part
+	// alone, and that may well be the right name.
+	for field, genome := range map[string]map[string]string{
+		"genome.bundle":   {"bundle": "/srv/vg/genomes/gen-0.genome"},
+		"genome.key_file": {"bundle": fx.genome.Bundle, "key_file": "/srv/vg/genomes/gen-0.key"},
+	} {
+		body := fx.goodSubmit()
+		body.Genome = genome
+		resp, data := fx.post(t, body.marshal(t))
+		if want := field + " takes the bare name of a file in genome.bundle_dir: letters, digits, '.', '-' and '_', and no path"; resp.StatusCode != http.StatusBadRequest ||
+			!strings.Contains(string(data), want) || strings.Contains(string(data), "gen-0") {
+			t.Fatalf("%s by a path: %d %s, want %q", field, resp.StatusCode, data, want)
+		}
 	}
 }
 

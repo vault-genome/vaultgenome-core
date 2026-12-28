@@ -12,19 +12,22 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/console"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/trouble"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
 // The console of a machine that keeps a fleet's keys: a custodian of the
@@ -59,9 +62,17 @@ type custodianConsole struct {
 
 	// stopMu is held while the stop list is changed here. unrecorded are the
 	// stops in force that are not on the record yet, in their order: kept in
-	// a file beside (unrecordedPath) until they are.
-	stopMu     sync.Mutex
-	unrecorded []console.ActionPayload
+	// a file beside (note) until they are. untaken is what the log was told of
+	// why the record does not take them, and unnoted of why the disk does not
+	// take the note.
+	stopMu           sync.Mutex
+	unrecorded       []console.ActionPayload
+	untaken, unnoted trouble.Said
+	// recorded is the number of a list that the record names, and no stop above
+	// that one is known to be there: notRecorded is why. Whoever tells of it
+	// waits for nobody who holds stopMu.
+	recorded    atomic.Uint64
+	notRecorded atomic.Pointer[string]
 
 	ended context.CancelFunc
 	runs  sync.WaitGroup
@@ -86,6 +97,10 @@ const (
 	consoleOldest   = 15 * time.Second
 )
 
+// inItsFileAlone is why a stop is not on the record that nobody has taken up
+// yet: it was put in its place by hand, or the disk took no more of it.
+const inItsFileAlone = "nothing but its file has it"
+
 // openConsole opens this machine's console, where its configuration has one.
 func (h *custodianHost) openConsole() error {
 	if !h.cfg.CrossCloud.Custody.Console.Enabled() {
@@ -103,8 +118,8 @@ func (h *custodianHost) openConsole() error {
 }
 
 // newCustodianConsole is the console of a host that answers nobody yet. A
-// stop a console before it put in force and did not get on the record is
-// taken up.
+// stop that is in force here, or was, and did not get on the record is taken
+// up, and is there before anybody is answered, where the disk takes it.
 func newCustodianConsole(h *custodianHost) (*custodianConsole, error) {
 	c := &custodianConsole{host: h}
 	spare, inReserve := h.pol.ReserveFor(h.mat.EscrowPublic, h.mat.AuthoritySigningKeyID)
@@ -117,12 +132,12 @@ func newCustodianConsole(h *custodianHost) (*custodianConsole, error) {
 		}
 		c.me = *me
 	}
-	operator, err := operatorKey(h.stop.cfg, h.stop.pol)
+	operator, _, err := h.stop.operator()
 	if err != nil {
 		return nil, err
 	}
-	if operator.Suite != crypto.SuiteEd25519 {
-		return nil, fmt.Errorf("the operator's key is of suite %s, and whoever comes to a console shows an Ed25519 key (ADR 0039): nobody could come in as the operator", operator.Suite)
+	if suite := operator.Key.Suite; suite != crypto.SuiteEd25519 {
+		return nil, fmt.Errorf("the operator's key is of suite %s, and whoever comes to a console shows an Ed25519 key (ADR 0039): nobody could come in as the operator", suite)
 	}
 	if c.consoleDoor, err = newConsoleDoor(h.cfg.CrossCloud.Custody.Console, c, h.clock, h.logger); err != nil {
 		return nil, err
@@ -130,9 +145,12 @@ func newCustodianConsole(h *custodianHost) (*custodianConsole, error) {
 	if c.cert, err = c.certificate(); err != nil {
 		return nil, err
 	}
-	if err := c.takeUp(); err != nil {
+	c.recorded.Store(h.stop.recorded)
+	c.waits(inItsFileAlone)
+	if err := c.takeUpNoted(); err != nil {
 		return nil, err
 	}
+	c.recordInForce()
 	return c, nil
 }
 
@@ -157,7 +175,7 @@ func (c *custodianConsole) certificate() (tls.Certificate, error) {
 func (c *custodianConsole) start() error {
 	mux := c.entrance()
 	mux.HandleFunc("POST "+console.FleetPath, c.listed(console.RoleViewer, c.handleFleet))
-	mux.HandleFunc("PUT /v1/console/stop", c.listed(console.RoleOwner, c.handleStop))
+	mux.HandleFunc("PUT /v1/console/stop", c.listed(console.RoleOwner, c.takesStop(c.takeStop)))
 	if err := c.serve(mux); err != nil {
 		return err
 	}
@@ -184,7 +202,7 @@ func (c *custodianConsole) close() {
 // record implements consoleHouse: on this custodian's own audit log, beside
 // the acts that change it.
 func (c *custodianConsole) record(p console.ActionPayload) error {
-	raw, err := json.Marshal(p)
+	raw, err := json.Marshal(c.host.stop.under(p))
 	if err != nil {
 		return err
 	}
@@ -194,18 +212,19 @@ func (c *custodianConsole) record(p console.ActionPayload) error {
 // knows implements consoleHouse: the holder of the operator's key is an
 // owner, by the name the policy and the stop list are signed under.
 func (c *custodianConsole) knows(keyHex string) (console.Person, bool) {
-	if keyHex != c.stopHolder() {
+	operator, err := c.stopHolder()
+	if err != nil || keyHex != operator {
 		return console.Person{}, false
 	}
 	return console.Person{Name: c.host.stop.cfg.KeyID, Role: console.RoleOwner, PublicKeyHex: keyHex}, true
 }
 
 // stopHolder implements consoleHouse: the operator.
-func (c *custodianConsole) stopHolder() string { return stopHolderOf(c.host.stop.cfg) }
+func (c *custodianConsole) stopHolder() (string, error) { return c.host.stop.holder() }
 
 // stopFor implements consoleHouse: a custodian does not start without the
 // operator's key, so there is no stop to give.
-func (c *custodianConsole) stopFor(ed25519.PublicKey) func() error { return nil }
+func (c *custodianConsole) stopFor(ed25519.PublicKey) func() { return nil }
 
 // handleFleet is what this machine knows of the fleet, given to one
 // person's question (failover.FleetView).
@@ -216,11 +235,11 @@ func (c *custodianConsole) handleFleet(w http.ResponseWriter, r *http.Request, p
 	}
 	view, err := c.view(failover.ConsoleAsk{Asker: p.PublicKeyHex, Nonce: nonce})
 	if err != nil {
-		c.host.sayRing("console", "this machine could not tell a person of the fleet", err.Error())
-		consoleError(w, http.StatusServiceUnavailable, "fleet_untold", "this machine cannot tell of the fleet now: "+err.Error())
+		c.host.sayRing("console", "this machine could not tell a person of the fleet", err)
+		consoleError(w, http.StatusServiceUnavailable, "fleet_untold", "this machine cannot tell of the fleet now: "+shared_errors.ForPeer(err))
 		return
 	}
-	c.host.sayRing("console", "", "")
+	c.host.sayRing("console", "", nil)
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(view)
 }
@@ -239,10 +258,10 @@ func (c *custodianConsole) view(ask failover.ConsoleAsk) ([]byte, error) {
 		me.Index, ring = told.board.Place(), &seen
 	}
 	var stop failover.StopSeen
-	if _, raw, err := c.host.stop.read(); err != nil {
-		stop.Error = err.Error()
+	if now, err := c.host.stop.read(); err != nil {
+		stop.Error = shared_errors.ForPeer(err)
 	} else {
-		stop.List = raw
+		stop.List, stop.NotRecorded = now.signed, c.lacks(now.list)
 	}
 	v, err := failover.SignFleetView(c.host.pol, ring, stop, ask, c.clock.Now(), me, c.host.sign)
 	if err != nil {
@@ -301,7 +320,7 @@ func (c *custodianConsole) count() (ringTold, error) {
 	board := c.host.ring.boardNow()
 	if board == nil {
 		if c.me.Index != 0 {
-			return ringTold{}, errors.New("failover: this custodian has not taken its place in the ring yet")
+			return ringTold{}, errNoPlaceYet
 		}
 		return ringTold{at: c.clock.Now()}, nil
 	}
@@ -316,116 +335,90 @@ func (c *custodianConsole) count() (ringTold, error) {
 	return ringTold{at: c.clock.Now(), board: board, ring: seen}, nil
 }
 
-// handleStop takes a stop list the operator signed on their own computer,
-// and puts it where everything on this host reads it: its releases, its
-// keepers, its hearing, and the words that carry it to the fleet's
-// sentinels. The machine cannot make such a list itself (ADR 0010).
+// takeStop takes a stop list from the operator (operatorStop.bring), and puts
+// it where everything on this host reads it: its releases, its keepers, its
+// hearing, and the words that carry it to the fleet's sentinels. The list in
+// force, brought again, is taken as what it is: a console sends a list until
+// every machine has it.
 //
-// A stop is in force first, and on the record after (takeStop): the log may
-// be another act's for longer than a moment, and nothing keeps a stop back.
-// Any other list is on the record first, as everything else a person changes
-// is (takeNext). The list in force, brought again, is taken as what it is: a
-// console sends a list until every machine has it.
-func (c *custodianConsole) handleStop(w http.ResponseWriter, r *http.Request, p console.Person) {
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, consoleMaxBody))
-	if err != nil {
-		consoleError(w, http.StatusBadRequest, "decode_body", "the list is too long")
-		return
-	}
+// In force it is from then on, whatever the disk takes of it. Whoever brought
+// it is told what keeps it: that it is not on the record yet, though the note
+// beside has it, and that it is not kept where neither does. A stop that its
+// file alone has is undone by whoever puts the file before it back.
+func (c *custodianConsole) takeStop(p console.Person, raw []byte) (now console.StopState, refused *stopRefused) {
 	c.stopMu.Lock()
 	defer c.stopMu.Unlock()
-	stop := c.host.stop
-	list, err := stop.verify(raw)
-	if err != nil {
-		consoleError(w, http.StatusForbidden, "list_refused", "this list is not signed by the operator of this fleet")
-		return
+	c.takeUpInForce()
+	list, again, refused := c.host.stop.bring(p, raw, c.beforeItIsInForce)
+	if refused != nil {
+		return now, refused
 	}
-	cur, _, err := stop.read()
+	if !again {
+		c.log.Info("sagvd console: the stop list changed", "person", logSafe(p.Name), "serial", list.Serial, "stop_all", list.StopAll)
+	}
+	unwritten := c.host.stop.putBack()
+	kept, unrecorded := c.keepStops()
+	why := errors.Join(unwritten, unrecorded)
 	switch {
-	case err != nil:
-		// Nothing is released while the list in force cannot be read (ADR
-		// 0010); one taken over it could be older than one this host went
-		// by, and would leave out what it revokes and removes.
-		consoleError(w, http.StatusConflict, "list_unreadable", fmt.Sprintf("the stop list in force cannot be read, and nothing is released while it cannot: restore it on the machine (%v)", err))
-		return
-	case list.Serial == cur.Serial && bytes.Equal(list.Digest(), cur.Digest()):
-		c.answerStop(w)
-		return
-	case list.Serial <= cur.Serial:
-		consoleError(w, http.StatusConflict, "list_old", fmt.Sprintf("this list's number %d is not newer than the one in force (%d)", list.Serial, cur.Serial))
-		return
+	case !kept && unwritten != nil:
+		return now, &stopRefused{http.StatusInternalServerError, "stop_not_kept",
+			"the stop is in force on this machine for as long as its custodian runs, and no longer: the disk took neither its file, nor its record, nor a note of it. The custodian goes on trying: bring the list again to see whether it is kept", why}
+	case !kept:
+		return now, &stopRefused{http.StatusInternalServerError, "stop_not_kept",
+			"the stop is in force on this machine, and nothing but its file has it: the disk took neither its record nor a note of it. The custodian goes on trying: bring the list again to see whether it is kept", why}
+	case unwritten != nil && unrecorded != nil:
+		return now, &stopRefused{http.StatusInternalServerError, "list_not_written", "the stop is in force on this machine, its file could not be written, and it is not on the record yet", why}
+	case unwritten != nil:
+		return now, &stopRefused{http.StatusInternalServerError, "list_not_written", "the list is in force on this machine, and its file could not be written", why}
 	}
-	take := c.takeNext
-	if list.StopAll {
-		take = c.takeStop
-	}
-	if !take(w, stopAction(p, list, raw), raw) {
-		return
-	}
-	now := c.answerStop(w)
-	c.log.Info("sagvd console: the stop list changed", "person", logSafe(p.Name), "serial", now.Serial, "stop_all", now.StopAll)
+	now = c.host.stop.state()
+	now.NotRecorded = c.lacks(list)
+	return now, nil
 }
 
-// takeStop puts a stop in force, and on the record after. It is noted
-// beside before it is in force (note), so that a process that ends between
-// the two leaves the console after it what to record (takeUp).
-func (c *custodianConsole) takeStop(w http.ResponseWriter, done console.ActionPayload, raw []byte) bool {
-	done.Schema = console.ActionSchema
-	noted := append(slices.Clone(c.unrecorded), done)
-	if err := c.note(noted); err != nil {
-		c.log.Error("sagvd console: a stop goes into force with no note beside it: it is on the record only if this process puts it there", "err", err.Error())
+// lacks is why the record lacks the list in force, where that one is a stop;
+// empty where it does not. Whoever puts the file before it back undoes a stop
+// that the record lacks.
+func (c *custodianConsole) lacks(inForce revocation.List) string {
+	if !inForce.StopAll || inForce.Serial <= c.recorded.Load() {
+		return ""
 	}
-	if !c.putInForce(w, raw) {
-		_ = c.note(c.unrecorded)
-		return false
-	}
-	c.unrecorded = noted
-	if err := c.recordStops(); err != nil {
-		c.log.Warn("sagvd console: a stop is in force and not on the record yet: it is put there once the log is free", "stops", len(c.unrecorded), "why", err.Error())
-	}
-	return true
+	return *c.notRecorded.Load()
 }
 
-// takeNext puts any other list on the record — after the stops it lifts —,
-// and in force after.
-func (c *custodianConsole) takeNext(w http.ResponseWriter, done console.ActionPayload, raw []byte) bool {
-	if err := c.recordStops(); err != nil {
-		consoleError(w, http.StatusServiceUnavailable, "audit_unavailable", "the record could not be written, so nothing was changed")
-		return false
+// beforeItIsInForce has a list on the record that a person brought: after the
+// stops that it lifts, as everything else a person changes is. But for a stop,
+// which is on the record after it is in force: the log may be another act's
+// for longer than a moment, and nothing keeps a stop back. That one is noted
+// beside, so that a process that ends in between leaves the console after it
+// what to put in force and on the record (takeUpNoted).
+func (c *custodianConsole) beforeItIsInForce(done console.ActionPayload) error {
+	if !done.StopAll {
+		if err := c.recordStops(); err != nil {
+			return err
+		}
+		return c.record(done)
 	}
-	return c.onRecord(w, done) && c.putInForce(w, raw)
+	c.unrecorded = append(slices.Clone(c.unrecorded), done)
+	c.waits("it came into force at this moment")
+	_ = c.noteStops(false) // nor does the disk
+	return nil
 }
 
-// putInForce writes a list where this host reads the one in force.
-func (c *custodianConsole) putInForce(w http.ResponseWriter, raw []byte) bool {
-	if err := writeConsoleFile(c.host.stop.cfg.ListPath, raw, 0o644); err != nil {
-		c.log.Error("sagvd console: a stop list was not written", "err", err.Error())
-		consoleError(w, http.StatusInternalServerError, "list_not_written", "the list could not be written")
-		return false
-	}
-	return true
-}
-
-// answerStop answers with the list in force as this host reads it now, and
-// returns what it answered: nothing when the list does not read back.
-func (c *custodianConsole) answerStop(w http.ResponseWriter) console.StopState {
-	list, raw, err := c.host.stop.read()
-	if err != nil {
-		consoleError(w, http.StatusInternalServerError, "list_unreadable", "the list was written and does not read back")
-		return console.StopState{}
-	}
-	now := console.StopState{HolderPublicKeyHex: c.stopHolder(), KeyID: c.host.stop.cfg.KeyID,
-		Serial: list.Serial, StopAll: list.StopAll, Reason: list.Reason, IssuedAt: list.IssuedAt, List: raw}
-	writeJSON(w, http.StatusOK, now)
-	return now
+// waits says why the stops that are not on the record yet are not, and
+// isRecorded that the record names the list of that number. stopMu is held.
+func (c *custodianConsole) waits(why string) { c.notRecorded.Store(&why) }
+func (c *custodianConsole) isRecorded(serial uint64) {
+	c.recorded.Store(max(c.recorded.Load(), serial))
 }
 
 func (c *custodianConsole) unrecordedPath() string {
 	return filepath.Join(c.cfg.Dir, "stops-unrecorded.json")
 }
 
-// note keeps the stops that are not on the record yet beside the people
-// list, so that a console after this one records them.
+// note keeps the stops that are not on the record yet beside the people list,
+// so that a console after this one records them: the lists alone, as the
+// operator signed them.
 func (c *custodianConsole) note(stops []console.ActionPayload) error {
 	if len(stops) == 0 {
 		if err := os.Remove(c.unrecordedPath()); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -433,30 +426,98 @@ func (c *custodianConsole) note(stops []console.ActionPayload) error {
 		}
 		return nil
 	}
-	raw, err := json.Marshal(stops)
+	var lists [][]byte
+	for _, s := range stops {
+		lists = append(lists, s.List)
+	}
+	raw, err := json.Marshal(lists)
 	if err != nil {
 		return err
 	}
-	return writeConsoleFile(c.unrecordedPath(), append(raw, '\n'), 0o600)
+	return inPlace(writeConsoleFile(c.unrecordedPath(), append(raw, '\n'), 0o600), c.log)
 }
 
 // recordStops puts the stops noted on the record, in their order, and takes
-// each off the notes once it is there.
+// each off the notes once it is there. Where the record does not take one, the
+// log says why, once for as long as it is so, and once that it is over.
 func (c *custodianConsole) recordStops() error {
 	for len(c.unrecorded) > 0 {
 		if err := c.record(c.unrecorded[0]); err != nil {
+			c.waits(shared_errors.ForPeer(err))
+			if c.untaken.New(err.Error(), c.clock.Now()) {
+				c.log.Log(context.Background(), levelOf(err), "sagvd console: a stop is in force and not on the record yet: it is put there once the log takes it", "stops", len(c.unrecorded), "why", err.Error())
+			}
 			return err
 		}
+		c.isRecorded(c.unrecorded[0].Serial)
 		c.unrecorded = c.unrecorded[1:]
 		if err := c.note(c.unrecorded); err != nil {
 			c.log.Error("sagvd console: a stop is on the record, and its note is still beside", "err", err.Error())
 		}
 	}
+	c.waits(inItsFileAlone)
+	if record, note := c.untaken.Over(), c.unnoted.Over(); record || note {
+		c.log.Info("sagvd console: the stops in force are on the record")
+	}
 	return nil
 }
 
-// keepRecording records the stops that could not be recorded when they came
-// into force, until ctx ends.
+// noteStops has the note beside have the stops in force that are not on the
+// record yet. Where the disk does not take it the log says so, once for as long
+// as that stands. Where it was missing, or is there again, it says that. stopMu
+// is held.
+func (c *custodianConsole) noteStops(missing bool) error {
+	err := c.note(c.unrecorded)
+	switch {
+	case err != nil && c.unnoted.New(err.Error(), c.clock.Now()):
+		c.log.Error("sagvd console: a stop in force has no note beside it: it is on the record only if this process puts it there", "err", err.Error())
+	case err == nil && (c.unnoted.Over() || missing):
+		c.log.Warn("sagvd console: the note of a stop that is not on the record yet is beside again: it was gone, or the disk had not taken it", "stops", len(c.unrecorded))
+	}
+	return err
+}
+
+// keepStops is recordStops for the stops in force. Where the log does not
+// take them now the note beside keeps them: one that the disk did not take,
+// or that somebody took away, is written again. kept says that the one or the
+// other has them all, and err why the log has not: and why the note has not
+// either, where neither does.
+func (c *custodianConsole) keepStops() (kept bool, err error) {
+	if err = c.recordStops(); c.noted() {
+		return true, err
+	}
+	if failed := c.noteStops(true); failed != nil {
+		return false, fmt.Errorf("%v; the note of it: %w", err, failed)
+	}
+	return true, err
+}
+
+// noted says whether the note beside has every stop that is not on the record
+// yet.
+func (c *custodianConsole) noted() bool {
+	in, _ := c.readNote() // one that does not read has none
+	return !slices.ContainsFunc(c.unrecorded, func(s console.ActionPayload) bool {
+		return !slices.ContainsFunc(in, func(list []byte) bool { return bytes.Equal(list, s.List) })
+	})
+}
+
+// readNote is the lists that the note has: none where there is no note.
+func (c *custodianConsole) readNote() (lists [][]byte, err error) {
+	raw, err := os.ReadFile(c.unrecordedPath())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(raw, &lists)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("the stops that are not on the record yet: %s: %w", c.unrecordedPath(), err)
+	}
+	return lists, nil
+}
+
+// keepRecording has the stops in force on the record until ctx ends, each once
+// the disk takes it (recordInForce).
 func (c *custodianConsole) keepRecording(ctx context.Context) {
 	for {
 		select {
@@ -464,54 +525,99 @@ func (c *custodianConsole) keepRecording(ctx context.Context) {
 			return
 		case <-time.After(consoleLogEvery):
 		}
-		c.stopMu.Lock()
-		if n := len(c.unrecorded); n > 0 && c.recordStops() == nil {
-			c.log.Info("sagvd console: the stops in force are on the record", "stops", n)
-		}
-		c.stopMu.Unlock()
+		c.recordInForce()
 	}
 }
 
-// takeUp reads the notes a console before this one left: the stops it put in
-// force and did not get on the record. One the log has is not recorded
-// again, and one that never came into force — the process ended between its
-// note and its list — is forgotten.
-func (c *custodianConsole) takeUp() error {
-	raw, err := os.ReadFile(c.unrecordedPath())
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+// recordInForce puts the stops in force on the record that are not there:
+// those that could not be recorded when they came into force, and one that is
+// in its place and nowhere else.
+func (c *custodianConsole) recordInForce() {
+	c.stopMu.Lock()
+	defer c.stopMu.Unlock()
+	c.takeUpInForce()
+	_, _ = c.keepStops() // what keeps one off the record, and its note off the disk, is in the log
+}
+
+// takeUpNoted takes up what a console before this one noted of the stops that
+// it took and did not get on the record. The note goes with the last of them
+// (recordStops), or here where it has none. A custodian starts whether or not
+// the disk lets it go.
+func (c *custodianConsole) takeUpNoted() error {
+	noted, err := c.readNote()
+	if noted == nil {
+		return err
 	}
-	var noted []console.ActionPayload
-	if err == nil {
-		err = json.Unmarshal(raw, &noted)
-	}
-	if err != nil {
-		return fmt.Errorf("the stops that are not on the record yet: %w", err)
-	}
-	inForce, listRaw, err := c.host.stop.read()
+	dropped, err := c.takeUp(false, noted...)
 	if err != nil {
 		return err
 	}
+	for _, why := range dropped {
+		c.log.Warn("sagvd console: what was noted as a stop that is not on the record yet is none, and is dropped", "why", why.Error())
+	}
+	if len(c.unrecorded) == 0 {
+		if err := c.note(nil); err != nil {
+			c.log.Error("sagvd console: a note that has no stop to be recorded is still beside", "err", err.Error())
+		}
+	}
+	return nil
+}
+
+// takeUpInForce takes up the stop that is in force here by its file alone. Where
+// the log is another act's for now, the next look does it. stopMu is held.
+func (c *custodianConsole) takeUpInForce() {
+	now, _ := c.host.stop.read() // where that is no list, none is in force
+	if c.lacks(now.list) == "" || slices.ContainsFunc(c.unrecorded, func(s console.ActionPayload) bool { return s.Serial >= now.list.Serial }) {
+		return
+	}
+	dropped, err := c.takeUp(true, now.signed)
+	c.host.sayRing("stop", "sagvd console: a stop is in force that nothing but its file has, and it could not be taken up yet", errors.Join(append(dropped, err)...))
+}
+
+// takeUp has the stops of those lists put in force and on their way to the
+// record: those that were brought before this start, or one that was found in
+// its place. A file is no more than whoever can write one here says: what goes
+// on the record is what the operator signed, and only a stop that is newer
+// than the newest list that is there, or on its way there. dropped is why each
+// of the others is none.
+func (c *custodianConsole) takeUp(found bool, lists ...[]byte) (dropped []error, err error) {
+	says := "a stop that was brought before this start is taken up"
+	if found {
+		says = "a stop is in force that nothing but its file has, and is taken up"
+	}
+	holder, err := c.stopHolder()
+	if err != nil {
+		return nil, err
+	}
+	operator, _ := c.knows(holder)
 	events, err := c.host.readLog()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	onRecord := map[string]bool{}
+	var before revocation.Newest // of those that the record holds whole
 	for _, e := range events {
-		var p console.ActionPayload
-		if e.Kind == audit_event.KindConsoleAction && json.Unmarshal(e.Payload, &p) == nil && p.ListSHA256 != "" {
-			onRecord[p.ListSHA256] = true
+		if n := revocation.Named(e); n.Signed != nil {
+			before.Take(n)
 		}
 	}
-	in := stopAction(console.Person{}, inForce, listRaw).ListSHA256
-	for _, s := range noted {
-		switch {
-		case onRecord[s.ListSHA256]:
-		case s.Serial < inForce.Serial || s.ListSHA256 == in:
-			c.unrecorded = append(c.unrecorded, s)
-		default:
-			c.log.Warn("sagvd console: a stop was brought and never came into force", "person", logSafe(s.Person), "serial", s.Serial)
-		}
+	c.isRecorded(before.Serial)
+	for _, s := range c.unrecorded {
+		before.Take(revocation.Newest{Serial: s.Serial, Signed: s.List})
 	}
-	return c.note(c.unrecorded)
+	stop := c.host.stop
+	for _, raw := range lists {
+		done, err := stop.takeUp(operator, raw, before)
+		if err != nil {
+			dropped = append(dropped, err)
+			continue
+		}
+		before.Take(revocation.Newest{Serial: done.Serial, Signed: done.List})
+		if err := stop.putBack(); err != nil {
+			c.log.Error("sagvd console: the stop list in force was not written where it is kept", "err", err.Error())
+		}
+		c.log.Warn("sagvd console: "+says, "serial", done.Serial, "serial_in_force", stop.goesBy().Serial)
+		done.Found = found
+		c.unrecorded = append(c.unrecorded, done)
+	}
+	return dropped, nil
 }

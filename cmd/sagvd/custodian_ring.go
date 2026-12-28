@@ -47,6 +47,9 @@ type ringSide struct {
 	transport *kms.HTTPTransport
 	dir       string
 	digest    string
+	// chains are the chains of the fleet's servers as this custodian copies
+	// them, by the server's index, in whichever turn (fleetChains).
+	chains map[uint32]copies.Chain
 	// every is the time between two questions of the board to one server,
 	// and to one custodian (failover.BoardConfig.Every): a third of the
 	// rule's fresh_seconds. A custodian with no server for a move to go to
@@ -73,6 +76,20 @@ type ringSide struct {
 // it (besideTheActs) is told when the log is another's for longer than a
 // moment, and not open through a handle it may take it by.
 var errLogTaken = errors.New("failover: this custodian's audit log is held by an act on it for longer than a moment; it is read again at the next count")
+
+// errNoPlaceYet is why a person is told nothing of the fleet by a custodian that
+// has just started.
+var errNoPlaceYet = errors.New("failover: this custodian has not taken its place in the ring yet")
+
+// levelOf is how loud a log says that something came to nothing for that
+// reason. Two pass by themselves: a log that is taken is free again once the act
+// that has it is over, and a custodian that starts takes its place.
+func levelOf(err error) slog.Level {
+	if errors.Is(err, errLogTaken) || errors.Is(err, errNoPlaceYet) {
+		return slog.LevelWarn
+	}
+	return slog.LevelError
+}
 
 // openLog is the log as what holds the floor has it open, for what takes it
 // beside (besideTheActs): a failover, for as long as it is carried out. It
@@ -119,13 +136,14 @@ func (h *custodianHost) openRing(poll time.Duration) error {
 	if err != nil {
 		return err
 	}
+	chains := map[uint32]copies.Chain{}
 	for _, s := range h.pol.Fleet.Servers {
-		if _, _, err := h.pol.FleetVerifiers(s.Index, anchors); err != nil {
+		if chains[s.Index], err = h.pol.CopyChain(s.Index, h.pol.RingFrom(), anchors); err != nil {
 			return fmt.Errorf("%w (a custodian of the ring verifies the report of every server of the fleet: this authority's verifier registry needs an entry of each server's kind)", err)
 		}
 	}
 	// Its releases go by the transport the command holds (crossCloudKeys).
-	h.ring = &ringSide{anchors: anchors, transport: h.mat.crossCloud.transport, dir: filepath.Join(h.cfg.CrossCloud.Custody.KeysDir, fleetDir),
+	h.ring = &ringSide{anchors: anchors, chains: chains, transport: h.mat.crossCloud.transport, dir: filepath.Join(h.cfg.CrossCloud.Custody.KeysDir, fleetDir),
 		digest: hex.EncodeToString(h.pol.Digest()), every: h.pol.Fleet.Rule.Fresh() / 3, poll: poll, said: map[string]string{}}
 	return nil
 }
@@ -156,7 +174,7 @@ func (h *custodianHost) seat() error {
 		Ask: failover.StatementAsk{Policy: h.pol, Asker: asker, Key: kc.SigningKey, Sign: kc.Sign, Anchors: rs.anchors, Via: rs.transport,
 			Clock: h.clock, Set: h.inForceSet},
 		Fleet: h.fleetCopy, Events: h.readLog, Stop: failover.StopList(h.stops), Boards: failover.HTTPCarrier{Client: client},
-		Place: h.place, Every: rs.every, Logger: h.logger,
+		Place: h.place, Every: rs.every, Logger: h.logger, Unserved: h.unserved,
 	})
 	if err != nil {
 		return err
@@ -304,18 +322,14 @@ func (h *custodianHost) fleetChains() []copies.Chain {
 	}
 	h.ring.mu.Unlock()
 	if err != nil {
-		h.sayRing("copies", "this custodian copies nothing of the fleet this pass: its log could not be read", err.Error())
+		h.sayRing("copies", "this custodian copies nothing of the fleet this pass: its log could not be read", err)
 		return nil
 	}
-	h.sayRing("copies", "", "")
+	h.sayRing("copies", "", nil)
 	var out []copies.Chain
 	for _, c := range chainsOf(h.pol, *pr.Ring) {
-		ch, err := h.pol.CopyChain(c.server, c.turn, h.ring.anchors)
-		if err != nil {
-			h.sayRing("copies", "this custodian cannot copy a chain of the ring", err.Error())
-			continue
-		}
-		ch.Dir, ch.Bundles = h.fleetCopy(c.server, c.turn), false
+		ch := h.ring.chains[c.server]
+		ch.Of, ch.Dir = h.pol.RingChain(c.turn), h.fleetCopy(c.server, c.turn)
 		out = append(out, ch)
 	}
 	return out
@@ -334,9 +348,14 @@ func (h *custodianHost) copiesOf(ring failover.Ring) error {
 	return nil
 }
 
-// sayRing says what the ring's side of this host could not do, under a
-// head, once each time it changes; said empty, it is forgotten.
-func (h *custodianHost) sayRing(head, msg, what string) {
+// sayRing says what the ring's side of this host could not do, and why, under
+// a head: once each time the reason changes, as loud as that is (levelOf). Said
+// of no error, it is forgotten.
+func (h *custodianHost) sayRing(head, msg string, err error) {
+	what := ""
+	if err != nil {
+		what = err.Error()
+	}
 	rs := h.ring
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
@@ -344,8 +363,8 @@ func (h *custodianHost) sayRing(head, msg, what string) {
 		return
 	}
 	rs.said[head] = what
-	if what != "" {
-		h.logger.Warn(msg, slog.String("why", logSafe(what)))
+	if err != nil {
+		h.logger.Log(context.Background(), levelOf(err), msg, slog.String("why", logSafe(what)))
 	}
 }
 
@@ -429,10 +448,10 @@ func (h *custodianHost) ringNow(ctx context.Context, poll time.Duration) (failov
 	for {
 		pr, err := h.ringProgress()
 		if !errors.Is(err, errLogTaken) {
-			h.sayRing("progress", "", "")
+			h.sayRing("progress", "", nil)
 			return pr, err
 		}
-		h.sayRing("progress", "this custodian waits for its log: another act on it holds it; it reads the log again at the next poll", err.Error())
+		h.sayRing("progress", "this custodian waits for its log: another act on it holds it; it reads the log again at the next poll", err)
 		select {
 		case <-ctx.Done():
 			return failover.Progress{}, ctx.Err()

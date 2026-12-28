@@ -8,6 +8,8 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -214,8 +216,15 @@ func TestCapture_RejectsUnusableSources(t *testing.T) {
 		"regular file":    file,
 		"missing path":    filepath.Join(t.TempDir(), "nope"),
 	} {
-		if _, _, err := CapturePayload(src); err == nil {
+		_, _, err := CapturePayload(src)
+		if err == nil {
 			t.Errorf("CapturePayload(%s) = nil error, want refusal", name)
+		}
+		if errors.Is(err, ErrNoFiles) != (name == "empty directory") {
+			t.Errorf("CapturePayload(%s): that there is no file in it is said, or is not, by %v", name, err)
+		}
+		if _, n, err := Capture(src, io.Discard); n != 0 || err == nil {
+			t.Errorf("Capture(%s): %d bytes, %v", name, n, err)
 		}
 	}
 }

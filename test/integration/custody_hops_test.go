@@ -171,7 +171,7 @@ func (h *hop) sealed(t *testing.T, content string) uint64 {
 	// state held as a later generation than the first. Where the hop runs
 	// the sentinel itself its word is read; a standby that went on by
 	// itself runs its own, and the records say it: the same state, twice.
-	if h.primary != nil && held != first && !strings.Contains(h.primary.log.String(), "a custodian could not take its share: the state is sealed anew") {
+	if h.primary != nil && held != first && !h.primary.says("a custodian could not take its share: the state is sealed anew") {
 		t.Fatalf("the custodians in force hold the state as generation %d, the first sealed being %d, and the sentinel did not say that it sealed it anew", held, first)
 	}
 	return held

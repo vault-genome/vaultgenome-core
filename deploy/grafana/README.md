@@ -9,7 +9,7 @@ endpoint.
 | File                          | Audience    | Purpose                                                         |
 |-------------------------------|-------------|------------------------------------------------------------------|
 | [`sagvd-overview.json`](sagvd-overview.json)   | On-call SRE | Daemon health: queue depth, sessions, jobs, handshakes, errors  |
-| [`tee-overview.json`](tee-overview.json)       | Security    | TEE per-provider: attestation rate, latency, sealing throughput |
+| [`tee-overview.json`](tee-overview.json)       | Security    | Attestation by the family of the chip: rate, errors, latency     |
 
 Both dashboards target Grafana 10.x and assume a Prometheus
 data-source named `Prometheus` (the default for most installs). To
@@ -23,19 +23,16 @@ panel after import or use Grafana's "Replace data source" feature.
 1. In Grafana, navigate to **Dashboards → Import**.
 2. Click **Upload JSON file** and select one of the files in this
    directory.
-3. Map the `Prometheus` data-source variable to your installation's
-   data-source.
-4. Click **Import**.
+3. Click **Import**.
 
 ### Via the Grafana API
 
 ```bash
-DASHBOARD_JSON=$(jq '.dashboard' deploy/grafana/sagvd-overview.json)
-curl -X POST \
-  -H "Authorization: Bearer $GRAFANA_API_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d "{\"dashboard\": $DASHBOARD_JSON, \"overwrite\": true}" \
-  "$GRAFANA_URL/api/dashboards/db"
+jq '{dashboard: ., overwrite: true}' deploy/grafana/sagvd-overview.json |
+  curl -X POST \
+    -H "Authorization: Bearer $GRAFANA_API_TOKEN" \
+    -H "Content-Type: application/json" \
+    -d @- "$GRAFANA_URL/api/dashboards/db"
 ```
 
 ### Via Grafana provisioning
@@ -58,20 +55,20 @@ providers:
 ### sagvd-overview.json
 
 - **Daemon up** — `up{job="sagvd"}`, single-stat
-- **Queue depth** — `sagvd_queue_depth`, time-series
-- **Sessions opened (rate)** — `rate(sagvd_sessions_opened[5m])`
-- **Jobs by outcome** — `rate(sagvd_jobs_completed_total[5m])` by `outcome`
-- **Handshake failures by phase** — `sum by (phase) (rate(sagvd_handshake_failure_total[5m]))`
 - **Time since last success** — `time() - sagvd_last_success_unix`
+- **Queue depth** — `sagvd_queue_depth`, single-stat
+- **Uptime** — `time() - sagvd_start_unix`
+- **Sessions opened (rate)** — `rate(sagvd_sessions_opened_total[5m])`
+- **Jobs by outcome** — `sum by (outcome) (rate(sagvd_jobs_completed_total[5m]))`
+- **Handshake failures by phase** — `sum by (phase) (rate(sagvd_handshake_failures_total[5m]))`
+- **Jobs submitted (rate)** — `rate(sagvd_jobs_submitted_total[5m])`
 
 ### tee-overview.json
 
 - **Attestation rate by provider/role** — `sum by (provider, role) (rate(vg_tee_attestation_total[5m]))`
-- **Attestation P99 latency** — `histogram_quantile(0.99, sum by (provider, role, le) (rate(vg_tee_attestation_duration_seconds_bucket[5m])))`
-- **Sealing rate by provider/op** — `sum by (provider, op) (rate(vg_tee_sealing_total[5m]))`
-- **Sealing P95 latency** — `histogram_quantile(0.95, sum by (provider, op, le) (rate(vg_tee_sealing_duration_seconds_bucket[5m])))`
 - **Errors by provider** — `sum by (provider) (rate(vg_tee_attestation_total{result="error"}[5m]))`
-- **Capability availability table** — `vg_tee_capability_total` by `provider` × `available`
+- **Attestation P99 and P50 latency** — `histogram_quantile(0.99, sum by (provider, role, le) (rate(vg_tee_attestation_duration_seconds_bucket[5m])))`, and `0.50`
+- **What each daemon attests as** — `vg_tee_capability_total` by `provider`, a table
 
 ## SLI / SLO suggestions
 
@@ -83,11 +80,11 @@ expressions for the most common operator-side targets:
 | Daemon must be running                                      | `up{job="sagvd"} == 0` for 1m                                                      |
 | Last successful job ≤ 10 min ago                            | `time() - sagvd_last_success_unix > 600`                                           |
 | Queue depth ≤ 500                                           | `sagvd_queue_depth > 500` for 5m                                                   |
-| Attestation error rate ≤ 1% over 10m window                 | `(rate(vg_tee_attestation_total{result="error"}[10m]) / rate(vg_tee_attestation_total[10m])) > 0.01` |
+| Attestation error rate ≤ 1% over 10m window                 | `sum by (provider) (rate(vg_tee_attestation_total{result="error"}[10m])) / sum by (provider) (rate(vg_tee_attestation_total[10m])) > 0.01` |
 | Attestation P99 ≤ 250 ms (real hardware)                    | `histogram_quantile(0.99, sum by (provider, le) (rate(vg_tee_attestation_duration_seconds_bucket[5m]))) > 0.25` |
 
-Adapt thresholds to your deployment's baseline; the suggestions above
-target a real-hardware Phase 2 deployment.
+Adapt thresholds to your deployment's baseline; the suggestions above are
+for a deployment on real hardware.
 
 ## Compatibility
 
@@ -96,5 +93,6 @@ Dashboards are compatible with:
 - Grafana 10.0+
 - Prometheus 2.40+ (we use `histogram_quantile` and `rate` exclusively;
   no exemplar / native-histogram features that need newer versions)
-- Vault Genome `sagvd` v0.0.0+ (the metric names are stable across
-  releases — see ADR-0001 for the public-API stability commitment).
+- Vault Genome 0.16.0+: the numbers are those of
+  [04_observability](../../docs/operator/04_observability.md), and a test
+  holds each name and label asked for here to the daemons' code.

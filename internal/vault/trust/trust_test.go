@@ -157,6 +157,47 @@ func TestEvaluate_CannotDecideWithoutTheStopListOrAValidRequest(t *testing.T) {
 	require.Error(t, err)
 }
 
+// A peer that was admitted is asked about again under the list as it stands
+// then. What is not denied stands as it was signed, with the list that was
+// asked; a denial is a decision of its own, and stands for good.
+func TestReconsider(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	list, unread := revocation.List{Serial: 3}, error(nil)
+	a := h.admission(t, Options{StopList: func() (revocation.List, error) { return list, unread }})
+	first, err := a.Evaluate(h.req, h.peer, time.Minute)
+	require.NoError(t, err)
+	require.True(t, first.Allowed)
+	require.Equal(t, list.Under(), first.Under)
+
+	list = revocation.List{Serial: 4}
+	again, err := a.Reconsider(first, h.peer)
+	require.NoError(t, err)
+	require.Equal(t, list.Under(), again.Under)
+	again.Under = first.Under
+	require.Equal(t, first, again)
+
+	unread = errors.New("unreadable")
+	_, err = a.Reconsider(first, h.peer)
+	require.Equal(t, CodeStopListUnavailable, shared_errors.CodeOf(err))
+	unread = nil
+
+	list = revocation.List{Serial: 5, StopAll: true, Reason: "drill"}
+	denied, err := a.Reconsider(first, h.peer)
+	require.NoError(t, err)
+	require.False(t, denied.Allowed)
+	require.Equal(t, ReasonOperatorStop, denied.Reason)
+	require.EqualValues(t, 5, denied.StopSerial)
+	require.NotEqual(t, first.Result.AttestationID, denied.Result.AttestationID)
+	require.Equal(t, h.req.RequestID, denied.Result.RequestID)
+	require.NoError(t, denied.Result.VerifySignature(h.store))
+
+	list = revocation.List{Serial: 6, StopAll: true, Reason: "another"}
+	still, err := a.Reconsider(denied, h.peer)
+	require.NoError(t, err)
+	require.Equal(t, denied, still)
+}
+
 func TestNewAdmission_RefusesMissingDeps(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)

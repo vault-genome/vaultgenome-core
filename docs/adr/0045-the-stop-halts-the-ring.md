@@ -45,7 +45,18 @@ command lines are the operator's, as they are today.
 - Each command runs under a guard of its own: the daemon's program, run
   once more, which starts the command and ends once nothing that the
   command started is left. The workers that a launcher puts in sessions of
-  their own are stopped with it.
+  their own are stopped with it. Where a guard has not done so in time,
+  because it stands still, the hand kills it, and all that it held. So the
+  hand does where somebody else has killed the guard: what that held comes to
+  the daemon, and is killed before the command is started again. Hand and guard
+  kill each process the moment they have read of it, for of
+  processes that start one another all the time the next is there before a
+  list of them is whole; and neither ends before nothing goes on. A process
+  that does not end though it is killed, as one that waits for a device may
+  not, is a model that has not stopped: the hand waits, and its log says so.
+  Where the system's list of processes cannot be read for ten seconds, nobody
+  can tell whether something goes on: the hand goes on then, and its log says
+  that the model may not have stopped.
 - The model does not outlive the hand. The hand tells the guards at each
   of its looks that it is there. When the daemon is gone, killed or
   crashed, or has not looked for half of the heartbeat timeout, a guard
@@ -181,6 +192,14 @@ decision is closed as not completed, the stop's serial in the record, and
 the turn is not spent. After the lift the trigger, if it still stands, is
 decided anew.
 
+A custodian reads the list when it takes a trigger up, and again each time
+it has waited since: for the servers to answer when it chooses one, and for
+a server to give its share up (ADR 0044, decision 5). A stop that came
+while it waited is the one it acts on: no move is decided, and none is
+taken anew to another server. A decision that such a stop closes carries
+the server's statement that it gave the share up, where it did, so that
+nothing binds the custodian after the lift.
+
 A stop that comes after a custodian confirmed the restore, and before the
 server went on, finds nothing left to release. The custodian takes its
 word back from that server's sentinel and leaves the decision open: lifted
@@ -220,7 +239,10 @@ stood. So:
   be made, ended with an error or reported a compromise before it sealed
   a generation — does not wait for the end of the decisions: it closes the
   restore, and signs that it failed. After a compromise its outbox stays,
-  with the report, and the server stays halted.
+  with the report, and the server stays halted;
+- a server that was stopped in the middle of a restore signed for nothing:
+  what it had written of the genome goes when it is started again, whatever
+  turn the ring is in by then.
 
 **A server withdrawn in the middle of the move to it.** A list may revoke
 the measurement of the server a move goes to, and not the primary's. Then
@@ -258,6 +280,9 @@ fleet servers' statements, each naming the stop its sentinel holds.
 - A machine's clock runs at the rate of the others' to within the margin
   between the lease and the timeout. No machine's time of day is trusted.
 - The hand, its guards and the sentinel are measured code on a proven chip.
+- The daemon and a guard of it are not killed at one and the same moment: of
+  the two, whichever is, the other ends the model. Where both are, what took a
+  session of its own ends with the daemon's service, or its container.
 - The hand stops what it started. A process an operator starts beside it
   is the operator's. So is one that a command asks another service for, a
   container of an engine's or a unit of the service manager's: the command

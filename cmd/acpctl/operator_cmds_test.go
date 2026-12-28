@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/vault-genome/vaultgenome-core/internal/audit/chain"
 	"github.com/vault-genome/vaultgenome-core/internal/audit/store"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
@@ -194,13 +196,31 @@ func TestAuditQueryCmd_TimeRange(t *testing.T) {
 	require.Equal(t, 3, count)
 }
 
+// Where the limit leaves events out, whoever asks is told so, and how many: a
+// list of the releases that ends in silence reads as all of them.
 func TestAuditQueryCmd_LimitsApplied(t *testing.T) {
 	t.Parallel()
-	auditPath, _, _, _ := buildAuditFixture(t, 10)
-	stdout := &bytes.Buffer{}
-	rc := auditCmd([]string{"query", "--audit", auditPath, "--limit", "3"}, stdout, &bytes.Buffer{})
-	require.Equal(t, 0, rc)
-	require.Contains(t, stdout.String(), "matched: 3 of 10")
+	auditPath, _, _, _ := buildAuditFixture(t, 101)
+	query := func(args ...string) (stdout, stderr string) {
+		var out, told bytes.Buffer
+		require.Equal(t, 0, auditCmd(append([]string{"query", "--audit", auditPath}, args...), &out, &told))
+		return out.String(), told.String()
+	}
+	for limit, args := range map[int][]string{1: {"--limit", "1"}, 3: {"--limit", "3"}, 100: nil} {
+		left := fmt.Sprintf("the oldest %d of 101 matching events are printed", limit)
+		out, told := query(args...)
+		require.Equal(t, limit, strings.Count(out, "manifest="))
+		require.Contains(t, out, "matched: 101 of 101")
+		require.Contains(t, told, left)
+		out, told = query(append(args, "--json")...)
+		require.Equal(t, limit, strings.Count(out, "\n"), "and nothing but events")
+		require.Contains(t, told, left)
+	}
+	for _, all := range []string{"101", "0"} {
+		out, told := query("--limit", all)
+		require.Equal(t, 101, strings.Count(out, "manifest="))
+		require.Empty(t, told)
+	}
 }
 
 // --- audit verify ---------------------------------------------------------

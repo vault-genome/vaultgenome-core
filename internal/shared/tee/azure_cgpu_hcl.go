@@ -158,7 +158,7 @@ func rsaFromJWK(n, e string) (*rsa.PublicKey, error) {
 // Siena is a Genoa to it. Reports before version 3 carry no CPUID and are
 // taken as Milan, the only product they were issued on.
 func sevProductName(report *sevSNPReport) string {
-	if len(report.Raw) < sevOffCPUIDFam+3 || binary.LittleEndian.Uint32(report.Raw[0:4]) < 3 {
+	if len(report.Raw) < sevOffCPUIDFam+3 || binary.LittleEndian.Uint32(report.Raw[0:4]) < sevReportNamesChip {
 		return "Milan"
 	}
 	fam, model := report.Raw[sevOffCPUIDFam], report.Raw[sevOffCPUIDFam+1]
@@ -173,9 +173,12 @@ func sevProductName(report *sevSNPReport) string {
 	return fmt.Sprintf("family-%#x-model-%#x", fam, model)
 }
 
-// sevOffCPUIDFam is where a version-3 report carries CPUID_FAM_ID, then
-// CPUID_MOD_ID and CPUID_STEP.
-const sevOffCPUIDFam = 0x188
+// sevOffCPUIDFam is where a report of version sevReportNamesChip, and of
+// every later one, carries CPUID_FAM_ID, then CPUID_MOD_ID and CPUID_STEP.
+const (
+	sevOffCPUIDFam     = 0x188
+	sevReportNamesChip = 3
+)
 
 // parsePEMRSAPublicKey reads a PEM SubjectPublicKeyInfo holding an RSA key
 // (what tpm2_readpublic -f pem writes).

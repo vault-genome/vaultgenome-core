@@ -62,12 +62,14 @@ vtpm_tools() { command -v tpm2_nvread > /dev/null 2>&1 || apt_install tpm2-tools
 # one is, and never trusted alone). A report on EC2 carries its VLEK.
 chip_prefetch() {
   python3 - "$PWD" "$VG_TEE" <<'PY'
-import json, sys
+import json, os, sys
 H, family = sys.argv[1], sys.argv[2]
 # Compute Engine's two families read the chip's report alike, through
 # configfs-tsm.
 provider = "azure-sev-snp" if family == "azure-sev-snp" else "gcp-sev-snp"
 peer = {"provider": provider, "amd_cert_chain_path": H + "/" + open(H + "/chain").read().strip(), "vcek_cache_dir": H + "/vcek-cache"}
+if provider == "azure-sev-snp" and os.environ.get("VG_AZURE_WITHOUT"):
+    peer["sev_snp"] = {"accept_without": os.environ["VG_AZURE_WITHOUT"].split(",")}
 json.dump({"tee": {"provider": provider, "peer": peer}}, open(H + "/prefetch.json", "w"), indent=2)
 PY
   "$VG_BIN/acpctl" tee prefetch -config "$PWD/prefetch.json" -json > live/prefetch.json
@@ -97,8 +99,11 @@ b = open(sys.argv[1], "rb").read()
 if b[:4] != b"HCLA":
     sys.exit("not an HCL report")
 r = b[32:32 + 1184]
-if int.from_bytes(r[0:4], "little") < 3:
-    sys.exit("the report carries no CPUID family")
+version = int.from_bytes(r[0:4], "little")
+if version == 0:
+    sys.exit("the vTPM holds no report of the chip")
+if version < 3:
+    sys.exit("a report of version %d does not say which chip it is of" % version)
 fam, mod = r[0x188], r[0x189]
 if fam == 0x19 and mod <= 0x0F:
     print("milan")
@@ -109,7 +114,7 @@ elif fam == 0x1A and mod <= 0x1F:
 else:
     sys.exit("family %#x model %#x: no product this kit knows" % (fam, mod))
 PY
-)"
+)" || return 1
   fi
   chain="amd-$product-cert_chain.pem"
   [ "$VG_TEE" != aws-sev-snp ] || chain="amd-$product-vlek-cert_chain.pem"

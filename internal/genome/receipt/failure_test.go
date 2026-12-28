@@ -88,13 +88,15 @@ func TestFailure_HeldToItsForm(t *testing.T) {
 }
 
 // A reason is fitted to what a failure carries: one line, within the
-// bound, cut between two characters.
+// bound, with no character cut in two.
 func TestFailureReason_FitsOneLineWithinTheBound(t *testing.T) {
 	t.Parallel()
 	require.Equal(t, "a b c", FailureReason("a\n b\t\tc "))
 	long := strings.Repeat("é", MaxFailureReason)
 	got := FailureReason(long)
-	require.LessOrEqual(t, len(got), MaxFailureReason)
-	require.True(t, strings.HasPrefix(long, got))
-	require.Equal(t, 0, len(got)%2, "cut inside a character")
+	require.LessOrEqual(t, len(got), 2048)
+	begins, ends, cut := strings.Cut(got, " … ")
+	require.True(t, cut)
+	require.Equal(t, strings.Repeat("é", 680), begins)
+	require.Equal(t, strings.Repeat("é", 341), ends)
 }

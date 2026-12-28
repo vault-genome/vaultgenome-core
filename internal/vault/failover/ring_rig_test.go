@@ -4,6 +4,7 @@
 package failover
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -707,6 +708,24 @@ func (r *ring) wordsTaken(server uint32, turn uint64, ks map[int]*Keeper) {
 				r.t.Fatalf("the sentinel of fleet server %d did not take word %d of custodian %d in turn %d", server, want, i, turn)
 			}
 			time.Sleep(5 * time.Millisecond)
+		}
+	}
+}
+
+// beats waits for another heartbeat of a fleet server's sentinel in a turn
+// than the one that lies there: once the server was started again, for one
+// of the sentinel that runs now. A word that answers a heartbeat of the one
+// before lets it do nothing.
+func (r *ring) beats(server uint32, turn uint64) {
+	r.t.Helper()
+	outbox, pub := r.outboxOf(server, turn), r.servers[server-1].key.Public()
+	was, _, _ := sentinel.ReadHeartbeat(outbox, pub) // where none can be read, any is another
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if h, _, err := sentinel.ReadHeartbeat(outbox, pub); err == nil && !bytes.Equal(h.Nonce, was.Nonce) {
+			return
+		}
+		if time.Now().After(deadline) {
+			r.t.Fatalf("the sentinel of fleet server %d wrote no other heartbeat in turn %d", server, turn)
 		}
 	}
 }

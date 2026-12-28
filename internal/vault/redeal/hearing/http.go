@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 )
 
@@ -75,6 +77,10 @@ func (t HTTP) Ask(ctx context.Context, endpoint string, question []byte) ([]byte
 //	409  asked whether it holds a custodian lost, it does not
 //	429  the asker was answered a question of this kind too recently
 //	500  the answer could not be made
+//
+// An answer that could not be made is this custodian's own fault, its TEE's or
+// its key's, and to the others it is one that does not answer. So its own log
+// has it, with the reason, at the pace of trouble.Kinds.
 func (h *Hearing) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
@@ -98,12 +104,12 @@ func (h *Hearing) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			status = http.StatusConflict
 		case errors.Is(err, ErrTooSoon):
 			status = http.StatusTooManyRequests
+		default:
+			if h.faults.New("answer", err.Error(), h.cfg.Clock.Now()) {
+				h.log.Error("this custodian could not make its answer to another; to that one it does not answer, and is held lost in time", slog.String("err", err.Error()))
+			}
 		}
-		said := err.Error()
-		if len(said) > maxRefusal {
-			said = said[:maxRefusal]
-		}
-		http.Error(w, said, status)
+		http.Error(w, shared_errors.Brief(shared_errors.ForPeer(err), maxRefusal), status)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

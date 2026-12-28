@@ -17,9 +17,9 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
-// VaultEnvelope is the on-disk format produced by sagvd when it seals
-// material to a TEE, and consumed by `acpctl recover` to bring that
-// material back inside a fresh enclave.
+// VaultEnvelope is an on-disk format of material sealed to a TEE, which
+// `acpctl recover` brings back inside a fresh enclave. EncodeVault makes
+// one; no shipped program calls it yet.
 //
 // The envelope carries everything the recovery side needs to choose +
 // configure the right Sealer:
@@ -161,8 +161,8 @@ func recoverCmd(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if !*dryRun && !*force {
-		if _, err := os.Stat(*outputPath); err == nil {
-			fmt.Fprintf(stderr, "acpctl recover: refusing to overwrite %s (pass --force to override)\n", *outputPath)
+		if err := nothingAt(*outputPath); err != nil {
+			fmt.Fprintf(stderr, "acpctl recover: %v\n", err)
 			return 2
 		}
 	}

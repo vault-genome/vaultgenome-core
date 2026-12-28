@@ -33,8 +33,10 @@ type cast struct {
 	says   [4]*says
 	state  [4]MachineState
 	policy [4]uint64
-	// holds are the lists the silent ones are known to hold.
+	// holds are the lists the silent ones are known to hold, and lacks says of
+	// any that its record has no such list yet.
 	holds [4]uint64
+	lacks [4]bool
 	// last is the operator's newest list the computer knows of.
 	last *revocation.List
 }
@@ -114,7 +116,7 @@ func (c *cast) asked() []Asked {
 	c.t.Helper()
 	asked := make([]Asked, len(c.says))
 	for i, m := range c.ring.Custody {
-		asked[i].State, asked[i].Holds = c.state[i], c.holds[i]
+		asked[i].State, asked[i].Holds, asked[i].NotRecorded = c.state[i], c.holds[i], c.lacks[i]
 		s := c.says[i]
 		if s == nil {
 			if asked[i].Policy = c.policy[i]; asked[i].State == "" {
@@ -124,7 +126,7 @@ func (c *cast) asked() []Asked {
 		}
 		told, err := c.pass.Take(c.view(i), m.SigningKeyID, c.question(i), c.at(i))
 		require.NoError(c.t, err)
-		if asked[i] = (Asked{Told: told, State: MachineAnswers}); told.Stop != nil {
+		if asked[i] = (Asked{Told: told, State: MachineAnswers, NotRecorded: c.lacks[i]}); told.Stop != nil {
 			asked[i].Holds = told.Stop.Serial
 		}
 	}
@@ -609,10 +611,10 @@ func TestSee_TooFewToTell(t *testing.T) {
 }
 
 // Where too few tell of the ring, the screen says what most of them came to:
-// they stand under another policy, they do not know this person, or the
-// first question to them is under way.
+// they stand under another policy, they do not know this person, or cannot take
+// the pass they were given, or the first question to them is under way.
 func TestSee_WhyTooFewTell(t *testing.T) {
-	for want, state := range map[FleetState]MachineState{FleetOtherPolicy: MachineOtherPolicy, FleetClosed: MachineClosed, FleetUnreached: MachineBusy, FleetAsking: MachineAsking} {
+	for want, state := range map[FleetState]MachineState{FleetOtherPolicy: MachineOtherPolicy, FleetClosed: MachineClosed, FleetPassUntaken: MachinePassUntaken, FleetUnreached: MachineBusy, FleetAsking: MachineAsking} {
 		c := newCast(t, 1)
 		c.says[1], c.says[2] = nil, nil
 		c.state[1], c.state[2], c.policy[1], c.policy[2] = state, state, 8, 6
@@ -654,6 +656,10 @@ func TestSee_WhoHasTheStop(t *testing.T) {
 	require.True(t, shown.StopAll)
 	require.Equal(t, []bool{true, true, false, false}, []bool{shown.Custodians[0].Stop, shown.Custodians[1].Stop, shown.Custodians[2].Stop, shown.Custodians[3].Stop})
 	require.Equal(t, uint64(8), shown.Custodians[1].Policy)
+	// That it is on no record yet is told of those that go by it.
+	c.lacks = [4]bool{true, false, true, true}
+	shown = c.see()
+	require.Equal(t, []bool{true, false, false, false}, []bool{shown.Custodians[0].NotRecorded, shown.Custodians[1].NotRecorded, shown.Custodians[2].NotRecorded, shown.Custodians[3].NotRecorded})
 	c.last = nil
 	require.False(t, c.see().Custodians[0].Stop, "of no list")
 }

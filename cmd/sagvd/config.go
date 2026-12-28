@@ -4,12 +4,10 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/vault-genome/vaultgenome-core/internal/contracts/attestation_result"
-	"github.com/vault-genome/vaultgenome-core/internal/validation/equivalence"
-	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 	"io"
 	"net"
 	"net/url"
@@ -19,9 +17,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vault-genome/vaultgenome-core/internal/contracts/attestation_result"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/exposure"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/safejson"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	"github.com/vault-genome/vaultgenome-core/internal/validation/equivalence"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
 
 // Config is the full on-disk configuration for the sagvd authority
@@ -893,6 +895,12 @@ func validateTEE(t TEEConfig) []error {
 	} else {
 		errs = append(errs, t.Peer.Verifier.validate("")...)
 	}
+	if t.Peer.Verifier.delegated() && (t.Peer.SEVSNP != nil || t.Peer.MinReportedTCB != 0 || len(t.Peer.AcceptableTCBStatuses) > 0) {
+		errs = append(errs, errors.New("tee.peer.sev_snp, min_reported_tcb and acceptable_tcb_statuses are what this daemon's own verifier holds a chip to; with tee.peer.verifier.mode=rats the Verifier appraises the chip under a policy of its own, and nobody would hold it to these: set them there"))
+	}
+	if _, err := t.Peer.SEVSNP.Policy(); err != nil {
+		errs = append(errs, fmt.Errorf("tee.peer.%w", err))
+	}
 	if err := t.Peer.GPUPolicy.Validate(); err != nil {
 		errs = append(errs, fmt.Errorf("tee.peer.%w", err))
 	}
@@ -984,6 +992,13 @@ type QueueConfig struct {
 	// 0 takes DefaultMaxResumeAttempts.
 	MaxResumeAttempts int `json:"max_resume_attempts,omitempty"`
 
+	// MaxWaiting is how many jobs may wait for a worker at once. The
+	// submission that comes past it is answered 429 (queue_full), before
+	// its genome is opened and before it is on the record, and may be
+	// made again later. A job accepted before a restart is admitted again
+	// whatever the number. 0 takes DefaultMaxWaiting.
+	MaxWaiting int `json:"max_waiting,omitempty"`
+
 	// RetainFinishedSeconds is how long a finished job's record and view
 	// stay in the store after it finished (ADR 0027): older ones are
 	// deleted, in batches, at most once a minute, after a completion and
@@ -1008,6 +1023,19 @@ func (q QueueConfig) MaxResume() int {
 		return DefaultMaxResumeAttempts
 	}
 	return q.MaxResumeAttempts
+}
+
+// DefaultMaxWaiting is QueueConfig.MaxWaiting when unset: twenty-five
+// minutes of the pace one host kept for an hour with three workers
+// (docs/operator/limits.md).
+const DefaultMaxWaiting = 1000
+
+// Waiting returns MaxWaiting with the default applied.
+func (q QueueConfig) Waiting() int {
+	if q.MaxWaiting <= 0 {
+		return DefaultMaxWaiting
+	}
+	return q.MaxWaiting
 }
 
 // RuntimeConfig bounds the accept / dispatch / HTTP timings.
@@ -1400,15 +1428,35 @@ func LoadConfigFile(path string) (Config, error) {
 }
 
 // DecodeConfig decodes JSON from r into a Config, applied on top of
-// DefaultConfig. Rejects unknown fields.
+// DefaultConfig. What the file says is in force, or the file is refused
+// (safejson.Strict).
 func DecodeConfig(r io.Reader) (Config, error) {
+	raw, err := io.ReadAll(r)
+	if err != nil {
+		return Config{}, fmt.Errorf("sagvd: read config: %w", err)
+	}
 	c := DefaultConfig()
-	dec := json.NewDecoder(r)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&c); err != nil {
+	if err := safejson.Strict(raw, &c); err != nil {
 		return Config{}, fmt.Errorf("sagvd: decode config: %w", err)
 	}
 	return c, nil
+}
+
+// files are the files and directories of this host that the configuration
+// names, each with the directory it lies in.
+func (c Config) files() []string {
+	var all []string
+	raw, _ := json.Marshal(c)
+	words := json.NewDecoder(bytes.NewReader(raw))
+	for {
+		word, err := words.Token()
+		if err != nil {
+			return all
+		}
+		if at, _ := word.(string); filepath.IsAbs(at) {
+			all = append(all, at, filepath.Dir(at))
+		}
+	}
 }
 
 // ResolveSecrets loads secret values that the config references by
@@ -1454,6 +1502,20 @@ func (c Config) Validate() error {
 	if sigPol, err := c.Crypto.SignaturePolicy(); err != nil {
 		errs = append(errs, fmt.Errorf("crypto: %w", err))
 	} else {
+		// A person's console signs with Ed25519 keys alone, the operator's
+		// stop among what it signs (ADR 0039): under a profile that accepts
+		// none, the first owner to join would hold a stop whose key the
+		// daemon refuses, and nothing would be released any more.
+		for _, at := range []struct {
+			field   string
+			console ConsoleConfig
+		}{{"console.listen_address", c.Console}, {"crosscloud.custody.console.listen_address", c.CrossCloud.Custody.Console}} {
+			if at.console.Enabled() {
+				if err := sigPol.CheckAcceptedKey(at.field+": a person's key", crypto.SuiteEd25519); err != nil {
+					errs = append(errs, err)
+				}
+			}
+		}
 		if suite, err := c.Keys.AuthoritySigning.signatureSuite(); err == nil {
 			if err := sigPol.CheckSigningKey("keys.authority_signing", suite); err != nil {
 				errs = append(errs, err)
@@ -1648,6 +1710,9 @@ func (c Config) Validate() error {
 	}
 	if c.Queue.MaxResumeAttempts < 0 {
 		errs = append(errs, errors.New("queue.max_resume_attempts must be >= 0 (0 = the default of 3)"))
+	}
+	if c.Queue.MaxWaiting < 0 {
+		errs = append(errs, errors.New("queue.max_waiting must be >= 0 (0 = the default of 1000)"))
 	}
 	if c.Queue.RetainFinishedSeconds < 0 {
 		errs = append(errs, errors.New("queue.retain_finished_seconds must be >= 0 (0 = keep every finished job)"))

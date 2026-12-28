@@ -74,7 +74,8 @@ The daemon on the VM (root, or a user that may read the vTPM):
             "measurement_path": "/etc/acp/pins/vault.measurement",
             "pcr_digests": ["<the peer's vtpm.pcr_digest_hex>"],
             "amd_cert_chain_path": "/etc/acp/crosscloud/amd-genoa-cert_chain.pem",
-            "vcek_cache_dir": "/var/lib/acp/vcek-cache" } }
+            "vcek_cache_dir": "/var/lib/acp/vcek-cache",
+            "sev_snp": { "accept_without": ["AMD-SB-3037", "AMD-SB-3038", "AMD-SB-3059", "AMD-SB-3061"] } } }
 ```
 
 - `vtpm_quote_pcrs` and `vtpm_seal_pcrs` (set both, to the same): the
@@ -106,6 +107,14 @@ The daemon on the VM (root, or a user that may read the vTPM):
   line, and one of a line the file does not hold is refused by its name.
 - `vcek_cache_dir`: fill it at deploy time (one handshake); with it empty
   and AMD KDS unreachable the verifier refuses.
+- `sev_snp.accept_without`: the AMD bulletins a chip is accepted without, on
+  the record (ADR 0033). By 2026-12-25 no host of Azure's on our record
+  showed the fixes of the four named here, and without them named the
+  verifier refuses it. `acpctl provision --accept-without
+  AMD-SB-3037,AMD-SB-3038,AMD-SB-3059,AMD-SB-3061` writes them; the list as
+  it stands now is in `deploy/azure/accept-without.txt`. A host that lacks
+  more is refused with them named too, and the refusal says what it lacks:
+  the machine has to stand on another one.
 - `pcr_digests` (required): what the peer's vTPM measured of its boot —
   `identity` on the peer, on the boot it runs, prints it as
   `vtpm.pcr_digest_hex` — and the quote's digest must be one of these. A

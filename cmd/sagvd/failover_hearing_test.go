@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -48,6 +49,8 @@ type neighbour struct {
 	// offers, when set before it comes, are the questions for a key posted
 	// to it, as they came; it answers none of them.
 	offers chan []byte
+	// lost counts the questions whether it holds another lost.
+	lost atomic.Int32
 }
 
 func newNeighbour(t *testing.T, seed byte) *neighbour {
@@ -96,7 +99,14 @@ func (n *neighbour) comes() {
 	ln, err := net.Listen("tcp", n.addr)
 	require.NoError(n.t, err)
 	mux := http.NewServeMux()
-	mux.Handle("POST "+hearing.QuestionPath, n.h)
+	mux.HandleFunc("POST "+hearing.QuestionPath, func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(io.LimitReader(r.Body, statement.MaxBytes))
+		if q, err := statement.PeekQuestion(raw); err == nil && q.About == statement.AboutLost {
+			n.lost.Add(1)
+		}
+		r.Body = io.NopCloser(bytes.NewReader(raw))
+		n.h.ServeHTTP(w, r)
+	})
 	if n.offers != nil {
 		mux.HandleFunc("POST "+failover.OfferPath, recorded(n.offers))
 	}

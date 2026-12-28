@@ -18,7 +18,7 @@ real SEV-SNP host and records the numbers (§5).
 | The VCEK of a peer's chip at its TCB | the SEV-SNP (and Azure cGPU) peer verifier, from AMD KDS | at the first handshake with that chip and TCB; then from `tee.peer.vcek_cache_dir` | the handshake is refused, naming KDS; nothing is admitted |
 | The AMD ASK+ARK chain of the chip's product line | the operator, `acpctl tee fetch-amd-chain` (ADR 0024: verified against the roots the binary pins) | once, before the daemons start (`tee.peer.amd_cert_chain_path`) | the daemons refuse to start without the file |
 | Intel's TCB info for a peer's platform (by FMSPC) and the QE identity | the TDX peer verifier, from Intel PCS | at the first handshake; then from `tee.peer.pcs_cache_dir` until each document's `nextUpdate` (Intel issues them monthly) | the handshake is refused, naming PCS |
-| NVIDIA's NRAS key set, the RIM manifests, the OCSP answers | the Azure cGPU peer verifier | at the first handshake; then from `nras_cache_dir` and `rim_cache_dir` (an OCSP answer until its `nextUpdate`, about a day) | the handshake is refused |
+| NVIDIA's NRAS key set, the RIM manifests, the OCSP answers | the Azure cGPU peer verifier | at the first handshake; then from `tee.peer.nras_cache_dir` and `tee.peer.gpu_policy.rim_cache_dir` (an OCSP answer until its `nextUpdate`, about a day) | the handshake is refused |
 | The release: binaries, the worker package, their signatures | the operator | once per release | from 0.4.3 each signed file has a Sigstore bundle, and `cosign verify-blob --new-bundle-format --bundle <asset>.sigstore.json --trusted-root trusted_root.json …` verifies it with no route at all — the trust root a file from `cosign initialize`'s cache on a connected machine (`~/.sigstore/root/tuf-repo-cdn.sigstore.dev/targets/trusted_root.json`), carried in with the assets and the pinned cosign 2.6.5; not `--offline`, which on 2.6.5 still reaches for the TUF mirror (the drill measured both, §5). Before 0.4.3: verify on a connected machine, carry the verified assets with their `checksums.txt` |
 | The worker's runtime (the hash-pinned locks) | `pip`, on the host | once, before the route goes | `vg_genome` runs with `HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1`; the drill fine-tunes and gates with the route dead |
 | Time | the host's clock | always | a verifier judges `nextUpdate` and certificate validity by the host clock: an air-gapped host needs a time source it trusts |
@@ -51,6 +51,9 @@ On each release host, with the vendors still reachable:
    acpctl tee prefetch --config /etc/acp/worker.json
    ```
 
+   Run each as the user its daemon runs as. What is fetched belongs to
+   whoever ran the command, and a VCEK is a file that nobody else may read.
+
    `prefetch` takes this host's report — through configfs-tsm, or on an
    Azure confidential VM the one its vTPM holds — and verifies it as the
    configured peer verifier would, pinned to this host's own measurement
@@ -70,8 +73,10 @@ On each release host, with the vendors still reachable:
    not cover (today it covers `gcp-sev-snp`, `azure-sev-snp` and
    `gcp-tdx`; for `azure-cgpu` run the daemon once with the vendors
    reachable — any attestation fills its caches), a peer of another family
-   than this host's, a missing AMD chain, and a configuration that names
-   no cache directory.
+   than this host's, one that an outside Verifier appraises
+   ([delegated-verifier.md](delegated-verifier.md)), a setting the peer's
+   family does not read, a missing AMD chain, and a configuration that
+   names no cache directory.
 5. **What is there, and until when:**
 
    ```bash
@@ -80,7 +85,9 @@ On each release host, with the vendors still reachable:
 
    lists every cached document with its validity and the earliest
    expiry, and exits 1 when anything is expired, unusable or missing —
-   put it in the host's periodic checks. A VCEK is valid for years; an
+   put it in the host's periodic checks. It holds Intel's documents and
+   NVIDIA's manifests to their signatures, as the verifier does, and a
+   chip's certificate to its dates. A VCEK is valid for years; an
    Intel TCB info or QE identity until its `nextUpdate`, about a month;
    an NVIDIA OCSP answer about a day.
 6. **Keep a copy** of the cache directories with the operator's safe
@@ -99,14 +106,19 @@ the audit log grows. Nothing in the flow asks a vendor.
 the vendor, the request dies on the dead route, and the handshake is
 refused with the vendor's error on the record (`sagvd return-path
 handshake failed … KDS …` / `… PCS …`); the worker retries with backoff
-and is refused again; no job is dispatched. Restore the cache from the
-copy (step 6) and the next handshake succeeds — the drill does exactly
-this (§5).
+and is refused again; no job is dispatched. Where a document is in the
+cache and was not taken, the same line names the file and says why: it is
+past its time, it does not verify, it says that a certificate is revoked, or
+the daemon's user may not read it. Neither daemon has to be started again:
+the directory is looked at anew at each handshake that needs it. Restore the
+cache from the copy (step 6) and the next handshake succeeds — the drill does
+exactly this (§5).
 
 A TCB change on the chip (a firmware update raises the reported TCB)
 needs a new VCEK: the cached one is for the old TCB. Run `prefetch`
 again while a route exists, or carry the new VCEK in. The same for a new
-Intel TCB info once `nextUpdate` passes.
+Intel TCB info once `nextUpdate` passes; one that is carried in before that
+is taken at the next handshake, for the newer of two that hold is taken.
 
 ## 4. Re-fill before the expiry
 

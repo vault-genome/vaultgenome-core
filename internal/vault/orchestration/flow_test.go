@@ -6,7 +6,9 @@ package orchestration
 import (
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -48,7 +50,7 @@ const (
 	hPolicy   = ids.PolicyVersion("gate-policy/v1;atol=0.01")
 )
 
-func newHarness(t *testing.T, c chain.Chain) *harness {
+func newHarness(t *testing.T, c chain.Chain, with ...func(*AuthorityOptions)) *harness {
 	t.Helper()
 	clock := shared_time.NewFakeClock(time.Date(2026, 9, 16, 12, 0, 0, 0, time.UTC))
 	store := keys.NewInMemoryStore(clock)
@@ -62,11 +64,15 @@ func newHarness(t *testing.T, c chain.Chain) *harness {
 		c = chain.NewInMemoryChain()
 	}
 	h := &harness{clock: clock, store: store, audit: audit, chain: c}
-	h.authority, err = NewAuthority(AuthorityOptions{
+	opts := AuthorityOptions{
 		Clock: clock, Signer: store, Sealer: store, Resolver: store, AuthorityKeyID: hAuthKID, RecipientKeyID: hSealKID,
 		Audit: c, AuditSigner: audit, AuditKeyID: hAuditKID, PolicyVersion: hPolicy, Profiles: []string{"gate"},
 		Zeroizer: incident.ZeroizerFunc(func() { h.zeroized++ }), IDNonce: "t1",
-	})
+	}
+	for _, w := range with {
+		w(&opts)
+	}
+	h.authority, err = NewAuthority(opts)
 	require.NoError(t, err)
 	h.peer = trust.Peer{Provider: tee.ProviderSimulated, Measurement: make([]byte, 32), RemoteAddr: "127.0.0.1:9", EvidenceAt: clock.Now()}
 	return h
@@ -292,15 +298,18 @@ func TestFlow_AbortRecordsAndTerminates(t *testing.T) {
 	h := newHarness(t, nil)
 	f := h.driveToValidation(t, "req-4")
 
-	require.NoError(t, f.Abort("judge", shared_errors.Integrity("gate_output_invalid", "not an answer", nil)))
+	require.NoError(t, f.Abort("judge", shared_errors.Integrity("gate_output_invalid", "not an answer", &fs.PathError{Op: "open", Path: "/srv/genomes/a.genome", Err: syscall.EIO})))
 	require.Equal(t, StateIncidentTerminated, f.State())
 	got := kinds(t, h.chain)
 	require.Equal(t, []string{"CANDIDATE_RECEIVED", "INCIDENT_DETECTED", "SESSION_INVALIDATED"}, got[len(got)-3:])
+	record, _ := audittest.EventAt(t, h.chain, h.chain.Len()-2)
+	require.Contains(t, string(record.Payload), `"reason":"integrity[gate_output_invalid]: not an answer: open /srv/genomes/a.genome: input/output error"`)
 	require.NoError(t, h.chain.Verify(h.audit))
 	v := f.Snapshot()
 	require.NotNil(t, v.Abort)
 	require.True(t, v.Abort.Incident)
 	require.Equal(t, "gate_output_invalid", v.Abort.Code)
+	require.Equal(t, "integrity[gate_output_invalid]: not an answer: open a.genome: input/output error", v.Abort.Reason, "where it is, is for the record")
 	require.Equal(t, session_object.StateInvalidated, v.Session.State)
 	require.NoError(t, f.Abort("again", errors.New("x")), "a second abort is a no-op")
 

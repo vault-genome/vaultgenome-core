@@ -171,6 +171,7 @@ func runConsole(ctx context.Context, args []string, in io.Reader, out io.Writer)
 		if app, err = newApp(dir); err != nil {
 			return err
 		}
+		app.takeUp()
 		open = app.Open
 	}
 	for i, raw := range passes {
@@ -206,7 +207,7 @@ func runConsole(ctx context.Context, args []string, in io.Reader, out io.Writer)
 	addr := ln.Addr().String()
 	url = "http://" + addr + "/#t=" + token
 	if err := os.WriteFile(runningPath, []byte(url), 0o600); err != nil {
-		return err
+		complain("a console that is opened beside this one will not know of it", err) // and a stop waits for no disk
 	}
 	defer func() {
 		if raw, err := os.ReadFile(runningPath); err == nil && string(raw) == url {
@@ -215,7 +216,12 @@ func runConsole(ctx context.Context, args []string, in io.Reader, out io.Writer)
 	}()
 	fmt.Fprintln(os.Stderr, "vgconsole: open", url)
 	w := newWeb(app, token, addr)
-	srv := &http.Server{Handler: w.handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: idle.Server}
+	asking, enough := context.WithCancel(context.Background()) // what the pages ask
+	defer enough()
+	srv := &http.Server{
+		Handler: w.handler(), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: idle.Server,
+		BaseContext: func(net.Listener) context.Context { return asking },
+	}
 	app.attend()
 	defer app.close()
 	show()
@@ -232,7 +238,14 @@ func runConsole(ctx context.Context, args []string, in io.Reader, out io.Writer)
 	}
 	ending, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	err = srv.Shutdown(ending)
+	err = app.finish(ending)
+	// No page waits for an answer any more, and the answers that are on their way
+	// get there. A connection that a browser opened in advance, and asked nothing
+	// over, may stay to the end.
+	enough()
+	closing, closed := context.WithTimeout(context.Background(), 2*time.Second)
+	defer closed()
+	_ = srv.Shutdown(closing)
 	if app.bringing() {
 		err = errors.Join(errOnItsWay, err)
 	}
@@ -263,8 +276,10 @@ const (
 
 // unneeded is closed when the process may go. With no page open for a while
 // there is no one to serve, and the next opening starts a fresh one; but what
-// the operator signed here is brought to the custodians first. When ctx ends
-// it goes at once: a list still on its way is brought by the next one.
+// the operator signed here is brought to the custodians first, a server that
+// this person stops is stopped, and a model that is on its way from one server
+// to another arrives. When ctx ends it goes at once: a list still on its way to
+// the custodians is brought by the next one.
 // windowGone is nil where no window started this.
 //
 // It looks once a second and counts its looks, and no clock: while the
@@ -286,7 +301,7 @@ func (w *web) unneeded(ctx context.Context, windowGone <-chan struct{}) <-chan s
 			case <-windowGone:
 				limit, windowGone, idle = idleWindowGone, nil, 0
 			case <-look.C:
-				if idle += time.Second; w.asked.Swap(false) {
+				if idle += time.Second; w.asked.Swap(false) || w.app.underWay() {
 					idle = 0
 				}
 			}
@@ -364,34 +379,41 @@ func checkCmd(args []string, out io.Writer) int {
 		fmt.Fprintln(os.Stderr, "vgconsole check:", err)
 		return 1
 	}
-	servers, f := app.Servers(), app.Fleet()
-	if len(servers) == 0 && f == nil {
+	if len(app.unopened) == 0 && len(app.Servers()) == 0 && app.Fleet() == nil {
 		fmt.Fprintf(os.Stderr, "vgconsole check: %s has no pass: open one first\n", dir)
 		return 1
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	rc := 0
+	if !app.prove(ctx, *lang, out) {
+		return 1
+	}
+	return 0
+}
+
+// prove asks every server of this person's, and their fleet, prints what the
+// page would show of each, and says whether all of them proved themselves: that
+// takes an answer of the chip and a journal that is whole, read to its end. One
+// that could not be opened proved nothing (newApp has said which).
+func (a *App) prove(ctx context.Context, lang string, out io.Writer) bool {
+	all := len(a.unopened) == 0
 	show := func(shown any) {
 		raw, _ := json.MarshalIndent(shown, "", "  ")
 		fmt.Fprintln(out, string(raw))
 	}
-	for _, s := range servers {
-		if _, err := s.check(ctx); err != nil {
-			rc = 1
-		} else if err := s.refreshJournal(ctx); err != nil {
-			rc = 1
-		}
-		show(app.overview(s, *lang))
+	for _, s := range a.Servers() {
+		_, err := s.refresh(ctx)
+		s.with(func() {
+			all = all && err == nil && s.wrong == nil && s.journalErr == nil && s.read == s.last.n
+		})
+		show(a.overview(s, lang))
 	}
-	if f != nil {
+	if f := a.Fleet(); f != nil {
 		shown := f.check(ctx)
-		if !proved(shown) {
-			rc = 1
-		}
+		all = all && proved(shown)
 		show(f.drawn(shown))
 	}
-	return rc
+	return all
 }
 
 // openBrowser hands the page to the person's own browser.

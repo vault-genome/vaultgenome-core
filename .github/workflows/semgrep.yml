@@ -1,17 +1,15 @@
 # AI Continuity Platform — Semgrep static analysis
 #
-# Semgrep complements CodeQL with project-specific rules that capture
-# the doctrinal invariants we know about but CodeQL's general rule set
-# does not. Examples (full ruleset in scripts/semgrep/rules.yml):
+# Semgrep complements CodeQL in two ways.
 #
-#   - "audit-event types must include the canonical fields".
-#   - "tee.Producer.Quote callers must check len(nonce) >= NonceMinBytes".
-#   - "session sealing must use AAD that includes ManifestID".
+# Rules of our own (scripts/semgrep/rules.yml) hold the code to what the
+# doctrine asks of it and no general rule knows: that what is sealed is
+# bound to its context, that the times on a daemon's records come from its
+# own clock, that nothing writes a file but the packages that may. What
+# they find stops a change.
 #
-# Why have both? CodeQL is excellent at general taint-flow style
-# vulnerabilities; Semgrep is excellent at custom in-house rules
-# expressed concisely in YAML. Together they cover both standard and
-# project-specific risk surfaces.
+# The registry's rules (Go, secrets, Dockerfiles, workflows) change from
+# day to day. What they find goes to the Security tab, and stops nothing.
 
 name: semgrep
 
@@ -33,38 +31,44 @@ jobs:
       contents: read
       security-events: write
       actions: read
-      pull-requests: write   # post inline review comments
     container:
-      # pinned by digest (manifest list of the 1.86.0 tag, read from Docker Hub 13.10.2026)
-      image: returntocorp/semgrep:1.86.0@sha256:a9ea2d5621c29d815d90c2a3b2f9571da8972ef4ff855c9e4902681730240e35
+      # pinned by digest (manifest list of the 1.190.0 tag, read from Docker Hub 27.12.2026)
+      image: semgrep/semgrep:1.190.0@sha256:7addb2e70ff1a67e571b3b5ace219c6148b3cb0ba533008a6e1cf5d6ef164402
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
 
-      # Semgrep CI mode: scan with our private ruleset + curated
-      # ecosystem rules (Go, secrets, Docker, GitHub Actions).
-      - name: Run Semgrep
-        # Report-only for now: findings are uploaded to the Security tab (SARIF)
-        # but do not block the release. Tighten to blocking once triaged.
-        continue-on-error: true
+      # A place that is marked in the code, with its reason, is no alert: the
+      # file has it with its mark, and the Security tab does not read marks.
+      - name: The registry's rules
         run: |
-          semgrep ci \
-            --config scripts/semgrep/rules.yml \
+          semgrep scan --metrics=off --sarif-output=semgrep.sarif \
             --config p/golang \
             --config p/secrets \
             --config p/dockerfile \
-            --config p/github-actions \
-            --sarif-output=semgrep.sarif
-        env:
-          SEMGREP_APP_TOKEN: ${{ secrets.SEMGREP_APP_TOKEN }}
+            --config p/github-actions
+          python3 -I -c '
+          import json
+          with open("semgrep.sarif") as f:
+              found = json.load(f)
+          for run in found["runs"]:
+              run["results"] = [r for r in run["results"] if not r.get("suppressions")]
+          with open("semgrep.sarif", "w") as f:
+              json.dump(found, f)'
 
       - name: Upload SARIF
-        if: always()
-        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: semgrep.sarif
           category: semgrep
+
+      # scripts/semgrep/rules.go breaks each of our rules: one that finds
+      # nothing there would find nothing anywhere.
+      - name: Our own rules find what they are for
+        run: semgrep scan --metrics=off --test --config scripts/semgrep/rules.yml scripts/semgrep/rules.go
+
+      - name: Our own rules
+        run: semgrep scan --metrics=off --error --strict --config scripts/semgrep/rules.yml --exclude scripts/semgrep

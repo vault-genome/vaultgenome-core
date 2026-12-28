@@ -254,13 +254,13 @@ func (d *Daemon) runOnce(parent context.Context) (retErr error) {
 		OnSessionOpened: func(state *transport.SessionState) {
 			d.metrics.sessionsOpened.Inc()
 			d.metrics.connectedGauge.Set(1)
-			d.log.Info("return-path session opened",
+			d.log.Info("return-path session opened", append([]any{
 				"peer_measurement", hex.EncodeToString(state.PeerMeasurement[:]),
 				"peer_evidence_type", logSafe(state.PeerEvidenceType),
 				"peer_evidence_bytes", state.PeerEvidenceBytes,
 				"handshake_ms", state.ReadyAt.Sub(handshakeStart).Milliseconds(),
 				"ready_at", state.ReadyAt.Format(time.RFC3339Nano),
-			)
+			}, state.PeerDetail.PeerLogFields()...)...)
 		},
 		OnJobAccepted: func(acc transport.JobAccept) {
 			d.log.Debug("job accepted",

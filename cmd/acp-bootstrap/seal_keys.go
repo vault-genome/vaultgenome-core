@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/vault-genome/vaultgenome-core/internal/shared/awskms"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/durable"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
@@ -139,7 +140,7 @@ func runSealKeys(args []string, stdout, stderr io.Writer, creds awskms.StaticCre
 		if err != nil {
 			return fmt.Errorf("acp-bootstrap seal-keys: %s: the sealed file does not open on this host: %w", f.Name, err)
 		}
-		if err := replaceFile(f.Path, sealed); err != nil {
+		if err := durable.Replace(f.Path, sealed, 0o600); err != nil {
 			return fmt.Errorf("acp-bootstrap seal-keys: write %s (%q): %w", f.Name, f.Path, err)
 		}
 		out.Sealed = append(out.Sealed, f)
@@ -219,7 +220,7 @@ func sealNitroKeys(cfg Config, pcr0Hex, root string, stdout, stderr io.Writer, c
 		if err != nil {
 			return fmt.Errorf("acp-bootstrap seal-keys: %s: %w", f.Name, err)
 		}
-		if err := replaceFile(path, sealed); err != nil {
+		if err := durable.Replace(path, sealed, 0o600); err != nil {
 			return fmt.Errorf("acp-bootstrap seal-keys: write %s (%q): %w", f.Name, path, err)
 		}
 		out.Sealed = append(out.Sealed, f)
@@ -231,28 +232,4 @@ func sealNitroKeys(cfg Config, pcr0Hex, root string, stdout, stderr io.Writer, c
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	return enc.Encode(out)
-}
-
-// replaceFile writes data beside path, mode 0600, and renames it over
-// path: the old bytes are never half-replaced.
-func replaceFile(path string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".seal-keys-*")
-	if err != nil {
-		return err
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmp.Name())
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmp.Name())
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmp.Name())
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
 }

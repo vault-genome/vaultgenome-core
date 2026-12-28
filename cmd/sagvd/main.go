@@ -5,12 +5,11 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/vault-genome/vaultgenome-core/internal/shared/buildinfo"
-	shared_crypto "github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -20,6 +19,8 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/observability/health"
 	"github.com/vault-genome/vaultgenome-core/internal/observability/metrics"
 	"github.com/vault-genome/vaultgenome-core/internal/observability/teemetrics"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/buildinfo"
+	shared_crypto "github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
@@ -196,6 +197,7 @@ func runDaemon(args []string) error {
 	teeRec.RecordCapability(string(mat.Provider), true)
 
 	queue := NewJobQueue(clock, cfg.Runtime.QueuePoll())
+	queue.SetMaxWaiting(cfg.Queue.Waiting())
 
 	// The job store (ADR 0026): on disk when queue.path is set, so that
 	// a restart resumes what was accepted and still answers for what was
@@ -206,13 +208,14 @@ func runDaemon(args []string) error {
 			return fmt.Errorf("sagvd: open queue.path: %w", err)
 		}
 		defer func() { _ = jobs.Close() }()
-		queue.AttachStore(jobs, cfg.Queue.MaxResume(), logger)
+		queue.AttachStore(jobs, cfg.Queue.MaxResume(), logger, cfg.files()...)
 		queue.SetRetention(cfg.Queue.RetainFinished(), registry.NewCounter("sagvd_jobs_swept_total",
 			"Finished jobs whose record and view expired from queue.path after queue.retain_finished_seconds (ADR 0027)."))
 		records, _ := jobs.Len()
 		finished, _ := jobs.Finished()
 		logger.Info("sagvd job queue on disk", "path", cfg.Queue.Path, "records", records, "finished", finished,
-			"max_resume_attempts", cfg.Queue.MaxResume(), "retain_finished_seconds", cfg.Queue.RetainFinishedSeconds)
+			"max_waiting", cfg.Queue.Waiting(), "max_resume_attempts", cfg.Queue.MaxResume(),
+			"retain_finished_seconds", cfg.Queue.RetainFinishedSeconds)
 	} else if cfg.Genome.Enabled() {
 		logger.Warn("sagvd job queue is in memory: jobs queued or in flight do not survive a restart, and every finished job stays in memory (set queue.path)")
 	}
@@ -226,14 +229,15 @@ func runDaemon(args []string) error {
 	}
 	defer func() { _ = audit.Close() }()
 	if audit != nil {
+		events, base, tip := audit.Head()
 		logger.Info("sagvd audit log open",
 			"path", cfg.Audit.LogPath,
-			"events", audit.Len(),
-			"live_segment_events", audit.Len()-audit.Base(),
+			"events", events,
+			"live_segment_events", events-base,
 			"segment_events", cfg.Audit.SegmentEvents,
 			"segment_max_age_seconds", cfg.Audit.SegmentMaxAgeSeconds,
 			"archive_dir", cfg.Audit.ArchiveDirectory(),
-			"tip", audit.Tip(),
+			"tip", tip,
 			"audit_kid", cfg.Keys.AuditSigning.KeyID,
 		)
 	} else {
@@ -247,26 +251,21 @@ func runDaemon(args []string) error {
 	// artifacts are signed under the authority key, its disclosures are
 	// sealed to the workers' session-sealing key.
 	var authority *orchestration.Authority
+	var consoleCert tls.Certificate
+	if cfg.Console.Enabled() {
+		if consoleCert, err = consoleTLSCertificate(cfg, mat, clock); err != nil {
+			return err
+		}
+	}
+	stopReader, err := daemonStop(cfg, audit, genomes != nil, consoleCert, logger)
+	if err != nil {
+		return err
+	}
 	if genomes != nil {
 		var stopList trust.StopListSource
-		if cfg.OperatorStopEnabled() {
-			sigPol, err := cfg.Crypto.SignaturePolicy()
-			if err != nil {
-				return fmt.Errorf("sagvd: crypto: %w", err)
-			}
-			if cfg.Console.Enabled() {
-				stopList = newConsoleStopSource(cfg.OperatorStop, sigPol)
-				logger.Info("sagvd operator stop list in force for gate jobs once an owner holds it",
-					"list_path", cfg.OperatorStop.ListPath, "kid", cfg.OperatorStop.KeyID)
-			} else {
-				src, serial, err := newOperatorStopSource(cfg.OperatorStop, sigPol)
-				if err != nil {
-					return err
-				}
-				stopList = src
-				logger.Info("sagvd operator stop list in force for gate jobs",
-					"list_path", cfg.OperatorStop.ListPath, "kid", cfg.OperatorStop.KeyID, "serial", serial)
-			}
+		var stopHold func() (done func())
+		if stopReader != nil {
+			stopList, stopHold = stopReader.list, stopReader.hold
 		}
 		authority, err = orchestration.NewAuthority(orchestration.AuthorityOptions{
 			Clock:          clock,
@@ -281,6 +280,7 @@ func runDaemon(args []string) error {
 			PolicyVersion:  ids.PolicyVersion(cfg.PolicyVersion()),
 			Profiles:       []string{PolicyProfileGate},
 			StopList:       stopList,
+			StopHold:       stopHold,
 			Zeroizer:       incident.ZeroizerFunc(mat.Store.Zeroize),
 		})
 		if err != nil {
@@ -325,7 +325,7 @@ func runDaemon(args []string) error {
 	// The console's listener (ADR 0039), when configured.
 	var consoleAPI *consoleServer
 	if cfg.Console.Enabled() {
-		consoleAPI, err = newConsoleServer(cfg, mat, httpAPI, queue, audit, clock, logger)
+		consoleAPI, err = newConsoleServer(cfg, mat, httpAPI, queue, audit, stopReader, consoleCert, clock, logger)
 		if err != nil {
 			return err
 		}

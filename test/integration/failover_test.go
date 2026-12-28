@@ -690,7 +690,7 @@ func TestLiveFailover_TheStandbyGoesOn(t *testing.T) {
 	if err != nil || string(trained) != "lora weights, epoch 3, trained on the standby" {
 		t.Fatalf("the standby's state is %q (%v)", trained, err)
 	}
-	if !strings.Contains(r.x.dest.log.String(), "after-restore command done") {
+	if !r.x.dest.says("after-restore command done") {
 		t.Fatalf("the destination did not say its command was done\n%s", r.x.dest.log.String())
 	}
 	// On record: the start under the policy, the failover's five events,
@@ -828,7 +828,7 @@ func TestLiveFailover_AStandbyWhoseGateCannotRunStartsNothing(t *testing.T) {
 	if _, err := os.Stat(r.cutShort); !os.IsNotExist(err) {
 		t.Fatalf("the standby started beside a tree nobody signed for (%v)\n%s", err, r.x.dest.log.String())
 	}
-	if n := len(r.x.destLog("genome tree without a receipt removed")); n != 1 {
+	if n := r.x.destSays("genome tree without a receipt removed", 1); n != 1 {
 		t.Fatalf("the destination logged %d trees removed at its start, want 1\n%s", n, r.x.dest.log.String())
 	}
 	primary := r.sentinel(t)
@@ -866,11 +866,11 @@ func TestLiveFailover_AStandbyWhoseGateCannotRunStartsNothing(t *testing.T) {
 	if left, err := os.ReadDir(r.standbyOutbox); err != nil || len(left) != 0 {
 		t.Fatalf("the standby's outbox holds %d entries (%v)", len(left), err)
 	}
-	if n := len(r.x.destLog("after-restore command")); n != 0 {
-		t.Fatalf("the destination logged its after-restore command %d times\n%s", n, r.x.dest.log.String())
-	}
-	if n := len(r.x.destLog("genome restore failed")); n != 1 {
+	if n := r.x.destSays("genome restore failed", 1); n != 1 {
 		t.Fatalf("the destination logged %d failed restores, want 1\n%s", n, r.x.dest.log.String())
+	}
+	if n := len(r.x.destLog("after-restore command done")) + len(r.x.destLog("after-restore command failed")); n != 0 {
+		t.Fatalf("the destination logged its after-restore command %d times\n%s", n, r.x.dest.log.String())
 	}
 	// And nothing is left to start from: the tree the restore had written
 	// before its gate was asked is gone, and no receipt was signed.

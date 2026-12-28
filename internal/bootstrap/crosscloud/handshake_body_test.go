@@ -8,14 +8,18 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"syscall"
 	"testing"
 	stdtime "time"
 
 	"github.com/stretchr/testify/require"
+
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 )
 
 // A handshake whose body is past 4 MiB — one that carries a long lineage
@@ -85,9 +89,9 @@ func TestHTTPHandler_AHandshakeBodyThatDoesNotComeIsNotWaitedFor(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 	// The first bytes of the body come; the rest never does.
+	began := stdtime.Now()
 	_, err = io.WriteString(conn, "POST /v1/crosscloud/handshake HTTP/1.1\r\nHost: standby.test\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n{\"schema_version\":")
 	require.NoError(t, err)
-	began := stdtime.Now()
 	require.NoError(t, conn.SetReadDeadline(began.Add(10*stdtime.Second)))
 	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
 	require.NoError(t, err, "the destination waited for a body that did not come")
@@ -99,6 +103,16 @@ func TestHTTPHandler_AHandshakeBodyThatDoesNotComeIsNotWaitedFor(t *testing.T) {
 	require.Contains(t, env.Error.Message, "read body failed")
 	require.GreaterOrEqual(t, took, 250*stdtime.Millisecond, "the destination did not wait for the body")
 	require.Less(t, took, 5*stdtime.Second)
+}
+
+// Whoever is refused at a destination is told why, and nothing of where the
+// destination keeps its files.
+func TestWriteClassifiedError_LeavesOutWhatIsForThisHostAlone(t *testing.T) {
+	t.Parallel()
+	w := httptest.NewRecorder()
+	writeClassifiedError(w, http.StatusUnprocessableEntity, shared_errors.Integrity("c", "not proved",
+		shared_errors.Aside(&fs.PathError{Op: "open", Path: "/var/lib/vault/chip.der", Err: syscall.EACCES}, "; and nothing in /var/lib/vault")))
+	require.JSONEq(t, `{"error":{"category":"integrity","code":"c","message":"integrity[c]: not proved: open chip.der: permission denied"}}`, w.Body.String())
 }
 
 // A handshake's body read whole leaves the connection to the server as it

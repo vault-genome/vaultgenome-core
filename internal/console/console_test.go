@@ -8,6 +8,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +22,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/test/heldtest"
 )
 
 // The binding separates every input: another challenge, another listener or
@@ -152,26 +155,47 @@ func TestPinVerifierRefusesWhatItCannotCheck(t *testing.T) {
 	require.ErrorContains(t, err, "pcr_digests")
 }
 
-// Every family a pass can name builds its verifier from the pin, or refuses it
-// for what is wrong with it; none falls through to another family's.
-func TestPinVerifierForEachFamily(t *testing.T) {
+// What the pin of a pass says of the server's chip is held by the verifier the
+// person's console builds, or the pin is refused: for every setting, and every
+// kind a console verifies.
+func TestPin_EverySettingIsHeldOrRefused(t *testing.T) {
+	heldtest.Reader{
+		Section: Pin{},
+		Kinds: []tee.Provider{tee.ProviderSimulated, tee.ProviderGCPSEVSNP, tee.ProviderGCPSEVSNPVTPM, tee.ProviderAWSSEVSNP,
+			tee.ProviderAzureSEVSNP, tee.ProviderGCPTDX},
+		Names: map[string]string{"measurement_path": "measurement_hex", "public_key_path": "attestor_public_key_hex",
+			"amd_cert_chain_path": "amd_cert_chain_pem", "gce_ek_ak_roots_path": "gce_ek_ak_roots_pem"},
+		// The caches are the console's own (Verifier's cacheDir), and it
+		// verifies neither a confidential GPU nor a Nitro Enclave.
+		Without: []string{"vcek_cache_dir", "pcs_cache_dir", "nras_jwks_url", "nras_cache_dir", "gpu_policy", "nitro"},
+		Says:    "console: the pin's ",
+		Build: func(_ *testing.T, pin []byte) (tee.Verifier, error) {
+			var p Pin
+			if err := json.Unmarshal(pin, &p); err != nil {
+				return nil, err
+			}
+			_, v, err := p.Verifier("")
+			return v, err
+		},
+	}.Hold(t)
+}
+
+// What a vendor serves is kept where the console says.
+func TestPinVerifier_KeepsWhatAVendorServesWhereItIsTold(t *testing.T) {
 	m := hex.EncodeToString(bytes.Repeat([]byte{0xab}, 48))
-	digest := hex.EncodeToString(bytes.Repeat([]byte{1}, 32))
-	for _, p := range []Pin{
-		{Provider: string(tee.ProviderGCPSEVSNP), MeasurementHex: m},
-		{Provider: string(tee.ProviderAWSSEVSNP), MeasurementHex: m},
-		{Provider: string(tee.ProviderGCPSEVSNPVTPM), MeasurementHex: m, PCRDigests: []string{digest}},
-		{Provider: string(tee.ProviderGCPTDX), MeasurementHex: m},
-		{Provider: string(tee.ProviderAzureSEVSNP), MeasurementHex: m, PCRDigests: []string{digest}},
-	} {
-		_, _, err := p.Verifier(t.TempDir())
-		if err != nil {
-			require.ErrorContains(t, err, "build the verifier", p.Provider)
-		}
-	}
-	_, v, err := Pin{Provider: string(tee.ProviderSimulated), MeasurementHex: hex.EncodeToString(bytes.Repeat([]byte{1}, 32)), AttestorPublicKeyHex: hex.EncodeToString(bytes.Repeat([]byte{2}, 32))}.Verifier("")
+	chain, err := os.ReadFile("../shared/tee/testdata/amd/kds-Genoa-cert_chain.pem")
 	require.NoError(t, err)
-	require.NotNil(t, v)
+	for _, p := range []Pin{
+		{Provider: string(tee.ProviderGCPSEVSNP), MeasurementHex: m, AMDCertChainPEM: string(chain)},
+		{Provider: string(tee.ProviderGCPSEVSNPVTPM), MeasurementHex: m, AMDCertChainPEM: string(chain), PCRDigests: []string{m[:64]}},
+		{Provider: string(tee.ProviderAzureSEVSNP), MeasurementHex: m, AMDCertChainPEM: string(chain), PCRDigests: []string{m[:64]}},
+		{Provider: string(tee.ProviderGCPTDX), MeasurementHex: m},
+	} {
+		dir := t.TempDir()
+		_, v, err := p.Verifier(dir)
+		require.NoError(t, err, p.Provider)
+		require.True(t, slices.ContainsFunc(heldtest.Places(v, dir), func(at string) bool { return strings.HasSuffix(at, ".cache.dir") }), p.Provider)
+	}
 	_, _, err = Pin{Provider: string(tee.ProviderSimulated), MeasurementHex: "00", AttestorPublicKeyHex: "00"}.Verifier("")
 	require.ErrorContains(t, err, "attestor key")
 }
@@ -218,6 +242,25 @@ func TestMoveOrder(t *testing.T) {
 	_, err = ParseMoveOrder(badAlg, key.Public(), StopKeyID, cert, now)
 	require.ErrorContains(t, err, "alg")
 
+	// A console that signs under the server's own name does so here too; the
+	// name of another server is another signer's.
+	good.SigningKeyID = StopKeyIDAt(StopKeyID, cert)
+	signed, err = SignMoveOrder(good, key)
+	require.NoError(t, err)
+	raw, err = json.Marshal(signed)
+	require.NoError(t, err)
+	got, err = ParseMoveOrder(raw, key.Public(), StopKeyID, cert, now)
+	require.NoError(t, err)
+	require.Equal(t, StopKeyID+"@"+CertSHA256(cert), got.SigningKeyID)
+	of := good
+	of.SigningKeyID = StopKeyIDAt(StopKeyID, []byte("another listener"))
+	signed, err = SignMoveOrder(of, key)
+	require.NoError(t, err)
+	raw, err = json.Marshal(signed)
+	require.NoError(t, err)
+	_, err = ParseMoveOrder(raw, key.Public(), StopKeyID, cert, now)
+	require.ErrorContains(t, err, "signed by")
+
 	_, err = SignMoveOrder(good, nil)
 	require.Error(t, err)
 	for name, mutate := range map[string]func(*MoveOrder){
@@ -235,6 +278,34 @@ func TestMoveOrder(t *testing.T) {
 		_, err := SignMoveOrder(o, key)
 		require.Error(t, err, name)
 	}
+}
+
+// An order is good for fifteen minutes at the most, and from five minutes
+// before its time on: the clocks of two machines differ. What it orders may
+// take six hours, and the key goes last: its source is let in for seven.
+func TestMoveOrder_ItsTimes(t *testing.T) {
+	key, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	require.NoError(t, err)
+	defer key.Zeroize()
+	now := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
+	cert := []byte("this listener")
+	order := MoveOrder{
+		OrderID: "o1", IssuedAt: now, ExpiresAt: now.Add(15*time.Minute + 1), FromCertSHA256: CertSHA256(cert), Bundle: "gen-0.genome", SigningKeyID: StopKeyID,
+		To: MoveTarget{Address: "a:1", ServerCertPEM: "x", Pin: Pin{Provider: "aws-sev-snp"}, JoinCode: "c"},
+	}
+	_, err = SignMoveOrder(order, key)
+	require.ErrorContains(t, err, "good for too long")
+	order.ExpiresAt = now.Add(15 * time.Minute)
+	signed, err := SignMoveOrder(order, key)
+	require.NoError(t, err)
+	raw, err := json.Marshal(signed)
+	require.NoError(t, err)
+	for at, good := range map[time.Duration]bool{-5*time.Minute - 1: false, -5 * time.Minute: true, 15 * time.Minute: true, 15*time.Minute + 1: false} {
+		_, err = ParseMoveOrder(raw, key.Public(), StopKeyID, cert, now.Add(at))
+		require.Equal(t, good, err == nil, "at %s: %v", at, err)
+	}
+	require.Equal(t, 6*time.Hour, MoveMaxTime)
+	require.Equal(t, 7, MovePeerHours)
 }
 
 // The floor of the TCB an order names for the target's chip is under the
@@ -279,6 +350,18 @@ func TestAddresses(t *testing.T) {
 	cert := "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n"
 	_, err := ParsePass([]byte(`{"schema":"` + PassSchema + `","address":"evil.example/path:1","server_cert_pem":"` + strings.ReplaceAll(cert, "\n", "\\n") + `","audit_public_key_pem":"x","audit_key_id":"k"}`))
 	require.ErrorContains(t, err, "host and a port")
+}
+
+// A model that arrived here with no key of its own opens nowhere, and is no
+// newest one.
+func TestState_Newest(t *testing.T) {
+	for want, s := range map[string]State{
+		"c.genome": {Genomes: []string{"c.genome", "b.genome"}, Keyless: []string{"b.genome"}},
+		"b.genome": {Genomes: []string{"c.genome", "b.genome"}, Keyless: []string{"c.genome"}},
+		"":         {Genomes: []string{"c.genome"}, Keyless: []string{"c.genome"}},
+	} {
+		require.Equal(t, want, s.Newest())
+	}
 }
 
 func TestBundleNames(t *testing.T) {

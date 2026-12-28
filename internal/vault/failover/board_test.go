@@ -7,8 +7,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"io/fs"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -59,6 +62,17 @@ func genomeKey(g uint64) string {
 	return "genome-aaaaaaaaaaaa-g" + string(rune('0'+g)) + "-bbbbbbbbbbbb"
 }
 
+// reportedBy is what a custodian says of the sentinel of one server that
+// reported a compromise, and of no other.
+func reportedBy(server uint32) func(uint32) string {
+	return func(of uint32) string {
+		if of != server {
+			return ""
+		}
+		return fmt.Sprintf("server %d: its sentinel reported", of)
+	}
+}
+
 // own is what the custodian knows by itself.
 func (r *boardRig) own() BoardOwn {
 	newest := r.chain[len(r.chain)-1]
@@ -69,8 +83,13 @@ func (r *boardRig) own() BoardOwn {
 			}
 			return r.chain[g], true
 		},
-		Stop:          func() (revocation.List, error) { return r.stop, nil },
-		Compromised:   func(server uint32) bool { return r.fallen[server] },
+		Stop: func() (revocation.List, error) { return r.stop, nil },
+		Compromised: func(server uint32) string {
+			if r.fallen[server] {
+				return "its sentinel reported a compromise"
+			}
+			return ""
+		},
 		CameToNothing: func(server uint32) string { return r.undone[server] }}
 }
 
@@ -214,8 +233,8 @@ func TestBoardLine_TheFilterAServerDidNotPass(t *testing.T) {
 	}{
 		"the primary of the turn":              {r, 1, func(r *boardRig) *AskedStatement { return r.says(1, 5) }, nil, FilterPrimary, "it is the primary of the turn"},
 		"the primary, with no statement":       {r, 1, func(*boardRig) *AskedStatement { return nil }, nil, FilterPrimary, "it is the primary of the turn"},
-		"a server whose sentinel reported":     {r, 3, func(r *boardRig) *AskedStatement { return r.says(3, 5) }, func(_ *boardRig, o *BoardOwn) { o.Compromised = func(s uint32) bool { return s == 3 } }, FilterCompromised, "its sentinel reported a compromise"},
-		"the primary, whose sentinel reported": {r, 1, func(r *boardRig) *AskedStatement { return r.says(1, 5) }, func(_ *boardRig, o *BoardOwn) { o.Compromised = func(uint32) bool { return true } }, FilterPrimary, "it is the primary of the turn"},
+		"a server whose sentinel reported":     {r, 3, func(r *boardRig) *AskedStatement { return r.says(3, 5) }, func(_ *boardRig, o *BoardOwn) { o.Compromised = reportedBy(3) }, FilterCompromised, "server 3: its sentinel reported"},
+		"the primary, whose sentinel reported": {r, 1, func(r *boardRig) *AskedStatement { return r.says(1, 5) }, func(_ *boardRig, o *BoardOwn) { o.Compromised = reportedBy(1) }, FilterPrimary, "it is the primary of the turn"},
 		"no statement":                         {r, 2, func(*boardRig) *AskedStatement { return nil }, nil, FilterStatement, "no statement of it was verified"},
 		"a statement a second too old": {r, 2, func(r *boardRig) *AskedStatement {
 			a := r.says(2, 5)
@@ -261,9 +280,19 @@ func TestBoardLine_TheFilterAServerDidNotPass(t *testing.T) {
 		}, FilterStop, "the operator's stop list: operator stop in force (revocation serial 9): no reason given"},
 		"a stop list that could not be read": {r, 2, func(r *boardRig) *AskedStatement { return r.says(2, 5) }, func(_ *boardRig, o *BoardOwn) {
 			o.Stop = func() (revocation.List, error) {
-				return revocation.List{}, errors.New("the list's signature does not verify")
+				return revocation.List{}, fmt.Errorf("crosscloud.operator_stop.list_path: %w", &fs.PathError{Op: "open", Path: "/etc/vaultgenome/stop.json", Err: syscall.EACCES})
 			}
-		}, FilterStop, "this custodian could not read the operator's stop list: the list's signature does not verify"},
+		}, FilterStop, "this custodian could not read the operator's stop list: crosscloud.operator_stop.list_path: open stop.json: permission denied"},
+		"stopped, for a long reason": {r, 2, func(r *boardRig) *AskedStatement { return r.says(2, 5) }, func(_ *boardRig, o *BoardOwn) {
+			o.Stop = func() (revocation.List, error) {
+				return revocation.List{Serial: 9, StopAll: true, Reason: strings.Repeat("a drill ", 40) + "until noon"}, nil
+			}
+		}, FilterStop, "drill until noon"},
+		"a stop list that could not be read, for a long reason": {r, 2, func(r *boardRig) *AskedStatement { return r.says(2, 5) }, func(_ *boardRig, o *BoardOwn) {
+			o.Stop = func() (revocation.List, error) {
+				return revocation.List{}, errors.New(strings.Repeat("looked again; ", 30) + "no memory left")
+			}
+		}, FilterStop, "again; no memory left"},
 		// In the decision's order, the first that fails is the one named.
 		"too old, and its copy behind": {r, 2, func(r *boardRig) *AskedStatement {
 			a := r.says(2, 1)

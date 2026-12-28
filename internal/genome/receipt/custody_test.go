@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
@@ -222,22 +223,27 @@ func TestCustody_SteppedBack(t *testing.T) {
 }
 
 // A reason is fitted to a receipt before it goes into one: one line, no
-// longer than a receipt carries, and cut between two characters. A reason
-// cut inside a character is written out with another in its place, three
-// bytes long: the receipt that is read back is then longer than the one
-// that was signed for, and is refused.
+// longer than a receipt carries, with how it begins and how it ends, and made
+// of characters alone. One that is cut in two, or that another program wrote
+// wrong, is written out with another in its place, three bytes long: the
+// receipt that is read back is then longer than the one that was signed for,
+// and is refused.
 func TestReason(t *testing.T) {
 	require.Equal(t, "one two three", Reason("  one\n two\r\n\tthree "))
-	require.Equal(t, strings.Repeat("r", MaxRefusedReason), Reason(strings.Repeat("r", MaxRefusedReason+40)))
-	for lead := MaxRefusedReason - 3; lead <= MaxRefusedReason; lead++ {
-		got := Reason(strings.Repeat("r", lead) + "—" + strings.Repeat("s", 40))
-		require.LessOrEqual(t, len(got), MaxRefusedReason, "%d bytes before the dash", lead)
-		require.True(t, utf8.ValidString(got), "%d bytes before the dash: %q", lead, got[len(got)-4:])
-		raw, err := json.Marshal(got)
-		require.NoError(t, err)
-		var back string
-		require.NoError(t, json.Unmarshal(raw, &back))
-		require.Equal(t, got, back, "what is read back is what was written")
+	require.Equal(t, strings.Repeat("r", 256), Reason(strings.Repeat("r", 256)))
+	require.Equal(t, strings.Repeat("r", 166)+" … "+strings.Repeat("s", 85), Reason(strings.Repeat("r", 200)+strings.Repeat("s", 200)))
+	require.Equal(t, "caf\uFFFD is closed", Reason("caf\xe9 is\nclosed"))
+	for lead := range 4 {
+		for _, sign := range []string{"—", "\xff\xfe r"} {
+			got := Reason(strings.Repeat("r", lead) + strings.Repeat(sign, 200))
+			require.LessOrEqual(t, len(got), MaxRefusedReason, "%d bytes before %q", lead, sign)
+			require.True(t, utf8.ValidString(got), "%d bytes before: %q", lead, got)
+			raw, err := json.Marshal(got)
+			require.NoError(t, err)
+			var back string
+			require.NoError(t, json.Unmarshal(raw, &back))
+			require.Equal(t, got, back, "what is read back is what was written")
+		}
 	}
 	// In a receipt: a refused share whose reason was fitted is signed for
 	// and read back.
@@ -290,9 +296,6 @@ func TestRecorded_ReceiptsReadAndWriteToTheByte(t *testing.T) {
 		require.Equal(t, string(s.Receipt), string(again), path)
 		return nil
 	}))
-	if v1+v2 == 0 {
-		t.Skip("no hardware evidence present")
-	}
 	require.GreaterOrEqual(t, v1, 38, "the v1 receipts recorded up to 2026-11-18")
 	t.Logf("%d v1 receipts and %d v2 receipts read and written to the byte", v1, v2)
 }

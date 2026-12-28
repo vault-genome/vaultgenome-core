@@ -39,6 +39,9 @@ func TestSealKeys_SealsTheWorkersKeyFilesInPlace(t *testing.T) {
 		require.NoError(t, err)
 		require.True(t, tee.IsSealedSecret(b), p)
 		require.NotContains(t, string(b), string(f.workerSeed))
+		info, err := os.Stat(p)
+		require.NoError(t, err)
+		require.Equal(t, os.FileMode(0o600), info.Mode().Perm(), p)
 	}
 
 	after, err := LoadMaterials(f.cfg, f.clock)

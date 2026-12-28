@@ -641,8 +641,11 @@ func writeFile(dir, name string, data []byte, exclusive bool) error {
 	}
 	final := filepath.Join(dir, name)
 	if exclusive {
-		if _, err := os.Lstat(final); err == nil {
+		switch _, err := os.Lstat(final); {
+		case err == nil:
 			return fmt.Errorf("%s already exists", name)
+		case !errors.Is(err, fs.ErrNotExist): // it would be replaced
+			return err
 		}
 	}
 	tmp := filepath.Join(dir, "."+name+".tmp")

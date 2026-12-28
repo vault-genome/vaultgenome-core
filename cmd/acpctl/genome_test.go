@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/vault-genome/vaultgenome-core/internal/contentdir"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
@@ -208,6 +209,22 @@ func TestGenome_SealNeverOverwrites(t *testing.T) {
 	code, _, stderr = runGenome("seal", "--content-dir", content, "--output", b, "--key-out", k)
 	require.Equal(t, 2, code, "an existing key file alone stops the seal")
 	require.Contains(t, stderr, k)
+
+	// A link that leads nowhere is there too, and what cannot be looked at may be.
+	link := filepath.Join(work, "link.genome")
+	require.NoError(t, os.Symlink(filepath.Join(work, "nowhere"), link))
+	long := filepath.Join(work, strings.Repeat("a", 300))
+	for _, tc := range []struct{ output, keyOut, says string }{
+		{link, filepath.Join(work, "g2.key"), "refusing to overwrite " + link},
+		{long, filepath.Join(work, "g2.key"), "refusing to write " + long + ", for whether something is there cannot be told (pass --force): lstat " + long},
+		{filepath.Join(work, "g2.genome"), long, "refusing to write " + long + ", for whether something is there cannot be told (pass --force): lstat " + long},
+	} {
+		code, _, stderr = runGenome("seal", "--content-dir", content, "--output", tc.output, "--key-out", tc.keyOut)
+		require.Equal(t, 2, code)
+		require.Contains(t, stderr, tc.says)
+		require.NoFileExists(t, filepath.Join(work, "g2.genome"))
+		require.NoFileExists(t, filepath.Join(work, "g2.key"))
+	}
 	kept, err := os.ReadFile(k)
 	require.NoError(t, err)
 	require.Equal(t, first, kept)

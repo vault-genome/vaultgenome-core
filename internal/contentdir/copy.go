@@ -5,8 +5,10 @@ package contentdir
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
@@ -52,8 +54,11 @@ func (s Source) Capture() bundle.Capture {
 // carries. On an error dstDir may hold part of the content: the caller
 // removes it.
 func Copy(srcDir, dstDir string) (Snapshot, error) {
-	if _, err := os.Lstat(dstDir); err == nil {
+	switch _, err := os.Lstat(dstDir); {
+	case err == nil:
 		return Snapshot{}, fmt.Errorf("contentdir: copy to %s: it is there already", dstDir)
+	case !errors.Is(err, fs.ErrNotExist):
+		return Snapshot{}, fmt.Errorf("contentdir: copy: whether something is there already cannot be told: %w", err)
 	}
 	pr, pw := io.Pipe()
 	var snap Snapshot

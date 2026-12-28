@@ -30,8 +30,8 @@ func (r ReleaseDecision) Validate() error {
 		return shared_errors.Structural(shared_errors.CodeFieldValueInvalid, "release_decision: unknown reason", nil)
 	}
 	if r.Reason == ReasonTrustDenied {
-		// A denial before any session: the decision cites the attestation
-		// that denied, and can cite nothing downstream of it.
+		// The decision cites the attestation that denied, and can cite nothing
+		// downstream of an admission: there was none, or it is withdrawn.
 		if r.SchemaVersion < 2 {
 			return shared_errors.Structural(shared_errors.CodeSchemaVersionUnsupported, "release_decision: reason=trust_denied needs schema_version 2", nil)
 		}

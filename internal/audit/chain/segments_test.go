@@ -92,6 +92,11 @@ func TestPersistentChain_RotatesWithoutAGapInTheLinks(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, first.Hash, fifth.PrevHash)
 	require.Equal(t, 5, c.Len())
+	n, base, last := c.Head()
+	require.Equal(t, []any{5, 3, fifth.Hash}, []any{n, base, last})
+	last[0] ^= 1
+	_, _, last = c.Head()
+	require.Equal(t, fifth.Hash, last, "what was given out is the caller's own")
 	require.NoError(t, c.Verify(ks))
 
 	// Reopened, the live segment verifies from the archive's tip and
@@ -164,11 +169,21 @@ func TestPersistentChain_WithoutTheClosingRecordRefusesToGoOn(t *testing.T) {
 	require.True(t, rotated)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "not recorded")
+	require.NotErrorIs(t, err, ErrUnrecorded, "it is the first to say so")
 
 	_, err = c.Append(skeleton("evt-4", kid), ks)
 	require.Error(t, err, "no decision goes on a segment whose opening is off the record")
-	_, err = c.Rotate(func(int, int, []byte) (Persister, error) { return nil, nil }, nil)
-	require.Error(t, err)
+	rotated, err = c.Rotate(func(int, int, []byte) (Persister, error) {
+		t.Error("the chain was to move on once more")
+		return nil, nil
+	}, func() (audit_event.AuditEvent, keys.Signer, error) {
+		t.Error("another closing was to be recorded")
+		return audit_event.AuditEvent{}, nil, nil
+	})
+	require.False(t, rotated)
+	require.ErrorIs(t, err, ErrUnrecorded)
+	require.ErrorContains(t, err, "audit/chain: the closing of the previous segment is not on the record: ")
+	require.ErrorContains(t, err, "could not hash the archive", "and why, for whoever asks next")
 	require.NoError(t, s.Close())
 
 	// A fresh open of the log finds the closing still to be recorded,

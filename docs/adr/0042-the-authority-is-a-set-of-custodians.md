@@ -497,9 +497,10 @@ published work this record names where it uses it.
    about different events, do not add up to a failover. A later release
    by the same custodian takes the place of its earlier one — a
    custodian has one share of a key — with the life of the decision it
-   comes under; one that comes after the key was assembled is checked
-   and not needed, and the receipt names it as late — the latest of its
-   custodian —, the standby signing the receipt again as one comes. A
+   comes under; one that comes after the key was assembled, or was there
+   already when the shares of others gave it, is checked and not needed,
+   and the receipt names it as late — the latest of its custodian —, the
+   standby signing the receipt again as one comes. A
    custodian whose share was not needed confirms the restore by a
    receipt that names its own release so, by its decision, request and
    token, or among the shares refused by its token, and by no other: an
@@ -941,14 +942,17 @@ published work this record names where it uses it.
 
    The machines of the reserve are gone through in the operator's order:
    once the machine a replacement brings in has kept silent to a
-   custodian that stays for longer than `lost_after` — since its last
-   answer, its offer or the contents of its parcel, or since the
-   custodian's first round in it when none came; a machine that answers
-   only that it has nothing yet is silent —, the next replacement it
-   opens is into the same place by the machine after it, and it says
-   so. Of two such re-dealings one comes to stand, by the order. Past
-   the last machine of the reserve there is none: the operator's next
-   policy brings one in.
+   custodian that stays for longer than `lost_after`, the next
+   replacement it opens is into the same place by the machine after it,
+   and it says so. Silent are three rounds in a row or more that asked
+   the machine and brought neither an offer nor the contents of its
+   parcel, the last of them more than that time after the first. A
+   machine that answers only that it has nothing yet is silent; one that
+   says that the operator's stop stands there is not. (Until 2026-12-26
+   the time ran on while nobody asked, over a stop or a failover under
+   way, and a machine that was there was gone past after it.) Of two such
+   re-dealings one comes to stand, by the order. Past the last machine of
+   the reserve there is none: the operator's next policy brings one in.
 
    *What the rules do not give.* Where the custodians that stay in two
    such re-dealings have accepted the openings of different sides — each
@@ -1800,12 +1804,28 @@ published work this record names where it uses it.
 
 10. **Only a person stops it.** Every custodian applies the operator's
     stop list (ADR 0010) before every release and before every step of a
-    replacement. A release needs k custodians, so a stop that has reached
+    replacement: before it decides with the others that a custodian is
+    lost, before a round, before the turn that ends the round once it has
+    waited for the others, in that turn with its log open before each
+    record, and before it gives any of what it has dealt, however long
+    before the stop that was made. Whatever waits for a turn that is under
+    way asks after it has waited. To the machine that asks
+    it says that the stop stands, and nothing else of it. It goes on
+    saying that it is there, and how its set came to be: nobody comes to
+    be held lost by a stop. A measurement that the list revokes stands
+    against the standby and the servers of a fleet. A custodian is taken
+    out by its name (decision 8), and a machine of the reserve by the
+    operator's next policy. A release needs k custodians, so a stop that has reached
     n − k + 1 of them stops every release. And a custodian destroys no
     key while the stop list it holds stops everything, or refuses the
     standby whose word the destruction would rest on: the list is read
-    anew before every destruction, and one that cannot be read destroys
-    nothing. It is read anew before every release as well: a custodian's
+    anew before every destruction, with the custodian's log open, before
+    the record of each, and one that cannot be read destroys
+    nothing. Under a fleet the list may revoke what the server attests that
+    the turn is on, which a custodian has from that server's records: one
+    that trusts none of them destroys nothing either. (Until 2026-12-26 the
+    keys it had offered for a generation whose share was destroyed went all
+    the same.) The list is read anew before every release as well: a custodian's
     decision stays open for as long as the policy says, and a stop
     issued in that time stops its next release — the one in progress. A
     list that cannot be read then releases nothing, and the custodian

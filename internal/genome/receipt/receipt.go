@@ -29,8 +29,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
-	"unicode/utf8"
 
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/safejson"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
@@ -151,15 +151,15 @@ type Custody struct {
 	// indices. A destination signs its receipt again as one comes after
 	// the key was assembled, as for a late release.
 	Refused []RefusedShare `json:"refused,omitempty"`
-	// Late are the releases that reached the destination for this key
-	// after it was assembled: of the sharing it was assembled from,
-	// checked, and not needed — the latest of each custodian, none of
-	// those whose shares gave the key, in the order of their indices. A
-	// custodian whose share was not needed holds the receipt to its own
-	// release here, by its decision, request and token: that binds the
-	// restore it confirms to its own alarm, by the destination's
-	// signature (finding A6-9). A destination signs its receipt again as
-	// a late release comes.
+	// Late are the releases that reached the destination for this key and
+	// were not needed: of the sharing it was assembled from, checked, there
+	// already when the shares of others gave it or come after that — the
+	// latest of each custodian, none of those whose shares gave the key, in
+	// the order of their indices. A custodian whose share was not needed
+	// holds the receipt to its own release here, by its decision, request
+	// and token: that binds the restore it confirms to its own alarm, by
+	// the destination's signature (finding A6-9). A destination signs its
+	// receipt again as a late release comes.
 	Late []Release `json:"late,omitempty"`
 	// SteppedBack are the generations the destination stepped back from on
 	// its way to this key (ADR 0042, decision 6), the newest first: each a
@@ -474,23 +474,16 @@ func (c *Custody) validate() []error {
 }
 
 // Reason fits a reason to what a receipt may carry: one line, of at most
-// MaxRefusedReason bytes, cut between two characters and never inside
-// one — a character cut in two would be written out as another, longer
-// one, and the receipt would no longer be the one that was signed for.
+// MaxRefusedReason bytes, with what is too long gone from its middle
+// (errors.Brief) and nothing in it that is no character — a character cut in
+// two would be written out as another, longer one, and the receipt would no
+// longer be the one that was signed for.
 func Reason(s string) string { return fitReason(s, MaxRefusedReason) }
 
 // fitReason is s on one line — every run of white space one space — of at
-// most limit bytes, cut between two characters.
+// most limit bytes, made of characters alone.
 func fitReason(s string, limit int) string {
-	s = strings.Join(strings.Fields(s), " ")
-	if len(s) <= limit {
-		return s
-	}
-	cut := limit
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return strings.TrimRight(s[:cut], " ")
+	return shared_errors.Brief(strings.Join(strings.Fields(strings.ToValidUTF8(s, "\uFFFD")), " "), limit)
 }
 
 // Marshal validates r and encodes it. These bytes are what the
@@ -584,9 +577,13 @@ func Save(path string, s Signed) error {
 // synced, then renamed in its place —, so what is on disk is always
 // whole. It writes only this package's public statements.
 func writeWhole(path string, raw []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
+	temporary := "." + filepath.Base(path) + ".tmp-*"
+	failed := func(err error) error {
+		return fmt.Errorf("receipt: save: %w", shared_errors.Unnumbered(err, temporary))
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), temporary)
 	if err != nil {
-		return fmt.Errorf("receipt: save: %w", err)
+		return failed(err)
 	}
 	name := tmp.Name()
 	_, err = tmp.Write(raw)
@@ -601,7 +598,7 @@ func writeWhole(path string, raw []byte) error {
 	}
 	if err != nil {
 		_ = os.Remove(name)
-		return fmt.Errorf("receipt: save: %w", err)
+		return failed(err)
 	}
 	return nil
 }

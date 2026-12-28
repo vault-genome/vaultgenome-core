@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -27,6 +28,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/safejson"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/trouble"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/intake"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/jobstore"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/orchestration"
@@ -72,6 +74,9 @@ type HTTPAPIServer struct {
 	listener net.Listener
 	server   *http.Server
 	metrics  *httpMetrics
+	// faults is what the log was told of what this host cannot read — what a
+	// job names, or the record of one —, by the code of the refusal.
+	faults trouble.Kinds
 }
 
 // httpMetrics is the set of counters the REST API drives. Registered
@@ -234,12 +239,19 @@ func (s *HTTPAPIServer) handleJobByID(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		// A job a previous process finished answers from the store's
 		// kept view (ADR 0026).
-		if raw, kept := s.queue.GetRaw(id); kept {
+		switch raw, kept, err := s.queue.GetRaw(id); {
+		case err != nil:
+			const code = "job_unreadable"
+			if s.faults.New(code, err.Error(), s.clock.Now()) {
+				s.log.Error("sagvd job store could not read a view", "job_id", logSafe(id), "err", err)
+			}
+			writeError(w, http.StatusInternalServerError, "operational", code, "the job could not be read")
+		case kept:
 			writeRawJSON(w, http.StatusOK, raw)
-			return
+		default:
+			writeError(w, http.StatusNotFound, "structural", "job_not_found",
+				"no job with id "+id)
 		}
-		writeError(w, http.StatusNotFound, "structural", "job_not_found",
-			"no job with id "+id)
 		return
 	}
 	writeJSON(w, http.StatusOK, view)
@@ -331,7 +343,7 @@ func (s *HTTPAPIServer) submitJob(w http.ResponseWriter, r *http.Request) {
 	}
 	res, aerr := s.admit(req, admitOptions{})
 	if aerr != nil {
-		writeError(w, aerr.status, aerr.category, aerr.code, aerr.message)
+		writeError(w, aerr.status, aerr.category, aerr.code, shared_errors.ForPeer(aerr.why))
 		return
 	}
 	s.metrics.jobsSubmitted.Inc()
@@ -371,10 +383,11 @@ type admitResult struct {
 	deadlineSecs                               int
 }
 
-// apiError is a refusal the HTTP handler writes as is.
+// apiError is the refusal of a submission.
 type apiError struct {
-	status                  int
-	category, code, message string
+	status         int
+	category, code string
+	why            error // whole: whoever is told it is told no place on this host (shared_errors.ForPeer)
 }
 
 // resumedDetail is what the audit record of a re-admitted request says
@@ -385,7 +398,8 @@ type resumedDetail struct {
 }
 
 // admit runs the submission: the deadline resolved against the ceiling,
-// the genome inspected, the RecoveryRequest admitted at intake (stage 1,
+// a place taken among the jobs that wait, the genome inspected, the
+// RecoveryRequest admitted at intake (stage 1,
 // REQUEST_RECEIVED on the record) and the job queued with what the store
 // needs to admit it again. A resume passes the record's id, request id,
 // attempt and first acceptance; a fresh submission passes none.
@@ -399,24 +413,40 @@ func (s *HTTPAPIServer) admit(req submitRequest, opt admitOptions) (admitResult,
 	}
 	if deadlineSecs > s.runtime.DefaultJobDeadlineSeconds {
 		return admitResult{}, &apiError{http.StatusBadRequest, "structural", "deadline_exceeds_ceiling",
-			fmt.Sprintf("deadline_seconds_from_now %d exceeds ceiling %d", deadlineSecs, s.runtime.DefaultJobDeadlineSeconds)}
+			fmt.Errorf("deadline_seconds_from_now %d exceeds ceiling %d", deadlineSecs, s.runtime.DefaultJobDeadlineSeconds)}
 	}
 	if deadlineSecs <= 0 {
 		return admitResult{}, &apiError{http.StatusBadRequest, "structural", "deadline_invalid",
-			"deadline_seconds_from_now must be > 0"}
+			errors.New("deadline_seconds_from_now must be > 0")}
 	}
 	deadline := time.Duration(deadlineSecs) * time.Second
 
+	// A fresh submission takes its place among the jobs that wait first. A
+	// job resumed after a restart was accepted before it, and is not held
+	// to the bound.
+	if opt.JobID == "" {
+		leave, ok := s.queue.Reserve()
+		if !ok {
+			return admitResult{}, &apiError{http.StatusTooManyRequests, "operational", CodeQueueFull,
+				errors.New("as many jobs wait as may (queue.max_waiting): submit again once some are done")}
+		}
+		defer leave()
+	}
+
 	info, err := s.genomes.inspect(req.Genome)
 	if err != nil {
+		var file *fs.PathError
+		if errors.As(err, &file) && s.faults.New(shared_errors.CodeOf(err), err.Error(), s.clock.Now()) { // whoever looks after this host puts it right
+			s.log.Error("sagvd gate job refused: this host cannot read what it names", "err", err.Error())
+		}
 		return admitResult{}, &apiError{statusForBuildError(err), shared_errors.CategoryOf(err).String(),
-			shared_errors.CodeOf(err), err.Error()}
+			shared_errors.CodeOf(err), err}
 	}
 	jobID := opt.JobID
 	if jobID == "" {
 		jobID, err = NewJobID()
 		if err != nil {
-			return admitResult{}, &apiError{http.StatusInternalServerError, "operational", shared_errors.CodeResourceExhausted, err.Error()}
+			return admitResult{}, &apiError{http.StatusInternalServerError, "operational", shared_errors.CodeResourceExhausted, err}
 		}
 	}
 	if opt.RequestID != "" {
@@ -431,7 +461,7 @@ func (s *HTTPAPIServer) admit(req submitRequest, opt admitOptions) (admitResult,
 	// before it is queued. A job the log did not take is not a job.
 	rr, err := req.recoveryRequest(info, s.clock.Now().UTC())
 	if err != nil {
-		return admitResult{}, &apiError{http.StatusInternalServerError, "operational", shared_errors.CodeResourceExhausted, err.Error()}
+		return admitResult{}, &apiError{http.StatusInternalServerError, "operational", shared_errors.CodeResourceExhausted, err}
 	}
 	var resumed *resumedDetail
 	if attempt > 1 {
@@ -465,7 +495,7 @@ func (s *HTTPAPIServer) admit(req submitRequest, opt admitOptions) (admitResult,
 			status = http.StatusServiceUnavailable
 			s.log.Error("sagvd audit log refused a request", "job_id", jobID, "request_id", logSafe(rr.RequestID.String()), "err", err)
 		}
-		return admitResult{}, &apiError{status, shared_errors.CategoryOf(err).String(), shared_errors.CodeOf(err), err.Error()}
+		return admitResult{}, &apiError{status, shared_errors.CategoryOf(err).String(), shared_errors.CodeOf(err), err}
 	}
 	// The request as accepted, with its request id fixed, is what the
 	// store keeps: a resume admits exactly this again.
@@ -476,7 +506,7 @@ func (s *HTTPAPIServer) admit(req submitRequest, opt admitOptions) (admitResult,
 	})
 	if err != nil {
 		return admitResult{}, &apiError{http.StatusBadRequest, shared_errors.CategoryOf(err).String(),
-			shared_errors.CodeOf(err), err.Error()}
+			shared_errors.CodeOf(err), err}
 	}
 	return admitResult{
 		jobID: jobID, requestID: rr.RequestID.String(), policyProfile: rr.PolicyProfile, requester: rr.RequesterIdentity,
@@ -504,7 +534,7 @@ func (s *HTTPAPIServer) ResumeJobs() (resumed, failed int, err error) {
 		}
 		res, aerr := s.admit(req, admitOptions{JobID: rec.ID, RequestID: rec.RequestID, Attempt: rec.Attempts + 1, SubmittedAt: rec.SubmittedAt})
 		if aerr != nil {
-			return errors.New(aerr.message)
+			return aerr.why
 		}
 		s.log.Info("sagvd job resumed after a restart",
 			"job_id", res.jobID, "request_id", logSafe(res.requestID), "attempt", rec.Attempts+1,

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 )
 
@@ -20,9 +21,7 @@ func azureCGPUCapturedEvidenceWithReport(t *testing.T) (Evidence, []byte) {
 	t.Helper()
 	read := func(name string) []byte {
 		b, err := os.ReadFile(filepath.Join(azureCGPUCapture, name))
-		if err != nil {
-			t.Skip("azure-cgpu capture not present: " + name)
-		}
+		require.NoError(t, err)
 		return b
 	}
 	var sent struct {
@@ -186,9 +185,7 @@ func TestAzureCGPUVerifier_RefusesAnUnknownEvaluationPolicy(t *testing.T) {
 
 func TestParseGPUAttestOutput_BothContracts(t *testing.T) {
 	nras, err := os.ReadFile(filepath.Join(azureCGPUCapture, "nras-response.json"))
-	if err != nil {
-		t.Skip("azure-cgpu capture not present")
-	}
+	require.NoError(t, err)
 	token, items, err := parseGPUAttestOutput(nras)
 	require.NoError(t, err, "NVIDIA's response alone: the older contract")
 	require.JSONEq(t, string(nras), string(token))

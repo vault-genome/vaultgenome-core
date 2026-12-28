@@ -146,7 +146,7 @@
 //
 //   - jobs_submitted_total            (counter)
 //   - jobs_completed_total{outcome}   (counter: success|reject|fail)
-//   - gate_verdicts_total{level}      (counter: EXACT|EQUIVALENT|FAIL|ERROR)
+//   - gate_verdicts_total{level}      (counter: EXACT|EQUIVALENT|FAIL)
 //   - release_decisions_total{decision} (counter: release|refuse|trust_denied)
 //   - audit_events_total{kind}        (counter)
 //   - sessions_opened_total           (counter)

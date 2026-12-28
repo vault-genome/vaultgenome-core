@@ -81,8 +81,10 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/trouble"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 )
 
@@ -180,11 +182,15 @@ type Config struct {
 }
 
 // Removals are the operator's removals of custodians as its stop list has
-// them: the list's serial and digest (lowercase hex), and its removals.
+// them: the list by its serial and digest (lowercase hex), and by the name
+// and the digest of the key that it is signed with (revocation.Under), and
+// its removals.
 type Removals struct {
-	Serial uint64
-	SHA256 string
-	Of     []Removal
+	Serial    uint64
+	SHA256    string
+	KeyID     string
+	KeySHA256 string
+	Of        []Removal
 }
 
 // Removal is one: of the machine with that signing key ID, in that place
@@ -276,10 +282,13 @@ type lostPayload struct {
 	HeldAt  time.Time   `json:"held_at"`
 }
 
-// removalRef names a stop list of the operator's by its serial and digest.
+// removalRef names a stop list of the operator's by its serial and digest,
+// and by who signed it.
 type removalRef struct {
-	ListSerial uint64 `json:"list_serial"`
-	ListSHA256 string `json:"list_sha256"`
+	ListSerial    uint64 `json:"list_serial"`
+	ListSHA256    string `json:"list_sha256"`
+	ListKeyID     string `json:"list_key_id,omitempty"`
+	ListKeySHA256 string `json:"list_key_sha256,omitempty"`
 }
 
 // removedPayload is the JSON payload of a KindCustodianLost audit event of
@@ -364,6 +373,9 @@ type Hearing struct {
 	me    Member
 	maker statement.Maker
 	log   *slog.Logger
+	// faults is what the log was told of the answers that this custodian could
+	// not make (ServeHTTP).
+	faults trouble.Kinds
 
 	// peers are the other custodians of the set by place, order their
 	// places in order, and byID the same custodians by signing key ID.
@@ -780,7 +792,7 @@ func (h *Hearing) removals() ([]uint32, removalRef) {
 		})
 		return nil, removalRef{}
 	}
-	ref := removalRef{ListSerial: list.Serial, ListSHA256: list.SHA256}
+	ref := removalRef{ListSerial: list.Serial, ListSHA256: list.SHA256, ListKeyID: list.KeyID, ListKeySHA256: list.KeySHA256}
 	h.went = ref
 	named, me := map[uint32]bool{}, false
 	for _, r := range list.Of {
@@ -1264,9 +1276,4 @@ func short(digest string) string {
 }
 
 // bounded cuts a reason to what a record carries.
-func bounded(reason string) string {
-	if len(reason) > maxReason {
-		return reason[:maxReason]
-	}
-	return reason
-}
+func bounded(reason string) string { return shared_errors.Brief(reason, maxReason) }

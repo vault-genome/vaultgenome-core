@@ -206,8 +206,8 @@ func cameToNothing(p Policy, events []audit_event.AuditEvent, now time.Time) map
 				continue
 			}
 			if server, ok := went[c.DecisionID]; ok && now.Before(c.ClosedAt.Add(p.Custody.DecisionLife())) {
-				found[server] = bounded(fmt.Sprintf("the move of turn %d went to it and came to nothing there at %s: %s",
-					*c.Turn, c.ClosedAt.UTC().Format(time.RFC3339), c.ServerFault.says()))
+				found[server] = fmt.Sprintf("the move of turn %d went to it and came to nothing there at %s: %s",
+					*c.Turn, c.ClosedAt.UTC().Format(time.RFC3339), c.ServerFault.says())
 			}
 		}
 	}

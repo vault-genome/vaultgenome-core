@@ -121,7 +121,7 @@ counters, `sudo vg submit gen-0.genome gen-0.key` for another job,
 the audit chain, `sudo vg audit` summarises it and `sudo vg events 20`
 lists its last events — the live segment is the authority's while it
 runs, so these three pause both services for about fifteen seconds and
-start them again.
+start again what ran.
 
 Your own model: seal its genome with `acpctl genome seal` into
 `/var/lib/vaultgenome/genomes` and submit it the same way — the operator

@@ -230,6 +230,7 @@ func TestRingKeeper_DestroysNothingWhileAMoveIsOpenOrTheStopStands(t *testing.T)
 	if r.keyHeld(3, dealtTo(gen0, 3)) {
 		t.Fatal("custodian three, with no decision open and no stop, kept the key of generation 0")
 	}
+	keepsUnder(t, ks[2], two, two.stop)
 
 	// The decision closes as not done, and the stop is lifted: each destroys.
 	r.cameToNothing(one, "custodian-1-d-dec-1", 0)

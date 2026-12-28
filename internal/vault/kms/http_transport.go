@@ -624,11 +624,7 @@ func classifyHTTPError(status int, body []byte, url string) error {
 	}
 
 	// Fallback: status-code heuristics.
-	snippet := strings.TrimSpace(string(body))
-	if len(snippet) > 256 {
-		snippet = snippet[:256] + "..."
-	}
-	msg := fmt.Sprintf("kms.HTTPTransport: destination %s returned HTTP %d: %s", url, status, snippet)
+	msg := fmt.Sprintf("kms.HTTPTransport: destination %s returned HTTP %d: %s", url, status, receipt.Reason(string(body)))
 	switch {
 	case status == http.StatusUnauthorized || status == http.StatusForbidden:
 		return shared_errors.Authority(shared_errors.CodeAttestationDenied, msg, nil)

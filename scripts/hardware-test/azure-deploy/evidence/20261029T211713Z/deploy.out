@@ -8,7 +8,7 @@ Vault Genome v0.14.0 → Azure, resource group vg-button-20261029t211713z in wes
   tag: Good "git" signature for 164888036+Nikolaichuk7@users.noreply.github.com with ED25519 key SHA256:8semTUTf1WWEk/WrIjvAA09PltKOJpiH5hjo1Gmb670
 == 3. the resource group, the template, the address
   creating the resource group vg-button-20261029t211713z in westeurope
-  one Standard_DC4as_v5 Confidential VM, AMD SEV-SNP, Ubuntu 24.04 CVM image, secure boot and vTPM, 32 GB disk, ssh from 104.14.24.198/32: about USD 0.21 an hour in West Europe, 0.17 in East US (Azure's DC4as v5 price) while it runs; destroy.sh removes it
+  one Standard_DC4as_v5 Confidential VM, AMD SEV-SNP, Ubuntu 24.04 CVM image, secure boot and vTPM, 32 GB disk, ssh from <runner>/32: about USD 0.21 an hour in West Europe, 0.17 in East US (Azure's DC4as v5 price) while it runs; destroy.sh removes it
 == 4. the Confidential VM
   vaultgenome is up at 20.4.38.210 (westeurope); the guest is installing, then reboots once so the key files are sealed on a settled boot, then provisions and proves — about six minutes
 == 5. waiting for the guest's record (up to 30 minutes)

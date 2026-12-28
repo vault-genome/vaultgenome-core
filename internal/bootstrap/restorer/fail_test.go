@@ -157,8 +157,7 @@ func TestRestorer_ARestoreSignedForThatCouldNotBeGoneOnFrom(t *testing.T) {
 
 	clock.Step(time.Minute)
 	const why = "the model's disk is full"
-	require.NoError(t, CloseRing(f.restores, kid, clock.Now(), why))
-	f.r.Fail(kid, why, clock.Now())
+	f.closes(kid, clock.Now(), why, true)
 	require.Equal(t, why, f.saidFailed(kid))
 	signed, rec, known := f.r.Receipt(kid)
 	require.True(t, known)
@@ -168,7 +167,7 @@ func TestRestorer_ARestoreSignedForThatCouldNotBeGoneOnFrom(t *testing.T) {
 	require.True(t, rec.FinishedAt.Equal(clock.Now()))
 	require.Equal(t, []letGo{{ids.KeyID(kid), until}}, *let)
 
-	f.r.Fail("genome-aaaaaaaaaaaa-g9-bbbbbbbbbbbb", why, clock.Now())
+	f.r.fail("genome-aaaaaaaaaaaa-g9-bbbbbbbbbbbb", why, clock.Now())
 	require.Len(t, f.r.Records(), 1)
 	require.Len(t, *let, 1, "a key no restore is told of here is let go of")
 
@@ -194,8 +193,7 @@ func TestRestorer_AFailureGivesWayToTheKeyThatCameAgain(t *testing.T) {
 	clock.Step(15 * time.Minute)
 	f.keys.EraseSealing(ids.KeyID(kid)) // the receiver's, at the end
 	f.redeliver(kid, dek, 2, clock.Now().Add(15*time.Minute))
-	require.NoError(t, CloseRing(f.restores, kid, clock.Now(), "the model's disk is full"))
-	f.r.Fail(kid, "the model's disk is full", clock.Now())
+	f.closes(kid, clock.Now(), "the model's disk is full", true)
 	require.Empty(t, *let, "the key that came again is let go of")
 	require.Equal(t, StateWaiting, f.record(kid).State)
 	select {

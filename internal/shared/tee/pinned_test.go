@@ -43,7 +43,7 @@ func TestVerifierSpecPinned_GCPSEVSNPVTPM_OnTheCapturedBoot(t *testing.T) {
 	// The entry expects a launch of its own, and lists it: neither counts
 	// beside what the policy pins.
 	anchor := VerifierSpec{Provider: ProviderGCPSEVSNPVTPM, ExpectedMeasurement: other, GCPSEVVTPM: GCPSEVVTPMVerifierConfig{
-		SEV:                  GCPSEVVerifierConfig{AMDRootPEM: f.chain, VCEKCacheDir: f.cacheDir, AMDKDSURL: "http://127.0.0.1:1", AcceptableMeasurements: []Measurement{other}},
+		SEV:                  GCPSEVVerifierConfig{AMDRootPEM: f.chain, VCEKCacheDir: f.cacheDir, AMDKDSURL: "http://127.0.0.1:1", AcceptableMeasurements: []Measurement{other}, SEVSNP: SEVSNPPolicy{AcceptWithout: gceBootBIsWithout}},
 		AcceptablePCRDigests: [][]byte{f.digest},
 		Now:                  func() time.Time { return time.Date(2026, 10, 24, 17, 0, 0, 0, time.UTC) },
 	}}
@@ -159,7 +159,7 @@ func TestVerifierSpecPinned_WhereTheMeasurementsGo(t *testing.T) {
 	for _, kind := range []Provider{ProviderSimulated, ProviderGCPTDX, ProviderAzureCGPU, ProviderAWSNitro, ProviderAzureSGX, ProviderIntelSGXDCAP, Provider("abacus")} {
 		_, err := VerifierSpec{Provider: kind}.Pinned([]Measurement{a})
 		require.ErrorContains(t, err, "is not pinned to a policy's measurements by this build", kind)
-		require.ErrorContains(t, err, "gcp-sev-snp, gcp-sev-snp-vtpm, aws-sev-snp, azure-sev-snp", kind)
+		require.ErrorContains(t, err, "(pinned: gcp-sev-snp, gcp-sev-snp-vtpm, aws-sev-snp, azure-sev-snp)", kind)
 	}
 	_, err = VerifierSpec{Provider: ProviderGCPSEVSNP}.Pinned(nil)
 	require.ErrorContains(t, err, "at least one measurement")
@@ -203,7 +203,7 @@ func chipOf(t *testing.T, d *AttestationDetail) *[64]byte {
 func TestVerifierSpecPinnedTo_TheChip_OnTheCapturedBoot(t *testing.T) {
 	f := loadGCEBootB(t)
 	anchor := VerifierSpec{Provider: ProviderGCPSEVSNPVTPM, GCPSEVVTPM: GCPSEVVTPMVerifierConfig{
-		SEV:                  GCPSEVVerifierConfig{AMDRootPEM: f.chain, VCEKCacheDir: f.cacheDir, AMDKDSURL: "http://127.0.0.1:1"},
+		SEV:                  GCPSEVVerifierConfig{AMDRootPEM: f.chain, VCEKCacheDir: f.cacheDir, AMDKDSURL: "http://127.0.0.1:1", SEVSNP: SEVSNPPolicy{AcceptWithout: gceBootBIsWithout}},
 		AcceptablePCRDigests: [][]byte{f.digest},
 		Now:                  func() time.Time { return time.Date(2026, 10, 24, 17, 0, 0, 0, time.UTC) },
 	}}

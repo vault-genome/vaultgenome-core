@@ -121,7 +121,11 @@ func TestLoadRegistrySpecs_Refusals(t *testing.T) {
 		"a field the schema does not know":       {sev + `,"mystery_field":1`, "mystery_field"},
 		"SEV-SNP without its chain":              {sev, "gcp-sev-snp requires amd_cert_chain_path"},
 		"a chain that is not there":              {sev + `,"amd_cert_chain_path":"` + filepath.Join(dir, "absent.pem") + `"`, "verifier_registry[0].amd_cert_chain_path"},
-		"a VLEK chain with a VCEK cache":         {`"provider":"aws-sev-snp","expected_measurement_hex":"` + m48 + `","amd_cert_chain_path":"` + chain + `","vcek_cache_dir":"` + dir + `"`, "do not apply to aws-sev-snp"},
+		"a VLEK chain with a VCEK cache":         {`"provider":"aws-sev-snp","expected_measurement_hex":"` + m48 + `","amd_cert_chain_path":"` + chain + `","vcek_cache_dir":"` + dir + `"`, "verifier_registry[0].vcek_cache_dir applies to gcp-sev-snp, gcp-sev-snp-vtpm, azure-sev-snp, azure-cgpu only, not aws-sev-snp"},
+		"a chip pinned where none is named":      {`"provider":"aws-sev-snp","expected_measurement_hex":"` + m48 + `","amd_cert_chain_path":"` + chain + `","sev_snp":{"chip_ids":["` + strings.Repeat("11", 64) + `"]}`, "verifier_registry[0].sev_snp.chip_ids applies to "},
+		"a chip's policy on another kind":        {`"provider":"gcp-tdx","expected_measurement_hex":"` + m48 + `","sev_snp":{"require_smt_disallowed":true}`, "verifier_registry[0].sev_snp applies to gcp-sev-snp, gcp-sev-snp-vtpm, azure-sev-snp, azure-cgpu, aws-sev-snp only, not gcp-tdx"},
+		"a floor that names nothing":             {sev + `,"amd_cert_chain_path":"` + chain + `","sev_snp":{"tcb_floor":{}}`, "verifier_registry[0].sev_snp.tcb_floor names no component"},
+		"a second entry of a kind":               {sev + `,"amd_cert_chain_path":"` + chain + `"},{"provider":"gcp-tdx","expected_measurement_hex":"` + m48 + `"},{` + sev + `,"amd_cert_chain_path":"` + chain + `","sev_snp":{"require_smt_disallowed":true}`, "verifier_registry[2]: a second entry for gcp-sev-snp, beside verifier_registry[0]"},
 		"Azure SEV-SNP without its boots":        {`"provider":"azure-sev-snp","expected_measurement_hex":"` + m48 + `","amd_cert_chain_path":"` + chain + `"`, "azure-sev-snp requires pcr_digests"},
 		"a boot that is no digest":               {`"provider":"azure-sev-snp","expected_measurement_hex":"` + m48 + `","amd_cert_chain_path":"` + chain + `","pcr_digests":["abcd"]`, "is not a 32-byte hex digest"},
 		"a Nitro section on another kind":        {`"provider":"gcp-tdx","expected_measurement_hex":"` + m48 + `","nitro":{}`, "nitro applies to aws-nitro only"},
@@ -144,16 +148,15 @@ func TestLoadRegistrySpecs_Refusals(t *testing.T) {
 	require.ErrorContains(t, err, "at least one verifier entry required")
 }
 
-// Anchors gives the entry of a kind, the later of two, and none for a
-// kind the registry has no entry of.
+// Anchors gives the entry of a kind, and none for a kind the registry has no
+// entry of.
 func TestAnchors(t *testing.T) {
 	specs := []RegistrySpec{
-		{Provider: ProviderGCPSEVSNP, Spec: VerifierSpec{Provider: ProviderGCPSEVSNP, GCPSEV: GCPSEVVerifierConfig{VCEKCacheDir: "first"}}},
+		{Provider: ProviderGCPSEVSNP, Spec: VerifierSpec{Provider: ProviderGCPSEVSNP, GCPSEV: GCPSEVVerifierConfig{VCEKCacheDir: "vcek"}}},
 		{Provider: ProviderGCPTDX, Spec: VerifierSpec{Provider: ProviderGCPTDX}},
-		{Provider: ProviderGCPSEVSNP, Spec: VerifierSpec{Provider: ProviderGCPSEVSNP, GCPSEV: GCPSEVVerifierConfig{VCEKCacheDir: "second"}}},
 	}
 	anchor := Anchors(specs)
-	require.Equal(t, "second", anchor(ProviderGCPSEVSNP).GCPSEV.VCEKCacheDir)
+	require.Equal(t, "vcek", anchor(ProviderGCPSEVSNP).GCPSEV.VCEKCacheDir)
 	require.Equal(t, ProviderGCPTDX, anchor(ProviderGCPTDX).Provider)
 	require.Nil(t, anchor(ProviderAWSSEVSNP))
 	require.Nil(t, Anchors(nil)(ProviderGCPSEVSNP))
@@ -217,8 +220,9 @@ func TestGPUPolicyConfig_Policy(t *testing.T) {
 
 // The GPU policy names whose evaluation the verdict rests on: NVIDIA's
 // (the default), both, or the verifier's own; and whether that evaluation
-// asks NVIDIA's OCSP responder about the chain (ocsp, the default, or off
-// — only where there is an evaluation of our own).
+// asks NVIDIA's OCSP responder about the chain (ocsp, the default, or off).
+// What only an evaluation of our own reads is refused where there is none,
+// and a responder's address where no responder is asked.
 func TestGPUPolicyConfig_Evaluation(t *testing.T) {
 	var none *GPUPolicyConfig
 	require.NoError(t, none.Validate())
@@ -228,25 +232,48 @@ func TestGPUPolicyConfig_Evaluation(t *testing.T) {
 	require.ErrorContains(t, (&GPUPolicyConfig{Evaluation: "nvidia-plus"}).Validate(), "one of nras, both, own")
 	for _, ok := range []string{"", "ocsp", "off"} {
 		require.NoError(t, (&GPUPolicyConfig{Evaluation: "both", Revocation: ok}).Validate(), ok)
-		require.NoError(t, (&GPUPolicyConfig{Evaluation: "own", Revocation: ok, OCSPURL: "http://ocsp.example"}).Validate(), ok)
+		require.NoError(t, (&GPUPolicyConfig{Evaluation: "own", Revocation: ok}).Validate(), ok)
 	}
+	for _, asked := range []string{"", "ocsp"} {
+		require.NoError(t, (&GPUPolicyConfig{Evaluation: "own", Revocation: asked, OCSPURL: "http://ocsp.example"}).Validate(), asked)
+	}
+	require.ErrorContains(t, (&GPUPolicyConfig{Evaluation: "own", Revocation: "off", OCSPURL: "http://ocsp.example"}).Validate(), "gpu_policy.ocsp_url")
 	require.ErrorContains(t, (&GPUPolicyConfig{Evaluation: "both", Revocation: "crl"}).Validate(), "one of ocsp, off")
-	require.ErrorContains(t, (&GPUPolicyConfig{Evaluation: "nras", Revocation: "ocsp"}).Validate(), "apply to the verifier's own evaluation")
-	require.ErrorContains(t, (&GPUPolicyConfig{OCSPURL: "http://ocsp.example"}).Validate(), "apply to the verifier's own evaluation")
+	for name, ours := range map[string]GPUPolicyConfig{
+		"rim_service_url": {RIMServiceURL: "https://rim.example/v1/rim/"}, "rim_cache_dir": {RIMCacheDir: "/rim"},
+		"nvidia_device_root_path": {NVIDIADeviceRootPath: "/device.pem"}, "nvidia_rim_root_path": {NVIDIARIMRootPath: "/rim.pem"},
+		"revocation": {Revocation: "ocsp"}, "ocsp_url": {OCSPURL: "http://ocsp.example"},
+	} {
+		for _, theirs := range []string{"", "nras"} {
+			ours.Evaluation = theirs
+			require.ErrorContains(t, ours.Validate(), "gpu_policy."+name+" applies to the verifier's own evaluation", theirs)
+		}
+		for _, own := range []string{"both", "own"} {
+			ours.Evaluation = own
+			require.NoError(t, ours.Validate(), name)
+		}
+	}
 
 	dir := t.TempDir()
 	root := fileIn(t, dir, "root.pem", []byte(NVIDIADeviceRootPEM))
-	g := &GPUPolicyConfig{Evaluation: "both", RIMServiceURL: "https://rim.example/v1/rim/", RIMCacheDir: dir, NVIDIADeviceRootPath: root, Revocation: "off", OCSPURL: "http://ocsp.example"}
+	g := &GPUPolicyConfig{Evaluation: "both", RIMServiceURL: "https://rim.example/v1/rim/", RIMCacheDir: dir, NVIDIADeviceRootPath: root, Revocation: "ocsp", OCSPURL: "http://ocsp.example"}
+	require.NoError(t, g.Validate())
 	var cfg AzureCGPUVerifierConfig
 	require.NoError(t, g.Apply(&cfg))
 	require.Equal(t, GPUEvaluationBoth, cfg.GPUEvaluation)
-	require.Equal(t, GPURevocationOff, cfg.GPURevocation)
+	require.Equal(t, GPURevocationOCSP, cfg.GPURevocation)
 	require.Equal(t, "http://ocsp.example", cfg.OCSPURL)
 	require.Equal(t, "https://rim.example/v1/rim/", cfg.RIMServiceURL)
 	require.Equal(t, dir, cfg.RIMCacheDir)
 	require.Equal(t, []byte(NVIDIADeviceRootPEM), cfg.NVIDIADeviceRootPEM)
 	require.Nil(t, cfg.NVIDIARIMRootPEM, "the pinned RIM root stays")
+	require.NoError(t, (&GPUPolicyConfig{Evaluation: "own", Revocation: "off"}).Apply(&cfg))
+	require.Equal(t, GPURevocationOff, cfg.GPURevocation)
 	g.NVIDIARIMRootPath = filepath.Join(dir, "missing.pem")
 	require.ErrorContains(t, g.Apply(&cfg), "nvidia_rim_root_path")
+
+	g.NVIDIARIMRootPath = fileIn(t, dir, "empty.pem", nil)
+	require.NoError(t, g.Apply(&cfg))
+	require.NotNil(t, cfg.NVIDIARIMRootPEM, "an empty file is a root that cannot be read, and not none named")
 	require.NoError(t, none.Apply(&cfg))
 }

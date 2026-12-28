@@ -40,14 +40,21 @@ func (o *operatorList) read() (Removals, error) {
 	if o.err != nil {
 		return Removals{}, o.err
 	}
-	return Removals{Serial: o.list.Serial, SHA256: o.list.SHA256, Of: slices.Clone(o.list.Of)}, nil
+	list := o.list
+	list.Of = slices.Clone(list.Of)
+	return list, nil
 }
 
 // listed is the operator's stop list of that serial and those removals,
 // its digest made of both.
 func listed(serial uint64, of ...Removal) Removals {
 	sum := sha256.Sum256(fmt.Appendf(nil, "%d %v", serial, of))
-	return Removals{Serial: serial, SHA256: hex.EncodeToString(sum[:]), Of: of}
+	return Removals{Serial: serial, SHA256: hex.EncodeToString(sum[:]), KeyID: "operator-1", KeySHA256: fmt.Sprintf("the key of list %d", serial), Of: of}
+}
+
+// named is that list as a record names it.
+func named(l Removals) *removalRef {
+	return &removalRef{ListSerial: l.Serial, ListSHA256: l.SHA256, ListKeyID: l.KeyID, ListKeySHA256: l.KeySHA256}
 }
 
 // reads puts the operator's stop list to the custodians in those places,
@@ -137,7 +144,7 @@ func TestRemoval_TheOperatorsRemovalHoldsACustodianThatAnswersLost(t *testing.T)
 		require.Equal(t, []audit_event.Kind{audit_event.KindCustodianLost}, s.machines[place].log.kinds())
 		require.Equal(t, lostPayload{
 			PolicySerial: serial, PolicySHA256: policy, Index: place, Subject: 1, SubjectKey: "custodian-1",
-			Ground: GroundOperator, Removal: &removalRef{ListSerial: 2, ListSHA256: list.SHA256}, HeldAt: held,
+			Ground: GroundOperator, Removal: named(list), HeldAt: held,
 		}, s.machines[place].log.lost(t, 0))
 	}
 	require.Empty(t, s.lostTo(1), "the custodian removed holds nobody lost on its own removal")
@@ -207,7 +214,7 @@ func TestRemoval_TheRecordsOfAHoldingOnARemoval(t *testing.T) {
 	require.Equal(t, []string{"ended_at", "ground", "index", "lost_at", "policy_serial", "policy_sha256", "removal", "subject", "subject_key"}, log.fields(t, 2))
 	withdrawn := log.ended(t, 2)
 	require.Equal(t, GroundWithdrawn, withdrawn.Ground)
-	require.Equal(t, &removalRef{ListSerial: 3, ListSHA256: listed(3).SHA256}, withdrawn.Removal)
+	require.Equal(t, named(listed(3)), withdrawn.Removal)
 	require.Nil(t, withdrawn.HeardAt)
 	var raw map[string]json.RawMessage
 	log.mu.Lock()
@@ -215,7 +222,7 @@ func TestRemoval_TheRecordsOfAHoldingOnARemoval(t *testing.T) {
 	log.mu.Unlock()
 	var ref map[string]any
 	require.NoError(t, json.Unmarshal(raw["removal"], &ref))
-	require.Equal(t, map[string]any{"list_serial": float64(2), "list_sha256": listed(2, s.removal(1)).SHA256}, ref)
+	require.Equal(t, map[string]any{"list_serial": float64(2), "list_sha256": listed(2, s.removal(1)).SHA256, "list_key_id": "operator-1", "list_key_sha256": "the key of list 2"}, ref)
 }
 
 // A newer list that no longer removes the machine ends the holding, and
@@ -236,7 +243,7 @@ func TestRemoval_ANewerListThatNoLongerRemovesItEndsTheHolding(t *testing.T) {
 	require.Empty(t, s.lostTo(2))
 	require.Equal(t, heardPayload{
 		PolicySerial: serial, PolicySHA256: policy, Index: 2, Subject: 1, SubjectKey: "custodian-1",
-		LostAt: held, Ground: GroundWithdrawn, Removal: &removalRef{ListSerial: 2, ListSHA256: listed(2).SHA256}, EndedAt: ended,
+		LostAt: held, Ground: GroundWithdrawn, Removal: named(listed(2)), EndedAt: ended,
 	}, s.machines[2].log.ended(t, 1))
 	_, err := s.machines[2].h.Answer(s.asks(3, 2, statement.AboutLost, 1, nil))
 	require.ErrorIs(t, err, ErrNotLost)
@@ -245,7 +252,7 @@ func TestRemoval_ANewerListThatNoLongerRemovesItEndsTheHolding(t *testing.T) {
 	s.rounds(1, 2)
 	require.Equal(t, []uint32{1}, s.lostTo(2))
 	require.Equal(t, lostAgain, s.machines[2].log.kinds())
-	require.Equal(t, &removalRef{ListSerial: 3, ListSHA256: listed(3, s.removal(1)).SHA256}, s.machines[2].log.lost(t, 2).Removal)
+	require.Equal(t, named(listed(3, s.removal(1))), s.machines[2].log.lost(t, 2).Removal)
 }
 
 // A list older than the one a custodian went by is not taken, nor another

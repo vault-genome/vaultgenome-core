@@ -12,6 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+	"go.etcd.io/bbolt"
+
 	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/jobstore"
 )
@@ -24,6 +27,32 @@ func openTestStore(t *testing.T) *jobstore.Store {
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	return s
+}
+
+// A view is not given where the job's record does not read: that says whether the
+// job failed, and one that v0.15.0 kept may say then where this host keeps its
+// files.
+func TestJobQueue_AViewWhoseRecordDoesNotRead(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "jobs.db")
+	const id = "job-old"
+	s, err := jobstore.Open(path)
+	require.NoError(t, err)
+	require.NoError(t, s.Put(jobstore.Record{ID: id, Status: jobstore.StatusFailed}))
+	require.NoError(t, s.PutView(id, []byte(`{"error":{"message":"open /srv/acme/gen-0.genome: permission denied"}}`)))
+	require.NoError(t, s.Close())
+	db, err := bbolt.Open(path, 0o600, nil)
+	require.NoError(t, err)
+	require.NoError(t, db.Update(func(tx *bbolt.Tx) error { return tx.Bucket([]byte("jobs")).Put([]byte(id), []byte("{")) }))
+	require.NoError(t, db.Close())
+	s, err = jobstore.Open(path)
+	require.NoError(t, err)
+	defer func() { _ = s.Close() }()
+
+	q := NewJobQueue(&testClock{now: time.Date(2026, 10, 15, 18, 0, 0, 0, time.UTC)}, time.Millisecond)
+	q.AttachStore(s, 0, nil)
+	raw, _, err := q.GetRaw(id)
+	require.ErrorContains(t, err, "unexpected end of JSON input")
+	require.Nil(t, raw)
 }
 
 // The queue on disk (ADR 0026): a submission leaves its record, every
@@ -89,11 +118,11 @@ func TestJobQueue_StoreRecordsSubmissionTransitionsAndTheView(t *testing.T) {
 	if _, ok := again.Get(id); ok {
 		t.Fatal("a fresh queue has the job in memory")
 	}
-	raw, ok := again.GetRaw(id)
+	raw, ok, _ := again.GetRaw(id)
 	if !ok || string(raw) != string(kept) {
 		t.Fatalf("GetRaw from the store: ok=%v %s", ok, raw)
 	}
-	if _, ok := again.GetRaw("nobody"); ok {
+	if _, ok, err := again.GetRaw("nobody"); ok || err != nil {
 		t.Fatal("GetRaw answered for a job that never was")
 	}
 
@@ -125,7 +154,7 @@ func TestJobQueue_ResumeAdmitsPendingInOrderAndFailsTheRest(t *testing.T) {
 	for _, rec := range []jobstore.Record{
 		{ID: "b-running", Request: req, RequestID: "req-b", SubmittedAt: t0.Add(time.Second), Status: jobstore.StatusRunning, Attempts: 1},
 		{ID: "a-queued", Request: req, RequestID: "req-a", SubmittedAt: t0, Status: jobstore.StatusQueued, Attempts: 1},
-		{ID: "c-exhausted", Request: req, RequestID: "req-c", SubmittedAt: t0.Add(2 * time.Second), Status: jobstore.StatusQueued, Attempts: 3},
+		{ID: "c-exhausted", Request: req, RequestID: "req-c", SubmittedAt: t0.Add(2 * time.Second), Status: jobstore.StatusQueued, Attempts: 4},
 		{ID: "d-no-request", RequestID: "req-d", SubmittedAt: t0.Add(3 * time.Second), Status: jobstore.StatusQueued, Attempts: 1},
 		{ID: "e-done", Request: req, RequestID: "req-e", SubmittedAt: t0.Add(4 * time.Second), Status: jobstore.StatusSucceeded, Attempts: 1},
 	} {
@@ -167,14 +196,14 @@ func TestJobQueue_ResumeAdmitsPendingInOrderAndFailsTheRest(t *testing.T) {
 	}
 	for id, want := range map[string]string{
 		"b-running":    "not admitted again: the bundle is gone",
-		"c-exhausted":  "admitted 3 times and never finished",
+		"c-exhausted":  "admitted 4 times and never finished (queue.max_resume_attempts 3)",
 		"d-no-request": "request was not recorded",
 	} {
 		rec, _, _ := store.Get(id)
 		if rec.Status != jobstore.StatusFailed || !strings.Contains(rec.LastError, want) {
 			t.Fatalf("%s after resume: %+v (want %q)", id, rec, want)
 		}
-		raw, ok := q.GetRaw(id)
+		raw, ok, _ := q.GetRaw(id)
 		if !ok || !strings.Contains(string(raw), `"status":"failed"`) || !strings.Contains(string(raw), want) {
 			t.Fatalf("%s kept view: ok=%v %s", id, ok, raw)
 		}
@@ -193,7 +222,7 @@ func TestJobQueue_WithoutStore_NothingToResume(t *testing.T) {
 	if resumed != 0 || failed != 0 || err != nil {
 		t.Fatalf("Resume without a store: %d %d %v", resumed, failed, err)
 	}
-	if _, ok := q.GetRaw("x"); ok {
+	if _, ok, err := q.GetRaw("x"); ok || err != nil {
 		t.Fatal("GetRaw answered without a store")
 	}
 	// A store write that fails does not stop the job: the queue still
@@ -247,11 +276,11 @@ func TestJobQueue_FinishedJobsLeaveMemoryOnceTheStoreHasTheView(t *testing.T) {
 	if _, inMemory := q.Get(ok); inMemory {
 		t.Fatal("the finished job is still in memory")
 	}
-	raw, kept := q.GetRaw(ok)
+	raw, kept, _ := q.GetRaw(ok)
 	if !kept || !strings.Contains(string(raw), `"status":"succeeded"`) || !strings.Contains(string(raw), `"level":"EXACT"`) {
 		t.Fatalf("GET of the finished job from the store: kept=%v %s", kept, raw)
 	}
-	if raw, kept := q.GetRaw(failed); !kept || !strings.Contains(string(raw), `"status":"failed"`) || !strings.Contains(string(raw), "the worker never answered") {
+	if raw, kept, _ := q.GetRaw(failed); !kept || !strings.Contains(string(raw), `"status":"failed"`) || !strings.Contains(string(raw), "the worker never answered") {
 		t.Fatalf("GET of the failed job from the store: kept=%v %s", kept, raw)
 	}
 	q.Requeue(ok)

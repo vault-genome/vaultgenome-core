@@ -304,8 +304,9 @@ func TestChoose_OnlyAServerThatAnswersNow(t *testing.T) {
 		site.routes.Store(http.NewServeMux())
 	}
 	d.pass(2 * time.Second)
+	two.answer = 150 * time.Millisecond
 	c, err = two.Choose(ctx)
-	if !errors.Is(err, ErrNoServerToChoose) || !strings.Contains(err.Error(), "2 in its order, asked within 5s") || c.Server != 0 || c.Record == nil ||
+	if !errors.Is(err, ErrNoServerToChoose) || !strings.Contains(err.Error(), "2 in its order, asked within 150ms") || c.Server != 0 || c.Record == nil ||
 		c.Record.Server != 0 || c.Record.By != "" || !reflect.DeepEqual(placed(c.Record), [][]int{{1, 0, 0}, {2, 1, 0}, {3, 2, 0}}) {
 		t.Fatalf("the choice when nobody answers: %+v, %v", c.Record, err)
 	}
@@ -453,6 +454,69 @@ func TestChoose_AQuestionOnItsWayIsWaitedFor(t *testing.T) {
 		t.Errorf("fleet server 2 was sent %d questions; the one on its way was its answer of now", n)
 	}
 	b.Wait()
+}
+
+// A server that gives no statement at a trigger is asked again while the
+// custodian waits for an answer, each time a second after its last question
+// came back: the server answers one asker once in that time, and counts it
+// from when the last question it answered reached it.
+func TestChoose_AServerThatGivesNoneIsAskedAgain(t *testing.T) {
+	for name, tc := range map[string]struct {
+		// before has what stands before the trigger: way is the custodian's
+		// way to the servers, by which it asked every one of them.
+		before func(t *testing.T, d *boardsDrill, one *Board, way *questions)
+		// asked is how many questions went to server 2, the first of the
+		// order, in all; chosen the server the move goes to.
+		asked  int
+		chosen uint32
+	}{
+		// Asked more than a second ago and answered less than one ago: it is
+		// asked when it answers again, and refuses nothing.
+		"it was long on its way": {func(t *testing.T, d *boardsDrill, one *Board, way *questions) {
+			way.holds(d.pol.Fleet.Servers[1].Endpoint)
+			answered := make(chan error, 1)
+			go func() { answered <- one.Ask(t.Context(), 2) }()
+			d.until("the question to be out", func() bool { return way.to(d.ring, 2) == 2 })
+			d.pass(900 * time.Millisecond)
+			close(way.free)
+			must(t, <-answered)
+			d.pass(300 * time.Millisecond)
+		}, 3, 2},
+		// It answered a question the custodian had given up: this one is
+		// refused, and the one a second later is not.
+		"it answered nobody": {func(t *testing.T, d *boardsDrill, _ *Board, _ *questions) {
+			_, err := d.asksAs(1).Of(t.Context(), 2)
+			must(t, err)
+		}, 3, 2},
+		// It gives nothing for as long as the custodian waits.
+		"it gives nothing": {func(t *testing.T, d *boardsDrill, one *Board, _ *questions) {
+			d.sites[1].routes.Store(http.NewServeMux())
+			one.answer = 1500 * time.Millisecond
+		}, 3, 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := boardsAtWork(t)
+			way := &questions{via: d.custodians[0].transport, sent: map[string]int{}}
+			one := d.board(1, way)
+			d.pass(2 * time.Second)
+			asksServers(t, one)
+			d.pass(2 * time.Second)
+			tc.before(t, d, one, way)
+			began := time.Now()
+			c, err := one.Choose(t.Context())
+			must(t, err)
+			if waited := time.Since(began); waited > 4*time.Second {
+				t.Errorf("the choice took %s", waited)
+			}
+			now := map[bool]int{true: 1}[tc.chosen == 2]
+			if c.Server != tc.chosen || !reflect.DeepEqual(placed(c.Record), [][]int{{1, 0, 0}, {2, 1, now}, {3, 2, 1}}) {
+				t.Errorf("the choice: server %d, %v", c.Server, placed(c.Record))
+			}
+			if n := way.to(d.ring, 2); n != tc.asked {
+				t.Errorf("fleet server 2 was sent %d questions in all; %d were to go to it", n, tc.asked)
+			}
+		})
+	}
 }
 
 // Whether the turn comes together elsewhere than on the server a

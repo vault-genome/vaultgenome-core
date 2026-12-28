@@ -232,7 +232,7 @@ coverage:
 .PHONY: bench
 bench:
 	@mkdir -p dist
-	$(GO) test -bench=. -benchmem -run=^$$ -count=5 -benchtime=1s $(PKG) | tee dist/bench.out
+	set -o pipefail; $(GO) test -bench=. -benchmem -run=^$$ -count=5 -benchtime=1s $(PKG) | tee dist/bench.out
 
 # bench-quick runs benchmarks at lower count for local iteration.
 .PHONY: bench-quick
@@ -248,52 +248,27 @@ bench-compare:
 	@test -f "$(HEAD)" || { echo "HEAD=$(HEAD) does not exist"; exit 1; }
 	benchstat $(BASE) $(HEAD)
 
+# --- fuzzing -----------------------------------------------------------------
+
+# fuzz: every fuzz target of the tree, each for FUZZTIME (20s).
+.PHONY: fuzz
+fuzz:
+	@bash scripts/fuzz.sh
+
 # --- mutation testing ---------------------------------------------------------
 
-# Mutation testing exercises our test suite by automatically introducing
-# small bugs (mutations) into source code and checking whether tests
-# catch them. A mutation that survives means tests are weak in that
-# region — the fix is to add a test, not to suppress the mutation.
-#
-# Tool: github.com/avito-tech/go-mutesting (fork of zimmski's). Install:
-#   go install github.com/avito-tech/go-mutesting/cmd/go-mutesting@latest
-#
-# The Make targets below scope mutation testing to security-critical
-# packages because full-tree mutation is multi-hour. Run nightly via
-# .github/workflows/mutation.yml; manual on-demand via these targets.
-
-# Packages we mutation-test. Order matters only insofar as failures
-# in earlier packs are surfaced first.
-MUTATION_PACKAGES := \
-	./internal/shared/crypto/... \
-	./internal/audit/chain/... \
-	./internal/vault/keys/... \
-	./internal/recvvalidator/... \
-	./internal/shared/tee/...
-
+# mutation: the code of the packages in scripts/mutation_floors.txt changed in
+# one small place at a time, and their own tests asked whether they notice
+# (docs/testing/mutation_testing.md). Weekly in .github/workflows/mutation.yml.
 .PHONY: mutation
 mutation:
-	@command -v go-mutesting >/dev/null || { \
-	  echo "go-mutesting not installed: go install github.com/avito-tech/go-mutesting/cmd/go-mutesting@latest"; \
-	  exit 1; \
-	}
-	@mkdir -p dist
-	@for pkg in $(MUTATION_PACKAGES); do \
-	  echo "==> mutating $$pkg"; \
-	  go-mutesting $$pkg --debug=false --do-not-remove-tmp-folder=false 2>&1 | tee -a dist/mutation.out; \
-	  echo; \
-	done
+	@bash scripts/mutation.sh
 
-# mutation-quick: run on a single package for fast iteration.
-# Usage: make mutation-quick PKG=./internal/audit/chain/...
+# mutation-quick: the same of one package: make mutation-quick PKG=internal/audit/chain
 .PHONY: mutation-quick
 mutation-quick:
-	@command -v go-mutesting >/dev/null || { \
-	  echo "go-mutesting not installed: go install github.com/avito-tech/go-mutesting/cmd/go-mutesting@latest"; \
-	  exit 1; \
-	}
-	@test -n "$(PKG)" || { echo "PKG argument required, e.g. PKG=./internal/audit/chain/..."; exit 1; }
-	go-mutesting $(PKG)
+	@case "$(PKG)" in "" | ./...) echo "mutation-quick: name a package: PKG=internal/audit/chain" >&2; exit 1 ;; esac
+	@bash scripts/mutation.sh $(PKG)
 
 # --- security -----------------------------------------------------------------
 
@@ -302,6 +277,7 @@ vuln:
 	@command -v govulncheck >/dev/null || { echo "govulncheck not installed"; exit 1; }
 	govulncheck $(PKG)
 	cd scripts/hardware-test/aws-nitro/vsock-attest && GOOS=linux GOARCH=amd64 govulncheck ./...
+	cd tools/oracle && govulncheck ./...
 
 .PHONY: secrets
 secrets:
@@ -321,8 +297,8 @@ terminology:
 	bash scripts/terminology_check.sh
 
 # The records of the hardware kits name no account of the workstation a run
-# was made from (scripts/check-records.sh; the doctrine tests hold the tree to
-# it: TestRecords_TheTreeNamesNoAccountOfAWorkstation).
+# was made from, nor its address (scripts/check-records.sh; the doctrine tests
+# hold the tree to it: TestRecords_TheTreeNamesNoAccountOfAWorkstation).
 .PHONY: check-records
 check-records:
 	bash scripts/check-records.sh
@@ -350,6 +326,16 @@ differential:
 	$(GO) test -tags differential ./internal/shared/tee/ -run TestDifferential -count=1 -v
 	$(GO) test -tags differential ./internal/audit/chain/ -run TestDifferential_Auditor -count=1 -v
 	$(GO) test -tags differential ./internal/genome/keyshare/ -run TestDifferential_SecondReader -count=1 -v
+
+# bulletins-fresh holds the days AMD's security bulletins and revocation
+# lists were read for this build (docs/compliance/sev-snp-tcb-floors.md) to
+# the last two weeks. A release is made on it (release.yml); it is no part of
+# vault-gate, for the days go by on every branch alike.
+.PHONY: bulletins-fresh
+bulletins-fresh:
+	@out="$$(VG_BULLETINS_FRESH=1 $(GO) test ./internal/shared/tee/ -run '^TestAMDsWordIsOfTheseDays$$' -count=1 -v 2>&1)"; rc=$$?; \
+	printf '%s\n' "$$out"; \
+	case "$$out" in *"--- PASS: TestAMDsWordIsOfTheseDays"*) exit $$rc;; *) exit 1;; esac
 
 .PHONY: cli-reference
 cli-reference:
@@ -419,11 +405,8 @@ regen-demo:
 #
 # Five targets that turn a fresh clone into a running sagvd + acp-compute pair
 # and back again. Authoritative layout + design notes live in
-# ../deploy/compose/README.md; this section only wires the Makefile surface.
-#
-# Pathing: the Makefile sits at /core, the deploy tree at /deploy/compose.
-# All targets set their working directory to DEMO_DIR so a `make demo-up`
-# from anywhere under /core does the right thing.
+# deploy/compose/README.md; this section only wires the Makefile surface. The
+# images workflow goes through that page's steps.
 
 DEMO_DIR            := $(CURDIR)/deploy/compose
 DEMO_COMPOSE        := $(DEMO_DIR)/docker-compose.yml
@@ -434,8 +417,15 @@ DEMO_SAGVD_HEALTH   ?= http://127.0.0.1:9091
 DEMO_WORKER_HEALTH  ?= http://127.0.0.1:9092
 DEMO_READY_TIMEOUT  ?= 30
 
+# The containers run as whoever starts them (docker-compose.yml).
+export ACP_USER     ?= $(shell id -u):$(shell id -g)
+
+# The keys are made once: the pair that runs holds them, and acp-keygen writes
+# over none. This is the last file it writes. New ones: demo-certs-force.
 .PHONY: demo-certs
-demo-certs:
+demo-certs: $(DEMO_SECRETS_DIR)/acp-compute/tls/client.key
+
+$(DEMO_SECRETS_DIR)/acp-compute/tls/client.key:
 	@echo "==> generating demo secrets under $(DEMO_SECRETS_DIR)"
 	@$(GO) run ./cmd/acp-keygen -out $(DEMO_SECRETS_DIR)
 
@@ -484,9 +474,8 @@ demo-down:
 demo-submit:
 	@SAGVD_URL=$(DEMO_SAGVD_URL) bash $(DEMO_DIR)/scripts/submit_job.sh
 
-# demo-test is the automated version of demo-submit + health probe.
-# It's what CI could run once a Docker-enabled runner is available;
-# manual operators normally reach for `demo-submit` instead.
+# demo-test is demo-submit with a probe of both services before it, and says
+# only whether it passed.
 .PHONY: demo-test
 demo-test:
 	@echo "==> probing sagvd /readyz"

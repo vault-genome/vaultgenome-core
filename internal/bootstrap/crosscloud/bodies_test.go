@@ -37,9 +37,9 @@ func TestHTTPHandler_NoBodyThatDoesNotComeIsWaitedFor(t *testing.T) {
 		// reading would hold the server's Close.
 		t.Cleanup(func() { _ = conn.Close() })
 		// The first bytes of the body come; the rest never does.
+		began := stdtime.Now()
 		_, err = io.WriteString(conn, "POST "+path+" HTTP/1.1\r\nHost: standby.test\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n{\"schema_version\":")
 		require.NoError(t, err)
-		began := stdtime.Now()
 		require.NoError(t, conn.SetReadDeadline(began.Add(10*stdtime.Second)))
 		resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
 		require.NoError(t, err, "%s: the destination waited for a body that did not come", path)

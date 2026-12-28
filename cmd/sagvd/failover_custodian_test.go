@@ -526,9 +526,9 @@ func TestCustodianHost_AHostThatFails(t *testing.T) {
 	// read is an error, not "no stop".
 	sigPol, err := f.cfg.Crypto.SignaturePolicy()
 	require.NoError(t, err)
-	read, _, err := newOperatorStopSource(f.cfg.CrossCloud.OperatorStop, sigPol)
+	stop, err := openOperatorStop(f.cfg.CrossCloud.OperatorStop, sigPol, revocation.Newest{}, nil)
 	require.NoError(t, err)
-	stops := failover.StopList(read)
+	stops := failover.StopList(stop.list)
 	stopped, _, _, err := stops.Denies(tee.ProviderSimulated, nil)
 	require.NoError(t, err)
 	require.False(t, stopped)
@@ -631,7 +631,7 @@ func TestCustodianHost_HasOneReaderOfTheStopList(t *testing.T) {
 		list(5, false)
 		for name, r := range read {
 			_, err := r()
-			require.ErrorContains(t, err, "list serial 5 is older than serial 6 already consulted (rollback refused)", "%s, after %s read the newer list", name, first)
+			require.ErrorContains(t, err, "list serial 5 is older than serial 6 this host went by (rollback refused)", "%s, after %s read the newer list", name, first)
 		}
 		// The next list is taken by all.
 		list(7, false)

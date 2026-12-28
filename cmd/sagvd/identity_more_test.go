@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee/ratstest"
 )
 
 // identity refuses before it prints: a config that does not validate, key
@@ -68,6 +69,36 @@ func TestIdentity_RefusalsAndPolicy(t *testing.T) {
 	require.Nil(t, id.TDX)
 	require.Nil(t, id.VTPM)
 	require.Empty(t, id.KeyEscrowTag)
+
+	// Of a SEV-SNP peer it prints what this daemon holds the chip to, and
+	// nothing where an outside Verifier holds it to a policy of its own.
+	sev := gate
+	sev.TEE.Peer = PeerTEEConfig{Provider: "gcp-sev-snp", MeasurementPath: filepath.Join(f.dir, "m48"), AMDCertChainPath: filepath.Join(f.dir, "chain.pem"),
+		SEVSNP: &tee.SEVSNPPolicyConfig{TCBFloorByVariant: map[string]tee.SEVTCBFloor{"Genoa": {Microcode: 0x5C}}}}
+	require.NoError(t, os.WriteFile(sev.TEE.Peer.MeasurementPath, bytes.Repeat([]byte{2}, 48), 0o600))
+	require.NoError(t, os.WriteFile(sev.TEE.Peer.AMDCertChainPath, genuineAMDChain(t, "Genoa"), 0o600))
+	printed := func(name string, cfg Config) string {
+		var out bytes.Buffer
+		require.NoError(t, runIdentityCmd([]string{"-config", writeCfg(name, cfg)}, &out))
+		return out.String()
+	}
+	require.Contains(t, printed("sev.json", sev), `"operator_floor_by_variant"`)
+	require.NotContains(t, printed("sev.json", sev), `"min_reported_tcb"`)
+	least := sev
+	least.TEE.Peer.MinReportedTCB = 0xE11F_0000_0000_0004
+	require.Contains(t, printed("least.json", least), `"min_reported_tcb": 16221684382811815940`)
+	ec2 := sev
+	ec2.TEE.Peer = PeerTEEConfig{Provider: "aws-sev-snp", MeasurementPath: sev.TEE.Peer.MeasurementPath, AMDCertChainPath: "../../internal/shared/tee/testdata/amd/kds-vlek-Genoa-cert_chain.pem",
+		CSPIDs: []string{"CN=cc-us-east-2.amazonaws.com", "CN=cc-eu-west-1.amazonaws.com"}}
+	require.Regexp(t, `"csp_ids": \[\s+"CN=cc-eu-west-1.amazonaws.com",\s+"CN=cc-us-east-2.amazonaws.com"\s+\]`, printed("ec2.json", ec2))
+	double := &ratstest.Server{}
+	ear := filepath.Join(f.dir, "ear.jwk")
+	require.NoError(t, os.WriteFile(ear, double.PublicJWK(), 0o600))
+	rats := sev
+	rats.TEE.Peer.SEVSNP = nil
+	require.Contains(t, printed("builtin.json", rats), `"sev_snp_policy"`)
+	rats.TEE.Peer.Verifier = &PeerVerifierConfig{Mode: "rats", URL: "https://verifier.bank.example", EARPublicKeyPath: ear}
+	require.NotContains(t, printed("rats.json", rats), `"sev_snp_policy"`)
 }
 
 // What a TDX measurement is made of is printed with it: the MRTD and the

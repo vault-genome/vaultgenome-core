@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -246,11 +247,21 @@ func TestRotate_AFailureBeforeTheMoveLeavesTheStoreOpen(t *testing.T) {
 	require.NoError(t, os.MkdirAll(archive, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(archive, store.SegmentName(live, 0, 1)), []byte("x"), 0o600))
 	_, _, err = store.Rotate(s, archive, 0, 2, sampleEvent(1).Hash)
-	require.Error(t, err)
+	require.ErrorContains(t, err, store.SegmentName(live, 0, 1)+"\" exists already")
+	require.NotContains(t, err.Error(), "cannot be told")
 	require.NoError(t, s.Append(sampleEvent(2)))
 	n, err := s.Len()
 	require.NoError(t, err)
 	require.Equal(t, 3, n)
+
+	// Whether it exists cannot be told: its name is too long to be looked for.
+	long, err := store.Open(filepath.Join(dir, strings.Repeat("a", 245)+".db"))
+	require.NoError(t, err)
+	defer func() { _ = long.Close() }()
+	require.NoError(t, long.Append(sampleEvent(0)))
+	_, _, err = store.Rotate(long, archive, 0, 1, sampleEvent(0).Hash)
+	require.ErrorContains(t, err, "exists already cannot be told: lstat ")
+	require.NoError(t, long.Append(sampleEvent(1)))
 }
 
 // rotatedLog writes three events to live, closes them into archive, and

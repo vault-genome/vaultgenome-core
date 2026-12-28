@@ -97,7 +97,9 @@ always the service's own.
 - **The operator stop reaches gate jobs.** With `operator_stop`
   configured, the list is re-read at every admission; a stop-all halts
   every release the daemon would make, a revoked measurement halts that
-  worker, and a rolled-back serial is refused.
+  worker, and a rolled-back serial is refused. (Since 2026-12-26 it is asked
+  again before the disclosures and before an answer is released: a job stopped
+  there ends as a trust deny. ADR 0010, amendment.)
 - **Refusals are decisions.** A failed gate and a trust deny each end in a
   signed `ReleaseDecision` with `release: false`, on the record, and the
   metric `sagvd_release_decisions_total{decision}` counts them beside

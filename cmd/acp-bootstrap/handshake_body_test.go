@@ -31,10 +31,10 @@ func TestDaemon_AHandshakeBodyThatDoesNotComeIsNotWaitedFor(t *testing.T) {
 		head += "Authorization: Bearer " + cfg.HTTP.BearerToken + "\r\n"
 	}
 	// The first bytes of the body come; the rest never does.
+	began := time.Now()
 	if _, err := io.WriteString(conn, head+"\r\n{\"schema_version\":"); err != nil {
 		t.Fatal(err)
 	}
-	began := time.Now()
 	if err := conn.SetReadDeadline(began.Add(10 * time.Second)); err != nil {
 		t.Fatal(err)
 	}

@@ -268,21 +268,31 @@ BIN=/opt/vaultgenome/bin; ETC=/etc/vaultgenome; VAR=/var/lib/vaultgenome
 API=http://127.0.0.1:9080
 kid() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["vault"]["audit_kid"])' "$ETC/provision.json"; }
 # The live audit segment is the authority's while it runs (ADR 0027): a
-# read of it pauses both services and starts them again — about 15 s.
-pause() { systemctl stop acp-compute.service sagvd.service; trap resume EXIT; }
-resume() {
-  systemctl start sagvd.service; local n=0
-  until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-  systemctl start acp-compute.service
-  echo "(the services were paused for the read and are back: sagvd ready after ${n}s)" >&2
+# read of it pauses both services and starts them again — about 15 s. One
+# that somebody has stopped stays stopped.
+ran() { case "$(systemctl is-active "$1.service")" in inactive|failed|deactivating|unknown) ;; *) echo yes;; esac; }
+pause() {
+  SAGVD=$(ran sagvd); COMPUTE=$(ran acp-compute)
+  trap resume EXIT; systemctl stop acp-compute.service sagvd.service
 }
+resume() {
+  local n=0
+  if [ -n "$SAGVD" ]; then
+    systemctl start sagvd.service
+    until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
+    echo "(sagvd was paused for the read and is back: ready after ${n}s)" >&2
+  fi
+  if [ -n "$COMPUTE" ]; then systemctl start acp-compute.service; echo "(acp-compute was paused for the read and is back)" >&2; fi
+}
+# The last n lines, or with 0 all of them.
+last() { if [ "$1" = 0 ]; then cat; else tail -n "$1"; fi; }
 case "${1:-help}" in
   health)  echo "sagvd: $(curl -fsS http://127.0.0.1:9081/readyz 2>&1)"; echo "acp-compute: $(curl -fsS http://127.0.0.1:9082/healthz 2>&1)"; systemctl --no-pager --lines=0 status sagvd acp-compute | grep -E '^\S|Active:' ;;
   status)  # live, from the daemons' metrics: no pause
            curl -s http://127.0.0.1:9081/metrics | grep -E '^(sagvd_sessions_(opened_total|active)|sagvd_jobs_(submitted|completed)_total|sagvd_gate_verdicts_total|sagvd_release_decisions_total|sagvd_audit_(events_total|segment_events|segments_closed_total)|sagvd_queue_depth|vg_tee_attestation_total)' ;;
   verify)  pause; "$BIN/acpctl" audit verify --audit "$VAR/audit/audit.db" --audit-pubkey "$ETC/operator/audit_public_key.pem" --audit-kid "$(kid)" --json ;;
   audit)   pause; "$BIN/acpctl" status --audit "$VAR/audit/audit.db" ;;
-  events)  pause; "$BIN/acpctl" audit query --audit "$VAR/audit/audit.db" --limit "${2:-20}" --json ;;
+  events)  pause; set -o pipefail; "$BIN/acpctl" audit query --audit "$VAR/audit/audit.db" --limit 0 --json | last "${2:-20}" ;;
   logs)    journalctl --unit "${2:-sagvd}" --no-pager -n "${3:-50}" -o cat ;;
   submit)  # vg submit <bundle name in /var/lib/vaultgenome/genomes> <key file name> [deadline seconds]
            [ $# -ge 3 ] || { echo "usage: vg submit <bundle> <key-file> [deadline-seconds]" >&2; exit 2; }
@@ -300,7 +310,7 @@ case "${1:-help}" in
 print("status=%s gate=%s rung=%s fixtures=%s n_exact=%s max_abs_err=%s signer=%s" % (j.get("status"), g.get("level"), g.get("rung"), g.get("fixtures"), v.get("n_exact"), v.get("max_abs_err"), g.get("signer_key_id")))' ;;
   job)     T=$(cat "$ETC/operator/api_token"); curl -sS -H "Authorization: Bearer $T" "$API/v1/jobs/${2:?job id}" ;;
   *)       echo "vg health | status | logs [sagvd|acp-compute] [n] | submit <bundle> <key-file> [deadline] | job <id>"
-           echo "   verify | audit | events [n]   — read the audit log: the services pause for about 15 s and come back" ;;
+           echo "   verify | audit | events [n]   — read the audit log (its last 20 events, or n; 0: all): the services pause for about 15 s and come back" ;;
 esac
 VG
 chmod 0755 "$BIN/vg"; ln -sf "$BIN/vg" /usr/local/bin/vg   # on sudo's path
