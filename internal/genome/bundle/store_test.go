@@ -8,12 +8,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/stretchr/testify/require"
 )
@@ -56,6 +59,12 @@ func TestStore(t *testing.T) {
 	require.ErrorIs(t, err, ErrStoreTooLarge)
 	_, err = Store(dir, bytes.NewReader(nil), 1<<20)
 	require.ErrorIs(t, err, ErrStoreEmpty)
+	for _, cut := range []error{io.ErrUnexpectedEOF, fmt.Errorf("the line: %w", io.EOF)} {
+		_, err = Store(dir, io.MultiReader(bytes.NewReader(blob), iotest.ErrReader(cut)), 1<<20)
+		require.ErrorIs(t, err, ErrStoreCut)
+		require.ErrorIs(t, err, cut)
+		require.EqualError(t, err, "bundle: it did not arrive whole: "+cut.Error())
+	}
 	_, err = Store(dir, bytes.NewReader([]byte("not a bundle at all")), 1<<20)
 	require.ErrorIs(t, err, ErrStoreNotBundle)
 	_, err = Store(dir, bytes.NewReader(blob), 0)

@@ -244,7 +244,8 @@ func TestHTTPAPI_ResumesStoredJobsAndAnswersForKeptViews(t *testing.T) {
 	} {
 		require.NoError(t, store.Put(jobstore.Record{ID: id, Request: request, SubmittedAt: before, Status: tc.status}))
 		require.NoError(t, store.PutView(id, []byte(tc.view)))
-		got, ok := fx.queue.GetRaw(id)
+		got, ok, err := fx.queue.GetRaw(id)
+		require.NoError(t, err)
 		require.True(t, ok)
 		if tc.want == "" {
 			require.Equal(t, tc.view, string(got), id)

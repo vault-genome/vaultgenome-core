@@ -22,7 +22,24 @@ var (
 	ErrStoreEmpty     = errors.New("bundle: empty")
 	ErrStoreNotBundle = errors.New("bundle: not a v3 genome bundle")
 	ErrStoreKeyTaken  = errors.New("bundle: another bundle for the same key is already stored")
+	// ErrStoreCut is of who sends the bundle, and no fault of where it was to go.
+	ErrStoreCut = errors.New("bundle: it did not arrive whole")
 )
+
+// arriving is a bundle on its way, with what cut it off before its end:
+// whatever io.Copy takes for more than the end.
+type arriving struct {
+	io.Reader
+	cut error
+}
+
+func (a *arriving) Read(p []byte) (int, error) {
+	n, err := a.Reader.Read(p)
+	if err != io.EOF {
+		a.cut = err
+	}
+	return n, err
+}
 
 // KeyTakenError is ErrStoreKeyTaken with the key and the bundle already
 // stored for it.
@@ -93,8 +110,8 @@ func Stage(dir string, r io.Reader, max int64) (Staged, error) {
 			_ = os.Remove(staged)
 		}
 	}()
-	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(r, max+1))
+	h, from := sha256.New(), &arriving{Reader: io.LimitReader(r, max+1)}
+	n, err := io.Copy(io.MultiWriter(tmp, h), from)
 	if err == nil {
 		err = tmp.Sync()
 	}
@@ -102,6 +119,8 @@ func Stage(dir string, r io.Reader, max int64) (Staged, error) {
 		err = cerr
 	}
 	switch {
+	case from.cut != nil:
+		return Staged{}, fmt.Errorf("%w: %w", ErrStoreCut, from.cut)
 	case err != nil:
 		return Staged{}, fmt.Errorf("bundle: receive: %w", err)
 	case n > max:

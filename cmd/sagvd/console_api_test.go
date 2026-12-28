@@ -818,6 +818,13 @@ func TestConsole_AJobThatCannotBeRead(t *testing.T) {
 	require.Equal(t, http.StatusInternalServerError, status, string(raw))
 	require.Equal(t, "job_unreadable", errCode(t, raw))
 	require.Contains(t, logs.String(), "level=ERROR msg=\"sagvd console: this machine could not do what it was asked\" code=job_unreadable err=\"unexpected end of JSON input\"")
+
+	// Nor is anybody told that there is no such job where the store gives nothing.
+	require.NoError(t, store.Close())
+	status, raw = viewer.do(t, http.MethodGet, "/v1/console/jobs/job-2", nil)
+	require.Equal(t, http.StatusInternalServerError, status, string(raw))
+	require.Equal(t, "job_unreadable", errCode(t, raw))
+	require.Contains(t, logs.String(), "database not open")
 }
 
 // Inviting and removing go on the record; the holder of the stop cannot be

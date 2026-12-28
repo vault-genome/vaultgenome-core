@@ -8,6 +8,15 @@ import (
 	"strings"
 )
 
+// ported is this host's side of a connection, as the errors of package net have it
+// before the other's.
+var ported = regexp.MustCompile(`:[0-9]+->`)
+
+// Unported is what was said of a connection without the port that this host had
+// for it, which is another one each time: whoever says a thing again only when it
+// reads otherwise would say it at each try.
+func Unported(said string) string { return ported.ReplaceAllLiteralString(said, "->") }
+
 // reworded is an error in whose text something is called otherwise. What it is
 // made of says it as it did.
 type reworded struct {

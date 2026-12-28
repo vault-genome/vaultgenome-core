@@ -850,7 +850,7 @@ func (r *failoverRun) goOn(ctx context.Context, out failoverOutput, released fai
 		if err := r.host.tendStandby(r.standbyOutbox, r.standbySentinel, released); err != nil {
 			return failoverExitFailed, err
 		}
-		stop := r.host.tendBeside(ctx, r.poll, r.logger)
+		stop := r.host.tendBeside(ctx, r.poll)
 		defer stop()
 		find = func() (*failover.Continuation, *sentinel.Rejected, error) {
 			return failover.FindCustodianContinuation(r.standbyOutbox, r.pol, released, r.host.setIn, r.standbySentinel)

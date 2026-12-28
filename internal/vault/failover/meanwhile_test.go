@@ -118,11 +118,12 @@ func TestReplacing_WhatAMachineDoesWhileItWaitsGoesOnBesideTheWait(t *testing.T)
 	}
 	k = &ticking{every: wait / 20}
 	began = time.Now()
-	err = in2.rs.Learn(context.Background(), stalls{hands: x.carrier, at: map[string]bool{two.named.Endpoint: true}, gone: gone}, k.meanwhile)
+	later, err := in2.rs.Learn(context.Background(), stalls{hands: x.carrier, at: map[string]bool{two.named.Endpoint: true}, gone: gone}, k.meanwhile)
 	took = time.Since(began)
-	if !errors.Is(err, context.DeadlineExceeded) || !k.told || k.ticks < 10 || took < wait*9/10 {
+	must(t, err)
+	if !errors.Is(later, context.DeadlineExceeded) || !k.told || k.ticks < 10 || took < wait*9/10 {
 		t.Fatalf("the lineage, asked of a machine that does not answer, came to %v after %s — the time for an answer is %s —, what the machine was given to do meanwhile ran %d ticks of %s, and was told the wait was over: %t",
-			err, took, wait, k.ticks, k.every, k.told)
+			later, took, wait, k.ticks, k.every, k.told)
 	}
 }
 
@@ -166,14 +167,15 @@ func TestChainCopy_TheTakerDoesWhatItIsGivenToDoWhileItWaits(t *testing.T) {
 			}
 		}}
 	began := time.Now()
-	took, err := taker.TakeFrom(context.Background(), HTTPCarrier{}, dealers, how)
+	took, later, err := taker.TakeFrom(context.Background(), HTTPCarrier{}, dealers, how)
+	must(t, err)
 	spent := time.Since(began)
 	if !told || ticks < 10 || spent < how.Wait*9/10 || early != nil {
 		t.Fatalf("a taking that waited %s for a dealer that does not answer — the time for an answer is %s — ran what it was given to do meanwhile for %d ticks, and told it the wait was over: %t; the copy held %v of the chain while it waited",
 			spent, how.Wait, ticks, told, early)
 	}
-	if !took || !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("took %v, err %v: the chain of the dealer that gives, and the silent one's time out", took, err)
+	if !took || !errors.Is(errors.Join(later...), context.DeadlineExceeded) {
+		t.Fatalf("took %v, later %v: the chain of the dealer that gives, and the silent one's time out", took, later)
 	}
 	want := []string{policyName(q.pol.Serial), sentinel.RecordName(gens[0].Generation), sentinel.RecordName(gens[1].Generation), sentinel.HeartbeatFile}
 	if files, err := taker.Files(sid); err != nil || !slices.Equal(files, want) {

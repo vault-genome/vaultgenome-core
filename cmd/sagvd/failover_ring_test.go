@@ -851,17 +851,32 @@ func TestFailoverRun_WaitsForTheServerWhileItsRestoreStands(t *testing.T) {
 		}
 	}
 
+	said := func(what string) int { return strings.Count(log.String(), what) }
 	on := waits()
 	still(on, "the restore stands")
-	says.Store("nothing")
-	still(on, "the server does not answer")
-	says.Store("cannot tell")
-	still(on, "the server cannot tell")
-	says.Store("stands")
-	still(on, "the restore stands still")
+
+	// What stands in its copy of the server's outbox and does not go on from what
+	// it released is said once for as long as it stands.
+	record := filepath.Join(host.fleetCopy(2, 1), sentinel.RecordName(released.Generation+1))
+	for i, reads := range []string{"no record", "{}"} {
+		require.NoError(t, os.WriteFile(record+".new", []byte(reads), 0o600))
+		require.NoError(t, os.Rename(record+".new", record)) // it is read all the while
+		none := func() bool { return said("a record in the server's outbox does not continue the chain") == i+1 }
+		require.Eventually(t, none, 10*time.Second, poll, reads)
+		still(on, reads)
+		require.True(t, none(), "%s: said once", reads)
+	}
+	require.NoError(t, os.Remove(record))
+	const unsaid = "did not say whether its restore stands"
+	require.Zero(t, said(unsaid))
+	for i, answer := range []string{"nothing", "cannot tell", "stands", "cannot tell", "stands"} {
+		says.Store(answer)
+		still(on, answer)
+		still(on, answer)
+		require.Equal(t, []int{1, 2, 2, 3, 3}[i], said(unsaid), "%s: said once, and anew once it was over", answer)
+	}
 	says.Store("gone")
 	comes(on, "the restore is gone")
-	require.Contains(t, log.String(), "did not say whether its restore stands")
 	require.Contains(t, log.String(), "the decision is carried out again")
 
 	// Told so again under the same decision, not before the pace it keeps:

@@ -32,6 +32,7 @@ import (
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/trouble"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
@@ -679,11 +680,10 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 	// another server (watchElsewhere): from when it sees the alarm, and no
 	// longer than this decision is carried out.
 	var elsewhere chan Chosen
-	var said string // why the decision last stayed where it went, as the log has it
+	var said trouble.Said // why the decision stays where it went
 	stays := func(what string, err error) {
-		if why := err.Error(); why != said {
-			said = why
-			e.log.Warn(what+", and this custodian's decision stays where it went", slog.String("reason", why))
+		if said.New(err.Error(), e.cfg.Clock.Now()) {
+			e.log.Warn(what+", and this custodian's decision stays where it went", slog.String("reason", err.Error()))
 		}
 	}
 	beside, stop := context.WithCancel(ctx)
@@ -991,7 +991,7 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 // It looks once in the time a server answers one asker in. What it could
 // not find out it says in the log, once.
 func (e *Executor) watchElsewhere(ctx context.Context, from uint32, found chan<- Chosen) {
-	var said string
+	var said trouble.Said
 	for {
 		to, there, err := e.cfg.Chooser.Elsewhere(ctx, from)
 		switch {
@@ -1005,9 +1005,8 @@ func (e *Executor) watchElsewhere(ctx context.Context, from uint32, found chan<-
 		case ctx.Err() != nil:
 			return
 		case err != nil:
-			if why := err.Error(); why != said {
-				said = why
-				e.log.Warn("whether the turn comes together on another server could not be found out: this custodian looks again", slog.String("reason", why))
+			if said.New(err.Error(), e.cfg.Clock.Now()) {
+				e.log.Warn("whether the turn comes together on another server could not be found out: this custodian looks again", slog.String("reason", err.Error()))
 			}
 		case there:
 			select {

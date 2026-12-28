@@ -22,6 +22,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/trouble"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
@@ -226,9 +227,9 @@ type Executor struct {
 	// standby is verified by the coordinator's registry and the gate.
 	machines, sentinels map[uint32]tee.Verifier
 	toMachine           tee.Verifier
-	// notFollowed is why this custodian last could not find out whether
-	// there is a chain for it to follow: said in the log once (follow.go).
-	notFollowed string
+	// notFollowed is what the log was told of why this custodian could not
+	// find out whether there is a chain for it to follow (follow.go).
+	notFollowed trouble.Said
 	// stoppedFrom is when this custodian first learned, from a heartbeat
 	// the standby named, that the sentinel was stopped by its operator, in
 	// the run of stopped words that stands now; zero when none stands

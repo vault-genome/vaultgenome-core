@@ -157,6 +157,12 @@ func OpenChainCopy(dir string) (*ChainCopy, error) {
 	return &ChainCopy{dir: dir}, nil
 }
 
+// ownFault is why the copy does not take a file, where that lies in the copy as it
+// stands here and in nothing that another gave.
+type ownFault struct{ error }
+
+func (f ownFault) Unwrap() error { return f.error }
+
 // privateDir makes dir when there is none and refuses one other users can
 // open.
 func privateDir(dir string) error {
@@ -169,7 +175,7 @@ func privateDir(dir string) error {
 		return fmt.Errorf("failover: the copy of the chains: %w", err)
 	}
 	if perm := info.Mode().Perm(); perm&0o077 != 0 {
-		return fmt.Errorf("failover: %s is open to other users (mode %04o); chmod 700 it", dir, perm)
+		return ownFault{fmt.Errorf("failover: %s is open to other users (mode %04o); chmod 700 it", dir, perm)}
 	}
 	return nil
 }
@@ -322,7 +328,7 @@ func (c *ChainCopy) KeepPolicy(sentinelID string, p Policy) error {
 	case err == nil:
 		was, derr := decode(have)
 		if derr != nil {
-			return fmt.Errorf("failover: the policy serial %d kept with the chain of %s: %w", p.Serial, sentinelID, derr)
+			return ownFault{fmt.Errorf("failover: the policy serial %d kept with the chain of %s: %w", p.Serial, sentinelID, derr)}
 		}
 		if !slices.Equal(was.Digest(), p.Digest()) {
 			return fmt.Errorf("failover: the chain of %s is kept under another policy serial %d than this one", sentinelID, p.Serial)

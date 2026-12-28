@@ -377,13 +377,16 @@ func (s *consoleServer) handleJournal(w http.ResponseWriter, r *http.Request, _ 
 
 // handleJob shows a job without its model output.
 func (s *consoleServer) handleJob(w http.ResponseWriter, r *http.Request, _ console.Person) {
-	raw, ok := s.queue.GetRaw(r.PathValue("id"))
-	if !ok {
+	raw, ok, err := s.queue.GetRaw(r.PathValue("id"))
+	if err == nil && !ok {
 		consoleError(w, http.StatusNotFound, "job_not_found", "no such job")
 		return
 	}
 	var view JobView
-	if err := json.Unmarshal(raw, &view); err != nil {
+	if err == nil {
+		err = json.Unmarshal(raw, &view)
+	}
+	if err != nil {
 		s.fault(w, http.StatusInternalServerError, "job_unreadable", "the job could not be read", err)
 		return
 	}

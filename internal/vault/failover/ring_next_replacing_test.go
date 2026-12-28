@@ -333,9 +333,9 @@ func TestRing_TheNextPolicyAfterAReplacement(t *testing.T) {
 		var dealer askedFor
 		from = append(from, Custodian{SigningKeyID: string(m.c.kid), Endpoint: dealer.serve(t, m.copies).URL})
 	}
-	took, err := in2.copies.TakeFrom(ctx, HTTPCarrier{}, from, ChainsTake{Policy: r.pol, Operator: r.operator.Public(), OperatorKID: "operator-1", Wait: 10 * time.Second,
+	took, later, err := in2.copies.TakeFrom(ctx, HTTPCarrier{}, from, ChainsTake{Policy: r.pol, Operator: r.operator.Public(), OperatorKID: "operator-1", Wait: 10 * time.Second,
 		Say: func(_, what, why string) { t.Errorf("%s: %s", what, why) }})
-	must(t, err)
+	must(t, errors.Join(append(later, err)...))
 	rr.chainsBefore(in2)
 	if !took || len(in2.beside) != 0 || len(in2.records) != 1 {
 		t.Fatalf("the machine that comes in took %v: it tends %d chains before the policy, and has the records of %d", took, len(in2.beside), len(in2.records))

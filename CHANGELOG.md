@@ -2427,6 +2427,22 @@ given release can still open.
   restore that was done. The receipt names it as late now. A share refused
   while the receipt was being signed was not in it either; the receipt is
   signed again then. In v0.15.0, the first release with custodians.
+- **An error in the log of a daemon is one, and says what is so.** A segment of
+  the audit log that was due and could not be moved into `audit.archive_dir` was
+  told as a log that "refuses every append until the daemon is started again",
+  and at each event anew, while the log went on in it (0.6.0). It is told once,
+  with the reason, and the segment is closed as soon as it can be. A job that
+  the store could not read was answered 404, "no job with id" (0.4.3): the
+  answer is 500 `job_unreadable`, and the log has why. A bundle whose sender
+  hung up in the middle was "cannot store" (0.10.0), and a page of `/metrics`
+  whose reader did was an error too (0.1.0): the first is answered 400 and is
+  not in the log, the second is a warning. A custodian told as an error that it
+  could not tend its shares where another machine of its set had not answered,
+  and at each look anew where that one had broken the connection (0.15.0): what
+  another does not give is said once, at `INFO`.
+- **A custodian asks again for what its own disk did not take.** One that takes a
+  place in the set copies the chains that the others keep. It asked no more for a
+  file that its disk did not take, until it was started again (0.15.0).
 - **What our own rules of the code scanner find stops a change**
   (`.github/workflows/semgrep.yml`, `scripts/semgrep`). Semgrep's step let
   every change through, whatever it had found, and its version was of

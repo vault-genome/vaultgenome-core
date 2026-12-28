@@ -620,6 +620,93 @@ func closeAsV0150(t *testing.T, a *returnPathAudit) store.ClosedSegment {
 	return closed
 }
 
+// A segment that is due and cannot be moved stays the live one: the log goes on
+// in it, says so once for as long as that is so, and closes it as soon as it can.
+func TestReturnPathAudit_ASegmentThatCannotBeMovedGoesOn(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into any directory")
+	}
+	cfg := segmentedAuditConfig(t, 3, 0)
+	logs, clock := &syncBuffer{}, shared_time.NewFakeClock(time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC))
+	a, err := openReturnPathAudit(cfg, clock, metrics.NewRegistry(), slog.New(slog.NewTextHandler(logs, nil)))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = a.Close() })
+	const line = `level=ERROR msg="sagvd audit segment was not closed: the log goes on in it, and closes it as soon as it can"`
+	for round, first := range []int{0, 7} {
+		require.NoError(t, os.Chmod(cfg.Audit.ArchiveDirectory(), 0o500))
+		refuse(t, a, 6-round) // the first events of a segment, and more than it is to have
+		require.Equal(t, first+6, a.Len())
+		require.Equal(t, round+1, strings.Count(logs.String(), line), "once for as long as it stands")
+		require.Contains(t, logs.String(), "permission denied")
+		require.Len(t, archivesOf(t, cfg), round)
+		clock.Step(time.Hour)
+		require.NoError(t, os.Chmod(cfg.Audit.ArchiveDirectory(), 0o700))
+		refuse(t, a, 1)
+		require.Len(t, archivesOf(t, cfg), round+1)
+		require.Equal(t, first+6, closingRecord(t, a, first+7).LastIndex, "all that the log took meanwhile is in it")
+	}
+	require.NotContains(t, logs.String(), "refuses every append")
+}
+
+// One whose file was moved, and that is not closed all the same, leaves the log
+// without a place for the next event: it refuses every one, says once what has
+// to be done, and goes on once that is done.
+func TestReturnPathAudit_ASegmentThatWasMovedAndNotClosedEndsTheLog(t *testing.T) {
+	for name, tc := range map[string]struct {
+		spoil func(t *testing.T, cfg Config, clock *endingClock)
+		why   string
+	}{
+		"its file does not read where it is": {func(t *testing.T, cfg Config, _ *endingClock) {
+			if os.Geteuid() == 0 {
+				t.Skip("root reads files whatever their mode")
+			}
+			require.NoError(t, os.Chmod(cfg.Audit.LogPath, 0o200))
+		}, "permission denied"},
+		"its closing is not on the record": {func(_ *testing.T, _ Config, clock *endingClock) { clock.left = 1 }, "its closing was not recorded"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg, logs, clock := segmentedAuditConfig(t, 3, 0), &syncBuffer{}, &endingClock{Clock: shared_time.NewSystemClock(), left: 100}
+			a, err := openReturnPathAudit(cfg, clock, metrics.NewRegistry(), slog.New(slog.NewTextHandler(logs, nil)))
+			require.NoError(t, err)
+			refuse(t, a, 2)
+			tc.spoil(t, cfg, clock)
+			refuse(t, a, 1) // it is on the record, and with it the segment is due
+			clock.left = 100
+			for range 2 {
+				require.Error(t, a.TrustRefused("tls", "10.0.0.9:4", tee.Provider("simulated"), errors.New("no certificate")))
+			}
+			a.rotateIfDue() // a writer's whose event was on the record before all that
+			require.Equal(t, 1, strings.Count(logs.String(), `level=ERROR msg="sagvd audit segment rotation failed; the log refuses every append until the daemon is started again"`))
+			require.Contains(t, logs.String(), tc.why)
+			require.NotContains(t, logs.String(), "the log goes on in it")
+			require.NoError(t, a.Close())
+
+			archives := archivesOf(t, cfg)
+			require.Len(t, archives, 1)
+			require.Contains(t, logs.String(), archives[0].Path, "which file it is")
+			require.NoError(t, os.Chmod(archives[0].Path, 0o600))
+			again, _ := openSegmentedAudit(t, cfg, shared_time.NewSystemClock())
+			require.Equal(t, 2, closingRecord(t, again, 3).LastIndex)
+			refuse(t, again, 1)
+			require.Equal(t, 5, again.Len())
+		})
+	}
+}
+
+// endingClock is a clock that gives a time so many times more; after that, one
+// that no record can hold.
+type endingClock struct {
+	shared_time.Clock
+	left int
+}
+
+func (c *endingClock) Now() time.Time {
+	if c.left--; c.left < 0 {
+		return time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
+	}
+	return c.Clock.Now()
+}
+
 func TestReturnPathAudit_RefusesAnArchiveDirItCannotMoveInto(t *testing.T) {
 	cfg := segmentedAuditConfig(t, 3, 0)
 	dir := filepath.Dir(cfg.Audit.LogPath)

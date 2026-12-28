@@ -1179,13 +1179,35 @@ func byTheRules(err error) bool {
 // kept. The caller has Learn run as it has a round run: when no pass of the
 // keeper does, but while it waits for the lineage, when the caller does
 // what meanwhile has it do.
-func (rs *Replacements) Learn(ctx context.Context, carrier Carrier, meanwhile Meanwhile) error {
+//
+// Later is what kept the lineage from it for now: the machine asked did not
+// give it, or gave one that does not hold; it is asked again at the next round.
+// An error is of this machine's own.
+func (rs *Replacements) Learn(ctx context.Context, carrier Carrier, meanwhile Meanwhile) (later, err error) {
 	rs.mu.Lock()
 	asked := rs.unshown
 	rs.mu.Unlock()
 	if asked == nil {
-		return nil
+		return nil, nil
 	}
+	raw, later := rs.lineageOf(ctx, carrier, asked, meanwhile)
+	if later != nil {
+		return later, nil
+	}
+	rs.mu.Lock()
+	defer rs.mu.Unlock()
+	if err := rs.c.Store.PutLineage(raw); err != nil {
+		return nil, err
+	}
+	if rs.unshown == asked {
+		rs.unshown = nil
+	}
+	return nil, rs.refresh()
+}
+
+// lineageOf is how the set of that question came to be, as the custodian that
+// asked it gives it, held to the policy and to the question (Learn).
+func (rs *Replacements) lineageOf(ctx context.Context, carrier Carrier, asked *unshown, meanwhile Meanwhile) ([]byte, error) {
 	actx, cancel := context.WithTimeout(ctx, rs.c.Policy.Custody.AnswerWait())
 	var (
 		raw []byte
@@ -1194,31 +1216,23 @@ func (rs *Replacements) Learn(ctx context.Context, carrier Carrier, meanwhile Me
 	meanwhile.Wait(func() { raw, err = carrier.Lineage(actx, asked.by) })
 	cancel()
 	if err != nil {
-		return fmt.Errorf("ask %s how its set came to be: %w", asked.by.SigningKeyID, err)
+		return nil, fmt.Errorf("ask %s how its set came to be: %w", asked.by.SigningKeyID, err)
 	}
 	if len(raw) > kept.MaxLineageBytes {
-		return fmt.Errorf("failover: a lineage of %d bytes; one is at most %d", len(raw), kept.MaxLineageBytes)
+		return nil, fmt.Errorf("failover: a lineage of %d bytes; one is at most %d", len(raw), kept.MaxLineageBytes)
 	}
 	l, err := replace.ParseLineage(raw)
 	if err != nil {
-		return fmt.Errorf("failover: what %s gives for a lineage does not decode: %w", asked.by.SigningKeyID, err)
+		return nil, fmt.Errorf("failover: what %s gives for a lineage does not decode: %w", asked.by.SigningKeyID, err)
 	}
 	set, err := rs.c.Policy.Named(rs.c.Machines).Set(l)
 	if err != nil {
-		return fmt.Errorf("failover: the lineage %s gives: %w", asked.by.SigningKeyID, err)
+		return nil, fmt.Errorf("failover: the lineage %s gives: %w", asked.by.SigningKeyID, err)
 	}
 	if !slices.Equal(set, asked.from) {
-		return fmt.Errorf("failover: the lineage %s gives ends in another set than the one it asks this machine into", asked.by.SigningKeyID)
+		return nil, fmt.Errorf("failover: the lineage %s gives ends in another set than the one it asks this machine into", asked.by.SigningKeyID)
 	}
-	rs.mu.Lock()
-	defer rs.mu.Unlock()
-	if err := rs.c.Store.PutLineage(raw); err != nil {
-		return err
-	}
-	if rs.unshown == asked {
-		rs.unshown = nil
-	}
-	return rs.refresh()
+	return raw, nil
 }
 
 // Lineage gives how the set in force for this machine came to be, for

@@ -734,9 +734,9 @@ type Keeper struct {
 	// unknown are the re-dealings whose sets the sentinel has dealt to and
 	// this machine does not know, as it has said once of each (errNotKnown).
 	// unsure are the generations whose share the last pass could not hold to
-	// the record, and why, as it said (take): what is no fault.
+	// the record (take), and what the log was told of why: what is no fault.
 	unknown map[string]bool
-	unsure  map[string]string
+	unsure  map[string]trouble.Said
 
 	// nextAsk is when the standby may be asked again, by this custodian's
 	// clock, and waiting why nothing that is due was destroyed: said once for
@@ -1807,8 +1807,8 @@ func (k *Keeper) Tend(ctx context.Context) error {
 	from := k.keepFrom(trusted, at)
 	var entries []entry
 	// unsure are the generations of this pass whose share this custodian
-	// could not hold to its record, and why: said when the reason changes.
-	unsure := map[string]string{}
+	// could not hold to its record.
+	unsure := map[string]trouble.Said{}
 	takes := trusted
 	if k.cfg.Closed {
 		// The chain is closed: what its sentinel deals after this policy's
@@ -1878,12 +1878,12 @@ func (k *Keeper) Tend(ctx context.Context) error {
 			// in no word. Nor is a fault recorded of a closed chain: a fault is
 			// the custodian's word to the sentinel, which then seals anew, and
 			// the sentinel of a closed chain is given no word.
-			reason := err.Error()
-			if k.unsure[rec.KeyID] != reason {
+			said := k.unsure[rec.KeyID]
+			if said.New(err.Error(), now) {
 				k.log.Warn("this custodian could not hold its share to the record: it holds it again at its next pass",
-					slog.Uint64("generation", rec.Generation), slog.String("reason", reason))
+					slog.Uint64("generation", rec.Generation), slog.String("reason", err.Error()))
 			}
-			unsure[rec.KeyID] = reason
+			unsure[rec.KeyID] = said
 			continue
 		case err != nil:
 			reason := bounded(err.Error())

@@ -164,7 +164,7 @@ func TestReplacing_WhatAMachineTakesItsRoundsIn(t *testing.T) {
 	if got := taking(in2); len(got) != 0 {
 		t.Fatalf("not shown its set, the machine that comes in takes its rounds in %v", got)
 	}
-	must(t, in2.rs.Learn(context.Background(), x.carrier, nil))
+	learns(t, in2.rs, x.carrier)
 	question, err = asker.Ask(1, "", bytes.Repeat([]byte{7}, statement.NumberSize))
 	must(t, err)
 	if _, err := in2.rs.Asked(question); err != nil {

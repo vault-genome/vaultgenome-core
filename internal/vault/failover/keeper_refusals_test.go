@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -281,13 +282,19 @@ func TestKeeper_SharesItCannotTake(t *testing.T) {
 	must(t, os.WriteFile(q.canary, []byte("touched"), 0o600))
 	<-results
 	c2 := q.custodians[1]
+	var said strings.Builder
 	fresh := func() *Keeper {
 		t.Helper()
 		c2.audit = &memAudit{}
 		c2.outbox = t.TempDir()
 		copyOutbox(t, q.outbox, c2.outbox)
 		must(t, os.Remove(filepath.Join(c2.outbox, sentinel.CompromiseFile)))
-		return q.keeper(2, clock)
+		said.Reset()
+		cfg := q.keeperConfig(2, clock)
+		cfg.Log = slog.New(slog.NewTextHandler(&said, nil))
+		k, err := NewKeeper(cfg)
+		must(t, err)
+		return k
 	}
 	fault := func(k *Keeper) string {
 		t.Helper()
@@ -329,8 +336,8 @@ func TestKeeper_SharesItCannotTake(t *testing.T) {
 	// In its copy only, the file is another than the one the record names:
 	// nothing is found against the dealing, and nothing is held.
 	must(t, k.Tend(context.Background()))
-	if w := wordOf(t, k.Word()); len(w.Held) != 0 || len(w.Faults) != 0 || kindsOf(c2)[audit_event.KindCustodyFault] != 0 || !strings.Contains(k.unsure[gen0.KeyID], "not the shares file its seal record names") {
-		t.Fatalf("a shares file its record does not name: word %+v, log %v, said %q", w, kindsOf(c2), k.unsure[gen0.KeyID])
+	if w := wordOf(t, k.Word()); len(w.Held) != 0 || len(w.Faults) != 0 || kindsOf(c2)[audit_event.KindCustodyFault] != 0 || !strings.Contains(said.String(), "not the shares file its seal record names") {
+		t.Fatalf("a shares file its record does not name: word %+v, log %v, said %q", w, kindsOf(c2), said.String())
 	}
 	// Named by the sentinel's record, it is the sentinel's dealing, and at
 	// fault.
@@ -391,8 +398,8 @@ func TestKeeper_SharesItCannotTake(t *testing.T) {
 	must(t, err)
 	must(t, os.WriteFile(keyFile, []byte("not a key"), 0o600))
 	must(t, k.Tend(context.Background()))
-	if w := wordOf(t, k.Word()); len(w.Held) != 0 || len(w.Faults) != 0 || kindsOf(c2)[audit_event.KindCustodyFault] != 0 || !strings.Contains(k.unsure[gen0.KeyID], "sharekeys: key 0") {
-		t.Fatalf("a key of its own that does not read: word %+v, log %v, said %q", w, kindsOf(c2), k.unsure[gen0.KeyID])
+	if w := wordOf(t, k.Word()); len(w.Held) != 0 || len(w.Faults) != 0 || kindsOf(c2)[audit_event.KindCustodyFault] != 0 || !strings.Contains(said.String(), "sharekeys: key 0") {
+		t.Fatalf("a key of its own that does not read: word %+v, log %v, said %q", w, kindsOf(c2), said.String())
 	}
 	must(t, os.WriteFile(keyFile, sealed, 0o600))
 	must(t, k.Tend(context.Background()))

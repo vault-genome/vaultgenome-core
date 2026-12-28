@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	mrand "math/rand"
 	"net/http"
 	"net/http/httptest"
@@ -63,6 +64,18 @@ func (s shows) Lineage(context.Context, Custodian) ([]byte, error) {
 		return nil, errors.New("nobody answers")
 	}
 	return s.lineage, nil
+}
+
+// meets is a way to the others on which something happens while a lineage is asked
+// for.
+type meets struct {
+	shows
+	does func()
+}
+
+func (m meets) Lineage(ctx context.Context, to Custodian) ([]byte, error) {
+	m.does()
+	return m.shows.Lineage(ctx, to)
 }
 
 // The plan's step 11, a second time: of the set the first replacement left,
@@ -135,7 +148,7 @@ func TestReplacing_ASecondCustodianIsLostAndReplaced(t *testing.T) {
 	}
 	// Nobody has asked it anything: it asks nobody how a set came to be.
 	asked := 0
-	must(t, in2.rs.Learn(context.Background(), shows{hands: x.carrier, asked: &asked}, nil))
+	learns(t, in2.rs, shows{hands: x.carrier, asked: &asked})
 	// Nor does a question that is not its asker's have it ask anybody: the
 	// question of custodian two for a key, under another signature.
 	dealer, err := two.rs.c.member(r2, nil)
@@ -150,7 +163,7 @@ func TestReplacing_ASecondCustodianIsLostAndReplaced(t *testing.T) {
 	if _, err := in2.rs.Asked(unsigned); err == nil || errors.Is(err, ErrNotShown) {
 		t.Fatalf("a question under another signature than its asker's: %v", err)
 	}
-	must(t, in2.rs.Learn(context.Background(), shows{hands: x.carrier, asked: &asked}, nil))
+	learns(t, in2.rs, shows{hands: x.carrier, asked: &asked})
 	if asked != 0 || in2.kept(t) != 0 {
 		t.Fatalf("after a question that is nobody's the machine asked for a lineage %d times, and keeps %d re-dealings", asked, in2.kept(t))
 	}
@@ -192,14 +205,15 @@ func TestReplacing_ASecondCustodianIsLostAndReplaced(t *testing.T) {
 		"what does not decode":                        {[]byte("a lineage"), "does not decode"},
 		"more re-dealings than a lineage holds":       {tooMany, "does not decode: replace: a list holds more than its reader takes: more than 255"},
 		"the lineage of the policy's own set":         {none, "ends in another set than the one it asks this machine into"},
-		"a re-dealing that one member says stands":    {unstood, "1 members of the new set record that the re-dealing stands for them"},
+		"a re-dealing that one member says stands":    {unstood, "failover: the lineage custodian-2 gives: replace: re-dealing 1 of the lineage: replace: 1 members of the new set record that the re-dealing stands for them"},
 		"more than a lineage is":                      {make([]byte, kept.MaxLineageBytes+1), "a lineage of"},
 		"nobody answers the question for the lineage": {nil, "ask custodian-2 how its set came to be: nobody answers"},
 	} {
 		asked = 0
-		err := in2.rs.Learn(context.Background(), shows{hands: x.carrier, lineage: c.lineage, asked: &asked}, nil)
-		if err == nil || !strings.Contains(err.Error(), c.want) || asked != 1 {
-			t.Fatalf("%s: %v (asked %d times), want %q", name, err, asked, c.want)
+		later, err := in2.rs.Learn(context.Background(), shows{hands: x.carrier, lineage: c.lineage, asked: &asked}, nil)
+		must(t, err)
+		if later == nil || !strings.Contains(later.Error(), c.want) || asked != 1 {
+			t.Fatalf("%s: %v (asked %d times), want %q", name, later, asked, c.want)
 		}
 		if raw, err := in2.store.Lineage(); err != nil || raw != nil {
 			t.Fatalf("%s: the machine keeps a lineage: %v", name, err)
@@ -209,21 +223,48 @@ func TestReplacing_ASecondCustodianIsLostAndReplaced(t *testing.T) {
 		}
 	}
 
+	// Given the lineage of the set, it cannot keep it: that is its own fault, and
+	// it asks again.
+	if os.Geteuid() != 0 {
+		asked = 0
+		must(t, os.Chmod(in2.dir, 0o500))
+		for range 2 {
+			later, err := in2.rs.Learn(context.Background(), shows{hands: x.carrier, lineage: whole, asked: &asked}, nil)
+			if later != nil || !errors.Is(err, fs.ErrPermission) {
+				t.Fatalf("a lineage that this machine cannot keep: %v, left for later: %v", err, later)
+			}
+		}
+		must(t, os.Chmod(in2.dir, 0o700))
+		if asked != 2 {
+			t.Fatalf("asked %d times for a lineage it could not keep", asked)
+		}
+	}
+
 	// It is given the lineage of the set: it holds it to the policy, keeps
 	// it as it came, and asks no more. From then on it knows the set, and
 	// answers the custodian's question for a key — before it has taken a
 	// round of its own.
 	asked = 0
-	must(t, in2.rs.Learn(context.Background(), shows{hands: x.carrier, lineage: whole, asked: &asked}, nil))
+	asks := in2.rs.unshown
+	learns(t, in2.rs, shows{hands: x.carrier, lineage: whole, asked: &asked})
 	raw, err := in2.store.Lineage()
 	must(t, err)
 	if asked != 1 || !bytes.Equal(raw, whole) {
 		t.Fatalf("shown the lineage, the machine asked %d times, and keeps what it was shown: %v", asked, bytes.Equal(raw, whole))
 	}
-	must(t, in2.rs.Learn(context.Background(), shows{hands: x.carrier, asked: &asked}, nil))
+	learns(t, in2.rs, shows{hands: x.carrier, asked: &asked})
 	if asked != 1 {
 		t.Fatalf("a machine that has been shown its set asked for the lineage again: %d times", asked)
 	}
+	// While it asks about one set it is asked into another: it asks about that next.
+	asked, in2.rs.unshown = 0, asks
+	learns(t, in2.rs, meets{shows{hands: x.carrier, lineage: whole, asked: &asked}, func() { in2.rs.unshown = &unshown{by: asks.by, from: r1.From} }})
+	later, err := in2.rs.Learn(context.Background(), shows{hands: x.carrier, lineage: whole, asked: &asked}, nil)
+	must(t, err)
+	if want := "failover: the lineage custodian-2 gives ends in another set than the one it asks this machine into"; later == nil || later.Error() != want || asked != 2 {
+		t.Fatalf("asked into another set meanwhile: %v (asked %d times), want %q", later, asked, want)
+	}
+	in2.rs.unshown = nil
 	turned = x.round(two, r2)
 	for _, err := range turned.Later {
 		if errors.Is(err, ErrNotShown) {
@@ -1050,7 +1091,7 @@ func TestReplacing_WhatASetIsKnownBy(t *testing.T) {
 		t.Fatalf("a custodian asked for a key in a re-dealing of a set it does not know: %v", err)
 	}
 	asked := 0
-	must(t, two.rs.Learn(context.Background(), shows{hands: x.carrier, asked: &asked}, nil))
+	learns(t, two.rs, shows{hands: x.carrier, asked: &asked})
 	if asked != 0 {
 		t.Fatalf("a custodian that stays asked for a lineage %d times", asked)
 	}

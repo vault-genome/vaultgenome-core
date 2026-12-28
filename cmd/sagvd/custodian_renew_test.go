@@ -121,7 +121,7 @@ func TestCustodianHost_ItsWordStandsInNoLineForItsLog(t *testing.T) {
 	const poll = 50 * time.Millisecond
 	_, host, primary := ringWith(t, poll)
 	first := primary.beats(t, host)
-	stop := host.tendBeside(t.Context(), poll, slog.New(slog.DiscardHandler))
+	stop := host.tendBeside(t.Context(), poll)
 	require.Eventually(t, func() bool { return bytes.Equal(answers(t, host), first) }, 5*time.Second, poll/5)
 
 	host.floor.Lock()

@@ -194,10 +194,9 @@ type tending struct {
 	// it is renewed after.
 	word sync.Mutex
 	over bool
-	// besideSaid is what the last of its passes taken while a round waited
-	// that failed came to (passing): said once. What takes its passes alone
-	// touches it.
-	besideSaid string
+	// failed is what the log was told of the passes over its shares that failed
+	// (tend, passing). What takes the passes alone touches it.
+	failed trouble.Said
 }
 
 // keepers are the tending's keepers: the one whose word is answered with,
@@ -264,7 +263,7 @@ func (t *tending) changed() { t.keepers().Changed() }
 // is gone the primary had no word of this custodian's to go on by.
 func (h *custodianHost) between(ctx context.Context, poll time.Duration) error {
 	t := h.tendingNow()
-	defer h.renewing(ctx, t, poll, h.logger)()
+	defer h.renewing(ctx, t, poll)()
 	errs := []error{t.tend(ctx)}
 	if hh := h.hearingNow(); hh != nil {
 		errs = append(errs, hh.Pass(ctx))
@@ -500,7 +499,7 @@ func startReserve(ctx context.Context, h *custodianHost, poll time.Duration, com
 func (h *custodianHost) comeIn(ctx context.Context, poll time.Duration, come func() error) error {
 	trouble := ""
 	for {
-		err := h.replacing.Learn(ctx, h.carrier, h.passing(ctx, h.tendingNow(), poll))
+		err := errors.Join(h.replacing.Learn(ctx, h.carrier, h.passing(ctx, h.tendingNow(), poll)))
 		if h.place == 0 {
 			var kerr error
 			h.place, kerr = h.placeKept()
@@ -519,7 +518,7 @@ func (h *custodianHost) comeIn(ctx context.Context, poll time.Duration, come fun
 				return nil
 			}
 		}
-		if said := fmt.Sprint(err); err != nil && said != trouble {
+		if said := shared_errors.Unported(fmt.Sprint(err)); err != nil && said != trouble {
 			trouble = said
 			h.logger.Info("this machine of the reserve has not come in yet", slog.String("why", logSafe(said)))
 		}
@@ -852,7 +851,9 @@ func (h *custodianHost) redeal() error {
 // decided, with that decision —; the machine that comes in, in one it was
 // asked into. What a round puts in force for this custodian its
 // keeper reads on before its next pass (Keeper.Changed). What could not be
-// done now is said when it changes, and comes again with the next. While
+// done now is said when it changes, and comes again with the next: so it is
+// with all that another machine did not give (sayLeft). An error is what this
+// machine could not do itself. While
 // it waits for the others — for the lineage of its set, for their word on
 // a custodian it holds lost, for what a round asked of them, for the
 // copies of chains its dealers keep — it does what meanwhile has it do
@@ -874,10 +875,9 @@ func (h *custodianHost) rounds(ctx context.Context, t *tending, meanwhile failov
 	if err := rs.Refresh(); err != nil {
 		return err
 	}
-	var errs []error
-	if err := rs.Learn(ctx, h.carrier, meanwhile); err != nil {
-		errs = append(errs, err)
-	}
+	later, err := rs.Learn(ctx, h.carrier, meanwhile)
+	h.sayLeft("lineage", later)
+	errs := []error{err}
 	// It hears the set in force for it, whatever a round before put in
 	// force: what its keeper read of its log at the pass before.
 	if err := h.followTheSet(); err != nil {
@@ -993,15 +993,27 @@ func (h *custodianHost) round(ctx context.Context, t *tending, r statement.Redea
 // opens its generations by its old sharing, and the operator's next policy
 // carries it on (ADR 0042, decision 8).
 func (h *custodianHost) sayRound(r statement.Redealing, turned replace.Turned) {
-	later := make([]string, len(turned.Later))
-	for i, err := range turned.Later {
-		later[i] = err.Error()
-	}
-	h.sayOnce("round "+r.ID(), "a round in a re-dealing left something for the next", strings.Join(later, "; "))
+	h.sayLeft("round "+r.ID(), turned.Later...)
 	if turned.OtherSide {
 		h.sayOnce("side "+r.ID(), "this custodian accepted the openings of a re-dealing of the set that leaves another custodian out, and takes no part in this one", fmt.Sprintf("the re-dealing %.12s: %s", r.ID(), turned.Side))
 	}
 }
+
+// sayLeft says once, under that head, what a round left for the next one because
+// another machine did not give it, or what it gave does not hold.
+func (h *custodianHost) sayLeft(head string, later ...error) {
+	var what []string
+	for _, err := range later {
+		if err != nil {
+			what = append(what, err.Error())
+		}
+	}
+	h.sayOnce(head, "a round in a re-dealing left something for the next", shared_errors.Brief(strings.Join(what, "; "), mostLeft))
+}
+
+// mostLeft is how much of that the log is told, in bytes: a machine that gives none
+// of the files of a chain says so of each.
+const mostLeft = 8 << 10
 
 // saySilent says once that the machine of the reserve a replacement brings
 // in has kept silent to this custodian, which stays, for longer than the
@@ -1119,6 +1131,7 @@ func (h *custodianHost) stays(r statement.Redealing) bool {
 // sayOnce says in the log what the rounds came to under that head, when it
 // is not what was said last; nothing when it is empty.
 func (h *custodianHost) sayOnce(head, msg, what string) {
+	what = shared_errors.Unported(what)
 	if h.said[head] == what {
 		return
 	}
@@ -1665,8 +1678,9 @@ func (h *custodianHost) recordsSealed(keyID string) (replace.Sealed, bool) {
 // does not matter. Every dealer is asked at once, and waited for no longer
 // than the policy's time for an answer (Custody.AnswerWait), the machine
 // doing meanwhile what meanwhile has it do; a dealer that did not give all
-// by then is asked again at the next round, for what is still not here.
-// Once every dealer gave all, the re-dealing is not asked of again.
+// by then is asked again at the next round, for what is still not here; and so
+// is every one, where this machine could not keep what was given. Once all is
+// here that the dealers keep, the re-dealing is not asked of again.
 func (h *custodianHost) chainsFrom(ctx context.Context, r statement.Redealing, meanwhile failover.Meanwhile) error {
 	h.mu.Lock()
 	done := h.fetched[r.ID()]
@@ -1689,17 +1703,20 @@ func (h *custodianHost) chainsFrom(ctx context.Context, r statement.Redealing, m
 			dealers = append(dealers, members[d.Place-1])
 		}
 	}
-	took, err := h.chains.TakeFrom(ctx, h.giver, dealers, failover.ChainsTake{
+	took, later, err := h.chains.TakeFrom(ctx, h.giver, dealers, failover.ChainsTake{
 		Policy: h.pol, Operator: operator, OperatorKID: h.cfg.CrossCloud.OperatorStop.KeyID,
 		Wait: h.pol.Custody.AnswerWait(), Meanwhile: meanwhile, Say: h.sayOnce,
 	})
+	h.sayLeft("chains "+r.ID(), later...)
 	if took {
-		if _, err := h.refreshRecords(); err != nil {
-			return err
-		}
+		_, unread := h.refreshRecords()
+		err = errors.Join(err, unread)
 	}
 	if err != nil {
 		return fmt.Errorf("failover: the copies of the chains the dealers of the re-dealing %.12s keep: %w", r.ID(), err)
+	}
+	if len(later) > 0 {
+		return nil
 	}
 	h.mu.Lock()
 	h.fetched[r.ID()] = true
@@ -2027,7 +2044,7 @@ func (h *custodianHost) Close() {
 // tending runs after it: what a pass or a round signs with, the command
 // lets go of when the watch has returned.
 func (h *custodianHost) watch(ctx context.Context, w *failover.Watcher, poll time.Duration, logger *slog.Logger) (*failover.Trigger, error) {
-	stop := h.tendBeside(ctx, poll, logger)
+	stop := h.tendBeside(ctx, poll)
 	trig, err := w.Watch(ctx, poll, logger)
 	stop()
 	return trig, err
@@ -2039,14 +2056,14 @@ func (h *custodianHost) watch(ctx context.Context, w *failover.Watcher, poll tim
 // called. That function ends the tending: an act and a renewal under way
 // are let finish and none is begun after, and it returns once the pass and
 // the rounds under way are over.
-func (h *custodianHost) tendBeside(ctx context.Context, poll time.Duration, logger *slog.Logger) (stop func()) {
+func (h *custodianHost) tendBeside(ctx context.Context, poll time.Duration) (stop func()) {
 	t := h.tendingNow()
 	tending, cancel := context.WithCancel(ctx)
-	renewed := h.renewing(tending, t, poll, logger)
+	renewed := h.renewing(tending, t, poll)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		h.tend(tending, t, poll, logger)
+		h.tend(tending, t, poll)
 	}()
 	return func() {
 		cancel()
@@ -2067,7 +2084,7 @@ func (h *custodianHost) tendBeside(ctx context.Context, poll time.Duration, logg
 // sentinel needed; and a sentinel halted when all of its custodians' words
 // paused for eleven to twelve. Nothing under a policy that names one
 // standby: its words answer no heartbeat.
-func (h *custodianHost) renewing(ctx context.Context, t *tending, poll time.Duration, logger *slog.Logger) (stop func()) {
+func (h *custodianHost) renewing(ctx context.Context, t *tending, poll time.Duration) (stop func()) {
 	if !h.pol.NamesFleet() {
 		return func() {}
 	}
@@ -2075,19 +2092,15 @@ func (h *custodianHost) renewing(ctx context.Context, t *tending, poll time.Dura
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		trouble := ""
+		var failed trouble.Said
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-time.After(poll):
 			}
-			switch err := t.keeper.Renew(); {
-			case err == nil || errors.Is(err, errLeft):
-				trouble = ""
-			case err.Error() != trouble:
-				trouble = err.Error()
-				logger.Error("the custodian could not renew its word; it will try again", slog.String("err", trouble))
+			if err := t.keeper.Renew(); !errors.Is(err, errLeft) {
+				h.says(&failed, "the custodian could not renew its word; it will try again", err)
 			}
 		}
 	}()
@@ -2105,14 +2118,14 @@ func (h *custodianHost) renewing(ctx context.Context, t *tending, poll time.Dura
 // rounds held the passes back while they waited — a round waits for a
 // member as long as the policy's time for an answer —, and on servers the
 // sentinel of the turn, its lease run out, halted, not heard, while a
-// member of a re-dealing answered slowly. A pass that fails is said once
-// (tending.saidBeside). Nothing, for a host that tends nothing yet.
+// member of a re-dealing answered slowly. A pass that fails is said as one at
+// the tending's own pace is (tend). Nothing, for a host that tends nothing yet.
 func (h *custodianHost) passing(ctx context.Context, t *tending, poll time.Duration) failover.Meanwhile {
 	if t == nil {
 		return nil
 	}
 	return func(over <-chan struct{}) {
-		passesUntil(ctx, over, poll, t.tend, func(err error) { t.saidBeside(h.logger, err) })
+		passesUntil(ctx, over, poll, t.tend, func(err error) { h.says(&t.failed, untended, err) })
 	}
 }
 
@@ -2141,39 +2154,36 @@ func passesUntil(ctx context.Context, over <-chan struct{}, poll time.Duration, 
 	}
 }
 
-// saidBeside says once what a pass taken while a round waited came to,
-// when it failed — again only when it fails otherwise —, as the passes at
-// the tending's own pace are said (custodianHost.tend).
-func (t *tending) saidBeside(logger *slog.Logger, err error) {
+// says tells the log what this machine takes up again at every poll came to
+// nothing for: once for as long as the reason stays the same (trouble.Said); and,
+// once, that it is over.
+func (h *custodianHost) says(said *trouble.Said, what string, err error) {
 	switch {
-	case err == nil:
-		t.besideSaid = ""
-	case err.Error() != t.besideSaid:
-		t.besideSaid = err.Error()
-		logger.Error("the custodian could not tend its shares; it will try again", slog.String("err", t.besideSaid))
+	case err == nil && said.Over():
+		h.logger.Info("this is over", slog.String("what", what))
+	case err != nil && said.New(err.Error(), h.clock.Now()):
+		h.logger.Log(context.Background(), levelOf(err), what, slog.String("err", err.Error()))
 	}
 }
 
+// untended is what the log has of a pass over this custodian's shares that failed.
+const untended = "the custodian could not tend its shares; it will try again"
+
 // tend tends the custodian's shares, a pass and its rounds and then a
 // poll's rest, until ctx ends; while the rounds wait for the others the
-// passes go on, a poll apart (passing). A pass that fails is said once and
-// tried again at the next: a custodian that cannot record goes on with
-// what it can.
-func (h *custodianHost) tend(ctx context.Context, t *tending, poll time.Duration, logger *slog.Logger) {
-	trouble := ""
+// passes go on, a poll apart (passing). What fails is said once, a pass and the
+// rounds each for itself, and tried again at the next: a custodian that cannot
+// record goes on with what it can.
+func (h *custodianHost) tend(ctx context.Context, t *tending, poll time.Duration) {
+	var failed trouble.Said
 	for {
-		err := t.tend(ctx)
-		if !t.after {
-			err = errors.Join(err, h.rounds(ctx, t, h.passing(ctx, t, poll)))
+		if err := t.tend(ctx); ctx.Err() == nil {
+			h.says(&t.failed, untended, err)
 		}
-		switch {
-		case ctx.Err() != nil:
-			return
-		case err == nil:
-			trouble = ""
-		case err.Error() != trouble:
-			trouble = err.Error()
-			logger.Error("the custodian could not tend its shares; it will try again", slog.String("err", trouble))
+		if !t.after {
+			if err := h.rounds(ctx, t, h.passing(ctx, t, poll)); ctx.Err() == nil {
+				h.says(&failed, "this custodian could not take its rounds in the re-dealings of its set; it takes them again", err)
+			}
 		}
 		select {
 		case <-ctx.Done():

@@ -530,19 +530,18 @@ func (q *JobQueue) Held() int {
 }
 
 // GetRaw returns the job's view as JSON: from memory for a job in
-// flight, or from the store for a finished one. Up to v0.15.0 a job that
-// failed was kept with its reason as the log has it: whoever asks is told of
-// that one as of those since (newJobError).
-func (q *JobQueue) GetRaw(id string) ([]byte, bool) {
+// flight, or from the store for a finished one; false where neither has it. After
+// a restart that is so of a job too whose view the store did not take. An error
+// is that this cannot be told: nobody is to hear then that there is no such job.
+// Up to v0.15.0 a job that failed was kept with its reason as the log has it:
+// whoever asks is told of that one as of those since (newJobError).
+func (q *JobQueue) GetRaw(id string) ([]byte, bool, error) {
 	if view, ok := q.Get(id); ok {
 		raw, err := json.Marshal(view)
-		if err != nil {
-			return nil, false
-		}
-		return raw, true
+		return raw, true, err
 	}
 	if q.store == nil {
-		return nil, false
+		return nil, false, nil
 	}
 	raw, ok, err := q.store.View(id)
 	var rec jobstore.Record
@@ -550,13 +549,12 @@ func (q *JobQueue) GetRaw(id string) ([]byte, bool) {
 		rec, _, err = q.store.Get(id)
 	}
 	if err != nil {
-		q.log.Error("sagvd job store could not read a view", "job_id", logSafe(id), "err", err)
-		return nil, false
+		return nil, false, err
 	}
 	if rec.Status == jobstore.StatusFailed {
 		raw = q.saidForPeer(q.saidForPeer(raw, "error", "message"), "flow", "abort", "reason")
 	}
-	return raw, ok
+	return raw, ok, nil
 }
 
 // saidForPeer is raw, a JSON object, with the text that stands in it at path as

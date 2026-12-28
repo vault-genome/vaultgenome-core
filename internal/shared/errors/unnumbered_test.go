@@ -49,6 +49,20 @@ func TestUnnumbered(t *testing.T) {
 	}
 }
 
+// Of a connection the port that this host had for it is left out, and nothing else.
+func TestUnported(t *testing.T) {
+	for said, want := range map[string]string{
+		"read tcp 10.0.0.2:51234->10.0.0.3:8443: read: connection reset by peer":            "read tcp 10.0.0.2->10.0.0.3:8443: read: connection reset by peer",
+		"write tcp [fd00::2]:9->[fd00::3]:8443: broken pipe; read udp [::1]:8->[::1]:53: x": "write tcp [fd00::2]->[fd00::3]:8443: broken pipe; read udp [::1]->[::1]:53: x",
+		"dial tcp 10.0.0.3:8443: connect: connection refused":                               "dial tcp 10.0.0.3:8443: connect: connection refused",
+		"generation 3 -> 4: a->b": "generation 3 -> 4: a->b",
+	} {
+		if got := shared_errors.Unported(said); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
+	}
+}
+
 // Whoever is at the other end is told of such a file as of any other: by its last
 // word, wherever it lies, and without what is for this host alone.
 func TestForPeer_OfAFileWithoutItsNumber(t *testing.T) {

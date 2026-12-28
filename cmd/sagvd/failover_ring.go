@@ -14,6 +14,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/trouble"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
 )
 
@@ -305,7 +306,7 @@ func (r *failoverRun) moveOn(ctx context.Context, ring failover.Ring, open failo
 	if err := host.tendAfter(ring, open.Server); err != nil {
 		return false, &ended{failoverExitFailed, err}
 	}
-	stop := host.tendBeside(ctx, r.poll, r.logger)
+	stop := host.tendBeside(ctx, r.poll)
 	defer stop()
 	outbox, closes := host.fleetCopy(open.Server, ring.Turn+1), open.Closes(r.pol)
 	log := r.logger.With(slog.Uint64("turn", ring.Turn), slog.Uint64("server", uint64(open.Server)), slog.String("decision_id", string(open.DecisionID)))
@@ -318,15 +319,13 @@ func (r *failoverRun) moveOn(ctx context.Context, ring failover.Ring, open failo
 	}
 	lost, unwatch := r.watchRestore(ctx, open, released, back, log)
 	defer unwatch()
-	said := ""
+	var said trouble.Said
 	for {
 		c, aside, err := r.pol.FindRingContinuation(outbox, ring.Turn, open.Server, released, host.setIn, verifier)
-		switch {
-		case err != nil && err.Error() != said:
-			said = err.Error()
-			log.Warn("whether the server went on could not be found out; this custodian looks again", slog.String("err", said))
-		case aside != nil && aside.Reason != said:
-			said = aside.Reason
+		if err != nil {
+			return false, &ended{failoverExitFailed, err}
+		}
+		if aside != nil && said.New(aside.Reason, r.clock.Now()) {
 			log.Warn("a record in the server's outbox does not continue the chain", slog.String("file", aside.File), slog.String("reason", aside.Reason))
 		}
 		if c != nil || !r.clock.Now().Before(closes) {
@@ -394,7 +393,7 @@ func (r *failoverRun) watchRestore(ctx context.Context, open failover.OpenDecisi
 	found, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
-		said := ""
+		var said trouble.Said
 		for {
 			if !r.clock.Now().Before(after) {
 				asking, stop := context.WithTimeout(ctx, r.pol.Fleet.Rule.Answer())
@@ -403,12 +402,13 @@ func (r *failoverRun) watchRestore(ctx context.Context, open failover.OpenDecisi
 				switch {
 				case ctx.Err() != nil:
 					return
-				case err != nil && err.Error() != said:
-					said = err.Error()
-					log.Warn("the server the move went to did not say whether its restore stands; it is asked again", slog.String("err", said))
 				case gone:
 					close(found)
 					return
+				case err == nil:
+					said.Over()
+				case said.New(err.Error(), r.clock.Now()):
+					log.Warn("the server the move went to did not say whether its restore stands; it is asked again", slog.String("err", err.Error()))
 				}
 			}
 			select {

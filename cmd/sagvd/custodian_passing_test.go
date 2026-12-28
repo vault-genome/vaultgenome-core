@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/trouble"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/hearing"
 )
@@ -94,16 +96,29 @@ func TestCustodianHost_ThePassesGoOnWhileARoundWaits(t *testing.T) {
 	require.Nil(t, (&custodianHost{}).passing(context.Background(), nil, poll), "a host that tends nothing took passes while its round waited")
 }
 
-// A pass that fails while a round waits is said once — again only when it
-// fails otherwise, or after one that did not fail (tending.saidBeside).
-func TestCustodianHost_APassThatFailsWhileARoundWaitsIsSaidOnce(t *testing.T) {
-	var log bytes.Buffer
-	logger := slog.New(slog.NewJSONHandler(&log, nil))
-	tt := &tending{}
-	for _, err := range []error{errors.New("a"), errors.New("a"), nil, errors.New("a"), errors.New("b"), errors.New("b")} {
-		tt.saidBeside(logger, err)
+// What a custodian takes up again at every poll came to nothing for is said once
+// for as long as it stands, and, once, that it is over; and no more than three
+// times at once where the reason is another each time. What passes by itself is no
+// error of the custodian's.
+func TestCustodianHost_WhatStandsIsSaidOnceAndThatItIsOver(t *testing.T) {
+	var logged bytes.Buffer
+	h := &custodianHost{clock: shared_time.NewFakeClock(time.Now()), logger: slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{
+		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+			if a.Key == slog.TimeKey {
+				return slog.Attr{}
+			}
+			return a
+		}}))}
+	var said trouble.Said
+	for _, err := range []error{nil, errors.New("a"), errors.New("a"), nil, nil, errLogTaken, errLogTaken, errors.New("b"), errors.New("c"), errors.New("d")} {
+		h.says(&said, "the work", err)
 	}
-	require.Equal(t, 3, strings.Count(log.String(), `"msg":"the custodian could not tend its shares; it will try again"`), log.String())
+	require.Equal(t, []string{
+		`level=ERROR msg="the work" err=a`,
+		`level=INFO msg="this is over" what="the work"`,
+		fmt.Sprintf(`level=WARN msg="the work" err=%q`, errLogTaken),
+		`level=ERROR msg="the work" err=b`,
+	}, strings.Split(strings.TrimSpace(logged.String()), "\n"))
 }
 
 // A custodian's decision that one it holds lost is lost waits for the

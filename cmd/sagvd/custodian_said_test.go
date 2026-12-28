@@ -61,6 +61,16 @@ func TestCustodianHost_SaysWhatARoundCameTo(t *testing.T) {
 	require.Equal(t, []map[string]string{{"level": "INFO", "msg": "a round in a re-dealing left something for the next", "what": "an offer that is still missing"}}, said(),
 		"what a round left for the next, said once")
 
+	// However much that is, the log has its beginning and its end.
+	logged.Reset()
+	for i := range 1000 {
+		later.Later = append(later.Later, fmt.Errorf("file %d did not come", i))
+	}
+	h.sayRound(r, later)
+	what := said()[0]["what"]
+	require.Len(t, what, 8<<10)
+	require.True(t, strings.HasPrefix(what, "an offer that is still missing; file 0 did not come; ") && strings.HasSuffix(what, "; file 999 did not come"), "%s", what)
+
 	logged.Reset()
 	since := time.Date(2026, 11, 26, 23, 0, 0, 0, time.UTC)
 	h.saySilent(failover.Silence{Redealing: r, Since: since})

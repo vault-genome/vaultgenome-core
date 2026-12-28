@@ -5,6 +5,7 @@ package chain
 
 import (
 	"errors"
+	"fmt"
 	"sync"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
@@ -35,6 +36,10 @@ type Persister interface {
 type Segmented interface {
 	Start() (first int, prevTip []byte, err error)
 }
+
+// ErrUnrecorded is why Rotate moves a chain no further on whose last rotation was
+// not recorded.
+var ErrUnrecorded = errors.New("audit/chain: the closing of the previous segment is not on the record")
 
 // PersistentChain is a Chain whose events survive the process: an event
 // is durably persisted before Append returns it, and a chain reopened
@@ -174,7 +179,7 @@ func (c *PersistentChain) appendLocked(evt audit_event.AuditEvent, signer keys.S
 // An error from closing, or from appending its event, leaves the chain
 // on the next segment and refusing every append: the record of the
 // closing is missing, and a fresh open of the log writes it
-// (store.OpenLive).
+// (store.OpenLive). Every later call is refused with ErrUnrecorded.
 func (c *PersistentChain) Rotate(
 	rotate func(base, n int, tip []byte) (Persister, error),
 	closing func() (audit_event.AuditEvent, keys.Signer, error),
@@ -186,7 +191,7 @@ func (c *PersistentChain) Rotate(
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.unrecorded != nil {
-		return false, c.unrecorded
+		return false, fmt.Errorf("%w: %w", ErrUnrecorded, c.unrecorded)
 	}
 	next, err := rotate(c.base, c.n, append([]byte(nil), c.tip...))
 	if err != nil {

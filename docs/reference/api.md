@@ -99,7 +99,9 @@ Refusals:
 
 Returns **200** with the job's view, at any point of its life; 404
 `job_not_found` for an id the queue does not know (and `not_found` for
-any other path under `/v1/jobs/`). The view is complete after
+any other path under `/v1/jobs/`); 500 `job_unreadable` where the daemon
+cannot read what it kept of its jobs: that says nothing of whether there is
+such a job, and the daemon's log has the reason. The view is complete after
 `completed_at` is set; before that, poll — there is no push.
 
 | Field | Type | Meaning |

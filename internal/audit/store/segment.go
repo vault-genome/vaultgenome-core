@@ -212,6 +212,10 @@ func OpenReadOnly(path string) (*BBoltStore, error) {
 	return &BBoltStore{db: db, path: path}, nil
 }
 
+// Closed reports whether the store gives and takes nothing any more: it was
+// closed, or a rotation of it failed once its file had been moved.
+func (s *BBoltStore) Closed() bool { return s.db == nil }
+
 // ReadOnly reports whether the store was opened read-only.
 func (s *BBoltStore) ReadOnly() bool {
 	return s.db != nil && s.db.IsReadOnly()

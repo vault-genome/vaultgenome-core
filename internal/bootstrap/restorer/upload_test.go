@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -79,6 +80,20 @@ func TestUpload_OneWhoseTimeCannotBeBoundIsNotRead(t *testing.T) {
 	require.Contains(t, f.logs.String(), "genome bundle: cannot bound the time it may take to come")
 	require.Contains(t, f.logs.String(), "this connection takes none")
 	require.Empty(t, staged(t, f.bundles))
+}
+
+// One whose sender hangs up in the middle is no fault of this host: nothing of
+// it is kept, and nothing of it is in the log.
+func TestUpload_OneThatItsSenderCuts(t *testing.T) {
+	f := newFixture(t)
+	blob, _, _ := f.seal(map[string]string{"small.txt": "a genome"})
+	w := httptest.NewRecorder()
+	f.r.Routes("")["/v1/genome/bundles"](w, httptest.NewRequest(http.MethodPost, "/v1/genome/bundles",
+		io.MultiReader(bytes.NewReader(blob[:len(blob)/2]), iotest.ErrReader(io.ErrUnexpectedEOF))))
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	require.Contains(t, w.Body.String(), "the bundle did not arrive whole")
+	require.Empty(t, staged(t, f.bundles))
+	require.NotContains(t, f.logs.String(), "genome bundle")
 }
 
 // What a door cannot do for a reason of this host's own is in its log, with the

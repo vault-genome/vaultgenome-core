@@ -74,8 +74,8 @@ type HTTPAPIServer struct {
 	listener net.Listener
 	server   *http.Server
 	metrics  *httpMetrics
-	// faults is what the log was told of what this host cannot read and a job
-	// names, by the code of the refusal.
+	// faults is what the log was told of what this host cannot read — what a
+	// job names, or the record of one —, by the code of the refusal.
 	faults trouble.Kinds
 }
 
@@ -239,12 +239,19 @@ func (s *HTTPAPIServer) handleJobByID(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		// A job a previous process finished answers from the store's
 		// kept view (ADR 0026).
-		if raw, kept := s.queue.GetRaw(id); kept {
+		switch raw, kept, err := s.queue.GetRaw(id); {
+		case err != nil:
+			const code = "job_unreadable"
+			if s.faults.New(code, err.Error(), s.clock.Now()) {
+				s.log.Error("sagvd job store could not read a view", "job_id", logSafe(id), "err", err)
+			}
+			writeError(w, http.StatusInternalServerError, "operational", code, "the job could not be read")
+		case kept:
 			writeRawJSON(w, http.StatusOK, raw)
-			return
+		default:
+			writeError(w, http.StatusNotFound, "structural", "job_not_found",
+				"no job with id "+id)
 		}
-		writeError(w, http.StatusNotFound, "structural", "job_not_found",
-			"no job with id "+id)
 		return
 	}
 	writeJSON(w, http.StatusOK, view)

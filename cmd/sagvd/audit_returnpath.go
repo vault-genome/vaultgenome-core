@@ -21,6 +21,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/trouble"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
@@ -112,8 +113,11 @@ type returnPathAudit struct {
 	logger     *slog.Logger
 
 	// mu guards log: the live segment's store, which a rotation replaces.
-	mu  sync.Mutex
-	log *store.BBoltStore
+	// unclosed is what the daemon's log was told of a segment that is due and
+	// cannot be closed; under mu too.
+	mu       sync.Mutex
+	log      *store.BBoltStore
+	unclosed trouble.Said
 
 	// stop is the newest of the operator's stop lists that the log names,
 	// as stopKeeper keeps it. Read and written under the chain's lock only
@@ -447,14 +451,19 @@ func (a *returnPathAudit) rotateIfDue() {
 		a.firstAt = evt.OccurredAt
 		return evt, a.keys, nil
 	})
+	if errors.Is(err, chain.ErrUnrecorded) || errors.Is(err, store.ErrStoreClosed) {
+		return // another writer's look came upon it, and has said so
+	}
 	if err != nil {
-		a.logger.Error("sagvd audit segment rotation failed; the log refuses every append until the daemon is started again",
-			"segment", closed.Path, "err", err)
+		a.notClosed(rotated, closed.Path, err)
 		return
 	}
 	if !rotated {
 		return
 	}
+	a.mu.Lock()
+	a.unclosed.Over()
+	a.mu.Unlock()
 	if a.events != nil {
 		a.events.Inc(metrics.Label{Name: "kind", Value: string(audit_event.KindAuditSegmentClosed)})
 	}
@@ -465,6 +474,29 @@ func (a *returnPathAudit) rotateIfDue() {
 	a.logger.Info("sagvd audit segment closed",
 		"segment", closed.Path, "first_index", closed.FirstIndex, "last_index", closed.LastIndex,
 		"tip", closed.TipHex, "sha256", closed.SHA256Hex, "bytes", closed.Bytes)
+}
+
+// notClosed tells the daemon's log that a segment which was due was not
+// closed. Where its file could not be moved, the log goes on in it, and the
+// next append tries again: that is said once for as long as it stands, by what
+// the system answered, for the archive that the segment was to become is named
+// after its last event, and so is another at each try. Once its file has been
+// moved, nothing takes an event any more before the daemon is started again.
+func (a *returnPathAudit) notClosed(moved bool, segment string, err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if moved || a.log.Closed() {
+		a.logger.Error("sagvd audit segment rotation failed; the log refuses every append until the daemon is started again",
+			"segment", segment, "err", err)
+		return
+	}
+	why := err
+	for next := err; next != nil; next = errors.Unwrap(next) {
+		why = next
+	}
+	if a.unclosed.New(why.Error(), a.clock.Now()) {
+		a.logger.Error("sagvd audit segment was not closed: the log goes on in it, and closes it as soon as it can", "err", err)
+	}
 }
 
 // Close releases the log. Safe on a nil receiver.

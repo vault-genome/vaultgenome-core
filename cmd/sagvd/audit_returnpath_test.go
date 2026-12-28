@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/vault-genome/vaultgenome-core/internal/audit/store"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/observability/metrics"
@@ -171,6 +173,24 @@ func TestReturnPathAudit_ADiskThatTakesNothingStopsTheDecision(t *testing.T) {
 	require.Equal(t, 1, a.Len())
 	require.EqualValues(t, 3, a.StopOnRecord().Serial)
 	require.ErrorIs(t, a.stopBefore(nil), store.ErrStoreClosed, "nor is a list looked for in a log that does not read")
+}
+
+// A disk that is full takes no record. Once it has room the log goes on, whole,
+// and nothing has to be started again for that.
+func TestReturnPathAudit_GoesOnOnceTheDiskHasRoom(t *testing.T) {
+	a, cfg := newTestAudit(t)
+	refuse(t, a, 1)
+	t.Run("full", func(t *testing.T) {
+		noFileGrowsPast(t, 1)
+		require.Error(t, a.TrustRefused("tls", "10.0.0.9:4", tee.ProviderSimulated, errors.New("no certificate")))
+	})
+	require.Equal(t, 1, a.Len())
+	refuse(t, a, 1)
+	require.NoError(t, a.Close())
+	again, err := openReturnPathAudit(cfg, shared_time.NewSystemClock(), nil, nil) // it verifies what it opens
+	require.NoError(t, err)
+	defer func() { _ = again.Close() }()
+	require.Equal(t, 2, again.Len())
 }
 
 func TestReturnPathAudit_RefusesAnEditedLogAndNeedsItsKey(t *testing.T) {

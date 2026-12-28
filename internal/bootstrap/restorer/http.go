@@ -198,6 +198,9 @@ func (r *Restorer) receiveBundle(w http.ResponseWriter, req *http.Request) {
 	case errors.Is(err, os.ErrDeadlineExceeded):
 		writeError(w, http.StatusRequestTimeout, fmt.Sprintf("the bundle did not come within %s", r.cfg.BodyReadTimeout))
 		return
+	case errors.Is(err, bundle.ErrStoreCut):
+		writeError(w, http.StatusBadRequest, "the bundle did not arrive whole")
+		return
 	case errors.Is(err, bundle.ErrStoreTooLarge):
 		writeError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("the bundle exceeds the %d bytes this destination takes", max))
 		return

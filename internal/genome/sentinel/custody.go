@@ -15,6 +15,7 @@ import (
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
@@ -691,7 +692,7 @@ func (s *Sentinel) take(i int, m CustodianConfig, raw []byte, err error) {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if err != nil {
-		if reason := err.Error(); reason != st.words[i].refused {
+		if reason := shared_errors.Unported(err.Error()); reason != st.words[i].refused {
 			st.words[i].refused = reason
 			s.log.Warn("a custodian's word was not taken", slog.Int("custodian", i+1), slog.String("err", reason))
 		}
@@ -798,7 +799,7 @@ func (s *Sentinel) learn(ctx context.Context) {
 		}
 		if err != nil {
 			st.mu.Lock()
-			if reason := err.Error(); st.refused[u.custodian] != reason {
+			if reason := shared_errors.Unported(err.Error()); st.refused[u.custodian] != reason {
 				st.refused[u.custodian] = reason
 				s.log.Warn("a custodian's lineage was not taken", slog.String("custodian", u.custodian), slog.String("err", reason))
 			}

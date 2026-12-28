@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/vault-genome/vaultgenome-core/internal/observability/metrics"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/intake"
@@ -276,6 +278,36 @@ func TestHTTPAPI_GetJobByID_NotFound(t *testing.T) {
 	if env.Error.Code != "job_not_found" {
 		t.Fatalf("code = %s", env.Error.Code)
 	}
+}
+
+// A job whose record this host cannot read may be there all the same: whoever
+// asks is not told that there is none, and the log has why, at the pace at which
+// anybody may ask.
+func TestHTTPAPI_AJobThatCannotBeRead(t *testing.T) {
+	fx, logs := newTestFixture(t, ""), &syncBuffer{}
+	fx.server.log = slog.New(slog.NewTextHandler(logs, nil))
+	store := openTestStore(t)
+	fx.queue.AttachStore(store, 3, nil)
+	asks := func() (int, errorEnvelope) {
+		resp, err := fx.client.Get(fx.base + "/v1/jobs/" + strings.Repeat("a", 32))
+		require.NoError(t, err)
+		defer func() { _ = resp.Body.Close() }()
+		return resp.StatusCode, decodeErrorEnvelope(t, resp.Body)
+	}
+	status, env := asks()
+	require.Equal(t, http.StatusNotFound, status)
+	require.Equal(t, "job_not_found", env.Error.Code)
+	require.Empty(t, logs.String())
+	require.NoError(t, store.Close())
+	for range 5 {
+		status, env = asks()
+		require.Equal(t, http.StatusInternalServerError, status)
+		require.Equal(t, "operational", env.Error.Category)
+		require.Equal(t, "job_unreadable", env.Error.Code)
+		require.Equal(t, "the job could not be read", env.Error.Message)
+	}
+	require.Equal(t, 3, strings.Count(logs.String(), `level=ERROR msg="sagvd job store could not read a view" job_id=`+strings.Repeat("a", 32)+` err=`))
+	require.Contains(t, logs.String(), "jobstore: read view: database not open")
 }
 
 // --- tests: validation ----------------------------------------------------

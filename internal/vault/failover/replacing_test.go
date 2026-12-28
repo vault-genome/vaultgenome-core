@@ -62,6 +62,17 @@ type replacer struct {
 	unlearned error
 }
 
+// learns has a machine learn what it lacks of how its set came to be, with nothing
+// left for later.
+func learns(t *testing.T, rs *Replacements, carrier Carrier) {
+	t.Helper()
+	later, err := rs.Learn(context.Background(), carrier, nil)
+	must(t, err)
+	if later != nil {
+		t.Fatalf("left for later: %v", later)
+	}
+}
+
 // machine is what the machine holds by, as its host has it: its keeper and
 // those beside it, as one (Keepers) — none for a machine of the reserve
 // that no re-dealing has asked in yet.
@@ -366,7 +377,8 @@ func (x *replacingRig) round(m *replacer, r statement.Redealing) replace.Turned 
 	// What it is given for the lineage may not hold yet — the custodian it
 	// asks has not the word of a second member that the set stands —: it
 	// asks again at its next round.
-	m.unlearned = m.rs.Learn(context.Background(), asking{Carrier: carrier, t: x.t, me: m.named}, nil)
+	m.unlearned, err = m.rs.Learn(context.Background(), asking{Carrier: carrier, t: x.t, me: m.named}, nil)
+	must(x.t, err)
 	turned, err := m.rs.Round(context.Background(), r, asking{Carrier: carrier, t: x.t, me: m.named}, held, nil)
 	if errors.Is(err, ErrNotShown) {
 		return replace.Turned{}
