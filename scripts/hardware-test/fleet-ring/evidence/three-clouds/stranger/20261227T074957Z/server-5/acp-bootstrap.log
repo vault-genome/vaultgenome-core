@@ -1,0 +1,550 @@
+{"time":"2026-12-27T08:07:58.955645752Z","level":"INFO","msg":"this fleet server takes the move of a turn","turn":0,"primary":1,"restores":"/opt/fr/home/restored/turn-0"}
+{"time":"2026-12-27T08:07:58.96612495Z","level":"INFO","msg":"acp-bootstrap ready: a server of a fleet","version":"0.0.0-dev","commit":"d34174e7bb90","http_listen":"[::]:8443","tls":true,"tee_provider":"gcp-sev-snp","measurement_hex":"2c2d47126e0bc411d951728d272f3a7b8a4e65a080cb17309419529dad7321074b7481b6a27e303081673e21ad739cda","custody":"2 of 3 custodians, failover policy serial 1","fleet_server":5,"turn_taken":0,"its_primary":1,"chains_dir":"/opt/fr/home/chains","restore_dir":"/opt/fr/home/restored"}
+{"time":"2026-12-27T08:07:58.966958059Z","level":"INFO","msg":"this fleet server takes the move of the turn its view of the ring shows","looks_every":2000000000}
+{"time":"2026-12-27T08:07:59.098442479Z","level":"WARN","msg":"a fleet server gave this server no statement it takes","server":4,"reason":"failover: fleet server 4 gave no statement: operational[resource_exhausted]: kms.HTTPTransport: POST https://35.254.24.92:8443/v1/crosscloud/statement failed: dial tcp 35.254.24.92:8443: connect: connection refused"}
+{"time":"2026-12-27T08:08:22.807812857Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:37780: tls: client didn't provide a certificate"}
+{"time":"2026-12-27T08:08:22.938217465Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:37794: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:23.133489915Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:37804: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:23.162920453Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:37808: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:23.356580387Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:37812: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:23.466053838Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:37822: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:23.579348937Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:37832: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:23.691122686Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:37846: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:23.803202087Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:37854: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:23.911891368Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:37862: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:23.938953195Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:37872: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:24.134530107Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:37884: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:24.248819773Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:37894: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:24.357782118Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:37906: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:24.387874113Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:37920: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:24.496139794Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:37922: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:24.696159616Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:37934: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:24.844273682Z","level":"WARN","msg":"a fleet server gave this server no statement it takes","server":4,"reason":"failover: fleet server 4 gave no statement: operational[resource_exhausted]: kms.HTTPTransport: POST https://35.254.24.92:8443/v1/crosscloud/statement failed: tls: failed to verify certificate: x509: certificate is valid for 35.198.186.202, not 35.254.24.92"}
+{"time":"2026-12-27T08:08:24.955354402Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:37946: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:25.123328797Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:37962: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:25.600533825Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:37970: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:25.712279984Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:37976: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:25.740018031Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:37992: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:26.253769394Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:38006: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:26.563197377Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53624: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:26.773106438Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53634: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:26.96699565Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53646: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:27.080548167Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53662: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:27.107633946Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53668: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:27.302140173Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53684: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:27.420302479Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53696: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:27.62891103Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53712: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:27.661124757Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53724: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:27.85358398Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53730: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:27.997818356Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53742: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:28.109945837Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53756: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:28.365904864Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53772: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:28.691891484Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53786: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:28.803158324Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53794: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:29.046928912Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53798: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:29.427217447Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53804: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:29.631650278Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53820: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:29.874153637Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53830: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:30.235988872Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53838: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:30.542527707Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53840: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:30.871296326Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53854: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:30.893658085Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53868: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:31.135658651Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53872: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:31.324623294Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53886: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:31.662708594Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53894: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:32.155532489Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53896: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:32.353146872Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53900: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:32.472381739Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53910: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:32.987826764Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53912: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:33.101185785Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53918: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:33.423038776Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53924: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:33.617556018Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53932: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:33.646555175Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53938: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:33.84613942Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53952: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:34.529528525Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53960: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:34.682924431Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53970: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:34.92516004Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:53984: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:35.129554261Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:54000: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:35.320762793Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:54016: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:35.439805893Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:54032: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:35.965722724Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:54038: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:35.994300003Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:54052: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:36.107783542Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:54068: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:36.306800314Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48810: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:36.753994863Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48816: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:37.375947654Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48830: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:37.4797133Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48846: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:37.507390975Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48856: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:37.888293922Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48858: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:38.188413714Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48866: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:38.278871796Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48878: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:38.590421046Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48882: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:38.754760951Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48896: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:38.77934997Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48902: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:38.973857122Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48912: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:39.20803997Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48918: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:39.623991243Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48922: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:39.831174495Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48930: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:40.049166883Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48944: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:40.32869833Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48956: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:40.355589408Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48958: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:40.552176559Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48966: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:40.579592656Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48972: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:41.10323315Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48982: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:41.21759971Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48986: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:41.327286841Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:49000: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:41.355766225Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:49002: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:41.465525087Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:49018: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:41.660828959Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:49032: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:41.984755101Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:49036: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:42.28356641Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:49048: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:42.658590698Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:49056: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:42.684413186Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:49072: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:42.876437839Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:49076: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:42.904915886Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:49092: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:43.017397276Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:49098: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:43.127876227Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:49102: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:43.418431742Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:49106: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:43.7629512Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:49120: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:43.876248887Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:49128: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:43.950263222Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:49142: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:44.146065605Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:49144: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:44.576776695Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:49146: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:44.707210723Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:49152: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:44.826211133Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:49164: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:44.930029523Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:49174: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:45.18166511Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:49182: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:45.293618009Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:49188: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:45.489178691Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:49190: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:45.603764872Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:49202: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:45.688503214Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:49210: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:46.202545828Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:49226: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:46.360576864Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34528: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:46.560198045Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34530: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:47.033429292Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34544: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:47.06426514Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34554: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:47.27880936Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34558: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:47.447963795Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34574: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:47.795788202Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34576: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:47.825738071Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34588: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:48.018710713Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34602: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:48.466415251Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34608: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:48.650613196Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34624: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:48.856630858Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34626: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:49.087976506Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34640: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:49.284629907Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34644: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:49.731025327Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34646: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:49.751500796Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34658: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:49.95171156Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34674: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:50.354049072Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34676: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:50.718740556Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34688: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:51.102417703Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34698: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:51.385995629Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34710: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:51.617832916Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34714: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:52.02115533Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34724: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:52.216511704Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34736: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:52.336279692Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34738: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:52.818708694Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34752: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:52.881033111Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34760: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:53.537213363Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34762: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:53.648462531Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34770: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:54.225368898Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34778: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:54.247789227Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34784: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:54.446584481Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34794: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:54.470054188Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34800: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:54.666366751Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34812: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:54.694208389Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34826: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:54.89693132Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34834: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:54.915642789Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34840: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:55.112166489Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34850: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:55.515245004Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34856: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:55.880853229Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34872: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:55.996163881Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:34884: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:56.543843337Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:39806: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:56.742370493Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:39818: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:56.855288605Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:39832: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:57.057751862Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:39840: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:57.31455465Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:39852: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:57.430645933Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:39858: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:57.546006564Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:39864: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:57.599237349Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:39868: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:57.856922287Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:39870: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:57.97235003Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:39886: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:58.122492004Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:39900: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:58.440007553Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:39916: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:58.545717727Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:39918: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:58.752023336Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:39934: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:59.020806962Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:39940: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:59.405544153Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:39952: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:59.432156624Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:39956: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:59.735836984Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:39964: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:08:59.868148947Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:39966: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:00.072412633Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:39968: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:00.181184178Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:39982: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:00.286813045Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:39988: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:00.315440613Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40000: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:00.427741315Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40006: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:00.732111626Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40012: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:00.759296695Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40028: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:00.873327218Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40040: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:01.066958284Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40056: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:01.183570148Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40072: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:01.296063361Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40078: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:01.318338052Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40094: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:01.511679827Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40108: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:01.731279873Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40122: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:02.134995067Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40138: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:02.409295506Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40148: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:02.512296458Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40152: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:02.631749962Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40168: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:02.826553858Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40174: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:02.885047188Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40188: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:03.16500165Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40202: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:03.400739854Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40210: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:03.635191241Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40226: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:03.655655893Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40232: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:03.818376658Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40240: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:03.932034442Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40244: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:04.124436397Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40250: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:04.602758593Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40260: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:04.722830315Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40272: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:04.751167426Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40276: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:05.083749576Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40284: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:05.19743326Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40292: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:05.467306707Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40306: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:05.578867329Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40320: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:05.606875782Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40334: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:05.924183053Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40336: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:06.123180729Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40344: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:06.234827062Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40358: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:06.260278642Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47658: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:06.456060135Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47672: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:06.484798808Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47682: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:06.682622994Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47686: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:06.708311656Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47688: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:06.81855155Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47704: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:06.931964474Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47712: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:07.12531065Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47718: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:07.554490361Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47732: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:07.582529093Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47744: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:07.775179087Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47754: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:07.897782062Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47770: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:08.009829757Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47776: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:08.112034838Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47790: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:08.177480691Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47792: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:08.287394864Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47808: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:08.555332193Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47810: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:08.672907425Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47826: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:08.8460486Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47828: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:09.038201999Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47832: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:09.067257778Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47838: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:09.681347606Z","level":"WARN","msg":"a file of a copy was given by no server","file":"sentinel-cf75e8a6790b75fb-p1-t0/heartbeat.json: copies: fleet server 1 did not begin to answer within 20s","files":1}
+{"time":"2026-12-27T08:09:09.986791306Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47854: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:10.10956323Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47870: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:10.348615457Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47886: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:10.453347551Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47898: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:10.568539534Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47908: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:10.677392166Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47918: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:10.705463277Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47920: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:10.907832424Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47924: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:11.012053207Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47928: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:11.038776688Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47942: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:11.234977743Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47944: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:11.348697577Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47956: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:11.458791221Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47962: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:11.489116062Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47978: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:11.604175126Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:47992: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:11.711643567Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48002: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:11.863876322Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48014: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:12.060349742Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48020: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:12.799143911Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48024: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:12.821045182Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48028: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:13.015010208Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48042: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:13.04376402Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48050: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:13.156150253Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48062: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:13.269730217Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48064: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:13.48870666Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48072: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:13.600663354Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48080: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:13.717980279Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48084: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:13.828651404Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48086: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:13.852732803Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48088: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:14.0469572Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48090: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:14.087992661Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48102: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:14.444451581Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48116: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:14.927441136Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48132: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:15.249000077Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48140: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:15.315368308Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48154: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:15.430197982Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48168: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:15.641464759Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48182: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:15.875375836Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48188: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:15.907185777Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:48190: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:16.35991665Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33426: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:16.481583978Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33432: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:16.585846157Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33440: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:16.697772861Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33444: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:16.722142752Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33448: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:16.916271588Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33464: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:16.944921598Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33472: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:17.307063001Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33488: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:17.587054497Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33492: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:17.789786384Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33498: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:17.900038006Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33510: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:18.212172928Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33518: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:18.741867344Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33520: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:19.134162095Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33532: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:19.154754096Z","level":"INFO","msg":"crosscloud handshake answered","request_id":"xcc-req-3af14b1ccf5eabcc01eb64c0cd4f3d21","decision_id":"xcc-dec-fc5f1ecee8332c5ad41e14ef0bd901b9","recipient_key_sha256":"c76fe2cf16f9bffe9628c71aa783d15f0c43c31e478c4b06e5191eec555ef95a","recipient_key_suite":"hpke-x25519-v2"}
+{"time":"2026-12-27T08:09:19.257287298Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33536: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:19.286527209Z","level":"INFO","msg":"crosscloud token accepted","token_id":"xcc-dec-3ba2f874afaebf19781d409cf9024b0f","request_id":"xcc-req-3af14b1ccf5eabcc01eb64c0cd4f3d21","decision_id":"xcc-dec-fc5f1ecee8332c5ad41e14ef0bd901b9","registered_keys":0}
+{"time":"2026-12-27T08:09:19.363142072Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33544: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:19.470417214Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33560: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:19.502903786Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33568: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:19.527859727Z","level":"INFO","msg":"crosscloud handshake answered","request_id":"xcc-req-8ad7288efc2f84e811dbcdcdabf8258c","decision_id":"xcc-dec-4939ba015833ff2e5232b8a03bbd168c","recipient_key_sha256":"0114351b9c1f585e636aec354261564cd1942a3cf2a4adba3ecba6b161e0861c","recipient_key_suite":"hpke-x25519-v2"}
+{"time":"2026-12-27T08:09:19.61222046Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33578: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:19.709750473Z","level":"INFO","msg":"crosscloud handshake answered","request_id":"xcc-req-656ba0115467de382df20e8fbf4f5218","decision_id":"xcc-dec-259aecd2e03e5e9634735e51ca7c873f","recipient_key_sha256":"0285214a252aa03b0b7983e44840c45749af74b8bcbfa661cf9ab765995bc0ff","recipient_key_suite":"hpke-x25519-v2"}
+{"time":"2026-12-27T08:09:19.723792142Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33580: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:19.833179426Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33596: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:19.944313249Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33606: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:19.95911152Z","level":"INFO","msg":"genome key assembled here from custodians' shares; restore queued","key_id":"genome-d7d2541b6b29-g0-fa5ce0963ca6","sharing":"63931b76ae77c9e05d88b173271ce79298645bbeccd100e39f8ef50d6f111357","releases":2,"refused":0}
+{"time":"2026-12-27T08:09:19.95914337Z","level":"INFO","msg":"crosscloud token accepted","token_id":"xcc-dec-d62fab9a7b12306114ef3a75597b2989","request_id":"xcc-req-8ad7288efc2f84e811dbcdcdabf8258c","decision_id":"xcc-dec-4939ba015833ff2e5232b8a03bbd168c","registered_keys":1}
+{"time":"2026-12-27T08:09:19.95929787Z","level":"INFO","msg":"genome restore started","key_id":"genome-d7d2541b6b29-g0-fa5ce0963ca6","bundle":"/opt/fr/home/chains/sentinel-cf75e8a6790b75fb-p1-t0/gen-000000.genome"}
+{"time":"2026-12-27T08:09:19.96217651Z","level":"INFO","msg":"crosscloud token accepted","token_id":"xcc-dec-39ac4526b35a5f7ddcb8ad792e21e40d","request_id":"xcc-req-656ba0115467de382df20e8fbf4f5218","decision_id":"xcc-dec-259aecd2e03e5e9634735e51ca7c873f","registered_keys":0}
+{"time":"2026-12-27T08:09:20.007898722Z","level":"INFO","msg":"genome gate started","key_id":"genome-d7d2541b6b29-g0-fa5ce0963ca6"}
+{"time":"2026-12-27T08:09:20.056585103Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33612: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:20.092265724Z","level":"WARN","msg":"a fleet server gave this server no statement it takes","server":1,"reason":"failover: fleet server 1 gave no statement: operational[resource_exhausted]: kms.HTTPTransport: POST https://35.204.232.177:8443/v1/crosscloud/statement failed: context deadline exceeded"}
+{"time":"2026-12-27T08:09:20.250783419Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33620: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:20.374219393Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33626: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:20.394412773Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33642: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:20.590421269Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33654: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:20.903508979Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33664: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:20.94201364Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33666: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:21.127417796Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33682: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:21.572366099Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33684: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:21.685352883Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33696: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:21.92816176Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33706: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:22.031543893Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33716: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:22.068735284Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33732: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:22.202726128Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33744: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:22.400205375Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33760: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:22.427764085Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33774: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:22.544718679Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33776: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:22.655336972Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33784: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:22.766268515Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33796: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:22.973177302Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33806: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:23.116425966Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33818: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:23.471970837Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33822: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:23.833415978Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33834: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:24.010154353Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33840: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:24.55106978Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33844: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:24.671126354Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33852: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:24.779183817Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33862: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:24.805421028Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33872: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:24.999457034Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33888: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:25.027917415Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33904: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:25.138146808Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33918: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:25.251255111Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33932: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:25.445337967Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33946: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:25.478533148Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33950: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:25.587847412Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33958: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:25.781830707Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33968: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:25.900308121Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33980: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:25.921203562Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33984: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:26.122433258Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33988: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:26.226229841Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33998: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:26.343267035Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33442: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:26.463281538Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33450: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:26.490334019Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33462: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:27.222221411Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33470: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:27.348043115Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33474: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:27.368020876Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33486: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:27.562614292Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33496: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:27.589974553Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33506: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:27.786363119Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33522: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:27.8132565Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33538: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:27.964271614Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33546: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:28.072828088Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33552: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:28.368969977Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33566: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:28.665796445Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33570: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:28.909714783Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33582: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:29.081372188Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33588: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:29.274558324Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33604: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:29.326181856Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33616: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:29.446903159Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33632: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:29.643651845Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33636: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:29.841399481Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33646: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:30.034132287Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33662: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:30.144822711Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33674: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:30.250818204Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33690: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:30.276470884Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33694: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:30.396291228Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33708: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:30.586599854Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33724: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:30.708482808Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33730: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:30.734458978Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33746: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:30.78700095Z","level":"INFO","msg":"genome gated","key_id":"genome-d7d2541b6b29-g0-fa5ce0963ca6","level":"EXACT","door":"pinned replay","fixtures":16,"max_abs_err":0,"backend_seconds":10.778184758}
+{"time":"2026-12-27T08:09:30.806690601Z","level":"INFO","msg":"genome key erased after restore","key_id":"genome-d7d2541b6b29-g0-fa5ce0963ca6"}
+{"time":"2026-12-27T08:09:30.806712591Z","level":"INFO","msg":"genome restored","key_id":"genome-d7d2541b6b29-g0-fa5ce0963ca6","target":"/opt/fr/home/restored/turn-0/genome-d7d2541b6b29-g0-fa5ce0963ca6","files":8,"bytes":6591870,"payload_sha256":"sha256:d7d2541b6b2923afbba961ad40a395dcdec74845d83c036fb35266371731c0e5","tree_sha256":"90be51e9dd0a596f0c782c59edfbd65a1392a06caf282bc5ea9cf9efe80cec3f","bundle_sha256":"50eb3f12a3f9048263be1010998792d0f293c1e127a0eed6a6de423e7591e50a","restore_seconds":0.048605602}
+{"time":"2026-12-27T08:09:30.938107285Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33750: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:30.990718546Z","level":"INFO","msg":"the genome restored is the model","turn":0,"generation":0,"model":"/opt/fr/home/model"}
+{"time":"2026-12-27T08:09:31.001922486Z","level":"INFO","msg":"the ring's hand runs the turn","turn":1,"outbox":"/opt/fr/home/chains/sentinel-d5ae2e99e7072ea6-p1-t1","goes_on_from_a_restore":true}
+{"time":"2026-12-27T08:09:31.002153286Z","level":"INFO","msg":"sentinel started","sentinel":"sentinel-d5ae2e99e7072ea6","outbox":"/opt/fr/home/chains/sentinel-d5ae2e99e7072ea6-p1-t1","wires":1,"arming":"a25a31f35c90bd4b5296f1ce27dce7a851973f140c3ff575763f91f28851e5e4"}
+{"time":"2026-12-27T08:09:31.042651308Z","level":"WARN","msg":"the operator's stop list taken","sentinel":"sentinel-d5ae2e99e7072ea6","custodian":1,"serial":1,"stop_all":false}
+{"time":"2026-12-27T08:09:31.042811468Z","level":"WARN","msg":"a custodian's word was not taken","sentinel":"sentinel-d5ae2e99e7072ea6","custodian":1,"err":"sentinel: the word is of turn 0; this sentinel is the primary's of turn 1"}
+{"time":"2026-12-27T08:09:31.058948439Z","level":"WARN","msg":"a custodian's word was not taken","sentinel":"sentinel-d5ae2e99e7072ea6","custodian":3,"err":"sentinel: the word is of turn 0; this sentinel is the primary's of turn 1"}
+{"time":"2026-12-27T08:09:31.314139176Z","level":"WARN","msg":"a custodian's word was not taken","sentinel":"sentinel-d5ae2e99e7072ea6","custodian":2,"err":"sentinel: the word is of turn 0; this sentinel is the primary's of turn 1"}
+{"time":"2026-12-27T08:09:31.350449797Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33758: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:31.583434774Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33762: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:31.657327216Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33778: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:31.906938655Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33780: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:32.138449191Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33794: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:32.706626189Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33808: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:32.889040836Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33820: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:32.917595615Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33836: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:33.020827438Z","level":"INFO","msg":"a custodian's word taken","sentinel":"sentinel-d5ae2e99e7072ea6","custodian":1,"seq":18,"next_key":"26cb957d76595a97"}
+{"time":"2026-12-27T08:09:33.023635098Z","level":"INFO","msg":"a custodian's word taken","sentinel":"sentinel-d5ae2e99e7072ea6","custodian":3,"seq":20,"next_key":"d55ab413c5b224b5"}
+{"time":"2026-12-27T08:09:33.027211319Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33838: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:33.113508781Z","level":"INFO","msg":"a custodian's word taken","sentinel":"sentinel-d5ae2e99e7072ea6","custodian":2,"seq":18,"next_key":"832bea207346ea68"}
+{"time":"2026-12-27T08:09:33.222297074Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33846: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:33.251176215Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33856: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:33.454172778Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33868: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:33.568827854Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33880: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:33.783619894Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33882: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:34.002352798Z","level":"INFO","msg":"the model starts: the sentinel holds the custodians' words","words_held":3,"words_needed":2}
+{"time":"2026-12-27T08:09:34.002538798Z","level":"INFO","msg":"the custodians hear the sentinel: it goes on under the lease","sentinel":"sentinel-d5ae2e99e7072ea6","lease":20000000000}
+{"time":"2026-12-27T08:09:34.012159478Z","level":"INFO","msg":"a process of the model starts","process":"train","pid":5413}
+{"time":"2026-12-27T08:09:34.184063224Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33890: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:34.307257098Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33896: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:34.668173198Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33900: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:34.999537539Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33906: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:35.019369119Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-d5ae2e99e7072ea6","custodian":1,"seq":19,"next_key":"26cb957d76595a97"}
+{"time":"2026-12-27T08:09:35.022393499Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-d5ae2e99e7072ea6","custodian":3,"seq":21,"next_key":"d55ab413c5b224b5"}
+{"time":"2026-12-27T08:09:35.37663139Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33908: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:35.529274275Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33914: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:35.559847236Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33924: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:35.669323659Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33938: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:35.782135823Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33944: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:35.983403989Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33948: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:36.007655339Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33960: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:36.206274695Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:33974: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:36.318845629Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42006: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:36.432010542Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42022: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:36.458981233Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42024: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:36.658669829Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42028: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:36.768325242Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42030: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:36.931709438Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42032: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:36.959809128Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42036: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:37.071091682Z","level":"INFO","msg":"genome sealed","sentinel":"sentinel-d5ae2e99e7072ea6","generation":1,"key_id":"genome-d7d2541b6b29-g1-42a566489843","bundle_sha256":"1180adb93c66b6a415dc76bb9cfb3c27b2dce0e4f7ea86efc730cd28e915441c","bundle_bytes":6600585,"payload_sha256":"sha256:d7d2541b6b2923afbba961ad40a395dcdec74845d83c036fb35266371731c0e5"}
+{"time":"2026-12-27T08:09:37.113157503Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-d5ae2e99e7072ea6","custodian":2,"seq":19,"next_key":"832bea207346ea68"}
+{"time":"2026-12-27T08:09:37.640299949Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42042: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:37.861490156Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42044: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:38.045595141Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42056: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:38.181122096Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42060: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:38.202485946Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42064: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:38.31976497Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42066: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:38.429805853Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42070: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:38.631620219Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42080: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:38.754629703Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42096: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:38.782261684Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42100: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:38.896613847Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42104: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:38.99446042Z","level":"INFO","msg":"the ring is shown in a turn, with its primary","turn":1,"primary":5,"by":"this server's sentinel"}
+{"time":"2026-12-27T08:09:39.012113831Z","level":"WARN","msg":"a custodian's word was not taken","sentinel":"sentinel-d5ae2e99e7072ea6","custodian":1,"err":"sentinel: https://34.6.69.53:8444/v1/custody/word answered HTTP 404"}
+{"time":"2026-12-27T08:09:39.013049301Z","level":"WARN","msg":"a custodian's word was not taken","sentinel":"sentinel-d5ae2e99e7072ea6","custodian":3,"err":"sentinel: https://20.13.8.27:8444/v1/custody/word answered HTTP 404"}
+{"time":"2026-12-27T08:09:39.088666803Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42110: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:39.113455944Z","level":"INFO","msg":"a custodian's word taken","sentinel":"sentinel-d5ae2e99e7072ea6","custodian":2,"seq":21,"next_key":"145cd458c9ebc9c1"}
+{"time":"2026-12-27T08:09:39.30001241Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42120: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:39.64352157Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42132: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:39.664939991Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42138: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:40.090266504Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42142: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:40.206773087Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42156: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:40.322055901Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42160: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:40.352675402Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42168: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:40.458459265Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42174: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:40.574061549Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42176: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:40.969517501Z","level":"INFO","msg":"this fleet server takes the move of a turn","turn":1,"primary":5,"restores":"/opt/fr/home/restored/turn-1"}
+{"time":"2026-12-27T08:09:41.027214072Z","level":"INFO","msg":"a custodian's word taken","sentinel":"sentinel-d5ae2e99e7072ea6","custodian":3,"seq":24,"next_key":"2190ec658b6c1a3a"}
+{"time":"2026-12-27T08:09:41.035704012Z","level":"INFO","msg":"a custodian's word taken","sentinel":"sentinel-d5ae2e99e7072ea6","custodian":1,"seq":22,"next_key":"04dd2e1c76c92634"}
+{"time":"2026-12-27T08:09:41.098216025Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42184: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:41.114475895Z","level":"INFO","msg":"a custodian's word taken","sentinel":"sentinel-d5ae2e99e7072ea6","custodian":2,"seq":22,"next_key":"bc4538391193c944"}
+{"time":"2026-12-27T08:09:41.201913528Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42196: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:41.317616261Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42206: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:41.346479022Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42218: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:41.544810578Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42226: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:41.651861622Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42242: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:41.843166367Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42248: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:41.998779922Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42252: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:42.112675205Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42254: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:42.985565082Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42262: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:43.097915255Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42274: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:43.119895896Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-d5ae2e99e7072ea6","custodian":2,"seq":23,"next_key":"bc4538391193c944"}
+{"time":"2026-12-27T08:09:43.125316366Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42284: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:43.467163507Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42294: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:43.669383133Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42302: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:43.771848386Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42308: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:43.885118379Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42312: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:43.90929141Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42324: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:44.021001203Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42336: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:44.22421783Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42344: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:44.436323456Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42352: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:44.459432757Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42364: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:44.656384863Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42378: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:44.764697546Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42392: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:44.910344881Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42404: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:45.033247625Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-d5ae2e99e7072ea6","custodian":1,"seq":23,"next_key":"04dd2e1c76c92634"}
+{"time":"2026-12-27T08:09:45.044270715Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-d5ae2e99e7072ea6","custodian":3,"seq":25,"next_key":"2190ec658b6c1a3a"}
+{"time":"2026-12-27T08:09:45.122232757Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-d5ae2e99e7072ea6","custodian":2,"seq":24,"next_key":"bc4538391193c944"}
+{"time":"2026-12-27T08:09:45.723316586Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42408: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:45.971693173Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42418: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:46.091246147Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42422: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:46.21024429Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:42436: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:46.230860591Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40944: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:46.345280254Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40948: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:46.661793134Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40950: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:46.991885244Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40956: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:47.030205775Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-d5ae2e99e7072ea6","custodian":1,"seq":24,"next_key":"04dd2e1c76c92634"}
+{"time":"2026-12-27T08:09:47.416295227Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40972: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:47.5218518Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40974: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:48.254265673Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40988: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:48.50145006Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:40990: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:48.707237257Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:41006: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:48.723208947Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:41018: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:48.924375963Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:41020: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:49.031135776Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-d5ae2e99e7072ea6","custodian":3,"seq":26,"next_key":"2190ec658b6c1a3a"}
+{"time":"2026-12-27T08:09:49.031583256Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:41030: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:49.126960339Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-d5ae2e99e7072ea6","custodian":2,"seq":25,"next_key":"bc4538391193c944"}
+{"time":"2026-12-27T08:09:49.14559688Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:41036: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:49.254185263Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:41038: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:49.366324426Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:41054: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:49.47690534Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:41066: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:49.520939621Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:41068: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:49.892050222Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:41072: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:50.371381447Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:41086: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:50.47511435Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:41088: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:50.78473412Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:41096: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:50.994024466Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:41110: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:51.026256357Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-d5ae2e99e7072ea6","custodian":3,"seq":27,"next_key":"2190ec658b6c1a3a"}
+{"time":"2026-12-27T08:09:51.032899917Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-d5ae2e99e7072ea6","custodian":1,"seq":25,"next_key":"04dd2e1c76c92634"}
+{"time":"2026-12-27T08:09:51.12418649Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-d5ae2e99e7072ea6","custodian":2,"seq":26,"next_key":"bc4538391193c944"}
+{"time":"2026-12-27T08:09:51.199296022Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:41122: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:51.595612165Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:41138: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:51.816499131Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:41148: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:51.920446664Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:41154: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:52.052286788Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:41168: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:52.367357658Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:41184: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:52.394816379Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:41192: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:53.012403268Z","level":"WARN","msg":"a custodian's word was not taken","sentinel":"sentinel-d5ae2e99e7072ea6","custodian":3,"err":"sentinel: ask https://20.13.8.27:8444/v1/custody/word: Get \"https://20.13.8.27:8444/v1/custody/word\": dial tcp 20.13.8.27:8444: connect: connection refused"}
+{"time":"2026-12-27T08:09:53.013130788Z","level":"WARN","msg":"a custodian's word was not taken","sentinel":"sentinel-d5ae2e99e7072ea6","custodian":1,"err":"sentinel: ask https://34.6.69.53:8444/v1/custody/word: Get \"https://34.6.69.53:8444/v1/custody/word\": dial tcp 34.6.69.53:8444: connect: connection refused"}
+{"time":"2026-12-27T08:09:53.09924258Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:41208: EOF"}
+{"time":"2026-12-27T08:09:53.1075116Z","level":"WARN","msg":"a custodian's word was not taken","sentinel":"sentinel-d5ae2e99e7072ea6","custodian":2,"err":"sentinel: ask https://3.16.37.47:8444/v1/custody/word: Get \"https://3.16.37.47:8444/v1/custody/word\": dial tcp 3.16.37.47:8444: connect: connection refused"}
+{"time":"2026-12-27T08:09:53.282130156Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:41212: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:53.651687727Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:41224: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:54.035464219Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:41232: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:55.550186175Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:41242: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:56.114977752Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:41248: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:56.474835173Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:52056: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:57.821375334Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:52058: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:58.593654638Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:52068: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:09:58.912868417Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:52078: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:10:00.090216803Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:52092: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:10:01.068835799Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:52096: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:10:01.351999475Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:52106: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:10:02.364647208Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:52108: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:10:03.523601178Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:52112: remote error: tls: bad certificate"}
+{"time":"2026-12-27T08:10:03.793518255Z","level":"WARN","msg":"http: TLS handshake error from 35.254.24.92:52114: remote error: tls: bad certificate"}

@@ -1,0 +1,13 @@
+{
+  "schema": "vault-genome/sentinel-arming/v1",
+  "sentinel": "sentinel-e4606815db2a01ce",
+  "armed_at": "2026-12-27T06:22:37.097041664Z",
+  "wires": [
+    {
+      "wire": "path",
+      "target": "/opt/fr/home/canary",
+      "baseline": "532bfdc904953ad0865d40baa9a4109bf3727a90bf1d39749b9f7b0110651425"
+    }
+  ],
+  "signature": "jErfu6P+KN3ywPg5S8V2VVPp922PcO7v4IkSoSopnMaZYBdX+M8UnYczWhXR0VovUnqGiQlWVIwV0RU30pZIAw=="
+}

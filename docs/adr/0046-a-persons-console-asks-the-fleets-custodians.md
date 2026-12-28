@@ -1,6 +1,6 @@
 # ADR 0046 — A person's console asks the fleet's custodians, and puts the fleet together on their computer
 
-- **Status:** Proposed (2026-12-24)
+- **Status:** Accepted (2026-12-27) — implemented; the operator of the fleet in three clouds sat at this console, and what it showed was held to the machines' own logs ([C64](../../VERIFIABLE-CLAIMS.md#c64))
 - **Date:** 2026-12-24
 - **Deciders:** Serhii Nikolaichuk, Rodion Sorokin
 - **Extends:** ADR 0010 (the operator's stop list), ADR 0039 (the console), ADR 0042 (custodians), ADR 0044 (a fleet and a rule), ADR 0045 (the stop halts the ring)

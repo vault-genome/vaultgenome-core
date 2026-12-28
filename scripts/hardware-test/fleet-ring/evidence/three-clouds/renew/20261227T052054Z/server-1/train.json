@@ -1,0 +1,47 @@
+{
+  "schema": "vault-genome/lora-genome/v1",
+  "created_at": "2026-12-27T05:44:22Z",
+  "base_digest": "sha256:7504966bf45dd2c2a9bbe6f876c82bbad88e8178acd765eff770b1a6f2efe927",
+  "adapter_parameters": 540672,
+  "adapter_sha256": "sha256:4e507e4ae164e34d42060b9370106fdad92e489196a33695bd4ac388824ce027",
+  "device": "cpu",
+  "dtype": "float32",
+  "step": 160,
+  "continued_from": [
+    80
+  ],
+  "loss_first": 5.32511043548584,
+  "loss_last": 0.0008956161909736693,
+  "train_seconds": 71.353,
+  "fixtures": 16,
+  "integer_door": {
+    "fixtures": 16,
+    "top1_same": 16,
+    "max_abs_err": 2.1358776092529297,
+    "max_rel_err": 0.2276680074350038
+  }
+}
+{
+  "schema": "vault-genome/lora-genome/v1",
+  "created_at": "2026-12-27T05:48:37Z",
+  "base_digest": "sha256:7504966bf45dd2c2a9bbe6f876c82bbad88e8178acd765eff770b1a6f2efe927",
+  "adapter_parameters": 540672,
+  "adapter_sha256": "sha256:0041a292bac3ed92eda9a6a6ff600d7ab52ee9c3537eda5f696961c1e98b44bd",
+  "device": "cpu",
+  "dtype": "float32",
+  "step": 240,
+  "continued_from": [
+    80,
+    160
+  ],
+  "loss_first": 5.32511043548584,
+  "loss_last": 0.0005603902391158044,
+  "train_seconds": 109.214,
+  "fixtures": 16,
+  "integer_door": {
+    "fixtures": 16,
+    "top1_same": 16,
+    "max_abs_err": 1.7513370513916016,
+    "max_rel_err": 0.16212044013608987
+  }
+}

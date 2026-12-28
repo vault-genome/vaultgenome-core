@@ -1,0 +1,1 @@
+failover policy serial 2 written to policy-2.json: a fleet of 5 servers, the ring going on in turn 0 on server 1 (server 1), its keys with 3 custodians of whom any 2 release one (a reserve of 0), until 2027-01-26T05:39:42Z

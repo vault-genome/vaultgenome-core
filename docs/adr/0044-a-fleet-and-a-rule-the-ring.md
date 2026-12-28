@@ -1,6 +1,6 @@
 # ADR 0044 — A fleet and a rule: the operator signs a list of servers and how to choose among them, the custodians choose, and the genome moves turn after turn with no new signature
 
-- **Status:** Proposed (2026-12-12)
+- **Status:** Accepted (2026-12-27) — implemented as "Implementation" lists it; three moves in a row and the operator's next policy ran on machines in three clouds ([C64](../../VERIFIABLE-CLAIMS.md#c64))
 - **Date:** 2026-12-12
 - **Deciders:** Serhii Nikolaichuk, Rodion Sorokin
 - **Extends:** ADR 0012 (the sentinel and the failover policy), ADR 0017 (the chip's word over every record), ADR 0039 (the console), ADR 0041 (a standby goes on by itself), ADR 0042 (the authority is a set of custodians), ADR 0043 (the sentinel's arming)

@@ -1,0 +1,8 @@
+{
+  "tee": "aws-sev-snp",
+  "measurement_hex": "c7b48b97c5fa830743ac09d1076097c1790d7818daedfd7f915e6c50b42f958a881539b22a5cdfbea2b301ef7259e91a",
+  "sentinel": "sentinel-e02d79d9aa891565",
+  "sentinel_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAVdaOn/h9uEtMnfz0ZjfqXKwa6hyILRSo8w7CTBwYazk=\n-----END PUBLIC KEY-----\n",
+  "sentinel_signature_suite": "ed25519",
+  "csp_id": "CN=cc-us-east-2.amazonaws.com"
+}

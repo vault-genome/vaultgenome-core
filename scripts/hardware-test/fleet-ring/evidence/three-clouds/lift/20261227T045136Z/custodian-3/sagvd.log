@@ -1,0 +1,22 @@
+{"time":"2026-12-27T05:15:58.443986924Z","level":"INFO","msg":"failover escrow key","escrow_key":"fc831ba1b174dbb2","storage":"sealed:azure-sev-snp"}
+{"time":"2026-12-27T05:15:58.489520551Z","level":"INFO","msg":"sagvd console listener","address":"[::]:8445","people":0}
+{"time":"2026-12-27T05:15:58.510484577Z","level":"WARN","msg":"a custodian gave this custodian no board it takes","custodian":1,"reason":"failover: custodian 1 gave no board: failover: ask https://34.6.69.53:8444/v1/custody/board: Post \"https://34.6.69.53:8444/v1/custody/board\": dial tcp 34.6.69.53:8444: connect: connection refused"}
+{"time":"2026-12-27T05:15:58.609454392Z","level":"INFO","msg":"the custodian of the ring answers for its word and gives its board","address":"[::]:8444","word":"/v1/custody/word","board":"/v1/custody/board"}
+{"time":"2026-12-27T05:15:58.630093612Z","level":"INFO","msg":"this authority has kept no heartbeat of the sentinel yet","watching":"the primary","place":"/opt/fr/home/xcc-audit.db.last-word/sentinel-ebaf5e942560b473"}
+{"time":"2026-12-27T05:15:58.645930535Z","level":"INFO","msg":"failover watch","state":"watching"}
+{"time":"2026-12-27T05:15:58.831222507Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":3,"seq":1,"held":0,"faults":0,"next_key":"369ed40e7ceac3dc"}
+{"time":"2026-12-27T05:15:58.940664435Z","level":"WARN","msg":"a custodian did not answer; it is held lost when it has not answered for longer than the policy says","policy_serial":1,"custodian":3,"of":1,"lost_after":"5m0s","reason":"hearing: ask https://34.6.69.53:8444/v1/custody/question: Post \"https://34.6.69.53:8444/v1/custody/question\": dial tcp 34.6.69.53:8444: connect: connection refused"}
+{"time":"2026-12-27T05:15:58.940707736Z","level":"INFO","msg":"this custodian hears a custodian","policy_serial":1,"custodian":3,"of":2}
+{"time":"2026-12-27T05:15:59.710251603Z","level":"INFO","msg":"sagvd console: the stop list changed","person":"operator-1","serial":1,"stop_all":false}
+{"time":"2026-12-27T05:16:09.053452819Z","level":"INFO","msg":"this custodian holds its share","policy_serial":1,"custodian":3,"generation":0,"key_id":"genome-92ec0e945881-g0-e8c0b2850d64"}
+{"time":"2026-12-27T05:16:09.063365721Z","level":"INFO","msg":"no key is destroyed yet","policy_serial":1,"custodian":3,"reason":"servers in two places do not hold a generation whole: no server is counted; fleet server 1 is not counted: it is the primary of the turn; fleet server 2 is not counted: it holds no generation whole; fleet server 3 is not counted: it holds no generation whole; fleet server 4 is not counted: it holds no generation whole; fleet server 5 is not counted: it holds no generation whole"}
+{"time":"2026-12-27T05:16:09.235104817Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":3,"seq":7,"held":1,"faults":0,"next_key":"6e0c8ffcceabeacb"}
+{"time":"2026-12-27T05:16:18.540207157Z","level":"INFO","msg":"a custodian gives this custodian its board again","custodian":1}
+{"time":"2026-12-27T05:16:19.422393518Z","level":"INFO","msg":"this custodian destroyed a key","policy_serial":1,"custodian":3,"escrow_key":"fc831ba1b174dbb2","generations":[]}
+{"time":"2026-12-27T05:16:30.682828997Z","level":"INFO","msg":"sagvd console: the stop list changed","person":"operator-1","serial":2,"stop_all":true}
+{"time":"2026-12-27T05:16:31.485136674Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":3,"seq":15,"held":1,"faults":0,"next_key":"6e0c8ffcceabeacb"}
+{"time":"2026-12-27T05:16:32.799360791Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel is halted under the operator's stop list serial 2: it speaks on, and its silence is counted"}
+{"time":"2026-12-27T05:16:39.582825488Z","level":"INFO","msg":"sagvd console: the stop list changed","person":"operator-1","serial":3,"stop_all":false}
+{"time":"2026-12-27T05:16:39.747511811Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":3,"seq":19,"held":1,"faults":0,"next_key":"6e0c8ffcceabeacb"}
+{"time":"2026-12-27T05:16:40.839922218Z","level":"INFO","msg":"failover watch","state":"watching"}
+{"time":"2026-12-27T05:16:49.271109264Z","level":"INFO","msg":"this custodian hears a custodian","policy_serial":1,"custodian":3,"of":1}

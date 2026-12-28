@@ -223,3 +223,29 @@ machine is made: the configurations of a server and of a custodian, and the
 registry built from what machines of the three clouds printed of themselves,
 go through the programs that take them on a machine
 (`cmd/acp-bootstrap/kit_config_test.go`, `cmd/sagvd/kit_config_test.go`).
+
+## Records
+
+The runs of this kit in three clouds, from commits `d34174e7` and `ab6cb55e`, each in
+`evidence/three-clouds/<mode>/<stamp>/`:
+
+| Record | What it ran | Commit | From the programs built to the machines removed | Checks |
+|---|---|---|---:|---:|
+| `ring/20261227T055351Z` | the acceptance, the claim's (C64) | `d34174e7` | 65 min | 107 ok |
+| `stop/20261227T042025Z` | the stop before an alarm | `d34174e7` | 31 min | 64 ok |
+| `lift/20261227T045136Z` | the stop and its lift | `d34174e7` | 29 min | 66 ok |
+| `lift/20261228T162617Z` | the stop and its lift | `ab6cb55e` | 25 min | 66 ok |
+| `cut/20261227T065853Z` | the primary cut off from its custodians | `d34174e7` | 17 min | 8 ok, 10 FAIL |
+| `cut/20261227T071648Z` | the primary cut off from its custodians | `d34174e7` | 33 min | 57 ok |
+| `stranger/20261227T074957Z` | another chip, and another server at a server's address | `d34174e7` | 23 min | 58 ok |
+| `split/20261227T081326Z` | the shares of a move on two servers | `d34174e7` | 34 min | 57 ok |
+| `replace/20261227T084737Z` | a custodian lost and replaced | `d34174e7` | 32 min | 59 ok |
+| `stale/20261227T092000Z` | a server that is behind | `d34174e7` | 44 min | 59 ok |
+| `renew/20261227T052054Z` | the operator's next policy while the model works | `d34174e7` | 33 min | 69 ok |
+
+One of them did not pass. `cut/20261227T065853Z` ended before any server was
+started: one host of Azure's had firmware so old that its chip's report does not
+say which chip it is of, and the kit of that commit took the report for one it
+could not read. Such a host is given up now, and another is asked for
+(`887cec59`). `cut/20261227T071648Z` is the same mode at the same commit, run
+again.

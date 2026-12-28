@@ -4,9 +4,10 @@ One question, asked of real hardware: **if the machine running your model is
 taken, does the model survive — and can you prove the thing that came back is
 the same model?**
 
-This document is the answer we can defend. It is a narrative of nine drills
-that ran on live confidential machines — AMD SEV-SNP VMs on GCP, an Intel TDX
-Trust Domain and an Azure confidential GPU VM as standbys — with every number
+This document is the answer we can defend. It is a narrative of eleven
+drills that ran on live confidential machines — AMD SEV-SNP guests on Google
+Cloud, EC2 and Azure, an Intel TDX Trust Domain and an Azure confidential GPU VM
+as standbys — with every number
 copied from evidence committed to this repository. Nothing here is simulated
 except the adversary and, from the seventh on, the loss of power,
 and both only ever touched our own machines.
@@ -1008,6 +1009,151 @@ powered off before its record was taken (344), and the clouds' records of
 those machines were taken after one was lost (347). And CodeQL, on the PR,
 found a name from the network that reached the disk unchecked (349).
 
+## Drill XI — The ring: three losses in a row, and one signature
+
+*Run `20261227T055351Z` (`ring`, three clouds), from commit `d34174e7`. Five
+servers: on Compute Engine in europe-west4, us-central1 and europe-west3
+(n2d-standard-8, AMD EPYC 7B13), on EC2 in us-east-2 (m6a.2xlarge, AMD
+EPYC 7R13), on Azure in westeurope (Standard_DC8as_v5, AMD EPYC 9V74). Three
+custodians: on Compute Engine (n2d-standard-2, europe-west4), on EC2
+(m6a.large, us-east-2), on Azure (Standard_DC4as_v5, westeurope). The operator
+sat at the console, on a computer of their own. Evidence:
+[`scripts/hardware-test/fleet-ring/evidence/three-clouds/ring/20261227T055351Z/`](../scripts/hardware-test/fleet-ring/evidence/three-clouds/ring/20261227T055351Z/)*
+
+Every drill before this one ended with a signature: the policy named one
+standby, one serial moved the model once, and the next hop waited for a
+person. In a war, or in a week of outages, the person may be the one who is
+missing. Here the operator signs a list of five servers and a rule to choose
+by, once (ADR 0044), and the drill destroys the primary three times in a row.
+
+### 1. What is decided before the failure
+
+The operator's policy — v5, serial 1 — names each server by what its machine
+printed of itself: the measurement, the key of its sentinel, what the
+sentinel's tripwires were armed with, its chip — or on EC2, whose reports name
+none, its provider. It names three custodians, two of whom are enough, and the
+rule: a server is fit if it answers, if its copy of the model is not more than
+two minutes behind, if it has what the model needs and has not been
+compromised; among the fit the best by the size of its lag, how fast it
+answers, how much room it has, and its processor. The five servers hold each
+other's sealed generations; nobody but the custodians holds what opens them,
+and each of those a share.
+
+### 2. The first loss
+
+At 06:28:26Z server 1 was destroyed. Each custodian counted the silence by
+itself, chose by its own board, and released its share to server 5.
+
+| Phase (turn 0) | Measured |
+| - | - |
+| The primary destroyed → each custodian decided | 30.9 to 31.5 s |
+| → the key assembled on server 5 | 31.7 s |
+| → the genome restored, file by file, and gated **EXACT** | 42.4 s |
+| **→ the model at work on server 5** | **45.9 s** |
+| The model's work since its last seal, lost with the primary | 9 s |
+
+The server the boards would have put first was not chosen, and the decision of
+every custodian says why: its copy had been held back by the kit, and was
+4 min 18 s behind. That server was sound; it would have brought back an older
+model.
+
+### 3. The second loss, with nobody at a keyboard
+
+Server 5 had gone on under a key of its own that the policy named before any
+loss, and had sealed what it did. At 06:31:18Z it was destroyed too. Another
+program held the memory of the server that was next in the order; the rule
+asks for 4 GiB free, and it had 2.0 GiB. Every custodian left it out, and the
+model was at work on server 2 after **50.3 s**, EXACT.
+
+### 4. The third loss, and the stop in the middle of it
+
+At 06:38:58Z server 2 was destroyed. The custodians had decided and released
+their shares when the operator pressed **Stop everything**. Each custodian
+verified the list under the operator's key, closed its decision and wrote that
+on its log. Server 4 had the key by then; it finished restoring the genome
+under the stop, and did not start the model. Nothing moved for the 120 s
+watched, nor until the lift, at 06:41:42Z. After the lift each custodian
+decided anew once the life of the closed decision had run out — no share is
+released twice while a server may still hold the first —, and the model went
+on on server 4, 13 min 1 s after the lift.
+
+### 5. What the operator saw
+
+The console asked every custodian once a second and showed what enough of them
+said alike. What it showed was kept, and held afterwards to the machines' and
+the custodians' logs: the server the model was on, every step of each move at
+its time, the count down to each decision, why a server was not ready, and
+each press of the button on every custodian's log. All of it agreed.
+
+### 6. The other modes
+
+At the same commit, in the same three clouds, each a run of its own:
+
+| Mode | What happened |
+| - | - |
+| `cut` — the primary cut off from the custodians | it halted by itself, 10.7 s before any of them decided: a cut network left one copy at work, not two |
+| `stop` — the primary destroyed under the operator's stop | every custodian recorded the alarm as not acted on, and nothing moved |
+| `lift` — the stop and its lift | the model stood, and went on on the same server, in the same turn |
+| `split` — two shares released to two servers | neither opened anything; the custodians brought them together on one |
+| `stranger` — another chip at a server's address | no custodian took what it said |
+| `stale` — the best server's copy behind | left out, with the reason |
+| `replace` — a custodian lost between two moves | the reserve came into its place with nobody's help, and released its share in the next move |
+| `renew` — the operator's next policy while the model works | the model stood once, for 5.6 s, while its own server started again; the next loss was met under the new policy |
+
+### 7. What the drill changed in the product
+
+The ring ran on machines from its first rehearsal on Compute Engine to this
+record, and what those runs found was fixed, each in a commit that says how it
+was found. In the product: a custodian's run ended in the middle of the third
+move because another act held its audit log for longer than a moment
+(`262e1c6c`); every reading of that log asked the chip for a report, and the
+one report in three hundred that failed ended the program (`9e3988d7`); a
+custodian at work, on its log or on a replacement, gave no word meanwhile: the
+primary halted, not heard, and twice the ring left a server that was sound
+(`825bd3fa`, `893ad2d5`); a question from custodian to custodian met a
+connection the other side was closing (`2ef7ed46`); an alarm declined under
+the stop was decided 42 s later than it could be (`631c9f38`).
+
+The records of the first runs that passed were then read line by line, and the
+code beside them. A custodian, a server or a chip's maker that is gone or slow
+holds up no other (`84713afb`, `98d5ea7d`, `56967b57`, `30cf50f2`); a move
+that comes to nothing on its server goes to another at once (`6081c03d`); the
+model stops when the lease ends, whatever its disk does, and with the daemon
+that runs it (`bebdedbe`, `b9cd1e0a`); and the operator's next policy goes on
+with the ring, where it had begun a new one and left a stretch in which the
+loss of the primary was the loss of the model (`37914f8c`, `ecbac88f`).
+
+Last, everything a pull request runs ran on GitHub's machines before there was
+one. The race detector named a race no run elsewhere had: a move that ends
+closed the custodian's log while its copier was at it (`61dc3fca`). CodeQL and
+Semgrep named nine places that the main branch does not have, two of which
+logged why a failover ended without the filter the project's rule asks for
+(`b91921eb`).
+
+The record of an earlier run, of 25 December, showed what no test had. One of
+its nine moves was decided 53 s after the primary's last heartbeat, the other
+eight after 30 to 32: a holder asked the other servers for that heartbeat only
+once its own question to the lost one had run out, and the custodians count
+the silence from it. All the others are asked now as soon as an answer is late
+(`9637d117`). And AMD had published nine bulletins for these chips on 10
+November, after the verifier's table was read: a chip is held to each of them
+now, and accepted without one by its name alone (`3361f68e`).
+
+In the kit: the boot PCRs of an Azure machine were written in a form the
+programs do not take (`74edb28b`); a host whose chip's firmware is below the
+floor, refused by the programs as it should be, ended the run, where another
+is asked for now (`ce2cb253`); a chip that could not be read was reported
+without its reason (`4a3b024d`).
+
+The runs of that night showed the last two. The operator's console brought the
+first stop list, which stops nothing, to a custodian that had not said yet
+which list it holds, and that one's log has an act of the operator's that the
+operator did not do; such a list waits for the answer now (`2560f0f2`). And
+one host of Azure's had firmware so old that its chip's report does not say
+which chip it is of. The kit took the report for one it could not read, and
+ended the run; such a host is given up now, and another is asked for
+(`887cec59`).
+
 ## The line we will not cross
 
 A system that relocates itself to new hardware when it detects a threat is one
@@ -1018,7 +1164,7 @@ in this project, so it is stated plainly and enforced in code:
 | - | - |
 | A key is released **only** to an attested, allow-listed measurement | `internal/vault/failover/gate.go`, ADR 0009 |
 | **The operator's signed policy decides**, never the software | `internal/vault/failover/policy.go`, ADR 0012 |
-| **One signed policy serial authorises at most one move** — every further hop needs a fresh operator signature | `internal/vault/failover/gate.go` |
+| **The model moves only where the operator signed for it to** — to the one standby the policy names, once for one serial; or, under a policy that names a fleet, among the servers of its list, one move for each loss | `internal/vault/failover/gate.go`, `ring.go`; ADR 0012, ADR 0044 |
 | The operator **stop list is a global halt** that overrides any policy | ADR 0010 |
 | Every decision is audited **before** any key moves | audit schema v6, `FAILOVER_DECIDED` |
 
@@ -1026,10 +1172,14 @@ The composition is literal:
 `revocation.NewGate(failover.NewGate(allowList, policy), stopList)` — revocation
 wraps failover, so a stop is checked outermost and no policy can outrun it.
 
-This software moves a model **because a human signed for it to**, to **one**
-place they named in advance, and it cannot move itself twice on one signature.
-That is the difference between continuity infrastructure and malware, and we
-treat it as the project's primary safety requirement rather than a feature.
+This software moves a model **because a human signed for it to**, and only to
+machines they named in advance: to one standby, once; or among the servers of a
+fleet, a move for each loss, for as long as the policy stands — thirty days,
+unless they say otherwise. No machine can add a machine to that list, choose
+outside it, or move a model alone: more than half of the custodians must each
+decide it. And one press of the operator's stops all of it, the running model
+too. That is the difference between continuity infrastructure and malware, and
+we treat it as the project's primary safety requirement rather than a feature.
 
 Consistent with that: the drill's adversary only ever runs on machines we own,
 and neither the attack path nor the cross-device converter is described in any
@@ -1068,13 +1218,15 @@ point.
   (Drill IV) one, all at 0.5B.
 - **Silence cannot tell dead from cut off.** Drill VII's only trigger is a
   lost heartbeat, and a primary that is alive but cut off from the replica
-  looks the same. The policy moves the model at most once and only to the
+  looks the same. That policy moves the model at most once and only to the
   standby it names, so the risk is a second running copy, not a leak;
-  fencing the primary is the operator's. Drill VII's primary was one machine
-  switched off from inside, not a region lost.
-- **One hop, and then a signature.** In Drill IX the standby goes on by
-  itself, and that is where it stops: one policy serial performs one
-  failover, so the standby that became the primary is watched and not
+  fencing the primary is the operator's. Under a policy that names a fleet
+  the primary halts itself when it does not hear the custodians (Drill XI).
+  Drill VII's primary was one machine switched off from inside, not a region
+  lost.
+- **One hop, and then a signature, where the policy names one standby.** In
+  Drill IX the standby goes on by itself, and that is where it stops: one
+  policy serial performs one failover (Drill XI's names a fleet), so the standby that became the primary is watched and not
   moved from until an operator signs the next policy. Its loss in its turn
   is declined on the record — shown by the live test on the release
   binaries, not on hardware. What it starts are services of that boot; a
@@ -1126,6 +1278,7 @@ bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> replace three-c
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> alone three-clouds         # Drill X, one custodian alone gives no key (~39 min)
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> replace-alone one-cloud    # Drill X, one alone brings no machine in (~35 min)
 bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> replace-stranger one-cloud # Drill X, a machine no policy names is not heard (~40 min)
+VG_GCP_PROJECT=<gcp-project> bash scripts/hardware-test/fleet-ring/run.sh ring three-clouds  # Drill XI (~65 min; Compute Engine, EC2 and Azure: aws and az signed in beside gcloud)
 bash scripts/hardware-test/gpu-exact/run.sh    <gcp-project>   # the CPU↔GPU probe (~20 min)
 ```
 

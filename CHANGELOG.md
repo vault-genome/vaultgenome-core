@@ -1382,6 +1382,13 @@ given release can still open.
   machines, in five ways; from 0.15.0 the machines go over one after
   another, in any order, and back
   ([08](docs/operator/08_upgrading.md)).
+- **The genome moves by itself, on hardware (C64, Drill XI)**: five servers
+  and three custodians in three clouds under one policy, the primary
+  destroyed three times in a row, the model at work again on the server the
+  custodians chose, EXACT each time, and the operator's stop in the middle
+  of the third move. The kit's other eight modes ran in the same clouds
+  (`scripts/hardware-test/fleet-ring/evidence/three-clouds/`). ADR 0044,
+  0045 and 0046 are accepted.
 
 ### Changed
 
@@ -2482,6 +2489,10 @@ given release can still open.
   pull request template point at the allowlist and the DCO sign-off the
   gate checks; the dependency records of testify, bbolt and x/crypto say
   what the pinned versions pull in and where they are used.
+- **The README names no hour for the proof clock** (`README.md`). Its runs
+  are scheduled twice a day, and GitHub starts a scheduled run when it has
+  room, minutes or hours later: a record's stamp says when it ran. The entry
+  of 0.14.0 states the schedule as it stood at that release.
 
 ## [0.15.0] — 2026-11-29
 

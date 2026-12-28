@@ -1,0 +1,12 @@
+{
+  "armed_at": "2026-12-27T05:34:10.141191553Z",
+  "arming": "9286b1feb9e6a9c2ae9a4a210f216093e27c31875745362e5859448de93c6da8",
+  "sentinel": "sentinel-7d7e72166ac63a0b",
+  "wires": [
+    {
+      "wire": "path",
+      "target": "/opt/fr/home/canary",
+      "baseline": "532bfdc904953ad0865d40baa9a4109bf3727a90bf1d39749b9f7b0110651425"
+    }
+  ]
+}

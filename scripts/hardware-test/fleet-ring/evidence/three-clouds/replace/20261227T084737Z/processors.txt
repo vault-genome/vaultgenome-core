@@ -1,0 +1,5 @@
+server 1: AMD EPYC 7B13
+server 2: AMD EPYC 7R13 Processor
+server 3: AMD EPYC 9V74 80-Core Processor
+server 4: AMD EPYC 7B13
+server 5: AMD EPYC 7B13

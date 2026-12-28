@@ -1,0 +1,9 @@
+{
+  "schema": "vault-genome/revocation/v1",
+  "serial": 1,
+  "issued_at": "2026-12-27T05:10:33Z",
+  "stop_all": false,
+  "reason": "the ring's first list: nothing stops",
+  "signing_key_id": "operator-1",
+  "signature": "uPf2DLtTXJd2Y2VoszvtOvXFhLdmiBUQ96Afk/MEtwl91swxJYPdufgAE4ziCdQQcTcNfvNlKYV5faoYRYIcCg=="
+}

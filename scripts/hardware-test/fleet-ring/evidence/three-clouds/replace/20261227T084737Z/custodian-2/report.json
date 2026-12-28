@@ -1,0 +1,68 @@
+{
+  "status": "restored",
+  "policy_serial": 1,
+  "policy_sha256": "f18e30b6f6b61e81ecad7a9e2d038c52f9f2939df0b17a0d60f1d1ff90fbc3ae",
+  "sentinel": "sentinel-d1263c9bb36d6c87",
+  "decision": {
+    "decision": "failover",
+    "decision_id": "xcc-dec-2c502d69d308f128e883bbea91adc628",
+    "decided_at": "0001-01-01T00:00:00Z"
+  },
+  "genome": {
+    "generation": 1,
+    "bundle": "",
+    "bundle_sha256": "8c34597dfbe8a9d588a907fed4676a0172e8e248bce50def7dfe5573e2f14b22",
+    "bundle_bytes": 0,
+    "key_id": "",
+    "payload_sha256": "",
+    "tree_sha256": "",
+    "sealed_at": "0001-01-01T00:00:00Z"
+  },
+  "continued": {
+    "sentinel": "sentinel-d1263c9bb36d6c87",
+    "measurement_hex": "2c2d47126e0bc411d951728d272f3a7b8a4e65a080cb17309419529dad7321074b7481b6a27e303081673e21ad739cda",
+    "generation": 2,
+    "bundle_sha256": "212c9146ead54dc355ddf2dccf7226cbc3b49305a70b01fd4bb6281ac4cd9233",
+    "key_id": "genome-90f52af37b12-g2-a8743f5e96ba",
+    "sealed_at": "2026-12-27T09:15:22.025419504Z",
+    "parent_generation": 1,
+    "parent_bundle_sha256": "8c34597dfbe8a9d588a907fed4676a0172e8e248bce50def7dfe5573e2f14b22",
+    "sealed_after_restore_seconds": 19.017417011,
+    "recorded_at": "2026-12-27T09:15:23.665682395Z",
+    "audit_id": "xcc-evt-0000000000000014"
+  },
+  "audit_chain_length": 20,
+  "audit_tip": "c76226b33f2b34132e0c5dea019c69c02a94cf69a29353fa698a44b6e8ecde17",
+  "operator_stop_serial": 1,
+  "ring": {
+    "turn": 1,
+    "primary": 4,
+    "since": 0,
+    "moves": [
+      {
+        "turn": 0,
+        "from": 1,
+        "to": 4,
+        "decision_id": "xcc-dec-2c502d69d308f128e883bbea91adc628",
+        "continued": {
+          "sentinel": "sentinel-d1263c9bb36d6c87",
+          "measurement_hex": "2c2d47126e0bc411d951728d272f3a7b8a4e65a080cb17309419529dad7321074b7481b6a27e303081673e21ad739cda",
+          "generation": 2,
+          "bundle_sha256": "212c9146ead54dc355ddf2dccf7226cbc3b49305a70b01fd4bb6281ac4cd9233",
+          "key_id": "genome-90f52af37b12-g2-a8743f5e96ba",
+          "sealed_at": "2026-12-27T09:15:22.025419504Z",
+          "parent_generation": 1,
+          "parent_bundle_sha256": "8c34597dfbe8a9d588a907fed4676a0172e8e248bce50def7dfe5573e2f14b22",
+          "sealed_after_restore_seconds": 19.017417011,
+          "recorded_at": "2026-12-27T09:15:23.665682395Z",
+          "audit_id": "xcc-evt-0000000000000014"
+        },
+        "cause": {
+          "trigger": "heartbeat-timeout",
+          "sentinel": "sentinel-eb66a7e451c22c73",
+          "evidence_sha256": "e6483b11cff8568610e474fbb82a173be777a71cc5350641a82cebf601ca1ad2"
+        }
+      }
+    ]
+  }
+}
