@@ -844,45 +844,67 @@ func TestWindowWhenTheProgramIsLate(t *testing.T) {
 }
 
 // A person presses the stop and closes the page at once, while as many requests of it as
-// an engine makes at a time are waited for: the stop gets to the program all the same.
-// (The page is within another one here, which takes it away: with a window goes the whole
-// application.)
+// an engine makes at a time are waited for: the stop gets to the program all the same,
+// from the page of a fleet and from that of single servers. (The page is within another
+// one here, which takes it away: with a window goes the whole application.)
 func TestWindowIsLeftAfterAStop(t *testing.T) {
-	page, err := os.ReadFile(filepath.Join("..", "..", "cmd", "vgconsole", "ui", "index.html"))
-	require.NoError(t, err)
-	stopped := make(chan string, 1)
-	showsWhat(t, func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/page":
-			_, _ = fmt.Fprint(w, `<!doctype html><iframe src="/within"></iframe>
+	for name, of := range map[string]struct {
+		page, first, then string // what is pressed, one after the other
+		stop, order       string // where that goes, and what it says
+		answers           map[string]string
+	}{
+		"a fleet": {
+			"fleet.html", "#act .danger", "#act .danger", "/api/fleet/stop", `{"stop":true}`,
+			map[string]string{"/api/fleet": `{"pass": true, "can_stop": true, "state": "unreached", "servers": [], "custodians": []}`},
+		},
+		"single servers": {
+			"index.html", "#b-stop", "#dlg [data-go]", "/api/stop", `a: {"stop":true,"reason":""}`,
+			map[string]string{
+				"/api/servers":  `[{"id": "a", "label": "Server a"}]`,
+				"/api/acts":     `{"acts": [], "shown": {}}`,
+				"/api/overview": overviewOf("a", "This is a", 1),
+			},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			page, err := os.ReadFile(filepath.Join("..", "..", "cmd", "vgconsole", "ui", of.page))
+			require.NoError(t, err)
+			stopped := make(chan string, 1)
+			showsWhat(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/page":
+					_, _ = fmt.Fprint(w, `<!doctype html><iframe src="/within"></iframe>
 <script>addEventListener("message", () => document.querySelector("iframe").remove());</script>`)
-		case "/within":
-			_, _ = fmt.Fprintf(w, `%s<script>(async () => {
+				case "/within":
+					_, _ = fmt.Fprintf(w, `%s<script>(async () => {
 	const waits = (ms) => new Promise((z) => setTimeout(z, ms));
-	while (!document.querySelector("#b-stop")) await waits(50);
+	const [first, then] = [%q, %q];
+	while (!document.querySelector(first)) await waits(50);
 	for (let i = 0; i < 8; i++) fetch("/held?" + i).catch(() => {});
 	await waits(1000);
-	document.querySelector("#b-stop").click();
-	document.querySelector("#dlg [data-go]").click();
+	document.querySelector(first).click();
+	document.querySelector(then).click();
 	parent.postMessage("pressed", "*");
-})();</script>`, page)
-		case "/held":
-			<-r.Context().Done()
-		case "/api/servers":
-			_, _ = fmt.Fprint(w, `[{"id": "a", "label": "Server a"}]`)
-		case "/api/acts":
-			_, _ = fmt.Fprint(w, `{"acts": [], "shown": {}}`)
-		case "/api/stop":
-			stopped <- r.URL.Query().Get("server")
-		default:
-			_, _ = fmt.Fprint(w, overviewOf("a", "This is a", 1))
-		}
-	})
-	select {
-	case of := <-stopped:
-		require.Equal(t, "a", of)
-	case <-time.After(time.Minute):
-		t.Fatal("the stop is lost")
+})();</script>`, page, of.first, of.then)
+				case "/held":
+					<-r.Context().Done()
+				case of.stop:
+					order, _ := io.ReadAll(r.Body)
+					if server := r.URL.Query().Get("server"); server != "" {
+						order = append([]byte(server+": "), order...)
+					}
+					stopped <- string(order)
+				default:
+					_, _ = fmt.Fprint(w, of.answers[r.URL.Path])
+				}
+			})
+			select {
+			case order := <-stopped:
+				require.Equal(t, of.order, order)
+			case <-time.After(time.Minute):
+				t.Fatal("the stop is lost")
+			}
+		})
 	}
 }
 

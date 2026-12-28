@@ -139,8 +139,8 @@ try{token=sessionStorage.getItem("vg-token")||""}catch{}
 const given=/^#t=([0-9A-Za-z_-]+)$/.exec(location.hash);
 if(given){token=given[1];try{sessionStorage.setItem("vg-token",token);history.replaceState(null,"",location.pathname)}catch{}}
 
-async function api(path,body){
-  const r=await fetch(path,{method:body===undefined?"GET":"POST",headers:{"X-VG-Token":token},body,signal:AbortSignal.timeout(20000)});
+async function api(path,body,keepalive=false){
+  const r=await fetch(path,{method:body===undefined?"GET":"POST",headers:{"X-VG-Token":token},body,keepalive,signal:AbortSignal.timeout(20000)});
   if(r.status===403)throw Object.assign(new Error("This page is out of date. Open Vault Genome again."),{away:true});
   const answer=await r.json();
   if(!r.ok)throw new Error(answer.error);
@@ -415,7 +415,8 @@ function surely(on){sure=on;draw();$("act").querySelector(on?".plain":".danger")
 function say(text){problem=text;until=Date.now()+8000}
 async function press(stop){
   busy=true;sure=false;open=null;problem="";draw();
-  try{take(await api("/api/fleet/stop",JSON.stringify({stop})))}catch(e){say(e.message)}
+  // it goes on though the page is gone before the program has it
+  try{take(await api("/api/fleet/stop",JSON.stringify({stop}),true))}catch(e){say(e.message)}
   busy=false;draw();
 }
 
