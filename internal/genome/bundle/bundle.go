@@ -296,7 +296,7 @@ func Seal(w io.Writer, h Header, payload io.Reader) (Header, []byte, error) {
 		h.SegmentBytes = DefaultSegmentBytes
 	}
 	if h.SealedAt.IsZero() {
-		h.SealedAt = time.Now().UTC()
+		h.SealedAt = time.Now().UTC() // nosemgrep: vg-direct-time-now -- a daemon gives its own clock's time
 	}
 	if err := h.validate(); err != nil {
 		return Header{}, nil, err

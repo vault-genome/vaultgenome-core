@@ -77,7 +77,7 @@ func (c *OCSPChecker) CheckChain(ctx context.Context, chain []*x509.Certificate)
 	if len(chain) < 2 {
 		return []OCSPStatus{{Status: "error", Error: "nvidia: GPU chain too short for a revocation check"}}, false
 	}
-	now := time.Now()
+	now := time.Now() // nosemgrep: vg-direct-time-now -- where the caller gives no clock
 	if c.Now != nil {
 		now = c.Now()
 	}

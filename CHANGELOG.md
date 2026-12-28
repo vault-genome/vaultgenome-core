@@ -2300,6 +2300,20 @@ given release can still open.
   and said only that the chip's product could not be read. It says what the
   host is now, and to deploy again, as it does for a host that lacks a fix of
   AMD's.
+- **What our own rules of the code scanner find stops a change**
+  (`.github/workflows/semgrep.yml`, `scripts/semgrep`). Semgrep's step let
+  every change through, whatever it had found, and its version was of
+  September 2024 and read nine Go files only in part. Of our nine rules two
+  found nothing in code that broke them: the one on an error that is printed
+  with `%s`, and the one on a quote asked for with a nonce of unchecked
+  length. Two more missed a part of what they name: a shell started under a
+  context, and two of the calls that write a file. Nothing in the tree broke
+  the mended ones. The check asks them first about a file that breaks each of
+  them. The rule on nonces is gone: every family's producer and verifier
+  refuse a short one themselves, and `internal/shared/tee/short_nonce_test.go`
+  asks each. The rule on the system's clock covers the three daemons'
+  commands too, and the fourteen lines that ask it say why. What the
+  registry's rules find goes to the Security tab, as before.
 
 ## [0.15.0] — 2026-11-29
 

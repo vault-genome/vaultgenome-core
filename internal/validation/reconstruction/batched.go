@@ -101,9 +101,9 @@ func (b *BatchedExternalBackend) run() {
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errb
-	start := time.Now()
+	start := time.Now() // nosemgrep: vg-direct-time-now -- how long the run took
 	runErr := cmd.Run()
-	b.Seconds = time.Since(start).Seconds()
+	b.Seconds = time.Since(start).Seconds() // nosemgrep: vg-direct-time-now -- how long the run took
 	if runErr != nil {
 		msg := fmt.Sprintf("reconstruction: batched backend %q failed", b.Argv[0])
 		if t := strings.TrimSpace(strings.TrimSpace(tail(out.String())) + " " + strings.TrimSpace(tail(errb.String()))); t != "" {

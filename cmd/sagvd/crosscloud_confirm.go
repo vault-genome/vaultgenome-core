@@ -148,9 +148,9 @@ func runCrossCloudConfirmCmd(args []string) error {
 	}
 
 	req := kms.ConfirmRequest{Release: release, DestinationEndpoint: endpoint, KeyID: ids.KeyID(keyID), Expect: expect, RequireGate: requireGate}
-	deadline := time.Now().Add(wait)
+	deadline := time.Now().Add(wait) // nosemgrep: vg-direct-time-now -- how long it waits
 	res, confirmErr := coord.ConfirmRestore(context.Background(), req)
-	for confirmErr != nil && shared_errors.Is(confirmErr, shared_errors.CategoryOperational) && time.Now().Add(confirmPoll).Before(deadline) {
+	for confirmErr != nil && shared_errors.Is(confirmErr, shared_errors.CategoryOperational) && time.Now().Add(confirmPoll).Before(deadline) { // nosemgrep: vg-direct-time-now -- how long it waits
 		time.Sleep(confirmPoll)
 		res, confirmErr = coord.ConfirmRestore(context.Background(), req)
 	}

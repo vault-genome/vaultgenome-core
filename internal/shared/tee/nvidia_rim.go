@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/x509"
+	"encoding/asn1"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -16,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -26,9 +28,6 @@ import (
 
 	"github.com/beevik/etree"
 	dsig "github.com/russellhaering/goxmldsig"
-
-	"encoding/asn1"
-	"math/big"
 )
 
 // NVIDIA's reference integrity manifests (RIMs) are the golden
@@ -520,7 +519,7 @@ type GPUEvaluator struct {
 func (ev *GPUEvaluator) Evaluate(ctx context.Context, reportRaw, chainPEM, nonce []byte) GPUEvaluation {
 	var e GPUEvaluation
 	fail := func(err error) { e.Errors = append(e.Errors, err.Error()) }
-	now := time.Now()
+	now := time.Now() // nosemgrep: vg-direct-time-now -- where the caller gives no clock
 	if ev.Now != nil {
 		now = ev.Now()
 	}

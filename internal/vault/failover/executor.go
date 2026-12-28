@@ -668,10 +668,10 @@ func (e *Executor) Failover(ctx context.Context, t Trigger) (Report, error) {
 // confirm asks for the standby's receipt until it confirms, fails for a
 // reason other than "not yet", or ConfirmWait runs out.
 func (e *Executor) confirm(ctx context.Context, req kms.ConfirmRequest) (kms.ConfirmResult, error) {
-	deadline := time.Now().Add(e.cfg.ConfirmWait)
+	deadline := time.Now().Add(e.cfg.ConfirmWait) // nosemgrep: vg-direct-time-now -- how long it waits
 	for {
 		res, err := e.cfg.Coordinator.ConfirmRestore(ctx, req)
-		if err == nil || !shared_errors.Is(err, shared_errors.CategoryOperational) || !time.Now().Add(e.cfg.Poll).Before(deadline) {
+		if err == nil || !shared_errors.Is(err, shared_errors.CategoryOperational) || !time.Now().Add(e.cfg.Poll).Before(deadline) { // nosemgrep: vg-direct-time-now -- how long it waits
 			return res, err
 		}
 		select {
