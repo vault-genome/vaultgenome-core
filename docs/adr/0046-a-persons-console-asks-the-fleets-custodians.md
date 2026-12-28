@@ -186,11 +186,12 @@ A file the page gives a person is saved by the system's dialog. Windows and
 macOS hide a file's kind at first: a name given there without one gets the
 file's own.
 
-The window has its engine ask no address but the program's for a page. On
-Windows two things the engine sends to Microsoft by itself are off: the
-addresses and files its SmartScreen looks up, and its crash dumps. No
-application can turn off the engine's diagnostic data; what is optional
-of them follows the person's setting for diagnostic data in Windows.
+The window has its engine ask no address but the program's for a page, and
+a page runs no script but its own. On Windows two things the engine sends
+to Microsoft by itself are off: the addresses and files its SmartScreen
+looks up, and its crash dumps. No application can turn off the engine's
+diagnostic data; what is optional of them follows the person's setting for
+diagnostic data in Windows.
 
 The window reads the page's address from the program and holds the
 program's standard input open. When it is gone, the program leaves by

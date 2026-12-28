@@ -162,7 +162,8 @@ func closes(t *testing.T, window int) {
 
 // A person opens a pass at the moment that the window which stands is leaving: the
 // system finds it still, and it takes nothing more. The one that was opened is the
-// window once the other is gone, and has the pass.
+// window once the other is gone, and has the pass. (The page it comes with goes on to
+// another at once, and that one may be given the pass twice: TestWindowGivesEveryPass.)
 func TestWindowOpenedAsAnotherLeaves(t *testing.T) {
 	home, asked := shows(t, `async function openPass(pass) { await fetch("/" + await pass.text()); return false; }`, "")
 	ends(t, windowOf(home))
@@ -172,7 +173,10 @@ func TestWindowOpenedAsAnotherLeaves(t *testing.T) {
 	cmd := exec.Command(os.Getenv("VG_APP"), "--data-dir", home, pass)
 	require.NoError(t, cmd.Start())
 	go func() { _ = cmd.Wait() }()
-	require.Eventually(t, func() bool { return asked("/anna") == 1 && windowOf(home) == cmd.Process.Pid }, time.Minute, 100*time.Millisecond)
+	defer func() { // whatever became of it
+		t.Logf("opened as %d, and the window is %d's; asked for / %d times, for /page %d, for /anna %d", cmd.Process.Pid, windowOf(home), asked("/"), asked("/page"), asked("/anna"))
+	}()
+	require.Eventually(t, func() bool { return asked("/anna") > 0 && windowOf(home) == cmd.Process.Pid }, time.Minute, 100*time.Millisecond)
 	require.Equal(t, 2, asked("/page"), "a page for each window")
 }
 

@@ -186,7 +186,8 @@ a.download = %q; document.body.appendChild(a); a.click(); a.remove();`, file, na
 // Nothing but the program's page is shown, neither in its place nor beside it nor in
 // a frame of it, and no other address so much as hears of it, in whatever way the page
 // goes there. An engine may ask for a page before it knows whether it is to be shown,
-// and does so now and then: the page goes each way twenty times.
+// and does so now and then: the page goes each way twenty times. Then it goes each as
+// often once more, at once, which is faster than a window can say anything of it.
 func TestWindowShowsNothingElse(t *testing.T) {
 	goesElsewhere(t, []string{
 		`open(there + "/beside")`,
@@ -196,6 +197,7 @@ func TestWindowShowsNothingElse(t *testing.T) {
 		`made("a", {href: there + "/given", download: "it"}).click()`,
 		`made("iframe", {src: there + "/framed"})`,
 		`made("iframe", {src: "/away"})`,
+		`made("iframe", {sandbox: "allow-scripts", srcdoc: "<script>location = '" + there + "/by-itself'<\/script>"})`,
 	})
 }
 
@@ -278,7 +280,8 @@ func TestWindowSendsNoFormElsewhere(t *testing.T) {
 	})
 }
 
-// goesElsewhere has the page go each of the ways to another address, twenty times.
+// goesElsewhere has the page go each of the ways to another address, twenty times one
+// after another, and twenty times at once.
 func goesElsewhere(t *testing.T, ways []string) {
 	t.Helper()
 	var mu sync.Mutex
@@ -292,7 +295,7 @@ func goesElsewhere(t *testing.T, ways []string) {
 	_, asked := shows(t, fmt.Sprintf(`
 const there = %q, made = (what, is) => document.body.appendChild(Object.assign(document.createElement(what), is));
 const ways = [() => %s];
-for (let i = 0; i < 20 * ways.length; i++) setTimeout(ways[i %% ways.length], 50 * i);`, other.URL, strings.Join(ways, ", () => ")), other.URL+"/away")
+for (let i = 0; i < 40 * ways.length; i++) setTimeout(ways[i %% ways.length], 50 * Math.min(i, 20 * ways.length));`, other.URL, strings.Join(ways, ", () => ")), other.URL+"/away")
 	defer func() { // whatever became of the page
 		mu.Lock()
 		defer mu.Unlock()
