@@ -5,6 +5,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -546,9 +548,19 @@ func TestWebGuard(t *testing.T) {
 
 	rec := serve("GET", "/", addr, nil)
 	require.Equal(t, http.StatusOK, rec.Code, "the page itself holds nothing")
-	require.Contains(t, rec.Header().Get("Content-Security-Policy"), "default-src 'none'")
 	require.Contains(t, rec.Body.String(), "Vault Genome")
 	require.Empty(t, rec.Result().Cookies(), "no cookie: nothing a browser sends by itself")
+
+	const none = "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+	require.Equal(t, none, serve("GET", "/api/ping", addr, withToken).Header().Get("Content-Security-Policy"))
+	for at, html := range map[string][]byte{"/": fleetHTML, "/servers": indexHTML} {
+		scripts := regexp.MustCompile(`(?s)<script[^>]*>(.*?)</script`).FindAllSubmatch(html, -1)
+		require.Len(t, scripts, 1, at)
+		require.NotRegexp(t, `<[^>]*\son\w+=`, string(html), "%s: a script in an attribute would not run", at)
+		own := sha256.Sum256(scripts[0][1])
+		require.Equal(t, none+"; script-src 'sha256-"+base64.StdEncoding.EncodeToString(own[:])+"'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:",
+			serve("GET", at, addr, nil).Header().Get("Content-Security-Policy"), "%s runs its own script and no other", at)
+	}
 
 	require.Equal(t, http.StatusForbidden, serve("GET", "/api/servers", addr, nil).Code)
 	require.Equal(t, http.StatusForbidden, serve("GET", "/api/servers", addr, func(r *http.Request) { r.Header.Set(tokenHeader, "wrong") }).Code)

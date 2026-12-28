@@ -248,6 +248,13 @@ given release can still open.
   one. Where a server has lost its list the window says that there is no
   decision, and signs the next at a person's press alone. So it was in
   v0.15.0.
+- **A page of the console runs its own script and no other**
+  (`cmd/vgconsole`). The policy sent with a page let any script in it run, and
+  names that page's one script by its hash now. A script that came in with a
+  text would not run, nor one in an attribute, nor would rules by which a
+  browser asks other addresses for pages ahead. No such way in is known: what
+  a server says is put there as text. An answer that is no page may do
+  nothing. v0.15.0 has the former policy.
 - **The window says when records are missing from a server's journal**
   (`cmd/vgconsole`, `internal/audit/chain`; ADR 0039, amended). An older copy
   of the journal put back on the server was read as whole. The window keeps on
