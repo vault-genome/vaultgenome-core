@@ -1624,6 +1624,13 @@ given release can still open.
   `scorecard-action` 2.6.0 and `cosign-installer` 4.1.4 (the pins Dependabot
   proposed in #248 and #256, committed by hand so that each commit carries
   its sign-off).
+- **The worker's images stand on today's Python image** (`deploy/image` and
+  `deploy/compose`, `acp-compute`): Python 3.12.16 and Debian's fixes up to
+  2026-12-19, OpenSSL's, glibc's and zlib's among them. From 0.6.1 to 0.15.0
+  they stood on the image of October, by a digest that nothing asked to
+  move. Dependabot looks at the bases of all five images every week from now
+  on, within the version each of them has, and each image says itself that
+  it runs as the user 65532.
 - **`go.etcd.io/bbolt` 1.5.1, `golang.org/x/crypto` 0.62.0 and
   `golang.org/x/sys` 0.51.0.** The one advisory the gate's osv-scanner
   ignored by id, GO-2026-5932 on `golang.org/x/crypto/openpgp`, is gone with

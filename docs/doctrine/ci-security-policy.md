@@ -78,6 +78,15 @@ Each allowlisted direct dependency carries a short justification at
 `docs/dependencies/<module>.md` — why it is needed, what it is trusted to do,
 and the sign-off of both founders on the pull request that introduced it.
 
+### 3.4 Base images
+
+Every Dockerfile names each of its bases by tag and by digest, and the user its
+image runs as. A digest does not move by itself, so Dependabot looks at every
+base once a week and asks for what the tag names then, within the version it
+has: Go's moves with the toolchain (§2), and the worker's Python stays the one
+its measurements were made on. `test/doctrine/images_test.go` holds the
+Dockerfiles, and the folders that Dependabot looks into, to this.
+
 ## 4. Terminology
 
 The terminology gate (`scripts/terminology_check.sh`) enforces the frozen

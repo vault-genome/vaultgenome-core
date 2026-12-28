@@ -7,8 +7,8 @@
 #
 # Builder: golang:1.27.5-alpine — the same patched toolchain CI and
 # release.yml pin (see docs/doctrine/ci-security-policy.md §2). Both base
-# images are pinned by digest (the builder resolved 2026-12-19, the runtime
-# 2026-10-13): bump tag and digest together.
+# images are pinned by digest: what each tag named on 2026-12-27. The next
+# ones are asked for by .github/dependabot.yml.
 # Runtime: distroless/static-debian12:nonroot — no shell, no package
 # manager, no root, no network tools; one static binary reading JSON
 # config and key material from read-only bind mounts.
@@ -46,6 +46,10 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 
 COPY --from=builder /out/sagvd /usr/local/bin/sagvd
+
+# The base's own user, said here too: whatever the base becomes, nothing in
+# this image runs as root.
+USER 65532:65532
 
 # Must match the listen_address fields in config.json:
 # 9443 Return Path (mTLS), 9080 REST API (bearer token), 9091 health.
