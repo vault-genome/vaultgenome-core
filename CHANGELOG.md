@@ -282,6 +282,22 @@ given release can still open.
   pressed at a custodian and a model that another server sent among them, and
   the list that the host went by, by its number and its digest (`stop_serial`,
   `stop_sha256`). Earlier readers pass the new fields over.
+- **The threat model, the assurance case, the control catalogue and the map
+  for banks say what the code does, and are held to it** (`docs/security`,
+  `docs/compliance`, `SECURITY.md`; `catalogue_test.go`, `listeners_test.go`
+  and `tls_test.go` in `test/doctrine`). The threat model named protections
+  that are not in the tree, among them two settings of the services' sandbox
+  and a type that keeps keys out of the logs, and had nothing of the
+  custodians, the fleet and the console; the others had fallen behind in the
+  same way. What these pages name and what they count is held to the tree now,
+  every decision has its place in the catalogue, and every port that a program
+  opens has its row in the threat model. The key of every TLS connection
+  between the daemons and with a person's console is agreed by ML-KEM-768
+  beside X25519, where the map for banks said X25519 alone. What was found
+  since October, and the review that the decisions of those weeks had to have,
+  is `docs/security/review-2026-12.md`. `SECURITY.md` no longer offers an
+  encryption key that had never been made: a report comes by GitHub's private
+  form.
 
 ### Added
 
