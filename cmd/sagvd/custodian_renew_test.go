@@ -179,8 +179,17 @@ func TestCustodianHost_ItsCopierStandsInNoLineForItsLog(t *testing.T) {
 	copied()
 	host.floor.Unlock()
 
-	require.NoError(t, os.Truncate(f.cfg.CrossCloud.AuditLogPath, 10))
+	spoils(t, f.cfg.CrossCloud.AuditLogPath)
 	require.Empty(t, host.fleetChains(), "chains were copied by a log that does not read")
+}
+
+// spoils puts a file that is no log in the place of the one at path, in one step:
+// one that is cut short where it lies is taken from under whoever reads it.
+func spoils(t *testing.T, path string) {
+	t.Helper()
+	other := filepath.Join(t.TempDir(), "no-log")
+	require.NoError(t, os.WriteFile(other, []byte("ten bytes."), 0o600))
+	require.NoError(t, os.Rename(other, path))
 }
 
 // What the ring's side of a host could not do is said once for as long as that

@@ -104,8 +104,11 @@ func (h hands) Ask(_ context.Context, to Custodian, question []byte) ([]byte, er
 	n, _ := asked.LoadOrStore(rs, new(atomic.Int64))
 	n.(*atomic.Int64).Add(1)
 	if q, err := statement.PeekQuestion(question); err == nil {
-		times, _ := numbers.LoadOrStore(string(q.Number), new(atomic.Int64))
-		times.(*atomic.Int64).Add(1)
+		once := new(atomic.Int64)
+		once.Store(1) // before it is there: the tests beside this one read it then
+		if times, again := numbers.LoadOrStore(string(q.Number), once); again {
+			times.(*atomic.Int64).Add(1)
+		}
 	}
 	return rs.Asked(question)
 }

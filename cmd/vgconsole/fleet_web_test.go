@@ -356,15 +356,18 @@ func TestRunEndsWhateverAPageIsAt(t *testing.T) {
 	p, s, _ := scripted(t, t.TempDir(), false)
 	s.pass.Address = silent.Addr().String()
 	require.NoError(t, s.keep())
-	starts := func() (url string, page net.Conn, end func() error) {
-		url, _, end = runs(t, strings.NewReader(""), "--data-dir", p.app.dir, "--no-open")
-		page, err := net.Dial("tcp", strings.TrimSuffix(strings.TrimPrefix(url, "http://"), "/#t=tk"))
+	opens := func(address string) net.Conn {
+		conn, err := net.Dial("tcp", address)
 		require.NoError(t, err)
-		t.Cleanup(func() { _ = page.Close() })
-		return url, page, end
+		t.Cleanup(func() { _ = conn.Close() })
+		return conn
+	}
+	starts := func() (page net.Conn, end func() error) {
+		url, _, end := runs(t, strings.NewReader(""), "--data-dir", p.app.dir, "--no-open")
+		return opens(strings.TrimSuffix(strings.TrimPrefix(url, "http://"), "/#t=tk")), end
 	}
 
-	_, page, end := starts()
+	page, end := starts()
 	const invite = `{"name":"Oleg","role":"viewer"}`
 	_, err = fmt.Fprintf(page, "POST /api/invite?server=%s HTTP/1.1\r\nHost: %s\r\n%s: tk\r\nContent-Length: %d\r\n\r\n%s", s.id, page.RemoteAddr(), tokenHeader, len(invite), invite)
 	require.NoError(t, err)
@@ -375,13 +378,20 @@ func TestRunEndsWhateverAPageIsAt(t *testing.T) {
 	require.NoError(t, end())
 	require.Less(t, time.Since(began), 2*time.Second)
 
-	url, idle, end := starts()
-	half, err := net.Dial("tcp", idle.RemoteAddr().String())
-	require.NoError(t, err)
-	defer func() { _ = half.Close() }()
+	idle, end := starts()
+	half := opens(idle.RemoteAddr().String())
 	_, err = fmt.Fprintf(half, "POST /api/seen HTTP/1.1\r\nHost: %s\r\n%s: tk\r\nContent-Length: 2\r\n\r\n{", half.RemoteAddr(), tokenHeader)
 	require.NoError(t, err)
-	require.NoError(t, askRunning(url, http.MethodGet, "/api/ping", nil, time.Second), "the program has taken the connections before this one")
+	// Connections are taken in the order in which they were opened: once one opened
+	// after those two is answered, the program has both. askRunning would ask over
+	// one that is kept from before them.
+	later := opens(idle.RemoteAddr().String())
+	_, err = fmt.Fprintf(later, "GET /api/ping HTTP/1.1\r\nHost: %s\r\n%s: tk\r\n\r\n", later.RemoteAddr(), tokenHeader)
+	require.NoError(t, err)
+	resp, err := http.ReadResponse(bufio.NewReader(later), nil)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	require.Equal(t, http.StatusOK, resp.StatusCode)
 	began = time.Now()
 	require.NoError(t, end())
 	require.GreaterOrEqual(t, time.Since(began), 2*time.Second, "what is on its way has so long to get there")

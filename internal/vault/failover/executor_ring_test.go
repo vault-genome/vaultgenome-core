@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
 // ringMove is one move of the drill's ring: the fleet server it goes to,
@@ -1367,7 +1369,16 @@ func TestRingExecutor_RecordsTheOneMoveOfItsTurn(t *testing.T) {
 	// still to be moved.
 	r.servers[0].compromise(t, r.outboxOf(1, 0), r.clock.Now().UTC(), r.under(0))
 	r.goes.Store(2)
-	ex, err := New(r.executorConfig(1))
+	cfg := r.executorConfig(1)
+	stop, untaken := cfg.Stop, "no share released, and no word on the generation: this custodian comes again"
+	var once sync.Once
+	cfg.Stop = func() (revocation.List, error) { // with which each of its looks begins
+		if strings.Contains(c.log.String(), untaken) {
+			once.Do(func() { r.pass(r.life() + time.Second) })
+		}
+		return stop()
+	}
+	ex, err := New(cfg)
 	must(t, err)
 	type ran struct {
 		rep Report
@@ -1378,8 +1389,6 @@ func TestRingExecutor_RecordsTheOneMoveOfItsTurn(t *testing.T) {
 		rep, err := ex.Run(ctx)
 		ended <- ran{rep, err}
 	}()
-	r.until("custodian one's decision", func() bool { return kindsOf(c)[audit_event.KindFailoverDecided] == 1 })
-	r.pass(r.life() + time.Second)
 	out := <-ended
 	must(t, out.err)
 	if out.rep.Status != StatusNotCompleted || !strings.Contains(out.rep.Error, "no confirmed restore on fleet server 2 within") || !strings.Contains(out.rep.Error, "the move of turn 0 is not done") {

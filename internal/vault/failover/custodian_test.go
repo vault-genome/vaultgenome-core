@@ -1231,9 +1231,13 @@ func TestCustodians_TheOperatorsStopAtTwoOfThreeStopsTheRelease(t *testing.T) {
 		q.custodians[i-1].stop = revocation.List{Serial: 2, StopAll: true, Reason: "incident review"}
 	}
 	// The third releases its share and waits for as long as its decision
-	// is open.
+	// is open. The life of a decision is let pass once the two under the
+	// stop have refused too: a decision that runs out first is closed for
+	// that, and not for the stop.
 	reports, errs := q.runThen(func() {
-		q.until("the release of the custodian the stop did not reach", func() bool { return q.did(3, audit_event.KindKeyReleaseAuthorized) })
+		q.until("the release of the custodian the stop did not reach, and the refusals of the two it did", func() bool {
+			return q.did(3, audit_event.KindKeyReleaseAuthorized) && q.did(1, audit_event.KindKeyReleaseDenied) && q.did(2, audit_event.KindKeyReleaseDenied)
+		})
 		q.pass(q.life())
 	}, 1, 2, 3)
 	for n := range []int{0, 1} {

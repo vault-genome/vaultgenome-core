@@ -509,9 +509,6 @@ func TestBoard_ACustodianThatDoesNotAnswer(t *testing.T) {
 	r.pass(one.every)
 	one.Tend(ctx)
 	r.until("the second round's question to custodian 3", func() bool { return asked(3) == 2 })
-	if n := asked(2); n != 1 {
-		t.Errorf("the silent custodian was asked %d times while its question was out", n)
-	}
 	// Wait waits for a question to a custodian as it waits for one to a
 	// server.
 	waited := make(chan struct{})
@@ -523,6 +520,10 @@ func TestBoard_ACustodianThatDoesNotAnswer(t *testing.T) {
 	}
 	close(release)
 	<-waited
+	// Whatever was sent in the two rounds has come back by now.
+	if n := asked(2); n != 1 {
+		t.Errorf("the silent custodian was asked %d times while its question was out", n)
+	}
 
 	// A question Tend sends to a custodian is given up when the time it
 	// has is over, and the order says so of that custodian's board.

@@ -155,7 +155,8 @@ func TestGuard_ADaemonThatStandsStillLosesItsModel(t *testing.T) {
 	if err := d.Signal(syscall.SIGCONT); err != nil {
 		t.Fatal(err)
 	}
-	if took < 1900*time.Millisecond || took > 2800*time.Millisecond {
+	// Its last look was before it stood still, and on a loaded machine not just before.
+	if took < 1500*time.Millisecond || took > 2800*time.Millisecond {
 		t.Errorf("the model was killed %s after the daemon stood still; its guards wait for %s", took, 2*time.Second)
 	}
 	r.until("the model runs again", func() bool { return len(r.starts(Train)) == 2 && len(r.starts(Answer)) == 2 })
@@ -267,7 +268,9 @@ func TestGuard_CountsTheSilenceFromTheLastLook(t *testing.T) {
 			r := newHandRig(t, newSentinel(t, 2), "", obedient)
 			r.cfg.Deaf = 4 * time.Second
 			limit := r.cfg.Deaf / 2
-			p, err := startProc(Answer, r.cfg.Answer, &lines{w: r.out}, r.cfg, time.Now())
+			// The guard counts from between these two: no sooner than before, no later than last.
+			before := time.Now()
+			p, err := startProc(Answer, r.cfg.Answer, &lines{w: r.out}, r.cfg, before)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -278,6 +281,7 @@ func TestGuard_CountsTheSilenceFromTheLastLook(t *testing.T) {
 				if p.ended() {
 					t.Fatalf("killed before look %d, %s after the one before it", i+1, time.Since(last))
 				}
+				before = time.Now()
 				p.say(looks)
 				last = time.Now()
 			}
@@ -288,8 +292,8 @@ func TestGuard_CountsTheSilenceFromTheLastLook(t *testing.T) {
 				p.kill()
 				<-p.done
 			}
-			if took := time.Since(last); took < limit*9/10 || took > limit*13/10 {
-				t.Errorf("killed %s after the hand's last look; the limit is %s", took, limit)
+			if least, most := time.Since(before), time.Since(last); least < limit || most > limit*13/10 {
+				t.Errorf("killed %s to %s after the hand's last look; the limit is %s", most, least, limit)
 			}
 			if e := p.exit(time.Now()); e.How != "killed by its guard: the hand had not looked for 2s" || e.Code != -1 {
 				t.Errorf("the answering: %+v", e)

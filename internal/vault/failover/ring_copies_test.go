@@ -1140,8 +1140,8 @@ func TestCopies_TheWalkEndsBelowWhatNoServerGives(t *testing.T) {
 // sealed the chain, and that is the one that is gone after a failure: a
 // server whose copy is behind then takes the whole chain from another, and
 // waits for the one that is gone once, not once for every file. None is
-// given up: each is asked again at every pass, and the first in its place
-// again once it has answered.
+// given up: each is asked again, the later the longer it was waited for, and
+// the first in its place again once it has answered.
 func TestCopies_AServerThatIsGoneIsAskedOnce(t *testing.T) {
 	r := newRing(t)
 	r.ownCopies = true
@@ -1181,7 +1181,7 @@ func TestCopies_AServerThatIsGoneIsAskedOnce(t *testing.T) {
 	}
 
 	// Both are gone, and what is new waits; the one that holds it is asked
-	// again at the next pass, and gives it.
+	// again at a later pass, and gives it.
 	writeModel(t, r.state, "weights v4", 3.5, -4)
 	gen3 := r.sealed(1, 0, 3)
 	if rep = three.Pass(ctx); !took(rep, gen3.Bundle) {
@@ -1192,7 +1192,12 @@ func TestCopies_AServerThatIsGoneIsAskedOnce(t *testing.T) {
 		t.Errorf("with both servers gone, the pass took %v", rep.Taken)
 	}
 	way.gone[other] = false
-	if rep = two.Pass(ctx); !took(rep, sentinel.HeartbeatFile) || !took(rep, gen3.Bundle) {
-		t.Errorf("fleet server 3 back, the pass took %v, missed %v", rep.Taken, rep.Missed)
+	for end := time.Now().Add(10 * time.Second); !took(rep, sentinel.HeartbeatFile) || !took(rep, gen3.Bundle); time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("fleet server 3 back, the passes took %v, and the last missed %v", rep.Taken, rep.Missed)
+		}
+		next := two.Pass(ctx)
+		next.Taken = slices.Concat(rep.Taken, next.Taken)
+		rep = next
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -869,8 +870,9 @@ func TestTheProgramEndsInTheMiddleOfAStop(t *testing.T) {
 	}
 	order()
 	require.Eventually(t, func() bool {
-		_, err := os.Stat(filepath.Join(p.app.dir, "acts", s.id+".json")) // the order waits for no disk
-		return err == nil && strings.Contains(p.act("en", s.id, actStop).Text, "again and again")
+		var kept storedActs // the order waits for no disk, and the check before it was kept there too
+		raw, _ := os.ReadFile(s.actsPath)
+		return json.Unmarshal(raw, &kept) == nil && kept.Stop != nil && strings.Contains(p.act("en", s.id, actStop).Text, "again and again")
 	}, time.Minute, 10*time.Millisecond)
 	within, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
 	defer cancel()
