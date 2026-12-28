@@ -131,9 +131,9 @@ next release.
 
 <walkthrough-footnote>On SEV-SNP the key files are sealed to this chip: a
 stop and start that lands the VM on another host does not open them, and
-the services say so. Run `deploy.sh` again for a fresh deployment, or
-pass `--sealer tpm2` to seal to the instance's vTPM instead (ADR 0025,
-step 1b). On TDX they are sealed to the vTPM under this boot's PCRs: a
+the services say so. Run `destroy.sh`, then `deploy.sh` again, for a fresh
+deployment, or pass `--sealer tpm2` to seal to the instance's vTPM instead
+(ADR 0025, step 1b). On TDX they are sealed to the vTPM under this boot's PCRs: a
 reboot of the same image opens them, a new kernel does not.</walkthrough-footnote>
 
 ## Remove it

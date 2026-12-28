@@ -100,24 +100,31 @@ they cannot attest. What a release can run on today
 | Host | `tee.provider` | Proven by |
 | - | - | - |
 | GCP `n2d` Confidential VM, AMD SEV-SNP (Milan) | `gcp-sev-snp` | the reference deployment; `gcp-sev-snp/returnpath-e2e`; the failover drills (C8, C14, C22, C24, C25) |
+| GCP `n2d` Confidential VM, AMD SEV-SNP with the boot in the guest's vTPM | `gcp-sev-snp-vtpm` | C53 |
+| EC2 `m6a`, `c6a` or `r6a` started with AMD SEV-SNP (the provider's VLEK) | `aws-sev-snp` | C58; the button, C59 |
+| Azure `DCas_v5` Confidential VM, AMD SEV-SNP under the paravisor | `azure-sev-snp` | C36, C54; the button, C57 |
 | GCP `c3` Confidential VM, Intel TDX | `gcp-tdx` | `gcp-tdx/returnpath-e2e` (C15); a TDX authority with its escrow key in the vTPM (C23) |
 | Azure NCC H100 v5, AMD SEV-SNP (Genoa) + the confidential H100 | `azure-cgpu` | `azure-cgpu` (C17, C20, C26), `failover-cgpu` (C18) |
 
 A daemon on a Linux confidential VM need not name its hardware:
 `tee.provider: "auto"` reads which family the kernel's configfs-tsm
-serves (`sev_guest` or `tdx_guest`) when the configuration is loaded and
-runs as that family — its identity, its logs and its audit records name
-the family, and the start log names the kernel's answer. The family
-names `sev-snp` and `tdx` are accepted beside the names above (ADR 0025).
+serves (`sev_guest`, told from Google's on EC2 by the machine's DMI vendor,
+or `tdx_guest`), or on Azure the HCL report in the vTPM, when the
+configuration is loaded, and runs as that family — its identity, its logs
+and its audit records name it, and the start log names the kernel's answer.
+The family names `sev-snp` and `tdx` are accepted beside the names above
+(ADR 0025).
 The peer's provider is still named: a pin says what the other side must
 be.
 
 A simulated TEE runs anywhere and is for development: both daemons refuse
 to start with it unless the config says `tee.provider: "simulated"` with
 `tee.insecure_simulation: true`, and a first deployment on real hardware
-sets neither. AWS Nitro and Intel SGX are measured by their kits
-(`scripts/hardware-test/aws-nitro`, `azure-sgx`) and refused by the
-daemons' verifier registry; an Azure SEV-SNP Confidential VM without a GPU
+sets neither. Intel SGX is measured by its kit
+(`scripts/hardware-test/azure-sgx`) and refused by the daemons' verifier
+registry. An AWS Nitro enclave runs neither daemon: it is a destination of a
+key release, with `acp-bootstrap` in it (`aws-nitro`, C49–C52). An Azure
+SEV-SNP Confidential VM without a GPU
 attests as `azure-sev-snp` ([runbooks/real-tee-azure-sev-snp.md](runbooks/real-tee-azure-sev-snp.md)).
 
 The worker host needs Python 3.12 and the worker package from the release
@@ -153,16 +160,28 @@ In the order the reference guest script does it
    does steps 2 and 3 with the release's own binaries (found beside
    `acpctl`, in `--bin-dir`, or on PATH): `acp-keygen` writes the secrets
    tree, the two configurations are written for the family named
-   (`gcp-sev-snp`, `gcp-tdx`, `azure-sev-snp`, `auto`, or `simulated` with
-   `--insecure-simulation`), each daemon's `identity` reads its
-   measurement from the hardware and the other side pins it, the
+   (`gcp-sev-snp`, `aws-sev-snp`, `gcp-tdx`, `azure-sev-snp`, `auto`, or
+   `simulated` with `--insecure-simulation`; `gcp-sev-snp-vtpm` and
+   `azure-cgpu` are set up by their runbooks), each daemon's `identity`
+   reads its measurement from the hardware and the other side pins it, the
    operator's copy of the REST token and the audit public key go under
-   `<out>/operator/`, and each daemon's `seal-keys` seals its key files;
-   `<out>/provision.json` records what was written and learned (never a
-   secret), and `<out>/sagvd.json`, `<out>/acp-compute.json` are the
-   configurations to start the daemons with. That is both daemons on one
-   host. **Two hosts are three commands** (ADR 0028; across two clouds
-   and two chips on real hardware: C39): on the authority's host `acpctl
+   `<out>/operator/`, and each daemon's `seal-keys` seals its key files in
+   place; `<out>/provision.json` records what was written and learned
+   (never a secret), and `<out>/sagvd.json`, `<out>/acp-compute.json` are
+   the configurations to start the daemons with. (`--fetch-amd-chain` and
+   `--fetch-own-amd-chain` are for AMD's chips: they are refused for a side
+   that is on TDX.) **Keep the keys before they are sealed.** From then on
+   the host holds the only copy of the authority's keys: no other host opens
+   it (but on EC2, where any of the same launch measurement does), and where
+   the vTPM is the sealer neither does this one after a new kernel. To be
+   able to bring the same authority back
+   ([disaster recovery](runbooks/disaster_recovery.md), scenario 4), pass
+   `--skip-seal`, copy `<out>/secrets/` to your safe off the host, and then
+   run the `seal-keys` commands that `provision.json` lists under `next`.
+   That is both daemons on one host.
+
+   **Two hosts are three commands** (ADR 0028; across two clouds and two
+   chips on real hardware: C39): on the authority's host `acpctl
    provision authority --out /etc/acp --provider <family>
    --worker-provider <the worker's family> --vault-listen 0.0.0.0:9443
    --vault-address <this host>:9443 --fetch-amd-chain <the worker's
@@ -208,7 +227,9 @@ In the order the reference guest script does it
    ([runbooks/air_gap.md](runbooks/air_gap.md)). Then seal the key files
    in place on the host — `sagvd seal-keys`, `acp-compute
    seal-keys` (ADR 0023): each file is sealed to the chip's derived key on
-   SEV-SNP, to the vTPM on TDX and on the Azure host, and opened at start;
+   SEV-SNP (on EC2 the fleet's, which every guest there of the same launch
+   measurement and guest policy derives: [KNOWN_ISSUES](../../KNOWN_ISSUES.md)
+   19), to the vTPM on TDX and on the Azure host, and opened at start;
    `tee.sealer` chooses — `auto` takes the TEE's own key where there is
    one and the TPM 2.0 otherwise, `tpm2` takes the host's TPM on any
    hardware — and every sealed file names the sealer it was made with
@@ -261,7 +282,7 @@ In the order the reference guest script does it
 
    The reference's `results/job.json`: `status: succeeded`, decision
    `release_authorized`, gate **EXACT** at rung 0, 6 of 6 fixtures,
-   `max_abs_err` 0, the verdict signed by the authority's key; 5.2 s from
+   `max_abs_err` 0, the verdict signed by the authority's key; 6.5 s from
    submission to the sealed audit event. A genome of a real model on the
    pinned runtime gates EXACT (C4); across hardware it gates EQUIVALENT and
    the verdict says which (C5, [KNOWN_ISSUES.md](../../KNOWN_ISSUES.md) #13).
@@ -273,18 +294,19 @@ In the order the reference guest script does it
    acpctl audit query --audit <audit.log_path> --limit 0 --json
    ```
 
-   The reference: `ok: true`, 18 events from the first start to the sealed
-   verdict and the one refusal after it (a handshake that failed as
-   `sagvd` stopped — the record's README names it; `v0.6.1` saw 17), every
-   decision in order (`results/audit-verify.json`,
-   `results/audit-events.jsonl`). A log that does not verify stops every
-   release ([03](03_incident_response.md), [04](04_observability.md) §2).
+   The reference: `ok: true`, 17 events — the refusal of the worker that is
+   not the pinned identity, then the sixteen of the job —, every decision in
+   order (`results/audit-verify.json`, `results/audit-events.jsonl`). A log
+   that does not verify stops every key release and the daemon's next start
+   ([03](03_incident_response.md), [04](04_observability.md) §2).
 
 ## 5. What to keep, and what comes next
 
-Keep, off the host: the release's hashes and your verification output
-(§1), the audit public key, the two measurements, the verified audit log's
-tip. They are what the next person compares with.
+Keep, off the host: the key material as it was before it was sealed (§3
+step 2: without it the loss of the host is the loss of the authority), the
+release's hashes and your verification output (§1), the audit public key,
+the two measurements, the verified audit log's tip. The last four are what
+the next person compares with.
 
 Then: the preflight checklist monthly ([01](01_preflight.md)); the metrics
 and the audit chain in your monitoring ([04](04_observability.md)); the

@@ -15,7 +15,7 @@ real SEV-SNP host and records the numbers (§5).
 
 | Need | Who asks | When | Without a route |
 | - | - | - | - |
-| The VCEK of a peer's chip at its TCB | the SEV-SNP (and Azure cGPU) peer verifier, from AMD KDS | at the first handshake with that chip and TCB; then from `tee.peer.vcek_cache_dir` | the handshake is refused, naming KDS; nothing is admitted |
+| The VCEK of a peer's chip at its TCB | the peer verifier of `gcp-sev-snp`, `gcp-sev-snp-vtpm`, `azure-sev-snp` and `azure-cgpu`, from AMD KDS (an EC2 peer's VLEK comes with its report) | at the first handshake with that chip and TCB; then from `tee.peer.vcek_cache_dir` | the handshake is refused, naming KDS; nothing is admitted |
 | The AMD ASK+ARK chain of the chip's product line | the operator, `acpctl tee fetch-amd-chain` (ADR 0024: verified against the roots the binary pins) | once, before the daemons start (`tee.peer.amd_cert_chain_path`) | the daemons refuse to start without the file |
 | Intel's TCB info for a peer's platform (by FMSPC) and the QE identity | the TDX peer verifier, from Intel PCS | at the first handshake; then from `tee.peer.pcs_cache_dir` until each document's `nextUpdate` (Intel issues them monthly) | the handshake is refused, naming PCS |
 | NVIDIA's NRAS key set, the RIM manifests, the OCSP answers | the Azure cGPU peer verifier | at the first handshake; then from `tee.peer.nras_cache_dir` and `tee.peer.gpu_policy.rim_cache_dir` (an OCSP answer until its `nextUpdate`, about a day) | the handshake is refused |
@@ -64,8 +64,9 @@ On each release host, with the vendors still reachable:
    its current TCB, on TDX the TCB info of this platform and the QE
    identity. Two daemons on one host then have what they need for each
    other. A peer on **another chip** fills its own host's caches the same
-   way; copy the files over (a VCEK is `<chip id>-<tcb>.der`, a PCS
-   document `<name>.json` with its `<name>.issuer-chain.pem`): a cache is
+   way; copy the files over (a VCEK is `<chip id>-<tcb>.der`, on Azure
+   `<milan|genoa>-<chip id>-<tcb>.der`; a PCS document is
+   `<name>.json` with its `<name>.issuer-chain.pem`): a cache is
    portable, and never trusted on its own — every document is checked on
    use exactly like a fresh one.
 
@@ -84,7 +85,8 @@ On each release host, with the vendors still reachable:
    ```
 
    lists every cached document with its validity and the earliest
-   expiry, and exits 1 when anything is expired, unusable or missing —
+   expiry, and exits 1 when the caches are empty or anything in them is
+   expired or unusable; it does not know of a document that never came —
    put it in the host's periodic checks. It holds Intel's documents and
    NVIDIA's manifests to their signatures, as the verifier does, and a
    chip's certificate to its dates. A VCEK is valid for years; an
@@ -153,5 +155,5 @@ the kit's [README](../../../scripts/hardware-test/air-gap/README.md)):
   the session opened in 1 s and a job gated EXACT. The audit log verified:
   33 events, the refusal among them.
 - Not measured yet: a TDX host (`prefetch` covers `gcp-tdx`; the PCS
-  documents expire monthly), and the release's own verification without
-  a route (KNOWN_ISSUES #15).
+  documents expire monthly). The release's own verification without a route
+  is measured since 0.4.3 (§1; KNOWN_ISSUES #15).

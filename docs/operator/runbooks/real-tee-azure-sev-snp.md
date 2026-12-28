@@ -170,8 +170,12 @@ attestation token — is `scripts/hardware-test/azure-sev-snp/` (its
 
 `sagvd escrow-provision` and the three daemons' `seal-keys` seal to the
 vTPM under the pinned boot (ADR 0022, ADR 0023); a key sealed on one VM is
-no key on another, and a changed boot (a kernel update) needs the
-operator's recovery key to reseal. Delete the VM when done: `az vm delete`
+no key on another, and a changed boot (a kernel update) opens none of them:
+the escrow key comes back with the operator's recovery key, every other file
+from the operator's copy of it as it was before it was sealed
+([first deployment](../09_first_deployment.md), §3 step 2).
+
+Delete the VM when done: `az vm delete`
 leaves the OS disk, the NIC, the public IP, the security group and the
 virtual network behind — delete what carries the VM's name
 (`az resource list -g <rg> --query "[?contains(name, '<name>')].id"`), as

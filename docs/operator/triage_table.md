@@ -7,16 +7,18 @@ the immediate response, and the escalation path.
 
 The first table covers what the shipped binaries emit, and the second the rest
 of their log lines of level `ERROR`: each such line has its row in one of them.
-The third covers codes that appear only when the library flow runs (the tests
-and `make demo`); no deployment produces them today.
+The third covers codes of the validation and incident library: the `op.*`
+findings come from a deployment too, in a gate job's `flow`
+(`GET /v1/jobs/{id}`) and on the audit log; the others appear only in the tests
+and `make demo`.
 
 ## Signals from the shipped binaries
 
 | Severity | Symptom (observable) | Source surface | Class | Immediate action | Escalation | Reference |
 |---|---|---|---|---|---|---|
-| **CRIT** | `acpctl audit verify` reports `audit chain BROKEN` (exit 4), or `sagvd crosscloud-restore` / `crosscloud-confirm` stops with "the stored audit log does not verify; refusing to extend it" | acpctl; sagvd stderr | Integrity | Run no releases (sagvd refuses them anyway). Copy the log file off the host. Do not edit it. | SecOps lead | [DR scenario 6](runbooks/disaster_recovery.md#scenario-6-audit-log-corruption-or-tampering-detected); `internal/audit/chain` |
+| **CRIT** | `acpctl audit verify` reports `audit chain BROKEN` (exit 4), or `sagvd crosscloud-restore` / `crosscloud-confirm` stops, or `sagvd` does not start, with "the stored audit log does not verify; refusing to extend it" | acpctl; sagvd stderr | Integrity | Stop `sagvd` and run no releases: a log that does not verify is refused when it is opened, and a daemon that runs already goes on with its gate jobs. Copy the log off the host with its archive directory. Do not edit it. | SecOps lead | [DR scenario 6](runbooks/disaster_recovery.md#scenario-6-audit-log-corruption-or-tampering-detected); `internal/audit/chain` |
 | **CRIT** | `acpctl audit verify` reports fewer events, or a different tip, than the latest kept `crosscloud-restore` / `crosscloud-confirm` report | acpctl + kept reports | Integrity | Treat as truncation or replacement of the log: as above | SecOps lead | 04 §2.2 |
-| **CRIT** | A destination logs `crosscloud token accepted` for a `request_id` that has no `KEY_RELEASE_AUTHORIZED` event in the source's audit log | acp-bootstrap log; `acpctl audit query --kind KEY_RELEASE_AUTHORIZED --json` | Authority | Suspect the authority signing key. Stop the destination's listener until it pins a new key. | SecOps lead → CISO | [DR scenario 1](runbooks/disaster_recovery.md#scenario-1-authority-signing-key-compromised) |
+| **CRIT** | A destination logs `crosscloud token accepted` for a `request_id` that has no `KEY_RELEASE_AUTHORIZED` event in the source's audit log | acp-bootstrap log; `acpctl audit query --kind KEY_RELEASE_AUTHORIZED --limit 0 --json` | Authority | Suspect the authority signing key. Stop the destination's listener until it pins a new key. | SecOps lead → CISO | [DR scenario 1](runbooks/disaster_recovery.md#scenario-1-authority-signing-key-compromised) |
 | **HIGH** | Unexpected `crosscloud-restore` refusal with `error.category: integrity` | command report; audit log (`KEY_RELEASE_DENIED`) | Integrity | Possible impersonation: re-check the identities each side pinned. No key was released. | SecOps lead | 06 "When a release is refused" |
 | **HIGH** | `sagvd worker signature verification failed` (with `worker_kid`) | sagvd log | Integrity | Compare `worker_kid` with `workers.registry_path`. If the worker is suspect, remove its entry and restart sagvd. | SecOps + the worker fleet owner | [DR scenario 8](runbooks/disaster_recovery.md#scenario-8-worker-compromise-acp-compute-identity-mismatch) |
 | **HIGH** | `sagvd integrity failure on wire`, or `integrity failure on wire` on the worker | sagvd / acp-compute log | Integrity | Investigate the network path between the two; check the mTLS material | SRE lead | `internal/compute/returnpath` |
@@ -55,12 +57,12 @@ and `make demo`); no deployment produces them today.
 | **MED** | `a restore here keeps no end of the decision its key came under: it is not closed` (`turn`, `key_id`); `the end of the decisions a restore here came under does not read` (`key_id`, `err`) | acp-bootstrap log, on a fleet's server | Operational | The file `<key_id>.ends.json` beside that restore, in `turn-<turn>` of `genome.restore_dir`, is gone, or does not read: the server does not know when what it restored is to go, and keeps it. Once the ring is past turn `turn`, and went to another server, write the file anew, with a time that is over: `{"key_id": "<key_id>", "ends_at": "2026-12-28T04:00:00Z"}`. At its next look the server closes the restore, with all that it gave: the restored tree, the model's copy of it, and the outbox of the turn after. Remove none of them by hand: with the tree gone nothing knows of the others. | SRE lead | ADR 0045, decision 7 |
 | **MED** | `crosscloud-restore` refused with `authority` | command report; audit log | Authority | Intended when an operator stop or the allow-list refuses; lift only with a new list or allow-list version | Release owner | 06 "The operator stop" |
 | **LOW** | `POST /v1/jobs` returns 401 (`auth_missing`, `auth_invalid`) | sagvd REST API | Authority | Check the client's bearer token against `http_api.bearer_token_file` | None unless persistent | `cmd/sagvd/http_api.go` |
-| **LOW** | `POST /v1/jobs` returns 400, 403, 413, 429 or 503 | sagvd REST API | Structural / Authority / Operational | Fix the request or the vault: `genome.bundle` must name a bundle in `genome.bundle_dir` (400 `genome_not_found`; the message tells a file that is not there from one that the daemon cannot read); its key file or escrow envelope must open it (403 `genome_key_invalid`); the model side must fit `runtime.max_payload_bytes` (413 `genome_too_large`); `deadline_seconds_from_now` ≤ `runtime.default_job_deadline_seconds`; 429 `queue_full` means that as many jobs wait as `queue.max_waiting` lets wait: submit again once some are done, or serve more sessions at once (`runtime.max_sessions`); 503 `gate_jobs_disabled` means `genome.bundle_dir` is not configured | None | `cmd/sagvd/http_api.go`, `genome_job.go` |
+| **LOW** | `POST /v1/jobs` returns 400, 403, 413, 429 or 503 | sagvd REST API | Structural / Authority / Operational | Fix the request or the vault: `genome.bundle` must name a bundle in `genome.bundle_dir` (400 `genome_not_found`; the message tells a file that is not there from one that the daemon cannot read); its key file or escrow envelope must open it (403 `genome_key_invalid`); the model side must fit `runtime.max_payload_bytes` (413 `genome_too_large`); `deadline_seconds_from_now` ≤ `runtime.default_job_deadline_seconds`; 429 `queue_full` means that as many jobs wait as `queue.max_waiting` lets wait: submit again once some are done, or serve more sessions at once (`runtime.max_sessions`); 503 `gate_jobs_disabled` means `genome.bundle_dir` is not configured, and 503 `audit_unavailable` that the audit log took no record: see its disk ([03](03_incident_response.md) §3) | None | `cmd/sagvd/http_api.go`, `genome_job.go` |
 | **MEDIUM** | `sagvd release refused` (`level: FAIL`, job `error.code: gate_failed`), logged at `WARN` | sagvd log / `GET /v1/jobs/{id}` | Operational | The worker restored a model that misses the sealed references at every door. Read `gate.attempts`; check the worker's base model against the genome's manifest (`vg_genome verify-base`), its torch build, and whether the genome was resealed. A `door_failed` reject names the door's own error | Worker fleet owner | ADR 0013, `cmd/sagvd/genome_job.go` |
-| **HIGH** | `gate_output_invalid` (`level: ERROR`) on a job | sagvd log | Integrity | The signed answer is not an answer to the job — another genome's, or unreadable. Treat the worker as suspect (DR scenario 8) | SecOps | `cmd/sagvd/genome_job.go` |
+| **HIGH** | `sagvd job failed` with `code: gate_output_invalid`, `stage: judge`, logged at `WARN` | sagvd log | Integrity | The signed answer is not an answer to the job — another genome's, or unreadable. Treat the worker as suspect (DR scenario 8) | SecOps | `cmd/sagvd/genome_job.go` |
 | **LOW** | `return-path cycle failed` repeating on the worker | acp-compute log | Operational | The worker retries with exponential backoff (`runtime.dial_backoff_initial_ms` up to `dial_backoff_max_ms`). Check sagvd `/readyz` and the network path. | None unless it lasts > 5 min | `cmd/acp-compute/daemon.go` |
 | **LOW** | `crosscloud-restore` refused with `operational` | command report | Operational | Check the destination's listener, certificates and bearer token, then run it again; a new handshake mints a new key. If it repeats, read the destination's `crosscloud handshake rejected` or `crosscloud token rejected` log line. | None unless it repeats | 06 |
-| **INFO** | `/readyz` returns 503 `not ready` | health listener | Operational | Expected until the Return Path listener is bound, and during shutdown | None unless it lasts > 60 s | `internal/observability/health` |
+| **INFO** | `/readyz` returns 503 `not ready` | health listener | Operational | Expected during shutdown; from `sagvd` until the Return Path listener is bound; from `acp-compute` until its first job has succeeded (`/healthz` says whether it is up) | None unless `sagvd`'s lasts > 60 s | `internal/observability/health` |
 
 sagvd's REST API error statuses are 400, 401, 403, 404, 405, 409, 413, 429, 500
 and 503; it has no rate limiting but the bound on waiting jobs
@@ -109,14 +111,14 @@ audit log for a moment: nothing is to be done then.
 | **MED** | `genome outbox: cannot read` (`file`, `err`), `whether a restore here stands cannot be told` (`key_id`, `err`), `genome bundle: cannot store` (`err`), `genome bundle: cannot bound the time it may take to come` (`err`) | acp-bootstrap | Whoever asked was answered 500, and asks again. `err` names what does not read or takes no file: most often the owner, the mode or the disk of `genome.bundle_dir` or `genome.restore_dir`. The last is the connection's, and no file's. |
 | **HIGH** | `the sentinel stops: a file it did not write stands where its next record goes` (`file`, `err`) | the sentinel's, as of the first row | Something else wrote into its outbox. It writes nothing over that, and nothing more there. Find out what it was before anything else runs. What runs there next begins an outbox of its own. |
 
-## Signals from the library flow (tests and `make demo` only)
+## Signals from the library flow
 
 | Symptom | Where it appears | Meaning |
 |---|---|---|
 | `INCIDENT_DETECTED` with payload `"severity": "critical"` | release-side audit chain | The incident module handled `attestation_failure`: session invalidated, keys zeroized (03 §1) |
-| `op.attestation_valid` / `op.attestation_ttl` in a ValidationResult finding | release-side ValidationResult | Attestation outcome not `allow`, bad signature, or expired (03 §1) |
-| `op.tamper_absent` | release-side ValidationResult | A tamper signal was raised for the session (03 §2, §4) |
-| `op.policy_alignment` | release-side ValidationResult | Session policy version differs from the active one (03 §2) |
+| `op.attestation_valid` / `op.attestation_ttl` in a ValidationResult finding | a gate job's `flow`; `VALIDATION_FINDING` on the audit log | Attestation outcome not `allow`, bad signature, or expired (03 §1) |
+| `op.tamper_absent` | as above | A tamper signal was raised for the session (03 §2, §4) |
+| `op.policy_alignment` | as above | Session policy version differs from the active one (03 §2) |
 | `reassembly_sealed_open_failed` | receive-side Reassembler | AAD drift or ciphertext tamper (02 §7.9) |
 | `reassembly_component_hash_mismatch` after a tier-1 wire-hash pass | receive-side Reassembler | Suspect release-side forgery re-sealed under the correct AAD (02 §7.1) |
 | `reassembly_genome_id_round_trip_mismatch` | receive-side Reassembler | The AGD's GenomeID does not match its content (02 §7.6) |
@@ -138,11 +140,13 @@ audit log for a moment: nothing is to be done then.
 
 ## Audit-log snapshot (always)
 
-Before any remediation that touches key files or the audit log, the operator
-MUST snapshot the log: copy `crosscloud.audit_log_path` off the host, and keep
-the output of `acpctl audit verify --audit <copy> --audit-pubkey <audit.pem>
---audit-kid <kid> --json` (event count and tip) with it. This is procedure,
-not something CI enforces.
+Before any remediation that touches key files or an audit log, the operator
+MUST snapshot both logs. Stop `sagvd`, which holds its log open; copy
+`audit.log_path`, with the closed segments in `audit.archive_dir`, and
+`crosscloud.audit_log_path` off the host, and keep the output of `acpctl audit
+verify --audit <copy> --audit-pubkey <audit.pem> --audit-kid <kid> --json`
+(event count and tip) of each with it. This is procedure, not something CI
+enforces.
 
 ## Cross-reference
 

@@ -87,14 +87,20 @@ release decision cannot release (invariant #6). A caller that detects the
 failure invokes `HandleAttestationFailure`, which runs the sequence above at
 severity `critical`.
 
-**In the shipped binaries**, Evidence is checked in two places:
+**In the shipped binaries**, Evidence is checked wherever a key or an answer
+would pass:
 
-- The Return Path handshake between sagvd and acp-compute (simulated TEE on
-  both sides). A failure is logged as `sagvd return-path handshake failed` and
-  counted in `sagvd_handshake_failures_total{phase="handshake"}`; no session
-  opens and no job is dispatched.
-- Cross-cloud release. Evidence that does not verify for the presented key is
+- The Return Path handshake between sagvd and acp-compute: each side holds the
+  other's report to its `tee.peer`. A failure is logged as `sagvd return-path
+  handshake failed` and counted in
+  `sagvd_handshake_failures_total{phase="handshake"}`; no session opens and no
+  job is dispatched.
+- Cross-cloud release. A destination's report is held to the verifier registry
+  and the allow-list; Evidence that does not verify for the presented key is
   refused with `integrity` and recorded as `KEY_RELEASE_DENIED` (06).
+- Failover. The words of the sentinel, of the custodians and of a fleet's
+  servers carry their chips' reports; one that does not verify is not taken
+  (07).
 
 **Correct response:**
 
@@ -171,14 +177,20 @@ appends `INCIDENT_DETECTED` and `INCIDENT_TERMINATED` (scenario
 chain is broken at the byte level, those appends fail too and the handler
 returns the error.
 
-**In the shipped binaries:** `sagvd crosscloud-restore` persists every audit
-event before the step it records. If persisting fails, the chain does not
-advance and the step is not taken — no key leaves. A log that does not verify
-when it is opened stops every release.
+**In the shipped binaries:** the `sagvd` daemon writes every decision about a
+job to `audit.log_path` before it takes effect, and `sagvd crosscloud-restore`
+every step of a release to `crosscloud.audit_log_path`. If that fails, the
+step is not taken: a submission is answered 503 `audit_unavailable`, a job
+under way is ended, no key leaves. A segment whose closing could not be
+recorded (`sagvd audit segment rotation failed`) stops every append until the
+daemon is started again. A log that does not verify when it is opened stops
+every key release, and the daemon does not start on it; a daemon that runs
+already does not verify its log again.
 
 **Correct response:**
 
-1. Check the disk and the file at `crosscloud.audit_log_path`.
+1. Check the disk and the file: `audit.log_path` and `audit.archive_dir` for
+   the daemon, `crosscloud.audit_log_path` for the key releases.
 2. Verify the log and compare its tip with the last report's `audit_tip`
    (`04_observability.md` §2.1–§2.2).
 3. Run no releases until it verifies and matches. If it does not verify,
@@ -201,9 +213,10 @@ procedure below.
 **Correct response:**
 
 1. Do not restart the Vault.
-2. Capture the current state to an external medium: a copy of the audit log
-   file and the output of `acpctl audit verify … --json` (event count, tip),
-   signed separately from the Vault's keys.
+2. Capture the current state to an external medium: a copy of both audit logs,
+   the daemon's with its closed segments, and the output of `acpctl audit
+   verify … --json` on each (event count, tip), signed separately from the
+   Vault's keys.
 3. Stop key releases and gate jobs: sign a stop list with `acpctl stop issue …
    -all -reason "…"` and install it at both paths that a server goes by. The key
    releases go by `crosscloud.operator_stop.list_path`: every later

@@ -1,130 +1,136 @@
-# Day-2 Operations Runbook — Azure (SEV-SNP + SGX)
+# Day-2 Operations Runbook — Azure
 
-What this repository provides for Azure today, and the day-2 checks that
-apply when you run the shipped daemons on an Azure VM. Both TEE backends are
-covered in one place.
+What this repository has for Azure, and what to look at on an Azure VM that
+runs the daemons, on the first day and after it.
 
-For TEE-agnostic disaster recovery see
+Disaster recovery is the same on every cloud:
 [disaster_recovery.md](disaster_recovery.md).
 
 ---
 
-## What exists for Azure
+## What there is for Azure
 
-- **No Azure deployment module.** This repository has no Terraform module or
-  image for running `sagvd` on Azure, and no integration with Key Vault,
-  Azure Storage, Microsoft Azure Attestation or Log Analytics. The only
-  packaged deployment is `deploy/compose/` (Docker Compose), which runs on
-  any Linux host.
-- **The shipped binaries attest on Azure hardware through the vTPM.**
-  `sagvd`, `acp-compute` and `acp-bootstrap` attest as `azure-cgpu`
-  (ADR 0019, [real-tee-azure-cgpu.md](real-tee-azure-cgpu.md)) on an Azure
-  confidential GPU VM: the AMD report from the vTPM's HCL report, a TPM
-  quote by the vTPM's attestation key binding the handshake's challenge,
-  and NVIDIA's tokens for the H100. The `gcp-sev-snp` backend (configfs-tsm)
-  does not apply on Azure, where the AMD report sits in the vTPM
-  ([real-tee-sev-snp.md](real-tee-sev-snp.md) §B). The Azure SGX adapter in
-  `internal/shared/tee` is scaffolding, refused by `sagvd`'s verifier
-  registry and by all three daemons (KNOWN_ISSUES #1).
-- **What is proven on Azure:** a genuine SEV-SNP report from a live Azure
-  Confidential VM verifies offline — VCEK signature and chain to AMD
-  ARK-Milan — in `TestRealSEVSNP_VerifiesGenuineAzureReport`, against
-  `scripts/hardware-test/azure-sev-snp/live-evidence/`. To capture another,
-  follow [real-tee-sev-snp.md](real-tee-sev-snp.md) §B and §C.
-- **Evidence kits:** `scripts/hardware-test/azure-sev-snp/` and
-  `scripts/hardware-test/azure-sgx/` (each with its own `terraform/`). The
-  SGX cohort ran in DEBUG mode (KNOWN_ISSUES #8).
+- **One button.** [`deploy/azure`](../../../deploy/azure/README.md) is a
+  template that stands up one Confidential VM on AMD SEV-SNP from a signed
+  release, and leaves `sagvd` and `acp-compute` running on it as `systemd`
+  services.
+- **By hand, on one host or two.** `acpctl provision --provider auto` on a
+  Confidential VM: [real-tee-azure-sev-snp.md](real-tee-azure-sev-snp.md). One
+  with an H100 is set up step by step by its own runbook,
+  [real-tee-azure-cgpu.md](real-tee-azure-cgpu.md): `provision` refuses
+  `azure-cgpu`, and `auto` takes such a VM for `azure-sev-snp`, whose evidence
+  says nothing of the GPU. On both the chip's report and the boot come from the
+  VM's vTPM.
+- **Container images.** `deploy/compose/` runs the released images, signed by
+  digest, on any Linux host ([README](../../../deploy/compose/README.md)).
+- **What there is not.** The daemons write nothing to Azure Storage or Log
+  Analytics and ask Key Vault for nothing. Intel SGX is not among the families
+  they take: its adapter here is scaffolding, and `scripts/hardware-test/azure-sgx`
+  is a kit of captures made in debug mode (KNOWN_ISSUES 1 and 8).
+- **AMD's bulletins.** Azure's hosts show no fix for four of those of
+  10 November 2026. A deployment there takes the chip without them by name
+  ([real-tee-azure-sev-snp.md](real-tee-azure-sev-snp.md)).
 
 ---
 
-## Day-1 verification on an Azure VM
+## The first day
 
 ### 1. sagvd is alive and ready
 
-The health listener (`health.listen_address`, default `127.0.0.1:9091`) is
-separate from the operator REST API (`http_api.listen_address`, default
-`127.0.0.1:9080`). On the VM:
+The health listener (`health.listen_address`) is apart from the REST API
+(`http_api.listen_address`, `127.0.0.1:9080`). It is at `127.0.0.1:9081` where
+`acpctl provision` wrote the configuration, as the button does, and at
+`127.0.0.1:9091` where the configuration names no address. On the VM:
 
 ```bash
-curl -fsS http://127.0.0.1:9091/healthz    # ok
-curl -fsS http://127.0.0.1:9091/readyz     # ready — once the Return Path listener is bound
+vg health                                  # after the button: both daemons, and their units
+curl -fsS http://127.0.0.1:9081/healthz    # ok
+curl -fsS http://127.0.0.1:9081/readyz     # ready — once the Return Path listener is bound
 ```
 
-Both answer plain text; `/metrics` on the same listener serves Prometheus
-text. The REST API answers 404 for `/healthz`.
+Both addresses answer in plain text; `/metrics` on the same listener serves
+Prometheus text. The REST API answers 404 for `/healthz`.
 
 If there is no answer:
-- Check the process (or, with `deploy/compose`, the container) is running
-  and read its stderr: sagvd logs JSON lines to stderr only; a startup
-  failure is the line `sagvd: terminated with error`, whose `err` names the
-  cause.
-- If you bound the health or REST listener beyond loopback, check that the
-  NSG admits the port from your monitoring and operator hosts. Beyond
-  loopback the REST API requires a bearer token of at least 32 characters and
-  the Return Path requires mTLS; sagvd refuses to start otherwise.
+
+- See that the process runs, or the container under `deploy/compose`, and read
+  what it said (`journalctl -u sagvd`, or `vg logs`). `sagvd` writes JSON lines
+  to stderr and to no file. A start that failed is the line `sagvd: terminated
+  with error`, whose `err` names the cause.
+- Where you bound a listener beyond loopback, see that the network security
+  group lets your monitoring and operator hosts in. Beyond loopback the REST API
+  needs a bearer token of at least 32 characters and the Return Path needs mutual
+  TLS; `sagvd` does not start otherwise.
 
 ### 2. Workers are connected
 
-- sagvd logs `sagvd session opened` for every completed Return Path
-  handshake, and `sagvd_sessions_opened_total` rises.
+- `sagvd` logs `sagvd session opened` for every handshake of the Return Path
+  that was completed, and `sagvd_sessions_opened_total` rises.
 - A worker that cannot connect logs `return-path cycle failed` with a growing
-  `backoff_ms`. Check that its `vault.address` reaches sagvd's
-  `vault.listen_address` (NSG), its mTLS files, and the TEE pins on both
-  sides.
+  `backoff_ms`. See that its `vault.address` reaches `sagvd`'s
+  `vault.listen_address` (the network security group), its mutual TLS files, and
+  what each side pins of the other's chip.
+- One that is refused with `the report shows no fix for AMD-SB-…` runs under a
+  policy that does not name what Azure's hosts lack
+  ([deploy/azure](../../../deploy/azure/README.md)).
+- One that is refused with `the report (version 2) does not say which chip it is
+  of` stands on a host whose firmware is too old to be judged. Make the VM anew:
+  Azure places it on another host.
 
-### 3. Logs (if you ship them)
+### 3. Logs in Log Analytics, if you send them there
 
-sagvd writes nothing to Azure Monitor itself. If you collect its stderr into
-Log Analytics with your own agent, each line is a JSON object with `time`,
-`level`, `msg` and, on failures, `err`; alert on `level == "ERROR"`. The table
-and column names depend on how you ingest.
-
----
-
-## Day-2 operations
-
-- **Key and trust rotation**: [disaster_recovery.md](disaster_recovery.md)
-  scenarios 1 and 2, and [06](../06_cross_cloud_restore.md) "Rotating what you
-  trust". Every change to key files, `workers.registry_path`, TLS files or the
-  bearer token takes effect at the next sagvd start.
-- **Restarts**: SIGTERM shuts sagvd down gracefully and wipes its in-memory
-  keys; jobs queued or running at that moment are lost (the queue is in
-  memory) and must be resubmitted.
+Send `sagvd`'s stderr with an agent of your own. Each line is a JSON object with
+`time`, `level`, `msg` and, where something failed, `err`: raise an alert on
+`level` `ERROR` and `WARN` — a peer that was refused, a job that failed and a
+release that was refused are `WARN`. How the table and its columns are called
+depends on the agent.
 
 ---
 
-## Incident response
+## After it
 
-1. Pull the ERROR lines. The ones that matter most:
-   `sagvd integrity failure on wire`, `sagvd worker signature verification
-   failed`, `sagvd return-path handshake failed` — see
-   [triage_table.md](../triage_table.md).
-2. If unrecoverable, page on-call per
+- **Keys and trust.** [disaster_recovery.md](disaster_recovery.md), scenarios 1
+  and 2, and [06](../06_cross_cloud_restore.md#rotating-what-you-trust). A
+  change to a key file, `workers.registry_path`, a TLS file or the bearer token
+  is read at the next start.
+- **Restarts.** SIGTERM ends `sagvd` in order and wipes the keys it has in
+  memory. A job that was waiting or running is admitted again at the next start
+  where `queue.path` is set, as `acpctl provision` sets it (ADR 0026). Without
+  it such a job is lost, and is submitted again by whoever sent it.
+- **A new kernel.** The sealed key files open under the boot they were sealed
+  in. After a kernel update and a reboot neither daemon starts: put the
+  operator's copies of the key files in their places and seal them again
+  (`sagvd seal-keys`, `acp-compute seal-keys`), and pin each side's new
+  `vtpm.pcr_digest_hex` at the other
+  ([real-tee-azure-sev-snp.md](real-tee-azure-sev-snp.md)). The button keeps no
+  such copies: there `destroy.sh` and `deploy.sh` give a new deployment, with
+  fresh keys and a new audit chain.
+- **Another release.** [08_upgrading.md](../08_upgrading.md).
+
+---
+
+## When something is wrong
+
+1. Read the lines of `ERROR` and `WARN`. The ones that matter most are `sagvd
+   integrity failure on wire`, `sagvd worker signature verification failed` and
+   `sagvd return-path handshake failed`: [triage_table.md](../triage_table.md).
+2. What cannot be mended goes to whoever is on call:
    [03_incident_response.md](../03_incident_response.md).
 
 ---
 
-## Tear-down
+## Taking it down
 
-- The SGX kit: `terraform destroy` in `scripts/hardware-test/azure-sgx/terraform/`
-  (its README, step 7).
-- A Confidential VM created by hand for a SEV-SNP capture:
+```bash
+deploy/azure/destroy.sh --resource-group rg    # the button's VM and its resources, nothing else
+```
+
+- A Confidential VM made by hand for a capture:
   `az group delete -n vg-cvm-rg --yes --no-wait`
   ([real-tee-sev-snp.md](real-tee-sev-snp.md), "Cleanup").
+- The SGX kit: `terraform destroy` in `scripts/hardware-test/azure-sgx/terraform/`
+  (its README, step 7).
 
 ---
 
-## See also
-
-- [disaster_recovery.md](disaster_recovery.md) — TEE-agnostic DR
-- [real-tee-sev-snp.md](real-tee-sev-snp.md) — real AMD SEV-SNP on GCP and Azure
-- [00_overview.md](../00_overview.md) — operator overview
-- [03_incident_response.md](../03_incident_response.md) — incident escalation
-- [`docs/security/threat_model.md`](../../security/threat_model.md) — threat model
-- `scripts/hardware-test/azure-sev-snp/README.md` — SEV-SNP evidence
-- `scripts/hardware-test/azure-sgx/README.md` — SGX validation kit
-- `deploy/compose/README.md` — the packaged deployment
-
----
-
-_Document history: 2026-09-14 — checked line by line against the code; commands and names the binaries do not have were removed (the production Terraform modules, Key Vault release policies, storage immutability and Log Analytics wiring it described are not in this repository)._
+_Document history: 2026-09-14 — checked line by line against the code; 2026-12-26 — written anew: the button, the family `azure-sev-snp`, the released images and the queue on disk have come since._

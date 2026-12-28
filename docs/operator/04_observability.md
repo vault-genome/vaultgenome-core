@@ -12,13 +12,14 @@ for doing that verification with the tools that exist today.
 
 The design has three independent, cross-referenced observability surfaces.
 Consistency across all three is the operational definition of a "clean"
-session. Only the audit chain exists on a deployment today.
+session. A deployment has the audit chain and, for each gate job, its session
+and release decision; it runs no witness log.
 
 | Surface | Contents | Integrity primitive | Package | On a deployment |
 | - | - | - | - | - |
-| Audit chain | Signed, hash-linked AuditEvents | SHA-256 hash chain; Ed25519 signature per event | `/internal/audit` (`chain`, `store`) | Yes — the cross-cloud log at `crosscloud.audit_log_path`, written by `sagvd crosscloud-restore` and `crosscloud-confirm`. The sagvd daemon writes no audit log. |
+| Audit chain | Signed, hash-linked AuditEvents | SHA-256 hash chain; a signature per event under the audit key's suite (Ed25519 unless set, ADR 0031) | `/internal/audit` (`chain`, `store`) | Yes — two logs, both under `keys.audit_signing`: the Return Path log at `audit.log_path` (its closed segments in `audit.archive_dir`), where the `sagvd` daemon writes every decision about a job before it takes effect (ADR 0014), and the cross-cloud log at `crosscloud.audit_log_path`, written by `sagvd crosscloud-restore`, `crosscloud-confirm` and `failover` |
 | Witness log | Signed tree heads over the genome-descriptor state | RFC 6962 Merkle tree, STH signatures | `/internal/genome/witness` | No — in-memory library, exercised by tests |
-| Session ledger | SessionObjects and their ReleaseDecisions | Ed25519 signatures under the `signing_authority` key purpose | `/internal/vault/session`, `/internal/contracts/release_decision` | No — library, exercised by tests |
+| Session ledger | SessionObjects and their ReleaseDecisions | Ed25519 signatures under the `signing_authority` key purpose | `/internal/vault/session`, `/internal/contracts/release_decision` | In part — `GET /v1/jobs/{id}` shows, under `flow`, the job's session, manifest, validation result and signed decision, kept in `queue.path` until `queue.retain_finished_seconds` (for good where that is not set) |
 
 §5 lists the runtime metrics and logs the daemons expose.
 
@@ -28,7 +29,9 @@ session. Only the audit chain exists on a deployment today.
 
 The audit chain is a linear hash chain of AuditEvents
 (`/internal/contracts/audit_event/audit_event.go`). Each event carries a Kind
-(one of 23: 14 release-side, 4 receive-side, 5 cross-cloud), correlators
+(one of 36: 14 release-side, 4 receive-side, 5 cross-cloud, 8 of the
+custodians, and `FAILOVER_DECIDED`, `AUDIT_SEGMENT_CLOSED`, `CONSOLE_ACTION`,
+`CHAIN_CONTINUED` and `POLICY_IN_FORCE`), correlators
 (SessionID, ManifestID, RequestID — any may be empty), a timestamp, the
 previous event's hash, its own hash, and a signature under the audit signing
 key. The cross-cloud log holds `CROSS_CLOUD_HANDSHAKE_INITIATED`,
@@ -58,20 +61,27 @@ reports the offending event's index — `event #N: prev_hash does not link to
 event #N-1` for a broken link, `event #N: …` for a signature that does not
 verify — and exits 4. It does not check the order of kinds within a session.
 
-acpctl opens the file read-write and takes the same lock a running
-`crosscloud-restore` holds (it gives up after 5 seconds): run it between
-releases, or on a copy. A mistyped `--audit` path creates an empty log, which
-verifies with 0 events.
+acpctl opens the file read-only, with a shared lock that a writer's exclusive
+one refuses — a running `sagvd` at its own log, a running `crosscloud-restore`
+at the other — and gives up after 5 seconds: run it with the daemon stopped,
+between releases, or on a copy. A mistyped `--audit` path is refused, not
+created.
 
 ### 2.2 Verify against an external tip pin
 
 A chain cannot show by itself that its tail was cut off. Pin the tip outside
 the host:
 
-1. Keep the JSON report of every `sagvd crosscloud-restore` and
-   `crosscloud-confirm` run; each carries `audit_chain_length` and `audit_tip`.
-2. Later, run §2.1. Its `event_count` and `tip` must equal the values in the
-   most recent report.
+1. Keep the JSON report of every `sagvd crosscloud-restore`,
+   `crosscloud-confirm` and `failover` run; each carries `audit_chain_length`
+   and `audit_tip` of the cross-cloud log. For the daemon's log keep the
+   output of §2.1 each time you run it, and the daemon's lines `sagvd audit
+   log open` (`events` and `tip`, at every start) and `sagvd release
+   authorized` (`audit_tip`).
+2. Later, run §2.1. For the cross-cloud log its `event_count` and `tip` must
+   equal the values in the most recent report. For the daemon's, the count is
+   never below the last one kept, and the next start names the `events` and
+   `tip` of a check made while it was stopped.
 
 Fewer events, or a different tip with no newer report to explain it, means the
 audit log has been truncated or replaced — critical incident, treat per
@@ -92,10 +102,12 @@ which `audit query` prints:
 
 ```
 acpctl audit query --audit /var/lib/acp/xcc-audit.db \
-  --kind KEY_RELEASE_AUTHORIZED --since 2026-09-01T00:00:00Z --json
+  --kind KEY_RELEASE_AUTHORIZED --since 2026-09-01T00:00:00Z --limit 0 --json
 ```
 
 `--since` and `--until` take RFC 3339 times; `--limit 0` returns every match.
+Without it the oldest hundred are printed, and a line on stderr says how many
+there are.
 `acpctl status --audit PATH` prints a summary: event count, time range, a
 histogram of kinds, and the most recent event.
 
@@ -114,7 +126,9 @@ publishes signed tree heads, and `acpctl` has no witness command.
 
 ## 4. Session ledger cross-check
 
-Not available on a deployment: no binary keeps sessions or release decisions.
+On a deployment the objects of a gate job are in its view (`GET
+/v1/jobs/{id}`, under `flow`) and its events in `audit.log_path`; no command
+makes this cross-check.
 The contracts require, for a given SessionID:
 
 - SessionObject.SessionID must match ReleaseDecision.SessionID.
@@ -146,7 +160,7 @@ another address on a shared host), next to `/healthz` (`ok`) and `/readyz`
 | `sagvd_jobs_submitted_total` | Jobs accepted by `POST /v1/jobs` |
 | `sagvd_jobs_resumed_total`, `sagvd_jobs_resume_failed_total` | Jobs of `queue.path` from before a restart: those taken up again, and those that could not be and failed on the record (ADR 0026) |
 | `sagvd_jobs_completed_total{outcome}` | Jobs finished: `success`, `reject` (operational or structural error, including a gate that refused the model), `fail` |
-| `sagvd_gate_verdicts_total{level}` | Gate verdicts on restored models: `EXACT`, `EQUIVALENT`, `FAIL`, `ERROR` (the answer could not be judged) |
+| `sagvd_gate_verdicts_total{level}` | Gate verdicts on restored models: `EXACT`, `EQUIVALENT`, `FAIL`. An answer that could not be judged gets none: its job ends with `gate_output_invalid` and counts as `outcome="fail"` |
 | `sagvd_audit_events_total{kind}` | Return Path audit events written to `audit.log_path`, by kind — every writer: the flow, the disclosure sequencer, the validation and incident services, the daemon's refusals (ADR 0014, 0015) |
 | `sagvd_audit_segments_closed_total` | Segments of `audit.log_path` closed and moved into `audit.archive_dir` (ADR 0027); each closing is also an `AUDIT_SEGMENT_CLOSED` event, the first of the next segment |
 | `sagvd_audit_segment_events` | Events in the live segment: what the next start verifies, and how far the count trigger is |
@@ -180,7 +194,7 @@ with your own agent.
 | - | - | - |
 | Every `crosscloud-restore` / `crosscloud-confirm` run | Keep the JSON report (`audit_tip`, `audit_chain_length`) off the host | Administrator |
 | Every preflight | `acpctl audit verify`, compared with the latest report (§2.2) | Vault operator |
-| Every 30 days | The same, plus `acpctl audit query` over the period against the releases you intended | Vault operator |
+| Every 30 days | The same, plus `acpctl audit query --limit 0` over the period against the releases you intended | Vault operator |
 | After any incident | All of the above | Administrator |
 
 ---
@@ -196,8 +210,8 @@ It is useful to be explicit:
   does not cover a release run today.
 - Observability does not provide real-time anomaly response. That is the
   incident module's job; it covers three scenarios (attestation failure,
-  validation hard-fail, audit-append failure) and runs only in-library — the
-  rest are operator judgment.
+  validation hard-fail, audit-append failure), of which `sagvd` runs the
+  second ([03](03_incident_response.md)) — the rest are operator judgment.
 - Observability does not protect against a compromised
   authority signing or audit signing key. A key compromise is the
   scenario under which the whole chain becomes unreliable. The only

@@ -60,7 +60,10 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
 
 1. **Hardware TEE attestation is wired for AMD SEV-SNP, Intel TDX and the
    Azure confidential GPU VM only (2026-09-14; TDX and azure-cgpu
-   2026-09-16).**
+   2026-09-16).** By the names a configuration takes: `gcp-sev-snp`,
+   `gcp-sev-snp-vtpm` (the same chip with its boot held to the vTPM, ADR 0037,
+   C53), `aws-sev-snp` (ADR 0038, C58), `azure-sev-snp` (C36), `gcp-tdx`,
+   `azure-cgpu`, and in `acp-bootstrap` alone `aws-nitro` (ADR 0036, C52).
    The SEV-SNP producer requests reports through the kernel's configfs-tsm
    and `acp-bootstrap` can run on it (`tee.provider: "gcp-sev-snp"`); the
    verifier checks the ECDSA-P384 signature, the VCEK → ASK → ARK chain, the
@@ -218,8 +221,8 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
    with the real fine-tune, real torch, in the `genome-worker` workflow
    (`TestGenomeReconstructor_RealDoor`: EXACT on the runtime that sealed it).
    The deterministic V1 backend remains only as a test fixture behind the
-   frozen R-11 interface; no binary builds it. What is still not done: the
-   worker's TEE is the simulated one (#1), and a job carries at most one
+   frozen R-11 interface; no binary builds it. (The worker attests with the
+   chip since ADR 0014: #1.) What is still not done: a job carries at most one
    Return Path frame of adapter (~11 MiB; `runtime.max_payload_bytes`), so a
    full-weight fine-tune goes by key release (ADR 0011), not by job. The older
    "byte-identical restore" in `evidence/` is a seal→unseal round-trip, not

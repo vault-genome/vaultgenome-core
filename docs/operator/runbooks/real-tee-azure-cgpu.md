@@ -74,6 +74,7 @@ GPU verifier):
   "gpu_attest_command": ["/usr/local/lib/local_gpu_verifier/.venv/bin/python", "/opt/vg/gpu-token.py"],
   "peer": { "provider": "azure-cgpu",
             "measurement_path": "/etc/acp/pins/vault.measurement",
+            "pcr_digests": ["<the peer's vtpm.pcr_digest_hex>"],
             "amd_cert_chain_path": "/etc/acp/crosscloud/amd-genoa-cert_chain.pem",
             "vcek_cache_dir": "/var/lib/acp/vcek-cache",
             "nras_cache_dir": "/var/lib/acp/nras-cache",

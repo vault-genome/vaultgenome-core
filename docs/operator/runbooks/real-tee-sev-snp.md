@@ -7,7 +7,8 @@ each refuse to start on it unless their config sets
 `"tee": { "provider": "simulated", "insecure_simulation": true }`, and
 `sagvd`'s verifier registry accepts a simulated destination only with
 `"crosscloud": { "insecure_simulated_destinations": true }`. All three attest
-with the chip on a SEV-SNP guest (`"tee": { "provider": "gcp-sev-snp" }`).
+with the chip on a SEV-SNP guest (`"tee": { "provider": "gcp-sev-snp" }`; EC2
+and the vTPM's boot have runbooks of their own, named at the end of §E).
 This runbook brings up **real AMD SEV-SNP**
 attestation on a confidential VM, on either **GCP** or **Azure** — both proven
 end to end and chained to the AMD root of trust (`ADR 0007`, `0009`;
@@ -75,21 +76,14 @@ NVIDIA's tokens for the GPU.
      --admin-username azureuser --generate-ssh-keys --public-ip-sku Standard
    ```
 
-2. Read the HCL report from the vTPM. **Two gotchas** (both cost real debugging):
-
-   - Use the **owner hierarchy** auth (`-C o`), not index auth — the index has
-     `ownerread`. Index auth or `-C <index>` returns `TPM_RC_BAD_AUTH`.
-   - The index is **2900 bytes** — larger than the TPM's max NV read buffer, so
-     read it in **≤1024-byte chunks** or the single read fails.
+2. Read the HCL report from the vTPM, with the **owner hierarchy** auth
+   (`-C o`), not index auth — the index has `ownerread`; index auth or
+   `-C <index>` returns `TPM_RC_BAD_AUTH`. The index is 2900 bytes, and one
+   read takes it whole:
 
    ```bash
    sudo apt-get install -y tpm2-tools
-   sz=$(tpm2_nvreadpublic 0x1400001 | awk '/size/{print $2}')   # 2900
-   : > hcl.bin
-   for off in $(seq 0 1024 $((sz-1))); do
-     chunk=1024; [ $((sz-off)) -lt 1024 ] && chunk=$((sz-off))
-     tpm2_nvread -C o 0x1400001 --size $chunk --offset $off -o part.bin && cat part.bin >> hcl.bin
-   done
+   sudo tpm2_nvread -C o 0x1400001 -o hcl.bin
    ```
 
 3. Extract the SNP report — it starts at offset **32** of the HCL blob (a 32-byte
@@ -100,8 +94,8 @@ NVIDIA's tokens for the GPU.
    ```
 
    Azure sets `REPORT_DATA` to bind the HCL **runtime data** (the vTPM AK), not an
-   arbitrary key; binding a platform key runs through the vTPM AK and is a
-   follow-up. The report is genuine (`version 3`, `signing_key = VCEK`,
+   arbitrary key; the daemons bind the handshake's challenge through that AK, with
+   a TPM quote. The report is genuine (`version 3`, `signing_key = VCEK`,
    `mask_chip_key = 0`).
 
 ---
@@ -135,10 +129,10 @@ offline.)
 ## D. Run the key-release destination on real SEV-SNP
 
 `acp-bootstrap` requests its reports through configfs-tsm (Linux 6.7 or later,
-e.g. the Ubuntu 24.04 image in section A), so on a SEV-SNP Confidential VM it
-attests with the chip instead of the simulator. That means GCP: on Azure the
-report is reachable only through the vTPM (section B), so `acp-bootstrap`
-cannot attest there yet.
+e.g. the Ubuntu 24.04 image in section A), so on a SEV-SNP Confidential VM of
+Google Cloud it attests with the chip instead of the simulator. On Azure it
+reads the report from the vTPM (section B) as `"azure-sev-snp"`, or as
+`"azure-cgpu"` with the H100; on EC2 it is `"aws-sev-snp"`. On Google Cloud:
 
 ```json
 "tee": { "provider": "gcp-sev-snp", "workload_descriptor": "acp-bootstrap-destination-v1" }
@@ -259,12 +253,17 @@ this chip, launch measurement and guest policy (`SNP_GET_DERIVED_KEY` on
 escrow-provision`) and, since ADR 0023, every secret file the daemons
 read — seeds, TLS keys, tokens (`sagvd seal-keys`, `acp-compute
 seal-keys`, `acp-bootstrap seal-keys`, `acpctl sentinel seal-key` — run
-once after provisioning; the kits do). Families other than SEV-SNP, Intel TDX
-([real-tee-tdx.md](real-tee-tdx.md)), the Azure SEV-SNP Confidential VM
-([real-tee-azure-sev-snp.md](real-tee-azure-sev-snp.md)) and the Azure
-confidential GPU VM ([real-tee-azure-cgpu.md](real-tee-azure-cgpu.md)) are
-refused by the registry and by all three daemons until their verifiers
-run end to end.
+once after provisioning; the kits do).
+
+The registry and the daemons take these families too: Intel TDX
+([real-tee-tdx.md](real-tee-tdx.md)), SEV-SNP with the boot held to the vTPM
+([real-tee-gcp-sev-snp-vtpm.md](real-tee-gcp-sev-snp-vtpm.md)), EC2
+([real-tee-aws-sev-snp.md](real-tee-aws-sev-snp.md)), the Azure SEV-SNP
+Confidential VM ([real-tee-azure-sev-snp.md](real-tee-azure-sev-snp.md)) and
+the Azure confidential GPU VM
+([real-tee-azure-cgpu.md](real-tee-azure-cgpu.md)). An AWS Nitro enclave is a
+destination of a key release and nothing else (`acp-bootstrap`), and Intel SGX
+is refused.
 
 ## Cleanup (cost hygiene)
 

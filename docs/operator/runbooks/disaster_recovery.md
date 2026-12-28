@@ -22,21 +22,29 @@ Test it once a quarter. The first time you run it shouldn't be live.
 ## What this runbook assumes
 
 - `sagvd` and `acp-compute` run with a JSON config passed as `-config PATH`
-  and log JSON lines to stderr. No systemd unit or other service definition
-  ships with this repository; the only packaged deployment is
-  `deploy/compose/` (Docker Compose), where the equivalents of "stop" and
-  "start" are `docker compose -f deploy/compose/docker-compose.yml stop sagvd`
-  and `… start sagvd`.
+  and log JSON lines to stderr. The buttons (`deploy/gcp`, `deploy/aws`,
+  `deploy/azure`) run them as `sagvd.service` and `acp-compute.service`:
+  `systemctl stop acp-compute sagvd` stops them, `systemctl start sagvd
+  acp-compute` starts them, as a boot does, and a daemon that fails is started
+  again after 5 seconds. `vg verify`, `vg audit` and `vg events` on such a host
+  pause both for the read and start again what ran. Under `deploy/compose/`
+  (Docker Compose) the equivalents are
+  `docker compose -f deploy/compose/docker-compose.yml stop sagvd` and
+  `… start sagvd`.
 - Both daemons read their key files, the worker registry, TLS files and the
   bearer token at startup only: a change takes effect at the next start.
-- sagvd's job queue lives in memory; jobs queued or running when it stops
-  are lost.
+- With `queue.path` set, as `acpctl provision` sets it, sagvd keeps its jobs on
+  disk: one that was queued or running when it stopped is admitted again at
+  the next start, and a finished one answers until
+  `queue.retain_finished_seconds` after it ended (ADR 0026, 0027; 0 or absent
+  keeps every one). Without `queue.path` they live in memory and are lost.
 - Two audit logs, both under `keys.audit_signing`: the Return Path log
   (`audit.log_path`, every decision of the `sagvd` daemon before it takes
   effect, ADR 0014) and the cross-cloud log (`crosscloud.audit_log_path`,
   written by `sagvd crosscloud-restore`, `crosscloud-confirm` and `failover`).
-- `sagvd`, `acp-compute` and `acp-bootstrap` attest with the hardware they
-  run on — AMD SEV-SNP, Intel TDX or the Azure confidential GPU VM — or with
+- `sagvd`, `acp-compute` and `acp-bootstrap` attest with the hardware they run
+  on — AMD SEV-SNP on Google Cloud, EC2 and Azure, Intel TDX, the Azure
+  confidential GPU VM, and for `acp-bootstrap` an AWS Nitro enclave — or with
   the simulated TEE for development, which announces itself.
 
 ## Index
@@ -57,19 +65,23 @@ Test it once a quarter. The first time you run it shouldn't be live.
 ## Scenario 1: Authority signing key compromised
 
 The authority signing key (`keys.authority_signing.seed_path`) is the
-private half of the vault's identity. In this build it signs the cross-cloud
-handshake requests and key-release tokens that every `acp-bootstrap`
-destination verifies against its `source_authority` key. Anyone holding it can
-sign handshakes and tokens that every destination pinning that key accepts.
-(The sagvd daemon loads the key but its Return Path does not use it.)
+private half of the vault's identity. It signs every authority artifact of a
+gate job — the attestation, the session, each disclosure, the manifest, the
+gate verdict, the release decision (ADR 0015) — and the cross-cloud handshake
+requests and key-release tokens that every `acp-bootstrap` destination
+verifies against its `source_authority` key. Anyone holding it can sign
+handshakes and tokens that every destination pinning that key accepts, and
+verdicts and release decisions that whoever checks them with its public key
+takes for this vault's.
 
 ### Detection
 
 - A destination logs `crosscloud token accepted` (fields `token_id`,
   `request_id`, `decision_id`) for a `request_id` with no matching
   `KEY_RELEASE_AUTHORIZED` event in the source's audit log:
-  `acpctl audit query --audit <audit log> --kind KEY_RELEASE_AUTHORIZED --json`
-  prints the `request_id` of every release.
+  `acpctl audit query --audit <audit log> --kind KEY_RELEASE_AUTHORIZED
+  --limit 0 --json` prints the `request_id` of every release (without
+  `--limit 0` the oldest hundred, and on stderr how many there are).
 - An external party reports a signed artefact you don't recognise.
 - Access to the seed file outside maintenance windows (host file-integrity
   or `auditd` alerts).
@@ -95,7 +107,8 @@ sign handshakes and tokens that every destination pinning that key accepts.
 
 - Copy the audit log (`crosscloud.audit_log_path`) off the host and list every
   release since the last known-good rotation:
-  `acpctl audit query --audit <copy> --since <RFC 3339 time> --kind KEY_RELEASE_AUTHORIZED --json`.
+  `acpctl audit query --audit <copy> --since <RFC 3339 time> --kind
+  KEY_RELEASE_AUTHORIZED --limit 0 --json`.
 - Compare that list with every destination's `crosscloud token accepted`
   lines; anything a destination accepted that the log does not hold was not
   released by this authority.
@@ -105,12 +118,18 @@ sign handshakes and tokens that every destination pinning that key accepts.
 
 ### Recovery
 
-1. **Generate a new authority signing seed** (32 bytes; sagvd reads exactly
-   32 and does not check the file mode, so set it yourself):
+1. **Generate a new authority signing key**, in the form its suite has
+   (`keys.authority_signing.suite`, ADR 0031). For `ed25519` (the default) and
+   `ml-dsa-87` it is a seed of exactly 32 bytes; sagvd does not check the file
+   mode, so set it yourself:
    ```bash
    head -c 32 /dev/urandom > /etc/acp/secrets/sagvd/authority_signing_seed.NEW
    chmod 0600 /etc/acp/secrets/sagvd/authority_signing_seed.NEW
    ```
+   For `ecdsa-p384-sha384` it is a PKCS#8 PEM: take the
+   `sagvd/authority_signing_seed` that `acp-keygen -signature-suite
+   ecdsa-p384-sha384 -private -out <new directory>` writes. Keep a copy off the
+   host.
 2. **Point the config at it and change the kid** (sagvd's JSON config):
    ```json
    "keys": {
@@ -120,6 +139,8 @@ sign handshakes and tokens that every destination pinning that key accepts.
      }
    }
    ```
+   On a hardware TEE seal it before the start: `sagvd seal-keys -config
+   <config>`.
 3. **Print the new public key**: `sagvd identity -config <config>` →
    `authority_kid`, `authority_public_key_pem`.
 4. **Re-pin every destination**: replace the file at
@@ -167,8 +188,9 @@ shipped.
 ### Investigation
 
 - List the jobs that ran under the key: sagvd logs `sagvd dispatching job`
-  (`job_id`, `manifest_id`, `session_id`) for every job. Job records
-  themselves live only in memory.
+  (`job_id`, `manifest_id`, `session_id`) for every job. The job records are in
+  `queue.path` for `queue.retain_finished_seconds`, and the decisions on the
+  audit log for good; without `queue.path` the records live in memory.
 - Determine whether Return Path traffic could have been captured: off
   loopback it is mutual TLS 1.3, so a capture also implies a TLS key or host
   compromise — treat that as the primary incident (Scenario 8).
@@ -183,7 +205,9 @@ shipped.
 2. Point `keys.session_sealing.material_path` at it and change
    `keys.session_sealing.kid` — in sagvd **and** in every acp-compute. The
    kid and the bytes must match on both sides: the worker opens each
-   component with the kid carried on the wire.
+   component with the kid carried on the wire. On a hardware TEE seal the file
+   on each host before the start: `sagvd seal-keys -config <config>`,
+   `acp-compute seal-keys -config <config>`.
 3. Start sagvd and the workers. sagvd logs `sagvd session sealing identity`
    with the new kid.
 4. **Every adapter shipped under the old key is suspect** — surface to
@@ -194,17 +218,22 @@ shipped.
 
 ## Scenario 3: TEE attestation root rotated by vendor
 
-Cloud TEE vendors rotate their attestation root certificates
-periodically. The only hardware verifier the shipped binaries run is AMD
-SEV-SNP, in sagvd's cross-cloud verifier registry: each `gcp-sev-snp` entry
-pins the AMD ASK + ARK chain in `amd_cert_chain_path`, fetches each chip's
-VCEK from AMD KDS (or the mirror in `amd_kds_url`) and keeps fetched VCEKs in
-`vcek_cache_dir`. Verifiers for other families are refused by the registry.
+Cloud TEE vendors rotate their attestation root certificates periodically.
+The roots are pinned in the binaries (ADR 0024): a chain that ends in another
+root is refused, whatever file names it, and a rotated root comes with a
+release. What a configuration names is the chain under AMD's root, in
+`amd_cert_chain_path`: in each AMD entry of sagvd's verifier registry, and in
+`tee.peer` of sagvd and of every worker whose peer is on SEV-SNP. The verifier
+fetches each chip's VCEK from AMD KDS (or the mirror in `amd_kds_url`) and
+keeps it in `vcek_cache_dir`; an EC2 peer's VLEK comes with its report.
+Intel's and AWS's roots are in the binaries alone. NVIDIA's and Google's are
+too, and a configuration can name others (`gpu_policy.nvidia_device_root_path`
+and `gpu_policy.nvidia_rim_root_path`; `gce_ek_ak_roots_path`).
 
 ### Detection
 
 - `sagvd crosscloud-restore` refuses every SEV-SNP destination with
-  `integrity`, the message naming `gcp-sev: AMD chain:` or
+  `integrity`, the message naming `gcp-sev: AMD chain (<product line>):` or
   `gcp-sev: fetch VCEK:`, and the audit log records `KEY_RELEASE_DENIED`.
 - AMD announces a change via security advisory.
 
@@ -216,15 +245,19 @@ VCEK from AMD KDS (or the mirror in `amd_kds_url`) and keeps fetched VCEKs in
 
 ### Recovery
 
-1. Fetch AMD's current chain for the product from KDS (for Milan:
-   `https://kdsintf.amd.com/vcek/v1/Milan/cert_chain`) and check it through a
-   second channel.
-2. Replace the file at `amd_cert_chain_path` in `verifiers.json`.
-3. Remove the cached VCEKs in `vcek_cache_dir` so they are fetched again and
-   checked against the new chain (a cached certificate is re-checked against
-   the pinned chain on every use; one that no longer chains will keep failing).
-4. Run `sagvd crosscloud-restore` again. It reads `verifiers.json` afresh on
-   every run; there is no daemon to restart.
+1. Fetch AMD's current chain for the product: `acpctl tee fetch-amd-chain
+   --product <milan|genoa|turin> --out <file>` (`--signer vlek` for an EC2
+   peer; `--force` over an existing file). It is held to the pinned roots
+   before it is written. If it is refused for its root, AMD has rotated the
+   root: upgrade to the release that pins the new one
+   ([08](../08_upgrading.md)); nothing is released until then.
+2. Put it at `amd_cert_chain_path` in `verifiers.json` and in the `tee.peer`
+   of each daemon with an AMD peer.
+3. Leave `vcek_cache_dir` as it is: a cached VCEK that does not hold under the
+   chain is asked for anew.
+4. Restart `sagvd`, the workers and a running `sagvd failover`: they read the
+   chain at start. `sagvd crosscloud-restore` reads `verifiers.json` afresh on
+   every run.
 5. If a destination still fails, escalate to the vendor. After an AMD
    bulletin newer than the day `sagvd identity` prints as
    `bulletins_read_on`, set `sev_snp.tcb_floor_by_variant` to the firmware
@@ -295,7 +328,14 @@ Does /healthz answer on the health listener?
       the safe they were put in before the host sealed its own copies
       (ADR 0023: the plaintext is the operator's to keep, off every release
       host). On the new host, `sagvd seal-keys` and `acp-compute seal-keys`
-      seal them to its chip.
+      seal them to its chip. A button's deployment has no such copies, nor
+      has one that `acpctl provision` made without `--skip-seal`: its keys
+      were sealed in place and are gone with the host. (On EC2 the sealed
+      files, from a snapshot of the disk, open on another instance of the
+      same launch measurement and guest policy.) What comes back then is a
+      new authority — keys of its own, a new audit chain, every destination
+      pinned again (scenario 1) — over the same bundles, where their key
+      files are kept.
    2. The last replica of the audit log — the live file and the closed
       segments in `audit.archive_dir` (ADR 0027) — of the genome bundles
       and of the job store (`queue.path`, ADR 0026) — the operator's
@@ -348,8 +388,10 @@ Does /healthz answer on the health listener?
 Every daemon that runs with a hardware provider needs that hardware at
 start; this scenario is written for an `acp-bootstrap` destination running
 with `tee.provider: "gcp-sev-snp"` and applies the same way to `sagvd` and
-`acp-compute` on `gcp-sev-snp`, `gcp-tdx` (configfs-tsm as well) or
-`azure-cgpu` (the vTPM, tpm2-tools and the GPU). `gcp-sev-snp` requests
+`acp-compute`, and to the other families: `aws-sev-snp` and `gcp-tdx`
+(configfs-tsm as well), `gcp-sev-snp-vtpm` (configfs-tsm and the vTPM),
+`azure-sev-snp` (the vTPM and tpm2-tools) and `azure-cgpu` (these and the
+GPU). `gcp-sev-snp` requests
 attestation reports through the kernel's configfs-tsm (`tee.tsm_report_dir`, default
 `/sys/kernel/config/tsm/report`; Linux 6.7 or later).
 
@@ -390,15 +432,21 @@ attestation reports through the kernel's configfs-tsm (`tee.tsm_report_dir`, def
 
 ## Scenario 6: Audit log corruption or tampering detected
 
-The audit log (`crosscloud.audit_log_path`, a bbolt file written through
-`internal/audit/store`) is a hash chain signed under `keys.audit_signing`.
-Any break in the chain is detected whenever it is verified.
+There are two audit logs, each a bbolt file written through
+`internal/audit/store` and a hash chain signed under `keys.audit_signing`: the
+daemon's (`audit.log_path`, with its closed segments in `audit.archive_dir`)
+and the cross-cloud one (`crosscloud.audit_log_path`). A break in a chain is
+detected whenever it is verified.
 
 ### Detection
 
 - `sagvd crosscloud-restore` or `crosscloud-confirm` stops with
   `the stored audit log does not verify; refusing to extend it` — the log is
   verified end to end every time it is opened.
+- `sagvd` does not start: its last line on stderr is `sagvd: terminated with
+  error`, whose `err` names `audit.log_path` and the same words. A start
+  verifies the live file. A daemon that runs does not verify its log again, and
+  the closed segments are verified by `acpctl audit verify` alone.
 - `acpctl audit verify` prints `audit chain BROKEN: …` naming
   `event #N: prev_hash does not link to event #N-1` (or `event #N: …` for a
   bad signature) and exits 4.
@@ -413,8 +461,10 @@ Any break in the chain is detected whenever it is verified.
 
 ### Immediate containment
 
-1. **Run no releases.** sagvd will not append to a log that does not verify,
-   so they fail anyway.
+1. **Stop sagvd and run no releases.** A log that does not verify is refused
+   when it is opened — at the daemon's next start, and at every
+   `crosscloud-restore` and `crosscloud-confirm` —, but a daemon that runs
+   already goes on with its gate jobs until it is stopped.
 2. Copy the file off the host before anything else touches it, and the
    closed segments in its archive directory with it
    (`scp -r <audit log> <archive dir> forensics-host:/...`). Run acpctl on
@@ -439,20 +489,25 @@ Any break in the chain is detected whenever it is verified.
   `keys.audit_signing`.
 - **If it is a bug**: file an incident ticket. The corrupted file is the
   artefact you keep — you don't "repair" it. Keep it read-only for forensic
-  and regulatory reference and point `crosscloud.audit_log_path` at a new
-  file, which starts a new chain.
+  and regulatory reference and point `audit.log_path` or
+  `crosscloud.audit_log_path`, whichever it was, at a new file of another
+  name, which starts a new chain. (Under the old name the daemon would go on
+  from the newest segment in `audit.archive_dir`.)
 - **A new log resets the stop-list rollback check**, which reads the log's
-  history: sign and install a stop list whose serial is above every serial you
-  have used before releasing again.
+  history — the daemon's for `operator_stop`, the cross-cloud one for
+  `crosscloud.operator_stop`: sign and install a stop list whose serial is
+  above every serial you have used before releasing again.
 
 ---
 
 ## Scenario 7: Sealed genome bundle or key file deleted or corrupted
 
-A sealed genome is a v3 bundle (`*.genome`) plus a separate 0600 key file.
-`acpctl genome seal` writes the key only to `--key-out`; nothing else keeps
-it. Bundles are opaque without their keys and can be replicated anywhere;
-key files cannot be recreated.
+A sealed genome is a bundle (`*.genome`) and the key that opens it. `acpctl
+genome seal` writes that key to a separate 0600 file (`--key-out`), or
+encapsulates it to the release authority's escrow key (`--escrow-to`, the
+envelope `*.genome.escrow`), or splits it among custodians (`--custodian-key`,
+`*.genome.shares`). Bundles are opaque without their keys and can be
+replicated anywhere; a key file cannot be recreated.
 
 ### Detection
 
@@ -471,9 +526,13 @@ key files cannot be recreated.
    separate, access-controlled backup.
 3. **Validate**: `acpctl genome verify --bundle X.genome --key-file X.key`
    (add `--restored DIR` to check a restored tree against the seal).
-4. **If the key file is lost**, the bundle cannot be opened. The only path is
-   to seal the source again (`acpctl genome seal`), which produces a new key
-   and key ID.
+4. **If the key file is lost**, look for the envelope or the shares the seal
+   may have written beside the bundle. A gate job that names no `key_file`
+   opens `<bundle>.escrow` with the authority's escrow key, and `sagvd
+   crosscloud-restore -key-escrow <envelope>` releases the key from it; shares
+   are the custodians' to open ([07](../07_failover.md)). With neither, the
+   bundle cannot be opened: seal the source again (`acpctl genome seal`),
+   which produces a new key and key ID.
 
 ### Prevention
 
@@ -491,25 +550,29 @@ backend is available on the host (it reports `sealed_bytes` and
 
 ## Scenario 8: Worker compromise (acp-compute identity mismatch)
 
-sagvd pins exactly one worker TEE identity — `tee.peer.public_key_path` and
-`tee.peer.measurement_path` (for the simulated TEE, the SHA-256 of the
-worker's `tee.workload_descriptor`) — and accepts CandidateOutputFrame
-signatures only from the kids in `workers.registry_path`.
+sagvd pins exactly one worker TEE identity, in `tee.peer`: the worker's family
+and its measurement (`measurement_path`), with the AMD chain, the boot
+(`pcr_digests`), the provider (`csp_ids`) or the caches that the family needs;
+for the simulated TEE the measurement is the SHA-256 of the worker's
+`tee.workload_descriptor`, and `public_key_path` names the key its Evidence is
+signed with. It accepts CandidateOutputFrame signatures only from the kids in
+`workers.registry_path`.
 
 ### Detection
 
-- `vg_tee_attestation_total{provider="simulated",result="error",role="verify"}`
+- `vg_tee_attestation_total{provider="<the worker's family>",result="error",role="verify"}`
   and `sagvd_handshake_failures_total{phase="handshake"}` rise; sagvd logs
   `sagvd return-path handshake failed`.
 - sagvd logs `sagvd worker signature verification failed` with a
   `worker_kid` — a candidate signed by a key or kid it does not accept.
-- `sagvd job completed` lines show a `worker_signing_kid` you did not expect.
+- `sagvd release authorized` and `sagvd release refused` lines show a
+  `worker_signing_kid` you did not expect.
 
 ### Immediate containment
 
 1. **Stop accepting the worker**: remove its entry from
    `workers.registry_path` and restart sagvd. The registry schema is
-   `{"workers": [{"kid", "signing_pubkey_hex", "note"}]}` and unknown fields
+   `{"workers": [{"kid", "signing_pubkey_hex", "suite", "note"}]}` and unknown fields
    are rejected, so there is no deny-list field — deletion is the mechanism.
    A registry with no entries stops sagvd from starting.
 2. If the worker's TEE seed is suspect, also stop sagvd from accepting that
@@ -526,13 +589,16 @@ signatures only from the kids in `workers.registry_path`.
 
 ### Recovery
 
-1. Give the rebuilt worker a new TEE seed and a new worker signing seed
-   (`tee.seed_path`, `keys.worker_signing`; ``acp-keygen` (a release binary; `cmd/acp-keygen`)` shows how
-   the pinned files are produced).
-2. Put its TEE public key and measurement at sagvd's `tee.peer.public_key_path`
-   and `tee.peer.measurement_path`, and its new kid and public key (from the
-   worker's `worker signing identity` startup log line) in
-   `workers.registry_path`.
+1. Give the rebuilt worker a new signing key (`keys.worker_signing`;
+   `acp-keygen` writes one). On a hardware TEE there is no seed to change: the
+   chip attests. For the simulated TEE give it a new `tee.seed_path` as well.
+2. Pin it on sagvd. `acp-compute identity -config <config>` prints
+   `tee_measurement_hex`: its raw bytes go to `tee.peer.measurement_path`,
+   `vtpm.pcr_digest_hex` to `pcr_digests` where the family pins the boot, and
+   `aws_sev_snp.csp_id` to `csp_ids` on EC2 (on two hosts `acpctl provision
+   pin-worker --force` writes these pins). For the simulated TEE its public key
+   goes to `tee.peer.public_key_path`. The new kid and public key, from the
+   worker's `worker signing identity` line, go into `workers.registry_path`.
 3. Restart sagvd; confirm `sagvd accepted worker signing identity` names the
    new kid and `sagvd session opened` follows.
 
@@ -557,8 +623,10 @@ own TLS terminator.
 
 ### Immediate containment
 
-1. **Collect the job history first**: it lives in sagvd's memory and a
-   restart clears it. There is no job-listing endpoint (`GET /v1/jobs`
+1. **Collect the job history first**: with `queue.path` it is on disk and
+   outlives the restart, for `queue.retain_finished_seconds`; without it it
+   lives in sagvd's memory and a restart clears it. There is no job-listing
+   endpoint (`GET /v1/jobs`
    answers 405); read the `job_id` values from the `sagvd dispatching job`
    log lines and fetch each with `GET /v1/jobs/{id}`.
 2. Write a new token to `bearer_token_file` and restart sagvd — the token

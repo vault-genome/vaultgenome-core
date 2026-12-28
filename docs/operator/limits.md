@@ -14,7 +14,7 @@ or its evidence directory); what has not been measured is said so.
 | Jobs waiting | `queue.max_waiting`: 1000 unless set, twenty-five minutes of the pace of the TDX soak below; the submission that comes past it is answered 429 (`queue_full`) | `TestHTTPAPI_PostJobs_PastTheBoundIs429`; the pace: C33 |
 | Handshake, builtin verifiers | 219 ms sagvd / 220 ms worker on one n2d (the first handshake fetches the VCEK from KDS; later ones read the cache) | C31 |
 | Handshake, delegated to a Verifier on another VM | 145 ms / 146 ms, mutual TLS by name | C31 |
-| Evidence on the wire | 7980 bytes each way for SEV-SNP (the 1184-byte report with the host's certificate table); 10704 bytes for TDX | C31, wire 1.1 |
+| Evidence on the wire | 7980 bytes each way for SEV-SNP on C31's host (the 1184-byte report with the host's certificate table), 15,089 on the record of `v0.15.0`; 10704 bytes for TDX | C31, wire 1.1; `release-deploy/evidence/20261129T222448Z` |
 | Handshake and evidence, Azure SEV-SNP (`azure-sev-snp`) | 104 ms on a DC4as_v5 with both daemons on it; 4515 bytes each way (the vTPM's 2900-byte HCL report and the TPM quote) | C36 |
 | Authority lost, the same authority back on a fresh chip | 49–50 s from a standby with the runtime in place | C28 |
 | Air-gapped, from caches filled while connected | the same flow, no route; the VCEK cache good for seven years | C29 |
@@ -186,8 +186,8 @@ The same hour as C33 on SEV-SNP, with `audit.segment_events: 5000` and
 What the operator sizes is the live segment, the archives until they
 are shipped, and the window: at the values `acpctl provision` writes
 (100,000 events or a day; thirty days) and 40 jobs a minute, about
-220 MB live, 2 GB of archives a day until they are moved, and 600 MB of
-views a day of the window (ADR 0027).
+220 MB live, 2 GB of archives a day until they are moved, and 0.8–0.9 GB
+of views a day of the window, 24–28 GB at thirty days (ADR 0027).
 
 ## Models
 
@@ -202,13 +202,12 @@ views a day of the window (ADR 0027).
 
 | Limit | Value | Where measured |
 | - | - | - |
-| Detect → restored and gated, SEV-SNP to SEV-SNP | detect 2.53 s, RPO 9.0 s, RTO 16.81 s | C14 |
+| Detect → restored and gated, SEV-SNP to SEV-SNP | detect 2.53 s, RPO 9.0 s, RTO 16.81 s | C8 |
 | To an Azure confidential H100 across the Internet | RTO 24.99 s | C18 |
 | To an Intel TDX Trust Domain | RTO 24.09 s | C21 |
 
 ## Not measured yet
 
-Longer than an hour (the memory growth of KNOWN_ISSUES #18 bounds it
-until fixed), many workers on many hosts against one authority, a
-Verifier across the Internet, more than one confidential GPU in one
-restore.
+Longer than two hours under load, many workers on many hosts against one
+authority, a Verifier across the Internet, more than one confidential GPU in
+one restore.

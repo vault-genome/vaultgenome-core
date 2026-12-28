@@ -146,7 +146,7 @@ AMD SEV-SNP confidential VM, [`deploy/azure/`](../../../deploy/azure/README.md).
 
 - [`../azure-sev-snp/`](../azure-sev-snp/) — Azure AMD SEV-SNP companion kit
 - [`deploy/azure/`](../../../deploy/azure/README.md) — the deployment on Azure (AMD SEV-SNP)
-- [`docs/operator/runbooks/azure-day2.md`](../../../docs/operator/runbooks/azure-day2.md) — day-2 runbook (covers both backends)
+- [`docs/operator/runbooks/azure-day2.md`](../../../docs/operator/runbooks/azure-day2.md) — day-2 runbook
 - [`docs/security/threat_model.md`](../../../docs/security/threat_model.md) — threat model
 
 ---

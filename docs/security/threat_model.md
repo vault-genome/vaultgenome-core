@@ -508,7 +508,7 @@ its fleet, within which a sealed file is portable).
 | STRIDE | Threat | Mitigation |
 |--------|--------|------------|
 | **S** Spoofing | Attacker forges a report | the report is signed by the VLEK the evidence carries; the VLEK chains VLEK ← ASVK (`SEV-VLEK-<product>`) ← ARK to the pinned root (`realVerifyAMDChainVLEK`); an ASK chain is refused by name |
-| **S** Spoofing | A VLEK of another product, TCB or provider beside the report | the VLEK's AMD extensions are held to the report: product name, the four SPLs equal to REPORTED_TCB, no hardware id; its CSP_ID is held to `tee.peer.csp_ids` when set and recorded always; validity checked |
+| **S** Spoofing | A VLEK of another product, TCB or provider beside the report | the VLEK's AMD extensions are held to the report: product name, the four SPLs equal to REPORTED_TCB, no hardware id; its CSP_ID is held to `tee.peer.csp_ids` when set, as `acpctl provision` sets it, and recorded always; validity checked |
 | **S** Spoofing | A VCEK-signed report presented as this family, or the reverse | FLAGS.SIGNING_KEY must be 1 here and 0 under `gcp-sev-snp`; the sealed-file header names the family (`tee: aws-sev-snp`) |
 | **T** Tampering | Attacker edits the report | ECDSA P-384 under the VLEK over report[:0x2A0]; the signature block's reserved bytes must be zero, as under the VCEK |
 | **R** Repudiation | Two guests claim to be one machine, or one guest denies a session | no machine identity exists (CHIP_ID zero) — the record says so, carrying `signing_key: vlek`, the VLEK's facts and REPORT_ID per boot; the policy names the provider, not a chip (residual: a machine cannot be pinned on EC2) |

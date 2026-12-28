@@ -7,9 +7,10 @@ the host's Quoting Enclave under a key the platform's PCK certificate
 certifies, chained to the Intel SGX Root CA. The verifier for a `gcp-tdx`
 peer or destination runs anywhere — it needs no hardware, only Intel's two
 public documents (TCB info, QE identity), fetched from Intel PCS and kept in
-a cache directory. This is the CPU side of a confidential GPU machine
-(Google `a3` with confidential H100, Azure `NCC` H100) and of Google's `c3`
-Confidential VMs with TDX; the GPU's own attestation is not wired.
+a cache directory. This is the CPU side of Google's `a3` machines with a
+confidential H100 and of its `c3` Confidential VMs with TDX; under `gcp-tdx`
+nothing attests the GPU. (Azure's `NCC` H100 is AMD SEV-SNP, and `azure-cgpu`
+attests its CPU and its GPU: [real-tee-azure-cgpu.md](real-tee-azure-cgpu.md).)
 
 The SEV-SNP counterpart is [real-tee-sev-snp.md](real-tee-sev-snp.md).
 
@@ -41,7 +42,8 @@ opens `/sys/kernel/config/tsm/report` to their user.
 ## B. What a TDX pin is
 
 `sagvd identity`, `acp-compute identity` and `acp-bootstrap identity` print
-`tee_provider: gcp-tdx`, the 48-byte `tee_measurement_hex` and a `tdx` block:
+`tee_provider: gcp-tdx`, the 48-byte measurement (`tee_measurement_hex`;
+`acp-bootstrap` calls it `measurement_hex`) and a `tdx` block:
 
 ```json
 "tdx": { "mrtd_hex": "c1ee9c16…", "rtmr_hex": ["60d411d6…", "c7183cb4…", "90e31c74…", "0000…"] }
@@ -55,7 +57,7 @@ the block to check what you pin:
 
 ```bash
 python3 -c 'import hashlib,json,sys; j=json.load(sys.stdin); t=j["tdx"]
-print(hashlib.sha384(bytes.fromhex(t["mrtd_hex"]+"".join(t["rtmr_hex"]))).hexdigest()==j["tee_measurement_hex"])' < identity.json
+print(hashlib.sha384(bytes.fromhex(t["mrtd_hex"]+"".join(t["rtmr_hex"]))).hexdigest()==(j.get("tee_measurement_hex") or j["measurement_hex"]))' < identity.json
 ```
 
 **A new image is a new pin.** A kernel, initrd or command-line change moves
@@ -119,7 +121,8 @@ the audit record.
 - **Fail closed.** No usable document — none cached, or expired, and Intel
   unreachable — is a refusal of the peer, not an admission. Fill the cache
   at deploy time by running `identity` on the peer and one handshake, or
-  copy the two files from a machine that has them.
+  copy all four files from a machine that has them: each document with its
+  `.issuer-chain.pem`, without which the verifier does not use it.
 
 ### TCB statuses
 
@@ -142,7 +145,7 @@ registry:
 ```json
 { "verifiers": [ {
   "provider": "gcp-tdx",
-  "expected_measurement_hex": "<tee_measurement_hex from acp-bootstrap identity>",
+  "expected_measurement_hex": "<measurement_hex from acp-bootstrap identity>",
   "pcs_cache_dir": "/var/lib/acp/pcs-cache",
   "acceptable_tcb_statuses": ["UpToDate"]
 } ] }
@@ -150,8 +153,8 @@ registry:
 
 and put the same measurement on the allow-list under `"gcp-tdx"`. The
 release path is the one [06_cross_cloud_restore.md](../06_cross_cloud_restore.md)
-describes; a key release to a TDX destination has not yet been run on
-hardware (the Return Path on TDX has, §E).
+describes; it has run on hardware with a Trust Domain as the destination
+(§E, `failover-tdx`; C21), as the Return Path has.
 
 ## E. What has run on hardware
 
@@ -182,8 +185,12 @@ TLS keys, tokens — the same way (ADR 0023). A TDX host is a worker,
 a destination, or the release
 authority — proven as the authority of a failover in
 [`scripts/hardware-test/failover-tdx-authority/`](../../../scripts/hardware-test/failover-tdx-authority/README.md).
-A kernel or firmware update changes the PCRs: re-provision from the
-recovery envelope after one. And seal after systemd's PCR phase
+A kernel or firmware update changes the PCRs, and no file sealed before it
+opens after it: the escrow key comes back from its recovery envelope, every
+other file from the operator's copy of it as it was before it was sealed
+([first deployment](../09_first_deployment.md), §3 step 2).
+
+And seal after systemd's PCR phase
 barrier: systemd extends PCR 11 with the boot's phases
 (`systemd-pcrphase-sysinit.service`, then `systemd-pcrphase.service`,
 "ready"), so a file sealed under the default selection opens only in the

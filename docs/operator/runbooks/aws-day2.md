@@ -1,133 +1,132 @@
 # Day-2 Operations Runbook — AWS
 
-What this repository provides for AWS today, and the day-2 checks that apply
-when you run the shipped daemons on an EC2 host.
+What this repository has for AWS, and what to look at on an EC2 instance that
+runs the daemons, on the first day and after it.
 
-For TEE-agnostic disaster recovery see
+Disaster recovery is the same on every cloud:
 [disaster_recovery.md](disaster_recovery.md).
 
 ---
 
-## What exists for AWS
+## What there is for AWS
 
-- **No AWS deployment module.** This repository has no Terraform module,
-  AMI or enclave image for running `sagvd` on AWS, and no integration with
-  AWS KMS, S3 or CloudWatch. The only packaged deployment is
-  `deploy/compose/` (Docker Compose), which runs on any Linux host.
-- **No Nitro key release in the shipped binaries yet.** The Nitro verifier
-  is written from AWS's specification and proven offline on AWS's own
-  documents (ADR 0035), the producer speaks the NSM from its interface and
-  `acp-bootstrap` can serve over vsock and take its bundle over the API (ADR
-  0036, parts one and two); `sagvd`'s cross-cloud verifier registry and all
-  three daemons still refuse `aws-nitro` until an enclave has taken a release
-  on hardware (KNOWN_ISSUES #1, ADR 0036 part four). The
-  hardware families the binaries run on are AMD SEV-SNP on GCP
-  ([real-tee-sev-snp.md](real-tee-sev-snp.md)), Intel TDX on GCP
-  ([real-tee-tdx.md](real-tee-tdx.md)) and the Azure confidential GPU VM
-  ([real-tee-azure-cgpu.md](real-tee-azure-cgpu.md)); AWS has no
-  confidential GPU offering.
-- **An evidence-capture kit.** `scripts/hardware-test/aws-nitro/` provisions
-  one Nitro-enabled EC2 test instance (its own Terraform under `terraform/`),
-  builds an enclave image around `acpctl` or the `vsock-attest` probe,
-  captures a Nitro attestation document and checks its certificate chain.
-  See its README; KNOWN_ISSUES #8 states what those captures prove.
+- **One button.** [`deploy/aws`](../../../deploy/aws/README.md) is a
+  CloudFormation template that stands up one EC2 instance with AMD SEV-SNP from
+  a signed release, and leaves `sagvd` and `acp-compute` running on it as
+  `systemd` services.
+- **By hand, on one host or two.** `acpctl provision --provider auto` on an
+  `m6a`, `c6a` or `r6a` that was started with SEV-SNP enabled:
+  [real-tee-aws-sev-snp.md](real-tee-aws-sev-snp.md).
+- **Container images.** `deploy/compose/` runs the released images, signed by
+  digest, on any Linux host ([README](../../../deploy/compose/README.md)).
+- **A Nitro enclave as a destination.** `acp-bootstrap` runs in an enclave,
+  seals its keys through AWS KMS, and takes a key that an authority on SEV-SNP
+  releases to it (ADR 0035, ADR 0036; KNOWN_ISSUES 1 says what is proven of it).
+  `sagvd` and `acp-compute` do not run in one.
+- **What there is not.** The daemons write nothing to S3 or CloudWatch, and ask
+  KMS from an enclave alone. No family here is of a confidential GPU on AWS.
 
 ---
 
-## Day-1 verification on an EC2 host
+## The first day
 
 ### 1. sagvd is alive and ready
 
-The health listener (`health.listen_address`, default `127.0.0.1:9091`) is
-separate from the operator REST API (`http_api.listen_address`, default
-`127.0.0.1:9080`). On the host:
+The health listener (`health.listen_address`) is apart from the REST API
+(`http_api.listen_address`, `127.0.0.1:9080`). It is at `127.0.0.1:9081` where
+`acpctl provision` wrote the configuration, as the button does, and at
+`127.0.0.1:9091` where the configuration names no address. On the host:
 
 ```bash
-curl -fsS http://127.0.0.1:9091/healthz    # ok
-curl -fsS http://127.0.0.1:9091/readyz     # ready — once the Return Path listener is bound
+vg health                                  # after the button: both daemons, and their units
+curl -fsS http://127.0.0.1:9081/healthz    # ok
+curl -fsS http://127.0.0.1:9081/readyz     # ready — once the Return Path listener is bound
 ```
 
-Both answer plain text; `/metrics` on the same listener serves Prometheus
-text. The REST API answers 404 for `/healthz`.
+Both addresses answer in plain text; `/metrics` on the same listener serves
+Prometheus text. The REST API answers 404 for `/healthz`.
 
 If there is no answer:
-- Check the process is running and read its stderr. sagvd logs JSON lines to
-  stderr only (no log file); a startup failure is the line
-  `sagvd: terminated with error`, whose `err` names the cause.
-- If you bound the health or REST listener beyond loopback, check that the
-  security group admits the port from your monitoring and operator hosts.
-  Beyond loopback the REST API requires a bearer token of at least 32
-  characters and the Return Path requires mTLS; sagvd refuses to start
-  otherwise.
+
+- See that the process runs, and read what it said
+  (`journalctl -u sagvd`, or `vg logs`). `sagvd` writes JSON lines to stderr and
+  to no file. A start that failed is the line `sagvd: terminated with error`,
+  whose `err` names the cause.
+- Where you bound a listener beyond loopback, see that the security group lets
+  your monitoring and operator hosts in. Beyond loopback the REST API needs a
+  bearer token of at least 32 characters and the Return Path needs mutual TLS;
+  `sagvd` does not start otherwise.
 
 ### 2. Workers are connected
 
-- sagvd logs `sagvd session opened` for every completed Return Path
-  handshake, and `sagvd_sessions_opened_total` rises.
+- `sagvd` logs `sagvd session opened` for every handshake of the Return Path
+  that was completed, and `sagvd_sessions_opened_total` rises.
 - A worker that cannot connect logs `return-path cycle failed` with a growing
-  `backoff_ms`. Check that its `vault.address` reaches sagvd's
-  `vault.listen_address` (security group), its mTLS files, and the TEE pins on
-  both sides.
+  `backoff_ms`. See that its `vault.address` reaches `sagvd`'s
+  `vault.listen_address` (the security group), its mutual TLS files, and what
+  each side pins of the other's chip.
+- One that is refused for its chip is told the bulletins of AMD's that its
+  report shows no fix for. The host is AWS's choice: stop and start the
+  instance, and it moves to another
+  ([deploy/aws](../../../deploy/aws/README.md#when-the-host-aws-chose-is-refused)).
 
-### 3. Logs in CloudWatch (if you ship them)
+### 3. Logs in CloudWatch, if you send them there
 
-sagvd writes nothing to CloudWatch itself. If you ship its stderr to
-CloudWatch Logs with your own agent, each line is a JSON object with `time`,
-`level`, `msg` and, on failures, `err`. A metric filter pattern for error
-lines is `{ $.level = "ERROR" }`; a Logs Insights query:
+Send `sagvd`'s stderr with an agent of your own. Each line is a JSON object with
+`time`, `level`, `msg` and, where something failed, `err`. Watch two levels.
+`ERROR` is, for example, a message or an answer that did not verify, an audit log
+or a job store that took no record, or a daemon that ended; a peer that was
+refused, a job that failed and a release that was refused are `WARN`. A metric
+filter for both is `{ ($.level = "ERROR") || ($.level = "WARN") }`; a query of
+Logs Insights:
 
 ```
 fields @timestamp, level, msg, err
-| filter level = "ERROR"
+| filter level in ["ERROR", "WARN"]
 | sort @timestamp desc
 | limit 50
 ```
 
 ---
 
-## Day-2 operations
+## After it
 
-- **Key and trust rotation**: [disaster_recovery.md](disaster_recovery.md)
-  scenarios 1 and 2, and [06](../06_cross_cloud_restore.md) "Rotating what you
-  trust". Every change to key files, `workers.registry_path`, TLS files or the
-  bearer token takes effect at the next sagvd start.
-- **Restarts**: SIGTERM shuts sagvd down gracefully and wipes its in-memory
-  keys; jobs queued or running at that moment are lost (the queue is in
-  memory) and must be resubmitted.
+- **Keys and trust.** [disaster_recovery.md](disaster_recovery.md), scenarios 1
+  and 2, and [06](../06_cross_cloud_restore.md#rotating-what-you-trust). A
+  change to a key file, `workers.registry_path`, a TLS file or the bearer token
+  is read at the next start.
+- **Restarts.** SIGTERM ends `sagvd` in order and wipes the keys it has in
+  memory. A job that was waiting or running is admitted again at the next start
+  where `queue.path` is set, as `acpctl provision` sets it (ADR 0026). Without
+  it such a job is lost, and is submitted again by whoever sent it.
+- **A stop and start of the instance** moves it to another host. The sealed key
+  files open there again: the key they are sealed with is the same for every
+  SEV-SNP guest of one launch measurement and guest policy on EC2 (KNOWN_ISSUES
+  19).
+- **Another release.** [08_upgrading.md](../08_upgrading.md).
 
 ---
 
-## Incident response
+## When something is wrong
 
-1. Pull the ERROR lines (query above). The ones that matter most:
-   `sagvd integrity failure on wire`, `sagvd worker signature verification
-   failed`, `sagvd return-path handshake failed` — see
+1. Read the lines of `ERROR` and `WARN` (the query above). The ones that matter
+   most are `sagvd integrity failure on wire`, `sagvd worker signature
+   verification failed` and `sagvd return-path handshake failed`:
    [triage_table.md](../triage_table.md).
-2. If unrecoverable, page on-call per
+2. What cannot be mended goes to whoever is on call:
    [03_incident_response.md](../03_incident_response.md).
 
 ---
 
-## Tear-down
-
-For the evidence kit, destroy the test instance from its Terraform directory:
+## Taking it down
 
 ```bash
-cd scripts/hardware-test/aws-nitro/terraform/
-terraform destroy
+deploy/aws/destroy.sh --region us-east-2       # the button's stack: the instance, its disk, the key pair, the security group
 ```
 
----
-
-## See also
-
-- [disaster_recovery.md](disaster_recovery.md) — TEE-agnostic DR
-- [00_overview.md](../00_overview.md) — operator overview
-- [03_incident_response.md](../03_incident_response.md) — incident escalation
-- [`docs/security/threat_model.md`](../../security/threat_model.md) — threat model
-- `scripts/hardware-test/aws-nitro/README.md` — Nitro evidence kit
-- `deploy/compose/README.md` — the packaged deployment
+The kit of the Nitro captures has its own Terraform directory: `terraform
+destroy` in `scripts/hardware-test/aws-nitro/terraform/`.
 
 ---
 
-_Document history: 2026-09-14 — checked line by line against the code; commands and names the binaries do not have were removed (the production Terraform module, enclave image, KMS, S3 and CloudWatch wiring it described are not in this repository)._
+_Document history: 2026-09-14 — checked line by line against the code; 2026-12-26 — written anew: the button, the family `aws-sev-snp`, the released images, the enclave as a destination and the queue on disk have come since._

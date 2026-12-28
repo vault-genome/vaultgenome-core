@@ -55,18 +55,20 @@ record here.
   `/opt/vaultgenome/bin` with `vg`, the operator's hand on the host:
   `vg health | status | logs | submit | job` live, and `vg verify | audit
   | events` for the audit log, which pause both services for about
-  fifteen seconds (ADR 0027).
-- **The paravisor's measurement, the vTPM's boot.** On Azure the chip's
-  launch measurement covers the paravisor and the firmware Azure
-  measures, the same for every VM of the generation; the OS is in the
-  vTPM's PCRs, which the quote records and the peer pins (ADR 0037, C54).
-  The key files are sealed to the vTPM under this boot's PCRs: a reboot
-  of the same image opens them, a new kernel does not; the
-  [runbook](../../docs/operator/runbooks/real-tee-azure-sev-snp.md)
-  says what a new image means for the pin. One rule the guest follows
-  and the runbook states: systemd extends PCR 11 with the boot's phases,
-  so the sealing runs after `systemd-pcrphase.service` and the daemons'
-  units start after it too — a file sealed in one phase opens only in
+  fifteen seconds and start again what ran (ADR 0027).
+- **The paravisor's measurement, the vTPM's boot.** On Azure the chip's launch
+  measurement covers the paravisor and the firmware Azure measures, the same
+  for every VM of the generation; the OS is in the vTPM's PCRs, which the
+  quote records and the peer pins (ADR 0037, C54). The key files are sealed to
+  the vTPM under this boot's PCRs: a reboot of the same image opens them, a
+  new kernel does not; the
+  [runbook](../../docs/operator/runbooks/real-tee-azure-sev-snp.md) says what
+  a new image means for the pin. The button keeps no other copy of them: after
+  a new kernel, or with the VM gone, `destroy.sh` and `deploy.sh` give a new
+  deployment, with fresh keys and a new audit chain. One rule the guest
+  follows and the runbook states: systemd extends PCR 11 with the boot's
+  phases, so the sealing runs after `systemd-pcrphase.service` and the
+  daemons' units start after it too — a file sealed in one phase opens only in
   that phase.
 - **One host.** Both daemons on one VM; the two-host form is three
   commands of `acpctl provision` (ADR 0028, C39).

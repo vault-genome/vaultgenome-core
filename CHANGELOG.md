@@ -2509,6 +2509,15 @@ given release can still open.
   are scheduled twice a day, and GitHub starts a scheduled run when it has
   room, minutes or hours later: a record's stamp says when it ran. The entry
   of 0.14.0 states the schedule as it stood at that release.
+- **The operator's pages say what the daemons do** (`docs/operator`, its
+  runbooks, `deploy/*/README.md`). Held line by line to the code and the
+  records by a reader who had not written them, 63 places were behind, eleven
+  of them grave for whoever goes by them in an accident: that the host has the
+  only copy of the authority's keys once they are sealed, and how to keep one;
+  that on EC2 a sealed key file opens on every guest of the same launch
+  measurement; that a daemon which runs goes on over an audit log that no
+  longer verifies; that an alarm on `ERROR` alone hears of no peer refused.
+  The runbooks of the day after on AWS and Azure are written anew.
 
 ## [0.15.0] — 2026-11-29
 
