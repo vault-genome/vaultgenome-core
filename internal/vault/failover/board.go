@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
@@ -289,9 +290,9 @@ func stopOf(entry FleetServer, asked *AskedStatement, own BoardOwn) (string, str
 	stopped, why, _, err := own.Stop.Denies(tee.Provider(entry.Kind), asked.Measurement)
 	switch {
 	case err != nil:
-		return FilterStop, bounded("this custodian could not read the operator's stop list: " + err.Error())
+		return FilterStop, brief("this custodian could not read the operator's stop list: " + shared_errors.ForPeer(err))
 	case stopped:
-		return FilterStop, bounded("the operator's stop list: " + why)
+		return FilterStop, brief("the operator's stop list: " + why)
 	}
 	return "", ""
 }

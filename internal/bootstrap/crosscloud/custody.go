@@ -344,8 +344,9 @@ func (r *Receiver) signingKeyOf(kid ids.KeyID) (crypto.SuitePublicKey, bool) {
 // was taken (Custody.Lineage): held to the policy (Custody.SetOf), and
 // taken only when it shows a set of as many places as the policy's, each
 // place once, and carries the lineage held further. What is not taken
-// changes nothing, is said in the custody view, and is read again at the
-// next call: a lineage that could not be read or held now may be later.
+// changes nothing, is said in the custody view and, whole, in this host's
+// own log, and is read again at the next call: a lineage that could not be
+// read or held now may be later.
 // One following runs at a time, and the lineage is read and held outside
 // the lock the rest of the destination goes by.
 //
@@ -362,19 +363,16 @@ func (r *Receiver) follow() {
 	if c == nil || c.Lineage == nil {
 		return
 	}
-	if raw, err := c.Lineage(); err == nil && (raw == nil || r.knowsKept(sha256.Sum256(raw))) {
+	if raw, err := c.Lineage(); err == nil && r.knowsKept(raw) {
 		return
 	}
 	r.followMu.Lock()
 	defer r.followMu.Unlock()
 	raw, err := c.Lineage()
-	if err == nil && raw == nil {
-		return // no lineage kept: the set held stays
-	}
-	sum := sha256.Sum256(raw)
-	if err == nil && r.knowsKept(sum) {
+	if err == nil && r.knowsKept(raw) {
 		return
 	}
+	sum := sha256.Sum256(raw)
 	r.mu.Lock()
 	held := r.lineage
 	r.mu.Unlock()
@@ -389,29 +387,77 @@ func (r *Receiver) follow() {
 		err = c.placesOf(in)
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	switch {
 	case err != nil:
-		r.lineageRefused = oneLine("the lineage this destination's copy of the outbox keeps is not taken: " + err.Error())
 	case len(in.Redealings) > len(held) && slices.Equal(in.Redealings[:len(held)], held):
 		r.inForceNowLocked(in, sum)
 	case len(held) > 0 && slices.Equal(in.Redealings, held):
 		// Other bytes of the lineage held. What holds to the policy and does
 		// not carry the lineage held further does not as it grows either.
-		r.keptHeld = sum
+		r.keptHeld, r.keptRefused = sum, nil
 	default:
-		r.keptHeld = sum
-		r.lineageRefused = oneLine("the lineage this destination's copy of the outbox keeps is not taken: it does not carry further the lineage of the set this destination holds in force")
+		err = errors.New("it does not carry further the lineage of the set this destination holds in force")
+		r.keptHeld, r.keptRefused = sum, err
+	}
+	r.mu.Unlock()
+	r.saysOfTheCopy(err)
+}
+
+// knowsKept reports whether the copy of the outbox, as it was read just now,
+// keeps the lineage this destination holds, or the last it held to the policy
+// that did not carry it further (follow), or none: the set held stays then.
+func (r *Receiver) knowsKept(raw []byte) bool {
+	sum := sha256.Sum256(raw)
+	r.mu.Lock()
+	known, refused := true, error(nil)
+	switch {
+	case raw == nil, sum == r.lineageSum:
+	case sum == r.keptHeld:
+		refused = r.keptRefused
+	default:
+		known = false
+	}
+	r.mu.Unlock()
+	if known {
+		r.saysOfTheCopy(refused)
+	}
+	return known
+}
+
+// saysOfTheCopy has the custody view and the log say why the lineage that the
+// copy of the outbox keeps is not taken: the log once for as long as it is so,
+// and once that it is over.
+func (r *Receiver) saysOfTheCopy(refused error) {
+	const not = "the lineage this destination's copy of the outbox keeps is not taken"
+	r.mu.Lock()
+	begins, ends := false, false
+	if refused != nil {
+		begins = r.untaken.New(refused.Error(), r.clock.Now())
+	} else {
+		ends = r.untaken.Over()
+	}
+	r.refuseLineageLocked("", not, refused)
+	r.mu.Unlock()
+	switch {
+	case begins:
+		r.log.Warn("crosscloud: "+not, "err", oneLine(refused.Error()))
+	case ends:
+		r.log.Info("crosscloud: nothing stands in the way of the lineage this destination's copy of the outbox keeps any more")
 	}
 }
 
-// knowsKept reports whether the lineage of that digest, read from the
-// copy of the outbox, is the one this destination holds, or the last it
-// held to the policy that did not carry it further (follow).
-func (r *Receiver) knowsKept(sum [32]byte) bool {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return sum == r.lineageSum || sum == r.keptHeld
+// refuseLineageLocked keeps for the custody view that the lineage a machine
+// carried is not taken, or the one the copy keeps, and why; that it is no longer
+// so where there is no reason. The caller holds the lock.
+func (r *Receiver) refuseLineageLocked(of ids.KeyID, not string, why error) {
+	if why == nil {
+		delete(r.lineageRefused, of)
+		return
+	}
+	if r.lineageRefused == nil {
+		r.lineageRefused = map[ids.KeyID]string{}
+	}
+	r.lineageRefused[of] = oneLine(not + ": " + shared_errors.ForPeer(why))
 }
 
 // bring has this destination take the lineage a custodian carried in its
@@ -426,8 +472,9 @@ func (r *Receiver) knowsKept(sum [32]byte) bool {
 // destination is started again. A lineage that shows the set heard, or a
 // set before it, has nothing to take, and is no fault. It returns whether
 // the lineage was taken, and why not when it was one to take and was not:
-// what is not taken changes nothing and is said in the custody view. One
-// following runs at a time.
+// what is not taken changes nothing and is said in the custody view, which
+// custodians read, without where this host keeps its files. One following runs
+// at a time.
 //
 // What the destination knows already costs nothing and waits for no
 // following under way (knows): the lineage it holds, and the bytes the
@@ -466,6 +513,7 @@ func (r *Receiver) bring(signer ids.KeyID, raw []byte) (bool, error) {
 			r.carried = map[ids.KeyID][32]byte{}
 		}
 		r.carried[signer] = sum
+		r.refuseLineageLocked(signer, "", nil)
 		r.mu.Unlock()
 		return false, nil
 	case len(in.Redealings) <= len(held) || !slices.Equal(in.Redealings[:len(held)], held):
@@ -476,7 +524,7 @@ func (r *Receiver) bring(signer ids.KeyID, raw []byte) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err != nil {
-		r.lineageRefused = oneLine("the lineage a custodian carried in its handshake is not taken: " + err.Error())
+		r.refuseLineageLocked(signer, "the lineage a custodian carried in its handshake is not taken", err)
 		return false, err
 	}
 	r.inForceNowLocked(in, sum)
@@ -489,8 +537,11 @@ func (r *Receiver) bring(signer ids.KeyID, raw []byte) (bool, error) {
 func (r *Receiver) knows(signer ids.KeyID, sum [32]byte) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	prior, ok := r.carried[signer]
-	return sum == r.lineageSum || (ok && prior == sum)
+	if sum != r.lineageSum && sum != r.carried[signer] {
+		return false
+	}
+	r.refuseLineageLocked(signer, "", nil)
+	return true
 }
 
 // placesOf says why a set is not one of as many places as the policy's,
@@ -533,7 +584,7 @@ func (r *Receiver) inForceNowLocked(in InForce, sum [32]byte) {
 		}
 	}
 	r.inForce = maps.Clone(in.Custodians)
-	r.lineage, r.lineageSum, r.lineageRefused = slices.Clone(in.Redealings), sum, ""
+	r.lineage, r.lineageSum, r.lineageRefused = slices.Clone(in.Redealings), sum, nil
 }
 
 // HandleHoldingQuery answers a custodian that asks which is the newest
@@ -1853,7 +1904,8 @@ type CustodyView struct {
 	Threshold int `json:"threshold"`
 	// Custodians are those of the set in force: the policy's, or the set a
 	// lineage this destination holds shows, by the re-dealing InForce names.
-	// LineageRefused is why the last lineage read here was not taken.
+	// LineageRefused is why the lineage that its copy of the outbox keeps is
+	// not taken, or one that a machine carried here, for as long as it is so.
 	Custodians     []CustodianView `json:"custodians"`
 	InForce        string          `json:"in_force,omitempty"`
 	LineageRefused string          `json:"lineage_refused,omitempty"`
@@ -1933,7 +1985,10 @@ func (r *Receiver) CustodyView() (view CustodyView, ok bool) {
 	r.mu.Lock()
 	r.expireLocked(now)
 	defer r.mu.Unlock()
-	view = CustodyView{Threshold: r.custody.Threshold, Assembling: string(r.named), Keys: []AssemblyView{}, LineageRefused: r.lineageRefused}
+	view = CustodyView{Threshold: r.custody.Threshold, Assembling: string(r.named), Keys: []AssemblyView{}}
+	if len(r.lineageRefused) > 0 { // of the copy before that of a machine: its name is the empty one
+		view.LineageRefused = r.lineageRefused[slices.Min(slices.Collect(maps.Keys(r.lineageRefused)))]
+	}
 	if n := len(r.lineage); n > 0 {
 		view.InForce = r.lineage[n-1]
 	}

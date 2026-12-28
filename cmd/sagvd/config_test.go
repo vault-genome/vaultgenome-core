@@ -4,11 +4,14 @@
 package main
 
 import (
-	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
 
 func TestDefaultConfig_Listeners(t *testing.T) {
@@ -22,6 +25,14 @@ func TestDefaultConfig_Listeners(t *testing.T) {
 	if c.Health.ListenAddress != "127.0.0.1:9091" {
 		t.Errorf("default health listen = %q", c.Health.ListenAddress)
 	}
+}
+
+// The files that a configuration names are the whole paths in it, each with the
+// directory it lies in: an address, a word and a number are none.
+func TestConfig_TheFilesItNames(t *testing.T) {
+	c := Config{HTTPAPI: HTTPAPIConfig{ListenAddress: "127.0.0.1:9080"}, Queue: QueueConfig{Path: "jobs.db", MaxWaiting: 7},
+		Genome: GenomeConfig{BundleDir: "/srv/models of acme", KeyEscrowPath: "/etc/acme/keys/escrow.key"}}
+	require.Equal(t, []string{"/srv/models of acme", "/srv", "/etc/acme/keys/escrow.key", "/etc/acme/keys"}, c.files())
 }
 
 // minimalValidConfig returns a Config that passes Validate(). Used

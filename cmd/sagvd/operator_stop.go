@@ -19,6 +19,7 @@ import (
 
 	"github.com/vault-genome/vaultgenome-core/internal/console"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
@@ -168,13 +169,15 @@ func (s *operatorStop) read() (stopNow, error) {
 // Where the list cannot be read, the newest that this host went by is given
 // beside the reason, where the record holds it, or the one that is there and
 // is not taken for its name: the holder's console signs the next one over it.
-func (s *operatorStop) state() console.StopState {
-	now, err := s.read()
+func (s *operatorStop) state() console.StopState { return s.told(s.read()) }
+
+// told is state, of what read gave.
+func (s *operatorStop) told(now stopNow, err error) console.StopState {
 	out := console.StopState{HolderPublicKeyHex: now.holder, KeyID: now.list.SigningKeyID, SignAs: s.own,
 		Serial: now.list.Serial, StopAll: now.list.StopAll, Reason: now.list.Reason, IssuedAt: now.list.IssuedAt, List: now.signed}
 	if err != nil {
 		newest := s.goesBy()
-		out.Error, out.KeyID, out.Serial, out.List = err.Error(), newest.SignedUnder(), newest.Serial, newest.Signed
+		out.Error, out.KeyID, out.Serial, out.List = shared_errors.ForPeer(err), newest.SignedUnder(), newest.Serial, newest.Signed
 		var another *revocation.AnotherHosts
 		if newest.Signed == nil && errors.As(err, &another) {
 			out.KeyID, out.Serial, out.List = another.List.SigningKeyID, another.List.Serial, another.Signed
@@ -339,7 +342,7 @@ type stopRefused struct {
 // emergency stop, where somebody does and it cannot be told who.
 func stopKeyUnreadable(err error) *stopRefused {
 	return &stopRefused{http.StatusConflict, "stop_key_unreadable", fmt.Sprintf(
-		"the key of the emergency stop cannot be read, and nothing is released while it cannot: restore it (%v)", err), err}
+		"the key of the emergency stop cannot be read, and nothing is released while it cannot: restore it (%s)", shared_errors.ForPeer(err)), err}
 }
 
 // stopAction is a stop list that a person brought, as the record holds it:
@@ -403,7 +406,7 @@ func (s *operatorStop) bring(p console.Person, raw []byte, record func(done cons
 	case err == nil, newest.Signed != nil, another != nil, newest.Serial == 0 && errors.Is(err, fs.ErrNotExist):
 	default:
 		return list, false, &stopRefused{http.StatusConflict, "list_unreadable", fmt.Sprintf(
-			"the stop list in force cannot be read, and nothing is released while it cannot: restore it in its place, or put the next one there, signed with acpctl stop issue under --kid %s and with a number above %d (%v)", by.KeyID, newest.Serial, err), err}
+			"the stop list in force cannot be read, and nothing is released while it cannot: restore it in its place, or put the next one there, signed with acpctl stop issue under --kid %s and with a number above %d (%s)", by.KeyID, newest.Serial, shared_errors.ForPeer(err)), err}
 	}
 
 	// The record of a list names the one whose place it takes. Where another

@@ -5,12 +5,15 @@ package client
 
 import (
 	"errors"
+	"io/fs"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath/transport"
 	rjm "github.com/vault-genome/vaultgenome-core/internal/contracts/reconstruction_job_manifest"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
@@ -61,15 +64,18 @@ func TestSafeCode(t *testing.T) {
 }
 
 // TestShortMessage proves the human message is the error text capped at
-// 256 bytes, and empty for no error.
+// 1024 bytes, with how it begins and how it ends, and empty for no error.
 func TestShortMessage(t *testing.T) {
 	t.Parallel()
 	require.Equal(t, "", shortMessage(nil))
 	require.Equal(t, "short", shortMessage(errors.New("short")))
-	long := strings.Repeat("x", 300)
-	got := shortMessage(errors.New(long))
-	require.Len(t, got, 256)
-	require.Equal(t, long[:256], got)
+	require.Equal(t, "open a.json: permission denied", shortMessage(&fs.PathError{Op: "open", Path: "/srv/base/a.json", Err: syscall.EACCES}),
+		"where this worker keeps it is for its own log")
+	long := "the door failed: " + strings.Repeat("x", 1007)
+	require.Equal(t, long, shortMessage(errors.New(long)))
+	got := shortMessage(errors.New(long + ": no memory left"))
+	require.Len(t, got, 1024)
+	require.Regexp(t, `^the door failed: x+ … x+: no memory left$`, got)
 }
 
 // TestManifestFromJobRequest proves the projection carries exactly the

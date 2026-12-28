@@ -32,6 +32,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/console"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 )
@@ -284,7 +285,11 @@ func (s *consoleServer) buildState(p console.Person) console.State {
 	st.People = append(st.People, *s.people.Load()...)
 	st.Audit.KeyID = string(s.audit.KeyID())
 	st.Audit.Events, st.Audit.Base, st.Audit.TipHex = s.audit.Head()
-	st.Stop = s.stop.state()
+	stop, unread := s.stop.read()
+	st.Stop = s.stop.told(stop, unread)
+	if unread != nil && s.faults.New("stop_unread", unread.Error(), s.clock.Now()) {
+		s.log.Error("sagvd console: the operator's stop cannot be read, and nothing is released while it cannot", "err", unread.Error())
+	}
 	if s.mat.Escrow != nil {
 		if raw, err := escrow.PublicPEM(s.mat.Escrow.PublicKey()); err == nil {
 			st.EscrowPublicKeyPEM = string(raw)
@@ -434,7 +439,7 @@ func (s *consoleServer) handleRestoreCheck(w http.ResponseWriter, r *http.Reques
 	ref := genomeRef{Bundle: bundle, KeyFile: s.keyFileOf(bundle)}
 	res, aerr := s.api.admit(submitRequest{Genome: ref, RequesterIdentity: "person:" + p.Name}, admitOptions{})
 	if aerr != nil {
-		consoleError(w, aerr.status, aerr.code, aerr.message)
+		consoleError(w, aerr.status, aerr.code, shared_errors.ForPeer(aerr.why))
 		return
 	}
 	s.api.metrics.jobsSubmitted.Inc()

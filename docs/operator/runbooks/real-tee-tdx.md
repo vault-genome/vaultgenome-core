@@ -107,8 +107,9 @@ the audit record.
 - `pcs_cache_dir`: the TCB info (`tdx-tcb-<fmspc>.json`) and the QE identity
   (`tdx-qe-identity.json`), each with its issuer chain beside it. A cached
   document is verified like a fresh one on every use and re-fetched once
-  past its `nextUpdate` (Intel issues them monthly). Set it: a burst of
-  handshakes then asks Intel once, and a short PCS outage costs nothing.
+  past its `nextUpdate` (Intel issues them monthly); a daemon that runs
+  takes a newer one that was carried there. Set it: a burst of handshakes
+  then asks Intel once, and a short PCS outage costs nothing.
 - **Without a route to Intel** — a host that will be air-gapped — fill the
   cache first: `acpctl tee prefetch --config <daemon config>` verifies this
   host's own quote as the peer verifier would, with PCS reachable, and the

@@ -4,11 +4,10 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/vault-genome/vaultgenome-core/internal/contracts/attestation_result"
-	"github.com/vault-genome/vaultgenome-core/internal/validation/equivalence"
-	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 	"io"
 	"net"
 	"net/url"
@@ -18,10 +17,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vault-genome/vaultgenome-core/internal/contracts/attestation_result"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/exposure"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/safejson"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	"github.com/vault-genome/vaultgenome-core/internal/validation/equivalence"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
 
 // Config is the full on-disk configuration for the sagvd authority
@@ -1438,6 +1440,23 @@ func DecodeConfig(r io.Reader) (Config, error) {
 		return Config{}, fmt.Errorf("sagvd: decode config: %w", err)
 	}
 	return c, nil
+}
+
+// files are the files and directories of this host that the configuration
+// names, each with the directory it lies in.
+func (c Config) files() []string {
+	var all []string
+	raw, _ := json.Marshal(c)
+	words := json.NewDecoder(bytes.NewReader(raw))
+	for {
+		word, err := words.Token()
+		if err != nil {
+			return all
+		}
+		if at, _ := word.(string); filepath.IsAbs(at) {
+			all = append(all, at, filepath.Dir(at))
+		}
+	}
 }
 
 // ResolveSecrets loads secret values that the config references by

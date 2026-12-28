@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -311,7 +312,7 @@ func (r *GenomeReconstructor) runDoor(ctx context.Context, deadline time.Time, r
 	}
 	cmd.Stdin = bytes.NewReader(request)
 	stdout := &boundedBuffer{max: MaxDoorResponseBytes}
-	stderr := &boundedBuffer{max: 64 << 10}
+	stderr := &shared_errors.LastWords{}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	cmd.WaitDelay = 5 * time.Second
@@ -323,10 +324,11 @@ func (r *GenomeReconstructor) runDoor(ctx context.Context, deadline time.Time, r
 		if runCtx.Err() != nil && ctx.Err() == nil {
 			msg = fmt.Sprintf("worker: door %q ran out of time after %s", r.cfg.Command[0], r.clock.Now().Sub(start).Round(time.Millisecond))
 		}
-		if tail := strings.TrimSpace(stderr.tail()); tail != "" {
-			msg += ": " + tail
+		if said := stderr.String(); said != "" {
+			msg += ": " + said
 		}
-		return nil, shared_errors.Operational(CodeDoorFailed, msg, runErr)
+		// The door's own message goes to the authority that asked for the job.
+		return nil, shared_errors.Naming(shared_errors.Operational(CodeDoorFailed, msg, runErr), slices.Concat(r.cfg.Command, r.cfg.Env)...)
 	}
 	if stdout.overflowed {
 		return nil, shared_errors.Operational(
@@ -352,16 +354,6 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 		return len(p), nil
 	}
 	return b.buf.Write(p)
-}
-
-// tail is the end of what was written, for an error message.
-func (b *boundedBuffer) tail() string {
-	const n = 400
-	s := b.buf.String()
-	if len(s) > n {
-		return "…" + s[len(s)-n:]
-	}
-	return s
 }
 
 // Compile-time assertion: the production backend satisfies the frozen

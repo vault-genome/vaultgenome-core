@@ -404,6 +404,21 @@ func TestKeeper_SharesItCannotTake(t *testing.T) {
 	if got := bounded(strings.Repeat("r", 1000)); len(got) != sentinel.MaxWordFaultReason {
 		t.Fatalf("a long reason came as %d bytes", len(got))
 	}
+	// It is as long once the word was written and read again, and the same.
+	for reason, want := range map[string]string{
+		strings.Repeat("r", 254) + "éé":           strings.Repeat("r", 254) + "é",
+		strings.Repeat("r", 255) + "é":            strings.Repeat("r", 255),
+		strings.Repeat("r", 250) + "\xff\xfe\xff": strings.Repeat("r", 250) + "\ufffd\ufffd",
+		"no \xff\xfe": "no \ufffd\ufffd",
+	} {
+		var again string
+		raw, err := json.Marshal(bounded(reason))
+		must(t, err)
+		must(t, json.Unmarshal(raw, &again))
+		if got := bounded(reason); got != want || again != want || bounded(again) != want {
+			t.Fatalf("the reason %q is cut to %q, and read again as %q; want %q", reason, got, again, want)
+		}
+	}
 	_ = ks
 }
 

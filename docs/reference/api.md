@@ -114,7 +114,7 @@ any other path under `/v1/jobs/`). The view is complete after
 | `gate` | object | the gate's verdict — below |
 | `top1` | object | the top-1 agreement report: `total`, `agreed`, `critical_disagreed`, `results` |
 | `result` | object | on success: `output_kind`, `bytes_hex`, `byte_count`, `produced_at`, `worker_signing_key_id` — the released candidate output, hex-encoded |
-| `error` | object | on failure: `category`, `code`, `message` |
+| `error` | object | on failure: `category`, `code`, `message`. A file of the authority's host stands in the message by its name alone; the daemon's log says where it is |
 | `flow` | object | every stage, for verification: `state`, `steps`, `request`, `attestation`, `session`, `disclosures`, `manifest`, `candidate`, `validation`, `decision`, `audit_tip` |
 
 The gate:
@@ -208,8 +208,9 @@ integration surface; the shapes are `internal/console`'s.
 | `POST /v1/console/move` | `owner` | Carries out an order signed under the operator key: verifies the target's chip here, sends the bundle, and last the model's key, wrapped to the key that chip names. `not_recorded` in the answer: the model is there, and that is not on the record here. 409 `order_used`, `order_too_early` (a segment of the log was closed since it was signed), `move_under_way`, `stopped`, `target_stopped`, `target_unproven`, `target_revoked`. 502 `target_refused`, `target_unverified` (the service of the chip's maker did not answer here), `key_on_its_way` (the key was being sent when the connection broke: it may be there), `move_failed` |
 | `PUT /v1/console/incoming/{name}` | `peer`, `owner` | One sealed file, with its hash in `X-Content-SHA256`; a name already here is refused, but for the very bundle that is here without its key. Nothing is taken while the stop is on |
 
-A refusal is `{"code","message"}`. With a 500 or a 503 the fault is the server's
-own, and the daemon's log has the reason. What a person changes is a `CONSOLE_ACTION` audit
+A refusal is `{"code","message"}`, and names a file by its name alone. With a 500 or
+a 503 the fault is the server's own: the daemon's log has the reason, and where the
+file is. What a person changes is a `CONSOLE_ACTION` audit
 event, with their name, the key it was done under (`by_key_hex`) and the stop list
 the server went by: its serial and digest (`stop_serial`, `stop_sha256`), and the
 name and the SHA-256 of the key it is signed under (`stop_key_id`,

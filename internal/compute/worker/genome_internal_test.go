@@ -21,9 +21,4 @@ func TestBoundedBuffer_KeepsAtMostMaxAndRemembersOverflow(t *testing.T) {
 	require.Equal(t, 5, n)
 	require.True(t, b.overflowed)
 	require.Equal(t, "abcde", b.buf.String())
-	require.Equal(t, "abcde", b.tail())
-
-	long := &boundedBuffer{max: 1 << 20}
-	_, _ = long.Write(make([]byte, 1000))
-	require.Len(t, []rune(long.tail()), 401, "tail keeps the last 400 bytes behind an ellipsis")
 }

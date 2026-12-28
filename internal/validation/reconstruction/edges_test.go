@@ -47,24 +47,23 @@ func TestExternalBackend_MalformedResponsesAreOperational(t *testing.T) {
 }
 
 // TestBatchedBackend_LongOutputIsTailed proves that a failing backend's
-// output is kept to its last 400 characters in the error, marked as cut,
-// so a verbose backend cannot flood the audit record.
+// output is kept to its last words in the error, marked as cut, so a verbose
+// backend cannot flood the audit record; what it wrote to either of its two
+// outputs stands there.
 func TestBatchedBackend_LongOutputIsTailed(t *testing.T) {
-	long := strings.Repeat("x", 450) + "END"
+	long := strings.Repeat("x", 450) + "\n" + strings.Repeat("y", 300) + " END"
 	be := &BatchedExternalBackend{
-		Argv: []string{"sh", "-c", "cat >/dev/null; printf '%s' '" + long + "' >&2; exit 2"},
+		Argv: []string{"sh", "-c", "cat >/dev/null; echo ' half an answer '; printf '%s' '" + long + "' >&2; exit 2"},
 		IDs:  []string{"a"},
 	}
 	_, err := be.Recompute("a")
 	require.Error(t, err)
 	require.Equal(t, shared_errors.CategoryOperational, shared_errors.CategoryOf(err))
-	require.Contains(t, err.Error(), "…"+strings.Repeat("x", 397)+"END")
-	require.NotContains(t, err.Error(), strings.Repeat("x", 398)+"END")
+	require.Contains(t, err.Error(), `batched backend "sh" failed: half an answer …`+strings.Repeat("y", 300)+" END: exit status 2")
 
-	require.Equal(t, "short", tail("short"))
-	exact := strings.Repeat("y", 400)
-	require.Equal(t, exact, tail(exact), "exactly 400 characters are kept whole")
-	require.Equal(t, "…"+strings.Repeat("z", 400), tail("a"+strings.Repeat("z", 400)))
+	quiet := &BatchedExternalBackend{Argv: []string{"sh", "-c", "exit 3"}, IDs: []string{"a"}}
+	_, err = quiet.Recompute("a")
+	require.ErrorContains(t, err, `batched backend "sh" failed: exit status 3`)
 }
 
 // TestLadderToDimensionVerdict proves the ladder-to-contract mapping: an

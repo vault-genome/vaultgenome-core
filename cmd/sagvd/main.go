@@ -10,8 +10,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/vault-genome/vaultgenome-core/internal/shared/buildinfo"
-	shared_crypto "github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -21,6 +19,8 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/observability/health"
 	"github.com/vault-genome/vaultgenome-core/internal/observability/metrics"
 	"github.com/vault-genome/vaultgenome-core/internal/observability/teemetrics"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/buildinfo"
+	shared_crypto "github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
@@ -208,7 +208,7 @@ func runDaemon(args []string) error {
 			return fmt.Errorf("sagvd: open queue.path: %w", err)
 		}
 		defer func() { _ = jobs.Close() }()
-		queue.AttachStore(jobs, cfg.Queue.MaxResume(), logger)
+		queue.AttachStore(jobs, cfg.Queue.MaxResume(), logger, cfg.files()...)
 		queue.SetRetention(cfg.Queue.RetainFinished(), registry.NewCounter("sagvd_jobs_swept_total",
 			"Finished jobs whose record and view expired from queue.path after queue.retain_finished_seconds (ADR 0027)."))
 		records, _ := jobs.Len()

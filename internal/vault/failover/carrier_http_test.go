@@ -19,6 +19,7 @@ import (
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/kept"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
@@ -267,8 +268,8 @@ func TestHTTPCarrier_WhatIsRefusedAndWhatIsNotRead(t *testing.T) {
 		tc.breaks(&in.rs.c)
 		in.rs.c.Unserved = func(what string, err error) { told = append(told, what+": "+err.Error()) }
 		code, said := status(http.MethodPost, at(in), offer, fresh(tc.number))
-		if code != http.StatusInternalServerError || !strings.Contains(said, tc.says) {
-			t.Errorf("%s: HTTP %d %q; want 500 and %q", name, code, said, tc.says)
+		if code != http.StatusInternalServerError || strings.TrimSpace(said) != errUnserved.Error() {
+			t.Errorf("%s: HTTP %d %q; want 500 and %q", name, code, said, errUnserved)
 		}
 		if len(told) != 1 || !strings.HasPrefix(told[0], "its offer in a re-dealing: ") || !strings.Contains(told[0], tc.says) {
 			t.Errorf("%s: whoever keeps its log is told %q", name, told)
@@ -362,5 +363,22 @@ func TestByTheRules(t *testing.T) {
 		if byTheRules(fault) {
 			t.Errorf("%v is told as what the rules have", fault)
 		}
+	}
+}
+
+// Whoever is refused is told why, and nothing of where this machine keeps its
+// files.
+func TestRefuse_LeavesOutWhatIsForThisMachineAlone(t *testing.T) {
+	w := httptest.NewRecorder()
+	refuse(w, http.StatusForbidden, fmt.Errorf("the report is not proved: %w", shared_errors.Aside(errors.New("the chip's maker does not answer"), "; and the one in /var/lib/vault/"+strings.Repeat("x", 2*maxRefusal)+" is not taken")))
+	if got := w.Body.String(); w.Code != http.StatusForbidden || got != "the report is not proved: the chip's maker does not answer\n" {
+		t.Errorf("%d: %q", w.Code, got)
+	}
+
+	// One that is too long is told by how it begins and how it ends.
+	w = httptest.NewRecorder()
+	refuse(w, http.StatusForbidden, errors.New("the report is not proved: "+strings.Repeat("x", 600)+": no memory left"))
+	if said := strings.TrimSuffix(w.Body.String(), "\n"); len(said) != 512 || !strings.HasPrefix(said, "the report is not proved: x") || !strings.HasSuffix(said, "x: no memory left") {
+		t.Errorf("%d bytes: %q", len(said), said)
 	}
 }

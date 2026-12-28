@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -117,7 +118,8 @@ func TestCustody_AReserveHasTheDestinationFollowTheSetInForce(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dcfg.Genome.BundleDir, sentinel.LineageFile(9)), []byte("junk"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	r := start(t, dcfg)
+	said := &lockedLog{}
+	r := startTelling(t, dcfg, slog.New(slog.NewTextHandler(said, nil)))
 	handshake := func(signer keys.Signer, kid ids.KeyID) error {
 		req := cchr.CrossCloudHandshakeRequest{
 			SchemaVersion: cchr.SchemaVersionCurrent, RequestID: ids.RequestID("req-" + string(kid)), DecisionID: "dec-1",
@@ -146,5 +148,8 @@ func TestCustody_AReserveHasTheDestinationFollowTheSetInForce(t *testing.T) {
 	}
 	if !strings.Contains(view.LineageRefused, "a lineage that does not decode") || view.InForce != "" || len(view.Custodians) != 3 || view.Custodians[2].SigningKeyID != "custodian-3" {
 		t.Fatalf("the custody view with a lineage that does not hold: %+v", view)
+	}
+	if !said.has(`msg="crosscloud: the lineage this destination's copy of the outbox keeps is not taken" err=`) {
+		t.Fatalf("the daemon's log says nothing of it:\n%s", said)
 	}
 }

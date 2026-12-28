@@ -702,6 +702,7 @@ func TestOperatorStop_WhatAPersonBrings(t *testing.T) {
 		switch tc.code { // it says what a list has to be that is taken
 		case "list_unreadable":
 			require.Contains(t, refused.message, fmt.Sprintf("under --kid operator-test and with a number above %d (", tc.went.Serial), name)
+			require.NotContains(t, refused.message, filepath.Dir(k.cfg.ListPath), name)
 		case "list_old":
 			require.Equal(t, fmt.Sprintf("this list's number %d is not newer than the one in force (2)", max(tc.brings, -tc.brings)), refused.message, name)
 		}

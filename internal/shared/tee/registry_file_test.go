@@ -271,5 +271,9 @@ func TestGPUPolicyConfig_Evaluation(t *testing.T) {
 	require.Equal(t, GPURevocationOff, cfg.GPURevocation)
 	g.NVIDIARIMRootPath = filepath.Join(dir, "missing.pem")
 	require.ErrorContains(t, g.Apply(&cfg), "nvidia_rim_root_path")
+
+	g.NVIDIARIMRootPath = fileIn(t, dir, "empty.pem", nil)
+	require.NoError(t, g.Apply(&cfg))
+	require.NotNil(t, cfg.NVIDIARIMRootPEM, "an empty file is a root that cannot be read, and not none named")
 	require.NoError(t, none.Apply(&cfg))
 }

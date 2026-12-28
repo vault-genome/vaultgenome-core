@@ -246,10 +246,11 @@ the model moves, it is the time at which a custodian gave its share of the key.
 A stop needs nobody's answer: it is signed at once, and brought to every machine
 as soon as that answers. The screen says how many of them have it. A machine under
 which it says *Not recorded yet* goes by the stop, and its audit log has not taken
-it: it goes on trying, and if the words stay look at the room on its disk. Closing the
-window does not lose the stop: the program leaves by itself once it has arrived,
-on the record of enough machines. One that is ended sooner says that the stop is
-still on its way, and goes on with it when it is opened again.
+it: it goes on trying, and if the words stay `sagvd`'s log there says why, most
+often that its disk is full. Closing the window does not lose the stop: the
+program leaves by itself once it has arrived, on the record of enough machines.
+One that is ended sooner says that the stop is still on its way, and goes on with
+it when it is opened again.
 
 ## When something is wrong
 

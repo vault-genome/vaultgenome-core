@@ -4,8 +4,11 @@
 package crosscloud
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -124,6 +127,152 @@ func makeLineageFixture(t *testing.T, tune ...func(*Config)) *lineageFixture {
 	// of the reserve takes place three.
 	l.sets["one"] = InForce{Custodians: map[ids.KeyID]uint32{custodianKID(1): 1, custodianKID(2): 2, "reserve-1": 3}, Redealings: []string{firstReplacement}}
 	return l
+}
+
+// Why the lineage the destination's own copy keeps is not taken stands whole in
+// its log, and in the custody view without where the copy is. Each question of
+// a custodian comes by it: the log is told once for each reason it has, and once
+// that it is over. The view says it for as long as it is so.
+func TestCustody_WhyTheCopysLineageIsNotTakenIsInTheDestinationsLog(t *testing.T) {
+	t.Parallel()
+	var log bytes.Buffer
+	l := makeLineageFixture(t, func(c *Config) { c.Logger = slog.New(slog.NewTextHandler(&log, nil)) })
+	g := dealGenomeKey(t, 3)
+	asked := func(times int) {
+		t.Helper()
+		for range times {
+			_, err := l.releaseByReserve(g)
+			require.Error(t, err)
+		}
+	}
+	const line = `level=WARN msg="crosscloud: the lineage this destination's copy of the outbox keeps is not taken" err=`
+	asked(2)
+	require.Empty(t, log.String(), "it keeps none: that is no fault")
+
+	l.keep(nil, fmt.Errorf("read it: %w", closedFile))
+	asked(5)
+	const closed = "the lineage this destination's copy of the outbox keeps is not taken: read it: open lineage.json: permission denied"
+	require.Equal(t, closed, l.view(t).LineageRefused)
+	require.Equal(t, 1, strings.Count(log.String(), line), log.String())
+	require.Contains(t, log.String(), line+`"read it: open /var/lib/vault/copy/lineage.json: permission denied"`)
+	l.clock.Step(stdtime.Hour)
+	asked(5)
+	require.Equal(t, 1, strings.Count(log.String(), line), log.String())
+	l.keep([]byte("junk"), nil)
+	asked(2)
+	require.Equal(t, 2, strings.Count(log.String(), line), "another reason: %s", log.String())
+	require.Contains(t, l.view(t).LineageRefused, "the lineage does not hold")
+
+	l.clock.Step(stdtime.Hour)
+	l.keep([]byte{}, nil) // the file is there, and there is nothing in it
+	asked(2)
+	require.Contains(t, l.view(t).LineageRefused, "the lineage does not hold")
+
+	// It is over: the copy keeps none, or one that is taken, or the one that is
+	// held, or other bytes of it.
+	const over = `level=INFO msg="crosscloud: nothing stands in the way of the lineage this destination's copy of the outbox keeps any more"`
+	l.keep(nil, nil)
+	asked(2)
+	require.Empty(t, l.view(t).LineageRefused)
+	require.Equal(t, 1, strings.Count(log.String(), over), log.String())
+	l.sets["one again"] = l.sets["one"]
+	for i, kept := range []string{"one", "one", "one again", "one again"} {
+		log.Reset()
+		l.clock.Step(stdtime.Hour)
+		l.keep(nil, fmt.Errorf("read it: %w", closedFile))
+		if i == 0 { // no machine of the reserve is heard before a lineage is taken
+			asked(1)
+		} else {
+			_, err := l.releaseByReserve(dealGenomeKey(t, uint64(10+i)))
+			require.NoError(t, err)
+		}
+		require.Equal(t, closed, l.view(t).LineageRefused)
+		l.keep([]byte(kept), nil)
+		for j := range 2 {
+			_, err := l.releaseByReserve(dealGenomeKey(t, uint64(20+10*i+j)))
+			require.NoError(t, err)
+		}
+		require.Empty(t, l.view(t).LineageRefused, "%d: %s", i, kept)
+		require.Equal(t, 1, strings.Count(log.String(), over), "%d: %s: %s", i, kept, log.String())
+	}
+
+	// One that goes another way is refused for as long as the copy keeps it,
+	// though it is held to the policy once; and again after a while in which the
+	// copy did not read.
+	l.sets["another"] = InForce{Custodians: l.sets["one"].Custodians, Redealings: []string{secondReplacement}}
+	for i := range 2 {
+		log.Reset()
+		l.clock.Step(stdtime.Hour)
+		held := l.heldSoFar()
+		l.keep([]byte("another"), nil)
+		for j := range 3 {
+			_, err := l.releaseByReserve(dealGenomeKey(t, uint64(60+10*i+j)))
+			require.NoError(t, err)
+			require.Contains(t, l.view(t).LineageRefused, "it does not carry further the lineage of the set this destination holds in force")
+		}
+		require.Equal(t, 1, strings.Count(log.String(), line+`"it does not carry further`), log.String())
+		require.Equal(t, held+1-i, l.heldSoFar())
+		require.NotContains(t, log.String(), over)
+		l.keep(nil, fmt.Errorf("read it: %w", closedFile))
+		_, err := l.releaseByReserve(dealGenomeKey(t, uint64(65+10*i)))
+		require.NoError(t, err)
+		require.Equal(t, closed, l.view(t).LineageRefused)
+	}
+
+	// After it other bytes of the lineage held are no fault, as often as they are
+	// read; nor is the lineage held, which is not held to the policy again.
+	for i, kept := range []string{"one again", "one"} {
+		l.clock.Step(stdtime.Hour)
+		held := l.heldSoFar()
+		l.keep([]byte(kept), nil)
+		for j := range 3 {
+			_, err := l.releaseByReserve(dealGenomeKey(t, uint64(80+10*i+j)))
+			require.NoError(t, err)
+			require.Empty(t, l.view(t).LineageRefused, kept)
+		}
+		require.Equal(t, held+1-i, l.heldSoFar(), kept)
+	}
+}
+
+// Why a lineage that a machine carried is not taken stands in the custody view
+// until that machine carries one that has nothing to take, or one is taken; that
+// of the copy stands before it.
+func TestCustody_ACarriedLineageIsRefusedForAsLongAsItIsCarried(t *testing.T) {
+	t.Parallel()
+	l := makeLineageFixture(t)
+	const carried = "the lineage a custodian carried in its handshake is not taken: "
+	generation := uint64(3)
+	carries := func(by *kms.Coordinator, index uint32, lineage string) {
+		t.Helper()
+		generation++
+		l.clock.Step(stdtime.Hour) // what it released before is over
+		_, err := releaseCarrying(by, index, []byte(lineage), dealGenomeKey(t, generation))
+		require.NoError(t, err)
+	}
+	l.sets["policy"] = InForce{Custodians: map[ids.KeyID]uint32{custodianKID(1): 1, custodianKID(2): 2, custodianKID(3): 3}}
+	carries(l.coords[1], 1, "junk")
+	require.Contains(t, l.view(t).LineageRefused, carried+"the lineage does not hold")
+	carries(l.coords[2], 2, "policy")
+	require.Contains(t, l.view(t).LineageRefused, carried+"the lineage does not hold", "another machine's says nothing of it")
+	for range 2 { // the first is held to the policy, the second is known
+		carries(l.coords[1], 1, "policy")
+		require.Empty(t, l.view(t).LineageRefused)
+		carries(l.coords[1], 1, "junk")
+		require.Contains(t, l.view(t).LineageRefused, carried+"the lineage does not hold")
+	}
+	carries(l.coords[1], 1, "policy")
+	require.Empty(t, l.view(t).LineageRefused)
+
+	carries(l.coords[2], 2, "junk")
+	l.keep(nil, fmt.Errorf("read it: %w", closedFile))
+	carries(l.coords[1], 1, "policy")
+	require.Contains(t, l.view(t).LineageRefused, "copy of the outbox keeps is not taken: read it: open lineage.json: permission denied")
+	l.keep(nil, nil)
+	carries(l.coords[1], 1, "policy")
+	require.Contains(t, l.view(t).LineageRefused, carried+"the lineage does not hold", "custodian two's stands")
+	l.keep([]byte("one"), nil)
+	carries(l.coords[1], 1, "policy")
+	require.Empty(t, l.view(t).LineageRefused, "one is taken")
 }
 
 // releaseByReserve has the first machine of the reserve release its share

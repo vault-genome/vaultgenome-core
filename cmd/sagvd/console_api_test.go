@@ -674,9 +674,16 @@ func TestConsoleStop_AKeyGoneIsNoStopThatNobodyHolds(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.Remove(f.stop.PublicKeyPath))
 	for range 2 {
-		st := f.check(t, owner)
-		require.Contains(t, st.Stop.Error, "public_key_path")
-		require.Empty(t, st.Stop.HolderPublicKeyHex)
+		logs := &syncBuffer{}
+		f.srv.log = slog.New(slog.NewTextHandler(logs, nil))
+		for range 5 { // whoever looks on, looks again and again
+			st := f.check(t, owner)
+			require.Contains(t, st.Stop.Error, "public_key_path")
+			require.NotContains(t, st.Stop.Error, f.dir, "where it was is for this server's log")
+			require.Empty(t, st.Stop.HolderPublicKeyHex)
+		}
+		require.Equal(t, 3, strings.Count(logs.String(), `level=ERROR msg="sagvd console: the operator's stop cannot be read, and nothing is released while it cannot" err=`), logs.String())
+		require.Contains(t, logs.String(), f.stop.PublicKeyPath)
 		require.True(t, f.stops())
 		f.startedAgain(t, owner)
 	}
@@ -687,13 +694,17 @@ func TestConsoleStop_AKeyGoneIsNoStopThatNobodyHolds(t *testing.T) {
 		status, raw := p.do(t, http.MethodPut, "/v1/console/stop", p.signStop(t, 2, false))
 		require.Equal(t, http.StatusConflict, status)
 		require.Equal(t, "stop_key_unreadable", errCode(t, raw))
+		require.NotContains(t, string(raw), f.dir)
 	}
 	// Who holds the stop cannot be told, so it may be whoever is to go.
 	status, raw := next.doJSON(t, http.MethodPost, "/v1/console/people/remove", console.RemoveRequest{PublicKeyHex: owner.key()})
 	require.Equal(t, http.StatusConflict, status)
 	require.Equal(t, "stop_key_unreadable", errCode(t, raw))
 	require.NoError(t, os.WriteFile(f.stop.PublicKeyPath, key, 0o644))
+	logs := &syncBuffer{}
+	f.srv.log = slog.New(slog.NewTextHandler(logs, nil))
 	require.True(t, f.check(t, owner).Stop.StopAll)
+	require.Empty(t, logs.String(), "a stop that is on is no fault")
 	status, raw = owner.do(t, http.MethodPut, "/v1/console/stop", owner.signStop(t, 2, false))
 	require.Equal(t, http.StatusOK, status, string(raw))
 }
@@ -1510,6 +1521,8 @@ func TestConsoleMoveRefusals(t *testing.T) {
 		require.False(t, m.targetHasModel(), name+": nothing arrived")
 		return string(raw)
 	}
+	logs := &syncBuffer{}
+	m.from.srv.log = slog.New(slog.NewTextHandler(logs, nil))
 	stranger, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
 	require.NoError(t, err)
 	defer stranger.Zeroize()
@@ -1570,7 +1583,38 @@ func TestConsoleMoveRefusals(t *testing.T) {
 	byItsAnswer(refused("the stop does not read at the target", m.order(t, "g1", nil), http.StatusConflict, "target_stopped"))
 	require.NoError(t, os.WriteFile(m.to.stop.ListPath, lift, 0o644))
 
-	// A target with no escrow key cannot receive one.
+	// This server's own key of the model does not open the model.
+	own := filepath.Join(m.from.fx.dir, "gen-0.key")
+	kept, err := os.ReadFile(own)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(own, []byte("no key"), 0o600))
+	said := refused("no key to open the model with", m.order(t, "g2", nil), http.StatusInternalServerError, "key_unavailable")
+	require.Contains(t, said, "this server could not open the model's key: ")
+	require.NoError(t, os.WriteFile(own, kept, 0o600))
+
+	// A target whose escrow key does not read cannot receive one. Its chip answers
+	// for what it says.
+	inside := m.to.srv.server.Handler
+	m.to.srv.server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/console/check" {
+			inside.ServeHTTP(w, r)
+			return
+		}
+		challenge, ok := decodeChallenge(w, r)
+		assert.True(t, ok)
+		st := m.to.srv.buildState(console.Person{})
+		st.EscrowPublicKeyPEM = "no key"
+		state, err := json.Marshal(st)
+		assert.NoError(t, err)
+		evidence, err := m.to.chip.Quote(console.BindingNonce(challenge, m.to.certDER, state))
+		assert.NoError(t, err)
+		writeJSON(w, http.StatusOK, console.CheckResponse{State: state, Evidence: evidence})
+	})
+	said = refused("a key to receive under that does not read", m.order(t, "g3", nil), http.StatusConflict, "target_no_key")
+	require.Contains(t, said, "the new server's key does not read: ")
+	m.to.srv.server.Handler = inside
+
+	// Nor can one with none.
 	m.to.srv.mat.Escrow = nil
 	refused("no key to receive under", m.order(t, "h", nil), http.StatusConflict, "target_no_key")
 
@@ -1581,7 +1625,10 @@ func TestConsoleMoveRefusals(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "file")
 	require.NoError(t, os.WriteFile(file, nil, 0o600))
 	m.from.srv.cacheDir = filepath.Join(file, "cache")
-	refused("no place for what its chip is verified by", m.order(t, "k", nil), http.StatusConflict, "target_unproven")
+	said = refused("no place for what its chip is verified by", m.order(t, "k", nil), http.StatusConflict, "target_unproven")
+	require.Contains(t, said, "the new server did not prove itself to this one: mkdir file: not a directory", "why, and not where that is on this server")
+	require.Contains(t, logs.String(), `level=WARN msg="sagvd console: the move did not happen" order=k code=target_unproven detail="the new server did not prove itself to this one: `)
+	require.Contains(t, logs.String(), file+": not a directory", "that is in its log")
 	require.Zero(t, m.from.actions(t)[console.ActionModelSent])
 }
 
@@ -1838,6 +1885,16 @@ func TestConsole_ATrialOfAModelThatItCannotRead(t *testing.T) {
 	require.Contains(t, logs.String(), "level=ERROR msg=\"sagvd gate job refused: this host cannot read what it names\" err=")
 	require.Contains(t, logs.String(), "key file gen-0.key cannot be read: openat gen-0.key: path escapes from parent")
 
+	// Where the server keeps its models is in its log alone.
+	folder := f.fx.server.genomes.cfg.BundleDir
+	f.fx.server.genomes.cfg.BundleDir = filepath.Join(folder, "gen-0.genome") // it is a file
+	status, raw = owner.doJSON(t, http.MethodPost, "/v1/console/restore-check", nil)
+	f.fx.server.genomes.cfg.BundleDir = folder
+	require.Equal(t, http.StatusInternalServerError, status)
+	require.Equal(t, CodeBundleDirUnavailable, errCode(t, raw))
+	require.Contains(t, string(raw), "genome.bundle_dir cannot be opened: open gen-0.genome: not a directory")
+	require.Contains(t, logs.String(), "genome.bundle_dir cannot be opened: open "+folder+"/gen-0.genome: not a directory")
+
 	// Whoever submits it again every second does not fill the log: it is said
 	// the first few times, and then once a minute.
 	clock := shared_time.NewFakeClock(time.Now().Add(time.Hour))
@@ -1847,12 +1904,12 @@ func TestConsole_ATrialOfAModelThatItCannotRead(t *testing.T) {
 		require.Equal(t, CodeGenomeNotFound, refused.code)
 		return strings.Count(logs.String(), "level=ERROR")
 	}
-	for _, said := range []int{2, 3, 4, 4, 4} {
+	for _, said := range []int{3, 4, 5, 5, 5} {
 		require.Equal(t, said, again())
 	}
 	clock.Step(time.Minute)
-	require.Equal(t, 5, again())
-	require.Equal(t, 5, again())
+	require.Equal(t, 6, again())
+	require.Equal(t, 6, again())
 }
 
 // silentChip is a chip that gives no evidence.

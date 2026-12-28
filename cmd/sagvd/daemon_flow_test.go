@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"log/slog"
 	"net"
 	"os"
@@ -438,6 +440,29 @@ func TestDaemon_RefusesAndAbortsOnTheRecord(t *testing.T) {
 	require.Equal(t, "invalidated", string(view.Flow.Session.State))
 	require.Equal(t, []string{"REQUEST_RECEIVED", "TRUST_EVALUATED", "SESSION_ISSUED", "SESSION_INVALIDATED"}, f.kinds()[before:])
 	require.NoError(t, f.audit.chain.Verify(f.audit.keys))
+}
+
+// Whoever reads a job that failed on a file of this host is told what was wrong
+// with it, and nowhere in the job where that file is. The daemon's log has it.
+func TestDaemon_AJobDoesNotSayWhereThisHostKeepsItsFiles(t *testing.T) {
+	f := newDaemonFixture(t, nil)
+	id := f.submit(PolicyProfileGate)
+	aside := f.dir + ".aside"
+	require.NoError(t, os.Rename(f.dir, aside))
+	require.NoError(t, os.Symlink(f.dir, f.dir)) // it leads to itself: root does not look into it either
+	t.Cleanup(func() { _ = errors.Join(os.Remove(f.dir), os.Rename(aside, f.dir)) })
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	require.Error(t, f.worker(ctx, func(string) []byte { return nil }), "the worker gets no job")
+	view := f.waitJob(id, "failed")
+	const why = "genome.bundle_dir cannot be opened: open "
+	told := why + filepath.Base(f.dir) + ": too many levels of symbolic links"
+	require.Contains(t, view.Error.Message, told)
+	require.Contains(t, view.Flow.Abort.Reason, told)
+	raw, err := json.Marshal(view)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), filepath.Dir(f.dir))
+	require.Eventually(t, func() bool { return strings.Contains(f.logs.String(), why+f.dir+": ") }, 5*time.Second, 10*time.Millisecond)
 }
 
 // A worker whose Evidence is older than runtime.evidence_max_age when a

@@ -32,6 +32,7 @@ func TestReplace_WhereTheDiskTakesAPart(t *testing.T) { // not beside others: th
 	err := Replace(key, make([]byte, 3*4096), 0o600)
 	require.NoError(t, syscall.Setrlimit(syscall.RLIMIT_FSIZE, &was))
 	require.ErrorIs(t, err, syscall.EFBIG)
+	require.EqualError(t, err, "write "+filepath.Join(dir, ".replace-*")+": file too large")
 	got, err := os.ReadFile(key)
 	require.NoError(t, err)
 	require.Equal(t, "the key", string(got))

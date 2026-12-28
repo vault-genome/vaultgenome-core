@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
@@ -128,7 +129,9 @@ func TestHTTP_ARefusalSaysWhy(t *testing.T) {
 // noQuote is a chip that reports nothing.
 type noQuote struct{ tee.Producer }
 
-func (noQuote) Quote(tee.Nonce) (tee.Evidence, error) { return nil, errors.New("the chip is busy") }
+func (noQuote) Quote(tee.Nonce) (tee.Evidence, error) {
+	return nil, shared_errors.Aside(errors.New("the chip is busy"), "; and nothing is kept in /var/lib/vault")
+}
 
 func TestHTTP_AnAnswerThatCouldNotBeMadeIsNoRefusal(t *testing.T) {
 	s := newSet(t, 3, 2)
@@ -148,12 +151,13 @@ func TestHTTP_AnAnswerThatCouldNotBeMadeIsNoRefusal(t *testing.T) {
 	w := asks(statement.AboutHere, 0)
 	require.Equal(t, http.StatusInternalServerError, w.Code)
 	require.Contains(t, w.Body.String(), "the chip is busy")
+	require.NotContains(t, w.Body.String(), "/var/lib", "it is for the machine alone where it keeps its files")
 
 	// The others count it as one that does not answer. Its own log says why it
-	// does not, at a pace that a log can bear.
+	// does not, with all of the reason, and at a pace that a log can bear.
 	const line = "level=ERROR msg=\"this custodian could not make its answer to another;"
 	require.Equal(t, 1, strings.Count(logged.String(), line), logged.String())
-	require.Contains(t, logged.String(), "the chip is busy")
+	require.Contains(t, logged.String(), "the chip is busy; and nothing is kept in /var/lib/vault")
 	for range 4 {
 		s.clock.Step(time.Second)
 		require.Equal(t, http.StatusInternalServerError, asks(statement.AboutHere, 0).Code)

@@ -29,8 +29,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
-	"unicode/utf8"
 
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/safejson"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
@@ -474,23 +474,16 @@ func (c *Custody) validate() []error {
 }
 
 // Reason fits a reason to what a receipt may carry: one line, of at most
-// MaxRefusedReason bytes, cut between two characters and never inside
-// one — a character cut in two would be written out as another, longer
-// one, and the receipt would no longer be the one that was signed for.
+// MaxRefusedReason bytes, with what is too long gone from its middle
+// (errors.Brief) and nothing in it that is no character — a character cut in
+// two would be written out as another, longer one, and the receipt would no
+// longer be the one that was signed for.
 func Reason(s string) string { return fitReason(s, MaxRefusedReason) }
 
 // fitReason is s on one line — every run of white space one space — of at
-// most limit bytes, cut between two characters.
+// most limit bytes, made of characters alone.
 func fitReason(s string, limit int) string {
-	s = strings.Join(strings.Fields(s), " ")
-	if len(s) <= limit {
-		return s
-	}
-	cut := limit
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return strings.TrimRight(s[:cut], " ")
+	return shared_errors.Brief(strings.Join(strings.Fields(strings.ToValidUTF8(s, "\uFFFD")), " "), limit)
 }
 
 // Marshal validates r and encodes it. These bytes are what the
@@ -584,9 +577,13 @@ func Save(path string, s Signed) error {
 // synced, then renamed in its place —, so what is on disk is always
 // whole. It writes only this package's public statements.
 func writeWhole(path string, raw []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
+	temporary := "." + filepath.Base(path) + ".tmp-*"
+	failed := func(err error) error {
+		return fmt.Errorf("receipt: save: %w", shared_errors.Unnumbered(err, temporary))
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), temporary)
 	if err != nil {
-		return fmt.Errorf("receipt: save: %w", err)
+		return failed(err)
 	}
 	name := tmp.Name()
 	_, err = tmp.Write(raw)
@@ -601,7 +598,7 @@ func writeWhole(path string, raw []byte) error {
 	}
 	if err != nil {
 		_ = os.Remove(name)
-		return fmt.Errorf("receipt: save: %w", err)
+		return failed(err)
 	}
 	return nil
 }

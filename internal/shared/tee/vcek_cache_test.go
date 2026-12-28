@@ -149,11 +149,19 @@ func TestVCEKCache_WhatDoesNotHold(t *testing.T) {
 	_, err := cache.certificate(key, cachedDay, gives("a page that asks to sign in"), holds)
 	require.EqualError(t, err, `"a page that asks to sign in" is no certificate`)
 
+	_, err = cache.certificate(key, cachedDay, silentAMD, holds)
+	require.EqualError(t, err, fmt.Sprintf("fetch VCEK: AMD does not answer: %v", ErrUnreachable), "of one that is not there nothing is said")
+
+	require.NoError(t, os.Mkdir(file, 0o700)) // there, and not to be read
+	_, err = cache.certificate(key, cachedDay, silentAMD, holds)
+	require.ErrorIs(t, err, ErrUnreachable)
+	require.EqualError(t, err, fmt.Sprintf("fetch VCEK: AMD does not answer: %v; and the one in %s is not taken: read %[2]s: is a directory", ErrUnreachable, file))
+	require.NoError(t, os.Remove(file))
 	for _, bad := range []string{"", "de"} {
 		require.NoError(t, os.WriteFile(file, []byte(bad), 0o600))
 		_, err = cache.certificate(key, cachedDay, silentAMD, holds)
 		require.ErrorIs(t, err, ErrUnreachable)
-		require.EqualError(t, err, fmt.Sprintf("fetch VCEK: AMD does not answer: %v; and the one in %s does not hold: %q is no certificate", ErrUnreachable, file, bad))
+		require.EqualError(t, err, fmt.Sprintf("fetch VCEK: AMD does not answer: %v; and the one in %s is not taken: %q is no certificate", ErrUnreachable, file, bad))
 		next := vcekCache{dir: dir}
 		cert, err := next.certificate(key, cachedDay, gives("der"), holds)
 		require.NoError(t, err)

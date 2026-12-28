@@ -403,7 +403,8 @@ func TestHearing_TheReasonOnARecordIsBounded(t *testing.T) {
 		return answer, err
 	})
 	s.rounds(8, 2)
-	require.Equal(t, strings.Repeat("no ", 10*maxReason)[:maxReason], s.machines[2].log.lost(t, 0).Reason)
+	reason := s.machines[2].log.lost(t, 0).Reason
+	require.Equal(t, strings.Repeat("no ", 55)+"n … "+" "+strings.Repeat("no ", 28), reason, "how it begins and how it ends, in 256 bytes")
 }
 
 func TestHearing_AHoldingIsOnTheLogBeforeItIsSaid(t *testing.T) {

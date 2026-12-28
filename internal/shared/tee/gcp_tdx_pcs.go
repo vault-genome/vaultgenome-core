@@ -31,6 +31,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -135,38 +136,51 @@ type pcsCache struct {
 	held map[string]pcsDocument
 }
 
-func (c *pcsCache) load(name string) (pcsDocument, bool) {
+func (c *pcsCache) inMemory(name string) (pcsDocument, bool) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	d, ok := c.held[name]
-	c.mu.Unlock()
-	if ok || c.dir == "" {
-		return d, ok
+	return d, ok
+}
+
+// onDisk is the document in the directory, read anew each time: a file may be
+// carried there while a verifier runs.
+func (c *pcsCache) onDisk(name string) (pcsDocument, error) {
+	if c.dir == "" {
+		return pcsDocument{}, fs.ErrNotExist
 	}
-	body, err := os.ReadFile(filepath.Join(c.dir, name+".json"))
+	body, err := os.ReadFile(c.path(name))
 	if err != nil {
-		return pcsDocument{}, false
+		return pcsDocument{}, err
 	}
 	chain, err := os.ReadFile(filepath.Join(c.dir, name+".issuer-chain.pem"))
 	if err != nil {
-		return pcsDocument{}, false
+		return pcsDocument{}, fmt.Errorf("its issuer chain: %v", err) // the document is there: not fs.ErrNotExist
 	}
-	return pcsDocument{Body: body, IssuerChain: chain}, true
+	return pcsDocument{Body: body, IssuerChain: chain}, nil
 }
 
-func (c *pcsCache) store(name string, d pcsDocument) {
+func (c *pcsCache) path(name string) string { return filepath.Join(c.dir, name+".json") }
+
+// hold keeps a document in memory.
+func (c *pcsCache) hold(name string, d pcsDocument) {
 	c.mu.Lock()
+	defer c.mu.Unlock()
 	if c.held == nil {
 		c.held = map[string]pcsDocument{}
 	}
 	c.held[name] = d
-	c.mu.Unlock()
+}
+
+func (c *pcsCache) store(name string, d pcsDocument) {
+	c.hold(name, d)
 	if c.dir == "" {
 		return
 	}
 	if err := os.MkdirAll(c.dir, 0o755); err != nil {
 		return
 	}
-	_ = os.WriteFile(filepath.Join(c.dir, name+".json"), d.Body, 0o644)
+	_ = os.WriteFile(c.path(name), d.Body, 0o644)
 	_ = os.WriteFile(filepath.Join(c.dir, name+".issuer-chain.pem"), d.IssuerChain, 0o644)
 }
 
@@ -297,15 +311,28 @@ type pcsClient struct {
 	now          func() time.Time
 }
 
-// document returns the verified inner object of a PCS document: from the
-// cache while it is current, else fetched and stored.
+// document returns the verified inner object of a PCS document: the newer of
+// the one in memory and the one in the directory, while it is current, else
+// fetched and stored. The directory is read each time, for somebody may carry a
+// newer one there; and one that was taken from it stays in memory, so that the
+// verifier goes back to no older one while that is current.
 func (c pcsClient) document(name, path, key string) ([]byte, error) {
 	now := c.now()
-	if d, ok := c.cache.load(name); ok {
-		inner, err := verifyPCSSignature(d, key, c.rootOverride, now)
-		if err == nil && documentCurrent(inner, now) {
-			return inner, nil
+	held, ok := c.cache.inMemory(name)
+	var have []byte
+	if ok {
+		have, _ = currentPCSDocument(held, name, key, c.rootOverride, now)
+	}
+	d, kept := c.cache.onDisk(name)
+	if kept == nil {
+		var inner []byte
+		if inner, kept = currentPCSDocument(d, name, key, c.rootOverride, now); kept == nil && (have == nil || datesOf(inner).newer(datesOf(have))) {
+			c.cache.hold(name, d)
+			have = inner
 		}
+	}
+	if have != nil {
+		return have, nil
 	}
 	base := c.baseURL
 	if base == "" {
@@ -313,29 +340,57 @@ func (c pcsClient) document(name, path, key string) ([]byte, error) {
 	}
 	d, err := tdxPCSGet(base + path)
 	if err != nil {
-		return nil, err
+		return nil, besides(err, c.cache.path(name), kept)
 	}
-	inner, err := verifyPCSSignature(d, key, c.rootOverride, now)
+	inner, err := currentPCSDocument(d, name, key, c.rootOverride, now)
 	if err != nil {
 		return nil, err
-	}
-	if !documentCurrent(inner, now) {
-		return nil, fmt.Errorf("PCS %s is not current (issueDate/nextUpdate)", name)
 	}
 	c.cache.store(name, d)
 	return inner, nil
 }
 
-// documentCurrent reads issueDate and nextUpdate off any PCS inner object.
-func documentCurrent(inner []byte, now time.Time) bool {
-	var dates struct {
-		IssueDate  time.Time `json:"issueDate"`
-		NextUpdate time.Time `json:"nextUpdate"`
+// currentPCSDocument is the inner object of a document that verifies and is
+// within its time.
+func currentPCSDocument(d pcsDocument, name, key string, rootOverride []byte, now time.Time) ([]byte, error) {
+	inner, err := verifyPCSSignature(d, key, rootOverride, now)
+	if err != nil {
+		return nil, err
 	}
-	if json.Unmarshal(inner, &dates) != nil || dates.NextUpdate.IsZero() {
-		return false
+	if !datesOf(inner).current(now) {
+		return nil, fmt.Errorf("PCS %s is not current (issueDate/nextUpdate)", name)
 	}
-	return !now.Before(dates.IssueDate.Add(-5*time.Minute)) && now.Before(dates.NextUpdate)
+	return inner, nil
+}
+
+// pcsDates are when Intel issued a document, until when it is good, and by
+// which of its evaluations of the platforms: Intel counts those up.
+type pcsDates struct {
+	IssueDate  time.Time `json:"issueDate"`
+	NextUpdate time.Time `json:"nextUpdate"`
+	Evaluation int       `json:"tcbEvaluationDataNumber"`
+}
+
+// datesOf reads them off any PCS inner object: none off what is no such object.
+func datesOf(inner []byte) pcsDates {
+	var d pcsDates
+	if json.Unmarshal(inner, &d) != nil {
+		return pcsDates{}
+	}
+	return d
+}
+
+func (d pcsDates) current(now time.Time) bool {
+	return !now.Before(d.IssueDate.Add(-5*time.Minute)) && now.Before(d.NextUpdate)
+}
+
+// newer says that a document is of a later evaluation than another, or of the
+// same one and issued later.
+func (d pcsDates) newer(than pcsDates) bool {
+	if d.Evaluation != than.Evaluation {
+		return d.Evaluation > than.Evaluation
+	}
+	return d.IssueDate.After(than.IssueDate)
 }
 
 func (c pcsClient) tcbInfo(fmspc [6]byte) (*tcbInfo, error) {

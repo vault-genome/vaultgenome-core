@@ -142,6 +142,7 @@ func TestCustodianHost_SaysWhatItCouldNotGive(t *testing.T) {
 	for range 5 {
 		code, said = asks()
 		require.Equal(t, http.StatusInternalServerError, code, said)
+		require.NotContains(t, said, copies)
 	}
 	require.NoError(t, os.Rename(copies+".aside", copies))
 	require.Equal(t, 3, strings.Count(logged.String(), line), "the log of five questions at once: %s", logged.String())

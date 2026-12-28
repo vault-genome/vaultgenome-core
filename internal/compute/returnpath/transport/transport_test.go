@@ -6,11 +6,14 @@ package transport
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"io"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 )
 
@@ -286,11 +289,24 @@ func TestErrorEnvelope_RoundTrip_AllCategories(t *testing.T) {
 func TestErrorEnvelope_TruncatesLongMessage(t *testing.T) {
 	t.Parallel()
 	long := bytes.Repeat([]byte{'x'}, 5000)
-	origin := shared_errors.Structural(CodeProtocolViolation, string(long), nil)
+	origin := shared_errors.Structural(CodeProtocolViolation, string(long), errors.New("no memory left"))
 	env := NewErrorEnvelope(origin, "")
 	// HumanMessage is capped to 1024 bytes so an attacker cannot
-	// amplify diagnostic output on the wire.
-	require.LessOrEqual(t, len(env.HumanMessage), 1024)
+	// amplify diagnostic output on the wire. How it ends says why.
+	require.Len(t, env.HumanMessage, 1024)
+	require.Regexp(t, `^structural\[protocol_violation\]: x+ … x+: no memory left$`, env.HumanMessage)
+}
+
+// The peer is told why it is refused, and nothing of where this host keeps the
+// document it was held to: those words are for this host's log. They are left
+// out before the message is cut to its length.
+func TestErrorEnvelope_LeavesOutWhatIsForThisHostAlone(t *testing.T) {
+	t.Parallel()
+	refusal := shared_errors.Integrity(shared_errors.CodeSignatureInvalid, "the peer is not proved",
+		shared_errors.Aside(errors.New("the chip's maker does not answer"), "; and the one in /var/lib/vault/"+strings.Repeat("x", 2000)+" is not taken"))
+	env := NewErrorEnvelope(refusal, "")
+	require.Equal(t, "integrity[signature_invalid]: the peer is not proved: the chip's maker does not answer", env.HumanMessage)
+	require.Equal(t, shared_errors.CodeSignatureInvalid, env.Code)
 }
 
 func TestErrorEnvelope_NilError(t *testing.T) {

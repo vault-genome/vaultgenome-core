@@ -124,14 +124,15 @@ func TestChainCopy_GivesWhatAuthenticatesItself(t *testing.T) {
 	if _, err := (HTTPCarrier{}).ChainFile(context.Background(), from, "sentinel-00000000deadbeef", sentinel.RecordName(0)); err == nil || !strings.Contains(err.Error(), "HTTP 404") {
 		t.Fatalf("a record of a chain the copy keeps none of, over HTTP: %v", err)
 	}
-	// One that is there and does not read is this machine's fault.
+	// One that is there and does not read is this machine's fault, and where
+	// it is on this machine is nobody else's to know.
 	beat := filepath.Join(copies.dir, sid, sentinel.HeartbeatFile)
 	must(t, os.Rename(beat, beat+".aside"))
 	must(t, os.Mkdir(beat, 0o700))
 	told := make(chan string, 1)
 	copies.Unserved = func(what string, err error) { told <- what + ", " + err.Error() }
 	_, err = HTTPCarrier{}.ChainFile(context.Background(), from, sid, sentinel.HeartbeatFile)
-	if err == nil || !strings.Contains(err.Error(), "HTTP 500") || !strings.Contains(err.Error(), "is a directory") {
+	if err == nil || !strings.HasSuffix(err.Error(), "HTTP 500: "+errUnserved.Error()) {
 		t.Fatalf("a heartbeat that does not read, asked for over HTTP: %v", err)
 	}
 	select {

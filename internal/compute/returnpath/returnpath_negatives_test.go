@@ -13,12 +13,12 @@ package returnpath_test
 import (
 	"context"
 	"errors"
-	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"net"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath"
 	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath/client"
 	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath/server"
@@ -26,6 +26,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/compute/worker"
 	rjm "github.com/vault-genome/vaultgenome-core/internal/contracts/reconstruction_job_manifest"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 )
 
@@ -290,7 +291,7 @@ func TestClient_RejectsTheJobItCannotDo(t *testing.T) {
 			require.Equal(t, req.ManifestID, s.reject.ManifestID)
 			require.Equal(t, tc.code, s.reject.Reason)
 			require.NotEmpty(t, s.reject.HumanMessage)
-			require.LessOrEqual(t, len(s.reject.HumanMessage), 256)
+			require.LessOrEqual(t, len(s.reject.HumanMessage), 1024)
 			require.False(t, s.reject.RejectedAt.IsZero())
 		})
 	}

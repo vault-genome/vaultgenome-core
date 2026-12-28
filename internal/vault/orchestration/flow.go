@@ -427,7 +427,9 @@ type CandidateRecord struct {
 	Detail             json.RawMessage `json:"detail,omitempty"`
 }
 
-// AbortRecord is why a flow ended before its decision.
+// AbortRecord is why a flow ended before its decision, as whoever reads the
+// flow is told it (errors.ForPeer): the audit record of an incident has the
+// reason whole.
 type AbortRecord struct {
 	Stage    string `json:"stage"`
 	Category string `json:"category"`
@@ -943,7 +945,7 @@ func (f *Flow) Abort(stage string, err error) error {
 	if f.ended {
 		return nil
 	}
-	rec := AbortRecord{Stage: stage, Category: shared_errors.CategoryOf(err).String(), Code: shared_errors.CodeOf(err), Reason: err.Error()}
+	rec := AbortRecord{Stage: stage, Category: shared_errors.CategoryOf(err).String(), Code: shared_errors.CodeOf(err), Reason: shared_errors.ForPeer(err)}
 	sessID, manID := f.issued()
 	var auditErr error
 	switch shared_errors.CategoryOf(err) {
@@ -951,7 +953,7 @@ func (f *Flow) Abort(stage string, err error) error {
 		rec.Incident = true
 		if _, e := f.a.emit(audit_event.KindIncidentDetected, incidentDetectedPayload{
 			Schema: AuditPayloadSchema, Scenario: "return_path_failure", Severity: "error", Stage: stage,
-			Category: rec.Category, Code: rec.Code, Reason: rec.Reason,
+			Category: rec.Category, Code: rec.Code, Reason: err.Error(),
 		}, f.request.RequestID, sessID, manID); e != nil {
 			auditErr = e
 		}

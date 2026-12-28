@@ -6,9 +6,15 @@ package crosscloud
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"syscall"
 	"testing"
 	stdtime "time"
 
@@ -119,8 +125,9 @@ func TestCustody_ALineageInAHandshakeThatIsNotTakenChangesNothing(t *testing.T) 
 		keepErr error
 		want    string
 	}{
-		"a lineage that does not hold": {[]byte("junk"), nil, "the lineage does not hold"},
-		"a lineage that is not kept":   {[]byte("one"), errors.New("the disk is full"), "the disk is full"},
+		"a lineage that does not hold":  {[]byte("junk"), nil, "the lineage does not hold"},
+		"a lineage that is not kept":    {[]byte("one"), errors.New("the disk is full"), "the disk is full"},
+		"one whose file is not written": {[]byte("one"), fmt.Errorf("keep it: %w", closedFile), "keep it: open lineage.json: permission denied"},
 	} {
 		l.mu.Lock()
 		l.keepErr = c.keepErr
@@ -176,6 +183,94 @@ func TestCustody_ALineageInAHandshakeThatIsNotTakenChangesNothing(t *testing.T) 
 		require.Len(t, l.keptWhile, 1, "%s: nothing more is kept", c.name)
 		l.mu.Unlock()
 	}
+}
+
+// closedFile is what a file gives that is closed to the daemon's user.
+var closedFile = &fs.PathError{Op: "open", Path: "/var/lib/vault/copy/lineage.json", Err: syscall.EACCES}
+
+// Why a lineage a custodian carried is not taken stands whole in the
+// destination's own log, whatever comes of the handshake. The custodian is told
+// the reason, and nothing of where the destination keeps its files.
+func TestCustody_WhereALineageWasToBeKeptIsForTheDestinationsLog(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		kid    ids.KeyID
+		status int
+		log    string
+		answer string
+	}{
+		"the machine that came in is refused": {"reserve-1", http.StatusForbidden, "crosscloud handshake rejected",
+			"signs under it; the lineage the request carries was not taken: open lineage.json: permission denied\""},
+		"a custodian that is heard is answered": {custodianKID(1), http.StatusOK, "crosscloud handshake answered", ""},
+	} {
+		l := makeLineageFixture(t)
+		l.keepErr = closedFile
+		var log bytes.Buffer
+		h, err := NewHTTPHandler(HTTPHandlerConfig{Receiver: l.receiver, Logger: slog.New(slog.NewTextHandler(&log, nil))})
+		require.NoError(t, err)
+		req := signedHandshake(t, l.source, c.kid, "req-1", tee.ProviderSimulated, mustRandomBytes(t, tee.NonceMinBytes))
+		req.SchemaVersion, req.CustodyLineage = cchr.SchemaVersionLineage, []byte("one")
+		require.NoError(t, req.SignWith(l.source))
+		raw, err := json.Marshal(req)
+		require.NoError(t, err)
+		w := httptest.NewRecorder()
+		h.HandleHandshake(w, httptest.NewRequest(http.MethodPost, "/v1/crosscloud/handshake", bytes.NewReader(raw)))
+		require.Equal(t, c.status, w.Code, "%s: %s", name, w.Body)
+		require.Contains(t, w.Body.String(), c.answer, name)
+		require.NotContains(t, w.Body.String(), "/var/lib/vault", name)
+		require.Contains(t, log.String(), `level=WARN msg="crosscloud handshake: the lineage the custodian carried is not taken" request_id=req-1 custodian=`+
+			string(c.kid)+` reason="open /var/lib/vault/copy/lineage.json: permission denied"`, name)
+		require.Contains(t, log.String(), c.log, name)
+		require.NotContains(t, l.view(t).LineageRefused, "/var/lib/vault", name)
+	}
+}
+
+// The destination's log says of each lineage that a custodian carried whether it
+// is taken, whatever comes of the handshake; of one that carries none it says
+// neither.
+func TestCustody_WhatTheLogSaysOfALineageCarried(t *testing.T) {
+	t.Parallel()
+	const carried = "the lineage the custodian carried is "
+	for lineage, says := range map[string]string{
+		"":     "",
+		"one":  `level=INFO msg="crosscloud handshake: ` + carried + `taken, and this destination hears the set in force it shows" request_id=req-1 custodian=` + string(custodianKID(1)),
+		"none": `level=WARN msg="crosscloud handshake: ` + carried + `not taken" request_id=req-1 custodian=` + string(custodianKID(1)),
+	} {
+		for _, status := range []int{http.StatusOK, http.StatusForbidden} { // refused for its suites: what came of the lineage is said all the same
+			l := makeLineageFixture(t)
+			var log bytes.Buffer
+			h, err := NewHTTPHandler(HTTPHandlerConfig{Receiver: l.receiver, Logger: slog.New(slog.NewTextHandler(&log, nil))})
+			require.NoError(t, err)
+			req := signedHandshake(t, l.source, custodianKID(1), "req-1", tee.ProviderSimulated, mustRandomBytes(t, tee.NonceMinBytes))
+			if status != http.StatusOK {
+				req.KEMSuites = []string{"hpke-of-nobody-v2"}
+			}
+			if lineage != "" {
+				req.SchemaVersion, req.CustodyLineage = cchr.SchemaVersionLineage, []byte(lineage)
+			}
+			require.NoError(t, req.SignWith(l.source))
+			raw, err := json.Marshal(req)
+			require.NoError(t, err)
+			w := httptest.NewRecorder()
+			h.HandleHandshake(w, httptest.NewRequest(http.MethodPost, "/v1/crosscloud/handshake", bytes.NewReader(raw)))
+			require.Equal(t, status, w.Code, "%q: %s", lineage, w.Body)
+			require.Contains(t, log.String(), says, lineage)
+			require.Equal(t, min(len(says), 1), strings.Count(log.String(), carried), "%q: %s", lineage, &log)
+		}
+	}
+}
+
+// A lineage that is taken is said in the log too, where the handshake that
+// carried it is refused for something else.
+func TestCustody_ALineageTakenIsSaidBesideARefusal(t *testing.T) {
+	t.Parallel()
+	l := makeLineageFixture(t)
+	req := signedHandshake(t, l.source, "reserve-1", "req-1", tee.ProviderSimulated, mustRandomBytes(t, tee.NonceMinBytes))
+	req.SchemaVersion, req.CustodyLineage, req.KEMSuites = cchr.SchemaVersionLineage, []byte("one"), []string{"hpke-of-nobody-v2"}
+	require.NoError(t, req.SignWith(l.source))
+	resp, err := l.receiver.HandleHandshakeRequest(req)
+	require.ErrorContains(t, err, "none of the KEM suites")
+	require.Equal(t, HandshakeResponse{LineageTaken: true}, resp)
 }
 
 // What the destination knows of a lineage costs nothing, and waits for no

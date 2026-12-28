@@ -41,6 +41,9 @@ type CacheDirs struct {
 	// RIM is AzureCGPUVerifierConfig.RIMCacheDir: the RIM manifests and,
 	// beside them, the OCSP answers.
 	RIM string
+	// RIMRoot is the file of the root that the manifests are held to in place
+	// of NVIDIA's (gpu_policy.nvidia_rim_root_path), where a policy names one.
+	RIMRoot string
 }
 
 // The kinds of cached document CacheStatus reports.
@@ -62,7 +65,9 @@ type CacheEntry struct {
 	// NotAfter means the document does not expire by itself.
 	NotBefore time.Time `json:"not_before,omitempty"`
 	NotAfter  time.Time `json:"not_after,omitempty"`
-	// Current is whether the verifier would use the document now.
+	// Current is whether the verifier would use the document now. Intel's
+	// documents and NVIDIA's manifests are held to their signatures for it;
+	// of a chip's certificate it says that it is within its time.
 	Current bool   `json:"current"`
 	Note    string `json:"note,omitempty"`
 }
@@ -79,7 +84,7 @@ func CacheStatus(dirs CacheDirs, now time.Time) []CacheEntry {
 	out = append(out, vcekCacheStatus(dirs.VCEK, now)...)
 	out = append(out, pcsCacheStatus(dirs.PCS, now)...)
 	out = append(out, nrasCacheStatus(dirs.NRAS)...)
-	out = append(out, rimCacheStatus(dirs.RIM, now)...)
+	out = append(out, rimCacheStatus(dirs.RIM, dirs.RIMRoot, now)...)
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Kind != out[j].Kind {
 			return out[i].Kind < out[j].Kind
@@ -186,10 +191,9 @@ func pcsCacheStatus(dir string, now time.Time) []CacheEntry {
 			continue
 		}
 		var meta struct {
-			ID         string    `json:"id"`
-			FMSPC      string    `json:"fmspc"`
-			IssueDate  time.Time `json:"issueDate"`
-			NextUpdate time.Time `json:"nextUpdate"`
+			ID    string `json:"id"`
+			FMSPC string `json:"fmspc"`
+			pcsDates
 		}
 		if err := json.Unmarshal(inner, &meta); err != nil {
 			e.Note = key + " does not decode: " + err.Error()
@@ -201,12 +205,19 @@ func pcsCacheStatus(dir string, now time.Time) []CacheEntry {
 			e.Subject += " fmspc=" + strings.ToLower(meta.FMSPC)
 		}
 		e.NotBefore, e.NotAfter = meta.IssueDate, meta.NextUpdate
-		e.Current = documentCurrent(inner, now)
-		if _, err := os.Stat(filepath.Join(dir, name+".issuer-chain.pem")); err != nil {
-			e.Current = false
+		chain, err := os.ReadFile(filepath.Join(dir, name+".issuer-chain.pem"))
+		if err == nil {
+			_, err = verifyPCSSignature(pcsDocument{Body: body, IssuerChain: chain}, key, nil, now)
+		}
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
 			e.Note = "issuer chain file missing (" + name + ".issuer-chain.pem): the verifier will not use it"
-		} else if !e.Current {
+		case !meta.current(now):
 			e.Note = "past nextUpdate: the verifier fetches it again"
+		case err != nil:
+			e.Note = "the verifier will not use it: " + err.Error()
+		default:
+			e.Current = true
 		}
 		out = append(out, e)
 	}
@@ -243,11 +254,22 @@ func nrasCacheStatus(dir string) []CacheEntry {
 	return out
 }
 
-// rimCacheStatus: <id>.json, a RIM manifest each (checked under NVIDIA's
-// RIM signing certificate on use; no expiry of its own), and
-// ocsp-<hash>.der, an OCSP answer each, good until its nextUpdate.
-func rimCacheStatus(dir string, now time.Time) []CacheEntry {
+// rimCacheStatus: <id>.json, a RIM manifest each, good for as long as the
+// certificates it is signed under, and ocsp-<hash>.der, an OCSP answer each,
+// good until its nextUpdate.
+func rimCacheStatus(dir, rootFile string, now time.Time) []CacheEntry {
 	files, out := listDir(CacheKindRIM, dir)
+	root, err := parseNVIDIARoot(nil, NVIDIARIMRootPEM)
+	if rootFile != "" {
+		var own []byte
+		if own, err = os.ReadFile(rootFile); err == nil {
+			root, err = parseNVIDIARoot(own, "")
+		}
+	}
+	if err != nil && len(files) > 0 {
+		root = nil // the verifier does not start with it, and takes no other
+		out = append(out, CacheEntry{Kind: CacheKindRIM, Dir: filepath.Dir(rootFile), File: filepath.Base(rootFile), Note: "no root for the manifests: " + err.Error()})
+	}
 	for _, f := range files {
 		if f.IsDir() || strings.HasPrefix(f.Name(), ".") {
 			continue
@@ -283,17 +305,38 @@ func rimCacheStatus(dir string, now time.Time) []CacheEntry {
 				out = append(out, e)
 				continue
 			}
-			if !json.Valid(body) {
-				e.Note = "not a RIM manifest (not JSON)"
+			rim, err := ParseRIMResponse(body)
+			if err != nil {
+				e.Note = "not a RIM manifest: the verifier asks for it again: " + err.Error()
 				out = append(out, e)
 				continue
 			}
-			e.Current = true
-			e.Note = "a RIM manifest does not expire; it is checked under NVIDIA's RIM signing certificate on use"
+			e.NotBefore, e.NotAfter = allGood(rim.Certs)
+			if err = VerifyRIMCertChain(rim, root, now); err == nil {
+				err = VerifyRIMSignature(rim, now)
+			}
+			e.Current = err == nil
+			e.Note = "of version " + rim.ColloquialVersion
+			if err != nil {
+				e.Note += "; the verifier asks for it again: " + err.Error()
+			}
 			out = append(out, e)
 		}
 	}
 	return out
+}
+
+// allGood is the time in which every one of certs is good.
+func allGood(certs []*x509.Certificate) (from, to time.Time) {
+	for _, c := range certs {
+		if c.NotBefore.After(from) {
+			from = c.NotBefore
+		}
+		if to.IsZero() || c.NotAfter.Before(to) {
+			to = c.NotAfter
+		}
+	}
+	return from, to
 }
 
 func ocspStatusName(s int) string {

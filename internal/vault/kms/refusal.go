@@ -23,7 +23,8 @@ import (
 // generation the destination is assembling to its own checks and the
 // generation does not pass: the custodian's word on that generation (ADR
 // 0042, decision 6). The Coordinator then tells the destination so, in a
-// refusal under this authority's signature, given in this handshake: when
+// refusal under this authority's signature, given in this handshake, with the
+// reason but for where this host keeps its files (errors.ForPeer): when
 // so many custodians have refused a generation that as many as the
 // threshold can no longer release it, the destination steps back to the
 // one before.
@@ -58,7 +59,11 @@ func (n *NotVouched) Unwrap() error { return n.Why }
 // counts it for that long. With no whole millisecond left nothing is
 // refused under the decision either.
 func (c *Coordinator) refuse(ctx context.Context, req CoordinationRequest, requestID ids.RequestID, measurement, recipientKeySHA256 []byte, kid ids.KeyID, nv *NotVouched, refusal error) (ids.DecisionID, error) {
-	if nv.KeyID != kid || nv.Index < 1 || nv.Index > keyshare.MaxShares || nv.Why == nil || receipt.Reason(nv.Why.Error()) == "" {
+	reason := ""
+	if nv.Why != nil {
+		reason = receipt.Reason(shared_errors.ForPeer(nv.Why)) // refusal has it whole, for this authority's own record
+	}
+	if nv.KeyID != kid || nv.Index < 1 || nv.Index > keyshare.MaxShares || reason == "" {
 		return "", shared_errors.Structural(shared_errors.CodeCrossFieldInconsistent,
 			fmt.Sprintf("kms.CoordinateRestore: the destination is assembling key %q; the custodian's word is of key %q, under index %d: a refusal is of the key named, by a custodian of an index from 1 to %d, with its reason", kid, nv.KeyID, nv.Index, keyshare.MaxShares), nil)
 	}
@@ -81,7 +86,6 @@ func (c *Coordinator) refuse(ctx context.Context, req CoordinationRequest, reque
 	if err != nil {
 		return "", shared_errors.Structural(shared_errors.CodeFieldValueInvalid, "kms.CoordinateRestore: refusal id generation failed", err)
 	}
-	reason := receipt.Reason(nv.Why.Error())
 	refusedAt := c.clock.Now().UTC()
 	auditID, err := c.record(req, requestID, keyReleaseDeniedPayload{
 		Stage: denialCustody, DestinationMeasurement: measurement, Reason: refusal.Error(), DeniedAt: refusedAt,

@@ -8,7 +8,10 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -124,6 +127,23 @@ func TestCoordinateRestore_ARefusalsReasonIsOneBoundedLine(t *testing.T) {
 	require.NoError(t, got.VerifySignature(f.keyStore))
 }
 
+// Where a custodian keeps its files is for its own record: the refusal that it
+// signs, and that a receipt carries, names one by its name alone.
+func TestCoordinateRestore_ARefusalSaysNothingOfWhereACustodianKeepsItsFiles(t *testing.T) {
+	t.Parallel()
+	f := makeFixture(t)
+	f.transport.assembling = refusedKey
+	kept := &fs.PathError{Op: "open", Path: "/var/lib/vault/vcek/ab12.der", Err: syscall.EACCES}
+	found := &NotVouched{KeyID: refusedKey, Index: 2, Why: fmt.Errorf("its report does not verify: %w", kept)}
+	_, err := f.coord.CoordinateRestore(context.Background(), refusing(f, found))
+	require.ErrorContains(t, err, "its report does not verify: open /var/lib/vault/vcek/ab12.der: permission denied")
+	require.Equal(t, "its report does not verify: open ab12.der: permission denied", f.transport.sentRefusals[0].Reason)
+	var denied keyReleaseDeniedPayload
+	require.NoError(t, json.Unmarshal(f.auditChain.events[2].Payload, &denied))
+	require.Equal(t, f.transport.sentRefusals[0].Reason, denied.RefusalReason, "as it was sent")
+	require.Contains(t, denied.Reason, "/var/lib/vault/vcek/ab12.der")
+}
+
 // What is not told the destination, and what the custodian is answered
 // then.
 func TestCoordinateRestore_WhenNoRefusalIsGiven(t *testing.T) {
@@ -187,6 +207,16 @@ func TestCoordinateRestore_WhenNoRefusalIsGiven(t *testing.T) {
 		require.True(t, shared_errors.Is(err, shared_errors.CategoryStructural), "%s: %v", name, err)
 		require.ErrorContains(t, err, "a refusal is of the key named", name)
 		require.Empty(t, f.transport.sentRefusals, name)
+	}
+
+	// The first custodian's is, and that of the last one that a set may have.
+	for _, index := range []uint32{1, 255} {
+		f := makeFixture(t)
+		f.transport.assembling = refusedKey
+		_, err := f.coord.CoordinateRestore(context.Background(), refusing(f, &NotVouched{KeyID: refusedKey, Index: index, Why: errors.New("sealed late")}))
+		require.ErrorAs(t, err, new(*NotVouched))
+		require.Len(t, f.transport.sentRefusals, 1)
+		require.Equal(t, index, f.transport.sentRefusals[0].Index)
 	}
 
 	// A refusal that cannot be recorded is not sent.

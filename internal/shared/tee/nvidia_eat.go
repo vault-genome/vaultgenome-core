@@ -247,21 +247,23 @@ func (j *nrasJWKS) file() string {
 }
 
 func (j *nrasJWKS) load(refresh bool) (*jwkSet, error) {
-	if !refresh {
-		if f := j.file(); f != "" {
-			if raw, err := os.ReadFile(f); err == nil {
-				if set, err := parseJWKSet(raw); err == nil {
-					return set, nil
-				}
+	var kept error // why the one in the directory is not taken
+	if f := j.file(); f != "" && !refresh {
+		raw, err := os.ReadFile(f)
+		if err == nil {
+			var set *jwkSet
+			if set, err = parseJWKSet(raw); err == nil {
+				return set, nil
 			}
 		}
+		kept = err
 	}
 	if j.get == nil {
-		return nil, errors.New("no JWKS cached and no network")
+		return nil, besides(errors.New("no JWKS cached and no network"), j.file(), kept)
 	}
 	raw, err := j.get(j.url)
 	if err != nil {
-		return nil, fmt.Errorf("fetch JWKS: %w", err)
+		return nil, fmt.Errorf("fetch JWKS: %w", besides(err, j.file(), kept))
 	}
 	set, err := parseJWKSet(raw)
 	if err != nil {
@@ -285,7 +287,7 @@ func (j *nrasJWKS) verify(token string, now time.Time, skew time.Duration) (map[
 	if errors.As(err, &unknown) {
 		set, err = j.load(true)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %w", unknown, err)
 		}
 		claims, err = verifyES384JWT(token, set, now, skew)
 	}

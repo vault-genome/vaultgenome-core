@@ -40,7 +40,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -52,6 +51,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/restore"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
@@ -1320,7 +1320,7 @@ func (r *Restorer) failed(kid string, err error, at time.Time) {
 		err = fmt.Errorf("%w; restorer: what the failed restore left could not be removed: %w", err, rmErr)
 	}
 	r.log.Error("genome restore failed", slog.String("key_id", kid), slog.String("err", err.Error()))
-	r.fail(kid, r.byRole(err.Error()), at)
+	r.fail(kid, r.byRole(err), at)
 }
 
 // fail is the end of kid's restore that failed at a time, for the reason
@@ -1370,19 +1370,10 @@ func (r *Restorer) fail(kid, why string, at time.Time) {
 // byRole is an error as the destination says it on the wire — in a
 // restore's record and in the failure the TEE signs, which every source
 // believes —: its directories named by what they are, not where they are
-// on this machine (finding A8-6). Its log keeps the error as it was. The
-// longer directory is named first: one may hold the other.
-func (r *Restorer) byRole(msg string) string {
-	type dir struct{ path, role string }
-	dirs := []dir{{filepath.Clean(r.cfg.BundleDir), "the bundle directory"}, {filepath.Clean(r.cfg.RestoreDir), "the restore directory"}}
-	sort.Slice(dirs, func(i, j int) bool { return len(dirs[i].path) > len(dirs[j].path) })
-	var pairs []string
-	for _, d := range dirs {
-		if d.path != "." && d.path != "/" {
-			pairs = append(pairs, d.path, d.role)
-		}
-	}
-	return strings.NewReplacer(pairs...).Replace(msg)
+// on this machine (finding A8-6), and no other file by where it is
+// (errors.ForPeer). Its log keeps the error as it was.
+func (r *Restorer) byRole(err error) string {
+	return shared_errors.ForPeer(shared_errors.Calling(err, map[string]string{r.cfg.BundleDir: "the bundle directory", r.cfg.RestoreDir: "the restore directory"}))
 }
 
 // onTheWire is the record as this destination gives it to whoever asks

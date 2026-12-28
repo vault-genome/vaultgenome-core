@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"strings"
 
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 )
 
@@ -108,11 +109,7 @@ func (h *Hearing) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				h.log.Error("this custodian could not make its answer to another; to that one it does not answer, and is held lost in time", slog.String("err", err.Error()))
 			}
 		}
-		said := err.Error()
-		if len(said) > maxRefusal {
-			said = said[:maxRefusal]
-		}
-		http.Error(w, said, status)
+		http.Error(w, shared_errors.Brief(shared_errors.ForPeer(err), maxRefusal), status)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")

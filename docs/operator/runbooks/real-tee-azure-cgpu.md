@@ -102,9 +102,10 @@ GPU verifier):
   chain the evidence carries (ADR 0021: the report's signature and nonce,
   the chain to NVIDIA's device root, the firmware id, every measurement
   against the driver and VBIOS manifests from NVIDIA's RIM service, kept
-  under `rim_cache_dir`; `rim_service_url` overrides the service;
+  under `rim_cache_dir`, one that does not hold asked for anew;
+  `rim_service_url` overrides the service;
   `nvidia_device_root_path` / `nvidia_rim_root_path` replace the pinned
-  roots), or `own`: this verifier's evaluation alone, NVIDIA's tokens
+  roots, and an empty file there is refused), or `own`: this verifier's evaluation alone, NVIDIA's tokens
   not required and no NVIDIA service on the path but the RIM service (or
   a warm `rim_cache_dir`) — the manifests' XML signatures are verified
   (goxmldsig, `docs/dependencies/goxmldsig.md`); note that the

@@ -365,7 +365,7 @@ func NewAzureCGPUVerifier(_ crypto.PublicKey, expected Measurement, cfg AzureCGP
 }
 
 // nrasHTTPGet fetches NVIDIA's key set; a var so tests run without network.
-var nrasHTTPGet = func(url string) ([]byte, error) { return httpGet(url) }
+var nrasHTTPGet = func(url string) ([]byte, error) { return getFrom("NVIDIA", url) }
 
 // Verify implements Verifier.
 func (v *AzureCGPUVerifier) Verify(ev Evidence, nonce Nonce) (Measurement, error) {
@@ -464,7 +464,7 @@ func (v *AzureCGPUVerifier) VerifyEvidence(ev Evidence, nonce Nonce) (*AzureCGPU
 			e := v.gpuEval.Evaluate(ctx, item.Report, item.CertChain, challenge[:])
 			evaluations = append(evaluations, e)
 			if !e.Complete() {
-				return nil, integrity(shared_errors.CodeAttestationDenied, fmt.Sprintf("GPU %d, own evaluation: %s", i, strings.Join(e.Errors, "; ")), nil)
+				return nil, integrity(shared_errors.CodeAttestationDenied, fmt.Sprintf("GPU %d, own evaluation", i), e.faults)
 			}
 			if v.ownOnly {
 				g := GPUVerdict{Key: fmt.Sprintf("GPU-%d", i), HWModel: e.HWModel, DriverVersion: e.DriverVersion, VBIOSVersion: e.VBIOSVersion, UEID: e.UEID, Issuer: "own evaluation"}

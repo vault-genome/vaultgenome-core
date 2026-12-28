@@ -54,7 +54,7 @@ OKPzp5ei/A0iUZpdvngenDwV8Qa/wGdiTmJ7Bp4=
 // pinned one when none is configured.
 func parseNVIDIARoot(configured []byte, pinned string) (*x509.Certificate, error) {
 	raw := configured
-	if len(raw) == 0 {
+	if raw == nil { // a file that is empty is a root that cannot be read
 		raw = []byte(pinned)
 	}
 	block, _ := pem.Decode(raw)

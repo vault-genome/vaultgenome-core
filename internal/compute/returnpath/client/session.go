@@ -574,17 +574,12 @@ func safeCode(err error) string {
 	return CodeReconstructFailure
 }
 
-// shortMessage truncates an error message to 256 bytes for safe
-// inclusion in JobReject.HumanMessage. A longer message is either a
-// stack trace that leaked from a bug or adversarial amplification and
-// is not useful on the wire.
+// shortMessage is what the authority is told of err (errors.ForPeer), in the room
+// that JobReject.HumanMessage has for it (transport.MaxHumanMessage); ServeOneJob
+// returns err whole, for this worker's own log.
 func shortMessage(err error) string {
 	if err == nil {
 		return ""
 	}
-	msg := err.Error()
-	if len(msg) > 256 {
-		msg = msg[:256]
-	}
-	return msg
+	return shared_errors.Brief(shared_errors.ForPeer(err), transport.MaxHumanMessage)
 }

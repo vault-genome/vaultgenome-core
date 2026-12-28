@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 )
 
@@ -128,14 +129,14 @@ func (c HTTPCarrier) do(ctx context.Context, method, endpoint, path string, quer
 }
 
 // refuse writes the status of a refusal and why, no longer than a refusal
-// is read.
+// is read, and without what is for this machine alone.
 func refuse(w http.ResponseWriter, status int, err error) {
-	said := err.Error()
-	if len(said) > maxRefusal {
-		said = said[:maxRefusal]
-	}
-	http.Error(w, said, status)
+	http.Error(w, shared_errors.Brief(shared_errors.ForPeer(err), maxRefusal), status)
 }
+
+// errUnserved is all that whoever asks is told of a reason of this machine's own:
+// anybody may ask, and what is wrong on this machine is for those who mend it.
+var errUnserved = errors.New("failover: this machine could not give what it was asked for, for a reason of its own: its log has it")
 
 // unserved refuses what this machine could not give for a reason of its own,
 // and tells whoever keeps its log (ChainCopy.Unserved) first.
@@ -143,7 +144,7 @@ func unserved(w http.ResponseWriter, what string, err error, tell func(what stri
 	if tell != nil {
 		tell(what, err)
 	}
-	refuse(w, http.StatusInternalServerError, err)
+	refuse(w, http.StatusInternalServerError, errUnserved)
 }
 
 // answer writes what is asked for.

@@ -389,7 +389,7 @@ func (s *Server) take(turn uint64, primary uint32) error {
 		custody.KeepLineage = func(raw []byte) error { return rest.KeepLineage(c.PolicySerial, raw) }
 	}
 	receiver, err = crosscloud.NewReceiver(crosscloud.Config{SourceAuthorityKeys: c.Signers, LocalTEE: c.TEE, Kind: c.Kind,
-		Registrar: c.Keys, Clock: c.Clock, Suites: c.Suites, OnDelivery: rest.Delivered, OnLate: rest.LateCame, Custody: custody})
+		Registrar: c.Keys, Clock: c.Clock, Logger: c.Logger, Suites: c.Suites, OnDelivery: rest.Delivered, OnLate: rest.LateCame, Custody: custody})
 	if err != nil {
 		return fmt.Errorf("fleet: turn %d: %w", turn, err)
 	}

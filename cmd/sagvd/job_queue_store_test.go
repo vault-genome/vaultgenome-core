@@ -7,10 +7,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
+	"go.etcd.io/bbolt"
 
 	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/jobstore"
@@ -24,6 +28,33 @@ func openTestStore(t *testing.T) *jobstore.Store {
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	return s
+}
+
+// A view is not given where the job's record does not read: that says whether the
+// job failed, and one that v0.15.0 kept may say then where this host keeps its
+// files.
+func TestJobQueue_AViewWhoseRecordDoesNotRead(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "jobs.db")
+	const id = "job-old"
+	s, err := jobstore.Open(path)
+	require.NoError(t, err)
+	require.NoError(t, s.Put(jobstore.Record{ID: id, Status: jobstore.StatusFailed}))
+	require.NoError(t, s.PutView(id, []byte(`{"error":{"message":"open /srv/acme/gen-0.genome: permission denied"}}`)))
+	require.NoError(t, s.Close())
+	db, err := bbolt.Open(path, 0o600, nil)
+	require.NoError(t, err)
+	require.NoError(t, db.Update(func(tx *bbolt.Tx) error { return tx.Bucket([]byte("jobs")).Put([]byte(id), []byte("{")) }))
+	require.NoError(t, db.Close())
+	s, err = jobstore.Open(path)
+	require.NoError(t, err)
+	defer func() { _ = s.Close() }()
+
+	logs := &syncBuffer{}
+	q := NewJobQueue(&testClock{now: time.Date(2026, 10, 15, 18, 0, 0, 0, time.UTC)}, time.Millisecond)
+	q.AttachStore(s, 0, slog.New(slog.NewTextHandler(logs, nil)))
+	raw, ok := q.GetRaw(id)
+	require.False(t, ok, string(raw))
+	require.Contains(t, logs.String(), `level=ERROR msg="sagvd job store could not read a view" job_id=job-old`)
 }
 
 // The queue on disk (ADR 0026): a submission leaves its record, every
@@ -125,7 +156,7 @@ func TestJobQueue_ResumeAdmitsPendingInOrderAndFailsTheRest(t *testing.T) {
 	for _, rec := range []jobstore.Record{
 		{ID: "b-running", Request: req, RequestID: "req-b", SubmittedAt: t0.Add(time.Second), Status: jobstore.StatusRunning, Attempts: 1},
 		{ID: "a-queued", Request: req, RequestID: "req-a", SubmittedAt: t0, Status: jobstore.StatusQueued, Attempts: 1},
-		{ID: "c-exhausted", Request: req, RequestID: "req-c", SubmittedAt: t0.Add(2 * time.Second), Status: jobstore.StatusQueued, Attempts: 3},
+		{ID: "c-exhausted", Request: req, RequestID: "req-c", SubmittedAt: t0.Add(2 * time.Second), Status: jobstore.StatusQueued, Attempts: 4},
 		{ID: "d-no-request", RequestID: "req-d", SubmittedAt: t0.Add(3 * time.Second), Status: jobstore.StatusQueued, Attempts: 1},
 		{ID: "e-done", Request: req, RequestID: "req-e", SubmittedAt: t0.Add(4 * time.Second), Status: jobstore.StatusSucceeded, Attempts: 1},
 	} {
@@ -167,7 +198,7 @@ func TestJobQueue_ResumeAdmitsPendingInOrderAndFailsTheRest(t *testing.T) {
 	}
 	for id, want := range map[string]string{
 		"b-running":    "not admitted again: the bundle is gone",
-		"c-exhausted":  "admitted 3 times and never finished",
+		"c-exhausted":  "admitted 4 times and never finished (queue.max_resume_attempts 3)",
 		"d-no-request": "request was not recorded",
 	} {
 		rec, _, _ := store.Get(id)

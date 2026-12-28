@@ -13,7 +13,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/vault-genome/vaultgenome-core/internal/shared/buildinfo"
 	"io"
 	"log/slog"
 	"net"
@@ -30,6 +29,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/awskms"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/buildinfo"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/idle"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
@@ -335,6 +335,7 @@ func newDaemon(cfg Config, logger *slog.Logger) (*daemon, error) {
 		Kind:                kind,
 		Registrar:           keystore,
 		Clock:               clock,
+		Logger:              logger,
 		Suites:              suites,
 		Custody:             custody,
 	}

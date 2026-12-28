@@ -30,6 +30,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/durable"
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/idle"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
@@ -52,9 +53,19 @@ const consoleBundleLimit = 1 << 40 // 1 TiB
 type moveFailure struct {
 	status        int
 	code, message string
+	why           error // where another error says it
 }
 
-func (f *moveFailure) Error() string { return f.code + ": " + f.message }
+func (f *moveFailure) Error() string { return f.code + ": " + f.said(error.Error) }
+
+// said is what happened, and why in those words: whole for this server's log, and
+// without where its files are for the person (errors.ForPeer).
+func (f *moveFailure) said(words func(error) string) string {
+	if f.why == nil {
+		return f.message
+	}
+	return f.message + ": " + words(f.why)
+}
 
 func moveRefused(code, message string) *moveFailure {
 	return &moveFailure{status: http.StatusConflict, code: code, message: message}
@@ -212,12 +223,12 @@ func (s *consoleServer) handleMove(w http.ResponseWriter, r *http.Request, p con
 	if err != nil {
 		var f *moveFailure
 		if errors.As(err, &f) {
-			s.log.Warn("sagvd console: the move did not happen", "order", logSafe(order.OrderID), "code", f.code, "detail", logSafe(f.message))
-			consoleError(w, f.status, f.code, f.message)
+			s.log.Warn("sagvd console: the move did not happen", "order", logSafe(order.OrderID), "code", f.code, "detail", logSafe(f.said(error.Error)))
+			consoleError(w, f.status, f.code, f.said(shared_errors.ForPeer))
 			return
 		}
 		s.log.Error("sagvd console: the move failed", "order", logSafe(order.OrderID), "err", err.Error())
-		consoleError(w, http.StatusBadGateway, "move_failed", "the move did not finish: "+err.Error())
+		consoleError(w, http.StatusBadGateway, "move_failed", "the move did not finish: "+shared_errors.ForPeer(err))
 		return
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -250,7 +261,7 @@ func (s *consoleServer) carryOut(ctx context.Context, away *moveAway, order cons
 	defer peer.client.CloseIdleConnections()
 	// On the target's list for this move.
 	if err := peer.call(ctx, http.MethodPost, "/v1/console/join", jsonBody(console.JoinRequest{Code: order.To.JoinCode}), nil); err != nil {
-		return out, cutOff(ctx, &moveFailure{status: http.StatusBadGateway, code: "target_refused", message: "the new server did not let this one in: " + err.Error()})
+		return out, cutOff(ctx, &moveFailure{status: http.StatusBadGateway, code: "target_refused", message: "the new server did not let this one in", why: err})
 	}
 
 	// The target's chip, asked and verified here.
@@ -277,7 +288,7 @@ func (s *consoleServer) carryOut(ctx context.Context, away *moveAway, order cons
 	}
 	targetKey, err := escrow.ParsePublicPEM([]byte(verdict.State.EscrowPublicKeyPEM))
 	if err != nil {
-		return out, moveRefused("target_no_key", "the new server's key does not read: "+err.Error())
+		return out, &moveFailure{status: http.StatusConflict, code: "target_no_key", message: "the new server's key does not read", why: err}
 	}
 	out.Bundle = order.Bundle
 	out.TargetMeasurement = hex.EncodeToString(verdict.Measurement)
@@ -285,7 +296,7 @@ func (s *consoleServer) carryOut(ctx context.Context, away *moveAway, order cons
 
 	envelope, err := s.envelopeFor(order.Bundle, targetKey)
 	if err != nil {
-		return out, &moveFailure{status: http.StatusInternalServerError, code: "key_unavailable", message: "this server could not open the model's key: " + err.Error()}
+		return out, &moveFailure{status: http.StatusInternalServerError, code: "key_unavailable", message: "this server could not open the model's key", why: err}
 	}
 
 	path := filepath.Join(s.genomeDir, order.Bundle)
@@ -331,7 +342,7 @@ func (s *consoleServer) carryOut(ctx context.Context, away *moveAway, order cons
 		OrderID: order.OrderID, Bundle: order.Bundle, SHA256: out.BundleSHA256, Bytes: out.Bytes,
 	}); err != nil {
 		s.log.Error("sagvd console: a model was handed over, and that it arrived is not on the record", "order", logSafe(order.OrderID), "err", err.Error())
-		out.NotRecorded = err.Error()
+		out.NotRecorded = shared_errors.ForPeer(err)
 	}
 	s.log.Info("sagvd console: a model was handed over", "order", logSafe(order.OrderID), "bundle", logSafe(order.Bundle), "bytes", out.Bytes, "seconds", out.Seconds)
 	return out, nil
@@ -358,7 +369,7 @@ func (s *consoleServer) releaseKey(p console.Person, order console.MoveOrder, ou
 	case errors.Is(err, errRevoked):
 		return moveRefused("target_revoked", "the stop list of this server revokes what the new server runs: the model's file is there, and its key has not left this server")
 	case err != nil:
-		return &moveFailure{status: http.StatusServiceUnavailable, code: "audit_unavailable", message: "the record could not be written, so the model's key was not sent: " + err.Error()}
+		return &moveFailure{status: http.StatusServiceUnavailable, code: "audit_unavailable", message: "the record could not be written, so the model's key was not sent", why: err}
 	}
 	return nil
 }
@@ -414,7 +425,7 @@ func keyUnheard(ctx context.Context, err error) error {
 	case errors.Is(cause, errRevoked):
 		f.message = "a new stop list revokes what the new server runs, and ended the move while the model's key was on its way: it may have reached that server"
 	default:
-		f.message = "the model's key was on its way when the move failed, and it may have reached the new server: " + err.Error()
+		f.message, f.why = "the model's key was on its way when the move failed, and it may have reached the new server", err
 	}
 	return f
 }
@@ -619,9 +630,9 @@ func (c *consolePeer) call(ctx context.Context, method, path string, body []byte
 // genuine, and then its answer was neither found good nor found bad.
 func notProved(err error) error {
 	if errors.Is(err, tee.ErrUnreachable) {
-		return &moveFailure{status: http.StatusBadGateway, code: "target_unverified", message: "the new server's chip could not be verified just now: " + err.Error()}
+		return &moveFailure{status: http.StatusBadGateway, code: "target_unverified", message: "the new server's chip could not be verified just now", why: err}
 	}
-	return moveRefused("target_unproven", "the new server did not prove itself to this one: "+err.Error())
+	return &moveFailure{status: http.StatusConflict, code: "target_unproven", message: "the new server did not prove itself to this one", why: err}
 }
 
 // check asks the target's chip a question made here and verifies the answer

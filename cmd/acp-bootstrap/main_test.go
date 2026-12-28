@@ -107,7 +107,13 @@ type running struct {
 
 func start(t *testing.T, cfg Config) *running {
 	t.Helper()
-	d, err := newDaemon(cfg, quietLog)
+	return startTelling(t, cfg, quietLog)
+}
+
+// startTelling is start, with the daemon's log.
+func startTelling(t *testing.T, cfg Config, log *slog.Logger) *running {
+	t.Helper()
+	d, err := newDaemon(cfg, log)
 	if err != nil {
 		t.Fatalf("newDaemon: %v", err)
 	}

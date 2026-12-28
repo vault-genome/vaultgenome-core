@@ -6,11 +6,15 @@ package tee
 import (
 	"bytes"
 	"crypto/x509"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
 	"time"
+
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 )
 
 // chipCertificates holds reports to the chips they name. The certificate of a
@@ -140,24 +144,34 @@ func (c *vcekCache) certificate(key vcekKey, now time.Time, ask func() ([]byte, 
 	return a.cert, a.err
 }
 
+// besides is why a document could not be had from its vendor, and, where one is
+// kept at path, why that was not taken in its place: it does not hold, or this
+// process may not read it. Nothing is said of one that is not there. What it
+// adds is for this host alone: whoever is refused is not told of it
+// (shared_errors.ForPeer).
+func besides(answer error, path string, kept error) error {
+	if kept == nil || errors.Is(kept, fs.ErrNotExist) {
+		return answer
+	}
+	return shared_errors.Aside(answer, fmt.Sprintf("; and the one in %s is not taken: %v", path, kept))
+}
+
 // fetch is the certificate of that name from the directory, or from ask.
 func (c *vcekCache) fetch(key vcekKey, ask func() ([]byte, error), holds func([]byte) (*x509.Certificate, error)) (*x509.Certificate, error) {
-	var kept error // what is wrong with the one in the directory
+	var kept error // why the one in the directory is not taken
 	if c.dir != "" {
-		if der, err := os.ReadFile(c.path(key)); err == nil {
-			cert, err := holds(der)
-			if err == nil {
+		der, err := os.ReadFile(c.path(key))
+		if err == nil {
+			var cert *x509.Certificate
+			if cert, err = holds(der); err == nil {
 				return cert, nil
 			}
-			kept = err
 		}
+		kept = err
 	}
 	der, err := ask()
-	switch {
-	case err != nil && kept != nil:
-		return nil, fmt.Errorf("fetch VCEK: %w; and the one in %s does not hold: %v", err, c.path(key), kept)
-	case err != nil:
-		return nil, fmt.Errorf("fetch VCEK: %w", err)
+	if err != nil {
+		return nil, fmt.Errorf("fetch VCEK: %w", besides(err, c.path(key), kept))
 	}
 	return holds(der)
 }

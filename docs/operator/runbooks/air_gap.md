@@ -51,6 +51,9 @@ On each release host, with the vendors still reachable:
    acpctl tee prefetch --config /etc/acp/worker.json
    ```
 
+   Run each as the user its daemon runs as. What is fetched belongs to
+   whoever ran the command, and a VCEK is a file that nobody else may read.
+
    `prefetch` takes this host's report — through configfs-tsm, or on an
    Azure confidential VM the one its vTPM holds — and verifies it as the
    configured peer verifier would, pinned to this host's own measurement
@@ -82,7 +85,9 @@ On each release host, with the vendors still reachable:
 
    lists every cached document with its validity and the earliest
    expiry, and exits 1 when anything is expired, unusable or missing —
-   put it in the host's periodic checks. A VCEK is valid for years; an
+   put it in the host's periodic checks. It holds Intel's documents and
+   NVIDIA's manifests to their signatures, as the verifier does, and a
+   chip's certificate to its dates. A VCEK is valid for years; an
    Intel TCB info or QE identity until its `nextUpdate`, about a month;
    an NVIDIA OCSP answer about a day.
 6. **Keep a copy** of the cache directories with the operator's safe
@@ -101,14 +106,19 @@ the audit log grows. Nothing in the flow asks a vendor.
 the vendor, the request dies on the dead route, and the handshake is
 refused with the vendor's error on the record (`sagvd return-path
 handshake failed … KDS …` / `… PCS …`); the worker retries with backoff
-and is refused again; no job is dispatched. Restore the cache from the
-copy (step 6) and the next handshake succeeds — the drill does exactly
-this (§5).
+and is refused again; no job is dispatched. Where a document is in the
+cache and was not taken, the same line names the file and says why: it is
+past its time, it does not verify, it says that a certificate is revoked, or
+the daemon's user may not read it. Neither daemon has to be started again:
+the directory is looked at anew at each handshake that needs it. Restore the
+cache from the copy (step 6) and the next handshake succeeds — the drill does
+exactly this (§5).
 
 A TCB change on the chip (a firmware update raises the reported TCB)
 needs a new VCEK: the cached one is for the old TCB. Run `prefetch`
 again while a route exists, or carry the new VCEK in. The same for a new
-Intel TCB info once `nextUpdate` passes.
+Intel TCB info once `nextUpdate` passes; one that is carried in before that
+is taken at the next handshake, for the newer of two that hold is taken.
 
 ## 4. Re-fill before the expiry
 

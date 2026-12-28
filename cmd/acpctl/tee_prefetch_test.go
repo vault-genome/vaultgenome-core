@@ -102,9 +102,14 @@ func TestTeeCacheStatus_ReadsTheConfiguredCaches(t *testing.T) {
 // manifests of a GPU's firmware among them, which the GPU's own policy names.
 func TestTeeCacheStatus_AsksOfEveryCacheTheVerifierKeeps(t *testing.T) {
 	cfg, err := loadTEEConfigFile(writeTEEConfig(t, t.TempDir(), map[string]any{"provider": "azure-cgpu", "peer": map[string]any{"provider": "azure-cgpu",
-		"vcek_cache_dir": "/c/vcek", "pcs_cache_dir": "/c/pcs", "nras_cache_dir": "/c/nras", "gpu_policy": map[string]any{"evaluation": "own", "rim_cache_dir": "/c/rim"}}}))
+		"vcek_cache_dir": "/c/vcek", "pcs_cache_dir": "/c/pcs", "nras_cache_dir": "/c/nras",
+		"gpu_policy": map[string]any{"evaluation": "own", "rim_cache_dir": "/c/rim", "nvidia_rim_root_path": "/c/root.pem"}}}))
 	require.NoError(t, err)
-	require.Equal(t, tee.CacheDirs{VCEK: "/c/vcek", PCS: "/c/pcs", NRAS: "/c/nras", RIM: "/c/rim"}, cfg.cacheDirs())
+	require.Equal(t, tee.CacheDirs{VCEK: "/c/vcek", PCS: "/c/pcs", NRAS: "/c/nras", RIM: "/c/rim", RIMRoot: "/c/root.pem"}, cfg.cacheDirs())
+	cfg, err = loadTEEConfigFile(writeTEEConfig(t, t.TempDir(), map[string]any{"provider": "azure-cgpu", "peer": map[string]any{"provider": "azure-cgpu",
+		"gpu_policy": map[string]any{"evaluation": "own", "nvidia_rim_root_path": "/c/root.pem"}}}))
+	require.NoError(t, err)
+	require.Equal(t, tee.CacheDirs{}, cfg.cacheDirs(), "a root alone is no cache")
 	cfg, err = loadTEEConfigFile(writeTEEConfig(t, t.TempDir(), map[string]any{"provider": "gcp-sev-snp", "peer": map[string]any{"provider": "gcp-sev-snp", "vcek_cache_dir": "/c/vcek"}}))
 	require.NoError(t, err)
 	require.Equal(t, tee.CacheDirs{VCEK: "/c/vcek"}, cfg.cacheDirs())

@@ -69,8 +69,8 @@ func loadTEEConfigFile(path string) (teeConfigFile, error) {
 func (c teeConfigFile) cacheDirs() tee.CacheDirs {
 	p := c.TEE.Peer
 	dirs := tee.CacheDirs{VCEK: p.VCEKCacheDir, PCS: p.PCSCacheDir, NRAS: p.NRASCacheDir}
-	if p.GPUPolicy != nil {
-		dirs.RIM = p.GPUPolicy.RIMCacheDir
+	if p.GPUPolicy != nil && p.GPUPolicy.RIMCacheDir != "" {
+		dirs.RIM, dirs.RIMRoot = p.GPUPolicy.RIMCacheDir, p.GPUPolicy.NVIDIARIMRootPath
 	}
 	return dirs
 }

@@ -24,6 +24,8 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/console"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/trouble"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
@@ -60,9 +62,12 @@ type custodianConsole struct {
 
 	// stopMu is held while the stop list is changed here. unrecorded are the
 	// stops in force that are not on the record yet, in their order: kept in
-	// a file beside (note) until they are.
-	stopMu     sync.Mutex
-	unrecorded []console.ActionPayload
+	// a file beside (note) until they are. untaken is what the log was told of
+	// why the record does not take them, and unnoted of why the disk does not
+	// take the note.
+	stopMu           sync.Mutex
+	unrecorded       []console.ActionPayload
+	untaken, unnoted trouble.Said
 	// recorded is the number of a list that the record names, and no stop above
 	// that one is known to be there: notRecorded is why. Whoever tells of it
 	// waits for nobody who holds stopMu.
@@ -230,11 +235,11 @@ func (c *custodianConsole) handleFleet(w http.ResponseWriter, r *http.Request, p
 	}
 	view, err := c.view(failover.ConsoleAsk{Asker: p.PublicKeyHex, Nonce: nonce})
 	if err != nil {
-		c.host.sayRing("console", "this machine could not tell a person of the fleet", err.Error())
-		consoleError(w, http.StatusServiceUnavailable, "fleet_untold", "this machine cannot tell of the fleet now: "+err.Error())
+		c.host.sayRing("console", "this machine could not tell a person of the fleet", err)
+		consoleError(w, http.StatusServiceUnavailable, "fleet_untold", "this machine cannot tell of the fleet now: "+shared_errors.ForPeer(err))
 		return
 	}
-	c.host.sayRing("console", "", "")
+	c.host.sayRing("console", "", nil)
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(view)
 }
@@ -254,7 +259,7 @@ func (c *custodianConsole) view(ask failover.ConsoleAsk) ([]byte, error) {
 	}
 	var stop failover.StopSeen
 	if now, err := c.host.stop.read(); err != nil {
-		stop.Error = err.Error()
+		stop.Error = shared_errors.ForPeer(err)
 	} else {
 		stop.List, stop.NotRecorded = now.signed, c.lacks(now.list)
 	}
@@ -315,7 +320,7 @@ func (c *custodianConsole) count() (ringTold, error) {
 	board := c.host.ring.boardNow()
 	if board == nil {
 		if c.me.Index != 0 {
-			return ringTold{}, errors.New("failover: this custodian has not taken its place in the ring yet")
+			return ringTold{}, errNoPlaceYet
 		}
 		return ringTold{at: c.clock.Now()}, nil
 	}
@@ -365,8 +370,6 @@ func (c *custodianConsole) takeStop(p console.Person, raw []byte) (now console.S
 		return now, &stopRefused{http.StatusInternalServerError, "list_not_written", "the stop is in force on this machine, its file could not be written, and it is not on the record yet", why}
 	case unwritten != nil:
 		return now, &stopRefused{http.StatusInternalServerError, "list_not_written", "the list is in force on this machine, and its file could not be written", why}
-	case unrecorded != nil:
-		c.log.Warn("sagvd console: a stop is in force and not on the record yet: it is put there once the log is free", "stops", len(c.unrecorded), "why", unrecorded.Error())
 	}
 	now = c.host.stop.state()
 	now.NotRecorded = c.lacks(list)
@@ -398,9 +401,7 @@ func (c *custodianConsole) beforeItIsInForce(done console.ActionPayload) error {
 	}
 	c.unrecorded = append(slices.Clone(c.unrecorded), done)
 	c.waits("it came into force at this moment")
-	if err := c.note(c.unrecorded); err != nil {
-		c.log.Error("sagvd console: a stop goes into force with no note beside it: it is on the record only if this process puts it there", "err", err.Error())
-	}
+	_ = c.noteStops(false) // nor does the disk
 	return nil
 }
 
@@ -437,11 +438,15 @@ func (c *custodianConsole) note(stops []console.ActionPayload) error {
 }
 
 // recordStops puts the stops noted on the record, in their order, and takes
-// each off the notes once it is there.
+// each off the notes once it is there. Where the record does not take one, the
+// log says why, once for as long as it is so, and once that it is over.
 func (c *custodianConsole) recordStops() error {
 	for len(c.unrecorded) > 0 {
 		if err := c.record(c.unrecorded[0]); err != nil {
-			c.waits(err.Error())
+			c.waits(shared_errors.ForPeer(err))
+			if c.untaken.New(err.Error(), c.clock.Now()) {
+				c.log.Log(context.Background(), levelOf(err), "sagvd console: a stop is in force and not on the record yet: it is put there once the log takes it", "stops", len(c.unrecorded), "why", err.Error())
+			}
 			return err
 		}
 		c.isRecorded(c.unrecorded[0].Serial)
@@ -451,7 +456,25 @@ func (c *custodianConsole) recordStops() error {
 		}
 	}
 	c.waits(inItsFileAlone)
+	if record, note := c.untaken.Over(), c.unnoted.Over(); record || note {
+		c.log.Info("sagvd console: the stops in force are on the record")
+	}
 	return nil
+}
+
+// noteStops has the note beside have the stops in force that are not on the
+// record yet. Where the disk does not take it the log says so, once for as long
+// as that stands. Where it was missing, or is there again, it says that. stopMu
+// is held.
+func (c *custodianConsole) noteStops(missing bool) error {
+	err := c.note(c.unrecorded)
+	switch {
+	case err != nil && c.unnoted.New(err.Error(), c.clock.Now()):
+		c.log.Error("sagvd console: a stop in force has no note beside it: it is on the record only if this process puts it there", "err", err.Error())
+	case err == nil && (c.unnoted.Over() || missing):
+		c.log.Warn("sagvd console: the note of a stop that is not on the record yet is beside again: it was gone, or the disk had not taken it", "stops", len(c.unrecorded))
+	}
+	return err
 }
 
 // keepStops is recordStops for the stops in force. Where the log does not
@@ -463,10 +486,9 @@ func (c *custodianConsole) keepStops() (kept bool, err error) {
 	if err = c.recordStops(); c.noted() {
 		return true, err
 	}
-	if failed := c.note(c.unrecorded); failed != nil {
+	if failed := c.noteStops(true); failed != nil {
 		return false, fmt.Errorf("%v; the note of it: %w", err, failed)
 	}
-	c.log.Warn("sagvd console: the note of a stop that is not on the record yet is beside again: it was gone, or the disk had not taken it", "stops", len(c.unrecorded))
 	return true, err
 }
 
@@ -514,11 +536,7 @@ func (c *custodianConsole) recordInForce() {
 	c.stopMu.Lock()
 	defer c.stopMu.Unlock()
 	c.takeUpInForce()
-	if n := len(c.unrecorded); n > 0 {
-		if _, err := c.keepStops(); err == nil {
-			c.log.Info("sagvd console: the stops in force are on the record", "stops", n)
-		}
-	}
+	_, _ = c.keepStops() // what keeps one off the record, and its note off the disk, is in the log
 }
 
 // takeUpNoted takes up what a console before this one noted of the stops that
@@ -552,12 +570,8 @@ func (c *custodianConsole) takeUpInForce() {
 	if c.lacks(now.list) == "" || slices.ContainsFunc(c.unrecorded, func(s console.ActionPayload) bool { return s.Serial >= now.list.Serial }) {
 		return
 	}
-	why := ""
 	dropped, err := c.takeUp(true, now.signed)
-	if err = errors.Join(append(dropped, err)...); err != nil {
-		why = err.Error()
-	}
-	c.host.sayRing("stop", "sagvd console: a stop is in force that nothing but its file has, and it could not be taken up yet", why)
+	c.host.sayRing("stop", "sagvd console: a stop is in force that nothing but its file has, and it could not be taken up yet", errors.Join(append(dropped, err)...))
 }
 
 // takeUp has the stops of those lists put in force and on their way to the

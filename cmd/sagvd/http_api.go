@@ -336,7 +336,7 @@ func (s *HTTPAPIServer) submitJob(w http.ResponseWriter, r *http.Request) {
 	}
 	res, aerr := s.admit(req, admitOptions{})
 	if aerr != nil {
-		writeError(w, aerr.status, aerr.category, aerr.code, aerr.message)
+		writeError(w, aerr.status, aerr.category, aerr.code, shared_errors.ForPeer(aerr.why))
 		return
 	}
 	s.metrics.jobsSubmitted.Inc()
@@ -376,10 +376,11 @@ type admitResult struct {
 	deadlineSecs                               int
 }
 
-// apiError is a refusal the HTTP handler writes as is.
+// apiError is the refusal of a submission.
 type apiError struct {
-	status                  int
-	category, code, message string
+	status         int
+	category, code string
+	why            error // whole: whoever is told it is told no place on this host (shared_errors.ForPeer)
 }
 
 // resumedDetail is what the audit record of a re-admitted request says
@@ -405,11 +406,11 @@ func (s *HTTPAPIServer) admit(req submitRequest, opt admitOptions) (admitResult,
 	}
 	if deadlineSecs > s.runtime.DefaultJobDeadlineSeconds {
 		return admitResult{}, &apiError{http.StatusBadRequest, "structural", "deadline_exceeds_ceiling",
-			fmt.Sprintf("deadline_seconds_from_now %d exceeds ceiling %d", deadlineSecs, s.runtime.DefaultJobDeadlineSeconds)}
+			fmt.Errorf("deadline_seconds_from_now %d exceeds ceiling %d", deadlineSecs, s.runtime.DefaultJobDeadlineSeconds)}
 	}
 	if deadlineSecs <= 0 {
 		return admitResult{}, &apiError{http.StatusBadRequest, "structural", "deadline_invalid",
-			"deadline_seconds_from_now must be > 0"}
+			errors.New("deadline_seconds_from_now must be > 0")}
 	}
 	deadline := time.Duration(deadlineSecs) * time.Second
 
@@ -420,7 +421,7 @@ func (s *HTTPAPIServer) admit(req submitRequest, opt admitOptions) (admitResult,
 		leave, ok := s.queue.Reserve()
 		if !ok {
 			return admitResult{}, &apiError{http.StatusTooManyRequests, "operational", CodeQueueFull,
-				"as many jobs wait as may (queue.max_waiting): submit again once some are done"}
+				errors.New("as many jobs wait as may (queue.max_waiting): submit again once some are done")}
 		}
 		defer leave()
 	}
@@ -432,13 +433,13 @@ func (s *HTTPAPIServer) admit(req submitRequest, opt admitOptions) (admitResult,
 			s.log.Error("sagvd gate job refused: this host cannot read what it names", "err", err.Error())
 		}
 		return admitResult{}, &apiError{statusForBuildError(err), shared_errors.CategoryOf(err).String(),
-			shared_errors.CodeOf(err), err.Error()}
+			shared_errors.CodeOf(err), err}
 	}
 	jobID := opt.JobID
 	if jobID == "" {
 		jobID, err = NewJobID()
 		if err != nil {
-			return admitResult{}, &apiError{http.StatusInternalServerError, "operational", shared_errors.CodeResourceExhausted, err.Error()}
+			return admitResult{}, &apiError{http.StatusInternalServerError, "operational", shared_errors.CodeResourceExhausted, err}
 		}
 	}
 	if opt.RequestID != "" {
@@ -453,7 +454,7 @@ func (s *HTTPAPIServer) admit(req submitRequest, opt admitOptions) (admitResult,
 	// before it is queued. A job the log did not take is not a job.
 	rr, err := req.recoveryRequest(info, s.clock.Now().UTC())
 	if err != nil {
-		return admitResult{}, &apiError{http.StatusInternalServerError, "operational", shared_errors.CodeResourceExhausted, err.Error()}
+		return admitResult{}, &apiError{http.StatusInternalServerError, "operational", shared_errors.CodeResourceExhausted, err}
 	}
 	var resumed *resumedDetail
 	if attempt > 1 {
@@ -487,7 +488,7 @@ func (s *HTTPAPIServer) admit(req submitRequest, opt admitOptions) (admitResult,
 			status = http.StatusServiceUnavailable
 			s.log.Error("sagvd audit log refused a request", "job_id", jobID, "request_id", logSafe(rr.RequestID.String()), "err", err)
 		}
-		return admitResult{}, &apiError{status, shared_errors.CategoryOf(err).String(), shared_errors.CodeOf(err), err.Error()}
+		return admitResult{}, &apiError{status, shared_errors.CategoryOf(err).String(), shared_errors.CodeOf(err), err}
 	}
 	// The request as accepted, with its request id fixed, is what the
 	// store keeps: a resume admits exactly this again.
@@ -498,7 +499,7 @@ func (s *HTTPAPIServer) admit(req submitRequest, opt admitOptions) (admitResult,
 	})
 	if err != nil {
 		return admitResult{}, &apiError{http.StatusBadRequest, shared_errors.CategoryOf(err).String(),
-			shared_errors.CodeOf(err), err.Error()}
+			shared_errors.CodeOf(err), err}
 	}
 	return admitResult{
 		jobID: jobID, requestID: rr.RequestID.String(), policyProfile: rr.PolicyProfile, requester: rr.RequesterIdentity,
@@ -526,7 +527,7 @@ func (s *HTTPAPIServer) ResumeJobs() (resumed, failed int, err error) {
 		}
 		res, aerr := s.admit(req, admitOptions{JobID: rec.ID, RequestID: rec.RequestID, Attempt: rec.Attempts + 1, SubmittedAt: rec.SubmittedAt})
 		if aerr != nil {
-			return errors.New(aerr.message)
+			return aerr.why
 		}
 		s.log.Info("sagvd job resumed after a restart",
 			"job_id", res.jobID, "request_id", logSafe(res.requestID), "attempt", rec.Attempts+1,

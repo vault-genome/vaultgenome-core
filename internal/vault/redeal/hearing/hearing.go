@@ -81,6 +81,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/keyshare"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/trouble"
@@ -1275,9 +1276,4 @@ func short(digest string) string {
 }
 
 // bounded cuts a reason to what a record carries.
-func bounded(reason string) string {
-	if len(reason) > maxReason {
-		return reason[:maxReason]
-	}
-	return reason
-}
+func bounded(reason string) string { return shared_errors.Brief(reason, maxReason) }

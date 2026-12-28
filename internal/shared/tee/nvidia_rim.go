@@ -16,7 +16,6 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
-	"io"
 	"math/big"
 	"net/http"
 	"os"
@@ -314,21 +313,47 @@ type RIMFetcher struct {
 	Client   *http.Client
 }
 
-// Fetch returns the manifest for id, from the cache when present.
-func (f *RIMFetcher) Fetch(ctx context.Context, id string) (*RIM, error) {
+// Fetch returns the manifest for id: the one that is kept, where holds has
+// nothing against it, else the service's. One of the service's that does not
+// hold is returned too, for whoever asks says why it is not taken; it is not
+// kept.
+func (f *RIMFetcher) Fetch(ctx context.Context, id string, holds func(*RIM) error) (*RIM, error) {
 	if id == "" || strings.ContainsAny(id, "/\\ ") {
 		return nil, fmt.Errorf("nvidia: RIM id %q", id)
 	}
 	var cache string
+	var kept error // why the one in the directory is not taken
 	if f.CacheDir != "" {
 		cache = filepath.Join(f.CacheDir, id+".json")
-		if raw, err := os.ReadFile(cache); err == nil {
-			rim, err := ParseRIMResponse(raw)
-			if err == nil {
-				return rim, nil
+		raw, err := os.ReadFile(cache)
+		if err == nil {
+			var rim *RIM
+			if rim, err = ParseRIMResponse(raw); err == nil {
+				if err = holds(rim); err == nil {
+					return rim, nil
+				}
 			}
 		}
+		kept = err
 	}
+	raw, err := f.get(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("nvidia: RIM service: %w", besides(err, cache, kept))
+	}
+	rim, err := ParseRIMResponse(raw)
+	if err != nil {
+		return nil, err
+	}
+	if holds(rim) == nil && cache != "" {
+		if err := os.MkdirAll(f.CacheDir, 0o700); err == nil {
+			_ = os.WriteFile(cache, raw, 0o600)
+		}
+	}
+	return rim, nil
+}
+
+// get asks the service for the manifest of that id.
+func (f *RIMFetcher) get(ctx context.Context, id string) ([]byte, error) {
 	base := f.BaseURL
 	if base == "" {
 		base = DefaultRIMServiceURL
@@ -341,28 +366,16 @@ func (f *RIMFetcher) Fetch(ctx context.Context, id string) (*RIM, error) {
 	if err != nil {
 		return nil, err
 	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("nvidia: RIM service: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if err != nil {
-		return nil, fmt.Errorf("nvidia: RIM service: %w", err)
-	}
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("nvidia: RIM service: HTTP %d for %s", resp.StatusCode, id)
-	}
-	rim, err := ParseRIMResponse(raw)
-	if err != nil {
+	raw, status, err := answerOf(client, req, 4<<20)
+	switch {
+	case err != nil:
 		return nil, err
+	case gaveNoAnswer(status):
+		return nil, fmt.Errorf("%w: HTTP %d for %s", ErrUnreachable, status, id)
+	case status != http.StatusOK:
+		return nil, fmt.Errorf("HTTP %d for %s", status, id)
 	}
-	if cache != "" {
-		if err := os.MkdirAll(f.CacheDir, 0o700); err == nil {
-			_ = os.WriteFile(cache, raw, 0o600)
-		}
-	}
-	return rim, nil
+	return raw, nil
 }
 
 // VerifyRIMCertChain verifies the manifest's signing certificate up to
@@ -481,6 +494,8 @@ type GPUEvaluation struct {
 	RevocationGood    bool         `json:"revocation_good,omitempty"`
 	Revocation        []OCSPStatus `json:"revocation,omitempty"`
 	Errors            []string     `json:"errors,omitempty"`
+
+	faults faults // what Errors says, as errors
 }
 
 // Complete reports whether every check passed: the report's structure,
@@ -518,7 +533,7 @@ type GPUEvaluator struct {
 // not.
 func (ev *GPUEvaluator) Evaluate(ctx context.Context, reportRaw, chainPEM, nonce []byte) GPUEvaluation {
 	var e GPUEvaluation
-	fail := func(err error) { e.Errors = append(e.Errors, err.Error()) }
+	fail := func(err error) { e.Errors, e.faults = append(e.Errors, err.Error()), append(e.faults, err) }
 	now := time.Now() // nosemgrep: vg-direct-time-now -- where the caller gives no clock
 	if ev.Now != nil {
 		now = ev.Now()
@@ -558,7 +573,7 @@ func (ev *GPUEvaluator) Evaluate(ctx context.Context, reportRaw, chainPEM, nonce
 			if !e.RevocationGood {
 				for _, st := range e.Revocation {
 					if st.Status != "good" && st.Status != "not served" {
-						fail(fmt.Errorf("nvidia: revocation: %s: %s: %s", st.Subject, st.Status, st.Error))
+						fail(fmt.Errorf("nvidia: revocation: %s: %s: %w", st.Subject, st.Status, st.why()))
 					}
 				}
 			}
@@ -580,14 +595,21 @@ func (ev *GPUEvaluator) Evaluate(ctx context.Context, reportRaw, chainPEM, nonce
 	} else {
 		e.SignatureVerified = true
 	}
-	driver := ev.manifest(ctx, rep.DriverRIMID(), e.DriverVersion, now, &e.DriverRIM)
+	manifest := func(id, version string, st *RIMStatus) *RIM {
+		rim, err := ev.manifest(ctx, id, version, now, st)
+		if err != nil {
+			fail(fmt.Errorf("nvidia: manifest %s: %w", id, err))
+		}
+		return rim
+	}
+	driver := manifest(rep.DriverRIMID(), e.DriverVersion, &e.DriverRIM)
 	vbiosID, err := rep.VBIOSRIMID()
 	var vbios *RIM
 	if err != nil {
 		e.VBIOSRIM.Error = err.Error()
 		fail(err)
 	} else {
-		vbios = ev.manifest(ctx, vbiosID, e.VBIOSVersion, now, &e.VBIOSRIM)
+		vbios = manifest(vbiosID, e.VBIOSVersion, &e.VBIOSRIM)
 	}
 	if driver != nil && vbios != nil {
 		golden, err := GoldenMeasurements(driver, vbios)
@@ -609,36 +631,50 @@ func (ev *GPUEvaluator) Evaluate(ctx context.Context, reportRaw, chainPEM, nonce
 	return e
 }
 
-// manifest fetches and checks one manifest, recording what it found.
-func (ev *GPUEvaluator) manifest(ctx context.Context, id, version string, now time.Time, st *RIMStatus) *RIM {
-	st.ID = id
-	if ev.RIMs == nil {
-		st.Error = "no RIM source configured"
-		return nil
+// manifest fetches and checks one manifest, recording what it found. What it
+// gives beside a manifest is why that one does not hold.
+func (ev *GPUEvaluator) manifest(ctx context.Context, id, version string, now time.Time, st *RIMStatus) (*RIM, error) {
+	*st = RIMStatus{ID: id}
+	var rim *RIM
+	err := errors.New("no RIM source configured")
+	if ev.RIMs != nil {
+		var against error
+		if rim, err = ev.RIMs.Fetch(ctx, id, func(rim *RIM) error {
+			*st, against = ev.check(rim, id, version, now)
+			return against
+		}); err != nil {
+			*st = RIMStatus{ID: id} // what was found of a kept one that is not taken is in err
+		} else {
+			err = against
+		}
 	}
-	rim, err := ev.RIMs.Fetch(ctx, id)
 	if err != nil {
 		st.Error = err.Error()
-		return nil
 	}
-	st.Fetched = true
-	st.Measurements = len(rim.Measurements)
-	st.VersionMatch = strings.EqualFold(rim.ColloquialVersion, version)
+	return rim, err
+}
+
+// check holds a manifest to the version the report names, to NVIDIA's root and
+// to its signature.
+func (ev *GPUEvaluator) check(rim *RIM, id, version string, now time.Time) (RIMStatus, error) {
+	st := RIMStatus{ID: id, Fetched: true, Measurements: len(rim.Measurements), VersionMatch: strings.EqualFold(rim.ColloquialVersion, version)}
+	var against faults
 	if !st.VersionMatch {
-		st.Error = fmt.Sprintf("the manifest is for %s, the report names %s", rim.ColloquialVersion, version)
+		against = append(against, fmt.Errorf("the manifest is for %s, the report names %s", rim.ColloquialVersion, version))
 	}
 	if err := VerifyRIMCertChain(rim, ev.RIMRoot, now); err != nil {
-		st.Error = err.Error()
-		return rim
+		return st, append(against, err)
 	}
 	st.ChainVerified = true
 	// The manifest's XML signature, under the certificate just chained.
 	if err := VerifyRIMSignature(rim, now); err != nil {
-		st.Error = err.Error()
-	} else {
-		st.SignatureVerified = true
+		return st, append(against, err)
 	}
-	return rim
+	st.SignatureVerified = true
+	if len(against) > 0 {
+		return st, against
+	}
+	return st, nil
 }
 
 // hwModelFromChain names the GPU's model from its certificate chain: the

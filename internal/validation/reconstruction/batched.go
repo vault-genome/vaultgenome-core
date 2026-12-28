@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -98,15 +99,16 @@ func (b *BatchedExternalBackend) run() {
 		cmd.Env = append(os.Environ(), b.Env...)
 	}
 	cmd.Stdin = bytes.NewReader(req)
-	var out, errb bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &errb
+	var out bytes.Buffer
+	var said, wrong shared_errors.LastWords
+	cmd.Stdout = io.MultiWriter(&out, &said)
+	cmd.Stderr = &wrong
 	start := time.Now() // nosemgrep: vg-direct-time-now -- how long the run took
 	runErr := cmd.Run()
 	b.Seconds = time.Since(start).Seconds() // nosemgrep: vg-direct-time-now -- how long the run took
 	if runErr != nil {
 		msg := fmt.Sprintf("reconstruction: batched backend %q failed", b.Argv[0])
-		if t := strings.TrimSpace(strings.TrimSpace(tail(out.String())) + " " + strings.TrimSpace(tail(errb.String()))); t != "" {
+		if t := strings.TrimSpace(said.String() + " " + wrong.String()); t != "" {
 			msg += ": " + t
 		}
 		b.err = shared_errors.Operational(shared_errors.CodeFieldValueInvalid, msg, runErr)
@@ -139,15 +141,6 @@ func (b *BatchedExternalBackend) run() {
 		}
 		b.outputs[id] = equivalence.Tensor{DType: dt, Shape: r.Shape, Raw: raw}
 	}
-}
-
-// tail keeps the end of a long backend message.
-func tail(s string) string {
-	const n = 400
-	if len(s) > n {
-		return "…" + s[len(s)-n:]
-	}
-	return s
 }
 
 // Door builds a ladder Strategy served by this backend.

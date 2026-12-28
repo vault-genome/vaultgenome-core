@@ -28,6 +28,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/jobstore"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
@@ -252,9 +253,20 @@ func TestRunDaemon_ServesUntilSignalled(t *testing.T) {
 	bare.OperatorStop = OperatorStopConfig{KeyID: "operator", PublicKeyPath: filepath.Join(f.dir, "no such key"), ListPath: filepath.Join(f.dir, "no such list")}
 	bare.Health.ListenAddress = freePort(t)
 	bare.HTTPAPI.ListenAddress = freePort(t)
+	// It answers for the jobs that it kept, and where its files are stands in no
+	// answer: its configuration names them.
+	acme := filepath.Join(f.dir, "jobs of acme")
+	require.NoError(t, os.Mkdir(acme, 0o700))
+	bare.Queue.Path = filepath.Join(acme, "jobs.db")
+	jobs, err := jobstore.Open(bare.Queue.Path)
+	require.NoError(t, err)
+	require.NoError(t, jobs.Put(jobstore.Record{ID: "kept", Status: jobstore.StatusFailed}))
+	require.NoError(t, jobs.PutView("kept", []byte(`{"error":{"message":"open `+acme+`/gen-0.key: permission denied"}}`)))
+	require.NoError(t, jobs.Close())
 	require.NoError(t, bare.Validate())
 	bareAPI := "http://" + bare.HTTPAPI.ListenAddress
 	var submitCode int
+	var kept []byte
 	runErr = runUntilSignalled(t, writeConfig(t, f.dir, "bare.json", bare), func() bool {
 		code, ok := probe("http://" + bare.Health.ListenAddress + "/readyz")
 		if !ok || code != http.StatusOK {
@@ -264,10 +276,16 @@ func TestRunDaemon_ServesUntilSignalled(t *testing.T) {
 		require.NoError(t, err)
 		_ = resp.Body.Close()
 		submitCode = resp.StatusCode
+		resp, err = client.Get(bareAPI + "/v1/jobs/kept")
+		require.NoError(t, err)
+		kept, err = io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		require.NoError(t, err)
 		return true
 	})
 	require.NoError(t, runErr)
 	require.Equal(t, http.StatusServiceUnavailable, submitCode, "gate jobs are not configured")
+	require.JSONEq(t, `{"error":{"message":"open gen-0.key: permission denied"}}`, string(kept))
 }
 
 // What the daemon says at its start of the audit log that it goes on with: how

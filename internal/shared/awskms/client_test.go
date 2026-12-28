@@ -251,7 +251,7 @@ func TestAnswersOutsideTheirFormAreRefused(t *testing.T) {
 
 func TestAPIErrorsAreNamed(t *testing.T) {
 	_, c := newFake(t, creds, func(string, map[string]any) (int, any) {
-		return 400, map[string]any{"__type": "com.amazon.coral.service#AccessDeniedException", "Message": strings.Repeat("m", 600)}
+		return 400, map[string]any{"__type": "com.amazon.coral.service#AccessDeniedException", "Message": "it is not allowed: " + strings.Repeat("m", 600) + " because no policy allows it"}
 	})
 	_, err := c.GenerateRandom(context.Background(), 8, nil)
 	require.True(t, IsAccessDenied(err))
@@ -259,7 +259,8 @@ func TestAPIErrorsAreNamed(t *testing.T) {
 	require.ErrorAs(t, err, &e)
 	require.Equal(t, 400, e.StatusCode)
 	require.Equal(t, "req-123", e.RequestID)
-	require.Len(t, e.Message, 512+len("…"))
+	require.Len(t, e.Message, 512)
+	require.Regexp(t, `^it is not allowed: m+ … m+ because no policy allows it$`, e.Message)
 	require.False(t, IsAccessDenied(io.EOF))
 
 	_, c = newFake(t, creds, func(string, map[string]any) (int, any) { return 500, map[string]any{} })

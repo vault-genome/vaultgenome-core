@@ -12,12 +12,12 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/trouble"
 )
@@ -247,17 +247,8 @@ func (b *Board) ask(ctx context.Context, server uint32, k *boardKept) error {
 }
 
 // brief is a line of the board on what was asked and brought nothing, in the
-// room a word has for a reason. How it begins says what was asked of whom,
-// and how it ends says why it brought nothing: what is too long goes from
-// between them.
-func brief(line string) string {
-	const gone, end = " … ", 80
-	if len(line) <= sentinel.MaxWordFaultReason {
-		return line
-	}
-	begin := sentinel.MaxWordFaultReason - len(gone) - end
-	return strings.ToValidUTF8(line[:begin], "") + gone + strings.ToValidUTF8(line[len(line)-end:], "")
-}
+// room a word has for a reason.
+func brief(line string) string { return shared_errors.Brief(line, sentinel.MaxWordFaultReason) }
 
 // Tend asks every server of the fleet that is due a question — one never
 // asked, or last asked Every ago or longer, whose last question is not

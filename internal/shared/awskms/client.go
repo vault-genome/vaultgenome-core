@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/shared/awssigv4"
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/idle"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/safejson"
 )
@@ -257,10 +258,7 @@ func apiError(resp *http.Response, raw []byte) error {
 	if msg == "" {
 		msg = e.MessageU
 	}
-	if len(msg) > 512 {
-		msg = msg[:512] + "…"
-	}
-	return &APIError{StatusCode: resp.StatusCode, Type: t, Message: msg, RequestID: resp.Header.Get("X-Amzn-Requestid")}
+	return &APIError{StatusCode: resp.StatusCode, Type: t, Message: shared_errors.Brief(msg, 512), RequestID: resp.Header.Get("X-Amzn-Requestid")}
 }
 
 // ---- operations ------------------------------------------------------------

@@ -540,6 +540,7 @@ func TestCustodianConsole_WhileTheOperatorsKeyDoesNotRead(t *testing.T) {
 	seen := c.asks(t, anna).Stop
 	require.Empty(t, seen.List)
 	require.Contains(t, seen.Error, "public_key_path")
+	require.NotContains(t, seen.Error, filepath.Dir(path), "where it is, is for this machine's log")
 	_, err := c.host.stops()
 	require.Error(t, err, "and nothing is released meanwhile")
 
@@ -623,6 +624,12 @@ func TestCustodianConsole_AStopWaitsForNoRecord(t *testing.T) {
 	done = c.done(t)
 	require.Equal(t, []string{console.ActionStopSet, console.ActionStopLifted}, actions(done[3:]))
 	require.EqualValues(t, 5, done[3].Serial)
+	for _, line := range []string{
+		`"level":"WARN","msg":"sagvd console: a stop is in force and not on the record yet: it is put there once the log takes it","stops":1,"why":"` + errLogTaken.Error(),
+		`"level":"INFO","msg":"sagvd console: the stops in force are on the record"`,
+	} {
+		require.Equal(t, 1, bytes.Count(c.log.Bytes(), []byte(line)), line)
+	}
 }
 
 // A list that lifts a stop is on the record after it, or not at all. Where the
@@ -696,12 +703,76 @@ func TestCustodianConsole_AStopInItsPlaceWaitsForTheLog(t *testing.T) {
 	c.host.floor.Unlock()
 	require.NoError(t, err)
 	require.Equal(t, inItsFileAlone, why)
-	const waits = "a stop is in force that nothing but its file has, and it could not be taken up yet"
+	const waits = `"level":"WARN","msg":"sagvd console: a stop is in force that nothing but its file has, and it could not be taken up yet"`
 	require.Equal(t, 1, bytes.Count(c.log.Bytes(), []byte(waits)))
 	c.console().recordInForce()
 	require.Empty(t, lacks())
 	require.True(t, c.done(t)[2].Found)
 	require.Equal(t, 1, bytes.Count(c.log.Bytes(), []byte(waits)))
+}
+
+// Where it is no other act that keeps such a stop from being taken up, or off
+// the record once it is, somebody has to put that right: the log says so as an
+// error, and as another that the disk does not take the note of it either. Each
+// is said once for as long as it stands, and once that it is over.
+func TestCustodianConsole_AStopInItsPlaceThatTheDiskDoesNotTake(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes a file whatever its mode")
+	}
+	c := newCustodyConsole(t)
+	c.joins(t, "Anna", console.RoleViewer) // the log is there
+	con, log := c.console(), c.f.cfg.CrossCloud.AuditLogPath
+	notes := filepath.Dir(con.unrecordedPath())
+	mode := func(path string, to os.FileMode) {
+		t.Helper()
+		require.NoError(t, os.Chmod(path, to))
+	}
+	t.Cleanup(func() { _, _ = os.Chmod(log, 0o600), os.Chmod(notes, 0o700) })
+	const (
+		shut     = `"level":"ERROR","msg":"sagvd console: a stop is in force that nothing but its file has, and it could not be taken up yet","why":"sagvd: open crosscloud.audit_log_path: `
+		taken    = `"level":"WARN","msg":"sagvd console: a stop is in force that nothing but its file has, and is taken up","serial":2`
+		unlogged = `"level":"ERROR","msg":"sagvd console: a stop is in force and not on the record yet: it is put there once the log takes it","stops":1,"why":"sagvd: open crosscloud.audit_log_path: `
+		unnoted  = `"level":"ERROR","msg":"sagvd console: a stop in force has no note beside it: it is on the record only if this process puts it there","err":"sagvd: console: write `
+		noted    = `"level":"WARN","msg":"sagvd console: the note of a stop that is not on the record yet is beside again: it was gone, or the disk had not taken it","stops":1`
+		over     = `"level":"INFO","msg":"sagvd console: the stops in force are on the record"`
+	)
+	says := func(after string, lines ...string) {
+		t.Helper()
+		for range 3 {
+			con.recordInForce()
+		}
+		for _, line := range []string{shut, taken, unlogged, unnoted, noted, over} {
+			times := 0
+			if slices.Contains(lines, line) {
+				times = 1
+			}
+			require.Equal(t, times, bytes.Count(c.log.Bytes(), []byte(line)), "%s: %s", after, line)
+		}
+	}
+	says("nothing is in the way")
+
+	mode(log, 0o400)
+	mode(notes, 0o500)
+	require.NoError(t, writeConsoleFile(c.f.cfg.CrossCloud.OperatorStop.ListPath, c.list(t, 2, true, "incident 12"), 0o644))
+	says("the log is shut", shut)
+	require.Equal(t, inItsFileAlone, c.lacks(t))
+
+	con.stopMu.Lock()
+	mode(log, 0o600)
+	con.takeUpInForce()
+	mode(log, 0o400)
+	con.stopMu.Unlock()
+	says("it was open for a moment, and takes no record", shut, taken, unlogged, unnoted)
+
+	mode(notes, 0o700)
+	says("the note is taken", shut, taken, unlogged, unnoted, noted)
+	require.FileExists(t, con.unrecordedPath())
+
+	mode(log, 0o600)
+	says("the record is taken", shut, taken, unlogged, unnoted, noted, over)
+	require.NoFileExists(t, con.unrecordedPath())
+	require.Empty(t, c.lacks(t))
+	require.True(t, c.done(t)[2].Found)
 }
 
 // What people do under a stop is on the record with its number, and that is
@@ -782,7 +853,28 @@ func TestCustodianConsole_ANoteInItsPlaceIsOne(t *testing.T) {
 	require.NoError(t, os.Chmod(of.cfg.Dir, 0o700))
 	require.True(t, of.noted())
 	require.Contains(t, c.log.String(), `"msg":"sagvd console: a power cut may undo what was written","err":"sagvd: console: write `+of.unrecordedPath())
-	require.NotContains(t, c.log.String(), "with no note beside it")
+	require.NotContains(t, c.log.String(), "has no note beside it")
+}
+
+// A stop that finds room on the disk again brings the note of the one before it too,
+// and the log says that it is beside.
+func TestCustodianConsole_TheNextStopBringsTheNoteOfTheOneBefore(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into a directory whatever its mode")
+	}
+	c := newCustodyConsole(t)
+	of := c.console()
+	of.stopMu.Lock()
+	defer of.stopMu.Unlock()
+	t.Cleanup(func() { _ = os.Chmod(of.cfg.Dir, 0o700) })
+	for i, mode := range []os.FileMode{0o500, 0o700} {
+		serial := uint64(i + 2)
+		require.NoError(t, os.Chmod(of.cfg.Dir, mode))
+		require.NoError(t, of.beforeItIsInForce(console.ActionPayload{Action: console.ActionStopSet, StopAll: true, Serial: serial, List: c.list(t, serial, true, "")}))
+		require.Equal(t, mode == 0o700, of.noted())
+	}
+	require.Equal(t, 1, bytes.Count(c.log.Bytes(), []byte("has no note beside it")))
+	require.Contains(t, c.log.String(), `is beside again: it was gone, or the disk had not taken it","stops":2`)
 }
 
 // Of a stop the disk may take the list's file, the record and the note of it,
@@ -854,8 +946,10 @@ func TestCustodianConsole_WhatTheDiskTakesOfAStop(t *testing.T) {
 				require.Equal(t, record, c.lacks(t) == "")
 			}
 			says(1, "the stop list changed")
-			says(times(2, file && note && !record), "a stop is in force and not on the record yet")
-			says(times(1, !note), "with no note beside it")
+			says(times(1, !record), `"level":"ERROR","msg":"sagvd console: a stop is in force and not on the record yet: it is put there once the log takes it","stops":1,"why":"sagvd: open crosscloud.audit_log_path: operational[resource_exhausted]: audit/store: open \"`+log+`\" failed: open `+log+`: permission denied"`)
+			says(times(1, record && !note), `"level":"INFO","msg":"sagvd console: the stops in force are on the record"`)
+			says(0, "is beside again")
+			says(times(1, !note), `"level":"ERROR","msg":"sagvd console: a stop in force has no note beside it: it is on the record only if this process puts it there","err":"sagvd: console: write `+notes+`/stops-unrecorded.json: open `+notes+`/.replace-`)
 			says(times(2, !file && (record || note)), `"level":"ERROR","msg":"sagvd console: this machine could not do what it was asked","code":"list_not_written","err":`)
 			says(times(2, !record && !note), `"level":"ERROR","msg":"sagvd console: this machine could not do what it was asked","code":"stop_not_kept","err":`)
 			for line := range strings.Lines(string(c.log.Bytes())) {
@@ -944,6 +1038,7 @@ func TestCustodianConsole_AStopIsKeptOnceTheDiskTakesIt(t *testing.T) {
 	var now console.StopState
 	require.NoError(t, json.Unmarshal(raw, &now))
 	require.Contains(t, now.NotRecorded, "crosscloud.audit_log_path")
+	require.NotContains(t, now.NotRecorded, filepath.Dir(log), "where that is, is for this machine's log")
 
 	require.NoError(t, os.Chmod(log, 0o600))
 	require.Eventually(t, func() bool { return c.asks(t, c.operator).Stop.NotRecorded == "" }, 20*time.Second, 20*time.Millisecond)
@@ -956,6 +1051,8 @@ func TestCustodianConsole_AStopIsKeptOnceTheDiskTakesIt(t *testing.T) {
 	require.Equal(t, 4, bytes.Count(c.log.Bytes(), []byte("is beside again: it was gone, or the disk had not taken it")))
 	time.Sleep(consoleLogEvery + consoleLogEvery/2)
 	require.Equal(t, 1, bytes.Count(c.log.Bytes(), []byte("the stops in force are on the record")), "and of none nothing is said")
+	require.Equal(t, 1, bytes.Count(c.log.Bytes(), []byte("a stop is in force and not on the record yet")), "why it was not there, at however many tries")
+	require.Equal(t, 1, bytes.Count(c.log.Bytes(), []byte("has no note beside it")), "nor had it one, at however many")
 }
 
 // A custodian's log may be another act's for as long as it takes, and what
@@ -1355,13 +1452,29 @@ func TestCustodianConsole_Refusals(t *testing.T) {
 	status, raw := c.operator.doJSON(t, http.MethodPost, console.FleetPath, console.CheckRequest{NonceHex: hex.EncodeToString(aNonce(t))})
 	require.Equal(t, http.StatusServiceUnavailable, status)
 	require.Equal(t, "fleet_untold", errCode(t, raw))
-	require.Contains(t, string(c.log.Bytes()), "this machine could not tell a person of the fleet")
+	require.Contains(t, c.log.String(), `"level":"WARN","msg":"this machine could not tell a person of the fleet","why":"failover: this custodian has not taken its place in the ring yet"`)
 	con := &custodianConsole{consoleDoor: c.console().consoleDoor, host: c.host, me: c.console().me, last: ringTold{at: c.host.clock.Now(), board: board}}
 	_, err := con.tell()
 	require.ErrorContains(t, err, "has not taken its place in the ring yet", "and not what it counted before")
 	c.host.ring.mu.Lock()
 	c.host.ring.board = board
 	c.host.ring.mu.Unlock()
+
+	// Nor does it say where its log is that does not open: its log has that.
+	if log := c.f.cfg.CrossCloud.AuditLogPath; os.Geteuid() != 0 {
+		require.NoError(t, os.Chmod(log, 0))
+		require.Eventually(t, func() bool { // it tells what it counted before for a while
+			status, raw = c.operator.doJSON(t, http.MethodPost, console.FleetPath, console.CheckRequest{NonceHex: hex.EncodeToString(aNonce(t))})
+			return status == http.StatusServiceUnavailable && strings.Contains(string(raw), filepath.Base(log)+": permission denied")
+		}, 20*time.Second, 50*time.Millisecond)
+		require.Contains(t, string(raw), "this machine cannot tell of the fleet now: ")
+		require.NotContains(t, string(raw), filepath.Dir(log))
+		require.Contains(t, c.log.String(), log+": permission denied")
+		require.Contains(t, c.log.String(), `"level":"ERROR","msg":"this machine could not tell a person of the fleet"`)
+		require.Empty(t, c.host.fleetChains())
+		require.Contains(t, c.log.String(), `"level":"ERROR","msg":"this custodian copies nothing of the fleet this pass: its log could not be read"`)
+		require.NoError(t, os.Chmod(log, 0o600))
+	}
 
 	p384, err := crypto.GenerateSigningKey(crypto.SuiteECDSAP384SHA384, nil)
 	require.NoError(t, err)
@@ -1375,6 +1488,30 @@ func TestCustodianConsole_Refusals(t *testing.T) {
 
 	h.cfg.CrossCloud.Custody.Console = ConsoleConfig{}
 	require.NoError(t, h.openConsole(), "a custodian without one starts as it did")
+}
+
+// Why this machine could not tell a person of the fleet is said once for as long as
+// that stands, and once more when it comes back.
+func TestCustodianConsole_WhatComesBackIsSaidAgain(t *testing.T) {
+	c := newCustodyConsole(t)
+	con, board := c.console(), c.host.ring.board
+	for n := range 2 {
+		for _, as := range []struct {
+			board  *failover.Board
+			status int
+		}{{nil, http.StatusServiceUnavailable}, {nil, http.StatusServiceUnavailable}, {board, http.StatusOK}} {
+			c.host.ring.mu.Lock()
+			c.host.ring.board = as.board
+			c.host.ring.mu.Unlock()
+			con.countMu.Lock()
+			con.triedAt = time.Time{} // it counts anew at once
+			con.countMu.Unlock()
+			status, raw := c.operator.doJSON(t, http.MethodPost, console.FleetPath, console.CheckRequest{NonceHex: hex.EncodeToString(aNonce(t))})
+			require.Equal(t, as.status, status, string(raw))
+		}
+		require.Equal(t, n+1, bytes.Count(c.log.Bytes(), []byte("this machine could not tell a person of the fleet")))
+	}
+	require.NotContains(t, c.log.String(), `"msg":""`, "that it is over is no line")
 }
 
 // Under a policy that names no fleet a custodian has nothing to tell: a

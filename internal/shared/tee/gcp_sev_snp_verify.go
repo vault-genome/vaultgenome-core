@@ -36,6 +36,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -270,8 +271,9 @@ var kdsSleep = time.Sleep
 
 // ErrUnreachable marks a verification that could not be carried out
 // because a service the verifier needs did not answer: AMD KDS gave no
-// certificate, or Intel's PCS no document — no connection, an error of its
-// own, or still limited or unavailable after every attempt. The Evidence
+// certificate, Intel's PCS no document, or NVIDIA no keys, no manifest and no
+// word on revocation — no connection, an error of its own, or still limited
+// or unavailable after every attempt. The Evidence
 // was then neither found good nor found bad. A verifier still refuses, in
 // the class it always did; whoever acts on "this Evidence does not verify"
 // as a finding — a custodian that refuses a generation for it (ADR 0042,
@@ -285,7 +287,32 @@ func gaveNoAnswer(status int) bool {
 	return status == http.StatusTooManyRequests || status >= http.StatusInternalServerError
 }
 
-func httpGet(u string) ([]byte, error) {
+// faults are why one piece of evidence does not hold, in the order they were
+// found, told in one line. They say that a service did not answer
+// (ErrUnreachable) only where every one of them does: evidence that was found
+// bad in anything was found bad.
+type faults []error
+
+func (f faults) Error() string {
+	said := make([]string, len(f))
+	for i, err := range f {
+		said[i] = err.Error()
+	}
+	return strings.Join(said, "; ")
+}
+
+func (f faults) Is(target error) bool {
+	return target == ErrUnreachable && len(f) > 0 && !slices.ContainsFunc(f, func(err error) bool { return !errors.Is(err, ErrUnreachable) })
+}
+
+// Parts are what it is made of, for shared_errors.ForPeer.
+func (f faults) Parts() []error { return f }
+
+func httpGet(u string) ([]byte, error) { return getFrom("AMD KDS", u) }
+
+// getFrom asks a vendor's service, and waits out its limits and its short
+// failures.
+func getFrom(service, u string) ([]byte, error) {
 	client := &http.Client{Timeout: 40 * time.Second}
 	var status int
 	for attempt := 1; ; attempt++ {
@@ -314,7 +341,7 @@ func httpGet(u string) ([]byte, error) {
 		}
 		kdsSleep(kdsBackoff(attempt, retryAfter))
 	}
-	err := fmt.Errorf("AMD KDS returned HTTP %d for %s", status, u)
+	err := fmt.Errorf("%s returned HTTP %d for %s", service, status, u)
 	if gaveNoAnswer(status) {
 		return nil, fmt.Errorf("%w: %w", ErrUnreachable, err)
 	}

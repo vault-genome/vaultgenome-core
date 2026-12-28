@@ -6,7 +6,9 @@ package orchestration
 import (
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -296,15 +298,18 @@ func TestFlow_AbortRecordsAndTerminates(t *testing.T) {
 	h := newHarness(t, nil)
 	f := h.driveToValidation(t, "req-4")
 
-	require.NoError(t, f.Abort("judge", shared_errors.Integrity("gate_output_invalid", "not an answer", nil)))
+	require.NoError(t, f.Abort("judge", shared_errors.Integrity("gate_output_invalid", "not an answer", &fs.PathError{Op: "open", Path: "/srv/genomes/a.genome", Err: syscall.EIO})))
 	require.Equal(t, StateIncidentTerminated, f.State())
 	got := kinds(t, h.chain)
 	require.Equal(t, []string{"CANDIDATE_RECEIVED", "INCIDENT_DETECTED", "SESSION_INVALIDATED"}, got[len(got)-3:])
+	record, _ := audittest.EventAt(t, h.chain, h.chain.Len()-2)
+	require.Contains(t, string(record.Payload), `"reason":"integrity[gate_output_invalid]: not an answer: open /srv/genomes/a.genome: input/output error"`)
 	require.NoError(t, h.chain.Verify(h.audit))
 	v := f.Snapshot()
 	require.NotNil(t, v.Abort)
 	require.True(t, v.Abort.Incident)
 	require.Equal(t, "gate_output_invalid", v.Abort.Code)
+	require.Equal(t, "integrity[gate_output_invalid]: not an answer: open a.genome: input/output error", v.Abort.Reason, "where it is, is for the record")
 	require.Equal(t, session_object.StateInvalidated, v.Session.State)
 	require.NoError(t, f.Abort("again", errors.New("x")), "a second abort is a no-op")
 

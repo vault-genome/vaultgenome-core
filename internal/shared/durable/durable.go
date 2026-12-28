@@ -15,6 +15,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 )
 
 // Unsynced is that a file has its name, and that the disk did not say that it
@@ -31,8 +33,10 @@ func (e *Unsynced) Unwrap() error { return e.Why }
 // all. Once it has returned nil the file is on the disk, not in the
 // operating system's memory alone, and so is its name. Where it returns an
 // error that is no Unsynced, the name has what it had.
-func Replace(path string, data []byte, mode fs.FileMode) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".replace-*")
+func Replace(path string, data []byte, mode fs.FileMode) (err error) {
+	const temporary = ".replace-*"
+	defer func() { err = shared_errors.Unnumbered(err, temporary) }()
+	f, err := os.CreateTemp(filepath.Dir(path), temporary)
 	if err != nil {
 		return err
 	}

@@ -311,7 +311,7 @@ func (g *genomeJobs) components(info genomeInfo) ([]orchestration.Component, err
 // and lays out the model side. Every refusal is classified for the REST
 // API's status.
 func (g *genomeJobs) open(ref genomeRef) (*openedGenome, error) {
-	name, err := bundleFileName(ref.Bundle)
+	name, err := bundleFileName("genome.bundle", ref.Bundle)
 	if err != nil {
 		return nil, err
 	}
@@ -402,7 +402,7 @@ func (g *genomeJobs) open(ref genomeRef) (*openedGenome, error) {
 // before anything is opened.
 func (g *genomeJobs) openKey(root *os.Root, ref genomeRef, bundleName, keyID string) ([]byte, string, error) {
 	if ref.KeyFile != "" {
-		name, err := bundleFileName(ref.KeyFile)
+		name, err := bundleFileName("genome.key_file", ref.KeyFile)
 		if err != nil {
 			return nil, "", err
 		}
@@ -790,15 +790,17 @@ func untarFiles(payload []byte) (map[string][]byte, error) {
 // No separators, no ".", no "..", no control characters.
 var bundleFileNameRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$`)
 
-// bundleFileName accepts a bare file name inside genome.bundle_dir and
-// refuses anything else, so the name can be joined, opened and logged.
-func bundleFileName(name string) (string, error) {
+// bundleFileName accepts what field of a job names, a bare file name inside
+// genome.bundle_dir, and refuses anything else, so the name can be joined, opened
+// and logged. The refusal does not repeat it: whoever sent it has it, and is told
+// of a path no more than its last part (shared_errors.ForPeer), which may be right.
+func bundleFileName(field, name string) (string, error) {
 	if name == "" {
-		return "", shared_errors.Structural(shared_errors.CodeRequiredFieldMissing, "genome.bundle required", nil)
+		return "", shared_errors.Structural(shared_errors.CodeRequiredFieldMissing, field+" required", nil)
 	}
 	if !bundleFileNameRE.MatchString(name) {
 		return "", shared_errors.Structural(shared_errors.CodeFieldValueInvalid,
-			fmt.Sprintf("%q is not a file name in genome.bundle_dir (letters, digits, '.', '-', '_'; no paths)", name), nil)
+			field+" takes the bare name of a file in genome.bundle_dir: letters, digits, '.', '-' and '_', and no path", nil)
 	}
 	return name, nil
 }

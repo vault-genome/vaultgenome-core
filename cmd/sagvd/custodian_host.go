@@ -670,11 +670,7 @@ func newCustodianHost(cfg Config, clock shared_time.Clock, mat *materials, pol f
 // once a minute (trouble.Kinds).
 func (h *custodianHost) unserved(what string, err error) {
 	if h.faults.New(what, err.Error(), h.clock.Now()) {
-		say := h.logger.Error
-		if errors.Is(err, errLogTaken) { // it is free again once the act that has it is over
-			say = h.logger.Warn
-		}
-		say("this custodian could not give another what it asked for", slog.String("what", what), slog.String("err", err.Error()))
+		h.logger.Log(context.Background(), levelOf(err), "this custodian could not give another what it asked for", slog.String("what", what), slog.String("err", err.Error()))
 	}
 }
 

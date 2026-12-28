@@ -105,6 +105,23 @@ func TestFailoverCmd_UnderAFleetTheFlagsOfOneStandbyAreRefused(t *testing.T) {
 	require.ErrorContains(t, err, "-outbox required: the primary's outbox, replicated here")
 }
 
+// A custodian of the ring verifies the report of every server of the fleet. One
+// that has nothing to do it with for a server, on another cloud, does not start.
+func TestFailoverCmd_ACustodianVerifiesEveryServer(t *testing.T) {
+	f := newFailoverFixture(t)
+	f.asCustodianHost(t)
+	path, _ := f.ringPolicy(t, "failover-fleet-clouds.json", f.mine(t, 2), func(p *failover.Policy) {
+		s, of := &p.Fleet.Servers[2], strings.Repeat("ab", 48)
+		s.Kind, s.Measurements = string(tee.ProviderGCPSEVSNP), []string{of}
+		s.Sentinel.Measurements, s.Sentinel.AttestorPublicKey = []string{of}, nil
+		s.Pin.ChipID = strings.Repeat("ab", 64)
+	})
+	code, err := runFailoverCmd(context.Background(), []string{"-config", f.cfgPath, "-policy", path})
+	require.Equal(t, failoverExitFailed, code)
+	require.ErrorContains(t, err, "fleet server 3 on gcp-sev-snp, and nothing was given to verify a gcp-sev-snp report with")
+	require.ErrorContains(t, err, "this authority's verifier registry needs an entry of each server's kind")
+}
+
 // A custodian of the ring, started: it gives the primary of turn 0 its
 // word of that turn — a key of its own, no share held —, makes the places
 // of its copies of the chains of the turn and of the turn after, and gives
@@ -438,7 +455,7 @@ func TestFailoverRun_ACustodianOfTheRingWaitsOutAnActOnItsLog(t *testing.T) {
 	keys, err := openCustodianKeys(f.cfg, mat, pol)
 	require.NoError(t, err)
 	const poll = 100 * time.Millisecond
-	const waits = "this custodian waits for its log: another act on it holds it; it reads the log again at the next poll"
+	const waits = `"level":"WARN","msg":"this custodian waits for its log: another act on it holds it; it reads the log again at the next poll"`
 
 	// As its host comes into its place: held, it waits; free, it comes in.
 	var cameLog syncBuffer

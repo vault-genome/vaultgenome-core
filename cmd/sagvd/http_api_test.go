@@ -333,6 +333,25 @@ func TestHTTPAPI_PostJobs_RejectsWhatItCannotBuild(t *testing.T) {
 	if n := fx.audit.Len(); n != 0 {
 		t.Fatalf("refused submissions were recorded: %d events", n)
 	}
+	late := fx.goodSubmit()
+	late.DeadlineSecondsFromNow = 3600
+	if _, data := fx.post(t, late.marshal(t)); !strings.Contains(string(data), `"deadline_seconds_from_now 3600 exceeds ceiling 60"`) {
+		t.Fatalf("a deadline above the ceiling: %s", data)
+	}
+	// What was sent for a file is not repeated: a path is told by its last part
+	// alone, and that may well be the right name.
+	for field, genome := range map[string]map[string]string{
+		"genome.bundle":   {"bundle": "/srv/vg/genomes/gen-0.genome"},
+		"genome.key_file": {"bundle": fx.genome.Bundle, "key_file": "/srv/vg/genomes/gen-0.key"},
+	} {
+		body := fx.goodSubmit()
+		body.Genome = genome
+		resp, data := fx.post(t, body.marshal(t))
+		if want := field + " takes the bare name of a file in genome.bundle_dir: letters, digits, '.', '-' and '_', and no path"; resp.StatusCode != http.StatusBadRequest ||
+			!strings.Contains(string(data), want) || strings.Contains(string(data), "gen-0") {
+			t.Fatalf("%s by a path: %d %s, want %q", field, resp.StatusCode, data, want)
+		}
+	}
 }
 
 func TestHTTPAPI_PostJobs_RejectsUnknownFieldsAndOversizedBodies(t *testing.T) {

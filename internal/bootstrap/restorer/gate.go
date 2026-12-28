@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/genome/lora"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/validation/equivalence"
 	"github.com/vault-genome/vaultgenome-core/internal/validation/reconstruction"
 )
@@ -92,7 +94,7 @@ func (cfg *GateConfig) gate(dir string) (*receipt.Gate, error) {
 	}
 	last := res.Attempts[len(res.Attempts)-1]
 	if last.Err != "" {
-		return nil, fmt.Errorf("restorer: the gate backend could not run: %s", last.Err)
+		return nil, shared_errors.Naming(fmt.Errorf("restorer: the gate backend could not run: %s", last.Err), slices.Concat(argv, cfg.Env)...)
 	}
 	out.Level, out.MaxAbsErr = receipt.GateFail, last.MaxAbsErr
 	return out, nil

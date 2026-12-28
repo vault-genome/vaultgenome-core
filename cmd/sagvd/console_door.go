@@ -230,11 +230,7 @@ func consoleError(w http.ResponseWriter, status int, code, message string) {
 func (d *consoleDoor) fault(w http.ResponseWriter, status int, code, message string, err error) {
 	consoleError(w, status, code, message)
 	if d.faults.New(code, err.Error(), d.clock.Now()) {
-		say := d.log.Error
-		if errors.Is(err, errLogTaken) { // it is free again once the act that has it is over
-			say = d.log.Warn
-		}
-		say("sagvd console: this machine could not do what it was asked", "code", code, "err", err.Error())
+		d.log.Log(context.Background(), levelOf(err), "sagvd console: this machine could not do what it was asked", "code", code, "err", err.Error())
 	}
 }
 

@@ -184,7 +184,7 @@ func (r *Receiver) OpenCopy(raw []byte) (*sentinel.GivenFile, func(), error) {
 	}
 	if err := f.From(q.From); err != nil {
 		_ = f.Close()
-		return refuse(shared_errors.Structural(shared_errors.CodeFieldValueInvalid, "crosscloud.OpenCopy: "+err.Error(), nil))
+		return refuse(shared_errors.Structural(shared_errors.CodeFieldValueInvalid, "crosscloud.OpenCopy", err))
 	}
 	return f, release, nil
 }

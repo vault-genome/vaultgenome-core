@@ -58,14 +58,15 @@ func TestSave_RefusesWhereItCannotWrite(t *testing.T) {
 	signed, err := Sign(sample(dest.Measurement()), dest)
 	require.NoError(t, err)
 
-	err = Save(filepath.Join(t.TempDir(), "absent", "r.json"), signed)
-	require.ErrorContains(t, err, "receipt: save:")
+	absent := filepath.Join(t.TempDir(), "absent")
+	err = Save(filepath.Join(absent, "r.json"), signed)
+	require.ErrorContains(t, err, "receipt: save: open "+filepath.Join(absent, ".r.json.tmp-*")+": ", "and not by a number, another at each try")
 
 	dir := t.TempDir()
 	taken := filepath.Join(dir, "taken")
 	require.NoError(t, os.Mkdir(taken, 0o755))
 	err = Save(taken, signed)
-	require.ErrorContains(t, err, "receipt: save:")
+	require.ErrorContains(t, err, "receipt: save: rename "+filepath.Join(filepath.Dir(taken), "."+filepath.Base(taken)+".tmp-*")+" "+taken+": ")
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	require.Len(t, entries, 1, "the temporary file is removed after a failed rename")

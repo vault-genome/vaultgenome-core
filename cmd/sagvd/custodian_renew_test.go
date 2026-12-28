@@ -5,8 +5,11 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +20,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vault-genome/vaultgenome-core/internal/console"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
@@ -160,16 +164,62 @@ func TestCustodianHost_ItsWordGoesOnBetweenItsDecisions(t *testing.T) {
 // is another thing: nothing is copied by it.
 func TestCustodianHost_ItsCopierStandsInNoLineForItsLog(t *testing.T) {
 	f, host, _ := ringWith(t, time.Hour)
-	chains := host.fleetChains()
-	require.Len(t, chains, 3)
-	host.floor.Lock()
-	held := host.fleetChains()
-	host.floor.Unlock()
-	require.Len(t, held, len(chains))
-	for i := range chains {
-		require.Equal(t, chains[i].Dir, held[i].Dir)
+	copied := func() {
+		t.Helper()
+		chains := host.fleetChains()
+		require.Len(t, chains, 3)
+		for i, of := range []ringChain{{1, 0}, {2, 1}, {3, 1}} {
+			require.Equal(t, host.fleetCopy(of.server, of.turn), chains[i].Dir)
+			require.Equal(t, host.pol.RingChain(of.turn), chains[i].Of)
+			require.Equal(t, of.server, chains[i].Sources[0].Server, "whose chain it is, is asked first")
+		}
 	}
+	copied()
+	host.floor.Lock()
+	copied()
+	host.floor.Unlock()
 
 	require.NoError(t, os.Truncate(f.cfg.CrossCloud.AuditLogPath, 10))
 	require.Empty(t, host.fleetChains(), "chains were copied by a log that does not read")
+}
+
+// What the ring's side of a host could not do is said once for as long as that
+// stands, and once more when it comes back.
+func TestCustodianHost_WhatComesBackIsSaidAgain(t *testing.T) {
+	c := newCustodyConsole(t)
+	c.joins(t, "Anna", console.RoleViewer) // the log is there
+	c.host.ring.close()                    // its own copier looks at the log as this does
+	said := func(what string) int { return bytes.Count(c.log.Bytes(), []byte(what)) }
+	const waits, unread = "this custodian waits for its log", "this custodian copies nothing of the fleet this pass"
+	for n := range 2 {
+		c.host.floor.Lock()
+		came := make(chan error, 1)
+		go func() {
+			_, err := c.host.ringNow(context.Background(), time.Millisecond)
+			came <- err
+		}()
+		require.Eventually(t, func() bool { return said(waits) == n+1 }, 20*time.Second, time.Millisecond)
+		c.host.floor.Unlock()
+		require.NoError(t, <-came)
+		require.Equal(t, n+1, said(waits), "at however many looks")
+
+		if os.Geteuid() != 0 { // root reads a file whatever its mode
+			require.NoError(t, os.Chmod(c.f.cfg.CrossCloud.AuditLogPath, 0))
+			for range 2 {
+				require.Empty(t, c.host.fleetChains())
+			}
+			require.NoError(t, os.Chmod(c.f.cfg.CrossCloud.AuditLogPath, 0o600))
+			require.NotEmpty(t, c.host.fleetChains())
+			require.Equal(t, n+1, said(unread))
+		}
+	}
+	require.NotContains(t, c.log.String(), `"msg":""`, "that it is over is no line")
+}
+
+// Two reasons pass by themselves, whatever stands before them. All else is an error.
+func TestCustodianHost_HowLoudAReasonIs(t *testing.T) {
+	for _, of := range []error{errLogTaken, errNoPlaceYet} {
+		require.Equal(t, slog.LevelWarn, levelOf(fmt.Errorf("the board: %w", of)))
+	}
+	require.Equal(t, slog.LevelError, levelOf(errors.New(errLogTaken.Error())))
 }

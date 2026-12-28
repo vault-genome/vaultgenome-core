@@ -947,8 +947,9 @@ releases its own share, and the standby assembles the key inside its TEE.
   the machines of the set in force, place by place, and from no other: the
   machine that was replaced is no custodian there, and what it released or
   refused there is dropped. `/v1/crosscloud/custody` names the set it
-  hears (`custodians`, `in_force`) and why a lineage it read was not taken
-  (`lineage_refused`).
+  hears (`custodians`, `in_force`), and why the lineage that its copy
+  keeps, or one that a custodian carried there, is not taken, for as long
+  as it is not (`lineage_refused`).
 
   The copy may be short of the lineage: once the primary is lost the
   copying stops, and the record of a generation dealt to the set in force

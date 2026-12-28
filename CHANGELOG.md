@@ -2375,6 +2375,50 @@ given release can still open.
   every record to its list. A test may pass itself over only for a reason that
   `test/doctrine/skipped_tests_test.go` knows, and never for a file that the
   repository should have.
+- **A refusal says why a document that is kept did not do.** Where AMD,
+  Intel or NVIDIA gave no answer, a verifier named the vendor alone, also
+  where the certificate or document lay in its cache and was past its time,
+  did not verify, or was closed to the daemon's user, or where a kept answer
+  of NVIDIA's says that a certificate is revoked. It names the file now, and
+  the reason. Whoever is at the other end of the handshake is told neither:
+  a path of this host stands in no refusal that goes out. What a worker's door
+  wrote of its failure still goes to the authority that asked for the job,
+  without where the worker keeps the door and the base model.
+- **An answer does not say where a host keeps its files.** A custodian whose own
+  disk failed it told whoever had asked, and anybody may ask, what was wrong and
+  at which path (0.15.0). It says that its log has the reason. A person at a
+  console, and whoever reads a job, one that failed under an earlier release too,
+  is told what is wrong and with which file, and not where that is. The log has
+  the whole, and so have the records of the audit log, which the journal of a
+  console shows as they were signed.
+- **What a person is told to take to their IT department is in the log.** Why the
+  stop at a console cannot be read stood on the screen alone (0.15.0).
+- **A worker says why its door failed, however much that wrote.** Of a door that
+  wrote more than 64 KiB before it failed the worker kept the beginning, and the
+  reason stands at the end. In every release from 0.2.0. The authority was told
+  the first 256 bytes of the worker's message. It is told up to 1024, and what is
+  longer loses its middle and not its end. So does a refusal that a door holds to
+  a length, and its reason on a receipt.
+- **A custodian's word is taken whatever characters its reason has.** A custodian
+  that could not take its share of a genome's key says why in its word, in no more
+  than 256 bytes, and the sentinel seals the model's state anew for it. Where that
+  length fell inside a character that is not ASCII, the sentinel took no word of
+  that custodian, and sealed nothing anew (0.15.0).
+- **`lineage_refused` goes once it is over.** A destination's view of the custody
+  (`/v1/crosscloud/custody`) went on to say why it did not take a lineage when
+  nothing was wrong with that any more, until it took another (0.15.0). Of the
+  lineage that its own copy keeps the log says when that begins, and when it is
+  over.
+- **A manifest of NVIDIA's that is kept and does not hold is asked for
+  anew.** The verifier's own evaluation of a GPU took what lay in
+  `gpu_policy.rim_cache_dir` and refused the machine where its signature did
+  not verify, at every handshake until somebody deleted the file. In every
+  release from 0.2.0. An empty file for a root of the operator's own
+  (`nvidia_device_root_path`, `nvidia_rim_root_path`) is refused; NVIDIA's
+  root was taken in its place without a word.
+- **`acpctl tee cache-status` tells of a document that a verifier would not
+  take.** It looked at the dates alone. Intel's documents and NVIDIA's
+  manifests are held to their signatures.
 - **What our own rules of the code scanner find stops a change**
   (`.github/workflows/semgrep.yml`, `scripts/semgrep`). Semgrep's step let
   every change through, whatever it had found, and its version was of

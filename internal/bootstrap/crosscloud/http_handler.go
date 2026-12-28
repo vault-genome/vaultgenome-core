@@ -257,6 +257,15 @@ func (h *HTTPHandler) HandleHandshake(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp, err := h.receiver.HandleHandshakeRequest(req)
+	switch {
+	case resp.LineageTaken:
+		h.log.Info("crosscloud handshake: the lineage the custodian carried is taken, and this destination hears the set in force it shows",
+			slog.String("request_id", logSafe(string(req.RequestID))), slog.String("custodian", logSafe(string(req.SigningKeyID))))
+	case resp.LineageRefused != "":
+		h.log.Warn("crosscloud handshake: the lineage the custodian carried is not taken",
+			slog.String("request_id", logSafe(string(req.RequestID))), slog.String("custodian", logSafe(string(req.SigningKeyID))),
+			slog.String("reason", logSafe(resp.LineageRefused)))
+	}
 	if err != nil {
 		h.log.Warn("crosscloud handshake rejected", slog.String("err", err.Error()))
 		writeClassifiedError(w, classifiedErrorStatus(err), err)
@@ -270,15 +279,6 @@ func (h *HTTPHandler) HandleHandshake(w http.ResponseWriter, r *http.Request) {
 		slog.String("recipient_key_sha256", hex.EncodeToString(keyHash[:])),
 		slog.String("recipient_key_suite", logSafe(resp.RecipientKeySuite)),
 	)
-	switch {
-	case resp.LineageTaken:
-		h.log.Info("crosscloud handshake: the lineage the custodian carried is taken, and this destination hears the set in force it shows",
-			slog.String("request_id", logSafe(string(req.RequestID))), slog.String("custodian", logSafe(string(req.SigningKeyID))))
-	case resp.LineageRefused != "":
-		h.log.Warn("crosscloud handshake: the lineage the custodian carried is not taken",
-			slog.String("request_id", logSafe(string(req.RequestID))), slog.String("custodian", logSafe(string(req.SigningKeyID))),
-			slog.String("reason", logSafe(resp.LineageRefused)))
-	}
 	wire := struct {
 		Evidence           []byte           `json:"evidence"`
 		MeasurementHint    []byte           `json:"measurement_hint,omitempty"`
@@ -521,11 +521,12 @@ func writeMethodNotAllowed(w http.ResponseWriter, allowed ...string) {
 }
 
 // writeClassifiedError serialises a project-classified error into
-// the wire envelope the source HTTPTransport understands.
+// the wire envelope the source HTTPTransport understands, without what is
+// for this host alone.
 func writeClassifiedError(w http.ResponseWriter, status int, err error) {
 	cat := categoryString(err)
 	code := shared_errors.CodeOf(err)
-	msg := err.Error()
+	msg := shared_errors.ForPeer(err)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{

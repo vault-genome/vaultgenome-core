@@ -28,7 +28,7 @@ see. Each such place is gone through by hand: the first kind gets a test.
 | `internal/vault/revocation` | 99 % | 214 of 216 | the operator's stop: who signs it, and which list is in force |
 | `internal/recvvalidator` | 95 % | 111 of 116 | what the receiving side takes for a whole model |
 | `internal/shared/tee/amd_roots.go` | 93 % | 89 of 95 | whose certificates may vouch for an AMD chip |
-| `internal/shared/tee/gcp_sev_snp_verify.go` | 93 % | 163 of 175 | an AMD report: how it is read, its signature and its chain |
+| `internal/shared/tee/gcp_sev_snp_verify.go` | 93 % | 172 of 184 | an AMD report: how it is read, its signature and its chain |
 | `internal/shared/tee/sev_snp_policy.go` | 98 % | 463 of 470 | what an AMD chip has to say of itself to be taken |
 | `internal/shared/tee/pinned.go` | 100 % | 68 of 68 | the machines that an operator names, and no other |
 

@@ -4246,10 +4246,13 @@ func (k *Keeper) Redealt(keyID string) (Made, error) {
 	return made, nil
 }
 
-// bounded cuts a reason to what a word may carry.
+// bounded cuts a reason to what a word may carry, between two characters: what is
+// left of one that is cut in two is written as another, longer one, and the
+// sentinel takes no word whose reason is longer than that.
 func bounded(reason string) string {
+	reason = string([]rune(reason)) // as it is written, and read again
 	if len(reason) > sentinel.MaxWordFaultReason {
-		return reason[:sentinel.MaxWordFaultReason]
+		reason = strings.ToValidUTF8(reason[:sentinel.MaxWordFaultReason], "")
 	}
 	return reason
 }

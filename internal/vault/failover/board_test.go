@@ -8,8 +8,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -278,9 +280,19 @@ func TestBoardLine_TheFilterAServerDidNotPass(t *testing.T) {
 		}, FilterStop, "the operator's stop list: operator stop in force (revocation serial 9): no reason given"},
 		"a stop list that could not be read": {r, 2, func(r *boardRig) *AskedStatement { return r.says(2, 5) }, func(_ *boardRig, o *BoardOwn) {
 			o.Stop = func() (revocation.List, error) {
-				return revocation.List{}, errors.New("the list's signature does not verify")
+				return revocation.List{}, fmt.Errorf("crosscloud.operator_stop.list_path: %w", &fs.PathError{Op: "open", Path: "/etc/vaultgenome/stop.json", Err: syscall.EACCES})
 			}
-		}, FilterStop, "this custodian could not read the operator's stop list: the list's signature does not verify"},
+		}, FilterStop, "this custodian could not read the operator's stop list: crosscloud.operator_stop.list_path: open stop.json: permission denied"},
+		"stopped, for a long reason": {r, 2, func(r *boardRig) *AskedStatement { return r.says(2, 5) }, func(_ *boardRig, o *BoardOwn) {
+			o.Stop = func() (revocation.List, error) {
+				return revocation.List{Serial: 9, StopAll: true, Reason: strings.Repeat("a drill ", 40) + "until noon"}, nil
+			}
+		}, FilterStop, "drill until noon"},
+		"a stop list that could not be read, for a long reason": {r, 2, func(r *boardRig) *AskedStatement { return r.says(2, 5) }, func(_ *boardRig, o *BoardOwn) {
+			o.Stop = func() (revocation.List, error) {
+				return revocation.List{}, errors.New(strings.Repeat("looked again; ", 30) + "no memory left")
+			}
+		}, FilterStop, "again; no memory left"},
 		// In the decision's order, the first that fails is the one named.
 		"too old, and its copy behind": {r, 2, func(r *boardRig) *AskedStatement {
 			a := r.says(2, 1)
