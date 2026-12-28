@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/vault-genome/vaultgenome-core/internal/audit/store"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/observability/metrics"
@@ -21,6 +23,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // newTestAudit opens a Return Path audit log in a temp dir under a fresh
@@ -65,7 +68,7 @@ func TestReturnPathAudit_RefusalsAndFlowEventsShareOneVerifiedLog(t *testing.T) 
 	_, err := f.Admit(trustPeer(), 0)
 	require.NoError(t, err)
 
-	events := a.chain.Events()
+	events := audittest.Events(t, a.chain)
 	var kinds []audit_event.Kind
 	for _, e := range events {
 		kinds = append(kinds, e.Kind)
@@ -150,9 +153,44 @@ func TestReturnPathAudit_ClosedLogStopsTheDecision(t *testing.T) {
 	require.NoError(t, none.Close())
 	require.Equal(t, 0, none.Len())
 	require.Equal(t, "", none.Tip())
+	events, base, tip := none.Head()
+	require.Zero(t, events)
+	require.Zero(t, base)
+	require.Empty(t, tip)
 	require.Nil(t, none.Chain())
 	require.Nil(t, none.Signer())
 	require.Empty(t, none.KeyID())
+}
+
+// What the disk does not take is not on the record: nothing is decided for
+// it, the log has not grown, and it names no stop list that it does not hold.
+func TestReturnPathAudit_ADiskThatTakesNothingStopsTheDecision(t *testing.T) {
+	a, _ := newTestAudit(t)
+	require.NoError(t, a.emit(audit_event.KindTrustEvaluated, map[string]any{"stop_serial": 3}))
+	require.NoError(t, a.log.Close())
+	err := a.emit(audit_event.KindTrustEvaluated, map[string]any{"stop_serial": 4})
+	require.ErrorIs(t, err, store.ErrStoreClosed)
+	require.Equal(t, 1, a.Len())
+	require.EqualValues(t, 3, a.StopOnRecord().Serial)
+	require.ErrorIs(t, a.stopBefore(nil), store.ErrStoreClosed, "nor is a list looked for in a log that does not read")
+}
+
+// A disk that is full takes no record. Once it has room the log goes on, whole,
+// and nothing has to be started again for that.
+func TestReturnPathAudit_GoesOnOnceTheDiskHasRoom(t *testing.T) {
+	a, cfg := newTestAudit(t)
+	refuse(t, a, 1)
+	t.Run("full", func(t *testing.T) {
+		noFileGrowsPast(t, 1)
+		require.Error(t, a.TrustRefused("tls", "10.0.0.9:4", tee.ProviderSimulated, errors.New("no certificate")))
+	})
+	require.Equal(t, 1, a.Len())
+	refuse(t, a, 1)
+	require.NoError(t, a.Close())
+	again, err := openReturnPathAudit(cfg, shared_time.NewSystemClock(), nil, nil) // it verifies what it opens
+	require.NoError(t, err)
+	defer func() { _ = again.Close() }()
+	require.Equal(t, 2, again.Len())
 }
 
 func TestReturnPathAudit_RefusesAnEditedLogAndNeedsItsKey(t *testing.T) {
@@ -180,4 +218,21 @@ func TestReturnPathAudit_RefusesAnEditedLogAndNeedsItsKey(t *testing.T) {
 	got, err := openReturnPathAudit(none, shared_time.NewSystemClock(), nil, nil)
 	require.NoError(t, err)
 	require.Nil(t, got)
+}
+
+// Len, Base and Tip are what Head gives together, one at a time: for a test,
+// in which nothing else writes.
+func (a *returnPathAudit) Len() int {
+	events, _, _ := a.Head()
+	return events
+}
+
+func (a *returnPathAudit) Base() int {
+	_, base, _ := a.Head()
+	return base
+}
+
+func (a *returnPathAudit) Tip() string {
+	_, _, tip := a.Head()
+	return tip
 }

@@ -1,0 +1,105 @@
+{
+  "status": "restored",
+  "policy_serial": 1,
+  "policy_sha256": "928af2697e5800d25e2ff75356bde4646bc420263126f6e77586365dd52da028",
+  "sentinel": "sentinel-c6b905a69d0d6375",
+  "trigger": {
+    "kind": "heartbeat-timeout",
+    "at": "2026-11-28T20:14:21.508623343Z",
+    "observed_at": "2026-11-28T20:21:55.992388806Z",
+    "alive_observed_at": "2026-11-28T20:21:25.922568386Z",
+    "evidence_sha256": "b2d3d2bd125761bbd38484dc7a10ce39691fb456b66fce7473ed3a5757ec69d5",
+    "primary_measurement_hex": "220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a",
+    "reported_last": {
+      "generation": 2,
+      "bundle_sha256": "2ed8caba907bdce09e7acdeedf4451fa29aeca00b64130fdd91e2ead1a7d0700",
+      "sealed_at": "2026-11-28T20:11:00.519014657Z"
+    }
+  },
+  "decision": {
+    "decision": "failover",
+    "reason": "heartbeat-timeout under failover policy serial 1: release custodian 2's share of the generation the standby assembles",
+    "decision_id": "xcc-dec-7f6d29d90b09aad9ff8fa576eaeb6935",
+    "audit_id": "xcc-evt-0000000000000007",
+    "decided_at": "2026-11-28T20:21:56.047195657Z"
+  },
+  "genome": {
+    "generation": 2,
+    "bundle": "gen-000002.genome",
+    "bundle_sha256": "2ed8caba907bdce09e7acdeedf4451fa29aeca00b64130fdd91e2ead1a7d0700",
+    "bundle_bytes": 6606741,
+    "key_id": "genome-4567d6897897-g2-d2ff8999138b",
+    "payload_sha256": "sha256:4567d6897897653d1a9bc4d58f8001f1c5a239ff5d31ef906de908c13c7c018c",
+    "tree_sha256": "",
+    "sealed_at": "2026-11-28T20:11:00.519014657Z"
+  },
+  "release": {
+    "request_id": "xcc-req-516c0109ad9bdd41d54834628aa9e293",
+    "token_id": "xcc-dec-7b5f6f23d9f3e2f95ab6c82341c1472e",
+    "destination_kind": "gcp-sev-snp",
+    "destination_measurement_hex": "220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a",
+    "policy_version": "quorum-policy-v1;failover=1;revocation=1",
+    "authorized_at": "2026-11-28T20:21:56.178095065Z",
+    "audit_id": "xcc-evt-000000000000000a"
+  },
+  "restore": {
+    "key_received_at": "2026-11-28T20:21:56.197100583Z",
+    "restored_at": "2026-11-28T20:21:56.24380954Z",
+    "restore_seconds": 0.046443407,
+    "files": 8,
+    "bytes": 6597611,
+    "tree_sha256": "941add6ba06b35b407de8c8b72bd8a02d404a52d390aa8d323ee27904ab9f873",
+    "gate": {
+      "level": "EXACT",
+      "door": "pinned replay",
+      "fixtures": 16,
+      "max_abs_err": 0,
+      "max_rel_err": 0,
+      "atol": 0.01,
+      "rtol": 0.001,
+      "backend_seconds": 11.122924528
+    },
+    "required_gate": "EXACT",
+    "receipt_sha256": "0ae1c5e360a60db089d7cf37abcf25a42242ea4084a6e091afc515de64375e3a",
+    "confirmed_at": "2026-11-28T20:22:07.704618407Z",
+    "audit_id": "xcc-evt-000000000000000b"
+  },
+  "timing": {
+    "rpo_seconds": 200.989608686,
+    "detect_seconds": 30.06982042,
+    "release_seconds": 0.185706259,
+    "restore_seconds": 0.046443407,
+    "gate_seconds": 11.122924528,
+    "failover_seconds": 11.712229601,
+    "rto_seconds": 41.782050021
+  },
+  "custody": {
+    "index": 2,
+    "threshold": 2,
+    "custodians": 3,
+    "released": [
+      "genome-4567d6897897-g2-d2ff8999138b"
+    ],
+    "share_used": true,
+    "sharing": "a6ab2202d45efd4cdfdd37b43ee0073cc5334d14c308d0efb6c3a931572c55ea",
+    "releases": [
+      {
+        "index": 2,
+        "custodian": "custodian-2",
+        "decision_id": "xcc-dec-7f6d29d90b09aad9ff8fa576eaeb6935",
+        "request_id": "xcc-req-516c0109ad9bdd41d54834628aa9e293",
+        "token_id": "xcc-dec-7b5f6f23d9f3e2f95ab6c82341c1472e"
+      },
+      {
+        "index": 3,
+        "custodian": "custodian-3",
+        "decision_id": "xcc-dec-d311397c50d7115c9a521cd0d229637b",
+        "request_id": "xcc-req-600ecf8a68d10536e1f8c8c215c3d5c2",
+        "token_id": "xcc-dec-e938a0864fc41acac64b68317539a4d7"
+      }
+    ]
+  },
+  "audit_chain_length": 11,
+  "audit_tip": "db6777b6d88c3e0792bbf4c242a84a51fc51c072a2134e95d20b2c8ae8681a4f",
+  "operator_stop_serial": 1
+}

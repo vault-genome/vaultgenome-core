@@ -1,7 +1,7 @@
 # ADR 0021 — The verifier's own evaluation of the GPU's report
 
-- **Status:** Accepted (2026-09-16); amended the same day — see
-  *Amendment* below
+- **Status:** Accepted (2026-09-16); amended the same day and on
+  2026-12-26 — see *Amendment* below
 - **Tags:** tee, gpu, nvidia, attestation, azure
 - **Amends:** ADR 0019 (the confidential GPU worker on Azure), whose
   consequences said what the verifier took on NVIDIA's word.
@@ -213,3 +213,16 @@ structures are now read for the nonce, and the stored NVIDIA answers —
 which carry the nonces the fetch sent — are the test that would have
 caught it.
 
+## Amendment (2026-12-26): one policy on both sides, and nothing in it that nobody reads
+
+`acp-compute` had a copy of `gpu_policy` of its own, made before the amendments
+above, and stayed as it was made: it refused `own`, and knew neither
+`revocation` nor `ocsp_url`. Both daemons and the verifier registry read the one
+type now (`tee.GPUPolicyConfig`), so a worker can hold an authority that has a
+GPU to all that an authority can hold a worker to.
+
+Under `nras`, the default, NVIDIA's tokens are the whole verdict, and nothing
+reads `rim_service_url`, `rim_cache_dir`, `nvidia_device_root_path` or
+`nvidia_rim_root_path`. They are refused at start there, as `revocation` and
+`ocsp_url` were, and `ocsp_url` is refused beside `revocation: off`, which asks
+nobody.

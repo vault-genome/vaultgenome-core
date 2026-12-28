@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/observability/metrics"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/idle"
 )
 
 // State is a small atomic latch shared between a daemon's main loop
@@ -117,6 +118,7 @@ func (s *Server) Start() error {
 	s.srv = &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       idle.Server,
 	}
 
 	s.logger.Info("health server listening", "addr", ln.Addr().String())
@@ -167,7 +169,7 @@ func (s *Server) readyz(w http.ResponseWriter, _ *http.Request) {
 
 func (s *Server) metrics(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-	if err := s.registry.WriteMetricsTo(w); err != nil {
-		s.logger.Error("metrics write failed", "err", err)
+	if err := s.registry.WriteMetricsTo(w); err != nil { // whoever reads them hung up: no fault of this host
+		s.logger.Warn("metrics write failed", "err", err)
 	}
 }

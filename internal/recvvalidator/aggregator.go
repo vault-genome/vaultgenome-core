@@ -27,29 +27,22 @@ import (
 // aggregation rule exactly — operational is the veto dimension on
 // both sides.
 //
-// VerdictConditionalFail from the operational dimension is mapped
-// defensively to VerdictFail because the operational dimension is
-// binary by contract; a producer that nevertheless emits
-// ConditionalFail is treated as having failed rather than silently
-// promoted to a looser category.
+// The operational dimension is binary by contract: whatever it says
+// that is not a pass — ConditionalFail, or a verdict this reader does
+// not know — is a fail, rather than silently promoted to a looser
+// category.
 func Aggregate(dims map[validation_result.Dimension]validation_result.DimensionVerdict) validation_result.Verdict {
-	op, hasOp := dims[validation_result.DimensionOperational]
-	if !hasOp {
-		return validation_result.VerdictFail
-	}
-	if op.Verdict == validation_result.VerdictFail ||
-		op.Verdict == validation_result.VerdictConditionalFail {
+	// Where there is no operational dimension its verdict is empty, and
+	// no pass either.
+	if dims[validation_result.DimensionOperational].Verdict != validation_result.VerdictPass {
 		return validation_result.VerdictFail
 	}
 
-	// Operational passed. Inspect every OTHER dimension. Stage G
+	// Operational passed. Inspect every other dimension. Stage G
 	// typically has none; the loop is defensive so that a future
 	// receive-side dimension will land cleanly.
 	anyConditional := false
-	for dim, dv := range dims {
-		if dim == validation_result.DimensionOperational {
-			continue
-		}
+	for _, dv := range dims {
 		switch dv.Verdict {
 		case validation_result.VerdictFail:
 			return validation_result.VerdictFail

@@ -1,0 +1,4 @@
+cloud=aws
+instance=i-0706a2e1b8569c434
+zone=us-east-2c
+machine=m6a.large

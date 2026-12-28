@@ -14,6 +14,9 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -29,6 +32,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // NewDaemon refuses to wire a daemon that is missing any of its parts,
@@ -235,7 +239,7 @@ func TestDaemon_RecordRefusal(t *testing.T) {
 	d.audit = audit
 	d.recordRefusal("handshake", "127.0.0.1:2", shared_errors.Authority("handshake_failure", "y", nil))
 	require.Equal(t, 1, audit.Len())
-	require.Contains(t, string(audit.chain.Events()[0].Payload), `"phase":"handshake"`)
+	require.Contains(t, string(audittest.Events(t, audit.chain)[0].Payload), `"phase":"handshake"`)
 
 	require.NoError(t, audit.Close())
 	d.recordRefusal("handshake", "127.0.0.1:3", shared_errors.Authority("handshake_failure", "z", nil))
@@ -244,27 +248,40 @@ func TestDaemon_RecordRefusal(t *testing.T) {
 
 // tlsFixture is a daemon fixture whose Return Path listener requires
 // mTLS: the vault's pair, the worker's pair, each pinned by the other.
-func tlsFixture(t *testing.T) (*daemonFixture, tls.Certificate) {
+func tlsFixture(t *testing.T, more ...func(*Config)) (*daemonFixture, tls.Certificate) {
 	t.Helper()
 	dir := t.TempDir()
 	serverCert, serverKey := selfSignedPair(t, dir, "vault")
 	clientCert, clientKey := selfSignedPair(t, dir, "worker")
 	f := newDaemonFixture(t, func(c *Config) {
 		c.Vault.TLS = TLSConfig{Enabled: true, ServerCert: serverCert, ServerKey: serverKey, ClientCAs: clientCert}
+		for _, m := range more {
+			m(c)
+		}
 	})
 	pair, err := tls.LoadX509KeyPair(clientCert, clientKey)
 	require.NoError(t, err)
 	return f, pair
 }
 
-func (f *daemonFixture) auditTrustPhases() []string {
-	var phases []string
-	for _, e := range f.audit.chain.Events() {
+// auditTrust is what the record holds of trust decisions and of peers
+// that left before one, in order.
+func (f *daemonFixture) auditTrust() []trustPayload {
+	var out []trustPayload
+	for _, e := range audittest.Events(f.t, f.audit.chain) {
 		var p trustPayload
 		if e.Kind == "TRUST_EVALUATED" && len(e.Payload) > 0 {
 			_ = json.Unmarshal(e.Payload, &p)
-			phases = append(phases, p.Phase)
+			out = append(out, p)
 		}
+	}
+	return out
+}
+
+func (f *daemonFixture) auditTrustPhases() []string {
+	var phases []string
+	for _, p := range f.auditTrust() {
+		phases = append(phases, p.Phase)
 	}
 	return phases
 }
@@ -291,6 +308,8 @@ func TestDaemon_MTLSRefusesTheUncertifiedAndServesTheCertified(t *testing.T) {
 	_ = bare.Close()
 	require.Eventually(t, func() bool { return len(f.auditTrustPhases()) == 1 }, 5*time.Second, 10*time.Millisecond, "the refusal goes on the record")
 	require.Equal(t, []string{"tls"}, f.auditTrustPhases())
+	refused := f.auditTrust()[0]
+	require.Equal(t, [3]string{"deny", "authority", "tls_handshake_failed"}, [3]string{refused.Outcome, refused.Category, refused.Code}, "a refusal, and on the record as one: %s", refused.Reason)
 	require.Equal(t, `sagvd_handshake_failures_total{phase="tls"} 1`, f.metric(`sagvd_handshake_failures_total{phase="tls"}`))
 
 	// The certified worker is served.
@@ -303,6 +322,92 @@ func TestDaemon_MTLSRefusesTheUncertifiedAndServesTheCertified(t *testing.T) {
 	view := f.waitJob(id, "succeeded")
 	require.Equal(t, "release_authorized", view.State)
 	require.Equal(t, `sagvd_sessions_opened_total 1`, f.metric("sagvd_sessions_opened_total"))
+}
+
+// A peer that hangs up before the TLS handshake is done, and one that
+// says nothing until the handshake has run out of its time, were refused
+// nothing. Each is on the record as what it was — by its code, and under
+// the category of what happens to a connection, not of what the authority
+// decides — as a hang-up in the Return Path handshake is. A peer that
+// does not speak TLS is refused, as one without a certificate is.
+func TestDaemon_AHangUpBeforeTLSIsDoneIsNoRefusal(t *testing.T) {
+	f, _ := tlsFixture(t, func(c *Config) { c.Runtime.HandshakeTimeoutSeconds = 1 })
+	dial := func() net.Conn {
+		t.Helper()
+		conn, err := net.Dial("tcp", f.daemon.Addr())
+		require.NoError(t, err)
+		return conn
+	}
+	// record waits for the n-th record of the TLS stage, and says what it is.
+	record := func(n int, what string) [4]string {
+		t.Helper()
+		require.Eventually(t, func() bool { return len(f.auditTrust()) == n }, 10*time.Second, 10*time.Millisecond, what)
+		p := f.auditTrust()[n-1]
+		return [4]string{p.Outcome, p.Phase, p.Category, p.Code}
+	}
+
+	// It connects, and hangs up.
+	require.NoError(t, dial().Close())
+	require.Equal(t, [4]string{"deny", "tls", "operational", transport.CodePeerDisconnected}, record(1, "a peer that hung up"))
+
+	// It begins a TLS record, and hangs up in the middle of it.
+	conn := dial()
+	_, err := conn.Write([]byte{0x16, 0x03, 0x01})
+	require.NoError(t, err)
+	require.NoError(t, conn.Close())
+	require.Equal(t, [4]string{"deny", "tls", "operational", transport.CodePeerDisconnected}, record(2, "a peer that hung up in the middle of a record"))
+
+	// It connects, and says nothing: the handshake has a second.
+	silent := dial()
+	defer func() { _ = silent.Close() }()
+	require.Equal(t, [4]string{"deny", "tls", "operational", transport.CodeDeadlineExceeded}, record(3, "a peer that said nothing"))
+
+	// It speaks, and not TLS.
+	conn = dial()
+	defer func() { _ = conn.Close() }()
+	_, err = conn.Write([]byte("GET / HTTP/1.1\r\nHost: vault\r\n\r\n"))
+	require.NoError(t, err)
+	require.Equal(t, [4]string{"deny", "tls", "authority", "tls_handshake_failed"}, record(4, "a peer that does not speak TLS"))
+
+	// All four are failures of the TLS handshake to whoever counts them,
+	// and the log line of each names its code, as the record does.
+	require.Equal(t, `sagvd_handshake_failures_total{phase="tls"} 4`, f.metric(`sagvd_handshake_failures_total{phase="tls"}`))
+	var codes []string
+	for _, line := range strings.Split(f.logs.String(), "\n") {
+		if strings.Contains(line, `msg="sagvd TLS handshake failed"`) {
+			codes = append(codes, strings.Fields(line[strings.Index(line, " code=")+1:])[0])
+		}
+	}
+	require.Equal(t, []string{"code=peer_disconnected", "code=peer_disconnected", "code=deadline_exceeded", "code=tls_handshake_failed"}, codes)
+}
+
+// What ended a TLS handshake is told by the error, however it is wrapped:
+// a reset and a broken pipe are the peer gone, a deadline of the
+// connection or of the handshake's context is a deadline, and what the
+// TLS layer itself says of the peer is a refusal.
+func TestTLSRefusal_ByWhatEndedTheHandshake(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err      error
+		category shared_errors.Category
+		code     string
+	}{
+		"closed":                    {io.EOF, shared_errors.CategoryOperational, transport.CodePeerDisconnected},
+		"closed in a record":        {io.ErrUnexpectedEOF, shared_errors.CategoryOperational, transport.CodePeerDisconnected},
+		"reset":                     {&net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", syscall.ECONNRESET)}, shared_errors.CategoryOperational, transport.CodePeerDisconnected},
+		"broken pipe":               {&net.OpError{Op: "write", Net: "tcp", Err: os.NewSyscallError("write", syscall.EPIPE)}, shared_errors.CategoryOperational, transport.CodePeerDisconnected},
+		"the handshake's time":      {context.DeadlineExceeded, shared_errors.CategoryOperational, transport.CodeDeadlineExceeded},
+		"the connection's deadline": {&net.OpError{Op: "read", Net: "tcp", Err: os.ErrDeadlineExceeded}, shared_errors.CategoryOperational, transport.CodeDeadlineExceeded},
+		"no certificate":            {errors.New("tls: client didn't provide a certificate"), shared_errors.CategoryAuthority, "tls_handshake_failed"},
+		"not TLS":                   {tls.RecordHeaderError{Msg: "first record does not look like a TLS handshake"}, shared_errors.CategoryAuthority, "tls_handshake_failed"},
+		"the peer's alert":          {&net.OpError{Op: "remote error", Err: errors.New("tls: bad certificate")}, shared_errors.CategoryAuthority, "tls_handshake_failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := tlsRefusal(tc.err)
+			require.Equal(t, tc.category, shared_errors.CategoryOf(got))
+			require.Equal(t, tc.code, shared_errors.CodeOf(got))
+			require.ErrorIs(t, got, tc.err, "what ended the handshake stays in the reason")
+		})
+	}
 }
 
 // Bytes that are not a Return Path handshake are refused at the handshake,
@@ -347,6 +452,63 @@ func TestDaemon_NoWorkPendingEndsTheSessionNormally(t *testing.T) {
 		require.Error(t, err)
 	case <-time.After(10 * time.Second):
 		t.Fatal("the waiting worker was not released at shutdown")
+	}
+}
+
+// A job is counted before it is seen completed: whoever polls a job to
+// its end and then reads the metrics finds it there. The worker takes the
+// queue as it answers, so the daemon drives the flow to its end and stops
+// at the one place left, where it completes the job in the queue. The
+// counters have moved by then, and the job is still running.
+func TestDaemon_AJobIsCountedBeforeItIsSeenCompleted(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mutate  func(*Config)
+		perturb map[[2]int]float32
+		refuse  error // the worker gives the job up with it
+		counted []string
+		ends    string
+	}{
+		"released": {nil, nil, nil,
+			[]string{`sagvd_release_decisions_total{decision="release"} 1`, `sagvd_jobs_completed_total{outcome="success"} 1`}, "succeeded"},
+		"refused by validation": {func(c *Config) { c.Genome.Gate.MaxNonCriticalOutliers = 1 }, map[[2]int]float32{{2, 2}: 5}, nil,
+			[]string{`sagvd_release_decisions_total{decision="refuse"} 1`, `sagvd_jobs_completed_total{outcome="reject"} 1`}, "failed"},
+		"aborted at serve": {nil, nil, errors.New("no GPU today"),
+			[]string{`sagvd_jobs_completed_total{outcome="reject"} 1`}, "failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newDaemonFixture(t, tc.mutate)
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			id := f.submit(PolicyProfileGate)
+			answer := f.sealed.rightOutput(t, tc.perturb)
+			conn, err := net.Dial("tcp", f.daemon.Addr())
+			require.NoError(t, err)
+			held, done := make(chan struct{}), make(chan error, 1)
+			go func() {
+				done <- f.workerConn(ctx, conn, func(string) ([]byte, error) {
+					f.queue.mu.Lock()
+					close(held)
+					return answer, tc.refuse
+				})
+			}()
+			select {
+			case <-held:
+			case err := <-done:
+				t.Fatalf("the worker ended before it answered: %v", err)
+			}
+			var once sync.Once
+			release := func() { once.Do(f.queue.mu.Unlock) }
+			defer release()
+			for _, line := range tc.counted {
+				metric := line[:strings.LastIndex(line, " ")]
+				require.Eventually(t, func() bool { return f.metric(metric) == line }, 10*time.Second, 5*time.Millisecond,
+					"%s did not move before the queue completed the job", metric)
+			}
+			require.Equal(t, JobStatusRunning, f.queue.jobs[id].Status, "the job is counted while it is still running")
+			release()
+			<-done
+			f.waitJob(id, tc.ends)
+		})
 	}
 }
 

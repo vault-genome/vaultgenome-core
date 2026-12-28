@@ -16,6 +16,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // TestHandle_ClockRewindDoesNotPredateTermination proves that a clock
@@ -53,9 +54,9 @@ func TestHandle_ClockRewindDoesNotPredateTermination(t *testing.T) {
 	require.True(t, res.SessionInvalidated)
 
 	require.Equal(t, 2, ch.Len())
-	detected, ok := ch.EventAt(0)
+	detected, ok := audittest.EventAt(t, ch, 0)
 	require.True(t, ok)
-	terminated, ok := ch.EventAt(1)
+	terminated, ok := audittest.EventAt(t, ch, 1)
 	require.True(t, ok)
 	require.Equal(t, audit_event.KindIncidentDetected, detected.Kind)
 	require.Equal(t, audit_event.KindIncidentTerminated, terminated.Kind)

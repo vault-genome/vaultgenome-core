@@ -4,35 +4,30 @@
 **License:** BSD-3-Clause (the Go project)
 **Transitive depth:** 2 (x/crypto → x/net, x/sys, x/term, x/text — all Go
 project modules; none of them is linked into a binary by the packages used,
-`golang.org/x/crypto/ocsp`, `cryptobyte` and `cryptobyte/asn1`, which import
-the standard library and each other only)
-**Usage scope:** `internal/shared/tee` only. `golang.org/x/crypto/ocsp` in
-`nvidia_ocsp.go` — the OCSP revocation check of a confidential GPU's
-attestation certificate chain against NVIDIA's responder (ADR 0021,
-amended): parsing and verifying the responder's answers
-(`ocsp.ParseResponseForCert`), and, in tests, making answers for a
-synthetic chain (`ocsp.CreateResponse`); the request is encoded in-house,
-because x/crypto's `CreateRequest` writes no nonce. The same package in
-`cache_status.go`, which reads cached answers (`ocsp.ParseResponse`) to say
-until when they hold. `golang.org/x/crypto/cryptobyte` and
-`cryptobyte/asn1` in `gce_vtpm.go`, which reads the Compute Engine
-instance-identity extension of a vTPM attestation key's certificate (zone,
-project, instance, security properties).
+`ocsp`, `cryptobyte` and `cryptobyte/asn1`, which import the standard library
+and each other only)
+**Usage scope:** three packages, in `internal/shared/tee` only:
 
-## Advisories against the module that do not reach this code
+- `ocsp` (`nvidia_ocsp.go`, `cache_status.go`) — the OCSP revocation check
+  of a confidential GPU's attestation certificate chain against NVIDIA's
+  responder (ADR 0021, amended): parsing and verifying the responder's
+  answers (`ocsp.ParseResponseForCert`), and, in tests, making answers for
+  a synthetic chain (`ocsp.CreateResponse`). The request is encoded
+  in-house, because x/crypto's `CreateRequest` writes no nonce.
+  `cache_status.go` reads the cached answers (`ocsp.ParseResponse`) to say
+  until when they hold.
+- `cryptobyte` and `cryptobyte/asn1` (`gce_vtpm.go`) — reading the extension
+  in which Google's certificate of a Compute Engine vTPM's attestation key
+  names the instance it was issued to: its zone, project, name and security
+  properties (ADR 0037).
 
-- **GO-2026-5932** (`golang.org/x/crypto/openpgp` is unmaintained; no fix
-  planned, so every version of the module carries it). The package is not
-  imported here: `go mod why golang.org/x/crypto/openpgp` answers *(main
-  module does not need package …)*, and `govulncheck ./...` lists the
-  advisory under modules required, not code called (2026-10-13, go1.27.2,
-  x/crypto v0.58.0). It stays in the scanner's count as long as the
-  `ocsp` package is used; it is not a risk to a binary built from this tree.
-  The vault-gate's osv-scanner step ignores it by id (`osv-scanner.toml`,
-  with this reason, until 2027-01-31, when the ignore expires and the
-  question is asked again — the exception the doctrine's §5 allows): the
-  step is presence-based and cannot see that the package is unused;
-  `make vuln` (govulncheck on the tree's own toolchain) can and does.
+## Advisories against the module
+
+None on the version pinned. GO-2026-5932 (`golang.org/x/crypto/openpgp` is
+unmaintained) stood against every version up to v0.58.0, and the vault-gate's
+osv-scanner step ignored it by id, for a package this tree never imported.
+Since v0.59.0 the package is a module of its own, and the exception went
+with the update.
 
 ## Why this dependency
 
@@ -45,7 +40,9 @@ under the issuer and the answer's signature under the responder is the
 whole of what the `ocsp` package does, in about a thousand lines that
 the Go team maintains beside `crypto/x509`. Writing the same in-house is
 possible; it would be the same ASN.1 walked with less review. The package
-is pure Go and imports only the standard library.
+is pure Go and imports only the standard library. `cryptobyte` is the reader
+`crypto/x509` itself parses certificates with, from the standard library's
+own copy, which other modules cannot import.
 
 ## What it is not used for
 

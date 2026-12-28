@@ -1,0 +1,92 @@
+{
+  "schema": "vault-genome/failover-policy/v4",
+  "serial": 1,
+  "issued_at": "2026-11-29T02:02:40Z",
+  "not_after": "2026-12-29T02:02:40Z",
+  "sentinel_public_key": "mdlwymiMxWhS4InlAbSw2yFoL8vhXCigJao1+nPzovs=",
+  "sentinel_arming": "f9a65bb34dc4cfd046f07f676148295e414258fe825e14b410ad6ca4e5a78924",
+  "primary": {
+    "kind": "gcp-sev-snp",
+    "measurements": [
+      "220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a"
+    ]
+  },
+  "standby": {
+    "kind": "gcp-sev-snp",
+    "endpoint": "https://10.128.15.214:8443",
+    "measurements": [
+      "220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a"
+    ],
+    "sentinel": {
+      "public_key": "cdDOy6/xOQUdJNEpsXeIrMnQ02oCZwquPv3/7V3lu+U=",
+      "measurements": [
+        "220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a"
+      ]
+    }
+  },
+  "custody": {
+    "threshold": 2,
+    "custodians": [
+      {
+        "index": 1,
+        "signing_key_id": "custodian-1",
+        "signing_public_key": "Yw15TO05uqeJsNifvODEGEtkDyYLWrpvaJSKkEh5JcM=",
+        "escrow_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VuAyEAAj2OCY6MKwzasi3Lk95reNM57v4VOMY8NMSW4oHtYG4=\n-----END PUBLIC KEY-----\n",
+        "kind": "gcp-sev-snp",
+        "measurements": [
+          "f67900851e25a378f04b4d4b5f1ea4410c11deb74e97ddcc7e3363a33f6e1dbb7880d304005387bc98e9cbdceec4ea28"
+        ],
+        "endpoint": "https://10.164.0.50:8444",
+        "place": "europe-west4"
+      },
+      {
+        "index": 2,
+        "signing_key_id": "custodian-2",
+        "signing_public_key": "Ld9VC7uDlsQM/Mrkg3pSHzqQo05ObfRwT/lvX+dGzno=",
+        "escrow_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VuAyEAQIADoqtHZNfScCegspwJ9J779jOVMFyF6hGNsYrhdS0=\n-----END PUBLIC KEY-----\n",
+        "kind": "gcp-sev-snp",
+        "measurements": [
+          "f67900851e25a378f04b4d4b5f1ea4410c11deb74e97ddcc7e3363a33f6e1dbb7880d304005387bc98e9cbdceec4ea28"
+        ],
+        "endpoint": "https://10.156.0.35:8444",
+        "place": "europe-west3"
+      },
+      {
+        "index": 3,
+        "signing_key_id": "custodian-3",
+        "signing_public_key": "BisJK4LtHd5+tsSOvPPmmvTar71AAGoY2yECeB0B8c4=",
+        "escrow_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VuAyEAvZg91cBHflSkxePf2yT3bU8ylOsEEDhf/QGk6OewCCs=\n-----END PUBLIC KEY-----\n",
+        "kind": "gcp-sev-snp",
+        "measurements": [
+          "f67900851e25a378f04b4d4b5f1ea4410c11deb74e97ddcc7e3363a33f6e1dbb7880d304005387bc98e9cbdceec4ea28"
+        ],
+        "endpoint": "https://10.148.15.193:8444",
+        "place": "asia-southeast1"
+      }
+    ],
+    "reserve": [
+      {
+        "signing_key_id": "custodian-4",
+        "signing_public_key": "hXCtDN7lT0zylA+JNqFzDnB1U+bMcQ0+X9uywtMSynI=",
+        "escrow_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VuAyEAhFK8pMidex/Jt5hO5DuH8I/9RGXJQ+5avo29AvIfmjA=\n-----END PUBLIC KEY-----\n",
+        "kind": "gcp-sev-snp",
+        "measurements": [
+          "f67900851e25a378f04b4d4b5f1ea4410c11deb74e97ddcc7e3363a33f6e1dbb7880d304005387bc98e9cbdceec4ea28"
+        ],
+        "endpoint": "https://10.128.15.208:8444",
+        "place": "us-central1"
+      }
+    ],
+    "retain_generations": 2,
+    "lost_seconds": 120
+  },
+  "triggers": {
+    "compromise_report": false,
+    "heartbeat_timeout_seconds": 30,
+    "stopped_grace_seconds": 60
+  },
+  "require_gate": "EXACT",
+  "reason": "authority-quorum drill: the primary and one custodian are lost at once; two custodians each decide and each release a share, and the standby assembles the key",
+  "signing_key_id": "operator-1",
+  "signature": "2eZ8Pyx1+/weYqwkka6AWWv8r6HTkd1cTDFmI5rY4LPoBSR59XMPOaWLbU06aGFfUGoI35jszoVFuBui9mQeDA=="
+}

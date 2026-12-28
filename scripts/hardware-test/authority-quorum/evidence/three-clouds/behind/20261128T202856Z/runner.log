@@ -1,0 +1,20 @@
+20:28:57 == 0. build (linux/amd64, and this machine's acpctl and keygen for the operator) from 6717f57012e8 and pack workers/genome — mode: behind
+20:29:00 == 1. the operator: its key, a stop list that stops nothing, the deployment's transport material; gs://rats-probe-vg-aq-20261128t202856z (private; deleted with the run)
+20:29:41 == 2. one rule among the run's own machines: the standby's port 8443 and the custodians' 8444 (rule vg-aq-20261128t202856z, tag vg-aq-20261128t202856z)
+20:29:49 == 3. the machines, in three clouds. First the two custodians that stand outside Compute Engine — R2 on EC2, R3 on Azure — and the postman, which starts them
+20:30:08    vg-aq-custodian-2-20261128t202856z: m6a.large with AmdSevSnp enabled in us-east-2 (i-09e7c29cfae54199e), at 18.222.248.109
+20:30:47    vg-aq-custodian-3-20261128t202856z: Standard_DC4as_v5, a Confidential VM, in westeurope zone 1 (resource group vg-aq-20261128t202856z), at 20.56.128.243
+20:31:07    vg-aq-postman-20261128t202856z in europe-west3-a (e2-small, no chip: it holds no key)
+20:31:12    ssh to vg-aq-custodian-2-20261128t202856z and vg-aq-custodian-3-20261128t202856z: from the postman at 34.89.193.48, and from nowhere else
+20:31:12    and custodian 1 on Compute Engine (SEV-SNP), where the primary will be, on the family with a vTPM
+20:31:23    vg-aq-custodian-1-20261128t202856z in europe-west4-a (round 1)
+20:32:02    each custodian holds its chip to the verifier of the release (up to 15 min)
+20:32:48    custodian-3 reported FAILED while waiting for the chip of custodian 1 to be admitted by the verifier of the release
+      custodian-3: store: directory
+      custodian-3: == 20:32:07 this machine's own keys (keygen): nothing of them leaves it but public halves
+      custodian-3: == 20:32:07 the chip's reports (azure-sev-snp), and the AMD chain of this chip's product
+      custodian-3: chip: family=azure-sev-snp product=genoa chain=amd-genoa-cert_chain.pem
+      custodian-3: == 20:32:27 this chip, held to the verifier of the release before anything is asked of it
+      custodian-3: REFUSED by the verifier of the release, not by this run: integrity[attestation_denied]: azure-sev-snp: TCB floor: reported TCB snp 0x17 below 0x1b (AMD bulletins read 2026-10-22 for Genoa: AMD-SB-3020 (SNP 0x1B, mitigation vector bit 1; rev. 2026-02-23), AMD-SB-3027 (microcode 0x56; rev. 2026-02-27), AMD-SB-3015 (ALIAS_CHECK_COMPLETE)) — the host the cloud chose for this machine runs chip firmware below AMD's floor (ADR 0033). Run again: the cloud places the machine elsewhere
+20:33:22 cleanup: deleting the machines on Compute Engine, the rules and gs://rats-probe-vg-aq-20261128t202856z; in AWS the instance and its security group; in Azure the resource group vg-aq-20261128t202856z
+instances of this run left on Compute Engine after cleanup: none; firewall rules: none; outside Compute Engine's machines (the EC2 instance and its security group, the Azure resource group, the two rules more): none at 2026-11-28T20:39:13Z

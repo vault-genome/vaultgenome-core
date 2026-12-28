@@ -1,0 +1,14 @@
+valid failover policy, serial 1, issued 2026-11-29T01:28:10Z, until 2026-12-29T01:28:10Z: stands
+  primary sentinel: sentinel-9d3c98e6b7192c64
+  sentinel arming:  022ecdaf28bdf7d4e4cb090485508f2577af4b342bac5a49f4b38d2eba90a2c2 (a heartbeat or a compromise report counts only on it)
+  primary TEE:      gcp-sev-snp, measurements 220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a (every record must carry its report)
+  standby:          gcp-sev-snp https://10.128.15.213:8443, measurements 220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a
+  standby sentinel: not named
+  custody:          any 2 of 3 custodians release a genome key; a reserve of 1; each keeps its shares of the 2 newest generations; a decision is open for 5m0s; a custodian not heard for 2m0s is held lost (ADR 0042)
+    custodian 1:    custodian-1 (ed25519), escrow key 08d0c27450399670 (hpke-x25519-v2), gcp-sev-snp, measurements f67900851e25a378f04b4d4b5f1ea4410c11deb74e97ddcc7e3363a33f6e1dbb7880d304005387bc98e9cbdceec4ea28, place europe-west4, https://10.164.0.49:8444
+    custodian 2:    custodian-2 (ed25519), escrow key 74666cd98d33a6c0 (hpke-x25519-v2), gcp-sev-snp, measurements f67900851e25a378f04b4d4b5f1ea4410c11deb74e97ddcc7e3363a33f6e1dbb7880d304005387bc98e9cbdceec4ea28, place europe-west3, https://10.156.0.34:8444
+    custodian 3:    custodian-3 (ed25519), escrow key 8b20048777dec4bc (hpke-x25519-v2), gcp-sev-snp, measurements f67900851e25a378f04b4d4b5f1ea4410c11deb74e97ddcc7e3363a33f6e1dbb7880d304005387bc98e9cbdceec4ea28, place asia-southeast1, https://10.148.15.192:8444
+    reserve 1:      custodian-4 (ed25519), escrow key bf61fb3703bb36bb (hpke-x25519-v2), gcp-sev-snp, measurements f67900851e25a378f04b4d4b5f1ea4410c11deb74e97ddcc7e3363a33f6e1dbb7880d304005387bc98e9cbdceec4ea28, place us-central1, https://10.128.15.212:8444
+  triggers:         no heartbeat for 30s, stopped and not back within 60s
+  required gate:    EXACT; quarantine 0s; max RPO 0s (0: no bound)
+  reason:           authority-quorum drill: the primary and one custodian are lost at once; two custodians each decide and each release a share, and the standby assembles the key

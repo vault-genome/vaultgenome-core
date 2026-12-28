@@ -1,0 +1,76 @@
+provision: /root/admission (family aws-sev-snp, peer aws-sev-snp, sealer auto)
+  key material: /root/admission/secrets (acp-keygen, private modes)
+  configurations: /root/admission/sagvd.json, /root/admission/acp-compute.json
+  sagvd identity: 7a89cceaaba0bbdddc4f775acca3ef15d1f9bf8abccdc6115cfad7fb8eae113df3ee0bb50efa34db9c53ae065b1dc766 (aws-sev-snp)
+  acp-compute identity: 7a89cceaaba0bbdddc4f775acca3ef15d1f9bf8abccdc6115cfad7fb8eae113df3ee0bb50efa34db9c53ae065b1dc766 (aws-sev-snp)
+  audit public key: /root/admission/operator/audit_public_key.pem (keep it off the host: it verifies the log)
+  sagvd key files sealed (sev-snp-derived-key): keys.authority_signing.seed_path, keys.session_sealing.material_path, keys.audit_signing.seed_path, vault.tls.server_key, http_api.bearer_token_file
+  acp-compute key files sealed (sev-snp-derived-key): keys.worker_signing.seed_path, keys.session_sealing.material_path, vault.tls.client_key
+provision.json: /root/admission/provision.json
+  REST token (the operator's copy): /root/admission/operator/api_token (not printed)
+{
+  "schema": "vault-genome/acpctl-provision/v1",
+  "role": "both",
+  "phase": "complete",
+  "out": "/root/admission",
+  "provider": "aws-sev-snp",
+  "peer_provider": "aws-sev-snp",
+  "sealer": "auto",
+  "binaries": {
+    "acp-compute": "/usr/local/bin/acp-compute",
+    "keygen": "/usr/local/bin/keygen",
+    "sagvd": "/usr/local/bin/sagvd"
+  },
+  "secrets": "/root/admission/secrets",
+  "configs": {
+    "acp-compute": "/root/admission/acp-compute.json",
+    "sagvd": "/root/admission/sagvd.json"
+  },
+  "configs_sha256": {
+    "acp-compute": "73241ad5ad3f34834b17f1c386905af29e35936ec4c0bbbe4492f83978558bbe",
+    "sagvd": "325030ca963c165eccb67bbfd31a4850a7a11798e324985dffe8d945d21961c2"
+  },
+  "pins": {
+    "vault": "/root/admission/pins/vault.measurement",
+    "worker": "/root/admission/pins/worker.measurement"
+  },
+  "amd_cert_chain": "/root/amd-milan-vlek-cert_chain.pem",
+  "vault": {
+    "provider": "aws-sev-snp",
+    "measurement_hex": "7a89cceaaba0bbdddc4f775acca3ef15d1f9bf8abccdc6115cfad7fb8eae113df3ee0bb50efa34db9c53ae065b1dc766",
+    "sealer": "sev-snp-derived-key",
+    "vlek_csp_id": "CN=cc-us-east-2.amazonaws.com",
+    "audit_kid": "sagvd-audit-demo",
+    "audit_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAxE8r+DwdnIG3orEcbuAh/jsoxK4H7XGi/qA9kpASqsM=\n-----END PUBLIC KEY-----\n",
+    "authority_kid": "sagvd-authority-demo",
+    "authority_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAE2WRftC8VqjwALbF28Zxi/nv6OTsUfvqY6BIBGhbcJc=\n-----END PUBLIC KEY-----\n",
+    "identity_file": "/root/admission/sagvd-identity.json"
+  },
+  "worker": {
+    "provider": "aws-sev-snp",
+    "measurement_hex": "7a89cceaaba0bbdddc4f775acca3ef15d1f9bf8abccdc6115cfad7fb8eae113df3ee0bb50efa34db9c53ae065b1dc766",
+    "sealer": "sev-snp-derived-key",
+    "vlek_csp_id": "CN=cc-us-east-2.amazonaws.com",
+    "identity_file": "/root/admission/acp-compute-identity.json"
+  },
+  "api_token_file": "/root/admission/operator/api_token",
+  "sealed": {
+    "acp-compute": [
+      "keys.worker_signing.seed_path",
+      "keys.session_sealing.material_path",
+      "vault.tls.client_key"
+    ],
+    "sagvd": [
+      "keys.authority_signing.seed_path",
+      "keys.session_sealing.material_path",
+      "keys.audit_signing.seed_path",
+      "vault.tls.server_key",
+      "http_api.bearer_token_file"
+    ]
+  },
+  "next": [
+    "/usr/local/bin/sagvd -config /root/admission/sagvd.json",
+    "/usr/local/bin/acp-compute -config /root/admission/acp-compute.json",
+    "acpctl genome seal --content-dir \u003cgenome\u003e --output /root/admission/genomes/gen-0.genome --key-out /root/admission/genomes/gen-0.key"
+  ]
+}

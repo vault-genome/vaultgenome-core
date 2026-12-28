@@ -1,0 +1,18 @@
+{"time":"2026-11-28T19:58:32.526202449Z","level":"INFO","msg":"failover escrow key","escrow_key":"cef517e8c0915088","storage":"sealed:gcp-sev-snp-vtpm"}
+{"time":"2026-11-28T19:58:34.23744438Z","level":"INFO","msg":"failover armed","policy_serial":1,"sentinel":"sentinel-c6b905a69d0d6375","primary_tee":"gcp-sev-snp 220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a","stopped_grace_seconds":60,"as":"custodian 1 of 3, any 2 of whom give a key: it holds one share of each","standby":"gcp-sev-snp https://136.113.210.152:8443","standby_sentinel":"none: the run ends with the restore","outbox":"/root/copy"}
+{"time":"2026-11-28T19:58:39.698217791Z","level":"INFO","msg":"the custodian answers for its word","address":"[::]:8444","path":"/v1/custody/word"}
+{"time":"2026-11-28T19:58:39.698468171Z","level":"INFO","msg":"this authority has kept no heartbeat of the sentinel yet","watching":"the primary","place":"/root/xcc-audit.db.last-word/sentinel-c6b905a69d0d6375"}
+{"time":"2026-11-28T19:58:39.698514721Z","level":"INFO","msg":"failover watch","state":"waiting for the primary's first heartbeat"}
+{"time":"2026-11-28T19:58:40.266688697Z","level":"INFO","msg":"this custodian hears a custodian","policy_serial":1,"custodian":1,"of":2}
+{"time":"2026-11-28T19:58:40.266782827Z","level":"INFO","msg":"this custodian hears a custodian","policy_serial":1,"custodian":1,"of":3}
+{"time":"2026-11-28T19:58:40.47377176Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":1,"seq":1,"held":0,"faults":0,"next_key":"14bb122322f1fddc"}
+{"time":"2026-11-28T20:00:51.022625931Z","level":"INFO","msg":"failover watch","state":"watching"}
+{"time":"2026-11-28T20:00:59.303519143Z","level":"INFO","msg":"this custodian holds its share","policy_serial":1,"custodian":1,"generation":0,"key_id":"genome-662815e79ce8-g0-54a39a78a821"}
+{"time":"2026-11-28T20:01:01.693335323Z","level":"INFO","msg":"this custodian destroyed a key","policy_serial":1,"custodian":1,"escrow_key":"cef517e8c0915088","generations":[]}
+{"time":"2026-11-28T20:01:02.544612109Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":1,"seq":2,"held":1,"faults":0,"next_key":"3e79410e9a0dfe6c"}
+{"time":"2026-11-28T20:06:04.685893272Z","level":"INFO","msg":"this custodian holds its share","policy_serial":1,"custodian":1,"generation":1,"key_id":"genome-b6b41fe42e3d-g1-ba8a880c19bb"}
+{"time":"2026-11-28T20:06:05.444628554Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":1,"seq":3,"held":2,"faults":0,"next_key":"528b86ec37911008"}
+{"time":"2026-11-28T20:11:06.285173283Z","level":"INFO","msg":"this custodian holds its share","policy_serial":1,"custodian":1,"generation":2,"key_id":"genome-4567d6897897-g2-d2ff8999138b"}
+{"time":"2026-11-28T20:11:08.550608044Z","level":"INFO","msg":"this custodian destroyed a key","policy_serial":1,"custodian":1,"escrow_key":"14bb122322f1fddc","generations":[0]}
+{"time":"2026-11-28T20:11:09.295468098Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":1,"seq":4,"held":2,"faults":0,"next_key":"b8ff1508866d542f"}
+{"time":"2026-11-28T20:14:14.513749214Z","level":"WARN","msg":"a custodian did not answer; it is held lost when it has not answered for longer than the policy says","policy_serial":1,"custodian":1,"of":2,"lost_after":"2m0s","reason":"hearing: ask https://18.118.143.223:8444/v1/custody/question: Post \"https://18.118.143.223:8444/v1/custody/question\": dial tcp 18.118.143.223:8444: connect: connection refused"}

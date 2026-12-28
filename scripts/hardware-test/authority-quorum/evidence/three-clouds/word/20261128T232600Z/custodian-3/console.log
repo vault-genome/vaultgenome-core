@@ -1,0 +1,15 @@
+== 23:28:47 inputs (mode: word, custodian 3, chip family: azure-sev-snp)
+== 23:28:59 this machine's own keys (keygen): nothing of them leaves it but public halves
+== 23:28:59 the chip's reports (azure-sev-snp), and the AMD chain of this chip's product
+== 23:29:21 this chip, held to the verifier of the release before anything is asked of it
+== 23:29:25 sagvd on this chip: its identity; its escrow key of the policy made here and sealed to it
+== 23:29:26 wait for the operator's key and stop list, the way to the standby, and the standby itself
+== 23:33:43 the custodian's configuration: a key for each share, an answer for the sentinel, the standby pinned, the operator's stop
+== 23:33:44 hand the operator what the policy names this custodian by: its identity, and where it answers the sentinel
+== 23:33:44 wait for the operator's policy, and for the anchors of every family of chip it names
+== 23:35:16 this custodian's copy of the outbox: records and shares, and no bundle
+== 23:35:16 sagvd failover: a custodian between failovers, at one, and — where the standby goes on — after it
+== 23:35:16 wait until this custodian answers for its word
+== 23:35:20 the custodian works until the failover is over — or until it is lost
+== 23:55:57 what this custodian holds now: its keys by name, its escrow key of the policy, its copy of the outbox
+== 23:55:57 audit log verify (offline, as an auditor would)

@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -27,6 +28,14 @@ type Wire interface {
 	// that is missing, a probe that does not pass — is an error: the
 	// sentinel does not start with a wire it cannot trust.
 	Arm() error
+	// Armed is the wire as an arming record keeps it: what it watches and,
+	// once it is armed, what it was armed with.
+	Armed() ArmedWire
+	// Adopt arms the wire with what an arming record keeps of it, in place
+	// of Arm: a sentinel that is started again holds its wires to what
+	// they were armed with, not to what it finds. A record of another wire
+	// is an error.
+	Adopt(ArmedWire) error
 	// Check reports the trip, or nil while the wire is intact.
 	Check() *Trip
 }
@@ -49,22 +58,52 @@ func (w *PathWire) Arm() error {
 	return nil
 }
 
+// absolute is the path as an arming record names it: absolute, so that a
+// sentinel started again from another directory watches the same file.
+func (w *PathWire) absolute() string {
+	if abs, err := filepath.Abs(w.Path); err == nil {
+		return abs
+	}
+	return w.Path
+}
+
+func (w *PathWire) Armed() ArmedWire {
+	return ArmedWire{Wire: wirePath, Target: w.absolute(), Baseline: w.baseline}
+}
+
+func (w *PathWire) Adopt(a ArmedWire) error {
+	if a.Wire != wirePath || a.Target != w.absolute() {
+		return fmt.Errorf("sentinel: tripwire %s: the arming record is of the %s tripwire %q", w.Path, a.Wire, a.Target)
+	}
+	w.baseline = a.Baseline
+	return nil
+}
+
 func (w *PathWire) Check() *Trip {
 	d, err := pathDigest(w.Path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return &Trip{Wire: "path", Target: w.Path, Want: w.baseline, Got: "missing"}
+		return &Trip{Wire: wirePath, Target: w.Path, Want: w.baseline, Got: "missing"}
 	case err != nil:
-		return &Trip{Wire: "path", Target: w.Path, Want: w.baseline, Got: "unreadable", Detail: err.Error()}
+		return &Trip{Wire: wirePath, Target: w.Path, Want: w.baseline, Got: "unreadable", Detail: err.Error()}
 	case d != w.baseline:
-		return &Trip{Wire: "path", Target: w.Path, Want: w.baseline, Got: d}
+		return &Trip{Wire: wirePath, Target: w.Path, Want: w.baseline, Got: d}
 	}
 	return nil
 }
 
-// pathDigest hashes what a path is: for a file its mode and content, for a
-// symlink its target, for a directory every entry beneath it (relative
-// path, type, mode, size and content digest), sorted.
+// pathDigest hashes what a path is: for a file its mode, its owner, its
+// size and its content; for a symlink its owner and its target; for a
+// directory every entry beneath it (relative path, type, mode, owner, and
+// of a file its size and the digest of its content), sorted. The mode is
+// the permission bits with the setuid, setgid and sticky bits (modeBits),
+// the owner the user and the group, by their numbers: what a file may do
+// as another user, and who may change it, is part of what it is. On Linux
+// that is said by two kinds of extended attribute as well — a file's
+// capabilities and its access-control lists —, and a file and a directory
+// are hashed with them (attrsOf). What a file-integrity checker sees
+// beyond that — a label, an application's own attribute — is a probe's to
+// watch (ProbeWire).
 func pathDigest(path string) (string, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -109,16 +148,48 @@ func pathDigest(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+// modeBits are the permission bits of a mode with its setuid, setgid and
+// sticky bits, numbered as chmod(2) numbers them. A binary that was made
+// setuid is another binary to whoever runs it, with every byte and every
+// permission bit as it was.
+func modeBits(mode fs.FileMode) uint32 {
+	bits := uint32(mode.Perm())
+	if mode&fs.ModeSetuid != 0 {
+		bits |= 0o4000
+	}
+	if mode&fs.ModeSetgid != 0 {
+		bits |= 0o2000
+	}
+	if mode&fs.ModeSticky != 0 {
+		bits |= 0o1000
+	}
+	return bits
+}
+
+// ownerOf is who a path belongs to: its user and its group, by their
+// numbers (wires_owner_unix.go). A system that does not say is one a path
+// wire cannot be armed on: on Windows, where acpctl runs as the operator's
+// tool and no sentinel watches, none is (wires_owner_other.go).
+var ownerOf = systemOwner
+
 func entryLine(path, rel string, info fs.FileInfo) (string, error) {
 	mode := info.Mode()
+	uid, gid, err := ownerOf(info)
+	if err != nil {
+		return "", err
+	}
 	switch {
 	case mode&fs.ModeSymlink != 0:
 		target, err := os.Readlink(path)
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("%s\x00link\x00%s\n", rel, target), nil
+		return fmt.Sprintf("%s\x00link\x00%d:%d\x00%s\n", rel, uid, gid, target), nil
 	case mode.IsRegular():
+		attrs, err := attrsOf(path)
+		if err != nil {
+			return "", err
+		}
 		f, err := os.Open(path)
 		if err != nil {
 			return "", err
@@ -129,9 +200,13 @@ func entryLine(path, rel string, info fs.FileInfo) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("%s\x00file\x00%o\x00%d\x00%x\n", rel, mode.Perm(), n, h.Sum(nil)), nil
+		return fmt.Sprintf("%s\x00file\x00%o\x00%d:%d\x00%s\x00%d\x00%x\n", rel, modeBits(mode), uid, gid, attrs, n, h.Sum(nil)), nil
 	default:
-		return fmt.Sprintf("%s\x00%s\x00%o\n", rel, mode.Type(), mode.Perm()), nil
+		attrs, err := attrsOf(path)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("%s\x00%s\x00%o\x00%d:%d\x00%s\n", rel, mode.Type(), modeBits(mode), uid, gid, attrs), nil
 	}
 }
 
@@ -153,6 +228,20 @@ func (w *ProbeWire) Arm() error {
 	}
 	if t := w.Check(); t != nil {
 		return fmt.Errorf("sentinel: probe %q does not pass before the sentinel starts (%s): %s", strings.Join(w.Argv, " "), t.Got, t.Detail)
+	}
+	return nil
+}
+
+func (w *ProbeWire) Armed() ArmedWire {
+	return ArmedWire{Wire: wireProbe, Target: strings.Join(w.Argv, " "), Argv: slices.Clone(w.Argv)}
+}
+
+// Adopt takes the probe as the record names it. A probe has no baseline
+// but its command: whether it still passes is asked at the first tick,
+// and one that does not is a trip, not a refusal to start.
+func (w *ProbeWire) Adopt(a ArmedWire) error {
+	if a.Wire != wireProbe || !slices.Equal(a.Argv, w.Argv) {
+		return fmt.Errorf("sentinel: probe %q: the arming record is of the %s tripwire %q", strings.Join(w.Argv, " "), a.Wire, a.Target)
 	}
 	return nil
 }
@@ -187,5 +276,5 @@ func (w *ProbeWire) Check() *Trip {
 	if len(detail) > probeOutputLimit {
 		detail = detail[:probeOutputLimit]
 	}
-	return &Trip{Wire: "probe", Target: strings.Join(w.Argv, " "), Got: got, Detail: detail}
+	return &Trip{Wire: wireProbe, Target: strings.Join(w.Argv, " "), Got: got, Detail: detail}
 }

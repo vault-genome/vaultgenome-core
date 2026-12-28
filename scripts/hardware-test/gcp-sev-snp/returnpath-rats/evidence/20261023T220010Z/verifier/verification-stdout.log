@@ -22,7 +22,7 @@ INFO	gin
 INFO	verification API takes only callers with a certificate of the client CA	{"client-ca": "/opt/veraison/certs/rootCA.crt"}
 INFO	gin	[GIN] 2026/10/23 - 22:10:22 | 200 |   22.879049ms |             ::1 | GET      "/.well-known/veraison/verification"
 INFO	gin	
-INFO	gin	[GIN] 2026/10/23 - 22:10:25 | 200 |   11.115069ms |   104.14.24.198 | GET      "/.well-known/veraison/verification"
+INFO	gin	[GIN] 2026/10/23 - 22:10:25 | 200 |   11.115069ms |   <runner> | GET      "/.well-known/veraison/verification"
 INFO	gin	
 INFO	gin	[GIN] 2026/10/23 - 22:10:32 | 200 |   11.606336ms |   10.128.15.194 | GET      "/.well-known/veraison/verification"
 INFO	gin	

@@ -15,6 +15,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/validation_result"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // refusingChain takes records until its n-th append, which it refuses.
@@ -87,7 +88,7 @@ func TestValidate_ChainRefusalStopsAtThatRecord(t *testing.T) {
 			require.Nil(t, vr)
 			require.ErrorIs(t, err, refused, "the chain's own error is surfaced")
 			require.Equal(t, tc.refuseAt, rc.appends, "nothing is attempted past the refusal")
-			require.Equal(t, tc.before, kindsInChain(f.chain))
+			require.Equal(t, tc.before, kindsInChain(t, f.chain))
 			require.NoError(t, f.chain.Verify(f.store))
 
 			// The same inputs validate once the chain takes records again.
@@ -96,7 +97,7 @@ func TestValidate_ChainRefusalStopsAtThatRecord(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, vr)
 			require.NoError(t, vr.Validate())
-			require.Equal(t, audit_event.KindValidationCompleted, kindsInChain(f.chain)[f.chain.Len()-1])
+			require.Equal(t, audit_event.KindValidationCompleted, kindsInChain(t, f.chain)[f.chain.Len()-1])
 		})
 	}
 }
@@ -128,11 +129,11 @@ func TestValidate_CompletionNeverPredatesTheStart(t *testing.T) {
 	vr, err := svc.Validate(f.inputs)
 	require.NoError(t, err)
 	require.Equal(t, validation_result.VerdictPass, vr.OverallVerdict)
-	started, ok := f.chain.EventAt(0)
+	started, ok := audittest.EventAt(t, f.chain, 0)
 	require.True(t, ok)
 	require.Equal(t, audit_event.KindValidationStarted, started.Kind)
 	require.Equal(t, started.OccurredAt, vr.ValidatedAt, "the completion takes the start's time rather than an earlier one")
-	completed, ok := f.chain.EventAt(f.chain.Len() - 1)
+	completed, ok := audittest.EventAt(t, f.chain, f.chain.Len()-1)
 	require.True(t, ok)
 	require.Equal(t, audit_event.KindValidationCompleted, completed.Kind)
 	require.Equal(t, started.OccurredAt, completed.OccurredAt)
@@ -171,7 +172,7 @@ func TestValidate_RefusesAnEvaluatedVerdictTheContractRefuses(t *testing.T) {
 			require.Equal(t, shared_errors.CategoryStructural, shared_errors.CategoryOf(err))
 			require.Equal(t, tc.code, shared_errors.CodeOf(err))
 			require.ErrorContains(t, err, tc.want)
-			require.Equal(t, audit_event.KindValidationCompleted, kindsInChain(f.chain)[f.chain.Len()-1],
+			require.Equal(t, audit_event.KindValidationCompleted, kindsInChain(t, f.chain)[f.chain.Len()-1],
 				"the record of the attempt stays on the chain")
 		})
 	}

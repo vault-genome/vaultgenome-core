@@ -5,6 +5,7 @@ package chain
 
 import (
 	"errors"
+	"fmt"
 	"sync"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
@@ -35,6 +36,10 @@ type Persister interface {
 type Segmented interface {
 	Start() (first int, prevTip []byte, err error)
 }
+
+// ErrUnrecorded is why Rotate moves a chain no further on whose last rotation was
+// not recorded.
+var ErrUnrecorded = errors.New("audit/chain: the closing of the previous segment is not on the record")
 
 // PersistentChain is a Chain whose events survive the process: an event
 // is durably persisted before Append returns it, and a chain reopened
@@ -174,7 +179,7 @@ func (c *PersistentChain) appendLocked(evt audit_event.AuditEvent, signer keys.S
 // An error from closing, or from appending its event, leaves the chain
 // on the next segment and refusing every append: the record of the
 // closing is missing, and a fresh open of the log writes it
-// (store.OpenLive).
+// (store.OpenLive). Every later call is refused with ErrUnrecorded.
 func (c *PersistentChain) Rotate(
 	rotate func(base, n int, tip []byte) (Persister, error),
 	closing func() (audit_event.AuditEvent, keys.Signer, error),
@@ -186,7 +191,7 @@ func (c *PersistentChain) Rotate(
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.unrecorded != nil {
-		return false, c.unrecorded
+		return false, fmt.Errorf("%w: %w", ErrUnrecorded, c.unrecorded)
 	}
 	next, err := rotate(c.base, c.n, append([]byte(nil), c.tip...))
 	if err != nil {
@@ -252,37 +257,47 @@ func (c *PersistentChain) Base() int {
 	return c.base
 }
 
+// Head is the log at one moment: its count, the index of the live segment's
+// first event, and the hash of its last. Asked for one by one they may be of
+// three moments, with an append or a rotation between them.
+func (c *PersistentChain) Head() (n, base int, tip []byte) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.n, c.base, append([]byte(nil), c.tip...)
+}
+
 // EventAt implements Chain: the event is read from the store. An index
-// before the live segment, or a store that cannot be read, answers as
-// out of range.
-func (c *PersistentChain) EventAt(idx int) (audit_event.AuditEvent, bool) {
+// before the live segment answers as out of range; a store that cannot
+// be read answers with its error, as it is.
+func (c *PersistentChain) EventAt(idx int) (audit_event.AuditEvent, bool, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	if idx < c.base {
-		return audit_event.AuditEvent{}, false
+		return audit_event.AuditEvent{}, false, nil
 	}
 	evt, ok, err := c.store.At(idx - c.base)
 	if err != nil || !ok {
-		return audit_event.AuditEvent{}, false
+		return audit_event.AuditEvent{}, false, err
 	}
-	return cloneEvent(evt), true
+	return cloneEvent(evt), true, nil
 }
 
 // Events implements Chain: every event of the live segment, read from
-// the store, each a copy. A store that cannot be read answers with no
-// events.
-func (c *PersistentChain) Events() []audit_event.AuditEvent {
+// the store, each a copy. A store that cannot be read answers with its
+// error, as it is: a log closed, or one that does not decode, is not
+// one with no events.
+func (c *PersistentChain) Events() ([]audit_event.AuditEvent, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	events, err := c.store.Load()
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	out := make([]audit_event.AuditEvent, len(events))
 	for i := range events {
 		out[i] = cloneEvent(events[i])
 	}
-	return out
+	return out, nil
 }
 
 var _ Chain = (*PersistentChain)(nil)

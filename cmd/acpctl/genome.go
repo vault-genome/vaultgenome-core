@@ -6,6 +6,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -169,30 +170,60 @@ func genomeSealCmd(args []string, stdout, stderr io.Writer) int {
 		keyOut       = fs.String("key-out", "", "Path to write the bundle's 32-byte key, mode 0600")
 		escrowTo     = fs.String("escrow-to", "", "Release authority's escrow public key (PEM): encapsulate the bundle's key to it")
 		escrowOut    = fs.String("escrow-out", "", "Where to write the escrow envelope (default: OUTPUT.escrow)")
+		sharesOut    = fs.String("shares-out", "", "With --custodian-key: where to write the custodians' shares (default: OUTPUT.shares)")
 		jsonOut      = fs.Bool("json", false, "Emit machine-readable JSON output")
 		force        = fs.Bool("force", false, "Overwrite the output and key files if they exist")
 	)
+	custody := addCustodyFlags(fs)
 	fs.Usage = func() {
 		fmt.Fprintln(stderr, "usage: acpctl genome seal {--model REF | --content-dir PATH} --output PATH")
-		fmt.Fprintln(stderr, "                        {--key-out PATH | --escrow-to AUTHORITY.pem} [--parent BUNDLE] [...]")
+		fmt.Fprintln(stderr, "                        {--key-out PATH | --escrow-to AUTHORITY.pem |")
+		fmt.Fprintln(stderr, "                         --custodian-key A.pem --custodian-key B.pem ... --threshold K}")
+		fmt.Fprintln(stderr, "                        [--parent BUNDLE] [--ollama-home DIR] [--escrow-out PATH] [--shares-out PATH]")
+		fmt.Fprintln(stderr, "                        [--force] [--json]")
 		fmt.Fprintln(stderr)
-		fmt.Fprintln(stderr, "Seal a payload into a v3 .genome bundle under a fresh random key. The key goes")
+		fmt.Fprintln(stderr, "Seal a payload into a .genome bundle under a fresh random key. The key goes")
 		fmt.Fprintln(stderr, "to --key-out (a 0600 file), or — with --escrow-to — only to the release")
-		fmt.Fprintln(stderr, "authority, encapsulated to its escrow key in OUTPUT.escrow: then this machine")
-		fmt.Fprintln(stderr, "keeps nothing that opens the bundle. Either --model (Ollama model) or")
-		fmt.Fprintln(stderr, "--content-dir (any directory of files) selects the payload. --parent attaches")
-		fmt.Fprintln(stderr, "this seal as the next generation in a continuity chain.")
+		fmt.Fprintln(stderr, "authority, encapsulated to its escrow key in OUTPUT.escrow, or — with")
+		fmt.Fprintln(stderr, "--custodian-key and --threshold — to no one whole: it is split into shares, one")
+		fmt.Fprintln(stderr, "encapsulated to each custodian's escrow key in OUTPUT.shares, of which any")
+		fmt.Fprintln(stderr, "--threshold give it back and fewer say nothing of it. Without --key-out this")
+		fmt.Fprintln(stderr, "machine then keeps nothing that opens the bundle. Either --model (Ollama")
+		fmt.Fprintln(stderr, "model) or --content-dir (any directory of files) selects the payload.")
+		fmt.Fprintln(stderr, "--parent attaches this seal as the next generation in a continuity chain.")
+		fmt.Fprintln(stderr, "--ollama-home says where Ollama keeps its models; --escrow-out and --shares-out")
+		fmt.Fprintln(stderr, "name another file for the envelope and the shares; --force writes over files")
+		fmt.Fprintln(stderr, "that exist.")
 	}
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	if *outputPath == "" || (*keyOut == "" && *escrowTo == "") {
-		fmt.Fprintln(stderr, "acpctl genome seal: --output and --key-out or --escrow-to are required")
+	if *outputPath == "" || (*keyOut == "" && *escrowTo == "" && !custody.set()) {
+		fmt.Fprintln(stderr, "acpctl genome seal: --output and one of --key-out, --escrow-to or --custodian-key with --threshold are required")
 		fs.Usage()
+		return 2
+	}
+	if *escrowTo != "" && custody.set() {
+		fmt.Fprintln(stderr, "acpctl genome seal: the key goes to one release authority (--escrow-to) or to custodians in shares (--custodian-key), not both")
+		return 2
+	}
+	if *sharesOut != "" && !custody.set() {
+		fmt.Fprintln(stderr, "acpctl genome seal: --shares-out is for a key split among custodians (--custodian-key, --threshold)")
 		return 2
 	}
 	if *escrowOut == "" && *escrowTo != "" {
 		*escrowOut = *outputPath + ".escrow"
+	}
+	var custodians []escrow.PublicKey
+	if custody.set() {
+		var err error
+		if custodians, err = custody.keys(); err != nil {
+			fmt.Fprintf(stderr, "acpctl genome seal: %v\n", err)
+			return 2
+		}
+		if *sharesOut == "" {
+			*sharesOut = *outputPath + ".shares"
+		}
 	}
 	var escrowPub escrow.PublicKey
 	if *escrowTo != "" {
@@ -211,12 +242,12 @@ func genomeSealCmd(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if !*force {
-		for _, p := range []string{*outputPath, *keyOut, *escrowOut} {
+		for _, p := range []string{*outputPath, *keyOut, *escrowOut, *sharesOut} {
 			if p == "" {
 				continue
 			}
-			if _, err := os.Stat(p); err == nil {
-				fmt.Fprintf(stderr, "acpctl genome seal: refusing to overwrite %s (pass --force)\n", p)
+			if err := nothingAt(p); err != nil {
+				fmt.Fprintf(stderr, "acpctl genome seal: %v\n", err)
 				return 2
 			}
 		}
@@ -287,6 +318,25 @@ func genomeSealCmd(args []string, stdout, stderr io.Writer) int {
 		}
 		escrowTag = env.EscrowKey
 	}
+	var dealt escrow.Shares
+	if custodians != nil {
+		var raw []byte
+		dealt, err = escrow.SealShares(dek, sealed.KeyID, *custody.threshold, custodians, rand.Reader)
+		if err == nil {
+			raw, err = dealt.Marshal()
+		}
+		if err == nil {
+			err = writeFileExclusive(*sharesOut, append(raw, '\n'), *force)
+		}
+		if err != nil {
+			_ = os.Remove(staged)
+			if *keyOut != "" {
+				_ = os.Remove(*keyOut) // a key for a bundle that was never written
+			}
+			fmt.Fprintf(stderr, "acpctl genome seal: shares: %v\n", err)
+			return 1
+		}
+	}
 	clear(dek)
 	if err := os.Rename(staged, *outputPath); err != nil {
 		_ = os.Remove(staged)
@@ -312,6 +362,7 @@ func genomeSealCmd(args []string, stdout, stderr io.Writer) int {
 		PayloadSHA256:      sealed.PayloadSHA256,
 		ComponentCount:     countComponents(src.kind, h.ContentSnapshot),
 		SealedAt:           sealed.SealedAt.Format(time.RFC3339),
+		sealedShares:       sealedShares{SharesFile: *sharesOut, Threshold: dealt.Threshold, Custodians: dealt.Custodians(), Sharing: dealt.Sharing},
 	})
 	return 0
 }
@@ -326,20 +377,11 @@ type payloadSource struct {
 	fingerprint func() (string, error)
 }
 
+// dirSource is a directory as a seal and a sentinel take it: the one rule
+// of contentdir.Source, which a fleet server's hand watches through too.
 func dirSource(dir string) payloadSource {
-	return payloadSource{
-		kind: ContentKindDir,
-		ref:  dir,
-		capture: func(w io.Writer) (json.RawMessage, int64, error) {
-			snap, n, err := contentdir.Capture(dir, w)
-			if err != nil {
-				return nil, 0, err
-			}
-			raw, err := json.Marshal(snap)
-			return raw, n, err
-		},
-		fingerprint: func() (string, error) { return contentdir.Fingerprint(dir) },
-	}
+	src := contentdir.Source{Dir: dir}
+	return payloadSource{kind: ContentKindDir, ref: dir, capture: src.Capture(), fingerprint: src.Fingerprint}
 }
 
 func ollamaSource(ref, home string) payloadSource {
@@ -356,6 +398,19 @@ func ollamaSource(ref, home string) payloadSource {
 		},
 		fingerprint: func() (string, error) { return ollama.Fingerprint(ref, home) },
 	}
+}
+
+// nothingAt is nil where nothing is at path, so that a file can go there: an
+// error where something is, a link that leads nowhere too, and where that
+// cannot be told.
+func nothingAt(path string) error {
+	switch _, err := os.Lstat(path); {
+	case err == nil:
+		return fmt.Errorf("refusing to overwrite %s (pass --force)", path)
+	case !errors.Is(err, os.ErrNotExist):
+		return fmt.Errorf("refusing to write %s, for whether something is there cannot be told (pass --force): %w", path, err)
+	}
+	return nil
 }
 
 // writeFileExclusive writes data with mode 0644, never over an existing
@@ -404,7 +459,7 @@ func genomeOpenCmd(args []string, stdout, stderr io.Writer) int {
 	var (
 		bundlePath = fs.String("bundle", "", "Path to .genome bundle (required)")
 		targetDir  = fs.String("target", "", "Target directory for restore (required)")
-		keyFile    = fs.String("key-file", "", "The bundle's 32-byte key file (required for v3 bundles)")
+		keyFile    = fs.String("key-file", "", "The bundle's 32-byte key file (required; none for a v2 bundle, see --allow-v2)")
 		allowV2    = fs.Bool("allow-v2", false, "Open a v2 bundle, whose key is stored inside it (not confidential)")
 		jsonOut    = fs.Bool("json", false, "Emit machine-readable JSON output")
 	)
@@ -1148,6 +1203,19 @@ type sealResult struct {
 	PayloadSHA256      string `json:"payload_sha256"`
 	ComponentCount     int    `json:"component_count"`
 	SealedAt           string `json:"sealed_at"`
+	sealedShares
+}
+
+// sealedShares is what a seal reports when the key went to custodians
+// (ADR 0042): the file of the shares, how many of the custodians give the
+// key back, the custodians — the tags of their escrow keys, in the order
+// of their shares' indices from 1 — and the name of the dealing, which is
+// the ID of its commitments.
+type sealedShares struct {
+	SharesFile string   `json:"shares_file,omitempty"`
+	Threshold  int      `json:"threshold,omitempty"`
+	Custodians []string `json:"custodians,omitempty"`
+	Sharing    string   `json:"sharing,omitempty"`
 }
 
 type openResult struct {
@@ -1200,6 +1268,10 @@ func emitGenome(w io.Writer, asJSON bool, v any) {
 		}
 		if r.EscrowFile != "" {
 			fmt.Fprintf(w, "  escrow:        %s  (the key, for release authority %s only)\n", r.EscrowFile, r.EscrowKey)
+		}
+		if r.SharesFile != "" {
+			fmt.Fprintf(w, "  shares:        %s  (the key in shares: any %d of the %d custodians %s give it back)\n", r.SharesFile, r.Threshold, len(r.Custodians), strings.Join(r.Custodians, ", "))
+			fmt.Fprintf(w, "  sharing:       %s\n", r.Sharing)
 		}
 		fmt.Fprintf(w, "  key id:        %s\n", r.KeyID)
 		if r.ParentBundle != "" {

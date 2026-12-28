@@ -1,0 +1,292 @@
+{"time":"2026-11-28T17:29:24.3607607Z","level":"INFO","msg":"failover escrow key","escrow_key":"42ed6e73d059ad4d","storage":"sealed:aws-sev-snp"}
+{"time":"2026-11-28T17:29:24.435743494Z","level":"INFO","msg":"failover armed","policy_serial":1,"sentinel":"sentinel-0ab1df2d2dcb9737","primary_tee":"gcp-sev-snp 220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a","stopped_grace_seconds":60,"as":"custodian 2 of 3, any 2 of whom give a key: it holds one share of each","standby":"gcp-sev-snp https://35.254.233.167:8443","standby_sentinel":"sentinel-327479d58ffd093d","outbox":"/root/copy"}
+{"time":"2026-11-28T17:29:24.605825003Z","level":"INFO","msg":"the custodian answers for its word","address":"[::]:8444","path":"/v1/custody/word"}
+{"time":"2026-11-28T17:29:24.606538039Z","level":"INFO","msg":"this authority has kept no heartbeat of the sentinel yet","watching":"the primary","place":"/root/xcc-audit.db.last-word/sentinel-0ab1df2d2dcb9737"}
+{"time":"2026-11-28T17:29:24.60658502Z","level":"INFO","msg":"failover watch","state":"waiting for the primary's first heartbeat"}
+{"time":"2026-11-28T17:29:24.638708112Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":2,"seq":1,"held":0,"faults":0,"next_key":"76cc42e4cc155ae7"}
+{"time":"2026-11-28T17:29:24.706746273Z","level":"WARN","msg":"a custodian did not answer; it is held lost when it has not answered for longer than the policy says","policy_serial":1,"custodian":2,"of":1,"lost_after":"2m0s","reason":"hearing: ask https://34.141.166.61:8444/v1/custody/question: Post \"https://34.141.166.61:8444/v1/custody/question\": dial tcp 34.141.166.61:8444: connect: connection refused"}
+{"time":"2026-11-28T17:29:24.706779984Z","level":"WARN","msg":"a custodian did not answer; it is held lost when it has not answered for longer than the policy says","policy_serial":1,"custodian":2,"of":3,"lost_after":"2m0s","reason":"hearing: ask https://4.231.88.159:8444/v1/custody/question: Post \"https://4.231.88.159:8444/v1/custody/question\": dial tcp 4.231.88.159:8444: connect: connection refused"}
+{"time":"2026-11-28T17:29:45.312605434Z","level":"INFO","msg":"this custodian hears a custodian","policy_serial":1,"custodian":2,"of":1}
+{"time":"2026-11-28T17:29:45.312657455Z","level":"INFO","msg":"this custodian hears a custodian","policy_serial":1,"custodian":2,"of":3}
+{"time":"2026-11-28T17:31:15.90957267Z","level":"INFO","msg":"failover watch","state":"watching"}
+{"time":"2026-11-28T17:31:22.054891958Z","level":"INFO","msg":"this custodian holds its share","policy_serial":1,"custodian":2,"generation":0,"key_id":"genome-54fc2aad2a01-g0-08f9ad3cea37"}
+{"time":"2026-11-28T17:31:22.221116579Z","level":"INFO","msg":"no key is destroyed yet","policy_serial":1,"custodian":2,"reason":"the standby holds no generation whole"}
+{"time":"2026-11-28T17:31:22.249920242Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":2,"seq":2,"held":1,"faults":0,"next_key":"f5c07cd2df9d65ad"}
+{"time":"2026-11-28T17:31:32.474033537Z","level":"INFO","msg":"this custodian destroyed a key","policy_serial":1,"custodian":2,"escrow_key":"42ed6e73d059ad4d","generations":[]}
+{"time":"2026-11-28T17:36:28.547536919Z","level":"INFO","msg":"this custodian holds its share","policy_serial":1,"custodian":2,"generation":1,"key_id":"genome-fae91cb066b3-g1-95d7e60d869d"}
+{"time":"2026-11-28T17:36:28.578103824Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":2,"seq":3,"held":2,"faults":0,"next_key":"2784db61312c4051"}
+{"time":"2026-11-28T17:41:29.742792965Z","level":"INFO","msg":"this custodian holds its share","policy_serial":1,"custodian":2,"generation":2,"key_id":"genome-2f7e8340e292-g2-b709e3411b23"}
+{"time":"2026-11-28T17:41:29.84852911Z","level":"INFO","msg":"no key is destroyed yet","policy_serial":1,"custodian":2,"reason":"the standby holds generation 1 whole: what opens it and the 1 before it is kept"}
+{"time":"2026-11-28T17:41:29.878751996Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":2,"seq":4,"held":3,"faults":0,"next_key":"70071d742beb680d"}
+{"time":"2026-11-28T17:41:40.104040487Z","level":"INFO","msg":"this custodian destroyed a key","policy_serial":1,"custodian":2,"escrow_key":"76cc42e4cc155ae7","generations":[0]}
+{"time":"2026-11-28T17:41:40.120828406Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":2,"seq":5,"held":2,"faults":0,"next_key":"70071d742beb680d"}
+{"time":"2026-11-28T17:44:26.042043428Z","level":"WARN","msg":"a custodian did not answer; it is held lost when it has not answered for longer than the policy says","policy_serial":1,"custodian":2,"of":1,"lost_after":"2m0s","reason":"hearing: ask https://34.141.166.61:8444/v1/custody/question: Post \"https://34.141.166.61:8444/v1/custody/question\": dial tcp 34.141.166.61:8444: connect: connection refused"}
+{"time":"2026-11-28T17:44:58.901084184Z","level":"WARN","msg":"failover triggered","trigger":"heartbeat-timeout","at":"2026-11-28T17:44:21.58211311Z"}
+{"time":"2026-11-28T17:44:58.972873576Z","level":"WARN","msg":"failover decided","policy_serial":1,"sentinel":"sentinel-0ab1df2d2dcb9737","decision_id":"xcc-dec-4b872c990d54fa951301b70df3022ecb","custodian":2}
+{"time":"2026-11-28T17:44:59.181112388Z","level":"INFO","msg":"this custodian's share released to the standby","policy_serial":1,"sentinel":"sentinel-0ab1df2d2dcb9737","key_id":"genome-2f7e8340e292-g2-b709e3411b23","generation":2,"sharings":1,"again":false}
+{"time":"2026-11-28T17:45:11.986012663Z","level":"INFO","msg":"failover complete: the standby restored the genome","policy_serial":1,"sentinel":"sentinel-0ab1df2d2dcb9737","share_used":true,"failover_seconds":13.07444268}
+{
+  "status": "restored",
+  "policy_serial": 1,
+  "policy_sha256": "68f13a2563ce6516c0b8aa8d99a644c2ea21cc293725aac8082bffd8ed68b591",
+  "sentinel": "sentinel-0ab1df2d2dcb9737",
+  "trigger": {
+    "kind": "heartbeat-timeout",
+    "at": "2026-11-28T17:44:21.58211311Z",
+    "observed_at": "2026-11-28T17:44:58.900644174Z",
+    "alive_observed_at": "2026-11-28T17:44:28.832091536Z",
+    "evidence_sha256": "fcd6d2250e4461abf7d0546591a8a366357eebd6c854f92f693f3152bf59155a",
+    "primary_measurement_hex": "220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a",
+    "reported_last": {
+      "generation": 2,
+      "bundle_sha256": "d8706c0b74c97a8ead562bd1787409b4a2793574f953e60878f53311188f5d4a",
+      "sealed_at": "2026-11-28T17:41:24.59212793Z"
+    }
+  },
+  "decision": {
+    "decision": "failover",
+    "reason": "heartbeat-timeout under failover policy serial 1: release custodian 2's share of the generation the standby assembles",
+    "decision_id": "xcc-dec-4b872c990d54fa951301b70df3022ecb",
+    "audit_id": "xcc-evt-0000000000000007",
+    "decided_at": "2026-11-28T17:44:58.966941945Z"
+  },
+  "genome": {
+    "generation": 2,
+    "bundle": "gen-000002.genome",
+    "bundle_sha256": "d8706c0b74c97a8ead562bd1787409b4a2793574f953e60878f53311188f5d4a",
+    "bundle_bytes": 6606740,
+    "key_id": "genome-2f7e8340e292-g2-b709e3411b23",
+    "payload_sha256": "sha256:2f7e8340e2922837bcfd05da50718d6ce1b115989c649af9ffcb7a42805d38e4",
+    "tree_sha256": "",
+    "sealed_at": "2026-11-28T17:41:24.59212793Z"
+  },
+  "release": {
+    "request_id": "xcc-req-42722ff1ac2387db5e097b7e2889c9ba",
+    "token_id": "xcc-dec-ff6db5f61af097b0e6d00717c1956cc5",
+    "destination_kind": "gcp-sev-snp",
+    "destination_measurement_hex": "220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a",
+    "policy_version": "quorum-policy-v1;failover=1;revocation=1",
+    "authorized_at": "2026-11-28T17:44:59.142104644Z",
+    "audit_id": "xcc-evt-000000000000000a"
+  },
+  "restore": {
+    "key_received_at": "2026-11-28T17:45:01.070130511Z",
+    "restored_at": "2026-11-28T17:45:01.117855416Z",
+    "restore_seconds": 0.047453965,
+    "files": 8,
+    "bytes": 6597613,
+    "tree_sha256": "2ddf86d70e3eec7b55d2c01d3dd814b77cc142944a7e0266f8e6ce5bbf8177c6",
+    "gate": {
+      "level": "EXACT",
+      "door": "pinned replay",
+      "fixtures": 16,
+      "max_abs_err": 0,
+      "max_rel_err": 0,
+      "atol": 0.01,
+      "rtol": 0.001,
+      "backend_seconds": 10.724193345
+    },
+    "required_gate": "EXACT",
+    "receipt_sha256": "77aae2b9128d2ecc99e3fc363ed29d010843bbea9f1afa138447046f1ebaf8b5",
+    "confirmed_at": "2026-11-28T17:45:11.975086854Z",
+    "audit_id": "xcc-evt-000000000000000b"
+  },
+  "timing": {
+    "rpo_seconds": 176.98998518,
+    "detect_seconds": 30.068552638,
+    "release_seconds": 0.24146047,
+    "restore_seconds": 0.047453965,
+    "gate_seconds": 10.724193345,
+    "failover_seconds": 13.07444268,
+    "rto_seconds": 43.142995318000004
+  },
+  "custody": {
+    "index": 2,
+    "threshold": 2,
+    "custodians": 3,
+    "released": [
+      "genome-2f7e8340e292-g2-b709e3411b23"
+    ],
+    "share_used": true,
+    "sharing": "1b5c1de33c1864465f70526818e3b8d7667ffe7ab8a9d4ec7e3c01325bf3a295",
+    "releases": [
+      {
+        "index": 2,
+        "custodian": "custodian-2",
+        "decision_id": "xcc-dec-4b872c990d54fa951301b70df3022ecb",
+        "request_id": "xcc-req-42722ff1ac2387db5e097b7e2889c9ba",
+        "token_id": "xcc-dec-ff6db5f61af097b0e6d00717c1956cc5"
+      },
+      {
+        "index": 3,
+        "custodian": "custodian-3",
+        "decision_id": "xcc-dec-450fecdb41c8cff398985fdd6b7fea5e",
+        "request_id": "xcc-req-b66859435559c47b4f4f084b52d46f9f",
+        "token_id": "xcc-dec-dab5dca3c7b682e92bc694bd42cf27a3"
+      }
+    ]
+  },
+  "audit_chain_length": 11,
+  "audit_tip": "5e31385a9ffe0cbea128e92caf7274410c688067646b98c070f1eb87c6495ff0",
+  "operator_stop_serial": 1
+}
+{"time":"2026-11-28T17:45:11.987708913Z","level":"INFO","msg":"this authority has kept no heartbeat of the sentinel yet","watching":"the standby","place":"/root/xcc-audit.db.last-word/sentinel-327479d58ffd093d"}
+{"time":"2026-11-28T17:45:12.145600271Z","level":"INFO","msg":"failover goes on: the standby's chain and the standby are watched","standby_sentinel":"sentinel-327479d58ffd093d","standby_outbox":"/root/standby-copy","after_generation":2}
+{"time":"2026-11-28T17:45:12.145657293Z","level":"INFO","msg":"failover watch","state":"waiting for the standby's first heartbeat","watching":"the standby"}
+{"time":"2026-11-28T17:45:12.177099457Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":2,"seq":6,"held":0,"faults":0,"next_key":"fa1fe481416ed47a"}
+{"time":"2026-11-28T17:45:30.181777147Z","level":"INFO","msg":"failover watch","state":"watching","watching":"the standby"}
+{"time":"2026-11-28T17:47:06.119327989Z","level":"WARN","msg":"this custodian holds a custodian lost","policy_serial":1,"custodian":2,"of":1,"signing_key_id":"custodian-1","questions":5,"unanswered_from":"2026-11-28T17:44:25.682646922Z"}
+{"time":"2026-11-28T17:47:06.957699531Z","level":"INFO","msg":"the custodians decided a custodian lost: this custodian opens its replacement","what":"custodian-1 in place 1, by the re-dealing bc25799bf3ba to the machine at rank 1 of the reserve"}
+{"time":"2026-11-28T17:47:11.282936841Z","level":"INFO","msg":"a round in a re-dealing left something for the next","what":"ask custodian-4 for its parcel: failover: https://34.159.107.24:8444/v1/custody/parcel?redealing=bc25799bf3ba8a993679c3a0e1b37f970f0707ad02c86fbb3f00c65034f8556f answered HTTP 404: failover: this machine has no parcel of that re-dealing: it has taken no round in it"}
+{"time":"2026-11-28T17:47:20.400597924Z","level":"INFO","msg":"this custodian destroyed a key whose shares a re-dealing replaced","policy_serial":1,"custodian":2,"escrow_key":"f5c07cd2df9d65ad","generations":[1]}
+{"time":"2026-11-28T17:47:20.406814712Z","level":"INFO","msg":"this custodian hears the set in force for it","set":[{"place":1,"id":"custodian-4"},{"place":2,"id":"custodian-2"},{"place":3,"id":"custodian-3"}]}
+{"time":"2026-11-28T17:47:20.757936902Z","level":"INFO","msg":"this custodian hears a custodian","policy_serial":1,"custodian":2,"of":1}
+{"time":"2026-11-28T17:47:20.822041742Z","level":"INFO","msg":"this custodian holds a custodian lost no longer","policy_serial":1,"custodian":2,"of":1,"ground":"replaced"}
+{"time":"2026-11-28T17:47:23.686797206Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":2,"seq":7,"held":0,"faults":0,"next_key":"fa1fe481416ed47a"}
+{"time":"2026-11-28T17:52:32.470995522Z","level":"INFO","msg":"the standby continues the chain","policy_serial":1,"sentinel":"sentinel-0ab1df2d2dcb9737","decision_id":"xcc-dec-4b872c990d54fa951301b70df3022ecb","standby_sentinel":"sentinel-327479d58ffd093d","generation":3,"bundle_sha256":"324abff064e69bca299259da586ef17698210588f08ed58b7d369e16e4887838"}
+{
+  "status": "restored",
+  "policy_serial": 1,
+  "policy_sha256": "68f13a2563ce6516c0b8aa8d99a644c2ea21cc293725aac8082bffd8ed68b591",
+  "sentinel": "sentinel-0ab1df2d2dcb9737",
+  "trigger": {
+    "kind": "heartbeat-timeout",
+    "at": "2026-11-28T17:44:21.58211311Z",
+    "observed_at": "2026-11-28T17:44:58.900644174Z",
+    "alive_observed_at": "2026-11-28T17:44:28.832091536Z",
+    "evidence_sha256": "fcd6d2250e4461abf7d0546591a8a366357eebd6c854f92f693f3152bf59155a",
+    "primary_measurement_hex": "220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a",
+    "reported_last": {
+      "generation": 2,
+      "bundle_sha256": "d8706c0b74c97a8ead562bd1787409b4a2793574f953e60878f53311188f5d4a",
+      "sealed_at": "2026-11-28T17:41:24.59212793Z"
+    }
+  },
+  "decision": {
+    "decision": "failover",
+    "reason": "heartbeat-timeout under failover policy serial 1: release custodian 2's share of the generation the standby assembles",
+    "decision_id": "xcc-dec-4b872c990d54fa951301b70df3022ecb",
+    "audit_id": "xcc-evt-0000000000000007",
+    "decided_at": "2026-11-28T17:44:58.966941945Z"
+  },
+  "genome": {
+    "generation": 2,
+    "bundle": "gen-000002.genome",
+    "bundle_sha256": "d8706c0b74c97a8ead562bd1787409b4a2793574f953e60878f53311188f5d4a",
+    "bundle_bytes": 6606740,
+    "key_id": "genome-2f7e8340e292-g2-b709e3411b23",
+    "payload_sha256": "sha256:2f7e8340e2922837bcfd05da50718d6ce1b115989c649af9ffcb7a42805d38e4",
+    "tree_sha256": "",
+    "sealed_at": "2026-11-28T17:41:24.59212793Z"
+  },
+  "release": {
+    "request_id": "xcc-req-42722ff1ac2387db5e097b7e2889c9ba",
+    "token_id": "xcc-dec-ff6db5f61af097b0e6d00717c1956cc5",
+    "destination_kind": "gcp-sev-snp",
+    "destination_measurement_hex": "220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a",
+    "policy_version": "quorum-policy-v1;failover=1;revocation=1",
+    "authorized_at": "2026-11-28T17:44:59.142104644Z",
+    "audit_id": "xcc-evt-000000000000000a"
+  },
+  "restore": {
+    "key_received_at": "2026-11-28T17:45:01.070130511Z",
+    "restored_at": "2026-11-28T17:45:01.117855416Z",
+    "restore_seconds": 0.047453965,
+    "files": 8,
+    "bytes": 6597613,
+    "tree_sha256": "2ddf86d70e3eec7b55d2c01d3dd814b77cc142944a7e0266f8e6ce5bbf8177c6",
+    "gate": {
+      "level": "EXACT",
+      "door": "pinned replay",
+      "fixtures": 16,
+      "max_abs_err": 0,
+      "max_rel_err": 0,
+      "atol": 0.01,
+      "rtol": 0.001,
+      "backend_seconds": 10.724193345
+    },
+    "required_gate": "EXACT",
+    "receipt_sha256": "77aae2b9128d2ecc99e3fc363ed29d010843bbea9f1afa138447046f1ebaf8b5",
+    "confirmed_at": "2026-11-28T17:45:11.975086854Z",
+    "audit_id": "xcc-evt-000000000000000b"
+  },
+  "timing": {
+    "rpo_seconds": 176.98998518,
+    "detect_seconds": 30.068552638,
+    "release_seconds": 0.24146047,
+    "restore_seconds": 0.047453965,
+    "gate_seconds": 10.724193345,
+    "failover_seconds": 13.07444268,
+    "rto_seconds": 43.142995318000004
+  },
+  "continued": {
+    "sentinel": "sentinel-327479d58ffd093d",
+    "measurement_hex": "220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a",
+    "generation": 3,
+    "bundle_sha256": "324abff064e69bca299259da586ef17698210588f08ed58b7d369e16e4887838",
+    "key_id": "genome-a14c5706b444-g3-3af5981c1666",
+    "sealed_at": "2026-11-28T17:52:23.956417574Z",
+    "parent_generation": 2,
+    "parent_bundle_sha256": "d8706c0b74c97a8ead562bd1787409b4a2793574f953e60878f53311188f5d4a",
+    "sealed_after_restore_seconds": 442.838562158,
+    "recorded_at": "2026-11-28T17:52:32.468918432Z",
+    "audit_id": "xcc-evt-0000000000000015"
+  },
+  "custody": {
+    "index": 2,
+    "threshold": 2,
+    "custodians": 3,
+    "released": [
+      "genome-2f7e8340e292-g2-b709e3411b23"
+    ],
+    "share_used": true,
+    "sharing": "1b5c1de33c1864465f70526818e3b8d7667ffe7ab8a9d4ec7e3c01325bf3a295",
+    "releases": [
+      {
+        "index": 2,
+        "custodian": "custodian-2",
+        "decision_id": "xcc-dec-4b872c990d54fa951301b70df3022ecb",
+        "request_id": "xcc-req-42722ff1ac2387db5e097b7e2889c9ba",
+        "token_id": "xcc-dec-ff6db5f61af097b0e6d00717c1956cc5"
+      },
+      {
+        "index": 3,
+        "custodian": "custodian-3",
+        "decision_id": "xcc-dec-450fecdb41c8cff398985fdd6b7fea5e",
+        "request_id": "xcc-req-b66859435559c47b4f4f084b52d46f9f",
+        "token_id": "xcc-dec-dab5dca3c7b682e92bc694bd42cf27a3"
+      }
+    ]
+  },
+  "audit_chain_length": 21,
+  "audit_tip": "a6c360d57490a0992ee0aee1cdcac0ffcc537a9abfa8211b56db4ca894bfc1b6",
+  "operator_stop_serial": 1
+}
+{"time":"2026-11-28T17:52:34.323086981Z","level":"INFO","msg":"this custodian holds its share","policy_serial":1,"custodian":2,"generation":3,"key_id":"genome-a14c5706b444-g3-3af5981c1666"}
+{"time":"2026-11-28T17:52:34.363866167Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":2,"seq":8,"held":1,"faults":0,"next_key":"3a766a7770751682"}
+{"time":"2026-11-28T17:52:34.540715866Z","level":"INFO","msg":"this custodian destroyed a key whose shares a re-dealing replaced","policy_serial":1,"custodian":2,"escrow_key":"2784db61312c4051","generations":[2]}
+{"time":"2026-11-28T17:56:25.277703562Z","level":"INFO","msg":"a round in a re-dealing left something for the next","what":"ask custodian-4 for its parcel: failover: https://34.159.107.24:8444/v1/custody/parcel?redealing=bc25799bf3ba8a993679c3a0e1b37f970f0707ad02c86fbb3f00c65034f8556f answered HTTP 404: failover: this machine has no parcel of that re-dealing: it has taken no round in it"}
+{"time":"2026-11-28T17:56:26.388965111Z","level":"INFO","msg":"failover escrow key","escrow_key":"42ed6e73d059ad4d","storage":"destroyed"}
+{"time":"2026-11-28T17:56:26.521786877Z","level":"INFO","msg":"failover armed","policy_serial":2,"sentinel":"sentinel-327479d58ffd093d","primary_tee":"gcp-sev-snp 220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a","stopped_grace_seconds":60,"as":"custodian 2 of 3, any 2 of whom give a key: it holds one share of each","standby":"gcp-sev-snp https://34.141.166.61:8443","standby_sentinel":"none: the run ends with the restore","outbox":"/root/standby-copy"}
+{"time":"2026-11-28T17:56:26.57680461Z","level":"INFO","msg":"this policy inherits what re-dealings under a policy before made: their set is its own","redealings":["bc25799bf3ba8a993679c3a0e1b37f970f0707ad02c86fbb3f00c65034f8556f"]}
+{"time":"2026-11-28T17:56:26.963664203Z","level":"INFO","msg":"the custodian answers for its word","address":"[::]:8444","path":"/v1/custody/word"}
+{"time":"2026-11-28T17:56:26.991879711Z","level":"INFO","msg":"the sentinel's last word is taken up from this authority's record","watching":"the primary","seq":223,"at":"2026-11-28T17:56:17.944796306Z","status":"watching"}
+{"time":"2026-11-28T17:56:26.994695178Z","level":"INFO","msg":"failover watch","state":"watching"}
+{"time":"2026-11-28T17:56:27.341081581Z","level":"INFO","msg":"this custodian hears a custodian","policy_serial":2,"custodian":2,"of":1}
+{"time":"2026-11-28T17:56:27.341527252Z","level":"WARN","msg":"a custodian answers under another policy than this custodian's: they hear each other, and decide nothing together until they are under one","policy_serial":2,"custodian":2,"of":3,"its_policy":"policy serial 1 (68f13a2563ce)"}
+{"time":"2026-11-28T17:56:27.519557157Z","level":"INFO","msg":"no key is destroyed yet","policy_serial":2,"custodian":2,"reason":"the standby holds generation 3 whole: what opens it and the 1 before it is kept"}
+{"time":"2026-11-28T17:56:27.611188839Z","level":"INFO","msg":"this custodian destroyed a share it kept of a re-dealing","policy_serial":2,"custodian":2,"generation":1,"redealing":"bc25799bf3ba8a993679c3a0e1b37f970f0707ad02c86fbb3f00c65034f8556f"}
+{"time":"2026-11-28T17:56:27.711834362Z","level":"INFO","msg":"this custodian's word","policy_serial":2,"custodian":2,"seq":9,"held":1,"faults":0,"next_key":"3a766a7770751682"}
+{"time":"2026-11-28T17:56:27.830461472Z","level":"INFO","msg":"this custodian carried out a destruction on its record","policy_serial":1,"custodian":2,"redealing":"bc25799bf3ba8a993679c3a0e1b37f970f0707ad02c86fbb3f00c65034f8556f","key_id":"genome-fae91cb066b3-g1-95d7e60d869d"}
+{"time":"2026-11-28T17:56:27.850493426Z","level":"WARN","msg":"this custodian could not hold its share to the record: it holds it again at its next pass","policy_serial":1,"custodian":2,"generation":1,"reason":"share 2 of genome-fae91cb066b3-g1-95d7e60d869d is dealt to a key this custodian has destroyed: sharekeys: this custodian destroyed that key: key 2 (f5c07cd2df9d65ad), on 2026-11-28T17:47:20Z"}
+{"time":"2026-11-28T17:56:29.269688789Z","level":"INFO","msg":"a round in a re-dealing left something for the next","what":"ask custodian-3 for its parcel: failover: ask https://4.231.88.159:8444/v1/custody/parcel?redealing=bc25799bf3ba8a993679c3a0e1b37f970f0707ad02c86fbb3f00c65034f8556f: Get \"https://4.231.88.159:8444/v1/custody/parcel?redealing=bc25799bf3ba8a993679c3a0e1b37f970f0707ad02c86fbb3f00c65034f8556f\": dial tcp 4.231.88.159:8444: connect: connection refused"}
+{"time":"2026-11-28T17:56:29.299923795Z","level":"ERROR","msg":"the custodian could not tend its shares; it will try again","err":"failover: the copies of the chains the dealers of the re-dealing bc25799bf3ba keep: failover: ask https://4.231.88.159:8444/v1/custody/chains: Get \"https://4.231.88.159:8444/v1/custody/chains\": dial tcp 4.231.88.159:8444: connect: connection refused"}
+{"time":"2026-11-28T17:56:32.147787483Z","level":"INFO","msg":"a round in a re-dealing left something for the next","what":"ask custodian-3 for its parcel: failover: https://4.231.88.159:8444/v1/custody/parcel?redealing=bc25799bf3ba8a993679c3a0e1b37f970f0707ad02c86fbb3f00c65034f8556f answered HTTP 404: failover: this machine has no parcel of that re-dealing: it has taken no round in it"}
+{"time":"2026-11-28T17:56:37.637926831Z","level":"INFO","msg":"no key is destroyed yet","policy_serial":2,"custodian":2,"reason":"the standby holds generation 3 whole: what opens it and the 1 before it is kept"}
+{"time":"2026-11-28T17:56:47.699684741Z","level":"INFO","msg":"a custodian answers under this custodian's policy","policy_serial":2,"custodian":2,"of":3}
+{"time":"2026-11-28T18:00:48.107555039Z","level":"INFO","msg":"this custodian holds its share","policy_serial":2,"custodian":2,"generation":4,"key_id":"genome-227c22073667-g4-450b2cd26619"}
+{"time":"2026-11-28T18:00:48.141684168Z","level":"INFO","msg":"this custodian's word","policy_serial":2,"custodian":2,"seq":10,"held":2,"faults":0,"next_key":"33204928d9355c73"}
+{"time":"2026-11-28T18:00:55.167869658Z","level":"INFO","msg":"this custodian destroyed a key","policy_serial":2,"custodian":2,"escrow_key":"70071d742beb680d","generations":[]}
+{"time":"2026-11-28T18:00:55.18587195Z","level":"INFO","msg":"this custodian destroyed a share it kept of a re-dealing","policy_serial":2,"custodian":2,"generation":2,"redealing":"bc25799bf3ba8a993679c3a0e1b37f970f0707ad02c86fbb3f00c65034f8556f"}
+{"time":"2026-11-28T18:00:55.430495604Z","level":"INFO","msg":"this custodian carried out a destruction on its record","policy_serial":1,"custodian":2,"redealing":"bc25799bf3ba8a993679c3a0e1b37f970f0707ad02c86fbb3f00c65034f8556f","key_id":"genome-2f7e8340e292-g2-b709e3411b23"}
+{"time":"2026-11-28T18:00:55.438091162Z","level":"WARN","msg":"this custodian could not hold its share to the record: it holds it again at its next pass","policy_serial":1,"custodian":2,"generation":2,"reason":"share 2 of genome-2f7e8340e292-g2-b709e3411b23 is dealt to a key this custodian has destroyed: sharekeys: this custodian destroyed that key: key 3 (2784db61312c4051), on 2026-11-28T17:52:34Z"}

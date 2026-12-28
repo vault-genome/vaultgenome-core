@@ -1,0 +1,31 @@
+machine=vg-aq-standby-20261128t171901z zone=us-central1-c project=rats-probe
+2026-11-28T18:01:46Z status=RUNNING
+2026-11-28T18:01:49Z status=RUNNING
+2026-11-28T18:01:52Z status=RUNNING
+2026-11-28T18:01:55Z status=STOPPING
+2026-11-28T18:01:58Z status=STOPPING
+2026-11-28T18:02:01Z status=STOPPING
+2026-11-28T18:02:04Z status=TERMINATED
+Google's record of the machine before it is deleted:
+  confidentialInstanceConfig:
+    confidentialInstanceType: SEV_SNP
+  cpuPlatform: Unknown CPU Platform
+  creationTimestamp: '2026-11-28T09:24:04.679-08:00'
+  lastStartTimestamp: '2026-11-28T09:24:15.070-08:00'
+  lastStopTimestamp: '2026-11-28T10:02:02.279-08:00'
+  machineType: n2d-standard-8
+  name: vg-aq-standby-20261128t171901z
+  shieldedInstanceConfig:
+    enableIntegrityMonitoring: true
+    enableSecureBoot: false
+    enableVtpm: true
+  status: TERMINATED
+  zone: us-central1-c
+2026-11-28T18:02:04Z delete: the machine and its boot disk
+  Deleted [https://www.googleapis.com/compute/v1/projects/rats-probe/zones/us-central1-c/instances/vg-aq-standby-20261128t171901z].
+2026-11-28T18:02:11Z after delete: ERROR: (gcloud.compute.instances.describe) Could not fetch resource:  - The resource 'projects/rats-probe/zones/us-central1-c/instances/vg-aq-standby-20261128t171901z' was not found  
+machine=vg-aq-custodian-2-20261128t171901z cloud=aws region=us-east-2 instance=i-09c08b9b9c1c7a391
+2026-11-28T18:02:13Z state=stopped
+2026-11-28T18:02:13Z terminate: the instance and its volume
+  terminated
+2026-11-28T18:02:29Z after terminate: terminated

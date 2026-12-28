@@ -1,0 +1,11 @@
+total 0
+drwxr-xr-x 2 root root 0 Nov 28 19:54 .
+drwxr-xr-x 3 root root 0 Nov 28 19:54 ..
+crw------- 1 root root 10, 260 Nov 28 19:54 /dev/sev-guest
+[    4.703973] Memory Encryption Features active: AMD SEV SEV-ES SEV-SNP
+[    4.704847] SEV: Status: SEV SEV-ES SEV-SNP 
+[    4.909863] SEV: APIC: wakeup_secondary_cpu() replaced with wakeup_cpu_via_vmgexit()
+[    5.807926] SEV: Using SNP CPUID table, 57 entries present.
+[    5.807929] SEV: SNP running at VMPL0.
+[    6.219542] SEV: SNP guest platform devices initialized.
+[    6.521556] sev-guest sev-guest: Initialized SEV guest driver (using VMPCK0 communication key)

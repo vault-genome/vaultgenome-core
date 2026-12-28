@@ -2,7 +2,7 @@
 
 The authoritative maturity summary of this repository. Every statement
 below is backed by an evidence file and a reproduction command in
-[`VERIFIABLE-CLAIMS.md`](../VERIFIABLE-CLAIMS.md) (C1–C62); the open limits
+[`VERIFIABLE-CLAIMS.md`](../VERIFIABLE-CLAIMS.md) (C1–C63); the open limits
 are in [`KNOWN_ISSUES.md`](../KNOWN_ISSUES.md) and
 [what we do not claim](../VERIFIABLE-CLAIMS.md#what-we-do-not-claim); what
 is next is in [`ROADMAP.md`](../ROADMAP.md). Component-level design
@@ -14,13 +14,13 @@ a destination that bootstraps itself) is deferred to V2 per resolution
 R-11.
 **Doctrine invariants:** 11 of 11 CI-enforced (asserted as tests in
 `test/doctrine/`; [ADR 0004](adr/0004-doctrine-invariants-as-tests.md)).
-**CI gate:** `vault-gate` with 20 checks (fmt, vet, build, unit, race,
-the `fips140=only` assessment, integration, coverage, lint, terminology,
-govulncheck, osv-scanner, gitleaks, sbom, license-headers, the DCO
-sign-off, doctrine-tests, dep-allowlist, dep-depth, verify-reproducible),
-plus CodeQL, Semgrep, a benchmark comparison, the Python worker's tests and
-OpenSSF Scorecard.
-**Module path:** `github.com/vault-genome/vaultgenome-core`. **Go:** 1.27.4.
+**CI gate:** `vault-gate` with 22 checks (fmt, vet, build, unit, race, the
+`fips140=only` assessment, integration, coverage, lint, terminology,
+govulncheck, osv-scanner, gitleaks, sbom, license-headers, the DCO sign-off,
+the deploy templates, doctrine-tests, dep-allowlist, dep-depth,
+verify-reproducible, the console's applications), plus CodeQL, Semgrep, a
+benchmark comparison, the Python worker's tests and OpenSSF Scorecard.
+**Module path:** `github.com/vault-genome/vaultgenome-core`. **Go:** 1.27.5.
 **Hardware measured:** AMD SEV-SNP (GCP, Azure, AWS EC2), Intel TDX (GCP), an
 NVIDIA H100 in confidential-computing mode (Azure); NVIDIA L4 and T4 and
 Intel Xeon CPUs for the determinism measurements.
@@ -33,7 +33,11 @@ Intel Xeon CPUs for the determinism measurements.
   another server as buttons; the journal in plain words, every record verified
   there; people added by a single-use pass under a role the listener enforces
   ([ADR 0039](adr/0039-the-console-a-persons-hands-verified-on-their-computer.md),
-  [C60](../VERIFIABLE-CLAIMS.md#c60)).
+  [C60](../VERIFIABLE-CLAIMS.md#c60)). Of a fleet it shows one screen, put
+  together on that computer from what each custodian signs: the state in one
+  word, every server with its score, the move under way, and one button that
+  stops everything ([ADR 0046](adr/0046-a-persons-console-asks-the-fleets-custodians.md);
+  tested on simulated chips, and not on hardware yet).
 - **Training that goes on after the machine is lost** — a genome carries the
   state training stood in, and `vg-genome finetune --continue` goes on from a
   restored genome to where the recipe would be
@@ -59,6 +63,22 @@ Intel Xeon CPUs for the determinism measurements.
   from the sealed generation, token for token. A standby whose gate cannot
   be run starts nothing and keeps nothing. One hop: the next takes a new
   policy.
+- **The release authority is a set of custodians** — the key of each
+  generation is dealt in shares to three custodians, two of which give it
+  back to the standby the policy pins; a lost custodian is replaced by the
+  two that stay and a machine of the reserve, with no person, and the
+  operator's next policy carries the set on
+  ([ADR 0042](adr/0042-the-authority-is-a-set-of-custodians.md)); what the
+  sentinel's tripwires were armed with is on the record and named by the
+  policy ([ADR 0043](adr/0043-the-sentinels-arming-is-on-the-record.md)). On
+  hardware ([C63](../VERIFIABLE-CLAIMS.md#c63)), three custodians in three
+  clouds — Compute Engine, EC2, Azure: the primary and a custodian lost at
+  once, the key given back by the two that stay, EXACT, 41.8 s from the
+  sentinel's last word to the restore confirmed; the set made whole with no
+  person, the re-dealing standing for all three 173.5 s after the loss; and a
+  second loss in a row, the key given to the next standby by the machine that
+  came in and a custodian that stayed, gated EXACT. One custodian alone gives
+  nothing, and a machine no policy names is not heard.
 - **Byte-exact model continuity** — `acpctl genome seal / rewind / chain`:
   seal any model to a portable bundle whose key lives apart from it,
   restore it byte-exact on any server, and track versions with a validated
@@ -189,7 +209,9 @@ Intel Xeon CPUs for the determinism measurements.
   end to end ([ROADMAP.md](../ROADMAP.md)).
 - An EC2 instance on AMD SEV-SNP (`aws-sev-snp`, ADR 0038) is attested
   through the provider's VLEK, not a chip's VCEK: the report names no
-  machine, so the policy pins AWS's CSP_ID per region, not a host; the key
+  machine, so a policy can pin AWS's CSP_ID per region, not a host
+  (`acpctl provision` writes that pin from 0.16.0 on; the runs on the record
+  have it on the record alone); the key
   files are sealed with a key the firmware derives for the fleet, which
   opens on any EC2 SEV-SNP guest of the same launch measurement and guest
   policy; no vTPM is combined with it in this build, so the boot is not
@@ -197,14 +219,21 @@ Intel Xeon CPUs for the determinism measurements.
   (C58) and the button on the release (C59), with a stop and a start, not
   a reboot in place — in one region, on one instance type.
 - The console has run against EC2 SEV-SNP, in two regions, from the tree's
-  binaries (C60); it is built for six platforms and has been opened on macOS on
-  Apple silicon. The buttons do not turn it on yet ([KNOWN_ISSUES](../KNOWN_ISSUES.md) 20).
+  binaries (C60). It is built for six platforms, and on macOS, Windows, Debian
+  and Ubuntu it is an application with a window of its own, which is made,
+  installed, opened and watched on a machine of each system on every change
+  (`.github/workflows/apps.yml`). The buttons do not turn it on yet
+  ([KNOWN_ISSUES](../KNOWN_ISSUES.md) 20).
 - A standby goes on by itself for one hop (C62): the next hop takes a new
   policy and an operator's signature, and what it started does not come
   back after the standby reboots unless the operator's command sees to it.
   That the continued genome is the recipe to the bit is on the record for
   AMD Milan CPUs in two clouds, at 0.5B; another CPU family and a GPU have
   not been measured ([KNOWN_ISSUES](../KNOWN_ISSUES.md) 21).
+- Custodians survive losses one after another, while the policy's reserve
+  lasts, and two of three give a key back (C63): two lost at once leave one,
+  which gives none, and the next failover takes the operator's next policy
+  ([KNOWN_ISSUES](../KNOWN_ISSUES.md) 22).
 - The largest model measured is 32B, on one confidential GPU, on the pinned
   runtime; cross-device equivalence is measured at 0.5B and 7B; every
   failover number is at 0.5B.

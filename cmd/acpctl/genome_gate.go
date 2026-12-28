@@ -34,11 +34,12 @@ func genomeGateCmd(args []string, stdout, stderr io.Writer) int {
 		jsonOut     = fs.Bool("json", false, "Emit machine-readable JSON output")
 	)
 	fs.Usage = func() {
-		fmt.Fprintln(stderr, "usage: acpctl genome gate --genome DIR [--atol A] [--rtol R] [--max-outliers N] [--json] -- BACKEND [ARGS...]")
+		fmt.Fprintln(stderr, "usage: acpctl genome gate --genome DIR [--atol A] [--rtol R] [--max-outliers N] [--timeout D] [--json] -- BACKEND [ARGS...]")
 		fmt.Fprintln(stderr)
 		fmt.Fprintln(stderr, "Recompute every sealed fixture with BACKEND on this machine and gate it:")
 		fmt.Fprintln(stderr, "EXACT if every output is byte-identical to the reference, EQUIVALENT if every")
-		fmt.Fprintln(stderr, "output is within tolerance, FAIL otherwise (exit 5).")
+		fmt.Fprintln(stderr, "output is within tolerance, FAIL otherwise (exit 5). --timeout is how long the")
+		fmt.Fprintln(stderr, "backend has for all of them (30m by default).")
 	}
 	if err := fs.Parse(args); err != nil {
 		return 2

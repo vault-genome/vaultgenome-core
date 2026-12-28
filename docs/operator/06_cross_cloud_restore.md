@@ -212,17 +212,25 @@ Exposure rules are enforced at startup; a config that breaks one does not start:
   all be put in place, a required gate cannot be run, the receipt cannot be
   signed — leaves nothing of its key there, and a tree whose restore the
   daemon did not live to end is removed when the daemon starts (one that
-  cannot remove it does not start). Copy
+  cannot remove it, or list the directory, does not start). Copy
   bundles in under another name and rename them to `*.genome`, so a
   half-written bundle is never picked up. A key that arrives before its bundle
-  waits for it (`rescan_seconds`, default 5). Where nobody else can write into
+  waits for it (`rescan_seconds`, default 5). A bundle that the daemon cannot
+  read, or the directory, is named in its log with the reason, and looked at
+  again at the same pace: once that is put right it needs no restart. The
+  daemon looks when it starts, and once a minute while no key waits, so that
+  this is known before a failover. Where
+  nobody else can write into
   `bundle_dir` — inside a Nitro enclave, which has no disk of its own — the
   source posts the sealed bundle to `POST /v1/genome/bundles` over the same
-  authenticated API (ADR 0036): at most `max_bundle_bytes` (default 1 GiB; a
-  large bundle also needs `http.write_timeout_seconds` long enough), refused
-  unless its header is a v3 bundle's, stored as `<sha256>.genome` by a rename,
-  and refused if another bundle for the same key is already there; the same
-  bytes again are answered as already there. The bundle is ciphertext without
+  authenticated API (ADR 0036): at most `max_bundle_bytes` (default 1 GiB),
+  arriving within `http.write_timeout_seconds` (a large bundle needs it long
+  enough; one that has not come by then is answered `408` and not waited
+  for), refused unless its header is a v3 bundle's, stored as
+  `<sha256>.genome` by a rename, and refused if another bundle for the same
+  key is already there; the same bytes again are answered as already there.
+  A bundle's body is read before anything is ordered: an upload that comes
+  slowly holds no other. The bundle is ciphertext without
   its key, and the receipt names its digest, which the source checks.
 - `http.listen_vsock_port` (instead of `listen_address`) serves the API on an
   AF_VSOCK port — the only channel into a Nitro enclave, which has no network
@@ -361,6 +369,12 @@ config:
 `key_escrow_path` is needed only to release escrowed genome keys (`-key-escrow`);
 it names the sealed key `sagvd escrow-provision` wrote (see [Sealing a
 genome](#sealing-a-genome) above).
+A release host that is a custodian of a failover policy has one section
+more, `crosscloud.custody`: the directory of the keys its shares are dealt
+to and the address it answers the sentinel at
+([07, "Under a policy that names custodians"](07_failover.md#under-a-policy-that-names-custodians)).
+On record ([C63](../../VERIFIABLE-CLAIMS.md#c63)) three such hosts, on Compute
+Engine, EC2 and Azure, gave a genome key back twice, two of them each time.
 To release to a simulated destination in development, add
 `"insecure_simulated_destinations": true`; without it a simulated entry in the
 verifier registry is refused.
@@ -533,7 +547,10 @@ is refused.
 ## Confirming the restore
 
 The destination restores on its own. Its account is on its API (same TLS and
-token as the key release):
+token as the key release). It names no path of the destination's host: a
+bundle by its file name and digest, the restored tree by the key it was
+restored with, an error by the directory it is in; the paths are in the
+destination's log.
 
 ```bash
 curl --cert client.crt --key client.key --cacert ca.crt -H "Authorization: Bearer $TOKEN" \
@@ -615,12 +632,27 @@ Copy the signed `stop.json` to `list_path` on the release host. Every
   attestation_denied` and the list's serial and reason, and the refusal is in the
   audit log as `KEY_RELEASE_DENIED`;
 - a list that is missing, edited, or signed by another key stops every release;
-- a list older than the newest serial any recorded decision was made under is
-  refused (`rollback refused`) — lifting a stop takes a newer list;
+- a list older than the newest one that the run's audit log names is refused
+  (`rollback refused`), and so is another list of the same serial, of which the log
+  has the digest that `acpctl stop verify` prints (a log written before 0.16.0 has
+  the serial alone, until the next decision) — lifting a stop takes a newer list;
+- a list that another key signed under the same key ID is refused too: the log has
+  the key's SHA-256 (`this is not the key that signs the lists under "operator-1" by
+  this host's record`). A new key takes a new key ID ([below](#rotating-what-you-trust));
+- hosts that have one key ID go by one sequence of lists, and each takes a list
+  that was signed for another. A host that has to be stopped by itself gets a key
+  ID of its own. (A server with a console has one:
+  [10](10_console.md#when-something-is-wrong). A `crosscloud-restore` that is run
+  with that server's own configuration, `operator_stop` and
+  `crosscloud.operator_stop` naming one `kid` and one `list_path`, takes the lists
+  that its console signed.)
 - the report names the list in force as `operator_stop_serial`.
 
 Keep the operator seed off the release host: anyone holding it decides what the
-fleet may do.
+fleet may do. `public_key_path` says whose lists count until the audit log names
+one; from then on the log does, for the key ID in the configuration. Let nobody but
+the host's administrator write to the configuration, which names that ID and the
+log itself.
 
 ## Rotating what you trust
 
@@ -636,6 +668,15 @@ fleet may do.
 - **Authority key:** rotate the seed, run `sagvd identity`, re-pin
   `authority.pem` at every destination and restart `acp-bootstrap`; handshakes
   and tokens signed by the old key are then refused.
+- **The operator's key:** a new key takes a new key ID, for the audit log holds the
+  old one to the key it had. Put the new public key at `public_key_path`, give `kid`
+  a name that the host has not had, and put a list at `list_path` that is signed
+  under both and numbered above the last one. Until it is there nothing is
+  released. `sagvd failover` holds its policy to the same key: sign the next policy
+  under both as well. For a server with a console see
+  [10](10_console.md#handing-the-stop-on). Custodians keep the key they began with:
+  each has the policies before its own beside the model's copies, and reads them
+  under the key that is configured.
 - **Bearer token:** replace the file at the destination (restart
   `acp-bootstrap`) and the value at the source together; it is defence in depth
   on top of the signatures.

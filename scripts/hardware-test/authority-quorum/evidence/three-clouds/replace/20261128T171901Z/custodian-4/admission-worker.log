@@ -1,0 +1,7 @@
+{"time":"2026-11-28T17:23:19.666359234Z","level":"INFO","msg":"acp-compute starting","version":"0.0.0-dev","commit":"6717f57012e8","config_path":"/root/admission/acp-compute.json","vault_address":"127.0.0.1:52811","workload_descriptor":"acp-compute-v1"}
+{"time":"2026-11-28T17:23:19.698212712Z","level":"INFO","msg":"worker signing identity","kid":"acp-compute-worker-demo","pubkey_hex":"10619c2f4686ce4ef918ddd5304de84af4cc3fa6de725c46a8e6a76c706401fa"}
+{"time":"2026-11-28T17:23:19.698239582Z","level":"INFO","msg":"worker TEE identity","tee_provider":"gcp-sev-snp","measurement_hex":"f67900851e25a378f04b4d4b5f1ea4410c11deb74e97ddcc7e3363a33f6e1dbb7880d304005387bc98e9cbdceec4ea28","peer_provider":"gcp-sev-snp","peer_verifier":"builtin"}
+{"time":"2026-11-28T17:23:19.698245687Z","level":"INFO","msg":"genome door","command":["/bin/true"],"timeout_seconds":300}
+{"time":"2026-11-28T17:23:19.708842952Z","level":"INFO","msg":"health server listening","addr":"127.0.0.1:41175"}
+{"time":"2026-11-28T17:23:20.180750937Z","level":"INFO","msg":"return-path session opened","peer_measurement":"f67900851e25a378f04b4d4b5f1ea4410c11deb74e97ddcc7e3363a33f6e1dbb7880d304005387bc98e9cbdceec4ea28","peer_evidence_type":"application/vnd.veraison.tsm-report+json","peer_evidence_bytes":15089,"handshake_ms":469,"ready_at":"2026-11-28T17:23:20.180388335Z"}
+{"time":"2026-11-28T17:23:20.678520614Z","level":"INFO","msg":"acp-compute stopped"}

@@ -12,18 +12,33 @@ renumber with care.
 ## 1. The gate
 
 Every push and pull request to `main` runs `.github/workflows/vault-gate.yml`,
-a gate of 20 checks — the 18 numbered sub-checks its header lists and two
-lettered ones, 05b and 14a; a merge is allowed only when all of it is green:
-format, vet, build (the default and the FIPS build), unit tests, race
-detector, the FIPS 140-3 assessment under `fips140=only` (05b, ADR 0030),
-integration tests, coverage (§8), lint (golangci-lint), terminology (§4),
-govulncheck (§5), osv-scanner (§5), gitleaks (§10), SBOM (§6), license
-headers (§7), the Developer Certificate of Origin sign-off on every commit
-under review (14a; `scripts/dco_check.sh`, CONTRIBUTING.md), doctrine tests,
-dependency allowlist (§3.1), dependency depth (§3.2), and reproducible build
-(§9). `make vault-gate` runs 16 of them locally; integration tests, the SBOM
-and the reproducible build have their own targets (`make test-integration`,
-`make sbom`, `make verify-reproducible`), and osv-scanner runs only in CI.
+a gate of 22 checks — the 19 numbered sub-checks its header lists and three
+lettered ones, 05b, 14a and 14b; a merge is allowed only when all of it is
+green: format, vet, build (every binary, the FIPS build, and the tools the
+release ships for every platform it ships them on: `make build-cross`), unit
+tests, race detector, the FIPS 140-3 assessment under `fips140=only` (05b,
+ADR 0030), integration tests, coverage (§8), lint (golangci-lint),
+terminology (§4), govulncheck (§5), osv-scanner (§5), gitleaks (§10), SBOM
+(§6), license headers (§7), the Developer Certificate of Origin sign-off on
+every commit under review (14a; `scripts/dco_check.sh`, CONTRIBUTING.md), the
+deploy buttons' templates held to the guests they embed (14b;
+`make deploy-templates`), doctrine tests, dependency allowlist (§3.1),
+dependency depth (§3.2), reproducible build (§9), and the console's
+applications (ADR 0046, decision 7). `make vault-gate` runs 17 of them
+locally; integration tests, the SBOM and the reproducible build have their
+own targets (`make test-integration`, `make sbom`, `make verify-reproducible`),
+osv-scanner runs only in CI, and an application is made and tried on a
+machine of its system (`deploy/console`).
+
+The steps run in parallel jobs: one for everything that reads the tree and
+builds it, one for each way the tests run — unit, the race detector,
+`fips140=only`, integration, coverage —, since each of those runs the whole
+suite, and one for the application of each system
+(`.github/workflows/apps.yml`, which a release runs too): it makes the
+package, installs it as a person does, opens the application, watches it
+from outside, and takes it off. The job named `vault-gate`, the status check main requires, joins
+them: it runs whatever the others came to, and is green only when every one
+of them is, so a job that fails, or never runs, is no green gate.
 
 ## 2. Toolchain
 
@@ -65,6 +80,17 @@ Each allowlisted direct dependency carries a short justification at
 `docs/dependencies/<module>.md` — why it is needed, what it is trusted to do,
 and the sign-off of both founders on the pull request that introduced it.
 
+### 3.4 Base images
+
+Every Dockerfile names each of its bases by tag and by digest, and the user its
+image runs as. A digest does not move by itself, so Dependabot looks at every
+base once a week and asks for what the tag names then, within the version it
+has: Go's moves with the toolchain (§2), and the worker's Python stays the one
+its measurements were made on. The `images` workflow builds all five images and
+uses them before such a change is merged. `test/doctrine/images_test.go` holds
+the Dockerfiles, the folders that Dependabot looks into and that workflow to
+this.
+
 ## 4. Terminology
 
 The terminology gate (`scripts/terminology_check.sh`) enforces the frozen
@@ -78,16 +104,22 @@ Two scanners run on every gate:
 
 - **govulncheck** — call-graph aware. It fails only on advisories the code can
   actually reach, across both module dependencies and the standard library,
-  in the root module and in the one helper module with its own go.mod and
-  go.sum (the AWS Nitro kit's `vsock-attest`). A reachable stdlib advisory is
-  fixed by the toolchain bump of §2.
-- **osv-scanner** — presence-based over the same two dependency manifests. It fails on a
-  known-vulnerable dependency version regardless of reachability, the stricter,
-  defence-in-depth complement to govulncheck. One exception is allowed, and
-  only in the open: an advisory that no release of the dependency fixes, for
-  a package the module does not import (`go mod why`; govulncheck: required,
-  not called), may be ignored by id in `osv-scanner.toml` with the reason and
-  an expiry date — the expiry re-asks the question.
+  in the root module and in the two helper modules with a go.mod and go.sum of
+  their own (`tools/oracle` and the AWS Nitro kit's `vsock-attest`). A
+  reachable stdlib advisory is fixed by the toolchain bump of §2.
+- **osv-scanner** — presence-based over every list of packages in the tree,
+  each given to it by name: the three modules, the worker's Python runtime,
+  the tools the Python distribution is built with, and what the kits install
+  on their machines. A list that is not named fails
+  `test/doctrine/package_lists_test.go`. It fails on a known-vulnerable
+  version regardless of reachability, the stricter, defence-in-depth
+  complement to govulncheck. Two exceptions are allowed, and only in the open,
+  by id in the `osv-scanner.toml` beside the list, with the reason and a last
+  day, which re-asks the question: an advisory that no release of the
+  dependency fixes, for a package the module does not import (`go mod why`;
+  govulncheck: required, not called); and one of a part of a package that
+  nothing here starts, in a version that recorded measurements stand on, until
+  they are made anew on the raised one.
 
 A repository that ships defensive infrastructure does not ship a dependency or
 a toolchain with a known, fixed advisory it could have taken.

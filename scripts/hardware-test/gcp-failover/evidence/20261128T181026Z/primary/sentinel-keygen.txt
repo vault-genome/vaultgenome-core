@@ -1,0 +1,1 @@
+sentinel key sentinel-077e7c9262f6bc76 (ed25519): key file /root/sentinel.seed (stays on the primary), public key /root/sentinel.pem (pin it in the failover policy)

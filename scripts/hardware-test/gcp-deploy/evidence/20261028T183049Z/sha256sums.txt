@@ -8,7 +8,7 @@ ff19fcf45ade024c8713b341a8f035a9d5745906e1c42c11ee5a781965655014  ./after-reboot
 3d6c9ba25a8a66cec1bf9ffb3c50dc6d6405bd29ba4e31b47b4a871b76fae3b1  ./after-reboot/status-live.txt
 9d77c649951bfb7d652f2a8b62b77e94c1aa6d664f775a739c50dee7ee51333c  ./after-reboot/status.txt
 98096f7f044793cb9482a24924796c1cd6ea4679e003b86f36855a0985019eea  ./after-reboot/submit.txt
-9f32f0be536eb9790c648413ab4f7d0895d10e29b5155f37834bac80f65ad495  ./deploy.out
+9e67ffb1b8131a3fe9e4e434c585480b8355395258dbbedd3588a702ec9b0dcd  ./deploy.out
 ad4620c874fd094a405ba4c90f6b1d1f5d8e54a9dc3876a735ddddae361dfd0e  ./deploy/deployment.txt
 9a5b6271ad4c794321fcbcc184dd726b73d72e8018d2cf7a630c07a28406210e  ./deploy/guest/acp-compute-identity.json
 27f68ba52ecbc524e5db35ece217a4d0ae83e07c54dac15018d3f49551897ba1  ./deploy/guest/acp-compute-metrics.txt
@@ -55,7 +55,7 @@ eea1ba81818369755a156b15f9f1433153e57bcc6461ff258a613913ecab1756  ./deploy/guest
 5976cc621c7c7541a0d8c4e209eb9396ead9997bd2cf56f2311c3844a6352293  ./deploy/guest/timeline.txt
 f97877c95b6c2ac625d2462647254652df97638dae3c652dd418cb22c1bd372a  ./deploy/guest/tsm.txt
 563c2a3f5685df9b6be735d4f7699d40854a75373f057781281caae33f34733b  ./deploy/guest/versions.txt
-7d32fc36e224a34f1d0f6f720b516b550bbb09b7d3766c33ac8b7582a16bbd12  ./deploy/serial-console.txt
+f9bf56ff24caffa6da3d9c0d2bd3f91f74c971b586435e7251f13b2b5610717a  ./deploy/serial-console.txt
 002d37817fc7fe08a4bb9f54d3708c4d1017ddefb7c5b5f53bba8e12d4aecafe  ./deploy/verify/assets.sha256
 18440c30d62e31ad47a2cdd024daf5ebb7b893d3bb5bb869b350850fe4002879  ./deploy/verify/checksums.txt
 e06fbd59e5ff72cb28da406b367ee1585769aef0d5ebe45a359e8b3cc43743f1  ./deploy/verify/cosign.txt

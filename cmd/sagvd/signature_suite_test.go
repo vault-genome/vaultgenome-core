@@ -178,7 +178,7 @@ func TestLoadWorkerRegistry_SuitePerWorker(t *testing.T) {
 
 // The operator's stop list verifies under the operator key of any suite,
 // read from its PEM.
-func TestNewOperatorStopSource_UnderEverySuite(t *testing.T) {
+func TestOperatorStop_UnderEverySuite(t *testing.T) {
 	t.Parallel()
 	for _, suite := range crypto.Suites() {
 		suite := suite
@@ -194,11 +194,11 @@ func TestNewOperatorStopSource_UnderEverySuite(t *testing.T) {
 			require.NoError(t, err)
 			cfg := OperatorStopConfig{KeyID: "operator-test", PublicKeyPath: writeFile(t, dir, "operator.pem", pemBytes), ListPath: filepath.Join(dir, "stop.json")}
 			writeStopList(t, cfg.ListPath, key, revocation.List{Serial: 3})
-			src, serial, err := newOperatorStopSource(cfg, kms.DefaultSignaturePolicy())
+			stop, err := openOperatorStop(cfg, kms.DefaultSignaturePolicy(), revocation.Newest{}, nil)
 			require.NoError(t, err)
-			require.Equal(t, uint64(3), serial)
-			list, err := src()
+			list, err := stop.list()
 			require.NoError(t, err)
+			require.Equal(t, uint64(3), list.Serial)
 			require.Equal(t, crypto.RecordAlg(suite), list.Alg)
 		})
 	}

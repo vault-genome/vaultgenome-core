@@ -76,7 +76,9 @@ operator runbooks [07](../../../docs/operator/07_failover.md) and
 4. The operator signs a failover policy pinning the primary's sentinel key
    and chip, and the standby: kind `azure-cgpu`, its endpoint on the
    Internet, its launch measurement; an EQUIVALENT gate is required. The
-   authority's verifier registry pins the standby's vTPM boot as well.
+   authority's verifier registry pins the standby's vTPM boot as well, and
+   accepts its chip without the AMD bulletins whose fixes Azure's hosts do
+   not show yet (`deploy/azure/accept-without.txt`, ADR 0033).
    `sagvd failover` arms.
 5. The primary keeps training: generation 1. The sentinel seals it; the
    orchestrator replicates the bundle to the standby.

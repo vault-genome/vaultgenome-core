@@ -17,6 +17,13 @@
 // Envelopes of releases before ADR 0029 (schema v1: the ECIES of ADR 0009
 // to an X25519 key) still open, with the same X25519 key, now
 // hpke-x25519-v1; nothing writes v1 any more.
+//
+// When the authority is a set of custodians (ADR 0042) no one of them is
+// handed the key: SealShares splits it into shares, one for each
+// custodian, any threshold of which give it back and fewer of which say
+// nothing of it, and encapsulates each share to its custodian's escrow
+// key in the same way. What then stands beside the bundle is the shares
+// and the commitments each is checked against (SharesSchema).
 package escrow
 
 import (
@@ -90,6 +97,10 @@ func Open(env Envelope, key *PrivateKey) ([]byte, error) {
 	}
 	var dek []byte
 	var err error
+	// What the KEM is given of the key is a copy, cleared when it is done
+	// (finding A1-3).
+	raw := key.Bytes()
+	defer clear(raw)
 	switch env.Schema {
 	case SchemaV2:
 		// The envelope names the suite it was wrapped under — a v1 suite
@@ -99,7 +110,7 @@ func Open(env Envelope, key *PrivateKey) ([]byte, error) {
 		if !envSuite.SameFamily(key.Suite()) {
 			return nil, fmt.Errorf("escrow: %s is under KEM suite %q, this authority's escrow key is under %q", env.KeyID, env.Suite, key.Suite())
 		}
-		dek, err = envSuite.Unwrap(kms.PurposeEscrowDEK, env.Ciphertext, key.Bytes(), aadV2(env.KeyID))
+		dek, err = envSuite.Unwrap(kms.PurposeEscrowDEK, env.Ciphertext, raw, aadV2(env.KeyID))
 	case Schema:
 		if key.Suite() != LegacySuite {
 			return nil, fmt.Errorf("escrow: %s is a v1 envelope (X25519), this authority's escrow key is under %q", env.KeyID, key.Suite())
@@ -107,7 +118,7 @@ func Open(env Envelope, key *PrivateKey) ([]byte, error) {
 		if env.Suite != "" {
 			return nil, fmt.Errorf("escrow: a v1 envelope names no suite; %s names %q", env.KeyID, env.Suite)
 		}
-		dek, err = kms.X25519KeyUnwrapper{}.Unwrap(env.Ciphertext, key.Bytes(), aad(env.KeyID))
+		dek, err = kms.X25519KeyUnwrapper{}.Unwrap(env.Ciphertext, raw, aad(env.KeyID))
 	default:
 		return nil, fmt.Errorf("escrow: schema %q, want %q or %q", env.Schema, SchemaV2, Schema)
 	}

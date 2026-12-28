@@ -29,6 +29,9 @@ import (
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/shared/awssigv4"
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/idle"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/safejson"
 )
 
 // The service's limits (API Reference): a ciphertext blob and a
@@ -125,6 +128,7 @@ func New(cfg Config) (*Client, error) {
 		ForceAttemptHTTP2:      false,
 		TLSHandshakeTimeout:    timeout,
 		ResponseHeaderTimeout:  timeout,
+		IdleConnTimeout:        idle.Asker,
 		MaxResponseHeaderBytes: maxResponseBytes,
 		DisableCompression:     true,
 	}
@@ -230,7 +234,7 @@ func (c *Client) call(ctx context.Context, op string, in, out any) error {
 	if err := dec.Decode(out); err != nil {
 		return fmt.Errorf("awskms: %s: the answer does not parse: %w", op, err)
 	}
-	if dec.More() {
+	if !safejson.Ended(dec) {
 		return fmt.Errorf("awskms: %s: data after the answer", op)
 	}
 	return nil
@@ -254,10 +258,7 @@ func apiError(resp *http.Response, raw []byte) error {
 	if msg == "" {
 		msg = e.MessageU
 	}
-	if len(msg) > 512 {
-		msg = msg[:512] + "…"
-	}
-	return &APIError{StatusCode: resp.StatusCode, Type: t, Message: msg, RequestID: resp.Header.Get("X-Amzn-Requestid")}
+	return &APIError{StatusCode: resp.StatusCode, Type: t, Message: shared_errors.Brief(msg, 512), RequestID: resp.Header.Get("X-Amzn-Requestid")}
 }
 
 // ---- operations ------------------------------------------------------------

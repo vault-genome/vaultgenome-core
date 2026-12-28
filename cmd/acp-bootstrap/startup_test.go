@@ -17,6 +17,12 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/crosscloud"
+	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/restorer"
+	"github.com/vault-genome/vaultgenome-core/test/porttest"
 )
 
 // help names every command, every endpoint and where the schema lives.
@@ -36,13 +42,23 @@ func TestPrintUsage_NamesEveryCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{
-		"acp-bootstrap -config", "acp-bootstrap identity -config", "acp-bootstrap seal-keys -config", "acp-bootstrap version", "acp-bootstrap help",
-		"/v1/crosscloud/handshake", "/v1/crosscloud/token", "/v1/genome/restores", "/v1/genome/receipt", "cmd/acp-bootstrap/config.go",
-	} {
+	named := []string{"acp-bootstrap -config", "acp-bootstrap identity -config", "acp-bootstrap seal-keys -config", "acp-bootstrap version", "acp-bootstrap help", "cmd/acp-bootstrap/config.go"}
+	for _, routes := range []map[string]http.HandlerFunc{new(crosscloud.HTTPHandler).Routes(), new(restorer.Restorer).Routes("")} {
+		for path := range routes {
+			named = append(named, path)
+		}
+	}
+	for _, want := range named {
 		if !strings.Contains(string(out), want) {
 			t.Errorf("usage lacks %q", want)
 		}
+	}
+	reference, err := os.ReadFile("../../docs/reference/cli.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(reference), string(out)) {
+		t.Error("the reference is made of this text: make cli-reference")
 	}
 }
 
@@ -88,14 +104,7 @@ func waitFor(t *testing.T, what string, timeout time.Duration, cond func() bool)
 func TestRun_ServesAndStopsOnSIGTERM(t *testing.T) {
 	dst := newDestination(t)
 	cfg := dst.config()
-	probe, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	healthAddr := probe.Addr().String()
-	if err := probe.Close(); err != nil {
-		t.Fatal(err)
-	}
+	healthAddr := porttest.Addr(t)
 	cfg.Health.ListenAddress = healthAddr
 	cfg.Log = LogConfig{Level: "error", Format: "text"}
 	cfgPath := writeConfigFile(t, dst.dir, cfg)
@@ -259,4 +268,21 @@ func TestServe_ReportsAFailedAPIListener(t *testing.T) {
 		_ = c.Close()
 		return false
 	})
+}
+
+// A command asked for its help prints it, and has not failed.
+func TestMain_HelpOfACommandIsNoFailure(t *testing.T) {
+	args, stderr := os.Args, os.Stderr
+	defer func() { os.Args, os.Stderr = args, stderr }()
+	for _, command := range []string{"identity", "seal-keys"} {
+		said, err := os.Create(filepath.Join(t.TempDir(), command))
+		require.NoError(t, err)
+		os.Args, os.Stderr = []string{"acp-bootstrap", command, "-h"}, said
+		main()
+		require.NoError(t, said.Close())
+		text, err := os.ReadFile(said.Name())
+		require.NoError(t, err)
+		require.Contains(t, string(text), "  -config string", command)
+		require.NotContains(t, string(text), "help requested", command)
+	}
 }

@@ -40,6 +40,11 @@ What `vgconsole drill` does from here, each answer held to what it must be:
   second's list; the owner stops the old server and it refuses the model on its
   record.
 
+The live suite plays the same drill over two servers of one machine
+(`test/integration/console_drill_test.go`), all but its last step, which wants a
+chip that is not simulated. A fault of the drill's own shows there, before an
+instance is paid for.
+
 Then `sagvd` restarts on the first server and the same pass and the same chip still
 prove it (the listener's key opened from its sealed file), the daemons stop, and
 both audit logs are verified here by `acpctl` and by the independent auditor.

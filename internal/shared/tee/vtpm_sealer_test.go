@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 )
 
@@ -240,6 +241,38 @@ func TestVTPMSealerRefusesWhatItCannotOpen(t *testing.T) {
 	f.fail["tpm2_create"] = errors.New("boom")
 	_, err = s.Seal([]byte("x"), aad)
 	require.ErrorContains(t, err, "seal the key")
+}
+
+// Each try of the vTPM's tools has a directory of its own. What stands in its way
+// reads the same at every try, whoever says so: the system, or a tool.
+func TestVTPM_AFaultReadsTheSameAtEachTry(t *testing.T) {
+	newFakeVTPM(t)
+	sealer, err := NewVTPMSealer(VTPMSealerConfig{PCRs: "sha256:0"})
+	require.NoError(t, err)
+	sealed, err := sealer.Seal([]byte("a key"), nil)
+	require.NoError(t, err)
+	tool := func(name string) string { return name }
+	tries := map[string]func() error{
+		"vg-quote-* on Azure":  func() error { _, _, err := (&azureVTPM{tool: tool}).quote([32]byte{}); return err },
+		"vg-quote-* on Google": func() error { _, _, err := (&gceVTPM{tool: tool}).quoteOnce([32]byte{}); return err },
+		"vg-vtpm-seal-*":       func() error { _, err := sealer.Seal([]byte("a key"), nil); return err },
+		"vg-vtpm-unseal-*":     func() error { _, err := sealer.Unseal(sealed, nil); return err },
+	}
+	says := func(before, after string) {
+		t.Helper()
+		for name, try := range tries {
+			pattern, _, _ := strings.Cut(name, " ")
+			require.ErrorContains(t, try(), before+filepath.Join(os.TempDir(), pattern)+after, name)
+		}
+	}
+	runCommand = func(_ time.Duration, argv ...string) ([]byte, error) {
+		return nil, errors.New("ERROR: no room for" + strings.Join(argv, " "))
+	}
+	says("", "/")
+	file := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	t.Setenv("TMPDIR", file)
+	says("mkdir ", ": ")
 }
 
 func TestNewVTPMSealerValidatesTheSelection(t *testing.T) {

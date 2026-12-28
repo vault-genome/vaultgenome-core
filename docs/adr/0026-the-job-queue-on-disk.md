@@ -1,6 +1,6 @@
 # ADR 0026 — The job queue is on disk: a restart resumes what was accepted
 
-- **Status:** Accepted (2026-10-15)
+- **Status:** Accepted (2026-10-15); amended on 2026-12-26 (decision 6)
 - **Tags:** sagvd, queue, durability, restart, bbolt, audit
 - **Extends:** ADR 0014 (the Return Path audit log), ADR 0015 (the nine-stage flow)
 
@@ -64,6 +64,17 @@ been *accepted and not yet decided*.
    daemon says at start what that loses when gate jobs are enabled. The
    reference deployment, the compose deployment and the hardware kits set
    it.
+6. **So many jobs wait, and no more** (2026-12-26). `queue.max_waiting`
+   (default 1000) bounds the jobs that wait for a worker. A submission
+   takes its place among them first, before its genome is opened and
+   before the request is on the record. One that comes past the bound is
+   answered 429 (`queue_full`), nothing of it is kept, and it may be made
+   again; one refused for another reason gives its place back. A job
+   accepted before a restart is admitted again whatever the bound, and a
+   job put back for the next worker keeps its place. Until then nothing
+   bounded the queue, and whoever could submit could fill the authority's
+   memory, where each job that waits keeps its genome's references, and
+   its disk.
 
 ## Consequences
 

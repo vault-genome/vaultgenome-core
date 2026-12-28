@@ -18,10 +18,12 @@ infrastructure or signing keys are trusted parties.
 ## What ships with every release
 
 For each binary — the five for Linux x86-64 (`sagvd`, `acp-compute`,
-`acpctl`, `acp-bootstrap`, `acp-keygen`), their `-fips` variants, and
-`acpctl` and `acp-keygen` for `linux-arm64`, `darwin-amd64`,
-`darwin-arm64`, `windows-amd64` and `windows-arm64` (`<tool>-<os>-<arch>`,
-`.exe` on Windows):
+`acpctl`, `acp-bootstrap`, `acp-keygen`), their `-fips` variants, and the
+tools for the other platforms the Makefile names (`make -s
+cross-binaries`: `acpctl` and `acp-keygen` for `linux-arm64`,
+`darwin-amd64`, `darwin-arm64`, `windows-amd64` and `windows-arm64`, and
+from 0.15.0 `vgconsole` for those and `linux-amd64`;
+`<tool>-<os>-<arch>`, `.exe` on Windows):
 
 | Asset                         | Format       | Source           | Verification path |
 |-------------------------------|--------------|------------------|--------------------|
@@ -67,8 +69,20 @@ built twice from the hash-pinned tools of `python/requirements-build.lock`
 and compared, the sdist repacked like the worker package so that its bytes
 reproduce; signed, SBOMed and in the provenance like a binary) and the
 signed checksums list: 188 build assets and four images, 197 assets in all
-(97 before 0.12.0, 55 before 0.8.0). The daemons stay Linux x86-64: they
-attest with hardware the other platforms do not have.
+(97 before 0.12.0, 55 before 0.8.0). From 0.15.0 the console, `vgconsole`,
+is among those tools, for the same five platforms and Linux x86-64: 236
+build assets, 245 in all. The daemons stay Linux x86-64: they attest with
+hardware the other platforms do not have.
+
+From 0.16.0 the console comes as an application too: a disk image for
+macOS, an installer for Windows, a package for Debian and Ubuntu on each
+of two processors, each with its signature, certificate, bundle and SBOM
+and in the provenance: 268 build assets, 277 in all. Each is made on a
+machine of its system (`.github/workflows/apps.yml`). The `vgconsole`
+packed into it is byte for byte the one the release carries by itself:
+the release job holds each to the other, and fails where they differ.
+The application around it is not reproducible: a disk image and an
+installer carry the time they were made.
 
 PyPI serves those same two files: the `pypi` job publishes them, on a
 final tag, under the release workflow's own identity — trusted
@@ -116,7 +130,7 @@ This means a buyer's auditor can:
 
 ```bash
 git checkout v1.2.3
-docker run --rm -v "$PWD":/src -w /src golang:1.27.4 \
+docker run --rm -v "$PWD":/src -w /src golang:1.27.5 \
   make build
 sha256sum bin/sagvd
 ```
@@ -210,7 +224,7 @@ Every `vault-gate` CI run executes:
 | Check          | Tool                  | What it catches |
 |----------------|-----------------------|------------------|
 | `govulncheck`  | golang.org/x/vuln     | Known CVEs against actually-reachable code paths |
-| `osv-scanner`  | google/osv-scanner    | Known CVEs against go.mod — the root module's and the Nitro kit helper's (broader, less false-positive-suppressed) |
+| `osv-scanner`  | google/osv-scanner    | Known CVEs against every list of packages in the tree: the Go modules, the worker's Python runtime, the build's tools, what the kits install (broader, less false-positive-suppressed) |
 | `gitleaks`     | gitleaks/gitleaks-action | Hard-coded secrets in commits |
 | `golangci-lint`| golangci.com/lint/v6 | gosec, errcheck, ineffassign, … |
 | `dep-allowlist`| `scripts/check_dep_allowlist.sh` | Direct deps off the approved list |

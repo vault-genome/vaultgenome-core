@@ -1,0 +1,42 @@
+== 22:23:58 inputs (mode: restart)
+== 22:23:59 python runtime (CPU) and base model
+
+Running kernel seems to be up-to-date.
+
+Restarting services...
+ systemctl restart polkit.service
+
+Service restarts being deferred:
+ /etc/needrestart/restart.d/dbus.service
+ systemctl restart networkd-dispatcher.service
+
+No containers need to be restarted.
+
+No user sessions are running outdated binaries.
+
+No VM guests are running outdated hypervisor (qemu) binaries on this host.
+Fetching 10 files:   0%|          | 0/10 [00:00<?, ?it/s]Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Fetching 10 files:  10%|█         | 1/10 [00:00<00:01,  7.25it/s]Fetching 10 files:  30%|███       | 3/10 [00:00<00:00, 12.55it/s]Fetching 10 files: 100%|██████████| 10/10 [00:09<00:00,  1.08s/it]Fetching 10 files: 100%|██████████| 10/10 [00:09<00:00,  1.03it/s]
+== 22:25:15 configfs-tsm (the sentinel attests with this chip)
+== 22:25:15 this chip, held to the verifier of the release before anything is asked of it
+== 22:25:18 the sentinel's key and this chip's identity; the operator pins both
+== 22:25:18 arm the tripwire: what it was armed with goes on record under this chip's report, and the operator's policy names it (ADR 0043)
+== 22:25:18 seal the sentinel's seed to this chip (ADR 0023)
+== 22:25:18 generation 0: the state the sentinel will find
+== 22:29:19 wait for the operator's policy, its key, and what the custodians' answers are verified under
+== 22:29:20 wait until the three custodians answer for their words: the first generation's shares go to keys they name
+== 22:29:20 start the sentinel under the policy: it stands on the arming the policy names, and deals every key to the three custodians
+== 22:29:20 wait until the sentinel holds the word of each of the three custodians
+== 22:29:23 wait for generation 0 to be sealed, and for the three custodians to hold their shares of it
+== 22:29:50 wait to be told to go on to generation 1
+== 22:30:07 generation 1
+== 22:34:25 wait for generation 1 to be sealed, and for the three custodians to hold their shares of it
+== 22:34:43 wait to be told to go on to generation 2
+== 22:34:50 generation 2
+== 22:39:20 wait for generation 2 to be sealed, and for the three custodians to hold their shares of it
+== 22:39:44 generation 2 held to the whole recipe: replay runs every step from the base, on this chip
+== 22:41:58 the model answers a question from generation 2: the answer the standby must give from what it restores
+== 22:42:07 wait to be lost
+== 22:42:32 THE SENTINEL IS KILLED (SIGKILL: no heartbeat says it was stopped); while it is down the tripwire is touched and the model changed
+== 22:42:32 the sentinel is started again by the command its service runs: it holds the tripwire to what it was armed with
+== 22:42:33 the primary's part is over: its record leaves, and the machine stands until the run deletes it

@@ -79,7 +79,7 @@ func TestAzureSEVSNPVerifierAcceptsTheChipAndTheVTPM(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, m.Equal(f.measurement))
 	require.Equal(t, ProviderAzureSEVSNP, d.Provider)
-	entries, err := os.ReadDir(v.snp.cacheDir)
+	entries, err := os.ReadDir(v.snp.chips.cache.dir)
 	require.NoError(t, err)
 	require.Len(t, entries, 1, "the VCEK fetched for the chip is kept")
 }
@@ -150,7 +150,8 @@ func TestAzureSEVSNPVerifierRefusesWhatItShould(t *testing.T) {
 		require.ErrorContains(t, err, "DEBUG")
 	})
 	t.Run("a TCB below the floor", func(t *testing.T) {
-		floor := azureSEVSNPVerifier(t, f, func(c *AzureSEVSNPVerifierConfig) { c.MinReportedTCB = 0x561B000000000005 }) // one above the Genoa-at-the-floors fixture
+		at := SEVSNPPolicy{}.demandOn(sevChipOf(0x19, 0x11, 0x01)).floor // the fixture's Genoa stands at the floors, its boot loader at 4
+		floor := azureSEVSNPVerifier(t, f, func(c *AzureSEVSNPVerifierConfig) { c.MinReportedTCB = milanGenoaTCB(0x05, 0x00, at.SNP, at.Microcode) })
 		_, err := floor.Verify(f.sevsnpEvidence(t, nonce), nonce)
 		require.ErrorContains(t, err, "below minimum")
 	})

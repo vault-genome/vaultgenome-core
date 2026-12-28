@@ -1,0 +1,1 @@
+machine X: signing key 1ce7beb67e4ebb644d5a1e713b908e87cd76c6276db95e9140638930459ba97a, chip gcp-sev-snp, at [::]:8444

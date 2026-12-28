@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath"
 	rjm "github.com/vault-genome/vaultgenome-core/internal/contracts/reconstruction_job_manifest"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/validation_result"
@@ -41,7 +42,7 @@ func newTestGenomeJobs(t *testing.T, bundleDir, escrowKey string) *genomeJobs {
 		priv, err = escrow.ReadPrivate(escrowKey)
 		require.NoError(t, err)
 	}
-	g := newGenomeJobs(cfg, shared_time.NewSystemClock(), priv)
+	g := newGenomeJobs(cfg, shared_time.NewSystemClock(), priv, false)
 	require.NotNil(t, g)
 	return g
 }
@@ -217,7 +218,7 @@ func TestGenomeJobs_RefusesWhatItShould(t *testing.T) {
 	require.Equal(t, CodeGenomeTooLarge, shared_errors.CodeOf(err), "refused before the bundle is read")
 
 	// Not configured at all.
-	require.Nil(t, newGenomeJobs(DefaultConfig(), nil, nil))
+	require.Nil(t, newGenomeJobs(DefaultConfig(), nil, nil, false))
 }
 
 func candidate(genomeID string, out []byte) returnpath.CandidateOutput {
@@ -417,12 +418,12 @@ func TestUntarFiles_ReadsRegularFilesAndRefusesEscapes(t *testing.T) {
 
 func TestBundleFileName(t *testing.T) {
 	for _, ok := range []string{"gen-0.genome", "a.key", "x", "Model_7B.v2.genome.escrow", "a..b"} {
-		got, err := bundleFileName(ok)
+		got, err := bundleFileName("genome.bundle", ok)
 		require.NoError(t, err)
 		require.Equal(t, ok, got)
 	}
 	for _, bad := range []string{"", ".", "..", ".hidden", "a/b", "/abs", `a\b`, "../x", "a b", "a\nb", "ключ", strings.Repeat("a", 256)} {
-		_, err := bundleFileName(bad)
+		_, err := bundleFileName("genome.bundle", bad)
 		require.Error(t, err, bad)
 	}
 	require.Equal(t, "a b c", logSafe("a\nb\rc"))

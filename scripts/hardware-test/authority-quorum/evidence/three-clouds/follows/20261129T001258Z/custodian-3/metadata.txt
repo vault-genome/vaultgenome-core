@@ -1,0 +1,4 @@
+cloud=azure
+instance=vg-aq-custodian-3-20261129t001258z
+zone=westeurope
+machine=Standard_DC4as_v5

@@ -53,16 +53,26 @@ build: $(BINARIES:%=bin/%)
 .PHONY: build-fips
 build-fips: $(BINARIES:%=bin/%-fips)
 
+# A binary is built every time it is asked for. Its prerequisite is the
+# command's directory, and a directory's time moves only when a file is
+# added to it or taken from it: not when a source file is edited in place,
+# and never for a change under internal/. With that alone make leaves the
+# binary of an earlier tree in bin/ and says there is nothing to be done.
+# The Go tool keeps its own account of what changed and compiles nothing
+# twice, so asking it each time costs little.
+.PHONY: FORCE
+FORCE:
+
 # CGO_ENABLED=0: static binaries that run on any linux/amd64 without a
 # libc to match, and that anyone rebuilds byte for byte from any host with
 # the pinned Go (docs/operator/05_release_procedure.md §5). Nothing in the
 # tree imports "C"; the TEE drivers are reached through ioctls.
-bin/%: cmd/%
+bin/%: cmd/% FORCE
 	@mkdir -p bin
 	CGO_ENABLED=0 $(GO) build $(GOFLAGS_REPRO) -o $@ ./$<
 
 # The same, on the certified module (the shorter stem wins the pattern).
-bin/%-fips: cmd/%
+bin/%-fips: cmd/% FORCE
 	@mkdir -p bin
 	CGO_ENABLED=0 GOFIPS140=$(FIPS_MODULE) $(GO) build $(GOFLAGS_REPRO) -o $@ ./$<
 
@@ -85,7 +95,7 @@ build-cross: $(CROSS_BINARIES:%=bin/%)
 # One rule per tool and platform, so `make bin/acpctl-darwin-arm64` works
 # and the pattern rules above never see these stems.
 define cross_rule
-bin/$(call cross_name,$(1),$(2)): cmd/$(1)
+bin/$(call cross_name,$(1),$(2)): cmd/$(1) FORCE
 	@mkdir -p bin
 	CGO_ENABLED=0 GOOS=$(word 1,$(subst -, ,$(2))) GOARCH=$(word 2,$(subst -, ,$(2))) $$(GO) build $$(GOFLAGS_REPRO) -o $$@ ./$$<
 endef
@@ -133,9 +143,14 @@ clean-bin:
 fmt:
 	$(GO) fmt $(PKG)
 
+# fmt-check lists on stderr the files gofmt would change, and fails; a file
+# gofmt cannot read fails it too. The list is not teed to /dev/stderr: where
+# stderr is a file, Linux opens that file anew and cuts it
+# (make fmt-check 2>>log).
 .PHONY: fmt-check
 fmt-check:
-	@test -z "$$(gofmt -l . | tee /dev/stderr)" || { echo "gofmt: files are not formatted"; exit 1; }
+	@files="$$(gofmt -l .)" || { echo "gofmt: a file could not be read"; exit 1; }; \
+	test -z "$$files" || { printf '%s\n' "$$files" >&2; echo "gofmt: files are not formatted"; exit 1; }
 
 .PHONY: vet
 vet:
@@ -148,13 +163,25 @@ lint:
 
 # --- tests --------------------------------------------------------------------
 
+# A package of the unit tests runs under go test's own ten minutes when it
+# is given no other time, and the two largest take more: on a GitHub runner
+# (ubuntu-latest, four processors), beside the other packages, under the
+# race detector, internal/vault/redeal/replace took 1284 s and
+# internal/vault/failover 1246 s (20.12.2026, at bb9d0a14; 306 s and 390 s
+# without the detector). 45 min for a package: twice that, and under the
+# 90 min of the CI job that runs each of these targets (vault-gate.yml,
+# tests), so that a test that hangs ends with go test's stacks of every
+# goroutine, not with the job cut off; measure again when a package grows
+# past half of it.
+UNIT_TIMEOUT ?= 45m
+
 .PHONY: test
 test:
-	$(GO) test -count=1 $(PKG)
+	$(GO) test -count=1 -timeout=$(UNIT_TIMEOUT) $(PKG)
 
 .PHONY: test-race
 test-race:
-	$(GO) test -count=1 -race $(PKG)
+	$(GO) test -count=1 -timeout=$(UNIT_TIMEOUT) -race $(PKG)
 
 # The assessment of ADR 0030: the unit tests on the certified Go
 # Cryptographic Module (GOFIPS140=v1.0.0, CMVP #5247) with enforcement on
@@ -163,11 +190,28 @@ test-race:
 # only approved services.
 .PHONY: test-fips140-only
 test-fips140-only:
-	GOFIPS140=$(FIPS_MODULE) GODEBUG=fips140=only $(GO) test -count=1 $(PKG)
+	GOFIPS140=$(FIPS_MODULE) GODEBUG=fips140=only $(GO) test -count=1 -timeout=$(UNIT_TIMEOUT) $(PKG)
+
+# The package of the release binaries runs as long as what it waits for —
+# heartbeats, a custodian held lost after 20 s, decisions and their lives,
+# rounds of re-dealings, policy after policy, the moves of a ring —, not as
+# long as its CPU. With seventeen scenarios of a ring of built programs,
+# 1920 s on an Apple M4 Pro (25.12.2026); with the first six, on four fleet
+# servers, 1558 s (21.12.2026, at 80a86462); on the same machine before the
+# ring, 1227 to 1237 s (13 and 19.12.2026). With ten losses in a row (step
+# 12 of the plan's stage 1), 866 s on four cores of an AMD EPYC 9R14
+# (taskset and GOMAXPROCS=4: the size of a GitHub runner, ubuntu-latest),
+# 853 s on an Apple M-series machine and 847 to 856 s on eight cores
+# (23.11.2026, at 492d2443 to 2d3d1059). 70 min: more than twice the
+# package, under the 90 min of the CI job that runs it (vault-gate.yml,
+# tests) — with what checks out, sets up and builds before it —, so that a
+# test that hangs ends with go test's stacks of every goroutine, not with
+# the job cut off; measure again when the package grows past half of it.
+INTEGRATION_TIMEOUT ?= 70m
 
 .PHONY: test-integration
 test-integration:
-	$(GO) test -count=1 -tags=integration ./test/integration/...
+	$(GO) test -count=1 -timeout=$(INTEGRATION_TIMEOUT) -tags=integration ./test/integration/...
 
 .PHONY: test-doctrine
 test-doctrine:
@@ -177,7 +221,7 @@ test-doctrine:
 # when any test in the module executes it (policy: ci-security-policy.md §8).
 .PHONY: coverage
 coverage:
-	$(GO) test -count=1 -coverpkg=./... -coverprofile=coverage.out $(PKG)
+	$(GO) test -count=1 -timeout=$(UNIT_TIMEOUT) -coverpkg=./... -coverprofile=coverage.out $(PKG)
 
 # --- benchmarks ---------------------------------------------------------------
 
@@ -188,7 +232,7 @@ coverage:
 .PHONY: bench
 bench:
 	@mkdir -p dist
-	$(GO) test -bench=. -benchmem -run=^$$ -count=5 -benchtime=1s $(PKG) | tee dist/bench.out
+	set -o pipefail; $(GO) test -bench=. -benchmem -run=^$$ -count=5 -benchtime=1s $(PKG) | tee dist/bench.out
 
 # bench-quick runs benchmarks at lower count for local iteration.
 .PHONY: bench-quick
@@ -204,52 +248,27 @@ bench-compare:
 	@test -f "$(HEAD)" || { echo "HEAD=$(HEAD) does not exist"; exit 1; }
 	benchstat $(BASE) $(HEAD)
 
+# --- fuzzing -----------------------------------------------------------------
+
+# fuzz: every fuzz target of the tree, each for FUZZTIME (20s).
+.PHONY: fuzz
+fuzz:
+	@bash scripts/fuzz.sh
+
 # --- mutation testing ---------------------------------------------------------
 
-# Mutation testing exercises our test suite by automatically introducing
-# small bugs (mutations) into source code and checking whether tests
-# catch them. A mutation that survives means tests are weak in that
-# region — the fix is to add a test, not to suppress the mutation.
-#
-# Tool: github.com/avito-tech/go-mutesting (fork of zimmski's). Install:
-#   go install github.com/avito-tech/go-mutesting/cmd/go-mutesting@latest
-#
-# The Make targets below scope mutation testing to security-critical
-# packages because full-tree mutation is multi-hour. Run nightly via
-# .github/workflows/mutation.yml; manual on-demand via these targets.
-
-# Packages we mutation-test. Order matters only insofar as failures
-# in earlier packs are surfaced first.
-MUTATION_PACKAGES := \
-	./internal/shared/crypto/... \
-	./internal/audit/chain/... \
-	./internal/vault/keys/... \
-	./internal/recvvalidator/... \
-	./internal/shared/tee/...
-
+# mutation: the code of the packages in scripts/mutation_floors.txt changed in
+# one small place at a time, and their own tests asked whether they notice
+# (docs/testing/mutation_testing.md). Weekly in .github/workflows/mutation.yml.
 .PHONY: mutation
 mutation:
-	@command -v go-mutesting >/dev/null || { \
-	  echo "go-mutesting not installed: go install github.com/avito-tech/go-mutesting/cmd/go-mutesting@latest"; \
-	  exit 1; \
-	}
-	@mkdir -p dist
-	@for pkg in $(MUTATION_PACKAGES); do \
-	  echo "==> mutating $$pkg"; \
-	  go-mutesting $$pkg --debug=false --do-not-remove-tmp-folder=false 2>&1 | tee -a dist/mutation.out; \
-	  echo; \
-	done
+	@bash scripts/mutation.sh
 
-# mutation-quick: run on a single package for fast iteration.
-# Usage: make mutation-quick PKG=./internal/audit/chain/...
+# mutation-quick: the same of one package: make mutation-quick PKG=internal/audit/chain
 .PHONY: mutation-quick
 mutation-quick:
-	@command -v go-mutesting >/dev/null || { \
-	  echo "go-mutesting not installed: go install github.com/avito-tech/go-mutesting/cmd/go-mutesting@latest"; \
-	  exit 1; \
-	}
-	@test -n "$(PKG)" || { echo "PKG argument required, e.g. PKG=./internal/audit/chain/..."; exit 1; }
-	go-mutesting $(PKG)
+	@case "$(PKG)" in "" | ./...) echo "mutation-quick: name a package: PKG=internal/audit/chain" >&2; exit 1 ;; esac
+	@bash scripts/mutation.sh $(PKG)
 
 # --- security -----------------------------------------------------------------
 
@@ -258,6 +277,7 @@ vuln:
 	@command -v govulncheck >/dev/null || { echo "govulncheck not installed"; exit 1; }
 	govulncheck $(PKG)
 	cd scripts/hardware-test/aws-nitro/vsock-attest && GOOS=linux GOARCH=amd64 govulncheck ./...
+	cd tools/oracle && govulncheck ./...
 
 .PHONY: secrets
 secrets:
@@ -276,14 +296,23 @@ sbom:
 terminology:
 	bash scripts/terminology_check.sh
 
-# The formal models (ADR 0032): the models are what formal/gen.py writes, and ProVerif 2.05
-# gives the recorded verdicts. ProVerif 2.05 on PATH or in PROVERIF (built from
+# The records of the hardware kits name no account of the workstation a run
+# was made from, nor its address (scripts/check-records.sh; the doctrine tests
+# hold the tree to it: TestRecords_TheTreeNamesNoAccountOfAWorkstation).
+.PHONY: check-records
+check-records:
+	bash scripts/check-records.sh
+
+# The formal models (ADR 0032): the models are what formal/gen.py writes, the tables of
+# formal/README.md are the recorded run's, and ProVerif 2.05 gives the recorded verdicts.
+# ProVerif 2.05 on PATH or in PROVERIF (built from
 # https://proverif.inria.fr/proverif2.05.tar.gz with ./build -nointeract); not part of
 # vault-gate, so that the gate needs no ProVerif on a developer's machine.
 PROVERIF ?= proverif
 .PHONY: formal-check formal
 formal-check:
 	cd formal && python3 gen.py && git diff --exit-code -- '*.pv'
+	python3 formal/check_readme.py
 	python3 formal/check_results.py --proverif $(PROVERIF)
 
 formal:
@@ -296,6 +325,17 @@ formal:
 differential:
 	$(GO) test -tags differential ./internal/shared/tee/ -run TestDifferential -count=1 -v
 	$(GO) test -tags differential ./internal/audit/chain/ -run TestDifferential_Auditor -count=1 -v
+	$(GO) test -tags differential ./internal/genome/keyshare/ -run TestDifferential_SecondReader -count=1 -v
+
+# bulletins-fresh holds the days AMD's security bulletins and revocation
+# lists were read for this build (docs/compliance/sev-snp-tcb-floors.md) to
+# the last two weeks. A release is made on it (release.yml); it is no part of
+# vault-gate, for the days go by on every branch alike.
+.PHONY: bulletins-fresh
+bulletins-fresh:
+	@out="$$(VG_BULLETINS_FRESH=1 $(GO) test ./internal/shared/tee/ -run '^TestAMDsWordIsOfTheseDays$$' -count=1 -v 2>&1)"; rc=$$?; \
+	printf '%s\n' "$$out"; \
+	case "$$out" in *"--- PASS: TestAMDsWordIsOfTheseDays"*) exit $$rc;; *) exit 1;; esac
 
 .PHONY: cli-reference
 cli-reference:
@@ -304,6 +344,19 @@ cli-reference:
 .PHONY: license-headers
 license-headers:
 	bash scripts/license_header_check.sh
+
+# deploy-templates holds each button's template to the guest it embeds:
+# deploy/azure/azuredeploy.json and deploy/aws/template.json carry guest.sh,
+# and Deploy to Azure and Launch Stack run the template, not the guest.sh
+# beside it. Each make-template.sh --check writes the template again and
+# compares; a stale one is named with the command that writes it, and both
+# are checked before the target fails.
+.PHONY: deploy-templates
+deploy-templates:
+	@rc=0; \
+	bash deploy/azure/make-template.sh --check || rc=1; \
+	bash deploy/aws/make-template.sh --check || rc=1; \
+	exit $$rc
 
 # dco checks the commits under review (origin/main..HEAD by default) for the
 # Developer Certificate of Origin sign-off (CONTRIBUTING.md); CI passes the
@@ -350,14 +403,10 @@ regen-demo:
 
 # ---- Phase-1 Docker Compose demo --------------------------------------------
 #
-# The targets that turn a fresh clone into a running sagvd + acp-compute pair
-# and back again (demo-certs, demo-genome, demo-up, demo-submit, demo-test,
-# demo-logs, demo-down). Authoritative layout + design notes live in
-# deploy/compose/README.md; this section only wires the Makefile surface.
-#
-# Pathing: the Makefile sits at the repository root, the deploy tree at
-# deploy/compose. Every target runs its commands in DEMO_DIR, which is
-# $(CURDIR)/deploy/compose: run make from the root, or with -C <root>.
+# Five targets that turn a fresh clone into a running sagvd + acp-compute pair
+# and back again. Authoritative layout + design notes live in
+# deploy/compose/README.md; this section only wires the Makefile surface. The
+# images workflow goes through that page's steps.
 
 DEMO_DIR            := $(CURDIR)/deploy/compose
 DEMO_COMPOSE        := $(DEMO_DIR)/docker-compose.yml
@@ -368,8 +417,15 @@ DEMO_SAGVD_HEALTH   ?= http://127.0.0.1:9091
 DEMO_WORKER_HEALTH  ?= http://127.0.0.1:9092
 DEMO_READY_TIMEOUT  ?= 30
 
+# The containers run as whoever starts them (docker-compose.yml).
+export ACP_USER     ?= $(shell id -u):$(shell id -g)
+
+# The keys are made once: the pair that runs holds them, and acp-keygen writes
+# over none. This is the last file it writes. New ones: demo-certs-force.
 .PHONY: demo-certs
-demo-certs:
+demo-certs: $(DEMO_SECRETS_DIR)/acp-compute/tls/client.key
+
+$(DEMO_SECRETS_DIR)/acp-compute/tls/client.key:
 	@echo "==> generating demo secrets under $(DEMO_SECRETS_DIR)"
 	@$(GO) run ./cmd/acp-keygen -out $(DEMO_SECRETS_DIR)
 
@@ -418,9 +474,8 @@ demo-down:
 demo-submit:
 	@SAGVD_URL=$(DEMO_SAGVD_URL) bash $(DEMO_DIR)/scripts/submit_job.sh
 
-# demo-test is the automated version of demo-submit + health probe.
-# It's what CI could run once a Docker-enabled runner is available;
-# manual operators normally reach for `demo-submit` instead.
+# demo-test is demo-submit with a probe of both services before it, and says
+# only whether it passed.
 .PHONY: demo-test
 demo-test:
 	@echo "==> probing sagvd /readyz"
@@ -437,12 +492,14 @@ demo-logs:
 
 # --- aggregate gates ----------------------------------------------------------
 
-# vault-gate runs, locally, 16 of the 20 checks of vault-gate.yml; the other
-# four are test-integration, sbom and verify-reproducible (targets of their
-# own) and osv-scanner (CI only). build-fips is half of the workflow's
-# check 03, so a FIPS build that breaks fails here too.
+# vault-gate runs, locally, 17 of the 22 checks of vault-gate.yml; the other
+# five are test-integration, sbom and verify-reproducible (targets of their
+# own), osv-scanner (CI only) and the console's applications (made and tried
+# on a machine of their system, deploy/console). build-fips and build-cross
+# are parts of the workflow's check 03, so a FIPS build, or a tool for
+# another platform, that breaks fails here too.
 .PHONY: vault-gate
-vault-gate: fmt-check vet build build-fips test test-race test-fips140-only test-doctrine lint terminology license-headers dco vuln secrets coverage-thresholds dep-allowlist dep-depth
+vault-gate: fmt-check vet build build-fips build-cross test test-race test-fips140-only test-doctrine lint terminology license-headers dco deploy-templates vuln secrets coverage-thresholds dep-allowlist dep-depth
 	@echo "vault-gate: PASS"
 
 # --- housekeeping -------------------------------------------------------------

@@ -25,9 +25,7 @@ func genuineEvidenceDir(t *testing.T) string {
 	t.Helper()
 	matches, err := filepath.Glob("../../../scripts/hardware-test/gcp-sev-snp/keybind-evidence/*/report-vaultgenome.bin")
 	require.NoError(t, err)
-	if len(matches) == 0 {
-		t.Skip("genuine keybind-evidence not present; skipping real-hardware verification test")
-	}
+	require.NotEmpty(t, matches, "the genuine reports are in the repository")
 	return filepath.Dir(matches[0])
 }
 

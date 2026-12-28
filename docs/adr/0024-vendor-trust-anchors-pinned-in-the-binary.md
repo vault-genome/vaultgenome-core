@@ -1,6 +1,6 @@
 # ADR 0024 — Vendor trust anchors are pinned in the binary
 
-- **Status:** Accepted (2026-10-15)
+- **Status:** Accepted (2026-10-15), amended 2026-12-25 (below)
 - **Tags:** tee, attestation, amd, sev-snp, azure-cgpu, trust-anchors
 - **Extends:** ADR 0014 (real SEV-SNP attestation) and ADR 0019 (the Azure
   confidential GPU adapter), on what their verifiers take the AMD root to be.
@@ -60,3 +60,35 @@ root and the NVIDIA roots already embedded.
   accepted it.
 - Claim C7's "verified to AMD root" is now a property of the binary, not
   of the file an operator supplied.
+
+## Amendment of 2026-12-25 — several product lines, the chip's own certificate, and what AMD has revoked
+
+**One file, a chain of every line that is accepted.** A cloud gives a
+machine the host it has: the machines of one fleet, and one machine started
+again, stand on chips of more than one product line. `amd_cert_chain_path`
+holds one chain of each line whose chips the verifier accepts, in any order
+(`acpctl tee fetch-amd-chain --product milan,genoa` writes them), all for one
+kind of key, the VCEK or the VLEK (ADR 0038). Each is held to its own pinned
+root when the verifier is constructed. A chip is held to the chain of the line
+its report names, the line its TCB floors are chosen by (ADR 0033), and to no
+other; where the file has none of that line, the refusal names it.
+
+**The chip's certificate is held to the report.** That a certificate chains to
+AMD says that AMD issued it, not that it is this chip's. Before its key is
+trusted with a report's signature, a VCEK must carry the chip the report names
+and each component of the REPORTED_TCB it says (the extensions of AMD 57230,
+tables 10 and 11), and be in its validity at the verifier's clock, as a VLEK
+must (ADR 0038). A verifier keeps it, in memory and in `vcek_cache_dir`, once a
+report has verified under it, so a forged report leaves nothing there; one read
+back from the directory that does not hold is asked for anew.
+
+**What AMD has revoked is refused.** AMD lists the intermediates it has
+revoked (`/vcek/v1/<product>/crl`), signed by the line's ARK. The binary
+carries the entries as it carries the roots (`amdRevoked`), with the day they
+were read; `docs/compliance/sev-snp-tcb-floors.md` names them, and a test
+holds both to AMD's own lists. A chain through one of them is refused at start
+and at every verification.
+
+Not taken: AMD's list asked for at each verification. What a verifier trusts
+is the release's, and one with no route to AMD must refuse the same chains as
+one that has it. The lists are read anew with the bulletins.

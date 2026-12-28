@@ -25,6 +25,8 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/incident"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/intake"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // Every required dependency is named in the refusal, and intake options
@@ -47,6 +49,10 @@ func TestNewAuthority_NamesEachMissingDependency(t *testing.T) {
 		{"sealer", func(o *AuthorityOptions) { o.Sealer = nil }, shared_errors.CodeRequiredFieldMissing, "sealer is required"},
 		{"resolver", func(o *AuthorityOptions) { o.Resolver = nil }, shared_errors.CodeRequiredFieldMissing, "resolver is required"},
 		{"audit signer", func(o *AuthorityOptions) { o.AuditSigner = nil }, shared_errors.CodeRequiredFieldMissing, "audit signer is required"},
+		{"the hold of a stop list", func(o *AuthorityOptions) {
+			o.StopList = func() (revocation.List, error) { return revocation.List{Serial: 1}, nil }
+		}, shared_errors.CodeRequiredFieldMissing, "a stop list with its hold, or neither, is required"},
+		{"the list of a hold", func(o *AuthorityOptions) { o.StopHold = func() (done func()) { return func() {} } }, shared_errors.CodeRequiredFieldMissing, "a stop list with its hold, or neither, is required"},
 		{"intake capacity", func(o *AuthorityOptions) { o.Intake = intake.Options{Capacity: -1} }, shared_errors.CodeFieldValueInvalid, "vault/intake"},
 		{"intake window", func(o *AuthorityOptions) { o.Intake = intake.Options{Window: -time.Second} }, shared_errors.CodeFieldValueInvalid, "vault/intake"},
 	}
@@ -404,7 +410,7 @@ func TestFlow_SignerFailureStopsTheStage(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, d.Release)
 	require.NoError(t, d.VerifySignature(h.store))
-	last, _ := h.chain.EventAt(h.chain.Len() - 1)
+	last, _ := audittest.EventAt(t, h.chain, h.chain.Len()-1)
 	require.Equal(t, last.EventID, d.AuditEventID, "the decision cites the record that preceded its signature")
 	_, err = f.Seal()
 	require.NoError(t, err)
@@ -509,9 +515,9 @@ func TestFlow_ConditionalFailIsRefusedForReview(t *testing.T) {
 	final, err := f.Seal()
 	require.NoError(t, err)
 	require.Equal(t, StateIncidentTerminated, final)
-	got := kinds(h.chain)
+	got := kinds(t, h.chain)
 	require.Equal(t, []string{"RELEASE_DECIDED", "INCIDENT_DETECTED", "SESSION_INVALIDATED", "INCIDENT_TERMINATED"}, got[len(got)-4:])
-	det, _ := h.chain.EventAt(h.chain.Len() - 3)
+	det, _ := audittest.EventAt(t, h.chain, h.chain.Len()-3)
 	var p struct {
 		Code string `json:"code"`
 	}

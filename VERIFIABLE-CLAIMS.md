@@ -9,7 +9,7 @@ it, or it is not a claim.** Numbers below are copied from committed evidence,
 not from memory. Every path is a file in this repository.
 
 Reading order for an evaluator in a hurry: [C1](#c1), [C6](#c6), [C8](#c8),
-[C11](#c11), [C12](#c12), [C13](#c13), [C14](#c14), [C15](#c15), [C16](#c16), [C17](#c17), [C18](#c18), [C19](#c19), [C20](#c20), [C21](#c21), [C22](#c22), [C23](#c23), [C24](#c24), [C25](#c25), [C26](#c26), [C27](#c27), [C28](#c28), [C29](#c29), [C30](#c30), [C31](#c31), [C32](#c32), [C33](#c33), [C34](#c34), [C35](#c35), [C36](#c36), [C37](#c37), [C38](#c38), [C39](#c39), [C40](#c40), [C41](#c41), [C42](#c42), [C43](#c43), [C44](#c44), [C45](#c45), [C46](#c46), [C47](#c47), [C48](#c48), [C49](#c49), [C50](#c50), [C51](#c51), [C52](#c52), [C53](#c53), [C54](#c54), [C55](#c55), [C56](#c56), [C57](#c57), [C58](#c58), [C59](#c59), [C60](#c60), [C61](#c61), [C62](#c62), then [What we do not claim](#what-we-do-not-claim) —
+[C11](#c11), [C12](#c12), [C13](#c13), [C14](#c14), [C15](#c15), [C16](#c16), [C17](#c17), [C18](#c18), [C19](#c19), [C20](#c20), [C21](#c21), [C22](#c22), [C23](#c23), [C24](#c24), [C25](#c25), [C26](#c26), [C27](#c27), [C28](#c28), [C29](#c29), [C30](#c30), [C31](#c31), [C32](#c32), [C33](#c33), [C34](#c34), [C35](#c35), [C36](#c36), [C37](#c37), [C38](#c38), [C39](#c39), [C40](#c40), [C41](#c41), [C42](#c42), [C43](#c43), [C44](#c44), [C45](#c45), [C46](#c46), [C47](#c47), [C48](#c48), [C49](#c49), [C50](#c50), [C51](#c51), [C52](#c52), [C53](#c53), [C54](#c54), [C55](#c55), [C56](#c56), [C57](#c57), [C58](#c58), [C59](#c59), [C60](#c60), [C61](#c61), [C62](#c62), [C63](#c63), then [What we do not claim](#what-we-do-not-claim) —
 that last section is the one we would want to read first if we were evaluating someone else.
 
 ---
@@ -2151,20 +2151,22 @@ the published `.sig`/`.cert`.
 <a id="c10"></a>
 ### C10 — The stated CI gate is the CI gate
 
-**Claim.** `vault-gate` runs 20 checks on every PR — 18 numbered sub-checks:
-fmt, vet, build (the default and the FIPS build), unit, race, integration,
-coverage, lint, terminology, govulncheck, osv-scanner, gitleaks, sbom,
-license-headers, doctrine-tests, dep-allowlist, dep-depth,
-verify-reproducible; and two lettered ones: 05b, the unit tests under
-`fips140=only` (ADR 0030), and 14a, the DCO sign-off on every commit under
-review. Eleven of eleven doctrine invariants are asserted as tests, so a
-violating change fails CI rather than being caught in review.
+**Claim.** `vault-gate` runs 22 checks on every PR — 19 numbered sub-checks:
+fmt, vet, build (every binary, the FIPS build, and the tools for the other
+platforms), unit, race, integration, coverage, lint, terminology,
+govulncheck, osv-scanner, gitleaks, sbom, license-headers, doctrine-tests,
+dep-allowlist, dep-depth, verify-reproducible, applications; and three
+lettered ones: 05b, the unit tests under `fips140=only` (ADR 0030), 14a, the
+DCO sign-off on every commit under review, and 14b, the deploy buttons'
+templates held to the guests they embed. Eleven of eleven doctrine
+invariants are asserted as tests, so a violating change fails CI rather than
+being caught in review.
 
 **Evidence.** [`.github/workflows/vault-gate.yml`](.github/workflows/vault-gate.yml),
 [`test/doctrine/`](test/doctrine/), [`scripts/coverage_floors.txt`](scripts/coverage_floors.txt)
 (a ratchet — floors only rise).
 
-**Reproduce.** `make vault-gate` runs 16 of the 20 locally; the workflow badge
+**Reproduce.** `make vault-gate` runs 17 of the 22 locally; the workflow badge
 at the top of the README is live.
 
 ---
@@ -2751,11 +2753,76 @@ stop and the TCB floor one above the chip refused, `acpctl audit verify`
 at exit 0 reporting `signature_suite` `ecdsa-p384-sha384` over 12 events
 — C42 and C43 on the released commit.
 
+`v0.15.0` (2026-11-29, published 21:15:07Z; the release of the set of
+custodians and the console, rehearsed as `v0.15.0-rc2` after `v0.15.0-rc1`
+stopped at its upload, §4.1 of the release procedure). The release itself,
+70 minutes after:
+[`scripts/hardware-test/release-deploy/evidence/20261129T222448Z/`](scripts/hardware-test/release-deploy/evidence/20261129T222448Z/)
+— `verify/assets.sha256` 245 assets; `verify/checksums.txt` the signed
+list verified first, its 29 artifacts taken from it, then `sha256sum -c`
+over the download: 29 of 29; `verify/cosign.txt` fifty-nine "Verified
+OK"; `verify/cosign-bundle-nonet.txt` the same fifty-nine from their
+bundles with `--trusted-root` and no route; `verify/slsa.txt` the thirty
+artifacts' provenance verified; `verify/tag.txt` the tag's signature under
+the pinned key; `verify/rebuild.txt` the list's sixteen tools for the
+other platforms, the sixteen the tag's Makefile builds, and the twenty-six
+binaries, the package, the wheel and the sdist rebuilt from the tag
+(commit `ec709364`, go1.27.4, GNU tar, GNU gzip and Python 3.12.2 on
+Darwin arm64) with the same sha256 as the released files
+(`sagvd` `b18c58bd…`, `sagvd-fips` `722075e1…`, `acp-compute` `91a69111…`, `acp-compute-fips` `e1a1cb05…`, `acpctl` `5c7c818f…`, `acpctl-fips` `5d2d9ac7…`, `acp-bootstrap` `215a5b93…`, `acp-bootstrap-fips` `e48495c4…`, `acp-keygen` `7f57b978…`, `acp-keygen-fips` `204a547f…`; `acpctl` for `linux-arm64` `9d795a91…`, `darwin-amd64` `d2f73028…`, `darwin-arm64` `78b24cf2…`, `windows-amd64` `ec534543…`, `windows-arm64` `d40223cf…`; `acp-keygen` for the same five `65c99eb5…`, `7edd0f62…`, `85397076…`, `854ce11f…`, `caa1cf44…`; `vgconsole` for the same five `00a768fb…`, `c958e9ad…`, `ee3af6ff…`, `2c2a5010…`, `11d2d150…` and for `linux-amd64` `ff2b0e96…`; the package `857ebca8…`, the wheel `9ba423bb…`, the sdist `372d14d6…`);
+`results/versions.txt` the released binaries reporting `v0.15.0` at the
+tag's commit; both daemons read `2279d213…de9f3b` from the chip and
+sealed their key files to it; the thief with the sealed files and the
+unpinned worker refused; `results/job.json` gate level EXACT, 6 of 6,
+`max_abs_err` 0; `results/audit-verify.json` `ok: true`, 17 events;
+107.2 s on the guest. The four container images, 54 minutes after:
+[`scripts/hardware-test/release-deploy-images/evidence/20261129T220927Z/`](scripts/hardware-test/release-deploy-images/evidence/20261129T220927Z/)
+— `sagvd@sha256:18406234…`, `acp-compute@sha256:f33aa920…`,
+`sagvd-fips@sha256:07414944…`, `acp-compute-fips@sha256:d9aa7b50…`, all
+four publicly readable; each verified by digest on the runner
+(signature, SBOM attestation, SLSA provenance, the binary inside equal
+to its release asset: `b18c58bd…`, `91a69111…`, `722075e1…`,
+`e1a1cb05…`); each loaded image's `RootFS.Layers` equal to the signed
+config's `diff_ids` (13 layers for the `sagvd` images, 9 for the
+workers); both daemons from their images, the key files sealed, both
+rogues refused, gate level EXACT, the audit log verified (17 events);
+167.1 s. And the buttons on the release (§5.9 of the procedure), within
+the hour: `scripts/hardware-test/gcp-deploy/evidence/20261129T212401Z/`
+on SEV-SNP — 224 s from the command to `PROVEN`, the reset and the
+services back in 90 s, a second job EXACT, one chain of 32 events — and
+`scripts/hardware-test/gcp-deploy/evidence/20261129T212431Z/` on TDX —
+281 s to `PROVEN` with the settled-boot reboot, back in 62 s after the
+reset, a second job EXACT, 32 events ([C55](#c55), [C56](#c56) on the
+release); `scripts/hardware-test/aws-deploy/evidence/20261129T212531Z/` on
+an EC2 instance under the provider's VLEK — 289 s to `PROVEN`, stopped
+and started onto another host and back in 93 s with the fleet's sealed
+key files opened, a second job EXACT, 32 events ([C59](#c59)); and, 92
+minutes after, `scripts/hardware-test/azure-deploy/evidence/20261129T224736Z/`
+on an Azure Confidential VM — a Genoa host (SNP 0x1c, microcode 0x58),
+322 s to `PROVEN`, back in 75 s after `az vm restart`, a second job
+EXACT, 33 events ([C57](#c57) on the release), read by the reader of
+`deploy/azure/deploy.sh` that takes the guest's serial log as bytes: the
+two runs before it read nothing of the log — `az`'s `get-boot-log`
+stopped on a character the console split —, and the guest of the second
+was refused by the release's verifier on a host under AMD's floor. And
+the released commit under `fips` with `VG_FIPS=1` and
+`VG_SIGSUITE=ecdsa-p384-sha384`, on the certified module with enforcement
+on, by the key-release kit 110 minutes after:
+[`scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261129T230453Z/`](scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261129T230453Z/)
+— `versions.txt`: `sagvd v0.15.0 (commit ec7093649209) fips140=only
+module=v1.0.0 enforced=true`, the same for `acp-bootstrap`; `build.txt`
+every binary `GOFIPS140=v1.0.0-c2097c7c` at that commit; a key released
+across clouds under `hpke-p384-v2` (the recipient key's sha256
+`db60159a…`), the restore confirmed, the unlisted guest, the operator
+stop and the TCB floor one above the chip refused, `acpctl audit verify`
+reporting `signature_suite` `ecdsa-p384-sha384` over 12 events — C42 and
+C43 on the released commit.
+
 **Reproduce:**
 
 ```bash
-scripts/hardware-test/release-deploy/run.sh <gcp-project> v0.14.0          # ~15 min, one n2d-standard-4, deletes it
-scripts/hardware-test/release-deploy-images/run.sh <gcp-project> v0.14.0   # the images; ~15 min, one n2d-standard-4, deletes it
+scripts/hardware-test/release-deploy/run.sh <gcp-project> v0.15.0          # ~15 min, one n2d-standard-4, deletes it
+scripts/hardware-test/release-deploy-images/run.sh <gcp-project> v0.15.0   # the images; ~15 min, one n2d-standard-4, deletes it
 ```
 
 ---
@@ -3525,7 +3592,11 @@ no floor here. Two Milan hosts of one region on one day; the Azure Genoa
 of C44's record passes the same policy offline, in the tests; no Turin
 chip has been on record. The operator's floor one above the chip is the
 kit's way to show the refusal on the hardware at hand — a chip below the
-live floors was not available to refuse.
+live floors was not available to refuse. The record is of the floors as
+they were read on 2026-10-22. They were read again on 2026-12-25 and are
+higher (ADR 0033, amended): a host with the values of these two would be
+refused now, and Compute Engine's hosts on record since 2026-10-28 meet
+them.
 
 <a id="c47"></a>
 ### C47 — The SEV-SNP verifier's reading is equal to two implementations nobody here wrote, on every genuine report on record, and no single-byte mutant verifies on any side: Google's go-sev-guest and VirTEE's snpguest on 67 reports from 27 chips, reproduced in CI
@@ -3535,9 +3606,9 @@ live floors was not available to refuse.
 product's SEV-SNP parse, AMD-chain and signature checks and, on the same
 bytes, Google's `go-sev-guest` v0.15.0 (`tools/oracle`, a module of its
 own) and VirTEE's `snpguest` 0.10.0, on every genuine report on record
-(`test/corpus/sev-snp`: 78 reports on 2026-10-29 — 40 the kits kept, nine
-of them EC2 reports signed by a VLEK, 38 from the key-release receipts —
-28 distinct chips, Milan and Genoa, report versions 3 and 5, firmware from
+(`test/corpus/sev-snp`: 79 reports on 2026-11-29 — 40 the kits kept, nine
+of them EC2 reports signed by a VLEK, 39 from the key-release receipts —
+29 distinct chips, Milan and Genoa, report versions 3 and 5, firmware from
 SNP 0x17 to 0x1f, each with the key it verifies under and AMD's chain). Each report verifies under all three; nineteen fields are
 equal between the product and go-sev-guest (version, guest SVN, policy,
 PLATFORM_INFO, VMPL, signature algorithm, the current, reported, committed
@@ -4127,7 +4198,14 @@ one chain. And on `v0.14.0`, 29 minutes after it was published
 264 s to `PROVEN`, the same chip and TCB (Milan, snp 0x1f, microcode
 0xe1), provision 10.5 s, the gate EXACT 6 of 6 in 5.2 s, sixteen events,
 the services back after the pause; after the reset, ssh and the session
-in 87 s, the second job EXACT, 32 events on one chain.
+in 87 s, the second job EXACT, 32 events on one chain. And on `v0.15.0`,
+nine minutes after it was published
+([`evidence/20261129T212401Z/`](scripts/hardware-test/gcp-deploy/evidence/20261129T212401Z/)):
+224 s to `PROVEN`, the same chip and TCB (Milan, snp 0x1f, microcode
+0xe1, firmware 1.58.3), provision 0.3 s, the gate EXACT 6 of 6 in 5.2 s,
+107.5 s on the guest to the sealed verdict, sixteen events; after the
+reset the services back in 90 s, the second job EXACT, 32 events on one
+chain.
 
 ---
 
@@ -4211,7 +4289,13 @@ provision 8.1 s, `sagvd` ready 3 s after its start, the session open 1 s
 after the worker's, the gate EXACT 6 of 6 in 4.2 s, 30.3 s from its first
 command to the sealed verdict), the reset and the services back in 57 s
 with the vTPM opening the key files again, a second job EXACT, one chain
-of 32 events.
+of 32 events. And on `v0.15.0`, ten minutes after it was published
+([`evidence/20261129T212431Z/`](scripts/hardware-test/gcp-deploy/evidence/20261129T212431Z/)):
+281 s to `PROVEN` with the settled-boot reboot (on the settled boot:
+provision 7.9 s, `sagvd` ready 3 s after its start, the session open 1 s
+after the worker's, the gate EXACT 6 of 6 in 4.2 s, 29.8 s from its first
+command to the sealed verdict), the reset and the services back in 62 s,
+a second job EXACT, one chain of 32 events.
 
 <a id="c57"></a>
 ### C57 — The same button deploys the signed release on a real Azure Confidential VM (AMD SEV-SNP under the paravisor): the boot pinned and the key files sealed under the vTPM's PCRs without IMA's PCR 10, a gate job EXACT, the audit log verified, 293 s from the command to `PROVEN`; after `az vm restart` the services come back on their own, the vTPM opens the files again, a second job gates EXACT and one chain of 32 events verifies — and the host Azure chose first, its chip firmware under AMD's floor, was refused
@@ -4228,8 +4312,8 @@ list's hash in its tags. The first host Azure chose ran SNP firmware 0x17,
 under the 0x1B floor AMD-SB-3020 sets for Genoa: the released verifier
 refused it at the handshake (`TCB floor: reported TCB snp 0x17 below
 0x1b`, ADR 0033), the guest named the refusal on its console
-(`refused-host.out`), and the kit deployed again in a second resource
-group, as a person would. On that host (Genoa, SNP 0x1C, microcode 0x58,
+(`refused-host-record/20261028T215840Z/serial-console.txt`), and the kit
+deployed again in a second resource group, as a person would. On that host (Genoa, SNP 0x1C, microcode 0x58,
 firmware 1.58.2, above the floors) the guest fetched the five files from
 GitHub and held them to the list, installed the worker runtime from the
 hash-pinned locks (52.3 s) and `tpm2-tools`, and **rebooted once** before
@@ -4267,9 +4351,10 @@ on the VM and were deleted with its resource group.
 
 **Evidence.**
 [`scripts/hardware-test/azure-deploy/evidence/20261028T215840Z/`](scripts/hardware-test/azure-deploy/evidence/20261028T215840Z/)
-— `refused-host.out` and `refused-host-record/` (the first host: the
-verifier's refusal, `reported TCB snp 0x17 below 0x1b`), `deploy.out`,
-`deploy/verify/`, `deploy/guest/` (`steps.txt`: `settled_boot`,
+— `refused-host-record/` (the first host: the verifier's refusal,
+`reported TCB snp 0x17 below 0x1b`, in
+`20261028T215840Z/serial-console.txt`), `runner.log` (the kit's own log of
+both deployments), `deploy/verify/`, `deploy/guest/` (`steps.txt`: `settled_boot`,
 `provider=auto peer=azure-sev-snp`, `vault_sealer=tpm2
 worker_sealer=tpm2`, `gate_level=EXACT … n_exact=6`; `chip.txt`:
 `product=Genoa … snp=0x1c microcode=0x58 … floor_snp=0x1b`;
@@ -4318,7 +4403,17 @@ settled boot to the sealed verdict), both sides quoting and sealing under
 `sha256:0-9,11-14`, the boot `02be54f2…` pinned on both sides; after
 `az vm restart` the services back in 122 s with the key files opened
 again, a second job EXACT 6/6, one chain of 32 events; only PCR 10 moved
-across the restart.
+across the restart. And on `v0.15.0`, 92 minutes after it was published
+([`evidence/20261129T224736Z/`](scripts/hardware-test/azure-deploy/evidence/20261129T224736Z/)),
+on the third run: a Genoa host (SNP 0x1c, microcode 0x58, firmware
+1.58.2, above the floors) — `PROVEN` 322 s after the command (provision
+2.6 s, the gate EXACT 6 of 6 in 5.3 s); after `az vm restart` the services
+back in 75 s, a second job EXACT, one chain of 33 events (was 17). The two
+runs before it read nothing of the guest's serial log — `az`'s
+`get-boot-log` stopped on a character the console split, and
+`deploy/azure/deploy.sh` reads the log as bytes since —; the guest of the
+second was refused by the release's verifier on a host under AMD's floor,
+"REFUSED by the verifier, not by this deployment".
 
 ---
 
@@ -4346,8 +4441,10 @@ auto` kept on both sides and the peer resolved to `aws-sev-snp`; the
 ASVK and the ARK `69d063b4…40bcd` this build pins
 (`amd-milan-vlek-cert_chain.pem`); both identities the chip's launch
 measurement `1d8ee9ba…bf5b` with `aws_sev_snp.csp_id`
-`CN=cc-us-east-2.amazonaws.com`, each pinned by the other side and the
-CSP_ID written into both `tee.peer.csp_ids`; eight key files sealed with
+`CN=cc-us-east-2.amazonaws.com`, the measurement pinned by the other side
+and the provider on the record alone: neither configuration has
+`tee.peer.csp_ids` (`sagvd.json`, `acp-compute.json`), which this command
+writes from 0.16.0 on; eight key files sealed with
 the firmware's derived key — five of the authority's, three of the
 worker's — each header naming `tee: aws-sev-snp` and `sealer:
 sev-snp-derived-key` (`sealed-files.txt`). A tiny base model was built on
@@ -4418,7 +4515,7 @@ go test ./internal/shared/tee/ -run 'AWSSEVSNP|VLEK' -count=1    # the verifier'
 ([C37](#c37)); the two-host form is `acpctl provision` with `--role` as in
 [C39](#c39), the authority's CSP_ID carried in the worker's bundle. The
 family is `aws-sev-snp` (ADR 0038): the report is signed by the key AMD
-issues to the provider, so the policy pins the provider — `CN=cc-<region>.amazonaws.com`,
+issues to the provider, so a policy can pin the provider — `CN=cc-<region>.amazonaws.com`,
 one per region — and **not a machine**: CHIP_ID is zero on EC2 and
 `sev_snp.chip_ids` is refused for the family; REPORT_ID names the boot on
 the record. The key files are sealed with the firmware's derived key,
@@ -4444,7 +4541,7 @@ here, with every line of the hardware green, and is not on the record.
 ---
 
 <a id="c59"></a>
-### C59 — The same button on AWS: one EC2 instance with AMD SEV-SNP stood up from the signed release under the provider's VLEK, proven and left running — the release verified on the deployer's machine and on the guest, `acpctl provision` resolving the family from the host and pinning AWS's CSP_ID, the key files sealed with the fleet's derived key, a gate job EXACT, the audit log verified, 328 s from the command to `PROVEN`; then a stop and a start — a move to another host — after which the services come back on their own, the sealed key files open again, a second job gates EXACT and one chain of 32 events verifies, under a new REPORT_ID, the same VLEK and the same launch measurement, which is AWS's published UEFI measured locally
+### C59 — The same button on AWS: one EC2 instance with AMD SEV-SNP stood up from the signed release under the provider's VLEK, proven and left running — the release verified on the deployer's machine and on the guest, `acpctl provision` resolving the family from the host and recording AWS's CSP_ID, the key files sealed with the fleet's derived key, a gate job EXACT, the audit log verified, 328 s from the command to `PROVEN`; then a stop and a start — a move to another host — after which the services come back on their own, the sealed key files open again, a second job gates EXACT and one chain of 32 events verifies, under a new REPORT_ID, the same VLEK and the same launch measurement, which is AWS's published UEFI measured locally
 
 **Claim.** On 2026-10-29, nine minutes after `v0.14.0` was published,
 `scripts/hardware-test/aws-deploy/run.sh v0.14.0 us-east-2 m6a.xlarge
@@ -4479,7 +4576,8 @@ wrote the deployment in 0.51 s: both sides `auto` resolved to
 `aws-sev-snp` from the host, the VLEK chain from AMD KDS under the pinned
 ARK (`amd-milan-vlek-cert_chain.pem`), both identities the launch
 measurement `1d8ee9ba…bf5b` and `aws_sev_snp.csp_id`
-`CN=cc-us-east-2.amazonaws.com`, each pinned by the other side, eight key
+`CN=cc-us-east-2.amazonaws.com`, the measurement pinned by the other side and
+the provider recorded and, before 0.16.0, not pinned ([C58](#c58)), eight key
 files sealed with the firmware's derived key — five of the authority's,
 three of the worker's — each header `tee: aws-sev-snp`, `sealer:
 sev-snp-derived-key` (`provision.json`, `sealed-files.txt`). A first
@@ -4543,20 +4641,29 @@ from `guest.sh` by `make-template.sh`), `deploy.sh`, `destroy.sh`,
 [`scripts/hardware-test/aws-deploy/`](scripts/hardware-test/aws-deploy/README.md),
 whose README carries the rehearsal `v0.14.0-rc1` the same evening
 (`evidence/20261029T201000Z/`: `PROVEN` 290 s after the command, back
-after the move in 87 s, the same checks green).
+after the move in 87 s, the same checks green). And on `v0.15.0`, ten
+minutes after it was published
+([`evidence/20261129T212531Z/`](scripts/hardware-test/aws-deploy/evidence/20261129T212531Z/)):
+the published template equal to the committed one; `PROVEN` 289 s after
+the command, 153.7 s on the guest; Milan 0x1f/0xe1, firmware 1.58.3,
+REPORT_ID `f300b2bb…`, the VLEK `65d5b55b…` valid to 2027-10-01; the gate
+EXACT 6 of 6 in 7.5 s; stopped and started onto another host, the
+services back in 93 s with the fleet's sealed key files opened, a second
+job EXACT, one chain of 32 events, a new REPORT_ID `38ceef93…`.
 
 **Reproduce:**
 
 ```bash
-scripts/hardware-test/aws-deploy/run.sh v0.14.0 us-east-2 m6a.xlarge --published vaultgenome-deploy   # ~8 min, one m6a.xlarge, deleted at the end
-deploy/aws/deploy.sh --tag v0.14.0                                                                      # the button itself: the instance stays
+scripts/hardware-test/aws-deploy/run.sh v0.15.0 us-east-2 m6a.xlarge --published vaultgenome-deploy   # ~8 min, one m6a.xlarge, deleted at the end
+deploy/aws/deploy.sh --tag v0.15.0                                                                      # the button itself: the instance stays
 ```
 
 **Scope.** One host with both daemons on it, as the reference deployment
 ([C37](#c37)); the two-host form is the three commands of [C39](#c39).
 The family is `aws-sev-snp` ([C58](#c58), ADR 0038): the report is
-signed by the key AMD issues to the provider, so the policy pins the
-provider's CSP_ID and no machine; the launch measurement is AWS's
+signed by the key AMD issues to the provider, so a policy can pin the
+provider's CSP_ID and no machine (the button writes that pin from 0.16.0 on,
+and no run here has it); the launch measurement is AWS's
 published firmware; the key files are sealed with the firmware's derived
 key, which on EC2 is the fleet's — that is why they open again on the
 other host, and why they would open on any EC2 SEV-SNP guest of the same
@@ -4908,6 +5015,119 @@ directory>` holds a record to the checks again. Without hardware:
 `bash scripts/hardware-test/closed-turn/dry-run.sh`, and
 `go test -tags integration -run TestLiveFailover ./test/integration/`.
 
+<a id="c63"></a>
+### C63 — The release authority is a set of custodians: the primary and a custodian lost at once, the key given back by the two that stay; with no person the reserve comes in, and a second loss in a row is survived — three custodians in three clouds
+
+**Claim.** On 2026-11-28 `scripts/hardware-test/authority-quorum/run.sh <gcp-project> replace three-clouds`,
+from commit `6717f570` — the tree of main after #235 —, ran ADR 0042's acceptance on
+real machines and passed all its 125 checks:
+
+- **Three custodians in three clouds, each on its own chip.** Custodian 1 on Compute
+  Engine (`n2d-standard-2`, europe-west4-a, SEV-SNP with its vTPM), custodian 2 on EC2
+  (`m6a.large`, us-east-2, AMD SEV-SNP enabled), custodian 3 on Azure
+  (`Standard_DC4as_v5`, westeurope zone 1, a Confidential VM with its vTPM); the
+  reserve, machine 4, on Compute Engine in europe-west3-a. Each held its own chip to
+  the release's verifier before anything was asked of it, and was admitted — as
+  `gcp-sev-snp`, `aws-sev-snp`, `azure-sev-snp`. The operator's policy names the three
+  on three families of chip, a threshold of two, the primary's chip pinned, and the
+  anchors of each family, no other.
+- **Shares, never the key.** The primary (`n2d-standard-8`, europe-west4-a) sealed
+  generations 0, 1 and 2; each key was dealt 2 of 3, each share to a key its custodian
+  had named in a word signed under its chip's report — three generations, three keys a
+  custodian. No bundle travelled to a custodian; each holds records and shares.
+- **The primary and a custodian lost at once.** At 17:44:20Z the primary and custodian
+  1 were lost at the same moment — seen dead in Google's API, then deleted. Custodian 1
+  decided nothing and released nothing. Custodians 2 and 3 each decided by itself on
+  the silence of the heartbeat and released its share of generation 2: custodian 3 saw
+  the silence 30.0 s after the sentinel's last word, released 0.7 s later, and had the
+  restore confirmed 11.8 s after it saw it, 41.8 s in all. The standby, in us-central1-c,
+  assembled the key from the two releases, kept no share, and restored generation 2 —
+  file by file what the primary sealed — under the gate the policy requires, EXACT. Its
+  receipt (`vault-genome/restore-receipt/v2`, signed in its TEE) names the releases of
+  custodians 2 and 3. Asked the primary's question, the restored genome answers with the
+  primary's tokens.
+- **With no person, the set made whole.** By their own logs custodians 2 and 3 held
+  custodian 1 lost — 5 questions unanswered over 140 s, and 4 over 120 s; the policy
+  holds a custodian lost after 120 s. Machine 4 came into its place, and the shares of
+  generations 1 and 2 were dealt anew to the set with machine 4 in place 1, in two
+  phases, one new sharing for the three. From the loss to the holding 161.1 and 155.3
+  s; to the re-dealing standing for all three, 173.5 s; to all of it on every log, 491
+  s. The keys of the old shares were destroyed, each record naming the re-dealing in
+  force: the lost machine's share opens nothing with another. No key was assembled for
+  the replacement.
+- **The standby goes on.** Training on the standby was let go at 17:47:52Z, once
+  machine 4 had seen the restore of its own decision confirmed; its own sentinel sealed
+  generation 3 there, under the report of its chip, for the set in force — machines 2,
+  3 and 4 each hold a share of it. `replay` on the standby held generation 3 to the
+  whole recipe: exact; the model answers from step 320, after step 240 on the primary.
+- **A second loss in a row.** Under the operator's next policy — serial 2: B, which went
+  on, its primary; C its standby; the set in force its custodians — B sealed generation
+  4, and at 18:01:09Z B and custodian 2 were lost at once. Machines 4 and 3 each decided
+  by itself on B's silence and released its share of generation 4 to C; C restored it
+  as B sealed it, gated EXACT, its receipt naming the releases of places 1 and 3: the
+  machine that came in gave its share on par with one that stayed. Machine 4 saw the
+  silence 30.0 s after B's last word and released 0.1 s later; C's gate took 10.45 s;
+  what was lost was 33.0 s of training.
+- **The key, given back twice, by two each time.** Two primaries and two custodians
+  were lost in one run; the key was given each time by two custodians and assembled
+  nowhere but on the standby that restored.
+
+**One custodian alone gives nothing, and a machine no policy names is not heard.** At the
+same commit, the kit's runs that show what the program refuses:
+
+- `alone` (three clouds, 79 checks): custodian 2 away, custodian 3 decided alone on the
+  silence and released its share; its decision ran out its life (the policy's 300 s)
+  with no restore confirmed, and the standby, done with that share, held none, restored
+  nothing and had no receipt to give. Custodian 3 stayed a custodian; killed in the middle
+  of a failover and started again, it went on with the decision it found on its own log.
+  The key came when custodian 2 came back and gave the second share — EXACT, the receipt
+  naming custodians 2 and 3.
+- `replace-alone` (one cloud, 63 checks): with custodians 1 and 3 lost with the primary,
+  custodian 2 held both lost by its own log, and its program found neither decided lost —
+  held lost by this custodian and 0 of the others, and the threshold is 2. It opened no
+  re-dealing, the reserve was never asked in, and its one share, at the standby, was no
+  key: nothing was restored.
+- `replace-stranger` (one cloud, 112 checks): machine X stood where the reserve's path
+  led, on a chip of the family the policy pins for the reserve, holding the reserve's
+  key taken before it was sealed — and signing under a key the policy names for no
+  machine. Custodians 2 and 3 refused every answer it gave for the reserve and said why;
+  of the 312 parcels it asked for it was given nothing but what anybody may have. Once
+  the path led to machine 4, the re-dealing stood for it 26.3 s later.
+
+The kit runs what part two refuses in one cloud, the rehearsal's layout: what it shows is
+the program's refusal, and three clouds are `replace`'s to show.
+
+**What this does not show.** Losses one after another, not two at once: with two of
+three custodians lost together one is left, and one gives no key — losses in pairs, a
+cut network and a fleet filled up on the way are stage 5's. Between the two losses a
+person acted once: the operator signed the next policy, serial 2, naming B the primary
+and C its standby — one policy serial performs one failover (ADR 0012); the set was
+made whole with no person, the next standby was named by one. Three machines in three
+clouds stand for three places, not three organisations. In this record the machines are
+AMD Milan and, for custodian 3, Genoa; the model is the drill's, on the CPU. On Azure the cloud places
+the machine: a host whose chip firmware is under AMD's floor (a reported TCB of 0x17,
+the floor 0x1b) is refused by the release's verifier before anything is made, and the
+run is placed anew — 10 times in the runs at this commit, each refused record kept. If
+two custodians are lost one over the other while a replacement is half accepted, the
+set goes on by its old shares, a restore still works, and the operator's next policy
+makes it whole (ADR 0042, the reserve's rank: an accepted limit).
+
+**Evidence.** `scripts/hardware-test/authority-quorum/evidence/three-clouds/replace/20261128T171901Z`
+— `runner.log` (the 125 checks), the machines' records, the receipts, the custodians'
+audit logs, each verifying offline. At the same commit: the rehearsal in one cloud,
+`evidence/replace/20261129T023549Z` (111 checks); the refusals,
+`evidence/three-clouds/alone/20261128T194935Z` (79), `evidence/replace-alone/20261129T012108Z`
+(63), `evidence/replace-stranger/20261129T015539Z` (112); part one in three clouds
+(`evidence/three-clouds/`: the preflight 32, quorum 99, behind 76, quarantine 83,
+restart 78, rearmed 99, word 98, follows 125); the thief, N6,
+`scripts/hardware-test/gcp-failover/evidence/20261128T181026Z`. How to read them: the
+kit's README, and Drill X.
+
+**Reproduce.** `bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> replace three-clouds`
+— 51 minutes for this record, its cleanup included. It needs `aws` and `az` signed in
+beside `gcloud`, an EC2 region that offers SEV-SNP and DCasv5 quota on Azure; the
+machines and their cost are in the kit's README ("Cost").
+
 ## What we do not claim
 
 This section is load-bearing. We would rather lose a deal than win one on a
@@ -4960,8 +5180,9 @@ sentence we cannot defend.
    is Google's software, outside the TEE ([C53](#c53)).
    An EC2 instance under `aws-sev-snp` ([C58](#c58), ADR 0038) is attested
    through the provider's VLEK, not a chip's VCEK: the report names no
-   machine (CHIP_ID is zero), so the policy pins AWS's CSP_ID per region,
-   not a host; its key files are sealed with a key the firmware derives for
+   machine (CHIP_ID is zero), so a policy can pin AWS's CSP_ID per region,
+   not a host (`acpctl provision` writes that pin from 0.16.0 on, and neither
+   run below has it); its key files are sealed with a key the firmware derives for
    the fleet, which opens on any EC2 SEV-SNP guest of the same launch
    measurement and guest policy; no vTPM is combined with it in this build,
    so the boot is not pinned. Two runs on the record — the family from the
@@ -5011,6 +5232,13 @@ want the issue.
     libraries and the recipe's thread count; on another CPU family or a GPU it is the
     recipe within the difference of their kernels, which `replay` there reports and
     nothing bounds in advance. `KNOWN_ISSUES.md` 21 has the list.
+11. **We do not claim a release authority that survives any loss.** Two of three
+    custodians give a key back, and losses one after another are survived for as
+    long as the policy's reserve lasts, with no person ([C63](#c63)); two lost at
+    once leave one, and one gives no key. Between the two losses on the record the
+    operator signed the next policy once. Three custodians in three clouds are three
+    places, not three organisations, and all are AMD SEV-SNP. `KNOWN_ISSUES.md` 22
+    has the list.
 
 ## Evidence hygiene
 

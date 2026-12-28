@@ -4,11 +4,6 @@
 package main
 
 import (
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/x509"
-	"encoding/pem"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -17,24 +12,12 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
-	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
 
 func TestCrossCloudMaterials_CloseIsNilSafe(t *testing.T) {
 	var none *crossCloudMaterials
 	require.NoError(t, none.Close())
 	require.NoError(t, (&crossCloudMaterials{}).Close(), "nothing opened, nothing to close")
-}
-
-func TestLoadOperatorStop_ListMissing(t *testing.T) {
-	dir := t.TempDir()
-	cfg := OperatorStopConfig{KeyID: "operator-test", PublicKeyPath: writeFile(t, dir, "op.pub", generateEd25519PubRaw(t)), ListPath: filepath.Join(dir, "absent.json")}
-	_, err := loadOperatorStop(cfg, kms.DefaultSignaturePolicy())
-	require.ErrorContains(t, err, "list_path")
-	require.ErrorContains(t, err, "without a valid list nothing is released")
-	cfg.PublicKeyPath = filepath.Join(dir, "absent.pub")
-	_, err = loadOperatorStop(cfg, kms.DefaultSignaturePolicy())
-	require.ErrorContains(t, err, "public_key_path")
 }
 
 // Every input the cross-cloud materials need is checked before the first
@@ -113,32 +96,18 @@ func TestLoadVerifierSpecs_Refusals(t *testing.T) {
 	require.NotEmpty(t, specs[0].Spec.AzureCGPU.AMDRootPEM)
 }
 
-// An attestor key file is raw 32 bytes or a PEM SubjectPublicKeyInfo of an
-// Ed25519 key; a PEM that does not decode, or does not parse, is named.
-func TestLoadAttestorPubKey_PEMShapes(t *testing.T) {
-	dir := t.TempDir()
-	_, err := loadAttestorPubKey(writeFile(t, dir, "broken.pem", []byte("-----BEGIN PUBLIC KEY-----\nnot base64 and no end\n")))
-	require.ErrorContains(t, err, "invalid PEM")
-	notPKIX := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: []byte("not a SubjectPublicKeyInfo")})
-	_, err = loadAttestorPubKey(writeFile(t, dir, "notpkix.pem", notPKIX))
-	require.ErrorContains(t, err, "parse PKIX")
-	got, err := loadAttestorPubKey(writeFile(t, dir, "good.pem", generateEd25519PubPEM(t)))
-	require.NoError(t, err)
-	require.Len(t, got, 32)
-	ecKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	require.NoError(t, err)
-	der, err := x509.MarshalPKIXPublicKey(&ecKey.PublicKey)
-	require.NoError(t, err)
-	_, err = loadAttestorPubKey(writeFile(t, dir, "ec.pem", pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})))
-	require.ErrorContains(t, err, "want ed25519.PublicKey")
-}
-
 func TestLoadAllowListPolicy_ReadAndDecode(t *testing.T) {
 	dir := t.TempDir()
 	_, err := loadAllowListPolicy("v1", filepath.Join(dir, "absent.json"))
 	require.ErrorContains(t, err, "read policy_allow_list_path")
 	_, err = loadAllowListPolicy("v1", writeFile(t, dir, "broken.json", []byte("{")))
 	require.ErrorContains(t, err, "decode policy_allow_list_path")
+	// One list for a kind of TEE: of two, the last alone would be read.
+	a, b := strings.Repeat("aa", 48), strings.Repeat("bb", 48)
+	_, err = loadAllowListPolicy("v1", writeFile(t, dir, "twice.json", []byte(`{"version":"v1","allowed":{"gcp-tdx":["`+a+`"],"gcp-tdx":["`+b+`"]}}`)))
+	require.ErrorContains(t, err, `the name "gcp-tdx" is given twice in one object`)
+	_, err = loadAllowListPolicy("v1", writeFile(t, dir, "after.json", []byte(`{"version":"v1","allowed":{"gcp-tdx":["`+a+`"]}} {}`)))
+	require.ErrorContains(t, err, "there is more after the end of the document")
 }
 
 // The transport to a destination carries the operator's client

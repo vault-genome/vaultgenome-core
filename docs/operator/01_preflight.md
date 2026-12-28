@@ -22,16 +22,19 @@ in the tests; where an item belongs to it, the section says so.
 | All binaries built | `make build`, then `ls bin/` | `sagvd`, `acp-compute`, `acpctl`, `acp-bootstrap`, `acp-keygen`, `vgconsole`, `acp-demo` present |
 | SBOM generable | `make sbom` | Writes `dist/sbom.spdx.json` without error |
 
-`make vault-gate` runs 17 targets: `fmt-check`, `vet`, `build`, `build-fips`,
-`test`, `test-race`, `test-fips140-only`, `test-doctrine`, `lint`,
-`terminology`, `license-headers`, `dco`, `vuln` (govulncheck), `secrets`
-(gitleaks), `coverage-thresholds`, `dep-allowlist`, `dep-depth` — 16 of the
-20 checks the CI workflow `.github/workflows/vault-gate.yml` runs (`build` and
-`build-fips` are its check 03). The four the local target omits are
-integration tests, osv-scanner, SBOM and verify-reproducible. Three of them
-are the separate targets in the table; osv-scanner runs only in CI. `lint`,
-`vuln`, `secrets` and `sbom` need golangci-lint, govulncheck, gitleaks and
-syft installed.
+`make vault-gate` runs the targets the Makefile names for it: `fmt-check`,
+`vet`, `build`, `build-fips`, `build-cross`, `test`, `test-race`,
+`test-fips140-only`, `test-doctrine`, `lint`, `terminology`,
+`license-headers`, `dco`, `deploy-templates`, `vuln` (govulncheck),
+`secrets` (gitleaks), `coverage-thresholds`, `dep-allowlist`, `dep-depth` —
+17 of the 22 checks the CI workflow `.github/workflows/vault-gate.yml` runs
+(`docs/doctrine/ci-security-policy.md` §1; the three builds are its check
+03). The five the local target omits are integration tests, osv-scanner,
+SBOM, verify-reproducible and the console's applications. Three of them are
+the separate targets in the table; osv-scanner runs only in CI, and an
+application is made on a machine of its system
+(`deploy/console`). `lint`, `vuln`, `secrets` and `sbom` need
+golangci-lint, govulncheck, gitleaks and syft installed.
 
 Any failure here blocks — a Vault that cannot produce a clean gate cannot
 responsibly handle continuity authority.

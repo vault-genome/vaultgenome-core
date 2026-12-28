@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/validation/equivalence"
@@ -258,8 +259,7 @@ func TestRestorer_SaysSoWhenWhatAFailedRestoreLeftCannotBeRemoved(t *testing.T) 
 	f.r.work(context.Background())
 	rec := f.record(kid)
 	require.Equal(t, StateFailed, rec.State)
-	require.Contains(t, rec.Error, "could not run")
-	require.Contains(t, rec.Error, "what the failed restore left could not be removed")
+	require.Regexp(t, `could not run.*; restorer: what the failed restore left could not be removed: .*permission denied`, rec.Error)
 	require.NotContains(t, rec.Error, "\n")
 }
 

@@ -56,6 +56,7 @@ import (
 
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/safejson"
 )
 
 // Magic starts every v4 bundle; MagicV3 every v3 one. Each differs from
@@ -151,6 +152,17 @@ func NewKeyID(payloadSHA256 string, generation uint64, dek []byte) string {
 
 // IsKeyID reports whether kid has the form NewKeyID gives a genome DEK.
 func IsKeyID(kid string) bool { return keyIDRE.MatchString(kid) }
+
+// GenerationOf returns the generation a genome key's ID names; false for
+// what is not such an ID.
+func GenerationOf(kid string) (uint64, bool) {
+	m := keyIDRE.FindStringSubmatch(kid)
+	if m == nil {
+		return 0, false
+	}
+	g, err := strconv.ParseUint(m[2], 10, 64)
+	return g, err == nil
+}
 
 // CheckKey refuses a DEK that is not the one kid names. The key ID
 // carries the key's tag, so a wrong key file is caught before it opens,
@@ -284,7 +296,7 @@ func Seal(w io.Writer, h Header, payload io.Reader) (Header, []byte, error) {
 		h.SegmentBytes = DefaultSegmentBytes
 	}
 	if h.SealedAt.IsZero() {
-		h.SealedAt = time.Now().UTC()
+		h.SealedAt = time.Now().UTC() // nosemgrep: vg-direct-time-now -- a daemon gives its own clock's time
 	}
 	if err := h.validate(); err != nil {
 		return Header{}, nil, err
@@ -384,6 +396,9 @@ type Reader struct {
 func NewReader(r io.Reader) (*Reader, error) {
 	prefix := make([]byte, len(Magic)+4)
 	if _, err := io.ReadFull(r, prefix); err != nil {
+		if !ended(err) {
+			return nil, fmt.Errorf("bundle: %w", err)
+		}
 		if Is(prefix) {
 			return nil, errors.New("bundle: truncated before the header")
 		}
@@ -411,7 +426,7 @@ func NewReader(r io.Reader) (*Reader, error) {
 	if err := dec.Decode(&h); err != nil {
 		return nil, fmt.Errorf("bundle: header: %w", err)
 	}
-	if dec.More() {
+	if !safejson.Ended(dec) {
 		return nil, errors.New("bundle: header: trailing data")
 	}
 	if err := h.validateFormat(format); err != nil {
@@ -421,10 +436,20 @@ func NewReader(r io.Reader) (*Reader, error) {
 	if version == 3 {
 		rd.prefix = make([]byte, noncePrefixSize)
 		if _, err := io.ReadFull(r, rd.prefix); err != nil {
+			if !ended(err) {
+				return nil, fmt.Errorf("bundle: %w", err)
+			}
 			return nil, errors.New("bundle: truncated payload")
 		}
 	}
 	return rd, nil
+}
+
+// ended says that a reading came to the end of a file that is shorter than
+// it has to be, and did not fail: of what cannot be read nobody knows what it
+// is.
+func ended(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF)
 }
 
 // Opener opens AES-256-GCM ciphertext under a key it holds by ID.
@@ -511,14 +536,25 @@ func (p *payloadReader) Read(out []byte) (int, error) {
 	return n, nil
 }
 
+// short is why the next segment did not come whole: the file ends in it, or
+// could not be read.
+func (p *payloadReader) short(err error) error {
+	if !ended(err) {
+		return fmt.Errorf("bundle: segment %d of %d: %w", p.next+1, p.count, err)
+	}
+	return fmt.Errorf("bundle: truncated in segment %d of %d", p.next+1, p.count)
+}
+
 // advance opens the next segment into p.plain, or — after the last —
 // returns io.EOF if everything checks out.
 func (p *payloadReader) advance() error {
 	h := p.b.Header
 	if p.next == p.count {
 		var probe [1]byte
-		if k, _ := io.ReadFull(p.b.r, probe[:]); k > 0 {
+		if k, err := io.ReadFull(p.b.r, probe[:]); k > 0 {
 			return errors.New("bundle: data after the last segment")
+		} else if !ended(err) {
+			return fmt.Errorf("bundle: after the last segment: %w", err)
 		}
 		if p.total != h.PayloadBytes || "sha256:"+hex.EncodeToString(p.digest.Sum(nil)) != h.PayloadSHA256 {
 			return errors.New("bundle: opened payload is not the payload the header describes")
@@ -531,13 +567,13 @@ func (p *payloadReader) advance() error {
 	if p.b.version == 3 {
 		ct = p.sealed[:size+crypto.GCMTagSize]
 		if _, err := io.ReadFull(p.b.r, ct); err != nil {
-			return fmt.Errorf("bundle: truncated in segment %d of %d", p.next+1, p.count)
+			return p.short(err)
 		}
 		nonce, aad = segmentNonce(p.b.prefix, p.next, last), p.aad
 	} else {
 		buf := p.sealed[:size+sealedSegmentOverhead]
 		if _, err := io.ReadFull(p.b.r, buf); err != nil {
-			return fmt.Errorf("bundle: truncated in segment %d of %d", p.next+1, p.count)
+			return p.short(err)
 		}
 		nonce, ct, aad = buf[:crypto.GCMNonceSize], buf[crypto.GCMNonceSize:], segmentAADV4(p.aad, p.next, last)
 	}

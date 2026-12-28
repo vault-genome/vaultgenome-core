@@ -1,0 +1,41 @@
+== 22:56:06 inputs (mode: rearmed)
+== 22:56:07 python runtime (CPU) and base model
+== 22:57:28 configfs-tsm (the sentinel attests with this chip)
+== 22:57:28 this chip, held to the verifier of the release before anything is asked of it
+admitted: the verifier of the release took this chip's report, as gcp-sev-snp — application/vnd.veraison.tsm-report+json, measurement 220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a, handshake 503 ms
+== 22:57:31 the sentinel's key and this chip's identity; the operator pins both
+primary measurement=220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a sentinel=sentinel-58f1ceba1bf053f4
+== 22:57:31 arm the tripwire: what it was armed with goes on record under this chip's report, and the operator's policy names it (ADR 0043)
+armed: arming=a2db791b7e2db6a53508085901f710aea26b5d2f37fae057629bc28efb898e35 wires=['/root/canary']
+== 22:57:31 seal the sentinel's seed to this chip (ADR 0023)
+sentinel seal-key exit=0 tee=gcp-sev-snp sealed=True
+== 22:57:31 generation 0: the state the sentinel will find
+== 23:01:35 wait for the operator's policy, its key, and what the custodians' answers are verified under
+== 23:01:36 wait until the three custodians answer for their words: the first generation's shares go to keys they name
+== 23:01:36 start the sentinel under the policy: it stands on the arming the policy names, and deals every key to the three custodians
+== 23:01:36 wait until the sentinel holds the word of each of the three custodians
+the sentinel holds the word of each custodian: [(1, 1), (2, 1), (3, 1)]
+== 23:01:39 wait for generation 0 to be sealed, and for the three custodians to hold their shares of it
+generation 0: sealed, key genome-a4f3d1d13dce-g0-152f4cf59fd6, dealt 2 of 3 to ['4c9e035ae60567f0', '247a15ff129284ee', '82010de14f57895f']; every custodian holds its share
+== 23:02:10 wait to be told to go on to generation 1
+== 23:02:19 generation 1
+== 23:06:45 wait for generation 1 to be sealed, and for the three custodians to hold their shares of it
+generation 1: sealed, key genome-acac52461f96-g1-ea6e1ae1b4e2, dealt 2 of 3 to ['c104d2d95f966424', '1e4609e934f3df53', '4c86f976895e9dea']; every custodian holds its share
+== 23:07:06 wait to be told to go on to generation 2
+== 23:07:12 generation 2
+== 23:11:48 wait for generation 2 to be sealed, and for the three custodians to hold their shares of it
+generation 2: sealed, key genome-56993c56c6d9-g2-58d020f17c03, dealt 2 of 3 to ['6186c46d78da89e4', '350aaab5ea6760d3', '13efcd6df7be0def']; every custodian holds its share
+== 23:12:09 generation 2 held to the whole recipe: replay runs every step from the base, on this chip
+generation 2: replay exact=True losses_equal=True
+== 23:14:31 the model answers a question from generation 2: the answer the standby must give from what it restores
+answer from generation 2: step=240 adapter=sha256:0041a292bac3ed92eda9a6a6ff600d7ab52ee9c3537eda5f696961c1e98b44bd text=' The drill site is called Harbor Lantern.'
+== 23:14:41 wait to be lost
+custodian 1 is gone: its record is in at 23:15:09Z
+sentinel running before it was stopped: yes
+== 23:15:14 THE SENTINEL IS STOPPED (SIGTERM: its last heartbeat says so); the tripwire is touched and the model changed
+sentinel stopped at 23:15:14Z: exit=0; its last heartbeat seq=274 status=stopped
+== 23:15:23 the tripwire is armed again with the sentinel's key, and no policy names the new arming
+armed again: arming=e897acb6bf3a9b40af9a9ea0f0a16a82e71a4d3043412869bdf3ab4aa78a6615 replaces=a2db791b7e2db6a53508085901f710aea26b5d2f37fae057629bc28efb898e35
+== 23:15:23 the sentinel is started again: it watches on the new arming, and seals what was planted
+generation 3: sealed on the new arming at 2026-11-28T23:15:35.395178007Z, key genome-20fabe7bf10c-g3-2d34aaf25b55; the heartbeat stands on e897acb6bf3a9b40af9a9ea0f0a16a82e71a4d3043412869bdf3ab4aa78a6615
+== 23:15:39 the primary's part is over: its record leaves, and the machine stands, its sentinel watching, until the run deletes it

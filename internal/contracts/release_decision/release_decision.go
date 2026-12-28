@@ -16,7 +16,9 @@
 //	fail             → Release=false, Reason="validation_fail"
 //
 // and, since schema v2 (ADR 0015), the decision Trust Admission's deny
-// short-circuits to — a release decision without a session:
+// short-circuits to — a release decision without a session, or, where the
+// operator's stop list came to deny the peer after it was admitted (ADR 0010),
+// apart from it:
 //
 //	trust deny       → Release=false, Reason="trust_denied", AttestationID set
 //
@@ -52,8 +54,10 @@ const (
 	ReasonValidationPass                Reason = "validation_pass"
 	ReasonValidationFail                Reason = "validation_fail"
 	ReasonConditionalFailRequiresReview Reason = "conditional_fail_requires_review"
-	// ReasonTrustDenied (schema v2): Trust Admission denied the request;
-	// no session was issued and nothing was validated. Release is false.
+	// ReasonTrustDenied (schema v2): Trust Admission denied the request, at
+	// its start, or by the operator's stop list before its end. The decision
+	// rests on that denial alone: it cites no session and no validation.
+	// Release is false.
 	ReasonTrustDenied Reason = "trust_denied"
 )
 

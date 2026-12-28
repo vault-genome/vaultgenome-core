@@ -7,7 +7,7 @@
 [![Release](https://img.shields.io/github/v/release/vault-genome/vaultgenome-core?display_name=tag&color=2ea44f)](https://github.com/vault-genome/vaultgenome-core/releases)
 [![proof clock](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/vault-genome/proof-clock/main/badge.json)](https://github.com/vault-genome/proof-clock)
 [![SLSA 3](https://slsa.dev/images/gh-badge-level3.svg)](docs/operator/05_release_procedure.md)
-[![Go](https://img.shields.io/badge/Go-1.27.4-00ADD8?logo=go&logoColor=white)](go.mod)
+[![Go](https://img.shields.io/badge/Go-1.27.5-00ADD8?logo=go&logoColor=white)](go.mod)
 [![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue.svg)](LICENSE)
 
 **A fine-tuned AI model that survives the loss of the machine it runs on —
@@ -30,7 +30,7 @@ a computation problem third.
 ## Measured on real hardware
 
 Every number links to the claim, its evidence files and the command that
-reproduces it ([`VERIFIABLE-CLAIMS.md`](VERIFIABLE-CLAIMS.md), C1–C62).
+reproduces it ([`VERIFIABLE-CLAIMS.md`](VERIFIABLE-CLAIMS.md), C1–C63).
 The verifier itself is held to readings nobody here wrote on every
 genuine SEV-SNP report on record, and that corpus is published for any
 verifier to run ([`test/corpus/sev-snp/`](test/corpus/sev-snp/), C47;
@@ -44,6 +44,7 @@ the audit log under an auditor's own tool, C48).
 | A primary that **goes dark without a word** — switched off while it trains, then deleted | no report, only silence: after 15 s the key goes to the attested H100 across the Atlantic; **RTO 25.97 s** and **26.24 s** in two runs, EQUIVALENT on the H100, done before Google logged the machine's termination | [C35](VERIFIABLE-CLAIMS.md#c35) |
 | A machine lost **in the middle of training** — and the training goes on elsewhere | the last sealed generation fails over on 30 s of silence, gate **EXACT** required and met, **RTO 40.30 s**; the standby goes on from the state the genome carries, and what it arrives at is the recipe run in one go: 7 files of 7, `replay` exact — twice on Compute Engine, the same bits on EC2 | [drill VIII](docs/CONTINUITY-DRILL.md#drill-viii--the-machine-is-lost-and-training-goes-on), [C61](VERIFIABLE-CLAIMS.md#c61) |
 | A standby that **goes on by itself** — it trains, seals under its own key, and answers | three SEV-SNP machines in two regions; **RTO 40.85 s**, gate **EXACT**; with nobody at a keyboard the standby starts its own sentinel, the model's answers and the training in 5.1 s, answers with the tokens the primary gave, trains to the recipe's own bits and seals generation 2; the authority records the chain and keeps watching; an answer is recomputed from the sealed generation, token for token; a standby whose gate cannot be run starts nothing and keeps nothing | [drill IX](docs/CONTINUITY-DRILL.md#drill-ix--the-standby-goes-on-by-itself), [C62](VERIFIABLE-CLAIMS.md#c62) |
+| The release authority as **three custodians in three clouds** — the primary and a custodian lost at once, twice in a row | the key given back by the two that stay, gate **EXACT**, 41.8 s from the sentinel's last word to the restore confirmed; the lost custodian replaced with no person, the set whole again in 173.5 s; the second loss survived, gate **EXACT** | [drill](docs/CONTINUITY-DRILL.md), [C63](VERIFIABLE-CLAIMS.md#c63) |
 | Eight policies against one attack | **seven refused** for seven stated reasons, one move to the generation whose bytes match the sentinel's word | [C22](VERIFIABLE-CLAIMS.md#c22) |
 | A **32B** model through the genome path on a confidential H100 | fine-tuned, sealed, restored and gated **EXACT** (16/16) over the Return Path | [C26](VERIFIABLE-CLAIMS.md#c26) |
 | A 7B genome on one GPU | 10 MB against 15 GB of weights (1 : 1 502), EXACT on the pinned runtime, the recipe replaying bit for bit | [C16](VERIFIABLE-CLAIMS.md#c16) |
@@ -92,7 +93,7 @@ Opening authenticates every 1 MiB segment before a byte of it is used and
 leaves the target untouched on any refusal: an edited, truncated or
 wrong-key bundle changes nothing.
 
-**Prerequisites.** Go 1.27.4 for the binaries (`go.mod` names the toolchain;
+**Prerequisites.** Go 1.27.5 for the binaries (`go.mod` names the toolchain;
 `GOTOOLCHAIN=auto` fetches it). The `acp-compute` worker and the hardware
 kits also need Python 3.12+ with the pinned runtime in
 [`workers/genome/requirements.txt`](workers/genome/requirements.txt)
@@ -106,7 +107,7 @@ kits also need Python 3.12+ with the pinned runtime in
 | **One button on Google Cloud** — a Confidential VM (AMD SEV-SNP, or Intel TDX with `--platform tdx`) stood up from the signed release, proven the way the reference deployment is proven, and left running: the release verified before it runs, `acpctl provision`, both daemons as services, a gate job, the audit log verified | [`deploy/gcp/`](deploy/gcp/README.md): [![Open in Cloud Shell](https://gstatic.com/cloudssh/images/open-btn.svg)](https://shell.cloud.google.com/cloudshell/editor?cloudshell_git_repo=https://github.com/vault-genome/vaultgenome-core&cloudshell_git_branch=main&cloudshell_workspace=deploy/gcp&cloudshell_tutorial=tutorial.md) — or `deploy/gcp/deploy.sh --project <id>` wherever `gcloud` is signed in |
 | **One button on Azure** — an Azure Confidential VM (AMD SEV-SNP) that verifies the release itself, reboots once so its key files are sealed to the vTPM on a settled boot, stands the deployment up with `acpctl provision` and proves it; from the portal, or from `az` with the record brought back | [`deploy/azure/`](deploy/azure/README.md): [![Deploy to Azure](https://aka.ms/deploytoazurebutton)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fraw.githubusercontent.com%2Fvault-genome%2Fvaultgenome-core%2Fmain%2Fdeploy%2Fazure%2Fazuredeploy.json) — or `deploy/azure/deploy.sh` wherever `az` is signed in |
 | **One button on AWS** — an EC2 instance with AMD SEV-SNP (shared tenancy) that verifies the release itself, stands the deployment up with `acpctl provision` under the provider's VLEK — the family `aws-sev-snp`, the launch measurement AWS publishes, the key files sealed with the fleet's derived key — and proves it; from the CloudFormation console, or from `aws` with the record brought back | [`deploy/aws/`](deploy/aws/README.md): [![Launch Stack](https://s3.amazonaws.com/cloudformation-examples/cloudformation-launch-stack.png)](https://us-east-2.console.aws.amazon.com/cloudformation/home?region=us-east-2#/stacks/create/review?templateURL=https://s3.us-east-2.amazonaws.com/vaultgenome-deploy/template.json&stackName=vaultgenome) — or `deploy/aws/deploy.sh` wherever `aws` is signed in |
-| **The console** — the application a person without a terminal opens on their own computer (macOS, Windows, Linux): one line that says whether all is well, checked there against the chip; a restore check, the emergency stop and moving the model to another server as buttons; what happened in plain words, verified record by record | [`docs/operator/10_console.md`](docs/operator/10_console.md), [ADR 0039](docs/adr/0039-the-console-a-persons-hands-verified-on-their-computer.md) |
+| **The console** — the application a person without a terminal opens on their own computer (macOS, Windows, Linux): one line that says whether all is well, checked there against the chip; a restore check, the emergency stop and moving the model to another server as buttons; what happened in plain words, verified record by record. For a fleet: one word for its state, every server's score, and one button that stops everything, put together there from what each custodian signs | [`docs/operator/10_console.md`](docs/operator/10_console.md), [ADR 0039](docs/adr/0039-the-console-a-persons-hands-verified-on-their-computer.md), [ADR 0046](docs/adr/0046-a-persons-console-asks-the-fleets-custodians.md) |
 | **The proof clock** — the Google Cloud button run by GitHub Actions twice a day from the latest release on a real Confidential VM (AMD SEV-SNP at 06:00 UTC, Intel TDX at 18:00 UTC), the status decided from the guest's own record — proven only when the gate came back EXACT and the audit log replayed ok — the VM removed, the record and the counter committed where anyone can check them | [`vault-genome/proof-clock`](https://github.com/vault-genome/proof-clock): `latest.json` is the counter (the last proven run, the streak, the runs by status, the chips and launch measurements seen), `records/<date>/` the records, `tools/check-record.py` a stranger's check of one record — offline, against AMD's key server, against GitHub Releases |
 | **A real deployment on confidential VMs** — the authority, a worker, a destination, the policies, the keys | [`docs/operator/`](docs/operator/00_overview.md): [preflight](docs/operator/01_preflight.md) (keys and `seal-keys`), [cross-cloud restore](docs/operator/06_cross_cloud_restore.md), [failover](docs/operator/07_failover.md), and the real-TEE runbooks for [SEV-SNP](docs/operator/runbooks/real-tee-sev-snp.md), [TDX](docs/operator/runbooks/real-tee-tdx.md) and the [Azure confidential GPU](docs/operator/runbooks/real-tee-azure-cgpu.md) |
 | **Reproduce a hardware claim** — one command boots the machines, runs the drill, collects the evidence and deletes everything | [`scripts/hardware-test/`](scripts/hardware-test/): each kit's README names the machines, the cost and the time of a run (a failover drill: two SEV-SNP VMs, about 25 minutes; the H100 runs: one NCC H100 v5 VM at about $9 an hour) |
@@ -122,18 +123,27 @@ once after provisioning ([ADR 0023](docs/adr/0023-the-daemons-key-files-sealed-t
 A release carries the five binaries for Linux x86-64 — `sagvd`,
 `acp-compute`, `acpctl`, `acp-bootstrap`, `acp-keygen` — and their `-fips`
 variants on the certified Go Cryptographic Module v1.0.0 (ADR 0030); the
-two tools a person runs on their own machine, `acpctl` and `acp-keygen`,
-for the other platforms as well; the worker package; and a signed list of
-every artifact's SHA-256, `checksums-<tag>.txt`.
+tools a person runs on their own machine — `acpctl`, `acp-keygen` and,
+from 0.15.0, the console `vgconsole` — for the other platforms as well;
+the worker package; and a signed list of every artifact's SHA-256,
+`checksums-<tag>.txt`. From 0.16.0 the console comes as an application too:
+
+| Your computer | Open this |
+| - | - |
+| Mac | `Vault-Genome-<tag>.dmg` |
+| Windows 10 and 11 | `Vault-Genome-<tag>-setup.exe` |
+| Debian and Ubuntu | `vault-genome_<version>_amd64.deb`, or `_arm64.deb` |
+
+The programs, each a file by itself:
 
 | Your machine | Files |
 | - | - |
-| Linux x86-64 — a server; the daemons too | `acpctl`, `acp-keygen`, `sagvd`, `acp-compute`, `acp-bootstrap`; `<name>-fips` on the certified module |
-| Linux arm64 | `acpctl-linux-arm64`, `acp-keygen-linux-arm64` |
-| macOS, Apple silicon | `acpctl-darwin-arm64`, `acp-keygen-darwin-arm64` |
-| macOS, Intel | `acpctl-darwin-amd64`, `acp-keygen-darwin-amd64` |
-| Windows x64 | `acpctl-windows-amd64.exe`, `acp-keygen-windows-amd64.exe` |
-| Windows Arm | `acpctl-windows-arm64.exe`, `acp-keygen-windows-arm64.exe` |
+| Linux x86-64 — a server; the daemons too | `acpctl`, `acp-keygen`, `vgconsole-linux-amd64`, `sagvd`, `acp-compute`, `acp-bootstrap`; `<name>-fips` on the certified module |
+| Linux arm64 | `acpctl-linux-arm64`, `acp-keygen-linux-arm64`, `vgconsole-linux-arm64` |
+| macOS, Apple silicon | `acpctl-darwin-arm64`, `acp-keygen-darwin-arm64`, `vgconsole-darwin-arm64` |
+| macOS, Intel | `acpctl-darwin-amd64`, `acp-keygen-darwin-amd64`, `vgconsole-darwin-amd64` |
+| Windows x64 | `acpctl-windows-amd64.exe`, `acp-keygen-windows-amd64.exe`, `vgconsole-windows-amd64.exe` |
+| Windows Arm | `acpctl-windows-arm64.exe`, `acp-keygen-windows-arm64.exe`, `vgconsole-windows-arm64.exe` |
 
 The daemons are Linux x86-64 only: they attest with hardware the other
 platforms do not have
@@ -171,13 +181,13 @@ cosign verify-blob --signature sagvd.sig --certificate sagvd.cert \
   --certificate-identity-regexp '^https://github\.com/vault-genome/vaultgenome-core/\.github/workflows/release\.yml@refs/tags/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com sagvd
 slsa-verifier verify-artifact sagvd --provenance-path multiple.intoto.jsonl \
-  --source-uri github.com/vault-genome/vaultgenome-core --source-tag v0.14.0
-git verify-tag v0.14.0
+  --source-uri github.com/vault-genome/vaultgenome-core --source-tag v0.15.0
+git verify-tag v0.15.0
 ```
 
 The same two commands verify `acp-compute`, `acpctl`, `acp-bootstrap`,
 `acp-keygen`, their `-fips` variants, the tools for the other platforms,
-the wheel, the sdist and the worker package `genome-worker-v0.14.0.tar.gz`; a deployment
+the wheel, the sdist and the worker package `genome-worker-v0.15.0.tar.gz`; a deployment
 needs nothing from the source tree
 ([`docs/operator/09_first_deployment.md`](docs/operator/09_first_deployment.md)).
 On Windows, `certutil -hashfile acpctl-windows-amd64.exe SHA256` prints
@@ -255,6 +265,9 @@ summary is [`docs/STATUS.md`](docs/STATUS.md). In short:
 - After a failover a standby goes on by itself for one hop: it trains, seals
   and answers (C62). The next hop takes a new policy and an operator's
   signature.
+- The release authority is a set of custodians: two of three give a key back,
+  and losses one after another are survived while the policy's reserve lasts
+  (C63); two lost at once are beyond it.
 - Byte-identical float inference across CPUs and GPUs is not achievable, and
   we measured it; the integer door is the answer.
 - This is a reference implementation with a real CI gate; it is not an
@@ -266,8 +279,8 @@ summary is [`docs/STATUS.md`](docs/STATUS.md). In short:
 | - | - |
 | [`VERIFIABLE-CLAIMS.md`](VERIFIABLE-CLAIMS.md) | Every claim, its evidence and its reproduction command; what we do not claim |
 | [`docs/CONTINUITY-DRILL.md`](docs/CONTINUITY-DRILL.md) | The failover drills, narrated, with their numbers |
-| [`docs/adr/`](docs/adr/README.md) | The architecture decision records, from the frozen TEE interface (0001) on, indexed with their status |
-| [`docs/operator/`](docs/operator/00_overview.md) | The operator guides 00–10 — from the overview to the first deployment measured against the reference, and the console — and the real-TEE runbooks |
+| [`docs/adr/`](docs/adr/README.md) | The architecture decision records, from the frozen TEE interface (0001) on; the index gives each one's status |
+| [`docs/operator/`](docs/operator/00_overview.md) | The operator guides, from the overview (00) on — the first deployment measured against the reference and the console among them — and the real-TEE runbooks |
 | [`docs/security/`](docs/security/threat_model.md) | The threat model and the supply chain |
 | [`docs/doctrine/`](docs/doctrine/terminology.md) | The canonical vocabulary (enforced by CI) and the CI security policy |
 | [`docs/testing/`](docs/testing/cross-hardware-determinism.md) | Cross-hardware determinism and mutation testing |
@@ -280,11 +293,11 @@ summary is [`docs/STATUS.md`](docs/STATUS.md). In short:
 ## Development
 
 ```bash
-make build              # sagvd, acp-compute, acp-bootstrap, acpctl, acp-keygen, vgconsole, acp-demo
+make build              # every binary the Makefile names, into ./bin
 make test               # unit tests
 make test-race          # with the race detector
 make test-doctrine      # the eleven doctrinal invariants
-make vault-gate         # 16 of the 20 CI checks, locally
+make vault-gate         # the CI gate's steps that run locally (ci-security-policy.md §1)
 make test-integration && make sbom && make verify-reproducible   # three more; osv-scanner runs only in CI
 ```
 

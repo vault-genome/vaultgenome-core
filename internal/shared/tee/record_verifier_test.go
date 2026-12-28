@@ -42,3 +42,16 @@ func TestRecordVerifierOf_LooksThroughWrappers(t *testing.T) {
 	require.NotNil(t, RecordVerifierOf(forwardingWrapper{inner: forwardingWrapper{inner: recordVerifier{}}}))
 	require.Nil(t, RecordVerifierOf(forwardingWrapper{inner: forwardingWrapper{inner: bareVerifier{}}}))
 }
+
+// The log says which verifier a daemon's peer is held to, through whatever is
+// wrapped around it.
+func TestDescribeVerifier(t *testing.T) {
+	t.Parallel()
+	delegated := &RATSVerifier{base: "https://verifier.bank.example"}
+	for _, v := range []Verifier{delegated, forwardingWrapper{inner: delegated}, forwardingWrapper{inner: forwardingWrapper{inner: delegated}}} {
+		require.Equal(t, "rats https://verifier.bank.example", DescribeVerifier(v))
+	}
+	for _, v := range []Verifier{nil, bareVerifier{}, forwardingWrapper{inner: bareVerifier{}}, forwardingWrapper{}} {
+		require.Equal(t, "builtin", DescribeVerifier(v))
+	}
+}

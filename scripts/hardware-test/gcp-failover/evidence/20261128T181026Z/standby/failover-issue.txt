@@ -1,0 +1,1 @@
+failover policy serial 1 written to /root/failover.json: sentinel sentinel-077e7c9262f6bc76 (ed25519) -> gcp-sev-snp https://127.0.0.1:8443, until 2026-12-28T18:14:03Z

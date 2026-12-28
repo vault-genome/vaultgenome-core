@@ -65,7 +65,9 @@ func WrapRecovery(key *PrivateKey, recoveryPub PublicKey) (Recovery, error) {
 		return Recovery{}, err
 	}
 	escrowTag, recoveryTag := KeyTag(key.PublicKey()), KeyTag(recoveryPub)
-	ct, err := recoveryPub.Suite().Wrap(kms.PurposeEscrowRecovery, key.Bytes(), recoveryPub.Bytes(), recoveryAADV2(escrowTag, recoveryTag))
+	raw := key.Bytes()
+	ct, err := recoveryPub.Suite().Wrap(kms.PurposeEscrowRecovery, raw, recoveryPub.Bytes(), recoveryAADV2(escrowTag, recoveryTag))
+	clear(raw)
 	if err != nil {
 		return Recovery{}, fmt.Errorf("escrow: wrap for recovery: %w", err)
 	}
@@ -107,7 +109,9 @@ func (r Recovery) Open(recoveryPriv *PrivateKey) (*PrivateKey, error) {
 			return nil, fmt.Errorf("escrow: the envelope says its escrow key is under %q, its public key is under %q", r.Suite, pub.Suite())
 		}
 		suite = pub.Suite()
-		raw, err = recoverySuite.Unwrap(kms.PurposeEscrowRecovery, r.Ciphertext, recoveryPriv.Bytes(), recoveryAADV2(r.EscrowKey, r.RecoveryKey))
+		lent := recoveryPriv.Bytes()
+		raw, err = recoverySuite.Unwrap(kms.PurposeEscrowRecovery, r.Ciphertext, lent, recoveryAADV2(r.EscrowKey, r.RecoveryKey))
+		clear(lent)
 	case RecoverySchema:
 		if recoveryPriv.Suite() != LegacySuite || pub.Suite() != LegacySuite {
 			return nil, errors.New("escrow: a v1 recovery envelope holds an X25519 escrow key wrapped to an X25519 recovery key")
@@ -116,7 +120,9 @@ func (r Recovery) Open(recoveryPriv *PrivateKey) (*PrivateKey, error) {
 			return nil, errors.New("escrow: a v1 recovery envelope names no suite")
 		}
 		suite = LegacySuite
-		raw, err = kms.X25519KeyUnwrapper{}.Unwrap(r.Ciphertext, recoveryPriv.Bytes(), recoveryAAD(r.EscrowKey, r.RecoveryKey))
+		lent := recoveryPriv.Bytes()
+		raw, err = kms.X25519KeyUnwrapper{}.Unwrap(r.Ciphertext, lent, recoveryAAD(r.EscrowKey, r.RecoveryKey))
+		clear(lent)
 	default:
 		return nil, fmt.Errorf("escrow: recovery schema %q, want %q or %q", r.Schema, RecoverySchemaV2, RecoverySchema)
 	}

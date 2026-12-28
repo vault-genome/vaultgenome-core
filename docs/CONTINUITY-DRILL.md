@@ -841,6 +841,173 @@ receipt.
 
 ---
 
+## Drill X — The authority is a set of custodians
+
+*Run `20261128T171901Z` (`replace`, three clouds), from commit `6717f570`.
+The primary A, its standby B and the next standby C on Compute Engine
+(n2d-standard-8, AMD EPYC 7B13): A in europe-west4-a, B in us-central1-c, C
+in europe-west4-a once A was gone. Three custodians in three clouds:
+custodian 1 on Compute Engine (n2d-standard-2, EPYC 7B13, europe-west4-a),
+custodian 2 on EC2 (m6a.large, EPYC 7R13, us-east-2), custodian 3 on Azure
+(Standard_DC4as_v5, EPYC 9V74, westeurope zone 1). The reserve, machine 4, on
+Compute Engine (n2d-standard-2, EPYC 7B13, europe-west3-a). A postman with no
+chip (e2-small) carries the store to the two custodians outside Google.
+Evidence:
+[`scripts/hardware-test/authority-quorum/evidence/three-clouds/replace/20261128T171901Z/`](../scripts/hardware-test/authority-quorum/evidence/three-clouds/replace/20261128T171901Z/)*
+
+Until this drill one machine — the release authority — held what opens
+every genome. Drill IX kept it in a region of its own so that it would not
+be lost with the primary; nothing kept it from being lost. Here the
+authority is three custodians in three clouds, two of which are enough
+(ADR 0042), and the drill loses, twice in a row, a primary and a custodian
+at the same moment.
+
+### 1. What is decided before the failure
+
+The operator's policy — v4, serial 1 — names three custodians on three
+families of chip, a threshold of two, the primary's chip, and a reserve of
+one machine in a place of its own. It names what verifies a report of each
+family (`gcp-sev-snp`, `gcp-sev-snp-vtpm`, `aws-sev-snp`, `azure-sev-snp`),
+and of no other. Every machine held its own chip to the release's verifier
+before anything was asked of it, and was admitted. Each custodian named, in
+a word signed under its chip's report, a key for each share it would hold.
+At 17:30:11Z the three had heard each other, each under the key the policy
+names and the report of its chip; machine 4 was armed as the reserve.
+
+### 2. Shares, never the key
+
+The primary sealed generations 0, 1 and 2. Each key was dealt 2 of 3, each
+share to the key its custodian had named for it — three generations, three
+keys a custodian. No bundle went to a custodian: each holds records and
+shares. Once the standby held a later generation whole, custodians 2 and 3
+destroyed the key of generation 0 on its word, and no other.
+
+### 3. The primary and custodian 1 are lost at once
+
+At 17:44:20Z the primary and custodian 1 are lost at the same moment,
+seen dead in Google's API, then deleted. Custodian 1 decides nothing and
+releases nothing. Custodians 2 and 3 each decide by itself, on the
+heartbeat's silence, and release its share of generation 2 to the standby;
+the standby checks each share, assembles the key from the two, keeps no
+share, and restores.
+
+| Phase (custodian 3, by its report) | Measured |
+| - | - |
+| Detect — the sentinel's last word → custodian 3 sees the silence | **30.0 s** (the policy's timeout) |
+| **RPO** — how long generation 2 had been sealed before that word | **177.0 s** |
+| Release — after it saw the silence | 0.7 s |
+| Restore on the standby — 8 files | 47 ms |
+| Restore confirmed — after it saw the silence | 11.8 s |
+| **In all — the last word → the restore confirmed** | **41.8 s** |
+
+The gate the policy requires, EXACT, is on the restore each custodian
+confirmed. The receipt, signed in the standby's TEE, names the two releases
+the key was assembled from. What came back is, file by file, what the
+primary sealed; asked the primary's question, it answers with the
+primary's tokens: *"The drill site is called Harbor Lantern."*
+
+### 4. Nobody does anything: the set is made whole
+
+Two custodians are enough to give a key, and not enough to lose another.
+By its own log each that stayed holds custodian 1 lost — custodian 2 after
+5 questions unanswered over 140 s, custodian 3 after 4 over 120 s; the
+policy says 120 s. Then, with no person, the two bring machine 4 into
+place 1: every share of generations 1 and 2 is dealt anew, in one new
+sharing for the three, and the keys of the old shares are destroyed, each
+record naming the re-dealing in force — the lost machine's share opens
+nothing with another. No key is assembled for it.
+
+| By the clocks of the machines | Measured |
+| - | - |
+| The loss → custodian 1 held lost | 161.1 s and 155.3 s |
+| The loss → the re-dealing standing for all three | 173.5 s |
+| The loss → all of it on every log | 491 s |
+
+### 5. The standby goes on, for the set in force
+
+Training on the standby waits until machine 4 has seen the restore of its
+own decision confirmed — at 17:47:52Z it is let go. The standby's own
+sentinel seals generation 3 under the report of its chip, for the set in
+force: machines 2, 3 and 4 each hold a share of it. `replay` on the
+standby holds generation 3 to the whole recipe, exact; the model answers
+from step 320, after step 240 on the primary.
+
+### 6. The next policy, and a second loss
+
+The operator signs the next policy, serial 2: B, which went on, is its
+primary; C its standby; the set in force its custodians, machine 4 in
+place 1. B seals generation 4 for them. At 18:01:09Z B and custodian 2 are
+lost at once. Machines 4 and 3 each decide by itself on B's silence and
+release its share to C; C restores generation 4 as B sealed it, gated
+EXACT, its receipt naming the releases of places 1 and 3 — the machine that
+came in gives its share on par with one that stayed.
+
+| Phase (machine 4, by its report) | Measured |
+| - | - |
+| Detect — B's last word → machine 4 sees the silence | **30.0 s** |
+| Release — after it saw the silence | 0.1 s |
+| Restore at C | 0.0 s |
+| Gate at C | 10.45 s, **EXACT** |
+| What was lost | **33.0 s** of training |
+
+Two primaries and two custodians lost in one run, and the key given back
+each time by two custodians, assembled nowhere but on the standby that
+restored.
+
+### 7. One alone gives nothing; a machine no policy names is not heard
+
+The same commit, the runs that show what the program refuses.
+
+In three clouds (`alone`, run `20261128T194935Z`), custodian 2 is away when
+the primary is lost. Custodian 3 decides alone and releases its share; the
+standby holds one share, and one share is no key. The decision runs out its
+life — the policy's 300 s — with no restore confirmed; the standby, done
+with that share, holds none, restores nothing, and has no receipt to give.
+Custodian 3 is a custodian still. Killed in the middle of a failover and
+started again, it goes on with the decision it finds on its own log; when
+custodian 2 comes back and gives the second share, the key comes: EXACT,
+the receipt naming custodians 2 and 3.
+
+In one cloud — the rehearsal's layout, where the kit runs what part two
+refuses — custodian 2 is left alone under a reserve (`replace-alone`, run
+`20261129T012108Z`). It holds custodians 1 and 3 lost by its own log, and
+its program finds neither decided lost: held lost by this custodian and 0
+of the others, and the threshold is 2. It opens no re-dealing; the reserve
+is never asked in; nothing is restored.
+
+Then a stranger (`replace-stranger`, run `20261129T015539Z`). Machine X
+stands where the reserve's path leads, on a chip of the family the policy
+pins for the reserve, with the reserve's key taken before it was sealed —
+and signs under a key the policy names for no machine. Custodians 2 and 3
+refuse every answer it gives for the reserve and say why; of the 312
+parcels it asks for it is given nothing but what anybody may have. Once the
+path leads to machine 4, the re-dealing stands for it 26.3 s later.
+
+### 8. A thief with the sentinel's seed
+
+On the same commit the failover kit (`gcp-failover`, run
+`20261128T181026Z`) steals the sentinel's seed off the pinned chip and runs
+a second sentinel with it. The thief's arming, heartbeat and generation 2
+are written — and refused by the chip, by its measurement; its failover is
+declined (exit 3). The sentinel's sealed seed file, taken off the primary,
+does not open on another chip (exit 2).
+
+### 9. What the drill changed in the product
+
+Run on servers before the merge, the drill found what was then fixed,
+each in a commit that says how it was found (#235). In the product: the
+receipt named no release refused after its assembly (330); the keepers
+were not told of what the run records after a failover (331); a custodian
+alone cut its own rounds short between decisions (334); under the next
+policy every custodian refused to start — its registry held the next
+policy's anchors alone, and it tends the chain of the policy before (340).
+In the kit: a lost machine answered at once where a server answers nothing
+(335); the dry run sealed no key and spoke no TLS (338); a word was taken
+20 ms before it was in force (341); a custodian of another cloud, lost,
+powered off before its record was taken (344), and the clouds' records of
+those machines were taken after one was lost (347). And CodeQL, on the PR,
+found a name from the network that reached the disk unchecked (349).
+
 ## The line we will not cross
 
 A system that relocates itself to new hardware when it detects a threat is one
@@ -955,6 +1122,10 @@ bash scripts/hardware-test/failover-region-loss/run.sh <gcp-project> [primary-zo
 bash scripts/hardware-test/training-continuity/run.sh <gcp-project> [zone]         # Drill VIII (~30 min; two GCP n2d-standard-8 SEV-SNP CVMs)
 bash scripts/hardware-test/closed-turn/run.sh <gcp-project>                        # Drill IX (~31 min; three GCP SEV-SNP CVMs in two regions)
 bash scripts/hardware-test/closed-turn/run.sh <gcp-project> negative               # Drill IX, the standby that cannot prove the model (~18 min)
+bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> replace three-clouds       # Drill X (~51 min; Compute Engine, EC2 and Azure: aws and az signed in beside gcloud)
+bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> alone three-clouds         # Drill X, one custodian alone gives no key (~39 min)
+bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> replace-alone one-cloud    # Drill X, one alone brings no machine in (~35 min)
+bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> replace-stranger one-cloud # Drill X, a machine no policy names is not heard (~40 min)
 bash scripts/hardware-test/gpu-exact/run.sh    <gcp-project>   # the CPU↔GPU probe (~20 min)
 ```
 

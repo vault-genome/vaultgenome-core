@@ -11,9 +11,9 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/durable"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 )
@@ -61,6 +61,9 @@ func keyFiles(cfg Config) []keyFile {
 	}
 	if cfg.CrossCloud.TransportTLS.Enabled && cfg.CrossCloud.TransportTLS.ClientKey != "" {
 		files = append(files, keyFile{"crosscloud.transport_tls.client_key", cfg.CrossCloud.TransportTLS.ClientKey, 0})
+	}
+	if cfg.CrossCloud.Custody.TLS.Enabled && cfg.CrossCloud.Custody.TLS.ServerKey != "" {
+		files = append(files, keyFile{"crosscloud.custody.tls.server_key", cfg.CrossCloud.Custody.TLS.ServerKey, 0})
 	}
 	if cfg.HTTPAPI.BearerTokenFile != "" {
 		files = append(files, keyFile{"http_api.bearer_token_file", cfg.HTTPAPI.BearerTokenFile, 0})
@@ -135,7 +138,7 @@ func runSealKeysCmd(args []string, stdout, stderr io.Writer) error {
 		if _, err := tee.OpenSecretWith(sealed, sealer, kind, mat.Provider, f.name); err != nil {
 			return fmt.Errorf("seal-keys: %s: the sealed key does not open on this host: %w", f.name, err)
 		}
-		if err := replaceFile(f.path, sealed); err != nil {
+		if err := durable.Replace(f.path, sealed, 0o600); err != nil {
 			return fmt.Errorf("seal-keys: write %s (%q): %w", f.name, f.path, err)
 		}
 		out.Sealed = append(out.Sealed, sealedKeyEntry{Name: f.name, Path: f.path})
@@ -143,27 +146,4 @@ func runSealKeysCmd(args []string, stdout, stderr io.Writer) error {
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
 	return enc.Encode(out)
-}
-
-// replaceFile writes data over path atomically, mode 0600.
-func replaceFile(path string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".seal-keys-*")
-	if err != nil {
-		return err
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmp.Name())
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmp.Name())
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmp.Name())
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
 }

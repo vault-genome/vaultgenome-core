@@ -212,6 +212,10 @@ func OpenReadOnly(path string) (*BBoltStore, error) {
 	return &BBoltStore{db: db, path: path}, nil
 }
 
+// Closed reports whether the store gives and takes nothing any more: it was
+// closed, or a rotation of it failed once its file had been moved.
+func (s *BBoltStore) Closed() bool { return s.db == nil }
+
 // ReadOnly reports whether the store was opened read-only.
 func (s *BBoltStore) ReadOnly() bool {
 	return s.db != nil && s.db.IsReadOnly()
@@ -362,9 +366,13 @@ func Rotate(s *BBoltStore, archiveDir string, first, n int, tip []byte) (*BBoltS
 	}
 	a := Archive{Name: SegmentName(s.path, first, n-1), FirstIndex: first, LastIndex: n - 1}
 	a.Path = filepath.Join(archiveDir, a.Name)
-	if _, err := os.Lstat(a.Path); err == nil {
+	switch _, err := os.Lstat(a.Path); { // the move below would replace it
+	case err == nil:
 		return nil, ClosedSegment{}, shared_errors.Operational(shared_errors.CodeResourceExhausted,
 			fmt.Sprintf("audit/store: archive %q exists already", a.Path), nil)
+	case !errors.Is(err, fs.ErrNotExist):
+		return nil, ClosedSegment{}, shared_errors.Operational(shared_errors.CodeResourceExhausted,
+			fmt.Sprintf("audit/store: whether archive %q exists already cannot be told", a.Path), err)
 	}
 	livePath := s.path
 	if err := s.Close(); err != nil {

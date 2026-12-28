@@ -55,7 +55,10 @@ test of the same path is `TestFailoverOnLostHeartbeat`
    public key (for the primary) and its TLS material and token (for the
    standby, through the orchestrator).
 2. The standby is onboarded and comes up as `acp-bootstrap` on the H100;
-   its launch measurement and vTPM PCR digest are handed to the authority.
+   its launch measurement and vTPM PCR digest are handed to the authority,
+   whose verifier accepts the standby's chip without the AMD bulletins whose
+   fixes Azure's hosts do not show yet (`deploy/azure/accept-without.txt`,
+   ADR 0033).
 3. The primary fine-tunes generation 0; the sentinel seals it and starts
    beating.
 4. The operator signs the failover policy: the primary's sentinel key and

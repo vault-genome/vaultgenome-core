@@ -7,7 +7,7 @@ contribution faster and surfaces failures earlier.
 
 ## Required
 
-- **Go 1.27.4**, the version `go.mod` names and every workflow pins (an
+- **Go 1.27.5**, the version `go.mod` names and every workflow pins (an
   older `go` with `GOTOOLCHAIN=auto` fetches it)
 - **bash** for the various shell scripts
 - **Make** for the canonical build entry points

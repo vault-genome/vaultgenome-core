@@ -1,0 +1,155 @@
+22:18:04 == 0. build (linux/amd64, and this machine's acpctl and keygen for the operator) from 6717f57012e8 and pack workers/genome — mode: restart
+22:18:06 == 1. the operator: its key, a stop list that stops nothing, the deployment's transport material; gs://rats-probe-vg-aq-20261128t221804z (private; deleted with the run)
+22:18:51 == 2. one rule among the run's own machines: the standby's port 8443 and the custodians' 8444 (rule vg-aq-20261128t221804z, tag vg-aq-20261128t221804z)
+22:18:58 == 3. the machines, in three clouds. First the two custodians that stand outside Compute Engine — R2 on EC2, R3 on Azure — and the postman, which starts them
+22:19:17    vg-aq-custodian-2-20261128t221804z: m6a.large with AmdSevSnp enabled in us-east-2 (i-0dd3b410806579719), at 18.225.107.178
+22:19:57    vg-aq-custodian-3-20261128t221804z: Standard_DC4as_v5, a Confidential VM, in westeurope zone 1 (resource group vg-aq-20261128t221804z), at 172.205.219.27
+22:20:09    vg-aq-postman-20261128t221804z in europe-west3-a (e2-small, no chip: it holds no key)
+22:20:14    ssh to vg-aq-custodian-2-20261128t221804z and vg-aq-custodian-3-20261128t221804z: from the postman at 34.89.193.48, and from nowhere else
+22:20:14    and custodian 1 on Compute Engine (SEV-SNP), where the primary will be, on the family with a vTPM
+22:20:24    vg-aq-custodian-1-20261128t221804z in europe-west4-a (round 1)
+22:21:05    each custodian holds its chip to the verifier of the release (up to 15 min)
+22:22:08    custodian 1: admitted: the verifier of the release took this chip's report, as gcp-sev-snp — application/vnd.veraison.tsm-report+json, measurement f67900851e25a378f04b4d4b5f1ea4410c11deb74e97ddcc7e3363a33f6e1dbb7880d304005387bc98e9cbdceec4ea28, handshake 516 ms
+22:22:13    custodian 2: admitted: the verifier of the release took this chip's report, as aws-sev-snp — application/vnd.vault-genome.aws-sev-snp-evidence, measurement 7a89cceaaba0bbdddc4f775acca3ef15d1f9bf8abccdc6115cfad7fb8eae113df3ee0bb50efa34db9c53ae065b1dc766, handshake 38 ms
+22:22:19    custodian 3: admitted: the verifier of the release took this chip's report, as azure-sev-snp — application/vnd.vault-genome.azure-sev-snp-evidence, measurement 6587d41e46995d71808f7d92d859e0ed093bea3c55a342c866a20cd1a213ae4e20241bdbc44d5255222da65cce1c7f48, handshake 584 ms
+22:22:21    then the two large machines on Compute Engine (SEV-SNP): B in a region of its own, and A
+22:22:34    vg-aq-standby-20261128t221804z in us-central1-c (round 1)
+22:22:48    vg-aq-primary-20261128t221804z in europe-west4-a (round 1)
+22:23:09    port 8444 of each custodian: from the primary (34.141.132.197), the standby (34.59.231.74) and the two other custodians (34.141.166.61, 18.225.107.178, 172.205.219.27; rule vg-aq-20261128t221804z-r for vg-aq-custodian-1-20261128t221804z); port 8443 of the standby: from the three custodians (rule vg-aq-20261128t221804z-in)
+22:23:17 == 4. the operator signs the policy from what the machines hand over: three custodians, a threshold of two (up to 40 min: the standby and the primary install the model's runtime first)
+22:27:04 == 5. three generations, each sealed in shares and held by the three custodians (up to 60 min)
+22:27:48    the three custodians hear each other: each has had, of each of the two others, an answer under that custodian's key and its chip
+22:42:12 == 6. between failovers: what the custodians destroy, and on whose word
+22:42:20    custodian 1: held=3 destroyed=2 faults=0 continued=0 records=0,1,2 holds_lost=none stood=0 in_force=0 held_after=0 gens_in_force=none gens_replaced=none decided=0 confirmed=0
+22:42:23    custodian 2: held=3 destroyed=2 faults=0 continued=0 records=0,1,2 holds_lost=none stood=0 in_force=0 held_after=0 gens_in_force=none gens_replaced=none decided=0 confirmed=0
+22:42:25    custodian 3: held=3 destroyed=2 faults=0 continued=0 records=0,1,2 holds_lost=none stood=0 in_force=0 held_after=0 gens_in_force=none gens_replaced=none decided=0 confirmed=0
+22:42:25 == 7. the primary's sentinel is killed, its tripwire touched while it is down, and started again; custodian(s) 1 lost at that moment, seen dead in Google's API; both machines deleted, on the record
+22:43:39 == 8. what the custodians that are left do, each by itself (up to 30 min)
+22:43:45 == 9. the record
+   custodian 1  first word: seq=1 held=0 attested by gcp-sev-snp-vtpm
+   custodian 1  sagvd failover killed (SIGKILL) at 22:42:30Z: this custodian is lost with the primary
+   custodian 1  to be lost with the primary: held=3 destroyed=2 faults=0 continued=0 records=0,1,2 holds_lost=none stood=0 in_force=0 held_after=0 gens_in_force=none gens_replaced=none decided=0 confirmed=0
+   custodian 2  first word: seq=1 held=0 attested by aws-sev-snp
+   custodian 2  sagvd failover exit=0
+   custodian 2  at the end: held=3 destroyed=2 faults=0 continued=0 records=0,1,2 holds_lost=none stood=0 in_force=0 held_after=0 gens_in_force=none gens_replaced=none decided=1 confirmed=1
+   custodian 2  escrow key of the policy after the run: destroyed
+   custodian 2  report: status=restored generation=2 share_used=True taken_up=None error=None
+   custodian 3  first word: seq=1 held=0 attested by azure-sev-snp
+   custodian 3  sagvd failover exit=0
+   custodian 3  at the end: held=3 destroyed=2 faults=0 continued=0 records=0,1,2 holds_lost=none stood=0 in_force=0 held_after=0 gens_in_force=none gens_replaced=none decided=1 confirmed=1
+   custodian 3  escrow key of the policy after the run: destroyed
+   custodian 3  report: status=restored generation=2 share_used=True taken_up=None error=None
+   primary      armed: arming=c0c3c3213b7a689fc7be0792b549fad78a8628cb63cd339c5d2022cb364a9572 wires=['/root/canary']
+   primary      generation 0: sealed, key genome-7dff1045d099-g0-1f607c32ae81, dealt 2 of 3 to ['07e4e6f758120808', '0c3194cc09baa303', '83bb8b965a7621b7']; every custodian holds its share
+   primary      generation 1: sealed, key genome-533e00e5c218-g1-f077d563c014, dealt 2 of 3 to ['ca6292f8f1a1b623', '97553c4b36fe0f69', 'dc0c26562ed3f500']; every custodian holds its share
+   primary      generation 2: sealed, key genome-fec859bb7f46-g2-73b7a5f1ef63, dealt 2 of 3 to ['463b2ea5a836b58d', 'c775d31bcfffedf4', '1a8ae8dd796e23e2']; every custodian holds its share
+   primary      generation 2: replay exact=True losses_equal=True
+   primary      answer from generation 2: step=240 adapter=sha256:0041a292bac3ed92eda9a6a6ff600d7ab52ee9c3537eda5f696961c1e98b44bd text=' The drill site is called Harbor Lantern.'
+   primary      sentinel running before it was killed: yes
+   primary      sentinel killed at 22:42:32Z: its last heartbeat seq=265 status=watching
+   primary      sentinel started again: exit=3 outcome=compromised sealed=0 tripped=/root/canary
+   standby      restore: state=restored
+   standby      custody: threshold=2 assembling=genome-fec859bb7f46-g2-73b7a5f1ef63 keys=[('genome-fec859bb7f46-g2-73b7a5f1ef63', 'assembled', 0)]
+   standby      receipt: schema=vault-genome/restore-receipt/v2 releases=[2, 3] gate=EXACT
+   standby      restored: key=genome-fec859bb7f46-g2-73b7a5f1ef63 generation=2 files=8 restore_seconds=0.044999386
+   standby      answer from the restored genome: step=240 adapter=sha256:0041a292bac3ed92eda9a6a6ff600d7ab52ee9c3537eda5f696961c1e98b44bd text=' The drill site is called Harbor Lantern.'
+22:44:43 == the machines and the policy (mode: restart; lost with the primary: custodian(s) 1)
+22:44:43    ok    the primary sent its record: the machine was not lost, its sentinel was taken down
+22:44:43    ok    custodian 1 was lost with the primary
+22:44:43    ok    custodian 1: its sagvd failover was killed before its record left, so that it could decide nothing from there
+22:44:43    ok    the primary did its part only after the record of custodian 1 was in: what its sentinel said, or stopped saying, found that custodian gone
+22:44:43    ok    custodian 2 finished
+22:44:43    ok    custodian 3 finished
+22:44:43    ok    the standby finished
+22:44:43    ok    each machine of the policy — the primary, custodians 1, 2, 3 and the standby — held its own chip to the verifier of the release before anything was asked of it, and was admitted
+22:44:43    ok    no file of the record names a cloud account
+22:44:43    ok    no file of the record names an account of whoever runs the kit
+22:44:43    ok    the policy of the operator is v4: three custodians, a threshold of two, the chip of the primary pinned; it stands
+22:44:43    ok    the policy names what the tripwire of the sentinel was armed with: the arming the primary made before the policy was signed
+22:44:44    ok    the arming is on record in the outbox: the tripwire and the digest it had, under the key of the sentinel and the report of the primary chip
+22:44:44    ok    the heartbeat of the sentinel names the arming it stands on, and it is the one the policy names
+22:44:44    ok    the three custodians stand in three places, each under a signing key of its own
+22:44:44    ok    the operator said what verifies a report of each family of chip the policy names, and of no other: gcp-sev-snp, gcp-sev-snp-vtpm, aws-sev-snp, azure-sev-snp
+22:44:44    ok    every machine that verifies — primary, custodian-1, custodian-2, custodian-3 — holds those anchors as the operator said them, and a registry of verifiers with an entry of each family
+22:44:44 == between failovers: shares dealt, held and said; keys destroyed on the word of the standby
+22:44:44    ok    generation 0: its key dealt 2 of 3, the record under the report of the primary chip
+22:44:44    ok    generation 1: its key dealt 2 of 3, the record under the report of the primary chip
+22:44:44    ok    generation 2: its key dealt 2 of 3, the record under the report of the primary chip
+22:44:44    ok    every share of every generation went to a key its custodian named in a word, none to an escrow key of the policy
+22:44:44    ok    a key for each share: the shares of one custodian in three generations went to three keys
+22:44:44    ok    the word of custodian 1 is signed and carries the report of its chip
+22:44:44    ok    the word of custodian 2 is signed and carries the report of its chip
+22:44:44    ok    the word of custodian 3 is signed and carries the report of its chip
+22:44:44    ok    the last heartbeat of the sentinel says each of the three holds its share of generation 2
+22:44:44    ok    the last heartbeat of the sentinel names the policy it deals under as the record of generation 2 does: by its serial and by its digest
+22:44:44    ok    the audit log of custodian 1 verifies offline; on it: three shares held, no fault
+22:44:44    ok    the audit log of custodian 2 verifies offline; on it: three shares held, no fault
+22:44:44    ok    the audit log of custodian 3 verifies offline; on it: three shares held, no fault
+22:44:45    ok    custodian 1: no key is on its record as destroyed before the word of the standby it rests on
+22:44:45    ok    custodian 2: no key is on its record as destroyed before the word of the standby it rests on
+22:44:45    ok    custodian 3: no key is on its record as destroyed before the word of the standby it rests on
+22:44:45    ok    no bundle travelled to custodian 2: its copy holds records and shares
+22:44:45    ok    custodian 2: every key it destroyed, it destroyed on the word of the standby, under the report of the chip of the standby
+22:44:45    ok    custodian 2 destroyed its escrow key of the policy, which no generation was dealt to; sagvd identity says so
+22:44:45    ok    no bundle travelled to custodian 3: its copy holds records and shares
+22:44:45    ok    custodian 3: every key it destroyed, it destroyed on the word of the standby, under the report of the chip of the standby
+22:44:45    ok    custodian 3 destroyed its escrow key of the policy, which no generation was dealt to; sagvd identity says so
+22:44:45 == the failover: the sentinel of the primary taken down and custodian(s) 1 lost at that moment; two decisions, two shares, one key
+22:44:45    ok    custodian 2 decided by itself on the report of the sentinel, released its share of generation 2, and saw the restore confirmed
+22:44:45    ok    the log of custodian 2 ends with its decision, the chip of the standby verified, its release, and the restore confirmed
+22:44:45    ok    custodian 2: the gate the policy requires (EXACT) is on the restore it confirmed
+22:44:45    ok    custodian 3 decided by itself on the report of the sentinel, released its share of generation 2, and saw the restore confirmed
+22:44:45    ok    the log of custodian 3 ends with its decision, the chip of the standby verified, its release, and the restore confirmed
+22:44:45    ok    custodian 3: the gate the policy requires (EXACT) is on the restore it confirmed
+22:44:45    ok    custodian 1, lost with the primary, decided nothing and released nothing
+22:44:45    ok    the standby restored the generation the custodians released their shares of
+22:44:45    ok    the receipt, signed in the TEE of the standby, names the two releases the key was assembled from: custodians 2,3
+22:44:45    ok    the standby says the key was assembled, and keeps no share
+22:44:45    ok    what the standby restored is, file by file, what the primary sealed as generation 2 (7 file(s))
+22:44:45 == the sentinel killed, its tripwire changed while it was down, and started again: it reports, and seals nothing
+22:44:45    ok    the sentinel was killed — no heartbeat says it was stopped — and started again by the command of its service; it left with 3: compromised
+22:44:45    ok    started again, it held the tripwire to the digest it was armed with, not to what it found: its report names the tripwire, what it was and what it is
+22:44:45    ok    the report stands on the arming the policy names, under the report of the primary chip, and names generation 2 as the last sealed
+22:44:45    ok    what was changed while the sentinel was down was not sealed: the outbox holds no generation 3
+22:44:45    ok    the trigger of custodian 2 names the tripwire the sentinel reported
+22:44:45    ok    the trigger of custodian 3 names the tripwire the sentinel reported
+22:44:45 == the sentinel's last word, as each custodian that was left kept it beside its audit log
+22:44:45    ok    custodian 2 kept the last heartbeat of the sentinel that it counted: heartbeat 263, on the arming the policy names
+22:44:45    ok    custodian 3 kept the last heartbeat of the sentinel that it counted: heartbeat 263, on the arming the policy names
+22:44:45 == what the custodians heard of each other
+22:44:45    ok    custodian 1 heard the two others: it says so in its log of each, at the first answer it had of it under the key the policy names and the report of its chip, to a number of its own
+22:44:45    ok    on the log of custodian 1: it held no custodian lost
+22:44:45    ok    custodian 2 heard the two others: it says so in its log of each, at the first answer it had of it under the key the policy names and the report of its chip, to a number of its own
+22:44:45    ok    on the log of custodian 2: it held no custodian lost
+22:44:45    ok    custodian 3 heard the two others: it says so in its log of each, at the first answer it had of it under the key the policy names and the report of its chip, to a number of its own
+22:44:45    ok    on the log of custodian 3: it held no custodian lost
+22:44:45 == three clouds: two custodians outside the cloud of the run's store, and the postman between
+22:44:45    ok    the postman finished, and sent its record
+   postman      custodian 2: aws, aws-sev-snp
+   postman      custodian 3: azure, azure-sev-snp
+   postman      custodian 2: reached over ssh after 0 s, under the host key it was created with
+   postman      custodian 2: custodian.sh started there (aws, aws-sev-snp), its store a directory of its own
+   postman      custodian 3: reached over ssh after 0 s, under the host key it was created with
+   postman      custodian 3: custodian.sh started there (azure, azure-sev-snp), its store a directory of its own
+   postman      custodian 2: 28 objects in 227 versions to it; 11 files in 37 versions from it
+   postman      custodian 3: 28 objects in 227 versions to it; 11 files in 39 versions from it
+   postman      rounds=614; steps that did not go through and were taken again the next round: 0
+22:44:45    ok    custodian 2 stood on a store of its own, not on the store of the run
+22:44:45    ok    what the postman carried to custodian 2 is what custodian.sh reads of the store and nothing else: the records and shares of the outbox among it, no bundle (28 names)
+22:44:45    ok    it carried back what custodian 2 handed the operator, and its record, which says it came to DONE
+22:44:45    ok    custodian 3 stood on a store of its own, not on the store of the run
+22:44:45    ok    what the postman carried to custodian 3 is what custodian.sh reads of the store and nothing else: the records and shares of the outbox among it, no bundle (28 names)
+22:44:45    ok    it carried back what custodian 3 handed the operator, and its record, which says it came to DONE
+22:44:45    ok    the policy names the three custodians on three families of chip, in three clouds: gcp-sev-snp-vtpm at gcp:europe-west4, aws-sev-snp at aws:us-east-2, azure-sev-snp at azure:westeurope
+22:44:45    ok    each custodian read where it stands from its own cloud: Compute Engine (europe-west4-a), EC2 (us-east-2c), Azure (westeurope)
+22:44:45    ok    the record Google held of custodian 1 before it was deleted: a Confidential VM with its vTPM on
+22:44:45    ok    the record EC2 holds of custodian 2: m6a.large in us-east-2c, AMD SEV-SNP enabled
+22:44:45    ok    the record Azure holds of custodian 3: Standard_DC4as_v5 in westeurope, a Confidential VM with its vTPM
+22:44:45    ok    the identities the policy names them by: custodian 1 its chip and the boot its vTPM measured; custodian 2 its chip under the VLEK of CN=cc-us-east-2.amazonaws.com; custodian 3 its chip (genoa) and the boot its vTPM measured
+22:44:45    ok    the anchors hold each family to what its launch measurement does not say: the boot of custodian 1 and its project, the provider of the VLEK of custodian 2, the boot of custodian 3
+   timings of custodian 3, by its report: it saw its trigger (compromise-report) 4.8 s after the last word of the sentinel the trigger rests on, released its share 0.6 s later, and had the restore confirmed 11.6 s after it saw it (16.4 s in all); the state restored was sealed 183.3 s before that word
+22:44:46 RESULT: PASS (restart)
+22:44:46 == evidence: scripts/hardware-test/authority-quorum/evidence/three-clouds/restart/20261128T221804Z
+22:44:46 RESULT: PASS
+22:44:46 cleanup: deleting the machines on Compute Engine, the rules and gs://rats-probe-vg-aq-20261128t221804z; in AWS the instance and its security group; in Azure the resource group vg-aq-20261128t221804z
+instances of this run left on Compute Engine after cleanup: none; firewall rules: none; outside Compute Engine's machines (the EC2 instance and its security group, the Azure resource group, the two rules more): none at 2026-11-28T22:50:18Z

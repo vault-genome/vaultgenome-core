@@ -1,0 +1,22 @@
+== 21:29:32 inputs (mode: quarantine)
+== 21:29:44 python runtime (CPU) and base model: the gate and the answer run the model here
+== 21:31:14 configfs-tsm (the chip's reports)
+== 21:31:14 this chip, held to the verifier of the release before anything is asked of it
+admitted: the verifier of the release took this chip's report, as gcp-sev-snp — application/vnd.veraison.tsm-report+json, measurement 220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a, handshake 226 ms
+== 21:31:16 wait for the operator: its key, and this destination's TLS material and token
+== 21:31:21 acp-bootstrap on this chip: the destination, under the operator's policy in place of one authority's key
+acp-bootstrap seal-keys exit=0 sealed=http.tls.server_key,http.bearer_token_file
+standby measurement=220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a endpoint=https://35.254.34.209:8443
+== 21:31:22 wait for the operator's policy, and start the destination under it
+== 21:32:56 replicate: the primary's whole outbox comes into this machine's bundle directory
+== 21:32:56 FROM HERE THIS SCRIPT STARTS NOTHING ON THIS MACHINE: it looks
+== 21:32:56 wait for a restore — or to be told that the run is over
+restore: state=restored
+== 21:50:54 what this machine holds, and what it says of the keys it takes in shares
+custody: threshold=2 assembling=genome-49c8038cca49-g1-fd2310f877c5 keys=[('genome-49c8038cca49-g1-fd2310f877c5', 'assembled', 0)]
+== 21:50:54 the restore's receipt: signed in this TEE, it names the two releases the key was assembled from
+receipt: schema=vault-genome/restore-receipt/v2 releases=[2, 3] gate=EXACT
+restored: key=genome-49c8038cca49-g1-fd2310f877c5 generation=1 files=8 restore_seconds=0.047454018
+== 21:50:54 what was restored, file by file
+== 21:50:54 the model answers the question from the restored genome
+answer from the restored genome: step=160 adapter=sha256:4e507e4ae164e34d42060b9370106fdad92e489196a33695bd4ac388824ce027 text=' The drill site is called Harbor Lantern.'

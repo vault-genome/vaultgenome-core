@@ -1,0 +1,9 @@
+== 00:05:48 the custodians this postman carries for (mode: follows): 2 3 
+custodian 2: aws, aws-sev-snp
+custodian 3: azure, azure-sev-snp
+== 00:05:48 start each custodian: the kit's scripts onto its machine, and custodian.sh run there
+custodian 2: reached over ssh after 0 s, under the host key it was created with
+custodian 2: custodian.sh started there (aws, aws-sev-snp), its store a directory of its own
+custodian 3: reached over ssh after 0 s, under the host key it was created with
+custodian 3: custodian.sh started there (azure, azure-sev-snp), its store a directory of its own
+== 00:05:55 carry, both ways, until told to stop

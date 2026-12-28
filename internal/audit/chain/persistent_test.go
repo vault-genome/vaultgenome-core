@@ -13,6 +13,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // memPersister is an in-memory Persister whose contents a test can edit,
@@ -207,19 +208,19 @@ func TestPersistentChain_KeepsNoEventsInMemory(t *testing.T) {
 	require.Equal(t, 3, c.Len())
 	require.Equal(t, p.events[2].Hash, c.Tip())
 
-	second, ok := c.EventAt(1)
+	second, ok := audittest.EventAt(t, c, 1)
 	require.True(t, ok)
 	require.Equal(t, p.events[1].EventID, second.EventID)
 	second.Payload[0] = '!'
 	require.Equal(t, byte('{'), p.events[1].Payload[0], "EventAt hands out a copy")
-	_, ok = c.EventAt(3)
+	_, ok = audittest.EventAt(t, c, 3)
 	require.False(t, ok)
-	_, ok = c.EventAt(-1)
+	_, ok = audittest.EventAt(t, c, -1)
 	require.False(t, ok)
 	require.NoError(t, c.Verify(keysStore))
 	require.Equal(t, 0, p.loads, "opening, appending, EventAt and Verify never load the whole log")
 
-	require.Len(t, c.Events(), 3)
+	require.Len(t, audittest.Events(t, c), 3)
 	require.Equal(t, 1, p.loads, "Events, the export, reads it whole")
 
 	reopened, err := OpenPersistentChain(p, keysStore)
@@ -233,10 +234,15 @@ func TestPersistentChain_KeepsNoEventsInMemory(t *testing.T) {
 	require.Error(t, err)
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryIntegrity), "got %v", err)
 
+	// A store that cannot be read is no empty log, nor one short of an
+	// index: its error is the answer.
 	p.unreadable = true
-	_, ok = c.EventAt(0)
+	_, ok, err = c.EventAt(0)
 	require.False(t, ok)
-	require.Nil(t, c.Events())
+	require.ErrorIs(t, err, errUnreadable)
+	events, err := c.Events()
+	require.Nil(t, events)
+	require.ErrorIs(t, err, errUnreadable)
 	require.ErrorIs(t, c.Verify(keysStore), errUnreadable)
 	_, err = OpenPersistentChain(p, keysStore)
 	require.ErrorIs(t, err, errUnreadable)

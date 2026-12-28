@@ -15,10 +15,10 @@
 #
 # What is required: every product package reaches its class target —
 #
-#   internal/contracts/...               80%
+#   internal/contracts/...               90%
 #   internal/validation/operational/...  90%
-#   internal/vault/orchestration/...     85%
-#   everything else                      70%
+#   internal/vault/orchestration/...     90%
+#   everything else                      80%
 #
 # — unless scripts/coverage_floors.txt lists it with a lower floor.
 # That file is a ratchet for packages still below target: a listed

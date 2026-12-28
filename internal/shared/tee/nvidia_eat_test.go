@@ -10,6 +10,8 @@ import (
 	"crypto/sha512"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"os"
 	"testing"
 	"time"
 
@@ -159,6 +161,20 @@ func TestNRASJWKSIsCachedAndRefreshedOnceForAnUnknownKey(t *testing.T) {
 	_, err = j.verify(rotated.sign(t, overallClaims(nonce, now, true), "ES384"), now, time.Minute)
 	require.NoError(t, err)
 	require.Equal(t, 2, fetches, "an unknown kid refreshes the key set once")
+
+	// With NVIDIA not answering, what is wrong with the set that is kept is said too.
+	j.get = func(string) ([]byte, error) { return nil, errors.New("no route") }
+	_, err = j.verify(old.sign(t, overallClaims(nonce, now, true), "ES384"), now, time.Minute)
+	require.EqualError(t, err, `token signed by key "kid-old", not in the JWKS: fetch JWKS: no route`)
+	require.NoError(t, os.WriteFile(j.file(), []byte(`{"keys":[]}`), 0o600))
+	_, err = j.verify(old.sign(t, overallClaims(nonce, now, true), "ES384"), now, time.Minute)
+	require.EqualError(t, err, "fetch JWKS: no route; and the one in "+j.file()+" is not taken: JWKS holds no keys")
+	require.NoError(t, errors.Join(os.Remove(j.file()), os.Mkdir(j.file(), 0o700)))
+	_, err = j.verify(old.sign(t, overallClaims(nonce, now, true), "ES384"), now, time.Minute)
+	require.EqualError(t, err, "fetch JWKS: no route; and the one in "+j.file()+" is not taken: read "+j.file()+": is a directory")
+	require.NoError(t, os.Remove(j.file()))
+	_, err = j.verify(old.sign(t, overallClaims(nonce, now, true), "ES384"), now, time.Minute)
+	require.EqualError(t, err, "fetch JWKS: no route")
 
 	offline := &nrasJWKS{url: "https://nras.example/jwks", dir: t.TempDir(), get: nil}
 	_, err = offline.verify(old.sign(t, overallClaims(nonce, now, true), "ES384"), now, time.Minute)

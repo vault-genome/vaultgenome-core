@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
@@ -28,6 +29,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
 const (
@@ -46,11 +48,24 @@ const (
 	// NonceBytes is the size of the random challenge of a check.
 	NonceBytes = 32
 
-	// StopKeyID is the key id the console's stop list is signed under.
+	// StopKeyID is the key id that a server with a console is configured
+	// with for its stop lists: what each server's own name for them is made
+	// of (StopKeyIDAt).
 	StopKeyID = "console-operator-stop"
 
 	bindingDomain = "vault-genome/console-check/v1\x00"
 )
+
+// StopKeyIDAt is the name one server's stop lists are signed under: the key
+// id it is configured with, and which server it is, by the certificate of its
+// listener. One person's key holds the stop of all their servers, and a list
+// that lifts it at one of them is no list of another's (revocation.Signer).
+func StopKeyIDAt(kid string, certDER []byte) string { return kid + "@" + CertSHA256(certDER) }
+
+// FleetPath is where a machine that keeps a fleet's keys tells a person's
+// console what it knows of the fleet (failover.FleetView), asked with a
+// CheckRequest: beside the door's own addresses (ADR 0046).
+const FleetPath = "/v1/console/fleet"
 
 // Role is what a person may do. A viewer looks; an operator also runs a
 // restore check; an owner also invites people, and the first owner holds
@@ -203,7 +218,27 @@ type Pin struct {
 	AttestorPublicKeyHex  string                  `json:"attestor_public_key_hex,omitempty"`
 }
 
-// Verifier builds the family's verifier for the pin. It runs on the
+// settings are the fields of p that say what its verifier holds the chip to.
+func (p Pin) settings() []tee.Setting {
+	return []tee.Setting{
+		{Name: "attestor_public_key_hex", Set: p.AttestorPublicKeyHex != "", Of: []tee.Provider{tee.ProviderSimulated}},
+		{Name: "amd_cert_chain_pem", Set: p.AMDCertChainPEM != "", Of: tee.KindsOnSEVSNP},
+		{Name: "min_reported_tcb", Set: p.MinReportedTCB != 0, Of: tee.KindsOnSEVSNP},
+		{Name: "sev_snp", Set: p.SEVSNP != nil, Of: tee.KindsOnSEVSNP},
+		{Name: "sev_snp.chip_ids", Set: p.SEVSNP != nil && len(p.SEVSNP.ChipIDs) != 0, Of: tee.KindsWithVCEK},
+		{Name: "amd_kds_url", Set: p.AMDKDSURL != "", Of: tee.KindsWithVCEK},
+		{Name: "csp_ids", Set: len(p.CSPIDs) != 0, Of: []tee.Provider{tee.ProviderAWSSEVSNP}},
+		{Name: "pcr_digests", Set: len(p.PCRDigests) != 0, Of: tee.KindsWithBoot},
+		{Name: "pcr_selection", Set: p.PCRSelection != "", Of: tee.KindsOnGCEVTPM},
+		{Name: "gce_project_ids", Set: len(p.GCEProjectIDs) != 0, Of: tee.KindsOnGCEVTPM},
+		{Name: "gce_ek_ak_roots_pem", Set: p.GCEEKAKRootsPEM != "", Of: tee.KindsOnGCEVTPM},
+		{Name: "pcs_url", Set: p.PCSURL != "", Of: tee.KindsOnTDX},
+		{Name: "acceptable_tcb_statuses", Set: len(p.AcceptableTCBStatuses) != 0, Of: tee.KindsOnTDX},
+	}
+}
+
+// Verifier builds the family's verifier for the pin, and refuses a pin that
+// says of the chip what that verifier would not hold it to. It runs on the
 // person's computer: the verdict is not the server's. cacheDir keeps what a
 // vendor serves (a chip's VCEK, Intel's TCB documents) between checks, each
 // still checked on every use.
@@ -218,15 +253,11 @@ func (p Pin) Verifier(cacheDir string) (tee.Provider, tee.Verifier, error) {
 	}
 	snp, err := p.SEVSNP.Policy()
 	if err != nil {
-		return "", nil, fmt.Errorf("console: the pin's sev_snp: %w", err)
+		return "", nil, fmt.Errorf("console: the pin's %w", err)
 	}
-	digests := make([][]byte, 0, len(p.PCRDigests))
-	for _, h := range p.PCRDigests {
-		b, err := hex.DecodeString(h)
-		if err != nil || len(b) != sha256.Size {
-			return "", nil, fmt.Errorf("console: the pin's pcr_digests: %q is not a 32-byte hex digest", h)
-		}
-		digests = append(digests, b)
+	digests, err := tee.PCRDigests(p.PCRDigests)
+	if err != nil {
+		return "", nil, fmt.Errorf("console: the pin's %w", err)
 	}
 	chain := []byte(p.AMDCertChainPEM)
 	spec := tee.VerifierSpec{Provider: provider, ExpectedMeasurement: tee.Measurement(measurement)}
@@ -256,6 +287,9 @@ func (p Pin) Verifier(cacheDir string) (tee.Provider, tee.Verifier, error) {
 	default:
 		return "", nil, fmt.Errorf("console: this console does not verify provider %q yet", provider)
 	}
+	if err := tee.ReadBy(provider, p.settings()); err != nil {
+		return "", nil, fmt.Errorf("console: the pin's %w", err)
+	}
 	v, err := tee.BuildVerifier(spec)
 	if err != nil {
 		return "", nil, fmt.Errorf("console: build the verifier for %s: %w", provider, err)
@@ -279,11 +313,29 @@ type State struct {
 	Audit          AuditState `json:"audit"`
 	Stop           StopState  `json:"stop"`
 	Genomes        []string   `json:"genomes"`
-	QueueDepth     int        `json:"queue_depth"`
+	// GenomesUnread says that the server could not read where it keeps its
+	// sealed models: what it has of them is not known then.
+	GenomesUnread bool `json:"genomes_unread,omitempty"`
+	// Keyless are those of them that have no key here: a model whose move to
+	// this server was stopped, or cut off, before its key left the source
+	// (Newest passes them over).
+	Keyless    []string `json:"keyless,omitempty"`
+	QueueDepth int      `json:"queue_depth"`
 	// EscrowPublicKeyPEM is the key a sealed model's key is wrapped to on its
 	// way here; its private half is sealed to this chip (ADR 0016). Bound into
 	// the check, so a source wraps to the key this chip names and no other.
 	EscrowPublicKeyPEM string `json:"escrow_public_key_pem,omitempty"`
+}
+
+// Newest is the newest sealed model on the server that opens there: empty
+// where there is none.
+func (s State) Newest() string {
+	for _, name := range s.Genomes {
+		if !slices.Contains(s.Keyless, name) {
+			return name
+		}
+	}
+	return ""
 }
 
 // AuditState is where the journal stands.
@@ -297,13 +349,33 @@ type AuditState struct {
 // StopState is the stop list in force. Holder is the public key that may
 // sign a new one; empty until the first owner has joined.
 type StopState struct {
-	HolderPublicKeyHex string    `json:"holder_public_key_hex,omitempty"`
-	KeyID              string    `json:"key_id"`
-	Serial             uint64    `json:"serial"`
-	StopAll            bool      `json:"stop_all"`
-	Reason             string    `json:"reason,omitempty"`
-	IssuedAt           time.Time `json:"issued_at,omitempty"`
-	Error              string    `json:"error,omitempty"`
+	HolderPublicKeyHex string `json:"holder_public_key_hex,omitempty"`
+	// KeyID is the name List is signed under, and SignAs the name the next
+	// one is signed under: this server's own (StopKeyIDAt). A server of
+	// v0.15.0 has no name of its own and gives none: there the next one is
+	// signed under KeyID as well.
+	KeyID    string    `json:"key_id"`
+	SignAs   string    `json:"sign_as,omitempty"`
+	Serial   uint64    `json:"serial"`
+	StopAll  bool      `json:"stop_all"`
+	Reason   string    `json:"reason,omitempty"`
+	IssuedAt time.Time `json:"issued_at,omitempty"`
+	// List is the list in force, byte for byte as the server read it. The
+	// holder's application holds it to its own key and carries what it
+	// revokes and removes into the next list it signs: a list leaves out
+	// nothing the holder did not ask it to.
+	List []byte `json:"list,omitempty"`
+	// Error says why the server cannot tell which list is in force: it
+	// releases nothing then. Serial and List are of the newest list it went
+	// by, as far as its record has it.
+	Error string `json:"error,omitempty"`
+	// LogUnread says of a server that shows no list at all that it may have had
+	// one: a closed segment of its audit log was not there to be read. One of
+	// v0.15.0 reads the live segment alone, and says nothing of it.
+	LogUnread bool `json:"log_unread,omitempty"`
+	// NotRecorded says why a custodian's record does not have the stop in
+	// force yet: there a stop waits for no record. A server's never lacks it.
+	NotRecorded string `json:"not_recorded,omitempty"`
 }
 
 // CheckRequest is the person's challenge.
@@ -439,23 +511,46 @@ func PublicKeyHex(pub ed25519.PublicKey) string { return hex.EncodeToString(pub)
 // ActionPayload is the body of a CONSOLE_ACTION audit event: who did what
 // through the console, on the record before it takes effect.
 type ActionPayload struct {
-	Schema       string `json:"schema"`
-	Action       string `json:"action"`
-	Person       string `json:"person"`
+	Schema string `json:"schema"`
+	Action string `json:"action"`
+	// Person did it, under the key ByKeyHex: a name may be given to two
+	// people, a key is one's.
+	Person   string `json:"person"`
+	ByKeyHex string `json:"by_key_hex,omitempty"`
+	// Role is that person's. Where somebody is invited or removed it is
+	// theirs, and PublicKeyHex the key that joins or is removed.
 	Role         Role   `json:"role,omitempty"`
 	PublicKeyHex string `json:"public_key_hex,omitempty"`
 	Subject      string `json:"subject,omitempty"`
-	HoldsStop    bool   `json:"holds_stop,omitempty"`
-	Serial       uint64 `json:"serial,omitempty"`
-	StopAll      bool   `json:"stop_all,omitempty"`
-	Reason       string `json:"reason,omitempty"`
-	ListSHA256   string `json:"list_sha256,omitempty"`
-	OrderID      string `json:"order_id,omitempty"`
-	Bundle       string `json:"bundle,omitempty"`
-	SHA256       string `json:"sha256,omitempty"`
-	Bytes        int64  `json:"bytes,omitempty"`
-	Measurement  string `json:"measurement_hex,omitempty"`
-	EscrowKey    string `json:"escrow_key,omitempty"`
+	// HoldsStop says that whoever joins is given the emergency stop, and
+	// SignAs the name under which this server takes their lists.
+	HoldsStop  bool   `json:"holds_stop,omitempty"`
+	SignAs     string `json:"sign_as,omitempty"`
+	Serial     uint64 `json:"serial,omitempty"`
+	StopAll    bool   `json:"stop_all,omitempty"`
+	Reason     string `json:"reason,omitempty"`
+	ListSHA256 string `json:"list_sha256,omitempty"`
+	// List is a stop list a person put in force, whole, as the operator
+	// signed it, and Replaces the digest of the file whose place it took:
+	// the host's memory of what it goes by (revocation.Newest).
+	List     []byte `json:"list,omitempty"`
+	Replaces string `json:"replaces_sha256,omitempty"`
+	// Found says of that list that nobody brought it to this console: Person
+	// signed it, and it was found in its place.
+	Found bool `json:"found_in_place,omitempty"`
+	// Under is, of any other act, the stop list the host went by when it was
+	// done.
+	revocation.Under
+	OrderID     string `json:"order_id,omitempty"`
+	Bundle      string `json:"bundle,omitempty"`
+	SHA256      string `json:"sha256,omitempty"`
+	Bytes       int64  `json:"bytes,omitempty"`
+	Measurement string `json:"measurement_hex,omitempty"`
+	EscrowKey   string `json:"escrow_key,omitempty"`
+	// TargetDetail is what the source's own check of the chip a model's key
+	// goes to said beyond the measurement (model_released): the firmware, the
+	// floor it was held to, and AMD's bulletins it shows no fix for.
+	TargetDetail *tee.AttestationDetail `json:"target_detail,omitempty"`
 }
 
 // The actions of a CONSOLE_ACTION event.
@@ -463,9 +558,9 @@ const (
 	ActionPersonJoined  = "person_joined"
 	ActionPersonRemoved = "person_removed"
 	ActionInviteMade    = "invite_made"
-	ActionStopSet       = "stop_set"
-	ActionStopLifted    = "stop_lifted"
-	ActionStopReady     = "stop_ready"
+	ActionStopSet       = revocation.ActionStopSet
+	ActionStopLifted    = revocation.ActionStopLifted
+	ActionStopReady     = revocation.ActionStopReady
 )
 
 // RestoreResponse answers a restore check's start.
@@ -507,6 +602,20 @@ type InviteResponse struct {
 // JoinRequest redeems a pass.
 type JoinRequest struct {
 	Code string `json:"code"`
+}
+
+// JoinResponse is who the caller is to the machine from then on. A person who is
+// let in already stays as they were, whatever code they show: UsedUp says
+// whether there was a pass with this one, which is used up now. A machine of
+// v0.15.0 does not say.
+type JoinResponse struct {
+	Person
+	UsedUp *bool `json:"used_up,omitempty"`
+}
+
+// PeopleList is who is on a machine's people list, as an owner is told.
+type PeopleList struct {
+	People []Person `json:"people"`
 }
 
 // RemoveRequest removes a person.

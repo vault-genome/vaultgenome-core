@@ -142,8 +142,7 @@ satisfy AGPL's network-distribution clause.
       gating between the AGPL and commercial builds, and the ADR-0012 safety
       invariants are not configurable for any customer.
 - [x] CLA signing in
-      [`business/26_contributor_license_agreement.md`](../../business/26_contributor_license_agreement.md)
-      (private repo).
+      `business/26_contributor_license_agreement.md` (private repo).
 - [ ] OSI-approved CLA Bot configuration in `.github/workflows/cla.yml`.
       **Open** — the CLA exists but is not yet automated at PR time.
 - [x] Reader-facing explanation of the AGPL obligation and the "open core"

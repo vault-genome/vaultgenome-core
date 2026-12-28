@@ -1,0 +1,42 @@
+== 00:41:23 inputs (mode: follows)
+== 00:41:36 python runtime (CPU) and base model: the gate and the answer run the model here
+
+Running kernel seems to be up-to-date.
+
+Restarting services...
+ systemctl restart polkit.service
+
+Service restarts being deferred:
+ /etc/needrestart/restart.d/dbus.service
+ systemctl restart networkd-dispatcher.service
+
+No containers need to be restarted.
+
+No user sessions are running outdated binaries.
+
+No VM guests are running outdated hypervisor (qemu) binaries on this host.
+Fetching 10 files:   0%|          | 0/10 [00:00<?, ?it/s]Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Fetching 10 files:  20%|██        | 2/10 [00:00<00:00, 12.83it/s]Fetching 10 files:  50%|█████     | 5/10 [00:00<00:00, 19.62it/s]Fetching 10 files:  90%|█████████ | 9/10 [00:00<00:00, 27.28it/s]Fetching 10 files: 100%|██████████| 10/10 [00:10<00:00,  1.02s/it]
+== 00:43:02 configfs-tsm (the chip's reports)
+== 00:43:03 this chip, held to the verifier of the release before anything is asked of it
+== 00:43:04 this machine's own sentinel: its key and this chip's identity; the operator names both in the policy
+== 00:43:06 wait for the operator: its key, and this destination's TLS material and token
+== 00:43:12 acp-bootstrap on this chip: the destination, under the operator's policy in place of one authority's key
+== 00:43:13 wait for the operator's policy, and start the destination under it
+== 00:44:58 replicate: the primary's whole outbox comes into this machine's bundle directory
+== 00:44:58 FROM HERE THIS SCRIPT STARTS NOTHING ON THIS MACHINE: it looks
+== 00:44:58 wait for a restore — or to be told that the run is over
+== 01:03:08 what this machine holds, and what it says of the keys it takes in shares
+== 01:03:08 the restore's receipt: signed in this TEE, it names the two releases the key was assembled from
+== 01:03:09 what was restored, file by file
+== 01:03:09 the model answers the question from the restored genome
+== 01:03:18 this machine goes on by itself: acp-bootstrap ran go-on.sh once the gate had passed
+== 01:03:18 training waits until custodian 2 has decided by itself and been refused: only then is there a chain for it to follow
+== 01:03:19 wait for generation 3: what training made here, sealed by this machine's own sentinel and dealt to the custodians
+== 01:07:56 wait until the custodians that are left hold their shares of it
+== 01:08:15 wait until this machine's sentinel holds a word of every custodian: the one that released nothing has followed the two
+== 01:08:15 wait for generation 4: the same state, sealed anew by this machine's sentinel for the custodian that could not take its share, its key dealt by the words of all three
+== 01:08:15 wait until all three custodians hold their shares of it
+== 01:08:28 what training made here, held to the whole recipe on this chip: replay from the first step
+== 01:11:13 the model answers the question from what training made here
+== 01:11:23 wait to be told that the run is over

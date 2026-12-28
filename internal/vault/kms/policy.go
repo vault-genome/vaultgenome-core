@@ -50,6 +50,45 @@ type KeyReleasePolicy interface {
 	PolicyVersion() string
 }
 
+// HeldPolicy is a KeyReleasePolicy whose answer can change while a key is
+// released: the operator puts a stop list in force (ADR 0010). Hold keeps
+// back what would change it, until done is called: the Coordinator holds
+// the policy from its last question until the release is on the record, so
+// that on the record no release stands after a stop that was in force
+// before it. done may be called more than once.
+type HeldPolicy interface {
+	KeyReleasePolicy
+	Hold() (done func())
+}
+
+// ListedPolicy is a KeyReleasePolicy that goes by a list of the operator's
+// beside its own rules (ADR 0010). Its version names that list by a number
+// alone: Under is the version, and that list, as of one moment. The record of
+// a decision has both.
+type ListedPolicy interface {
+	KeyReleasePolicy
+	Under() (version string, list PolicyList)
+}
+
+// PolicyList is the list that a ListedPolicy goes by, as the record of a
+// decision names it beside the policy's version, which has its number. Two
+// lists can have one number, so the record has the list's digest, and who
+// signed it: whoever releases by it is held to all of that when it reads the
+// list again (revocation.Under). Empty of a policy that goes by none.
+type PolicyList struct {
+	StopSHA256    string `json:"stop_sha256,omitempty"`
+	StopKeyID     string `json:"stop_key_id,omitempty"`
+	StopKeySHA256 string `json:"stop_key_sha256,omitempty"`
+}
+
+// under is the policy as the record of a decision names it.
+func under(p KeyReleasePolicy) (version string, list PolicyList) {
+	if listed, ok := p.(ListedPolicy); ok {
+		return listed.Under()
+	}
+	return p.PolicyVersion(), PolicyList{}
+}
+
 // AllowListPolicy is the MVP KeyReleasePolicy implementation: a
 // simple (Provider, Measurement) allow-list loaded from operator
 // configuration. Authorisation is granted iff the destination

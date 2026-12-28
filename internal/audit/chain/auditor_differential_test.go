@@ -26,6 +26,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -137,23 +138,52 @@ func writeLog(t *testing.T, dir string, suite crypto.SignatureSuite, n int) (db,
 // mutate copies src to dst and flips one byte at offset from the nth
 // occurrence of needle — inside an event's stored JSON, so that the file
 // stays a bbolt file and the event stays JSON.
+// mutate writes into dst the log of src with one byte flipped, offset
+// bytes into an occurrence of needle: the nth, or the first after it whose
+// flip changes what the log holds. A bbolt file that a daemon wrote for a
+// while keeps copies of values on its free pages, which no reader reads: a
+// flip that lands on one leaves the log as it was, and makes no mutant (on
+// 2026-11-28 a custodian's log of the authority-quorum kit held 9
+// occurrences of "prev_hash" for 5 events, and the third was such a copy).
+// A needle no occurrence of which changes the log fails the test.
 func mutate(t *testing.T, src, dst string, needle []byte, nth, offset int) {
 	t.Helper()
 	b, err := os.ReadFile(src)
 	require.NoError(t, err)
-	at := -1
-	for i := 0; i <= nth; i++ {
-		at = bytes.Index(b[at+1:], needle) + at + 1
-		require.GreaterOrEqual(t, at, 0, "needle %q #%d", needle, nth)
+	before, err := logEvents(src)
+	require.NoError(t, err)
+	for at, seen := bytes.Index(b, needle), 0; at >= 0; seen++ {
+		if seen >= nth {
+			i := at + offset
+			require.Less(t, i, len(b), "needle %q #%d", needle, seen)
+			m := append([]byte(nil), b...)
+			if m[i] == 'A' {
+				m[i] = 'B'
+			} else {
+				m[i] = 'A'
+			}
+			require.NoError(t, os.WriteFile(dst, m, 0o644))
+			if after, err := logEvents(dst); err != nil || !reflect.DeepEqual(before, after) {
+				return
+			}
+		}
+		next := bytes.Index(b[at+1:], needle)
+		if next < 0 {
+			break
+		}
+		at += next + 1
 	}
-	m := append([]byte(nil), b...)
-	i := at + offset
-	if m[i] == 'A' {
-		m[i] = 'B'
-	} else {
-		m[i] = 'A'
+	t.Fatalf("%s: no occurrence of %q from #%d on changes what the log holds", src, needle, nth)
+}
+
+// logEvents is what the log at path holds, as the store reads it.
+func logEvents(path string) ([]audit_event.AuditEvent, error) {
+	bs, err := store.OpenReadOnly(path)
+	if err != nil {
+		return nil, err
 	}
-	require.NoError(t, os.WriteFile(dst, m, 0o644))
+	defer func() { _ = bs.Close() }()
+	return bs.Load()
 }
 
 // auditKeyNames are the names the hardware kits keep an authority's audit
@@ -188,6 +218,12 @@ func recordedLogs(t *testing.T) (dbs, pems []string) {
 	return dbs, pems
 }
 
+// noEventKID is the key ID both verifiers are given for a genuine log of
+// no event: a key ID is named by each event, so such a log names none,
+// and acpctl takes one all the same. Neither verifier has an event to
+// hold it to.
+const noEventKID = ids.KeyID("a-log-of-no-event")
+
 type auditorResult struct {
 	Case      string `json:"case"`
 	Suite     string `json:"suite"`
@@ -199,9 +235,8 @@ type auditorResult struct {
 }
 
 func TestDifferential_Auditor(t *testing.T) {
-	if _, err := exec.LookPath("python3"); err != nil {
-		t.Skip("python3 not on PATH")
-	}
+	_, err := exec.LookPath("python3")
+	require.NoError(t, err)
 	bin := buildACPCTL(t)
 	dir := t.TempDir()
 	type tc struct {
@@ -216,18 +251,34 @@ func TestDifferential_Auditor(t *testing.T) {
 	// Every genuine log on record, with the key the kit kept beside it.
 	genuine, kept := recordedLogs(t)
 	require.NotEmpty(t, genuine, "no genuine audit log on record")
+	withEvents := -1 // the first genuine log with an event: a base of the mutants
 	for i, db := range genuine {
 		bs, err := store.OpenReadOnly(db)
 		require.NoError(t, err)
 		events, err := bs.Load()
 		require.NoError(t, err)
 		require.NoError(t, bs.Close())
-		require.NotEmpty(t, events)
 		rel, _ := filepath.Rel(auditorRoot, db)
+		if len(events) == 0 {
+			// A machine given nothing to do keeps a log of no event — the
+			// authority-quorum kit's reserve in a run where no re-dealing
+			// stands: both verifiers are to find it whole, of no event and
+			// with no tip.
+			raw, err := os.ReadFile(kept[i])
+			require.NoError(t, err)
+			suite, _, err := crypto.ParsePublicKeyPEM(raw)
+			require.NoError(t, err)
+			cases = append(cases, tc{name: "genuine, no event:" + rel, db: db, pem: kept[i], kid: noEventKID, suite: suite, wantOK: true})
+			continue
+		}
+		if withEvents < 0 {
+			withEvents = len(cases)
+		}
 		suite, err := crypto.RecordSuite(events[0].Alg)
 		require.NoError(t, err)
 		cases = append(cases, tc{name: "genuine:" + rel, db: db, pem: kept[i], kid: events[0].SigningKeyID, suite: suite, wantOK: true})
 	}
+	require.GreaterOrEqual(t, withEvents, 0, "no genuine audit log on record with an event")
 	// A log under each suite, written the way the daemons write theirs.
 	for _, suite := range crypto.Suites() {
 		if _, err := keys.NewInMemoryStore(nil).GenerateSigningSuite("probe", keys.PurposeSigningAudit, suite); err != nil {
@@ -237,8 +288,19 @@ func TestDifferential_Auditor(t *testing.T) {
 		db, pem, kid := writeLog(t, dir, suite, 9)
 		cases = append(cases, tc{name: "written:" + string(suite), db: db, pem: pem, kid: kid, suite: suite, wantOK: true, unsupported: suite == crypto.SuiteMLDSA87})
 	}
+	// A log of no event under each suite, as a machine given nothing to do
+	// keeps one: whole, of no event, and with no tip, to both verifiers.
+	noEvent := filepath.Join(dir, "no-event")
+	require.NoError(t, os.MkdirAll(noEvent, 0o755))
+	for _, suite := range crypto.Suites() {
+		if _, err := keys.NewInMemoryStore(nil).GenerateSigningSuite("probe", keys.PurposeSigningAudit, suite); err != nil {
+			continue
+		}
+		db, pem, kid := writeLog(t, noEvent, suite, 0)
+		cases = append(cases, tc{name: "written, no event:" + string(suite), db: db, pem: pem, kid: kid, suite: suite, wantOK: true, unsupported: suite == crypto.SuiteMLDSA87})
+	}
 	// Mutants: a byte of an event's kind, of a signature, of a prev_hash — in a written log and in a genuine one.
-	for _, base := range []tc{cases[len(genuine)], cases[0]} {
+	for _, base := range []tc{cases[len(genuine)], cases[withEvents]} {
 		for _, m := range []struct {
 			what   string
 			needle []byte
@@ -284,6 +346,9 @@ func TestDifferential_Auditor(t *testing.T) {
 }
 
 func verdictWord(v auditorVerdict) string {
+	if v.OK && v.Tip == "" {
+		return fmt.Sprintf("ok (%d events, no tip)", v.Events)
+	}
 	if v.OK {
 		return fmt.Sprintf("ok (%d events, tip %s…)", v.Events, v.Tip[:12])
 	}

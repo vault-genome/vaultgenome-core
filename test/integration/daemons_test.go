@@ -26,12 +26,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/vault-genome/vaultgenome-core/test/porttest"
 )
 
 const (
@@ -46,7 +49,7 @@ const (
 
 // bins holds the binaries TestMain builds once per run.
 var bins struct {
-	sagvd, worker, bootstrap, acpctl, keygen, fakedoor string
+	sagvd, worker, bootstrap, acpctl, keygen, console, fakedoor string
 }
 
 func TestMain(m *testing.M) {
@@ -74,6 +77,7 @@ func buildAndRun(m *testing.M) (int, error) {
 	bins.bootstrap = filepath.Join(dir, "acp-bootstrap")
 	bins.acpctl = filepath.Join(dir, "acpctl")
 	bins.keygen = filepath.Join(dir, "keygen")
+	bins.console = filepath.Join(dir, "vgconsole")
 	bins.fakedoor = filepath.Join(dir, "fakedoor")
 	for _, b := range []struct{ out, dir, pkg string }{
 		{bins.sagvd, root, "./cmd/sagvd"},
@@ -81,6 +85,7 @@ func buildAndRun(m *testing.M) (int, error) {
 		{bins.bootstrap, root, "./cmd/acp-bootstrap"},
 		{bins.acpctl, root, "./cmd/acpctl"},
 		{bins.keygen, root, "./cmd/acp-keygen"},
+		{bins.console, root, "./cmd/vgconsole"},
 		{bins.fakedoor, root, "./test/integration/fakedoor"},
 	} {
 		cmd := exec.Command("go", "build", "-o", b.out, b.pkg)
@@ -193,7 +198,13 @@ func TestLiveDaemons_JobRoundTripOverMTLS(t *testing.T) {
 
 	// Every decision is on the record, in order, correlated to the
 	// request, and the log verifies under the audit key the vault
-	// publishes.
+	// publishes. The worker dials again a moment after its job
+	// (idle_between_jobs_ms): the vault is stopped once that session is
+	// open — an idle session adds nothing to the record —, not in the
+	// middle of its handshake, which would leave one cut short there.
+	waitFor(t, 20*time.Second, "the worker's next session, after its job", func() bool {
+		return v.counter(t, `sagvd_sessions_opened_total`) >= 2
+	})
 	kinds, events := v.auditLogAfterStop(t)
 	want := append(append([]string{}, flowKinds...), "VALIDATION_COMPLETED", "RELEASE_DECIDED")
 	if strings.Join(kinds, ",") != strings.Join(want, ",") {
@@ -1238,6 +1249,20 @@ func startProc(t *testing.T, name, bin string, args ...string) *proc {
 	return p
 }
 
+// lineTime is how long a line of a running program's log is waited for. The
+// program writes it after the act it tells of, and it comes here through a
+// pipe: a log that was looked at once and has it not may only be late.
+const lineTime = 10 * time.Second
+
+// says reports whether the log of a program that runs comes to hold each of
+// want. That a line is missing, as it has to be, is asked of the log itself.
+func (p *proc) says(want ...string) bool {
+	return comesTrue(lineTime, func() bool {
+		log := p.log.String()
+		return !slices.ContainsFunc(want, func(line string) bool { return !strings.Contains(log, line) })
+	})
+}
+
 // kill sends SIGKILL: the process dies without a word, as a host does.
 func (p *proc) kill() {
 	select {
@@ -1249,9 +1274,31 @@ func (p *proc) kill() {
 	<-p.exited
 }
 
-// stop sends SIGTERM (the daemons' graceful-shutdown path) and escalates
-// to SIGKILL after 10 s. It reports how long the process took to exit and
-// whether it had to be killed.
+// hold stops the process where it stands (SIGSTOP), and returns the hand
+// that lets it go on (SIGCONT). What a test looks at meanwhile is not
+// changed by this process: it does not run. It is held when hold returns,
+// and a test that ends with it held lets it go first, so that it can
+// answer when it is asked to stop.
+func (p *proc) hold(t *testing.T) (goOn func()) {
+	t.Helper()
+	if err := p.cmd.Process.Signal(syscall.SIGSTOP); err != nil {
+		t.Fatalf("hold %s: %v", p.name, err)
+	}
+	var once sync.Once
+	goOn = func() { once.Do(func() { _ = p.cmd.Process.Signal(syscall.SIGCONT) }) }
+	t.Cleanup(goOn)
+	waitFor(t, 10*time.Second, p.name+" to stand still", func() bool {
+		state, err := exec.Command("ps", "-o", "state=", "-p", strconv.Itoa(p.cmd.Process.Pid)).Output()
+		return err == nil && strings.HasPrefix(strings.TrimSpace(string(state)), "T")
+	})
+	return goOn
+}
+
+// stop sends SIGTERM (the daemons' graceful-shutdown path) and kills a
+// process that has not ended after 10 s: with SIGQUIT first, at which its
+// runtime writes where every goroutine stands into the log a failed test
+// prints, and with SIGKILL when that does not end it either. It reports how
+// long the process was given to exit and whether it had to be killed.
 func (p *proc) stop() (time.Duration, bool) {
 	select {
 	case <-p.exited:
@@ -1264,10 +1311,16 @@ func (p *proc) stop() (time.Duration, bool) {
 	case <-p.exited:
 		return time.Since(start), false
 	case <-time.After(10 * time.Second):
+	}
+	took := time.Since(start)
+	_ = p.cmd.Process.Signal(syscall.SIGQUIT)
+	select {
+	case <-p.exited:
+	case <-time.After(5 * time.Second):
 		_ = p.cmd.Process.Kill()
 		<-p.exited
-		return time.Since(start), true
 	}
+	return took, true
 }
 
 // waitReady polls url until it answers 200, failing fast if p exits.
@@ -1294,29 +1347,35 @@ func waitReady(t *testing.T, p *proc, url string) {
 
 func waitFor(t *testing.T, timeout time.Duration, what string, cond func() bool) {
 	t.Helper()
+	if !comesTrue(timeout, cond) {
+		t.Fatalf("timed out after %s waiting for: %s", timeout, what)
+	}
+}
+
+// comesTrue asks cond until it is true, and reports whether it was before the
+// time was over.
+func comesTrue(timeout time.Duration, cond func() bool) bool {
 	deadline := time.Now().Add(timeout)
 	for !cond() {
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out after %s waiting for: %s", timeout, what)
+			return false
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+	return true
 }
 
-// loopback reserves a free 127.0.0.1 port and returns host:port.
+// loopback is the address of a loopback port this test binary holds, as
+// host:port: no other test takes it while the binary lives (porttest).
 func loopback(t *testing.T) string {
 	t.Helper()
-	return fmt.Sprintf("127.0.0.1:%d", freePort(t))
+	return porttest.Addr(t)
 }
 
+// freePort is a port this test binary holds (porttest).
 func freePort(t *testing.T) int {
 	t.Helper()
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = l.Close() }()
-	return l.Addr().(*net.TCPAddr).Port
+	return porttest.Port(t)
 }
 
 func writeJSON(t *testing.T, name string, v any) string {
@@ -1354,12 +1413,14 @@ func (b *syncBuffer) String() string {
 // back on the same configuration. With queue.path (ADR 0026) the job
 // that was in flight and the one behind it are admitted again — on the
 // record as such — and finish; the job that had finished before the
-// crash still answers, as it was.
+// crash still answers, as it was. One job may wait here
+// (queue.max_waiting): the submission that comes past it is refused, and
+// the restart, which finds two, takes both.
 func TestLiveDaemons_JobsSurviveAHardKillOfTheAuthority(t *testing.T) {
 	secrets := keygen(t)
 	queueFile := filepath.Join(t.TempDir(), "sagvd-jobs.db")
 	v := startVaultWith(t, secrets, func(cfg map[string]any) {
-		cfg["queue"] = map[string]any{"path": queueFile}
+		cfg["queue"] = map[string]any{"path": queueFile, "max_waiting": 1}
 	})
 	// A door that takes four seconds: long enough to catch a job in flight.
 	w, health := v.startWorkerWith(t, "acp-compute", workerIdentity{tlsFrom: secrets, teeFrom: secrets}, func(cfg map[string]any) {
@@ -1371,8 +1432,11 @@ func TestLiveDaemons_JobsSurviveAHardKillOfTheAuthority(t *testing.T) {
 	finished, _ := v.submitGenome(t, sealed)
 	v.waitJob(t, finished, "succeeded", jobTimeout)
 	inFlight, _ := v.submitGenome(t, sealed)
-	behind, _ := v.submitGenome(t, sealed)
 	v.waitJob(t, inFlight, "running", jobTimeout)
+	behind, _ := v.submitGenome(t, sealed)
+	if status, body := v.do(t, http.MethodPost, "/v1/jobs", v.token, jobBody(t, sealed)); status != http.StatusTooManyRequests || !bytes.Contains(body, []byte("queue_full")) {
+		t.Fatalf("a job past the one that may wait: status %d body %s, want 429 queue_full", status, body)
+	}
 
 	v.proc.kill()
 	v.restart(t)

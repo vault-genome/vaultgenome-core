@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"time"
@@ -192,10 +193,10 @@ func TestGateReleasesOnlyToTheStandby(t *testing.T) {
 	if v.Authorized || !strings.Contains(v.Reason, "operator stop") {
 		t.Fatalf("stopped standby: %+v", v)
 	}
-	// Serial anti-rollback still finds the stop serial.
+	// The record of a release under it still names the stop list.
 	raw, err := json.Marshal(map[string]string{"policy_version": g.PolicyVersion()})
 	must(t, err)
-	if revocation.HighestSerial([]audit_event.AuditEvent{{Kind: audit_event.KindKeyReleaseAuthorized, Payload: raw}}) != 3 {
+	if revocation.Named(audit_event.AuditEvent{Kind: audit_event.KindKeyReleaseAuthorized, Payload: raw}).Serial != 3 {
 		t.Fatal("the stop serial is no longer readable from the policy version")
 	}
 }
@@ -205,4 +206,33 @@ func must(t *testing.T, err error) {
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+// noPanic, deferred first in a test, has a panic of the code under test
+// fail that test by its own verdict: what the code is given at an edge —
+// what it refuses, or too little to go on — it says, and does not fall
+// over on. The tests after it run on.
+func noPanic(t *testing.T) {
+	if r := recover(); r != nil {
+		t.Helper()
+		t.Fatalf("a panic in the place of what the code says: %v\n%s", r, debug.Stack())
+	}
+}
+
+// steady runs what the code is given at an edge — what it refuses, or
+// too little to go on — and gives what it says: a panic in its place
+// fails the test. What the code does not take it says, and does not fall
+// over on.
+func steady(t *testing.T, what string, f func() error) error {
+	t.Helper()
+	var err error
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Fatalf("%s: a panic in the place of what the code says: %v", what, r)
+			}
+		}()
+		err = f()
+	}()
+	return err
 }

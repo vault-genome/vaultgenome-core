@@ -1,0 +1,381 @@
+{"time":"2026-11-28T22:59:12.752850641Z","level":"INFO","msg":"failover escrow key","escrow_key":"467b24c0de80ae8b","storage":"sealed:aws-sev-snp"}
+{"time":"2026-11-28T22:59:12.829193876Z","level":"INFO","msg":"failover armed","policy_serial":1,"sentinel":"sentinel-58f1ceba1bf053f4","primary_tee":"gcp-sev-snp 220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a","stopped_grace_seconds":180,"as":"custodian 2 of 3, any 2 of whom give a key: it holds one share of each","standby":"gcp-sev-snp https://34.9.249.26:8443","standby_sentinel":"none: the run ends with the restore","outbox":"/root/copy"}
+{"time":"2026-11-28T22:59:12.976437119Z","level":"INFO","msg":"the custodian answers for its word","address":"[::]:8444","path":"/v1/custody/word"}
+{"time":"2026-11-28T22:59:12.97712125Z","level":"INFO","msg":"this authority has kept no heartbeat of the sentinel yet","watching":"the primary","place":"/root/xcc-audit.db.last-word/sentinel-58f1ceba1bf053f4"}
+{"time":"2026-11-28T22:59:12.977161162Z","level":"INFO","msg":"failover watch","state":"waiting for the primary's first heartbeat"}
+{"time":"2026-11-28T22:59:13.004182859Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":2,"seq":1,"held":0,"faults":0,"next_key":"247a15ff129284ee"}
+{"time":"2026-11-28T22:59:13.078052715Z","level":"WARN","msg":"a custodian did not answer; it is held lost when it has not answered for longer than the policy says","policy_serial":1,"custodian":2,"of":1,"lost_after":"2m0s","reason":"hearing: ask https://34.141.166.61:8444/v1/custody/question: Post \"https://34.141.166.61:8444/v1/custody/question\": dial tcp 34.141.166.61:8444: connect: connection refused"}
+{"time":"2026-11-28T22:59:13.078084517Z","level":"WARN","msg":"a custodian did not answer; it is held lost when it has not answered for longer than the policy says","policy_serial":1,"custodian":2,"of":3,"lost_after":"2m0s","reason":"hearing: ask https://172.211.241.66:8444/v1/custody/question: Post \"https://172.211.241.66:8444/v1/custody/question\": dial tcp 172.211.241.66:8444: connect: connection refused"}
+{"time":"2026-11-28T22:59:33.672150607Z","level":"INFO","msg":"this custodian hears a custodian","policy_serial":1,"custodian":2,"of":1}
+{"time":"2026-11-28T22:59:33.672187469Z","level":"INFO","msg":"this custodian hears a custodian","policy_serial":1,"custodian":2,"of":3}
+{"time":"2026-11-28T23:01:40.31628074Z","level":"INFO","msg":"failover watch","state":"watching"}
+{"time":"2026-11-28T23:01:49.466350103Z","level":"INFO","msg":"this custodian holds its share","policy_serial":1,"custodian":2,"generation":0,"key_id":"genome-a4f3d1d13dce-g0-152f4cf59fd6"}
+{"time":"2026-11-28T23:01:49.722204613Z","level":"INFO","msg":"this custodian destroyed a key","policy_serial":1,"custodian":2,"escrow_key":"467b24c0de80ae8b","generations":[]}
+{"time":"2026-11-28T23:01:49.749443835Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":2,"seq":2,"held":1,"faults":0,"next_key":"1e4609e934f3df53"}
+{"time":"2026-11-28T23:06:58.505839954Z","level":"INFO","msg":"this custodian holds its share","policy_serial":1,"custodian":2,"generation":1,"key_id":"genome-acac52461f96-g1-ea6e1ae1b4e2"}
+{"time":"2026-11-28T23:06:58.535455417Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":2,"seq":3,"held":2,"faults":0,"next_key":"350aaab5ea6760d3"}
+{"time":"2026-11-28T23:12:02.292845104Z","level":"INFO","msg":"this custodian holds its share","policy_serial":1,"custodian":2,"generation":2,"key_id":"genome-56993c56c6d9-g2-58d020f17c03"}
+{"time":"2026-11-28T23:12:02.439953326Z","level":"INFO","msg":"this custodian destroyed a key","policy_serial":1,"custodian":2,"escrow_key":"247a15ff129284ee","generations":[0]}
+{"time":"2026-11-28T23:12:02.469013891Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":2,"seq":4,"held":2,"faults":0,"next_key":"46b697a351f0284a"}
+{"time":"2026-11-28T23:15:19.005312604Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 3m0s more"}
+{"time":"2026-11-28T23:15:20.00814341Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m59s more"}
+{"time":"2026-11-28T23:15:21.009210836Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m58s more"}
+{"time":"2026-11-28T23:15:22.010342562Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m57s more"}
+{"time":"2026-11-28T23:15:23.012254417Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m56s more"}
+{"time":"2026-11-28T23:15:24.014092912Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m55s more"}
+{"time":"2026-11-28T23:15:25.01534294Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m54s more"}
+{"time":"2026-11-28T23:15:26.01701259Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m53s more"}
+{"time":"2026-11-28T23:15:27.018894712Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m52s more"}
+{"time":"2026-11-28T23:15:28.020229011Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m51s more"}
+{"time":"2026-11-28T23:15:29.021342112Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m50s more"}
+{"time":"2026-11-28T23:15:30.022840765Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m49s more"}
+{"time":"2026-11-28T23:15:31.024138569Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m48s more"}
+{"time":"2026-11-28T23:15:32.025336659Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m47s more"}
+{"time":"2026-11-28T23:15:33.02714619Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m46s more"}
+{"time":"2026-11-28T23:15:34.029294319Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m45s more"}
+{"time":"2026-11-28T23:15:35.031827216Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m44s more"}
+{"time":"2026-11-28T23:15:35.076445167Z","level":"WARN","msg":"a custodian did not answer; it is held lost when it has not answered for longer than the policy says","policy_serial":1,"custodian":2,"of":1,"lost_after":"2m0s","reason":"hearing: ask https://34.141.166.61:8444/v1/custody/question: Post \"https://34.141.166.61:8444/v1/custody/question\": context deadline exceeded"}
+{"time":"2026-11-28T23:15:36.033392979Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m43s more"}
+{"time":"2026-11-28T23:15:37.034339229Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m42s more"}
+{"time":"2026-11-28T23:15:38.036218617Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m41s more"}
+{"time":"2026-11-28T23:15:39.038411391Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m40s more"}
+{"time":"2026-11-28T23:15:40.039451195Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m39s more"}
+{"time":"2026-11-28T23:15:41.041930081Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m38s more"}
+{"time":"2026-11-28T23:15:42.043416049Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m37s more"}
+{"time":"2026-11-28T23:15:43.04544104Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m36s more"}
+{"time":"2026-11-28T23:15:43.282271231Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":2,"seq":5,"held":0,"faults":0,"next_key":"46b697a351f0284a"}
+{"time":"2026-11-28T23:15:44.047466782Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m35s more"}
+{"time":"2026-11-28T23:15:45.049057737Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m34s more"}
+{"time":"2026-11-28T23:15:46.050301298Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m33s more"}
+{"time":"2026-11-28T23:15:47.052235572Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m32s more"}
+{"time":"2026-11-28T23:15:48.053976719Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m31s more"}
+{"time":"2026-11-28T23:15:49.056327212Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m30s more"}
+{"time":"2026-11-28T23:15:50.058027574Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m29s more"}
+{"time":"2026-11-28T23:15:51.059286895Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m28s more"}
+{"time":"2026-11-28T23:15:54.50700071Z","level":"INFO","msg":"failover escrow key","escrow_key":"467b24c0de80ae8b","storage":"destroyed"}
+{"time":"2026-11-28T23:15:54.593201194Z","level":"INFO","msg":"failover armed","policy_serial":1,"sentinel":"sentinel-58f1ceba1bf053f4","primary_tee":"gcp-sev-snp 220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a","stopped_grace_seconds":180,"as":"custodian 2 of 3, any 2 of whom give a key: it holds one share of each","standby":"gcp-sev-snp https://34.9.249.26:8443","standby_sentinel":"none: the run ends with the restore","outbox":"/root/copy"}
+{"time":"2026-11-28T23:15:54.752193999Z","level":"INFO","msg":"the custodian answers for its word","address":"[::]:8444","path":"/v1/custody/word"}
+{"time":"2026-11-28T23:15:54.760256607Z","level":"INFO","msg":"the sentinel's last word is taken up from this authority's record","watching":"the primary","seq":274,"at":"2026-11-28T23:15:14.019587635Z","status":"stopped"}
+{"time":"2026-11-28T23:15:54.761107969Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 3m0s more"}
+{"time":"2026-11-28T23:15:54.779461011Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":2,"seq":6,"held":0,"faults":0,"next_key":"46b697a351f0284a"}
+{"time":"2026-11-28T23:15:55.762089958Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m59s more"}
+{"time":"2026-11-28T23:15:56.763253609Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m58s more"}
+{"time":"2026-11-28T23:15:57.765195525Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m57s more"}
+{"time":"2026-11-28T23:15:58.766353737Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m56s more"}
+{"time":"2026-11-28T23:15:59.768215468Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m55s more"}
+{"time":"2026-11-28T23:16:00.771236857Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m54s more"}
+{"time":"2026-11-28T23:16:01.772403631Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m53s more"}
+{"time":"2026-11-28T23:16:02.77584129Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m52s more"}
+{"time":"2026-11-28T23:16:03.777329149Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m51s more"}
+{"time":"2026-11-28T23:16:04.778402171Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m50s more"}
+{"time":"2026-11-28T23:16:05.780476136Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m49s more"}
+{"time":"2026-11-28T23:16:06.783032043Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m48s more"}
+{"time":"2026-11-28T23:16:07.784226092Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m47s more"}
+{"time":"2026-11-28T23:16:08.786964969Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m46s more"}
+{"time":"2026-11-28T23:16:09.78832786Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m45s more"}
+{"time":"2026-11-28T23:16:10.79014947Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m44s more"}
+{"time":"2026-11-28T23:16:11.792242312Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m43s more"}
+{"time":"2026-11-28T23:16:12.794329006Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m42s more"}
+{"time":"2026-11-28T23:16:13.796418506Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m41s more"}
+{"time":"2026-11-28T23:16:14.756002241Z","level":"WARN","msg":"a custodian did not answer; it is held lost when it has not answered for longer than the policy says","policy_serial":1,"custodian":2,"of":1,"lost_after":"2m0s","reason":"hearing: ask https://34.141.166.61:8444/v1/custody/question: Post \"https://34.141.166.61:8444/v1/custody/question\": context deadline exceeded"}
+{"time":"2026-11-28T23:16:14.756057235Z","level":"WARN","msg":"a custodian did not answer; it is held lost when it has not answered for longer than the policy says","policy_serial":1,"custodian":2,"of":3,"lost_after":"2m0s","reason":"hearing: ask https://172.211.241.66:8444/v1/custody/question: Post \"https://172.211.241.66:8444/v1/custody/question\": dial tcp 172.211.241.66:8444: connect: connection refused"}
+{"time":"2026-11-28T23:16:14.79704759Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m40s more"}
+{"time":"2026-11-28T23:16:15.798292901Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m39s more"}
+{"time":"2026-11-28T23:16:16.799977029Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m38s more"}
+{"time":"2026-11-28T23:16:17.801890366Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m37s more"}
+{"time":"2026-11-28T23:16:18.803445951Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m36s more"}
+{"time":"2026-11-28T23:16:19.805957605Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m35s more"}
+{"time":"2026-11-28T23:16:20.807278803Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m34s more"}
+{"time":"2026-11-28T23:16:21.809374221Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m33s more"}
+{"time":"2026-11-28T23:16:22.811920896Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m32s more"}
+{"time":"2026-11-28T23:16:23.813360725Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m31s more"}
+{"time":"2026-11-28T23:16:24.81428244Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m30s more"}
+{"time":"2026-11-28T23:16:25.815263875Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m29s more"}
+{"time":"2026-11-28T23:16:26.817271743Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m28s more"}
+{"time":"2026-11-28T23:16:27.819400355Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m27s more"}
+{"time":"2026-11-28T23:16:28.820909328Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m26s more"}
+{"time":"2026-11-28T23:16:29.822400766Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m25s more"}
+{"time":"2026-11-28T23:16:30.824414006Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m24s more"}
+{"time":"2026-11-28T23:16:31.826309877Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m23s more"}
+{"time":"2026-11-28T23:16:32.829017708Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m22s more"}
+{"time":"2026-11-28T23:16:33.831172189Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m21s more"}
+{"time":"2026-11-28T23:16:34.832425921Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m20s more"}
+{"time":"2026-11-28T23:16:35.834447247Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m19s more"}
+{"time":"2026-11-28T23:16:36.837027605Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m18s more"}
+{"time":"2026-11-28T23:16:37.838346195Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m17s more"}
+{"time":"2026-11-28T23:16:38.840263773Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m16s more"}
+{"time":"2026-11-28T23:16:39.842338594Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m15s more"}
+{"time":"2026-11-28T23:16:40.844337597Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m14s more"}
+{"time":"2026-11-28T23:16:41.845357082Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m13s more"}
+{"time":"2026-11-28T23:16:42.847447592Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m12s more"}
+{"time":"2026-11-28T23:16:43.849300514Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m11s more"}
+{"time":"2026-11-28T23:16:44.851293907Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m10s more"}
+{"time":"2026-11-28T23:16:45.852375163Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m9s more"}
+{"time":"2026-11-28T23:16:46.853998318Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m8s more"}
+{"time":"2026-11-28T23:16:47.856264623Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m7s more"}
+{"time":"2026-11-28T23:16:48.8578699Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m6s more"}
+{"time":"2026-11-28T23:16:49.859974508Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m5s more"}
+{"time":"2026-11-28T23:16:50.86141378Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m4s more"}
+{"time":"2026-11-28T23:16:51.86489855Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m3s more"}
+{"time":"2026-11-28T23:16:52.867345329Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m2s more"}
+{"time":"2026-11-28T23:16:53.869209403Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m1s more"}
+{"time":"2026-11-28T23:16:54.758054406Z","level":"INFO","msg":"this custodian hears a custodian","policy_serial":1,"custodian":2,"of":3}
+{"time":"2026-11-28T23:16:54.870459964Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2m0s more"}
+{"time":"2026-11-28T23:16:55.872309044Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m59s more"}
+{"time":"2026-11-28T23:16:56.874009162Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m58s more"}
+{"time":"2026-11-28T23:16:57.8754821Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m57s more"}
+{"time":"2026-11-28T23:16:58.877435071Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m56s more"}
+{"time":"2026-11-28T23:16:59.879150062Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m55s more"}
+{"time":"2026-11-28T23:17:00.881344661Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m54s more"}
+{"time":"2026-11-28T23:17:01.884118388Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m53s more"}
+{"time":"2026-11-28T23:17:02.885160048Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m52s more"}
+{"time":"2026-11-28T23:17:03.887922529Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m51s more"}
+{"time":"2026-11-28T23:17:04.88938729Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m50s more"}
+{"time":"2026-11-28T23:17:05.891213637Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m49s more"}
+{"time":"2026-11-28T23:17:06.892937111Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m48s more"}
+{"time":"2026-11-28T23:17:07.896015676Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m47s more"}
+{"time":"2026-11-28T23:17:08.897449639Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m46s more"}
+{"time":"2026-11-28T23:17:09.899436897Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m45s more"}
+{"time":"2026-11-28T23:17:10.902000091Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m44s more"}
+{"time":"2026-11-28T23:17:11.904010202Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m43s more"}
+{"time":"2026-11-28T23:17:12.906009449Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m42s more"}
+{"time":"2026-11-28T23:17:13.908389912Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m41s more"}
+{"time":"2026-11-28T23:17:14.909198279Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m40s more"}
+{"time":"2026-11-28T23:17:15.910904479Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m39s more"}
+{"time":"2026-11-28T23:17:16.913352808Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m38s more"}
+{"time":"2026-11-28T23:17:17.914444991Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m37s more"}
+{"time":"2026-11-28T23:17:18.916153855Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m36s more"}
+{"time":"2026-11-28T23:17:19.917380486Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m35s more"}
+{"time":"2026-11-28T23:17:20.919391569Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m34s more"}
+{"time":"2026-11-28T23:17:21.921000466Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m33s more"}
+{"time":"2026-11-28T23:17:22.923051029Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m32s more"}
+{"time":"2026-11-28T23:17:23.92542208Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m31s more"}
+{"time":"2026-11-28T23:17:24.927272044Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m30s more"}
+{"time":"2026-11-28T23:17:25.929183451Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m29s more"}
+{"time":"2026-11-28T23:17:26.931364418Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m28s more"}
+{"time":"2026-11-28T23:17:27.933422784Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m27s more"}
+{"time":"2026-11-28T23:17:28.935384293Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m26s more"}
+{"time":"2026-11-28T23:17:29.936308722Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m25s more"}
+{"time":"2026-11-28T23:17:30.938184476Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m24s more"}
+{"time":"2026-11-28T23:17:31.940214816Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m23s more"}
+{"time":"2026-11-28T23:17:32.941463507Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m22s more"}
+{"time":"2026-11-28T23:17:33.944298847Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m21s more"}
+{"time":"2026-11-28T23:17:34.945373154Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m20s more"}
+{"time":"2026-11-28T23:17:35.948313347Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m19s more"}
+{"time":"2026-11-28T23:17:36.950215988Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m18s more"}
+{"time":"2026-11-28T23:17:37.952326202Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m17s more"}
+{"time":"2026-11-28T23:17:38.953998188Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m16s more"}
+{"time":"2026-11-28T23:17:39.956117771Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m15s more"}
+{"time":"2026-11-28T23:17:40.95830112Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m14s more"}
+{"time":"2026-11-28T23:17:41.960444526Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m13s more"}
+{"time":"2026-11-28T23:17:42.962957402Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m12s more"}
+{"time":"2026-11-28T23:17:43.965262836Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m11s more"}
+{"time":"2026-11-28T23:17:44.967027818Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m10s more"}
+{"time":"2026-11-28T23:17:45.969339569Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m9s more"}
+{"time":"2026-11-28T23:17:46.970451017Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m8s more"}
+{"time":"2026-11-28T23:17:47.972893529Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m7s more"}
+{"time":"2026-11-28T23:17:48.974211774Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m6s more"}
+{"time":"2026-11-28T23:17:49.975380149Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m5s more"}
+{"time":"2026-11-28T23:17:50.976992169Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m4s more"}
+{"time":"2026-11-28T23:17:51.979274484Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m3s more"}
+{"time":"2026-11-28T23:17:52.980413897Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m2s more"}
+{"time":"2026-11-28T23:17:53.983063825Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m1s more"}
+{"time":"2026-11-28T23:17:54.984256969Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1m0s more"}
+{"time":"2026-11-28T23:17:55.986099105Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 59s more"}
+{"time":"2026-11-28T23:17:56.988057438Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 58s more"}
+{"time":"2026-11-28T23:17:57.989244145Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 57s more"}
+{"time":"2026-11-28T23:17:58.990450787Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 56s more"}
+{"time":"2026-11-28T23:17:59.99238175Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 55s more"}
+{"time":"2026-11-28T23:18:00.993993052Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 54s more"}
+{"time":"2026-11-28T23:18:01.995197114Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 53s more"}
+{"time":"2026-11-28T23:18:02.997276704Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 52s more"}
+{"time":"2026-11-28T23:18:03.999350729Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 51s more"}
+{"time":"2026-11-28T23:18:05.000420531Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 50s more"}
+{"time":"2026-11-28T23:18:06.003003872Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 49s more"}
+{"time":"2026-11-28T23:18:07.004347279Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 48s more"}
+{"time":"2026-11-28T23:18:08.006445858Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 47s more"}
+{"time":"2026-11-28T23:18:09.008981143Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 46s more"}
+{"time":"2026-11-28T23:18:10.010436087Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 45s more"}
+{"time":"2026-11-28T23:18:11.01241493Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 44s more"}
+{"time":"2026-11-28T23:18:12.013430649Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 43s more"}
+{"time":"2026-11-28T23:18:13.016275189Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 42s more"}
+{"time":"2026-11-28T23:18:14.017981667Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 41s more"}
+{"time":"2026-11-28T23:18:14.828087316Z","level":"WARN","msg":"this custodian holds a custodian lost","policy_serial":1,"custodian":2,"of":1,"signing_key_id":"custodian-1","questions":4,"unanswered_from":"2026-11-28T23:15:54.754922734Z"}
+{"time":"2026-11-28T23:18:15.019972958Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 40s more"}
+{"time":"2026-11-28T23:18:16.021079664Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 39s more"}
+{"time":"2026-11-28T23:18:17.022235859Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 38s more"}
+{"time":"2026-11-28T23:18:18.023883615Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 37s more"}
+{"time":"2026-11-28T23:18:19.025381474Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 36s more"}
+{"time":"2026-11-28T23:18:20.027048231Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 35s more"}
+{"time":"2026-11-28T23:18:21.029246271Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 34s more"}
+{"time":"2026-11-28T23:18:22.031558569Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 33s more"}
+{"time":"2026-11-28T23:18:23.033345687Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 32s more"}
+{"time":"2026-11-28T23:18:24.035427562Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 31s more"}
+{"time":"2026-11-28T23:18:25.037157537Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 30s more"}
+{"time":"2026-11-28T23:18:26.038286262Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 29s more"}
+{"time":"2026-11-28T23:18:27.039922793Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 28s more"}
+{"time":"2026-11-28T23:18:28.041305925Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 27s more"}
+{"time":"2026-11-28T23:18:29.043056848Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 26s more"}
+{"time":"2026-11-28T23:18:30.044197047Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 25s more"}
+{"time":"2026-11-28T23:18:31.046336312Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 24s more"}
+{"time":"2026-11-28T23:18:32.048261886Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 23s more"}
+{"time":"2026-11-28T23:18:33.049976015Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 22s more"}
+{"time":"2026-11-28T23:18:34.051440943Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 21s more"}
+{"time":"2026-11-28T23:18:35.054150824Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 20s more"}
+{"time":"2026-11-28T23:18:36.055911272Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 19s more"}
+{"time":"2026-11-28T23:18:37.05937594Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 18s more"}
+{"time":"2026-11-28T23:18:38.061464021Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 17s more"}
+{"time":"2026-11-28T23:18:39.06317093Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 16s more"}
+{"time":"2026-11-28T23:18:40.065144511Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 15s more"}
+{"time":"2026-11-28T23:18:41.066490287Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 14s more"}
+{"time":"2026-11-28T23:18:42.068425088Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 13s more"}
+{"time":"2026-11-28T23:18:43.070288874Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 12s more"}
+{"time":"2026-11-28T23:18:44.071393926Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 11s more"}
+{"time":"2026-11-28T23:18:45.073132375Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 10s more"}
+{"time":"2026-11-28T23:18:46.075221164Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 9s more"}
+{"time":"2026-11-28T23:18:47.077878663Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 8s more"}
+{"time":"2026-11-28T23:18:48.079290186Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 7s more"}
+{"time":"2026-11-28T23:18:49.082909043Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 6s more"}
+{"time":"2026-11-28T23:18:50.084163724Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 5s more"}
+{"time":"2026-11-28T23:18:51.086079682Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 4s more"}
+{"time":"2026-11-28T23:18:52.089177068Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 3s more"}
+{"time":"2026-11-28T23:18:53.090035846Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 2s more"}
+{"time":"2026-11-28T23:18:54.091314599Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel was stopped by its operator: standing down for 1s more"}
+{"time":"2026-11-28T23:18:55.092850753Z","level":"WARN","msg":"failover triggered","trigger":"stopped-overdue","at":"2026-11-28T23:15:14.019587635Z"}
+{"time":"2026-11-28T23:18:55.151162261Z","level":"WARN","msg":"failover decided","policy_serial":1,"sentinel":"sentinel-58f1ceba1bf053f4","decision_id":"xcc-dec-ee4219b95fe88374ef01d00fc1098b0c","custodian":2}
+{"time":"2026-11-28T23:18:55.298499764Z","level":"WARN","msg":"no share released: this custodian refused the generation, and told the standby","policy_serial":1,"sentinel":"sentinel-58f1ceba1bf053f4","key_id":"genome-20fabe7bf10c-g3-2d34aaf25b55","refusal_id":"xcc-dec-7c9a86bbb5e0a5bd1a173cb0c91c5187","reason":"custodian does not vouch for key genome-20fabe7bf10c-g3-2d34aaf25b55: generation 3 is after generation 2, the last the sentinel names"}
+{"time":"2026-11-28T23:18:59.503367148Z","level":"INFO","msg":"this custodian's share released to the standby","policy_serial":1,"sentinel":"sentinel-58f1ceba1bf053f4","key_id":"genome-56993c56c6d9-g2-58d020f17c03","generation":2,"sharings":1,"again":true}
+{"time":"2026-11-28T23:19:13.094334739Z","level":"WARN","msg":"the standby stepped back: the generation restored is not the newest it held whole","policy_serial":1,"sentinel":"sentinel-58f1ceba1bf053f4","stepped_back":1,"restored_generation":2,"newest_held_whole":3}
+{"time":"2026-11-28T23:19:13.09435845Z","level":"INFO","msg":"failover complete: the standby restored the genome","policy_serial":1,"sentinel":"sentinel-58f1ceba1bf053f4","share_used":true,"failover_seconds":17.996088807}
+{
+  "status": "restored",
+  "policy_serial": 1,
+  "policy_sha256": "2bb4ca013a33c6a1f0bfe4d804e63e59d3850e93042b5d2f885eae8642e52f53",
+  "sentinel": "sentinel-58f1ceba1bf053f4",
+  "trigger": {
+    "kind": "stopped-overdue",
+    "at": "2026-11-28T23:15:14.019587635Z",
+    "observed_at": "2026-11-28T23:18:55.091916407Z",
+    "kept": true,
+    "evidence_sha256": "7cc3501f7344cab55ec5f1e58aa9f4ca1a15cd8a1ab7937ab78b2d7e54bf5a01",
+    "primary_measurement_hex": "220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a",
+    "reported_last": {
+      "generation": 2,
+      "bundle_sha256": "7fa2472016b736efb07e823518ee5f15f9dc230fd72005b225ef12c457b2aa0c",
+      "sealed_at": "2026-11-28T23:11:54.792816649Z"
+    }
+  },
+  "decision": {
+    "decision": "failover",
+    "reason": "stopped-overdue under failover policy serial 1: release custodian 2's share of the generation the standby assembles",
+    "decision_id": "xcc-dec-ee4219b95fe88374ef01d00fc1098b0c",
+    "audit_id": "xcc-evt-0000000000000008",
+    "decided_at": "2026-11-28T23:18:55.148029551Z"
+  },
+  "genome": {
+    "generation": 2,
+    "bundle": "gen-000002.genome",
+    "bundle_sha256": "7fa2472016b736efb07e823518ee5f15f9dc230fd72005b225ef12c457b2aa0c",
+    "bundle_bytes": 6606741,
+    "key_id": "genome-56993c56c6d9-g2-58d020f17c03",
+    "payload_sha256": "sha256:56993c56c6d935ceb840615062580f3e147940d6a9bfc5d18f8d3943c2eadcaf",
+    "tree_sha256": "",
+    "sealed_at": "2026-11-28T23:11:54.792816649Z"
+  },
+  "release": {
+    "request_id": "xcc-req-ea7fb364d8e2e545fb7d6ddad7564f01",
+    "token_id": "xcc-dec-4375c40a7756992c367720193b79fb69",
+    "destination_kind": "gcp-sev-snp",
+    "destination_measurement_hex": "220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a",
+    "policy_version": "quorum-policy-v1;failover=1;revocation=1",
+    "authorized_at": "2026-11-28T23:18:59.475417451Z",
+    "audit_id": "xcc-evt-000000000000000e"
+  },
+  "restore": {
+    "key_received_at": "2026-11-28T23:19:00.576961601Z",
+    "restored_at": "2026-11-28T23:19:00.626210767Z",
+    "restore_seconds": 0.048967346,
+    "files": 8,
+    "bytes": 6597611,
+    "tree_sha256": "bdcfce9fb8d3372a8cfccca569f2ca41bd1bc94cf29981bedb4c2d5fca1af3d2",
+    "gate": {
+      "level": "EXACT",
+      "door": "pinned replay",
+      "fixtures": 16,
+      "max_abs_err": 0,
+      "max_rel_err": 0,
+      "atol": 0.01,
+      "rtol": 0.001,
+      "backend_seconds": 11.781132393
+    },
+    "required_gate": "EXACT",
+    "receipt_sha256": "2a3d022f99c0b2668d92c92588dcb6dc172383be0a2bc58e07593862e4101846",
+    "confirmed_at": "2026-11-28T23:19:13.088005214Z",
+    "audit_id": "xcc-evt-000000000000000f"
+  },
+  "timing": {
+    "rpo_seconds": 199.226770986,
+    "detect_seconds": 221.072328772,
+    "release_seconds": 4.383501044,
+    "restore_seconds": 0.048967346,
+    "gate_seconds": 11.781132393,
+    "failover_seconds": 17.996088807,
+    "rto_seconds": 239.068417579
+  },
+  "custody": {
+    "index": 2,
+    "threshold": 2,
+    "custodians": 3,
+    "released": [
+      "genome-56993c56c6d9-g2-58d020f17c03"
+    ],
+    "share_used": true,
+    "sharing": "ae13988d8ff19d41e73b047f37a9751df790df7d4a1ff4afaa35988cfae3dbbc",
+    "releases": [
+      {
+        "index": 2,
+        "custodian": "custodian-2",
+        "decision_id": "xcc-dec-ee4219b95fe88374ef01d00fc1098b0c",
+        "request_id": "xcc-req-ea7fb364d8e2e545fb7d6ddad7564f01",
+        "token_id": "xcc-dec-4375c40a7756992c367720193b79fb69"
+      },
+      {
+        "index": 3,
+        "custodian": "custodian-3",
+        "decision_id": "xcc-dec-b9976757445be65b290551d55f4d40b0",
+        "request_id": "xcc-req-b1c1ec94f9a0141cc74de6c5f8316c2c",
+        "token_id": "xcc-dec-141657ed5e8a24d54a9212ab3c76903d"
+      }
+    ],
+    "stepped_back": [
+      {
+        "key_id": "genome-20fabe7bf10c-g3-2d34aaf25b55",
+        "generation": 3,
+        "refusals": [
+          {
+            "index": 2,
+            "custodian": "custodian-2",
+            "decision_id": "xcc-dec-ee4219b95fe88374ef01d00fc1098b0c",
+            "request_id": "xcc-req-bf7eaca934e70ba049b5e5b8c20eff42",
+            "refusal_id": "xcc-dec-7c9a86bbb5e0a5bd1a173cb0c91c5187",
+            "reason": "generation 3 is after generation 2, the last the sentinel names"
+          },
+          {
+            "index": 3,
+            "custodian": "custodian-3",
+            "decision_id": "xcc-dec-b9976757445be65b290551d55f4d40b0",
+            "request_id": "xcc-req-c913ea4d22e74ae1e465a7c73692a10c",
+            "refusal_id": "xcc-dec-becc327d988521a2e5c47ffcc7536c70",
+            "reason": "generation 3 is after generation 2, the last the sentinel names"
+          }
+        ]
+      }
+    ]
+  },
+  "ignored": [
+    "heartbeat.json: it stands on the arming e897acb6bf3a9b40af9a9ea0f0a16a82e71a4d3043412869bdf3ab4aa78a6615; the policy names a2db791b7e2db6a53508085901f710aea26b5d2f37fae057629bc28efb898e35"
+  ],
+  "audit_chain_length": 15,
+  "audit_tip": "93923a19a193448b4bf71f1cf5cea3cd4ec9c49b851ab54a9043c82197448564",
+  "operator_stop_serial": 1
+}

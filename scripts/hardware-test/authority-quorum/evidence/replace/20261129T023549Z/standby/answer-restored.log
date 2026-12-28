@@ -1,0 +1,2 @@
+answer: idle threads wait as OMP_WAIT_POLICY=PASSIVE
+Loading weights:   0%|          | 0/290 [00:00<?, ?it/s]Loading weights:  30%|███       | 88/290 [00:00<00:00, 864.50it/s]Loading weights:  62%|██████▏   | 181/290 [00:00<00:00, 901.28it/s]Loading weights:  96%|█████████▌| 279/290 [00:00<00:00, 928.06it/s]Loading weights: 100%|██████████| 290/290 [00:00<00:00, 945.43it/s]

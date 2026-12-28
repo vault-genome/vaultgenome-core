@@ -92,10 +92,10 @@ if [ -z "$TAG" ]; then
   TAG="$(git -C "$ROOT" describe --tags --exact-match HEAD 2>/dev/null || true)"
   if [ -z "$TAG" ]; then
     TAG="$(curl -fsSL --retry 5 --retry-max-time 120 "https://api.github.com/repos/$REPO/releases/latest" | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])' 2>/dev/null || true)"
-    [ -n "$TAG" ] || die "this checkout is not at a release tag and the latest release could not be read; name one: --tag v0.14.0"
+    [ -n "$TAG" ] || die "this checkout is not at a release tag and the latest release could not be read; name one: --tag v0.15.0"
   fi
 fi
-case "$TAG" in v[0-9]*.[0-9]*.[0-9]*) ;; *) die "--tag must be a release tag such as v0.14.0";; esac
+case "$TAG" in v[0-9]*.[0-9]*.[0-9]*) ;; *) die "--tag must be a release tag such as v0.15.0";; esac
 
 # Signed in? The identity is checked, not printed: an AWS identifier
 # encodes the account number, and nothing here records the account.
@@ -294,7 +294,9 @@ print(f"               on the guest: the list verified again under the release i
 if m:
     print(f"  chip         AMD {m.group(1)}: the report signed by a {m.group(2).upper()} (REPORT_ID {m.group(3)[:16]}…, no CHIP_ID), the VLEK {m.group(8)} valid to {m.group(9)[:10]}, chained to AMD's root; TCB snp={m.group(4)} microcode={m.group(5)} firmware={m.group(6)} alias_check={m.group(7)} against the floors of AMD's bulletins (ADR 0033, 0038)")
 csp = (prov.get("vault") or {}).get("vlek_csp_id") or ""
-print(f"  identities   vault {prov['vault']['measurement_hex'][:16]}… = worker {prov['worker']['measurement_hex'][:16]}…: the launch measurement — AWS's published UEFI measured for {vcpus} vCPUs (the runbook says how to compute it) — pinned on both sides; the provider {csp} pinned on both sides")
+sides = [json.load(open(os.path.join(g, side)))["tee"]["peer"].get("csp_ids") == [csp] for side in ("sagvd.json", "acp-compute.json")]
+provider = csp + (" pinned on both sides" if csp and all(sides) else " read, and not pinned on both sides")
+print(f"  identities   vault {prov['vault']['measurement_hex'][:16]}… = worker {prov['worker']['measurement_hex'][:16]}…: the launch measurement — AWS's published UEFI measured for {vcpus} vCPUs (the runbook says how to compute it) — pinned on both sides; the provider {provider}")
 sealed = prov.get("sealed", {})
 print(f"  key files    {len(sealed.get('sagvd', []))} + {len(sealed.get('acp-compute', []))} sealed with the firmware's derived key (tee.sealer {prov.get('sealer')}: {prov['vault'].get('sealer')}) — on EC2 the fleet's: they open on any EC2 SEV-SNP guest of this measurement and policy, and so survive a stop/start (KNOWN_ISSUES 19) — provision {secs('provision_start', 'provision_end')}")
 print(f"  services     sagvd ready {steps.get('sagvd_ready_after', '?')} after its start, the worker's session opened {steps.get('session_opened_after', '?')} after the worker's (sagvd.service, acp-compute.service); paused {secs('pause_start', 'pause_end')} for the audit read, back with the sealed key files opened again (ready {steps.get('restart_sagvd_ready_after', '?')}, session {steps.get('restart_session_opened_after', '?')})")

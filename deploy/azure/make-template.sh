@@ -4,9 +4,11 @@
 #
 # Writes azuredeploy.json — the ARM template behind the Deploy to Azure
 # button and deploy.sh — with guest.sh embedded as the VM's cloud-init
-# custom data (base64). The template is committed; this script keeps it
-# equal to guest.sh: `make-template.sh` rewrites it, `make-template.sh
-# --check` fails when the committed one is stale (the kit runs the check).
+# custom data (base64), and accept-without.txt as what its acceptWithout
+# is when nobody says otherwise. The template is committed; this script
+# keeps it equal to the two: `make-template.sh` rewrites it,
+# `make-template.sh --check` fails when the committed one is stale (the
+# gate runs the check, `make deploy-templates`, and so does the kit).
 #
 # Usage: make-template.sh [--check] [OUT]      (default OUT: azuredeploy.json beside this script)
 set -euo pipefail
@@ -16,9 +18,10 @@ OUT="${1:-$HERE/azuredeploy.json}"
 CUSTOM_DATA="$(base64 < "$HERE/guest.sh" | tr -d '\n')"
 [ "${#CUSTOM_DATA}" -le 65536 ] || { echo "guest.sh is too large for custom data (${#CUSTOM_DATA} bytes of base64; the limit is 64 KiB)" >&2; exit 1; }
 TMP="$(mktemp)"
-CUSTOM_DATA="$CUSTOM_DATA" python3 - "$TMP" <<'PY'
+CUSTOM_DATA="$CUSTOM_DATA" python3 - "$TMP" "$HERE/accept-without.txt" <<'PY'
 import json, os, sys
 custom = os.environ["CUSTOM_DATA"]
+without = open(sys.argv[2]).read().strip()
 t = {
   "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
   "contentVersion": "1.0.0.0",
@@ -31,8 +34,9 @@ t = {
     "vmSize": {"type": "string", "defaultValue": "Standard_DC4as_v5", "allowedValues": ["Standard_DC2as_v5", "Standard_DC4as_v5", "Standard_DC8as_v5", "Standard_DC16as_v5", "Standard_DC2ads_v5", "Standard_DC4ads_v5", "Standard_DC8ads_v5"], "metadata": {"description": "An AMD SEV-SNP Confidential VM size."}},
     "adminUsername": {"type": "string", "defaultValue": "vgadmin", "metadata": {"description": "The ssh user (sudo). The daemons run as root services; the record is readable by this user."}},
     "sshPublicKey": {"type": "string", "metadata": {"description": "The ssh public key of the person deploying (one line, ssh-ed25519 or ssh-rsa)."}},
-    "release": {"type": "string", "defaultValue": "v0.14.0", "metadata": {"description": "The signed release to deploy (a tag). The guest verifies its checksums list under the release workflow's identity for this tag before it runs anything."}},
+    "release": {"type": "string", "defaultValue": "v0.15.0", "metadata": {"description": "The signed release to deploy (a tag). The guest verifies its checksums list under the release workflow's identity for this tag before it runs anything."}},
     "sshSourcePrefix": {"type": "string", "defaultValue": "*", "metadata": {"description": "Who may reach port 22: your address as a.b.c.d/32, or * for anyone with the key. The Vault Genome listeners bind loopback only."}},
+    "acceptWithout": {"type": "string", "defaultValue": without, "maxLength": 256, "metadata": {"description": "The AMD bulletins, separated by commas, whose fixes the host's chip is accepted without: the four of 2026-11-10 that Azure's hosts did not show on 2026-12-25. They stand in the deployment's configuration and in the record of every attestation (ADR 0033). Empty: a host that lacks any fix is refused."}},
     "checksumsSha256": {"type": "string", "defaultValue": "", "metadata": {"description": "Set by deploy.sh: the SHA-256 of the checksums list it verified; the guest refuses a different list."}},
     "stamp": {"type": "string", "defaultValue": "[utcNow('yyyyMMddTHHmmssZ')]", "metadata": {"description": "Names the record (UTC)."}}
   },
@@ -44,7 +48,7 @@ t = {
     "nicName": "[concat(parameters('vmName'), '-nic')]",
     "diskName": "[concat(parameters('vmName'), '-osdisk')]",
     "subnetRef": "[resourceId('Microsoft.Network/virtualNetworks/subnets', variables('vnetName'), variables('subnetName'))]",
-    "tags": {"app": "vaultgenome", "vg-name": "[parameters('vmName')]", "vg-tag": "[parameters('release')]", "vg-stamp": "[parameters('stamp')]", "vg-sealer": "auto", "vg-checksums-sha256": "[parameters('checksumsSha256')]"},
+    "tags": {"app": "vaultgenome", "vg-name": "[parameters('vmName')]", "vg-tag": "[parameters('release')]", "vg-stamp": "[parameters('stamp')]", "vg-sealer": "auto", "vg-accept-without": "[parameters('acceptWithout')]", "vg-checksums-sha256": "[parameters('checksumsSha256')]"},
     "customData": custom
   },
   "resources": [
@@ -97,7 +101,7 @@ t = {
   "outputs": {
     "publicIp": {"type": "string", "value": "[reference(resourceId('Microsoft.Network/publicIPAddresses', variables('pipName'))).ipAddress]"},
     "sshCommand": {"type": "string", "value": "[concat('ssh ', parameters('adminUsername'), '@', reference(resourceId('Microsoft.Network/publicIPAddresses', variables('pipName'))).ipAddress)]"},
-    "bootLogCommand": {"type": "string", "value": "[concat('az vm boot-diagnostics get-boot-log -g ', resourceGroup().name, ' -n ', parameters('vmName'), ' -o tsv')]"},
+    "bootLogCommand": {"type": "string", "value": "[concat('az vm boot-diagnostics get-boot-log-uris -g ', resourceGroup().name, ' -n ', parameters('vmName'), ' --query serialConsoleLogBlobUri -o tsv | xargs curl -s')]"},
     "stamp": {"type": "string", "value": "[parameters('stamp')]"}
   }
 }

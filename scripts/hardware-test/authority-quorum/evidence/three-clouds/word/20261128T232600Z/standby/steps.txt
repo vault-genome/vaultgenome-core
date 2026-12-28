@@ -1,0 +1,28 @@
+== 23:31:51 inputs (mode: word)
+== 23:32:04 python runtime (CPU) and base model: the gate and the answer run the model here
+== 23:33:33 configfs-tsm (the chip's reports)
+== 23:33:33 this chip, held to the verifier of the release before anything is asked of it
+admitted: the verifier of the release took this chip's report, as gcp-sev-snp — application/vnd.veraison.tsm-report+json, measurement 220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a, handshake 237 ms
+== 23:33:35 wait for the operator: its key, and this destination's TLS material and token
+== 23:33:41 acp-bootstrap on this chip: the destination, under the operator's policy in place of one authority's key
+acp-bootstrap seal-keys exit=0 sealed=http.tls.server_key,http.bearer_token_file
+standby measurement=220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a endpoint=https://136.113.210.152:8443
+== 23:33:42 wait for the operator's policy, and start the destination under it
+== 23:35:15 the path, where the policy says the standby is: it carries everything but the sentinel's words asked for by digest
+the path stands at 0.0.0.0:8443 in front of the destination at 127.0.0.1:8445, closed for the sentinel's words asked for by digest
+== 23:35:17 replicate: the primary's whole outbox comes into this machine's bundle directory
+== 23:35:17 FROM HERE THIS SCRIPT STARTS NOTHING ON THIS MACHINE: it looks
+== 23:35:17 wait for a restore — or to be told that the run is over
+with the path closed for the sentinel's words at 23:54:52Z: assembling=genome-249dd8425489-g2-1fed47aaf339 refusals counted={} keys=[]; entries under the restore directory: 0; words the path kept so far: 14
+the path opened at 2026-11-28T23:55:15Z: from here it carries the sentinel's words too
+restore: state=restored
+== 23:55:57 what this machine holds, and what it says of the keys it takes in shares
+the sentinel's last word in this machine's copy: heartbeat 288, which names generation 2, sha256 a9fbd918c57795a112bf1be64c96e138d9dee2b366b3041dc637d315c34b3d0c
+the path: 17 words asked for by digest, 15 kept, 106 requests carried in all
+custody: threshold=2 assembling=genome-249dd8425489-g2-1fed47aaf339 keys=[('genome-249dd8425489-g2-1fed47aaf339', 'assembled', 0)]
+== 23:55:57 the restore's receipt: signed in this TEE, it names the two releases the key was assembled from
+receipt: schema=vault-genome/restore-receipt/v2 releases=[2, 3] gate=EXACT
+restored: key=genome-249dd8425489-g2-1fed47aaf339 generation=2 files=8 restore_seconds=0.047097376
+== 23:55:57 what was restored, file by file
+== 23:55:57 the model answers the question from the restored genome
+answer from the restored genome: step=240 adapter=sha256:0041a292bac3ed92eda9a6a6ff600d7ab52ee9c3537eda5f696961c1e98b44bd text=' The drill site is called Harbor Lantern.'

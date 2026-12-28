@@ -4,33 +4,84 @@
 package kms
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	stdtime "time"
 
 	"github.com/stretchr/testify/require"
+
 	cchr "github.com/vault-genome/vaultgenome-core/internal/contracts/cross_cloud_handshake_request"
 	krt "github.com/vault-genome/vaultgenome-core/internal/contracts/key_release_token"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 )
 
-// Without a client of its own the transport uses the standard one; with
-// one it keeps what it was given, token and timeout included.
+// Without a client of its own the transport uses a standard one; with one
+// it keeps what it was given — its transport and its timeout, the token
+// and the timeout of a request too —, in a copy that follows no redirect:
+// the client it was given is not changed.
 func TestNewHTTPTransport_KeepsWhatItIsGiven(t *testing.T) {
 	t.Parallel()
 	tx := NewHTTPTransport(HTTPTransportConfig{})
-	require.Same(t, http.DefaultClient, tx.httpClient)
+	require.Nil(t, tx.httpClient.Transport)
+	require.Zero(t, tx.httpClient.Timeout)
+	require.NotNil(t, tx.httpClient.CheckRedirect)
 	require.Empty(t, tx.bearerToken)
 	require.Zero(t, tx.timeout)
 
-	own := &http.Client{Timeout: stdtime.Second}
+	own := &http.Client{Transport: &http.Transport{}, Timeout: stdtime.Second}
 	tx = NewHTTPTransport(HTTPTransportConfig{HTTPClient: own, BearerToken: "tok", RequestTimeout: 3 * stdtime.Second})
-	require.Same(t, own, tx.httpClient)
+	require.Same(t, own.Transport, tx.httpClient.Transport)
+	require.Equal(t, stdtime.Second, tx.httpClient.Timeout)
+	require.NotNil(t, tx.httpClient.CheckRedirect)
+	require.Nil(t, own.CheckRedirect, "the client it was given is changed")
 	require.Equal(t, "tok", tx.bearerToken)
 	require.Equal(t, 3*stdtime.Second, tx.timeout)
+}
+
+// An answer past the most the transport reads is no answer (finding
+// A8-5): it is not read on, and the custodian asks again. As first built
+// the transport read whatever came, without bound.
+func TestHTTPTransport_AnAnswerPastItsBoundIsNone(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(bytes.Repeat([]byte(" "), maxResponseBytes+1))
+	}))
+	t.Cleanup(srv.Close)
+	tx := NewHTTPTransport(HTTPTransportConfig{HTTPClient: srv.Client()})
+	_, err := tx.SendHandshakeRequest(context.Background(), srv.URL, cchr.CrossCloudHandshakeRequest{})
+	require.ErrorContains(t, err, fmt.Sprintf("answered more than %d bytes", maxResponseBytes))
+	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational), "%v", err)
+}
+
+// The transport follows no redirect (finding A8-5, with A4-7): the
+// destination is the endpoint the policy names, and an answer that sends
+// the custodian elsewhere is an answer — not a 2xx, so no answer it can
+// use — and not a place it goes.
+func TestHTTPTransport_FollowsNoRedirect(t *testing.T) {
+	t.Parallel()
+	var elsewhere atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		elsewhere.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(other.Close)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(srv.Close)
+	tx := NewHTTPTransport(HTTPTransportConfig{HTTPClient: srv.Client()})
+	_, err := tx.SendHandshakeRequest(context.Background(), srv.URL, cchr.CrossCloudHandshakeRequest{})
+	require.ErrorContains(t, err, "returned HTTP 307")
+	_, err = tx.FetchRestoreReceipt(context.Background(), srv.URL, "genome-x")
+	require.ErrorContains(t, err, "returned HTTP 307")
+	require.Zero(t, elsewhere.Load(), "a redirect was followed")
 }
 
 // An endpoint that is not a URL is refused before any connection is
@@ -94,20 +145,23 @@ func TestHTTPTransport_ReportsATruncatedAnswer(t *testing.T) {
 	require.ErrorContains(t, err, "read response body failed")
 }
 
-// A long error body is quoted up to 256 characters; an envelope whose
+// A long error body is quoted within 256 bytes, in one line, by how it begins
+// and how it ends; an envelope whose
 // category is not one of ours is classified by its status instead.
 func TestClassifyHTTPError_SnippetAndUnknownCategory(t *testing.T) {
 	t.Parallel()
-	long := strings.Repeat("x", 300)
+	long := strings.Repeat("x", 200) + "\n" + strings.Repeat("y", 200)
 	err := classifyHTTPError(http.StatusBadGateway, []byte("  "+long+"  "), "https://x")
 	require.Equal(t, shared_errors.CategoryOperational, shared_errors.CategoryOf(err))
-	require.ErrorContains(t, err, strings.Repeat("x", 256)+"...")
-	require.NotContains(t, err.Error(), strings.Repeat("x", 257))
+	require.ErrorContains(t, err, "returned HTTP 502: "+strings.Repeat("x", 166)+" … "+strings.Repeat("y", 85))
+	require.NotContains(t, err.Error(), strings.Repeat("x", 167))
+	err = classifyHTTPError(http.StatusBadGateway, []byte("<html>\r\n  <b>no\xffway</b>\n"), "https://x")
+	require.ErrorContains(t, err, "returned HTTP 502: <html> <b>no\uFFFDway</b>")
 
 	exact := strings.Repeat("y", 256)
 	err = classifyHTTPError(http.StatusBadGateway, []byte(exact), "https://x")
 	require.ErrorContains(t, err, exact)
-	require.NotContains(t, err.Error(), "...")
+	require.NotContains(t, err.Error(), "…")
 
 	err = classifyHTTPError(http.StatusForbidden, []byte(`{"error":{"category":"cosmic","code":"c1","message":"m"}}`), "https://x")
 	require.Equal(t, shared_errors.CategoryAuthority, shared_errors.CategoryOf(err))

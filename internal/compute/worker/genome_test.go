@@ -14,11 +14,13 @@ import (
 	"math"
 	"math/rand"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/vault-genome/vaultgenome-core/internal/compute/worker"
 	rjm "github.com/vault-genome/vaultgenome-core/internal/contracts/reconstruction_job_manifest"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/gatejob"
@@ -56,6 +58,13 @@ func testDoor(mode string) int {
 	case "fail":
 		fmt.Fprintln(os.Stderr, "boom: the base model does not match")
 		return 3
+	case "fails after much":
+		fmt.Fprint(os.Stderr, strings.Repeat("loading /opt/worker/lib/part\n", 5000), "it has no memory left\n")
+		return 1
+	case "no base":
+		fmt.Fprintf(os.Stderr, "no such file: %s/config.json, read by %s/door.py, of %s\n", os.Args[len(os.Args)-1], os.Getenv("VG_TEST_ENV"),
+			strings.Join(filepath.SplitList(os.Getenv("VG_TEST_MORE")), " and "))
+		return 1
 	case "hang":
 		time.Sleep(30 * time.Second)
 		return 0
@@ -355,6 +364,7 @@ func TestGenome_DoorFailuresAreOperational(t *testing.T) {
 		msg  string
 	}{
 		"exits non-zero": {"fail", worker.CodeDoorFailed, "boom: the base model does not match"},
+		"writes much":    {"fails after much", worker.CodeDoorFailed, "loading /opt/worker/lib/part\nit has no memory left: exit status 1"},
 		"garbage":        {"garbage", worker.CodeDoorOutputInvalid, "does not parse"},
 		"missing id":     {"missing-id", worker.CodeDoorOutputInvalid, "2 outputs for 3 prompts"},
 		"extra id":       {"extra-id", worker.CodeDoorOutputInvalid, "4 outputs for 3 prompts"},
@@ -373,6 +383,27 @@ func TestGenome_DoorFailuresAreOperational(t *testing.T) {
 	}
 }
 
+// The authority is told what the door wrote of its failure, and not where this
+// worker keeps the door, its library and the base model: that is for the
+// worker's own log.
+func TestGenome_WhereTheDoorAndItsBaseAreIsForTheWorkersOwnLog(t *testing.T) {
+	t.Parallel()
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	r, err := worker.NewGenomeReconstructor(worker.GenomeConfig{Command: []string{exe, "--base", "/srv/its models/base"},
+		Env: doorEnv(t, "no base", "VG_TEST_ENV=/opt/the worker/lib", "VG_TEST_MORE=/opt/worker/more"+string(os.PathListSeparator)+"/opt/the worker/bin"), Timeout: 20 * time.Second}, fixtureClock(t))
+	require.NoError(t, err)
+	j := newGateJob(t)
+	_, err = r.Reconstruct(context.Background(), j.manifest, j.components)
+	require.Equal(t, worker.CodeDoorFailed, shared_errors.CodeOf(err), "%v", err)
+	require.ErrorContains(t, err, exe)
+	require.ErrorContains(t, err, "no such file: /srv/its models/base/config.json, read by /opt/the worker/lib/door.py, of /opt/worker/more and /opt/the worker/bin")
+	told := shared_errors.ForPeer(err)
+	require.Contains(t, told, `worker: door "`+filepath.Base(exe)+`" failed after `)
+	require.Contains(t, told, "no such file: config.json, read by door.py, of more and bin")
+	require.Contains(t, told, "exit status 1")
+}
+
 func TestGenome_DoorIsBoundedInTime(t *testing.T) {
 	t.Parallel()
 	exe, err := os.Executable()
@@ -389,7 +420,7 @@ func TestGenome_DoorIsBoundedInTime(t *testing.T) {
 		require.Error(t, err)
 		require.Less(t, time.Since(start), 10*time.Second)
 		require.Equal(t, worker.CodeDoorFailed, shared_errors.CodeOf(err))
-		require.Contains(t, err.Error(), "ran out of time")
+		require.ErrorContains(t, err, " ran out of time after 0s: signal: killed", "it said nothing")
 	})
 	t.Run("manifest deadline", func(t *testing.T) {
 		past := j.manifest

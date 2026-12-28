@@ -1,0 +1,39 @@
+== 02:38:24 inputs (mode: replace, custodian 3, chip family: gcp-sev-snp)
+store: bucket
+== 02:38:48 this machine's own keys (keygen): nothing of them leaves it but public halves
+== 02:38:48 the chip's reports (gcp-sev-snp), and the AMD chain of this chip's product
+chip: family=gcp-sev-snp product=milan chain=amd-milan-cert_chain.pem
+== 02:38:50 this chip, held to the verifier of the release before anything is asked of it
+admitted: the verifier of the release took this chip's report, as gcp-sev-snp — application/vnd.veraison.tsm-report+json, measurement f67900851e25a378f04b4d4b5f1ea4410c11deb74e97ddcc7e3363a33f6e1dbb7880d304005387bc98e9cbdceec4ea28, handshake 948 ms
+== 02:38:55 sagvd on this chip: its identity; its escrow key of the policy made here and sealed to it
+seal-keys exit=0 sealed=keys.authority_signing.seed_path,keys.session_sealing.material_path,keys.audit_signing.seed_path,vault.tls.server_key,http_api.bearer_token_file
+escrow-provision exit=0 escrow_key=6044690ce6e206e9 sealed to gcp-sev-snp
+== 02:38:55 wait for the operator's key and stop list, the way to the standby, and the standby itself
+standby endpoint=https://10.128.15.216:8443 measurement=220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a
+== 02:41:15 the custodian's configuration: a key for each share, an answer for the sentinel, the standby pinned, the operator's stop
+seal-keys (custodian's configuration) exit=0
+custodian 3: kid=custodian-3 escrow key=6044690ce6e206e9 storage=sealed:gcp-sev-snp measurement=f67900851e25a378f04b4d4b5f1ea4410c11deb74e97ddcc7e3363a33f6e1dbb7880d304005387bc98e9cbdceec4ea28 word at https://10.148.15.194:8444
+== 02:41:16 hand the operator what the policy names this custodian by: its identity, and where it answers the sentinel
+== 02:41:24 wait for the operator's policy, and for the anchors of every family of chip it names
+== 02:43:10 this custodian's copy of the outbox: records and shares, and no bundle
+== 02:43:10 sagvd failover: a custodian between failovers, at one, and — where the standby goes on — after it
+== 02:43:10 wait until this custodian answers for its word
+first word: seq=1 held=0 attested by gcp-sev-snp
+== 02:43:16 the custodian works until the failover is over — or until it is lost
+heard the two other custodians by 02:43:26Z: custodian 1 custodian 2 
+holds custodian(s) 1 lost at 03:01:11Z, by its own log: held=3 destroyed=2 faults=0 continued=0 records=0,1,2 holds_lost=1 stood=0 in_force=0 held_after=0 gens_in_force=none gens_replaced=none decided=1 confirmed=1
+a re-dealing stood for this machine at 03:01:44Z, by its own log: held=3 destroyed=3 faults=0 continued=0 records=0,1,2 holds_lost=none stood=1 in_force=1 held_after=0 gens_in_force=1,2 gens_replaced=1 decided=1 confirmed=1
+all of the replacement is on this machine's log at 03:07:09Z: held=4 destroyed=4 faults=0 continued=1 records=0,1,2 holds_lost=none stood=1 in_force=1 held_after=1 gens_in_force=1,2 gens_replaced=1,2 decided=1 confirmed=1
+went on: held=4 destroyed=4 faults=0 continued=1 records=0,1,2 holds_lost=none stood=1 in_force=1 held_after=1 gens_in_force=1,2 gens_replaced=1,2 decided=1 confirmed=1
+under the next policy at 03:11:36Z: sagvd failover under the first stopped (SIGTERM), exit=0, and started again under serial 2, the primary its sentinel mQ4DiOhTU2RII3Nl, its standby https://10.164.0.55:8443
+armed under the next policy at 03:11:39Z: custodian 3 of 3, any 2 of whom give a key: it holds one share of each
+sagvd failover exit=0
+the restore under the next policy confirmed: generation 4, its share used=True
+at the end: held=5 destroyed=7 faults=0 continued=1 records=0,1,2 holds_lost=none stood=1 in_force=1 held_after=2 gens_in_force=1,2 gens_replaced=1,2 decided=1 confirmed=1
+== 03:17:08 what this custodian holds now: its keys by name, its escrow key of the policy, its copy of the outbox
+escrow key of the policy after the run: destroyed
+re-dealings kept at the end: 1
+kept beside the audit log, the last heartbeat counted of each sentinel watched: sentinel-02992dc50eb60d70 heartbeat 277 (watching); sentinel-1990948168925496 heartbeat 337 (watching)
+report: status=restored generation=2 share_used=True taken_up=None error=None
+== 03:17:08 audit log verify (offline, as an auditor would)
+audit: KEY_SHARE_HELD KEY_SHARE_DESTROYED KEY_SHARE_HELD KEY_SHARE_HELD KEY_SHARE_DESTROYED POLICY_IN_FORCE FAILOVER_DECIDED CROSS_CLOUD_HANDSHAKE_INITIATED CROSS_CLOUD_ATTESTATION_VERIFIED KEY_RELEASE_AUTHORIZED CROSS_CLOUD_RESTORE_COMPLETED CUSTODIAN_LOST KEY_SHARES_REDEALT KEY_SHARES_REDEALT KEY_SHARES_REDEALT KEY_SHARES_REDEALT CUSTODY_SET_CHANGED CUSTODY_SET_CHANGED KEY_SHARE_DESTROYED CUSTODIAN_HEARD CHAIN_CONTINUED KEY_SHARE_HELD KEY_SHARE_DESTROYED KEY_SHARE_DESTROYED KEY_SHARES_REDEALT KEY_SHARE_HELD KEY_SHARE_DESTROYED KEY_SHARE_DESTROYED KEY_SHARES_REDEALT POLICY_IN_FORCE FAILOVER_DECIDED CROSS_CLOUD_HANDSHAKE_INITIATED CROSS_CLOUD_ATTESTATION_VERIFIED KEY_RELEASE_AUTHORIZED CROSS_CLOUD_RESTORE_COMPLETED

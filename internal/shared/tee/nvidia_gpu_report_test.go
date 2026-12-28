@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/pem"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -33,9 +34,7 @@ const (
 func readEvidence(t *testing.T, name string) []byte {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(capturedAzureCGPUDir, name))
-	if err != nil {
-		t.Skipf("captured evidence not available: %v", err)
-	}
+	require.NoError(t, err)
 	return raw
 }
 
@@ -289,23 +288,45 @@ func rimServer(t *testing.T) (*httptest.Server, *int) {
 	return srv, &hits
 }
 
+// anyRIM has nothing against any manifest.
+func anyRIM(*RIM) error { return nil }
+
 func TestRIMFetcher_FetchesAndCaches(t *testing.T) {
 	srv, hits := rimServer(t)
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "rims")
 	f := &RIMFetcher{BaseURL: srv.URL + "/v1/rim/", CacheDir: dir, Client: srv.Client()}
-	rim, err := f.Fetch(context.Background(), capturedDriverRIM)
+	rim, err := f.Fetch(context.Background(), capturedDriverRIM, anyRIM)
 	require.NoError(t, err)
 	require.Equal(t, "595.71.05", rim.ColloquialVersion)
 	require.Equal(t, 1, *hits)
-	require.FileExists(t, filepath.Join(dir, capturedDriverRIM+".json"))
+	require.Equal(t, os.FileMode(0o600), modeOf(t, filepath.Join(dir, capturedDriverRIM+".json")).Perm())
+	require.Equal(t, os.FileMode(0o700), modeOf(t, dir).Perm())
+	const other = "NV_GPU_DRIVER_GH100_0.0.0"
+	garbled := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("{")) }))
+	t.Cleanup(garbled.Close)
+	_, err = (&RIMFetcher{BaseURL: garbled.URL + "/", CacheDir: dir, Client: garbled.Client()}).Fetch(context.Background(), other, anyRIM)
+	require.EqualError(t, err, "nvidia: RIM service response: unexpected end of JSON input", "what the service gave is no manifest, and is not kept")
+	require.NoFileExists(t, filepath.Join(dir, other+".json"))
+	_, err = f.Fetch(context.Background(), other, anyRIM)
+	require.EqualError(t, err, "nvidia: RIM service: HTTP 404 for "+other)
+	require.NoFileExists(t, filepath.Join(dir, other+".json"))
 	srv.Close()
-	rim, err = f.Fetch(context.Background(), capturedDriverRIM)
+	rim, err = f.Fetch(context.Background(), capturedDriverRIM, anyRIM)
 	require.NoError(t, err, "served from the cache with the service gone")
 	require.Equal(t, "595.71.05", rim.ColloquialVersion)
-	require.Equal(t, 1, *hits)
-	_, err = f.Fetch(context.Background(), "NV_GPU_DRIVER_GH100_0.0.0")
-	require.Error(t, err)
-	_, err = f.Fetch(context.Background(), "../etc")
+	require.Equal(t, 2, *hits)
+	_, err = f.Fetch(context.Background(), other, anyRIM)
+	require.ErrorContains(t, err, "nvidia: RIM service: ")
+	silent := err.Error()
+	require.NotContains(t, silent, dir, "of a manifest that is not there nothing is said")
+	file := filepath.Join(dir, other+".json")
+	require.NoError(t, os.WriteFile(file, []byte("{"), 0o600))
+	_, err = f.Fetch(context.Background(), other, anyRIM)
+	require.EqualError(t, err, silent+"; and the one in "+file+" is not taken: nvidia: RIM service response: unexpected end of JSON input")
+	require.NoError(t, errors.Join(os.Remove(file), os.Mkdir(file, 0o700)))
+	_, err = f.Fetch(context.Background(), other, anyRIM)
+	require.EqualError(t, err, silent+"; and the one in "+file+" is not taken: read "+file+": is a directory")
+	_, err = f.Fetch(context.Background(), "../etc", anyRIM)
 	require.Error(t, err)
 }
 

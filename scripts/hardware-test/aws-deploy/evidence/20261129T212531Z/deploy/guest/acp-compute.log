@@ -1,0 +1,21 @@
+Started acp-compute.service - Vault Genome worker (acp-compute), release v0.15.0.
+{"time":"2026-11-29T21:29:12.163321228Z","level":"INFO","msg":"acp-compute starting","version":"v0.15.0","commit":"ec7093649209e4fec3f7f6d5a1ffce163ea03664","config_path":"/etc/vaultgenome/acp-compute.json","vault_address":"127.0.0.1:9443","workload_descriptor":"acp-compute-aws-deploy-v1"}
+{"time":"2026-11-29T21:29:12.223462787Z","level":"INFO","msg":"worker signing identity","kid":"acp-compute-worker-demo","pubkey_hex":"d7b81127de0e8f3a3110d4a2499c243849c616843773eb1dbc940495ad2f63b7"}
+{"time":"2026-11-29T21:29:12.223578819Z","level":"INFO","msg":"acp-compute tee.provider auto: the family is the host's to say","resolved_from":"sev_guest (Amazon EC2)","tee_provider":"aws-sev-snp"}
+{"time":"2026-11-29T21:29:12.223705501Z","level":"INFO","msg":"worker TEE identity","tee_provider":"aws-sev-snp","measurement_hex":"1d8ee9bae96e2b88e7dab179eca3229827f658cb04fbe814f59b5f4312edcb07a7e9d98141b152db1063379046c1bf5b","peer_provider":"aws-sev-snp","peer_verifier":"builtin"}
+{"time":"2026-11-29T21:29:12.223718221Z","level":"INFO","msg":"genome door","command":["/var/lib/vaultgenome/venv/bin/python3","-m","vg_genome","door","--stdin-genome","--base","/var/lib/vaultgenome/base","--device","cpu"],"timeout_seconds":300}
+{"time":"2026-11-29T21:29:12.242887991Z","level":"INFO","msg":"health server listening","addr":"127.0.0.1:9082"}
+{"time":"2026-11-29T21:29:12.283221951Z","level":"INFO","msg":"return-path session opened","peer_measurement":"1d8ee9bae96e2b88e7dab179eca3229827f658cb04fbe814f59b5f4312edcb07a7e9d98141b152db1063379046c1bf5b","peer_evidence_type":"application/vnd.vault-genome.aws-sev-snp-evidence","peer_evidence_bytes":3402,"handshake_ms":34,"ready_at":"2026-11-29T21:29:12.282648383Z"}
+{"time":"2026-11-29T21:29:20.130554336Z","level":"INFO","msg":"return-path session opened","peer_measurement":"1d8ee9bae96e2b88e7dab179eca3229827f658cb04fbe814f59b5f4312edcb07a7e9d98141b152db1063379046c1bf5b","peer_evidence_type":"application/vnd.vault-genome.aws-sev-snp-evidence","peer_evidence_bytes":3402,"handshake_ms":28,"ready_at":"2026-11-29T21:29:20.129644403Z"}
+Stopping acp-compute.service - Vault Genome worker (acp-compute), release v0.15.0...
+{"time":"2026-11-29T21:29:20.84548076Z","level":"INFO","msg":"acp-compute stopped"}
+acp-compute.service: Deactivated successfully.
+Stopped acp-compute.service - Vault Genome worker (acp-compute), release v0.15.0.
+acp-compute.service: Consumed 7.260s CPU time.
+Started acp-compute.service - Vault Genome worker (acp-compute), release v0.15.0.
+{"time":"2026-11-29T21:29:22.110502979Z","level":"INFO","msg":"acp-compute starting","version":"v0.15.0","commit":"ec7093649209e4fec3f7f6d5a1ffce163ea03664","config_path":"/etc/vaultgenome/acp-compute.json","vault_address":"127.0.0.1:9443","workload_descriptor":"acp-compute-aws-deploy-v1"}
+{"time":"2026-11-29T21:29:22.168638788Z","level":"INFO","msg":"worker signing identity","kid":"acp-compute-worker-demo","pubkey_hex":"d7b81127de0e8f3a3110d4a2499c243849c616843773eb1dbc940495ad2f63b7"}
+{"time":"2026-11-29T21:29:22.1687625Z","level":"INFO","msg":"acp-compute tee.provider auto: the family is the host's to say","resolved_from":"sev_guest (Amazon EC2)","tee_provider":"aws-sev-snp"}
+{"time":"2026-11-29T21:29:22.16878507Z","level":"INFO","msg":"worker TEE identity","tee_provider":"aws-sev-snp","measurement_hex":"1d8ee9bae96e2b88e7dab179eca3229827f658cb04fbe814f59b5f4312edcb07a7e9d98141b152db1063379046c1bf5b","peer_provider":"aws-sev-snp","peer_verifier":"builtin"}
+{"time":"2026-11-29T21:29:22.168795501Z","level":"INFO","msg":"genome door","command":["/var/lib/vaultgenome/venv/bin/python3","-m","vg_genome","door","--stdin-genome","--base","/var/lib/vaultgenome/base","--device","cpu"],"timeout_seconds":300}
+{"time":"2026-11-29T21:29:22.187620222Z","level":"INFO","msg":"health server listening","addr":"127.0.0.1:9082"}

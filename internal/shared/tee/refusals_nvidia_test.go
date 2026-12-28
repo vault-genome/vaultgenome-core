@@ -314,8 +314,16 @@ func TestHCLReportHelpersRefuseWhatTheyShould(t *testing.T) {
 	require.Equal(t, "Milan", sevProductName(report(2, 0x19, 0x11)), "before version 3 the family is not in the report")
 	require.Equal(t, "Milan", sevProductName(report(3, 0x19, 0x01)))
 	require.Equal(t, "Genoa", sevProductName(report(3, 0x19, 0x11)))
+	require.Equal(t, "Genoa", sevProductName(report(3, 0x19, 0xA0)), "Bergamo and Siena")
 	require.Equal(t, "Turin", sevProductName(report(3, 0x1A, 0x02)))
+	require.Equal(t, "Turin", sevProductName(report(3, 0x1A, 0x11)))
 	require.Equal(t, "family-0x19-model-0x99", sevProductName(report(3, 0x19, 0x99)))
+	require.Equal(t, "family-0x1a-model-0x50", sevProductName(report(3, 0x1A, 0x50)))
+	require.Equal(t, "family-0x17-model-0x1", sevProductName(report(3, 0x17, 0x01)))
+	for _, chip := range sevChips {
+		family, model, _ := chip.cpuid()
+		require.Equal(t, chip.Product, sevProductName(report(3, family, model)), "%s: the line whose chain its floors stand beside", chip.Variant)
+	}
 
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
@@ -471,13 +479,14 @@ func TestRIMParserRefusesEachMalformedManifest(t *testing.T) {
 	t.Cleanup(srv.Close)
 	f := &RIMFetcher{BaseURL: srv.URL + "/v1/rim/", CacheDir: t.TempDir(), Client: srv.Client()}
 	for _, id := range []string{"", "a b", "a/b"} {
-		_, err := f.Fetch(context.Background(), id)
+		_, err := f.Fetch(context.Background(), id, anyRIM)
 		require.ErrorContains(t, err, "RIM id", id)
 	}
-	_, err = f.Fetch(context.Background(), "bad")
-	require.ErrorContains(t, err, "HTTP 500")
+	_, err = f.Fetch(context.Background(), "bad", anyRIM)
+	require.ErrorIs(t, err, ErrUnreachable)
+	require.EqualError(t, err, "nvidia: RIM service: a service the verifier needs could not be reached: HTTP 500 for bad")
 	require.NoError(t, os.WriteFile(filepath.Join(f.CacheDir, "good.json"), []byte("corrupt"), 0o600))
-	got, err := f.Fetch(context.Background(), "good")
+	got, err := f.Fetch(context.Background(), "good", anyRIM)
 	require.NoError(t, err)
 	require.Equal(t, "good", got.ID)
 	require.Equal(t, 2, hits, "a corrupt cache entry is replaced from the service")
@@ -485,7 +494,7 @@ func TestRIMParserRefusesEachMalformedManifest(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(cached), `"id":"good"`)
 	dead := &RIMFetcher{BaseURL: "http://127.0.0.1:1/v1/rim/", Client: &http.Client{Timeout: time.Second}}
-	_, err = dead.Fetch(context.Background(), "good")
+	_, err = dead.Fetch(context.Background(), "good", anyRIM)
 	require.ErrorContains(t, err, "RIM service:")
 
 	root := parseDER(t, der)
@@ -558,6 +567,7 @@ func TestGPUEvaluatorRecordsWhatItCannotDo(t *testing.T) {
 	e := noRIMs.Evaluate(context.Background(), report, chain, nonce)
 	require.Equal(t, "no RIM source configured", e.DriverRIM.Error)
 	require.Equal(t, "no RIM source configured", e.VBIOSRIM.Error)
+	require.Equal(t, []string{"nvidia: manifest " + capturedDriverRIM + ": no RIM source configured", "nvidia: manifest " + capturedVBIOSRIM + ": no RIM source configured"}, e.Errors)
 	require.False(t, e.Complete())
 	require.True(t, e.SignatureVerified && e.ChainVerified && e.NonceMatch)
 
@@ -619,9 +629,31 @@ func TestOCSPCheckerRefusalsAndCache(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusInternalServerError) }))
 	t.Cleanup(srv.Close)
 	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, OCSPCacheName(leaf)), []byte("garbage"), 0o600))
+	file := filepath.Join(dir, OCSPCacheName(leaf))
 	cached := &OCSPChecker{URL: srv.URL, CacheDir: dir, Client: srv.Client(), Now: func() time.Time { return now }}
+	asked := func() string {
+		st := cached.check(context.Background(), leaf, caCert, now)
+		require.Equal(t, "error", st.Status)
+		return st.Error
+	}
+	silent := asked()
+	require.Contains(t, silent, "HTTP 500")
+	require.NotContains(t, silent, dir, "of an answer that is not there nothing is said")
+	require.NoError(t, os.WriteFile(file, []byte("garbage"), 0o600))
+	require.Contains(t, asked(), silent+"; and the one in "+file+" is not taken: ", "the responder is asked, and the cache entry that does not verify is named")
+	require.NoError(t, errors.Join(os.Remove(file), os.Mkdir(file, 0o700)))
+	require.Equal(t, silent+"; and the one in "+file+" is not taken: read "+file+": is a directory", asked())
+	for status, says := range map[int]string{
+		ocsp.Revoked: "revoked at " + now.Add(-time.Hour).UTC().Format(time.RFC3339) + " (reason 1)",
+		ocsp.Unknown: "the responder does not know the certificate",
+	} {
+		require.NoError(t, os.RemoveAll(file))
+		require.NoError(t, os.WriteFile(file, respond(resp, respKey, ocsp.Response{Status: status, ThisUpdate: now, NextUpdate: now.Add(time.Hour),
+			RevokedAt: now.Add(-time.Hour), RevocationReason: ocsp.KeyCompromise}), 0o600))
+		require.Equal(t, silent+"; and the one in "+file+" is not taken: "+says, asked())
+	}
+	require.NoError(t, os.WriteFile(file, respond(resp, respKey, ocsp.Response{Status: ocsp.Good, ThisUpdate: now, NextUpdate: now.Add(time.Hour)}), 0o600))
 	st := cached.check(context.Background(), leaf, caCert, now)
-	require.Equal(t, "error", st.Status)
-	require.Contains(t, st.Error, "HTTP 500", "a cache entry that does not verify is ignored and the responder is asked")
+	require.Equal(t, OCSPStatus{Subject: "leaf", Status: "good", Responder: "responder", FromCache: true,
+		ThisUpdate: now.UTC().Format(time.RFC3339), NextUpdate: now.Add(time.Hour).UTC().Format(time.RFC3339)}, st)
 }

@@ -1,0 +1,38 @@
+== 01:23:30 inputs (mode: replace-alone, custodian 2, chip family: gcp-sev-snp)
+store: bucket
+== 01:23:32 this machine's own keys (keygen): nothing of them leaves it but public halves
+== 01:23:32 the chip's reports (gcp-sev-snp), and the AMD chain of this chip's product
+chip: family=gcp-sev-snp product=milan chain=amd-milan-cert_chain.pem
+== 01:23:32 this chip, held to the verifier of the release before anything is asked of it
+admitted: the verifier of the release took this chip's report, as gcp-sev-snp — application/vnd.veraison.tsm-report+json, measurement f67900851e25a378f04b4d4b5f1ea4410c11deb74e97ddcc7e3363a33f6e1dbb7880d304005387bc98e9cbdceec4ea28, handshake 549 ms
+== 01:23:34 sagvd on this chip: its identity; its escrow key of the policy made here and sealed to it
+seal-keys exit=0 sealed=keys.authority_signing.seed_path,keys.session_sealing.material_path,keys.audit_signing.seed_path,vault.tls.server_key,http_api.bearer_token_file
+escrow-provision exit=0 escrow_key=74666cd98d33a6c0 sealed to gcp-sev-snp
+== 01:23:35 wait for the operator's key and stop list, the way to the standby, and the standby itself
+standby endpoint=https://10.128.15.213:8443 measurement=220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a
+== 01:26:32 the custodian's configuration: a key for each share, an answer for the sentinel, the standby pinned, the operator's stop
+seal-keys (custodian's configuration) exit=0
+custodian 2: kid=custodian-2 escrow key=74666cd98d33a6c0 storage=sealed:gcp-sev-snp measurement=f67900851e25a378f04b4d4b5f1ea4410c11deb74e97ddcc7e3363a33f6e1dbb7880d304005387bc98e9cbdceec4ea28 word at https://10.156.0.34:8444
+== 01:26:32 hand the operator what the policy names this custodian by: its identity, and where it answers the sentinel
+== 01:26:33 wait for the operator's policy, and for the anchors of every family of chip it names
+== 01:28:21 this custodian's copy of the outbox: records and shares, and no bundle
+== 01:28:21 sagvd failover: a custodian between failovers, at one, and — where the standby goes on — after it
+== 01:28:21 wait until this custodian answers for its word
+first word: seq=1 held=0 attested by gcp-sev-snp
+== 01:28:24 the custodian works until the failover is over — or until it is lost
+heard the two other custodians by 01:28:43Z: custodian 1 custodian 3 
+released at 01:44:34Z, by its own log: its share of generation 2, alone
+alone at 01:49:26Z: the report says not_completed: failover: custodian 2: no confirmed restore within 5m0s of the decision: operational[key_not_released]: kms.HTTPTransport: destination https; sagvd failover running=yes
+holds custodian(s) 1 3 lost at 01:49:49Z, by its own log: held=3 destroyed=2 faults=0 continued=0 records=0,1,2 holds_lost=1,3 stood=0 in_force=0 held_after=0 gens_in_force=none gens_replaced=none decided=1 confirmed=0
+found not decided lost at 01:51:09Z, by its own log: custodian(s) 1 3, each held lost by this custodian and 0 of the others, under a threshold of 2; it had decided 1 time(s) by then
+decided again at 01:51:44Z, by its own log: decision number 2, after what it found
+told that the run is over at 01:52:01Z: sagvd failover is stopped (SIGTERM)
+sagvd failover exit=0
+at the end: held=3 destroyed=2 faults=0 continued=0 records=0,1,2 holds_lost=1,3 stood=0 in_force=0 held_after=0 gens_in_force=none gens_replaced=none decided=2 confirmed=0
+== 01:52:05 what this custodian holds now: its keys by name, its escrow key of the policy, its copy of the outbox
+escrow key of the policy after the run: destroyed
+re-dealings kept at the end: 0
+kept beside the audit log, the last heartbeat counted of each sentinel watched: sentinel-9d3c98e6b7192c64 heartbeat 275 (watching)
+report: status=stopped generation=2 share_used=None taken_up=None error=stopped while this custodian's decision is open: the next start goes on with it
+== 01:52:05 audit log verify (offline, as an auditor would)
+audit: KEY_SHARE_HELD KEY_SHARE_DESTROYED KEY_SHARE_HELD KEY_SHARE_HELD KEY_SHARE_DESTROYED POLICY_IN_FORCE FAILOVER_DECIDED CROSS_CLOUD_HANDSHAKE_INITIATED CROSS_CLOUD_ATTESTATION_VERIFIED KEY_RELEASE_AUTHORIZED FAILOVER_NOT_COMPLETED CUSTODIAN_LOST CUSTODIAN_LOST FAILOVER_DECIDED CROSS_CLOUD_HANDSHAKE_INITIATED CROSS_CLOUD_ATTESTATION_VERIFIED KEY_RELEASE_AUTHORIZED

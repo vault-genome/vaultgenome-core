@@ -5,7 +5,6 @@ package main
 
 import (
 	"bytes"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -134,54 +133,5 @@ func TestReadSecret_BareAndSealed(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tc.want) || got != nil {
 			t.Fatalf("%s: got %q, err=%v, want an error mentioning %q", name, got, err, tc.want)
 		}
-	}
-}
-
-// replaceFile puts the new bytes in place of the old in one rename, mode
-// 0600, and leaves no temporary file beside the secret; a path whose
-// directory is missing, or that is a directory itself, is refused and
-// nothing is written over.
-func TestReplaceFile(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "secret")
-	if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := replaceFile(path, []byte("new")); err != nil {
-		t.Fatal(err)
-	}
-	got, err := os.ReadFile(path)
-	if err != nil || string(got) != "new" {
-		t.Fatalf("after replaceFile: %q, %v", got, err)
-	}
-	info, err := os.Stat(path)
-	if err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("mode after replaceFile: %v, %v", info.Mode(), err)
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) != 1 {
-		t.Fatalf("a temporary file is left beside the secret: %v, %v", entries, err)
-	}
-
-	fresh := filepath.Join(dir, "fresh")
-	if err := replaceFile(fresh, []byte("x")); err != nil {
-		t.Fatal(err)
-	}
-	if info, err := os.Stat(fresh); err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("a new file: %v, %v", info, err)
-	}
-
-	if err := replaceFile(filepath.Join(dir, "no-such-dir", "secret"), []byte("x")); err == nil {
-		t.Fatal("a path in a missing directory was accepted")
-	}
-	sub := filepath.Join(dir, "sub")
-	if err := os.Mkdir(sub, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := replaceFile(sub, []byte("x")); err == nil {
-		t.Fatal("a directory was replaced by a file")
-	}
-	if info, err := os.Stat(sub); err != nil || !info.IsDir() {
-		t.Fatalf("the directory is gone: %v, %v", info, err)
 	}
 }

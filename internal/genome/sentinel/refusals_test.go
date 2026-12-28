@@ -150,6 +150,11 @@ func TestParsersRefuseWhatIsNotTheirRecord(t *testing.T) {
 	if _, err := ParseHeartbeat(append(append([]byte(nil), raw...), []byte("{}")...), pub); err == nil || !strings.Contains(err.Error(), "trailing") {
 		t.Errorf("trailing data: %v", err)
 	}
+	for _, tail := range []string{"}", "]"} {
+		if _, err := ParseHeartbeat(append(append([]byte(nil), raw...), tail...), pub); err == nil || !strings.Contains(err.Error(), "trailing") {
+			t.Errorf("%q after the heartbeat: %v", tail, err)
+		}
+	}
 	if _, err := ParseHeartbeat(bytes.Replace(raw, []byte(`"wires"`), []byte(`"wings"`), 1), pub); err == nil || !strings.Contains(err.Error(), "unknown field") {
 		t.Errorf("unknown field: %v", err)
 	}
@@ -255,6 +260,9 @@ func TestWriteAtomicRefusals(t *testing.T) {
 	if got, _ := os.ReadFile(filepath.Join(dir, "once")); string(got) != "1" {
 		t.Errorf("the existing file was overwritten: %q", got)
 	}
+	if err := writeAtomic(dir, strings.Repeat("a", 300), []byte("1"), true); err == nil || !strings.HasPrefix(err.Error(), "lstat ") {
+		t.Errorf("an exclusive write under a name too long to be looked for: %v", err)
+	}
 	if err := writeAtomic(filepath.Join(dir, "absent"), "x", []byte("1"), false); err == nil {
 		t.Error("wrote into a missing directory")
 	}
@@ -312,13 +320,21 @@ func TestUnreadableStateIsNotSealed(t *testing.T) {
 }
 
 // A record that appears in the outbox behind the sentinel's back is never
-// overwritten: the seal fails and the stranger stays as it was.
+// overwritten: the sentinel stops at the seal, and the stranger stays as it
+// was (TestAFileWhereTheNextRecordGoesStopsTheSentinel).
 func TestSealNeverOverwritesARecord(t *testing.T) {
 	r := newRig(t)
 	s := r.sentinel()
 	stranger := filepath.Join(r.outbox, RecordName(0))
 	write(t, stranger, "stranger")
-	r.tickFor(s, 5*time.Second)
+	var stopped error
+	for i := 0; i < 5 && stopped == nil; i++ {
+		_, _, stopped = s.tick()
+		r.clock.advance(time.Second)
+	}
+	if stopped == nil {
+		t.Fatal("the sentinel went on with a stranger where its first record goes")
+	}
 	if got, _ := os.ReadFile(stranger); string(got) != "stranger" {
 		t.Fatalf("the stranger was overwritten: %q", got)
 	}
@@ -384,9 +400,14 @@ func TestCompromiseIsReportedWhenTheChipIsOffline(t *testing.T) {
 	r := newRig(t)
 	watched := filepath.Join(r.state, "genome.json")
 	cfg := r.config(&PathWire{Path: watched})
-	cfg.Attestor, cfg.AttestorKind = offlineChip{}, tee.ProviderSimulated
+	primary, _ := simulatedPrimary(t, "primary-v1")
+	chip := &flakyProducer{Simulated: primary}
+	cfg.Attestor, cfg.AttestorKind = chip, tee.ProviderSimulated
 	s, err := New(cfg)
 	must(t, err)
+	// The chip answered when the sentinel was armed; it is offline when
+	// the wire fires.
+	chip.broken = true
 	write(t, watched, `{"step":2}`)
 	res, done, err := s.tick()
 	must(t, err)

@@ -383,6 +383,13 @@ func (x *xcc) destLog(msg string) []map[string]any {
 	return out
 }
 
+// destSays is how often the destination has logged msg, once it has n times
+// or the time for a line is over (lineTime).
+func (x *xcc) destSays(msg string, n int) int {
+	comesTrue(lineTime, func() bool { return len(x.destLog(msg)) >= n })
+	return len(x.destLog(msg))
+}
+
 // A key release completes end to end, and both sides record the same
 // attested recipient key: the source in its report, the destination in
 // its log when it answered the handshake.

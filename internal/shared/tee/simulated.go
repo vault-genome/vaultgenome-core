@@ -178,42 +178,10 @@ func (v *SimulatedVerifier) Verify(ev Evidence, nonce Nonce) (Measurement, error
 			nil,
 		)
 	}
-	const magic = simulatedEvidenceMagic
-	if len(ev) < len(magic)+4 {
-		return zero, shared_errors.Integrity(
-			shared_errors.CodeSignatureInvalid,
-			"tee: evidence too short",
-			nil,
-		)
+	nonceBytes, mBytes, sig, err := parseSimulated(ev)
+	if err != nil {
+		return zero, err
 	}
-	if string(ev[:len(magic)]) != magic {
-		return zero, shared_errors.Integrity(
-			shared_errors.CodeSignatureInvalid,
-			"tee: evidence magic mismatch",
-			nil,
-		)
-	}
-	off := len(magic)
-	nlen := binary.BigEndian.Uint32(ev[off : off+4])
-	off += 4
-	// Bounds check uses uint64 to defeat the uint32-overflow attack
-	// that fuzzing surfaced (`nlen + HashSize + SigSize` wrapping
-	// around uint32 to a small number when nlen is near 2^32-1, which
-	// would let a crafted blob bypass the truncation check and crash
-	// at the slice expression below).
-	totalNeeded := uint64(nlen) + uint64(crypto.HashSize) + uint64(crypto.Ed25519SignatureSize)
-	if nlen == 0 || uint64(len(ev)-off) < totalNeeded {
-		return zero, shared_errors.Integrity(
-			shared_errors.CodeSignatureInvalid,
-			"tee: evidence truncated",
-			nil,
-		)
-	}
-	nonceBytes := ev[off : off+int(nlen)]
-	off += int(nlen)
-	mBytes := ev[off : off+crypto.HashSize]
-	off += crypto.HashSize
-	sig := ev[off : off+crypto.Ed25519SignatureSize]
 
 	// Nonce must match challenger's nonce exactly.
 	if !bytes.Equal(nonceBytes, nonce) {
@@ -235,11 +203,78 @@ func (v *SimulatedVerifier) Verify(ev Evidence, nonce Nonce) (Measurement, error
 	}
 
 	// Signature must verify under attestor public key.
-	signed := append(append([]byte(nil), mBytes...), nonceBytes...)
-	if err := crypto.Verify(v.attestorPub, signed, sig); err != nil {
+	if err := v.attested(mBytes, nonceBytes, sig); err != nil {
 		return zero, err
 	}
 	return m, nil
+}
+
+// attested holds the evidence's signature to this verifier's attestor: over
+// the measurement and the nonce, in that order.
+func (v *SimulatedVerifier) attested(measurement, nonce, sig []byte) error {
+	return crypto.Verify(v.attestorPub, append(append([]byte(nil), measurement...), nonce...), sig)
+}
+
+// parseSimulated reads a simulated TEE's evidence: the nonce it was made
+// over, the measurement it names and its attestor's signature over the two.
+func parseSimulated(ev Evidence) (nonce, measurement, sig []byte, err error) {
+	const magic = simulatedEvidenceMagic
+	if len(ev) < len(magic)+4 {
+		return nil, nil, nil, shared_errors.Integrity(
+			shared_errors.CodeSignatureInvalid,
+			"tee: evidence too short",
+			nil,
+		)
+	}
+	if string(ev[:len(magic)]) != magic {
+		return nil, nil, nil, shared_errors.Integrity(
+			shared_errors.CodeSignatureInvalid,
+			"tee: evidence magic mismatch",
+			nil,
+		)
+	}
+	off := len(magic)
+	nlen := binary.BigEndian.Uint32(ev[off : off+4])
+	off += 4
+	// Bounds check uses uint64 to defeat the uint32-overflow attack
+	// that fuzzing surfaced (`nlen + HashSize + SigSize` wrapping
+	// around uint32 to a small number when nlen is near 2^32-1, which
+	// would let a crafted blob bypass the truncation check and crash
+	// at the slice expression below).
+	totalNeeded := uint64(nlen) + uint64(crypto.HashSize) + uint64(crypto.Ed25519SignatureSize)
+	if nlen == 0 || uint64(len(ev)-off) < totalNeeded {
+		return nil, nil, nil, shared_errors.Integrity(
+			shared_errors.CodeSignatureInvalid,
+			"tee: evidence truncated",
+			nil,
+		)
+	}
+	nonce = ev[off : off+int(nlen)]
+	off += int(nlen)
+	measurement = ev[off : off+crypto.HashSize]
+	off += crypto.HashSize
+	sig = ev[off : off+crypto.Ed25519SignatureSize]
+	return nonce, measurement, sig, nil
+}
+
+// Claimed implements Claimer: the measurement the evidence names, over this
+// nonce, under the signature of this verifier's attestor — a simulated TEE
+// has no chip maker, and its attestor's key, which a policy pins with the
+// machine (failover.PinnedVerifier), turns on no moment —; the measurement
+// this verifier expects is not checked: whoever reads the claim holds it
+// to the measurements it pins.
+func (v *SimulatedVerifier) Claimed(ev Evidence, nonce Nonce) (Measurement, error) {
+	nonceBytes, mBytes, sig, err := parseSimulated(ev)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(nonceBytes, nonce) {
+		return nil, shared_errors.Integrity(shared_errors.CodeSignatureInvalid, "tee: evidence nonce mismatch (replay?)", nil)
+	}
+	if err := v.attested(mBytes, nonceBytes, sig); err != nil {
+		return nil, err
+	}
+	return append(Measurement(nil), mBytes...), nil
 }
 
 // Ensure Simulated satisfies Producer and Sealer at compile time.
@@ -247,4 +282,5 @@ var (
 	_ Producer = (*Simulated)(nil)
 	_ Sealer   = (*Simulated)(nil)
 	_ Verifier = (*SimulatedVerifier)(nil)
+	_ Claimer  = (*SimulatedVerifier)(nil)
 )

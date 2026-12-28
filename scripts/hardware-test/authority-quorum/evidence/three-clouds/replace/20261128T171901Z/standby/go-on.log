@@ -1,0 +1,7 @@
+2026-11-28T17:45:11Z generation 2 restored and its gate passed: going on from it, under the operator's policy
+2026-11-28T17:45:11Z started sentinel
+2026-11-28T17:45:11Z started train
+2026-11-28T17:45:11Z this machine goes on: its sentinel and its training are started
+2026-11-28T17:56:22Z the sentinel stopped: the next policy names this machine the primary
+2026-11-28T17:56:22Z started sentinel-next
+2026-11-28T17:56:22Z started train-next

@@ -9,6 +9,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -18,8 +19,14 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/console"
 )
 
-//go:embed ui/index.html
-var indexHTML []byte
+// indexHTML is the page of single servers, and fleetHTML the screen of a fleet
+// and, while this person has no pass, the first screen.
+var (
+	//go:embed ui/index.html
+	indexHTML []byte
+	//go:embed ui/fleet.html
+	fleetHTML []byte
+)
 
 // tokenHeader carries the page's token on every request. The page itself holds
 // nothing: it gets the token from the address's fragment, which never leaves the
@@ -33,35 +40,33 @@ type web struct {
 	app   *App
 	token string
 	addr  string
-	last  atomic.Int64 // when the page last asked anything, unix seconds
+	asked atomic.Bool   // whether a page has asked anything since the last look (unneeded)
+	waits chan struct{} // holds one for each request that waits for a server (atServer)
 }
 
 func newWeb(app *App, token, addr string) *web {
-	w := &web{app: app, token: token, addr: addr}
-	w.last.Store(time.Now().Unix())
-	return w
-}
-
-// idleFor is how long ago the page last asked anything.
-func (w *web) idleFor() time.Duration {
-	return time.Since(time.Unix(w.last.Load(), 0))
+	return &web{app: app, token: token, addr: addr, waits: make(chan struct{}, 3)}
 }
 
 func (w *web) handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", w.page)
+	mux.HandleFunc("GET /{$}", w.front)
+	mux.HandleFunc("GET /servers", func(rw http.ResponseWriter, _ *http.Request) { sendPage(rw, indexHTML) })
 	mux.HandleFunc("GET /api/ping", w.api(func(context.Context, *http.Request, string) (any, error) { return "vgconsole", nil }))
+	mux.HandleFunc("POST /api/open", w.api(w.atServer(w.open)))
+	mux.HandleFunc("GET /api/fleet", w.api(w.fleet))
+	mux.HandleFunc("POST /api/fleet/stop", w.api(w.fleetStop))
 	mux.HandleFunc("GET /api/servers", w.api(w.servers))
 	mux.HandleFunc("GET /api/overview", w.api(w.overviewAPI))
-	mux.HandleFunc("POST /api/join", w.api(w.join))
+	mux.HandleFunc("POST /api/join", w.api(w.atServer(w.join)))
 	mux.HandleFunc("POST /api/check", w.api(w.check))
 	mux.HandleFunc("POST /api/restore", w.api(w.restore))
-	mux.HandleFunc("GET /api/job", w.api(w.jobAPI))
 	mux.HandleFunc("POST /api/stop", w.api(w.stop))
-	mux.HandleFunc("POST /api/invite", w.api(w.invite))
-	mux.HandleFunc("POST /api/remove", w.api(w.remove))
-	mux.HandleFunc("POST /api/move", w.longAPI(w.move))
-	mux.HandleFunc("POST /api/forget-peers", w.api(w.forgetPeers))
+	mux.HandleFunc("POST /api/invite", w.api(w.atServer(w.invite)))
+	mux.HandleFunc("POST /api/remove", w.api(w.atServer(w.remove)))
+	mux.HandleFunc("POST /api/move", w.api(w.move))
+	mux.HandleFunc("GET /api/acts", w.api(w.acts))
+	mux.HandleFunc("POST /api/seen", w.api(w.seen))
 	return w.guard(mux)
 }
 
@@ -75,7 +80,7 @@ func (w *web) guard(next http.Handler) http.Handler {
 		rw.Header().Set("X-Content-Type-Options", "nosniff")
 		rw.Header().Set("Referrer-Policy", "no-referrer")
 		rw.Header().Set("Cache-Control", "no-store")
-		w.last.Store(time.Now().Unix())
+		w.asked.Store(true)
 		next.ServeHTTP(rw, r)
 	})
 }
@@ -94,21 +99,130 @@ func (w *web) authorized(r *http.Request) bool {
 	return subtle.ConstantTimeCompare([]byte(r.Header.Get(tokenHeader)), []byte(w.token)) == 1
 }
 
-// page is the same static page for anyone who asks; it can do nothing without
-// the token.
-func (w *web) page(rw http.ResponseWriter, _ *http.Request) {
+// sendPage gives the same static page to anyone who asks; it can do nothing
+// without the token.
+func sendPage(rw http.ResponseWriter, html []byte) {
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = rw.Write(indexHTML)
+	_, _ = rw.Write(html)
+}
+
+// front is the page this person's passes are for: of their fleet, or of the
+// single servers they have where they watch no fleet.
+func (w *web) front(rw http.ResponseWriter, _ *http.Request) {
+	if servers, _ := w.app.beside(); servers && w.app.Fleet() == nil {
+		sendPage(rw, indexHTML)
+		return
+	}
+	sendPage(rw, fleetHTML)
+}
+
+// beside says whether the page of the single servers has anything on it: a
+// server, or one that could not be opened, or the word that the fleet could not
+// be. told says that something this person ordered goes on there, or ended.
+func (a *App) beside() (servers, told bool) {
+	acts := a.actsNow("en").Acts
+	return len(acts) > 0 || len(a.Servers()) > 0, len(acts) > 0
+}
+
+// opened says which page shows what a pass is for.
+type opened struct {
+	Page string `json:"page"`
+}
+
+// open takes a pass of either kind.
+func (w *web) open(_ context.Context, r *http.Request, _ string) (any, error) {
+	raw, err := io.ReadAll(io.LimitReader(r.Body, console.MaxFleetPassBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	page := opened{Page: "/servers"}
+	if console.IsFleetPass(raw) {
+		page.Page = "/"
+	}
+	return page, w.app.Open(raw)
+}
+
+// fleetAnswer is the fleet as its page draws it; Pass is false while this
+// person has the pass of none.
+type fleetAnswer struct {
+	Pass bool `json:"pass"`
+	// CanStop says that this person holds the operator's key.
+	CanStop bool `json:"can_stop"`
+	// Servers says that this person has single servers too, on a page of their
+	// own, and Told that something is told there (App.beside).
+	Servers bool `json:"servers_too,omitempty"`
+	Told    bool `json:"told,omitempty"`
+	*console.FleetShown
+}
+
+func (f *fleet) answer() fleetAnswer { return f.drawn(f.See()) }
+
+func (f *fleet) drawn(shown console.FleetShown) fleetAnswer {
+	return fleetAnswer{Pass: true, CanStop: f.operator, FleetShown: &shown}
+}
+
+func (w *web) fleet(context.Context, *http.Request, string) (any, error) {
+	var out fleetAnswer
+	if f := w.app.Fleet(); f != nil {
+		out = f.answer()
+	}
+	out.Servers, out.Told = w.app.beside()
+	return out, nil
+}
+
+// fleetStop signs the operator's next list and has it brought to the
+// custodians. The answer waits for none of them.
+func (w *web) fleetStop(ctx context.Context, r *http.Request, lang string) (any, error) {
+	order, err := ordered(r)
+	if err != nil {
+		return nil, err
+	}
+	f := w.app.Fleet()
+	if f == nil {
+		return nil, errNoFleet
+	}
+	if err := f.Stop(*order.Stop); err != nil {
+		return nil, err
+	}
+	return w.fleet(ctx, r, lang)
+}
+
+// errAsked is a request that no page of this program makes, and errNeither one
+// of those: a request that does not say what it wants lifts nothing.
+var (
+	errAsked   = errors.New("this program does not know what the page asks for")
+	errNeither = fmt.Errorf("%w: neither a stop nor a lift", errAsked)
+)
+
+// asked reads what a page's request has in its body.
+func asked(r *http.Request, into any) error {
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(into); err != nil {
+		return fmt.Errorf("%w: %w", errAsked, err)
+	}
+	return nil
+}
+
+// order is a press of the stop, or of its lifting, as a page brings it: why, and
+// of a lift which decision it is of: 0 where the server has none.
+type order struct {
+	Stop   *bool   `json:"stop"`
+	Reason string  `json:"reason"`
+	Serial *uint64 `json:"serial"`
+}
+
+func ordered(r *http.Request) (o order, err error) {
+	if err = asked(r, &o); err != nil {
+		return o, err
+	}
+	if o.Stop == nil {
+		return o, errNeither
+	}
+	return o, nil
 }
 
 type apiFunc func(ctx context.Context, r *http.Request, lang string) (any, error)
 
-func (w *web) api(f apiFunc) http.HandlerFunc { return w.apiWithin(90*time.Second, f) }
-
-// longAPI is for what takes as long as a model is large.
-func (w *web) longAPI(f apiFunc) http.HandlerFunc { return w.apiWithin(6*time.Hour, f) }
-
-func (w *web) apiWithin(limit time.Duration, f apiFunc) http.HandlerFunc {
+func (w *web) api(f apiFunc) http.HandlerFunc {
 	return func(rw http.ResponseWriter, r *http.Request) {
 		if !w.authorized(r) {
 			http.Error(rw, "forbidden", http.StatusForbidden)
@@ -118,7 +232,7 @@ func (w *web) apiWithin(limit time.Duration, f apiFunc) http.HandlerFunc {
 		if lang != "ru" {
 			lang = "en"
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), limit)
+		ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
 		defer cancel()
 		out, err := f(ctx, r, lang)
 		rw.Header().Set("Content-Type", "application/json")
@@ -131,22 +245,59 @@ func (w *web) apiWithin(limit time.Duration, f apiFunc) http.HandlerFunc {
 	}
 }
 
-func (w *web) servers(context.Context, *http.Request, string) (any, error) {
-	type row struct {
-		ID    string `json:"id"`
-		Label string `json:"label"`
+// errTooMany is a request that would wait for a server while as many do as may.
+var errTooMany = errors.New("this program waits for the answers of servers to three other requests")
+
+// atServer is what a page asks for that is not answered before a server has
+// answered. A browser makes six connections to one address, in whatever number
+// of its tabs, and a request that waits holds one of them. The stop that a
+// person confirms needs one: no more than three wait at a time, and all else
+// that the pages ask for is answered within a second.
+func (w *web) atServer(f apiFunc) apiFunc {
+	return func(ctx context.Context, r *http.Request, lang string) (any, error) {
+		select {
+		case w.waits <- struct{}{}:
+			defer func() { <-w.waits }()
+			return f(ctx, r, lang)
+		default:
+			return nil, errTooMany
+		}
 	}
-	out := []row{}
+}
+
+func (w *web) servers(context.Context, *http.Request, string) (any, error) {
+	out := []TargetLine{}
 	for _, s := range w.app.Servers() {
-		out = append(out, row{s.id, s.pass.ServerLabel})
+		out = append(out, TargetLine{ID: s.id, Label: s.pass.ServerLabel})
 	}
 	return out, nil
 }
 
-// move carries out a planned move from one server this person holds a pass
-// for to another. The restore on the target is the page's next step, on the
-// target's own record.
-func (w *web) move(ctx context.Context, r *http.Request, _ string) (any, error) {
+// acts tells what this person ordered at their servers, how that goes and how
+// it ended.
+func (w *web) acts(_ context.Context, _ *http.Request, lang string) (any, error) {
+	return w.app.actsNow(lang), nil
+}
+
+// seen takes what is over off the pages, once the person has read it.
+func (w *web) seen(_ context.Context, r *http.Request, lang string) (any, error) {
+	of, what := r.URL.Query().Get("server"), r.URL.Query().Get("what")
+	if what == actOpen {
+		w.app.opens(of)
+		return w.app.actsNow(lang), nil
+	}
+	s, err := w.app.Server(of)
+	if err != nil {
+		return nil, err
+	}
+	s.seen(what)
+	return w.app.actsNow(lang), nil
+}
+
+// move has a model move from one server this person holds a pass for to
+// another, with the restore check there, on the target's own record. The answer
+// waits for none of it.
+func (w *web) move(_ context.Context, r *http.Request, lang string) (any, error) {
 	from, err := w.app.Server(r.URL.Query().Get("server"))
 	if err != nil {
 		return nil, err
@@ -155,134 +306,102 @@ func (w *web) move(ctx context.Context, r *http.Request, _ string) (any, error) 
 	if err != nil {
 		return nil, err
 	}
-	if from == to {
-		return nil, errors.New("the same server")
+	if from.id == to.id {
+		return nil, errSameServer
 	}
-	return w.app.Move(ctx, from, to)
-}
-
-func (w *web) forgetPeers(ctx context.Context, r *http.Request, lang string) (any, error) {
-	s, err := w.app.Server(r.URL.Query().Get("server"))
-	if err != nil {
+	if err := w.app.startMove(from, to); err != nil {
 		return nil, err
 	}
-	if err := s.forgetPeers(ctx); err != nil {
-		return nil, err
-	}
-	refresh(ctx, s)
-	return w.app.overview(s, lang), nil
+	return w.app.actsNow(lang), nil
 }
 
-// refresh asks the chip and reads the journal; what fails stays on the server
-// object and the overview says so.
-func refresh(ctx context.Context, s *server) {
-	if _, err := s.check(ctx); err == nil {
-		_ = s.refreshJournal(ctx)
-	}
-}
+// oneLook is how long a page that has a server checked, or shows one for the
+// first time, waits for its answer: from then on the page has its buttons,
+// whatever the server does.
+const oneLook = time.Second
 
 func (w *web) overviewAPI(ctx context.Context, r *http.Request, lang string) (any, error) {
 	s, err := w.app.Server(r.URL.Query().Get("server"))
 	if err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	never := s.last == nil && s.lastErr == nil && s.unproven == nil
-	s.mu.Unlock()
-	if never {
-		refresh(ctx, s)
-	}
+	look, enough := context.WithTimeout(ctx, oneLook)
+	defer enough()
+	w.app.look(look, s)
 	return w.app.overview(s, lang), nil
 }
 
 func (w *web) join(_ context.Context, r *http.Request, lang string) (any, error) {
-	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	raw, err := io.ReadAll(io.LimitReader(r.Body, console.MaxFleetPassBytes+1))
 	if err != nil {
 		return nil, err
+	}
+	if console.IsFleetPass(raw) {
+		return opened{Page: "/"}, w.app.Open(raw)
 	}
 	s, err := w.app.Join(raw)
-	if err != nil {
+	if s == nil {
 		return nil, err
 	}
-	return w.app.overview(s, lang), nil
+	o := w.app.overview(s, lang)
+	if err != nil {
+		o.Note = plainError(lang, err)
+	}
+	return o, nil
 }
 
+// check has the server checked now. What that comes to is in the answer where it
+// comes at once, and is shown later where it does not. A check that nobody
+// pressed for, as a page asks for one every minute, joins one that is under way
+// (join): of two pages the one would keep the other waiting for ever where each
+// check takes longer than that.
 func (w *web) check(ctx context.Context, r *http.Request, lang string) (any, error) {
 	s, err := w.app.Server(r.URL.Query().Get("server"))
 	if err != nil {
 		return nil, err
 	}
-	refresh(ctx, s)
+	look, enough := context.WithTimeout(ctx, oneLook)
+	defer enough()
+	w.app.checks(look, s, r.URL.Query().Has("join"))
 	return w.app.overview(s, lang), nil
 }
 
-func (w *web) restore(ctx context.Context, r *http.Request, _ string) (any, error) {
+// restore has the server bring its model back and compare it. The answer waits
+// for none of it.
+func (w *web) restore(_ context.Context, r *http.Request, lang string) (any, error) {
 	s, err := w.app.Server(r.URL.Query().Get("server"))
 	if err != nil {
 		return nil, err
 	}
-	return s.restoreCheck(ctx, r.URL.Query().Get("bundle"))
+	if err := w.app.tryBack(s); err != nil {
+		return nil, err
+	}
+	return w.app.overview(s, lang), nil
 }
 
-func (w *web) jobAPI(ctx context.Context, r *http.Request, lang string) (any, error) {
+// stop has the stop set at a server, or lifted. A lift names the decision that
+// it is of, as the page showed it to the person. The answer waits for no
+// server.
+func (w *web) stop(_ context.Context, r *http.Request, lang string) (any, error) {
 	s, err := w.app.Server(r.URL.Query().Get("server"))
 	if err != nil {
 		return nil, err
 	}
-	j, err := s.job(ctx, r.URL.Query().Get("id"))
+	order, err := ordered(r)
 	if err != nil {
 		return nil, err
 	}
-	return jobView(lang, j), nil
-}
-
-// jobView is a restore check as the page shows it, at any stage.
-func jobView(lang string, j console.JobSummary) map[string]any {
-	text, step := stageText(lang, j.State)
-	out := map[string]any{"status": j.Status, "stage": text, "step": step, "steps": 5, "level": j.GateLevel, "fixtures": j.Fixtures}
-	if j.CompletedAt != nil {
-		out["seconds"] = j.CompletedAt.Sub(j.SubmittedAt).Seconds()
-	}
-	switch {
-	case j.Status == "succeeded":
-		out["done"] = tr(lang, "Модель вернулась точно такой же", "The model came back exactly the same")
-		if j.GateLevel == "EQUIVALENT" {
-			out["done"] = tr(lang, "Модель вернулась в пределах допуска", "The model came back within tolerance")
+	var of uint64
+	if !*order.Stop {
+		if order.Serial == nil {
+			return nil, fmt.Errorf("%w: a lift that does not say of which decision", errAsked)
 		}
-	case j.Status == "failed":
-		out["failed"] = refusalText(lang, j)
+		of = *order.Serial
 	}
-	return out
-}
-
-func refusalText(lang string, j console.JobSummary) string {
-	if j.ErrorCode == "trust.operator_stop" || containsStop(j.ErrorCode) || containsStop(j.ErrorMessage) {
-		return tr(lang, "Отказано: включена аварийная остановка", "Refused: the emergency stop is on")
-	}
-	return tr(lang, "Модель не вернулась. Подробности в журнале.", "The model did not come back. See the journal.")
-}
-
-func (w *web) stop(ctx context.Context, r *http.Request, lang string) (any, error) {
-	s, err := w.app.Server(r.URL.Query().Get("server"))
-	if err != nil {
+	if err := w.app.orderStop(s, *order.Stop, order.Reason, of); err != nil {
 		return nil, err
 	}
-	var req struct {
-		Stop   bool   `json:"stop"`
-		Reason string `json:"reason"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil {
-		return nil, err
-	}
-	res, err := s.check(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if err := w.app.setStop(ctx, s, res.State.Stop, req.Stop, req.Reason); err != nil {
-		return nil, err
-	}
-	refresh(ctx, s)
-	return w.app.overview(s, lang), nil
+	return w.app.actsNow(lang), nil
 }
 
 func (w *web) invite(ctx context.Context, r *http.Request, _ string) (any, error) {
@@ -294,7 +413,7 @@ func (w *web) invite(ctx context.Context, r *http.Request, _ string) (any, error
 		Name string       `json:"name"`
 		Role console.Role `json:"role"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil {
+	if err := asked(r, &req); err != nil {
 		return nil, err
 	}
 	raw, err := w.app.Invite(ctx, s, req.Name, req.Role)
@@ -310,12 +429,11 @@ func (w *web) remove(ctx context.Context, r *http.Request, lang string) (any, er
 		return nil, err
 	}
 	var req console.RemoveRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil {
+	if err := asked(r, &req); err != nil {
 		return nil, err
 	}
 	if err := s.callJSON(ctx, http.MethodPost, "/v1/console/people/remove", req, nil); err != nil {
 		return nil, err
 	}
-	refresh(ctx, s)
-	return w.app.overview(s, lang), nil
+	return w.check(ctx, r, lang)
 }

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/vault-genome/vaultgenome-core/internal/genome/sentinel"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
@@ -45,13 +46,38 @@ type destinationIdentity struct {
 	FIPS140 crypto.FIPS140 `json:"fips140"`
 }
 
+// fleetServerIdentity is what `acp-bootstrap identity -fleet` prints on a
+// server of a fleet: the form `acpctl failover issue --fleet-server
+// identity=` reads — the server's TEE and what it attests, for a simulated
+// one the key its reports are signed with, and its sentinel's key — and,
+// beside it, what the server's family pins the machine by: the CHIP_ID its
+// reports name, or on EC2 the provider whose VLEK signs them (ADR 0044,
+// decision 1). It is printed from the server's own configuration — the
+// producer it runs and the sentinel key genome.ring names, bare or sealed
+// to this host —, so that the policy pins what the server runs.
+type fleetServerIdentity struct {
+	TEE                    string `json:"tee"`
+	MeasurementHex         string `json:"measurement_hex"`
+	AttestorPublicKeyPEM   string `json:"attestor_public_key_pem,omitempty"`
+	SentinelKeyID          string `json:"sentinel"`
+	SentinelPublicKeyPEM   string `json:"sentinel_public_key_pem"`
+	SentinelSignatureSuite string `json:"sentinel_signature_suite"`
+	ChipIDHex              string `json:"chip_id_hex,omitempty"`
+	CSPID                  string `json:"csp_id,omitempty"`
+}
+
 // runIdentity implements `acp-bootstrap identity -config <path>`: it
 // builds the configured TEE producer and prints the destination's
-// identity as JSON, without opening any listener.
+// identity as JSON, without opening any listener; with -fleet, the
+// identity of a server of a fleet instead (fleetServerIdentity), its
+// sentinel's key under -signature-suite.
 func runIdentity(args []string, w io.Writer) error {
 	fs := flag.NewFlagSet("acp-bootstrap identity", flag.ContinueOnError)
-	var configPath string
+	var configPath, suiteName string
+	var fleet bool
 	fs.StringVar(&configPath, "config", "", "path to JSON config file (required)")
+	fs.BoolVar(&fleet, "fleet", false, "print what the operator pins this server of a fleet by (acpctl failover issue --fleet-server identity=)")
+	fs.StringVar(&suiteName, "signature-suite", string(crypto.SuiteEd25519), "with -fleet: the suite of the sentinel's key")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -68,6 +94,9 @@ func runIdentity(args []string, w io.Writer) error {
 	producer, err := buildTEEProducer(cfg.TEE)
 	if err != nil {
 		return err
+	}
+	if fleet {
+		return printFleetServerIdentity(cfg, producer, suiteName, w)
 	}
 	suites, err := cfg.Crypto.Policy()
 	if err != nil {
@@ -98,6 +127,56 @@ func runIdentity(args []string, w io.Writer) error {
 	}
 	id.TDX = tdxIdentityOf(producer)
 	id.VTPM = vtpmIdentityOf(producer)
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(id)
+}
+
+// printFleetServerIdentity prints this server of a fleet's identity
+// (fleetServerIdentity): its sentinel's key under the suite named, the
+// chip or the provider its producer's reports name.
+func printFleetServerIdentity(cfg Config, producer tee.Producer, suiteName string, w io.Writer) error {
+	if cfg.Genome.Ring == nil {
+		return errors.New("acp-bootstrap identity -fleet: the configuration names no genome.ring: this host is no server of a fleet")
+	}
+	// The family by the name the daemon runs it under, whatever spelling
+	// the configuration gave (ADR 0025): the name a fleet entry pins.
+	kind, err := tee.ParseProvider(cfg.TEE.Provider)
+	if err != nil {
+		return fmt.Errorf("acp-bootstrap identity -fleet: tee.provider: %w", err)
+	}
+	suite, err := crypto.SuiteOrDefault(suiteName)
+	if err == nil {
+		err = suite.Available()
+	}
+	if err != nil {
+		return fmt.Errorf("acp-bootstrap identity -fleet: -signature-suite %q: %w", suiteName, err)
+	}
+	key, err := ringSentinelKeyOf(cfg, suite)
+	if err != nil {
+		return err
+	}
+	pub := key.Public()
+	key.Zeroize()
+	pubPEM, err := pub.PEM()
+	if err != nil {
+		return err
+	}
+	id := fleetServerIdentity{TEE: string(kind), MeasurementHex: hex.EncodeToString(producer.Measurement()),
+		SentinelKeyID: sentinel.KeyID(pub), SentinelPublicKeyPEM: string(pubPEM), SentinelSignatureSuite: string(pub.Suite)}
+	if sim, ok := producer.(*tee.Simulated); ok {
+		pemBytes, err := crypto.PublicKeyPEM(sim.PublicKey())
+		if err != nil {
+			return err
+		}
+		id.AttestorPublicKeyPEM = string(pemBytes)
+	}
+	if chip, ok := tee.ChipOf(producer); ok {
+		id.ChipIDHex = chip
+	}
+	if vlek, ok := tee.VLEKOf(producer); ok {
+		id.CSPID = vlek.CSPID
+	}
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	return enc.Encode(id)

@@ -11,14 +11,18 @@
 #
 # Runtime: distroless/static-debian12:nonroot — no shell, no package
 # manager, no root; one static binary reading JSON config and key material
-# from read-only bind mounts. Pinned by digest (resolved 2026-10-13): bump
-# tag and digest together.
+# from read-only bind mounts. Pinned by digest: what its tag named on
+# 2026-12-27. The next one is asked for by .github/dependabot.yml.
 #
 # The lab image that compiles from source is deploy/compose/sagvd/Dockerfile.
 
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 
 COPY sagvd /usr/local/bin/sagvd
+
+# The base's own user, said here too: whatever the base becomes, nothing in
+# this image runs as root.
+USER 65532:65532
 
 # Must match the listen_address fields in config.json:
 # 9443 Return Path (mTLS), 9080 REST API (bearer token), 9091 health.

@@ -43,18 +43,35 @@ import (
 )
 
 const (
-	// SchemaVersionMin stays 1; Max and Current are 2 since ADR 0029:
-	// a schema-2 request names the KEM suites the source accepts
-	// (KEMSuites), a schema-1 request names none. Safe additions bump
-	// Max (not Min); reordering or reinterpretation bumps Min and
-	// Current together.
+	// SchemaVersionMin stays 1; Current is 2 since ADR 0029: a schema-2
+	// request names the KEM suites the source accepts (KEMSuites), a
+	// schema-1 request names none. Safe additions bump Max (not Min);
+	// reordering or reinterpretation bumps Min and Current together.
+	//
+	// Max is 3 since ADR 0042, decision 9: a schema-3 request is one that
+	// carries the lineage of its custodian's set in force
+	// (SchemaVersionLineage). A request that carries none is still written
+	// as schema 2, to the byte, so a destination that has not moved reads
+	// what a single release authority, or a custodian of the policy's own
+	// set, sends as it did.
 	SchemaVersionMin     uint16 = 1
-	SchemaVersionMax     uint16 = 2
+	SchemaVersionMax     uint16 = 3
 	SchemaVersionCurrent uint16 = 2
+
+	// SchemaVersionLineage is the schema of a request that carries the
+	// lineage of its custodian's set in force (CustodyLineage), and of no
+	// other: a schema-3 request carries one, a request of an earlier
+	// schema none.
+	SchemaVersionLineage uint16 = 3
 
 	// HandshakeNonceMinBytes is the minimum acceptable length for the
 	// handshake nonce. Aligned with tee.NonceMinBytes (RFC 9334 §10.1).
 	HandshakeNonceMinBytes = tee.NonceMinBytes
+
+	// MaxCustodyLineageBytes bounds the lineage a request carries: the
+	// bound a sentinel and a machine of a re-dealing keep a lineage under
+	// (sentinel.MaxLineageBytes, kept.MaxLineageBytes).
+	MaxCustodyLineageBytes = 16 << 20
 )
 
 // CrossCloudHandshakeRequest is the source-authority artifact that
@@ -113,6 +130,22 @@ type CrossCloudHandshakeRequest struct {
 	// measurement that MUST equal this field byte-for-byte. Length:
 	// 32, 48 or 64 bytes, as tee.MeasurementFromBytes accepts.
 	SourceMeasurement []byte `json:"source_measurement,omitempty"`
+
+	// CustodyLineage, in a schema-3 request and in no other
+	// (SchemaVersionLineage), is how the set of custodians in force for
+	// the source came to be: the lineage of its re-dealings, as a machine
+	// of that set gives it (ADR 0042, decisions 8 and 9). A custodian
+	// whose set a re-dealing made carries it, as an endpoint in TLS
+	// conveys its certificate chain to the peer in the handshake (RFC
+	// 9846, Section 4.5.1): a destination whose copy of the outbox does
+	// not show that set yet holds the lineage to the policy, keeps it, and
+	// hears that set from then on — the custodian that came in by it among
+	// them. It is under the signature, and the destination reads it only
+	// once the signature verifies: the lineage is held to the chips of its
+	// members, which costs more. Opaque bytes to this contract, at most
+	// MaxCustodyLineageBytes; absent for a custodian of the policy's own
+	// set, whose request is of schema 2.
+	CustodyLineage []byte `json:"custody_lineage,omitempty"`
 
 	// InitiatedAt is the source-authority wall-clock moment of
 	// dispatch.

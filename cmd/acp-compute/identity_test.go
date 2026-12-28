@@ -13,6 +13,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee/ratstest"
 )
 
 // identity refuses what it cannot print from — a bad flag, a config it
@@ -47,6 +48,40 @@ func TestIdentity_Refusals(t *testing.T) {
 			require.Empty(t, out.String(), "nothing is printed on refusal")
 		})
 	}
+}
+
+// Of a SEV-SNP vault identity prints what this worker holds the chip to,
+// and nothing where an outside Verifier holds it to a policy of its own.
+func TestIdentity_ThePolicyOfTheVaultsChip(t *testing.T) {
+	t.Parallel()
+	cfg, dir := testKeyDir(t)
+	write := func(name string, b []byte) string {
+		p := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(p, b, 0o600))
+		return p
+	}
+	cfg.TEE.Peer = PeerTEEConfig{Provider: "gcp-sev-snp", MeasurementPath: write("m48", bytes.Repeat([]byte{2}, 48)), AMDCertChainPath: write("chain.pem", genuineAMDChain(t, "Genoa"))}
+	printed := func(name string, c Config) string {
+		raw, err := json.Marshal(c)
+		require.NoError(t, err)
+		var out bytes.Buffer
+		require.NoError(t, runIdentityCmd([]string{"-config", write(name, raw)}, &out))
+		return out.String()
+	}
+	require.Contains(t, printed("builtin.json", cfg), `"sev_snp_policy"`)
+	own := cfg
+	own.TEE.Peer.SEVSNP = &tee.SEVSNPPolicyConfig{TCBFloorByVariant: map[string]tee.SEVTCBFloor{"Genoa": {Microcode: 0x5C}}}
+	require.Contains(t, printed("own.json", own), `"operator_floor_by_variant"`)
+	require.NotContains(t, printed("own.json", own), `"min_reported_tcb"`)
+	own.TEE.Peer.MinReportedTCB = 0xE11F_0000_0000_0004
+	require.Contains(t, printed("least.json", own), `"min_reported_tcb": 16221684382811815940`)
+	ec2 := cfg
+	ec2.TEE.Peer = PeerTEEConfig{Provider: "aws-sev-snp", MeasurementPath: cfg.TEE.Peer.MeasurementPath, AMDCertChainPath: "../../internal/shared/tee/testdata/amd/kds-vlek-Genoa-cert_chain.pem",
+		CSPIDs: []string{"CN=cc-us-east-2.amazonaws.com", "CN=cc-eu-west-1.amazonaws.com"}}
+	require.Regexp(t, `"csp_ids": \[\s+"CN=cc-eu-west-1.amazonaws.com",\s+"CN=cc-us-east-2.amazonaws.com"\s+\]`, printed("ec2.json", ec2))
+	double := &ratstest.Server{}
+	cfg.TEE.Peer.Verifier = &PeerVerifierConfig{Mode: "rats", URL: "https://verifier.bank.example", EARPublicKeyPath: write("ear.jwk", double.PublicJWK())}
+	require.NotContains(t, printed("rats.json", cfg), `"sev_snp_policy"`)
 }
 
 // A TDX producer's identity is what its measurement is made of — MRTD and

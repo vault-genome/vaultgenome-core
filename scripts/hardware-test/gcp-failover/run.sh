@@ -72,16 +72,17 @@ collect() {
   ls "$EVIDENCE/$1" 2>/dev/null || true
 }
 
-echo "build sagvd, acp-bootstrap, acpctl, keygen (linux/amd64) and pack workers/genome"
+echo "build sagvd, acp-bootstrap, acpctl, keygen, the thief (linux/amd64) and pack workers/genome"
 ( cd "$ROOT" && for b in sagvd acp-bootstrap acpctl; do
     CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$BUILD/$b" "./cmd/$b"; done )
 ( cd "$ROOT" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$BUILD/keygen" ./cmd/acp-keygen )
+( cd "$ROOT" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$BUILD/thief" ./scripts/hardware-test/gcp-failover/thief )
 cp "$CHAIN" "$BUILD/amd-milan-cert_chain.pem"
 COPYFILE_DISABLE=1 tar --no-xattrs -czf "$BUILD/worker.tgz" -C "$ROOT/workers/genome" --exclude __pycache__ --exclude .pytest_cache vg_genome requirements.txt requirements-ci.lock requirements-cuda.lock requirements-torch-cpu.lock requirements-torch-cu126.lock examples
 
 echo "upload to gs://$BUCKET"
 gcloud storage buckets create "gs://$BUCKET" --project "$PROJECT" --location us-central1 --uniform-bucket-level-access >/dev/null
-gcloud storage cp "$BUILD/sagvd" "$BUILD/acp-bootstrap" "$BUILD/acpctl" "$BUILD/keygen" \
+gcloud storage cp "$BUILD/sagvd" "$BUILD/acp-bootstrap" "$BUILD/acpctl" "$BUILD/keygen" "$BUILD/thief" \
   "$BUILD/amd-milan-cert_chain.pem" "$BUILD/worker.tgz" "gs://$BUCKET/in/" --project "$PROJECT" >/dev/null
 
 boot() { # boot <name> <machine-type> <startup script>

@@ -127,7 +127,7 @@ The commands that exist:
 | `acpctl stop keygen \| issue \| verify` | Create and check the operator's signed stop list (06) |
 | `acpctl escrow keygen \| recovery-keygen \| recover` | The operator's side of escrow custody: a plaintext escrow key for the simulated TEE only; the recovery key a sealed escrow key is wrapped to; opening a recovery envelope for `sagvd escrow-provision -stdin` (06, ADR 0016) |
 | `acpctl sentinel keygen \| identity \| watch` | On the primary: keep a running model's state sealed, generation by generation, every record attested by the primary's TEE (`--tee`), and report when a tripwire fires; `identity` prints what the operator pins (07) |
-| `acpctl failover issue \| verify` | Sign and check the operator's failover policy: the sentinel, the primary's TEE, the standby, the triggers and the `stopped` grace (07) |
+| `acpctl failover issue \| verify` | Sign and check the operator's failover policy: the sentinel, the primary's TEE, the standby, the triggers and the `stopped` grace (07); with `--fleet-server`, a policy that names a fleet in place of the standby (schema v5, ADR 0044), which this release signs and checks and does not yet carry out |
 | `acpctl recover --vault PATH …` | Unseal a `VG-VAULT-01` envelope with the TEE backend it names; no shipped binary writes that format yet |
 
 The audit commands read any audit log file; in practice the one
@@ -143,7 +143,7 @@ by CLI invocation.
 | # | Stage | Authority holder | Package | Code today |
 | - | - | - | - | - |
 | 1 | Recovery Request | Vault — intake | `/internal/vault/intake` | `Intake.Admit`: well-formed, not a duplicate; `sagvd` at `POST /v1/jobs` (`REQUEST_RECEIVED`) |
-| 2 | Trust Admission | Vault — trust | `/internal/vault/trust` | `Admission.Evaluate`: the operator's stop list, the policy profile, the attested peer → signed `AttestationResult`; `sagvd` at dispatch (`TRUST_EVALUATED`) |
+| 2 | Trust Admission | Vault — trust | `/internal/vault/trust` | `Admission.Evaluate`: the operator's stop list, the policy profile, the attested peer → signed `AttestationResult`; `sagvd` at dispatch (`TRUST_EVALUATED`), and the stop list again before stage 4 and before a release |
 | 3 | Trusted Session | Vault — session | `/internal/vault/session` | In-memory session Issuer; `sagvd` issues one per admitted job (`SESSION_ISSUED`) |
 | 4 | Staged Disclosure | Vault — disclosure (StagedIssuer + StagedSequencer) | `/internal/vault/disclosure` | `sagvd` discloses the genome's model side to the session (`DISCLOSURE_AUTHORIZED` per component) |
 | 5 | Delegated External Compute | Compute plane — worker | `/internal/compute/worker` | `GenomeReconstructor`: the model restored in memory through the `vg_genome` door, used by `acp-compute` (ADR 0013); `sagvd` issues the signed manifest (`MANIFEST_ISSUED`) |

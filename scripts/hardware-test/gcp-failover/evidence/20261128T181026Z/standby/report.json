@@ -1,0 +1,88 @@
+{
+  "status": "restored",
+  "policy_serial": 1,
+  "policy_sha256": "4d83a057a9fb650cf670dc2ec130bc5634fd19db523e499ba4a0848af33c4f76",
+  "sentinel": "sentinel-077e7c9262f6bc76",
+  "trigger": {
+    "kind": "compromise-report",
+    "at": "2026-11-28T18:24:34.691499876Z",
+    "observed_at": "2026-11-28T18:24:40.608886977Z",
+    "alive_observed_at": "2026-11-28T18:24:36.599386554Z",
+    "evidence_sha256": "51f4ff4eb802d5cc589e7512d5821661e9000ffc3760d20479c6f9db60992f81",
+    "primary_measurement_hex": "220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a",
+    "tripped": [
+      {
+        "wire": "path",
+        "target": "/root/canary",
+        "want": "646aff5ec1daf90c92d52dfd053cb9684e1b6c652f4b470a3af3b9bade95a10b",
+        "got": "e2d14ea7e8caef28ebc130a829f3ef7d0bde70e7a43b36812827b7e00b5994f5"
+      }
+    ],
+    "reported_last": {
+      "generation": 1,
+      "bundle_sha256": "dbb0ce8794fa964e2dc39f5531a05ed0f952567ca51428e41f0eb9296d54b695",
+      "sealed_at": "2026-11-28T18:24:25.70188638Z"
+    }
+  },
+  "decision": {
+    "decision": "failover",
+    "reason": "compromise-report under failover policy serial 1: restore generation 1 on the standby",
+    "decision_id": "xcc-dec-aaadc0a4cbf725307f60ebfbb897902f",
+    "audit_id": "xcc-evt-0000000000000002",
+    "decided_at": "2026-11-28T18:24:40.645960725Z"
+  },
+  "genome": {
+    "generation": 1,
+    "bundle": "gen-000001.genome",
+    "bundle_sha256": "dbb0ce8794fa964e2dc39f5531a05ed0f952567ca51428e41f0eb9296d54b695",
+    "bundle_bytes": 6603133,
+    "key_id": "genome-395d7a8504e2-g1-cbc36273fd0a",
+    "payload_sha256": "sha256:395d7a8504e2582ea876dc5129f67898da43a2422e2ef9daf3602ba8512ddde3",
+    "tree_sha256": "21ddf93deae76801d1338f356d346d8588906e1274f4e762378019c6f390d037",
+    "sealed_at": "2026-11-28T18:24:25.70188638Z",
+    "chain_end": 1
+  },
+  "release": {
+    "request_id": "xcc-req-e098b313cd03a19a803690d8c3c8355c",
+    "token_id": "xcc-dec-dcb9879a0513618d04f26c467020f357",
+    "destination_kind": "gcp-sev-snp",
+    "destination_measurement_hex": "2279d213af547f03377a189d6e0c949eef1c2d1796eb276f2f75d3cbd97979a97d3884e01d9596b1c9303528c0de9f3b",
+    "policy_version": "failover-policy-v1;failover=1;revocation=1",
+    "authorized_at": "2026-11-28T18:24:40.850701692Z",
+    "audit_id": "xcc-evt-0000000000000005"
+  },
+  "restore": {
+    "key_received_at": "2026-11-28T18:24:40.854726242Z",
+    "restored_at": "2026-11-28T18:24:40.909225999Z",
+    "restore_seconds": 0.053958657,
+    "files": 8,
+    "bytes": 6594164,
+    "tree_sha256": "21ddf93deae76801d1338f356d346d8588906e1274f4e762378019c6f390d037",
+    "gate": {
+      "level": "EXACT",
+      "door": "pinned replay",
+      "fixtures": 16,
+      "max_abs_err": 0,
+      "max_rel_err": 0,
+      "atol": 0.01,
+      "rtol": 0.001,
+      "backend_seconds": 14.907818988
+    },
+    "required_gate": "EQUIVALENT",
+    "receipt_sha256": "2c78b5fef07a0e290a242ca9c3f39ddf46186db105a6d2ef6453f5d213f36002",
+    "confirmed_at": "2026-11-28T18:24:56.878040972Z",
+    "audit_id": "xcc-evt-0000000000000006"
+  },
+  "timing": {
+    "rpo_seconds": 8.989613496,
+    "detect_seconds": 5.917387101,
+    "release_seconds": 0.241814715,
+    "restore_seconds": 0.053958657,
+    "gate_seconds": 14.907818988,
+    "failover_seconds": 16.269153995,
+    "rto_seconds": 22.186541096
+  },
+  "audit_chain_length": 6,
+  "audit_tip": "86809da2eb5ac7c95ca32b2f8938561f0dc87f571a3a848331ba89b621180582",
+  "operator_stop_serial": 1
+}

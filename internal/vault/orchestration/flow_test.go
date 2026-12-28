@@ -6,7 +6,9 @@ package orchestration
 import (
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -28,6 +30,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/incident"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/trust"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 type harness struct {
@@ -47,7 +50,7 @@ const (
 	hPolicy   = ids.PolicyVersion("gate-policy/v1;atol=0.01")
 )
 
-func newHarness(t *testing.T, c chain.Chain) *harness {
+func newHarness(t *testing.T, c chain.Chain, with ...func(*AuthorityOptions)) *harness {
 	t.Helper()
 	clock := shared_time.NewFakeClock(time.Date(2026, 9, 16, 12, 0, 0, 0, time.UTC))
 	store := keys.NewInMemoryStore(clock)
@@ -61,11 +64,15 @@ func newHarness(t *testing.T, c chain.Chain) *harness {
 		c = chain.NewInMemoryChain()
 	}
 	h := &harness{clock: clock, store: store, audit: audit, chain: c}
-	h.authority, err = NewAuthority(AuthorityOptions{
+	opts := AuthorityOptions{
 		Clock: clock, Signer: store, Sealer: store, Resolver: store, AuthorityKeyID: hAuthKID, RecipientKeyID: hSealKID,
 		Audit: c, AuditSigner: audit, AuditKeyID: hAuditKID, PolicyVersion: hPolicy, Profiles: []string{"gate"},
 		Zeroizer: incident.ZeroizerFunc(func() { h.zeroized++ }), IDNonce: "t1",
-	})
+	}
+	for _, w := range with {
+		w(&opts)
+	}
+	h.authority, err = NewAuthority(opts)
 	require.NoError(t, err)
 	h.peer = trust.Peer{Provider: tee.ProviderSimulated, Measurement: make([]byte, 32), RemoteAddr: "127.0.0.1:9", EvidenceAt: clock.Now()}
 	return h
@@ -79,10 +86,10 @@ func (h *harness) request(id, profile string) recovery_request.RecoveryRequest {
 	}
 }
 
-func kinds(c chain.Chain) []string {
+func kinds(t testing.TB, c chain.Chain) []string {
 	out := make([]string, 0, c.Len())
 	for i := 0; i < c.Len(); i++ {
-		e, _ := c.EventAt(i)
+		e, _ := audittest.EventAt(t, c, i)
 		out = append(out, string(e.Kind))
 	}
 	return out
@@ -106,7 +113,7 @@ func TestFlow_NineStagesOnTheRecord(t *testing.T) {
 	f, err := a.Intake(h.request("req-1", "gate"), []byte(`{"job_id":"j1"}`))
 	require.NoError(t, err)
 	require.Equal(t, StateTrust, f.State())
-	require.Equal(t, []string{"REQUEST_RECEIVED"}, kinds(h.chain))
+	require.Equal(t, []string{"REQUEST_RECEIVED"}, kinds(t, h.chain))
 
 	// Stages must come in order: no session before trust.
 	_, err = f.IssueSession(time.Minute)
@@ -178,11 +185,11 @@ func TestFlow_NineStagesOnTheRecord(t *testing.T) {
 	want := []string{"REQUEST_RECEIVED", "TRUST_EVALUATED", "SESSION_ISSUED", "DISCLOSURE_AUTHORIZED", "DISCLOSURE_AUTHORIZED",
 		"MANIFEST_ISSUED", "CANDIDATE_RECEIVED", "VALIDATION_STARTED", "VALIDATION_DIMENSION_EVALUATED", "VALIDATION_DIMENSION_EVALUATED",
 		"VALIDATION_DIMENSION_EVALUATED", "VALIDATION_COMPLETED", "RELEASE_DECIDED"}
-	require.Equal(t, want, kinds(h.chain))
+	require.Equal(t, want, kinds(t, h.chain))
 	require.NoError(t, h.chain.Verify(h.audit))
 
 	// The decision cites the RELEASE_DECIDED event that precedes it.
-	last, _ := h.chain.EventAt(h.chain.Len() - 1)
+	last, _ := audittest.EventAt(t, h.chain, h.chain.Len()-1)
 	require.Equal(t, last.EventID, d.AuditEventID)
 	require.Equal(t, f.Request().RequestID, last.RequestID)
 
@@ -232,9 +239,9 @@ func TestFlow_TrustDenyIsARecordedRefusal(t *testing.T) {
 	final, err := f.Seal()
 	require.NoError(t, err)
 	require.Equal(t, StateIncidentTerminated, final)
-	require.Equal(t, []string{"REQUEST_RECEIVED", "TRUST_EVALUATED", "RELEASE_DECIDED"}, kinds(h.chain))
+	require.Equal(t, []string{"REQUEST_RECEIVED", "TRUST_EVALUATED", "RELEASE_DECIDED"}, kinds(t, h.chain))
 	require.NoError(t, h.chain.Verify(h.audit))
-	e, _ := h.chain.EventAt(1)
+	e, _ := audittest.EventAt(t, h.chain, 1)
 	require.Contains(t, string(e.Payload), `"outcome":"deny"`)
 	require.Contains(t, string(e.Payload), `"reason":"trust.policy_profile_not_served"`)
 }
@@ -266,7 +273,7 @@ func TestFlow_RefusedReleaseTerminatesAsAnIncident(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, StateIncidentTerminated, final)
 
-	got := kinds(h.chain)
+	got := kinds(t, h.chain)
 	require.Equal(t, []string{"VALIDATION_FINDING", "VALIDATION_COMPLETED", "RELEASE_DECIDED", "INCIDENT_DETECTED", "SESSION_INVALIDATED", "INCIDENT_TERMINATED"}, got[len(got)-6:])
 	require.NoError(t, h.chain.Verify(h.audit))
 
@@ -279,7 +286,7 @@ func TestFlow_RefusedReleaseTerminatesAsAnIncident(t *testing.T) {
 	require.Equal(t, 0, h.zeroized, "an Error incident wipes no keys")
 
 	// The invalidation is correlated to the flow's request and manifest.
-	inv, _ := h.chain.EventAt(h.chain.Len() - 2)
+	inv, _ := audittest.EventAt(t, h.chain, h.chain.Len()-2)
 	require.Equal(t, f.Request().RequestID, inv.RequestID)
 	require.Equal(t, f.ManifestID(), inv.ManifestID)
 }
@@ -291,15 +298,18 @@ func TestFlow_AbortRecordsAndTerminates(t *testing.T) {
 	h := newHarness(t, nil)
 	f := h.driveToValidation(t, "req-4")
 
-	require.NoError(t, f.Abort("judge", shared_errors.Integrity("gate_output_invalid", "not an answer", nil)))
+	require.NoError(t, f.Abort("judge", shared_errors.Integrity("gate_output_invalid", "not an answer", &fs.PathError{Op: "open", Path: "/srv/genomes/a.genome", Err: syscall.EIO})))
 	require.Equal(t, StateIncidentTerminated, f.State())
-	got := kinds(h.chain)
+	got := kinds(t, h.chain)
 	require.Equal(t, []string{"CANDIDATE_RECEIVED", "INCIDENT_DETECTED", "SESSION_INVALIDATED"}, got[len(got)-3:])
+	record, _ := audittest.EventAt(t, h.chain, h.chain.Len()-2)
+	require.Contains(t, string(record.Payload), `"reason":"integrity[gate_output_invalid]: not an answer: open /srv/genomes/a.genome: input/output error"`)
 	require.NoError(t, h.chain.Verify(h.audit))
 	v := f.Snapshot()
 	require.NotNil(t, v.Abort)
 	require.True(t, v.Abort.Incident)
 	require.Equal(t, "gate_output_invalid", v.Abort.Code)
+	require.Equal(t, "integrity[gate_output_invalid]: not an answer: open a.genome: input/output error", v.Abort.Reason, "where it is, is for the record")
 	require.Equal(t, session_object.StateInvalidated, v.Session.State)
 	require.NoError(t, f.Abort("again", errors.New("x")), "a second abort is a no-op")
 
@@ -487,7 +497,7 @@ func TestFlow_TrustRecordCarriesThePeersDetail(t *testing.T) {
 	dec, err := f.Admit(peer, 10*time.Minute)
 	require.NoError(t, err)
 	require.True(t, dec.Allowed)
-	e, _ := h.chain.EventAt(1)
+	e, _ := audittest.EventAt(t, h.chain, 1)
 	require.Equal(t, "TRUST_EVALUATED", string(e.Kind))
 	require.Contains(t, string(e.Payload), `"peer_provider":"azure-cgpu"`)
 	// The payload is canonical JSON: keys sorted, the detail's own keys too.
@@ -501,7 +511,7 @@ func TestFlow_TrustRecordCarriesThePeersDetail(t *testing.T) {
 	require.NoError(t, err)
 	_, err = f2.Admit(h.peer, 10*time.Minute)
 	require.NoError(t, err)
-	e, _ = h.chain.EventAt(3)
+	e, _ = audittest.EventAt(t, h.chain, 3)
 	require.Equal(t, "TRUST_EVALUATED", string(e.Kind))
 	require.NotContains(t, string(e.Payload), "peer_detail")
 }

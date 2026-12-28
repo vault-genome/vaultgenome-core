@@ -148,7 +148,8 @@ type GCPSEVVTPMVerifierConfig struct {
 	ProjectIDs []string
 	// ExtraRootsPEM are roots the operator adds to Google's pinned one.
 	ExtraRootsPEM []byte
-	// Now is the clock the AK certificate is checked at; nil means time.Now.
+	// Now is the clock the AK certificate and the VCEK are checked at; nil
+	// means time.Now.
 	Now func() time.Time
 }
 
@@ -190,6 +191,7 @@ func NewGCPSEVVTPMVerifier(pub crypto.PublicKey, expected Measurement, cfg GCPSE
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	cfg.SEV.Now = cfg.Now
 	chip, err := NewGCPSEVVerifier(pub, expected, cfg.SEV)
 	if err != nil {
 		return nil, err
@@ -203,6 +205,22 @@ func NewGCPSEVVTPMVerifier(pub crypto.PublicKey, expected Measurement, cfg GCPSE
 		projects[p] = true
 	}
 	return &GCPSEVVTPMVerifier{chip: chip, cfg: cfg, roots: roots, projects: projects}, nil
+}
+
+// Claimed implements Claimer: the launch measurement of the chip's report
+// the envelope carries, over this nonce, which the first half of its
+// REPORT_DATA binds; the chain, the vTPM's quote and the boot are not
+// checked.
+func (v *GCPSEVVTPMVerifier) Claimed(ev Evidence, nonce Nonce) (Measurement, error) {
+	var env gcpSEVVTPMEvidence
+	if err := json.Unmarshal(ev, &env); err != nil || env.Schema != GCPSEVVTPMEvidenceSchema {
+		return nil, shared_errors.Integrity(shared_errors.CodeSignatureInvalid, "gcp-sev-snp-vtpm: evidence is not a "+GCPSEVVTPMEvidenceSchema+" envelope", err)
+	}
+	report, err := parseSEVSNPReport(env.Report)
+	if err != nil {
+		return nil, shared_errors.Integrity(shared_errors.CodeSignatureInvalid, "gcp-sev-snp-vtpm: parse report", err)
+	}
+	return claimedSEV(report, nonce, "gcp-sev-snp-vtpm")
 }
 
 // Verify implements Verifier.
@@ -324,4 +342,5 @@ func gcpSEVVTPMCapability() (bool, string) {
 var (
 	_ Producer = (*GCPSEVVTPMProducer)(nil)
 	_ Verifier = (*GCPSEVVTPMVerifier)(nil)
+	_ Claimer  = (*GCPSEVVTPMVerifier)(nil)
 )

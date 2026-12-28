@@ -1,0 +1,14 @@
+{
+  "armed_at": "2026-11-28T18:24:58.223617309Z",
+  "arming": "2d5b1f8169378b4c721bf173b2a1a613120c4d072b22e9ef34cb230ee2f7755e",
+  "measurement_hex": "2279d213af547f03377a189d6e0c949eef1c2d1796eb276f2f75d3cbd97979a97d3884e01d9596b1c9303528c0de9f3b",
+  "sentinel": "sentinel-077e7c9262f6bc76",
+  "tee": "gcp-sev-snp",
+  "wires": [
+    {
+      "wire": "path",
+      "target": "/root/thief-canary",
+      "baseline": "c684ab33e375fef7809c04a46cba6eb055ac2765c517c3262551033bf46b40d9"
+    }
+  ]
+}

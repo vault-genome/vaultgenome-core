@@ -39,9 +39,9 @@ code.
    AMD's ASK+ARK chain for its product from KDS. `build.py`, the standard
    library only, writes the manifest, extracts the receipts' reports,
    fetches what is missing, and keeps `SHA256SUMS` over all of it. On
-   2026-10-29: 78 reports (40 files, 38 receipts; nine of the files are
+   2026-11-29: 79 reports (40 files, 39 receipts; nine of the files are
    EC2 reports signed by a VLEK, from the capture of ADR 0038, and name no
-   chip), 28 distinct chips, Milan and Genoa, report versions 3 and 5,
+   chip), 29 distinct chips, Milan and Genoa, report versions 3 and 5,
    firmware from SNP 0x17 to 0x1f. Two files of the demo kits of 2026-10-14/15 are not reports but
    the kernel's ioctl response with a 32-byte header and the signature cut;
    `build.py` keeps only what parses as a report (1184 bytes, VERSION 2–5,

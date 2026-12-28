@@ -1,0 +1,124 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The images build, and what is in them works: the lab of deploy/compose, by
+# the steps of its own page; then, in the lab's place, the images that a release
+# makes, of programs built here; and the demonstration's. So a newer base, which
+# Dependabot asks for (.github/dependabot.yml), is tried before it is merged.
+# Nothing is pushed anywhere.
+name: images
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "**/Dockerfile"
+      - ".dockerignore"
+      - "Makefile"
+      - "go.mod"
+      - "cmd/acp-keygen/**"
+      - "deploy/compose/**"
+      - "deploy/image/**"
+      - "workers/genome/**"
+      - ".github/workflows/images.yml"
+  pull_request:
+    paths:
+      - "**/Dockerfile"
+      - ".dockerignore"
+      - "Makefile"
+      - "go.mod"
+      - "cmd/acp-keygen/**"
+      - "deploy/compose/**"
+      - "deploy/image/**"
+      - "workers/genome/**"
+      - ".github/workflows/images.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: The worker's runtime on the host, which seals the lab's genome
+        run: |
+          python -m pip install --require-hashes --only-binary=:all: \
+            --index-url https://pypi.org/simple \
+            -r workers/genome/requirements-ci.lock
+          python -m pip install --require-hashes --only-binary=:all: --no-deps \
+            --index-url https://download.pytorch.org/whl/cpu \
+            -r workers/genome/requirements-torch-cpu.lock
+
+      - name: The lab, by the steps of its page (deploy/compose/README.md)
+        run: |
+          make bin/acpctl
+          make demo-certs
+          make demo-genome
+          make demo-up
+          make demo-submit | tee job.txt
+          grep -F 'gate EXACT at door' job.txt
+          make demo-test
+
+      - name: Its audit log verifies
+        run: |
+          docker compose -f deploy/compose/docker-compose.yml exec -T sagvd sagvd identity -config /etc/acp/config/sagvd.json | jq -r .audit_public_key_pem > audit.pem
+          make demo-down
+          ./bin/acpctl audit verify --audit deploy/compose/audit/returnpath-audit.db --audit-pubkey audit.pem --audit-kid sagvd-audit-demo
+
+      - name: The images that a release makes, of programs built here
+        run: |
+          mkdir -p dist/image-context/sagvd dist/image-context/acp-compute/genome
+          CGO_ENABLED=0 go build -trimpath -o dist/image-context/sagvd/sagvd ./cmd/sagvd
+          CGO_ENABLED=0 go build -trimpath -o dist/image-context/acp-compute/acp-compute ./cmd/acp-compute
+          cp -R workers/genome/requirements-ci.lock workers/genome/requirements-torch-cpu.lock workers/genome/vg_genome dist/image-context/acp-compute/genome/
+          docker build -t vg/sagvd -f deploy/image/sagvd/Dockerfile dist/image-context/sagvd
+          docker build -t vg/acp-compute -f deploy/image/acp-compute/Dockerfile dist/image-context/acp-compute
+          docker run --rm vg/sagvd version
+          docker run --rm vg/acp-compute version
+
+      - name: They take the lab's place, as its page has a release's do
+        run: |
+          cat > deploy/compose/docker-compose.release.yml <<'EOF'
+          services:
+            sagvd:
+              image: vg/sagvd
+              build: !reset null
+            acp-compute:
+              image: vg/acp-compute
+              build: !reset null
+          EOF
+          (cd deploy/compose && ACP_USER="$(id -u):$(id -g)" docker compose -f docker-compose.yml -f docker-compose.release.yml up -d)
+          curl -fsS --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:9091/readyz
+          test "$(docker inspect -f '{{.Config.Image}}' acp-sagvd acp-worker | xargs)" = "vg/sagvd vg/acp-compute"
+          make demo-submit | tee released.txt
+          grep -F 'gate EXACT at door' released.txt
+          make demo-test
+          make demo-down
+
+      - name: The demonstration
+        run: |
+          docker build -t vaultgenome .
+          docker run --rm vaultgenome
+          docker run --rm --entrypoint acpctl vaultgenome version
+
+      - name: What the daemons said
+        if: failure()
+        run: docker compose -f deploy/compose/docker-compose.yml logs --no-color

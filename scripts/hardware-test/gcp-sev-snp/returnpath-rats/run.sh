@@ -33,6 +33,9 @@ set -euo pipefail
 PROJECT="${1:?usage: run.sh <project> [zone]}"
 ZONE="${2:-us-central1-c}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# A console is kept with no account of whoever ran the kit in it
+# (redact-record.py; scripts/check-records.sh holds the tree to that).
+REDACT="$HERE/../../redact-record.py"
 ROOT="$(cd "$HERE/../../../.." && pwd)"
 BENCH_REPO="${BENCH_REPO:-$HOME/dev/attestation-bench}"
 VSRC="${VERAISON_SRC_PARENT:-$BENCH_REPO/third_party}"   # holds veraison-services/src and go-gen-ref/src
@@ -103,7 +106,7 @@ gcloud compute instances create "$ATT" --project "$PROJECT" --zone "$ZONE" \
   --scopes storage-ro --metadata "vg-bucket=$BUCKET,vg-verifier=$VER,vg-go=0" \
   --metadata-from-file "startup-script=$HERE/cvm-returnpath-rats.sh" >/dev/null
 VSERIAL="$RAW_DIR/verifier-serial-$STAMP.txt"; ASERIAL="$RAW_DIR/attester-serial-$STAMP.txt"
-serial() { gcloud compute instances get-serial-port-output "$1" --project "$PROJECT" --zone "$ZONE" > "$2" 2>/dev/null || true; }
+serial() { gcloud compute instances get-serial-port-output "$1" --project "$PROJECT" --zone "$ZONE" 2>/dev/null | python3 "$REDACT" --stream > "$2" || true; }
 # decode_block <serial file> <marker name> <out dir>: the folded base64 block the guests print, checked against its header
 decode_block() {
   python3 - "$1" "$2" "$3" <<'PY'
@@ -205,6 +208,11 @@ grep -q "===VERIFIER-END===" "$VSERIAL" && decode_block "$VSERIAL" VERIFIER "$GU
 tl verifier_done
 mv "$RUNNER" "$GUEST/runner"; rmdir "$EVID" 2>/dev/null || true
 { echo "run=$STAMP"; echo "tree=$(git -C "$ROOT" rev-parse HEAD)"; echo "project=$PROJECT zone=$ZONE"; echo "attester=$ATT verifier=$VER"; echo "runner_ip=$RUNNER_IP"; cat "$GUEST/runner/metadata.txt"; } > "$GUEST/runner/metadata.txt.new" && mv "$GUEST/runner/metadata.txt.new" "$GUEST/runner/metadata.txt"
-shasum -a 256 "$BUILD/amd-milan-cert_chain.pem" "$BUILD/veraison-src.tgz" "$GUEST/runner/corim.cbor" "$GUEST/runner/launch-report.bin" "$GUEST/runner/well-known.json" | sed "s|$BUILD/||; s|$GUEST/runner/||" > "$GUEST/runner/sha256sums.txt"
+# Nor the address: its own metadata and the Verifier's log have it. Before the sums.
+python3 "$REDACT" "$GUEST" 2> /dev/null
+# In the list: what is in the record. What was sent and is not ours is summed beside it.
+cp "$BUILD/amd-milan-cert_chain.pem" "$GUEST/runner/"
+shasum -a 256 "$BUILD/veraison-src.tgz" | sed "s|$BUILD/||" > "$GUEST/runner/inputs.sha256"
+shasum -a 256 "$GUEST/runner/amd-milan-cert_chain.pem" "$GUEST/runner/corim.cbor" "$GUEST/runner/launch-report.bin" "$GUEST/runner/well-known.json" | sed "s|$BUILD/||; s|$GUEST/runner/||" > "$GUEST/runner/sha256sums.txt"
 echo "evidence: $GUEST"
 grep -E "session opened|handshake_ms|job_status|gate_|rogue|policy refusal|verifier-down|trust_decisions|audit (verify|query)|elapsed" "$GUEST/steps.txt" | cut -c1-200

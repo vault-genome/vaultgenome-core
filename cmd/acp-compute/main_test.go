@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -18,6 +17,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/vault-genome/vaultgenome-core/test/porttest"
 )
 
 func TestRunDaemon_RefusesWhatItCannotStartFrom(t *testing.T) {
@@ -39,10 +40,7 @@ func TestRunDaemon_ServesHealthAndStopsOnSIGTERM(t *testing.T) {
 	m := newTLSMaterial(t, f.dir)
 	f.cfg.Vault.Address = hangUpTLSVault(t, m)
 	f.cfg.Vault.TLS = TLSConfig{Enabled: true, ClientCert: m.clientCert, ClientKey: m.clientKey, CABundle: m.caPEM, ServerName: "127.0.0.1"}
-	probe, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	healthAddr := probe.Addr().String()
-	require.NoError(t, probe.Close())
+	healthAddr := porttest.Addr(t)
 	f.cfg.Health.ListenAddress = healthAddr
 	f.cfg.Log = LogConfig{Level: "error", Format: "text"}
 	require.NoError(t, f.cfg.Validate())
@@ -120,5 +118,25 @@ func TestPrintUsage_NamesEveryCommand(t *testing.T) {
 	require.NoError(t, err)
 	for _, want := range []string{"acp-compute -config PATH", "acp-compute identity -config PATH", "acp-compute version", "acp-compute help"} {
 		require.Contains(t, string(out), want)
+	}
+	reference, err := os.ReadFile("../../docs/reference/cli.md")
+	require.NoError(t, err)
+	require.Contains(t, string(reference), string(out), "the reference is made of this text: make cli-reference")
+}
+
+// A command asked for its help prints it, and has not failed.
+func TestMain_HelpOfACommandIsNoFailure(t *testing.T) {
+	args, stderr := os.Args, os.Stderr
+	defer func() { os.Args, os.Stderr = args, stderr }()
+	for _, command := range []string{"identity", "seal-keys"} {
+		said, err := os.Create(filepath.Join(t.TempDir(), command))
+		require.NoError(t, err)
+		os.Args, os.Stderr = []string{"acp-compute", command, "-h"}, said
+		main()
+		require.NoError(t, said.Close())
+		text, err := os.ReadFile(said.Name())
+		require.NoError(t, err)
+		require.Contains(t, string(text), "  -config string", command)
+		require.NotContains(t, string(text), "help requested", command)
 	}
 }

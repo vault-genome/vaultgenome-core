@@ -27,7 +27,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
@@ -102,10 +101,14 @@ func openAzureVTPM(family, toolsDir, akHandle, pcrs string, timeout time.Duratio
 	return v, nil
 }
 
+// quoteDir is what the directory that a quote is written in is named after.
+const quoteDir = "vg-quote-*"
+
 // quote runs tpm2_quote for a challenge and returns the message and the
 // raw signature.
 func (v *azureVTPM) quote(challenge [32]byte) (msg, sig []byte, err error) {
-	dir, err := os.MkdirTemp("", "vg-quote-*")
+	defer func() { err = shared_errors.Unnumbered(err, quoteDir) }()
+	dir, err := os.MkdirTemp("", quoteDir)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -189,23 +192,18 @@ func VTPMBootOf(p Producer) (pcrs []string, digest []byte, ok bool) {
 // paravisor's and the firmware's, and only the vTPM measures the OS.
 type azureSNPChecker struct {
 	family     string
-	amdRootPEM []byte
-	kdsURL     string
-	cacheDir   string
+	chips      *chipCertificates
 	minTCB     uint64
 	policy     SEVSNPPolicy
 	pcrDigests [][]byte
-
-	mu        sync.Mutex
-	vcekCache map[string][]byte
 }
 
 // newAzureSNPChecker validates the AMD chain and fixes the defaults.
-func newAzureSNPChecker(family string, amdRootPEM []byte, kdsURL, cacheDir string, minTCB uint64, pcrDigests [][]byte, policy SEVSNPPolicy) (*azureSNPChecker, error) {
-	if len(amdRootPEM) == 0 {
+func newAzureSNPChecker(family string, chips *chipCertificates, minTCB uint64, pcrDigests [][]byte, policy SEVSNPPolicy) (*azureSNPChecker, error) {
+	if len(chips.chainPEM) == 0 {
 		return nil, shared_errors.Structural(shared_errors.CodeFieldValueInvalid, family+": AMDRootPEM (the product's ASK+ARK chain) required", nil)
 	}
-	if _, err := VerifyAMDCertChain(amdRootPEM); err != nil {
+	if _, err := VerifyAMDCertChains(chips.chainPEM); err != nil {
 		return nil, shared_errors.Structural(shared_errors.CodeFieldValueInvalid, family+": AMDRootPEM", err)
 	}
 	if len(pcrDigests) == 0 {
@@ -217,10 +215,7 @@ func newAzureSNPChecker(family string, amdRootPEM []byte, kdsURL, cacheDir strin
 			return nil, shared_errors.Structural(shared_errors.CodeFieldValueInvalid, fmt.Sprintf("%s: pcr_digests: %d bytes, want 32", family, len(d)), nil)
 		}
 	}
-	if kdsURL == "" {
-		kdsURL = "https://kdsintf.amd.com"
-	}
-	return &azureSNPChecker{family: family, amdRootPEM: amdRootPEM, kdsURL: kdsURL, cacheDir: cacheDir, minTCB: minTCB, policy: policy, pcrDigests: pcrDigests, vcekCache: map[string][]byte{}}, nil
+	return &azureSNPChecker{family: family, chips: chips, minTCB: minTCB, policy: policy, pcrDigests: pcrDigests}, nil
 }
 
 // check verifies the chip's report and the vTPM's quote for nonce and
@@ -237,15 +232,8 @@ func (c *azureSNPChecker) check(hclRaw, quoteMsg, quoteSig []byte, nonce Nonce) 
 	}
 	report := h.SNP
 	product := sevProductName(report)
-	vcek, err := c.fetchVCEK(product, report.ChipID, report.ReportedTCB)
-	if err != nil {
-		return nil, "", nil, nil, integrity(shared_errors.CodeSignatureInvalid, "fetch VCEK: "+err.Error(), err)
-	}
-	if err := verifyAMDChain(vcek, c.amdRootPEM); err != nil {
-		return nil, "", nil, nil, integrity(shared_errors.CodeSignatureInvalid, "AMD chain ("+product+"): "+err.Error(), err)
-	}
-	if err := verifySEVReportSignature(report, vcek); err != nil {
-		return nil, "", nil, nil, integrity(shared_errors.CodeSignatureInvalid, "report signature: "+err.Error(), err)
+	if err := c.chips.verify(report, fmt.Sprintf("%s-%x-%d", strings.ToLower(product), report.ChipID, report.ReportedTCB)); err != nil {
+		return nil, "", nil, nil, shared_errors.Integrity(shared_errors.CodeSignatureInvalid, c.family, err)
 	}
 	if report.SignatureAlgo != 1 || report.SigningKey != 0 {
 		return nil, "", nil, nil, integrity(shared_errors.CodeSignatureInvalid,
@@ -266,20 +254,9 @@ func (c *azureSNPChecker) check(hclRaw, quoteMsg, quoteSig []byte, nonce Nonce) 
 	}
 
 	// The vTPM: the attestation key the chip named signs the challenge.
-	ak, err := h.attestationKey()
+	quote, err := h.quoteOver(c.family, quoteMsg, quoteSig, nonce)
 	if err != nil {
-		return nil, "", nil, nil, integrity(shared_errors.CodeSignatureInvalid, err.Error(), err)
-	}
-	quote, err := parseTPMQuote(quoteMsg)
-	if err != nil {
-		return nil, "", nil, nil, integrity(shared_errors.CodeSignatureInvalid, "TPM quote: "+err.Error(), err)
-	}
-	if err := verifyTPMQuoteSignature(ak, quoteMsg, quoteSig); err != nil {
-		return nil, "", nil, nil, integrity(shared_errors.CodeSignatureInvalid, "TPM quote: "+err.Error(), err)
-	}
-	challenge := tpmQuoteExtraDataFor(nonce)
-	if !bytes.Equal(quote.ExtraData, challenge[:]) {
-		return nil, "", nil, nil, integrity(shared_errors.CodeSignatureInvalid, "TPM quote does not bind challenger nonce (replay?)", nil)
+		return nil, "", nil, nil, err
 	}
 	pinned := false
 	for _, d := range c.pcrDigests {
@@ -294,38 +271,36 @@ func (c *azureSNPChecker) check(hclRaw, quoteMsg, quoteSig []byte, nonce Nonce) 
 	return h, product, quote, snpDetail, nil
 }
 
-// fetchVCEK is the GCP verifier's cache, per product.
-func (c *azureSNPChecker) fetchVCEK(product string, chipID [64]byte, tcb uint64) ([]byte, error) {
-	key := fmt.Sprintf("%s-%x-%d", strings.ToLower(product), chipID, tcb)
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if cached, ok := c.vcekCache[key]; ok {
-		return cached, nil
+// quoteOver holds the vTPM's quote to the chip's report and to nonce, and
+// returns it: signed by the attestation key the HCL report names — the key
+// the chip's REPORT_DATA vouches for (parseHCLReport) —, over the
+// challenge for nonce in its extraData. Nothing here asks the chip's maker
+// or turns on the moment of the check. family prefixes every refusal.
+func (h *hclReport) quoteOver(family string, quoteMsg, quoteSig []byte, nonce Nonce) (*tpmQuote, error) {
+	integrity := func(msg string, err error) error {
+		return shared_errors.Integrity(shared_errors.CodeSignatureInvalid, family+": "+msg, err)
 	}
-	var file string
-	if c.cacheDir != "" {
-		file = filepath.Join(c.cacheDir, key+".der")
-		if cached, err := os.ReadFile(file); err == nil && len(cached) > 0 {
-			c.vcekCache[key] = cached
-			return cached, nil
-		}
-	}
-	cert, err := amdKDSGetVCEKFor(c.kdsURL, product, chipID, tcb)
+	ak, err := h.attestationKey()
 	if err != nil {
-		return nil, err
+		return nil, integrity("the attestation key", err)
 	}
-	c.vcekCache[key] = cert
-	if file != "" {
-		_ = writeFileAtomic(file, cert)
+	quote, err := parseTPMQuote(quoteMsg)
+	if err != nil {
+		return nil, integrity("TPM quote", err)
 	}
-	return cert, nil
+	if err := verifyTPMQuoteSignature(ak, quoteMsg, quoteSig); err != nil {
+		return nil, integrity("TPM quote", err)
+	}
+	challenge := tpmQuoteExtraDataFor(nonce)
+	if !bytes.Equal(quote.ExtraData, challenge[:]) {
+		return nil, integrity("TPM quote does not bind challenger nonce (replay?)", nil)
+	}
+	return quote, nil
 }
 
-// amdKDSGetVCEKFor fetches a VCEK from AMD KDS for a product; a var so
-// tests run without network.
-var amdKDSGetVCEKFor = func(baseURL, product string, chipID [64]byte, reportedTCB uint64) ([]byte, error) {
-	return realAMDKDSGetVCEKFor(baseURL, product, chipID, reportedTCB)
-}
+// amdKDSGetVCEKFor fetches from AMD KDS the VCEK of the chip and the TCB a
+// report names; a var so tests run without network.
+var amdKDSGetVCEKFor = realAMDKDSGetVCEKFor
 
 // azureAcceptMeasurement holds the report's MEASUREMENT against the
 // acceptable set.

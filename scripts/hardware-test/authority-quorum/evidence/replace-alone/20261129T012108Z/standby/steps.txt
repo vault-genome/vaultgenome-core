@@ -1,0 +1,21 @@
+== 01:24:41 inputs (mode: replace-alone)
+== 01:24:52 python runtime (CPU) and base model: the gate and the answer run the model here
+== 01:26:23 configfs-tsm (the chip's reports)
+== 01:26:23 this chip, held to the verifier of the release before anything is asked of it
+admitted: the verifier of the release took this chip's report, as gcp-sev-snp — application/vnd.veraison.tsm-report+json, measurement 220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a, handshake 234 ms
+== 01:26:25 wait for the operator: its key, and this destination's TLS material and token
+== 01:26:31 acp-bootstrap on this chip: the destination, under the operator's policy in place of one authority's key
+acp-bootstrap seal-keys exit=0 sealed=http.tls.server_key,http.bearer_token_file
+standby measurement=220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a endpoint=https://10.128.15.213:8443
+== 01:26:32 wait for the operator's policy, and start the destination under it
+the policy names a reserve: the destination follows the set in force by its lineage, the machines' chips held by verifiers.json
+== 01:28:23 replicate: the primary's whole outbox comes into this machine's bundle directory
+== 01:28:23 FROM HERE THIS SCRIPT STARTS NOTHING ON THIS MACHINE: it looks
+== 01:28:23 wait for a restore — or to be told that the run is over
+with one custodian's share released at 01:44:35Z: assembling=genome-8912be707303-g2-20fe82779fa9 keys=[('genome-8912be707303-g2-20fe82779fa9', 'collecting', [2])]; entries under the restore directory: 0
+with one custodian's decision run out at 01:49:31Z: assembling=genome-8912be707303-g2-20fe82779fa9 keys=[('genome-8912be707303-g2-20fe82779fa9', 'collecting', 0)]; entries under the restore directory: 0; a receipt for that key: HTTP 404
+restore: state=none
+== 01:51:57 what this machine holds, and what it says of the keys it takes in shares
+custody: threshold=2 assembling=genome-8912be707303-g2-20fe82779fa9 keys=[('genome-8912be707303-g2-20fe82779fa9', 'collecting', 1)]
+== 01:51:57 nothing was restored: what is left under the restore directory
+entries under the restore directory: 0

@@ -93,7 +93,7 @@ scp_in "$BUILD/sagvd" "$BUILD/acp-compute" "$BUILD/acpctl" "$BUILD/keygen" "$BUI
 ssh_vm 'cd in && sha256sum sagvd acp-compute acpctl keygen genome-worker.tgz'
 
 echo "run the guest script as root (about ten minutes: the pinned CPU torch, the fine-tune, the Return Path)"
-ssh_vm "sudo bash in/cvm-returnpath-azure.sh /home/$ADMIN" 2>&1 | tee "$BUILD/guest.log" | grep -E '^== |^E2E DONE|failed|FAIL' || true
+ssh_vm "sudo env VG_AZURE_WITHOUT=$(cat "$ROOT/deploy/azure/accept-without.txt") bash in/cvm-returnpath-azure.sh /home/$ADMIN" 2>&1 | tee "$BUILD/guest.log" | grep -E '^== |^E2E DONE|failed|FAIL' || true
 
 echo "collect"
 GSTAMP="$(ssh_vm 'cat results.stamp' | tr -d '[:space:]')"

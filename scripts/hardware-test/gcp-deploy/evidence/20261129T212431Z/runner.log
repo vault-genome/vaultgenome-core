@@ -1,0 +1,7 @@
+21:24:31 == 1. deploy.sh, as a person runs it (release v0.15.0, tdx, project rats-probe)
+21:29:12 deploy.sh took 281 s
+21:29:12 deployed v0.15.0 on vg-button-20261129t212431z (us-central1-c); 16 audit events after the first job
+21:29:12 == 2. a reset: the same chip, a fresh boot — the services come back on their own
+21:30:14 back after the reset in 62 s: 2 of 2 services active, the session opened on this boot
+21:30:14 == 3. a second gate job over ssh, and the chain verified across the reboot
+21:30:43 second job: status=succeeded gate=EXACT rung=0 fixtures=6 n_exact=6 max_abs_err=0 signer=sagvd-authority-demo; the chain verifies, 32 events (was 16)

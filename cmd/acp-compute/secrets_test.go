@@ -128,39 +128,3 @@ func TestReadSecret_BareAndSealed(t *testing.T) {
 		})
 	}
 }
-
-// replaceFile puts the new bytes in place of the old in one rename, mode
-// 0600, and leaves no temporary file beside the key; a path whose
-// directory is missing, or that is a directory itself, is refused and
-// nothing is written over.
-func TestReplaceFile(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "key")
-	require.NoError(t, os.WriteFile(path, []byte("old"), 0o644))
-	require.NoError(t, replaceFile(path, []byte("new")))
-	got, err := os.ReadFile(path)
-	require.NoError(t, err)
-	require.Equal(t, []byte("new"), got)
-	info, err := os.Stat(path)
-	require.NoError(t, err)
-	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
-	entries, err := os.ReadDir(dir)
-	require.NoError(t, err)
-	require.Len(t, entries, 1, "no temporary file is left beside the key")
-
-	fresh := filepath.Join(dir, "fresh")
-	require.NoError(t, replaceFile(fresh, []byte("x")))
-	info, err = os.Stat(fresh)
-	require.NoError(t, err)
-	require.Equal(t, os.FileMode(0o600), info.Mode().Perm())
-
-	require.Error(t, replaceFile(filepath.Join(dir, "no-such-dir", "key"), []byte("x")))
-
-	sub := filepath.Join(dir, "sub")
-	require.NoError(t, os.Mkdir(sub, 0o700))
-	require.Error(t, replaceFile(sub, []byte("x")))
-	info, err = os.Stat(sub)
-	require.NoError(t, err)
-	require.True(t, info.IsDir(), "the directory is still a directory")
-}

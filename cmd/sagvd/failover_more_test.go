@@ -20,6 +20,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // The rest of what failover refuses before it arms: a config it cannot
@@ -128,7 +129,7 @@ func TestFailoverCmd_DeclinesWhenTheOutboxHoldsNoGenome(t *testing.T) {
 	require.NotNil(t, out.Decision)
 	require.Equal(t, failover.DecisionDeclined, out.Decision.Decision)
 	require.Contains(t, out.Decision.Reason, "holds no genome")
-	require.Equal(t, 1, out.AuditChainLength, "the declined decision is the one record")
+	require.Equal(t, 2, out.AuditChainLength, "the start under the policy and the declined decision are the records")
 	require.Len(t, out.AuditTip, 64)
 	require.Equal(t, uint64(1), out.StopSerial)
 	written, err := os.ReadFile(reportPath)
@@ -138,8 +139,9 @@ func TestFailoverCmd_DeclinesWhenTheOutboxHoldsNoGenome(t *testing.T) {
 	xcc, err := LoadCrossCloudMaterials(f.cfg, shared_time.NewSystemClock())
 	require.NoError(t, err)
 	defer func() { _ = xcc.Close() }()
-	require.Len(t, xcc.AuditChain.Events(), 1)
-	require.Equal(t, "FAILOVER_DECIDED", string(xcc.AuditChain.Events()[0].Kind))
+	require.Len(t, audittest.Events(t, xcc.AuditChain), 2)
+	require.Equal(t, "POLICY_IN_FORCE", string(audittest.Events(t, xcc.AuditChain)[0].Kind), "the start under the policy")
+	require.Equal(t, "FAILOVER_DECIDED", string(audittest.Events(t, xcc.AuditChain)[1].Kind))
 
 	// A decision taken but a report that cannot be written is a failure
 	// the exit code reports, after the decision went on the record.
@@ -172,6 +174,7 @@ func TestPrimaryVerifier_Refusals(t *testing.T) {
 	f.cfg.CrossCloud.VerifierRegistryPath = filepath.Join(f.dir, "absent.json")
 	_, err = primaryVerifier(f.cfg, pin(string(tee.ProviderSimulated), meas))
 	require.ErrorContains(t, err, "verifier_registry_path")
-	_, err = preflightFailover(f.cfg, shared_time.NewSystemClock(), pin(string(tee.ProviderSimulated), meas))
+	clock := shared_time.NewSystemClock()
+	_, err = preflightFailover(f.cfg, clock, holdingMaterials(t, f.cfg, clock), pin(string(tee.ProviderSimulated), meas))
 	require.ErrorContains(t, err, "verifier_registry_path")
 }

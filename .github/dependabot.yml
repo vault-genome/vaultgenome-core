@@ -15,7 +15,6 @@ updates:
       go-modules:
         patterns: ["*"]
     open-pull-requests-limit: 3
-    labels: [dependencies, go]
     commit-message:
       prefix: "deps(go)"
   - package-ecosystem: github-actions
@@ -29,13 +28,39 @@ updates:
       actions:
         patterns: ["*"]
     open-pull-requests-limit: 3
-    labels: [dependencies, ci]
     commit-message:
       prefix: "deps(actions)"
+  # The images that ours are made from, each by the digest its tag names now.
+  # The versions are not the bot's to raise: Go's moves with go.mod and the
+  # workflows (docs/doctrine/ci-security-policy.md §2), and the worker's
+  # Python stays 3.12, on which the measurements below were made.
+  - package-ecosystem: docker
+    directories:
+      - /
+      - /deploy/compose/acp-compute
+      - /deploy/compose/sagvd
+      - /deploy/image/acp-compute
+      - /deploy/image/sagvd
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: UTC
+    ignore:
+      - dependency-name: golang
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    groups:
+      base-images:
+        patterns: ["*"]
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "deps(images)"
   # The worker's Python runtime (workers/genome/requirements.txt) is not a
   # dependency set a bot may move: torch, transformers, tokenizers,
   # safetensors and numpy are the pinned runtime the determinism
   # measurements were made on (VERIFIABLE-CLAIMS C16, C19, C26). A change
   # there is a re-measurement on hardware, made by hand and recorded.
-  # Dependabot still raises security alerts for them; it opens no pull
-  # request.
+  # What is known to be vulnerable in it the gate looks for
+  # (osv-scanner, docs/doctrine/ci-security-policy.md §5).

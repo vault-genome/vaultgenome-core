@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
@@ -64,15 +65,27 @@ func TestSealKeys_RefusesBeforeSealing(t *testing.T) {
 	authBefore, err := os.ReadFile(f.cfg.Keys.AuthoritySigning.SeedPath)
 	require.NoError(t, err)
 
-	for name, tc := range map[string]struct {
+	type refusal struct {
 		args []string
 		want string
-	}{
+	}
+	cases := map[string]refusal{
 		"undefined flag":    {[]string{"-nope"}, "flag provided but not defined"},
 		"missing config":    {[]string{"-config", filepath.Join(f.dir, "absent.json")}, "absent.json"},
 		"invalid config":    {[]string{"-config", writeCfg("invalid.json", invalid)}, "seal-keys: config validation"},
 		"materials missing": {[]string{"-config", writeCfg("nopeer.json", noPeer)}, "tee.peer.measurement_path"},
-	} {
+	}
+	if os.Geteuid() != 0 {
+		// Root writes anywhere; everyone else is refused by the directory.
+		ro, readOnly := filepath.Join(f.dir, "ro"), f.cfg
+		readOnly.Keys.AuthoritySigning.SeedPath = filepath.Join(ro, "authority_seed")
+		require.NoError(t, os.Mkdir(ro, 0o700))
+		require.NoError(t, os.WriteFile(readOnly.Keys.AuthoritySigning.SeedPath, authBefore, 0o600))
+		require.NoError(t, os.Chmod(ro, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(ro, 0o700) })
+		cases["a directory that takes no file"] = refusal{[]string{"-config", writeCfg("readonly.json", readOnly)}, "seal-keys: write keys.authority_signing.seed_path"}
+	}
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			require.ErrorContains(t, runSealKeysCmd(tc.args, io.Discard, io.Discard), tc.want)
 		})
@@ -92,6 +105,4 @@ func TestSealKeys_RefusesBeforeSealing(t *testing.T) {
 	short, err := os.ReadFile(shortAudit.Keys.AuditSigning.SeedPath)
 	require.NoError(t, err)
 	require.Equal(t, bytes.Repeat([]byte{1}, 31), short)
-
-	require.ErrorContains(t, replaceFile(filepath.Join(f.dir, "missing-dir", "x"), []byte("sealed")), "no such file")
 }

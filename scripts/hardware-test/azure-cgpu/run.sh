@@ -185,7 +185,7 @@ echo "capture evidence: $EVIDENCE"
 echo "the Return Path on the guest: sagvd and acp-compute as azure-cgpu, the escrow key sealed to the vTPM, the handshake under gpu_policy.evaluation both"
 wait_ssh 5 || { echo "the guest did not answer SSH before the Return Path"; exit 1; }
 scp_to "$BUILD/sagvd" "$BUILD/acp-compute" "$BUILD/keygen" "$HERE/returnpath-cgpu.sh" "$HERE/gpu-token.py"
-ssh_vm "sudo env VG_STAMP=$STAMP VG_CAPTURE_STAMP=$STAMP VG_FIPS=${VG_FIPS:-0} VG_PROFILE=$PROFILE VG_SIGSUITE=$SIGSUITE bash returnpath-cgpu.sh 2>&1 | tail -40"
+ssh_vm "sudo env VG_STAMP=$STAMP VG_CAPTURE_STAMP=$STAMP VG_FIPS=${VG_FIPS:-0} VG_PROFILE=$PROFILE VG_SIGSUITE=$SIGSUITE VG_AZURE_WITHOUT=$(cat "$ROOT/deploy/azure/accept-without.txt") bash returnpath-cgpu.sh 2>&1 | tail -40"
 wait_ssh 5 || { echo "the guest did not answer SSH after the Return Path"; exit 1; }
 mkdir -p "$EVIDENCE-returnpath"
 scp -i "$SSH_KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -q "$ADMIN@$IP:out/$STAMP-returnpath.tgz" "$BUILD/"

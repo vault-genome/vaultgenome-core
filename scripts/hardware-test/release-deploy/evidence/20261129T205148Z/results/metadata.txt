@@ -1,0 +1,4 @@
+instance=vg-release-20261129t205148z
+zone=us-central1-c
+machine=n2d-standard-4
+captured=20261129T205506Z

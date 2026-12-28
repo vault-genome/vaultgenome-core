@@ -22,6 +22,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -93,7 +94,7 @@ func TestAzureCGPUVerifierRefusesMoreDefects(t *testing.T) {
 
 	fetch, chain := amdKDSGetVCEKFor, verifyAMDChain
 	t.Cleanup(func() { amdKDSGetVCEKFor, verifyAMDChain = fetch, chain })
-	amdKDSGetVCEKFor = func(string, string, [64]byte, uint64) ([]byte, error) { return nil, errors.New("kds unreachable") }
+	amdKDSGetVCEKFor = func(string, *sevSNPReport) ([]byte, error) { return nil, errors.New("kds unreachable") }
 	fresh := azureCGPUVerifier(t, f, nil)
 	_, err = fresh.Verify(good, nonce)
 	requireIntegrityErr(t, err, "fetch VCEK")
@@ -107,8 +108,8 @@ func TestAzureCGPUVerifierRefusesMoreDefects(t *testing.T) {
 	require.NoError(t, err)
 	dir := t.TempDir()
 	key := fmt.Sprintf("%s-%x-%d", "genoa", parsed.SNP.ChipID, parsed.SNP.ReportedTCB)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, key+".der"), []byte("vcek-from-disk"), 0o600))
-	amdKDSGetVCEKFor = func(string, string, [64]byte, uint64) ([]byte, error) { return nil, errors.New("must not be asked") }
+	require.NoError(t, os.WriteFile(filepath.Join(dir, key+".der"), vcekOf(t, parsed.SNP), 0o600))
+	amdKDSGetVCEKFor = func(string, *sevSNPReport) ([]byte, error) { return nil, errors.New("must not be asked") }
 	onDisk := azureCGPUVerifier(t, f, func(c *AzureCGPUVerifierConfig) { c.VCEKCacheDir = dir })
 	_, err = onDisk.Verify(good, nonce)
 	require.NoError(t, err, "a VCEK on disk is served without asking AMD")
@@ -130,6 +131,10 @@ func TestAzureCGPUVerifierRefusesMoreDefects(t *testing.T) {
 	_, err = NewAzureCGPUVerifier(nil, f.measurement, AzureCGPUVerifierConfig{AMDRootPEM: f.chain, AcceptablePCRDigests: azureFixtureBoot(), GPUEvaluation: GPUEvaluationOwn, NVIDIADeviceRootPEM: []byte("junk")})
 	requireStructuralErr(t, err, "NVIDIA device root")
 	_, err = NewAzureCGPUVerifier(nil, f.measurement, AzureCGPUVerifierConfig{AMDRootPEM: f.chain, AcceptablePCRDigests: azureFixtureBoot(), GPUEvaluation: GPUEvaluationOwn, NVIDIARIMRootPEM: []byte("junk")})
+	requireStructuralErr(t, err, "NVIDIA RIM root")
+	// A root of the operator's whose file is empty is none: NVIDIA's does not
+	// stand in for it.
+	_, err = NewAzureCGPUVerifier(nil, f.measurement, AzureCGPUVerifierConfig{AMDRootPEM: f.chain, AcceptablePCRDigests: azureFixtureBoot(), GPUEvaluation: GPUEvaluationOwn, NVIDIARIMRootPEM: []byte{}})
 	requireStructuralErr(t, err, "NVIDIA RIM root")
 	_, err = NewAzureCGPUVerifier(nil, f.measurement, AzureCGPUVerifierConfig{AMDRootPEM: f.chain, AcceptablePCRDigests: azureFixtureBoot(), GPUEvaluation: GPUEvaluationBoth, GPURevocation: "weird"})
 	requireStructuralErr(t, err, "GPURevocation")
@@ -272,13 +277,7 @@ func TestIntelPCSDocumentsDecodeOnlyWhatTheVerifierReads(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second)
 	dates := `"issueDate":"` + now.Add(-time.Hour).Format(time.RFC3339) + `","nextUpdate":"` + now.Add(30*24*time.Hour).Format(time.RFC3339) + `"`
 	sign := func(key, inner string, signer *ecdsa.PrivateKey, chain []byte) pcsDocument {
-		h := sha256.Sum256([]byte(inner))
-		r, s, err := ecdsa.Sign(rand.Reader, signer, h[:])
-		require.NoError(t, err)
-		sig := make([]byte, 64)
-		r.FillBytes(sig[:32])
-		s.FillBytes(sig[32:])
-		return pcsDocument{Body: []byte(`{"` + key + `":` + inner + `,"signature":"` + hex.EncodeToString(sig) + `"}`), IssuerChain: chain}
+		return signedPCS(t, key, inner, signer, chain)
 	}
 	inner := `{"id":"TDX","version":3,"fmspc":"00806F050000","pceId":"0000","tcbLevels":[{"tcb":{"pcesvn":1},"tcbStatus":"UpToDate"}],` + dates + `}`
 	got, err := verifyPCSSignature(sign("tcbInfo", inner, signKey, chainPEM), "tcbInfo", rootPEM, now)
@@ -311,7 +310,7 @@ func TestIntelPCSDocumentsDecodeOnlyWhatTheVerifierReads(t *testing.T) {
 	var served pcsDocument
 	tdxPCSGet = func(string) (pcsDocument, error) { return served, nil }
 	client := func() pcsClient {
-		return pcsClient{cache: pcsCache{dir: t.TempDir()}, rootOverride: rootPEM, now: func() time.Time { return now }}
+		return pcsClient{cache: &pcsCache{dir: t.TempDir()}, rootOverride: rootPEM, now: func() time.Time { return now }}
 	}
 	fmspc := [6]byte{0x00, 0x80, 0x6f, 0x05, 0, 0}
 	served = sign("tcbInfo", `{"id":"TDX","version":3,"fmspc":"00806F050000","tcbLevels":[{"tcbStatus":"UpToDate"}],"issueDate":"2026-01-01T00:00:00Z","nextUpdate":"2026-02-01T00:00:00Z"}`, signKey, chainPEM)
@@ -346,6 +345,76 @@ func TestIntelPCSDocumentsDecodeOnlyWhatTheVerifierReads(t *testing.T) {
 	qe, err := client().qeIdentity()
 	require.NoError(t, err)
 	require.Equal(t, "TD_QE", qe.ID)
+
+	// A verifier that runs goes on with what Intel gave it, from memory. Once that
+	// is past its time, a newer one that was carried into the directory is taken,
+	// with Intel not answering. Until then the one in the directory is named with
+	// what is wrong with it.
+	lasts := func(minutes int) pcsDocument {
+		return sign("tcbInfo", strings.Replace(inner, now.Add(30*24*time.Hour).Format(time.RFC3339), now.Add(time.Duration(minutes)*time.Minute).Format(time.RFC3339), 1), signKey, chainPEM)
+	}
+	at, dir := now, filepath.Join(t.TempDir(), "pcs")
+	running := pcsClient{cache: &pcsCache{dir: dir}, rootOverride: rootPEM, now: func() time.Time { return at }}
+	file, chain := filepath.Join(dir, "tdx-tcb-00806f050000.json"), filepath.Join(dir, "tdx-tcb-00806f050000.issuer-chain.pem")
+	served = lasts(10)
+	_, err = running.tcbInfo(fmspc)
+	require.NoError(t, err)
+	// What Intel publishes anybody here may read, and its owner alone may
+	// write, under the umask of whoever runs this.
+	like := filepath.Join(t.TempDir(), "like")
+	require.NoError(t, errors.Join(os.WriteFile(like, nil, 0o644), os.Mkdir(like+".d", 0o755)))
+	for path, as := range map[string]string{file: like, chain: like, dir: like + ".d"} {
+		require.Equal(t, modeOf(t, as), modeOf(t, path), path)
+	}
+	silent := fmt.Errorf("Intel does not answer: %w", ErrUnreachable)
+	tdxPCSGet = func(string) (pcsDocument, error) { return pcsDocument{}, silent }
+	at = now.Add(9 * time.Minute)
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	_, err = running.tcbInfo(fmspc)
+	require.NoError(t, err, "in memory")
+
+	at = now.Add(20 * time.Minute)
+	carried := lasts(40)
+	for wrong, does := range map[string]func() error{
+		"PCS document does not begin with \"{\\\"tcbInfo\\\":\"": func() error { return nil },
+		"PCS tdx-tcb-00806f050000 is not current (issueDate/nextUpdate)": func() error {
+			return os.WriteFile(file, lasts(19).Body, 0o600)
+		},
+		"its issuer chain: open " + chain + ": no such file or directory": func() error {
+			return errors.Join(os.WriteFile(file, carried.Body, 0o600), os.Remove(chain))
+		},
+		"read " + file + ": is a directory": func() error { return errors.Join(os.Remove(file), os.Mkdir(file, 0o700)) },
+	} {
+		require.NoError(t, os.RemoveAll(file))
+		require.NoError(t, os.WriteFile(file, nil, 0o600))
+		require.NoError(t, os.WriteFile(chain, chainPEM, 0o600))
+		require.NoError(t, does())
+		_, err = running.tcbInfo(fmspc)
+		require.ErrorIs(t, err, ErrUnreachable)
+		require.EqualError(t, err, silent.Error()+"; and the one in "+file+" is not taken: "+wrong)
+	}
+	require.NoError(t, os.RemoveAll(file))
+	_, err = running.tcbInfo(fmspc)
+	require.Equal(t, silent, err, "of one that is not there nothing is said")
+	require.NoError(t, os.WriteFile(file, carried.Body, 0o600))
+	require.NoError(t, os.WriteFile(chain, chainPEM, 0o600))
+	info, err = running.tcbInfo(fmspc)
+	require.NoError(t, err)
+	require.Equal(t, "00806F050000", info.FMSPC)
+
+	// A verifier with no directory looks into none, also where it is started in
+	// one that holds what it asks for.
+	t.Chdir(dir)
+	_, err = (pcsClient{cache: &pcsCache{}, rootOverride: rootPEM, now: running.now}).tcbInfo(fmspc)
+	require.Equal(t, silent, err)
+}
+
+// modeOf is what a file is and who may do what with it.
+func modeOf(t *testing.T, path string) os.FileMode {
+	t.Helper()
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	return info.Mode()
 }
 
 func TestVTPMSealerRefusesOddToolOutput(t *testing.T) {

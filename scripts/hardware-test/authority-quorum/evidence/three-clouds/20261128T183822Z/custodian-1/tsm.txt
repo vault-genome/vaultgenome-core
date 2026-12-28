@@ -1,0 +1,14 @@
+total 0
+drwxr-xr-x 2 root root 0 Nov 28 18:41 .
+drwxr-xr-x 3 root root 0 Nov 28 18:41 ..
+crw------- 1 root root 10, 260 Nov 28 18:41 /dev/sev-guest
+[    3.546733] Memory Encryption Features active: AMD SEV SEV-ES SEV-SNP
+[    3.547650] SEV: Status: SEV SEV-ES SEV-SNP 
+[    3.761664] SEV: APIC: wakeup_secondary_cpu() replaced with wakeup_cpu_via_vmgexit()
+[    4.873452] SEV: Using SNP CPUID table, 57 entries present.
+[    4.878651] SEV: SNP running at VMPL0.
+[    5.355744] SEV: SNP guest platform devices initialized.
+[    5.627131] sev-guest sev-guest: Initialized SEV guest driver (using VMPCK0 communication key)
+crw-rw---- 1 tss tss 252, 65536 Nov 28 18:42 /dev/tpmrm0
+issuer=C = US, ST = California, L = Mountain View, O = Google LLC, OU = Google Cloud, CN = EK/AK CA Intermediate
+subject=L = europe-west4-a, O = Google Compute Engine, OU = rats-probe, CN = 4503212138468646610

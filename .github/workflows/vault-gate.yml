@@ -4,14 +4,23 @@
 # requirement in docs/doctrine/ci-security-policy.md. A PR that does not pass all
 # sub-checks cannot merge to main.
 #
-# Twenty checks: eighteen numbered sub-checks and two lettered ones.
-#   01 fmt          07 coverage           13 sbom
-#   02 vet          08 lint               14 license-headers
-#   03 build        09 terminology        14a dco
+# The sub-checks run in parallel jobs: `checks` (all but 04 to 07 and 19) on
+# one runner, the tests on a runner for each way they run — unit, the race
+# detector, fips140=only, integration and coverage —, for each of those runs
+# the whole suite and one after another they would not fit one runner's
+# time, and the console's applications on a runner of each system. The
+# `vault-gate` job, the check main requires, joins them: it is
+# green only when every job is, and it runs, and fails, when one is not.
+#
+# Twenty-two checks: nineteen numbered sub-checks and three lettered ones.
+#   01 fmt          07 coverage           14 license-headers
+#   02 vet          08 lint               14a dco
+#   03 build        09 terminology        14b deploy-templates
 #   04 unit         10 govulncheck        15 doctrine-tests
 #   05 race         11 osv-scanner        16 dep-allowlist (§3.1)
 #   05b fips140     12 gitleaks           17 dep-depth     (§3.2)
-#   06 integration                        18 verify-reproducible
+#   06 integration  13 sbom               18 verify-reproducible
+#                                         19 applications  (ADR 0046)
 #
 # Checks 16 and 17 enforce docs/doctrine/ci-security-policy.md §3 (dependency policy)
 # against go.mod and the transitive graph returned by `go mod graph`.
@@ -27,15 +36,14 @@ on:
 
 permissions:
   contents: read
-  id-token: write       # for cosign keyless signing in the release workflow
-  pull-requests: read
 
 concurrency:
   group: vault-gate-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  vault-gate:
+  # 01 to 03, and 08 to 18: what reads the tree and builds it.
+  checks:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -49,9 +57,9 @@ jobs:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '1.27.4'
+          go-version: '1.27.5'
           cache: true
           cache-dependency-path: go.sum
 
@@ -63,39 +71,15 @@ jobs:
       - name: vet
         run: make vet
 
-      # 03 build — the default build and the FIPS build (ADR 0030): a
-      # binary that does not build on the certified module fails here.
+      # 03 build — the default build, the FIPS build (ADR 0030), and the
+      # tools the release ships for every platform it ships them on
+      # (build-cross: acpctl, acp-keygen and vgconsole for Linux, macOS
+      # and Windows): a binary that does not build on the certified
+      # module, or a tool that does not build for a platform the release
+      # names, fails here and not at the release (finding N8: a change
+      # that did not build acpctl for Windows passed the gate).
       - name: build
-        run: make build build-fips
-
-      # 04 unit
-      # The vsock tests (ADR 0036) run over the kernel's loopback transport;
-      # without the module they skip, so it is loaded where the runner has it.
-      - name: vsock loopback for the vsock tests
-        run: sudo modprobe vsock_loopback && lsmod | grep -E '^vsock_loopback' || echo "vsock_loopback not available on this runner; the vsock loopback tests skip"
-
-      - name: unit tests
-        run: make test
-
-      # 05 race
-      - name: race detector
-        run: make test-race
-
-      # 05b the FIPS 140-3 assessment (ADR 0030): the certified module,
-      # enforcement on — a non-approved algorithm fails instead of running
-      - name: fips140=only assessment
-        run: make test-fips140-only
-
-      # 06 integration
-      - name: integration tests
-        # Builds the real sagvd / acp-compute / keygen binaries and runs
-        # them as processes over loopback: mTLS Return Path, bearer-token
-        # REST API, TEE pinning, fail-closed config, graceful SIGTERM.
-        run: make test-integration
-
-      # 07 coverage (+ threshold enforcement inside script)
-      - name: coverage + thresholds
-        run: make coverage-thresholds
+        run: make build build-fips build-cross
 
       # 08 lint
       - name: golangci-lint
@@ -105,7 +89,7 @@ jobs:
         # "export data version 5 is greater than maximum supported
         # version 4" — spurious typecheck errors on every package. v2.14.0
         # is built with go1.27.0. Config: .golangci.yml (pinned).
-        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
           version: v2.14.0
           args: --timeout=5m
@@ -122,29 +106,53 @@ jobs:
 
       # 11 osv-scanner
       - name: osv-scanner
-        uses: google/osv-scanner-action/osv-scanner-action@b1d267aea5211fa648d9d442fa64b90dbdcbdd36 # v2.7.0
+        uses: google/osv-scanner-action/osv-scanner-action@b063649de1d90608953d3544d68935524358a428 # v2.8.1
         with:
-          # Scan by lockfile: the product module (the single root Go
-          # module) and the one helper module with its own go.mod and
-          # go.sum — the AWS Nitro kit's vsock-attest — so that an advisory
-          # against the kit's dependencies cannot sit in the tree unseen
-          # (Scorecard reads every module; the gate reads the same ones).
-          # Not a recursive scan (`-r .`): that would also resolve
-          # workers/genome/requirements.txt transitively against the index
-          # of the day rather than the hash-pinned locks CI installs.
+          # Every list of packages in the tree by its name, so that an
+          # advisory against none of them sits here unseen: the product's
+          # module and the two helper modules beside it, the worker's
+          # runtime, the tools the Python distribution is built with, and
+          # what three kits install on their machines. A list that is not
+          # named here fails test/doctrine/package_lists_test.go. A lock is
+          # read as the requirements file it is (`requirements.txt:`), and
+          # nothing is resolved (`--no-resolve`): the answer is about what
+          # is pinned, not about the index of the day.
           # Presence-based, as docs/doctrine/ci-security-policy.md §5 says:
           # reachability is govulncheck's job (step 10, on the tree's own
           # toolchain). The scanner's Go call analysis is switched off
           # because it needs a Go at least as new as go.mod names, and the
-          # action's container carries golang 1.27.1 (v2.6.0 and v2.7.0)
-          # under setup-go's GOTOOLCHAIN=local; its failure is a general
-          # error (exit 127) even when nothing is reported. The one
-          # advisory ignored by id, with its reason, is in osv-scanner.toml.
+          # action's container carries golang 1.27.4 (v2.8.1) under
+          # setup-go's GOTOOLCHAIN=local; its failure is a general
+          # error (exit 127) even when nothing is reported. An advisory
+          # ignored by id stands in the osv-scanner.toml beside its list,
+          # with the reason and a last day: today one does, in
+          # workers/genome.
           scan-args: |-
             --lockfile
             go.mod
             --lockfile
+            tools/oracle/go.mod
+            --lockfile
             scripts/hardware-test/aws-nitro/vsock-attest/go.mod
+            --lockfile
+            requirements.txt:workers/genome/requirements.txt
+            --lockfile
+            requirements.txt:workers/genome/requirements-ci.lock
+            --lockfile
+            requirements.txt:workers/genome/requirements-cuda.lock
+            --lockfile
+            requirements.txt:workers/genome/requirements-torch-cpu.lock
+            --lockfile
+            requirements.txt:workers/genome/requirements-torch-cu126.lock
+            --lockfile
+            requirements.txt:python/requirements-build.lock
+            --lockfile
+            requirements.txt:scripts/hardware-test/aws-nitro/scripts/requirements-host.txt
+            --lockfile
+            requirements.txt:scripts/hardware-test/azure-sev-snp/scripts/requirements-maa.txt
+            --lockfile
+            requirements.txt:scripts/hardware-test/azure-sgx/scripts/requirements-maa.txt
+            --no-resolve
             --no-call-analysis=go
 
       # 12 gitleaks — secret scanning via the open-source gitleaks binary.
@@ -162,7 +170,7 @@ jobs:
       # 13 sbom (generated, uploaded as artifact; signed only in release.yml)
       - name: install syft
         id: syft
-        uses: anchore/sbom-action/download-syft@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
+        uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           syft-version: v1.54.1
       - name: put syft on PATH
@@ -195,6 +203,14 @@ jobs:
           SQUASH: ${{ github.event_name == 'push' && '--accept-github-squash' || '' }}
         run: bash scripts/dco_check.sh $SQUASH "$BASE..$HEAD"
 
+      # 14b deploy templates — each button's template is what its
+      # make-template.sh writes from the guest it embeds: Deploy to Azure and
+      # Launch Stack run the template, not the guest.sh beside it, and from
+      # 2026-11-05 to the release notes of 0.15.0 both ran the guest of before
+      # that day's change (`make deploy-templates`).
+      - name: deploy templates
+        run: make deploy-templates
+
       # 15 doctrine tests
       - name: doctrine tests
         run: make test-doctrine
@@ -216,5 +232,92 @@ jobs:
       - name: verify-reproducible
         run: make verify-reproducible
 
+  # 04 to 07: the tests, a runner for each way they run. 90 min: the package
+  # of the release binaries is given 70 (Makefile, INTEGRATION_TIMEOUT) and
+  # a package of the unit tests 45 (UNIT_TIMEOUT), after what checks out,
+  # sets up Go and builds.
+  tests:
+    name: ${{ matrix.check }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      # Every way runs to its end: one that fails does not stop the others.
+      fail-fast: false
+      matrix:
+        include:
+          # 04 unit
+          - check: unit tests
+            target: test
+          # 05 race
+          - check: race detector
+            target: test-race
+          # 05b the FIPS 140-3 assessment (ADR 0030): the certified module,
+          # enforcement on — a non-approved algorithm fails instead of running
+          - check: fips140=only assessment
+            target: test-fips140-only
+          # 06 integration: builds the real sagvd / acp-compute / keygen
+          # binaries and runs them as processes over loopback: mTLS Return
+          # Path, bearer-token REST API, TEE pinning, fail-closed config,
+          # graceful SIGTERM.
+          - check: integration tests
+            target: test-integration
+          # 07 coverage (+ threshold enforcement inside script)
+          - check: coverage + thresholds
+            target: coverage-thresholds
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.5'
+          cache: true
+          cache-dependency-path: go.sum
+
+      # The vsock tests (ADR 0036) run over the kernel's loopback transport;
+      # without the module they skip, so it is loaded where the runner has it.
+      - name: vsock loopback for the vsock tests
+        run: sudo modprobe vsock_loopback && lsmod | grep -E '^vsock_loopback' || echo "vsock_loopback not available on this runner; the vsock loopback tests skip"
+
+      - name: ${{ matrix.check }}
+        env:
+          TARGET: ${{ matrix.target }}
+        run: make "$TARGET"
+
+  # 19 the console's applications for macOS, Windows, Debian and Ubuntu
+  # (ADR 0046): each made, installed, run and watched on a machine of its
+  # system, and tried on other machines it is for, in the way the release
+  # makes them. Of no version: nobody is given these.
+  applications:
+    uses: ./.github/workflows/apps.yml
+    with:
+      version: v0.0.0
+
+  # The merge gate main requires: green only when every job above is. It
+  # runs whatever they came to — a required check that is skipped would
+  # count as passed.
+  vault-gate:
+    needs: [checks, tests, applications]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
       - name: summary
-        run: echo "vault-gate PASSED — all 20 checks green"
+        env:
+          CHECKS: ${{ needs.checks.result }}
+          TESTS: ${{ needs.tests.result }}
+          APPLICATIONS: ${{ needs.applications.result }}
+        run: |
+          echo "checks: $CHECKS; tests: $TESTS; applications: $APPLICATIONS"
+          if [ "$CHECKS" != success ] || [ "$TESTS" != success ] || [ "$APPLICATIONS" != success ]; then
+            echo "vault-gate FAILED — not every job is green"
+            exit 1
+          fi
+          echo "vault-gate PASSED — all 22 checks green"

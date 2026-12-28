@@ -1,0 +1,5 @@
+== 21:16:51 inputs (mode: quarantine, custodian 3, chip family: azure-sev-snp)
+== 21:17:03 this machine's own keys (keygen): nothing of them leaves it but public halves
+== 21:17:03 the chip's reports (azure-sev-snp), and the AMD chain of this chip's product
+== 21:17:24 this chip, held to the verifier of the release before anything is asked of it
+REFUSED by the verifier of the release, not by this run: integrity[attestation_denied]: azure-sev-snp: TCB floor: reported TCB snp 0x17 below 0x1b (AMD bulletins read 2026-10-22 for Genoa: AMD-SB-3020 (SNP 0x1B, mitigation vector bit 1; rev. 2026-02-23), AMD-SB-3027 (microcode 0x56; rev. 2026-02-27), AMD-SB-3015 (ALIAS_CHECK_COMPLETE)) — the host the cloud chose for this machine runs chip firmware below AMD's floor (ADR 0033). Run again: the cloud places the machine elsewhere

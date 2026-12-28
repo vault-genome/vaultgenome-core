@@ -8,12 +8,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
@@ -41,6 +44,13 @@ func stubReleaseBoot(t *testing.T, measurementBytes int, identityProvider, boot 
 // identity says its vTPM quoted (empty: the identity does not say).
 func stubReleaseBootPCRs(t *testing.T, measurementBytes int, identityProvider, boot, pcrs string) (binDir, record string) {
 	t.Helper()
+	return stubReleaseSaying(t, measurementBytes, identityProvider, `"vtpm":{`+vtpmPCRsJSON(pcrs)+`"pcr_digest_hex":"`+boot+`"}`)
+}
+
+// stubReleaseSaying is stubRelease whose identity says that of its platform
+// besides the measurement: members of its JSON.
+func stubReleaseSaying(t *testing.T, measurementBytes int, identityProvider, platform string) (binDir, record string) {
+	t.Helper()
 	binDir = t.TempDir()
 	record = filepath.Join(binDir, "calls.log")
 	m := strings.Repeat("ab", measurementBytes)
@@ -58,7 +68,7 @@ echo "the-bearer-token-0123456789abcdef" > "$out/sagvd/api_token"
 		return `#!/bin/sh
 echo "` + name + ` $*" >> ` + record + `
 case "$1" in
-  identity) printf '%s\n' '{"tee_provider":"` + identityProvider + `","tee_measurement_hex":"` + m + `","sealer":"stub","audit_kid":"sagvd-audit-demo","audit_public_key_pem":"-----BEGIN PUBLIC KEY-----\nstub\n-----END PUBLIC KEY-----\n","authority_kid":"sagvd-authority-demo","vtpm":{` + vtpmPCRsJSON(pcrs) + `"pcr_digest_hex":"` + boot + `"}}' ;;
+  identity) printf '%s\n' '{"tee_provider":"` + identityProvider + `","tee_measurement_hex":"` + m + `","sealer":"stub","audit_kid":"sagvd-audit-demo","audit_public_key_pem":"-----BEGIN PUBLIC KEY-----\nstub\n-----END PUBLIC KEY-----\n","authority_kid":"sagvd-authority-demo",` + platform + `}' ;;
   escrow-provision) printf '%s\n' '{}' ;;
   seal-keys) printf '%s\n' '{"tee":"` + identityProvider + `","measurement_hex":"` + m + `","sealer":"stub","sealed":[{"name":"keys.one","path":"/x"},{"name":"keys.two","path":"/y"}]}' ;;
   *) echo "unknown $1" >&2; exit 2 ;;
@@ -196,6 +206,74 @@ func TestProvision_HardwareFamilyPinsTheChainAndTheMeasurement(t *testing.T) {
 	require.Equal(t, chain, res["amd_cert_chain"])
 }
 
+// On EC2 the launch measurement is that of AWS's firmware, the same for every
+// customer: each side pins the provider whose key signs the other's reports as
+// well, from the identity (ADR 0038). One that does not name it is not pinned
+// without it.
+func TestProvision_EC2PinsEachSidesProvider(t *testing.T) {
+	const ohio = "CN=cc-us-east-2.amazonaws.com"
+	chain := filepath.Join(t.TempDir(), "amd-milan-vlek-cert_chain.pem")
+	require.NoError(t, os.WriteFile(chain, []byte("-----BEGIN CERTIFICATE-----\nstub\n-----END CERTIFICATE-----\n"), 0o644))
+	named := `"aws_sev_snp":{"csp_id":"` + ohio + `"}`
+	provision := func(worker, authority string) (out, stdout, stderr string, code int) {
+		binDir, record := stubReleaseSaying(t, 48, "aws-sev-snp", worker)
+		sagvd := filepath.Join(binDir, "sagvd")
+		says, err := os.ReadFile(sagvd)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(sagvd, bytes.Replace(says, []byte(worker), []byte(authority), 1), 0o755))
+		out = filepath.Join(t.TempDir(), "deploy")
+		var said, told bytes.Buffer
+		code = provisionCmd([]string{"--out", out, "--bin-dir", binDir, "--provider", "aws-sev-snp", "--amd-cert-chain", chain,
+			"--door-python", "/opt/vg/bin/python3", "--base-model", "/opt/base", "--worker-package", "/opt/worker"}, &said, &told)
+		calls, err := os.ReadFile(record)
+		require.NoError(t, err)
+		require.Equal(t, code == 0, strings.Contains(string(calls), "seal-keys"), "nothing is sealed where a side is not pinned")
+		return out, said.String(), told.String(), code
+	}
+	out, stdout, stderr, code := provision(named, named)
+	require.Zero(t, code, stderr)
+	for _, name := range []string{"sagvd.json", "acp-compute.json"} {
+		peer := readJSON(t, filepath.Join(out, name))["tee"].(map[string]any)["peer"].(map[string]any)
+		require.Equal(t, "aws-sev-snp", peer["provider"], name)
+		require.Equal(t, []any{ohio}, peer["csp_ids"], name)
+		require.Nil(t, peer["pcr_digests"], name)
+	}
+	require.Contains(t, stdout, "sagvd pins acp-compute's provider: "+ohio)
+	require.Contains(t, stdout, "acp-compute pins sagvd's provider: "+ohio)
+	require.Contains(t, stdout, "there is no copy but the sealed ones", "whoever provisions is told while they can still keep one")
+	res := readJSON(t, filepath.Join(out, "provision.json"))
+	for key, path := range res["configs"].(map[string]any) {
+		raw, err := os.ReadFile(path.(string))
+		require.NoError(t, err)
+		sum := sha256.Sum256(raw)
+		require.Equal(t, hex.EncodeToString(sum[:]), res["configs_sha256"].(map[string]any)[key], "the digest of %s as it stands", key)
+	}
+
+	for _, one := range []struct{ worker, authority, whose string }{
+		{`"aws_sev_snp":{}`, named, "acp-compute's"}, {`"vtpm":{}`, named, "acp-compute's"}, {named, `"aws_sev_snp":{}`, "sagvd's"},
+	} {
+		_, _, stderr, code = provision(one.worker, one.authority)
+		require.Equal(t, 1, code)
+		require.Contains(t, stderr, one.whose+" identity: no aws_sev_snp.csp_id")
+	}
+}
+
+// A configuration that has no place for what is to be pinned is told of, and
+// stays as it is.
+func TestPinPeer_NoPlaceForThePin(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sagvd.json")
+	for _, cfg := range []string{`{}`, `{"tee":{}}`, `{"tee":{"peer":null}}`} {
+		require.NoError(t, os.WriteFile(path, []byte(cfg), 0o600))
+		var stdout bytes.Buffer
+		err := pinPeer(&provisionResult{}, "sagvd", path, tee.ProviderAWSSEVSNP, &provisionedSide{VLEKCSPID: "CN=cc-us-east-2.amazonaws.com"}, "acp-compute's", &stdout)
+		require.EqualError(t, err, path+": no tee.peer to pin the provider in", cfg)
+		require.Empty(t, stdout.String())
+		raw, err := os.ReadFile(path)
+		require.NoError(t, err)
+		require.Equal(t, cfg, string(raw))
+	}
+}
+
 // Under Azure's paravisor the launch measurement says nothing of the OS:
 // each side pins the other's boot as well, from the identity, in place of
 // the placeholder the configurations start with (ADR 0037).
@@ -255,12 +333,159 @@ func TestProvision_AzurePinsEachSidesBoot(t *testing.T) {
 	require.Nil(t, readJSON(t, filepath.Join(args[1], "provision.json"))["worker"].(map[string]any)["vtpm_pcrs"])
 
 	// An identity whose vTPM digest is not a digest pins nothing.
-	binDir, _ = stubRelease(t, 48, "azure-sev-snp")
-	stdout.Reset()
-	stderr.Reset()
-	args[1], args[3] = filepath.Join(t.TempDir(), "deploy"), binDir
-	require.Equal(t, 1, provisionCmd(args, &stdout, &stderr))
-	require.Contains(t, stderr.String(), `vtpm.pcr_digest_hex "cafe" is not a 32-byte digest`)
+	for _, none := range []string{"cafe", boot + "zz"} {
+		binDir, _ = stubReleaseBoot(t, 48, "azure-sev-snp", none)
+		stdout.Reset()
+		stderr.Reset()
+		args[1], args[3] = filepath.Join(t.TempDir(), "deploy"), binDir
+		require.Equal(t, 1, provisionCmd(args, &stdout, &stderr))
+		require.Contains(t, stderr.String(), `vtpm.pcr_digest_hex "`+none+`" is not a 32-byte digest`)
+	}
+}
+
+// A flag about a chip that nothing would read — the AMD chain of a chip that is
+// not AMD's, Intel's cache for one that is not Intel's, a second way to one
+// chain, an address nothing is fetched from — is refused on each host of a
+// deployment, before anything is written.
+func TestProvision_RefusesAChainNothingReads(t *testing.T) {
+	chain := filepath.Join(t.TempDir(), "chain.pem")
+	require.NoError(t, os.WriteFile(chain, []byte("-----BEGIN CERTIFICATE-----\nstub\n-----END CERTIFICATE-----\n"), 0o644))
+	amd := map[tee.Provider]bool{tee.ProviderGCPSEVSNP: true, tee.ProviderAWSSEVSNP: true, tee.ProviderAzureSEVSNP: true, tee.ProviderGCPTDX: false, tee.ProviderSimulated: false}
+	for chip, isAMD := range amd {
+		// Of the other side's chip, with this host's of another kind, and of this host's.
+		for flag, o := range map[string]provisionOptions{"--amd-cert-chain": {amdCertChain: chain}, "--fetch-amd-chain": {fetchAMDChain: "genoa"}} {
+			for host := range amd {
+				err := o.chainFlags(chip, host)
+				if isAMD {
+					require.NoError(t, err, "%s, peer %s, host %s", flag, chip, host)
+				} else {
+					require.ErrorContains(t, err, "the other side's chip: "+flag+" applies to gcp-sev-snp, ", "%s, peer %s, host %s", flag, chip, host)
+				}
+			}
+		}
+		for flag, o := range map[string]provisionOptions{"--own-amd-chain": {ownAMDCertChain: chain}, "--fetch-own-amd-chain": {fetchOwnAMDChain: "genoa"}} {
+			for peer := range amd {
+				err := o.chainFlags(peer, chip)
+				if isAMD {
+					require.NoError(t, err, "%s, peer %s, host %s", flag, peer, chip)
+				} else {
+					require.ErrorContains(t, err, "this host's chip: "+flag+" applies to gcp-sev-snp, ", "%s, peer %s, host %s", flag, peer, chip)
+				}
+			}
+		}
+		intel := provisionOptions{pcsCacheDir: "/pcs"}.chainFlags(chip, chip)
+		if chip == tee.ProviderGCPTDX {
+			require.NoError(t, intel)
+		} else {
+			require.ErrorContains(t, intel, "the other side's chip: --pcs-cache-dir applies to gcp-tdx only, not "+string(chip))
+		}
+		require.NoError(t, provisionOptions{}.chainFlags(chip, chip))
+	}
+	milan := tee.ProviderGCPSEVSNP
+	for want, o := range map[string]provisionOptions{
+		"--amd-cert-chain names the chain and --fetch-amd-chain fetches it":    {amdCertChain: chain, fetchAMDChain: "milan"},
+		"--own-amd-chain names the chain and --fetch-own-amd-chain fetches it": {ownAMDCertChain: chain, fetchOwnAMDChain: "milan"},
+		"--kds-url says where a chain is fetched from, and none is to be":      {amdCertChain: chain, ownAMDCertChain: chain, kdsURL: "https://kds.example"},
+	} {
+		require.ErrorContains(t, o.chainFlags(milan, milan), want)
+	}
+	for _, o := range []provisionOptions{{fetchAMDChain: "milan", kdsURL: "https://kds.example"}, {fetchOwnAMDChain: "milan", kdsURL: "https://kds.example"}} {
+		require.NoError(t, o.chainFlags(milan, milan))
+	}
+
+	// On each host, before anything is written; and the host that joins has no
+	// such flag: the chain comes to it in the bundle. The authority's worker may
+	// be of another kind than its own host.
+	binDir, _ := stubRelease(t, 48, "gcp-tdx")
+	host := []string{"--bin-dir", binDir, "--provider", "gcp-tdx"}
+	for _, form := range []struct {
+		cmd  func([]string, io.Writer, io.Writer) int
+		args []string
+		rc   int
+		want string
+	}{
+		{provisionAuthorityCmd, []string{"--worker-provider", "gcp-sev-snp", "--amd-cert-chain", chain, "--own-amd-chain", chain, "--skip-seal"}, 1, "this host's chip: --own-amd-chain applies to"},
+		{provisionAuthorityCmd, []string{"--worker-provider", "gcp-sev-snp", "--amd-cert-chain", chain, "--pcs-cache-dir", "/pcs", "--skip-seal"}, 1, "the other side's chip: --pcs-cache-dir applies to"},
+		{provisionCmd, []string{"--amd-cert-chain", chain, "--door-command", "/opt/door", "--skip-seal"}, 1, "the other side's chip: --amd-cert-chain applies to"},
+		{provisionAuthorityCmd, []string{"--worker-provider", "gcp-tdx", "--own-amd-chain", chain, "--skip-seal"}, 1, "this host's chip: --own-amd-chain applies to"},
+		{provisionAuthorityCmd, []string{"--worker-provider", "gcp-tdx", "--fetch-amd-chain", "genoa", "--skip-seal"}, 1, "the other side's chip: --fetch-amd-chain applies to"},
+		{provisionJoinCmd, []string{"--bundle", chain, "--amd-cert-chain", chain}, 2, "flag provided but not defined: -amd-cert-chain"},
+	} {
+		out := filepath.Join(t.TempDir(), "refused")
+		var stdout, stderr bytes.Buffer
+		require.Equal(t, form.rc, form.cmd(append(append([]string{"--out", out}, host...), form.args...), &stdout, &stderr), stderr.String())
+		require.Contains(t, stderr.String(), form.want)
+		require.NoDirExists(t, out)
+	}
+}
+
+// The bulletins a peer's chip is accepted without are the operator's word:
+// --accept-without puts them into the configuration of the daemon that
+// verifies the peer, on each host of a deployment, and into no other field
+// of the policy. Without the flag nothing is written, and the verifier's
+// defaults hold the chip to every bulletin (ADR 0033).
+func TestProvision_NamesTheBulletinsAPeerIsAcceptedWithout(t *testing.T) {
+	boot := strings.Repeat("5e", 32)
+	binDir, _ := stubReleaseBoot(t, 48, "azure-sev-snp", boot)
+	chain := filepath.Join(t.TempDir(), "amd-genoa-cert_chain.pem")
+	require.NoError(t, os.WriteFile(chain, []byte("-----BEGIN CERTIFICATE-----\nstub\n-----END CERTIFICATE-----\n"), 0o644))
+	door := []string{"--door-command", "/opt/door", "--skip-seal"}
+	policyIn := func(out, config string) any {
+		return readJSON(t, filepath.Join(out, config))["tee"].(map[string]any)["peer"].(map[string]any)["sev_snp"]
+	}
+	run := func(cmd func([]string, io.Writer, io.Writer) int, args ...string) {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		require.Equal(t, 0, cmd(args, &stdout, &stderr), stderr.String())
+	}
+	want := map[string]any{"accept_without": []any{"AMD-SB-3059", "AMD-SB-3061"}}
+
+	// Both daemons on one host.
+	host := []string{"--bin-dir", binDir, "--provider", "azure-sev-snp", "--amd-cert-chain", chain}
+	out := filepath.Join(t.TempDir(), "both")
+	run(provisionCmd, append(append([]string{"--out", out, "--accept-without", "AMD-SB-3059,AMD-SB-3061"}, host...), door...)...)
+	require.Equal(t, want, policyIn(out, "sagvd.json"))
+	require.Equal(t, want, policyIn(out, "acp-compute.json"))
+	out = filepath.Join(t.TempDir(), "defaults")
+	run(provisionCmd, append(append([]string{"--out", out}, host...), door...)...)
+	require.Nil(t, policyIn(out, "sagvd.json"))
+	require.Nil(t, policyIn(out, "acp-compute.json"))
+
+	// Two hosts: each names what it accepts its own peer without.
+	authority := filepath.Join(t.TempDir(), "authority")
+	run(provisionAuthorityCmd, append([]string{"--out", authority, "--worker-provider", "azure-sev-snp", "--own-amd-chain", chain, "--skip-seal", "--accept-without", "AMD-SB-3059,AMD-SB-3061"}, host...)...)
+	require.Equal(t, want, policyIn(authority, "sagvd.json"))
+	bundle := filepath.Join(authority, "worker-bundle.tar")
+	for _, tc := range []struct {
+		flags []string
+		want  any
+	}{{nil, nil}, {[]string{"--accept-without", "AMD-SB-3059,AMD-SB-3061"}, want}} {
+		worker := filepath.Join(t.TempDir(), "worker")
+		run(provisionJoinCmd, append(append([]string{"--out", worker, "--bin-dir", binDir, "--provider", "azure-sev-snp", "--bundle", bundle}, door...), tc.flags...)...)
+		require.Equal(t, tc.want, policyIn(worker, "acp-compute.json"))
+	}
+
+	// The flag is for a peer of any family whose reports an AMD chip signs.
+	for family, takes := range map[tee.Provider]bool{tee.ProviderGCPSEVSNP: true, tee.ProviderAWSSEVSNP: true, tee.ProviderAzureSEVSNP: true,
+		tee.ProviderGCPTDX: false, tee.ProviderSimulated: false} {
+		policy, err := provisionOptions{acceptWithout: "AMD-SB-3059"}.peerPolicy(family)
+		require.Equal(t, takes, err == nil && policy != nil, "%s: %v", family, err)
+	}
+
+	// A name the table does not know, and a peer no bulletin of AMD's speaks
+	// of, are refused before anything is written.
+	for want, args := range map[string][]string{
+		`--accept-without: sev_snp.accept_without[1]: "AMD-SB-1" is no bulletin of the table read`: append([]string{"--accept-without", "AMD-SB-3059,AMD-SB-1"}, host...),
+		`sev_snp.accept_without[1]: "" is no bulletin`:                                             append([]string{"--accept-without", "AMD-SB-3059,"}, host...),
+		`--accept-without names bulletins on AMD's chips, and the peer is gcp-tdx`:                 {"--accept-without", "AMD-SB-3059", "--bin-dir", binDir, "--provider", "gcp-tdx"},
+		`--accept-without names bulletins on AMD's chips, and the peer is simulated`:               {"--accept-without", "AMD-SB-3059", "--bin-dir", binDir, "--provider", "simulated", "--insecure-simulation"},
+	} {
+		out := filepath.Join(t.TempDir(), "refused")
+		var stdout, stderr bytes.Buffer
+		require.Equal(t, 1, provisionCmd(append(append([]string{"--out", out}, args...), door...), &stdout, &stderr))
+		require.Contains(t, stderr.String(), want)
+		require.NoDirExists(t, out)
+	}
 }
 
 // With the console on, the deployment names its listener, the stop list the
@@ -324,12 +549,11 @@ func TestProvision_Refusals(t *testing.T) {
 	}
 	t.Run("a missing binary", func(t *testing.T) {
 		empty := t.TempDir()
+		t.Setenv("PATH", empty) // a machine may have a release's own there
 		var stdout, stderr bytes.Buffer
 		code := provisionCmd([]string{"--out", filepath.Join(t.TempDir(), "d"), "--bin-dir", empty, "--provider", "simulated", "--insecure-simulation", "--door-command", "/opt/door"}, &stdout, &stderr)
-		_ = code
-		if !strings.Contains(stderr.String(), "was not found") {
-			t.Skip("a release's binaries are on PATH on this machine; the lookup fell through to them")
-		}
+		require.NotEqual(t, 0, code)
+		require.Contains(t, stderr.String(), "was not found")
 	})
 	t.Run("a non-empty directory without --force", func(t *testing.T) {
 		out := t.TempDir()
@@ -351,4 +575,33 @@ func TestProvision_Refusals(t *testing.T) {
 		warnings := res["vault"].(map[string]any)["warnings"].([]any)
 		require.Contains(t, warnings[0], "attests as gcp-tdx")
 	})
+}
+
+// A deployment goes into a directory of its own: not into one that holds
+// something, nor into one of which that cannot be told.
+func TestPrepareOut(t *testing.T) {
+	t.Parallel()
+	at := t.TempDir()
+	out := filepath.Join(at, "deployment")
+	got, err := prepareOut(provisionOptions{out: out}, "pins", "operator")
+	require.NoError(t, err)
+	require.Equal(t, out, got)
+	require.DirExists(t, filepath.Join(out, "pins"))
+	require.DirExists(t, filepath.Join(out, "operator"))
+	_, err = prepareOut(provisionOptions{out: out}, "pins")
+	require.ErrorContains(t, err, out+" exists and is not empty; pass --force to write into it")
+	_, err = prepareOut(provisionOptions{out: out, force: true}, "more")
+	require.NoError(t, err)
+	require.DirExists(t, filepath.Join(out, "more"))
+
+	loop := filepath.Join(at, "loop")
+	require.NoError(t, os.Symlink(loop, loop))
+	_, err = prepareOut(provisionOptions{out: loop})
+	require.ErrorContains(t, err, "whether something is in "+loop+" already cannot be told: open ")
+	if os.Geteuid() != 0 { // root lists every directory
+		require.NoError(t, os.Chmod(out, 0o300))
+		_, err = prepareOut(provisionOptions{out: out})
+		require.NoError(t, os.Chmod(out, 0o700))
+		require.ErrorIs(t, err, fs.ErrPermission)
+	}
 }

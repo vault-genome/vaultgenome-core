@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
@@ -113,6 +115,16 @@ func TestLoadWorkerRegistry_DuplicateKID(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "duplicate kid") {
 		t.Fatalf("err = %v", err)
 	}
+}
+
+// Of a name given twice the last alone would be read: here, the key frames are
+// accepted under.
+func TestLoadWorkerRegistry_ANameGivenTwice(t *testing.T) {
+	a, b := strings.Repeat("aa", 32), strings.Repeat("bb", 32)
+	path := filepath.Join(t.TempDir(), "workers.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"workers":[{"kid":"w","signing_pubkey_hex":"`+a+`","signing_pubkey_hex":"`+b+`"}]}`), 0o600))
+	_, _, err := LoadWorkerRegistry(path, kms.SignaturePolicy{})
+	require.ErrorContains(t, err, `the name "signing_pubkey_hex" is given twice in one object`)
 }
 
 func TestLoadWorkerRegistry_BadHex(t *testing.T) {

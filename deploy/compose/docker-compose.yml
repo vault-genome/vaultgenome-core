@@ -23,6 +23,10 @@
 # secrets/sagvd/api_token. Only loopback host ports are published. The TEE
 # backend is the simulated one (this is a local deployment); confidential
 # hardware is covered by docs/operator/runbooks/real-tee-sev-snp.md.
+#
+# The containers run as ACP_USER, which the make targets set to whoever starts
+# the pair: the genome's key is a file that nobody else may read, and sagvd
+# writes its audit log into a folder of theirs.
 
 networks:
   acp:
@@ -44,6 +48,7 @@ services:
         COMMIT: ${ACP_COMMIT:-unknown}
     container_name: acp-sagvd
     hostname: sagvd
+    user: "${ACP_USER:-65532:65532}"
     networks:
       - acp
     volumes:
@@ -87,6 +92,7 @@ services:
         COMMIT: ${ACP_COMMIT:-unknown}
     container_name: acp-worker
     hostname: acp-compute
+    user: "${ACP_USER:-65532:65532}"
     networks:
       - acp
     volumes:

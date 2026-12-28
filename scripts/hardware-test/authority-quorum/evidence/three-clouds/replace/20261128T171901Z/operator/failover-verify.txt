@@ -1,0 +1,14 @@
+valid failover policy, serial 1, issued 2026-11-28T17:29:10Z, until 2026-12-28T17:29:10Z: stands
+  primary sentinel: sentinel-0ab1df2d2dcb9737
+  sentinel arming:  ab72808f3886f30cbf3d22b9676b9f6eaab25e522d88b2cde292ad90bf340149 (a heartbeat or a compromise report counts only on it)
+  primary TEE:      gcp-sev-snp, measurements 220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a (every record must carry its report)
+  standby:          gcp-sev-snp https://35.254.233.167:8443, measurements 220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a
+  standby sentinel: sentinel-327479d58ffd093d (ed25519), measurements 220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a (every record must carry its report)
+  custody:          any 2 of 3 custodians release a genome key; a reserve of 1; each keeps its shares of the 2 newest generations; a decision is open for 15m0s; a custodian not heard for 2m0s is held lost (ADR 0042)
+    custodian 1:    custodian-1 (ed25519), escrow key fa3b771d983c4c02 (hpke-x25519-v2), gcp-sev-snp-vtpm, measurements f67900851e25a378f04b4d4b5f1ea4410c11deb74e97ddcc7e3363a33f6e1dbb7880d304005387bc98e9cbdceec4ea28, place gcp:europe-west4, https://34.141.166.61:8444
+    custodian 2:    custodian-2 (ed25519), escrow key 42ed6e73d059ad4d (hpke-x25519-v2), aws-sev-snp, measurements 7a89cceaaba0bbdddc4f775acca3ef15d1f9bf8abccdc6115cfad7fb8eae113df3ee0bb50efa34db9c53ae065b1dc766, place aws:us-east-2, https://18.222.150.130:8444
+    custodian 3:    custodian-3 (ed25519), escrow key fb58bcaed0bba957 (hpke-x25519-v2), azure-sev-snp, measurements 6587d41e46995d71808f7d92d859e0ed093bea3c55a342c866a20cd1a213ae4e20241bdbc44d5255222da65cce1c7f48, place azure:westeurope, https://4.231.88.159:8444
+    reserve 1:      custodian-4 (ed25519), escrow key 3e103ca286de4d28 (hpke-x25519-v2), gcp-sev-snp, measurements f67900851e25a378f04b4d4b5f1ea4410c11deb74e97ddcc7e3363a33f6e1dbb7880d304005387bc98e9cbdceec4ea28, place gcp:europe-west3, https://34.159.107.24:8444
+  triggers:         no heartbeat for 30s, stopped and not back within 60s
+  required gate:    EXACT; quarantine 0s; max RPO 0s (0: no bound)
+  reason:           authority-quorum drill: the primary and one custodian are lost at once; two custodians each decide and each release a share, and the standby assembles the key

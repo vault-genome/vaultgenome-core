@@ -50,11 +50,13 @@ acpctl provision --out /etc/vaultgenome --bin-dir /opt/vaultgenome/bin --provide
 worker (the family decides the signer); `provision.json` records
 `amd_cert_chain` (`amd-milan-vlek-cert_chain.pem`), both sides' `vlek_csp_id`
 (from each daemon's identity, `aws_sev_snp.csp_id`), the sealer
-(`sev-snp-derived-key`) and the measurements. Two hosts (ADR 0028): the
-worker's bundle carries the authority's CSP_ID and the worker pins it
-(`tee.peer.csp_ids`); pin the worker's on the authority after `pin-worker`
-prints it — the daemons accept any VLEK that chains to AMD's root until then,
-and record whose it was.
+(`sev-snp-derived-key`) and the measurements. Each side's configuration pins
+the other's provider beside its measurement (`tee.peer.csp_ids`). Two hosts
+(ADR 0028): the worker's bundle carries the authority's CSP_ID and `join` pins
+it; `pin-worker` pins the worker's on the authority, from its
+`acp-compute-identity.json`. Where `csp_ids` is not set — a configuration
+written by hand, or by a release before 0.16.0 — a daemon accepts any VLEK that
+chains to AMD's root, and records whose it was.
 
 What the daemons refuse in an `aws-sev-snp` configuration, at start:
 `sev_snp.chip_ids` (no chip to name), `vcek_cache_dir` and `amd_kds_url`
@@ -112,9 +114,10 @@ reboot and two stop/starts — is `internal/shared/tee/testdata/aws-sev-snp/2026
 
 - **Stop/start** moves the instance to another host; the key files open
   there (the derived key is the fleet's). A **reboot** keeps the host. The
-  VLEK is valid to a date (`vlek_not_after` on the record): AWS loads a new
-  one before then; nothing changes on your side — the policy pins the
-  provider, not the certificate.
+  VLEK is valid to a date (`peer_detail.sev_snp.vlek.not_after` on the
+  record, `aws_sev_snp.vlek_not_after` in `identity`): AWS loads a new one
+  before then; nothing changes on your side — the policy pins the provider,
+  not the certificate.
 - **A TCB change** (AMD firmware, microcode) is a new VLEK from AWS and a
   new reported TCB; the floors of ADR 0033 apply as everywhere.
 - **Another region** is another CSP_ID (`CN=cc-<region>.amazonaws.com`):

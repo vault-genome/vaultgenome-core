@@ -1,0 +1,3 @@
+instance=vg-aq-primary-20261129t015539z
+zone=europe-west4-a
+machine=n2d-standard-8

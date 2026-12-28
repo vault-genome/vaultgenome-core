@@ -186,3 +186,22 @@ func TestReader_PayloadStreamsOnce(t *testing.T) {
 	require.ErrorContains(t, err, "payload already read")
 	require.Empty(t, got)
 }
+
+// A genome key's ID names its generation; what is not such an ID names
+// none.
+func TestGenerationOf(t *testing.T) {
+	for kid, want := range map[string]uint64{
+		"genome-aaaaaaaaaaaa-g0-bbbbbbbbbbbb":                    0,
+		"genome-aaaaaaaaaaaa-g7-bbbbbbbbbbbb":                    7,
+		"genome-aaaaaaaaaaaa-g18446744073709551615-bbbbbbbbbbbb": 1<<64 - 1,
+	} {
+		if got, ok := GenerationOf(kid); !ok || got != want {
+			t.Errorf("GenerationOf(%q) = %d, %v", kid, got, ok)
+		}
+	}
+	for _, kid := range []string{"", "dek-1", "genome-aaaaaaaaaaaa-g-bbbbbbbbbbbb", "genome-aaaaaaaaaaaa-g1-bbbbbbbbbbb", "genome-aaaaaaaaaaaa-g18446744073709551616-bbbbbbbbbbbb"} {
+		if got, ok := GenerationOf(kid); ok {
+			t.Errorf("GenerationOf(%q) = %d: not a genome key's ID, or a generation that is no number", kid, got)
+		}
+	}
+}

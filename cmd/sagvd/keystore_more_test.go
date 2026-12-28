@@ -78,7 +78,7 @@ func TestBuildPeerVerifier_PerProvider(t *testing.T) {
 		"azure chain missing":       {PeerTEEConfig{Provider: "azure-cgpu", MeasurementPath: m48, AMDCertChainPath: absent}, "read tee.peer.amd_cert_chain_path"},
 		"azure bad pcr digests":     {PeerTEEConfig{Provider: "azure-cgpu", MeasurementPath: m48, AMDCertChainPath: chain, PCRDigests: []string{"zz"}}, "tee.peer.pcr_digests"},
 		"azure root file missing": {PeerTEEConfig{Provider: "azure-cgpu", MeasurementPath: m48, AMDCertChainPath: chain,
-			GPUPolicy: &GPUPolicyConfig{Evaluation: "both", NVIDIARIMRootPath: absent}}, "tee.peer.gpu_policy.nvidia_rim_root_path"},
+			GPUPolicy: &tee.GPUPolicyConfig{Evaluation: "both", NVIDIARIMRootPath: absent}}, "tee.peer.gpu_policy.nvidia_rim_root_path"},
 		"azure chain not a chain": {PeerTEEConfig{Provider: "azure-cgpu", MeasurementPath: m48, AMDCertChainPath: chain}, "build verifier for tee.peer.provider=azure-cgpu"},
 	} {
 		t.Run(name, func(t *testing.T) {

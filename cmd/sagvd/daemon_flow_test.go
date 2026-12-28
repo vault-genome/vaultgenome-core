@@ -7,11 +7,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
-	"io"
+	"encoding/json"
+	"errors"
 	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,6 +37,9 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/incident"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/orchestration"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/trust"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // daemonFixture is a sagvd Daemon wired in process — its keys, its
@@ -57,9 +65,18 @@ type daemonFixture struct {
 
 	// stop cancels the daemon's context: the test's hand on shutdown.
 	stop context.CancelFunc
+	// logs is what the daemon logged.
+	logs *syncBuffer
 }
 
-func newDaemonFixture(t *testing.T, mutate func(*Config)) *daemonFixture {
+func newDaemonFixture(t *testing.T, mutate func(*Config), with ...func(*orchestration.AuthorityOptions)) *daemonFixture {
+	t.Helper()
+	return newDaemonFixtureWith(t, mutate, func(v tee.Verifier) tee.Verifier { return v }, with...)
+}
+
+// newDaemonFixtureWith is the fixture whose vault verifies its worker by
+// what verifier makes of the simulated worker's.
+func newDaemonFixtureWith(t *testing.T, mutate func(*Config), verifier func(tee.Verifier) tee.Verifier, with ...func(*orchestration.AuthorityOptions)) *daemonFixture {
 	t.Helper()
 	clock := shared_time.NewSystemClock()
 	f := &daemonFixture{t: t, clock: clock, dir: t.TempDir(), registry: metrics.NewRegistry()}
@@ -88,7 +105,7 @@ func newDaemonFixture(t *testing.T, mutate func(*Config)) *daemonFixture {
 	f.mat = &materials{
 		Store: store, AuthoritySigningKeyID: authKID, AuthoritySigningPublicKey: authVK.PublicKey, SessionSealingKeyID: sealKID,
 		Producer: f.vaultSim, Provider: tee.ProviderSimulated,
-		Verifier: tee.NewSimulatedVerifier(f.workerSim.PublicKey(), f.workerSim.Measurement()), PeerProvider: tee.ProviderSimulated,
+		Verifier: verifier(tee.NewSimulatedVerifier(f.workerSim.PublicKey(), f.workerSim.Measurement())), PeerProvider: tee.ProviderSimulated,
 		WorkerResolver: server.NewPublicKeyResolver(map[ids.KeyID]keys.VerifyingKey{"worker-1": workerVK}),
 	}
 
@@ -105,18 +122,23 @@ func newDaemonFixture(t *testing.T, mutate func(*Config)) *daemonFixture {
 		mutate(&f.cfg)
 	}
 	f.sealed = sealTestGenome(t, f.dir, genomeOptions{})
-	f.genomes = newGenomeJobs(f.cfg, clock, nil)
+	f.genomes = newGenomeJobs(f.cfg, clock, nil, false)
 	f.audit, _ = newTestAuditWith(t, f.registry)
-	f.authority, err = orchestration.NewAuthority(orchestration.AuthorityOptions{
+	opts := orchestration.AuthorityOptions{
 		Clock: clock, Signer: store, Sealer: store, Resolver: store, AuthorityKeyID: authKID, RecipientKeyID: sealKID,
 		Audit: f.audit.Chain(), AuditSigner: f.audit.Signer(), AuditKeyID: f.audit.KeyID(),
 		PolicyVersion: ids.PolicyVersion(f.cfg.PolicyVersion()), Profiles: []string{PolicyProfileGate},
 		Zeroizer: incident.ZeroizerFunc(func() {}),
-	})
+	}
+	for _, w := range with {
+		w(&opts)
+	}
+	f.authority, err = orchestration.NewAuthority(opts)
 	require.NoError(t, err)
 	f.queue = NewJobQueue(clock, f.cfg.Runtime.QueuePoll())
 
-	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	f.logs = &syncBuffer{}
+	logger := slog.New(slog.NewTextHandler(f.logs, nil))
 	f.daemon, err = NewDaemon(f.cfg, f.mat, f.queue, f.genomes, f.audit, clock, logger, f.registry)
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
@@ -215,7 +237,7 @@ func (f *daemonFixture) waitJob(id, want string) JobView {
 }
 
 func (f *daemonFixture) kinds() []string {
-	events := f.audit.chain.Events()
+	events := audittest.Events(f.t, f.audit.chain)
 	out := make([]string, 0, len(events))
 	for _, e := range events {
 		out = append(out, string(e.Kind))
@@ -303,6 +325,68 @@ func TestDaemon_DrivesTheNineStagesInProcess(t *testing.T) {
 	require.Equal(t, `sagvd_release_decisions_total{decision="trust_denied"} 1`, f.metric(`sagvd_release_decisions_total{decision="trust_denied"}`))
 }
 
+// The operator's stop reaches a job that is under way. One that comes before
+// the disclosures keeps the model side here, and the worker is given no job;
+// one that comes while the worker computes keeps its answer here, right or
+// not. Either way the job ends as a refusal at trust, signed and on the
+// record, that names the stop.
+func TestDaemon_AStopInTheMiddleOfAJob(t *testing.T) {
+	refused := []string{"TRUST_EVALUATED", "SESSION_INVALIDATED", "RELEASE_DECIDED"}
+	for _, tc := range []struct {
+		name  string
+		asked int32 // which time the list is asked it has the stop
+		did   []string
+		sent  bool // the worker was given the job
+	}{
+		{"before the disclosures", 2, flowKinds[:3], false},
+		{"before the answer is given", 3, append(slices.Clone(flowKinds), "VALIDATION_COMPLETED"), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var asked, held atomic.Int32
+			f := newDaemonFixture(t, nil, func(o *orchestration.AuthorityOptions) {
+				o.StopList = func() (revocation.List, error) {
+					return revocation.List{Serial: 8, StopAll: asked.Add(1) >= tc.asked, Reason: "incident 12"}, nil
+				}
+				o.StopHold = func() (done func()) {
+					held.Add(1)
+					return sync.OnceFunc(func() { held.Add(-1) })
+				}
+			})
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			id := f.submit(PolicyProfileGate)
+			err := f.worker(ctx, func(string) []byte { return f.sealed.rightOutput(t, nil) })
+			if tc.sent {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "Shutdown before any JobRequest")
+			}
+			view := f.waitJob(id, "failed")
+			require.Equal(t, CodeTrustDenied, view.Error.Code)
+			require.Contains(t, view.Error.Message, "incident 12")
+			require.Equal(t, "incident_terminated", view.State)
+			require.Nil(t, view.Result, "the answer is not given")
+			require.Nil(t, view.Gate)
+			require.Equal(t, append(slices.Clone(tc.did), refused...), f.kinds())
+			require.NoError(t, f.audit.chain.Verify(f.audit.keys))
+			fl := view.Flow
+			require.Equal(t, trust.ReasonOperatorStop, fl.Attestation.Reason)
+			require.Equal(t, "deny", string(fl.Attestation.Outcome))
+			require.False(t, fl.Decision.Release)
+			require.Equal(t, "trust_denied", string(fl.Decision.Reason))
+			require.Equal(t, fl.Attestation.AttestationID, fl.Decision.AttestationID)
+			require.NoError(t, fl.Decision.VerifySignature(f.mat.Store))
+			require.Equal(t, `sagvd_release_decisions_total{decision="trust_denied"} 1`, f.metric(`sagvd_release_decisions_total{decision="trust_denied"}`))
+			require.Equal(t, `sagvd_jobs_completed_total{outcome="fail"} 1`, f.metric(`sagvd_jobs_completed_total{outcome="fail"}`))
+			require.Empty(t, f.metric(`sagvd_release_decisions_total{decision="release"}`))
+			require.Eventually(t, func() bool { return strings.Contains(f.logs.String(), "stop_serial=8") }, 5*time.Second, 5*time.Millisecond,
+				"the log, to which a job's end is written last, does not name the stop")
+			require.Equal(t, tc.asked, asked.Load())
+			require.Zero(t, held.Load(), "no list is kept back once the job is over")
+		})
+	}
+}
+
 // A model that misses its references is refused: a signed release=false,
 // the session closed as an incident, the answer withheld. An answer that
 // is not an answer aborts the flow as an integrity incident. A bundle
@@ -358,6 +442,29 @@ func TestDaemon_RefusesAndAbortsOnTheRecord(t *testing.T) {
 	require.NoError(t, f.audit.chain.Verify(f.audit.keys))
 }
 
+// Whoever reads a job that failed on a file of this host is told what was wrong
+// with it, and nowhere in the job where that file is. The daemon's log has it.
+func TestDaemon_AJobDoesNotSayWhereThisHostKeepsItsFiles(t *testing.T) {
+	f := newDaemonFixture(t, nil)
+	id := f.submit(PolicyProfileGate)
+	aside := f.dir + ".aside"
+	require.NoError(t, os.Rename(f.dir, aside))
+	require.NoError(t, os.Symlink(f.dir, f.dir)) // it leads to itself: root does not look into it either
+	t.Cleanup(func() { _ = errors.Join(os.Remove(f.dir), os.Rename(aside, f.dir)) })
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	require.Error(t, f.worker(ctx, func(string) []byte { return nil }), "the worker gets no job")
+	view := f.waitJob(id, "failed")
+	const why = "genome.bundle_dir cannot be opened: open "
+	told := why + filepath.Base(f.dir) + ": too many levels of symbolic links"
+	require.Contains(t, view.Error.Message, told)
+	require.Contains(t, view.Flow.Abort.Reason, told)
+	raw, err := json.Marshal(view)
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), filepath.Dir(f.dir))
+	require.Eventually(t, func() bool { return strings.Contains(f.logs.String(), why+f.dir+": ") }, 5*time.Second, 10*time.Millisecond)
+}
+
 // A worker whose Evidence is older than runtime.evidence_max_age when a
 // job is ready for it is told to attest again; the job keeps its place
 // and the next attested session gets it.
@@ -382,7 +489,7 @@ func TestDaemon_StaleEvidenceIsToldToAttestAgain(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, JobStatusQueued, view.Status, "the job kept its place")
 	require.Equal(t, []string{"REQUEST_RECEIVED", "TRUST_EVALUATED"}, f.kinds())
-	require.Contains(t, string(f.audit.chain.Events()[1].Payload), `"code":"evidence_stale"`)
+	require.Contains(t, string(audittest.Events(t, f.audit.chain)[1].Payload), `"code":"evidence_stale"`)
 
 	// A fresh session gets it.
 	require.NoError(t, f.worker(ctx, func(string) []byte { return f.sealed.rightOutput(t, nil) }))

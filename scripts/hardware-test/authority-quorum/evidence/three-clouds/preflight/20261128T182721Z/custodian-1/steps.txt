@@ -1,0 +1,12 @@
+== 18:31:18 inputs (mode: preflight, custodian 1, chip family: gcp-sev-snp-vtpm)
+store: bucket
+== 18:31:19 this machine's own keys (keygen): nothing of them leaves it but public halves
+== 18:31:19 the chip's reports (gcp-sev-snp-vtpm), and the AMD chain of this chip's product
+chip: family=gcp-sev-snp-vtpm product=milan chain=amd-milan-cert_chain.pem
+== 18:31:35 this chip, held to the verifier of the release before anything is asked of it
+admitted: the verifier of the release took this chip's report, as gcp-sev-snp — application/vnd.veraison.tsm-report+json, measurement f67900851e25a378f04b4d4b5f1ea4410c11deb74e97ddcc7e3363a33f6e1dbb7880d304005387bc98e9cbdceec4ea28, handshake 509 ms
+== 18:31:37 sagvd on this chip: its identity; its escrow key of the policy made here and sealed to it
+seal-keys exit=0 sealed=keys.authority_signing.seed_path,keys.session_sealing.material_path,keys.audit_signing.seed_path,vault.tls.server_key,http_api.bearer_token_file
+escrow-provision exit=0 escrow_key=a621b9504091edb5 sealed to gcp-sev-snp-vtpm
+identity again exit=0
+== 18:31:50 preflight: this custodian's part is over

@@ -17,17 +17,21 @@ created and deleted by the run.
 
 1. **Downloads the release's assets** — the five binaries, from 0.8.0
    their `-fips` variants on the certified module (ADR 0030), from 0.12.0
-   `acpctl` and `acp-keygen` for the five other platforms
-   (`<tool>-<os>-<arch>`), the Python distribution (the wheel and the
-   sdist) and the signed checksums list, and the worker package, their
+   the tools for the other platforms (`<tool>-<os>-<arch>`: `acpctl` and
+   `acp-keygen` for five, and from 0.15.0 the console `vgconsole` for those
+   and Linux x86-64), the Python distribution (the wheel and the sdist) and
+   the signed checksums list, and the worker package, their
    keyless cosign signatures and certificates, the SBOMs with theirs, and
    the SLSA provenance — and **verifies every one** before anything runs:
-   from 0.12.0 `sha256sum -c` of every artifact against the signed list
-   first; `cosign verify-blob` against the release workflow's identity
+   from 0.12.0 the signed list first — its signature, then `sha256sum -c`
+   of every artifact against it; the artifacts are the ones the verified
+   list names, the kit keeping no list of its own, and step 2 holds the
+   list's tools for the other platforms to those the tag's Makefile
+   builds; `cosign verify-blob` against the release workflow's identity
    and the GitHub OIDC issuer (twelve signatures; twenty-two from 0.8.0;
-   forty-seven from 0.12.0), `slsa-verifier verify-artifact` against the
+   forty-seven from 0.12.0; fifty-nine from 0.15.0), `slsa-verifier verify-artifact` against the
    source repository and the tag (six artifacts; eleven from 0.8.0;
-   twenty-four from 0.12.0), and
+   twenty-four from 0.12.0; thirty from 0.15.0), and
    the tag's own signature against the keys pinned on `main`
    (`.github/allowed_signers`). A signature that does not verify stops
    the run. From 0.4.3 the release carries a Sigstore bundle beside each
@@ -37,7 +41,7 @@ created and deleted by the run.
    check an air-gapped site runs. (A release before 0.4.2 has four
    binaries and no package: eight signatures, four provenances, and the
    pieces below from the tag's source — the record of `v0.4.1` says so.)
-2. **Rebuilds every released binary (the five; the `-fips` five from 0.8.0; the ten cross builds from 0.12.0), the worker package and, from 0.12.0, the Python distribution from the tag** with
+2. **Rebuilds every released binary (the five; the `-fips` five from 0.8.0; from 0.12.0 the cross builds the tag's Makefile names — ten, sixteen from 0.15.0), the worker package and, from 0.12.0, the Python distribution from the tag** with
    the inputs `release.yml` uses (the tag as VERSION, the commit as COMMIT,
    its time as SOURCE_DATE_EPOCH, CGO off, linux/amd64 — the cross builds
    name their own GOOS/GOARCH in the Makefile; the wheel and the sdist by
@@ -123,3 +127,5 @@ holds reports, decisions and logs only.
 | `v0.13.0` | [`evidence/20261028T214656Z/`](evidence/20261028T214656Z/) | 197 assets; `sha256sum -c` of the signed list first — 23 of 23 files; the forty-seven pairs and the forty-seven bundles verified (the bundles with `--trusted-root` and the network denied), twenty-four provenances and the tag; the twenty binaries, the package, the wheel and the sdist rebuilt from the tag byte for byte (go1.27.3 and Python 3.12.2 on Darwin arm64, each cross build for its own platform); the guest from release assets alone — the released daemons reporting `v0.13.0` at `22e44391`, the key files sealed to the chip, both rogues refused, the gate job EXACT, the audit log verified (17 events); 121.5 s on the guest. The kit ran 9 minutes after the release was published; the images kit and the one-button kit on SEV-SNP and on TDX (`../gcp-deploy/`) ran against the same release (their records in `../release-deploy-images/` and `../gcp-deploy/`). |
 | `v0.14.0-rc1` (rehearsal: the action pins of #208 in `release.yml`, the `aws-sev-snp` family and the Azure button in a release's tree; release procedure §4.1) | [`evidence/20261029T194751Z/`](evidence/20261029T194751Z/) | 197 assets; `sha256sum -c` of the signed list first — 23 of 23 files; the forty-seven pairs and the forty-seven bundles verified (the bundles with `--trusted-root` and the network denied), twenty-four provenances and the tag; the twenty binaries, the package, the wheel and the sdist rebuilt from the tag byte for byte (go1.27.3 and Python 3.12.2 on Darwin arm64, each cross build for its own platform); the guest from release assets alone — the released daemons reporting `v0.14.0-rc1` at `e7749ed3`, the key files sealed to the chip, both rogues refused, the gate job EXACT, the audit log verified (17 events); 128.9 s on the guest. The kit ran as soon as the rehearsal's release was published; the images kit ran against the same rehearsal (its record in `../release-deploy-images/`). |
 | `v0.14.0` | [`evidence/20261029T211713Z/`](evidence/20261029T211713Z/) | 197 assets; `sha256sum -c` of the signed list first — 23 of 23 files; the forty-seven pairs and the forty-seven bundles verified (the bundles with `--trusted-root` and the network denied), twenty-four provenances and the tag; the twenty binaries, the package, the wheel and the sdist rebuilt from the tag byte for byte (go1.27.3 and Python 3.12.2 on Darwin arm64, each cross build for its own platform); the guest from release assets alone — the released daemons reporting `v0.14.0` at `3c5e632c`, the key files sealed to the chip, both rogues refused, the gate job EXACT, the audit log verified (17 events); 129.7 s on the guest. The kit ran nine minutes after the release was published; the images kit ran against the same release (its record in `../release-deploy-images/`). |
+| `v0.15.0-rc2` (rehearsal again after `v0.15.0-rc1` stopped at its upload: the assets named from the build's lists and a rehearsal's release a pre-release, #241; release procedure §4.1) | [`evidence/20261129T205148Z/`](evidence/20261129T205148Z/) | 245 assets; the signed list verified first and the artifacts taken from it — 29 of 29 files; the fifty-nine pairs and the fifty-nine bundles verified (the bundles with `--trusted-root` and the network denied), thirty provenances and the tag; the list's sixteen tools for the other platforms the sixteen the tag's Makefile builds; the twenty-six binaries, the package, the wheel and the sdist rebuilt from the tag byte for byte (go1.27.4 and Python 3.12.2 on Darwin arm64, the console's six builds among them); the guest from release assets alone — the released daemons reporting `v0.15.0-rc2` at `ec709364`, the key files sealed to the chip, both rogues refused, the gate job EXACT, the audit log verified (17 events); 105.2 s on the guest. 55 minutes after the rehearsal's release was published. |
+| `v0.15.0` | [`evidence/20261129T222448Z/`](evidence/20261129T222448Z/) | The same on the release: 245 assets; 29 of 29 files on the signed list; fifty-nine pairs, fifty-nine bundles with no route, thirty provenances and the tag; the twenty-nine rebuilt from the tag byte for byte (go1.27.4); the released daemons reporting `v0.15.0` at `ec709364`, the key files sealed, both rogues refused, the gate job EXACT, 17 events verified; 107.2 s on the guest. 70 minutes after the release was published; the images kit ran against the same release (its record in `../release-deploy-images/`). |

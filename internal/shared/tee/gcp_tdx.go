@@ -47,7 +47,8 @@ type GCPTDXVerifierConfig struct {
 	// PCSURL overrides the Intel PCS base URL (a mirror, a PCCS).
 	PCSURL string
 	// PCSCacheDir keeps the TCB info and QE identity documents between
-	// runs; each is checked like a fresh one on every use.
+	// runs, as the verifier's memory does within one; each is checked like a
+	// fresh one on every use.
 	PCSCacheDir string
 	// IntelRootPEM overrides the pinned Intel SGX Root CA.
 	IntelRootPEM []byte
@@ -224,7 +225,7 @@ func NewGCPTDXVerifier(_ crypto.PublicKey, expected Measurement, cfg GCPTDXVerif
 		cfg:        cfg,
 		acceptable: acc,
 		statuses:   statuses,
-		pcs:        pcsClient{baseURL: cfg.PCSURL, cache: pcsCache{dir: cfg.PCSCacheDir}, rootOverride: cfg.IntelRootPEM, now: cfg.Now},
+		pcs:        pcsClient{baseURL: cfg.PCSURL, cache: &pcsCache{dir: cfg.PCSCacheDir}, rootOverride: cfg.IntelRootPEM, now: cfg.Now},
 	}, nil
 }
 

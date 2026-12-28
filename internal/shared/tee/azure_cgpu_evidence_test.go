@@ -8,6 +8,7 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -30,9 +31,7 @@ func azureCGPUCapturedEvidence(t *testing.T) (Evidence, []byte) {
 	t.Helper()
 	read := func(name string) []byte {
 		b, err := os.ReadFile(filepath.Join(azureCGPUCapture, name))
-		if err != nil {
-			t.Skip("azure-cgpu capture not present: " + name)
-		}
+		require.NoError(t, err)
 		return b
 	}
 	ev, err := json.Marshal(azureCGPUEvidence{Schema: AzureCGPUEvidenceSchema, HCLReport: read("hcl-report.bin"),
@@ -51,8 +50,8 @@ func azureCGPUCapturedVerifier(t *testing.T, chain []byte, mutate func(*AzureCGP
 	require.NotNil(t, block)
 	oldFetch, oldGet := amdKDSGetVCEKFor, nrasHTTPGet
 	t.Cleanup(func() { amdKDSGetVCEKFor, nrasHTTPGet = oldFetch, oldGet })
-	amdKDSGetVCEKFor = func(_ string, product string, _ [64]byte, _ uint64) ([]byte, error) {
-		require.Equal(t, "Genoa", product, "an NCC H100 v5 is a Genoa chip")
+	amdKDSGetVCEKFor = func(_ string, report *sevSNPReport) ([]byte, error) {
+		require.Equal(t, "Genoa", sevProductName(report), "an NCC H100 v5 is a Genoa chip")
 		return block.Bytes, nil
 	}
 	nrasHTTPGet = func(string) ([]byte, error) { return nil, os.ErrNotExist }
@@ -61,7 +60,9 @@ func azureCGPUCapturedVerifier(t *testing.T, chain []byte, mutate func(*AzureCGP
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(cache, "nras-jwks.json"), jwks, 0o600))
 	cfg := AzureCGPUVerifierConfig{AMDRootPEM: chain, NRASCacheDir: cache, VCEKCacheDir: t.TempDir(),
-		Now: func() time.Time { return time.Date(2026, 9, 16, 13, 36, 0, 0, time.UTC) },
+		// The capture is of September 2026, before the fixes of these bulletins.
+		SEVSNP: SEVSNPPolicy{AcceptWithout: azureIsWithout},
+		Now:    func() time.Time { return time.Date(2026, 9, 16, 13, 36, 0, 0, time.UTC) },
 		// Revocation is checked in its own tests (nvidia_ocsp_test.go), from
 		// NVIDIA's stored answers; the captured verifier leaves it off so no
 		// test reaches for the responder.
@@ -95,6 +96,16 @@ func TestAzureCGPUVerifierAcceptsTheCapturedConfidentialGPUVM(t *testing.T) {
 	require.Equal(t, "https://nras.attestation.nvidia.com", verdict.GPUs[0].Issuer)
 	require.Equal(t, uint16(tpmAlgSHA256), verdict.PCRSelections[0].HashAlg)
 	require.Equal(t, []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14}, verdict.PCRSelections[0].PCRs)
+
+	// Under a policy that accepts it without none of them, the chip is refused
+	// for each.
+	for _, id := range azureIsWithout {
+		one := azureCGPUCapturedVerifier(t, chain, func(c *AzureCGPUVerifierConfig) {
+			c.SEVSNP.AcceptWithout = slices.DeleteFunc(slices.Clone(azureIsWithout), func(other string) bool { return other == id })
+		})
+		_, err = one.Verify(ev, Nonce(azureCGPUCaptureNonce))
+		requireIntegrityErr(t, err, id)
+	}
 
 	// Pinned to what it is.
 	strict := azureCGPUCapturedVerifier(t, chain, func(c *AzureCGPUVerifierConfig) {

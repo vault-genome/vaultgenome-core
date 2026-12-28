@@ -47,9 +47,10 @@ type AzureSEVSNPProducerConfig struct {
 // AzureSEVSNPVerifierConfig configures the verifier, anywhere.
 type AzureSEVSNPVerifierConfig struct {
 	// AMDKDSURL overrides AMD KDS; AMDRootPEM is the ASK+ARK chain (PEM)
-	// of the chip's product (Milan or Genoa, as the report says), required,
-	// and its root must be one the binary pins (ADR 0024); VCEKCacheDir
-	// keeps fetched VCEKs; MinReportedTCB is the TCB floor.
+	// of the chip's product line, one of each line that is accepted,
+	// required, and its root must be one the binary pins (ADR 0024);
+	// VCEKCacheDir keeps the VCEKs that reports have verified under;
+	// MinReportedTCB is the TCB floor.
 	AMDKDSURL      string
 	AMDRootPEM     []byte
 	VCEKCacheDir   string
@@ -65,6 +66,8 @@ type AzureSEVSNPVerifierConfig struct {
 	// AcceptableMeasurements lists every SNP measurement accepted. When
 	// empty, falls back to VerifierSpec.ExpectedMeasurement.
 	AcceptableMeasurements []Measurement
+	// Now is the clock a VCEK's validity is checked at; nil means time.Now.
+	Now func() time.Time
 }
 
 // azureSEVSNPEvidence is the Evidence envelope.
@@ -154,7 +157,8 @@ type AzureSEVSNPVerdict struct {
 
 // NewAzureSEVSNPVerifier constructs the verifier.
 func NewAzureSEVSNPVerifier(_ crypto.PublicKey, expected Measurement, cfg AzureSEVSNPVerifierConfig) (*AzureSEVSNPVerifier, error) {
-	snp, err := newAzureSNPChecker(string(ProviderAzureSEVSNP), cfg.AMDRootPEM, cfg.AMDKDSURL, cfg.VCEKCacheDir, cfg.MinReportedTCB, cfg.AcceptablePCRDigests, cfg.SEVSNP)
+	chips := &chipCertificates{chainPEM: cfg.AMDRootPEM, kdsURL: cfg.AMDKDSURL, now: cfg.Now, cache: vcekCache{dir: cfg.VCEKCacheDir}}
+	snp, err := newAzureSNPChecker(string(ProviderAzureSEVSNP), chips, cfg.MinReportedTCB, cfg.AcceptablePCRDigests, cfg.SEVSNP)
 	if err != nil {
 		return nil, err
 	}
@@ -215,6 +219,26 @@ func (v *AzureSEVSNPVerifier) VerifyEvidence(ev Evidence, nonce Nonce) (*AzureSE
 		PCRSelections: quote.PCRSelections, PCRDigest: quote.PCRDigest}, nil
 }
 
+// Claimed implements Claimer: the launch measurement of the chip's report
+// inside the HCL report, over this nonce — the vTPM's quote by the key that
+// report names binds it —; the VCEK, its chain, the TCB and the boot are
+// not checked.
+func (v *AzureSEVSNPVerifier) Claimed(ev Evidence, nonce Nonce) (Measurement, error) {
+	family := string(ProviderAzureSEVSNP)
+	var env azureSEVSNPEvidence
+	if err := json.Unmarshal(ev, &env); err != nil || env.Schema != AzureSEVSNPEvidenceSchema {
+		return nil, shared_errors.Integrity(shared_errors.CodeSignatureInvalid, family+": evidence is not a "+AzureSEVSNPEvidenceSchema+" envelope", err)
+	}
+	h, err := parseHCLReport(env.HCLReport)
+	if err != nil {
+		return nil, shared_errors.Integrity(shared_errors.CodeSignatureInvalid, family+": HCL report", err)
+	}
+	if _, err := h.quoteOver(family, env.QuoteMessage, env.QuoteSignature, nonce); err != nil {
+		return nil, err
+	}
+	return append(Measurement(nil), h.SNP.Measurement[:]...), nil
+}
+
 // azureSEVSNPCapability: the vTPM and tpm2-tools. The HCL report itself is
 // read when the producer opens.
 func azureSEVSNPCapability() (bool, string) {
@@ -231,4 +255,5 @@ func azureSEVSNPCapability() (bool, string) {
 var (
 	_ Producer = (*AzureSEVSNPProducer)(nil)
 	_ Verifier = (*AzureSEVSNPVerifier)(nil)
+	_ Claimer  = (*AzureSEVSNPVerifier)(nil)
 )

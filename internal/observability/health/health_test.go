@@ -4,10 +4,13 @@
 package health
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -101,6 +104,25 @@ func TestServer_NilLoggerReplacedWithDefault(t *testing.T) {
 	require.NoError(t, srv.Start())
 	require.NoError(t, srv.Close(context.Background()))
 }
+
+// Whoever reads the numbers and hangs up in the middle is no fault of this host.
+func TestServer_AReaderOfTheNumbersThatHangsUp(t *testing.T) {
+	t.Parallel()
+	var logs bytes.Buffer
+	registry := metrics.NewRegistry()
+	registry.NewCounter("asked_total", "How often it was asked.")
+	srv := NewServer("", NewState(), registry, slog.New(slog.NewTextHandler(&logs, nil)))
+	ask := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	srv.metrics(httptest.NewRecorder(), ask)
+	require.Empty(t, logs.String(), "whoever reads them to their end is not told of")
+	srv.metrics(gone{httptest.NewRecorder()}, ask)
+	require.Contains(t, logs.String(), `level=WARN msg="metrics write failed" err="the reader is gone"`)
+}
+
+// gone is an answer to somebody who has hung up.
+type gone struct{ *httptest.ResponseRecorder }
+
+func (gone) Write([]byte) (int, error) { return 0, errors.New("the reader is gone") }
 
 // ---- small helpers ------------------------------------------------------
 

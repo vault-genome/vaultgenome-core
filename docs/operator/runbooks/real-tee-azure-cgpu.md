@@ -56,7 +56,7 @@ the paravisor and firmware Azure measures — the same for every VM of the
 same generation, not the OS. The OS and the driver are in the vTPM's PCRs,
 which the quote records; `identity` prints what this boot measured as
 `vtpm.pcr_digest_hex` (the digest over the PCRs the quote selects —
-`tee.vtpm_quote_pcrs`, `sha256:0-14` by default), and a peer pins it with
+`tee.vtpm_quote_pcrs`, PCRs 0 to 14 by default), and a peer pins it with
 `pcr_digests`, which is required: the launch measurement says nothing of
 the OS (ADR 0037). The GPU's software is pinned through NVIDIA's claims
 (`gpu_policy`).
@@ -77,6 +77,7 @@ GPU verifier):
             "amd_cert_chain_path": "/etc/acp/crosscloud/amd-genoa-cert_chain.pem",
             "vcek_cache_dir": "/var/lib/acp/vcek-cache",
             "nras_cache_dir": "/var/lib/acp/nras-cache",
+            "sev_snp": { "accept_without": ["AMD-SB-3037", "AMD-SB-3038", "AMD-SB-3059", "AMD-SB-3061"] },
             "gpu_policy": { "hw_models": ["GH100"], "driver_versions": ["595.71.05"] } } }
 ```
 
@@ -101,15 +102,18 @@ GPU verifier):
   chain the evidence carries (ADR 0021: the report's signature and nonce,
   the chain to NVIDIA's device root, the firmware id, every measurement
   against the driver and VBIOS manifests from NVIDIA's RIM service, kept
-  under `rim_cache_dir`; `rim_service_url` overrides the service;
+  under `rim_cache_dir`, one that does not hold asked for anew;
+  `rim_service_url` overrides the service;
   `nvidia_device_root_path` / `nvidia_rim_root_path` replace the pinned
-  roots), or `own`: this verifier's evaluation alone, NVIDIA's tokens
+  roots, and an empty file there is refused), or `own`: this verifier's evaluation alone, NVIDIA's tokens
   not required and no NVIDIA service on the path but the RIM service (or
   a warm `rim_cache_dir`) — the manifests' XML signatures are verified
   (goxmldsig, `docs/dependencies/goxmldsig.md`); note that the
   secure-boot and debug-mode claims come only from NVIDIA's tokens, so
   `own` does not assert them and `both` remains the stronger policy where
-  NRAS is reachable. With `both` or `own`, the guest's `gpu_attest_command` must
+  NRAS is reachable. Under `nras` nothing reads the settings of the
+  manifests, of the roots or of revocation, and one of them beside it is
+  refused at start. With `both` or `own`, the guest's `gpu_attest_command` must
   print the full form (`{"nras": …, "gpu_evidence": […]}`, as the kit's
   `gpu-token.py` does), or the handshake is refused for want of a report.
   What the verifier checked is on the audit record: the `TRUST_EVALUATED`
@@ -129,8 +133,12 @@ GPU verifier):
   under their delegated responder certificates and cached a day under
   `rim_cache_dir`; a revoked, unknown, stale or unverifiable answer
   refuses the handshake) or `off` (unchecked, and the audit record says
-  `revocation_checked: false`). The per-GPU leaf is not served by the
-  responder; its issuers' status stands for it.
+  `revocation_checked: false`; an `ocsp_url` beside it is refused, since
+  nobody is asked). The per-GPU leaf is not served by the responder; its
+  issuers' status stands for it.
+- `sev_snp.accept_without`: the AMD bulletins whose fixes Azure's hosts do
+  not show yet, accepted by name and on the record, as in the
+  `azure-sev-snp` runbook (§C).
 - `gpu_policy`: `hw_models`, `driver_versions`, `vbios_versions` pin what
   NVIDIA reports (`GH100`, `595.71.05`, `96.00.9F.00.04` on the machine
   measured); `allow_secure_boot_off`, `allow_debug`, `allow_unsigned_rim`
@@ -143,10 +151,12 @@ GPU verifier):
   and firmware and says nothing of the OS (ADR 0037).
 - `vtpm_quote_pcrs` and `vtpm_seal_pcrs` (set both, to the same): the
   PCRs the quote covers and the key files are sealed to. The default is
-  `sha256:0-14`, and PCR 10 is IMA's runtime log, which an image that runs
+  PCRs 0 to 14, and PCR 10 is IMA's runtime log, which an image that runs
   IMA — Azure's Ubuntu 24.04 Confidential VM image does — extends as files
   are first read: a pin or a seal over it does not hold across a restart.
-  Name `sha256:0-9,11-14` (ADR 0037, amendment of 2026-10-28) before
+  Name the boot without it,
+  `sha256:0,1,2,3,4,5,6,7,8,9,11,12,13,14` (ADR 0037, amendment
+  of 2026-10-28; a list of single PCRs: a range is refused), before
   `identity` and `seal-keys`; seal and start after
   `systemd-pcrphase.service` (PCR 11 carries the boot's phase; the
   `azure-sev-snp` runbook, §C).
@@ -187,8 +197,8 @@ NVIDIA's word, the genome gated EQUIVALENT on the H100, RTO 24.99 s.
 
 No derived-key interface from the TEE; the escrow key is sealed to the
 guest's vTPM under a policy of the pinned PCRs (ADR 0022,
-`tee.vtpm_seal_pcrs`, default sha256:0-14; name sha256:0-9,11-14 where
-the image runs IMA, §C), with tpm2-tools on the guest;
+`tee.vtpm_seal_pcrs`, PCRs 0 to 14 by default; the same without PCR 10
+where the image runs IMA, §C), with tpm2-tools on the guest;
 `sagvd seal-keys`, `acp-compute seal-keys` and `acp-bootstrap seal-keys`
 seal the daemons' other secret files — seeds, TLS keys, tokens — the same
 way (ADR 0023).

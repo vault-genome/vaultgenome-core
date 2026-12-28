@@ -5,17 +5,17 @@
 # Build context: the repository root (docker-compose.yml passes
 # `context: ../..`), which is the Go module root.
 #
-# Builder: golang:1.27.4-alpine — the same patched toolchain CI and
+# Builder: golang:1.27.5-alpine — the same patched toolchain CI and
 # release.yml pin (see docs/doctrine/ci-security-policy.md §2). Both base
-# images are pinned by digest (the builder resolved 2026-11-17, the runtime
-# 2026-10-13): bump tag and digest together.
+# images are pinned by digest: what each tag named on 2026-12-27. The next
+# ones are asked for by .github/dependabot.yml.
 # Runtime: distroless/static-debian12:nonroot — no shell, no package
 # manager, no root, no network tools; one static binary reading JSON
 # config and key material from read-only bind mounts.
 
 # ---- build stage ------------------------------------------------------------
 
-FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS builder
+FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS builder
 
 WORKDIR /src
 
@@ -46,6 +46,10 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 
 COPY --from=builder /out/sagvd /usr/local/bin/sagvd
+
+# The base's own user, said here too: whatever the base becomes, nothing in
+# this image runs as root.
+USER 65532:65532
 
 # Must match the listen_address fields in config.json:
 # 9443 Return Path (mTLS), 9080 REST API (bearer token), 9091 health.

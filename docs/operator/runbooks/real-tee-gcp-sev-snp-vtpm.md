@@ -51,7 +51,7 @@ selection (the boot-chain kit, `scripts/hardware-test/gcp-sev-snp/boot-chain`).
 `identity` prints `tee_provider: gcp-sev-snp-vtpm`, the 48-byte
 `tee_measurement_hex` (Google's UEFI for this vCPU count) and
 `vtpm.pcr_digest_hex`: the digest over the boot PCRs of the SHA-256 bank,
-`sha256:0-9` by default — the firmware's (0–7) and GRUB's (8: its commands
+PCRs 0 to 9 by default — the firmware's (0–7) and GRUB's (8: its commands
 and the kernel's command line; 9: every file it read, the kernel and its
 initrd among them), as TPM2_Quote computes it. A peer or a destination entry
 pins both: the measurement file, and `pcr_digests` with the boots it may run.
@@ -78,7 +78,7 @@ this one does.
 Under `tee.provider: gcp-sev-snp-vtpm` the key files are sealed to both the
 chip and the vTPM (`tee.sealer: auto`, which is `both` here): the chip's
 derived key — this chip, Google's firmware, the guest policy — nested inside
-a vTPM object under a policy of the boot PCRs (`sha256:0-9` unless
+a vTPM object under a policy of the boot PCRs (0 to 9 unless
 `tee.vtpm_seal_pcrs` names others). A file opens on this chip and on the boot
 the PCR policy names; it does not open on another kernel, and not on another
 chip (ADR 0037).

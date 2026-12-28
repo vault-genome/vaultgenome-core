@@ -1,0 +1,36 @@
+{
+  "anchors": [
+    {
+      "provider": "gcp-sev-snp",
+      "expected_measurement_hex": "220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a",
+      "chain": "amd-milan-cert_chain.pem"
+    },
+    {
+      "provider": "gcp-sev-snp-vtpm",
+      "expected_measurement_hex": "f67900851e25a378f04b4d4b5f1ea4410c11deb74e97ddcc7e3363a33f6e1dbb7880d304005387bc98e9cbdceec4ea28",
+      "chain": "amd-milan-cert_chain.pem",
+      "pcr_digests": [
+        "20bfa18d07d5f418008735a18ce86e133715022836999f46fa13401f5a9a8368"
+      ],
+      "gce_project_ids": [
+        "rats-probe"
+      ]
+    },
+    {
+      "provider": "aws-sev-snp",
+      "expected_measurement_hex": "7a89cceaaba0bbdddc4f775acca3ef15d1f9bf8abccdc6115cfad7fb8eae113df3ee0bb50efa34db9c53ae065b1dc766",
+      "chain": "amd-milan-vlek-cert_chain.pem",
+      "csp_ids": [
+        "CN=cc-us-east-2.amazonaws.com"
+      ]
+    },
+    {
+      "provider": "azure-sev-snp",
+      "expected_measurement_hex": "6587d41e46995d71808f7d92d859e0ed093bea3c55a342c866a20cd1a213ae4e20241bdbc44d5255222da65cce1c7f48",
+      "chain": "amd-genoa-cert_chain.pem",
+      "pcr_digests": [
+        "bdda6febfee1f233cf53a10ae148a266ccb24222bd7d03b34957cba79ed6945e"
+      ]
+    }
+  ]
+}

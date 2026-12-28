@@ -489,7 +489,7 @@ func (v *AzureSGXVerifier) applyPolicy(claims sgxClaims, nonce Nonce) (Measureme
 func (v *AzureSGXVerifier) fetchJWKS() ([]byte, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if v.jwksCache != nil && time.Since(v.jwksAt) < v.cfg.CollateralRefreshInterval {
+	if v.jwksCache != nil && time.Since(v.jwksAt) < v.cfg.CollateralRefreshInterval { // nosemgrep: vg-direct-time-now -- how old the cache is
 		return v.jwksCache, nil
 	}
 	url := v.cfg.MAAJWKSURL
@@ -501,7 +501,7 @@ func (v *AzureSGXVerifier) fetchJWKS() ([]byte, error) {
 		return nil, err
 	}
 	v.jwksCache = jwks
-	v.jwksAt = time.Now()
+	v.jwksAt = time.Now() // nosemgrep: vg-direct-time-now -- how old the cache is
 	return jwks, nil
 }
 

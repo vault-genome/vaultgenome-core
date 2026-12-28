@@ -68,7 +68,10 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
    platform's alias check, the mitigation vector, the guest policy (no
    DEBUG, no migration agent), VMPL and the challenge binding (ADR 0033),
    and is proven offline against genuine GCP and Azure reports and on GCP
-   Milan hosts in both kits (2026-10-22, C46). The TDX producer and
+   Milan hosts in both kits (2026-10-22, C46). Azure's hosts do not show the
+   fixes of four of AMD's bulletins of 2026-11-10; a deployment there accepts
+   the chip without them by name, on the record
+   (`deploy/azure/accept-without.txt`). The TDX producer and
    verifier (ADR 0018, `tee.provider: "gcp-tdx"`) do the same for a TDX
    quote: the attestation key and the PCK chain to the pinned Intel SGX Root
    CA, Intel's signed TCB info and QE identity verified before use, the
@@ -506,6 +509,18 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
    to the built image's, the chain to AWS Nitro Root CA G1, the seal/open/
    verify round trip, the tamper refusal, the chain of six and byte-identical
    inference, as in May.
+   Advisories came out since (queried 2026-12-26): 44 against `filelock`
+   4.1.1 and one against `setuptools` 84.0.0, two helpers in the lock, and one
+   against `transformers` 5.19.0. The helpers are raised, to `filelock==4.7.0`
+   and `setuptools==84.2.1`: the runtime a genome's record names has neither of
+   them, and neither has a part in the arithmetic. `transformers` stays where
+   it is, for every record above stands on that version. Its advisory
+   (GHSA-p9cj-vqc4-6qf6, fixed in 5.25.0) is of the server that `transformers
+   serve` starts, and nothing here starts it; `workers/genome/osv-scanner.toml`
+   ignores it by id until 2027-03-31, and the version is raised together with
+   the measurements. Since the same day the gate reads every list of packages
+   in the tree (`docs/doctrine/ci-security-policy.md` §5); before, it read two
+   Go modules.
 
 15. **Release signatures are the `.sig` + `.cert` pair, on cosign 2.x pinned
    (2026-09-17).**
@@ -649,7 +664,10 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
    sealing key is the fleet's.** The report is signed by the provider's VLEK
    and carries no CHIP_ID (sixty-four zero bytes), so a policy cannot pin an
    EC2 machine (`sev_snp.chip_ids` is refused for the family); it pins the
-   provider instead (`tee.peer.csp_ids`, the VLEK's CSP_ID, one per region)
+   provider instead (`tee.peer.csp_ids`, the VLEK's CSP_ID, one per region;
+   `acpctl provision` writes it on both sides from 0.16.0 on, and a deployment
+   made before has it only where somebody wrote it in:
+   [upgrading](docs/operator/08_upgrading.md))
    and the record carries REPORT_ID per boot. The firmware's derived key —
    the sealer on SEV-SNP — gave the same bytes on three EC2 hosts in two
    zones and across a reboot and two stop/starts (the first capture,
@@ -662,8 +680,8 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
    has GCP and Azure for that; the claim for EC2 (C58) is a deployment
    attested under AMD's root through the provider's key, gated EXACT, the
    audit log verified — once, in one region, on one instance type, from
-   the tree's binaries, without a reset; the one-button deployment on EC2
-   comes with the release that carries the family.
+   the tree's binaries, without a reset; the one-button deployment on EC2,
+   with a stop and a start, is C59.
 
 20. **The console (ADR 0039) is one person's hands, on what a deployment already
    does.** One holder of the stop and of the right to order a move: no second
@@ -676,10 +694,18 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
    does not switch the bank's clients, and the sealed model travels whole, with no
    resume. The page reads the live segment of the journal; closed segments stay
    `acpctl`'s. Updating a server is not on the page: `08_upgrading.md` is still a
-   person with a terminal. The application is built for six platforms and has run
-   on macOS on Apple silicon; the macOS and Windows files are not yet signed by a
+   person with a terminal. The macOS and Windows files are not yet signed by a
    Developer ID or an Authenticode certificate, so those systems warn before the
-   first opening.
+   first opening. On a Linux that is not Debian or Ubuntu the page opens in the
+   browser.
+
+   Of a fleet (ADR 0046) it shows one at a time: one data directory keeps the
+   pass of one. The key that stops the fleet is the key its policy is signed
+   with, so the operator's computer holds both. Every machine of the custody
+   keeps its own list of people, so an invitation or a removal is done on each,
+   and the operator asks again one that was away. An invitation nobody has used
+   cannot be taken back, at a daemon's console either: it ends by its own time,
+   three days unless another was given.
 
 21. **A standby goes on by itself for one hop (ADR 0041), and training continues
    to the bit only where the arithmetic is the same (ADR 0040).** With
@@ -723,3 +749,30 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
    standby of [C62](VERIFIABLE-CLAIMS.md#c62), started by the destination
    while the model answered); a CPU of another family and a GPU have not been
    measured, and bfloat16 is held by the tests' tiny model only.
+22. **The release authority is a set of custodians (ADR 0042): two of three give a key
+   back, and losses are survived one after another, for as long as the reserve
+   lasts.** With 2 of 3 one custodian may be lost or compromised; from a loss until
+   every member of the new set holds its share of the new sharing, both that remain
+   must work correctly. Two lost at once is beyond 2 of 3 — the one left gives no
+   key —: a larger set (the same formats, stage 5 of the plan) or a new policy signed
+   by the operator. When the policy's reserve is used up the operator signs a policy
+   with more. One policy serial still performs one failover (ADR 0012): the set is
+   made whole with no person, and the next failover takes the operator's next policy
+   — on the record ([C63](VERIFIABLE-CLAIMS.md#c63)) the operator signed it once,
+   between the two losses. A custodian the others cannot reach is held lost though
+   it lives, and a primary that k custodians cannot see is failed over though it
+   lives (C35); if the decisions of those k run out before the standby has restored
+   and the primary is then seen again, nobody confirms that restore, and moving on
+   takes a new policy. If two custodians are lost one over the other while a
+   replacement is half accepted, the set goes on by its old shares, a restore still
+   works, and the operator's next policy makes it whole (the reserve's rank, an
+   accepted limit). Custodians of one chip family share that family's flaws: the
+   policy can name custodians on AMD SEV-SNP and on Intel TDX (ADR 0022), and does
+   not require it; on the record all three are AMD SEV-SNP — Milan on Compute Engine
+   and EC2, Genoa on Azure. On Azure the cloud places the machine, and a host whose
+   chip firmware is under AMD's floor is refused by the release's verifier before
+   anything is made: the run is placed anew (10 times in the runs of the record). No
+   test shows the order of two replacements of one rank — the rule of one side
+   decides first —, and no exercise builds a custodian's log as its host wires it
+   when it follows the reserve after a restart. ADR 0042, "What it assumes, and its
+   limits", has the whole list.

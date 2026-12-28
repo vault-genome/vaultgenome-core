@@ -23,7 +23,7 @@ INFO	verification API takes only callers with a certificate of the client CA	{"c
 2026/10/20 22:48:49 http: TLS handshake error from 127.0.0.1:56256: unexpected EOF
 INFO	gin	[GIN] 2026/10/20 - 22:48:49 | 200 |    7.144562ms |             ::1 | GET      "/.well-known/veraison/verification"
 INFO	gin	
-INFO	gin	[GIN] 2026/10/20 - 22:49:02 | 200 |    5.397247ms |   104.14.24.198 | GET      "/.well-known/veraison/verification"
+INFO	gin	[GIN] 2026/10/20 - 22:49:02 | 200 |    5.397247ms |   <runner> | GET      "/.well-known/veraison/verification"
 INFO	gin	
 INFO	gin	[GIN] 2026/10/20 - 22:49:11 | 200 |    5.893062ms |   10.128.15.212 | GET      "/.well-known/veraison/verification"
 INFO	gin	

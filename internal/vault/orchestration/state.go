@@ -165,6 +165,10 @@ var happyPathTransitions = []Transition{
 	// Stage 4 → Stage 5
 	{From: StateDisclosure, To: StateExternalCompute, Trigger: "manifest.dispatched"},
 
+	// Stage 4 → Stage 8 where the operator's stop list, asked again before the
+	// disclosure, denies the peer it admitted: nothing is disclosed.
+	{From: StateDisclosure, To: StateRelease, Trigger: "attestation.deny"},
+
 	// Stage 5 → Stage 6
 	{From: StateExternalCompute, To: StateReturn, Trigger: "candidate.received"},
 

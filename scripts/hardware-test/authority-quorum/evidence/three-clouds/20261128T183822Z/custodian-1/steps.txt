@@ -1,0 +1,25 @@
+== 18:42:17 inputs (mode: quorum, custodian 1, chip family: gcp-sev-snp-vtpm)
+store: bucket
+== 18:42:18 this machine's own keys (keygen): nothing of them leaves it but public halves
+== 18:42:18 the chip's reports (gcp-sev-snp-vtpm), and the AMD chain of this chip's product
+chip: family=gcp-sev-snp-vtpm product=milan chain=amd-milan-cert_chain.pem
+== 18:42:34 this chip, held to the verifier of the release before anything is asked of it
+admitted: the verifier of the release took this chip's report, as gcp-sev-snp — application/vnd.veraison.tsm-report+json, measurement f67900851e25a378f04b4d4b5f1ea4410c11deb74e97ddcc7e3363a33f6e1dbb7880d304005387bc98e9cbdceec4ea28, handshake 510 ms
+== 18:42:36 sagvd on this chip: its identity; its escrow key of the policy made here and sealed to it
+seal-keys exit=0 sealed=keys.authority_signing.seed_path,keys.session_sealing.material_path,keys.audit_signing.seed_path,vault.tls.server_key,http_api.bearer_token_file
+escrow-provision exit=0 escrow_key=316ebfc76d0595dc sealed to gcp-sev-snp-vtpm
+== 18:42:46 wait for the operator's key and stop list, the way to the standby, and the standby itself
+standby endpoint=https://34.9.249.26:8443 measurement=220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a
+== 18:46:22 the custodian's configuration: a key for each share, an answer for the sentinel, the standby pinned, the operator's stop
+seal-keys (custodian's configuration) exit=0
+custodian 1: kid=custodian-1 escrow key=316ebfc76d0595dc storage=sealed:gcp-sev-snp-vtpm measurement=f67900851e25a378f04b4d4b5f1ea4410c11deb74e97ddcc7e3363a33f6e1dbb7880d304005387bc98e9cbdceec4ea28 word at https://34.141.166.61:8444
+== 18:46:29 hand the operator what the policy names this custodian by: its identity, and where it answers the sentinel
+== 18:46:29 wait for the operator's policy, and for the anchors of every family of chip it names
+== 18:48:05 this custodian's copy of the outbox: records and shares, and no bundle
+== 18:48:05 sagvd failover: a custodian between failovers, at one, and — where the standby goes on — after it
+== 18:48:05 wait until this custodian answers for its word
+first word: seq=1 held=0 attested by gcp-sev-snp-vtpm
+== 18:48:18 the custodian works until the failover is over — or until it is lost
+heard the two other custodians by 18:48:18Z: custodian 2 custodian 3 
+sagvd failover killed (SIGKILL) at 19:03:22Z: this custodian is lost with the primary
+to be lost with the primary: held=3 destroyed=2 faults=0 continued=0 records=0,1,2 holds_lost=none stood=0 in_force=0 held_after=0 gens_in_force=none gens_replaced=none decided=0 confirmed=0

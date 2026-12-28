@@ -23,6 +23,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath/transport"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/disclosure_message"
 	rjm "github.com/vault-genome/vaultgenome-core/internal/contracts/reconstruction_job_manifest"
+	"github.com/vault-genome/vaultgenome-core/internal/contracts/release_decision"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/validation_result"
 	"github.com/vault-genome/vaultgenome-core/internal/observability/health"
 	"github.com/vault-genome/vaultgenome-core/internal/observability/metrics"
@@ -100,7 +101,7 @@ type Daemon struct {
 // are exposed together on /metrics.
 type daemonMetrics struct {
 	jobsCompleted    *metrics.Counter // labels: outcome={success|reject|fail}
-	gateVerdicts     *metrics.Counter // labels: level={EXACT|EQUIVALENT|FAIL|ERROR}
+	gateVerdicts     *metrics.Counter // labels: level={EXACT|EQUIVALENT|FAIL}
 	releases         *metrics.Counter // labels: decision={release|refuse|trust_denied}
 	sessionsOpened   *metrics.Counter // unlabeled
 	sessionsActive   *metrics.Gauge   // sessions holding a slot now
@@ -322,7 +323,7 @@ func (d *Daemon) Zeroize() {
 //  2. server.Accept the 4-frame handshake
 //  3. queue.Next — block until a job is available or ctx is done
 //  4. the flow's stages 2–9 around sess.ServeOneJobVerified
-//  5. queue.CompleteGated / CompleteFailure
+//  5. queue.CompleteGated / CompleteFailure, the outcome counted first
 //  6. sess.WriteShutdown + sess.Close
 //
 // Any error is logged with its classification; the connection is
@@ -351,13 +352,15 @@ func (d *Daemon) serveOne(parent context.Context, raw net.Conn) {
 				d.log.Debug("sagvd TLS handshake cut short by shutdown", "remote_addr", raw.RemoteAddr().String())
 				return
 			}
+			refusal := tlsRefusal(err)
 			d.metrics.handshakeFailure.Inc(
 				metrics.Label{Name: "phase", Value: "tls"},
 			)
 			d.log.Warn("sagvd TLS handshake failed",
 				"remote_addr", raw.RemoteAddr().String(),
+				"code", shared_errors.CodeOf(refusal),
 				"err", err)
-			d.recordRefusal("tls", raw.RemoteAddr().String(), shared_errors.Authority("tls_handshake_failed", "TLS handshake failed", err))
+			d.recordRefusal("tls", raw.RemoteAddr().String(), refusal)
 			return
 		}
 		cancel()
@@ -391,7 +394,7 @@ func (d *Daemon) serveOne(parent context.Context, raw net.Conn) {
 				"peer_evidence_bytes", state.PeerEvidenceBytes,
 				"handshake_ms", state.ReadyAt.Sub(handshakeStart).Milliseconds(),
 				"ready_at", state.ReadyAt.Format(time.RFC3339Nano),
-			}, peerDetailLogFields(state.PeerDetail)...)...)
+			}, state.PeerDetail.PeerLogFields()...)...)
 		},
 		OnIntegrityFailure: func(ihErr error) {
 			tamper.Store(true)
@@ -476,7 +479,7 @@ func (d *Daemon) serveOne(parent context.Context, raw net.Conn) {
 		return
 	}
 	if !dec.Allowed {
-		d.refuseAtTrust(job, dec, sess, log)
+		d.refuseAtTrust(job, sess, log)
 		return
 	}
 
@@ -494,6 +497,10 @@ func (d *Daemon) serveOne(parent context.Context, raw net.Conn) {
 		return
 	}
 	msgs, err := flow.Disclose(components)
+	if shared_errors.CodeOf(err) == orchestration.CodeTrustWithdrawn {
+		d.refuseAtTrust(job, sess, log)
+		return
+	}
 	if err != nil {
 		d.abortJob(job, "disclose", err, sess, log)
 		return
@@ -581,12 +588,18 @@ func (d *Daemon) serveOne(parent context.Context, raw net.Conn) {
 		d.abortJob(job, "seal", err, sess, log)
 		return
 	}
+	if decision.Reason == release_decision.ReasonTrustDenied {
+		d.refusedAtTrust(job, sess, log) // the operator's stop came while the job ran
+		return
+	}
 
+	// A job is counted before the queue shows it completed: whoever polls
+	// a job to its end and then reads the metrics finds it there.
 	if decision.Release {
-		d.queue.CompleteGated(job.ID, out, workerKID, j.Gate, &j.Top1, nil)
 		d.metrics.releases.Inc(metrics.Label{Name: "decision", Value: "release"})
 		d.metrics.jobsCompleted.Inc(metrics.Label{Name: "outcome", Value: "success"})
 		d.metrics.lastSuccessUnix.Set(float64(d.clock.Now().Unix()))
+		d.queue.CompleteGated(job.ID, out, workerKID, j.Gate, &j.Top1, nil)
 		_ = sess.WriteShutdown(transport.CodeShutdownNormal, "sagvd: job complete")
 		log.Info("sagvd release authorized",
 			"manifest_id", man.ManifestID,
@@ -614,9 +627,9 @@ func (d *Daemon) serveOne(parent context.Context, raw net.Conn) {
 		refusal = shared_errors.Operational(CodeReleaseRefused,
 			fmt.Sprintf("release refused: validation %s (%s)", vr.OverallVerdict, firstFindingText(vr)), nil)
 	}
-	d.queue.CompleteGated(job.ID, out, workerKID, j.Gate, &j.Top1, refusal)
 	d.metrics.releases.Inc(metrics.Label{Name: "decision", Value: "refuse"})
 	d.metrics.jobsCompleted.Inc(metrics.Label{Name: "outcome", Value: outcomeFromError(refusal)})
+	d.queue.CompleteGated(job.ID, out, workerKID, j.Gate, &j.Top1, refusal)
 	_ = sess.WriteShutdown(transport.CodeShutdownNormal, "sagvd: job judged")
 	log.Warn("sagvd release refused",
 		"manifest_id", man.ManifestID,
@@ -635,11 +648,11 @@ func (d *Daemon) serveOne(parent context.Context, raw net.Conn) {
 	)
 }
 
-// refuseAtTrust ends a job Trust Admission denied: the release decision
-// on record refuses it citing the attestation, the flow is sealed, the
-// worker is released for the next job.
-func (d *Daemon) refuseAtTrust(job Job, dec trust.Decision, sess *server.Session, log *slog.Logger) {
-	err := shared_errors.Authority(CodeTrustDenied, "trust admission denied the request: "+dec.Detail, nil)
+// refuseAtTrust ends a job Trust Admission denied, at its start or before
+// anything was disclosed: the release decision on record refuses it citing
+// the attestation, the flow is sealed, the worker is released for the next
+// job.
+func (d *Daemon) refuseAtTrust(job Job, sess *server.Session, log *slog.Logger) {
 	if _, decErr := job.Flow.Decide(); decErr != nil {
 		d.abortJob(job, "decide", decErr, sess, log)
 		return
@@ -648,9 +661,17 @@ func (d *Daemon) refuseAtTrust(job Job, dec trust.Decision, sess *server.Session
 		d.abortJob(job, "seal", sealErr, sess, log)
 		return
 	}
-	d.queue.CompleteFailure(job.ID, err)
+	d.refusedAtTrust(job, sess, log)
+}
+
+// refusedAtTrust is the end of a job whose refusal at trust is decided and
+// sealed.
+func (d *Daemon) refusedAtTrust(job Job, sess *server.Session, log *slog.Logger) {
+	dec := job.Flow.Trust()
+	err := shared_errors.Authority(CodeTrustDenied, "trust admission denied the request: "+dec.Detail, nil)
 	d.metrics.releases.Inc(metrics.Label{Name: "decision", Value: "trust_denied"})
 	d.metrics.jobsCompleted.Inc(metrics.Label{Name: "outcome", Value: "fail"})
+	d.queue.CompleteFailure(job.ID, err)
 	_ = sess.WriteShutdown(transport.CodeShutdownNormal, "sagvd: request denied at trust admission")
 	log.Warn("sagvd trust admission denied the request",
 		"attestation_id", dec.Result.AttestationID,
@@ -663,15 +684,16 @@ func (d *Daemon) refuseAtTrust(job Job, dec trust.Decision, sess *server.Session
 }
 
 // abortJob ends a job the flow could not carry to a decision: on record
-// first (the flow's abort), then in the queue, then on the wire.
+// first (the flow's abort), then counted, then in the queue, then on the
+// wire.
 func (d *Daemon) abortJob(job Job, stage string, err error, sess *server.Session, log *slog.Logger) {
 	if auditErr := job.Flow.Abort(stage, err); auditErr != nil {
 		log.Error("sagvd audit log refused a record", "stage", stage, "err", auditErr)
 	}
-	d.queue.CompleteFailure(job.ID, err)
 	d.metrics.jobsCompleted.Inc(
 		metrics.Label{Name: "outcome", Value: outcomeFromError(err)},
 	)
+	d.queue.CompleteFailure(job.ID, err)
 	_ = sess.WriteShutdown(shared_errors.CodeOf(err), "sagvd: job failed")
 	log.Warn("sagvd job failed",
 		"stage", stage,
@@ -680,6 +702,20 @@ func (d *Daemon) abortJob(job Job, stage string, err error, sess *server.Session
 		"code", shared_errors.CodeOf(err),
 		"err", err,
 	)
+}
+
+// tlsRefusal is what goes on the record for a TLS handshake that did not
+// complete. A peer that closed or lost its connection, and a handshake
+// that ran out of its time, are told from a refusal as the Return Path
+// handshake tells them (transport.Interrupted): nothing was decided about
+// the peer, and the record says so by its code and category. Anything
+// else — no certificate, one that does not verify, a peer that does not
+// speak TLS 1.3 — is the refusal it was.
+func tlsRefusal(err error) error {
+	if e := transport.Interrupted(err, "tls"); e != nil {
+		return e
+	}
+	return shared_errors.Authority("tls_handshake_failed", "TLS handshake failed", err)
 }
 
 // recordRefusal puts a refused peer on record. A log that cannot take
@@ -800,7 +836,7 @@ func registerDaemonMetrics(r *metrics.Registry, clock shared_time.Clock) *daemon
 		),
 		gateVerdicts: r.NewCounter(
 			"sagvd_gate_verdicts_total",
-			"Gate verdicts on restored models, labelled by level (EXACT, EQUIVALENT, FAIL, ERROR).",
+			"Gate verdicts on restored models, labelled by level (EXACT, EQUIVALENT, FAIL).",
 		),
 		releases: r.NewCounter(
 			"sagvd_release_decisions_total",

@@ -22,6 +22,10 @@ func TestAWSNitroProducer_RejectsOversizedUserData(t *testing.T) {
 	if !strings.Contains(err.Error(), "1024") {
 		t.Errorf("error should mention size limit; got %q", err.Error())
 	}
+	cfg.NSMDevicePath, cfg.UserData = "/nonexistent/nsm-device", cfg.UserData[:1024]
+	if _, err := NewAWSNitroProducer(cfg); err == nil || !strings.Contains(err.Error(), "Nitro Enclave") {
+		t.Errorf("1024 bytes are taken, and what is missing is the device; got %v", err)
+	}
 }
 
 // TestAWSNitroProducer_AbsentDeviceFails ensures startup-time diagnostic

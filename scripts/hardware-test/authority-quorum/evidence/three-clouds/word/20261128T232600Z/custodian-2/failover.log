@@ -1,0 +1,151 @@
+{"time":"2026-11-28T23:35:16.65411156Z","level":"INFO","msg":"failover escrow key","escrow_key":"64f1ce113ee56e7f","storage":"sealed:aws-sev-snp"}
+{"time":"2026-11-28T23:35:16.734107593Z","level":"INFO","msg":"failover armed","policy_serial":1,"sentinel":"sentinel-33a879fa186b5f84","primary_tee":"gcp-sev-snp 220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a","stopped_grace_seconds":60,"as":"custodian 2 of 3, any 2 of whom give a key: it holds one share of each","standby":"gcp-sev-snp https://136.113.210.152:8443","standby_sentinel":"none: the run ends with the restore","outbox":"/root/copy"}
+{"time":"2026-11-28T23:35:16.899942965Z","level":"INFO","msg":"the custodian answers for its word","address":"[::]:8444","path":"/v1/custody/word"}
+{"time":"2026-11-28T23:35:16.90093172Z","level":"INFO","msg":"this authority has kept no heartbeat of the sentinel yet","watching":"the primary","place":"/root/xcc-audit.db.last-word/sentinel-33a879fa186b5f84"}
+{"time":"2026-11-28T23:35:16.90216378Z","level":"INFO","msg":"failover watch","state":"waiting for the primary's first heartbeat"}
+{"time":"2026-11-28T23:35:16.930300235Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":2,"seq":1,"held":0,"faults":0,"next_key":"3431f1224d6ba5d0"}
+{"time":"2026-11-28T23:35:17.006995016Z","level":"WARN","msg":"a custodian did not answer; it is held lost when it has not answered for longer than the policy says","policy_serial":1,"custodian":2,"of":1,"lost_after":"2m0s","reason":"hearing: ask https://34.141.166.61:8444/v1/custody/question: Post \"https://34.141.166.61:8444/v1/custody/question\": dial tcp 34.141.166.61:8444: connect: connection refused"}
+{"time":"2026-11-28T23:35:17.007024007Z","level":"WARN","msg":"a custodian did not answer; it is held lost when it has not answered for longer than the policy says","policy_serial":1,"custodian":2,"of":3,"lost_after":"2m0s","reason":"hearing: ask https://20.82.112.234:8444/v1/custody/question: Post \"https://20.82.112.234:8444/v1/custody/question\": dial tcp 20.82.112.234:8444: connect: connection refused"}
+{"time":"2026-11-28T23:35:37.610316249Z","level":"INFO","msg":"this custodian hears a custodian","policy_serial":1,"custodian":2,"of":1}
+{"time":"2026-11-28T23:35:37.6103459Z","level":"INFO","msg":"this custodian hears a custodian","policy_serial":1,"custodian":2,"of":3}
+{"time":"2026-11-28T23:38:02.316246542Z","level":"INFO","msg":"failover watch","state":"watching"}
+{"time":"2026-11-28T23:38:03.424367397Z","level":"INFO","msg":"this custodian holds its share","policy_serial":1,"custodian":2,"generation":0,"key_id":"genome-657331f6e24c-g0-40bd5040250c"}
+{"time":"2026-11-28T23:38:13.680431983Z","level":"INFO","msg":"this custodian destroyed a key","policy_serial":1,"custodian":2,"escrow_key":"64f1ce113ee56e7f","generations":[]}
+{"time":"2026-11-28T23:38:13.709175162Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":2,"seq":2,"held":1,"faults":0,"next_key":"621f25c2228a6ece"}
+{"time":"2026-11-28T23:43:12.565432975Z","level":"INFO","msg":"this custodian holds its share","policy_serial":1,"custodian":2,"generation":1,"key_id":"genome-7b367dcf567a-g1-77dd5ecc216e"}
+{"time":"2026-11-28T23:43:12.596121633Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":2,"seq":3,"held":2,"faults":0,"next_key":"7ba98e01bfa17482"}
+{
+  "status": "stopped",
+  "policy_serial": 1,
+  "policy_sha256": "",
+  "sentinel": "sentinel-33a879fa186b5f84"
+}
+{"time":"2026-11-28T23:52:42.625942097Z","level":"INFO","msg":"failover escrow key","escrow_key":"64f1ce113ee56e7f","storage":"destroyed"}
+{"time":"2026-11-28T23:52:42.692958554Z","level":"INFO","msg":"failover armed","policy_serial":1,"sentinel":"sentinel-33a879fa186b5f84","primary_tee":"gcp-sev-snp 220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a","stopped_grace_seconds":60,"as":"custodian 2 of 3, any 2 of whom give a key: it holds one share of each","standby":"gcp-sev-snp https://136.113.210.152:8443","standby_sentinel":"none: the run ends with the restore","outbox":"/root/copy"}
+{"time":"2026-11-28T23:52:42.855840391Z","level":"INFO","msg":"the custodian answers for its word","address":"[::]:8444","path":"/v1/custody/word"}
+{"time":"2026-11-28T23:52:42.869227956Z","level":"INFO","msg":"the sentinel's last word is taken up from this authority's record","watching":"the primary","seq":124,"at":"2026-11-28T23:43:35.532573514Z","status":"watching"}
+{"time":"2026-11-28T23:52:42.872891988Z","level":"INFO","msg":"failover watch","state":"watching"}
+{"time":"2026-11-28T23:52:42.911375091Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":2,"seq":4,"held":2,"faults":0,"next_key":"7ba98e01bfa17482"}
+{"time":"2026-11-28T23:53:02.860155054Z","level":"WARN","msg":"a custodian did not answer; it is held lost when it has not answered for longer than the policy says","policy_serial":1,"custodian":2,"of":1,"lost_after":"2m0s","reason":"hearing: ask https://34.141.166.61:8444/v1/custody/question: Post \"https://34.141.166.61:8444/v1/custody/question\": context deadline exceeded"}
+{"time":"2026-11-28T23:53:02.860256586Z","level":"WARN","msg":"a custodian did not answer; it is held lost when it has not answered for longer than the policy says","policy_serial":1,"custodian":2,"of":3,"lost_after":"2m0s","reason":"hearing: ask https://20.82.112.234:8444/v1/custody/question: Post \"https://20.82.112.234:8444/v1/custody/question\": dial tcp 20.82.112.234:8444: connect: connection refused"}
+{"time":"2026-11-28T23:53:12.937893859Z","level":"WARN","msg":"failover triggered","trigger":"heartbeat-timeout","at":"2026-11-28T23:43:35.532573514Z"}
+{"time":"2026-11-28T23:53:13.005992539Z","level":"WARN","msg":"failover decided","policy_serial":1,"sentinel":"sentinel-33a879fa186b5f84","decision_id":"xcc-dec-a798ed46d7b8c179689836a1a366f056","custodian":2}
+{"time":"2026-11-28T23:53:13.181090982Z","level":"INFO","msg":"this custodian's copy of the outbox was behind; a seal record came from the standby","policy_serial":1,"sentinel":"sentinel-33a879fa186b5f84","generation":2}
+{"time":"2026-11-28T23:53:13.327006265Z","level":"INFO","msg":"this custodian's copy of the outbox was behind; the shares came from the standby","policy_serial":1,"sentinel":"sentinel-33a879fa186b5f84","generation":2}
+{"time":"2026-11-28T23:53:13.414190112Z","level":"WARN","msg":"no share released, and no word on the generation: this custodian comes again","policy_serial":1,"sentinel":"sentinel-33a879fa186b5f84","reason":"operational[resource_exhausted]: failover: custodian 2 could not hold key genome-249dd8425489-g2-1fed47aaf339, which the standby is assembling, to its checks: the standby holds a word of the sentinel's (heartbeat.json, sha256 a9fbd918c57795a112bf1be64c96e138d9dee2b366b3041dc637d315c34b3d0c), and it could not be read there: operational[resource_exhausted]: kms.HTTPTransport: destination https://136.113.210.152:8443/v1/genome/outbox?name=heartbeat.json&sha256=a9fbd918c57795a112bf1be64c96e138d9dee2b366b3041dc637d315c34b3d0c returned HTTP 503: {\"error\":\"the path does not carry the words of the sentinel's\"}","in":2000000000}
+{"time":"2026-11-28T23:53:15.571829432Z","level":"WARN","msg":"no share released, and no word on the generation: this custodian comes again","policy_serial":1,"sentinel":"sentinel-33a879fa186b5f84","reason":"operational[resource_exhausted]: failover: custodian 2 could not hold key genome-249dd8425489-g2-1fed47aaf339, which the standby is assembling, to its checks: the standby holds a word of the sentinel's (heartbeat.json, sha256 a9fbd918c57795a112bf1be64c96e138d9dee2b366b3041dc637d315c34b3d0c), and it could not be read there: operational[resource_exhausted]: kms.HTTPTransport: destination https://136.113.210.152:8443/v1/genome/outbox?name=heartbeat.json&sha256=a9fbd918c57795a112bf1be64c96e138d9dee2b366b3041dc637d315c34b3d0c returned HTTP 503: {\"error\":\"the path does not carry the words of the sentinel's\"}","in":4000000000}
+{"time":"2026-11-28T23:53:19.731193982Z","level":"WARN","msg":"no share released, and no word on the generation: this custodian comes again","policy_serial":1,"sentinel":"sentinel-33a879fa186b5f84","reason":"operational[resource_exhausted]: failover: custodian 2 could not hold key genome-249dd8425489-g2-1fed47aaf339, which the standby is assembling, to its checks: the standby holds a word of the sentinel's (heartbeat.json, sha256 a9fbd918c57795a112bf1be64c96e138d9dee2b366b3041dc637d315c34b3d0c), and it could not be read there: operational[resource_exhausted]: kms.HTTPTransport: destination https://136.113.210.152:8443/v1/genome/outbox?name=heartbeat.json&sha256=a9fbd918c57795a112bf1be64c96e138d9dee2b366b3041dc637d315c34b3d0c returned HTTP 503: {\"error\":\"the path does not carry the words of the sentinel's\"}","in":8000000000}
+{"time":"2026-11-28T23:53:27.905820059Z","level":"WARN","msg":"no share released, and no word on the generation: this custodian comes again","policy_serial":1,"sentinel":"sentinel-33a879fa186b5f84","reason":"operational[resource_exhausted]: failover: custodian 2 could not hold key genome-249dd8425489-g2-1fed47aaf339, which the standby is assembling, to its checks: the standby holds a word of the sentinel's (heartbeat.json, sha256 a9fbd918c57795a112bf1be64c96e138d9dee2b366b3041dc637d315c34b3d0c), and it could not be read there: operational[resource_exhausted]: kms.HTTPTransport: destination https://136.113.210.152:8443/v1/genome/outbox?name=heartbeat.json&sha256=a9fbd918c57795a112bf1be64c96e138d9dee2b366b3041dc637d315c34b3d0c returned HTTP 503: {\"error\":\"the path does not carry the words of the sentinel's\"}","in":16000000000}
+{"time":"2026-11-28T23:53:42.870977359Z","level":"INFO","msg":"this custodian hears a custodian","policy_serial":1,"custodian":2,"of":3}
+{"time":"2026-11-28T23:53:44.06215564Z","level":"WARN","msg":"no share released, and no word on the generation: this custodian comes again","policy_serial":1,"sentinel":"sentinel-33a879fa186b5f84","reason":"operational[resource_exhausted]: failover: custodian 2 could not hold key genome-249dd8425489-g2-1fed47aaf339, which the standby is assembling, to its checks: the standby holds a word of the sentinel's (heartbeat.json, sha256 a9fbd918c57795a112bf1be64c96e138d9dee2b366b3041dc637d315c34b3d0c), and it could not be read there: operational[resource_exhausted]: kms.HTTPTransport: destination https://136.113.210.152:8443/v1/genome/outbox?name=heartbeat.json&sha256=a9fbd918c57795a112bf1be64c96e138d9dee2b366b3041dc637d315c34b3d0c returned HTTP 503: {\"error\":\"the path does not carry the words of the sentinel's\"}","in":30000000000}
+{"time":"2026-11-28T23:54:14.222490958Z","level":"WARN","msg":"no share released, and no word on the generation: this custodian comes again","policy_serial":1,"sentinel":"sentinel-33a879fa186b5f84","reason":"operational[resource_exhausted]: failover: custodian 2 could not hold key genome-249dd8425489-g2-1fed47aaf339, which the standby is assembling, to its checks: the standby holds a word of the sentinel's (heartbeat.json, sha256 a9fbd918c57795a112bf1be64c96e138d9dee2b366b3041dc637d315c34b3d0c), and it could not be read there: operational[resource_exhausted]: kms.HTTPTransport: destination https://136.113.210.152:8443/v1/genome/outbox?name=heartbeat.json&sha256=a9fbd918c57795a112bf1be64c96e138d9dee2b366b3041dc637d315c34b3d0c returned HTTP 503: {\"error\":\"the path does not carry the words of the sentinel's\"}","in":30000000000}
+{"time":"2026-11-28T23:54:44.380862602Z","level":"WARN","msg":"no share released, and no word on the generation: this custodian comes again","policy_serial":1,"sentinel":"sentinel-33a879fa186b5f84","reason":"operational[resource_exhausted]: failover: custodian 2 could not hold key genome-249dd8425489-g2-1fed47aaf339, which the standby is assembling, to its checks: the standby holds a word of the sentinel's (heartbeat.json, sha256 a9fbd918c57795a112bf1be64c96e138d9dee2b366b3041dc637d315c34b3d0c), and it could not be read there: operational[resource_exhausted]: kms.HTTPTransport: destination https://136.113.210.152:8443/v1/genome/outbox?name=heartbeat.json&sha256=a9fbd918c57795a112bf1be64c96e138d9dee2b366b3041dc637d315c34b3d0c returned HTTP 503: {\"error\":\"the path does not carry the words of the sentinel's\"}","in":30000000000}
+{"time":"2026-11-28T23:55:04.470138794Z","level":"INFO","msg":"what this custodian hears of the others waits for its audit log to be free","policy_serial":1,"custodian":2,"why":"hearing: CUSTODIAN_LOST could not be put on this custodian's audit log: hearing: this custodian's audit log is not free now: a failover is being carried out on it, and what this custodian hears of the others is recorded when the failover has let it go"}
+{"time":"2026-11-28T23:55:14.544982695Z","level":"WARN","msg":"no share released, and no word on the generation: this custodian comes again","policy_serial":1,"sentinel":"sentinel-33a879fa186b5f84","reason":"operational[resource_exhausted]: failover: custodian 2 could not hold key genome-249dd8425489-g2-1fed47aaf339, which the standby is assembling, to its checks: the standby holds a word of the sentinel's (heartbeat.json, sha256 a9fbd918c57795a112bf1be64c96e138d9dee2b366b3041dc637d315c34b3d0c), and it could not be read there: operational[resource_exhausted]: kms.HTTPTransport: destination https://136.113.210.152:8443/v1/genome/outbox?name=heartbeat.json&sha256=a9fbd918c57795a112bf1be64c96e138d9dee2b366b3041dc637d315c34b3d0c returned HTTP 503: {\"error\":\"the path does not carry the words of the sentinel's\"}","in":30000000000}
+{"time":"2026-11-28T23:55:44.783358623Z","level":"INFO","msg":"this custodian's share released to the standby","policy_serial":1,"sentinel":"sentinel-33a879fa186b5f84","key_id":"genome-249dd8425489-g2-1fed47aaf339","generation":2,"sharings":1,"again":false}
+{"time":"2026-11-28T23:55:56.274121922Z","level":"INFO","msg":"failover complete: the standby restored the genome","policy_serial":1,"sentinel":"sentinel-33a879fa186b5f84","share_used":true,"failover_seconds":163.331731021}
+{
+  "status": "restored",
+  "policy_serial": 1,
+  "policy_sha256": "c142411dc2f4e08be9f3aec39ebb7730acefd857bb1d64ba23901fedaceb9b25",
+  "sentinel": "sentinel-33a879fa186b5f84",
+  "trigger": {
+    "kind": "heartbeat-timeout",
+    "at": "2026-11-28T23:43:35.532573514Z",
+    "observed_at": "2026-11-28T23:53:12.935346135Z",
+    "kept": true,
+    "evidence_sha256": "3d6553753c17cc809d7d8a0b2aec7e0c498987c34f15cd1b012df4339dbef553",
+    "primary_measurement_hex": "220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a",
+    "reported_last": {
+      "generation": 1,
+      "bundle_sha256": "bed26398937215c92e51f13cb2de6de1ea7c8db7f2d8e997f0afc440caaf1cc3",
+      "sealed_at": "2026-11-28T23:43:05.54134086Z"
+    }
+  },
+  "decision": {
+    "decision": "failover",
+    "reason": "heartbeat-timeout under failover policy serial 1: release custodian 2's share of the generation the standby assembles",
+    "decision_id": "xcc-dec-a798ed46d7b8c179689836a1a366f056",
+    "audit_id": "xcc-evt-0000000000000005",
+    "decided_at": "2026-11-28T23:53:12.999847816Z"
+  },
+  "genome": {
+    "generation": 2,
+    "bundle": "gen-000002.genome",
+    "bundle_sha256": "f5abd5681146f128b74faddd80ce2be28577d32637f5f3d9d5d24df68da409e7",
+    "bundle_bytes": 6606741,
+    "key_id": "genome-249dd8425489-g2-1fed47aaf339",
+    "payload_sha256": "sha256:249dd8425489630a93ec1f79a1e887a334358c0962e794f52f83595a32644ceb",
+    "tree_sha256": "",
+    "sealed_at": "2026-11-28T23:48:41.541245197Z"
+  },
+  "release": {
+    "request_id": "xcc-req-35480359ed4209fc55e7801105bf6e7a",
+    "token_id": "xcc-dec-e09f3a4dfa625467af8b3b934596e74a",
+    "destination_kind": "gcp-sev-snp",
+    "destination_measurement_hex": "220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a",
+    "policy_version": "quorum-policy-v1;failover=1;revocation=1",
+    "authorized_at": "2026-11-28T23:55:44.687142361Z",
+    "audit_id": "xcc-evt-0000000000000020"
+  },
+  "restore": {
+    "key_received_at": "2026-11-28T23:55:44.710521318Z",
+    "restored_at": "2026-11-28T23:55:44.757924444Z",
+    "restore_seconds": 0.047097376,
+    "files": 8,
+    "bytes": 6597613,
+    "tree_sha256": "2cfdf936b92f6b1da5b2b64e930833090a60955ed79cddbd2c2b73750add4446",
+    "gate": {
+      "level": "EXACT",
+      "door": "pinned replay",
+      "fixtures": 16,
+      "max_abs_err": 0,
+      "max_rel_err": 0,
+      "atol": 0.01,
+      "rtol": 0.001,
+      "backend_seconds": 11.351892118
+    },
+    "required_gate": "EXACT",
+    "receipt_sha256": "387e2af021c02bef4b0b3ec4e1fb05734ffca7c7254e6d29d62a96beaf686298",
+    "confirmed_at": "2026-11-28T23:55:56.267077156Z",
+    "audit_id": "xcc-evt-0000000000000021"
+  },
+  "timing": {
+    "rpo_seconds": 185.99085916,
+    "detect_seconds": 577.402772621,
+    "release_seconds": 151.751796226,
+    "restore_seconds": 0.047097376,
+    "gate_seconds": 11.351892118,
+    "failover_seconds": 163.331731021,
+    "rto_seconds": 740.734503642
+  },
+  "custody": {
+    "index": 2,
+    "threshold": 2,
+    "custodians": 3,
+    "released": [
+      "genome-249dd8425489-g2-1fed47aaf339"
+    ],
+    "share_used": true,
+    "sharing": "99b4515c9675b3d99873ad5d026a166267b4f114cdafd2e890b5e7c625252f70",
+    "releases": [
+      {
+        "index": 2,
+        "custodian": "custodian-2",
+        "decision_id": "xcc-dec-a798ed46d7b8c179689836a1a366f056",
+        "request_id": "xcc-req-35480359ed4209fc55e7801105bf6e7a",
+        "token_id": "xcc-dec-e09f3a4dfa625467af8b3b934596e74a"
+      },
+      {
+        "index": 3,
+        "custodian": "custodian-3",
+        "decision_id": "xcc-dec-6886ab79e51c7055c81a4a7ee2462aac",
+        "request_id": "xcc-req-e6c44b30819ce7a2cc0173bfcadc6f4e",
+        "token_id": "xcc-dec-d31a07cc4039d273f5ee906f7edcd28a"
+      }
+    ]
+  },
+  "audit_chain_length": 33,
+  "audit_tip": "f2f7ebe3c04cc6e9b9c7a9387c6b6a4d90df30c52df30284c6a52bc058c6a9e0",
+  "operator_stop_serial": 1
+}

@@ -30,6 +30,7 @@ import (
 	"slices"
 
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 )
 
 // Suite names an HPKE ciphersuite the product may encapsulate under.
@@ -82,11 +83,22 @@ const (
 	// PurposeCrossCloudDEK is a DEK encapsulated to a destination's
 	// handshake key, carried by a KeyReleaseToken.
 	PurposeCrossCloudDEK = "xcc-dek"
+	// PurposeCrossCloudShare is one custodian's share of a DEK
+	// encapsulated to a destination's handshake key, carried by a
+	// KeyReleaseToken of shares (ADR 0042).
+	PurposeCrossCloudShare = "xcc-share"
 	// PurposeEscrowDEK is a genome's DEK encapsulated to an escrow key.
 	PurposeEscrowDEK = "escrow-dek"
 	// PurposeEscrowRecovery is an escrow private key encapsulated to a
 	// recovery key.
 	PurposeEscrowRecovery = "escrow-recovery"
+	// PurposeEscrowShare is one share of a genome's DEK encapsulated to
+	// a custodian's escrow key (ADR 0042).
+	PurposeEscrowShare = "escrow-share"
+	// PurposeEscrowSubShare is one sub-share of a custodian's share,
+	// dealt anew, encapsulated to the key a member of the new set
+	// offered that dealer for it (ADR 0042, decision 8).
+	PurposeEscrowSubShare = "escrow-sub-share"
 )
 
 // hpkeInfoLabel leads the HPKE info of every suite; with the suite id and
@@ -106,6 +118,12 @@ const aeadIDExportOnly = 0xFFFF
 // challenge commits to the suite as well as to the key and the nonce.
 const kemBindLabelV2 = "vault-genome xcc-kem-bind v2"
 
+// kemBindLabelV3 is the label of the challenge of a destination that
+// takes a genome key in custodians' shares and says, in the same quote,
+// which key it is assembling and which words of the sentinel's its copy
+// of the outbox holds (ADR 0042, decision 6).
+const kemBindLabelV3 = "vault-genome xcc-kem-bind v3"
+
 // aeadTagSize is the AES-256-GCM tag every suite's AEAD appends.
 const aeadTagSize = 16
 
@@ -123,8 +141,12 @@ type suiteSpec struct {
 	encLen int
 	// x25519 marks a KEM whose public key is a bare X25519 point, which
 	// must not be a low-order one (every encapsulation to it would share
-	// an all-zero secret).
-	x25519 bool
+	// an all-zero secret). x25519Tail marks a hybrid whose public key ends
+	// in one — its last RecipientKeySize bytes —, which must not be of low
+	// order either: the hybrid's encapsulation refuses such a point, so a
+	// key that carried one would be a key nothing can be wrapped to.
+	x25519     bool
+	x25519Tail bool
 	// export marks a v2 suite: HPKE export-only, the AEAD the module's.
 	export bool
 	// family names the KEM and KDF shared by a v1 and its v2.
@@ -152,7 +174,7 @@ var suiteSpecs = map[Suite]suiteSpec{
 	},
 	SuiteHPKEXWing: {
 		kem: hpke.MLKEM768X25519, kdf: hpke.HKDFSHA256,
-		kemID: 0x647a, kdfID: 0x0001, aeadID: aeadIDExportOnly, pkLen: 1216, encLen: 1120, export: true, family: "hpke-xwing",
+		kemID: 0x647a, kdfID: 0x0001, aeadID: aeadIDExportOnly, pkLen: 1216, encLen: 1120, x25519Tail: true, export: true, family: "hpke-xwing",
 	},
 	// v1: the AEAD inside HPKE (read-only)
 	SuiteHPKEX25519V1: {
@@ -173,7 +195,7 @@ var suiteSpecs = map[Suite]suiteSpec{
 	},
 	SuiteHPKEXWingV1: {
 		kem: hpke.MLKEM768X25519, kdf: hpke.HKDFSHA256, aead: hpke.AES256GCM,
-		kemID: 0x647a, kdfID: 0x0001, aeadID: 0x0002, pkLen: 1216, encLen: 1120, family: "hpke-xwing", readOnly: true,
+		kemID: 0x647a, kdfID: 0x0001, aeadID: 0x0002, pkLen: 1216, encLen: 1120, x25519Tail: true, family: "hpke-xwing", readOnly: true,
 	},
 }
 
@@ -299,8 +321,11 @@ func (s Suite) GenerateRecipientKey() (priv, pub []byte, err error) {
 
 // ValidateRecipientPublicKey accepts pub only if it is a key of s: Npk
 // bytes long, deserializable under the KEM (on the curve; a well-formed
-// ML-KEM encapsulation key), and — for a bare X25519 key — not a
-// low-order point.
+// ML-KEM encapsulation key), and — for a bare X25519 key, and for the
+// X25519 point a hybrid key ends in — not a low-order point. A key it
+// accepts is one Wrap wraps to: whoever takes a key from another party
+// holds it to this once, and wraps to it when a refusal costs what was to
+// be wrapped.
 func (s Suite) ValidateRecipientPublicKey(pub []byte) error {
 	sp, err := s.spec()
 	if err != nil {
@@ -316,6 +341,10 @@ func (s Suite) ValidateRecipientPublicKey(pub []byte) error {
 	}
 	if sp.x25519 {
 		return ValidateRecipientPublicKey(pub)
+	}
+	if sp.x25519Tail && x25519LowOrder(pub[len(pub)-RecipientKeySize:]) {
+		return shared_errors.Integrity(shared_errors.CodeFieldValueInvalid,
+			fmt.Sprintf("kms: the X25519 point of the %s recipient public key is a low-order point", s), nil)
 	}
 	return nil
 }
@@ -466,6 +495,43 @@ func RecipientChallengeV2(suite Suite, recipientPub, nonce []byte) []byte {
 	h.Write([]byte(kemBindLabelV2))
 	var n [4]byte
 	for _, part := range [][]byte{[]byte(suite), recipientPub, nonce} {
+		binary.BigEndian.PutUint32(n[:], uint32(len(part)))
+		h.Write(n[:])
+		h.Write(part)
+	}
+	return h.Sum(nil)
+}
+
+// RecipientChallengeV3 is the challenge a destination that takes a genome
+// key in custodians' shares quotes over (ADR 0042, decision 6): it commits
+// to the suite, the handshake key and the nonce as RecipientChallengeV2
+// does, to the ID of the key the destination is assembling, and to the
+// words of the sentinel's that its copy of the outbox holds, each by the
+// name of its file and the SHA-256 of the file's bytes:
+//
+//	SHA-512(label ‖ len32(suite) ‖ suite ‖ len32(pk) ‖ pk ‖ len32(nonce) ‖ nonce ‖ len32(assembling) ‖ assembling ‖ len32(words) ‖ words)
+//	words = for each word, in the order given: len32(name) ‖ name ‖ len32(sha256) ‖ sha256
+//
+// A custodian that verifies Evidence under it knows that the attested
+// destination itself named that key and those words for this handshake: a
+// name or a digest changed in transit changes the challenge, and the
+// Evidence no longer verifies. A destination that holds no word of the
+// sentinel's says so the same way — the words are empty, and that too is
+// under the quote. The label differs from the earlier ones, so a quote
+// under one never satisfies another.
+func RecipientChallengeV3(suite Suite, recipientPub, nonce []byte, assembling ids.KeyID, words []OutboxWord) []byte {
+	var named []byte
+	var n [4]byte
+	for _, w := range words {
+		for _, part := range [][]byte{[]byte(w.Name), []byte(w.SHA256)} {
+			binary.BigEndian.PutUint32(n[:], uint32(len(part)))
+			named = append(named, n[:]...)
+			named = append(named, part...)
+		}
+	}
+	h := sha512.New()
+	h.Write([]byte(kemBindLabelV3))
+	for _, part := range [][]byte{[]byte(suite), recipientPub, nonce, []byte(assembling), named} {
 		binary.BigEndian.PutUint32(n[:], uint32(len(part)))
 		h.Write(n[:])
 		h.Write(part)

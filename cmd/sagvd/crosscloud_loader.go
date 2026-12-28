@@ -4,25 +4,25 @@
 package main
 
 import (
-	"crypto/ed25519"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/hex"
-	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/audit/chain"
 	"github.com/vault-genome/vaultgenome-core/internal/audit/store"
+	"github.com/vault-genome/vaultgenome-core/internal/console"
+	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/idle"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/safejson"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tlsclient"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
@@ -49,18 +49,20 @@ type crossCloudMaterials struct {
 	// destination this authority may release keys to.
 	VerifierRegistry *tee.Registry
 
-	// Policy is the release policy: the operator's stop list in front
-	// of the allow-list. Its PolicyVersion names both, and is written
-	// into every release decision on record.
+	// Policy is the release policy: the operator's stop list, read anew at
+	// every decision, in front of the allow-list. Its PolicyVersion names
+	// both, and is written into every release decision on record.
 	Policy kms.KeyReleasePolicy
 
-	// StopSerial is the serial of the operator stop list in force.
+	// StopSerial is the serial of the operator stop list that was in force
+	// when the log was opened.
 	StopSerial uint64
 
-	// AllowList and StopList are Policy's parts, for callers that put a
-	// narrower policy between them (sagvd failover).
+	// AllowList is Policy's part, and stop what reads the other, held to the
+	// newest list this log names: for callers that put a narrower policy
+	// between them (sagvd failover).
 	AllowList kms.KeyReleasePolicy
-	StopList  revocation.List
+	stop      *operatorStop
 
 	// Transport is the HTTPTransport configured against
 	// CrossCloud.TransportTLS / TransportBearerToken /
@@ -84,6 +86,11 @@ type crossCloudMaterials struct {
 	// auditLog is the durable store behind AuditChain; Close releases it.
 	auditLog *store.BBoltStore
 
+	// owned are the cross-cloud keys an opening of one act unsealed for
+	// itself (LoadCrossCloudMaterials): Close zeroes them. Nil for an
+	// opening on the keys a command holds.
+	owned *crossCloudKeys
+
 	// IDGenerator produces fresh RequestID / DecisionID per
 	// cross-cloud invocation, backed by crypto/rand.
 	IDGenerator kms.IDGenerator
@@ -93,92 +100,36 @@ type crossCloudMaterials struct {
 	NonceSource kms.NonceSource
 }
 
-// Close releases the audit log. Safe on a nil receiver.
+// Close releases the audit log, and zeroes the keys an opening of one act
+// owns. Safe on a nil receiver.
 func (m *crossCloudMaterials) Close() error {
-	if m == nil || m.auditLog == nil {
+	if m == nil {
 		return nil
 	}
-	return m.auditLog.Close()
+	var err error
+	if m.auditLog != nil {
+		err = m.auditLog.Close()
+	}
+	_ = m.owned.Close()
+	return err
 }
 
-// loadOperatorStop reads the operator's stop list and verifies it under
-// the pinned operator key.
-func loadOperatorStop(cfg OperatorStopConfig, pol kms.SignaturePolicy) (revocation.List, error) {
+// record puts one event on the log these materials hold open.
+func (m *crossCloudMaterials) record(kind audit_event.Kind, payload []byte) error {
+	_, err := m.AuditEmitter.Emit(kind, payload, "", "", "")
+	return err
+}
+
+// operatorKey is the pinned operator key, of a suite this host accepts.
+func operatorKey(cfg OperatorStopConfig, pol kms.SignaturePolicy) (crypto.SuitePublicKey, error) {
 	pub, err := loadSigningPublicKey(cfg.PublicKeyPath)
+	if err == nil {
+		err = pol.CheckAcceptedKey("operator key "+cfg.KeyID, pub.Suite)
+	}
 	if err != nil {
-		return revocation.List{}, fmt.Errorf("public_key_path %q: %w", cfg.PublicKeyPath, err)
+		return crypto.SuitePublicKey{}, fmt.Errorf("public_key_path %q: %w", cfg.PublicKeyPath, err)
 	}
-	if err := pol.CheckAcceptedKey("operator key "+cfg.KeyID, pub.Suite); err != nil {
-		return revocation.List{}, fmt.Errorf("public_key_path %q: %w", cfg.PublicKeyPath, err)
-	}
-	raw, err := os.ReadFile(cfg.ListPath)
-	if err != nil {
-		return revocation.List{}, fmt.Errorf("list_path: %w (without a valid list nothing is released)", err)
-	}
-	return revocation.Parse(raw, pub, cfg.KeyID)
-}
-
-// verifierRegistryFile is the on-disk JSON schema for
-// CrossCloud.VerifierRegistryPath.
-type verifierRegistryFile struct {
-	Verifiers []verifierEntry `json:"verifiers"`
-}
-
-type verifierEntry struct {
-	Provider               string `json:"provider"`
-	ExpectedMeasurementHex string `json:"expected_measurement_hex"`
-
-	// AttestorPubKeyPath is the simulated backend's attestation key
-	// (raw 32 bytes or PEM, as `acp-bootstrap identity` prints it).
-	AttestorPubKeyPath string `json:"attestor_pubkey_path,omitempty"`
-
-	// SEV-SNP (provider "gcp-sev-snp"): the AMD ASK+ARK certificate
-	// chain the VCEK must chain to (PEM, as AMD KDS serves it at
-	// /vcek/v1/<product>/cert_chain; `acpctl tee fetch-amd-chain`), whose
-	// root must be one the binary pins (ADR 0024); an optional KDS mirror;
-	// and the minimum REPORTED_TCB to accept.
-	AMDCertChainPath string `json:"amd_cert_chain_path,omitempty"`
-	AMDKDSURL        string `json:"amd_kds_url,omitempty"`
-	MinReportedTCB   uint64 `json:"min_reported_tcb,omitempty"`
-	// SEVSNP holds the destination's report to the attack record (ADR 0033).
-	SEVSNP *tee.SEVSNPPolicyConfig `json:"sev_snp,omitempty"`
-	// VCEKCacheDir keeps fetched VCEK certificates between runs so each
-	// chip's certificate is asked of AMD KDS once (KDS rate-limits).
-	VCEKCacheDir string `json:"vcek_cache_dir,omitempty"`
-	// CSPIDs (provider "aws-sev-snp") are the providers whose VLEK may sign
-	// the destination's report, as the VLEK's CSP_ID spells them; empty
-	// accepts any VLEK that chains to AMD's root. amd_cert_chain_path is
-	// then the ASVK+ARK chain (ADR 0038).
-	CSPIDs []string `json:"csp_ids,omitempty"`
-
-	// TDX (provider "gcp-tdx"): the Intel PCS base URL (a mirror, a
-	// PCCS), the directory the TCB info and QE identity documents are
-	// kept in between runs, and the Intel TCB statuses accepted (default
-	// UpToDate only).
-	PCSURL                string   `json:"pcs_url,omitempty"`
-	PCSCacheDir           string   `json:"pcs_cache_dir,omitempty"`
-	AcceptableTCBStatuses []string `json:"acceptable_tcb_statuses,omitempty"`
-	// NRASJWKSURL, NRASCacheDir and GPUPolicy configure an azure-cgpu
-	// verifier, with the AMD fields above (the Genoa chain). PCRDigests are
-	// the boots an azure-cgpu, azure-sev-snp or gcp-sev-snp-vtpm destination
-	// may run, required for each (ADR 0037).
-	NRASJWKSURL  string           `json:"nras_jwks_url,omitempty"`
-	NRASCacheDir string           `json:"nras_cache_dir,omitempty"`
-	GPUPolicy    *GPUPolicyConfig `json:"gpu_policy,omitempty"`
-	PCRDigests   []string         `json:"pcr_digests,omitempty"`
-
-	// gcp-sev-snp-vtpm (ADR 0037), with the AMD fields above: the boots the
-	// destination may run, required (pcr_digests); the selection its quote
-	// covers (default sha256:0-9); the Compute Engine projects it may be an
-	// instance of; roots added to Google's pinned EK/AK root.
-	PCRSelection     string   `json:"pcr_selection,omitempty"`
-	GCEProjectIDs    []string `json:"gce_project_ids,omitempty"`
-	GCEEKAKRootsPath string   `json:"gce_ek_ak_roots_path,omitempty"`
-
-	// Nitro (provider "aws-nitro", ADR 0036): expected_measurement_hex is
-	// the image's PCR0; this pins PCRs beyond it and bounds the document's
-	// timestamp. The AWS Nitro Enclaves root is the binary's own.
-	Nitro *tee.AWSNitroPolicyConfig `json:"nitro,omitempty"`
+	return pub, nil
 }
 
 // allowListFile is the on-disk JSON schema for
@@ -188,13 +139,107 @@ type allowListFile struct {
 	Allowed map[string][]string `json:"allowed"`
 }
 
-// LoadCrossCloudMaterials reads the cross-cloud configuration from
-// disk, builds the audit chain + emitter, and returns a fully-wired
-// bundle. Returns nil, nil when CrossCloud.Enabled is false.
+// crossCloudKeys are the cross-cloud keys a command holds while it runs,
+// as ADR 0023 has a daemon's keys — in memory while the daemon runs,
+// unsealed at start, zeroed on exit —: the audit-signing key, in a store
+// of its own, and the transport to the destinations, the operator's
+// client key in it when mTLS is on. They are unsealed once, where the
+// command starts (materials.holdCrossCloud), and every opening of the
+// cross-cloud materials after takes them as they are held and unseals
+// nothing (openCrossCloudMaterials). As first built each opening unsealed
+// both anew: on a host that seals to its chip and its vTPM an act on a
+// custodian's log took seconds, and acts in a row held the custodian's
+// word to the sentinel back past the sentinel's lease.
+type crossCloudKeys struct {
+	auditKID   ids.KeyID
+	auditStore *keys.InMemoryStore
+	// auditPublic is the audit key's public half: what verifies the log,
+	// and signs nothing (resolver).
+	auditPublic keys.VerifyingKey
+	transport   *kms.HTTPTransport
+	// stopName is the name of this server's own stop lists, where the
+	// command runs beside its console (stopNameBeside).
+	stopName string
+}
+
+// loadCrossCloudKeys unseals the cross-cloud keys of cfg (crossCloudKeys):
+// the transport's client key when mTLS is on, and the audit-signing seed. The
+// key of the console's certificate is opened to see that the certificate is
+// this server's, and is not kept.
+func loadCrossCloudKeys(cfg Config, clock shared_time.Clock) (*crossCloudKeys, error) {
+	if clock == nil {
+		return nil, errors.New("sagvd: the cross-cloud keys: clock required")
+	}
+	stopName, err := stopNameBeside(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("sagvd: crosscloud.operator_stop: %w", err)
+	}
+	transport, err := buildHTTPTransport(cfg.TEE, cfg.CrossCloud)
+	if err != nil {
+		return nil, err
+	}
+	auditKey, err := loadSigningKey(cfg.TEE, cfg.Keys.AuditSigning, "keys.audit_signing")
+	if err != nil {
+		return nil, err
+	}
+	auditKID := ids.KeyID(cfg.Keys.AuditSigning.KeyID)
+	auditStore := keys.NewInMemoryStore(clock)
+	vk, err := auditStore.RegisterSigningKey(auditKID, keys.PurposeSigningAudit, auditKey)
+	if err != nil {
+		auditKey.Zeroize()
+		return nil, fmt.Errorf("sagvd: register audit signing key: %w", err)
+	}
+	return &crossCloudKeys{auditKID: auditKID, auditStore: auditStore, transport: transport, stopName: stopName,
+		auditPublic: keys.VerifyingKey{KeyID: auditKID, Purpose: keys.PurposeSigningAudit, Suite: vk.Suite, PublicKey: vk.PublicKey}}, nil
+}
+
+// resolver is the audit key by its public half (auditKeyResolver).
+func (k *crossCloudKeys) resolver() keys.Resolver { return auditKeyResolver{key: k.auditPublic} }
+
+// Close zeroes the audit key (keys.InMemoryStore.Zeroize): it signs
+// nothing after. The transport's client key is the TLS stack's, held as
+// every TLS key of the daemon is. Safe on a nil receiver.
+func (k *crossCloudKeys) Close() error {
+	if k != nil {
+		k.auditStore.Zeroize()
+	}
+	return nil
+}
+
+// LoadCrossCloudMaterials is openCrossCloudMaterials for a command of one
+// act — `sagvd crosscloud restore`, `sagvd crosscloud confirm` —: the
+// cross-cloud keys unsealed for this one opening, and zeroed when it is
+// closed. Returns nil, nil when CrossCloud.Enabled is false.
+func LoadCrossCloudMaterials(cfg Config, clock shared_time.Clock) (*crossCloudMaterials, error) {
+	if !cfg.CrossCloud.Enabled {
+		return nil, nil
+	}
+	if clock == nil {
+		return nil, fmt.Errorf("sagvd: the cross-cloud materials: clock required when crosscloud.enabled=true")
+	}
+	k, err := loadCrossCloudKeys(cfg, clock)
+	if err != nil {
+		return nil, err
+	}
+	m, err := openCrossCloudMaterials(cfg, clock, k)
+	if err != nil {
+		_ = k.Close()
+		return nil, err
+	}
+	m.owned = k
+	return m, nil
+}
+
+// openCrossCloudMaterials reads the cross-cloud configuration from disk —
+// the verifier registry, the allow-list and the operator's stop list, which
+// change while a command runs and are read anew at each opening —, opens
+// the audit log under the audit key k holds, builds the audit chain and
+// emitter, and returns a fully-wired bundle, the transport k's. It unseals
+// nothing. Returns nil, nil when CrossCloud.Enabled is false.
 //
 // File formats (all JSON):
 //
-//   - VerifierRegistryPath: see verifierRegistryFile schema.
+//   - VerifierRegistryPath: see tee.RegistryFile schema.
 //     Each entry's attestor_pubkey is loaded as either:
 //
 //   - a raw 32-byte file (Ed25519 public key), or
@@ -210,12 +255,15 @@ type allowListFile struct {
 //     a new version label).
 //
 // Returns Structural errors for missing/malformed inputs.
-func LoadCrossCloudMaterials(cfg Config, clock shared_time.Clock) (*crossCloudMaterials, error) {
+func openCrossCloudMaterials(cfg Config, clock shared_time.Clock, k *crossCloudKeys) (*crossCloudMaterials, error) {
 	if !cfg.CrossCloud.Enabled {
 		return nil, nil
 	}
 	if clock == nil {
-		return nil, fmt.Errorf("sagvd: LoadCrossCloudMaterials: clock required when crosscloud.enabled=true")
+		return nil, fmt.Errorf("sagvd: the cross-cloud materials: clock required when crosscloud.enabled=true")
+	}
+	if k == nil {
+		return nil, errors.New("sagvd: the cross-cloud materials: no cross-cloud keys are held (materials.holdCrossCloud)")
 	}
 
 	registry, err := loadVerifierRegistry(cfg.CrossCloud.VerifierRegistryPath, cfg.CrossCloud.InsecureSimulatedDestinations)
@@ -228,23 +276,10 @@ func LoadCrossCloudMaterials(cfg Config, clock shared_time.Clock) (*crossCloudMa
 		return nil, err
 	}
 
-	transport, err := buildHTTPTransport(cfg.TEE, cfg.CrossCloud)
-	if err != nil {
-		return nil, err
-	}
-
 	// The durable audit log: opened and verified end to end under the
 	// stable audit key before anything is appended. A log that does not
 	// verify stops every release (fail closed).
-	auditKey, err := loadSigningKey(cfg.TEE, cfg.Keys.AuditSigning, "keys.audit_signing")
-	if err != nil {
-		return nil, err
-	}
-	auditKID := ids.KeyID(cfg.Keys.AuditSigning.KeyID)
-	auditStore := keys.NewInMemoryStore(clock)
-	if _, err := auditStore.RegisterSigningKey(auditKID, keys.PurposeSigningAudit, auditKey); err != nil {
-		return nil, fmt.Errorf("sagvd: register audit signing key: %w", err)
-	}
+	auditKID, auditStore := k.auditKID, k.auditStore
 	logStore, err := store.Open(cfg.CrossCloud.AuditLogPath)
 	if err != nil {
 		return nil, fmt.Errorf("sagvd: open crosscloud.audit_log_path: %w", err)
@@ -275,9 +310,13 @@ func LoadCrossCloudMaterials(cfg Config, clock shared_time.Clock) (*crossCloudMa
 	if err != nil {
 		return nil, fmt.Errorf("sagvd: crypto: %w", err)
 	}
-	stopList, err := loadOperatorStop(cfg.CrossCloud.OperatorStop, sigPol)
+	var stopList revocation.List
+	var stop *operatorStop
+	events, err := auditChain.Events()
 	if err == nil {
-		err = revocation.CheckNotRolledBack(stopList, auditChain.Events())
+		stop = newOperatorStop(cfg.CrossCloud.OperatorStop, sigPol, revocation.OnRecord(events), nil)
+		stop.own = k.stopName
+		stopList, err = stop.list()
 	}
 	if err != nil {
 		_ = logStore.Close()
@@ -286,11 +325,11 @@ func LoadCrossCloudMaterials(cfg Config, clock shared_time.Clock) (*crossCloudMa
 
 	return &crossCloudMaterials{
 		VerifierRegistry: registry,
-		Policy:           revocation.NewGate(policy, stopList),
+		Policy:           revocation.NewLiveGate(policy, stopList, stop.list),
 		StopSerial:       stopList.Serial,
 		AllowList:        policy,
-		StopList:         stopList,
-		Transport:        transport,
+		stop:             stop,
+		Transport:        k.transport,
 		AuditChain:       auditChain,
 		AuditEmitter:     emitter,
 		auditStore:       auditStore,
@@ -298,6 +337,46 @@ func LoadCrossCloudMaterials(cfg Config, clock shared_time.Clock) (*crossCloudMa
 		IDGenerator:      newCryptoRandIDGenerator("xcc-req-", "xcc-dec-"),
 		NonceSource:      freshNonceSource(),
 	}, nil
+}
+
+// stopNameBeside is the name of a server's own stop lists, for a command that
+// releases keys beside the server's daemon and goes by the list that a person
+// keeps at its console (operatorStop.own). It is empty where the command goes
+// by a list of its own, and on a custodian: the operator signs one list for
+// all of a policy's. The name is made of the console's certificate, and that
+// is taken as the daemon takes it, with its key: by another server's, which
+// that server shows to everybody, or by none, the command would go by lists
+// that were signed for other hosts.
+func stopNameBeside(cfg Config) (string, error) {
+	kid := cfg.OperatorStop.KeyID
+	if !cfg.Console.Enabled() || cfg.CrossCloud.Custody.Set() ||
+		cfg.CrossCloud.OperatorStop.KeyID != kid || cfg.CrossCloud.OperatorStop.ListPath != cfg.OperatorStop.ListPath {
+		return "", nil
+	}
+	shows, err := consoleCertificate(cfg)
+	if err != nil {
+		return "", fmt.Errorf("this server's stop lists are named by the certificate of its console, which its daemon makes when it starts for the first time: %w", err)
+	}
+	return console.StopKeyIDAt(kid, shows.Certificate[0]), nil
+}
+
+// readAuditEvents is the audit log read alone, for what reads it often — a
+// custodian's board, its copier, the ring's progress: the log's file
+// opened, its chain verified end to end under resolver — the audit key's
+// public half —, and closed again. It reads nothing secret and asks
+// nothing of the chip; an act on the log loads LoadCrossCloudMaterials.
+func readAuditEvents(cfg CrossCloudConfig, resolver keys.Resolver) ([]audit_event.AuditEvent, error) {
+	logStore, err := store.Open(cfg.AuditLogPath)
+	if err != nil {
+		return nil, fmt.Errorf("sagvd: open crosscloud.audit_log_path: %w", err)
+	}
+	defer func() { _ = logStore.Close() }()
+	c, err := chain.OpenPersistentChain(logStore, resolver)
+	if err != nil {
+		return nil, fmt.Errorf("sagvd: crosscloud.audit_log_path %q: %w", cfg.AuditLogPath, err)
+	}
+	// Read before the file is closed: the chain loads its events from it.
+	return c.Events()
 }
 
 // loadVerifierRegistry reads the JSON file at path and constructs a
@@ -314,195 +393,18 @@ func loadVerifierRegistry(path string, allowSimulated bool) (*tee.Registry, erro
 // loadVerifierSpecs reads the registry file into the specs the registry
 // is built from: the anchors of each TEE kind (the AMD chain, the KDS
 // mirror, the VCEK cache; a simulated attestor's key), which the failover
-// executor also borrows to verify a pinned primary of the same kind.
+// executor also borrows to verify a pinned primary of the same kind. The
+// file is read by tee.LoadRegistrySpecs, as the sentinel reads it; what
+// allows a simulated entry here is said here.
 func loadVerifierSpecs(path string, allowSimulated bool) ([]tee.RegistrySpec, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("sagvd: read verifier_registry_path %q: %w", path, err)
-	}
-	var file verifierRegistryFile
-	dec := json.NewDecoder(strings.NewReader(string(raw)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&file); err != nil {
-		return nil, fmt.Errorf("sagvd: decode verifier_registry_path %q: %w", path, err)
-	}
-	if len(file.Verifiers) == 0 {
-		return nil, fmt.Errorf("sagvd: verifier_registry_path %q: at least one verifier entry required", path)
-	}
-	specs := make([]tee.RegistrySpec, 0, len(file.Verifiers))
-	for i, e := range file.Verifiers {
-		provider, err := tee.ParseProvider(e.Provider)
-		if err != nil {
-			return nil, fmt.Errorf("sagvd: verifier_registry[%d].provider %q invalid: %w", i, e.Provider, err)
-		}
-		measurementBytes, err := hex.DecodeString(e.ExpectedMeasurementHex)
-		if err != nil {
-			return nil, fmt.Errorf("sagvd: verifier_registry[%d].expected_measurement_hex: %w", i, err)
-		}
-		measurement, err := tee.MeasurementFromBytes(measurementBytes)
-		if err != nil {
-			return nil, fmt.Errorf("sagvd: verifier_registry[%d].expected_measurement_hex must be a 32-, 48- or 64-byte measurement: %w", i, err)
-		}
-		snpPol, err := e.SEVSNP.Policy()
-		if err != nil {
-			return nil, fmt.Errorf("sagvd: verifier_registry[%d].%w", i, err)
-		}
-		spec := tee.VerifierSpec{Provider: provider, ExpectedMeasurement: measurement}
-		if e.Nitro != nil && provider != tee.ProviderAWSNitro {
-			return nil, fmt.Errorf("sagvd: verifier_registry[%d].nitro applies to aws-nitro only, not %s", i, provider)
-		}
-		switch provider {
-		case tee.ProviderSimulated:
-			if !allowSimulated {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d]: a simulated destination has no hardware isolation; set crosscloud.insecure_simulated_destinations=true to release keys to one, for development and tests only", i)
-			}
-			pub, err := loadAttestorPubKey(e.AttestorPubKeyPath)
-			if err != nil {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d].attestor_pubkey_path %q: %w", i, e.AttestorPubKeyPath, err)
-			}
-			spec.AttestorPubKey = pub
-		case tee.ProviderGCPSEVSNP:
-			if e.AMDCertChainPath == "" {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d]: gcp-sev-snp requires amd_cert_chain_path (the AMD ASK+ARK chain the VCEK must chain to)", i)
-			}
-			chain, err := os.ReadFile(e.AMDCertChainPath)
-			if err != nil {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d].amd_cert_chain_path: %w", i, err)
-			}
-			spec.GCPSEV = tee.GCPSEVVerifierConfig{
-				AMDRootPEM:     chain,
-				AMDKDSURL:      e.AMDKDSURL,
-				MinReportedTCB: e.MinReportedTCB, SEVSNP: snpPol,
-				VCEKCacheDir: e.VCEKCacheDir,
-			}
-		case tee.ProviderAWSSEVSNP:
-			if e.AMDCertChainPath == "" {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d]: aws-sev-snp requires amd_cert_chain_path (the AMD ASVK+ARK chain a VLEK must chain to: acpctl tee fetch-amd-chain --signer vlek)", i)
-			}
-			if e.VCEKCacheDir != "" || e.AMDKDSURL != "" {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d]: vcek_cache_dir and amd_kds_url do not apply to aws-sev-snp (no VCEK under a VLEK)", i)
-			}
-			chain, err := os.ReadFile(e.AMDCertChainPath)
-			if err != nil {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d].amd_cert_chain_path: %w", i, err)
-			}
-			spec.AWSSEVSNP = tee.AWSSEVSNPVerifierConfig{SEV: tee.GCPSEVVerifierConfig{AMDRootPEM: chain, MinReportedTCB: e.MinReportedTCB, SEVSNP: snpPol}, CSPIDs: e.CSPIDs}
-		case tee.ProviderGCPSEVSNPVTPM:
-			if e.AMDCertChainPath == "" {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d]: gcp-sev-snp-vtpm requires amd_cert_chain_path (the AMD ASK+ARK chain the VCEK must chain to)", i)
-			}
-			if len(e.PCRDigests) == 0 {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d]: gcp-sev-snp-vtpm requires pcr_digests, the boots the destination may run: its launch measurement is Google's firmware and says nothing of the kernel (ADR 0037)", i)
-			}
-			chain, err := os.ReadFile(e.AMDCertChainPath)
-			if err != nil {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d].amd_cert_chain_path: %w", i, err)
-			}
-			digests, err := pcrDigests(e.PCRDigests)
-			if err != nil {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d].%w", i, err)
-			}
-			var roots []byte
-			if e.GCEEKAKRootsPath != "" {
-				if roots, err = os.ReadFile(e.GCEEKAKRootsPath); err != nil {
-					return nil, fmt.Errorf("sagvd: verifier_registry[%d].gce_ek_ak_roots_path: %w", i, err)
-				}
-			}
-			spec.GCPSEVVTPM = tee.GCPSEVVTPMVerifierConfig{
-				SEV:                  tee.GCPSEVVerifierConfig{AMDRootPEM: chain, AMDKDSURL: e.AMDKDSURL, MinReportedTCB: e.MinReportedTCB, SEVSNP: snpPol, VCEKCacheDir: e.VCEKCacheDir},
-				PCRs:                 e.PCRSelection,
-				AcceptablePCRDigests: digests,
-				ProjectIDs:           e.GCEProjectIDs,
-				ExtraRootsPEM:        roots,
-			}
-		case tee.ProviderGCPTDX:
-			spec.GCPTDX = tee.GCPTDXVerifierConfig{PCSURL: e.PCSURL, PCSCacheDir: e.PCSCacheDir, AcceptableTCBStatuses: e.AcceptableTCBStatuses}
-		case tee.ProviderAzureSEVSNP:
-			if e.AMDCertChainPath == "" {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d]: azure-sev-snp requires amd_cert_chain_path (the AMD ASK+ARK chain of the chip's product, Milan or Genoa as the report says)", i)
-			}
-			chain, err := os.ReadFile(e.AMDCertChainPath)
-			if err != nil {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d].amd_cert_chain_path: %w", i, err)
-			}
-			if len(e.PCRDigests) == 0 {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d]: azure-sev-snp requires pcr_digests, the boots the destination may run: its launch measurement is Azure's paravisor and firmware and says nothing of the OS (ADR 0037)", i)
-			}
-			digests, err := pcrDigests(e.PCRDigests)
-			if err != nil {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d].%w", i, err)
-			}
-			spec.AzureSEVSNP = tee.AzureSEVSNPVerifierConfig{AMDRootPEM: chain, AMDKDSURL: e.AMDKDSURL, VCEKCacheDir: e.VCEKCacheDir, MinReportedTCB: e.MinReportedTCB, SEVSNP: snpPol, AcceptablePCRDigests: digests}
-		case tee.ProviderAzureCGPU:
-			if e.AMDCertChainPath == "" {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d]: azure-cgpu requires amd_cert_chain_path (the AMD ASK+ARK chain of the chip's product, Genoa for NCC H100 v5)", i)
-			}
-			chain, err := os.ReadFile(e.AMDCertChainPath)
-			if err != nil {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d].amd_cert_chain_path: %w", i, err)
-			}
-			if len(e.PCRDigests) == 0 {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d]: azure-cgpu requires pcr_digests, the boots the destination may run, OS and driver: its launch measurement is Azure's paravisor and firmware and says nothing of the OS (ADR 0037)", i)
-			}
-			digests, err := pcrDigests(e.PCRDigests)
-			if err != nil {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d].%w", i, err)
-			}
-			spec.AzureCGPU = tee.AzureCGPUVerifierConfig{AMDRootPEM: chain, AMDKDSURL: e.AMDKDSURL, VCEKCacheDir: e.VCEKCacheDir, MinReportedTCB: e.MinReportedTCB, SEVSNP: snpPol,
-				NRASJWKSURL: e.NRASJWKSURL, NRASCacheDir: e.NRASCacheDir, GPU: e.GPUPolicy.policy(), AcceptablePCRDigests: digests}
-			if err := e.GPUPolicy.validate(); err != nil {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d].%w", i, err)
-			}
-			if err := e.GPUPolicy.apply(&spec.AzureCGPU); err != nil {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d].%w", i, err)
-			}
-		case tee.ProviderAWSNitro:
-			if len(measurementBytes) != 48 {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d]: aws-nitro's expected_measurement_hex is the image's PCR0, a SHA-384 of 48 bytes (got %d)", i, len(measurementBytes))
-			}
-			nitro, err := e.Nitro.VerifierConfig()
-			if err != nil {
-				return nil, fmt.Errorf("sagvd: verifier_registry[%d].%w", i, err)
-			}
-			spec.AWSNitro = nitro
-		default:
-			// Fail closed: a family whose verifier this build cannot run
-			// end to end must not be trusted with key releases.
-			return nil, fmt.Errorf("sagvd: verifier_registry[%d].provider %q: no verifier this build can run end to end (supported: simulated, gcp-sev-snp, gcp-sev-snp-vtpm, gcp-tdx, azure-cgpu, azure-sev-snp, aws-nitro)", i, provider)
-		}
-		specs = append(specs, tee.RegistrySpec{Provider: provider, Spec: spec})
+	specs, err := tee.LoadRegistrySpecs(path, allowSimulated)
+	switch {
+	case errors.Is(err, tee.ErrSimulatedEntry):
+		return nil, fmt.Errorf("sagvd: %w: set crosscloud.insecure_simulated_destinations=true to release keys to one, for development and tests only", err)
+	case err != nil:
+		return nil, fmt.Errorf("sagvd: %w", err)
 	}
 	return specs, nil
-}
-
-// loadAttestorPubKey reads a public key from disk, accepting either a
-// raw 32-byte Ed25519 key or a PEM-encoded SubjectPublicKeyInfo.
-func loadAttestorPubKey(path string) (crypto.PublicKey, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	// PEM-encoded SubjectPublicKeyInfo path.
-	if strings.Contains(string(data), "-----BEGIN") {
-		block, _ := pem.Decode(data)
-		if block == nil {
-			return nil, errors.New("attestor_pubkey: invalid PEM")
-		}
-		key, err := x509.ParsePKIXPublicKey(block.Bytes)
-		if err != nil {
-			return nil, fmt.Errorf("attestor_pubkey: parse PKIX: %w", err)
-		}
-		ed, ok := key.(ed25519.PublicKey)
-		if !ok {
-			return nil, fmt.Errorf("attestor_pubkey: PEM key is %T, want ed25519.PublicKey", key)
-		}
-		return crypto.PublicKey(ed), nil
-	}
-	// Raw 32-byte path.
-	if len(data) != crypto.Ed25519PublicKeySize {
-		return nil, fmt.Errorf("attestor_pubkey: file %d bytes, want %d (raw Ed25519) or PEM-encoded", len(data), crypto.Ed25519PublicKeySize)
-	}
-	return crypto.PublicKey(data), nil
 }
 
 // loadAllowListPolicy parses the JSON allow-list file and constructs
@@ -515,9 +417,7 @@ func loadAllowListPolicy(policyVersion, path string) (*kms.AllowListPolicy, erro
 		return nil, fmt.Errorf("sagvd: read policy_allow_list_path %q: %w", path, err)
 	}
 	var file allowListFile
-	dec := json.NewDecoder(strings.NewReader(string(raw)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&file); err != nil {
+	if err := safejson.Strict(raw, &file); err != nil {
 		return nil, fmt.Errorf("sagvd: decode policy_allow_list_path %q: %w", path, err)
 	}
 	if file.Version != policyVersion {
@@ -555,7 +455,7 @@ func buildHTTPTransport(teeCfg TEEConfig, cfg CrossCloudConfig) (*kms.HTTPTransp
 		if err != nil {
 			return nil, err
 		}
-		httpClient.Transport = &http.Transport{TLSClientConfig: tlsConfig}
+		httpClient.Transport = &http.Transport{TLSClientConfig: tlsConfig, IdleConnTimeout: idle.Asker}
 	}
 	httpClient.Timeout = cfg.RequestTimeout() + 5*time.Second // outer ceiling > per-request timeout
 	return kms.NewHTTPTransport(kms.HTTPTransportConfig{
@@ -566,7 +466,7 @@ func buildHTTPTransport(teeCfg TEEConfig, cfg CrossCloudConfig) (*kms.HTTPTransp
 }
 
 // buildClientTLSConfig assembles a *tls.Config from the operator-
-// supplied client certificate, key, and CA bundle.
+// supplied client certificate, key, and CA bundle (tlsclient.Build).
 func buildClientTLSConfig(teeCfg TEEConfig, cfg TLSClientConfig) (*tls.Config, error) {
 	certPEM, err := os.ReadFile(cfg.ClientCert)
 	if err != nil {
@@ -577,22 +477,16 @@ func buildClientTLSConfig(teeCfg TEEConfig, cfg TLSClientConfig) (*tls.Config, e
 	if err != nil {
 		return nil, fmt.Errorf("sagvd: load mTLS client cert/key: %w", err)
 	}
-	clientCert, err := tls.X509KeyPair(certPEM, keyPEM)
-	if err != nil {
-		return nil, fmt.Errorf("sagvd: load mTLS client cert/key: %w", err)
-	}
 	caRaw, err := os.ReadFile(cfg.CABundle)
 	if err != nil {
 		return nil, fmt.Errorf("sagvd: read mTLS ca_bundle %q: %w", cfg.CABundle, err)
 	}
-	roots := x509.NewCertPool()
-	if !roots.AppendCertsFromPEM(caRaw) {
-		return nil, fmt.Errorf("sagvd: ca_bundle %q contained no valid PEM certificates", cfg.CABundle)
+	tc, err := tlsclient.Build(tlsclient.Config{CertPEM: certPEM, KeyPEM: keyPEM, CABundlePEM: caRaw, ServerName: cfg.ServerName})
+	switch {
+	case errors.Is(err, tlsclient.ErrKeyPair):
+		return nil, fmt.Errorf("sagvd: load mTLS client cert/key: %w", err)
+	case err != nil:
+		return nil, fmt.Errorf("sagvd: ca_bundle %q: %w", cfg.CABundle, err)
 	}
-	return &tls.Config{
-		Certificates: []tls.Certificate{clientCert},
-		RootCAs:      roots,
-		ServerName:   cfg.ServerName,
-		MinVersion:   tls.VersionTLS13, // acp-bootstrap accepts nothing older
-	}, nil
+	return tc, nil
 }

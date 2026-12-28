@@ -177,6 +177,31 @@ func SealerKindForProvider(p Provider, mode SealerMode) (SealerKind, error) {
 	}
 }
 
+// SealsToOneMachine reports whether a host of the family seals what it
+// keeps under a key that machine alone has, so that a sealed file is no
+// file on any other machine. It does where the sealer is the chip's own
+// derived key under a VCEK (ADR 0016) or the instance's TPM 2.0 (ADR 0022,
+// ADR 0037). It does not on EC2 under a VLEK, whose derived key is the
+// fleet's: a file opens on any EC2 SEV-SNP guest of the same launch
+// measurement and guest policy (ADR 0038); nor in a Nitro enclave, whose
+// key KMS releases to any enclave of the same image (ADR 0036). The
+// simulated TEE stands for a machine with a key of its own. A family
+// without a sealer in this build is an error.
+func SealsToOneMachine(p Provider) (bool, error) {
+	if _, err := SealerKindForProvider(p, SealerModeAuto); err != nil {
+		return false, err
+	}
+	switch p {
+	case ProviderSimulated, ProviderGCPSEVSNP, ProviderGCPSEVSNPVTPM, ProviderGCPTDX, ProviderAzureCGPU, ProviderAzureSEVSNP:
+		return true, nil
+	case ProviderAWSSEVSNP, ProviderAWSNitro:
+		return false, nil
+	default:
+		// A family that gains a sealer says here what it binds to.
+		return false, fmt.Errorf("sealer: this build does not say what a %s host's sealed files are bound to", p)
+	}
+}
+
 // providerOf names the family a producer attests for, for sealing.
 func providerOf(p Producer) (Provider, bool) {
 	switch p.(type) {

@@ -1,0 +1,40 @@
+== 18:44:40 inputs (mode: quorum)
+== 18:44:41 python runtime (CPU) and base model
+
+Running kernel seems to be up-to-date.
+
+Restarting services...
+ systemctl restart polkit.service
+
+Service restarts being deferred:
+ /etc/needrestart/restart.d/dbus.service
+ systemctl restart networkd-dispatcher.service
+
+No containers need to be restarted.
+
+No user sessions are running outdated binaries.
+
+No VM guests are running outdated hypervisor (qemu) binaries on this host.
+Fetching 10 files:   0%|          | 0/10 [00:00<?, ?it/s]Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Fetching 10 files:  10%|█         | 1/10 [00:00<00:01,  7.12it/s]Fetching 10 files:  30%|███       | 3/10 [00:00<00:00, 12.46it/s]Fetching 10 files: 100%|██████████| 10/10 [00:10<00:00,  1.15s/it]Fetching 10 files: 100%|██████████| 10/10 [00:10<00:00,  1.04s/it]
+== 18:45:59 configfs-tsm (the sentinel attests with this chip)
+== 18:45:59 this chip, held to the verifier of the release before anything is asked of it
+== 18:46:01 the sentinel's key and this chip's identity; the operator pins both
+== 18:46:01 arm the tripwire: what it was armed with goes on record under this chip's report, and the operator's policy names it (ADR 0043)
+== 18:46:01 seal the sentinel's seed to this chip (ADR 0023)
+== 18:46:02 generation 0: the state the sentinel will find
+== 18:50:02 wait for the operator's policy, its key, and what the custodians' answers are verified under
+== 18:50:02 wait until the three custodians answer for their words: the first generation's shares go to keys they name
+== 18:50:03 start the sentinel under the policy: it stands on the arming the policy names, and deals every key to the three custodians
+== 18:50:03 wait until the sentinel holds the word of each of the three custodians
+== 18:50:06 wait for generation 0 to be sealed, and for the three custodians to hold their shares of it
+== 18:50:42 wait to be told to go on to generation 1
+== 18:50:52 generation 1
+== 18:55:09 wait for generation 1 to be sealed, and for the three custodians to hold their shares of it
+== 18:55:31 wait to be told to go on to generation 2
+== 18:55:40 generation 2
+== 19:00:08 wait for generation 2 to be sealed, and for the three custodians to hold their shares of it
+== 19:00:32 generation 2 held to the whole recipe: replay runs every step from the base, on this chip
+== 19:02:46 the model answers a question from generation 2: the answer the standby must give from what it restores
+== 19:02:56 wait to be lost
+== 19:03:24 THE PRIMARY IS LOST: no tripwire, no report — its power goes

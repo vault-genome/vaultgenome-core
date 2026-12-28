@@ -23,6 +23,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/vault-genome/vaultgenome-core/internal/shared/awskms"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
@@ -214,6 +215,9 @@ func TestSealKeys_Nitro(t *testing.T) {
 		require.Equal(t, pcr0, s.MeasurementHex)
 		require.Equal(t, f.Name, s.Name)
 		require.NotContains(t, string(raw), strongToken(), "the token is not in the sealed file")
+		info, err := os.Stat(filepath.Join(root, f.Path))
+		require.NoError(t, err)
+		require.Equal(t, os.FileMode(0o600), info.Mode().Perm(), f.Path)
 	}
 	require.Len(t, *asked, 2)
 	for _, in := range *asked {
@@ -235,6 +239,20 @@ func TestSealKeys_Nitro(t *testing.T) {
 	// For another image: refused, by what the file names.
 	err := runSealKeys([]string{"-config", cfgPath, "-pcr0", strings.Repeat("9b", 48), "-root", root}, &stdout, &stderr, creds)
 	require.ErrorContains(t, err, "is already sealed, but on aws-nitro for 9a9a9a9a9a9a9a9a…")
+
+	if os.Geteuid() != 0 {
+		// Into a directory that takes no file: refused, with the bare file as
+		// it was. (Root writes anywhere.)
+		token := filepath.Join(root, c.HTTP.BearerTokenFile)
+		writeFile(t, token, []byte(strongToken()))
+		require.NoError(t, os.Chmod(filepath.Dir(token), 0o500))
+		t.Cleanup(func() { _ = os.Chmod(filepath.Dir(token), 0o700) })
+		err := runSealKeys([]string{"-config", cfgPath, "-pcr0", pcr0, "-root", root}, &stdout, &stderr, creds)
+		require.ErrorContains(t, err, "acp-bootstrap seal-keys: write http.bearer_token_file")
+		raw, err := os.ReadFile(token)
+		require.NoError(t, err)
+		require.Equal(t, strongToken(), string(raw))
+	}
 
 	for name, tc := range map[string]struct {
 		args  []string

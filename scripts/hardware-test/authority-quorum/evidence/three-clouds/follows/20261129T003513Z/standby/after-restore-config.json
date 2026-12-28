@@ -1,0 +1,31 @@
+{
+ "command": [
+  "/bin/bash",
+  "/usr/local/bin/vg-go-on",
+  "{genome}",
+  "{bundle}",
+  "{generation}"
+ ],
+ "env": [
+  "VG_WHERE=cloud",
+  "VG_MODEL=/root/model",
+  "VG_OUTBOX=/root/outbox-b",
+  "VG_POLICY=/root/failover.json",
+  "VG_OPERATOR_PUB=/root/operator.pem",
+  "VG_VERIFIERS=/root/verifiers.json",
+  "VG_SENTINEL_KEY=/root/standby-sentinel.seed",
+  "VG_TEE=gcp-sev-snp",
+  "VG_CANARY=/root/canary-b",
+  "VG_RUN=/root/go-on",
+  "VG_INTERVAL=3s",
+  "VG_SETTLE=4s",
+  "VG_ACPCTL=/usr/local/bin/acpctl",
+  "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/snap/bin",
+  "VG_STEPS_NEXT=360",
+  "VG_WORD_CA=/root/word-cas.pem",
+  "VG_BASE=/opt/base",
+  "VG_STEPS=320",
+  "VG_ASK_EVERY=5s"
+ ],
+ "timeout_seconds": 300
+}

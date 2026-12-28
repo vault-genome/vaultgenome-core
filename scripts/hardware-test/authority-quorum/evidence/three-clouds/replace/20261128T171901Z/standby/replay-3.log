@@ -1,0 +1,34 @@
+Loading weights:   0%|          | 0/290 [00:00<?, ?it/s]Loading weights:  26%|██▌       | 75/290 [00:00<00:00, 729.51it/s]Loading weights:  61%|██████    | 177/290 [00:00<00:00, 894.84it/s]Loading weights:  96%|█████████▌| 279/290 [00:00<00:00, 933.93it/s]Loading weights: 100%|██████████| 290/290 [00:00<00:00, 930.87it/s]
+step 1/320 loss 5.3251
+step 11/320 loss 4.9939
+step 21/320 loss 4.3948
+step 31/320 loss 0.1430
+step 41/320 loss 4.3180
+step 51/320 loss 3.1094
+step 61/320 loss 0.0328
+step 71/320 loss 1.8795
+step 81/320 loss 0.6290
+step 91/320 loss 0.8240
+step 101/320 loss 1.7404
+step 111/320 loss 0.0022
+step 121/320 loss 0.7995
+step 131/320 loss 0.3961
+step 141/320 loss 0.0018
+step 151/320 loss 0.2407
+step 161/320 loss 0.0013
+step 171/320 loss 0.0099
+step 181/320 loss 0.0743
+step 191/320 loss 0.0007
+step 201/320 loss 0.0012
+step 211/320 loss 0.0430
+step 221/320 loss 0.0006
+step 231/320 loss 0.0115
+step 241/320 loss 0.0047
+step 251/320 loss 0.0008
+step 261/320 loss 0.0008
+step 271/320 loss 0.0004
+step 281/320 loss 0.0003
+step 291/320 loss 0.0007
+step 301/320 loss 0.0003
+step 311/320 loss 0.0007
+step 320/320 loss 0.0003

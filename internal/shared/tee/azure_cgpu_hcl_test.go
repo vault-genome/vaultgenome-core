@@ -18,9 +18,7 @@ import (
 func azureHCLEvidence(t *testing.T) []byte {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "scripts", "hardware-test", "azure-sev-snp", "live-evidence", "hcl-report.b64"))
-	if err != nil {
-		t.Skip("azure live-evidence not present")
-	}
+	require.NoError(t, err)
 	blob, err := base64.StdEncoding.DecodeString(string(raw))
 	require.NoError(t, err)
 	return blob

@@ -4,8 +4,10 @@
 package tee
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestAzureSGXProducer_RequiresEnclaveSOPath enforces required config.
@@ -54,6 +56,33 @@ func TestAzureSGXVerifier_AcceptsDefaultedConfig(t *testing.T) {
 	}
 	if v == nil {
 		t.Fatal("expected non-nil verifier")
+	}
+}
+
+// The keys of Microsoft's attestation service are asked for once, and again when
+// what is kept of them is as old as the configuration lets it become.
+func TestAzureSGXVerifier_HowLongItsKeysAreKept(t *testing.T) { // it puts another in the place of a variable of the package
+	get, asked := httpGetWithCacheBust, 0
+	t.Cleanup(func() { httpGetWithCacheBust = get })
+	httpGetWithCacheBust = func(url string) ([]byte, error) {
+		if url != "https://maa.example/certs" {
+			t.Errorf("the keys are asked for at %s", url)
+		}
+		asked++
+		return fmt.Appendf(nil, "answer %d", asked), nil
+	}
+	v, err := NewAzureSGXVerifier(nil, Measurement{}, AzureSGXVerifierConfig{MAAEndpoint: "https://maa.example", CollateralRefreshInterval: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, at := range []struct {
+		older time.Duration
+		want  string
+	}{{0, "answer 1"}, {0, "answer 1"}, {59 * time.Minute, "answer 1"}, {time.Minute, "answer 2"}, {0, "answer 2"}} {
+		v.jwksAt = v.jwksAt.Add(-at.older)
+		if keys, err := v.fetchJWKS(); err != nil || string(keys) != at.want {
+			t.Fatalf("%s older: %q, %v; want %q", at.older, keys, err, at.want)
+		}
 	}
 }
 

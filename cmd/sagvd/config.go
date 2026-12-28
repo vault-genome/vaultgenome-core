@@ -4,13 +4,10 @@
 package main
 
 import (
-	"encoding/hex"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/vault-genome/vaultgenome-core/internal/contracts/attestation_result"
-	"github.com/vault-genome/vaultgenome-core/internal/validation/equivalence"
-	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 	"io"
 	"net"
 	"net/url"
@@ -20,9 +17,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/vault-genome/vaultgenome-core/internal/contracts/attestation_result"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/exposure"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/safejson"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	"github.com/vault-genome/vaultgenome-core/internal/validation/equivalence"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
 
 // Config is the full on-disk configuration for the sagvd authority
@@ -348,15 +349,15 @@ type TEEConfig struct {
 	// VTPMSealPCRs is the PCR selection the escrow key is sealed to on a
 	// host whose TEE gives no sealing key of its own — gcp-tdx and
 	// azure-cgpu seal to the guest's vTPM (ADR 0022). "sha256:<n>,<n>,...";
-	// empty means every PCR the azure-cgpu quote covers (sha256:0-14).
+	// empty means every PCR the azure-cgpu quote covers (0 to 14).
 	VTPMSealPCRs string `json:"vtpm_seal_pcrs,omitempty"`
 
 	// VTPMQuotePCRs is the PCR selection the vTPM quotes where the quote
-	// carries the boot (ADR 0037): gcp-sev-snp-vtpm (empty means sha256:0-9,
-	// the firmware's and GRUB's — the kernel, its command line and initrd
-	// among them), azure-sev-snp and azure-cgpu (empty means sha256:0-14;
-	// `acpctl provision` writes sha256:0-9,11-14, the boot without IMA's
-	// PCR 10, so the pinned boot holds across a restart).
+	// carries the boot (ADR 0037): gcp-sev-snp-vtpm (empty means PCRs 0 to
+	// 9, the firmware's and GRUB's — the kernel, its command line and
+	// initrd among them), azure-sev-snp and azure-cgpu (empty means 0 to 14;
+	// `acpctl provision` writes tee.TPMBootPCRsWithoutIMA, the boot without
+	// IMA's PCR 10, so the pinned boot holds across a restart).
 	VTPMQuotePCRs string `json:"vtpm_quote_pcrs,omitempty"`
 
 	// AKIntermediatesPath is a PEM file of the certificates between the
@@ -438,8 +439,9 @@ type PeerTEEConfig struct {
 
 	// AMDCertChainPath is the AMD ASK+ARK certificate chain (PEM) the
 	// worker's VCEK must chain to — the chip's product line, as AMD KDS
-	// serves it (`acpctl tee fetch-amd-chain`); its root must be one of
-	// the AMD roots the binary pins (ADR 0024). Required for gcp-sev-snp
+	// serves it (`acpctl tee fetch-amd-chain`), or the chains of every line
+	// its chip may be of; each root must be one of the AMD roots the
+	// binary pins (ADR 0024). Required for gcp-sev-snp
 	// and azure-cgpu and azure-sev-snp peers. For an aws-sev-snp peer it
 	// is the ASVK+ARK chain a VLEK chains to (`acpctl tee fetch-amd-chain
 	// --signer vlek`; ADR 0038).
@@ -450,9 +452,10 @@ type PeerTEEConfig struct {
 	// azure-sev-snp and azure-cgpu.
 	AMDKDSURL string `json:"amd_kds_url,omitempty"`
 
-	// VCEKCacheDir keeps fetched VCEK certificates on disk so each chip
-	// is asked of AMD KDS once; a cached certificate is still checked
-	// against the pinned chain on every use. The same peers as AMDKDSURL.
+	// VCEKCacheDir keeps on disk the VCEK certificates that reports have
+	// verified under, so each chip's is asked of AMD KDS once; one read back
+	// is checked as a fresh one is. Not for an aws-sev-snp peer, whose VLEK
+	// travels with its report.
 	VCEKCacheDir string `json:"vcek_cache_dir,omitempty"`
 
 	// MinReportedTCB is the lowest REPORTED_TCB accepted from the
@@ -486,9 +489,9 @@ type PeerTEEConfig struct {
 	// keeps the key set between runs; GPUPolicy is what the GPU's claims
 	// must say. azure-cgpu peers only, which also take the AMD fields
 	// above (amd_cert_chain_path is the Genoa chain for NCC H100 v5).
-	NRASJWKSURL  string           `json:"nras_jwks_url,omitempty"`
-	NRASCacheDir string           `json:"nras_cache_dir,omitempty"`
-	GPUPolicy    *GPUPolicyConfig `json:"gpu_policy,omitempty"`
+	NRASJWKSURL  string               `json:"nras_jwks_url,omitempty"`
+	NRASCacheDir string               `json:"nras_cache_dir,omitempty"`
+	GPUPolicy    *tee.GPUPolicyConfig `json:"gpu_policy,omitempty"`
 	// PCRDigests (hex, 32 bytes each) pin what the peer's vTPM measured of
 	// its boot: the quote's PCR digest must be one of them (`identity`
 	// prints it as vtpm.pcr_digest_hex). Required for an azure-cgpu,
@@ -498,7 +501,7 @@ type PeerTEEConfig struct {
 	PCRDigests []string `json:"pcr_digests,omitempty"`
 
 	// PCRSelection is the selection a gcp-sev-snp-vtpm peer's quote must
-	// cover; empty means sha256:0-9. GCEProjectIDs, when set, are the
+	// cover; empty means PCRs 0 to 9. GCEProjectIDs, when set, are the
 	// Compute Engine projects such a peer may be an instance of, as its
 	// vTPM's attestation-key certificate names them. GCEEKAKRootsPath adds
 	// roots (PEM) to Google's EK/AK root, which the binary pins.
@@ -610,103 +613,6 @@ func (c *PeerVerifierConfig) validate(peer tee.Provider) []error {
 		errs = append(errs, fmt.Errorf("tee.peer.verifier.mode %q: builtin or rats", c.Mode))
 	}
 	return errs
-}
-
-// pcrDigests decodes PCRDigests; a malformed entry is a config error.
-func pcrDigests(hexes []string) ([][]byte, error) {
-	out := make([][]byte, 0, len(hexes))
-	for _, h := range hexes {
-		b, err := hex.DecodeString(strings.TrimSpace(h))
-		if err != nil || len(b) != 32 {
-			return nil, fmt.Errorf("pcr_digests: %q is not a 32-byte hex digest", h)
-		}
-		out = append(out, b)
-	}
-	return out, nil
-}
-
-// GPUPolicyConfig is the operator's word on NVIDIA's per-GPU claims.
-type GPUPolicyConfig struct {
-	AllowSecureBootOff bool     `json:"allow_secure_boot_off,omitempty"`
-	AllowDebug         bool     `json:"allow_debug,omitempty"`
-	AllowUnsignedRIM   bool     `json:"allow_unsigned_rim,omitempty"`
-	HWModels           []string `json:"hw_models,omitempty"`
-	DriverVersions     []string `json:"driver_versions,omitempty"`
-	VBIOSVersions      []string `json:"vbios_versions,omitempty"`
-	// Evaluation says whose evaluation of the GPU's report the verdict
-	// rests on: "nras" (default) takes NVIDIA's signed tokens; "both"
-	// requires them and the verifier's own evaluation of the attestation
-	// report the evidence carries — the chain to NVIDIA's device root,
-	// the report's signature and nonce, the firmware id, and the runtime
-	// measurements against NVIDIA's reference manifests (ADR 0021).
-	// "own" is refused by this build (the manifests' XML signatures are
-	// not verified). With "both", RIMServiceURL and RIMCacheDir say where
-	// the manifests come from and are kept; the NVIDIA roots are pinned in
-	// the binary unless NVIDIADeviceRootPath / NVIDIARIMRootPath name
-	// other PEM files.
-	Evaluation           string `json:"evaluation,omitempty"`
-	RIMServiceURL        string `json:"rim_service_url,omitempty"`
-	RIMCacheDir          string `json:"rim_cache_dir,omitempty"`
-	NVIDIADeviceRootPath string `json:"nvidia_device_root_path,omitempty"`
-	NVIDIARIMRootPath    string `json:"nvidia_rim_root_path,omitempty"`
-	// Revocation says whether the verifier's own evaluation asks NVIDIA's
-	// OCSP responder about the GPU's certificate chain: "ocsp" (the
-	// default under both and own; answers cached a day under
-	// rim_cache_dir) or "off" (unchecked, on the record). OCSPURL
-	// overrides the responder (default http://ocsp.ndis.nvidia.com).
-	Revocation string `json:"revocation,omitempty"`
-	OCSPURL    string `json:"ocsp_url,omitempty"`
-}
-
-func (g *GPUPolicyConfig) policy() tee.GPUClaimsPolicy {
-	if g == nil {
-		return tee.GPUClaimsPolicy{}
-	}
-	return tee.GPUClaimsPolicy{AllowSecureBootOff: g.AllowSecureBootOff, AllowDebug: g.AllowDebug, AllowUnsignedRIM: g.AllowUnsignedRIM,
-		AcceptableHWModels: g.HWModels, AcceptableDriverVersions: g.DriverVersions, AcceptableVBIOSVersions: g.VBIOSVersions}
-}
-
-// validate checks the evaluation named, if any.
-func (g *GPUPolicyConfig) validate() error {
-	if g == nil {
-		return nil
-	}
-	switch g.Evaluation {
-	case "", tee.GPUEvaluationNRAS, tee.GPUEvaluationBoth, tee.GPUEvaluationOwn:
-	default:
-		return fmt.Errorf("gpu_policy.evaluation %q (one of nras, both, own)", g.Evaluation)
-	}
-	switch g.Revocation {
-	case "", tee.GPURevocationOCSP, tee.GPURevocationOff:
-	default:
-		return fmt.Errorf("gpu_policy.revocation %q (one of ocsp, off)", g.Revocation)
-	}
-	if (g.Revocation != "" || g.OCSPURL != "") && (g.Evaluation == "" || g.Evaluation == tee.GPUEvaluationNRAS) {
-		return errors.New("gpu_policy.revocation and ocsp_url apply to the verifier's own evaluation (evaluation both or own)")
-	}
-	return nil
-}
-
-// apply sets the evaluation fields of a verifier config from the policy,
-// reading the root PEM files it names.
-func (g *GPUPolicyConfig) apply(cfg *tee.AzureCGPUVerifierConfig) error {
-	if g == nil {
-		return nil
-	}
-	cfg.GPUEvaluation, cfg.RIMServiceURL, cfg.RIMCacheDir = g.Evaluation, g.RIMServiceURL, g.RIMCacheDir
-	cfg.GPURevocation, cfg.OCSPURL = g.Revocation, g.OCSPURL
-	var err error
-	if g.NVIDIADeviceRootPath != "" {
-		if cfg.NVIDIADeviceRootPEM, err = os.ReadFile(g.NVIDIADeviceRootPath); err != nil {
-			return fmt.Errorf("gpu_policy.nvidia_device_root_path: %w", err)
-		}
-	}
-	if g.NVIDIARIMRootPath != "" {
-		if cfg.NVIDIARIMRootPEM, err = os.ReadFile(g.NVIDIARIMRootPath); err != nil {
-			return fmt.Errorf("gpu_policy.nvidia_rim_root_path: %w", err)
-		}
-	}
-	return nil
 }
 
 // supportedProviders are the TEE backends this build can attest with
@@ -961,7 +867,7 @@ func validateTEE(t TEEConfig) []error {
 			errs = append(errs, errors.New("tee.peer.public_key_path applies to a simulated peer only; an Azure SEV-SNP VM's report is signed by the chip's VCEK"))
 		}
 		if t.Peer.AMDCertChainPath == "" && !t.Peer.Verifier.delegated() {
-			errs = append(errs, errors.New("tee.peer.amd_cert_chain_path required when tee.peer.provider=azure-sev-snp (the AMD ASK+ARK chain of the chip's product, Milan or Genoa as the report says)"))
+			errs = append(errs, errors.New("tee.peer.amd_cert_chain_path required when tee.peer.provider=azure-sev-snp (the AMD ASK+ARK chain of the chip's product line; Azure chooses it, Milan or Genoa, so both: acpctl tee fetch-amd-chain --product milan,genoa)"))
 		}
 		if t.Peer.PCSURL != "" || t.Peer.PCSCacheDir != "" || len(t.Peer.AcceptableTCBStatuses) > 0 {
 			errs = append(errs, errors.New("tee.peer.pcs_url, pcs_cache_dir and acceptable_tcb_statuses apply to a gcp-tdx peer only"))
@@ -991,7 +897,13 @@ func validateTEE(t TEEConfig) []error {
 	} else {
 		errs = append(errs, t.Peer.Verifier.validate("")...)
 	}
-	if err := t.Peer.GPUPolicy.validate(); err != nil {
+	if t.Peer.Verifier.delegated() && (t.Peer.SEVSNP != nil || t.Peer.MinReportedTCB != 0 || len(t.Peer.AcceptableTCBStatuses) > 0) {
+		errs = append(errs, errors.New("tee.peer.sev_snp, min_reported_tcb and acceptable_tcb_statuses are what this daemon's own verifier holds a chip to; with tee.peer.verifier.mode=rats the Verifier appraises the chip under a policy of its own, and nobody would hold it to these: set them there"))
+	}
+	if _, err := t.Peer.SEVSNP.Policy(); err != nil {
+		errs = append(errs, fmt.Errorf("tee.peer.%w", err))
+	}
+	if err := t.Peer.GPUPolicy.Validate(); err != nil {
 		errs = append(errs, fmt.Errorf("tee.peer.%w", err))
 	}
 	if peer, _ := t.Peer.ProviderKind(); peer != tee.ProviderAzureCGPU && peer != tee.ProviderAzureSEVSNP && (t.Peer.NRASJWKSURL != "" || t.Peer.NRASCacheDir != "" || t.Peer.GPUPolicy != nil ||
@@ -1004,7 +916,7 @@ func validateTEE(t TEEConfig) []error {
 	if peer, _ := t.Peer.ProviderKind(); peer != tee.ProviderAWSSEVSNP && len(t.Peer.CSPIDs) > 0 {
 		errs = append(errs, errors.New("tee.peer.csp_ids applies to an aws-sev-snp peer only (the VLEK's CSP_ID; ADR 0038)"))
 	}
-	if _, err := pcrDigests(t.Peer.PCRDigests); err != nil {
+	if _, err := tee.PCRDigests(t.Peer.PCRDigests); err != nil {
 		errs = append(errs, fmt.Errorf("tee.peer.%w", err))
 	}
 	return errs
@@ -1082,6 +994,13 @@ type QueueConfig struct {
 	// 0 takes DefaultMaxResumeAttempts.
 	MaxResumeAttempts int `json:"max_resume_attempts,omitempty"`
 
+	// MaxWaiting is how many jobs may wait for a worker at once. The
+	// submission that comes past it is answered 429 (queue_full), before
+	// its genome is opened and before it is on the record, and may be
+	// made again later. A job accepted before a restart is admitted again
+	// whatever the number. 0 takes DefaultMaxWaiting.
+	MaxWaiting int `json:"max_waiting,omitempty"`
+
 	// RetainFinishedSeconds is how long a finished job's record and view
 	// stay in the store after it finished (ADR 0027): older ones are
 	// deleted, in batches, at most once a minute, after a completion and
@@ -1106,6 +1025,19 @@ func (q QueueConfig) MaxResume() int {
 		return DefaultMaxResumeAttempts
 	}
 	return q.MaxResumeAttempts
+}
+
+// DefaultMaxWaiting is QueueConfig.MaxWaiting when unset: twenty-five
+// minutes of the pace one host kept for an hour with three workers
+// (docs/operator/limits.md).
+const DefaultMaxWaiting = 1000
+
+// Waiting returns MaxWaiting with the default applied.
+func (q QueueConfig) Waiting() int {
+	if q.MaxWaiting <= 0 {
+		return DefaultMaxWaiting
+	}
+	return q.MaxWaiting
 }
 
 // RuntimeConfig bounds the accept / dispatch / HTTP timings.
@@ -1335,6 +1267,72 @@ type CrossCloudConfig struct {
 	// every release is checked against it, and without a valid one
 	// nothing is released. Required when enabled.
 	OperatorStop OperatorStopConfig `json:"operator_stop,omitempty"`
+
+	// Custody is this host's own when the operator's failover policy
+	// names it a custodian (ADR 0042): where it keeps the keys its
+	// shares are encapsulated to, and where it answers the primary's
+	// sentinel. `sagvd failover` needs it under such a policy, and
+	// nothing else reads it.
+	Custody CustodianHostConfig `json:"custody,omitempty"`
+}
+
+// CustodianHostConfig is a custodian's own configuration (ADR 0042,
+// decisions 4 and 9).
+type CustodianHostConfig struct {
+	// KeysDir is the directory of the keys this custodian's shares are
+	// encapsulated to: a key for each share, sealed to this host's TEE,
+	// made here and destroyed here when the policy no longer has the
+	// custodian keep the shares dealt to it. The escrow key of the
+	// policy (key_escrow_path) is the first of them. Destruction is of
+	// the file: keep the directory, and key_escrow_path, on storage that
+	// is neither snapshotted nor backed up.
+	KeysDir string `json:"keys_dir,omitempty"`
+
+	// ListenAddress is the host:port this custodian answers the sentinel
+	// at: GET /v1/custody/word gives its word — which shares it holds,
+	// and the key its next share goes to. It is the address of the
+	// endpoint the policy names for this custodian.
+	ListenAddress string `json:"listen_address,omitempty"`
+
+	// TLS is the certificate it answers under: server_cert and
+	// server_key. Required off loopback. The word is a public statement
+	// under the custodian's signature and its chip's report, so no
+	// client certificate is asked for and client_cas is not read.
+	TLS TLSConfig `json:"tls,omitempty"`
+
+	// PeerCA is the CA bundle (PEM) under which this custodian verifies
+	// the endpoints of the other machines of its policy when it asks them
+	// (ADR 0042, decision 8): the custodians, whether they are there —
+	// POST /v1/custody/question —, and the machines of a re-dealing of its
+	// set, for a key, a parcel and how their set came to be; each at the
+	// endpoint the policy gives for it. The system's roots when empty. An
+	// answer is believed for the answering machine's signature and its
+	// chip's report, not for the endpoint it came from; this custodian
+	// answers the others at its own listener.
+	PeerCA string `json:"peer_ca,omitempty"`
+
+	// RedealingsDir is the directory where this machine keeps what it says
+	// and is dealt in the re-dealings of its set (ADR 0042, decision 8):
+	// the keys it offers, the statements of every member, its sub-shares
+	// and its new shares, each sealed to this host's TEE, and the lineage
+	// it was shown when it came into a set. Required when the operator's
+	// policy names a reserve. What a re-dealing replaces is destroyed
+	// there: keep it, as keys_dir, on storage that is neither snapshotted
+	// nor backed up.
+	RedealingsDir string `json:"redealings_dir,omitempty"`
+
+	// Console is where people's consoles reach this machine, under a policy
+	// that names a fleet (ADR 0046): to be told what it knows of the fleet,
+	// and to bring it the operator's stop list. An address of its own, and a
+	// directory of its own: a daemon on this host with a console has
+	// another. crosscloud.operator_stop.list_path is written by it: the
+	// process needs its directory writable.
+	Console ConsoleConfig `json:"console,omitempty"`
+}
+
+// Set reports whether the section says anything.
+func (c CustodianHostConfig) Set() bool {
+	return c.KeysDir != "" || c.ListenAddress != "" || c.TLS.Enabled || c.PeerCA != "" || c.RedealingsDir != "" || c.Console != ConsoleConfig{}
 }
 
 // OperatorStopConfig points at the operator's stop list and the public
@@ -1432,15 +1430,35 @@ func LoadConfigFile(path string) (Config, error) {
 }
 
 // DecodeConfig decodes JSON from r into a Config, applied on top of
-// DefaultConfig. Rejects unknown fields.
+// DefaultConfig. What the file says is in force, or the file is refused
+// (safejson.Strict).
 func DecodeConfig(r io.Reader) (Config, error) {
+	raw, err := io.ReadAll(r)
+	if err != nil {
+		return Config{}, fmt.Errorf("sagvd: read config: %w", err)
+	}
 	c := DefaultConfig()
-	dec := json.NewDecoder(r)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&c); err != nil {
+	if err := safejson.Strict(raw, &c); err != nil {
 		return Config{}, fmt.Errorf("sagvd: decode config: %w", err)
 	}
 	return c, nil
+}
+
+// files are the files and directories of this host that the configuration
+// names, each with the directory it lies in.
+func (c Config) files() []string {
+	var all []string
+	raw, _ := json.Marshal(c)
+	words := json.NewDecoder(bytes.NewReader(raw))
+	for {
+		word, err := words.Token()
+		if err != nil {
+			return all
+		}
+		if at, _ := word.(string); filepath.IsAbs(at) {
+			all = append(all, at, filepath.Dir(at))
+		}
+	}
 }
 
 // ResolveSecrets loads secret values that the config references by
@@ -1486,6 +1504,20 @@ func (c Config) Validate() error {
 	if sigPol, err := c.Crypto.SignaturePolicy(); err != nil {
 		errs = append(errs, fmt.Errorf("crypto: %w", err))
 	} else {
+		// A person's console signs with Ed25519 keys alone, the operator's
+		// stop among what it signs (ADR 0039): under a profile that accepts
+		// none, the first owner to join would hold a stop whose key the
+		// daemon refuses, and nothing would be released any more.
+		for _, at := range []struct {
+			field   string
+			console ConsoleConfig
+		}{{"console.listen_address", c.Console}, {"crosscloud.custody.console.listen_address", c.CrossCloud.Custody.Console}} {
+			if at.console.Enabled() {
+				if err := sigPol.CheckAcceptedKey(at.field+": a person's key", crypto.SuiteEd25519); err != nil {
+					errs = append(errs, err)
+				}
+			}
+		}
 		if suite, err := c.Keys.AuthoritySigning.signatureSuite(); err == nil {
 			if err := sigPol.CheckSigningKey("keys.authority_signing", suite); err != nil {
 				errs = append(errs, err)
@@ -1681,6 +1713,9 @@ func (c Config) Validate() error {
 	if c.Queue.MaxResumeAttempts < 0 {
 		errs = append(errs, errors.New("queue.max_resume_attempts must be >= 0 (0 = the default of 3)"))
 	}
+	if c.Queue.MaxWaiting < 0 {
+		errs = append(errs, errors.New("queue.max_waiting must be >= 0 (0 = the default of 1000)"))
+	}
 	if c.Queue.RetainFinishedSeconds < 0 {
 		errs = append(errs, errors.New("queue.retain_finished_seconds must be >= 0 (0 = keep every finished job)"))
 	}
@@ -1720,6 +1755,34 @@ func (c Config) Validate() error {
 			}
 			if c.CrossCloud.TransportTLS.CABundle == "" {
 				errs = append(errs, errors.New("crosscloud.transport_tls.ca_bundle required when transport_tls.enabled=true"))
+			}
+		}
+		if h := c.CrossCloud.Custody; h.Set() {
+			switch {
+			case h.KeysDir == "" || h.ListenAddress == "":
+				errs = append(errs, errors.New("crosscloud.custody: keys_dir and listen_address go together (a custodian keeps its keys and answers the sentinel)"))
+			case c.EscrowKeyPath() == "":
+				errs = append(errs, errors.New("crosscloud.custody needs crosscloud.key_escrow_path: the escrow key of the policy is the first of a custodian's keys"))
+			default:
+				if _, _, err := net.SplitHostPort(h.ListenAddress); err != nil {
+					errs = append(errs, fmt.Errorf("crosscloud.custody.listen_address %q invalid: %w", h.ListenAddress, err))
+				} else if !exposure.IsLoopback(h.ListenAddress) && !h.TLS.Enabled {
+					errs = append(errs, fmt.Errorf("crosscloud.custody.listen_address %q is reachable from other hosts: crosscloud.custody.tls.enabled=true required", h.ListenAddress))
+				}
+			}
+			if h.TLS.Enabled && (h.TLS.ServerCert == "" || h.TLS.ServerKey == "") {
+				errs = append(errs, errors.New("crosscloud.custody.tls.server_cert and server_key required when crosscloud.custody.tls.enabled=true"))
+			}
+			if d := h.Console; d != (ConsoleConfig{}) {
+				if d.ListenAddress == "" || d.Dir == "" {
+					errs = append(errs, errors.New("crosscloud.custody.console: listen_address and dir go together"))
+				}
+				if d.Dir != "" && c.Console.Dir != "" && filepath.Clean(d.Dir) == filepath.Clean(c.Console.Dir) {
+					errs = append(errs, errors.New("crosscloud.custody.console.dir and console.dir must be different directories: each console has its own certificate, people and invites"))
+				}
+				if sameListenPort(d.ListenAddress, h.ListenAddress, c.Console.ListenAddress, c.Vault.ListenAddress, c.HTTPAPI.ListenAddress, c.Health.ListenAddress) {
+					errs = append(errs, errors.New("crosscloud.custody.console.listen_address must not share a port with crosscloud.custody.listen_address, console.listen_address, vault.listen_address, http_api.listen_address or health.listen_address"))
+				}
 			}
 		}
 	}

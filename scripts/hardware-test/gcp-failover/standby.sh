@@ -36,7 +36,7 @@ curl -s -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMet
 set -eE
 
 step "inputs"
-for b in sagvd acp-bootstrap acpctl keygen; do gcs_get "in/$b" "/usr/local/bin/$b" && chmod +x "/usr/local/bin/$b"; done
+for b in sagvd acp-bootstrap acpctl keygen thief; do gcs_get "in/$b" "/usr/local/bin/$b" && chmod +x "/usr/local/bin/$b"; done
 gcs_get in/amd-milan-cert_chain.pem /root/amd-milan-cert_chain.pem
 gcs_get in/worker.tgz /root/worker.tgz && tar -xzf /root/worker.tgz -C /opt/worker
 { echo "instance=$(md name)"; echo "zone=$(md zone | awk -F/ '{print $NF}')"; echo "machine=$(md machine-type | awk -F/ '{print $NF}')"; } > "$OUT/metadata.txt"
@@ -229,10 +229,26 @@ SECOND=$!
 n=0; until grep -q '"state":"watching"' /root/rogue-failover.log || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
 echo "second executor watching the genuine heartbeat after ${n}s" >> "$OUT/steps.txt"
 # The thief's state: the restored model, one file changed, sealed as a
-# generation 2 of the stolen chain.
+# generation 2 of the stolen chain. The sentinel's program starts on no
+# outbox its last heartbeat closed — the primary's last says compromised —
+# and holds its tripwires to the arming record the outbox holds (ADR 0043):
+# the thief arms a sentinel of their own with the stolen seed on this chip,
+# puts that arming record in the place of the primary's, and signs the
+# next heartbeat on it, watching (thief/main.go). The program then goes on
+# with the stolen chain: every record under the stolen key and a genuine
+# SEV-SNP report, of the wrong chip. Without this nothing of the thief's
+# was written since ADR 0043, and the leg passed on the primary's silence
+# alone (finding N6).
 rm -rf /root/thief && cp -r "/root/restored/$KID" /root/thief && echo "weights of the thief" >> /root/thief/adapter/adapter_model.safetensors
+echo "the thief's own tripwire" > /root/thief-canary
+rm -rf /root/thief-arm
+acpctl sentinel arm --outbox /root/thief-arm --key /root/stolen.seed --tee gcp-sev-snp --tripwire /root/thief-canary > "$OUT/rogue-arm.json" 2> "$OUT/rogue-arm.err"
+cp /root/rogue-outbox/arming.json "$OUT/primary-arming.json"
+cp /root/thief-arm/arming.json /root/rogue-outbox/arming.json
+TCODE=0; thief --outbox /root/rogue-outbox --key /root/stolen.seed --tee gcp-sev-snp > "$OUT/rogue-heartbeat.txt" 2>&1 || TCODE=$?   # a || list: the ERR trap must not fire
+echo "the thief's heartbeat: exit=$TCODE $(tr -d '\n' < "$OUT/rogue-heartbeat.txt" | cut -c1-300)" >> "$OUT/steps.txt"
 acpctl sentinel watch --content-dir /root/thief --outbox /root/rogue-outbox \
-  --escrow-to /root/escrow-local.pem --key /root/stolen.seed --tee gcp-sev-snp \
+  --escrow-to /root/escrow-local.pem --key /root/stolen.seed --tee gcp-sev-snp --tripwire /root/thief-canary \
   --interval 3s --settle 0s > "$OUT/rogue-sentinel.json" 2> "$OUT/rogue-sentinel.log" &
 ROGUE=$!
 RCODE=0; wait "$SECOND" || RCODE=$?   # a || list: the expected exit 3 must not fire the ERR trap
@@ -243,6 +259,17 @@ ls /root/rogue-outbox > "$OUT/rogue-outbox.txt" 2>/dev/null || true
 echo "rogue: sagvd failover exit=$RCODE (want 3: declined) status=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["status"])' "$OUT/rogue-report.json" 2>/dev/null)" >> "$OUT/steps.txt"
 rm -f /root/stolen.seed
 [ "$RCODE" = 3 ] || { echo "the rogue outbox was not declined (exit $RCODE)"; false; }
+# What the leg shows, each a hard check: the thief's records were written
+# — its arming in the place of the primary's, its heartbeat, its generation
+# 2 — and the executor refused them by the chip, the one thing the thief
+# could not write.
+[ "$TCODE" = 0 ] || { echo "the thief's heartbeat was not written (exit $TCODE)"; false; }
+cmp -s /root/rogue-outbox/arming.json /root/thief-arm/arming.json && ! cmp -s /root/rogue-outbox/arming.json "$OUT/primary-arming.json" \
+  || { echo "the arming record in the thief's outbox is not the thief's"; false; }
+[ -e /root/rogue-outbox/gen-000002.seal.json ] || { echo "the thief's generation 2 was never sealed: the leg would pass on silence"; false; }
+grep -qE 'MEASUREMENT [0-9a-f]+ not in acceptable set' "$OUT/rogue-failover.log" "$OUT/rogue-report.json" \
+  || { echo "nothing of the thief's was refused by the chip"; false; }
+echo "rogue: the thief's arming, heartbeat and generation 2 written; refused by the chip: $(grep -ohE '[a-z-]+: MEASUREMENT [0-9a-f]{8}[0-9a-f]* not in acceptable set' "$OUT/rogue-failover.log" "$OUT/rogue-report.json" | head -1 | cut -c1-120)" >> "$OUT/steps.txt"
 
 step "NEGATIVE: the sentinel's sealed seed file, off the primary's chip"
 # The file the sentinel actually runs from is sealed to the primary's chip

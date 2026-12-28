@@ -1,0 +1,2 @@
+sagvd v0.15.0 (commit ec7093649209) fips140=only module=v1.0.0 enforced=true
+acp-bootstrap v0.15.0 (commit ec7093649209) fips140=only module=v1.0.0 enforced=true

@@ -1,0 +1,9 @@
+primary=vg-aq-primary-20261129t023549z zone=europe-west4-a machine=n2d-standard-8 ip=10.164.0.57
+standby=vg-aq-standby-20261129t023549z zone=us-central1-c machine=n2d-standard-8 ip=10.128.15.216
+custodian-1=vg-aq-custodian-1-20261129t023549z zone=europe-west4-a machine=n2d-standard-2 ip=10.164.0.54
+custodian-2=vg-aq-custodian-2-20261129t023549z zone=europe-west3-a machine=n2d-standard-2 ip=10.156.0.36
+custodian-3=vg-aq-custodian-3-20261129t023549z zone=asia-southeast1-a machine=n2d-standard-2 ip=10.148.15.194
+custodian-4=vg-aq-custodian-4-20261129t023549z zone=us-central1-a machine=n2d-standard-2 ip=10.128.15.215
+bucket=gs://rats-probe-vg-aq-20261129t023549z location=europe-west4 (deleted with the run)
+firewall=vg-aq-20261129t023549z tcp:8443,tcp:8444 among the machines tagged vg-aq-20261129t023549z (deleted with the run)
+standby-c=vg-aq-standby-c-20261129t023549z zone=europe-west4-a machine=n2d-standard-8 ip=10.164.0.55 (booted once A was deleted)

@@ -1,0 +1,4 @@
+cloud=gcp
+instance=vg-aq-custodian-4-20261129t012108z
+zone=us-central1-a
+machine=n2d-standard-2

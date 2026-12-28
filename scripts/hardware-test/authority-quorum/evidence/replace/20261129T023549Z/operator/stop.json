@@ -1,0 +1,8 @@
+{
+  "schema": "vault-genome/revocation/v1",
+  "serial": 1,
+  "issued_at": "2026-11-29T02:35:53Z",
+  "stop_all": false,
+  "signing_key_id": "operator-1",
+  "signature": "WrD3xHjbKaKzfUB95zH9Rp0uTd1OLmLv7lgiOT0pW3EtcefPmJMZp+upUKVeXYQBEyQZ8zV212KmwxxlXSiGAw=="
+}

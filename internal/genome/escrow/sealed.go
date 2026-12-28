@@ -81,7 +81,9 @@ func SealKey(key *PrivateKey, sealer tee.Sealer, provider tee.Provider, measurem
 		return SealedKey{}, err
 	}
 	tag := KeyTag(key.PublicKey())
-	sealed, err := sealer.Seal(key.Bytes(), sealedAADV2(provider, measurement, tag, key.Suite()))
+	raw := key.Bytes()
+	sealed, err := sealer.Seal(raw, sealedAADV2(provider, measurement, tag, key.Suite()))
+	clear(raw)
 	if err != nil {
 		return SealedKey{}, fmt.Errorf("escrow: seal to %s: %w", provider, err)
 	}

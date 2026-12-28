@@ -122,7 +122,7 @@ func newFakeHardware(t testing.TB, label string) *fakeHardware {
 		hostData:    shared_crypto.SHA256([]byte("vg-fake-hostdata-" + label)),
 		isvSVN:      5,
 		isvPID:      1,
-		reportedTCB: milanGenoaTCB(0x04, 0x00, 0x1D, 0xDE), // a Milan at the floors of ADR 0033
+		reportedTCB: milanGenoaTCB(0x04, 0x00, 0x1F, 0xE1), // a Milan at the floors of ADR 0033
 	}
 	chipFront := shared_crypto.SHA256Slice([]byte("vg-fake-chipid-" + label))
 	chipBack := shared_crypto.SHA256Slice([]byte("vg-fake-chipid-extra-" + label))
@@ -455,7 +455,7 @@ func installSEVSNPFake(t testing.TB, fh *fakeHardware) {
 
 	origGuest := sevSNPGuestReport
 	origParse := parseSEVSNPReport
-	origAMD := amdKDSGetVCEK
+	origAMD := amdKDSGetVCEKFor
 	origChain := verifyAMDChain
 	origReportSig := verifySEVReportSignature
 	origDerivedKey := sevSNPDerivedKey
@@ -501,9 +501,7 @@ func installSEVSNPFake(t testing.TB, fh *fakeHardware) {
 			SignatureAlgo: 1, // ECDSA P-384, signed by the (fake) VCEK
 		}, nil
 	}
-	amdKDSGetVCEK = func(_ string, _ [64]byte, _ uint64) ([]byte, error) {
-		return []byte("-----BEGIN FAKE VCEK-----\nVG-FAKE-VCEK\n-----END FAKE VCEK-----"), nil
-	}
+	amdKDSGetVCEKFor = func(_ string, report *sevSNPReport) ([]byte, error) { return vcekOf(t, report), nil }
 	verifyAMDChain = func(_ []byte, _ []byte) error { return nil }
 	verifySEVReportSignature = func(report *sevSNPReport, _ []byte) error {
 		// The signature has already been verified inside parseSEVSNPReport
@@ -544,7 +542,7 @@ func installSEVSNPFake(t testing.TB, fh *fakeHardware) {
 	t.Cleanup(func() {
 		sevSNPGuestReport = origGuest
 		parseSEVSNPReport = origParse
-		amdKDSGetVCEK = origAMD
+		amdKDSGetVCEKFor = origAMD
 		verifyAMDChain = origChain
 		verifySEVReportSignature = origReportSig
 		sevSNPDerivedKey = origDerivedKey

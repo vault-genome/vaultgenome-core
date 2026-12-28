@@ -33,6 +33,8 @@ import (
 
 	"golang.org/x/crypto/cryptobyte"
 	cbasn1 "golang.org/x/crypto/cryptobyte/asn1"
+
+	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 )
 
 // The NV indices of a Compute Engine vTPM's RSA attestation key
@@ -498,7 +500,8 @@ func (v *gceVTPM) quote(challenge [32]byte) (msg, sig []byte, err error) {
 }
 
 func (v *gceVTPM) quoteOnce(challenge [32]byte) (msg, sig []byte, err error) {
-	dir, err := os.MkdirTemp("", "vg-quote-*")
+	defer func() { err = shared_errors.Unnumbered(err, quoteDir) }()
+	dir, err := os.MkdirTemp("", quoteDir)
 	if err != nil {
 		return nil, nil, err
 	}

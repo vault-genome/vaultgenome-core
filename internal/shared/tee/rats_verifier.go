@@ -43,6 +43,7 @@ import (
 
 	shared_crypto "github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/idle"
 )
 
 // Media types of the challenge-response API.
@@ -151,7 +152,7 @@ func NewRATSVerifier(peer Provider, expected Measurement, cfg RATSVerifierConfig
 			}
 			tlsCfg.Certificates = []tls.Certificate{cert}
 		}
-		transport = &http.Transport{TLSClientConfig: tlsCfg, Proxy: nil, ForceAttemptHTTP2: true}
+		transport = &http.Transport{TLSClientConfig: tlsCfg, Proxy: nil, ForceAttemptHTTP2: true, IdleConnTimeout: idle.Asker}
 	}
 	return &RATSVerifier{
 		peer: peer, expected: append(Measurement(nil), expected...), cfg: cfg,

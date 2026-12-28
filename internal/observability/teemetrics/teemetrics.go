@@ -5,11 +5,11 @@ package teemetrics
 
 import (
 	"fmt"
-	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/observability/metrics"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 )
 
 // Recorder owns the TEE-related metric families. Construct exactly one
@@ -18,8 +18,6 @@ type Recorder struct {
 	clock          shared_time.Clock
 	attestTotal    *metrics.Counter
 	attestDuration *metrics.Histogram
-	sealTotal      *metrics.Counter
-	sealDuration   *metrics.Histogram
 	capabilityHits *metrics.Counter
 }
 
@@ -36,15 +34,6 @@ func New(r *metrics.Registry) *Recorder {
 		attestDuration: r.NewHistogram(
 			"vg_tee_attestation_duration_seconds",
 			"Latency of TEE attestation operations in seconds, by provider and role.",
-			metrics.DefaultLatencyBuckets,
-		),
-		sealTotal: r.NewCounter(
-			"vg_tee_sealing_total",
-			"Count of TEE sealing operations (Seal + Unseal) by provider, op, and outcome.",
-		),
-		sealDuration: r.NewHistogram(
-			"vg_tee_sealing_duration_seconds",
-			"Latency of TEE sealing operations in seconds, by provider and op.",
 			metrics.DefaultLatencyBuckets,
 		),
 		capabilityHits: r.NewCounter(
@@ -87,15 +76,6 @@ func (r *Recorder) WrapVerifier(provider string, v tee.Verifier) tee.Verifier {
 		return nil
 	}
 	return &instrumentedVerifier{provider: provider, inner: v, rec: r}
-}
-
-// WrapSealer returns a Sealer that records vg_tee_sealing_* metrics
-// around every Seal and Unseal call.
-func (r *Recorder) WrapSealer(provider string, s tee.Sealer) tee.Sealer {
-	if s == nil {
-		return nil
-	}
-	return &instrumentedSealer{provider: provider, inner: s, rec: r}
 }
 
 // ---- producer wrapper -----------------------------------------------------
@@ -172,28 +152,6 @@ func (v *instrumentedVerifier) VerifyRecord(mediaType string, value []byte, nonc
 // Unwrap implements tee.VerifierUnwrapper.
 func (v *instrumentedVerifier) Unwrap() tee.Verifier { return v.inner }
 
-// ---- sealer wrapper -------------------------------------------------------
-
-type instrumentedSealer struct {
-	provider string
-	inner    tee.Sealer
-	rec      *Recorder
-}
-
-func (s *instrumentedSealer) Seal(plaintext, aad []byte) ([]byte, error) {
-	start := s.rec.clock.Now()
-	out, err := s.inner.Seal(plaintext, aad)
-	s.rec.observeSeal(s.provider, "seal", s.rec.clock.Now().Sub(start), err)
-	return out, err
-}
-
-func (s *instrumentedSealer) Unseal(sealed, aad []byte) ([]byte, error) {
-	start := s.rec.clock.Now()
-	out, err := s.inner.Unseal(sealed, aad)
-	s.rec.observeSeal(s.provider, "unseal", s.rec.clock.Now().Sub(start), err)
-	return out, err
-}
-
 // ---- shared observation helpers ------------------------------------------
 
 func (r *Recorder) observeAttest(provider, role string, dur time.Duration, err error) {
@@ -212,25 +170,8 @@ func (r *Recorder) observeAttest(provider, role string, dur time.Duration, err e
 	)
 }
 
-func (r *Recorder) observeSeal(provider, op string, dur time.Duration, err error) {
-	result := "success"
-	if err != nil {
-		result = "error"
-	}
-	r.sealTotal.Inc(
-		metrics.Label{Name: "op", Value: op},
-		metrics.Label{Name: "provider", Value: provider},
-		metrics.Label{Name: "result", Value: result},
-	)
-	r.sealDuration.Observe(dur.Seconds(),
-		metrics.Label{Name: "op", Value: op},
-		metrics.Label{Name: "provider", Value: provider},
-	)
-}
-
 // Compile-time interface conformance.
 var (
 	_ tee.Producer = (*instrumentedProducer)(nil)
 	_ tee.Verifier = (*instrumentedVerifier)(nil)
-	_ tee.Sealer   = (*instrumentedSealer)(nil)
 )

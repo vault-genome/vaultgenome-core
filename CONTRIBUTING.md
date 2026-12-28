@@ -54,7 +54,7 @@ make dco                # Signed-off-by on every commit in origin/main..HEAD
 make vuln               # govulncheck
 make secrets            # gitleaks
 make coverage-thresholds
-make vault-gate         # 16 of the gate's 20 checks (ci-security-policy.md §1)
+make vault-gate         # 17 of the gate's 22 checks (ci-security-policy.md §1)
 make build DEBUG=1      # binaries with symbols and DWARF, for a debugger or profiler
 ```
 

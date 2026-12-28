@@ -1,0 +1,81 @@
+provision: /root/admission (family azure-sev-snp, peer azure-sev-snp, sealer auto)
+  key material: /root/admission/secrets (acp-keygen, private modes)
+  configurations: /root/admission/sagvd.json, /root/admission/acp-compute.json
+  boot PCRs, quoted and sealed: sha256:0,1,2,3,4,5,6,7,8,9,11,12,13,14 (IMA's PCR 10 left out: it moves within a boot)
+  sagvd identity: 63e15b3f246c38becb65c7861547d8a6fb9ac1dc5c8d12c261fb6be91661dd114d5a5ef3030501a5120322c5900311fa (azure-sev-snp)
+  acp-compute identity: 63e15b3f246c38becb65c7861547d8a6fb9ac1dc5c8d12c261fb6be91661dd114d5a5ef3030501a5120322c5900311fa (azure-sev-snp)
+  sagvd pins acp-compute's boot: 754e01eff4fce86c913bbd976824583dd8659e9b7e8f9291c6bb6ae49bce4b26
+  acp-compute pins sagvd's boot: 754e01eff4fce86c913bbd976824583dd8659e9b7e8f9291c6bb6ae49bce4b26
+  audit public key: /root/admission/operator/audit_public_key.pem (keep it off the host: it verifies the log)
+  sagvd key files sealed (tpm2): keys.authority_signing.seed_path, keys.session_sealing.material_path, keys.audit_signing.seed_path, vault.tls.server_key, http_api.bearer_token_file
+  acp-compute key files sealed (tpm2): keys.worker_signing.seed_path, keys.session_sealing.material_path, vault.tls.client_key
+provision.json: /root/admission/provision.json
+  REST token (the operator's copy): /root/admission/operator/api_token (not printed)
+{
+  "schema": "vault-genome/acpctl-provision/v1",
+  "role": "both",
+  "phase": "complete",
+  "out": "/root/admission",
+  "provider": "azure-sev-snp",
+  "peer_provider": "azure-sev-snp",
+  "sealer": "auto",
+  "binaries": {
+    "acp-compute": "/usr/local/bin/acp-compute",
+    "keygen": "/usr/local/bin/keygen",
+    "sagvd": "/usr/local/bin/sagvd"
+  },
+  "secrets": "/root/admission/secrets",
+  "configs": {
+    "acp-compute": "/root/admission/acp-compute.json",
+    "sagvd": "/root/admission/sagvd.json"
+  },
+  "configs_sha256": {
+    "acp-compute": "ae90eff5964426097b48ca2d8a02320566a707fd39ec3cb861f1a4c01dd19aff",
+    "sagvd": "9ad45a6daa489d1a80dbf70fe3c2beeeb789cc65d625dea928f699de7e709b25"
+  },
+  "pins": {
+    "vault": "/root/admission/pins/vault.measurement",
+    "worker": "/root/admission/pins/worker.measurement"
+  },
+  "amd_cert_chain": "/root/amd-genoa-cert_chain.pem",
+  "vault": {
+    "provider": "azure-sev-snp",
+    "measurement_hex": "63e15b3f246c38becb65c7861547d8a6fb9ac1dc5c8d12c261fb6be91661dd114d5a5ef3030501a5120322c5900311fa",
+    "sealer": "tpm2",
+    "vtpm_pcr_digest_hex": "754e01eff4fce86c913bbd976824583dd8659e9b7e8f9291c6bb6ae49bce4b26",
+    "vtpm_pcrs": "sha256:0,1,2,3,4,5,6,7,8,9,11,12,13,14",
+    "audit_kid": "sagvd-audit-demo",
+    "audit_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEANaavkz3vrzsFhMHUZOiOonQgai188Bx5UWhPVKBJoW4=\n-----END PUBLIC KEY-----\n",
+    "authority_kid": "sagvd-authority-demo",
+    "authority_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAfWbEO9CpkPhShO/O9BtEk/M+9io8O178I1Kj4+VCIFA=\n-----END PUBLIC KEY-----\n",
+    "identity_file": "/root/admission/sagvd-identity.json"
+  },
+  "worker": {
+    "provider": "azure-sev-snp",
+    "measurement_hex": "63e15b3f246c38becb65c7861547d8a6fb9ac1dc5c8d12c261fb6be91661dd114d5a5ef3030501a5120322c5900311fa",
+    "sealer": "tpm2",
+    "vtpm_pcr_digest_hex": "754e01eff4fce86c913bbd976824583dd8659e9b7e8f9291c6bb6ae49bce4b26",
+    "vtpm_pcrs": "sha256:0,1,2,3,4,5,6,7,8,9,11,12,13,14",
+    "identity_file": "/root/admission/acp-compute-identity.json"
+  },
+  "api_token_file": "/root/admission/operator/api_token",
+  "sealed": {
+    "acp-compute": [
+      "keys.worker_signing.seed_path",
+      "keys.session_sealing.material_path",
+      "vault.tls.client_key"
+    ],
+    "sagvd": [
+      "keys.authority_signing.seed_path",
+      "keys.session_sealing.material_path",
+      "keys.audit_signing.seed_path",
+      "vault.tls.server_key",
+      "http_api.bearer_token_file"
+    ]
+  },
+  "next": [
+    "/usr/local/bin/sagvd -config /root/admission/sagvd.json",
+    "/usr/local/bin/acp-compute -config /root/admission/acp-compute.json",
+    "acpctl genome seal --content-dir \u003cgenome\u003e --output /root/admission/genomes/gen-0.genome --key-out /root/admission/genomes/gen-0.key"
+  ]
+}

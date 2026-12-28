@@ -28,7 +28,7 @@ the two maintainers.
   invariants are asserted as tests in `test/doctrine/`, so a change that
   violates one fails the gate rather than waiting for a reviewer to notice.
 - **Code** merges only through a pull request that passes the gate
-  (`.github/workflows/vault-gate.yml`, 20 checks) and, on every governed
+  (`.github/workflows/vault-gate.yml`, 22 checks) and, on every governed
   path in [`.github/CODEOWNERS`](.github/CODEOWNERS), carries the review of
   both maintainers. `main` is protected: no direct pushes, signed commits
   only, required checks, conversations resolved.

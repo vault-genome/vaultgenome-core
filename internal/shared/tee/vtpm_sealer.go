@@ -27,7 +27,7 @@ package tee
 // primary key is deterministic for the hierarchy's seed, so the same
 // object loads after a reboot as long as the owner hierarchy is not
 // cleared. The PCR selection is the operator's: by default the fifteen
-// PCRs the azure-cgpu registry pin covers (sha256:0-14), so the escrow key
+// PCRs the azure-cgpu registry pin covers (0 to 14), so the escrow key
 // opens only on the boot the operator pinned.
 
 import (
@@ -157,8 +157,10 @@ func (s *VTPMSealer) primary(dir string) (string, error) {
 }
 
 // Seal implements Sealer.
-func (s *VTPMSealer) Seal(plaintext, aad []byte) ([]byte, error) {
-	dir, err := os.MkdirTemp("", "vg-vtpm-seal-*")
+func (s *VTPMSealer) Seal(plaintext, aad []byte) (sealed []byte, err error) {
+	const pattern = "vg-vtpm-seal-*"
+	defer func() { err = shared_errors.Unnumbered(err, pattern) }()
+	dir, err := os.MkdirTemp("", pattern)
 	if err != nil {
 		return nil, err
 	}
@@ -200,7 +202,9 @@ func (s *VTPMSealer) Seal(plaintext, aad []byte) ([]byte, error) {
 }
 
 // Unseal implements Sealer.
-func (s *VTPMSealer) Unseal(sealed, aad []byte) ([]byte, error) {
+func (s *VTPMSealer) Unseal(sealed, aad []byte) (plaintext []byte, err error) {
+	const pattern = "vg-vtpm-unseal-*"
+	defer func() { err = shared_errors.Unnumbered(err, pattern) }()
 	var b vtpmSealedBlob
 	dec := json.NewDecoder(bytes.NewReader(sealed))
 	dec.DisallowUnknownFields()
@@ -215,7 +219,7 @@ func (s *VTPMSealer) Unseal(sealed, aad []byte) ([]byte, error) {
 	case len(b.Public) == 0 || len(b.Private) == 0 || len(b.Box) == 0:
 		return nil, shared_errors.Structural(shared_errors.CodeRequiredFieldMissing, "vtpm-sealer: blob lacks the sealed object or the ciphertext", nil)
 	}
-	dir, err := os.MkdirTemp("", "vg-vtpm-unseal-*")
+	dir, err := os.MkdirTemp("", pattern)
 	if err != nil {
 		return nil, err
 	}
@@ -245,7 +249,7 @@ func (s *VTPMSealer) Unseal(sealed, aad []byte) ([]byte, error) {
 		return nil, shared_errors.Integrity(shared_errors.CodeSignatureInvalid,
 			fmt.Sprintf("vtpm-sealer: the vTPM returned %d bytes, want %d", len(key), crypto.AES256KeySize), nil)
 	}
-	plaintext, err := sevAEADOpen(key, b.Box, aad)
+	plaintext, err = sevAEADOpen(key, b.Box, aad)
 	if err != nil {
 		return nil, shared_errors.Integrity(shared_errors.CodeSignatureInvalid, "vtpm-sealer: AEAD open", err)
 	}

@@ -1,0 +1,201 @@
+02:35:50 == 0. build (linux/amd64, and this machine's acpctl and keygen for the operator) from 6717f57012e8 and pack workers/genome — mode: replace
+02:35:53 == 1. the operator: its key, a stop list that stops nothing, the deployment's transport material; gs://rats-probe-vg-aq-20261129t023549z (private; deleted with the run)
+02:36:34 == 2. one rule among the run's own machines: the standby's port 8443 and the custodians' 8444 (rule vg-aq-20261129t023549z, tag vg-aq-20261129t023549z)
+02:36:40 == 3. boot the five machines (SEV-SNP): R1 where the primary will be, R2, R3 and B each in a region of its own, then A
+02:36:51    vg-aq-custodian-1-20261129t023549z in europe-west4-a (round 1)
+02:37:02    vg-aq-custodian-2-20261129t023549z in europe-west3-a (round 1)
+02:37:14    vg-aq-custodian-3-20261129t023549z in asia-southeast1-a (round 1)
+02:37:20    us-east4-a does not offer this configuration for vg-aq-custodian-4-20261129t023549z: A n2d-standard-2 VM instance is not supported in the us-east4-a zone with your configuration. Retry your request in a zone that supports the machine type and configuration you require.
+02:37:27    us-east4-b does not offer this configuration for vg-aq-custodian-4-20261129t023549z: A n2d-standard-2 VM instance is not supported in the us-east4-b zone with your configuration. Retry your request in a zone that supports the machine type and configuration you require.
+02:37:33    us-east4-c does not offer this configuration for vg-aq-custodian-4-20261129t023549z: A n2d-standard-2 VM instance is not supported in the us-east4-c zone with your configuration. Retry your request in a zone that supports the machine type and configuration you require.
+02:37:44    vg-aq-custodian-4-20261129t023549z in us-central1-a (round 1)
+02:37:57    vg-aq-standby-20261129t023549z in us-central1-c (round 1)
+02:38:10    vg-aq-primary-20261129t023549z in europe-west4-a (round 1)
+02:38:18 == 4. the operator signs the policy from what the machines hand over: three custodians, a threshold of two (up to 40 min: the standby and the primary install the model's runtime first)
+02:43:05 == 5. three generations, each sealed in shares and held by the three custodians (up to 60 min)
+02:44:14    the three custodians hear each other: each has had, of each of the two others, an answer under that custodian's key and its chip
+02:44:15    machine 4 is armed as the policy's reserve
+02:58:26 == 6. between failovers: what the custodians destroy, and on whose word
+02:58:33    custodian 1: held=3 destroyed=2 faults=0 continued=0 records=0,1,2 holds_lost=none stood=0 in_force=0 held_after=0 gens_in_force=none gens_replaced=none decided=0 confirmed=0
+02:58:34    custodian 2: held=3 destroyed=2 faults=0 continued=0 records=0,1,2 holds_lost=none stood=0 in_force=0 held_after=0 gens_in_force=none gens_replaced=none decided=0 confirmed=0
+02:58:36    custodian 3: held=3 destroyed=2 faults=0 continued=0 records=0,1,2 holds_lost=none stood=0 in_force=0 held_after=0 gens_in_force=none gens_replaced=none decided=0 confirmed=0
+02:58:36 == 7. the primary is lost, and with it custodian(s) 1 — at the same moment; seen dead in Google's API, then deleted, on the record
+02:59:29    the standby of the next policy, C, is booted now that A is gone (it installs the model's runtime first)
+02:59:34    us-east1-b does not offer this configuration for vg-aq-standby-c-20261129t023549z: A n2d-standard-8 VM instance is not supported in the us-east1-b zone with your configuration. Retry your request in a zone that supports the machine type and configuration you require.
+02:59:40    us-east1-c does not offer this configuration for vg-aq-standby-c-20261129t023549z: A n2d-standard-8 VM instance is not supported in the us-east1-c zone with your configuration. Retry your request in a zone that supports the machine type and configuration you require.
+02:59:46    us-east1-d does not offer this configuration for vg-aq-standby-c-20261129t023549z: A n2d-standard-8 VM instance is not supported in the us-east1-d zone with your configuration. Retry your request in a zone that supports the machine type and configuration you require.
+03:00:01    vg-aq-standby-c-20261129t023549z in europe-west4-a (round 1)
+03:00:02 == 8. what the custodians that are left do, each by itself (up to 30 min)
+03:00:02    and after the restore: the standby goes on by itself, and each custodian records the chain it continues and holds its share of what is sealed there (up to 40 min)
+03:00:02    training on the standby waits: the two that stay replace custodian 1, machine 4 comes into its place, decides by itself on the silence of the primary, and sees the restore confirmed by the receipt that names its share refused (up to 45 min)
+03:02:05    machine 4 came into the set and saw the restore confirmed: training on the standby is let go
+03:10:31    custodian 2: held=4 destroyed=4 faults=0 continued=1 records=0,1,2 holds_lost=none stood=1 in_force=1 held_after=1 gens_in_force=1,2 gens_replaced=1,2 decided=1 confirmed=1
+03:10:34    custodian 3: held=4 destroyed=4 faults=0 continued=1 records=0,1,2 holds_lost=none stood=1 in_force=1 held_after=1 gens_in_force=1,2 gens_replaced=1,2 decided=1 confirmed=1
+03:10:36    custodians 2 3 each hold custodian(s) 1 lost, by their own logs (the policy: after 120s without an answer)
+03:10:36    with no person: the two that stay replace custodian 1 — machine 4 of the reserve comes into its place, and the shares are dealt anew (up to 30 min)
+03:10:46    machine 4: held=1 destroyed=0 faults=0 continued=1 records=0,1,2 holds_lost=none stood=1 in_force=1 held_after=1 gens_in_force=1,2 gens_replaced=none decided=1 confirmed=1
+03:10:58    machine 2: held=4 destroyed=4 faults=0 continued=1 records=0,1,2 holds_lost=none stood=1 in_force=1 held_after=1 gens_in_force=1,2 gens_replaced=1,2 decided=1 confirmed=1
+03:11:00    machine 3: held=4 destroyed=4 faults=0 continued=1 records=0,1,2 holds_lost=none stood=1 in_force=1 held_after=1 gens_in_force=1,2 gens_replaced=1,2 decided=1 confirmed=1
+03:11:00 == 8b. the operator's next policy: B, which went on, its primary; the new standby, C; the set in force its custodians
+03:11:48    machines 4 2 3 are armed under the next policy; B's sentinel is started again under it, and training goes on there once more (up to 40 min)
+03:16:13 == 8c. B and custodian 2 are lost at once; seen dead in Google's API, then deleted, on the record
+03:17:30 == 8d. what machines 4 3 do, each by itself: decide on B's silence, and give the key to C (up to 40 min)
+03:17:37    C restored: restored
+03:17:44 == 9. the record
+   custodian 1  first word: seq=1 held=0 attested by gcp-sev-snp
+   custodian 1  sagvd failover killed (SIGKILL) at 02:58:40Z: this custodian is lost with the primary
+   custodian 1  to be lost with the primary: held=3 destroyed=2 faults=0 continued=0 records=0,1,2 holds_lost=none stood=0 in_force=0 held_after=0 gens_in_force=none gens_replaced=none decided=0 confirmed=0
+   custodian 2  first word: seq=1 held=0 attested by gcp-sev-snp
+   custodian 2  sagvd failover killed (SIGKILL) at 03:16:24Z: this custodian is lost with the primary of the next policy
+   custodian 2  to be lost with the primary of the next policy: held=5 destroyed=7 faults=0 continued=1 records=0,1,2 holds_lost=none stood=1 in_force=1 held_after=2 gens_in_force=1,2 gens_replaced=1,2 decided=1 confirmed=1
+   custodian 3  first word: seq=1 held=0 attested by gcp-sev-snp
+   custodian 3  sagvd failover exit=0
+   custodian 3  at the end: held=5 destroyed=7 faults=0 continued=1 records=0,1,2 holds_lost=none stood=1 in_force=1 held_after=2 gens_in_force=1,2 gens_replaced=1,2 decided=1 confirmed=1
+   custodian 3  escrow key of the policy after the run: destroyed
+   custodian 3  re-dealings kept at the end: 1
+   custodian 3  report: status=restored generation=2 share_used=True taken_up=None error=None
+   custodian 4  armed at 02:43:11Z: custodian-4 of the reserve, which takes the place of a lost custodian when the custodians that stay replace it
+   custodian 4  sagvd failover exit=0
+   custodian 4  at the end: held=2 destroyed=4 faults=0 continued=1 records=0,1,2 holds_lost=none stood=1 in_force=1 held_after=2 gens_in_force=1,2 gens_replaced=none decided=1 confirmed=1
+   custodian 4  escrow key of the policy after the run: destroyed
+   custodian 4  re-dealings kept at the end: 1
+   custodian 4  report: status=restored generation=2 share_used=False taken_up=None error=None
+   primary      armed: arming=67369a13a58b6f8a8fec5052f0480804f9cde91c0df8749a2b69a85bfac583c3 wires=['/root/canary']
+   primary      generation 0: sealed, key genome-395061745aab-g0-6df1bd646ef4, dealt 2 of 3 to ['5a799c0ec4000698', '3074593dd8ca20d3', '0276268dc71837e5']; every custodian holds its share
+   primary      generation 1: sealed, key genome-ce4867fbbc28-g1-50fcb3ad3f06, dealt 2 of 3 to ['52c7d5f8028d9137', '73185b8ccd918c91', '6d710ce80001d251']; every custodian holds its share
+   primary      generation 2: sealed, key genome-b753b4d9b9c4-g2-59769a1a1f21, dealt 2 of 3 to ['82309128bd9f5541', 'a410c9bfefe30bf1', 'f806dbd7658db00c']; every custodian holds its share
+   primary      generation 2: replay exact=True losses_equal=True
+   primary      answer from generation 2: step=240 adapter=sha256:0041a292bac3ed92eda9a6a6ff600d7ab52ee9c3537eda5f696961c1e98b44bd text=' The drill site is called Harbor Lantern.'
+   primary      sentinel running when the power went: yes
+   standby      restore: state=restored
+   standby      custody: threshold=2 assembling=genome-b753b4d9b9c4-g2-59769a1a1f21 keys=[('genome-b753b4d9b9c4-g2-59769a1a1f21', 'assembled', 0)]
+   standby      receipt: schema=vault-genome/restore-receipt/v2 releases=[2, 3] gate=EXACT
+   standby      restored: key=genome-b753b4d9b9c4-g2-59769a1a1f21 generation=2 files=8 restore_seconds=0.046621495
+   standby      answer from the restored genome: step=240 adapter=sha256:0041a292bac3ed92eda9a6a6ff600d7ab52ee9c3537eda5f696961c1e98b44bd text=' The drill site is called Harbor Lantern.'
+   standby      training let go at 2026-11-29T03:02:06Z: machine 4 saw the restore confirmed at 03:02:04Z; this machine's sentinel deals to the set in force by re-dealing f4ebcba61a42
+   standby      answer from the continued genome: step=320 adapter=sha256:52c3f24ab7dd6155526efbfd655fd58d8d3a0c354bdd4400e3a79839b540f164 text=' The drill site is called Harbor Lantern.'
+03:18:29 == the machines and the policy (mode: replace; lost with the primary: custodian(s) 1)
+03:18:29    ok    the primary sent its record and was lost
+03:18:29    ok    custodian 1 was lost with the primary
+03:18:29    ok    custodian 1: its sagvd failover was killed before its record left, so that it could decide nothing from there
+03:18:29    ok    the primary did its part only after the record of custodian 1 was in: what its sentinel said, or stopped saying, found that custodian gone
+03:18:29    ok    custodian 2 was lost with B at the second loss, and its record left first
+03:18:29    ok    custodian 3 finished
+03:18:29    ok    the standby went on, was the primary of the next policy, and was lost with custodian 2; its record left first
+03:18:29    ok    the next standby, C, finished
+03:18:29    ok    each machine of the policy — the primary, custodians 1, 2, 3, machine 4 of the reserve and the standby — held its own chip to the verifier of the release before anything was asked of it, and was admitted
+03:18:29    ok    no file of the record names a cloud account
+03:18:29    ok    no file of the record names an account of whoever runs the kit
+03:18:29    ok    the policy of the operator is v4: three custodians, a threshold of two, the chip of the primary pinned; it stands
+03:18:29    ok    the policy names what the tripwire of the sentinel was armed with: the arming the primary made before the policy was signed
+03:18:29    ok    the arming is on record in the outbox: the tripwire and the digest it had, under the key of the sentinel and the report of the primary chip
+03:18:29    ok    the heartbeat of the sentinel names the arming it stands on, and it is the one the policy names
+03:18:29    ok    the policy names the sentinel of the standby under a key of its own, pinned to the chip of the standby
+03:18:29    ok    the three custodians stand in three places, each under a signing key of its own
+03:18:29    ok    the operator said what verifies a report of each family of chip the policy names, and of no other: gcp-sev-snp
+03:18:30    ok    every machine that verifies — primary, custodian-1, custodian-2, custodian-3, standby, custodian-4 — holds those anchors as the operator said them, and a registry of verifiers with an entry of each family
+03:18:30 == between failovers: shares dealt, held and said; keys destroyed on the word of the standby
+03:18:30    ok    generation 0: its key dealt 2 of 3, the record under the report of the primary chip
+03:18:30    ok    generation 1: its key dealt 2 of 3, the record under the report of the primary chip
+03:18:30    ok    generation 2: its key dealt 2 of 3, the record under the report of the primary chip
+03:18:30    ok    every share of every generation went to a key its custodian named in a word, none to an escrow key of the policy
+03:18:30    ok    a key for each share: the shares of one custodian in three generations went to three keys
+03:18:30    ok    the word of custodian 1 is signed and carries the report of its chip
+03:18:30    ok    the word of custodian 2 is signed and carries the report of its chip
+03:18:30    ok    the word of custodian 3 is signed and carries the report of its chip
+03:18:30    ok    the last heartbeat of the sentinel says each of the three holds its share of generation 2
+03:18:30    ok    the last heartbeat of the sentinel names the policy it deals under as the record of generation 2 does: by its serial and by its digest
+03:18:30    ok    the audit log of custodian 1 verifies offline; on it: three shares held, no fault
+03:18:30    ok    the audit log of custodian 2 verifies offline; on it: three shares of generations of the primary held and one of the standby, no fault
+03:18:30    ok    the audit log of custodian 3 verifies offline; on it: three shares of generations of the primary held and one of the standby, no fault
+03:18:30    ok    custodian 1: no key is on its record as destroyed before the word of the standby it rests on
+03:18:30    ok    custodian 2: no key is on its record as destroyed before the word of the standby it rests on
+03:18:30    ok    custodian 3: no key is on its record as destroyed before the word of the standby it rests on
+03:18:30    ok    no bundle travelled to custodian 2: its copy holds records and shares
+03:18:30    ok    custodian 2: every key it destroyed, it destroyed on the word of the standby, under the report of the chip of the standby
+03:18:30    ok    custodian 2 destroyed its escrow key of the policy, which no generation was dealt to; sagvd identity says so
+03:18:30    ok    no bundle travelled to custodian 3: its copy holds records and shares
+03:18:30    ok    custodian 3: every key it destroyed, it destroyed on the word of the standby, under the report of the chip of the standby
+03:18:31    ok    custodian 3 destroyed its escrow key of the policy, which no generation was dealt to; sagvd identity says so
+03:18:31    ok    custodian 2 destroyed the key of generation 0 once the standby held a later generation whole, and no other
+03:18:31    ok    custodian 2: the destroyed key left its record in the directory of its keys
+03:18:31    ok    custodian 3 destroyed the key of generation 0 once the standby held a later generation whole, and no other
+03:18:31    ok    custodian 3: the destroyed key left its record in the directory of its keys
+03:18:31 == the failover: the primary and custodian(s) 1 lost at once; two decisions, two shares, one key
+03:18:31    ok    custodian 2 decided by itself on the silence of the heartbeat, released its share of generation 2, and saw the restore confirmed
+03:18:31    ok    on the log of custodian 2: its decision, the chip of the standby verified, its release, the restore confirmed; and after them the chain the standby continues and one share of it, and nothing else
+03:18:31    ok    custodian 2: the gate the policy requires (EXACT) is on the restore it confirmed
+03:18:31    ok    custodian 3 decided by itself on the silence of the heartbeat, released its share of generation 2, and saw the restore confirmed
+03:18:31    ok    on the log of custodian 3: its decision, the chip of the standby verified, its release, the restore confirmed; and after them the chain the standby continues and one share of it, and nothing else
+03:18:31    ok    custodian 3: the gate the policy requires (EXACT) is on the restore it confirmed
+03:18:31    ok    custodian 1, lost with the primary, decided nothing and released nothing
+03:18:31    ok    the standby restored the generation the custodians released their shares of
+03:18:31    ok    the receipt, signed in the TEE of the standby, names the two releases the key was assembled from: custodians 2,3
+03:18:31    ok    the standby says the key was assembled, and keeps no share
+03:18:31    ok    what the standby restored is, file by file, what the primary sealed as generation 2 (7 file(s))
+03:18:31 == the sentinel's last word, as each custodian that was left kept it beside its audit log
+03:18:31    ok    custodian 2 kept the last heartbeat of the sentinel that it counted: heartbeat 277, the one its trigger stands on
+03:18:31    ok    custodian 2 kept the last heartbeat it counted of the sentinel of the standby too, under the name of that sentinel: heartbeat 337
+03:18:31    ok    custodian 3 kept the last heartbeat of the sentinel that it counted: heartbeat 277, the one its trigger stands on
+03:18:31    ok    custodian 3 kept the last heartbeat it counted of the sentinel of the standby too, under the name of that sentinel: heartbeat 337
+03:18:31 == what the custodians heard of each other
+03:18:31    ok    custodian 1 heard the two others: it says so in its log of each, at the first answer it had of it under the key the policy names and the report of its chip, to a number of its own
+03:18:31    ok    on the log of custodian 1: it held no custodian lost
+03:18:31    ok    custodian 2 heard the two others: it says so in its log of each, at the first answer it had of it under the key the policy names and the report of its chip, to a number of its own
+03:18:31    ok    on the log of custodian 2: held custodian 1 lost (4 questions unanswered over 120 s); held it lost no longer (replaced)
+03:18:31    ok    custodian 2 held custodian(s) 1 lost after its failover was over, by its own log, and ended that holding as replaced
+03:18:31    ok    custodian 3 heard the two others: it says so in its log of each, at the first answer it had of it under the key the policy names and the report of its chip, to a number of its own
+03:18:31    ok    on the log of custodian 3: held custodian 1 lost (4 questions unanswered over 120 s); held it lost no longer (replaced)
+03:18:31    ok    custodian 3 held custodian(s) 1 lost after its failover was over, by its own log, and ended that holding as replaced
+03:18:31    ok    on the primary, replay held generation 2 to the whole recipe: exact
+03:18:31    ok    the model answers the question from the restored genome with the tokens it gave on the primary
+03:18:31 == after the failover: the standby goes on by itself, and the custodians with it
+03:18:31    ok    the standby ran its one command after the gate had passed, and it ended well
+03:18:31    ok    generation 3 was sealed on the standby by its own sentinel, under the report of the chip of the standby, its key dealt 2 of 3
+03:18:31    ok    its parent is the bundle of generation 2, which the custodians released their shares of
+03:18:31    ok    training on the standby was let go at 2026-11-29T03:02:06Z, once machine 4 had seen the restore of its own decision confirmed and its sentinel dealt to the set re-dealing f4ebcba61a42 brought in force: generation 3 was sealed under it
+03:18:31    ok    its shares went to keys the custodians that are left named to the sentinel of the standby; it was sealed under the re-dealing in force, which stood first: the share of place 1 to the key machine 4 took it with, which came into that place
+03:18:31    ok    the heartbeat of the sentinel of the standby says the three of the set in force hold their shares of generation 3, each under its word: custodians 2,3, and machine 4 in place 1
+03:18:31    ok    what was sealed as generation 3 is not what was restored: training went on there
+03:18:31    ok    custodian 2 recorded, by itself and once, generation 3 as the one that continues the chain from the bundle it released its share of
+03:18:31    ok    custodian 2 destroyed no key after the failover, under the first policy, but as replaced: each such record names the re-dealing whose shares are in force in its place
+03:18:31    ok    custodian 2 went on until the operator’s next policy, and was started again under it
+03:18:31    ok    no bundle of the standby travelled to custodian 2
+03:18:32    ok    custodian 3 recorded, by itself and once, generation 3 as the one that continues the chain from the bundle it released its share of
+03:18:32    ok    custodian 3 destroyed no key after the failover, under the first policy, but as replaced: each such record names the re-dealing whose shares are in force in its place
+03:18:32    ok    custodian 3 went on until the operator’s next policy, and was started again under it
+03:18:32    ok    no bundle of the standby travelled to custodian 3
+03:18:32    ok    on the standby, replay held generation 3 to the whole recipe: exact
+03:18:32    ok    the model answers from what training made on the standby: step 320, after step 240 on the primary
+   timings of custodian 3, by its report: it saw the silence 30.0 s after the last word of the sentinel the trigger rests on, released its share 0.9 s later, and had the restore confirmed 13.8 s after it saw it (43.9 s in all); the state restored was sealed 186.0 s before that word
+03:18:32 == part two: the set made whole again, with no person
+03:18:32    ok    the policy names a reserve of one machine, custodian-4, in a place of its own (us-central1), held to its chip as the custodians are
+03:18:32    ok    machine 4 was armed as the policy reserve, answered for no word until a re-dealing stood for it, and came in at place 1: its word says so, under the re-dealing in force
+03:18:32    ok    on the log of machine 2: the re-dealing f4ebcba61a42 stood for it in place 2, from the policy set to the set with machine 4 in place 1, and put generations in force by it
+03:18:32    ok    on the log of machine 3: the re-dealing f4ebcba61a42 stood for it in place 3, from the policy set to the set with machine 4 in place 1, and put generations in force by it
+03:18:32    ok    on the log of machine 4: the re-dealing f4ebcba61a42 stood for it in place 1, from the policy set to the set with machine 4 in place 1, and put generations in force by it
+03:18:32    ok    the three stand on the same acceptances: one of the openings, one of the dealings
+03:18:32    ok    the generations the two that stayed held — 1, 2 — are in force by all three, each in one new sharing, the same for the three, of the sharing they held
+03:18:32    ok    custodian 2 destroyed the keys of its old shares of generations 1, 2, each record naming the re-dealing in force: the share of the lost machine opens nothing with another
+03:18:32    ok    custodian 3 destroyed the keys of its old shares of generations 1, 2, each record naming the re-dealing in force: the share of the lost machine opens nothing with another
+03:18:32    ok    no key was assembled for the replacement: under the first policy the two that stayed released their shares once each, at the failover, and the standby restored once, by them; machine 4, which came in while the primary was silent, decided by itself (1 decision(s), 1 release(s)): its share, of the new sharing, gave nothing, the standby named it among the refused, and it confirmed the restore by its own token there
+03:18:32    ok    on the log of machine 4 the restore of its own decision is confirmed before the chain the standby continues: training on the standby waited for it
+03:18:32    ok    machine 4 saw the restore of its own decision confirmed, its share of place 1 not used, and follows the chain the standby continues from generation 3, by its own report and log; its audit log verifies, with no fault
+03:18:32    ok    the sentinel of the standby deals to the set the re-dealing left: it keeps the lineage beside its records, and sealed its first generation, 3, for the set in force, the re-dealing having stood before it sealed any
+03:18:32    ok    machines 2, 3, 4 each hold a share of generation 3, of the one sharing the sentinel of the standby dealt
+03:18:32    ok    times, by the clocks of the machines: from the loss of custodian 1 to its holding lost 150.0 and 144.4 s; to the re-dealing standing for all three 172.1 s; to all of it on every log 509 s — the policy holds a custodian lost after 120 s
+03:18:32 == part two: the next policy, and the second loss
+03:18:32    ok    the operator signed the next policy, serial 2: the primary is B, by the key, the chip and the arming of its sentinel; the standby is C; the custodians are the set in force, machine 4 in place 1; it stands
+03:18:32    ok    machines 2, 3, 4 were started again under the next policy and armed by it; machines 4 and 3, which stayed, have it in force on their logs
+03:18:32    ok    B sealed generation 4 under the next policy, its key dealt to the set in force, and machines 2, 3, 4 each hold their share of it
+03:18:32    ok    B and custodian 2 were lost at once, each record leaving first
+03:18:32    ok    machines 4 and 3 each decided by itself on the silence of B, released its share of generation 4 to C, and saw the restore confirmed
+03:18:32    ok    C restored generation 4 as B sealed it, gated EXACT, its receipt naming the releases of places 1 and 3: the machine that came in gave its share on par with one that stayed
+03:18:32    ok    the key was given each time by two and assembled nowhere else: once at the first failover by custodians 2, 3, once at the second by machines 4 and 3; under the first policy machine 4 released only under decisions of its own that it confirmed, its share not used (1 release(s))
+03:18:32    ok    two primaries and two custodians lost in one run — the primary and custodian 1, then B and custodian 2 —, and the key given back each time
+03:18:32    ok    timings of machine 4 at the second loss, by its report: it saw the silence 30.0 s after the last word of B, released its share 0.5 s later; the restore at C took 0.0 s and its gate 10.45 s; what was lost, 15.0 s of training
+03:18:32 RESULT: PASS (replace)
+03:18:32 == evidence: scripts/hardware-test/authority-quorum/evidence/replace/20261129T023549Z
+03:18:32 RESULT: PASS
+03:18:32 cleanup: deleting the five machines, the rule vg-aq-20261129t023549z and gs://rats-probe-vg-aq-20261129t023549z
+instances of this run left after cleanup: none; firewall rules: none at 2026-11-29T03:21:23Z

@@ -1,0 +1,10 @@
+== 02:20:37 inputs (mode: replace-stranger, chip family: gcp-sev-snp)
+== 02:20:38 this chip: its own — on a workstation a simulated one, of a seed of its own
+== 02:20:38 what it knows of the machine of the reserve, as anyone may: the policy, and the suite of that machine's escrow key
+the policy names custodians at: https://10.164.0.50:8444, https://10.156.0.35:8444, https://10.148.15.193:8444; its reserve at https://10.128.15.208:8444; the suite of that machine's escrow key: hpke-x25519-v2
+== 02:20:39 machine X answers where the run's path leads, and asks the custodians
+machine X: signing key 1ce7beb67e4ebb644d5a1e713b908e87cd76c6276db95e9140638930459ba97a, chip gcp-sev-snp, at [::]:8444
+== 02:20:39 until the run says it is gone: what it is asked, and what the custodians answer it
+asked for a key by each custodian left, and answered a parcel by each, at 02:21:18Z
+machine X stopped (SIGTERM) at 02:28:41Z, exit=0
+its record: 627 question(s) for a key answered (custodian-2 334, custodian-3 293), 0 not; parcels asked: https://10.148.15.193:8444 200 x156; https://10.156.0.35:8444 200 x156; https://10.164.0.50:8444 no answer x156

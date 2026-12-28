@@ -28,7 +28,7 @@
 // MAGIC is four fixed bytes (see `WireMagic`) that embed the wire
 // version (major 1, minor 0); a mismatch closes the connection
 // immediately. LEN is uint32 big-endian with a hard cap of
-// `MaxFrameSize` (16 MiB) — anything over is an Integrity failure.
+// `MaxFrameSize` (128 MiB) — anything over is an Integrity failure.
 // PAYLOAD is a canonical-JSON object (RFC 8785 / JCS subset, emitted by
 // `/internal/shared/crypto.CanonicalJSON`) carrying a frame body with a
 // mandatory `type` discriminator that selects one of the eleven

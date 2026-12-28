@@ -10,6 +10,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +23,7 @@ import (
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/jobstore"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/orchestration"
+	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
 // The REST server is not wired without its queue or its registry; a
@@ -57,14 +60,17 @@ func TestHTTPAPI_GetJobByID_NestedPathIs404(t *testing.T) {
 	require.Equal(t, "structural", env.Error.Category)
 }
 
-// A body with anything after its JSON object is refused as trailing data.
+// A body with anything after its JSON object is refused as trailing data:
+// another value, and a brace or a bracket that closes nothing.
 func TestHTTPAPI_PostJobs_TrailingDataIs400(t *testing.T) {
 	fx := newTestFixture(t, "")
-	body := append(fx.goodSubmit().marshal(t), []byte(` {"again":true}`)...)
-	resp, data := fx.post(t, body)
-	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
-	env := decodeErrorEnvelope(t, bytes.NewReader(data))
-	require.Equal(t, "trailing_data", env.Error.Code)
+	for _, tail := range []string{` {"again":true}`, `}`, `]`} {
+		body := append(fx.goodSubmit().marshal(t), []byte(tail)...)
+		resp, data := fx.post(t, body)
+		require.Equal(t, http.StatusBadRequest, resp.StatusCode, "%q after the body", tail)
+		env := decodeErrorEnvelope(t, bytes.NewReader(data))
+		require.Equal(t, "trailing_data", env.Error.Code, "%q after the body", tail)
+	}
 }
 
 // A submission without a deadline takes runtime.default_job_deadline_seconds;
@@ -199,6 +205,56 @@ func TestHTTPAPI_ResumesStoredJobsAndAnswersForKeptViews(t *testing.T) {
 		t.Fatalf("the job whose bundle vanished: %+v", gone)
 	}
 
+	// Where on this host the fault lies is on this host's record, and in no answer.
+	folder := filepath.Join(t.TempDir(), "vault genome of acme", "bundles")
+	require.NoError(t, os.Mkdir(filepath.Dir(folder), 0o700))
+	require.NoError(t, os.WriteFile(folder, nil, 0o600)) // it is a file
+	fx.server.genomes.cfg.BundleDir = folder
+	require.NoError(t, store.Put(jobstore.Record{ID: "job-shut", Request: request, RequestID: "req-shut", DeadlineSeconds: 30, SubmittedAt: before, Status: jobstore.StatusQueued, Attempts: 1}))
+	_, _, err = fx.server.ResumeJobs()
+	require.NoError(t, err)
+	shut, _, _ := store.Get("job-shut")
+	require.Contains(t, shut.LastError, "genome.bundle_dir cannot be opened: open "+folder+": not a directory")
+	const told = "genome.bundle_dir cannot be opened: open bundles: not a directory"
+	_, body := getJob(t, fx, "job-shut")
+	require.Contains(t, string(body), `"message":"operational[resource_exhausted]: sagvd: not admitted again: operational[bundle_dir_unavailable]: `+told+`"`)
+	refused, body := fx.post(t, request)
+	require.Equal(t, http.StatusInternalServerError, refused.StatusCode)
+	require.Contains(t, string(body), told)
+
+	// v0.15.0 kept it in a job's view as well. All else of the view is given as
+	// it was kept, and the whole of one that says nothing of the kind.
+	const fault, short = "open /srv/acme/genomes/gen-0.genome: permission denied", "open gen-0.genome: permission denied"
+	keys := filepath.Join(filepath.Dir(folder), "keys")
+	fx.queue.files = Config{Genome: GenomeConfig{BundleDir: folder, KeyEscrowPath: filepath.Join(keys, "escrow.key")}}.files()
+	kept := func(first, second string) string {
+		return `{"job_id":"job-old", "kept":{"of":[1,2.50]}, "error":{"code":"c","message":"` + first + `"}, "flow":{"state":"aborted","abort":{"stage":"trust","reason":"` + second + `"}}}`
+	}
+	for id, tc := range map[string]struct{ status, view, want string }{
+		"both reasons":           {jobstore.StatusFailed, kept(fault, fault), kept(short, short)},
+		"blanks in a directory":  {jobstore.StatusFailed, kept("open "+folder+"/gen-0.genome: permission denied", "denied"), kept(short, "denied")},
+		"beside a file we name":  {jobstore.StatusFailed, kept("denied", "open "+keys+"/gen-0.genome: permission denied"), kept("denied", short)},
+		"the job's alone":        {jobstore.StatusFailed, kept(fault, "denied"), kept(short, "denied")},
+		"the flow's alone":       {jobstore.StatusFailed, kept("denied", fault), kept("denied", short)},
+		"a job without a flow":   {jobstore.StatusFailed, `{"error":{"message":"` + fault + `"}}`, `{"error":{"message":"` + short + `"}}`},
+		"neither":                {jobstore.StatusFailed, kept("denied", "denied"), ""},
+		"a view of another form": {jobstore.StatusFailed, `{"error":[ "` + fault + `" ], "flow":{"abort":null}}`, ""},
+		"no object":              {jobstore.StatusFailed, `[ "` + fault + `" ]`, ""},
+		"a job that succeeded":   {jobstore.StatusSucceeded, kept(fault, fault), ""},
+	} {
+		require.NoError(t, store.Put(jobstore.Record{ID: id, Request: request, SubmittedAt: before, Status: tc.status}))
+		require.NoError(t, store.PutView(id, []byte(tc.view)))
+		got, ok, err := fx.queue.GetRaw(id)
+		require.NoError(t, err)
+		require.True(t, ok)
+		if tc.want == "" {
+			require.Equal(t, tc.view, string(got), id)
+			continue
+		}
+		require.JSONEq(t, tc.want, string(got), id)
+		require.Equal(t, strings.Contains(tc.view, "2.50"), strings.Contains(string(got), "2.50"), "%s: a number as it was written", id)
+	}
+
 	// GET answers for all three: from memory, from the kept view, and
 	// from the view the failed resume left.
 	for id, want := range map[string]string{
@@ -217,7 +273,7 @@ func TestHTTPAPI_ResumesStoredJobsAndAnswersForKeptViews(t *testing.T) {
 
 	// The record of the re-admission says why it is one.
 	var resumedRecords int
-	for _, e := range fx.audit.Chain().Events() {
+	for _, e := range audittest.Events(t, fx.audit.Chain()) {
 		if e.Kind == "REQUEST_RECEIVED" && strings.Contains(string(e.Payload), `"resumed":{"attempt":2,`) {
 			resumedRecords++
 		}

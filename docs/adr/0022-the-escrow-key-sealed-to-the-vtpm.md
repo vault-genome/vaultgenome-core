@@ -96,7 +96,8 @@ measurement log. On an image that runs IMA — Azure's Ubuntu 24.04
 Confidential VM image does — PCR 10 is extended as files are first read, so
 a key sealed under it opens only until the next file is measured, and never
 after a restart. The selection stays the operator's and the default stays;
-`acpctl provision` names `sha256:0-9,11-14` for the Azure families (ADR
+`acpctl provision` names the same PCRs without PCR 10,
+`sha256:0,1,2,3,4,5,6,7,8,9,11,12,13,14`, for the Azure families (ADR
 0037, amendment of 2026-10-28), and a host configured by hand on such an
 image should too. Where the image runs no IMA policy — Compute Engine's TDX
 image, C56 — the default holds across a reboot. Seal after systemd's PCR

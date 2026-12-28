@@ -146,7 +146,7 @@
 //
 //   - jobs_submitted_total            (counter)
 //   - jobs_completed_total{outcome}   (counter: success|reject|fail)
-//   - gate_verdicts_total{level}      (counter: EXACT|EQUIVALENT|FAIL|ERROR)
+//   - gate_verdicts_total{level}      (counter: EXACT|EQUIVALENT|FAIL)
 //   - release_decisions_total{decision} (counter: release|refuse|trust_denied)
 //   - audit_events_total{kind}        (counter)
 //   - sessions_opened_total           (counter)
@@ -155,6 +155,9 @@
 //   - queue_depth                     (gauge)
 //   - last_success_unix               (gauge)
 //   - start_unix                      (gauge)
+//
+// A job's outcome is counted before the job is seen finished: whoever
+// reads a finished job (GET /v1/jobs/{id}) reads its counts.
 //
 // # Operational notes
 //

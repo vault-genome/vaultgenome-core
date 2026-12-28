@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The packages and the files that the mutation run asks about
+# (scripts/mutation.sh), and the least share of the changes, in percent, that
+# the package's own tests have to notice there. When a floor goes up and
+# when down: docs/testing/mutation_testing.md.
+internal/shared/crypto 90
+internal/audit/chain 97
+internal/vault/keys 89
+internal/vault/revocation 99
+internal/recvvalidator 95
+internal/shared/tee/amd_roots.go 93
+internal/shared/tee/gcp_sev_snp_verify.go 93
+internal/shared/tee/sev_snp_policy.go 98
+internal/shared/tee/pinned.go 100

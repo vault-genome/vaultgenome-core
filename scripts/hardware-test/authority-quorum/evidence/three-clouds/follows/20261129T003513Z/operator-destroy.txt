@@ -1,0 +1,26 @@
+the power went at (the primary's clock, written just before sysrq o)=2026-11-29T01:02:22Z
+machine=vg-aq-primary-20261129t003513z zone=europe-west4-a project=rats-probe
+2026-11-29T01:02:28Z status=RUNNING
+2026-11-29T01:02:32Z status=RUNNING
+2026-11-29T01:02:36Z status=STOPPING
+2026-11-29T01:02:39Z status=STOPPING
+2026-11-29T01:02:42Z status=STOPPING
+2026-11-29T01:02:45Z status=TERMINATED
+Google's record of the machine before it is deleted:
+  confidentialInstanceConfig:
+    confidentialInstanceType: SEV_SNP
+  cpuPlatform: Unknown CPU Platform
+  creationTimestamp: '2026-11-28T16:40:09.993-08:00'
+  lastStartTimestamp: '2026-11-28T16:40:20.833-08:00'
+  lastStopTimestamp: '2026-11-28T17:02:43.782-08:00'
+  machineType: n2d-standard-8
+  name: vg-aq-primary-20261129t003513z
+  shieldedInstanceConfig:
+    enableIntegrityMonitoring: true
+    enableSecureBoot: false
+    enableVtpm: true
+  status: TERMINATED
+  zone: europe-west4-a
+2026-11-29T01:02:47Z delete: the machine and its boot disk
+  Deleted [https://www.googleapis.com/compute/v1/projects/rats-probe/zones/europe-west4-a/instances/vg-aq-primary-20261129t003513z].
+2026-11-29T01:02:54Z after delete: ERROR: (gcloud.compute.instances.describe) Could not fetch resource:  - The resource 'projects/rats-probe/zones/europe-west4-a/instances/vg-aq-primary-20261129t003513z' was not found  

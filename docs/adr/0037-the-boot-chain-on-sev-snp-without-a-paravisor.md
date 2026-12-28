@@ -186,8 +186,9 @@ The selection is now the operator's for the Azure families, as it was for
   stays `gcp-sev-snp-vtpm`'s). The default stays `sha256:0-14`: a host
   configured by hand keeps the pins and the seals it has.
 - `acpctl provision` writes `tee.vtpm_quote_pcrs` and `tee.vtpm_seal_pcrs`
-  as `sha256:0-9,11-14` (`tee.TPMBootPCRsWithoutIMA`: the firmware's,
-  GRUB's and the OS's PCRs, without IMA's) into both daemons' configurations
+  as `sha256:0,1,2,3,4,5,6,7,8,9,11,12,13,14`
+  (`tee.TPMBootPCRsWithoutIMA`: the firmware's, GRUB's and the OS's PCRs,
+  without IMA's) into both daemons' configurations
   before the identities are taken, so each side's pin and each side's seal
   are over PCRs a restart does not move. It refuses a daemon whose identity
   says it quoted another selection than its configuration names — a binary

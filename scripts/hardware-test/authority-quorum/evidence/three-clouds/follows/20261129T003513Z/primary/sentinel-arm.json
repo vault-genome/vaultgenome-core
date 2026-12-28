@@ -1,0 +1,14 @@
+{
+  "armed_at": "2026-11-29T00:43:11.47786284Z",
+  "arming": "6ccc13f4772c030f427afdee25c375926ae324547c450ee902181fa11bea621e",
+  "measurement_hex": "220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a",
+  "sentinel": "sentinel-3f2b18ff0f320d8c",
+  "tee": "gcp-sev-snp",
+  "wires": [
+    {
+      "wire": "path",
+      "target": "/root/canary",
+      "baseline": "646aff5ec1daf90c92d52dfd053cb9684e1b6c652f4b470a3af3b9bade95a10b"
+    }
+  ]
+}

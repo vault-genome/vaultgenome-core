@@ -16,6 +16,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	cchr "github.com/vault-genome/vaultgenome-core/internal/contracts/cross_cloud_handshake_request"
 	krt "github.com/vault-genome/vaultgenome-core/internal/contracts/key_release_token"
+	rr "github.com/vault-genome/vaultgenome-core/internal/contracts/release_refusal"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
@@ -350,18 +351,18 @@ func TestHandleKeyReleaseToken_SuiteMustBeTheHandshakes(t *testing.T) {
 	require.Equal(t, 1, n)
 
 	// The right name on another suite's ciphertext: the key is P-384, the ciphertext is not.
-	resp, err = f.receiver.HandleHandshakeRequest(signedHandshakeOffering(t, f, "xcc-req-test-1", []string{"hpke-p384-v2"}))
+	resp, err = f.receiver.HandleHandshakeRequest(signedHandshakeOffering(t, f, "xcc-req-test-2", []string{"hpke-p384-v2"}))
 	require.NoError(t, err)
 	_, otherPub, err := kms.SuiteHPKEMLKEM768.GenerateRecipientKey()
 	require.NoError(t, err)
-	n, err = f.receiver.HandleKeyReleaseToken(f.signedToken(t, tokenSpec{recipientPub: otherPub, suite: kms.SuiteHPKEMLKEM768, label: "hpke-p384-v2", keys: oneKey(t)}))
+	n, err = f.receiver.HandleKeyReleaseToken(f.signedToken(t, tokenSpec{requestID: "xcc-req-test-2", recipientPub: otherPub, suite: kms.SuiteHPKEMLKEM768, label: "hpke-p384-v2", keys: oneKey(t)}))
 	requireIntegrity(t, err)
 	require.Zero(t, n)
 
 	// Another suite's name on the token than the handshake's.
-	resp, err = f.receiver.HandleHandshakeRequest(signedHandshakeOffering(t, f, "xcc-req-test-1", []string{"hpke-p384-v2"}))
+	resp, err = f.receiver.HandleHandshakeRequest(signedHandshakeOffering(t, f, "xcc-req-test-3", []string{"hpke-p384-v2"}))
 	require.NoError(t, err)
-	n, err = f.receiver.HandleKeyReleaseToken(f.signedToken(t, tokenSpec{recipientPub: resp.RecipientPublicKey, suite: kms.SuiteHPKEP384, label: "hpke-mlkem768-v2", keys: oneKey(t)}))
+	n, err = f.receiver.HandleKeyReleaseToken(f.signedToken(t, tokenSpec{requestID: "xcc-req-test-3", recipientPub: resp.RecipientPublicKey, suite: kms.SuiteHPKEP384, label: "hpke-mlkem768-v2", keys: oneKey(t)}))
 	requireIntegrity(t, err)
 	require.ErrorContains(t, err, "is under KEM suite")
 	require.Zero(t, n)
@@ -438,20 +439,22 @@ func TestHandleHandshakeRequest_ReplayCannotReplaceTheKey(t *testing.T) {
 	require.Equal(t, 1, n)
 }
 
+// A signer has MaxPending handshakes outstanding here: past them, its own
+// oldest gives way to its newest, and its token opens nothing.
 func TestHandleHandshakeRequest_BoundsOutstandingHandshakes(t *testing.T) {
 	t.Parallel()
 	f := makeReceiverFixture(t, func(c *Config) { c.MaxPending = 2 })
-	f.handshake(t, "xcc-req-1")
-	f.handshake(t, "xcc-req-2")
-	req := signedHandshake(t, f.source, f.sourceKID, "xcc-req-3", tee.ProviderSimulated, mustRandomBytes(t, tee.NonceMinBytes))
-	_, err := f.receiver.HandleHandshakeRequest(req)
-	require.Error(t, err)
-	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational))
-
-	// Expired entries free their slots.
-	f.clock.Step(DefaultPendingTTL)
-	_, err = f.receiver.HandleHandshakeRequest(req)
-	require.NoError(t, err)
+	first := f.handshake(t, "xcc-req-1")
+	second := f.handshake(t, "xcc-req-2")
+	third := f.handshake(t, "xcc-req-3")
+	require.Equal(t, 2, f.receiver.Outstanding())
+	_, err := f.receiver.HandleKeyReleaseToken(f.signedToken(t, tokenSpec{requestID: "xcc-req-1", recipientPub: first, keys: oneKey(t)}))
+	require.ErrorContains(t, err, `no outstanding handshake for request "xcc-req-1"`)
+	for id, pub := range map[ids.RequestID][]byte{"xcc-req-2": second, "xcc-req-3": third} {
+		n, err := f.receiver.HandleKeyReleaseToken(f.signedToken(t, tokenSpec{requestID: id, recipientPub: pub, keys: map[ids.KeyID][]byte{ids.KeyID("dek-of-" + string(id)): mustRandomBytes(t, 32)}}))
+		require.NoError(t, err, "%s", id)
+		require.Equal(t, 1, n)
+	}
 }
 
 // --- HandleKeyReleaseToken tests ----------------------------------
@@ -752,7 +755,7 @@ func (t *receiverBackedTransport) SendHandshakeRequest(
 	if err != nil {
 		return kms.HandshakeResponse{}, err
 	}
-	return kms.HandshakeResponse{Evidence: resp.Evidence, MeasurementHint: resp.MeasurementHint, RecipientPublicKey: resp.RecipientPublicKey, RecipientKeySuite: resp.RecipientKeySuite}, nil
+	return kms.HandshakeResponse{Evidence: resp.Evidence, MeasurementHint: resp.MeasurementHint, RecipientPublicKey: resp.RecipientPublicKey, RecipientKeySuite: resp.RecipientKeySuite, Assembling: resp.Assembling, Words: resp.Words}, nil
 }
 
 func (t *receiverBackedTransport) SendKeyReleaseToken(
@@ -761,6 +764,11 @@ func (t *receiverBackedTransport) SendKeyReleaseToken(
 	tok krt.KeyReleaseToken,
 ) error {
 	_, err := t.receiver.HandleKeyReleaseToken(tok)
+	return err
+}
+
+func (t *receiverBackedTransport) SendKeyReleaseRefusal(_ context.Context, _ string, refusal rr.ReleaseRefusal) error {
+	_, err := t.receiver.HandleKeyReleaseRefusal(refusal)
 	return err
 }
 

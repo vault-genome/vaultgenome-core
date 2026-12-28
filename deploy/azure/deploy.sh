@@ -28,14 +28,16 @@
 #      the summary says what was proven. The VM stays.
 #
 # Usage: deploy.sh [--resource-group RG] [--location LOC] [--name NAME]
-#                  [--size SIZE] [--tag TAG] [--ssh-key PUBKEY] [--admin USER] [--yes]
+#                  [--size SIZE] [--tag TAG] [--ssh-key PUBKEY] [--admin USER]
+#                  [--accept-without BULLETINS] [--yes]
 #        deploy.sh --attach [--resource-group RG] [--name NAME] [--ssh-key PUBKEY]
 #                  (a session that dropped while the guest was at work)
 # Defaults: resource group "vaultgenome" (created when missing), West
 # Europe, the name "vaultgenome", Standard_DC4as_v5, the release this
 # checkout is tagged as or else the latest, ~/.ssh/id_ed25519.pub or
 # ~/.ssh/id_rsa.pub (else a key is made at ~/.ssh/vaultgenome_ed25519),
-# the user "vgadmin".
+# the user "vgadmin", and, for the AMD bulletins the host's chip is accepted
+# without (separated by commas; '' for none), those the template names.
 # Needs az (signed in: az login), curl, git, python3, ssh, scp; cosign and
 # slsa-verifier on PATH, or on Linux x86-64 they are fetched at pinned hashes.
 set -euo pipefail
@@ -45,7 +47,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 . "$ROOT/deploy/lib/verify-release.sh"
 REPO="$VG_REPO"
 
-RG="vaultgenome"; LOC="westeurope"; NAME="vaultgenome"; SIZE="Standard_DC4as_v5"; TAG=""; PUB=""; ADMIN="vgadmin"; YES=0; ATTACH=0
+RG="vaultgenome"; LOC="westeurope"; NAME="vaultgenome"; SIZE="Standard_DC4as_v5"; TAG=""; PUB=""; ADMIN="vgadmin"; ACCEPT=(); YES=0; ATTACH=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --resource-group|-g) RG="${2:?}"; shift 2;;
@@ -55,9 +57,10 @@ while [ $# -gt 0 ]; do
     --tag) TAG="${2:?}"; shift 2;;
     --ssh-key) PUB="${2:?}"; shift 2;;
     --admin) ADMIN="${2:?}"; shift 2;;
+    --accept-without) ACCEPT=(acceptWithout="${2?}"); shift 2;;
     --yes|-y) YES=1; shift;;
     --attach) ATTACH=1; shift;;
-    -h|--help) sed -n '5,41p' "$0" | sed 's/^# \{0,1\}//'; exit 0;;
+    -h|--help) sed -n '5,42p' "$0" | sed 's/^# \{0,1\}//'; exit 0;;
     *) echo "unknown argument: $1 (see --help)" >&2; exit 2;;
   esac
 done
@@ -75,10 +78,10 @@ if [ -z "$TAG" ]; then
   TAG="$(git -C "$ROOT" describe --tags --exact-match HEAD 2>/dev/null || true)"
   if [ -z "$TAG" ]; then
     TAG="$(curl -fsSL --retry 5 --retry-max-time 120 "https://api.github.com/repos/$REPO/releases/latest" | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])' 2>/dev/null || true)"
-    [ -n "$TAG" ] || die "this checkout is not at a release tag and the latest release could not be read; name one: --tag v0.14.0"
+    [ -n "$TAG" ] || die "this checkout is not at a release tag and the latest release could not be read; name one: --tag v0.15.0"
   fi
 fi
-case "$TAG" in v[0-9]*.[0-9]*.[0-9]*) ;; *) die "--tag must be a release tag such as v0.14.0";; esac
+case "$TAG" in v[0-9]*.[0-9]*.[0-9]*) ;; *) die "--tag must be a release tag such as v0.15.0";; esac
 
 SUB="$(az account show --query '{n:name,u:user.name}' -o tsv 2>/dev/null | tr '\t' ' ' || true)"
 [ -n "$SUB" ] || die "az is not signed in here: run 'az login' and try again"
@@ -147,7 +150,7 @@ fi
 say "== 4. the Confidential VM"
 az deployment group create -g "$RG" -n "$NAME-$STAMP" --template-file "$WORK/azuredeploy.json" \
   --parameters vmName="$NAME" location="$LOC" vmSize="$SIZE" adminUsername="$ADMIN" sshPublicKey="$(cat "$PUB")" \
-               release="$TAG" sshSourcePrefix="$PREFIX" checksumsSha256="$LIST_SHA" stamp="$STAMP" \
+               release="$TAG" sshSourcePrefix="$PREFIX" checksumsSha256="$LIST_SHA" stamp="$STAMP" ${ACCEPT[@]+"${ACCEPT[@]}"} \
   --query 'properties.outputs' -o json > "$WORK/outputs.json" 2> "$WORK/deploy.err" \
   || { cat "$WORK/deploy.err" | head -40; die "the deployment of $NAME into $RG failed (see above); what it created stays for a look: destroy.sh --resource-group $RG --name $NAME"; }
 IP="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["publicIp"]["value"])' "$WORK/outputs.json")"
@@ -158,21 +161,16 @@ fi
 
 say "== 5. waiting for the guest's record (up to 30 minutes)"
 IP="${IP:-$(az vm list-ip-addresses -g "$RG" -n "$NAME" --query '[0].virtualMachine.network.publicIpAddresses[0].ipAddress' -o tsv 2>/dev/null || true)}"
-# The serial log comes back from az as a Python bytes literal (b'...');
-# decoded here into the text the guest wrote.
+# The serial log is the blob boot diagnostics keeps: fetched as bytes by
+# the address az gives, and decoded with what does not decode replaced.
+# az's get-boot-log decodes the log whole and stops on a character the
+# console split between two writers — on 0.15.0's first run on Azure a
+# byte 0xe2 at 166271, and no record was read for thirty minutes.
 bootlog() {
-  az vm boot-diagnostics get-boot-log -g "$RG" -n "$NAME" -o json 2>/dev/null | python3 -c '
-import ast, json, sys
-try:
-    s = json.load(sys.stdin)
-except Exception:
-    s = ""
-if isinstance(s, str) and s[:2] in ("b\x27", "b\""):
-    try:
-        s = ast.literal_eval(s).decode("utf-8", "replace")
-    except Exception:
-        pass
-sys.stdout.write(s if isinstance(s, str) else "")' 2>/dev/null || true
+  local uri
+  uri="$(az vm boot-diagnostics get-boot-log-uris -g "$RG" -n "$NAME" --query serialConsoleLogBlobUri -o tsv 2>/dev/null || true)"
+  case "$uri" in https://*) ;; *) return 0 ;; esac
+  curl -fsS --max-time 60 "$uri" 2>/dev/null | python3 -c 'import sys; sys.stdout.write(sys.stdin.buffer.read().decode("utf-8", "replace"))' 2>/dev/null || true
 }
 SERIAL="$WORK/serial.txt"; RESULT=""
 for _ in $(seq 1 120); do

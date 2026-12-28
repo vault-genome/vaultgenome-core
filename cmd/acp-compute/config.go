@@ -4,8 +4,6 @@
 package main
 
 import (
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +15,7 @@ import (
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/safejson"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
@@ -115,15 +114,15 @@ type TEEConfig struct {
 
 	// SEVGuestDevice is the sev-guest device a gcp-sev-snp host seals its
 	// key files through (default /dev/sev-guest); VTPMSealPCRs the PCR
-	// selection a gcp-tdx or azure-cgpu host seals them to (default
-	// sha256:0-14). ADR 0023: `acp-compute seal-keys`.
+	// selection a gcp-tdx or azure-cgpu host seals them to (default PCRs 0
+	// to 14). ADR 0023: `acp-compute seal-keys`.
 	SEVGuestDevice string `json:"sev_guest_device,omitempty"`
 	VTPMSealPCRs   string `json:"vtpm_seal_pcrs,omitempty"`
 
 	// VTPMQuotePCRs is the PCR selection the worker's vTPM quotes where the
-	// quote carries the boot (ADR 0037): gcp-sev-snp-vtpm (default
-	// sha256:0-9), azure-sev-snp and azure-cgpu (default sha256:0-14;
-	// `acpctl provision` writes sha256:0-9,11-14, the boot without IMA's
+	// quote carries the boot (ADR 0037): gcp-sev-snp-vtpm (default PCRs 0
+	// to 9), azure-sev-snp and azure-cgpu (default 0 to 14; `acpctl
+	// provision` writes tee.TPMBootPCRsWithoutIMA, the boot without IMA's
 	// PCR 10, so the pinned boot holds across a restart).
 	// AKIntermediatesPath is a PEM file of the certificates between a
 	// gcp-sev-snp-vtpm worker's attestation-key certificate and Google's
@@ -204,8 +203,9 @@ type PeerTEEConfig struct {
 
 	// AMDCertChainPath is the AMD ASK+ARK certificate chain (PEM) the
 	// vault's VCEK must chain to — the chip's product line, as AMD KDS
-	// serves it (`acpctl tee fetch-amd-chain`); its root must be one of
-	// the AMD roots the binary pins (ADR 0024). Required for gcp-sev-snp
+	// serves it (`acpctl tee fetch-amd-chain`), or the chains of every line
+	// its chip may be of; each root must be one of the AMD roots the
+	// binary pins (ADR 0024). Required for gcp-sev-snp
 	// and azure-cgpu and azure-sev-snp peers.
 	AMDCertChainPath string `json:"amd_cert_chain_path,omitempty"`
 
@@ -214,9 +214,10 @@ type PeerTEEConfig struct {
 	// azure-sev-snp and azure-cgpu.
 	AMDKDSURL string `json:"amd_kds_url,omitempty"`
 
-	// VCEKCacheDir keeps fetched VCEK certificates on disk so each chip
-	// is asked of AMD KDS once; a cached certificate is still checked
-	// against the pinned chain on every use. The same peers as AMDKDSURL.
+	// VCEKCacheDir keeps on disk the VCEK certificates that reports have
+	// verified under, so each chip's is asked of AMD KDS once; one read back
+	// is checked as a fresh one is. Not for an aws-sev-snp peer, whose VLEK
+	// travels with its report.
 	VCEKCacheDir string `json:"vcek_cache_dir,omitempty"`
 
 	// MinReportedTCB is the lowest REPORTED_TCB accepted from the vault,
@@ -244,9 +245,9 @@ type PeerTEEConfig struct {
 	// keeps the key set between runs; GPUPolicy is what the GPU's claims
 	// must say. azure-cgpu peers only, which also take the AMD fields
 	// above (amd_cert_chain_path is the Genoa chain for NCC H100 v5).
-	NRASJWKSURL  string           `json:"nras_jwks_url,omitempty"`
-	NRASCacheDir string           `json:"nras_cache_dir,omitempty"`
-	GPUPolicy    *GPUPolicyConfig `json:"gpu_policy,omitempty"`
+	NRASJWKSURL  string               `json:"nras_jwks_url,omitempty"`
+	NRASCacheDir string               `json:"nras_cache_dir,omitempty"`
+	GPUPolicy    *tee.GPUPolicyConfig `json:"gpu_policy,omitempty"`
 	// PCRDigests (hex, 32 bytes each) pin what the peer's vTPM measured of
 	// its boot: the quote's PCR digest must be one of them (`identity`
 	// prints it as vtpm.pcr_digest_hex). Required for an azure-cgpu,
@@ -255,7 +256,7 @@ type PeerTEEConfig struct {
 	PCRDigests []string `json:"pcr_digests,omitempty"`
 
 	// PCRSelection, GCEProjectIDs and GCEEKAKRootsPath: a gcp-sev-snp-vtpm
-	// peer's quote selection (default sha256:0-9), the Compute Engine
+	// peer's quote selection (default PCRs 0 to 9), the Compute Engine
 	// projects it may be an instance of, and roots added to Google's pinned
 	// EK/AK root. gcp-sev-snp-vtpm peers only.
 	PCRSelection     string   `json:"pcr_selection,omitempty"`
@@ -366,89 +367,6 @@ func (c *PeerVerifierConfig) validate(peer tee.Provider) []error {
 		errs = append(errs, fmt.Errorf("tee.peer.verifier.mode %q: builtin or rats", c.Mode))
 	}
 	return errs
-}
-
-// pcrDigests decodes PCRDigests; a malformed entry is a config error.
-func pcrDigests(hexes []string) ([][]byte, error) {
-	out := make([][]byte, 0, len(hexes))
-	for _, h := range hexes {
-		b, err := hex.DecodeString(strings.TrimSpace(h))
-		if err != nil || len(b) != 32 {
-			return nil, fmt.Errorf("pcr_digests: %q is not a 32-byte hex digest", h)
-		}
-		out = append(out, b)
-	}
-	return out, nil
-}
-
-// GPUPolicyConfig is the operator's word on NVIDIA's per-GPU claims.
-type GPUPolicyConfig struct {
-	AllowSecureBootOff bool     `json:"allow_secure_boot_off,omitempty"`
-	AllowDebug         bool     `json:"allow_debug,omitempty"`
-	AllowUnsignedRIM   bool     `json:"allow_unsigned_rim,omitempty"`
-	HWModels           []string `json:"hw_models,omitempty"`
-	DriverVersions     []string `json:"driver_versions,omitempty"`
-	VBIOSVersions      []string `json:"vbios_versions,omitempty"`
-	// Evaluation says whose evaluation of the GPU's report the verdict
-	// rests on: "nras" (default) takes NVIDIA's signed tokens; "both"
-	// requires them and the verifier's own evaluation of the attestation
-	// report the evidence carries — the chain to NVIDIA's device root,
-	// the report's signature and nonce, the firmware id, and the runtime
-	// measurements against NVIDIA's reference manifests (ADR 0021).
-	// "own" is refused by this build (the manifests' XML signatures are
-	// not verified). With "both", RIMServiceURL and RIMCacheDir say where
-	// the manifests come from and are kept; the NVIDIA roots are pinned in
-	// the binary unless NVIDIADeviceRootPath / NVIDIARIMRootPath name
-	// other PEM files.
-	Evaluation           string `json:"evaluation,omitempty"`
-	RIMServiceURL        string `json:"rim_service_url,omitempty"`
-	RIMCacheDir          string `json:"rim_cache_dir,omitempty"`
-	NVIDIADeviceRootPath string `json:"nvidia_device_root_path,omitempty"`
-	NVIDIARIMRootPath    string `json:"nvidia_rim_root_path,omitempty"`
-}
-
-func (g *GPUPolicyConfig) policy() tee.GPUClaimsPolicy {
-	if g == nil {
-		return tee.GPUClaimsPolicy{}
-	}
-	return tee.GPUClaimsPolicy{AllowSecureBootOff: g.AllowSecureBootOff, AllowDebug: g.AllowDebug, AllowUnsignedRIM: g.AllowUnsignedRIM,
-		AcceptableHWModels: g.HWModels, AcceptableDriverVersions: g.DriverVersions, AcceptableVBIOSVersions: g.VBIOSVersions}
-}
-
-// validate checks the evaluation named, if any.
-func (g *GPUPolicyConfig) validate() error {
-	if g == nil {
-		return nil
-	}
-	switch g.Evaluation {
-	case "", tee.GPUEvaluationNRAS, tee.GPUEvaluationBoth:
-		return nil
-	case tee.GPUEvaluationOwn:
-		return errors.New("gpu_policy.evaluation \"own\" would rest the verdict on the verifier's evaluation alone, and this build does not verify the manifests' XML signatures; use \"both\"")
-	default:
-		return fmt.Errorf("gpu_policy.evaluation %q (one of nras, both)", g.Evaluation)
-	}
-}
-
-// apply sets the evaluation fields of a verifier config from the policy,
-// reading the root PEM files it names.
-func (g *GPUPolicyConfig) apply(cfg *tee.AzureCGPUVerifierConfig) error {
-	if g == nil {
-		return nil
-	}
-	cfg.GPUEvaluation, cfg.RIMServiceURL, cfg.RIMCacheDir = g.Evaluation, g.RIMServiceURL, g.RIMCacheDir
-	var err error
-	if g.NVIDIADeviceRootPath != "" {
-		if cfg.NVIDIADeviceRootPEM, err = os.ReadFile(g.NVIDIADeviceRootPath); err != nil {
-			return fmt.Errorf("gpu_policy.nvidia_device_root_path: %w", err)
-		}
-	}
-	if g.NVIDIARIMRootPath != "" {
-		if cfg.NVIDIARIMRootPEM, err = os.ReadFile(g.NVIDIARIMRootPath); err != nil {
-			return fmt.Errorf("gpu_policy.nvidia_rim_root_path: %w", err)
-		}
-	}
-	return nil
 }
 
 // supportedProviders are the TEE backends this build can attest with
@@ -797,7 +715,7 @@ func validateTEE(t TEEConfig) []error {
 			errs = append(errs, errors.New("tee.peer.public_key_path applies to a simulated peer only; an Azure SEV-SNP VM's report is signed by the chip's VCEK"))
 		}
 		if t.Peer.AMDCertChainPath == "" && !t.Peer.Verifier.delegated() {
-			errs = append(errs, errors.New("tee.peer.amd_cert_chain_path required when tee.peer.provider=azure-sev-snp (the AMD ASK+ARK chain of the chip's product, Milan or Genoa as the report says)"))
+			errs = append(errs, errors.New("tee.peer.amd_cert_chain_path required when tee.peer.provider=azure-sev-snp (the AMD ASK+ARK chain of the chip's product line; Azure chooses it, Milan or Genoa, so both: acpctl tee fetch-amd-chain --product milan,genoa)"))
 		}
 		if t.Peer.PCSURL != "" || t.Peer.PCSCacheDir != "" || len(t.Peer.AcceptableTCBStatuses) > 0 {
 			errs = append(errs, errors.New("tee.peer.pcs_url, pcs_cache_dir and acceptable_tcb_statuses apply to a gcp-tdx peer only"))
@@ -827,7 +745,13 @@ func validateTEE(t TEEConfig) []error {
 	} else {
 		errs = append(errs, t.Peer.Verifier.validate("")...)
 	}
-	if err := t.Peer.GPUPolicy.validate(); err != nil {
+	if t.Peer.Verifier.delegated() && (t.Peer.SEVSNP != nil || t.Peer.MinReportedTCB != 0 || len(t.Peer.AcceptableTCBStatuses) > 0) {
+		errs = append(errs, errors.New("tee.peer.sev_snp, min_reported_tcb and acceptable_tcb_statuses are what this daemon's own verifier holds a chip to; with tee.peer.verifier.mode=rats the Verifier appraises the chip under a policy of its own, and nobody would hold it to these: set them there"))
+	}
+	if _, err := t.Peer.SEVSNP.Policy(); err != nil {
+		errs = append(errs, fmt.Errorf("tee.peer.%w", err))
+	}
+	if err := t.Peer.GPUPolicy.Validate(); err != nil {
 		errs = append(errs, fmt.Errorf("tee.peer.%w", err))
 	}
 	if peer, _ := t.Peer.ProviderKind(); peer != tee.ProviderAzureCGPU && peer != tee.ProviderAzureSEVSNP && (t.Peer.NRASJWKSURL != "" || t.Peer.NRASCacheDir != "" || t.Peer.GPUPolicy != nil ||
@@ -840,7 +764,7 @@ func validateTEE(t TEEConfig) []error {
 	if peer, _ := t.Peer.ProviderKind(); peer != tee.ProviderAWSSEVSNP && len(t.Peer.CSPIDs) > 0 {
 		errs = append(errs, errors.New("tee.peer.csp_ids applies to an aws-sev-snp peer only (the VLEK's CSP_ID; ADR 0038)"))
 	}
-	if _, err := pcrDigests(t.Peer.PCRDigests); err != nil {
+	if _, err := tee.PCRDigests(t.Peer.PCRDigests); err != nil {
 		errs = append(errs, fmt.Errorf("tee.peer.%w", err))
 	}
 	return errs
@@ -897,12 +821,15 @@ func LoadConfigFile(path string) (Config, error) {
 }
 
 // DecodeConfig decodes JSON from r into a Config, applied on top of
-// DefaultConfig. Rejects unknown fields.
+// DefaultConfig. What the file says is in force, or the file is refused
+// (safejson.Strict).
 func DecodeConfig(r io.Reader) (Config, error) {
+	raw, err := io.ReadAll(r)
+	if err != nil {
+		return Config{}, fmt.Errorf("acp-compute: read config: %w", err)
+	}
 	c := DefaultConfig()
-	dec := json.NewDecoder(r)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&c); err != nil {
+	if err := safejson.Strict(raw, &c); err != nil {
 		return Config{}, fmt.Errorf("acp-compute: decode config: %w", err)
 	}
 	return c, nil

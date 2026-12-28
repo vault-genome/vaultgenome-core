@@ -1,0 +1,33 @@
+== 18:12:07 inputs
+== 18:12:09 provision (keygen), operator stop key, operator recovery key
+== 18:12:09 python runtime (CPU) and base model — the gate runs the model here
+== 18:13:38 configfs-tsm (real SEV-SNP reports)
+== 18:13:39 sagvd on SEV-SNP: identity from the chip
+seal-keys exit=0 sealed=keys.authority_signing.seed_path,keys.session_sealing.material_path,keys.audit_signing.seed_path,vault.tls.server_key,http_api.bearer_token_file
+sagvd identity (base) exit=0
+authority measurement=2279d213af547f03377a189d6e0c949eef1c2d1796eb276f2f75d3cbd97979a97d3884e01d9596b1c9303528c0de9f3b
+== 18:13:39 the escrow key: made in the authority's process, sealed to this chip, wrapped to the recovery key
+escrow-provision exit=0
+escrow_key=2081c024e8ee2b6c sealed to gcp-sev-snp
+== 18:13:39 the recovery ceremony: the envelope opened with the recovery key, the key re-sealed on this chip
+escrow re-provision exit=0
+re-provisioned escrow_key=2081c024e8ee2b6c source=stdin (want 2081c024e8ee2b6c)
+== 18:13:40 acp-bootstrap on SEV-SNP (destination + gate)
+acp-bootstrap seal-keys exit=0 sealed=http.tls.server_key,http.bearer_token_file
+standby measurement=2279d213af547f03377a189d6e0c949eef1c2d1796eb276f2f75d3cbd97979a97d3884e01d9596b1c9303528c0de9f3b
+== 18:13:41 sagvd failover config: verifier registry, allow-list, operator stop, the sealed escrow key
+seal-keys (failover config) exit=0 sealed=crosscloud.transport_tls.client_key already=5
+sagvd identity exit=0 key_escrow_storage=sealed:gcp-sev-snp
+== 18:13:42 wait for the primary's sentinel key and chip identity, then sign the failover policy pinning both
+primary measurement=220f6fa4762fa8e267b73a29bdece0db966b1107b008ee3aa8d6c8c614723a26c8657f99ff1563926673d371515a0a2a
+== 18:14:03 pull the primary's outbox replica, continuously
+== 18:14:03 arm: sagvd failover watches the replica
+sagvd failover exit=0
+== 18:24:56 audit log verify (offline, as an auditor would)
+== 18:24:56 NEGATIVE: the sentinel seed stolen, off the primary's chip
+second executor watching the genuine heartbeat after 1s
+the thief's heartbeat: exit=0 heartbeat 119: watching, on the arming 2d5b1f8169378b4c721bf173b2a1a613120c4d072b22e9ef34cb230ee2f7755e, under this chip (gcp-sev-snp), over the primary's heartbeat 118: compromised, on the arming 274b562a563b5de26f2855fe59f31b569b111f1b6dd0191095af10a684039418
+rogue: sagvd failover exit=3 (want 3: declined) status=declined
+rogue: the thief's arming, heartbeat and generation 2 written; refused by the chip: gcp-sev: MEASUREMENT 2279d213af547f03377a189d6e0c949eef1c2d1796eb276f2f75d3cbd97979a97d3884e01d9596b1c9303528c0de9f3b no
+== 18:25:27 NEGATIVE: the sentinel's sealed seed file, off the primary's chip
+stolen sealed seed: acpctl sentinel identity exit=2 (want 2: does not open off the primary's chip): acpctl sentinel identity: --key: /root/stolen.sealed: integrity[signature_invalid]: sealed secret "sentinel.seed": this host does not open it (sealed at 220f6fa4762fa8e2… on gcp-sev-snp): integrity[signature_invalid]: 

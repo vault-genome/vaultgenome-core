@@ -66,7 +66,13 @@ the authority's lifetime.
    reading the live file alone knows which file it continues and what
    that file must hash to. An archive is never opened for writing again
    — the daemon does not open it at all after closing it, and `acpctl`
-   opens it read-only — so its hash stays what the record says.
+   opens it read-only — so its hash stays what the record says. *Since
+   2026-12-26 the record has the newest of the operator's stop lists that the
+   closed segments name as well (`operator_stop`; ADR 0010, amendment). Where
+   the last closing is of an earlier release and does not say, the daemon reads
+   the closed segments at its start, for reading only, each held to its hash.
+   One that it could not read is named by the closings that follow (`unread`),
+   and is asked for again at the next start.*
 3. **The daemon never deletes an audit event.** Retention of the audit
    log is archival: the operator ships closed segments where their
    policy keeps them (AU-4(1)) and removes the local copy when they
