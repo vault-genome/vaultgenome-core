@@ -169,7 +169,7 @@ func (s *consoleServer) handleMove(w http.ResponseWriter, r *http.Request, p con
 
 	by, _, err := s.stop.operator()
 	if err != nil {
-		stopKeyUnreadable(err).tell(w)
+		s.refuse(w, stopKeyUnreadable(err))
 		return
 	}
 	order, err := console.ParseMoveOrder(raw, by.Key, s.stop.cfg.KeyID, s.cert.Certificate[0], s.clock.Now())
@@ -204,7 +204,7 @@ func (s *consoleServer) handleMove(w http.ResponseWriter, r *http.Request, p con
 		consoleError(w, http.StatusConflict, "stopped", "the emergency stop is on, or cannot be read: this server releases nothing")
 		return
 	case err != nil:
-		consoleError(w, http.StatusServiceUnavailable, "audit_unavailable", "the record could not be written, so nothing was changed")
+		s.fault(w, http.StatusServiceUnavailable, "audit_unavailable", "the record could not be written, so nothing was changed", err)
 		return
 	}
 	s.movesDone[order.OrderID] = true
@@ -358,7 +358,7 @@ func (s *consoleServer) releaseKey(p console.Person, order console.MoveOrder, ou
 	case errors.Is(err, errRevoked):
 		return moveRefused("target_revoked", "the stop list of this server revokes what the new server runs: the model's file is there, and its key has not left this server")
 	case err != nil:
-		return &moveFailure{status: http.StatusServiceUnavailable, code: "audit_unavailable", message: "the record could not be written, so the model's key was not sent"}
+		return &moveFailure{status: http.StatusServiceUnavailable, code: "audit_unavailable", message: "the record could not be written, so the model's key was not sent: " + err.Error()}
 	}
 	return nil
 }
@@ -703,6 +703,13 @@ func fileSHA256(path string) (string, error) {
 	return hex.EncodeToString(sum.Sum(nil)), nil
 }
 
+// ofTheDisk says of the end of a file on its way here that the disk did not
+// take it — it is full, it may be —, and not that the sender broke off.
+func ofTheDisk(err error) bool {
+	var file *fs.PathError
+	return errors.As(err, &file)
+}
+
 // bringsModels says whether p is one from whom a model is taken, and tells
 // them where they are not: a server on the list, or an owner.
 func bringsModels(w http.ResponseWriter, p console.Person) bool {
@@ -766,7 +773,7 @@ func (s *consoleServer) handleIncoming(w http.ResponseWriter, r *http.Request, p
 	}
 	tmp, err := os.CreateTemp(s.genomeDir, incomingPrefix+"*")
 	if err != nil {
-		consoleError(w, http.StatusInternalServerError, "not_written", "the file could not be written")
+		s.fault(w, http.StatusInternalServerError, "not_written", "the file could not be written", err)
 		return
 	}
 	defer func() {
@@ -775,11 +782,15 @@ func (s *consoleServer) handleIncoming(w http.ResponseWriter, r *http.Request, p
 	}()
 	sum := sha256.New()
 	n, err := io.Copy(io.MultiWriter(tmp, sum), http.MaxBytesReader(w, r.Body, limit))
-	if err != nil {
-		if s.mayGo(chip{}) != nil {
-			consoleError(w, http.StatusConflict, "stopped", "the emergency stop is on at this server, or cannot be read: the file on its way here was not kept")
-			return
-		}
+	switch {
+	case err == nil:
+	case s.mayGo(chip{}) != nil:
+		consoleError(w, http.StatusConflict, "stopped", "the emergency stop is on at this server, or cannot be read: the file on its way here was not kept")
+		return
+	case ofTheDisk(err):
+		s.fault(w, http.StatusInternalServerError, "not_written", "the file could not be written", err)
+		return
+	default:
 		consoleError(w, http.StatusBadRequest, "not_received", "the file did not arrive whole")
 		return
 	}
@@ -805,11 +816,15 @@ func (s *consoleServer) handleIncoming(w http.ResponseWriter, r *http.Request, p
 		consoleError(w, http.StatusConflict, "stopped", "the emergency stop is on at this server, or cannot be read: the file on its way here was not kept")
 		return
 	case err != nil:
-		consoleError(w, http.StatusServiceUnavailable, "audit_unavailable", "the record could not be written, so nothing was kept")
+		s.fault(w, http.StatusServiceUnavailable, "audit_unavailable", "the record could not be written, so nothing was kept", err)
 		return
 	}
 	if err := durable.Keep(tmp, path); err != nil {
-		consoleError(w, http.StatusInternalServerError, "not_written", "the file could not be written")
+		var unsynced *durable.Unsynced
+		if errors.As(err, &unsynced) { // its sender goes by what is kept, and brings it again under this name: it is not to be there
+			err = errors.Join(fmt.Errorf("the disk did not say that it keeps the file: %w", unsynced.Why), os.Remove(path))
+		}
+		s.fault(w, http.StatusInternalServerError, "not_written", "the file could not be written", err)
 		return
 	}
 	s.log.Info("sagvd console: a sealed model arrived", "name", logSafe(name), "bytes", strconv.FormatInt(n, 10), "from", logSafe(p.Name))

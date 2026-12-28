@@ -54,6 +54,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/trouble"
 )
 
 // DefaultMaxBundleBytes bounds a bundle received over the API when the
@@ -331,6 +332,10 @@ type Restorer struct {
 	// said is what this destination has read of the sentinel's words and
 	// named to the custodians (words.go).
 	said words
+
+	// faults is what the log was told of the questions at the doors that came
+	// to nothing for a reason of this host's own (fault).
+	faults trouble.Kinds
 
 	// sharesSaid is, for each generation whose shares file here was last
 	// found to be another than its record names, what was said of it

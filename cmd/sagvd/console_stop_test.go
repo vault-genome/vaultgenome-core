@@ -674,6 +674,16 @@ func TestConsoleMove_WhoeverClosesDropsWhatWasNotSent(t *testing.T) {
 	}
 }
 
+// noFileGrowsPast has no file of this program written past so many bytes until
+// the test is over, as on a disk that is full.
+func noFileGrowsPast(t *testing.T, size uint64) {
+	t.Helper()
+	var was syscall.Rlimit
+	require.NoError(t, syscall.Getrlimit(syscall.RLIMIT_FSIZE, &was))
+	t.Cleanup(func() { require.NoError(t, syscall.Setrlimit(syscall.RLIMIT_FSIZE, &was)) })
+	require.NoError(t, syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Cur: size, Max: was.Max}))
+}
+
 // A list that is put in its place by hand cuts no move off, and is asked all
 // the same: before anything is offered to the new server, and before the key
 // leaves. So is the record: a key that cannot be put on it stays.
@@ -696,7 +706,7 @@ func TestConsoleMove_AskedAtEachStep(t *testing.T) {
 		"a stop while the chip is asked":         {chip, places("stopped"), http.StatusConflict, "stopped", "this server releases nothing", false},
 		"a stop before the key":                  {key, places("stopped"), http.StatusConflict, "stopped", "its key has not left this one", true},
 		"the chip is revoked before the key":     {key, places("target_revoked"), http.StatusConflict, "target_revoked", "its key has not left this server", true},
-		"a record that is not taken for the key": {key, func(t *testing.T, m *moveFixture) { require.NoError(t, m.from.fx.audit.log.Close()) }, http.StatusServiceUnavailable, "audit_unavailable", "the model's key was not sent", true},
+		"a record that is not taken for the key": {key, func(t *testing.T, m *moveFixture) { require.NoError(t, m.from.fx.audit.log.Close()) }, http.StatusServiceUnavailable, "audit_unavailable", "the model's key was not sent: operational[", true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := newMoveFixture(t)

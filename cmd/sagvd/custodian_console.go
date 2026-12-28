@@ -170,7 +170,7 @@ func (c *custodianConsole) certificate() (tls.Certificate, error) {
 func (c *custodianConsole) start() error {
 	mux := c.entrance()
 	mux.HandleFunc("POST "+console.FleetPath, c.listed(console.RoleViewer, c.handleFleet))
-	mux.HandleFunc("PUT /v1/console/stop", c.listed(console.RoleOwner, takesStop(c.takeStop)))
+	mux.HandleFunc("PUT /v1/console/stop", c.listed(console.RoleOwner, c.takesStop(c.takeStop)))
 	if err := c.serve(mux); err != nil {
 		return err
 	}
@@ -352,24 +352,21 @@ func (c *custodianConsole) takeStop(p console.Person, raw []byte) (now console.S
 		c.log.Info("sagvd console: the stop list changed", "person", logSafe(p.Name), "serial", list.Serial, "stop_all", list.StopAll)
 	}
 	unwritten := c.host.stop.putBack()
-	if unwritten != nil {
-		c.log.Error("sagvd console: the stop list in force was not written where it is kept", "serial", list.Serial, "err", unwritten.Error())
-	}
 	kept, unrecorded := c.keepStops()
-	if unrecorded != nil {
-		c.log.Warn("sagvd console: a stop is in force and not on the record yet: it is put there once the log is free", "stops", len(c.unrecorded), "why", unrecorded.Error())
-	}
+	why := errors.Join(unwritten, unrecorded)
 	switch {
 	case !kept && unwritten != nil:
 		return now, &stopRefused{http.StatusInternalServerError, "stop_not_kept",
-			"the stop is in force on this machine for as long as its custodian runs, and no longer: the disk took neither its file, nor its record, nor a note of it. The custodian goes on trying: bring the list again to see whether it is kept"}
+			"the stop is in force on this machine for as long as its custodian runs, and no longer: the disk took neither its file, nor its record, nor a note of it. The custodian goes on trying: bring the list again to see whether it is kept", why}
 	case !kept:
 		return now, &stopRefused{http.StatusInternalServerError, "stop_not_kept",
-			"the stop is in force on this machine, and nothing but its file has it: the disk took neither its record nor a note of it. The custodian goes on trying: bring the list again to see whether it is kept"}
+			"the stop is in force on this machine, and nothing but its file has it: the disk took neither its record nor a note of it. The custodian goes on trying: bring the list again to see whether it is kept", why}
 	case unwritten != nil && unrecorded != nil:
-		return now, &stopRefused{http.StatusInternalServerError, "list_not_written", "the stop is in force on this machine, its file could not be written, and it is not on the record yet"}
+		return now, &stopRefused{http.StatusInternalServerError, "list_not_written", "the stop is in force on this machine, its file could not be written, and it is not on the record yet", why}
 	case unwritten != nil:
-		return now, &stopRefused{http.StatusInternalServerError, "list_not_written", "the list is in force on this machine, and its file could not be written"}
+		return now, &stopRefused{http.StatusInternalServerError, "list_not_written", "the list is in force on this machine, and its file could not be written", why}
+	case unrecorded != nil:
+		c.log.Warn("sagvd console: a stop is in force and not on the record yet: it is put there once the log is free", "stops", len(c.unrecorded), "why", unrecorded.Error())
 	}
 	now = c.host.stop.state()
 	now.NotRecorded = c.lacks(list)
@@ -436,7 +433,7 @@ func (c *custodianConsole) note(stops []console.ActionPayload) error {
 	if err != nil {
 		return err
 	}
-	return writeConsoleFile(c.unrecordedPath(), append(raw, '\n'), 0o600)
+	return inPlace(writeConsoleFile(c.unrecordedPath(), append(raw, '\n'), 0o600), c.log)
 }
 
 // recordStops puts the stops noted on the record, in their order, and takes
@@ -460,13 +457,14 @@ func (c *custodianConsole) recordStops() error {
 // keepStops is recordStops for the stops in force. Where the log does not
 // take them now the note beside keeps them: one that the disk did not take,
 // or that somebody took away, is written again. kept says that the one or the
-// other has them all.
+// other has them all, and err why the log has not: and why the note has not
+// either, where neither does.
 func (c *custodianConsole) keepStops() (kept bool, err error) {
 	if err = c.recordStops(); c.noted() {
 		return true, err
 	}
-	if c.note(c.unrecorded) != nil {
-		return false, err
+	if failed := c.note(c.unrecorded); failed != nil {
+		return false, fmt.Errorf("%v; the note of it: %w", err, failed)
 	}
 	c.log.Warn("sagvd console: the note of a stop that is not on the record yet is beside again: it was gone, or the disk had not taken it", "stops", len(c.unrecorded))
 	return true, err

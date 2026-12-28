@@ -42,6 +42,11 @@ import (
 // than the one it holds takes nothing from it.
 type ChainCopy struct {
 	dir string
+	// Unserved is told what this machine could not give another of its copy,
+	// for a reason of its own (ServeChains, ServeChain): it is here that this
+	// has to be put right, so its log is where it belongs. Nobody is told
+	// when it is nil.
+	Unserved func(what string, err error)
 }
 
 // sentinelIDRE is what names a sentinel's chain in the copy: a key ID as

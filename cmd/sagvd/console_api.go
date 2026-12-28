@@ -219,7 +219,7 @@ func (s *consoleServer) Start() error {
 	mux.HandleFunc("GET /v1/console/journal", s.listed(console.RoleViewer, s.handleJournal))
 	mux.HandleFunc("GET /v1/console/jobs/{id}", s.listed(console.RoleViewer, s.handleJob))
 	mux.HandleFunc("POST /v1/console/restore-check", s.listed(console.RoleOperator, s.handleRestoreCheck))
-	mux.HandleFunc("PUT /v1/console/stop", s.listed(console.RoleOwner, takesStop(s.takeStop)))
+	mux.HandleFunc("PUT /v1/console/stop", s.listed(console.RoleOwner, s.takesStop(s.takeStop)))
 	mux.HandleFunc("POST /v1/console/move", s.listed(console.RoleOwner, s.handleMove))
 	mux.HandleFunc("PUT /v1/console/incoming/{name}", s.listed(console.RolePeer, s.handleIncoming))
 	return s.serve(mux)
@@ -255,13 +255,12 @@ func (s *consoleServer) handleCheck(w http.ResponseWriter, r *http.Request, p co
 	}
 	state, err := json.Marshal(s.buildState(p))
 	if err != nil {
-		consoleError(w, http.StatusInternalServerError, "state_unreadable", "the state could not be encoded")
+		s.fault(w, http.StatusInternalServerError, "state_unreadable", "the state could not be encoded", err)
 		return
 	}
 	evidence, err := s.mat.Producer.Quote(console.BindingNonce(challenge, s.cert.Certificate[0], state))
 	if err != nil {
-		s.log.Error("sagvd console: the chip did not answer", "err", err.Error())
-		consoleError(w, http.StatusServiceUnavailable, "chip_unavailable", "the chip did not answer")
+		s.fault(w, http.StatusServiceUnavailable, "chip_unavailable", "the chip did not answer", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, console.CheckResponse{State: state, Evidence: evidence})
@@ -302,7 +301,7 @@ func (s *consoleServer) bundles() (names []string, read bool) {
 	if err == nil {
 		names, err = sealedAmong(entries)
 	}
-	if err != nil {
+	if err != nil && s.faults.New("genomes_unread", err.Error(), s.clock.Now()) {
 		s.log.Error("sagvd console: the sealed models here cannot be read", "err", err.Error())
 	}
 	return names, err == nil
@@ -358,7 +357,7 @@ func (s *consoleServer) handleJournal(w http.ResponseWriter, r *http.Request, _ 
 	for i := from; i < total && len(page.Events) < consoleJournalPage; i++ {
 		evt, ok, err := s.audit.EventAt(i)
 		if err != nil {
-			consoleError(w, http.StatusInternalServerError, "journal_unread", "the journal could not be read")
+			s.fault(w, http.StatusInternalServerError, "journal_unread", "the journal could not be read", err)
 			return
 		}
 		if !ok {
@@ -378,7 +377,7 @@ func (s *consoleServer) handleJob(w http.ResponseWriter, r *http.Request, _ cons
 	}
 	var view JobView
 	if err := json.Unmarshal(raw, &view); err != nil {
-		consoleError(w, http.StatusInternalServerError, "job_unreadable", "the job could not be read")
+		s.fault(w, http.StatusInternalServerError, "job_unreadable", "the job could not be read", err)
 		return
 	}
 	out := console.JobSummary{
@@ -453,8 +452,7 @@ func (s *consoleServer) takeStop(p console.Person, raw []byte) (now console.Stop
 	}
 	s.cutMove(list)
 	if err := s.stop.putBack(); err != nil {
-		s.log.Error("sagvd console: the stop list in force was not written where it is kept", "serial", list.Serial, "err", err.Error())
-		return now, &stopRefused{http.StatusInternalServerError, "list_not_written", "the list is on the record and in force on this server, and its file could not be written"}
+		return now, &stopRefused{http.StatusInternalServerError, "list_not_written", "the list is on the record and in force on this server, and its file could not be written", err}
 	}
 	now = s.stop.state()
 	if !again {

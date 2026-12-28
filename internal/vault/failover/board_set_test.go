@@ -50,7 +50,7 @@ func TestNewBoard_AMachineOfTheReserveKeepsItsBoardInItsPlace(t *testing.T) {
 		ask := r.machineAsks(spare, named, 3)
 		ask.Set = inForce
 		return BoardConfig{Ask: ask, Fleet: func(uint32, uint64) string { return "" },
-			Events: logOf(spare), Stop: stop, Place: 3}
+			Events: logOf(spare), Stop: stop, Place: 3, Unserved: func(string, error) {}}
 	}
 	b, err := NewBoard(good())
 	if err != nil || b.me.Index != 3 || b.me.SigningKeyID != named.SigningKeyID {
@@ -60,7 +60,7 @@ func TestNewBoard_AMachineOfTheReserveKeepsItsBoardInItsPlace(t *testing.T) {
 		ask := r.asksAs(1)
 		ask.Set = inForce
 		cfg := BoardConfig{Ask: ask, Fleet: func(uint32, uint64) string { return "" },
-			Events: logOf(r.custodians[0]), Stop: stop, Place: place}
+			Events: logOf(r.custodians[0]), Stop: stop, Place: place, Unserved: func(string, error) {}}
 		if _, err := NewBoard(cfg); err != nil {
 			t.Fatalf("custodian 1's board, given the place %d: %v", place, err)
 		}

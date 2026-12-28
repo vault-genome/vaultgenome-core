@@ -171,7 +171,7 @@ const hms=t=>today(t)?time(t,8):day(t)+" "+time(t,5);
 const clock=s=>Math.floor(s/60)+":"+String(Math.floor(s%60)).padStart(2,"0");
 const span=s=>s<60?Math.round(s)+" s":s<3600?Math.floor(s/60)+" min":s<86400?Math.floor(s/3600)+" h":Math.floor(s/86400)+" d";
 const full=s=>s<60?Math.round(s)+" s":s<3600?Math.floor(s/60)+" min "+Math.floor(s%60)+" s":Math.floor(s/3600)+" h "+Math.floor(s%3600/60)+" min";
-const WORD={asking:"Connecting",unreached:"No connection",split:"No agreement",other_policy:"Rules changed",closed:"No access",waiting:"Not started",
+const WORD={asking:"Connecting",unreached:"No connection",split:"No agreement",other_policy:"Rules changed",closed:"No access",pass_untaken:"Pass not taken",waiting:"Not started",
   running:"Running",silent:"No answer",moving:"Moving",stopping:"Stopping",stopped:"Stopped",resuming:"Resuming",revoked:"Stopped",alarm:"Alarm",off:"Switched off"};
 
 const nobody="No server is ready to take over";
@@ -192,6 +192,7 @@ function line(v,went){
   case"other_policy":{const n=Math.max(...v.custodians.map(c=>c.policy||0));
     return[n>v.policy?`The custodians go by policy ${n}, your pass by ${v.policy} · Open the new pass`:`Your pass has policy ${v.policy}, the custodians still go by ${n}`,1]}
   case"closed":return["The custodians do not know you · Ask your IT department for a new pass",1];
+  case"pass_untaken":return["The custodians cannot take your pass · Tell your IT department",1];
   case"waiting":return[`${at}${p.place}`];
   case"running":return v.next?[at+p.place]:[at+nobody,1];
   case"stopped":return[at+p.place];
@@ -370,7 +371,7 @@ function columns(v){
 const took=m=>m.said&&m.running>m.said?Math.round(m.running-m.said)+" s":"";
 
 function custodian(c,v,place){
-  const bad={asking:"…",silent:"Silent",busy:"Busy",other_policy:"Policy "+c.policy,closed:"No access",unproven:"Not genuine",locked:"Locked",replaced:"Replaced"}[c.state];
+  const bad={asking:"…",silent:"Silent",busy:"Busy",other_policy:"Policy "+c.policy,closed:"No access",pass_untaken:"Pass not taken",unproven:"Not genuine",locked:"Locked",replaced:"Replaced"}[c.state];
   let word="Ready",mark="",more="";
   if(v.stop_all&&c.stop){word="Stopped";if(c.not_recorded){mark="bad";more="\nNot recorded yet"}}
   else if(bad){word=bad;mark=c.state==="asking"||c.state==="replaced"?"wait":"bad"}
@@ -389,7 +390,7 @@ function foot(v){
   $("f-move").hidden=!v.last;
   if(v.last)put($("t-move"),took(v.last)||hm(v.last.running));
   $("f-move").setAttribute("aria-pressed",open==="move");
-  const does=v.state==="closed"||v.state==="other_policy"?["open"]:[];
+  const does=["closed","pass_untaken","other_policy"].includes(v.state)?["open"]:[];
   if(!v.can_stop)return act(...does);
   if(v.stop_all||v.state==="stopped")does.push(busy||v.state==="stopping"&&v.elapsed+past()<4?"wait":"resume");
   else does.push(busy?"wait":sure?"ask":"stop");

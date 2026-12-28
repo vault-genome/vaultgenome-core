@@ -87,6 +87,10 @@ const (
 	MachineOtherPolicy MachineState = "other_policy"
 	// MachineClosed: it does not know this person.
 	MachineClosed MachineState = "closed"
+	// MachinePassUntaken: it cannot take the pass this person was given, for
+	// a reason of its own: what it keeps of the pass does not read there, or
+	// cannot be used up.
+	MachinePassUntaken MachineState = "pass_untaken"
 	// MachineUnproven: what answers at its address does not prove to be it,
 	// or an answer of it did not hold.
 	MachineUnproven MachineState = "unproven"
@@ -152,6 +156,8 @@ const (
 	FleetOtherPolicy FleetState = "other_policy"
 	// FleetClosed: so many do not know this person.
 	FleetClosed FleetState = "closed"
+	// FleetPassUntaken: so many cannot take the pass this person was given.
+	FleetPassUntaken FleetState = "pass_untaken"
 	// FleetAsking: the first questions are under way.
 	FleetAsking FleetState = "asking"
 	// FleetUnreached: fewer answer.
@@ -435,6 +441,8 @@ func (s *sight) disagree(machines []Asked) FleetState {
 		return FleetOtherPolicy
 	case came[MachineClosed] >= s.needed:
 		return FleetClosed
+	case came[MachinePassUntaken] >= s.needed:
+		return FleetPassUntaken
 	case came[MachineAsking] > 0:
 		return FleetAsking
 	}

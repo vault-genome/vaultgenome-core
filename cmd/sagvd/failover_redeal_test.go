@@ -119,6 +119,42 @@ func hostOf(t *testing.T, f *failoverFixture, pol failover.Policy, logged io.Wri
 	return h, tends
 }
 
+// What a custodian could not give another for a reason of its own is in its log,
+// with the reason, the first few times that it is asked and then once a minute.
+func TestCustodianHost_SaysWhatItCouldNotGive(t *testing.T) {
+	f, _, pol, _, _, _ := toReplace(t, "failover-custody-not-given.json", true, 60)
+	var logged syncBuffer
+	h, _ := hostOf(t, f, pol, &logged)
+	copies := filepath.Join(f.cfg.CrossCloud.Custody.KeysDir, chainsDir)
+	asks := func() (int, string) {
+		resp, err := http.Get("http://" + h.Addr() + failover.ChainsPath)
+		require.NoError(t, err)
+		defer func() { _ = resp.Body.Close() }()
+		said, err := io.ReadAll(resp.Body)
+		require.NoError(t, err)
+		return resp.StatusCode, string(said)
+	}
+	const line = `"level":"ERROR","msg":"this custodian could not give another what it asked for","what":"which chains it keeps a copy of"`
+	code, said := asks()
+	require.Equal(t, http.StatusOK, code, said)
+	require.NotContains(t, logged.String(), line)
+	require.NoError(t, os.Rename(copies, copies+".aside"))
+	for range 5 {
+		code, said = asks()
+		require.Equal(t, http.StatusInternalServerError, code, said)
+	}
+	require.NoError(t, os.Rename(copies+".aside", copies))
+	require.Equal(t, 3, strings.Count(logged.String(), line), "the log of five questions at once: %s", logged.String())
+	require.Contains(t, logged.String(), copies)
+
+	// A log that an act has is free again once the act is over: that is no
+	// error of the custodian's.
+	h.unserved("its board", fmt.Errorf("%w: %w", failover.ErrNoBoardNow, errLogTaken))
+	require.Contains(t, logged.String(), `"level":"WARN","msg":"this custodian could not give another what it asked for","what":"its board"`)
+	h.unserved("its offer in a re-dealing", errors.New("the chip makes no report"))
+	require.Contains(t, logged.String(), `"level":"ERROR","msg":"this custodian could not give another what it asked for","what":"its offer in a re-dealing","err":"the chip makes no report"`)
+}
+
 // A custodian that holds another lost decides with the others that it is,
 // and opens its replacement (ADR 0042, decision 8): the replacement by the
 // next machine of the reserve, of the set in force, which every custodian

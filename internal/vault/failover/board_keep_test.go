@@ -86,8 +86,9 @@ func (r *ring) board(i int, via StatementAsker, edit ...func(*BoardConfig)) *Boa
 func (r *ring) boardAs(c *custodian, holder string, ask StatementAsk, edit ...func(*BoardConfig)) *Board {
 	r.t.Helper()
 	cfg := BoardConfig{Ask: ask, Events: logOf(c),
-		Fleet: func(server uint32, turn uint64) string { return r.holderOutbox(holder, server, turn) },
-		Stop:  func() (revocation.List, error) { return c.stop, nil }}
+		Fleet:    func(server uint32, turn uint64) string { return r.holderOutbox(holder, server, turn) },
+		Stop:     func() (revocation.List, error) { return c.stop, nil },
+		Unserved: func(what string, err error) { r.t.Errorf("%s: %v", what, err) }}
 	for _, e := range edit {
 		e(&cfg)
 	}
@@ -684,7 +685,7 @@ func TestNewBoard_Refusals(t *testing.T) {
 	q := newQuorum(t)
 	good := func() BoardConfig {
 		return BoardConfig{Ask: r.asksAs(1), Fleet: func(uint32, uint64) string { return "" },
-			Events: logOf(r.custodians[0]), Stop: func() (revocation.List, error) { return revocation.List{}, nil }}
+			Events: logOf(r.custodians[0]), Stop: func() (revocation.List, error) { return revocation.List{}, nil }, Unserved: func(string, error) {}}
 	}
 	if _, err := NewBoard(good()); err != nil {
 		t.Fatalf("a board as it is kept: %v", err)
@@ -701,6 +702,7 @@ func TestNewBoard_Refusals(t *testing.T) {
 		"no copies of the outboxes":              {func(c *BoardConfig) { c.Fleet = nil }, "is counted by what its custodian holds itself"},
 		"no log":                                 {func(c *BoardConfig) { c.Events = nil }, "is counted by what its custodian holds itself"},
 		"no stop list":                           {func(c *BoardConfig) { c.Stop = nil }, "is counted by what its custodian holds itself"},
+		"nobody to tell of its faults":           {func(c *BoardConfig) { c.Unserved = nil }, "needs somebody to tell why it was not given"},
 		"a pace below nothing":                   {func(c *BoardConfig) { c.Every = -time.Second }, "is not negative"},
 		"a fleet server":                         {func(c *BoardConfig) { c.Ask = r.serverAsks(2) }, "is kept by a custodian of policy serial"},
 		"a custodian of another place":           {func(c *BoardConfig) { c.Ask.Asker.Index = 2 }, "is kept by a custodian of policy serial"},

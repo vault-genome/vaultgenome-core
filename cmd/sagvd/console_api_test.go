@@ -618,11 +618,32 @@ func TestConsoleStop_InForceWhateverTheDiskTakes(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, string(raw))
 
 	stop := owner.signStop(t, 2, true)
+	logs := &syncBuffer{}
+	f.srv.log = slog.New(slog.NewTextHandler(logs, nil))
+	if os.Geteuid() != 0 { // root opens a directory whatever its mode
+		// A file that stands in its place is written, though the disk does not say
+		// that it keeps it: the list, which the record has too, and the key of
+		// whoever signs it.
+		was := f.srv.stop.logger
+		f.srv.stop.logger = f.srv.log
+		require.NoError(t, os.Chmod(f.dir, 0o300))
+		require.NoError(t, errors.Join(os.Remove(f.stop.ListPath), os.Remove(f.stop.PublicKeyPath)))
+		status, raw = owner.do(t, http.MethodPut, "/v1/console/stop", first)
+		require.NoError(t, os.Chmod(f.dir, 0o700))
+		f.srv.stop.logger = was
+		require.Equal(t, http.StatusOK, status, string(raw))
+		for _, path := range []string{f.stop.ListPath, f.stop.PublicKeyPath} {
+			require.Contains(t, logs.String(), `level=WARN msg="sagvd console: a power cut may undo what was written" err="sagvd: console: write `+path)
+		}
+		require.NotContains(t, logs.String(), "level=ERROR")
+	}
 	require.NoError(t, os.Chmod(f.dir, 0o500))
 	status, raw = owner.do(t, http.MethodPut, "/v1/console/stop", stop)
 	require.NoError(t, os.Chmod(f.dir, 0o700))
 	require.Equal(t, http.StatusInternalServerError, status, string(raw))
 	require.Equal(t, "list_not_written", errCode(t, raw))
+	require.Contains(t, logs.String(), `level=ERROR msg="sagvd console: this machine could not do what it was asked" code=list_not_written err=`)
+	require.Contains(t, logs.String(), "permission denied")
 	in, err := os.ReadFile(f.stop.ListPath)
 	require.NoError(t, err)
 	require.Equal(t, first, in)
@@ -750,6 +771,22 @@ func TestConsoleRoles(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, status)
 }
 
+// A finished job whose record does not read is the machine's fault, and its log
+// has it.
+func TestConsole_AJobThatCannotBeRead(t *testing.T) {
+	f := newConsoleFixture(t)
+	viewer := f.join(t, "Viewer", console.RoleViewer)
+	store := openTestStore(t)
+	f.fx.queue.AttachStore(store, 3, nil)
+	require.NoError(t, store.PutView("job-1", []byte("{")))
+	logs := &syncBuffer{}
+	f.srv.log = slog.New(slog.NewTextHandler(logs, nil))
+	status, raw := viewer.do(t, http.MethodGet, "/v1/console/jobs/job-1", nil)
+	require.Equal(t, http.StatusInternalServerError, status, string(raw))
+	require.Equal(t, "job_unreadable", errCode(t, raw))
+	require.Contains(t, logs.String(), "level=ERROR msg=\"sagvd console: this machine could not do what it was asked\" code=job_unreadable err=\"unexpected end of JSON input\"")
+}
+
 // Inviting and removing go on the record; the holder of the stop cannot be
 // removed, and a removed person is out at once.
 func TestConsoleInviteAndRemove(t *testing.T) {
@@ -828,18 +865,24 @@ func TestConsole_NothingIsDoneForWhoIsOffTheList(t *testing.T) {
 func TestConsoleChangesNothingOffTheRecord(t *testing.T) {
 	f := newConsoleFixture(t)
 	owner := f.join(t, "Serhii", console.RoleOwner)
+	logs := &syncBuffer{}
+	f.srv.log = slog.New(slog.NewTextHandler(logs, nil))
 	require.NoError(t, f.fx.audit.Close())
 	status, raw := owner.do(t, http.MethodPut, "/v1/console/stop", owner.signStop(t, 1, true))
 	require.Equal(t, http.StatusServiceUnavailable, status)
 	require.Equal(t, "audit_unavailable", errCode(t, raw))
+	require.Contains(t, logs.String(), "level=ERROR msg=\"sagvd console: this machine could not do what it was asked\" code=audit_unavailable err=")
 	require.NoFileExists(t, f.stop.ListPath)
 
 	m := newMoveFixture(t)
+	logs = &syncBuffer{}
+	m.from.srv.log = slog.New(slog.NewTextHandler(logs, nil))
 	require.NoError(t, m.from.fx.audit.log.Close())
 	status, raw = m.owner.do(t, http.MethodPost, "/v1/console/move", m.order(t, "order-1", nil))
 	require.Equal(t, http.StatusServiceUnavailable, status)
 	require.Equal(t, "audit_unavailable", errCode(t, raw))
 	require.Contains(t, string(raw), "nothing was changed")
+	require.Contains(t, logs.String(), "code=audit_unavailable err=")
 	require.False(t, m.targetHasModel())
 	require.Zero(t, m.to.actions(t)[console.ActionModelReceived], "nor was the new server asked for anything")
 }
@@ -1697,8 +1740,8 @@ func TestConsole_ModelsThatItCannotRead(t *testing.T) {
 		t.Skip("root reads files whatever their mode")
 	}
 	m := newMoveFixture(t)
-	logs, at := &syncBuffer{}, m.from.fx.dir
-	m.from.srv.log = slog.New(slog.NewTextHandler(logs, nil))
+	logs, at, clock := &syncBuffer{}, m.from.fx.dir, shared_time.NewFakeClock(time.Now())
+	m.from.srv.log, m.from.srv.clock = slog.New(slog.NewTextHandler(logs, nil)), clock
 	t.Cleanup(func() { _ = os.Chmod(at, 0o700) })
 	for mode, says := range map[os.FileMode]string{0: "open " + at, 0o600: "lstat " + filepath.Join(at, m.bundle)} {
 		require.NoError(t, os.Chmod(at, mode))
@@ -1712,6 +1755,15 @@ func TestConsole_ModelsThatItCannotRead(t *testing.T) {
 		require.Equal(t, http.StatusInternalServerError, status)
 		require.Equal(t, "state_unreadable", errCode(t, raw))
 		require.Equal(t, 3, strings.Count(logs.String(), says+": permission denied"), logs.String())
+		again := func() int { // it is said once a minute then
+			require.True(t, m.from.check(t, m.owner).GenomesUnread)
+			return strings.Count(logs.String(), says+": permission denied")
+		}
+		require.Equal(t, 3, again())
+		clock.Step(time.Minute)
+		require.Equal(t, 4, again())
+		require.Equal(t, 4, again())
+		clock.Step(3 * time.Minute)
 
 		require.NoError(t, os.Chmod(at, 0o700))
 		st = m.from.check(t, m.owner)
@@ -1719,6 +1771,65 @@ func TestConsole_ModelsThatItCannotRead(t *testing.T) {
 		require.Equal(t, []string{m.bundle}, st.Genomes)
 	}
 	require.Empty(t, m.to.check(t, m.toOwner).Genomes)
+}
+
+// A model that the server has and cannot read is not one that is not there: a
+// person who has it tried is told to have the server looked at, and the
+// daemon's log names the file and the reason. Whoever names one that is not
+// there names another.
+func TestConsole_ATrialOfAModelThatItCannotRead(t *testing.T) {
+	f := newConsoleFixture(t)
+	owner := f.join(t, "Serhii", console.RoleOwner)
+	logs := &syncBuffer{}
+	f.fx.server.log = slog.New(slog.NewTextHandler(logs, nil))
+	_, refused := f.fx.server.admit(submitRequest{Genome: genomeRef{Bundle: "other.genome"}}, admitOptions{})
+	require.Equal(t, CodeGenomeNotFound, refused.code)
+	require.Empty(t, logs.String())
+
+	at, away := filepath.Join(f.fx.dir, "gen-0.key"), filepath.Join(t.TempDir(), "gen-0.key")
+	require.NoError(t, os.Rename(at, away))
+	require.NoError(t, os.Symlink(away, at)) // out of the folder: not to be opened by root either
+	status, raw := owner.doJSON(t, http.MethodPost, "/v1/console/restore-check", nil)
+	require.Equal(t, http.StatusBadRequest, status)
+	require.Equal(t, CodeGenomeNotFound, errCode(t, raw))
+	require.Contains(t, logs.String(), "level=ERROR msg=\"sagvd gate job refused: this host cannot read what it names\" err=")
+	require.Contains(t, logs.String(), "key file gen-0.key cannot be read: openat gen-0.key: path escapes from parent")
+
+	// Whoever submits it again every second does not fill the log: it is said
+	// the first few times, and then once a minute.
+	clock := shared_time.NewFakeClock(time.Now().Add(time.Hour))
+	f.fx.server.clock = clock
+	again := func() int {
+		_, refused := f.fx.server.admit(submitRequest{Genome: genomeRef{Bundle: "gen-0.genome", KeyFile: "gen-0.key"}}, admitOptions{})
+		require.Equal(t, CodeGenomeNotFound, refused.code)
+		return strings.Count(logs.String(), "level=ERROR")
+	}
+	for _, said := range []int{2, 3, 4, 4, 4} {
+		require.Equal(t, said, again())
+	}
+	clock.Step(time.Minute)
+	require.Equal(t, 5, again())
+	require.Equal(t, 5, again())
+}
+
+// silentChip is a chip that gives no evidence.
+type silentChip struct{ tee.Producer }
+
+func (silentChip) Quote(tee.Nonce) (tee.Evidence, error) {
+	return nil, errors.New("the device is gone")
+}
+
+// A server whose chip does not answer says that, and not how it stands.
+func TestConsoleCheck_AChipThatDoesNotAnswer(t *testing.T) {
+	f := newConsoleFixture(t)
+	owner := f.join(t, "Serhii", console.RoleOwner)
+	logs := &syncBuffer{}
+	f.srv.log = slog.New(slog.NewTextHandler(logs, nil))
+	f.srv.mat.Producer = silentChip{f.srv.mat.Producer}
+	status, raw := owner.doJSON(t, http.MethodPost, "/v1/console/check", console.CheckRequest{NonceHex: strings.Repeat("00", console.NonceBytes)})
+	require.Equal(t, http.StatusServiceUnavailable, status)
+	require.Equal(t, "chip_unavailable", errCode(t, raw))
+	require.Contains(t, logs.String(), "level=ERROR msg=\"sagvd console: this machine could not do what it was asked\" code=chip_unavailable err=\"the device is gone\"")
 }
 
 // The newest is first. One that goes while the list is made is not there.
@@ -1811,34 +1922,72 @@ func TestConsoleIncoming_NothingWaitsForAFileOnItsWay(t *testing.T) {
 
 // Whether a file that has come whole is kept is asked then: of the list as it
 // stands, which may have been put there by hand and so cut nothing off, of the
-// record, and of the disk. One that is not kept has no name here.
-func TestConsoleIncoming_OneThatCameWholeAndIsNotKept(t *testing.T) {
+// record, and of the disk, which may be full before that. One that is not kept
+// has no name here, and where that is a fault of the server its log has it.
+func TestConsoleIncoming_OneThatIsNotKept(t *testing.T) {
 	for name, tc := range map[string]struct {
 		between func(t *testing.T, m *moveFixture)
 		status  int
 		code    string
+		fault   string
 	}{
 		"a stop that was put there by hand": {func(t *testing.T, m *moveFixture) {
 			list := m.toOwner.signStopAs(t, m.to.own(), revocation.List{Serial: 2, StopAll: true})
 			require.NoError(t, os.WriteFile(m.to.stop.ListPath, list, 0o644))
-		}, http.StatusConflict, "stopped"},
+		}, http.StatusConflict, "stopped", ""},
 		"a record that is not written": {func(t *testing.T, m *moveFixture) {
 			require.NoError(t, m.to.fx.audit.log.Close())
-		}, http.StatusServiceUnavailable, "audit_unavailable"},
+		}, http.StatusServiceUnavailable, "audit_unavailable", "closed"},
+		"a disk that is full": {func(t *testing.T, _ *moveFixture) {
+			noFileGrowsPast(t, 4)
+		}, http.StatusInternalServerError, "not_written", "file too large"},
 		"a directory that takes no name": {func(t *testing.T, m *moveFixture) {
 			require.NoError(t, os.Chmod(m.to.fx.dir, 0o500))
-		}, http.StatusInternalServerError, "not_written"},
+		}, http.StatusInternalServerError, "not_written", "permission denied"},
+		"a disk that does not say that it keeps it": {func(t *testing.T, m *moveFixture) {
+			require.NoError(t, os.Chmod(m.to.fx.dir, 0o300))
+		}, http.StatusInternalServerError, "not_written", "err=\"the disk did not say that it keeps the file: open "},
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := newMoveFixture(t)
 			peer := m.to.join(t, "Other (server)", console.RolePeer)
+			logs := &syncBuffer{}
+			m.to.srv.log = slog.New(slog.NewTextHandler(logs, nil))
 			status, said := m.to.slowly(t, peer, m.bundle, []byte("ciphertext"), func() { tc.between(t, m) })
 			require.NoError(t, os.Chmod(m.to.fx.dir, 0o700))
 			require.Equal(t, tc.status, status, said)
 			require.Equal(t, tc.code, errCode(t, []byte(said)))
 			require.False(t, m.targetHasModel())
+			if tc.code == "not_written" { // its name is free, and it comes when it is brought again
+				noFileGrowsPast(t, 1<<40)
+				status, said := peer.handsOver(t.Context(), m.bundle, strings.NewReader("ciphertext"), []byte("ciphertext"))
+				require.Equal(t, http.StatusOK, status, said)
+				require.True(t, m.targetHasModel())
+				require.NotContains(t, logs.String(), "remove ", "a name that it did not get is not its to take away")
+			}
+			if tc.fault == "" {
+				require.Empty(t, logs.String())
+				return
+			}
+			require.Contains(t, logs.String(), "level=ERROR msg=\"sagvd console: this machine could not do what it was asked\" code="+tc.code+" err=")
+			require.Contains(t, logs.String(), tc.fault)
 		})
 	}
+}
+
+// A server that cannot begin a file says that before the file is sent.
+func TestConsoleIncoming_AFolderThatTakesNoFile(t *testing.T) {
+	m := newMoveFixture(t)
+	peer := m.to.join(t, "Other (server)", console.RolePeer)
+	logs := &syncBuffer{}
+	m.to.srv.log = slog.New(slog.NewTextHandler(logs, nil))
+	m.to.srv.genomeDir = filepath.Join(m.to.fx.dir, "not there")
+	body := []byte("ciphertext")
+	status, said := peer.handsOver(t.Context(), m.bundle, bytes.NewReader(body), body)
+	require.Equal(t, http.StatusInternalServerError, status, said)
+	require.Equal(t, "not_written", errCode(t, []byte(said)))
+	require.Contains(t, logs.String(), "code=not_written err=")
+	require.Contains(t, logs.String(), "no such file or directory")
 }
 
 // A server is on another's list for the time its invite says, whatever else

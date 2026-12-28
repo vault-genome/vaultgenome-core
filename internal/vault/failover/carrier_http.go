@@ -137,6 +137,15 @@ func refuse(w http.ResponseWriter, status int, err error) {
 	http.Error(w, said, status)
 }
 
+// unserved refuses what this machine could not give for a reason of its own,
+// and tells whoever keeps its log (ChainCopy.Unserved) first.
+func unserved(w http.ResponseWriter, what string, err error, tell func(what string, err error)) {
+	if tell != nil {
+		tell(what, err)
+	}
+	refuse(w, http.StatusInternalServerError, err)
+}
+
 // answer writes what is asked for.
 func answer(w http.ResponseWriter, raw []byte) {
 	w.Header().Set("Content-Type", "application/json")
@@ -153,6 +162,8 @@ func answer(w http.ResponseWriter, raw []byte) {
 //	     it asks the custodian that asked how that set came to be, and
 //	     answers once it has been shown
 //	423  the operator's stop stands
+//	500  this machine could not make its offer, for a reason of its own,
+//	     which its log has (Replacing.Unserved)
 //	503  the operator's stop list cannot be read
 func (rs *Replacements) ServeOffer(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -165,9 +176,11 @@ func (rs *Replacements) ServeOffer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, fmt.Sprintf("a question is at most %d bytes", statement.MaxBytes), http.StatusRequestEntityTooLarge)
 		return
 	}
-	offer, err := rs.Asked(raw)
+	offer, fault, err := rs.asked(raw)
 	switch {
 	case stopped(w, err):
+	case fault:
+		unserved(w, "its offer in a re-dealing", err, rs.c.Unserved)
 	case errors.Is(err, ErrNotShown):
 		refuse(w, http.StatusConflict, err)
 	case errors.Is(err, ErrNoMember):
@@ -253,7 +266,7 @@ func (rs *Replacements) ServeLineage(w http.ResponseWriter, r *http.Request) {
 	}
 	raw, err := rs.Lineage()
 	if err != nil {
-		refuse(w, http.StatusInternalServerError, err)
+		unserved(w, ofItsSet, err, rs.c.Unserved)
 		return
 	}
 	answer(w, raw)

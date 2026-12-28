@@ -413,7 +413,7 @@ func (g *genomeJobs) openKey(root *os.Root, ref genomeRef, bundleName, keyID str
 		defer func() { _ = f.Close() }()
 		info, err := f.Stat()
 		if err != nil {
-			return nil, "", shared_errors.Structural(CodeGenomeNotFound, fmt.Sprintf("key file %s: %v", name, err), nil)
+			return nil, "", notOpened("key file "+name, err)
 		}
 		if perm := info.Mode().Perm(); perm&0o077 != 0 {
 			return nil, "", shared_errors.Authority(CodeGenomeKeyInvalid,
@@ -421,7 +421,7 @@ func (g *genomeJobs) openKey(root *os.Root, ref genomeRef, bundleName, keyID str
 		}
 		dek, err := io.ReadAll(io.LimitReader(f, crypto.AES256KeySize+1))
 		if err != nil {
-			return nil, "", shared_errors.Structural(CodeGenomeNotFound, fmt.Sprintf("key file %s: %v", name, err), nil)
+			return nil, "", notOpened("key file "+name, err)
 		}
 		if err := bundle.CheckKey(keyID, dek); err != nil {
 			clear(dek)
@@ -469,11 +469,10 @@ var errFileTooLarge = errors.New("file too large")
 // names another where the file is not there. Where it is, and the daemon
 // cannot read it, that is put right on the daemon's host.
 func notOpened(file string, err error) error {
-	why := "is not in genome.bundle_dir"
-	if !errors.Is(err, fs.ErrNotExist) {
-		why = "cannot be read: " + err.Error()
+	if errors.Is(err, fs.ErrNotExist) {
+		return shared_errors.Structural(CodeGenomeNotFound, file+" is not in genome.bundle_dir", nil)
 	}
-	return shared_errors.Structural(CodeGenomeNotFound, file+" "+why, nil)
+	return shared_errors.Structural(CodeGenomeNotFound, file+" cannot be read", err)
 }
 
 // readInRoot reads the regular file name inside root, refusing one larger

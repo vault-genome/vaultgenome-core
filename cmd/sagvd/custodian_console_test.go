@@ -504,6 +504,7 @@ func TestCustodianConsole_OverAListThatNobodyCanRead(t *testing.T) {
 	require.Equal(t, http.StatusConflict, status)
 	require.Equal(t, "list_unreadable", errCode(t, raw))
 	require.Contains(t, string(raw), "--kid operator-test")
+	require.Contains(t, c.log.String(), `"msg":"sagvd console: this machine could not do what it was asked","code":"list_unreadable","err":"`)
 	left, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, "{", string(left))
@@ -581,7 +582,9 @@ func TestCustodianConsole_AStopWaitsForNoRecord(t *testing.T) {
 	serial, stopped := c.inForce(t)
 	require.EqualValues(t, 2, serial)
 	require.True(t, stopped)
-	require.FileExists(t, c.console().unrecordedPath())
+	note, err := os.Stat(c.console().unrecordedPath())
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), note.Mode(), "who stopped, and why, is told by the console alone")
 	status, raw = c.puts(t, c.operator, c.list(t, 3, true, "second"))
 	require.Equal(t, http.StatusOK, status, string(raw))
 
@@ -763,13 +766,32 @@ func TestCustodianConsole_AListThatIsNotWritten(t *testing.T) {
 	require.Equal(t, []string{console.ActionStopSet, console.ActionStopLifted}, actions(c.done(t))[2:])
 }
 
+// A note that is in its place is one, though the disk did not say that it keeps
+// it: the log says that a power cut may undo it, and not that the stop has none.
+func TestCustodianConsole_ANoteInItsPlaceIsOne(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root opens a directory whatever its mode")
+	}
+	c := newCustodyConsole(t)
+	list := c.list(t, 2, true, "")
+	of := c.console()
+	of.stopMu.Lock()
+	defer of.stopMu.Unlock()
+	require.NoError(t, os.Chmod(of.cfg.Dir, 0o300)) // it takes a file, and is not opened to be synced
+	require.NoError(t, of.beforeItIsInForce(console.ActionPayload{Action: console.ActionStopSet, StopAll: true, Serial: 2, List: list}))
+	require.NoError(t, os.Chmod(of.cfg.Dir, 0o700))
+	require.True(t, of.noted())
+	require.Contains(t, c.log.String(), `"msg":"sagvd console: a power cut may undo what was written","err":"sagvd: console: write `+of.unrecordedPath())
+	require.NotContains(t, c.log.String(), "with no note beside it")
+}
+
 // Of a stop the disk may take the list's file, the record and the note of it,
 // each or none. In force it is in any case. Where one of the three is there it
 // is in force after the next start too, and on the record, once, where that was
 // the record or the note. Whoever brought it is told what keeps it: that its
 // file is not there; that the record lacks it; and that it is not kept, where
-// neither the record nor the note has it. Brought again once there is room it
-// is kept.
+// neither the record nor the note has it; and the log names each place that
+// did not take it, with the reason. Brought again once there is room it is kept.
 func TestCustodianConsole_WhatTheDiskTakesOfAStop(t *testing.T) {
 	for n := range 8 {
 		file, record, note := n&1 > 0, n&2 > 0, n&4 > 0
@@ -832,9 +854,24 @@ func TestCustodianConsole_WhatTheDiskTakesOfAStop(t *testing.T) {
 				require.Equal(t, record, c.lacks(t) == "")
 			}
 			says(1, "the stop list changed")
-			says(times(2, !file), "was not written where it is kept")
-			says(times(2, !record), "a stop is in force and not on the record yet")
+			says(times(2, file && note && !record), "a stop is in force and not on the record yet")
 			says(times(1, !note), "with no note beside it")
+			says(times(2, !file && (record || note)), `"level":"ERROR","msg":"sagvd console: this machine could not do what it was asked","code":"list_not_written","err":`)
+			says(times(2, !record && !note), `"level":"ERROR","msg":"sagvd console: this machine could not do what it was asked","code":"stop_not_kept","err":`)
+			for line := range strings.Lines(string(c.log.Bytes())) {
+				if !strings.Contains(line, `"code":"list_not_written"`) && !strings.Contains(line, `"code":"stop_not_kept"`) {
+					continue
+				}
+				require.Equal(t, !file, strings.Contains(line, "open "+filepath.Dir(list)+"/.replace-"), line)
+				require.Equal(t, !record, strings.Contains(line, "crosscloud.audit_log_path"), line)
+				first := "sagvd: open crosscloud.audit_log_path: "
+				if !file {
+					first = "sagvd: console: write " + list + ": "
+				}
+				require.Contains(t, line, `"err":"`+first)
+				require.Equal(t, !file && !record, strings.Contains(line, `\nsagvd: open crosscloud.audit_log_path: `), line)
+				require.Equal(t, !record && !note, strings.Contains(line, "; the note of it: sagvd: console: write "+notes+"/stops-unrecorded.json: open "+notes+"/.replace-"), line)
+			}
 
 			c.host.Close()
 			takes(file, true, true)

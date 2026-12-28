@@ -7,10 +7,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/replace"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 )
 
@@ -127,6 +130,14 @@ func TestReplacing_WhatAMachineTakesItsRoundsIn(t *testing.T) {
 	question, err := asker.Ask(2, "", bytes.Repeat([]byte{5}, statement.NumberSize))
 	must(t, err)
 	_, askedErr := two.rs.Asked(question)
+	// That it stands by another re-dealing is no fault of custodian two's: the
+	// question is refused, and its log is told nothing.
+	two.rs.c.Unserved = func(what string, err error) { t.Errorf("custodian two's log is told of %s: %v", what, err) }
+	w := httptest.NewRecorder()
+	two.rs.ServeOffer(w, httptest.NewRequest(http.MethodPost, OfferPath, bytes.NewReader(question)))
+	if !errors.Is(askedErr, replace.ErrOtherSide) || w.Code != http.StatusForbidden {
+		t.Fatalf("custodian two, asked a key in a re-dealing beside the one that stands for it: %v, and HTTP %d", askedErr, w.Code)
+	}
 	kept, err := two.store.Redealings()
 	must(t, err)
 	if !slices.ContainsFunc(kept, func(r statement.Redealing) bool { return r.ID() == elsewhere.ID() }) {

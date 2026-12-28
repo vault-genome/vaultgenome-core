@@ -611,10 +611,10 @@ func TestSee_TooFewToTell(t *testing.T) {
 }
 
 // Where too few tell of the ring, the screen says what most of them came to:
-// they stand under another policy, they do not know this person, or the
-// first question to them is under way.
+// they stand under another policy, they do not know this person, or cannot take
+// the pass they were given, or the first question to them is under way.
 func TestSee_WhyTooFewTell(t *testing.T) {
-	for want, state := range map[FleetState]MachineState{FleetOtherPolicy: MachineOtherPolicy, FleetClosed: MachineClosed, FleetUnreached: MachineBusy, FleetAsking: MachineAsking} {
+	for want, state := range map[FleetState]MachineState{FleetOtherPolicy: MachineOtherPolicy, FleetClosed: MachineClosed, FleetPassUntaken: MachinePassUntaken, FleetUnreached: MachineBusy, FleetAsking: MachineAsking} {
 		c := newCast(t, 1)
 		c.says[1], c.says[2] = nil, nil
 		c.state[1], c.state[2], c.policy[1], c.policy[2] = state, state, 8, 6

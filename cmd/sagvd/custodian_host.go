@@ -32,6 +32,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/trouble"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/failover"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/hearing"
@@ -69,6 +70,9 @@ type custodianHost struct {
 	server *http.Server
 	ln     net.Listener
 	served chan struct{}
+	// faults is what the log was told of what this custodian could not give
+	// another (unserved).
+	faults trouble.Kinds
 
 	// floor is held by whatever changes this custodian's log, its keys or
 	// its word, one thing at a time: an act of the keeper that tends, a
@@ -656,8 +660,22 @@ func newCustodianHost(cfg Config, clock shared_time.Clock, mat *materials, pol f
 	if err != nil {
 		return nil, fmt.Errorf("failover: crosscloud.custody.keys_dir: %w", err)
 	}
-	h.chains = chains
+	h.chains, chains.Unserved = chains, h.unserved
 	return h, nil
+}
+
+// unserved says in this custodian's log what it could not give another that
+// asked for it, and why: a file of its own that does not read, most often.
+// The other asks again and again: it is said the first few times, and then
+// once a minute (trouble.Kinds).
+func (h *custodianHost) unserved(what string, err error) {
+	if h.faults.New(what, err.Error(), h.clock.Now()) {
+		say := h.logger.Error
+		if errors.Is(err, errLogTaken) { // it is free again once the act that has it is over
+			say = h.logger.Warn
+		}
+		say("this custodian could not give another what it asked for", slog.String("what", what), slog.String("err", err.Error()))
+	}
 }
 
 // auditKeyResolver is this host's audit key by its public half: what
@@ -808,7 +826,7 @@ func (h *custodianHost) redeal() error {
 		},
 		Stop:    kc.Stop,
 		Journal: h.redealJournal(kc.Journal),
-		Clock:   h.clock,
+		Clock:   h.clock, Unserved: h.unserved,
 	})
 	if err != nil {
 		return err

@@ -141,6 +141,9 @@ var (
 	// and of an envelope whose key it destroyed, it makes no other.
 	ErrNotOffered = errors.New("kept: this machine offered no such key")
 	ErrSpent      = errors.New("kept: this machine destroyed the key it offered")
+	// ErrMostOffered: as many keys are held offered to a dealer as it deals
+	// envelopes in one re-dealing (MaxOffersOf), and none is made past them.
+	ErrMostOffered = errors.New("kept: a dealer is offered no more keys than it deals envelopes")
 	// ErrDealtBefore: a dealing of this machine's place in this re-dealing
 	// names the generation already.
 	ErrDealtBefore = errors.New("kept: this machine has dealt its share of that generation in this re-dealing")
@@ -617,7 +620,7 @@ func existsIn(dir, name string) (bool, error) {
 // another's, and an envelope has one key — of one whose key it destroyed
 // it makes none again, and says ErrSpent, for as long as the record of
 // the destruction is kept (MaxSpentKept). With MaxOffersOf keys held for
-// the dealer already, it makes none.
+// the dealer already, it makes none, and says ErrMostOffered.
 func (k *Redealing) Offer(dealer uint32, keyID string, suite kms.Suite) (escrow.PublicKey, error) {
 	if err := checkPlace("a dealer", dealer); err != nil {
 		return escrow.PublicKey{}, err
@@ -667,7 +670,7 @@ func (k *Redealing) Offer(dealer uint32, keyID string, suite kms.Suite) (escrow.
 		}
 	}
 	if held >= MaxOffersOf {
-		return escrow.PublicKey{}, fmt.Errorf("kept: %d keys are held offered dealer %d here, one for each envelope a dealer deals by in one re-dealing — its opening, and %d generations at the most —: none is made for %s", held, dealer, statement.MaxGenerations, envelopeOf(keyID))
+		return escrow.PublicKey{}, fmt.Errorf("%w: %d keys are held offered dealer %d here, one for each envelope a dealer deals by in one re-dealing — its opening, and %d generations at the most —: none is made for %s", ErrMostOffered, held, dealer, statement.MaxGenerations, envelopeOf(keyID))
 	}
 	priv, err := escrow.GenerateKey(suite)
 	if err != nil {

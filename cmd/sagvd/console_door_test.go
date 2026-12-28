@@ -13,11 +13,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -40,9 +44,13 @@ type doorHouse struct {
 	known    console.Person // whom the house lets in by itself
 	holder   string         // whose key signs its stop list
 	unread   error          // why it cannot say whose does
+	full     error          // why its record takes nothing
 }
 
 func (h *doorHouse) record(p console.ActionPayload) error {
+	if h.full != nil {
+		return h.full
+	}
 	h.recorded = append(h.recorded, p)
 	return nil
 }
@@ -162,8 +170,10 @@ func TestConsoleDoor_AnInviteThatCannotBeRead(t *testing.T) {
 		status, raw := borys.doJSON(t, http.MethodPost, "/v1/console/join", console.JoinRequest{Code: code})
 		require.Equal(t, http.StatusInternalServerError, status, says)
 		require.Equal(t, "invite_unreadable", errCode(t, raw), says)
-		require.Contains(t, logs.String(), "an invite here cannot be read\" invite="+filepath.Base(at))
-		require.Contains(t, logs.String(), says)
+		last := logs.String()[strings.LastIndex(logs.String(), "level="):]
+		require.Contains(t, last, "level=ERROR")
+		require.Contains(t, last, "code=invite_unreadable err=")
+		require.Contains(t, last, at+": "+says)
 		require.Empty(t, h.inside(borys))
 		require.NoError(t, os.Chmod(filepath.Dir(at), 0o700))
 		require.NoError(t, os.WriteFile(at, good, 0o600))
@@ -183,9 +193,13 @@ func TestConsoleDoor_APassThatCannotBeUsedUp(t *testing.T) {
 	require.NoError(t, os.Chmod(invites, 0o500))
 	t.Cleanup(func() { _ = os.Chmod(invites, 0o700) })
 	for _, p := range []*consolePerson{anna, borys} {
+		logs := &syncBuffer{}
+		h.door.log = slog.New(slog.NewTextHandler(logs, nil))
 		status, raw := p.doJSON(t, http.MethodPost, "/v1/console/join", console.JoinRequest{Code: code})
 		require.Equal(t, http.StatusInternalServerError, status)
 		require.Equal(t, "invite_not_consumed", errCode(t, raw))
+		require.Contains(t, logs.String(), "code=invite_not_consumed err=")
+		require.Contains(t, logs.String(), "permission denied")
 	}
 	require.Equal(t, "Anna", h.inside(anna))
 	require.Empty(t, h.inside(borys))
@@ -201,9 +215,230 @@ func TestConsoleDoor_APassThatCannotBeUsedUp(t *testing.T) {
 	require.True(t, h.recorded[len(h.recorded)-1].HoldsStop)
 	require.Equal(t, owner.key(), h.holder)
 	require.NoError(t, os.Chmod(invites, 0o700))
+	records := len(h.recorded)
 	h.joins(owner, code)
-	require.False(t, h.recorded[len(h.recorded)-1].HoldsStop, "it is given once")
+	require.Len(t, h.recorded, records, "it is given once, and that they join is on the record")
 	require.Equal(t, owner.key(), h.holder)
+
+	// Nothing is given that the record has not first: not at a later try either.
+	h.holder = ""
+	next, code := h.person(), h.invited("Next", console.RoleOwner, soon)
+	require.NoError(t, os.Chmod(invites, 0o500))
+	for range 2 {
+		h.holder = ""
+		status, _ := next.doJSON(t, http.MethodPost, "/v1/console/join", console.JoinRequest{Code: code})
+		require.Equal(t, http.StatusInternalServerError, status)
+		require.Equal(t, next.key(), h.holder)
+	}
+	require.NoError(t, os.Chmod(invites, 0o700))
+	require.Len(t, h.recorded, records+2)
+	require.True(t, h.recorded[records].HoldsStop && h.recorded[records+1].HoldsStop)
+
+	// A pass whose time ran out meanwhile is nobody's any more.
+	require.NotEmpty(t, h.door.joining)
+	h.clock.Step(2 * time.Hour)
+	status, raw := next.doJSON(t, http.MethodPost, "/v1/console/join", console.JoinRequest{Code: code})
+	require.Equal(t, http.StatusForbidden, status)
+	require.Equal(t, "invite_expired", errCode(t, raw))
+	require.Empty(t, h.door.joining)
+}
+
+// A pass by which nobody came in stays good: where the disk does not take the
+// list of people the same person comes in by it later, and nobody after them.
+func TestConsoleDoor_APassIsGoodUntilSomebodyIsIn(t *testing.T) {
+	h := newDoorHouse(t)
+	soon := h.clock.Now().Add(time.Hour)
+	h.joins(h.person(), h.invited("Anna", console.RoleOperator, soon))
+	code := h.invited("Borys", console.RoleOperator, soon)
+	invites, list := filepath.Dir(h.door.invitePath(code)), peoplePath(h.door.cfg)
+	require.NoError(t, os.WriteFile(filepath.Join(invites, "aside"), nil, 0o600), "one that a daemon left which was ended just then")
+	was, err := os.ReadFile(list)
+	require.NoError(t, err)
+	require.NoError(t, errors.Join(os.Remove(list), os.Mkdir(list, 0o700)))
+	borys := h.person()
+	for range 2 {
+		status, raw := borys.doJSON(t, http.MethodPost, "/v1/console/join", console.JoinRequest{Code: code})
+		require.Equal(t, http.StatusInternalServerError, status)
+		require.Equal(t, "people_not_written", errCode(t, raw))
+		require.Empty(t, h.inside(borys))
+	}
+	joined := func(p *consolePerson) (n int) {
+		for _, r := range h.recorded {
+			if r.Action == console.ActionPersonJoined && r.PublicKeyHex == p.key() {
+				n++
+			}
+		}
+		return n
+	}
+	require.Equal(t, 1, joined(borys), "that they join is on the record once, however often they come")
+	other := h.person()
+	for _, p := range []*consolePerson{other, borys} { // who it was that comes in by the pass is not known until somebody has
+		status, _ := p.doJSON(t, http.MethodPost, "/v1/console/join", console.JoinRequest{Code: code})
+		require.Equal(t, http.StatusInternalServerError, status)
+	}
+	require.Equal(t, []int{1, 2}, []int{joined(other), joined(borys)})
+	require.NoError(t, errors.Join(os.Remove(list), os.WriteFile(list, was, 0o600)))
+	require.Equal(t, "Borys", h.joins(borys, code).Name)
+	require.Equal(t, "Borys", h.inside(borys))
+	require.Equal(t, 2, joined(borys))
+	require.Empty(t, h.door.joining)
+	status, raw := h.person().doJSON(t, http.MethodPost, "/v1/console/join", console.JoinRequest{Code: code})
+	require.Equal(t, http.StatusForbidden, status)
+	require.Equal(t, "invite_unknown", errCode(t, raw))
+	left, err := os.ReadDir(invites)
+	require.NoError(t, err)
+	require.Empty(t, left)
+}
+
+// What stands in its place is written, though the disk does not say that it keeps
+// it: whoever comes in is in, by a pass that is used up, now and once the program
+// is started again; so is whoever goes gone, and a pass that was made is good. The
+// log says that a power cut may undo it.
+func TestConsoleDoor_WhatIsInItsPlaceIsWritten(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root opens a directory whatever its mode")
+	}
+	h := newDoorHouse(t)
+	soon := h.clock.Now().Add(time.Hour)
+	owner := h.person()
+	h.joins(owner, h.invited("Anna", console.RoleOwner, soon))
+	logs := &syncBuffer{}
+	unsynced := func(dir string, does func()) {
+		t.Helper()
+		h.door.log = slog.New(slog.NewTextHandler(logs, nil))
+		before := len(logs.String())
+		require.NoError(t, os.Chmod(dir, 0o300)) // it takes a file, and is not opened to be synced
+		does()
+		require.NoError(t, os.Chmod(dir, 0o700))
+		said := logs.String()[before:]
+		require.Equal(t, 1, strings.Count(said, `level=WARN msg="sagvd console: a power cut may undo what was written" err="sagvd: console: write `+dir+"/"), said)
+		require.NotContains(t, said, "level=ERROR")
+	}
+	in := func(want bool, p *consolePerson) {
+		t.Helper()
+		require.Equal(t, want, h.inside(p) != "")
+		h.opens() // the program is started again
+		require.Equal(t, want, h.inside(h.person(p)) != "")
+	}
+
+	code, borys := h.invited("Borys", console.RoleViewer, soon), h.person()
+	unsynced(h.dir, func() { require.True(t, *h.joins(borys, code).UsedUp) })
+	in(true, borys)
+	status, raw := h.person().doJSON(t, http.MethodPost, "/v1/console/join", console.JoinRequest{Code: code})
+	require.Equal(t, http.StatusForbidden, status, "two are in by one pass")
+	require.Equal(t, "invite_unknown", errCode(t, raw))
+
+	owner = h.person(owner)
+	unsynced(h.dir, func() {
+		status, raw := owner.doJSON(t, http.MethodPost, "/v1/console/people/remove", console.RemoveRequest{PublicKeyHex: borys.key()})
+		require.Equal(t, http.StatusOK, status, string(raw))
+	})
+	in(false, h.person(borys))
+
+	owner = h.person(owner)
+	var made console.InviteResponse
+	unsynced(filepath.Join(h.dir, "invites"), func() {
+		status, raw := owner.doJSON(t, http.MethodPost, "/v1/console/invites", console.InviteRequest{Name: "Vira", Role: console.RoleViewer})
+		require.Equal(t, http.StatusOK, status, string(raw))
+		require.NoError(t, json.Unmarshal(raw, &made))
+	})
+	require.Equal(t, "Vira", h.joins(h.person(), made.Code).Name)
+}
+
+// Whoever is refused for a fault of the machine is told to have it looked at.
+// Whoever looks finds the reason in its log, under the code of the answer.
+func TestConsoleDoor_AFaultIsInTheLog(t *testing.T) {
+	join := func(h *doorHouse, _ *consolePerson) (int, []byte) {
+		return h.person().doJSON(h.t, http.MethodPost, "/v1/console/join", console.JoinRequest{Code: h.invited("Borys", console.RoleViewer, h.clock.Now().Add(time.Hour))})
+	}
+	invite := func(h *doorHouse, owner *consolePerson) (int, []byte) {
+		return owner.doJSON(h.t, http.MethodPost, "/v1/console/invites", console.InviteRequest{Name: "Borys", Role: console.RoleViewer})
+	}
+	remove := func(h *doorHouse, owner *consolePerson) (int, []byte) {
+		return owner.doJSON(h.t, http.MethodPost, "/v1/console/people/remove", console.RemoveRequest{PublicKeyHex: owner.key()})
+	}
+	noPeople := func(h *doorHouse) error {
+		at := peoplePath(h.door.cfg)
+		return errors.Join(os.Remove(at), os.Mkdir(at, 0o700))
+	}
+	for name, tc := range map[string]struct {
+		spoil  func(h *doorHouse) error
+		asks   func(h *doorHouse, owner *consolePerson) (int, []byte)
+		status int
+		code   string
+		says   string
+	}{
+		"no record":                 {func(h *doorHouse) error { h.full = errors.New("no space left on device"); return nil }, join, http.StatusServiceUnavailable, "audit_unavailable", "level=ERROR no space left on device"},
+		"a record that others have": {func(h *doorHouse) error { h.full = errLogTaken; return nil }, invite, http.StatusServiceUnavailable, "audit_unavailable", "level=WARN held by an act on it"},
+		"one that says it so":       {func(h *doorHouse) error { h.full = fmt.Errorf("no record of it: %w", errLogTaken); return nil }, invite, http.StatusServiceUnavailable, "audit_unavailable", "level=WARN held by an act on it"},
+		"no list for who comes in":  {noPeople, join, http.StatusInternalServerError, "people_not_written", "level=ERROR people.json"},
+		"no list for who goes":      {noPeople, remove, http.StatusInternalServerError, "people_not_written", "level=ERROR people.json"},
+		"no place for a pass": {func(h *doorHouse) error {
+			at := filepath.Join(h.dir, "invites")
+			return errors.Join(os.RemoveAll(at), os.WriteFile(at, nil, 0o600))
+		}, invite, http.StatusInternalServerError, "invite_not_made", "level=ERROR not a directory"},
+		"no word on who holds the stop": {func(h *doorHouse) error { h.unread = errors.New("no such key"); return nil }, remove, http.StatusConflict, "stop_key_unreadable", "level=ERROR no such key"},
+	} {
+		h := newDoorHouse(t)
+		owner := h.person()
+		h.joins(owner, h.invited("Owner", console.RoleOwner, h.clock.Now().Add(time.Hour)))
+		logs := &syncBuffer{}
+		h.door.log = slog.New(slog.NewTextHandler(logs, nil))
+		h.holder = "somebody else's"
+		require.NoError(t, tc.spoil(h), name)
+		status, raw := tc.asks(h, owner)
+		require.Equal(t, tc.status, status, name)
+		require.Equal(t, tc.code, errCode(t, raw), name)
+		level, why, _ := strings.Cut(tc.says, " ")
+		require.Contains(t, logs.String(), level+` msg="sagvd console: this machine could not do what it was asked" code=`+tc.code+" err=", name)
+		require.Contains(t, logs.String(), why, name)
+	}
+}
+
+// No fault of the machine is answered in another way than by fault, but where
+// the reason is said by whoever met it: the sealed models that cannot be read
+// (bundles), a move that broke off (carryOut), and what cannot be told of a
+// fleet (sayRing).
+func TestConsole_AFaultIsNotAnsweredWithoutTheLog(t *testing.T) {
+	said := map[string]int{"state_unreadable": 1, "move_failed": 1, "fleet_untold": 1}
+	silent := regexp.MustCompile(`consoleError\(w, http\.Status(?:InternalServerError|BadGateway|ServiceUnavailable|InsufficientStorage), "([a-z_]+)"|stopRefused\{http\.Status(?:InternalServerError|BadGateway|ServiceUnavailable|InsufficientStorage), "([a-z_]+)",\s*"[^"]*", nil\}`)
+	files, err := filepath.Glob("*.go")
+	require.NoError(t, err)
+	found := map[string]int{}
+	for _, f := range files {
+		raw, err := os.ReadFile(f)
+		require.NoError(t, err)
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		for _, m := range silent.FindAllStringSubmatch(string(raw), -1) {
+			found[m[1]+m[2]]++
+		}
+	}
+	require.Equal(t, said, found)
+}
+
+// A program may ask again every second. The log hears of it the first three
+// times, and then once a minute, and of another fault beside it at once.
+func TestConsoleDoor_AFaultThatStandsDoesNotFillTheLog(t *testing.T) {
+	h := newDoorHouse(t)
+	logs := &syncBuffer{}
+	h.door.log = slog.New(slog.NewTextHandler(logs, nil))
+	fault := func(code string) {
+		h.door.fault(httptest.NewRecorder(), http.StatusInternalServerError, code, "it could not", errors.New("the same reason"))
+	}
+	lines := func(code string) int { return strings.Count(logs.String(), "code="+code+" ") }
+	var said []int
+	for second := range 125 {
+		before := lines("this")
+		if fault("this"); lines("this") > before {
+			said = append(said, second)
+		}
+		h.clock.Step(time.Second)
+	}
+	require.Equal(t, []int{0, 1, 2, 60, 120}, said)
+	fault("that")
+	require.Equal(t, 1, lines("that"))
 }
 
 // The house's stop is given to the first owner who comes, and to nobody of

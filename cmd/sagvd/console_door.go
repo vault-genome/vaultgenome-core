@@ -29,6 +29,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/durable"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/idle"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/trouble"
 )
 
 // The door of a console's listener (ADR 0039, ADR 0046): the certificate it
@@ -97,6 +98,15 @@ type consoleDoor struct {
 	// that wait for a custodian's log.
 	people atomic.Pointer[[]console.Person]
 
+	// joining has whose joining this run of the program has put on the record, by
+	// the pass, where the person is not on the list yet: they come again for as
+	// long as the disk does not take it, and are recorded once. mu is held.
+	joining map[string]string
+
+	// faults is what the log was told of what this machine could not do, by
+	// the code of the answer (fault).
+	faults trouble.Kinds
+
 	// cert is what the listener shows, and what a person's console knows the
 	// house by. The house gives it before it opens the door.
 	cert     tls.Certificate
@@ -114,7 +124,7 @@ func newConsoleDoor(cfg ConsoleConfig, house consoleHouse, clock shared_time.Clo
 	if err != nil {
 		return nil, err
 	}
-	d := &consoleDoor{cfg: cfg, house: house, clock: clock, log: logger}
+	d := &consoleDoor{cfg: cfg, house: house, clock: clock, log: logger, joining: map[string]string{}}
 	d.people.Store(&people)
 	return d, nil
 }
@@ -146,6 +156,18 @@ func writeConsoleFile(path string, data []byte, mode os.FileMode) error {
 	if err := durable.Replace(path, data, mode); err != nil {
 		return fmt.Errorf("sagvd: console: write %s: %w", path, err)
 	}
+	return nil
+}
+
+// inPlace is the error of writeConsoleFile to whoever goes by what stands under
+// the name: a file that is there is written, though the disk did not say that it
+// keeps it. The log is told that a power cut may bring back the one before.
+func inPlace(err error, log *slog.Logger) error {
+	var unsynced *durable.Unsynced
+	if !errors.As(err, &unsynced) {
+		return err
+	}
+	log.Warn("sagvd console: a power cut may undo what was written", "err", err.Error())
 	return nil
 }
 
@@ -199,6 +221,31 @@ func (d *consoleDoor) Close(ctx context.Context) error {
 
 func consoleError(w http.ResponseWriter, status int, code, message string) {
 	writeJSON(w, status, console.ErrorBody{Code: code, Message: message})
+}
+
+// fault answers for what this machine could not do, for a reason of its own.
+// Whoever asked is told what, and to have the machine looked at: the reason is
+// in its log. A program may ask again every second for as long as it stands:
+// it is said the first few times, and then once a minute (trouble.Kinds).
+func (d *consoleDoor) fault(w http.ResponseWriter, status int, code, message string, err error) {
+	consoleError(w, status, code, message)
+	if d.faults.New(code, err.Error(), d.clock.Now()) {
+		say := d.log.Error
+		if errors.Is(err, errLogTaken) { // it is free again once the act that has it is over
+			say = d.log.Warn
+		}
+		say("sagvd console: this machine could not do what it was asked", "code", code, "err", err.Error())
+	}
+}
+
+// refuse tells a person why nothing was done with their stop list, or why
+// nothing is done that rests on one.
+func (d *consoleDoor) refuse(w http.ResponseWriter, r *stopRefused) {
+	if r.why != nil {
+		d.fault(w, r.status, r.code, r.message, r.why)
+		return
+	}
+	consoleError(w, r.status, r.code, r.message)
 }
 
 // callerKey is the Ed25519 key the caller proved it holds in the handshake.
@@ -284,7 +331,7 @@ func decodeChallenge(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 func (d *consoleDoor) onRecord(w http.ResponseWriter, p console.ActionPayload) bool {
 	p.Schema = console.ActionSchema
 	if err := d.house.record(p); err != nil {
-		consoleError(w, http.StatusServiceUnavailable, "audit_unavailable", "the record could not be written, so nothing was changed")
+		d.fault(w, http.StatusServiceUnavailable, "audit_unavailable", "the record could not be written, so nothing was changed", err)
 		return false
 	}
 	return true
@@ -314,33 +361,26 @@ func (d *consoleDoor) handleJoin(w http.ResponseWriter, r *http.Request) {
 		// server is in for a time, and a new code gives it a new one: below.
 		err := os.Remove(path)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			consoleError(w, http.StatusInternalServerError, "invite_not_consumed", "the pass could not be used up")
+			d.fault(w, http.StatusInternalServerError, "invite_not_consumed", "the pass could not be used up", err)
 			return
 		}
 		used := err == nil
 		writeJSON(w, http.StatusOK, console.JoinResponse{Person: p, UsedUp: &used})
 		return
 	}
-	raw, err := os.ReadFile(path)
+	inv, err := readInvite(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		consoleError(w, http.StatusForbidden, "invite_unknown", "this pass is not known or was used already")
 		return
 	}
-	var inv console.Invite
-	if err == nil {
-		err = json.Unmarshal(raw, &inv)
-	}
-	if err == nil && !inv.Role.Valid() {
-		err = fmt.Errorf("it names the role %q", inv.Role)
-	}
 	if err != nil {
-		d.log.Error("sagvd console: an invite here cannot be read", "invite", filepath.Base(path), "err", err.Error())
-		consoleError(w, http.StatusInternalServerError, "invite_unreadable", "the invite on the server cannot be read")
+		d.fault(w, http.StatusInternalServerError, "invite_unreadable", "the invite on the server cannot be read", err)
 		return
 	}
 	now := d.clock.Now()
 	if now.After(inv.ExpiresAt) {
 		_ = os.Remove(path)
+		delete(d.joining, path)
 		consoleError(w, http.StatusForbidden, "invite_expired", "this pass has expired")
 		return
 	}
@@ -353,31 +393,55 @@ func (d *consoleDoor) handleJoin(w http.ResponseWriter, r *http.Request) {
 		expires := inv.ExpiresAt
 		person.ExpiresAt = &expires
 	}
-	if !d.onRecord(w, console.ActionPayload{Action: console.ActionPersonJoined, Person: person.Name, ByKeyHex: keyHex, Role: person.Role, PublicKeyHex: keyHex, HoldsStop: giveStop != nil}) {
-		return
+	if giveStop != nil || d.joining[path] != keyHex {
+		if !d.onRecord(w, console.ActionPayload{Action: console.ActionPersonJoined, Person: person.Name, ByKeyHex: keyHex, Role: person.Role, PublicKeyHex: keyHex, HoldsStop: giveStop != nil}) {
+			return
+		}
+		d.joining[path] = keyHex
 	}
 	if giveStop != nil {
 		giveStop()
 	}
-	if err := os.Remove(path); err != nil {
-		consoleError(w, http.StatusInternalServerError, "invite_not_consumed", "the pass could not be used up")
+	// The pass is put where it opens nothing before the person is on the list. Where the list is not written
+	// nobody has come in by it, and it is put back.
+	aside := filepath.Join(filepath.Dir(path), "aside")
+	if err := os.Rename(path, aside); err != nil {
+		d.fault(w, http.StatusInternalServerError, "invite_not_consumed", "the pass could not be used up", err)
 		return
 	}
 	people := append(slices.DeleteFunc(slices.Clone(*d.people.Load()), func(p console.Person) bool { return p.PublicKeyHex == keyHex }), person)
 	if err := d.savePeople(people); err != nil {
-		consoleError(w, http.StatusInternalServerError, "people_not_written", "the people list could not be written")
+		d.fault(w, http.StatusInternalServerError, "people_not_written", "the people list could not be written", errors.Join(err, os.Rename(aside, path)))
 		return
 	}
 	d.people.Store(&people)
+	delete(d.joining, path)
+	_ = os.Remove(aside) // where it stays, the next pass takes its place
 	d.log.Info("sagvd console: a person joined", "name", logSafe(person.Name), "role", string(person.Role), "holds_stop", giveStop != nil)
 	used := true
 	writeJSON(w, http.StatusOK, console.JoinResponse{Person: person, UsedUp: &used})
 }
 
+// readInvite is the invite in that file. An error that is no fs.ErrNotExist
+// names the file: it is there, or may be, and cannot be read.
+func readInvite(path string) (inv console.Invite, err error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return inv, err
+	}
+	if err := json.Unmarshal(raw, &inv); err != nil {
+		return inv, fmt.Errorf("%s: %w", path, err)
+	}
+	if !inv.Role.Valid() {
+		return inv, fmt.Errorf("%s: it names the role %q", path, inv.Role)
+	}
+	return inv, nil
+}
+
 // takesStop answers whoever brings a stop list to the house, which takes it.
 // The answer has the list in it, and is written once the house is done: for as
 // long as whoever asked is reading, it keeps nobody waiting.
-func takesStop(take func(p console.Person, raw []byte) (console.StopState, *stopRefused)) func(http.ResponseWriter, *http.Request, console.Person) {
+func (d *consoleDoor) takesStop(take func(p console.Person, raw []byte) (console.StopState, *stopRefused)) func(http.ResponseWriter, *http.Request, console.Person) {
 	return func(w http.ResponseWriter, r *http.Request, p console.Person) {
 		raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, consoleMaxBody))
 		if err != nil {
@@ -386,7 +450,7 @@ func takesStop(take func(p console.Person, raw []byte) (console.StopState, *stop
 		}
 		now, refused := take(p, raw)
 		if refused != nil {
-			refused.tell(w)
+			d.refuse(w, refused)
 			return
 		}
 		writeJSON(w, http.StatusOK, now)
@@ -398,7 +462,7 @@ func (d *consoleDoor) savePeople(people []console.Person) error {
 	if err != nil {
 		return err
 	}
-	return writeConsoleFile(peoplePath(d.cfg), append(raw, '\n'), 0o600)
+	return inPlace(writeConsoleFile(peoplePath(d.cfg), append(raw, '\n'), 0o600), d.log)
 }
 
 // handlePeople is the people list, to an owner: who came in, as what, and
@@ -423,14 +487,14 @@ func (d *consoleDoor) handleInvite(w http.ResponseWriter, r *http.Request, p con
 	}
 	buf := make([]byte, 32)
 	if _, err := rand.Read(buf); err != nil {
-		consoleError(w, http.StatusInternalServerError, "invite_not_made", "no randomness")
+		d.fault(w, http.StatusInternalServerError, "invite_not_made", "no randomness", err)
 		return
 	}
 	code := hex.EncodeToString(buf)
 	inv := console.Invite{Name: req.Name, Role: req.Role, ExpiresAt: d.clock.Now().UTC().Add(time.Duration(hours) * time.Hour)}
 	raw, err := json.Marshal(inv)
 	if err != nil {
-		consoleError(w, http.StatusInternalServerError, "invite_not_made", "the invite could not be encoded")
+		d.fault(w, http.StatusInternalServerError, "invite_not_made", "the invite could not be encoded", err)
 		return
 	}
 	d.mu.Lock()
@@ -439,8 +503,8 @@ func (d *consoleDoor) handleInvite(w http.ResponseWriter, r *http.Request, p con
 	if !ok || !d.onRecord(w, console.ActionPayload{Action: console.ActionInviteMade, Person: p.Name, ByKeyHex: p.PublicKeyHex, Role: req.Role, Subject: req.Name}) {
 		return
 	}
-	if err := writeConsoleFile(d.invitePath(code), raw, 0o600); err != nil {
-		consoleError(w, http.StatusInternalServerError, "invite_not_made", "the invite could not be written")
+	if err := inPlace(writeConsoleFile(d.invitePath(code), raw, 0o600), d.log); err != nil {
+		d.fault(w, http.StatusInternalServerError, "invite_not_made", "the invite could not be written", err)
 		return
 	}
 	writeJSON(w, http.StatusOK, console.InviteResponse{Code: code, ExpiresAt: inv.ExpiresAt})
@@ -462,7 +526,7 @@ func (d *consoleDoor) handleRemove(w http.ResponseWriter, r *http.Request, p con
 	holder, err := d.house.stopHolder()
 	switch {
 	case err != nil:
-		stopKeyUnreadable(err).tell(w)
+		d.refuse(w, stopKeyUnreadable(err))
 		return
 	case holder != "" && holder == req.PublicKeyHex:
 		consoleError(w, http.StatusConflict, "holder_not_removed", "this person holds the emergency stop")
@@ -479,7 +543,7 @@ func (d *consoleDoor) handleRemove(w http.ResponseWriter, r *http.Request, p con
 	}
 	people := slices.Delete(slices.Clone(in), idx, idx+1)
 	if err := d.savePeople(people); err != nil {
-		consoleError(w, http.StatusInternalServerError, "people_not_written", "the people list could not be written")
+		d.fault(w, http.StatusInternalServerError, "people_not_written", "the people list could not be written", err)
 		return
 	}
 	d.people.Store(&people)

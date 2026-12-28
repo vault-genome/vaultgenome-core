@@ -42,6 +42,10 @@ const (
 	// watchedFor is how long after the page last asked for the fleet the
 	// machines are asked still.
 	watchedFor = 10 * time.Second
+	// passAgain is how long after a machine said that it cannot take this
+	// person's pass it is brought to it again: what is wrong there somebody
+	// has to put right.
+	passAgain = time.Minute
 	// bringAgain is how long a list that a machine refused is not brought to
 	// it again.
 	bringAgain = 10 * time.Second
@@ -64,6 +68,15 @@ type unproven struct{ err error }
 
 func (e *unproven) Error() string { return e.err.Error() }
 func (e *unproven) Unwrap() error { return e.err }
+
+// passUntaken is a machine's word that it cannot take this person's pass, for
+// a reason of its own.
+type passUntaken struct {
+	err error
+	at  time.Time
+}
+
+func (e *passUntaken) Error() string { return e.err.Error() }
 
 // fleet is the fleet this person watches.
 type fleet struct {
@@ -95,13 +108,15 @@ type machine struct {
 	// look and carry wake the two that attend it.
 	look, carry chan struct{}
 
-	// Under the fleet's lock. code lets this person in, once. told is what
-	// the machine told last, state what the last question to it came to, and
+	// Under the fleet's lock. code lets this person in, once, and untaken is
+	// the machine's last word that it cannot take it, if any. told is what the
+	// machine told last, state what the last question to it came to, and
 	// policy the policy it stands under, where that is another.
-	code   string
-	told   *console.Told
-	state  console.MachineState
-	policy uint64
+	code    string
+	untaken *passUntaken
+	told    *console.Told
+	state   console.MachineState
+	policy  uint64
 	// holds is the number of the stop list it holds, 0 where it can read
 	// none, unrecorded that its record does not have that list yet, listed when
 	// it last said so, and refused the one it did not take, until then.
@@ -380,7 +395,8 @@ func (m *machine) ask(ctx context.Context) {
 // question is one question to the machine, and its answer, held to the keys
 // it is under.
 func (m *machine) question(ctx context.Context) (*console.Told, error) {
-	if err := m.join(ctx); err != nil {
+	untaken, err := m.join(ctx)
+	if err != nil {
 		return nil, err
 	}
 	nonce, asked, err := challenge()
@@ -388,6 +404,9 @@ func (m *machine) question(ctx context.Context) (*console.Told, error) {
 		return nil, err
 	}
 	raw, err := m.call(ctx, http.MethodPost, console.FleetPath, asked, failover.MaxFleetViewBytes+1)
+	if untaken != nil && stateOf(err) == console.MachineClosed {
+		return nil, untaken // the pass would have let them in
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -411,31 +430,41 @@ func challenge() (nonce, asked []byte, err error) {
 
 // join uses the code the pass has for this machine, once: from then on the
 // machine knows this person by their key. The operator needs none, and leaves
-// it to the person it was made for.
-func (m *machine) join(ctx context.Context) error {
+// it to the person it was made for. A machine that said that it cannot take the
+// code is brought it again a minute later (passUntaken).
+func (m *machine) join(ctx context.Context) (*passUntaken, error) {
 	f := m.fleet
 	f.mu.Lock()
-	code := m.code
+	code, untaken := m.code, m.untaken
 	f.mu.Unlock()
-	if code == "" || f.operator {
-		return nil
+	switch {
+	case code == "" || f.operator:
+		return nil, nil
+	case untaken != nil && lately(untaken.at, passAgain):
+		return untaken, nil
 	}
 	asked, err := json.Marshal(console.JoinRequest{Code: code})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	_, err = m.call(ctx, http.MethodPost, "/v1/console/join", asked, maxAnswer)
-	var said *apiError
-	if errors.As(err, &said) && (said.Code == "invite_unknown" || said.Code == "invite_expired") {
-		err = nil // a code that is of no use now: whether this person is let in, the question tells
-	}
-	if err != nil {
-		return err
-	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	m.code = ""
-	return f.keepPass()
+	var said *apiError
+	if errors.As(err, &said) {
+		switch said.Code {
+		case "invite_unknown", "invite_expired":
+			err = nil // a code that is of no use now: whether this person is let in, the question tells
+		case "invite_unreadable", "invite_not_consumed", "people_not_written":
+			m.untaken = &passUntaken{err, wallClock()}
+			return m.untaken, nil // and so it does here
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	m.code, m.untaken = "", nil
+	return nil, f.keepPass()
 }
 
 // came takes what a question to the machine came to.
@@ -449,7 +478,7 @@ func (m *machine) came(told *console.Told, err error) {
 	switch m.state {
 	case console.MachineAnswers:
 		m.told = told
-	case console.MachineOtherPolicy, console.MachineClosed, console.MachineUnproven:
+	case console.MachineOtherPolicy, console.MachineClosed, console.MachinePassUntaken, console.MachineUnproven:
 		m.told = nil
 	}
 	// What a machine told that is silent or busy now counts for a while yet
@@ -545,6 +574,7 @@ func proved(shown console.FleetShown) bool {
 func stateOf(err error) console.MachineState {
 	var (
 		under   *failover.OtherPolicyError
+		untaken *passUntaken
 		fake    *unproven
 		another *tls.CertificateVerificationError
 		noTLS   tls.RecordHeaderError
@@ -555,6 +585,8 @@ func stateOf(err error) console.MachineState {
 		return console.MachineAnswers
 	case errors.As(err, &under):
 		return console.MachineOtherPolicy
+	case errors.As(err, &untaken):
+		return console.MachinePassUntaken
 	case errors.As(err, &fake), errors.As(err, &another), errors.As(err, &noTLS), errors.Is(err, http.ErrSchemeMismatch):
 		return console.MachineUnproven
 	case errors.As(err, &said) && said.Status == http.StatusForbidden:

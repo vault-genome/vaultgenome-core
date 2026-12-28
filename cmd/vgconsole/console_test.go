@@ -617,7 +617,7 @@ func codesAt(t *testing.T) map[string]bool {
 	t.Helper()
 	files, err := filepath.Glob("../sagvd/*.go")
 	require.NoError(t, err)
-	given := regexp.MustCompile(`consoleError\(w, [\w.]+, "([a-z_]+)"|(?:moveRefused|stopRefused)[({](?:http\.\w+, )?"([a-z_]+)"|\bcode: "([a-z_]+)"`)
+	given := regexp.MustCompile(`(?:consoleError|fault)\(w, [\w.]+, "([a-z_]+)"|(?:moveRefused|stopRefused)[({](?:http\.\w+, )?"([a-z_]+)"|\bcode: "([a-z_]+)"`)
 	codes := map[string]bool{}
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {

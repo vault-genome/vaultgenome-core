@@ -406,11 +406,22 @@ func TestBoard_IsGivenToTheCustodiansOfItsPolicy(t *testing.T) {
 	if resp.StatusCode != http.StatusMethodNotAllowed || resp.Header.Get("Allow") != http.MethodPost {
 		t.Errorf("a board that is got, not asked for: HTTP %d, Allow %q", resp.StatusCode, resp.Header.Get("Allow"))
 	}
-	// A custodian that cannot count its board says so, and gives none.
+	// A custodian that cannot count its board says so, and gives none; whoever
+	// keeps its log is told why. Of what is wrong with a question nobody is.
+	var told []string
+	bs[2].cfg.Unserved = func(what string, err error) { told = append(told, what+": "+err.Error()) }
 	r.emit(r.custodians[1], audit_event.KindPolicyInForce, map[string]any{"policy_serial": r.pol.Serial + 1})
 	r.pass(BoardGiveEvery)
 	if _, err := (HTTPCarrier{}).Board(ctx, two, raw); err == nil || !strings.Contains(err.Error(), "HTTP 503") || !strings.Contains(err.Error(), "has no board to give now") || !strings.Contains(err.Error(), "rollback refused") {
 		t.Errorf("a question to a custodian that cannot count its board: %v", err)
+	}
+	if len(told) != 1 || !strings.HasPrefix(told[0], "its board: failover: this custodian has no board to give now: ") || !strings.Contains(told[0], "rollback refused") {
+		t.Errorf("whoever keeps the log of a custodian that cannot count its board is told %q", told)
+	}
+	for _, way := range [][]byte{raw, []byte("your board, please")} { // too soon, and no question
+		if _, err := (HTTPCarrier{}).Board(ctx, two, way); err == nil || len(told) != 1 {
+			t.Errorf("of what is wrong with a question (%v) it is told %q", err, told)
+		}
 	}
 
 	// Tend asks the other custodians as it asks the servers: each at the

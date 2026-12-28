@@ -61,3 +61,27 @@ func TestSaid(t *testing.T) {
 		}
 	}
 }
+
+// The questions of two kinds, one after another, and which of them a log hears
+// of: the same reason is said again, and one kind takes nothing from the other.
+func TestKinds(t *testing.T) {
+	var (
+		k   Kinds
+		now = time.Date(2026, time.December, 27, 12, 0, 0, 0, time.UTC)
+	)
+	for i, asked := range []struct {
+		after time.Duration
+		kind  string
+		said  bool
+	}{
+		{0, "disk", true}, {time.Second, "disk", true}, {time.Second, "disk", true},
+		{time.Second, "disk", false}, {time.Second, "disk", false},
+		{0, "chip", true}, {0, "chip", true}, {0, "chip", true}, {0, "chip", false},
+		{56 * time.Second, "disk", true}, {time.Second, "disk", false}, {58 * time.Second, "disk", false}, {time.Second, "disk", true},
+	} {
+		now = now.Add(asked.after)
+		if said := k.New(asked.kind, "the same", now); said != asked.said {
+			t.Errorf("question %d, of the %s: said %t", i, asked.kind, said)
+		}
+	}
+}

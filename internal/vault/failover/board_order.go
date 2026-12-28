@@ -187,11 +187,15 @@ func (b *Board) Give(query []byte) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrNoBoardNow, err)
 	}
+	var raw []byte
 	board, err := SignBoard(b.p, v, q, b.me, b.cfg.Ask.Sign)
+	if err == nil {
+		raw, err = EncodeBoard(board)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrNoBoardNow, err)
 	}
-	return EncodeBoard(board)
+	return raw, nil
 }
 
 // ServeBoard gives this custodian's board to a question posted to it
@@ -199,7 +203,8 @@ func (b *Board) Give(query []byte) ([]byte, error) {
 //
 //	403  the question is not taken
 //	429  the custodian that asks was given a board less than a second ago
-//	503  this custodian has no board to give now
+//	503  this custodian has no board to give now: its log has the reason
+//	     (BoardConfig.Unserved)
 func (b *Board) ServeBoard(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
@@ -216,6 +221,7 @@ func (b *Board) ServeBoard(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, ErrBoardTooOften):
 		refuse(w, http.StatusTooManyRequests, err)
 	case errors.Is(err, ErrNoBoardNow):
+		b.cfg.Unserved("its board", err)
 		refuse(w, http.StatusServiceUnavailable, err)
 	case err != nil:
 		refuse(w, http.StatusForbidden, err)

@@ -22,6 +22,8 @@ import (
 func TestConsole_ALogItCannotReadIsNoEmptyLog(t *testing.T) {
 	f := newConsoleFixture(t)
 	owner := f.join(t, "Serhii", console.RoleOwner)
+	logs := &syncBuffer{}
+	f.srv.log = slog.New(slog.NewTextHandler(logs, nil))
 	status, raw := owner.do(t, http.MethodPut, "/v1/console/stop", owner.signStop(t, 1, false))
 	require.Equal(t, http.StatusOK, status, string(raw))
 
@@ -29,6 +31,8 @@ func TestConsole_ALogItCannotReadIsNoEmptyLog(t *testing.T) {
 	status, raw = owner.do(t, http.MethodGet, "/v1/console/journal?from=0", nil)
 	require.Equal(t, http.StatusInternalServerError, status, string(raw))
 	require.Equal(t, "journal_unread", errCode(t, raw))
+	require.Contains(t, logs.String(), "code=journal_unread err=")
+	require.Contains(t, logs.String(), store.ErrStoreClosed.Error())
 
 	again, err := newConsoleServer(f.cfg, f.srv.mat, f.fx.server, f.fx.queue, f.fx.audit, f.srv.stop, f.srv.cert, shared_time.NewSystemClock(), slog.New(slog.DiscardHandler))
 	require.Nil(t, again)

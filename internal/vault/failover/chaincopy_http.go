@@ -75,7 +75,7 @@ func (c HTTPCarrier) ChainFile(ctx context.Context, to Custodian, sentinelID, na
 func (c *ChainCopy) ServeChains(w http.ResponseWriter, _ *http.Request) {
 	ids, err := c.Chains()
 	if err != nil {
-		refuse(w, http.StatusInternalServerError, err)
+		unserved(w, "which chains it keeps a copy of", err, c.Unserved)
 		return
 	}
 	list := struct {
@@ -84,14 +84,14 @@ func (c *ChainCopy) ServeChains(w http.ResponseWriter, _ *http.Request) {
 	for _, sid := range ids {
 		files, err := c.Files(sid)
 		if err != nil {
-			refuse(w, http.StatusInternalServerError, err)
+			unserved(w, "which chains it keeps a copy of", err, c.Unserved)
 			return
 		}
 		list.Chains = append(list.Chains, ChainFiles{Sentinel: sid, Files: files})
 	}
 	raw, err := json.Marshal(list)
 	if err != nil {
-		refuse(w, http.StatusInternalServerError, err)
+		unserved(w, "which chains it keeps a copy of", err, c.Unserved)
 		return
 	}
 	answer(w, raw)

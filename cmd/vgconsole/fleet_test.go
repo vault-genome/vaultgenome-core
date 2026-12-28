@@ -519,7 +519,7 @@ func TestProved(t *testing.T) {
 	require.True(t, proved(view(1, console.MachineAnswers, console.MachineAnswers, console.MachineAnswers)))
 	require.True(t, proved(view(3, console.MachineAnswers, console.MachineAnswers, console.MachineReplaced)), "nothing is asked of one that was replaced")
 	require.False(t, proved(view(0, console.MachineAnswers, console.MachineAnswers, console.MachineAnswers)), "they do not agree")
-	for _, s := range []console.MachineState{console.MachineAsking, console.MachineSilent, console.MachineBusy, console.MachineOtherPolicy, console.MachineClosed, console.MachineUnproven, console.MachineLocked} {
+	for _, s := range []console.MachineState{console.MachineAsking, console.MachineSilent, console.MachineBusy, console.MachineOtherPolicy, console.MachineClosed, console.MachinePassUntaken, console.MachineUnproven, console.MachineLocked} {
 		require.False(t, proved(view(1, console.MachineAnswers, console.MachineAnswers, s)), s)
 	}
 }
@@ -580,15 +580,81 @@ func TestFleet_ACodeOfNoUse(t *testing.T) {
 	require.Equal(t, console.MachineClosed, shown.Custodians[1].State)
 	require.Empty(t, f.machines[1].code)
 
+	// So it is with one that came too late.
+	f = c.person("Vera")
+	c.does(func() { c.machines[1].instead = refusing(askJoin, http.StatusForbidden, "invite_expired") })
+	require.Equal(t, console.MachineClosed, asks(f).Custodians[1].State)
+	require.Empty(t, f.machines[1].code)
+	c.does(func() { c.machines[1].instead = nil })
+
 	// A machine that cannot answer now is asked with the code again.
 	f = c.person("Boris")
 	c.does(func() { c.machines[0].instead = refusing(askJoin, http.StatusServiceUnavailable, "audit_unavailable") })
 	require.Equal(t, console.MachineBusy, asks(f).Custodians[0].State)
 	require.NotEmpty(t, f.machines[0].code)
-	require.Equal(t, 1, c.machines[0].times(askFleet), "Anna's question, and no other")
+	require.Equal(t, 2, c.machines[0].times(askFleet), "Anna's question and Vera's, and no other")
 	c.does(func() { c.machines[0].instead = nil })
 	require.Equal(t, console.MachineAnswers, asks(f).Custodians[0].State)
 	require.Empty(t, f.machines[0].code)
+}
+
+// A machine that cannot take a pass for a reason of its own is one to have
+// looked at, and not one that is busy: the screen says so, and the pass is
+// kept, and brought to it once a minute, not once a second. Whoever is on its
+// list already sees the fleet all the same.
+func TestFleet_APassThatAMachineCannotTake(t *testing.T) {
+	t.Parallel()
+	for _, says := range []string{"invite_unreadable", "invite_not_consumed", "people_not_written"} {
+		c := newCustody(t)
+		require.Equal(t, console.FleetRunning, asks(c.person("Olga")).State)
+		f := c.person("Anna")
+		c.does(func() {
+			for _, k := range c.machines[:2] {
+				k.instead = refusing(askJoin, http.StatusInternalServerError, says)
+			}
+		})
+		joins := func() []int { return []int{c.machines[0].times(askJoin), c.machines[1].times(askJoin)} }
+		for range 3 {
+			shown := asks(f)
+			require.Equal(t, console.FleetPassUntaken, shown.State)
+			require.Equal(t, []console.MachineState{console.MachinePassUntaken, console.MachinePassUntaken, console.MachineAnswers}, states(shown)[:3])
+			require.Equal(t, []int{2, 2}, joins(), "Olga's and one of Anna's")
+		}
+		raw, err := os.ReadFile(f.app.fleetPath())
+		require.NoError(t, err)
+		require.Contains(t, string(raw), f.machines[0].code, "the next start of the program has it")
+
+		// The first is put right: it takes the pass a minute after it said that
+		// it could not, and not before.
+		c.does(func() { c.machines[0].instead = nil })
+		for _, m := range f.machines[:2] {
+			m.untaken.at = wallClock().Add(-59 * time.Second)
+		}
+		require.Equal(t, console.FleetPassUntaken, asks(f).State)
+		require.Equal(t, []int{2, 2}, joins())
+		for _, m := range f.machines[:2] {
+			m.untaken.at = wallClock().Add(-time.Minute)
+		}
+		shown := asks(f)
+		require.Equal(t, console.FleetRunning, shown.State)
+		require.Equal(t, []console.MachineState{console.MachineAnswers, console.MachinePassUntaken, console.MachineAnswers}, states(shown)[:3])
+		require.Equal(t, []int{3, 3}, joins())
+		require.Empty(t, f.machines[0].code)
+		require.Nil(t, f.machines[0].untaken)
+
+		// Anna gets another pass, which the first cannot take: she is let in there.
+		c.does(func() { c.machines[0].instead = refusing(askJoin, http.StatusInternalServerError, says) })
+		f.machines[0].code = "another"
+		require.Equal(t, console.MachineAnswers, asks(f).Custodians[0].State)
+		require.Equal(t, 4, c.machines[0].times(askJoin))
+		require.Equal(t, "another", f.machines[0].code)
+
+		// She is off its list: what it told her before counts no more.
+		c.does(func() { c.machines[0].people = nil })
+		require.NotNil(t, f.machines[0].told)
+		require.Equal(t, console.MachinePassUntaken, asks(f).Custodians[0].State)
+		require.Nil(t, f.machines[0].told)
+	}
 }
 
 // What a machine comes to that does not answer as it should, in one word, and

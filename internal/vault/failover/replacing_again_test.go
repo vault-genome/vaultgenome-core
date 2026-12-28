@@ -8,7 +8,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	mrand "math/rand"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -348,6 +351,22 @@ func TestReplacing_ASecondCustodianIsLostAndReplaced(t *testing.T) {
 	must(t, again.rs.Refresh())
 	if _, err := again.rs.Lineage(); err == nil || !strings.Contains(err.Error(), "does not end in the set it came into") {
 		t.Fatalf("the lineage of a machine whose shown lineage ends elsewhere: %v", err)
+	}
+	// That is this machine's own fault: whoever keeps its log is told, before
+	// the one who asks; and also where its word names no set for it.
+	var told string
+	w := httptest.NewRecorder()
+	again.rs.c.Unserved = func(what string, err error) {
+		told += fmt.Sprintf("%s: %v (answered %q). ", what, err, w.Body.String())
+	}
+	again.rs.ServeLineage(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	const why = `how its set came to be: failover: what this machine was shown of its set's lineage does not end in the set it came into (answered "%s"). `
+	if want := fmt.Sprintf(why, ""); w.Code != http.StatusInternalServerError || told != want {
+		t.Fatalf("a lineage that cannot be given: %d, told %q, want %q", w.Code, told, want)
+	}
+	told, w = "", httptest.NewRecorder()
+	if shows := again.rs.Shows(); shows != "" || told != fmt.Sprintf(why, "") {
+		t.Fatalf("a word names %q by a lineage that does not read; told %q", shows, told)
 	}
 	_ = results
 }

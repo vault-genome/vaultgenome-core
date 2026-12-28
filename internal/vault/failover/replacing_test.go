@@ -337,7 +337,7 @@ func (x *replacingRig) wire(c *custodian, place uint32, was *replacer) *replacer
 		Chip: c.chip, ChipKind: tee.ProviderSimulated, Store: m.store,
 		Holds: m.keeper.Holdings, Share: m.keeper.ShareOf, Sealed: m.keeper.Sealed, Lineage: m.keeper.Lineage,
 		Chain: m.keeper.ChainOf, Stop: cfg.Stop,
-		Journal: cfg.Journal, Clock: x.clock,
+		Journal: cfg.Journal, Clock: x.clock, Unserved: func(string, error) {},
 	})
 	must(x.t, err)
 	x.carrier[named.Endpoint] = m.rs
@@ -1269,6 +1269,7 @@ func TestReplacing_WhatAMachineTakesNoPartIn(t *testing.T) {
 		"no audit log":                   {func(c *Replacing) { c.Journal = nil }, "a member of a re-dealing needs where it keeps re-dealings"},
 		"no clock":                       {func(c *Replacing) { c.Clock = nil }, "a member of a re-dealing needs where it keeps re-dealings"},
 		"no stop list of the operator's": {func(c *Replacing) { c.Stop = nil }, "a member of a re-dealing needs the operator's stop list"},
+		"nobody to tell of its faults":   {func(c *Replacing) { c.Unserved = nil }, "a member of a re-dealing needs somebody to tell what it could not give another"},
 		"no share of its keeper's":       {func(c *Replacing) { c.Share = nil }, "a member of a re-dealing needs its keeper"},
 		"no holdings of its keeper's":    {func(c *Replacing) { c.Holds = nil }, "a member of a re-dealing needs its keeper"},
 		"no lineage of its keeper's":     {func(c *Replacing) { c.Lineage = nil }, "a member of a re-dealing needs its keeper"},

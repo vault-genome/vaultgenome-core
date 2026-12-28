@@ -210,7 +210,8 @@ policy.
 | Not started | No custodian has heard the server the policy has the model on. | Start `acp-bootstrap` there. |
 | Rules changed | The custodians go by another policy than the pass. | Open the pass of the policy in force. |
 | No access | The custodians do not know this person. | Invite them. |
-| No connection | Fewer custodians answer than give a key back. | The firewall; whether `sagvd failover` runs on each. |
+| Pass not taken | So many custodians cannot take the pass this person was given, for a fault on their own side. | See under each custodian. The pass stays good, and the window brings it again every minute. |
+| No connection | Fewer custodians answer than give a key back. | The word under each says why. Where it is *Silent*: the firewall, and whether `sagvd failover` runs there. |
 | No agreement | Enough answer, and they name different servers. | The incident process: each machine's audit log says why. |
 
 A server that is not ready to take over says why under its name:
@@ -224,6 +225,23 @@ A server that is not ready to take over says why under its name:
 | Did not take over | The model was being moved there, and could not go on: its restore failed, or it took no key. The model goes to another server; this one is counted again once a decision's life has passed, 15 minutes unless the policy says otherwise. | The log of `acp-bootstrap` there; `server_fault` on a custodian's audit log says what the move came to. |
 | Intrusion reported | Its sentinel reported an intrusion. | The incident process. It is not chosen again, under a later policy of the fleet either, until the machine is made anew with a new sentinel key and the next policy names it with that key. |
 | Withdrawn | The stop list in force revokes its measurement. | The next list, signed without that measurement, lets it be chosen again. |
+
+The number of custodians at the foot of the screen opens a word for each. While
+the model moves, it is the time at which a custodian gave its share of the key.
+
+| Under a custodian | What it means | What to do |
+| - | - | - |
+| Ready | It answers, and tells of the fleet. | Nothing. |
+| … | It is being asked. | Nothing: it takes seconds. |
+| Silent | It does not answer. | The firewall; whether `sagvd failover` runs there. |
+| Busy | It answers, and cannot tell of the fleet just now: an act has its audit log. | Nothing; where the word stays longer than the model takes to move, `sagvd`'s log there. |
+| Policy 8 | It goes by that policy, and the pass by another. | Give the machine the policy in force, or the person the pass of that one. |
+| No access | It does not know this person. | Invite them there. |
+| Pass not taken | It cannot read what it keeps of this person's pass, cannot use it up, or cannot write this person into its list of people. | `sagvd`'s log there names the file and the reason: most often its owner or its mode, or a full disk. |
+| Not genuine | What answers at its address does not prove to be that custodian, or what it said did not hold. Nothing of it is counted. | The incident process. |
+| Locked | It can read no stop list, and gives out no key while that lasts. | On that machine, what is said below of an emergency stop that cannot be read. |
+| Replaced | A machine of the reserve holds its place. | Nothing. The next policy can leave it out. |
+| Stopped, Not yet, Resumed | Whether it has the operator's last stop, or the last lift. | Nothing: it is brought to each machine as soon as that answers. |
 
 A stop needs nobody's answer: it is signed at once, and brought to every machine
 as soon as that answers. The screen says how many of them have it. A machine under
@@ -254,7 +272,7 @@ still on its way, and goes on with it when it is opened again.
 | The emergency stop cannot be read | The list or its key is unreadable, or an older list is in its place; nothing is released while this lasts (ADR 0010). | Restore the file. Where the server's journal has the newest list whole, one that a person put in force on this page, or the file has one of the holder's under the configured key ID alone, the holder presses the button as ever: the next list is signed over that one. Else sign it with `acpctl stop issue`, its number above the one the server names, naming again what the list revoked and removed, and with `--kid` the server's own name for its lists: the configured key ID, `@`, and the SHA-256 of the listener's certificate (`openssl x509 -in tls.crt -outform DER | sha256sum`, in the console's directory). |
 | There is no decision on the emergency stop | The server has no stop list, though somebody holds its stop, and nothing says that there never was one: the file is gone, and the journal does not name it. It may have been a stop, so nothing is released. | If release was not stopped, or is not to be any more, the holder presses **Lift the stop**. |
 | The server cannot read who holds the emergency stop | The operator's key file (`operator_stop.public_key_path`) is damaged, or has another key than the holder's, or is gone and cannot be put back; nothing is released while this lasts. | Remove what is in its place: the server puts the holder's key there itself, as its journal has it. One whose journal does not have it cannot, as where the stop was given out before 0.16.0 and its holder has signed no list there since: put it there by hand, the public half of the holder's key, which `vgconsole key` prints on their computer. |
-| The server could not say what is on it, or could not read a pass on its side | It cannot read a place of its own: where it keeps the sealed models (`genome.bundle_dir`), or the passes that were not used yet (`invites` in `console.dir`). | `sagvd`'s log names it and the reason: most often its owner or its mode, or a disk that is not there. |
+| The server could not do something on its side, *Tell your IT department* | It cannot read or write a place of its own: where it keeps the sealed models (`genome.bundle_dir`), its journal, or its people and the passes that were not used yet (`console.dir`). | `sagvd`'s log names the file and the reason: most often its owner or its mode, or a disk that is full or not there. |
 | A server was not opened | A file that this computer keeps of that server is damaged, or has the name of another one. The other servers are there as ever. | Open its pass again, a used one too. |
 | The program is waiting for servers to answer three other actions already | Three passes, invitations or closed accesses are on their way to servers that do not answer. A stop, a check and a move do not wait for them. | Press again in a minute. |
 

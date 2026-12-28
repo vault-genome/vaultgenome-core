@@ -7,7 +7,10 @@
 // and that it is over is said once; nothing is said at every try.
 package trouble
 
-import "time"
+import (
+	"sync"
+	"time"
+)
 
 // A change is said as it comes, so that the log has its time: AtOnce lines one
 // after another. But a reason may read otherwise at every try — it carries a
@@ -51,4 +54,28 @@ func (s *Said) Over() bool {
 	was := s.stands
 	s.stands = false
 	return was
+}
+
+// Kinds is what the log of a daemon was told of the questions that came to
+// nothing, by their kind. Anybody asks, and asks again: each question is one of
+// its own, so the same reason is said once more, the first few times, and then
+// once in Apart for as long as it is asked. The zero value has said nothing.
+type Kinds struct {
+	mu   sync.Mutex
+	said map[string]Said
+}
+
+// New reports whether the reason that a question of this kind came to nothing
+// for is to be said now, and takes it for said when it is.
+func (k *Kinds) New(kind, reason string, now time.Time) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.said == nil {
+		k.said = map[string]Said{}
+	}
+	said := k.said[kind]
+	is := said.New(reason, now)
+	said.Over()
+	k.said[kind] = said
+	return is
 }

@@ -222,7 +222,7 @@ func (s *operatorStop) keepKey() error {
 		file, err = key.PEM()
 	}
 	if err == nil {
-		err = writeConsoleFile(s.cfg.PublicKeyPath, file, 0o644)
+		err = inPlace(writeConsoleFile(s.cfg.PublicKeyPath, file, 0o644), s.logger)
 	}
 	if err != nil {
 		return fmt.Errorf("public_key_path %q: the key is not there, and cannot be put there again: %w", s.cfg.PublicKeyPath, err)
@@ -331,15 +331,16 @@ func (s *operatorStop) under(p console.ActionPayload) console.ActionPayload {
 type stopRefused struct {
 	status        int
 	code, message string
+	// why is what the log is told of it (consoleDoor.fault), where the reason
+	// is this host's and nothing else says it there.
+	why error
 }
-
-func (r *stopRefused) tell(w http.ResponseWriter) { consoleError(w, r.status, r.code, r.message) }
 
 // stopKeyUnreadable is why nothing is done that rests on who holds the
 // emergency stop, where somebody does and it cannot be told who.
 func stopKeyUnreadable(err error) *stopRefused {
 	return &stopRefused{http.StatusConflict, "stop_key_unreadable", fmt.Sprintf(
-		"the key of the emergency stop cannot be read, and nothing is released while it cannot: restore it (%v)", err)}
+		"the key of the emergency stop cannot be read, and nothing is released while it cannot: restore it (%v)", err), err}
 }
 
 // stopAction is a stop list that a person brought, as the record holds it:
@@ -379,10 +380,10 @@ func (s *operatorStop) bring(p console.Person, raw []byte, record func(done cons
 	case err != nil:
 		return list, false, stopKeyUnreadable(err)
 	case hex.EncodeToString(by.Key.Bytes) != p.PublicKeyHex:
-		return list, false, &stopRefused{http.StatusForbidden, "not_the_holder", "the emergency stop is taken from the person who holds it, and from nobody else"}
+		return list, false, &stopRefused{http.StatusForbidden, "not_the_holder", "the emergency stop is taken from the person who holds it, and from nobody else", nil}
 	}
 	if list, err = by.Parse(raw); err != nil {
-		return list, false, &stopRefused{http.StatusForbidden, "list_refused", "this list is not signed by the holder of the emergency stop, for this machine"}
+		return list, false, &stopRefused{http.StatusForbidden, "list_refused", "this list is not signed by the holder of the emergency stop, for this machine", nil}
 	}
 
 	s.leaving.Lock()
@@ -399,11 +400,11 @@ func (s *operatorStop) bring(p console.Person, raw []byte, record func(done cons
 		return list, true, nil
 	case list.Is(now.signed), another != nil && list.Is(another.Signed):
 	case list.Serial <= over:
-		return list, false, &stopRefused{http.StatusConflict, "list_old", fmt.Sprintf("this list's number %d is not newer than the one in force (%d)", list.Serial, over)}
+		return list, false, &stopRefused{http.StatusConflict, "list_old", fmt.Sprintf("this list's number %d is not newer than the one in force (%d)", list.Serial, over), nil}
 	case err == nil, newest.Signed != nil, another != nil, newest.Serial == 0 && errors.Is(err, fs.ErrNotExist):
 	default:
 		return list, false, &stopRefused{http.StatusConflict, "list_unreadable", fmt.Sprintf(
-			"the stop list in force cannot be read, and nothing is released while it cannot: restore it in its place, or put the next one there, signed with acpctl stop issue under --kid %s and with a number above %d (%v)", by.KeyID, newest.Serial, err)}
+			"the stop list in force cannot be read, and nothing is released while it cannot: restore it in its place, or put the next one there, signed with acpctl stop issue under --kid %s and with a number above %d (%v)", by.KeyID, newest.Serial, err), err}
 	}
 
 	// The record of a list names the one whose place it takes. Where another
@@ -418,7 +419,7 @@ func (s *operatorStop) bring(p console.Person, raw []byte, record func(done cons
 		done.Action = console.ActionStopReady
 	}
 	if err := record(done); err != nil {
-		return list, false, &stopRefused{http.StatusServiceUnavailable, "audit_unavailable", "the record could not be written, so nothing was changed"}
+		return list, false, &stopRefused{http.StatusServiceUnavailable, "audit_unavailable", "the record could not be written, so nothing was changed", err}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -476,7 +477,7 @@ func (s *operatorStop) putBack() error {
 	if l, _, err := s.newest.InForce(in, by); err == nil && l.Serial > s.newest.Serial {
 		return nil
 	}
-	if err := writeConsoleFile(s.cfg.ListPath, s.newest.Signed, 0o644); err != nil {
+	if err := inPlace(writeConsoleFile(s.cfg.ListPath, s.newest.Signed, 0o644), s.logger); err != nil {
 		return err
 	}
 	if file := revocation.FileDigest(in); file != s.newest.Replaces {

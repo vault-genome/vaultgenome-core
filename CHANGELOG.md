@@ -2317,6 +2317,20 @@ given release can still open.
   empty. A custodian whose own copy of a bundle did not read held the restore to
   the seal record alone, and said nothing of it. Each says now that it could not
   read it, and the reason stands in the daemon's log or in the command's answer.
+- **What a server could not do for a person at its console is in its log, with
+  the reason.** The page told them to ask their IT department, and the log had
+  nothing for IT to go by: where the disk did not take the list of people or a
+  new pass, where a used pass could not be removed, where the audit log took no
+  record, and where the journal could not be read. So it was between custodians:
+  one whose TEE made no report for another's question had nothing of it in its
+  log, while the others came to hold it lost, and one that could not make the
+  key it was asked for told the other that the question was not taken. And a
+  sealed model that did not fit on the new server's disk was told as a file that
+  had not arrived whole. A list that was in its place, and that the disk did
+  not say to keep, was told as one not written: it counts now, and the log says
+  that a power cut may undo it. Where the disk did not take the list, a pass
+  was used up though nobody had come in by it: it stays good now. In 0.15.0, the
+  first release with a console.
 - **What our own rules of the code scanner find stops a change**
   (`.github/workflows/semgrep.yml`, `scripts/semgrep`). Semgrep's step let
   every change through, whatever it had found, and its version was of

@@ -156,7 +156,7 @@ func (h *custodianHost) seat() error {
 		Ask: failover.StatementAsk{Policy: h.pol, Asker: asker, Key: kc.SigningKey, Sign: kc.Sign, Anchors: rs.anchors, Via: rs.transport,
 			Clock: h.clock, Set: h.inForceSet},
 		Fleet: h.fleetCopy, Events: h.readLog, Stop: failover.StopList(h.stops), Boards: failover.HTTPCarrier{Client: client},
-		Place: h.place, Every: rs.every, Logger: h.logger,
+		Place: h.place, Every: rs.every, Logger: h.logger, Unserved: h.unserved,
 	})
 	if err != nil {
 		return err

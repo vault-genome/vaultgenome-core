@@ -382,7 +382,8 @@ func TestOffer_NoMoreKeysThanADealerDealsBy(t *testing.T) {
 	require.Len(t, live, MaxOffersOf)
 	past := kid(statement.MaxGenerations)
 	_, err = k.Offer(2, past, h.suite)
-	require.ErrorContains(t, err, fmt.Sprintf("kept: %d keys are held offered dealer 2 here", MaxOffersOf))
+	require.ErrorIs(t, err, ErrMostOffered)
+	require.ErrorContains(t, err, fmt.Sprintf("%d keys are held offered dealer 2 here", MaxOffersOf))
 	require.ErrorContains(t, err, "none is made for "+past)
 	// A key it holds it still gives, of a generation and of the opening.
 	again, err := k.Offer(2, kid(statement.MaxGenerations-1), h.suite)

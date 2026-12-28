@@ -83,6 +83,10 @@ type Replacing struct {
 	Journal func(act func(events []audit_event.AuditEvent, emit func(audit_event.Kind, []byte) error) error) error
 	Clock   shared_time.Clock
 	Rand    io.Reader
+	// Unserved is told what this machine could not give another, for a reason
+	// of its own (ServeOffer, ServeLineage, Shows): its log is where that
+	// belongs.
+	Unserved func(what string, err error)
 }
 
 // ErrNoMember says that a re-dealing is none this machine takes part in.
@@ -399,6 +403,8 @@ func NewReplacements(c Replacing) (*Replacements, error) {
 		return nil, errors.New("failover: a member of a re-dealing needs where it keeps re-dealings, its signing key, its TEE, its audit log and its clock")
 	case c.Stop == nil:
 		return nil, errors.New("failover: a member of a re-dealing needs the operator's stop list, which it asks before every step")
+	case c.Unserved == nil:
+		return nil, errors.New("failover: a member of a re-dealing needs somebody to tell what it could not give another")
 	case c.Holds == nil || c.Share == nil || c.Sealed == nil || c.Lineage == nil || c.Chain == nil:
 		return nil, errors.New("failover: a member of a re-dealing needs its keeper: the sharings it holds a share of, its share of one, the sharing the sentinel dealt of a genome key, the chain a genome key is of, and the sets of its lineage")
 	}
@@ -1091,32 +1097,41 @@ func (rs *Replacements) turn(r statement.Redealing, brought []heard, keyIDs []st
 // by the question of a custodian that deals in it, and by nothing else. No
 // offer is made while the operator's stop stands (Stopped).
 func (rs *Replacements) Asked(question []byte) ([]byte, error) {
+	offer, _, err := rs.asked(question)
+	return offer, err
+}
+
+// asked is Asked, and says besides whether what kept the offer from being made
+// is a fault of this machine's own. What is wrong with a question is none, and
+// nobody is told of a fault for a question that is not held to its asker yet:
+// anybody may send one.
+func (rs *Replacements) asked(question []byte) (offer []byte, fault bool, err error) {
 	peek, err := statement.PeekQuestion(question)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if peek.Redealing == nil {
-		return nil, errors.New("failover: the question names no re-dealing")
+		return nil, false, errors.New("failover: the question names no re-dealing")
 	}
 	_, seated, err := rs.c.seat(*peek.Redealing)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	// A question that reads is of a custodian that deals in the re-dealing
 	// it names (statement.Question): the place is one of the new set.
 	check, _, known := seated(peek.Place)
 	if !known {
-		return nil, fmt.Errorf("failover: no verifier for the TEE of the custodian in place %d, which asks", peek.Place)
+		return nil, false, fmt.Errorf("failover: no verifier for the TEE of the custodian in place %d, which asks", peek.Place)
 	}
 	q, err := statement.ParseQuestion(question, statement.QuestionCheck{PolicySerial: check.PolicySerial, PolicySHA256: check.PolicySHA256,
 		To: string(rs.c.SigningKeyID), From: check.From, Place: peek.Place, Key: check.Key})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
 	if err := rs.Stopped(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	// The question is its asker's: only now is anything kept of the
 	// re-dealing it names, or of who asked.
@@ -1133,10 +1148,18 @@ func (rs *Replacements) Asked(question []byte) ([]byte, error) {
 			}
 		}
 	}
-	if err != nil {
-		return nil, err
+	if err == nil {
+		offer, err = m.Offer(q)
 	}
-	return m.Offer(q)
+	return offer, err != nil && !byTheRules(err), err
+}
+
+// byTheRules says whether err is an answer that the rules of a re-dealing have
+// this machine give to a question that is its asker's: what else keeps its offer
+// from being made is a fault of its own.
+func byTheRules(err error) bool {
+	return slices.ContainsFunc([]error{ErrNotShown, ErrNoMember, replace.ErrElsewhere, replace.ErrOtherSide, kept.ErrSpent, kept.ErrMostOffered},
+		func(rule error) bool { return errors.Is(err, rule) })
 }
 
 // Learn has the machine that comes into a set ask how that set came to be,
@@ -1254,6 +1277,10 @@ func (rs *Replacements) Waiting(r statement.Redealing, keyIDs []string) (replace
 	return m.Waiting(keyIDs)
 }
 
+// ofItsSet is what a machine could not give when its lineage does not read
+// (Replacing.Unserved).
+const ofItsSet = "how its set came to be"
+
 // Shows is the last re-dealing of the lineage this machine gives (Lineage):
 // the last it can show whoever asks (showable). None when it can show none.
 // A custodian's word names its set by this, where it is a re-dealing that
@@ -1262,6 +1289,7 @@ func (rs *Replacements) Waiting(r statement.Redealing, keyIDs []string) (replace
 func (rs *Replacements) Shows() string {
 	steps, err := rs.c.steps(rs.lineageNow())
 	if err != nil {
+		rs.c.Unserved(ofItsSet, err)
 		return ""
 	}
 	if shown := rs.showable(steps); len(shown) > 0 {

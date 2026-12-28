@@ -141,6 +141,50 @@ func TestChainCopy_GivesWhatAuthenticatesItself(t *testing.T) {
 	}
 }
 
+// What a machine cannot give of its copies, for a reason of its own, it tells
+// whoever keeps its log, with where that is.
+func TestChainCopy_TellsWhatItCannotGive(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "chains")
+	copies, err := OpenChainCopy(dir)
+	must(t, err)
+	const sid = "sentinel-00000000000000b4"
+	must(t, os.Mkdir(filepath.Join(dir, sid), 0o700))
+	asks := func() (int, string) {
+		w := httptest.NewRecorder()
+		copies.ServeChains(w, httptest.NewRequest(http.MethodGet, ChainsPath, nil))
+		return w.Code, w.Body.String()
+	}
+	if code, said := asks(); code != http.StatusOK || !strings.Contains(said, sid) {
+		t.Fatalf("the chains given: %d %s", code, said)
+	}
+	must(t, os.Rename(dir, dir+".aside"))
+	if code, said := asks(); code != http.StatusInternalServerError {
+		t.Fatalf("a copy that is gone, and nobody to tell: %d %s", code, said)
+	}
+	var told []string
+	copies.Unserved = func(what string, err error) { told = append(told, what+": "+err.Error()) }
+	if code, said := asks(); code != http.StatusInternalServerError {
+		t.Fatalf("a copy that is gone: %d %s", code, said)
+	}
+	if len(told) != 1 || !strings.HasPrefix(told[0], "which chains it keeps a copy of: ") || !strings.Contains(told[0], dir) {
+		t.Fatalf("told of a copy that is gone: %q", told)
+	}
+	must(t, os.Rename(dir+".aside", dir))
+	if code, said := asks(); code != http.StatusOK || len(told) != 1 {
+		t.Fatalf("a copy that is there again: %d %s, told %q", code, said, told)
+	}
+
+	notRoot(t)
+	must(t, os.Chmod(filepath.Join(dir, sid), 0))
+	defer func() { _ = os.Chmod(filepath.Join(dir, sid), 0o700) }()
+	if code, said := asks(); code != http.StatusInternalServerError {
+		t.Fatalf("a chain that does not read: %d %s", code, said)
+	}
+	if len(told) != 2 || !strings.HasPrefix(told[1], "which chains it keeps a copy of: ") || !strings.Contains(told[1], filepath.Join(dir, sid)) {
+		t.Fatalf("told of a chain that does not read: %q", told)
+	}
+}
+
 // A machine takes into its own copy what another gives of a chain only as
 // it holds: a policy the operator signed, of a serial before the policy in
 // force, that names that chain's sentinel as the primary's; a seal record

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -27,6 +28,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/safejson"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/trouble"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/intake"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/jobstore"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/orchestration"
@@ -72,6 +74,9 @@ type HTTPAPIServer struct {
 	listener net.Listener
 	server   *http.Server
 	metrics  *httpMetrics
+	// faults is what the log was told of what this host cannot read and a job
+	// names, by the code of the refusal.
+	faults trouble.Kinds
 }
 
 // httpMetrics is the set of counters the REST API drives. Registered
@@ -422,6 +427,10 @@ func (s *HTTPAPIServer) admit(req submitRequest, opt admitOptions) (admitResult,
 
 	info, err := s.genomes.inspect(req.Genome)
 	if err != nil {
+		var file *fs.PathError
+		if errors.As(err, &file) && s.faults.New(shared_errors.CodeOf(err), err.Error(), s.clock.Now()) { // whoever looks after this host puts it right
+			s.log.Error("sagvd gate job refused: this host cannot read what it names", "err", err.Error())
+		}
 		return admitResult{}, &apiError{statusForBuildError(err), shared_errors.CategoryOf(err).String(),
 			shared_errors.CodeOf(err), err.Error()}
 	}

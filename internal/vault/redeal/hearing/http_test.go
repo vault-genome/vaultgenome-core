@@ -134,12 +134,31 @@ func TestHTTP_AnAnswerThatCouldNotBeMadeIsNoRefusal(t *testing.T) {
 	s := newSet(t, 3, 2)
 	cfg := s.config(1)
 	cfg.Chip = noQuote{Producer: s.machines[1].chip}
+	var logged bytes.Buffer
+	cfg.Log = slog.New(slog.NewTextHandler(&logged, nil))
 	h, err := New(cfg)
 	require.NoError(t, err)
-	w := httptest.NewRecorder()
-	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, QuestionPath, bytes.NewReader(s.asks(2, 1, statement.AboutHere, 0, nil))))
+	asks := func(about string, subject uint32) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, QuestionPath, bytes.NewReader(s.asks(2, 1, about, subject, nil))))
+		return w
+	}
+	require.Equal(t, http.StatusConflict, asks(statement.AboutLost, 3).Code)
+	require.Empty(t, logged.String(), "a question that is refused is no fault of this custodian's")
+	w := asks(statement.AboutHere, 0)
 	require.Equal(t, http.StatusInternalServerError, w.Code)
 	require.Contains(t, w.Body.String(), "the chip is busy")
+
+	// The others count it as one that does not answer. Its own log says why it
+	// does not, at a pace that a log can bear.
+	const line = "level=ERROR msg=\"this custodian could not make its answer to another;"
+	require.Equal(t, 1, strings.Count(logged.String(), line), logged.String())
+	require.Contains(t, logged.String(), "the chip is busy")
+	for range 4 {
+		s.clock.Step(time.Second)
+		require.Equal(t, http.StatusInternalServerError, asks(statement.AboutHere, 0).Code)
+	}
+	require.Equal(t, 3, strings.Count(logged.String(), line), logged.String())
 }
 
 func TestHTTP_AnAnswerIsReadNoFurtherThanAStatement(t *testing.T) {

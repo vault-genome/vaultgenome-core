@@ -597,7 +597,8 @@ func TestFailoverRun_WhenAnAlarmItDeclinedIsDecidedAnew(t *testing.T) {
 		Ask: failover.StatementAsk{Policy: pol, Asker: sentinel.Asker{Custodian: string(mat.AuthoritySigningKeyID), Index: 2}, Key: kc.SigningKey, Sign: kc.Sign,
 			Anchors: host.ring.anchors, Via: host.ring.transport, Clock: clock, Set: host.inForceSet},
 		Fleet: host.fleetCopy, Stop: failover.StopList(host.stops), Boards: failover.HTTPCarrier{Client: http.DefaultClient}, Every: host.ring.every, Logger: slog.New(slog.DiscardHandler),
-		Events: func() ([]audit_event.AuditEvent, error) { looked.Add(1); return host.readLog() },
+		Unserved: host.unserved,
+		Events:   func() ([]audit_event.AuditEvent, error) { looked.Add(1); return host.readLog() },
 	})
 	require.NoError(t, err)
 	host.ring.mu.Lock()

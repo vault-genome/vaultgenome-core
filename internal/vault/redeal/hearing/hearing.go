@@ -83,6 +83,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/trouble"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 )
 
@@ -371,6 +372,9 @@ type Hearing struct {
 	me    Member
 	maker statement.Maker
 	log   *slog.Logger
+	// faults is what the log was told of the answers that this custodian could
+	// not make (ServeHTTP).
+	faults trouble.Kinds
 
 	// peers are the other custodians of the set by place, order their
 	// places in order, and byID the same custodians by signing key ID.

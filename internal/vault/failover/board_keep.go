@@ -43,6 +43,9 @@ type BoardConfig struct {
 	// Stop reads the operator's stop list as it stands now
 	// (KeeperConfig.Stop).
 	Stop StopList
+	// Unserved is told why this custodian could not give another its board
+	// (ServeBoard): its log is where that belongs.
+	Unserved func(what string, err error)
 	// Boards carries this custodian's questions for the boards of the
 	// other custodians of the set in force, by which it ranks the fleet
 	// beside its own (Order). With none it asks nobody, and ranks by its
@@ -136,6 +139,8 @@ func NewBoard(cfg BoardConfig) (*Board, error) {
 		return nil, errors.New("failover: a board is kept by one that asks the fleet's servers: its key to sign under, a way to the servers, what verifies their reports, and a clock")
 	case cfg.Fleet == nil || cfg.Events == nil || cfg.Stop == nil:
 		return nil, errors.New("failover: a board is counted by what its custodian holds itself: its copies of the fleet's outboxes (Fleet), its log (Events) and the operator's stop list (Stop)")
+	case cfg.Unserved == nil:
+		return nil, errors.New("failover: a board needs somebody to tell why it was not given to another custodian")
 	case cfg.Every < 0:
 		return nil, errors.New("failover: the time between two questions to a fleet server is not negative")
 	}
