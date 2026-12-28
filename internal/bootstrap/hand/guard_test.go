@@ -95,6 +95,16 @@ func (r *rig) parentOf(pid int) int {
 	return parent
 }
 
+// named waits until the guards have named n processes to the hand: one says
+// that it started before its guard says so, and what no guard has named the
+// hand does not know of.
+func (r *rig) named(n int) {
+	r.t.Helper()
+	r.until("the guards named what they started", func() bool {
+		return strings.Count(r.log.String(), "a process of the model starts") >= n
+	})
+}
+
 // both waits until the training, whose child it returns too, and the
 // answering run.
 func (r *rig) both() (train, child, answer int) {
@@ -103,6 +113,7 @@ func (r *rig) both() (train, child, answer int) {
 		said := r.out.String()
 		return strings.Contains(said, "train: child started\n") && strings.Contains(said, "answer: started\n") && len(r.starts(Train)) == 1
 	})
+	r.named(2)
 	return r.starts(Train)[0], r.child(Train), r.starts(Answer)[0]
 }
 
@@ -148,7 +159,11 @@ func TestGuard_ADaemonThatStandsStillLosesItsModel(t *testing.T) {
 		t.Errorf("the model was killed %s after the daemon stood still; its guards wait for %s", took, 2*time.Second)
 	}
 	r.until("the model runs again", func() bool { return len(r.starts(Train)) == 2 && len(r.starts(Answer)) == 2 })
-	if n := strings.Count(r.log.String(), `how="killed by its guard: the hand had not looked for 2s"`); n != 2 {
+	became := func() int {
+		return strings.Count(r.log.String(), `how="killed by its guard: the hand had not looked for 2s"`)
+	}
+	r.until("the log says what became of the model", func() bool { return became() >= 2 })
+	if n := became(); n != 2 {
 		t.Errorf("what became of the model is in the log %d times:\n%s", n, r.log.String())
 	}
 }
@@ -293,6 +308,7 @@ func TestGuard_AGuardThatDoesNothingIsKilledWithItsProcess(t *testing.T) {
 	r.until("the training's child said it started", func() bool {
 		return strings.Contains(r.out.String(), "train: child started\n") && len(r.starts(Train)) == 1
 	})
+	r.named(1)
 	train, child := r.starts(Train)[0], r.child(Train)
 	if err := syscall.Kill(r.parentOf(train), syscall.SIGSTOP); err != nil {
 		t.Fatal(err)
@@ -339,6 +355,7 @@ func TestGuard_AGuardThatReadsNothingHoldsUpNobody(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.until("the answering said it started", func() bool { return strings.Contains(r.out.String(), "answer: started\n") })
+	r.named(1)
 	if err := p.guard.Process.Signal(syscall.SIGSTOP); err != nil {
 		t.Fatal(err)
 	}

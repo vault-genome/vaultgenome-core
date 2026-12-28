@@ -280,6 +280,34 @@ func TestMoveOrder(t *testing.T) {
 	}
 }
 
+// An order is good for fifteen minutes at the most, and from five minutes
+// before its time on: the clocks of two machines differ. What it orders may
+// take six hours, and the key goes last: its source is let in for seven.
+func TestMoveOrder_ItsTimes(t *testing.T) {
+	key, err := crypto.GenerateSigningKey(crypto.SuiteEd25519, nil)
+	require.NoError(t, err)
+	defer key.Zeroize()
+	now := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
+	cert := []byte("this listener")
+	order := MoveOrder{
+		OrderID: "o1", IssuedAt: now, ExpiresAt: now.Add(15*time.Minute + 1), FromCertSHA256: CertSHA256(cert), Bundle: "gen-0.genome", SigningKeyID: StopKeyID,
+		To: MoveTarget{Address: "a:1", ServerCertPEM: "x", Pin: Pin{Provider: "aws-sev-snp"}, JoinCode: "c"},
+	}
+	_, err = SignMoveOrder(order, key)
+	require.ErrorContains(t, err, "good for too long")
+	order.ExpiresAt = now.Add(15 * time.Minute)
+	signed, err := SignMoveOrder(order, key)
+	require.NoError(t, err)
+	raw, err := json.Marshal(signed)
+	require.NoError(t, err)
+	for at, good := range map[time.Duration]bool{-5*time.Minute - 1: false, -5 * time.Minute: true, 15 * time.Minute: true, 15*time.Minute + 1: false} {
+		_, err = ParseMoveOrder(raw, key.Public(), StopKeyID, cert, now.Add(at))
+		require.Equal(t, good, err == nil, "at %s: %v", at, err)
+	}
+	require.Equal(t, 6*time.Hour, MoveMaxTime)
+	require.Equal(t, 7, MovePeerHours)
+}
+
 // The floor of the TCB an order names for the target's chip is under the
 // order's signature whole (finding N3): an AMD TCB whose microcode is 0x80
 // or more is past 2^63, and the order with its boot loader's version

@@ -501,13 +501,14 @@ func TestACheckThatOtherPagesAskForMeanwhile(t *testing.T) {
 		s.verifier = finds{err: tee.ErrUnreachable, after: 80 * time.Second}
 		began := time.Now()
 		for at, asks := range []string{"?join", "", "?join"} { // the second is pressed for, and over 80 s after that
-			time.Sleep(time.Until(began.Add(time.Duration(at) * 40 * time.Second)))
+			time.Sleep(time.Until(began.Add(time.Duration(at) * 45 * time.Second)))
+			require.Equal(t, at > 0, p.shown("").Checking, "the first is over by the time of the third, and the second is not")
 			var o Overview
 			code, body := p.do(http.MethodPost, "/api/check"+asks, "", &o)
 			require.Equal(t, http.StatusOK, code, body)
 			require.True(t, o.Checking)
 		}
-		time.Sleep(time.Until(began.Add(119 * time.Second)))
+		time.Sleep(time.Until(began.Add(124 * time.Second)))
 		require.True(t, p.shown("").Checking)
 		time.Sleep(3 * time.Second)
 		require.False(t, p.shown("").Checking)
@@ -910,6 +911,14 @@ func TestTheProgramEndsInTheMiddleOfAStop(t *testing.T) {
 	require.Nil(t, p.act("en", s.id, actStop))
 }
 
+// Where it ends in the middle of both it says both: where to look for the
+// model, and that the server may not be stopped.
+func TestTheProgramEndsInTheMiddleOfAMoveAndAStop(t *testing.T) {
+	p, s, _ := scripted(t, t.TempDir(), false)
+	s.with(func() { s.away, s.order = &modelMove{}, &stopOrder{Stop: true} })
+	require.EqualError(t, p.app.finish(t.Context()), errMoveCut.Error()+"\n"+errStopCut.Error())
+}
+
 // The program begins, and the server gives no answer, or none that proves it.
 // The page has the stop at once all the same, and nothing on it speaks of a
 // server that was not asked in this run as if it had been.
@@ -955,7 +964,7 @@ func TestAStopFromTheStart(t *testing.T) {
 					}
 					began := time.Now()
 					o := looks()
-					require.LessOrEqual(t, time.Since(began), oneLook)
+					require.LessOrEqual(t, time.Since(began), time.Second)
 					if o.Verdict == "unknown" {
 						require.Equal(t, "The server is being checked", o.Headline)
 						require.True(t, o.CanStop)

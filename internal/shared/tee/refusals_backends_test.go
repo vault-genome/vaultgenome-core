@@ -21,6 +21,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -800,14 +801,22 @@ func TestAMDChainAndReportSignatureRefusals(t *testing.T) {
 
 	_, err := parseCert([]byte("-----BEGIN JUNK"))
 	require.ErrorContains(t, err, "no PEM block")
-	_, err = parseCert([]byte{1, 2, 3})
-	require.Error(t, err)
+	_, err = parseCert([]byte("-----BEGIN"))
+	require.ErrorContains(t, err, "no PEM block")
+	for _, short := range []string{"", "\x01\x02\x03", "-----BEGI"} {
+		_, err = parseCert(slices.Clip([]byte(short)))
+		require.Error(t, err, short)
+	}
 	_, err = parseAMDChains(certPEM(ark))
 	require.ErrorContains(t, err, `the root "ARK" is there with no intermediate`)
 	_, err = parseAMDChains(certPEM(ark, ark))
 	require.ErrorContains(t, err, `the root "ARK" is there with no intermediate`, "a certificate that is there twice counts once")
 	_, err = parseAMDChains(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("junk")}))
 	require.ErrorContains(t, err, "parse chain cert")
+	chains, err := parseAMDChains(append(pem.EncodeToMemory(&pem.Block{Type: "X509 CRL", Bytes: []byte("a list")}), certPEM(ask, ark)...))
+	require.NoError(t, err, "what is no certificate is passed over")
+	require.Len(t, chains, 1)
+	require.Equal(t, [][]byte{ask, ark}, [][]byte{chains[0].ask.Raw, chains[0].ark.Raw})
 
 	require.ErrorContains(t, realVerifyAMDChain([]byte{1}, certPEM(ask, ark)), "parse VCEK")
 	require.ErrorContains(t, realVerifyAMDChain(vcek, certPEM(ark)), `the root "ARK" is there with no intermediate`)
@@ -913,11 +922,11 @@ func TestAMDKDSRetriesWhenThrottled(t *testing.T) {
 	t.Cleanup(always.Close)
 	_, err = httpGet(always.URL)
 	require.ErrorContains(t, err, "HTTP 503")
-	require.Equal(t, kdsAttempts, hits, "a throttled server is asked a bounded number of times")
+	require.Equal(t, 4, hits, "a throttled server is asked a bounded number of times")
 
 	require.Equal(t, 2*time.Second, kdsBackoff(1, ""))
 	require.Equal(t, 16*time.Second, kdsBackoff(4, ""))
-	require.Equal(t, kdsMaxWait, kdsBackoff(1, "3600"))
+	require.Equal(t, 20*time.Second, kdsBackoff(1, "3600"))
 	require.Equal(t, 5*time.Second, kdsBackoff(1, " 5 "))
 	require.Equal(t, 2*time.Second, kdsBackoff(1, "-1"))
 }
@@ -1218,6 +1227,7 @@ func TestIntelPCSClientReadsTheIssuerChainHeader(t *testing.T) {
 	for _, url := range []string{"http://127.0.0.1:1/unreachable", srv.URL + "/limited", srv.URL + "/failing", srv.URL + "/cut"} {
 		_, err = realPCSGet(url)
 		require.ErrorIs(t, err, ErrUnreachable, url)
+		require.True(t, strings.HasPrefix(err.Error(), ErrUnreachable.Error()+": "), err)
 	}
 	raw := tdxEvidence(t, "q1.quote.bin")
 	quote, err := parseTDXQuote(raw)

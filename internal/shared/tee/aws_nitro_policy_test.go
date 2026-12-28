@@ -107,6 +107,9 @@ func TestAWSNitro_Verifier_DetailNamesWhatItRead(t *testing.T) {
 	require.Equal(t, []int{2, 8}, detail.Nitro.Pinned, "the pins in order")
 	sum := sha256.Sum256(userData)
 	require.Equal(t, hex.EncodeToString(sum[:]), detail.Nitro.UserDataSHA256)
+	_, detail, err = VerifyDetailed(v, chain.sign(t, nitroTestDoc{Timestamp: now, Nonce: nonce, PCRs: pcrs}), nonce)
+	require.NoError(t, err)
+	require.Empty(t, detail.Nitro.UserDataSHA256, "a document with no user data has no digest of it")
 
 	// A refusal carries no detail.
 	_, detail, err = VerifyDetailed(v, ev, bytes.Repeat([]byte{0x45}, NonceMinBytes))

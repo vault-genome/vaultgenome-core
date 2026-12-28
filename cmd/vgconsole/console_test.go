@@ -38,6 +38,13 @@ func noJargon(t *testing.T, where, text string) {
 	require.Falsef(t, jargon.MatchString(text), "%s: %q", where, text)
 }
 
+// saysFirst holds an error to be told as what it is, and why after that.
+func saysFirst(t *testing.T, err, what error) {
+	t.Helper()
+	require.ErrorIs(t, err, what)
+	require.True(t, strings.HasPrefix(err.Error(), what.Error()+": "), err)
+}
+
 func event(kind audit_event.Kind, payload any) audit_event.AuditEvent {
 	raw, _ := json.Marshal(payload)
 	return audit_event.AuditEvent{Kind: kind, Payload: raw, OccurredAt: time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)}
@@ -301,6 +308,7 @@ func TestOverviewVerdicts(t *testing.T) {
 			require.Contains(t, lineTitled(o, "The emergency stop is ready").Text, "The button belongs to: Boris.")
 			for _, p := range o.People {
 				require.Equal(t, p.Name == "Boris", p.HoldsStop, p.Name)
+				require.Equal(t, p.Name == "Anna", p.You, p.Name)
 			}
 		}},
 		"its stop is somebody's who is not on its list": {tee.ProviderAWSSEVSNP, func(a *App, k *known) {
@@ -327,6 +335,13 @@ func TestOverviewVerdicts(t *testing.T) {
 			k.last = mine(a, console.StopState{Serial: 1})
 			k.last.n = 1
 		}, func(t *testing.T, o Overview) {
+			require.Nil(t, lineTitled(o, "has not been checked"), "that would be known from the journal alone")
+			require.Equal(t, toneInfo, lineTitled(o, "is not known yet").Tone)
+		}},
+		"its journal could not be read": {tee.ProviderGCPSEVSNPVTPM, func(a *App, k *known) {
+			k.last, k.journalErr = mine(a, console.StopState{Serial: 1}), silent
+		}, func(t *testing.T, o Overview) {
+			require.NotNil(t, lineTitled(o, "The journal could not be read just now"))
 			require.Nil(t, lineTitled(o, "has not been checked"), "that would be known from the journal alone")
 			require.Equal(t, toneInfo, lineTitled(o, "is not known yet").Tone)
 		}},
@@ -371,7 +386,7 @@ func TestLines(t *testing.T) {
 		{nil, false, false, true, 0, toneInfo, "Whether bringing the model back was checked is not known yet", "has not been read yet"},
 		{nil, false, true, true, 0, toneWarn, never, "Press “Test bringing the model back”."},
 		{nil, false, true, false, 0, toneWarn, never, "Whoever may run checks begins it."},
-		{nil, false, true, true, 5, toneWarn, lately, "The journal's newest records (2000) have no such check. Press"},
+		{nil, false, true, true, 1, toneWarn, lately, "The journal's newest records (2000) have no such check. Press"},
 		{&RestoreLine{OK: true, Level: "EXACT", Matched: 6, Seconds: 8.24}, false, true, true, 0, toneOK, exact, "6 of 6 control answers matched, in 8.2 s."},
 		{&RestoreLine{OK: true, Level: "EXACT", Matched: 6}, true, true, true, 5, toneOK, exact, "6 of 6 control answers matched."},
 		{&RestoreLine{OK: true, Level: "EQUIVALENT", Matched: 6}, false, true, true, 0, toneOK, "The model comes back within tolerance", "6 control answers within tolerance."},
@@ -415,13 +430,16 @@ func TestLines(t *testing.T) {
 		{nil, true, 0, toneInfo, "The journal is being read", "Checked so far: 7."},
 		{&shorterJournal{had: 9, has: 8}, true, 0, toneBad, damaged, "it had 9 and has 8"},
 		{&console.BrokenJournalError{Index: 4}, true, 0, toneBad, damaged, "Record number 5"},
-		{errNotNoted, false, 0, toneWarn, "The journal was checked, and that was not saved", ""},
-		{errNotNamed, false, 0, toneWarn, "The journal and the chip's answer do not agree", ""},
+		{fmt.Errorf("%w: a reason", errNotNoted), false, 0, toneWarn, "The journal was checked, and that was not saved", ""},
+		{fmt.Errorf("%w: a reason", errNotNamed), false, 0, toneWarn, "The journal and the chip's answer do not agree", ""},
 		{errors.New("EOF"), false, 0, toneWarn, "The journal could not be read just now", ""},
 	} {
 		is(func(lang string) CheckLine { return journalLine(lang, c.err, c.reading, c.first, 7) }, c.tone, c.title, c.text)
 	}
-	require.NotContains(t, journalLine("en", nil, false, 0, 7).Text, "older records")
+	require.Contains(t, journalLine("ru", &shorterJournal{had: 9, has: 8}, false, 0, 7).Text, "было 9, стало 8")
+	for first, older := range []bool{false, true} {
+		require.Equal(t, older, strings.Contains(journalLine("en", nil, false, first, 7).Text, "older records"), first)
+	}
 }
 
 // ofJob is a record of a job, as the server makes it: some name the request,
@@ -487,6 +505,8 @@ func TestLastRestore(t *testing.T) {
 		"refused for another reason":     {append(slices.Clone(well), asked("b", 60), refused("b", 61, "trust.other"), decided("b", 61, false)), &RestoreLine{At: after(61), Seconds: 1}},
 		"another refused by the stop":    {journal{asked("b", 0), asked("a", 1), refused("b", 2, trust.ReasonOperatorStop), decided("a", 3, false)}, &RestoreLine{At: after(3), Seconds: 2}},
 		"no match":                       {journal{asked("a", 0), compared("a", 5, "FAIL", 0), decided("a", 8, false)}, &RestoreLine{At: after(8), Seconds: 8, Level: "FAIL"}},
+		"a match that was not released":  {journal{asked("a", 0), compared("a", 5, "EXACT", 6), decided("a", 8, false)}, &RestoreLine{At: after(8), Seconds: 8, Level: "EXACT", Matched: 6}},
+		"no match, and released":         {journal{asked("a", 0), compared("a", 5, "FAIL", 0), decided("a", 8, true)}, &RestoreLine{At: after(8), Seconds: 8, Level: "FAIL"}},
 		"ended for a danger":             {journal{asked("a", 0), ofJob(audit_event.KindIncidentTerminated, "a", after(4), `{}`)}, &RestoreLine{At: after(4)}},
 		"beside a peer that was stopped": {journal{asked("a", 0), stopped, ofJob(audit_event.KindIncidentTerminated, "a", after(4), `{}`)}, &RestoreLine{At: after(4)}},
 		"another level of its session":   {slices.Insert(slices.Clone(well), 1, ofJob(audit_event.KindSessionIssued, "a", after(1), `{"detail":{"level":"FAIL"}}`)), exact},
@@ -563,6 +583,22 @@ func TestARequestThatDoesNotRead(t *testing.T) {
 		}
 	}
 	require.Nil(t, p.act("en", s.id, actStop))
+}
+
+// What a page brings is read up to 64 KiB, and no page brings more.
+func TestAsked_HowMuchIsRead(t *testing.T) {
+	t.Parallel()
+	brings := func(long int) (o order, err error) {
+		const begins, ends = `{"stop": true`, `}`
+		body := begins + strings.Repeat(" ", long-len(begins)-len(ends)) + ends
+		err = asked(httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body)), &o)
+		return o, err
+	}
+	o, err := brings(65_536)
+	require.NoError(t, err)
+	require.True(t, *o.Stop)
+	_, err = brings(65_537)
+	saysFirst(t, err, errAsked)
 }
 
 // A person's key is made once and kept.
@@ -666,10 +702,14 @@ func TestPlainErrors(t *testing.T) {
 		require.NotEqual(t, en, ru)
 		noJargon(t, "en", en)
 		noJargon(t, "ru", ru)
+		beside := fmt.Errorf("%w: %w", err, errors.New("a reason"))
+		require.Equal(t, en, plainError("en", beside), name)
+		require.Equal(t, ru, plainError("ru", beside), name)
 	}
 	require.Empty(t, named, "errors that a person would be told in no words of their own")
 
 	require.Contains(t, plainError("en", &console.BrokenJournalError{Index: 4}), "number 5")
+	require.Contains(t, plainError("ru", &console.BrokenJournalError{Index: 4}), "номер 5 ")
 	require.Contains(t, plainError("en", &shorterJournal{had: 2, has: 1}), "Records are missing")
 	require.Contains(t, plainError("ru", console.ErrNotAPass), ".vgpass")
 	require.Contains(t, plainError("ru", errString("tls: failed to verify certificate")), "не тот сервер")
@@ -679,6 +719,7 @@ func TestPlainErrors(t *testing.T) {
 	// Of two servers it is said which one it is.
 	_, s := aServer(t, tee.ProviderAWSSEVSNP, func(*App, *known) {})
 	require.Equal(t, "Bank 1: "+plainError("en", errNotHolder), plainError("en", s.says(errNotHolder)))
+	require.ErrorIs(t, s.says(errNotHolder), errNotHolder)
 	// A server that could not record a move may have made it.
 	unrecorded := fmt.Errorf("%w: %w", errMoveUnrecorded, &apiError{Status: 503, ErrorBody: console.ErrorBody{Code: "audit_unavailable"}})
 	require.Equal(t, plainError("en", errMoveUnrecorded), plainError("en", unrecorded))

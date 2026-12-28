@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -376,7 +377,8 @@ func TestDaemon_AStopInTheMiddleOfAJob(t *testing.T) {
 			require.Equal(t, `sagvd_release_decisions_total{decision="trust_denied"} 1`, f.metric(`sagvd_release_decisions_total{decision="trust_denied"}`))
 			require.Equal(t, `sagvd_jobs_completed_total{outcome="fail"} 1`, f.metric(`sagvd_jobs_completed_total{outcome="fail"}`))
 			require.Empty(t, f.metric(`sagvd_release_decisions_total{decision="release"}`))
-			require.Contains(t, f.logs.String(), "stop_serial=8")
+			require.Eventually(t, func() bool { return strings.Contains(f.logs.String(), "stop_serial=8") }, 5*time.Second, 5*time.Millisecond,
+				"the log, to which a job's end is written last, does not name the stop")
 			require.Equal(t, tc.asked, asked.Load())
 			require.Zero(t, held.Load(), "no list is kept back once the job is over")
 		})

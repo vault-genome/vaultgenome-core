@@ -340,6 +340,8 @@ func TestCustodianHost_AStopInTheMiddleOfItsRounds(t *testing.T) {
 	// A list that does not read any more is one that may have stopped.
 	comes, does = 1, func() { assert.NoError(t, os.WriteFile(f.cfg.CrossCloud.OperatorStop.ListPath, []byte("{"), 0o644)) }
 	require.ErrorIs(t, h.rounds(t.Context(), tends, nil), failover.ErrStopUnread)
+	_, err := h.stands()
+	require.ErrorContains(t, err, failover.ErrStopUnread.Error()+": ", "and why comes after it")
 	require.Zero(t, says(stands))
 	require.Zero(t, one.lost.Load(), "custodian 1 was asked whether it holds another lost")
 	signs(false)
@@ -368,7 +370,8 @@ func TestCustodianHost_AStopInTheMiddleOfItsRounds(t *testing.T) {
 
 // A custodian that cannot say what it holds takes no round of a re-dealing: it
 // would deal less than it has. It asks nobody, and says why; and so it does
-// where the operator's list does not read once the round is under way.
+// where the operator's list does not read once the round is under way, or
+// after it was ended by the stop.
 func TestCustodianHost_NoRoundWhileItCannotSayWhatItHolds(t *testing.T) {
 	f, _, pol, _, _, asked := toReplace(t, "failover-custody-unread-store.json", true, 1)
 	h, tends := hostOf(t, f, pol, io.Discard)
@@ -391,4 +394,9 @@ func TestCustodianHost_NoRoundWhileItCannotSayWhatItHolds(t *testing.T) {
 	require.NoError(t, os.WriteFile(f.cfg.CrossCloud.OperatorStop.ListPath, list, 0o644))
 	_ = h.round(t.Context(), tends, r, nil) // custodian 1 keeps no chains to give
 	require.NotEmpty(t, asked)
+
+	writeStopList(t, f.cfg.CrossCloud.OperatorStop.ListPath, f.operator, revocation.List{Serial: 2, StopAll: true, Reason: "an intrusion is being looked into"})
+	require.NoError(t, h.round(t.Context(), tends, r, nil), "that the stop stands is no fault of the round")
+	h.stopsAll = func() (bool, string, error) { return false, "", errors.New("the disk is gone") }
+	require.EqualError(t, h.round(t.Context(), tends, r, nil), failover.ErrStopUnread.Error()+": the disk is gone")
 }

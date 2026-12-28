@@ -141,7 +141,10 @@ func TestAWSSEVSNP_FirstCaptureHoldsOnTheRealBytes(t *testing.T) {
 		require.ErrorContains(t, realVerifyAMDChain(vcek, chain), `VCEK not signed by the chain's intermediate "SEV-VLEK-Milan", which vouches for VLEKs; a VCEK chains through the ASK (SEV-<product>)`)
 		require.ErrorContains(t, realVerifyAMDChainVLEK(vcek, chain), `VLEK not signed by ASVK "SEV-VLEK-Milan"`)
 		require.ErrorContains(t, realVerifyAMDChain(vleks[0], vcekChain), `VCEK not signed by ASK "SEV-Milan"`)
+		// Under its own chain, too, a chip's key is not taken for a provider's.
+		require.EqualError(t, realVerifyAMDChainVLEK(vcek, vcekChain), `the chain's intermediate is "SEV-Milan" (a VCEK chain); a VLEK chains through the ASVK (SEV-VLEK-<product>)`)
 	}
+	require.EqualError(t, realVerifyAMDChain(vleks[0], chain), `the chain's intermediate is "SEV-VLEK-Milan" (a VLEK chain); a VCEK chains through the ASK (SEV-<product>)`)
 	_, _, err = FetchAMDCertChainSigned("", "milan", "asvk")
 	require.ErrorContains(t, err, "unknown AMD signer kind")
 }

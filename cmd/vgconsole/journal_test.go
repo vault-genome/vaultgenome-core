@@ -5,11 +5,17 @@ package main
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io/fs"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -228,6 +235,7 @@ func TestReadJournal_HoldsItToHowFarItWasVerified(t *testing.T) {
 		var shorter *shorterJournal
 		require.ErrorAs(t, reads(as), &shorter)
 		require.Equal(t, shorterJournal{had: had, has: has}, *shorter)
+		require.EqualError(t, shorter, fmt.Sprintf("the journal has %d records and had %d", has, had))
 		require.Equal(t, "The journal is damaged", line().Title)
 		require.Contains(t, line().Text, fmt.Sprintf("it had %d and has %d", had, has))
 	}
@@ -251,19 +259,23 @@ func TestReadJournal_HoldsItToHowFarItWasVerified(t *testing.T) {
 	shorterThan(5900, 5000, named())
 	require.Equal(t, []int{5000, 5500}, j.asked, "it goes on from where it was")
 	shows(4000)
+	longer, fewer := j, newJournal(t, genuine.keys)
+	fewer.adds(t, 5400, before)
+	putBackOnceMore := func() {
+		t.Helper()
+		j = fewer
+		shorterThan(5900, 5000, named())
+		shows(3400)
+		j = longer
+	}
+	putBackOnceMore()
 	j.base = 5950 // the segment that had the last record verified before is closed
 	startedAgain()
 	shorterThan(5900, 5000, named())
 	require.Equal(t, []int{5950}, j.asked)
 	shows(5950)
 	j.base = 0
-	fewer := newJournal(t, genuine.keys)
-	fewer.adds(t, 5400, before)
-	longer := j
-	j = fewer // it is put back once more
-	shorterThan(5900, 5000, named())
-	shows(3400)
-	j = longer
+	putBackOnceMore()
 	j.changes = func(p *console.JournalPage) { p.Events = nil }
 	shorterThan(5900, 5000, named()) // and while it cannot be read
 	j.changes = nil
@@ -396,7 +408,7 @@ func TestReadJournal_HoldsItToHowFarItWasVerified(t *testing.T) {
 	j.adds(t, 8001, after)
 	there := s.marks.dir
 	s.marks.dir = nowhere
-	require.ErrorIs(t, reads(named()), errNotNoted)
+	saysFirst(t, reads(named()), errNotNoted)
 	require.Equal(t, "The journal was checked, and that was not saved", line().Title)
 	require.Equal(t, 8001, s.mark.Events)
 	s.marks.dir = there
@@ -429,6 +441,17 @@ func TestRefreshJournal(t *testing.T) {
 			require.Len(t, s.events, 3)
 			require.Equal(t, x.journal.stands().TipHex, s.marked().TipHex)
 		},
+		"whoever asked goes when all of it has come": func(t *testing.T, p *page, s *server, _ *script, checks func()) {
+			checks()
+			ctx, goes := context.WithCancel(t.Context())
+			onItsWay(s, toJournal, func(r *http.Request, send func(*http.Request) (*http.Response, error)) (*http.Response, error) {
+				defer goes()
+				return send(r)
+			})
+			require.NoError(t, s.refreshJournal(ctx))
+			require.Error(t, ctx.Err())
+			require.NotNil(t, lineTitled(p.app.overview(s, "en"), "The journal is intact"))
+		},
 		"a new pass is opened while it is read": func(t *testing.T, p *page, s *server, x *script, checks func()) {
 			checks()
 			onItsWay(s, toJournal, func(r *http.Request, send func(*http.Request) (*http.Response, error)) (*http.Response, error) {
@@ -441,6 +464,21 @@ func TestRefreshJournal(t *testing.T) {
 			require.Empty(t, s.events)
 			require.Zero(t, s.mark)
 			require.Zero(t, s.read)
+		},
+		"its segment has one record so far": func(t *testing.T, _ *page, s *server, x *script, checks func()) {
+			x.journal.base = 2
+			checks()
+			require.NoError(t, s.refreshJournal(t.Context()))
+			require.Len(t, s.events, 1)
+			require.Equal(t, journalMark{Events: 3, TipHex: x.journal.stands().TipHex}, s.marked())
+			// What comes after it is linked to it, and that of another journal is not.
+			another := newJournal(t, x.journal.keys)
+			another.adds(t, 5, "person_removed")
+			another.base, x.journal = 2, another
+			checks()
+			var broken *console.BrokenJournalError
+			require.ErrorAs(t, s.refreshJournal(t.Context()), &broken)
+			require.Equal(t, 3, broken.Index)
 		},
 		"a segment was closed right after what was read": func(t *testing.T, _ *page, s *server, x *script, checks func()) {
 			checks()
@@ -646,6 +684,52 @@ func TestMarks_OnlyGoUp(t *testing.T) {
 	require.Error(t, marks{dir: t.TempDir(), since: filepath.Join("no", "such")}.raise(is(1)), "it was not written")
 }
 
+// A program looks for the mark while others raise it: the one it has found in
+// the directory is gone when it is read, and there is a higher one. It looks
+// again, and never tells of an earlier one than before.
+func TestMarks_LookedForWhileTheyAreRaised(t *testing.T) {
+	t.Parallel()
+	dir, hash := t.TempDir(), filepath.Join(t.TempDir(), "hash")
+	require.NoError(t, os.WriteFile(hash, []byte("ab"), 0o600))
+	put := func(n int, since string) error {
+		return os.Link(hash, filepath.Join(dir, fmt.Sprintf("%012d-%s", n, since)))
+	}
+	for n := range 100 { // beside so many of another pass it takes a while to find the newest of its own
+		require.NoError(t, put(1_000_000+n, "pass-2"))
+	}
+	top := 1
+	require.NoError(t, put(top, "pass-1"))
+	m := marks{dir: dir, since: "pass-1"}
+	for range 10 {
+		from := top
+		top += 99 // each that goes spoils one look at most, and it looks a hundred times more
+		raised := make(chan struct{})
+		go func() {
+			defer close(raised)
+			for n := from; n < from+99; n++ {
+				assert.NoError(t, put(n+1, "pass-1"))
+				assert.NoError(t, os.Remove(filepath.Join(dir, fmt.Sprintf("%012d-pass-1", n))))
+			}
+		}()
+		for last, over := from, false; !over; {
+			select {
+			case <-raised:
+				over = true
+			default:
+			}
+			is, err := m.newest()
+			require.NoError(t, err)
+			if is.Events > 0 { // a list of so many may pass by the one that comes and the one that goes
+				require.GreaterOrEqual(t, is.Events, last)
+				last = is.Events
+			}
+		}
+		is, err := m.newest()
+		require.NoError(t, err)
+		require.Equal(t, journalMark{Events: top, TipHex: "ab"}, is)
+	}
+}
+
 // A pass for a server that is known here is opened again, or another one for
 // it. What is known of the server stays, and so does how far its journal was
 // verified: only a pass that was not opened here before, and has not run out,
@@ -729,10 +813,79 @@ func TestTakeIn(t *testing.T) {
 
 	require.NoError(t, os.Rename(servers, servers+"-away"))
 	last, err := opens("D", true)
-	require.ErrorIs(t, err, errNotKept)
+	saysFirst(t, err, errNotKept)
 	require.Equal(t, "D", last.since)
 	require.Zero(t, last.mark)
 	marked("C", six)
+}
+
+// Of the passes for a server that is known here only a new one begins its
+// journal anew: not one that has run out, which the server uses up all the
+// same, nor one that somebody had used up already. A server of v0.15.0 does
+// not say whether somebody had. Whoever opens a pass sees what a check says that
+// was begun with it, whatever else is under way there.
+func TestJoin_WhichPassBeginsTheJournalAnew(t *testing.T) {
+	t.Parallel()
+	p := startedOver(t, t.TempDir())
+	_, x := p.has("Bank 1", false)
+	public, key, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	of := &x509.Certificate{SerialNumber: big.NewInt(1), DNSNames: []string{console.ServerName}, NotAfter: time.Now().Add(time.Hour)}
+	der, err := x509.CreateCertificate(rand.Reader, of, of, public, key)
+	require.NoError(t, err)
+	yes, no := true, false
+	var usedUp atomic.Pointer[bool]
+	var checks atomic.Int32
+	listener := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == toCheck {
+			checks.Add(1)
+		}
+		if r.URL.Path != "/v1/console/join" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(console.JoinResponse{Person: console.Person{Name: "Anna", Role: console.RoleOwner}, UsedUp: usedUp.Load()})
+	}))
+	listener.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, MinVersion: tls.VersionTLS13}
+	listener.StartTLS()
+	defer listener.Close()
+	pass := x.pass
+	pass.Address = listener.Listener.Addr().String()
+	pass.ServerCertPEM = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+
+	since := ""
+	var was *server
+	for i, c := range []struct {
+		what string
+		left time.Duration
+		used *bool
+		anew bool
+	}{
+		{"the first", time.Hour, &yes, true},
+		{"another", time.Hour, &yes, true},
+		{"one that has run out", -time.Second, &yes, false},
+		{"one that somebody had used up", time.Hour, &no, false},
+		{"one of a server of v0.15.0", time.Hour, nil, true},
+		{"one of a server of v0.15.0 that has run out", -time.Second, nil, false},
+	} {
+		pass.InviteCode, pass.ExpiresAt = fmt.Sprintf("code-%d", i), time.Now().Add(c.left)
+		raw, err := json.Marshal(pass)
+		require.NoError(t, err)
+		usedUp.Store(c.used)
+		if was != nil {
+			under := make(chan struct{})
+			was.with(func() { was.looking = under })
+			time.AfterFunc(time.Second, func() { close(under) })
+		}
+		s, err := p.app.Join(raw)
+		require.NoError(t, err, c.what)
+		require.EqualValues(t, i+1, checks.Load(), c.what)
+		was = s
+		if c.anew {
+			since = console.InviteKey(pass.InviteCode)
+		}
+		require.Equal(t, since, s.marks.since, c.what)
+	}
 }
 
 // Where it can keep no server the program does not begin: with what they had
@@ -829,4 +982,26 @@ func TestNewApp_ReadsTheServersThatWereKept(t *testing.T) {
 	require.Contains(t, p.act("en", id, actStop).Text, "The program ended before it had answered")
 	require.EqualValues(t, 7, opened.stood.Serial)
 	told(two, "A server was not opened: Bank 2")
+}
+
+// A pass with a part that this program can make nothing of makes no server, and
+// it is told which part that is.
+func TestNewServer_APassThatDoesNotSuit(t *testing.T) {
+	t.Parallel()
+	p, s, _ := scripted(t, t.TempDir(), false)
+	for why, changes := range map[string]func(*console.Pass){
+		"the pass carries no server certificate": func(p *console.Pass) { p.ServerCertPEM = "" },
+		"the pass's server certificate: ": func(p *console.Pass) {
+			p.ServerCertPEM = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("cut short")}))
+		},
+		"the pin's provider: ":   func(p *console.Pass) { p.Pin.Provider = "a chip that nobody makes" },
+		"the pass's audit key: ": func(p *console.Pass) { p.AuditPublicKeyPEM = "" },
+	} {
+		pass := s.pass
+		changes(&pass)
+		made, err := p.app.newServer(pass)
+		require.Nil(t, made, why)
+		saysFirst(t, err, errUnfit)
+		require.ErrorContains(t, err, errUnfit.Error()+": console: "+why)
+	}
 }

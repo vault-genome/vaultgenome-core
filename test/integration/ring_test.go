@@ -549,6 +549,11 @@ func (r *ringRig) said(i int, msg string, with ...func(line map[string]any) bool
 	return len(r.saidAt(i, msg, with...)) > 0
 }
 
+// says is said of a line that has to be there: it is waited for (lineTime).
+func (r *ringRig) says(i int, msg string, with ...func(line map[string]any) bool) bool {
+	return comesTrue(lineTime, func() bool { return r.said(i, msg, with...) })
+}
+
 // saidAt is when custodian i's daemon said msg, each time it did, in the
 // lines every one of with accepts (said).
 func (r *ringRig) saidAt(i int, msg string, with ...func(line map[string]any) bool) []time.Time {
@@ -641,11 +646,17 @@ func (r *ringRig) moved(t *testing.T, turn uint64, from uint32, within time.Dura
 // falls silent, and its statement grows old on every board. Stopped with
 // SIGTERM it would say that it stopped, and the custodians would stand by
 // as the policy has them do for a sentinel that says so. The test lets it go
-// at its end. Its model does not run on: the guards that do not hear the hand
-// kill it before a custodian decides anything (ADR 0045, decision 1).
+// at its end. Its model, which has to have started, does not run on: the guards
+// that do not hear the hand kill it before a custodian decides anything (ADR
+// 0045, decision 1).
 func (r *ringRig) destroyed(t *testing.T, s uint32) {
 	t.Helper()
-	model := r.model(s)
+	model := 0
+	waitFor(t, 60*time.Second, fmt.Sprintf("the model of fleet server %d to start", s), func() bool {
+		r.alive(t)
+		model = r.model(s)
+		return model != 0
+	})
 	r.server(s).p.hold(t)
 	held := time.Now()
 	r.server(s).gone = true
@@ -965,7 +976,7 @@ func TestLiveRing_AStrangerAtAnAddressOfTheList(t *testing.T) {
 		t.Fatal("the move of turn 0 went to fleet server 2's address, where fleet server 3's machine answers")
 	}
 	for i := 1; i <= len(r.custodians); i++ {
-		if !r.said(i, "a fleet server gave this custodian no statement it takes", field("server", 2)) {
+		if !r.says(i, "a fleet server gave this custodian no statement it takes", field("server", 2)) {
 			t.Errorf("custodian %d did not say that it took no statement of fleet server 2", i)
 		}
 	}
@@ -1083,7 +1094,7 @@ func TestLiveRing_ACustodianReplacedByTheReserveMidRing(t *testing.T) {
 	if to == 1 {
 		t.Fatal("the move of turn 0 went to fleet server 1, its own primary")
 	}
-	if !r.said(3, "this custodian's share released to the standby", field("turn", 0)) {
+	if !r.says(3, "this custodian's share released to the standby", field("turn", 0)) {
 		t.Fatalf("the machine of the reserve, in place 3, released no share of the move of turn 0\n%s", r.running[3].log.String())
 	}
 	t.Logf("custodian 3 lost, the machine of the reserve came into place 3, and the move of turn 0 went to fleet server %d with its share", to)
@@ -1241,9 +1252,8 @@ func TestLiveRing_SharesSplitAndComeTogether(t *testing.T) {
 	if to := r.moved(t, 0, 1, 3*time.Minute); to != 2 {
 		t.Fatalf("the move of turn 0 went to fleet server %d; the shares came together on fleet server 2", to)
 	}
-	if !r.serverSaid(2, "genome restored") || r.serverSaid(3, "genome restored") {
-		t.Fatalf("the genome restored on fleet server 2: %t, on fleet server 3: %t; the shares came together on fleet server 2 only",
-			r.serverSaid(2, "genome restored"), r.serverSaid(3, "genome restored"))
+	if on2, on3 := r.server(2).p.says(`"msg":"genome restored"`), r.serverSaid(3, "genome restored"); !on2 || on3 {
+		t.Fatalf("the genome restored on fleet server 2: %t, on fleet server 3: %t; the shares came together on fleet server 2 only", on2, on3)
 	}
 	t.Logf("custodian 1's share went to fleet server 3 and custodian 2's to fleet server 2; fleet server 3 gave its share up, and the move of turn 0 came together on fleet server 2")
 }
@@ -1581,8 +1591,14 @@ func TestLiveRing_AModelThatWritesNothingGoesRound(t *testing.T) {
 		if len(chain) != 1 || chain[0].Generation != turn+1 || chain[0].ParentBundleSHA256 != before[0].BundleSHA256 || chain[0].PayloadSHA256 != first.PayloadSHA256 || chain[0].KeyID == before[0].KeyID {
 			t.Fatalf("fleet server %d went on in turn %d from %+v with %+v", on, turn+1, before[0], chain)
 		}
-		if runs, err := os.ReadFile(r.server(on).runs); err != nil || string(runs) != "started\n" {
-			t.Fatalf("the model on fleet server %d: %q, %v; it was to run on from its start", on, runs, err)
+		var runs []byte
+		waitFor(t, 30*time.Second, fmt.Sprintf("the model to note on fleet server %d that it was started", on), func() bool {
+			r.alive(t)
+			runs, _ = os.ReadFile(r.server(on).runs)
+			return len(runs) > 0
+		})
+		if string(runs) != "started\n" {
+			t.Fatalf("the model on fleet server %d: %q; it was to run on from its start", on, runs)
 		}
 		before = chain
 		t.Logf("turn %d: the model, which writes nothing, went to fleet server %d, and every custodian had the move %s after its server was destroyed", turn, on, done.Round(100*time.Millisecond))
@@ -1615,10 +1631,12 @@ func TestLiveRing_AKilledDaemonsModelGoesWithIt(t *testing.T) {
 	r.waitWhole(t, 0, 1)
 	killed := func(runs string) {
 		t.Helper()
+		waitFor(t, 30*time.Second, "the model to note that it was started, and the daemon of fleet server 1 to say which process it is", func() bool {
+			r.alive(t)
+			noted, err := os.ReadFile(r.server(1).runs)
+			return err == nil && string(noted) == runs && r.model(1) != 0
+		})
 		model := r.model(1)
-		if model == 0 {
-			t.Fatalf("fleet server 1's daemon says nothing of the model it runs\n%s", r.server(1).p.log.String())
-		}
 		r.server(1).p.kill()
 		at := time.Now()
 		r.modelEnds(t, 1, model)

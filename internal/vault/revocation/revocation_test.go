@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -304,7 +305,9 @@ func TestNamed_TheRecordsThatNameTheOperatorsList(t *testing.T) {
 		"a key refused":                    {record(audit_event.KindKeyReleaseDenied, `{"policy_version":"v1;revocation=7","stop_sha256":"d7","stop_key_id":"stop","stop_key_sha256":"k"}`), Newest{Serial: 7, Digest: "d7", Holder: by}},
 		"a key released by v0.15.0":        {event(audit_event.KindKeyReleaseAuthorized, "v1;revocation=3"), Newest{Serial: 3}},
 		"a release under no list":          {event(audit_event.KindKeyReleaseAuthorized, "v1-without-a-list"), Newest{}},
-		"a serial that is no number":       {event(audit_event.KindKeyReleaseDenied, "v1;revocation=99999999999999999999"), Newest{}},
+		"a serial of more figures":         {event(audit_event.KindKeyReleaseDenied, "v1;revocation=19"), Newest{Serial: 19}},
+		"the greatest serial":              {event(audit_event.KindKeyReleaseDenied, "v1;revocation=18446744073709551615"), Newest{Serial: math.MaxUint64}},
+		"a serial past the greatest":       {event(audit_event.KindKeyReleaseDenied, "v1;revocation=18446744073709551616"), Newest{}},
 		"what decides nothing":             {event(audit_event.KindCrossCloudHandshakeInitiated, "ignored;revocation=99"), Newest{}},
 		"a job admitted or refused":        {record(audit_event.KindTrustEvaluated, `{"stop_serial":4,"stop_sha256":"d4","stop_key_id":"stop","stop_key_sha256":"k"}`), Newest{Serial: 4, Digest: "d4", Holder: by}},
 		"a key without its name":           {record(audit_event.KindTrustEvaluated, `{"stop_serial":4,"stop_sha256":"d4","stop_key_sha256":"k"}`), Newest{Serial: 4, Digest: "d4"}},
@@ -330,6 +333,8 @@ func TestNamed_TheRecordsThatNameTheOperatorsList(t *testing.T) {
 		"a segment closed by v0.15.0":      {record(audit_event.KindAuditSegmentClosed, `{"segment":"x"}`), Newest{}},
 		"a record that does not read":      {record(audit_event.KindKeyReleaseDenied, "not json"), Newest{}},
 		"an act that does not read":        {record(audit_event.KindConsoleAction, "not json"), Newest{}},
+		"a record that reads in part":      {record(audit_event.KindKeyReleaseDenied, `{"policy_version":"v1;revocation=3","stop_sha256":3}`), Newest{}},
+		"an act that reads in part":        {record(audit_event.KindConsoleAction, `{"action":"model_released","stop_serial":12,"stop_sha256":3}`), Newest{}},
 	} {
 		require.Equal(t, tc.want, Named(tc.e), name)
 	}
@@ -442,6 +447,7 @@ func TestNewest_AListOfAnotherHosts(t *testing.T) {
 		"the host's own, and nothing gone by":         {Newest{}, ofOwn, ""},
 		"under the shared name, by hand":              {stopped, ofShared, `list serial 5 is signed under "stop", as lists of other hosts are, and is not on this host's record (a list of another host's is not taken): one that is put here by hand is signed under "stop@aa"`},
 		"under the shared name, and nothing gone by":  {Newest{}, ofShared, ""},
+		"under the shared name, after the first":      {Newest{Serial: 1}, ofShared, "a list of another host's is not taken"},
 		"under another's name, and nothing gone by":   {Newest{}, ofAnother, "a list of another host's is not taken"},
 		"under the shared name, whole on the record":  {Newest{Serial: 5, Digest: digestOf(t, ofShared), Signed: ofShared}, ofShared, ""},
 		"under the shared name, by its digest":        {Newest{Serial: 5, SHA256: FileDigest(ofShared)}, ofShared, ""},
@@ -521,6 +527,7 @@ func TestNewest_Take(t *testing.T) {
 		"another holder":                    {Newest{Serial: 5, Holder: first}, Newest{Holder: second}, Newest{Serial: 5, Holder: second}},
 		"another holder, by a newer list":   {Newest{Serial: 5, Holder: first}, Newest{Serial: 6, Digest: "d6", Holder: byDigest(second)}, Newest{Serial: 6, Digest: "d6", Holder: byDigest(second)}},
 		"another, by an older list":         {Newest{Serial: 6, Digest: "d6", Holder: first}, whole, Newest{Serial: 6, Digest: "d6", Holder: first}},
+		"another, by the first list":        {Newest{Serial: 2, Digest: "d2", Holder: first}, Newest{Serial: 1, Digest: "d1", Holder: second}, Newest{Serial: 2, Digest: "d2", Holder: first}},
 		"the same holder, by the digest":    {Newest{Serial: 5, Holder: first}, Newest{Serial: 6, Digest: "d6", Holder: byDigest(first)}, Newest{Serial: 6, Digest: "d6", Holder: first}},
 		"the same, whose key is of a suite": {Newest{Serial: 5, Holder: other}, Newest{Serial: 6, Digest: "d6", Holder: byDigest(other)}, Newest{Serial: 6, Digest: "d6", Holder: other}},
 		"the same, of whom more is known":   {Newest{Serial: 5, Holder: byDigest(first)}, Newest{Serial: 5, Digest: "d5", Holder: first}, Newest{Serial: 5, Digest: "d5", Holder: first}},

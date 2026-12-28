@@ -396,7 +396,8 @@ func TestProvisionTwoHosts_EC2PinsTheProviders(t *testing.T) {
 
 	// The worker's own pins its measurement and its provider. What cannot be
 	// written is said; and a record that somebody has cut short is made whole.
-	for _, name := range []string{"pins/worker.measurement", "acp-compute-identity.json"} {
+	written := []string{"pins/worker.measurement", "acp-compute-identity.json"}
+	for _, name := range written {
 		file := filepath.Join(authority, name)
 		_ = os.Remove(file)
 		require.NoError(t, os.Mkdir(file, 0o700))
@@ -415,6 +416,11 @@ func TestProvisionTwoHosts_EC2PinsTheProviders(t *testing.T) {
 	require.Zero(t, code, msg)
 	require.Contains(t, stdout, "sagvd pins the worker's provider: "+ireland)
 	require.Equal(t, []any{ireland}, pinned(sagvdPath))
+	for _, name := range written {
+		info, err := os.Stat(filepath.Join(authority, name))
+		require.NoError(t, err)
+		require.Equal(t, os.FileMode(0o600), info.Mode().Perm(), name)
+	}
 	res := readJSON(t, filepath.Join(authority, "provision.json"))
 	require.Equal(t, ireland, res["worker"].(map[string]any)["vlek_csp_id"])
 	pin, err := os.ReadFile(res["pins"].(map[string]any)["worker"].(string))

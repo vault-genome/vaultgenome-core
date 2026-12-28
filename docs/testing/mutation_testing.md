@@ -1,136 +1,113 @@
 # Mutation testing
 
-| Last updated | 2026-05-06 |
+| Last updated | 2026-12-27 |
 |--------------|------------|
-| Tool         | [go-mutesting](https://github.com/avito-tech/go-mutesting) (fork of zimmski's) |
-| Cadence      | Weekly (Sunday 03:00 UTC) via `.github/workflows/mutation.yml`; on-demand via `make mutation` |
-| Scope        | Security-critical packages; see `MUTATION_PACKAGES` in [Makefile](../../Makefile) |
+| Tool         | [go-mutesting](https://github.com/avito-tech/go-mutesting), a fork of zimmski's |
+| Runs         | Sundays at 03:00 UTC and on demand, `.github/workflows/mutation.yml`, a job for each row of the table below; here, `make mutation` |
+| Packages     | [`scripts/mutation_floors.txt`](../../scripts/mutation_floors.txt) |
 
-## Why mutation testing matters
+## What it asks
 
-Vault Genome has 160+ tests. They mostly pass. But "tests pass" only
-proves the tests we have don't fail; it doesn't prove the tests are
-*good*. A test suite that passes against silent regressions is
-worse than no test suite — it gives false confidence.
+Coverage says which lines the tests run. It does not say whether a test
+would notice if one of those lines were wrong. A mutation run asks that. It
+changes the code in one small place: a `<` becomes a `<=`, a constant the
+next one, a `return` is taken out. Then it runs the package's own tests, and
+does the same with the next place.
 
-Mutation testing automatically introduces small bugs (mutations) into
-source code and checks whether the existing tests catch them. A
-mutation that survives means the tests don't actually exercise the
-behaviour the mutated line implements. The fix is always to add a
-test, never to suppress the mutation.
+Where a test fails, the change was noticed. Where every test passes, either
+nothing holds that line, or the change makes no difference that a test could
+see. Each such place is gone through by hand: the first kind gets a test.
 
-Concretely, go-mutesting applies mutations like:
+## What is asked about, and what has to be noticed
 
-- `==` → `!=`
-- `<` → `>`
-- `&&` → `||`
-- removing `if` conditions (always-true branch)
-- removing `else` branches (always-not-taken)
-- replacing constants (e.g., `0` → `1`, `nil` → `&struct{}{}`)
-- replacing return values
+| Package or file | At least | On 2026-12-27 | What rests on it |
+|-----------------|----------|---------------|------------------|
+| `internal/shared/crypto` | 90 % | 331 of 365 | signatures, sealing, derived keys, the one form in which a record is signed |
+| `internal/audit/chain` | 97 % | 97 of 100 | the audit log: its links, its segments, what it refuses to extend |
+| `internal/vault/keys` | 89 % | 177 of 197 | the keys in memory: what each may be used for, and that they are wiped |
+| `internal/vault/revocation` | 99 % | 214 of 216 | the operator's stop: who signs it, and which list is in force |
+| `internal/recvvalidator` | 95 % | 111 of 116 | what the receiving side takes for a whole model |
+| `internal/shared/tee/amd_roots.go` | 93 % | 89 of 95 | whose certificates may vouch for an AMD chip |
+| `internal/shared/tee/gcp_sev_snp_verify.go` | 93 % | 163 of 175 | an AMD report: how it is read, its signature and its chain |
+| `internal/shared/tee/sev_snp_policy.go` | 98 % | 463 of 470 | what an AMD chip has to say of itself to be taken |
+| `internal/shared/tee/pinned.go` | 100 % | 68 of 68 | the machines that an operator names, and no other |
 
-For each mutation, the tool runs the test suite. If any test fails,
-the mutation is "killed"; if all tests pass with the bug still in
-place, the mutation "survives" and we have a test gap.
+What notices less than its floor fails the run. A floor goes up with what the
+tests notice. It goes down only where each change that is left has been gone
+through and makes no difference, and the commit says so: code written anew may
+leave more of these behind.
 
-## Why we mutation-test only some packages
+The run is weekly because of the time it takes, and it blocks no request. The
+tests of `internal/shared/tee` take seconds for each change, and all of the
+package would take a night: these four files are what every verdict on an AMD
+chip goes through.
 
-Full-tree mutation testing on this codebase takes ~2 hours. Per-PR
-runs of that length would blow the CI budget. Weekly runs on
-security-critical packages give us the signal where it matters:
+A package whose tests were asked nothing fails the run too: because they
+fail before anything is changed, because they take so long that every change
+would count as noticed, or because the tool did not run. From September to
+December 2026 the tool was given an argument that it refuses, nothing said
+so, and each weekly run was green within a minute, over nothing.
+`test/doctrine/mutation_run_test.go` holds the run to this.
 
-| Package                          | Why it matters                                                         |
-|----------------------------------|------------------------------------------------------------------------|
-| `internal/shared/crypto`         | All cryptographic primitives — wrong → catastrophic                  |
-| `internal/audit/chain`           | Tamper-evident audit log integrity                                    |
-| `internal/vault/keys`            | Key handling, including multi-tenant derivation                       |
-| `internal/recvvalidator`         | Return-path validation; doctrine invariant 6                          |
-| `internal/shared/tee`            | TEE adapter call paths; risk that wiring bugs slip past unit tests    |
+## What is left, and why
 
-Other packages benefit from mutation testing too, but the marginal
-risk reduction is lower; we'll add them as the team grows or when
-specific incidents call for it.
+The first run that asked anything was on 2026-12-27. Every change that no
+test noticed was gone through, and where nothing held a line it has a test
+now. What the table above still counts as not noticed changes nothing that a
+test could see in a build like the run's. It is of these kinds:
 
-## How to run locally
+- no change at all: a branch that was empty is emptied;
+- what cannot come here, because it was refused before or is a part of the
+  program: an error in encoding a key that was already measured, or a record
+  of plain fields; a root certificate of AMD's that does not parse; a chain of
+  certificates that is one byte long;
+- a value that comes to the same: no source of random numbers for the
+  standard library's own, a precision of −2 for one of −1, `1 >> 0` for
+  `1 << 0`, a bound at which both ways give the same number;
+- one half of a condition whose other half says the same, and a step that
+  what follows makes in any case;
+- an error handed on without a wrapping that had the same words;
+- a number that goes along with an error, which nobody reads, or that tells
+  one name from another and is written nowhere;
+- the size that a buffer begins with, and a place more in an array than
+  anybody reads;
+- a byte more than is read, of a part of a report that goes into an array or
+  a number of a set length;
+- a search that goes on after it has found;
+- the wiping of a copy of a key that no caller ever holds;
+- what only a build on the certified cryptographic module does. The tests
+  hold that in a build of that kind, which the gate makes for every request.
 
-### Full critical-pack run (~30-60 minutes)
+## Running it here
 
 ```bash
-go install github.com/avito-tech/go-mutesting/cmd/go-mutesting@latest
-make mutation
-# Report appears at dist/mutation.out
+make mutation                                    # all of them
+make mutation-quick PKG=internal/audit/chain     # one
 ```
 
-### Single-package run (~5-10 minutes)
+The changes are made in the files of the tree and taken back one by one.
+Commit first: where a run is broken off, `git status` shows the change that
+was left behind.
 
-```bash
-make mutation-quick PKG=./internal/audit/chain/...
-```
-
-Use this for rapid iteration when you've added tests aiming to kill
-specific surviving mutations.
-
-## How to interpret results
-
-A go-mutesting run produces output like:
+`dist/mutation.txt` has a line for each package, and `dist/mutation.out` all
+that the tool said. There, `PASS` stands for a change that was noticed and
+`FAIL` for one that was not, with the change above it:
 
 ```
-PASS "/path/to/file.go:42" with checksum c0ffee
-FAIL "/path/to/file.go:84" with checksum deadbeef
-PASS "/path/to/file.go:91" with checksum f00d
-The mutation score is 0.857 (12 passed, 2 failed, 0 duplicated, 0 skipped, total is 14)
+--- Original
++++ New
+@@ -193,5 +193,5 @@
+-	if idx < 0 || idx >= len(c.events) {
++	if idx < 0 || idx > len(c.events) {
+FAIL "/tmp/go-mutesting-…/internal/audit/chain/chain.go.12" with checksum …
 ```
 
-- **PASS** = the mutation was killed by a test (good).
-- **FAIL** = the mutation survived (bad — tests didn't catch it).
-- **Mutation score** = passed / total. Higher is better.
+## Beside the other tests
 
-For each FAIL, the tool prints the diff of the mutation. Read the
-diff, identify what behaviour the mutated line was supposed to
-preserve, and write a test that fails with the mutation in place
-but passes against the original.
-
-### Target kill rates
-
-Per-package targets, and where the measured rate is:
-
-| Package                          | Target kill rate |
-|----------------------------------|------------------|
-| `internal/shared/crypto`         | ≥ 95%            |
-| `internal/audit/chain`           | ≥ 90%            |
-| `internal/vault/keys`            | ≥ 90%            |
-| `internal/recvvalidator`         | ≥ 85%            |
-| `internal/shared/tee`            | ≥ 85%            |
-
-The measured rates are the output of the `mutation` workflow
-(`.github/workflows/mutation.yml`), which runs weekly (Sundays, 03:00
-UTC) and on demand and publishes its report as a run artifact; no measured rate is recorded in this document
-until a run has been kept and cited here. A measured rate below its target
-is a finding to fix, not a gate: the workflow does not block a pull
-request.
-
-## Common false positives
-
-go-mutesting sometimes flags mutations that are equivalent to the
-original code (e.g., reordering commutative operations, comments).
-Equivalent mutations don't represent a real test gap; we suppress
-them via the tool's checksum mechanism after manual review.
-
-Track these in [`docs/testing/mutation_suppressions.md`](mutation_suppressions.md)
-when we accumulate enough to make the table useful.
-
-## Relationship to other test methods
-
-Mutation testing is one of four methods we use to catch defects:
-
-| Method              | Catches                                              |
-|---------------------|-------------------------------------------------------|
-| Unit tests          | Direct functional defects                             |
-| Property-based tests| Defects in invariants over input space (`pkg/teeconformance`, planned) |
-| Fuzz tests          | Defects in parsers / boundary cases (`internal/shared/tee/fuzz_test.go`) |
-| Mutation testing    | Defects in test coverage itself                      |
-
-The methods are complementary; you can't substitute one for another.
-A package with high unit-test coverage but poor mutation score has
-tests that exercise the API surface without checking semantics — the
-common "I called it; it didn't panic; therefore it's correct" pattern.
+| Tests | What they find |
+|-------|----------------|
+| Unit and property tests | a function that does not do what it says |
+| Fuzz targets (`make fuzz`) | an input that nobody thought of |
+| The live suite (`make test-integration`) | parts that do not fit together |
+| Breaks made by hand, in the review of a change | a mend that no test holds |
+| Mutation testing | a line that no test holds |

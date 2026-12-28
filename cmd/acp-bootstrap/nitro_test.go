@@ -215,6 +215,9 @@ func TestSealKeys_Nitro(t *testing.T) {
 		require.Equal(t, pcr0, s.MeasurementHex)
 		require.Equal(t, f.Name, s.Name)
 		require.NotContains(t, string(raw), strongToken(), "the token is not in the sealed file")
+		info, err := os.Stat(filepath.Join(root, f.Path))
+		require.NoError(t, err)
+		require.Equal(t, os.FileMode(0o600), info.Mode().Perm(), f.Path)
 	}
 	require.Len(t, *asked, 2)
 	for _, in := range *asked {

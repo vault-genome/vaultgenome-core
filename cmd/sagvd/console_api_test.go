@@ -29,6 +29,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -885,6 +886,39 @@ func TestConsoleCertificatePersists(t *testing.T) {
 	require.ErrorContains(t, err, "sagvd: console.dir: ")
 }
 
+// What a console keeps is its own: nobody else on the machine looks into its
+// directory, or reads the key of its listener, its people and its invites.
+// What is no secret anybody may read: the certificate, which everybody is
+// shown, the key of the stop, and the stop list.
+func TestConsole_WhoMayReadWhatItKeeps(t *testing.T) {
+	f := newConsoleFixture(t)
+	owner := f.join(t, "Olena", console.RoleOwner)
+	status, raw := owner.doJSON(t, http.MethodPost, "/v1/console/invites", console.InviteRequest{Name: "Anna", Role: console.RoleViewer})
+	require.Equal(t, http.StatusOK, status, string(raw))
+	var invite console.InviteResponse
+	require.NoError(t, json.Unmarshal(raw, &invite))
+	status, raw = owner.do(t, http.MethodPut, "/v1/console/stop", owner.signStop(t, 1, true))
+	require.Equal(t, http.StatusOK, status, string(raw))
+	made := f.cfg
+	made.Console.Dir = filepath.Join(f.dir, "not there before the daemon")
+	_, err := consoleTLSCertificate(made, f.srv.mat, f.clock)
+	require.NoError(t, err)
+	for path, mode := range map[string]fs.FileMode{
+		made.Console.Dir:                      0o700,
+		filepath.Join(f.dir, "invites"):       0o700,
+		filepath.Join(f.dir, consoleKeyFile):  0o600,
+		peoplePath(f.cfg.Console):             0o600,
+		f.srv.invitePath(invite.Code):         0o600,
+		filepath.Join(f.dir, consoleCertFile): 0o644,
+		f.stop.PublicKeyPath:                  0o644,
+		f.stop.ListPath:                       0o644,
+	} {
+		info, err := os.Stat(path)
+		require.NoError(t, err)
+		require.Equal(t, mode, info.Mode().Perm(), path)
+	}
+}
+
 // moveFixture is two listeners: the source with a sealed model, the target with
 // none of its own and an escrow key, its private half with the target.
 type moveFixture struct {
@@ -1173,6 +1207,61 @@ func TestConsoleMove_AnOrderCountsForAsLongAsItLives(t *testing.T) {
 	}
 }
 
+// An order may be all there is in the segment that was closed.
+func TestConsoleMove_AnOrderAloneInItsSegment(t *testing.T) {
+	cfg, clock := segmentedAuditConfig(t, 0, 0), shared_time.NewSystemClock()
+	a, _ := openSegmentedAudit(t, cfg, clock)
+	require.NoError(t, os.MkdirAll(cfg.Audit.ArchiveDirectory(), 0o700))
+	require.NoError(t, a.emit(audit_event.KindConsoleAction, console.ActionPayload{Schema: console.ActionSchema, Action: console.ActionMoveOrdered, OrderID: "order-1"}))
+	closeAsV0150(t, a)
+	closing, ok := audittest.EventAt(t, a, 1)
+	require.True(t, ok)
+	again := &consoleServer{consoleDoor: &consoleDoor{clock: clock}, audit: a, started: closing.OccurredAt, movesDone: map[string]bool{}}
+	require.NoError(t, again.ordersOnRecord())
+	require.Empty(t, again.movesDone)
+	require.Equal(t, closing.OccurredAt.Add(console.MoveOrderSkew), again.movesSince, "no order signed before then is taken")
+}
+
+// A new server that says nothing is waited for half a minute, and whoever
+// ordered the move is told then.
+func TestConsoleMove_ToAServerThatSaysNothing(t *testing.T) {
+	system := net.DefaultResolver
+	defer func() { net.DefaultResolver = system }()
+	names := func(wait time.Duration) *net.Resolver {
+		return &net.Resolver{PreferGo: true, Dial: func(context.Context, string, string) (net.Conn, error) {
+			time.Sleep(wait)
+			return nil, errors.New("nobody tells names")
+		}}
+	}
+	// What package net reads once of this system's settings, it reads before
+	// the clock of the test.
+	_, err := names(0).LookupHost(t.Context(), "server.example.")
+	require.ErrorContains(t, err, "nobody tells names")
+	synctest.Test(t, func(t *testing.T) {
+		net.DefaultResolver = names(time.Hour)
+		began := time.Now()
+		_, err := (&consolePeer{}).dial(t.Context(), "tcp", "server.example.:443")
+		require.ErrorContains(t, err, "i/o timeout")
+		require.Equal(t, 30*time.Second, time.Since(began))
+		time.Sleep(24 * time.Hour) // until package net asks no more
+	})
+}
+
+// An answer is a refusal from 300 on.
+func TestRefusalIn(t *testing.T) {
+	said := []byte(`{"code":"stopped","message":"the emergency stop is on"}`)
+	require.NoError(t, refusalIn(299, said))
+	for _, status := range []int{300, http.StatusConflict} {
+		require.Equal(t, &peerRefusal{status, console.ErrorBody{Code: "stopped", Message: "the emergency stop is on"}}, refusalIn(status, said))
+	}
+	require.EqualError(t, refusalIn(http.StatusConflict, said), "409 stopped: the emergency stop is on")
+}
+
+// Why a file did not get to the new server says which file it was.
+func TestConsoleMove_WhatWasNotTaken(t *testing.T) {
+	require.EqualError(t, notTaken("the model", errors.New("the network is gone")), "sending the model: the network is gone")
+}
+
 // The source is on the target's list until the move is over: a model may be
 // under way for as long as a move may take, and its key comes after it. The
 // place an earlier order left there is no shorter one.
@@ -1368,6 +1457,7 @@ func TestConsoleMoveRefusals(t *testing.T) {
 	wrong := m.pin
 	wrong.MeasurementHex = strings.Repeat("ab", 32)
 	refused("the target does not show the pin", m.order(t, "d", func(o *console.MoveOrder) { o.To.Pin = wrong }), http.StatusConflict, "target_unproven")
+	refused("a pin that nothing can be verified by", m.order(t, "d1", func(o *console.MoveOrder) { o.To.Pin.Provider = "a chip that nobody makes" }), http.StatusConflict, "target_unproven")
 
 	// The stop on the source releases nothing.
 	status, raw := m.owner.do(t, http.MethodPut, "/v1/console/stop", m.owner.signStop(t, 2, true))
@@ -1396,6 +1486,15 @@ func TestConsoleMoveRefusals(t *testing.T) {
 	// A target with no escrow key cannot receive one.
 	m.to.srv.mat.Escrow = nil
 	refused("no key to receive under", m.order(t, "h", nil), http.StatusConflict, "target_no_key")
+
+	// A chip whose answer does not come has proved nothing, and neither has one
+	// whose answer this server has no place to verify in.
+	m.to.around("/v1/console/check", func(*http.Request, func()) {})
+	refused("no answer of its chip", m.order(t, "i", nil), http.StatusConflict, "target_unproven")
+	file := filepath.Join(t.TempDir(), "file")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	m.from.srv.cacheDir = filepath.Join(file, "cache")
+	refused("no place for what its chip is verified by", m.order(t, "k", nil), http.StatusConflict, "target_unproven")
 	require.Zero(t, m.from.actions(t)[console.ActionModelSent])
 }
 
@@ -1539,6 +1638,14 @@ func TestConsoleIncoming(t *testing.T) {
 		require.Equal(t, http.StatusConflict, status, "a model that opens here is not replaced: "+name)
 		require.Equal(t, "already_here", errCode(t, raw))
 	}
+
+	// An owner brings one by hand, once their stop stands.
+	owner := f.join(t, "Owner", console.RoleOwner)
+	status, raw = owner.do(t, http.MethodPut, "/v1/console/stop", owner.signStop(t, 1, false))
+	require.Equal(t, http.StatusOK, status, string(raw))
+	status, raw = put(owner, "by-hand.genome", body, sum)
+	require.Equal(t, http.StatusOK, status, string(raw))
+	require.FileExists(t, filepath.Join(f.fx.dir, "by-hand.genome"))
 
 	// A peer may ask the chip and hand over a model, and nothing else.
 	f.check(t, peer)

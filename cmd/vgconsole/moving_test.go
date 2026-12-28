@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -175,6 +176,8 @@ func TestAMove(t *testing.T) {
 				require.True(t, told.Over)
 				require.Contains(t, told.Title, c.title)
 				require.Contains(t, told.Text, c.text)
+				const unrecorded = "could not write to its journal"
+				require.Equal(t, strings.Contains(c.text, unrecorded), strings.Contains(told.Text, unrecorded), told.Text)
 				var asked []string
 				for _, a := range h.asks {
 					if slices.Contains(theMove, a.what) {
@@ -295,6 +298,77 @@ func TestAModelIsBroughtBack(t *testing.T) {
 		require.Contains(t, body, "The program is closing")
 		require.Nil(t, h.app.overview(h.to, "en").Trial)
 	})
+}
+
+// Nothing is waited for without an end, and each for as long as it may take: a
+// model may be on its way for six hours.
+func TestHowLongItWaits(t *testing.T) {
+	t.Parallel()
+	silent := func(r *http.Request) (*http.Response, error) {
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	}
+	for name, c := range map[string]struct {
+		does func(t *testing.T, h *handover)
+		ends time.Duration
+	}{
+		"for a server's answer": {func(t *testing.T, h *handover) {
+			h.ways["old check"] = silent
+			h.app.checks(t.Context(), h.from, false)
+		}, time.Minute},
+		"for the maker of its chip": {func(t *testing.T, h *handover) {
+			h.from.verifier = finds{err: tee.ErrUnreachable, after: maker}
+			h.app.checks(t.Context(), h.from, false)
+		}, 90 * time.Second},
+		"for the new server to let the old one go": {func(t *testing.T, h *handover) {
+			h.ways["new people/remove"] = silent
+			_, err := h.app.Move(t.Context(), h.from, h.to)
+			require.NoError(t, err)
+		}, 30 * time.Second},
+		"for the old server to hand its model over": {func(t *testing.T, h *handover) {
+			h.ways["old move"] = silent
+			require.NoError(t, h.app.startMove(h.from, h.to))
+			h.app.acts.Wait()
+			require.Contains(t, h.told().Title, "The move did not finish")
+		}, 7 * time.Hour},
+		"for what a page asks": {func(_ *testing.T, h *handover) {
+			w := newWeb(h.app, "tk", h.host)
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r.Host = h.host
+			r.Header.Set(tokenHeader, "tk")
+			w.api(func(ctx context.Context, _ *http.Request, _ string) (any, error) {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			})(httptest.NewRecorder(), r)
+		}, 90 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			synctest.Test(t, func(t *testing.T) {
+				defer time.Sleep(maker) // until that maker has answered
+				h := handsOver(t, dir)
+				began := time.Now()
+				c.does(t, h)
+				require.Equal(t, c.ends, time.Since(began))
+			})
+		})
+	}
+}
+
+// Of a move whose end is not known it is told first that it is not, and then
+// what was heard.
+func TestMove_WhoseEndIsNotKnown(t *testing.T) {
+	t.Parallel()
+	h := handsOver(t, t.TempDir())
+	for what, way := range map[error]func(*http.Request) (*http.Response, error){
+		errMoveUnheard:    func(*http.Request) (*http.Response, error) { return nil, io.ErrUnexpectedEOF },
+		errMoveUnrecorded: h.refuses(http.StatusServiceUnavailable, "audit_unavailable"),
+	} {
+		h.ways["old move"] = way
+		_, err := h.app.Move(t.Context(), h.from, h.to)
+		saysFirst(t, err, what)
+	}
 }
 
 // How far a move has come is on this computer's disk before the next thing is
@@ -470,6 +544,7 @@ func TestWhatTheProgramBeforeLeft(t *testing.T) {
 		"a model that had arrived":   {left: storedActs{Move: &modelMove{Arrived: true}}, what: actMove, title: "was not checked there", text: "The program ended before the check was over"},
 		"a model that was checked":   {left: storedActs{Move: &modelMove{Arrived: true, Check: &console.JobSummary{Status: "running"}}}, what: actMove, title: "was not checked there", text: "The program ended before the check was over"},
 		"a move that did not finish": {left: storedActs{Move: &modelMove{Over: true, Failed: why}}, what: actMove, title: "The move did not finish", text: "The reason."},
+		"a move that says only that": {left: storedActs{Move: &modelMove{Over: true, Arrived: true}}, what: actMove, title: "was not checked there", text: "The program ended before the check was over"},
 		"a move that was over":       {left: storedActs{Move: &modelMove{Over: true, Arrived: true, Check: &console.JobSummary{Status: "succeeded"}}}, what: actMove, title: "The model has moved", text: "exactly the same"},
 	} {
 		t.Run(name, func(t *testing.T) {

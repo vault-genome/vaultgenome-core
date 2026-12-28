@@ -26,6 +26,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1248,6 +1249,20 @@ func startProc(t *testing.T, name, bin string, args ...string) *proc {
 	return p
 }
 
+// lineTime is how long a line of a running program's log is waited for. The
+// program writes it after the act it tells of, and it comes here through a
+// pipe: a log that was looked at once and has it not may only be late.
+const lineTime = 10 * time.Second
+
+// says reports whether the log of a program that runs comes to hold each of
+// want. That a line is missing, as it has to be, is asked of the log itself.
+func (p *proc) says(want ...string) bool {
+	return comesTrue(lineTime, func() bool {
+		log := p.log.String()
+		return !slices.ContainsFunc(want, func(line string) bool { return !strings.Contains(log, line) })
+	})
+}
+
 // kill sends SIGKILL: the process dies without a word, as a host does.
 func (p *proc) kill() {
 	select {
@@ -1332,13 +1347,22 @@ func waitReady(t *testing.T, p *proc, url string) {
 
 func waitFor(t *testing.T, timeout time.Duration, what string, cond func() bool) {
 	t.Helper()
+	if !comesTrue(timeout, cond) {
+		t.Fatalf("timed out after %s waiting for: %s", timeout, what)
+	}
+}
+
+// comesTrue asks cond until it is true, and reports whether it was before the
+// time was over.
+func comesTrue(timeout time.Duration, cond func() bool) bool {
 	deadline := time.Now().Add(timeout)
 	for !cond() {
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out after %s waiting for: %s", timeout, what)
+			return false
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+	return true
 }
 
 // loopback is the address of a loopback port this test binary holds, as

@@ -45,7 +45,8 @@ const (
 func (r *rig) strays() (worker, orphan int) {
 	r.t.Helper()
 	r.until("the strays started", func() bool {
-		return strings.Contains(r.out.String(), "train: worker started\n") && strings.Contains(r.out.String(), "train: orphan started\n")
+		said := r.out.String()
+		return strings.Contains(said, "train: worker started\n") && strings.Contains(said, "train: orphan started\n") && len(r.starts(Train)) == 1
 	})
 	return r.child("worker"), r.child("orphan")
 }

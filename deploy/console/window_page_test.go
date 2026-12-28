@@ -412,7 +412,9 @@ func TestWindowTellsWhatWasOrdered(t *testing.T) {
 }
 
 // When the program is gone, the page says so and has no button left, until it is there
-// again.
+// again. The page opens by itself then, and the person goes on in it: to the other
+// server. On a machine that is slow the window's ten seconds may be over by that time, and
+// it runs its program again. The page is a new one then, and is asked the same.
 func TestWindowWhenTheProgramIsGone(t *testing.T) {
 	var gone atomic.Bool
 	sees := showsServers(t, `
@@ -420,22 +422,32 @@ func TestWindowWhenTheProgramIsGone(t *testing.T) {
 	await closes();
 	await sees();
 	await there("#b-stop");
+	press("[data-srv=b]");
+	await until(() => all("h1", text).join() === "This is b");
 	await sees();`, func(w http.ResponseWriter, r *http.Request) {
+		of := r.URL.Query().Get("server")
 		switch {
 		case gone.Load():
 			panic(http.ErrAbortHandler)
 		case r.URL.Path == "/api/acts":
 			_, _ = fmt.Fprint(w, `{"acts": [], "shown": {}}`)
 		default:
-			_, _ = fmt.Fprint(w, overviewOf("a", "This is a", 1))
+			_, _ = fmt.Fprint(w, overviewOf(of, "This is "+of, 1))
 		}
 	})
-	const there = "This is a, Server a, b-check, b-restore, b-stop, b-move"
-	require.Equal(t, there, sees())
-	gone.Store(true)
-	require.Equal(t, "Closed", sees())
-	gone.Store(false)
-	require.Equal(t, there, sees())
+	const first = "This is a, Server a, b-check, b-restore, b-stop, b-move"
+	require.Equal(t, first, sees())
+	for range 3 {
+		gone.Store(true)
+		require.Equal(t, "Closed", sees())
+		gone.Store(false)
+		it := sees()
+		if it == "This is b, Server b, b-check, b-restore, b-stop, b-move" {
+			return
+		}
+		require.Equal(t, first, it, "a new page")
+	}
+	t.Fatal("a page that closed did not open again by itself")
 }
 
 // The window runs a program that is gone again, whatever language its page is in, and the

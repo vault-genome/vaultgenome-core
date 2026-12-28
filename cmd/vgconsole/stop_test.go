@@ -78,7 +78,7 @@ func TestNextStop_CarriesWhatTheListInForceRevokesAndRemoves(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := nextStop(tc.cur, 0, key.Public(), console.StopKeyID, true, "drill", now)
-			require.ErrorIs(t, err, errNoList)
+			saysFirst(t, err, errNoList)
 			require.ErrorContains(t, err, tc.says)
 		})
 	}
@@ -156,7 +156,7 @@ func TestAnOrderIsCarriedOut(t *testing.T) {
 				}
 				return send(r)
 			})
-		}, came: []uint64{2}, after: tryWithin + time.Second, is: true},
+		}, came: []uint64{2}, after: 11 * time.Second, is: true},
 		"its chip gives no answer": {knows: true, sets: func(_ *page, s *server, x *script, _ func() time.Duration) {
 			onItsWay(s, toCheck, x.refuses(http.StatusServiceUnavailable, "chip_unavailable"))
 		}, came: []uint64{2}, is: true},
@@ -173,6 +173,10 @@ func TestAnOrderIsCarriedOut(t *testing.T) {
 			onItsWay(s, toStop, x.refuses(http.StatusConflict, "stop_key_unreadable"))
 		}, came: []uint64{2}, ended: endedRefused, says: "cannot read who holds the emergency stop"},
 		"nothing is known, and it cannot read whose the stop is": {sets: func(_ *page, _ *server, x *script, _ func() time.Duration) {
+			x.unread()
+		}, ended: endedRefused, says: "cannot read who holds the emergency stop"},
+		"nothing is known, and it can read neither its list nor whose the stop is": {sets: func(_ *page, _ *server, x *script, _ func() time.Duration) {
+			x.enforces(revocation.List{}, nil)
 			x.unread()
 		}, ended: endedRefused, says: "cannot read who holds the emergency stop"},
 		"it refuses a list, and then cannot read whose the stop is": {knows: true, sets: func(_ *page, s *server, x *script, _ func() time.Duration) {
@@ -223,6 +227,9 @@ func TestAnOrderIsCarriedOut(t *testing.T) {
 				x.stop.Error, x.stop.List = "it does not read", nil
 			}))
 		}, came: []uint64{2}, ended: endedUnknown, after: time.Second, is: true, says: "The check shows whether"},
+		"it took the stop, its answer was lost, and it says nothing more once it has refused the same": {knows: true, sets: func(_ *page, s *server, _ *script, _ func() time.Duration) {
+			onItsWay(s, toStop, losesAnAnswer(func() { onItsWay(s, toCheck, cutsOff) }))
+		}, came: []uint64{2}, ended: endedUnknown, after: 2 * min, is: true, says: "does not answer"},
 		"it took the lift, its answer was lost, and then its chip gives none": {knows: true, lift: true, sets: func(_ *page, s *server, x *script, _ func() time.Duration) {
 			onItsWay(s, toStop, losesAnAnswer(func() { onItsWay(s, toCheck, x.refuses(http.StatusServiceUnavailable, "chip_unavailable")) }))
 		}, came: []uint64{3}, ended: endedUnknown, after: time.Second, says: "The check shows whether"},
@@ -248,6 +255,15 @@ func TestAnOrderIsCarriedOut(t *testing.T) {
 		"one of v0.15.0 cannot write the stop to its disk, and goes by the one there": {v0150: true, knows: true, sets: func(_ *page, s *server, x *script, _ func() time.Duration) {
 			onItsWay(s, toStop, x.refuses(http.StatusInternalServerError, "list_not_written"))
 		}, came: []uint64{2}, ended: endedRefused, says: "goes by the one before it"},
+		"it refuses the first list for something else than its number, and takes the next": {knows: true, sets: func(_ *page, s *server, x *script, _ func() time.Duration) {
+			tries := 0
+			onItsWay(s, toStop, func(r *http.Request, send func(*http.Request) (*http.Response, error)) (*http.Response, error) {
+				if tries++; tries == 1 {
+					return x.refuses(http.StatusServiceUnavailable, "audit_unavailable")(r, send)
+				}
+				return send(r)
+			})
+		}, came: []uint64{2}, is: true},
 		"it refuses the stop": {knows: true, sets: func(_ *page, s *server, x *script, _ func() time.Duration) {
 			onItsWay(s, toStop, x.refuses(http.StatusForbidden, "not_the_holder"))
 		}, came: []uint64{2}, ended: endedRefused, says: "NOT switched on"},
@@ -321,7 +337,7 @@ const maker = 3 * time.Minute
 // however often it was pressed in vain, and by whichever run of the program.
 func TestAStopThatAServerOfV0150CouldNotWrite(t *testing.T) {
 	t.Parallel()
-	for _, presses := range []int{1, 2 * stopTries} {
+	for _, presses := range []int{1, 10} {
 		t.Run(fmt.Sprint(presses), func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
@@ -387,12 +403,12 @@ func TestAStopOverALift(t *testing.T) {
 			onItsWay(s, toStop, func(r *http.Request, send func(*http.Request) (*http.Response, error)) (*http.Response, error) {
 				if first {
 					first = false
-					time.Sleep(stopWithin + time.Minute)
+					time.Sleep(3 * time.Minute)
 					return nil, errCutOff
 				}
 				return send(r)
 			})
-		}, after: stopWithin + 55*time.Second},
+		}, after: 2*time.Minute + 55*time.Second},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -685,11 +701,20 @@ func TestAStopIsOnTheDisk(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		p, s, _ := scripted(t, dir, false)
 		p.overview("")
-		var kept storedActs
-		onItsWay(s, toCheck, func(r *http.Request, send func(*http.Request) (*http.Response, error)) (*http.Response, error) {
+		onDisk := func() (acts storedActs) {
 			raw, err := os.ReadFile(s.actsPath)
 			assert.NoError(t, err)
-			assert.NoError(t, json.Unmarshal(raw, &kept))
+			assert.NoError(t, json.Unmarshal(raw, &acts))
+			return acts
+		}
+		onItsWay(s, toStop, func(r *http.Request, send func(*http.Request) (*http.Response, error)) (*http.Response, error) {
+			time.Sleep(time.Second) // it is written beside the order, which waits for no disk
+			assert.NotNil(t, onDisk().Stop, "it is under way")
+			return send(r)
+		})
+		var kept storedActs
+		onItsWay(s, toCheck, func(r *http.Request, send func(*http.Request) (*http.Response, error)) (*http.Response, error) {
+			kept = onDisk()
 			return send(r)
 		})
 		p.orders("", true, "test")

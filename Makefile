@@ -257,50 +257,18 @@ fuzz:
 
 # --- mutation testing ---------------------------------------------------------
 
-# Mutation testing exercises our test suite by automatically introducing
-# small bugs (mutations) into source code and checking whether tests
-# catch them. A mutation that survives means tests are weak in that
-# region — the fix is to add a test, not to suppress the mutation.
-#
-# Tool: github.com/avito-tech/go-mutesting (fork of zimmski's). Install:
-#   go install github.com/avito-tech/go-mutesting/cmd/go-mutesting@latest
-#
-# The Make targets below scope mutation testing to security-critical
-# packages because full-tree mutation is multi-hour. Run nightly via
-# .github/workflows/mutation.yml; manual on-demand via these targets.
-
-# Packages we mutation-test. Order matters only insofar as failures
-# in earlier packs are surfaced first.
-MUTATION_PACKAGES := \
-	./internal/shared/crypto/... \
-	./internal/audit/chain/... \
-	./internal/vault/keys/... \
-	./internal/recvvalidator/... \
-	./internal/shared/tee/...
-
+# mutation: the code of the packages in scripts/mutation_floors.txt changed in
+# one small place at a time, and their own tests asked whether they notice
+# (docs/testing/mutation_testing.md). Weekly in .github/workflows/mutation.yml.
 .PHONY: mutation
 mutation:
-	@command -v go-mutesting >/dev/null || { \
-	  echo "go-mutesting not installed: go install github.com/avito-tech/go-mutesting/cmd/go-mutesting@latest"; \
-	  exit 1; \
-	}
-	@mkdir -p dist
-	@for pkg in $(MUTATION_PACKAGES); do \
-	  echo "==> mutating $$pkg"; \
-	  go-mutesting $$pkg --debug=false --do-not-remove-tmp-folder=false 2>&1 | tee -a dist/mutation.out; \
-	  echo; \
-	done
+	@bash scripts/mutation.sh
 
-# mutation-quick: run on a single package for fast iteration.
-# Usage: make mutation-quick PKG=./internal/audit/chain/...
+# mutation-quick: the same of one package: make mutation-quick PKG=internal/audit/chain
 .PHONY: mutation-quick
 mutation-quick:
-	@command -v go-mutesting >/dev/null || { \
-	  echo "go-mutesting not installed: go install github.com/avito-tech/go-mutesting/cmd/go-mutesting@latest"; \
-	  exit 1; \
-	}
-	@test -n "$(PKG)" || { echo "PKG argument required, e.g. PKG=./internal/audit/chain/..."; exit 1; }
-	go-mutesting $(PKG)
+	@case "$(PKG)" in "" | ./...) echo "mutation-quick: name a package: PKG=internal/audit/chain" >&2; exit 1 ;; esac
+	@bash scripts/mutation.sh $(PKG)
 
 # --- security -----------------------------------------------------------------
 

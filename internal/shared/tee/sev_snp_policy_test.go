@@ -191,6 +191,13 @@ func TestSEVSNPPolicy_TCBFloorRefusals(t *testing.T) {
 		r.tcb = milanGenoaTCB(0x04, 0x00, 0x12, 0xE0)
 		_, err = checkSEVSNPPolicy(parseRaw(t, r.bytes()), pol, "sev-snp")
 		denied(t, err, "microcode 0xe0 below 0xe1")
+		// Where the operator's own floor stands below a bulletin's, the bulletin asks nothing.
+		pol, err = (&SEVSNPPolicyConfig{TCBFloor: &SEVTCBFloor{SNP: 0x01}, AcceptBelowBulletin: true}).Policy()
+		require.NoError(t, err)
+		r.tcb = milanGenoaTCB(0x04, 0x00, 0x00, 0xE1)
+		_, err = checkSEVSNPPolicy(parseRaw(t, r.bytes()), pol, "sev-snp")
+		denied(t, err, "snp 0x0 below 0x1 (sev_snp.tcb_floor)")
+		require.NotContains(t, err.Error(), "the report shows no fix")
 	})
 	t.Run("a floor pinned for the machine stands beside the bulletins', and not in their place", func(t *testing.T) {
 		// The Milan of the record is at boot loader 4, SNP 0x1f, microcode 0xe1.
@@ -343,6 +350,12 @@ func TestSEVSNPPolicy_TCBFloorRefusals(t *testing.T) {
 		denied(t, err, "snp 0x1a below 0x1b (sev_snp.tcb_floor); the report shows no fix for AMD-SB-3016, AMD-SB-3020, AMD-SB-3023")
 		require.NotContains(t, err.Error(), "AMD-SB-3059")
 		require.Contains(t, d.Bulletins.NotShown, "AMD-SB-3059", "and is on the record all the same")
+		// A chip that has every fix, and is below the operator's own floor, lacks none.
+		pol, err = policyOf(t, `{"tcb_floor":{"microcode":226}}`)
+		require.NoError(t, err)
+		_, err = checkSEVSNPPolicy(parseRaw(t, milanAtFloor().bytes()), pol, "sev-snp")
+		denied(t, err, "microcode 0xe1 below 0xe2 (sev_snp.tcb_floor)")
+		require.NotContains(t, err.Error(), "the report shows no fix")
 	})
 	t.Run("a refusal under a floor pinned for the machine names them too", func(t *testing.T) {
 		r := milanAtFloor()
@@ -457,6 +470,8 @@ func TestSEVSNPPolicy_PlatformGuestAndMachine(t *testing.T) {
 		no, yes := false, true
 		_, err = checkSEVSNPPolicy(parseRaw(t, r.bytes()), SEVSNPPolicy{RequireAliasCheckComplete: &no}, "sev-snp")
 		require.NoError(t, err)
+		_, err = checkSEVSNPPolicy(parseRaw(t, r.bytes()), SEVSNPPolicy{RequireAliasCheckComplete: &yes}, "sev-snp")
+		denied(t, err, "ALIAS_CHECK_COMPLETE", "the report shows no fix for AMD-SB-3015 (")
 		r.platformInfo = 0x01
 		_, err = checkSEVSNPPolicy(parseRaw(t, r.bytes()), SEVSNPPolicy{RequireAliasCheckComplete: &no}, "sev-snp")
 		denied(t, err, "ECC_EN is not set")
@@ -540,8 +555,12 @@ func TestSEVSNPPolicy_PlatformGuestAndMachine(t *testing.T) {
 		require.NoError(t, err)
 	})
 	t.Run("PAGE_SWAP_DISABLE only when required", func(t *testing.T) {
-		_, err := checkSEVSNPPolicy(parseRaw(t, milanAtFloor().bytes()), SEVSNPPolicy{RequirePageSwapDisable: true}, "sev-snp")
+		r := milanAtFloor()
+		_, err := checkSEVSNPPolicy(parseRaw(t, r.bytes()), SEVSNPPolicy{RequirePageSwapDisable: true}, "sev-snp")
 		denied(t, err, "PAGE_SWAP_DISABLE")
+		r.policy |= sevPolicyPageSwapDisable
+		_, err = checkSEVSNPPolicy(parseRaw(t, r.bytes()), SEVSNPPolicy{RequirePageSwapDisable: true}, "sev-snp")
+		require.NoError(t, err)
 	})
 	t.Run("the machine: a chip the policy names, and one it does not", func(t *testing.T) {
 		mine := strings.Repeat("11", 64)
@@ -554,9 +573,26 @@ func TestSEVSNPPolicy_PlatformGuestAndMachine(t *testing.T) {
 		require.NoError(t, err)
 		_, err = checkSEVSNPPolicy(parseRaw(t, milanAtFloor().bytes()), pol, "sev-snp")
 		require.NoError(t, err)
-		_, err = (&SEVSNPPolicyConfig{ChipIDs: []string{"abcd"}}).Policy()
-		require.Error(t, err)
+		for _, none := range []string{"abcd", mine + "1", mine + "zz", ""} {
+			_, err = (&SEVSNPPolicyConfig{ChipIDs: []string{other, none}}).Policy()
+			require.ErrorContains(t, err, "sev_snp.chip_ids[1]: want 64 bytes of hex", none)
+		}
 	})
+}
+
+// A switch set to what it is when it is left out takes nothing away from what
+// the bulletins ask for.
+func TestSEVSNPPolicy_ASwitchThatIsSetAsksForNoLess(t *testing.T) {
+	t.Parallel()
+	yes := true
+	set := SEVSNPPolicy{RequireMitigationBits: &yes, RequireAliasCheckComplete: &yes}
+	for i := range sevChips {
+		c := &sevChips[i]
+		want := SEVSNPPolicy{}.demandOn(c)
+		require.NotZero(t, want.platform&sevPlatformECCEn, c.Variant)
+		want.platform |= sevPlatformAliasCheckComplete // which the bulletins ask of some of the chips
+		require.Equal(t, want, set.demandOn(c), c.Variant)
+	}
 }
 
 // turinAtFloor is a report of a Turin at the floors; no record has a genuine
@@ -572,9 +608,73 @@ func TestSEVSNPPolicy_TurinLayout(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "Turin", d.Product)
 	require.Equal(t, SEVTCB{FMC: 1, BootLoader: 2, TEE: 3, SNP: 8, Microcode: 0x76}, d.TCB.Current)
+	require.Equal(t, "fmc 0x1 bootloader 0x2 tee 0x3 snp 0x8 microcode 0x76", d.TCB.Current.String())
+	require.Equal(t, "bootloader 0x3 tee 0x0 snp 0x1f microcode 0xe1", SEVTCB{BootLoader: 3, SNP: 0x1F, Microcode: 0xE1}.String(), "no other line has an FMC")
 	r.tcb = turinTCB(0x01, 0x02, 0x03, 0x07, 0x76)
 	_, err = checkSEVSNPPolicy(parseRaw(t, r.bytes()), SEVSNPPolicy{}, "sev-snp")
 	denied(t, err, "snp 0x7 below 0x8")
+}
+
+// What the record says of a report is what stands in it, each field its own, at the place
+// that AMD's table gives it (56860, "ATTESTATION_REPORT Structure") and under the names that
+// whoever reads the record knows; and each bit of the guest's policy and of the platform's
+// word under one name.
+func TestSEVSNPReportDetail_IsTheReport(t *testing.T) {
+	raw := milanAtFloor().bytes()
+	put := func(off int, v uint64) { binary.LittleEndian.PutUint64(raw[off:], v) }
+	binary.LittleEndian.PutUint32(raw[0x004:], 7)
+	binary.LittleEndian.PutUint32(raw[0x048:], uint32(sevSigningKeyVLEK)<<2)
+	put(0x008, 0x0137)
+	put(0x040, 0)
+	put(0x038, milanGenoaTCB(1, 2, 3, 4))
+	put(0x180, milanGenoaTCB(5, 6, 7, 8))
+	put(0x1E0, milanGenoaTCB(9, 10, 11, 12))
+	put(0x1F0, milanGenoaTCB(13, 14, 15, 16))
+	put(0x1F8, 0xA)
+	put(0x200, 0xB)
+	copy(raw[0x1E8:], []byte{3, 58, 1})
+	copy(raw[0x1EC:], []byte{2, 57, 4})
+	for i := range 32 {
+		raw[0x140+i] = byte(i)
+	}
+	said := func() string {
+		text, err := json.Marshal(sevSNPReportDetail(parseRaw(t, raw)))
+		require.NoError(t, err)
+		return string(text)
+	}
+	policy := `"guest_policy":{"raw_hex":"%#x","abi_major":1,"abi_minor":55,"smt":false,"migrate_ma":false,"debug":false,"single_socket":false,` +
+		`"cxl_allow":false,"mem_aes_256_xts":false,"rapl_dis":false,"ciphertext_hiding":false,"page_swap_disable":false}`
+	platform := `"platform_info":{"raw_hex":"%#x","smt_en":false,"tsme_en":false,"ecc_en":false,"rapl_dis":false,` +
+		`"ciphertext_hiding_en":false,"alias_check_complete":false,"iommu_write_safe":false,"tio_en":false}`
+	require.JSONEq(t, `{"version":5,"guest_svn":7,"product":"Milan","variant":"Milan","cpuid":{"family":25,"model":1,"stepping":1},`+
+		fmt.Sprintf(policy, 0x137)+`,`+fmt.Sprintf(platform, 0)+`,
+		"tcb":{"current":{"bootloader":1,"tee":2,"snp":3,"microcode":4},"reported":{"bootloader":5,"tee":6,"snp":7,"microcode":8},
+			"committed":{"bootloader":9,"tee":10,"snp":11,"microcode":12},"launch":{"bootloader":13,"tee":14,"snp":15,"microcode":16}},
+		"firmware":{"current":"1.58.3","committed":"4.57.2"},"mitigation_vector":{"launch_hex":"0xa","current_hex":"0xb"},
+		"chip_id_hex":"`+strings.Repeat("11", 64)+`","reported_tcb_raw":578431077140399621,"signing_key":"vlek",
+		"report_id_hex":"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f","floor":{},"floor_source":""}`, said())
+
+	names := func(bit int, off int, was uint64, of, word string) {
+		t.Helper()
+		put(off, was|1<<bit)
+		require.Contains(t, said(), strings.Replace(fmt.Sprintf(of, was|1<<bit), `"`+word+`":false`, `"`+word+`":true`, 1), "bit %d is %s", bit, word)
+		put(off, was)
+	}
+	for bit, word := range map[int]string{16: "smt", 18: "migrate_ma", 19: "debug", 20: "single_socket", 21: "cxl_allow", 22: "mem_aes_256_xts", 23: "rapl_dis",
+		24: "ciphertext_hiding", 25: "page_swap_disable"} {
+		names(bit, 0x008, 0x137, policy, word)
+	}
+	for bit, word := range []string{"smt_en", "tsme_en", "ecc_en", "rapl_dis", "ciphertext_hiding_en", "alias_check_complete", "iommu_write_safe", "tio_en"} {
+		names(bit, 0x040, 0, platform, word)
+	}
+
+	// A report of an earlier version has other bytes where a later one names its
+	// chip, and what is no whole report is told of nothing.
+	binary.LittleEndian.PutUint32(raw[0x000:], sevReportNamesChip-1)
+	early := sevSNPReportDetail(parseRaw(t, raw))
+	require.Zero(t, early.CPUID)
+	require.Empty(t, early.Variant)
+	require.Equal(t, &SEVSNPReportDetail{}, sevSNPReportDetail(&sevSNPReport{Raw: raw[:sevReportLen-1]}))
 }
 
 func TestSEVSNPPolicy_SummaryNamesTheFloorsAndTheDate(t *testing.T) {
@@ -596,6 +696,15 @@ func TestSEVSNPPolicy_SummaryNamesTheFloorsAndTheDate(t *testing.T) {
 	require.Equal(t, azureIsWithout, s.AcceptWithout)
 	require.Equal(t, "bootloader 0x4 snp 0x1b microcode 0xe2, mitigation vector bits 0x7, alias check, ECC", s.Floors["Genoa"])
 	require.Equal(t, "bootloader 0x4 snp 0x6 microcode 0xe2, mitigation vector bits 0x237, ECC, IOMMU write safe", s.Floors["Turin"])
+
+	// A chip that is asked for nothing has nothing said of it.
+	var every []string
+	for i := range sevBulletins {
+		every = append(every, sevBulletins[i].ID)
+	}
+	require.Empty(t, SEVSNPPolicy{AcceptWithout: every}.Summary().Floors["Milan"])
+	yes := true
+	require.Equal(t, "alias check", SEVSNPPolicy{AcceptWithout: every, RequireAliasCheckComplete: &yes}.Summary().Floors["Milan"])
 }
 
 // stampSEVReportAtFloors makes a synthetic report pass the default policy

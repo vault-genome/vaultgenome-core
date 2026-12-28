@@ -1294,7 +1294,7 @@ func TestLiveCustody_OneCustodianGivesNothingAndIsACustodianStill(t *testing.T) 
 	if code := r.standbyGet(t, "/v1/genome/receipt?key_id="+view.Keys[0].KeyID, nil); code != http.StatusNotFound {
 		t.Fatalf("a receipt for a key that was never assembled: %d", code)
 	}
-	if !strings.Contains(alone.log.String(), "this custodian tends its shares and watches again") {
+	if !alone.says("this custodian tends its shares and watches again") {
 		t.Fatalf("the custodian did not go back to its post:\n%s", alone.log.String())
 	}
 
@@ -1569,8 +1569,8 @@ func TestLiveCustody_OnTheRefusalsOfTwoTheStandbyStepsBack(t *testing.T) {
 	if trees != 1 {
 		t.Fatalf("the standby restored %d trees: %v", trees, entries)
 	}
-	if log := r.x.dest.log.String(); !strings.Contains(log, "this destination steps back from the generation, and names the one before at its next handshake") {
-		t.Fatalf("the standby does not say it stepped back:\n%s", log)
+	if !r.x.dest.says("this destination steps back from the generation, and names the one before at its next handshake") {
+		t.Fatalf("the standby does not say it stepped back:\n%s", r.x.dest.log.String())
 	}
 }
 
@@ -2814,7 +2814,7 @@ func TestLiveCustody_ACustodianThatSeesNoTriggerFollowsTheOthers(t *testing.T) {
 		rep, ok := peekReport(reports[1])
 		return ok && rep.Status == "followed" && rep.Continued != nil
 	})
-	if log := procs[1].log.String(); !strings.Contains(log, "follows the others") || strings.Contains(log, "failover triggered") || strings.Contains(log, "failover decided") {
+	if follows, log := procs[1].says("follows the others"), procs[1].log.String(); !follows || strings.Contains(log, "failover triggered") || strings.Contains(log, "failover decided") {
 		t.Fatalf("custodian 2 followed on a trigger, or did not say that it follows:\n%s", log)
 	}
 	waitFor(t, 30*time.Second, "custodian 2 to answer the standby's sentinel for its word", func() bool {
@@ -3033,7 +3033,7 @@ func TestLiveCustody_AKeyGoneFromACustodiansKeysIsSealedAnewFor(t *testing.T) {
 	if to := r.dealtTo(t, 2, 2); !to.word || to.tag == dealt.tag || to.tag == c.escrowTag {
 		t.Fatalf("custodian 2's share of generation 2 was dealt to %+v; the key that is gone is %s", to, dealt.tag)
 	}
-	if !strings.Contains(primary.log.String(), "a custodian could not take its share: the state is sealed anew") {
+	if !primary.says("a custodian could not take its share: the state is sealed anew") {
 		t.Fatalf("the sentinel does not say why it sealed anew\n%s", primary.log.String())
 	}
 	h, _ := r.heartbeat(t)
@@ -3074,7 +3074,7 @@ func TestLiveCustody_AKeyGoneFromACustodiansKeysIsSealedAnewFor(t *testing.T) {
 	if held != 3 {
 		t.Fatalf("custodian 2's log has it take %d shares, want 3: of generations 0 and 1, and of the state sealed anew", held)
 	}
-	if !strings.Contains(procs[1].log.String(), "this custodian can give a share it held no more") {
+	if !procs[1].says("this custodian can give a share it held no more") {
 		t.Fatalf("custodian 2 does not say that it can give a share it held no more\n%s", procs[1].log.String())
 	}
 	// The two others found nothing, and nothing more is sealed.

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -68,8 +69,9 @@ func unreadFrom(at int, list StopList) StopList {
 }
 
 // keepsUnder has a keeper to which something is due make a pass under the
-// stop, and one with a list that cannot be read: it destroys nothing, and does
-// not open its log for what it may not do.
+// stop, and one with a list that cannot be read, whichever time it reads it in
+// the pass: it destroys nothing, and does not open its log for what it may not
+// do.
 func keepsUnder(t *testing.T, k *Keeper, c *custodian, stop revocation.List) {
 	t.Helper()
 	had := len(destructions(t, c))
@@ -83,9 +85,20 @@ func keepsUnder(t *testing.T, k *Keeper, c *custodian, stop revocation.List) {
 	if n := len(destructions(t, c)); n != had || opened != 0 || why == "" || k.waiting != why {
 		t.Fatalf("under the stop: %d destructions, the log opened %d times, waiting because %q, then %q", n-had, opened, why, k.waiting)
 	}
-	k.cfg.Stop, k.nextAsk = unreadFrom(1, list), time.Time{}
-	if err := k.Tend(context.Background()); !errors.Is(err, errUnread) || len(destructions(t, c)) != had || opened != 0 || k.waiting != why {
-		t.Fatalf("with a list that cannot be read: %d destructions, the log opened %d times, waiting because %q: %v", len(destructions(t, c))-had, opened, k.waiting, err)
+	for at, all := 1, false; !all; at++ {
+		read := 0
+		k.cfg.Stop, k.nextAsk = func() (revocation.List, error) {
+			if read++; read == at {
+				return revocation.List{}, errUnread
+			}
+			return list()
+		}, time.Time{}
+		err := k.Tend(context.Background())
+		all = read < at
+		if errors.Is(err, errUnread) == all || read == 0 || len(destructions(t, c)) != had || opened != 0 || k.waiting != why {
+			t.Fatalf("with a list that cannot be read the %d. time of %d: %d destructions, the log opened %d times, waiting because %q: %v",
+				at, read, len(destructions(t, c))-had, opened, k.waiting, err)
+		}
 	}
 }
 
@@ -279,18 +292,20 @@ func (s *spendsOn) spend(what, redealing string, on replace.Journal) error {
 	err := on(func(_ []audit_event.AuditEvent, emit func(audit_event.Kind, []byte) error) error {
 		return emit(audit_event.KindKeySharesRedealt, []byte(`{"act":"spent"}`))
 	})
-	if err == nil {
-		s.spent[what] = append(s.spent[what], redealing)
+	if err != nil {
+		return fmt.Errorf("the keys of %s: %w", redealing, err)
 	}
-	return err
+	s.spent[what] = append(s.spent[what], redealing)
+	return nil
 }
 
 // The keys a custodian offered in a re-dealing that is over, or for shares
 // that are gone, stay as any other key does while the operator's stop stands,
 // with a fleet and without one: where it stands already — and then the log is
 // not opened —, where it comes while the keeper waits for the log, and where
-// its list cannot be read, then or before. They go at a pass after it. What
-// the store could not do is not taken for done, and ends the pass.
+// its list cannot be read, then or before. They go at a pass after it. A key
+// whose destruction the log does not take stays too. What the store could not
+// do is not taken for done, and ends the pass.
 func TestKeeper_TheKeysOfARedealingStayUnderTheStop(t *testing.T) {
 	q := newQuorum(t)
 	k, c := q.keepers(shared_time.NewSystemClock())[0], q.custodians[0]
@@ -323,6 +338,12 @@ func TestKeeper_TheKeysOfARedealingStayUnderTheStop(t *testing.T) {
 	store.fails = map[string]error{"over": full, "gone": full}
 	kept("with a store that fails", full, 0, func() {})
 	store.fails = nil
+	k.cfg.Journal = uses(func(act func([]audit_event.AuditEvent, func(audit_event.Kind, []byte) error) error) error {
+		return journal(func(events []audit_event.AuditEvent, _ func(audit_event.Kind, []byte) error) error {
+			return act(events, func(audit_event.Kind, []byte) error { return full })
+		})
+	}, &opened)
+	kept("with a log that takes no record", full, 1, func() {})
 	k.cfg.Journal = func(act func([]audit_event.AuditEvent, func(audit_event.Kind, []byte) error) error) error {
 		c.stop = theStop(4)
 		return uses(journal, &opened)(act)

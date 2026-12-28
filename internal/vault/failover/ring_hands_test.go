@@ -159,12 +159,16 @@ func (h *handRunOf) Run(ctx context.Context) (sentinel.Result, error) {
 }
 
 // handRun waits until the hand of fleet server server has made the
-// sentinel of a turn — another than gone, when that is given — and returns
-// the latest it made.
+// sentinel of a turn — another than gone, when that is given, which ended
+// with its daemon — and returns the latest it made. One that came after gone
+// has written a heartbeat of its own by then (beats).
 func (r *ring) handRun(server uint32, turn uint64, gone *handRunOf) *handRunOf {
 	r.t.Helper()
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
 		if v, ok := r.handRuns.Load(handKey{server, turn}); ok && v.(*handRunOf) != gone {
+			if gone != nil {
+				r.beats(server, turn)
+			}
 			return v.(*handRunOf)
 		}
 		if time.Now().After(deadline) {

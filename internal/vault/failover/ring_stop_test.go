@@ -30,7 +30,8 @@ import (
 // the turn —, and the turn is still to be moved. A list that revokes what
 // the turn's primary attests stops it as one that stops everything does;
 // one that revokes another measurement does not. After the lift the
-// trigger is decided anew. A list that cannot be read decides nothing.
+// trigger is decided anew. A list that cannot be read decides nothing, and
+// neither does a log.
 func TestRingExecutor_DecidesNoMoveUnderTheOperatorsStop(t *testing.T) {
 	r := newRing(t)
 	c := r.custodians[0]
@@ -144,6 +145,28 @@ func TestRingExecutor_DecidesNoMoveUnderTheOperatorsStop(t *testing.T) {
 	if _, err := ex.Failover(ctx, Trigger{Kind: TriggerCompromise, At: r.clock.Now().UTC(), Evidence: []byte("the sentinel's word")}); err == nil ||
 		!strings.Contains(err.Error(), "custodian 1: the operator's stop list: the list on the disk is older than one read before") || decided() != 6 || chosen != 2 {
 		t.Fatalf("a trigger under a list that cannot be read: %v, %d decisions, %d choices", err, decided(), chosen)
+	}
+
+	// Nor does a log that cannot be read once the list is: it is not known then
+	// whether this trigger is on it already.
+	c.stop = revocation.List{Serial: 6, StopAll: true}
+	cfg = config()
+	unread, stop, log, listed := errors.New("the log on the disk does not read"), cfg.Stop, cfg.Events, false
+	cfg.Stop = func() (revocation.List, error) {
+		listed = true
+		return stop()
+	}
+	cfg.Events = func() ([]audit_event.AuditEvent, error) {
+		if listed {
+			return nil, unread
+		}
+		return log()
+	}
+	ex, err = New(cfg)
+	must(t, err)
+	listed = false
+	if _, err := ex.Failover(ctx, Trigger{Kind: TriggerCompromise, At: r.clock.Now().UTC(), Evidence: []byte("the sentinel's word")}); !errors.Is(err, unread) || decided() != 6 || chosen != 2 {
+		t.Fatalf("a trigger with a log that cannot be read: %v, %d decisions, %d choices", err, decided(), chosen)
 	}
 }
 

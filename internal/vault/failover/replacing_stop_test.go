@@ -75,7 +75,7 @@ func TestReplacing_NothingGoesOnUnderTheOperatorsStop(t *testing.T) {
 		t.Fatalf("under the stop custodian one keeps %d re-dealings, had the machine of the reserve keep %d and asked for %d parcels", one.kept(t), in.kept(t), to.contents.Load())
 	}
 	unread = true
-	if _, err := one.rs.Round(context.Background(), r, to, keyIDs, nil); !errors.Is(err, ErrStopUnread) || !strings.Contains(err.Error(), "does not verify") {
+	if _, err := one.rs.Round(context.Background(), r, to, keyIDs, nil); !errors.Is(err, ErrStopUnread) || !strings.Contains(err.Error(), ErrStopUnread.Error()+": the list's signature does not verify") {
 		t.Fatalf("a round with a list that cannot be read: %v", err)
 	}
 	unread = false

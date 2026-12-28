@@ -5,6 +5,7 @@ package failover
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -158,6 +159,48 @@ func TestReplacing_AMachineOfTheReserveThatAnswersIsNotGonePast(t *testing.T) {
 		x.round(in, first)
 		if next, past := next(); next.ID() != first.ID() || len(past) != 0 {
 			t.Fatalf("custodian two goes past a machine of the reserve that answered a moment ago: the next is %.12s, rank %d, past %+v", next.ID(), next.Rank, past)
+		}
+	}
+}
+
+// noParcels is a way over which the others' offers come, and nothing of
+// their parcels.
+type noParcels struct{ Carrier }
+
+func (noParcels) Contents(context.Context, Custodian, string, int) ([]byte, error) {
+	return nil, errors.New("nothing of a parcel comes")
+}
+
+// One answer is enough: a machine of the reserve that gave its offer, and
+// nothing of its parcel, was there. Its silence begins with the round after.
+func TestReplacing_AMachineOfTheReserveThatGaveAnOfferWasThere(t *testing.T) {
+	t.Parallel()
+	x := newReplacingRig(t, 2)
+	x.resign(func(p *Policy) { p.Custody.LostSeconds = 12 })
+	clock := shared_time.NewFakeClock(time.Now())
+	x.clock = clock
+	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
+	ks := []*Keeper{one.keeper, two.keeper, three.keeper}
+	tend(t, ks...)
+	_ = x.sentinel(context.Background())
+	_ = x.next(ks, 1, "weights v1")
+	tend(t, ks...)
+	delete(x.carrier, one.named.Endpoint)
+	first, err := x.pol.Replacement(x.pol.Set(), 1, 1)
+	must(t, err)
+	in := x.wire(x.reserve[0], 1, nil)
+	// With no generation to deal it is asked for one key, that of its opening.
+	if _, err := two.rs.Round(context.Background(), first, noParcels{x.carrier}, nil, nil); err != nil {
+		t.Fatalf("custodian two's round in which nothing of a parcel came: %v", err)
+	}
+	delete(x.carrier, in.named.Endpoint)
+	for n := 1; n <= 3; n++ {
+		clock.Step(13 * time.Second)
+		x.round(two, first)
+		next, past, err := two.rs.Next(1, string(x.custodians[0].kid))
+		must(t, err)
+		if gone := n == 3; gone != (len(past) == 1) || gone == (next.ID() == first.ID()) {
+			t.Fatalf("after %d rounds without an answer the next is %.12s, rank %d, past %+v", n, next.ID(), next.Rank, past)
 		}
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -158,10 +159,12 @@ func TestOperatorStop_AHostStartedAgainGoesByItsLog(t *testing.T) {
 		require.Equal(t, hex.EncodeToString(k.key.Public().Bytes), now.holder)
 	}
 	require.Equal(t, 1, bytes.Count(log.Bytes(), []byte("is not in its place")), "it is said once for a file")
+	require.Contains(t, log.String(), "sha256="+revocation.FileDigest(second)+" serial_in_force=3", "which file is there, and what is in force")
 	require.NoError(t, stop.putBack())
 	in, err := os.ReadFile(k.cfg.ListPath)
 	require.NoError(t, err)
 	require.Equal(t, third, in)
+	readBy(t, 0o644, k.cfg.ListPath)
 	_, err = stop.list()
 	require.NoError(t, err)
 
@@ -216,7 +219,7 @@ func TestOperatorStop_WhereAConsoleGivesOutTheKey(t *testing.T) {
 	require.False(t, list.StopAll)
 
 	for what, onRecord := range map[string]revocation.Newest{
-		"the log names a list, so somebody holds the stop":      {Serial: 2},
+		"the log names a list, so somebody holds the stop":      {Serial: 1},
 		"it says who, and v0.15.0 did not say under which name": {Holder: revocation.HolderOf(k.key.Public(), "")},
 	} {
 		_, err = console(onRecord).list()
@@ -227,6 +230,9 @@ func TestOperatorStop_WhereAConsoleGivesOutTheKey(t *testing.T) {
 	require.NoError(t, os.WriteFile(k.cfg.PublicKeyPath, []byte("not a key"), 0o644))
 	_, err = stop.list()
 	require.ErrorContains(t, err, "public_key_path", "a key that does not read is somebody's")
+	_, held, err := stop.operator()
+	require.Error(t, err)
+	require.False(t, held, "whose it is it does not say")
 
 	require.NoError(t, os.WriteFile(k.cfg.PublicKeyPath, pub, 0o644))
 	_, err = stop.list()
@@ -268,12 +274,12 @@ func TestOperatorStop_TheKeyIsTheOneOnTheRecord(t *testing.T) {
 		"gone, by a list under the shared name": {true, shared, false, "nobody's", ""},
 		"another's, by a list under the shared name":   {true, shared, false, "another's", notTheirs},
 		"theirs, by its digest":                        {true, own, true, "theirs", ""},
-		"gone, by its digest":                          {true, own, true, "nobody's", "public_key_path"},
+		"gone, by its digest":                          {true, own, true, "nobody's", "no such file"},
 		"another's, by its digest":                     {true, own, true, "another's", notTheirs},
-		"gone, as v0.15.0 recorded who holds it":       {true, "", false, "nobody's", "public_key_path"},
+		"gone, as v0.15.0 recorded who holds it":       {true, "", false, "nobody's", "no such file"},
 		"another's, as v0.15.0 recorded who holds it":  {true, "", false, "another's", ""},
 		"theirs, on a host that gives nobody the stop": {false, shared, true, "theirs", ""},
-		"gone, on such a host":                         {false, shared, false, "nobody's", "public_key_path"},
+		"gone, on such a host":                         {false, shared, false, "nobody's", "no such file"},
 		"another's, on such a host":                    {false, shared, true, "another's", notTheirs},
 		"another's, for a new name on such a host":     {false, "operator-before", true, "another's", ""},
 	} {
@@ -315,6 +321,7 @@ func TestOperatorStop_TheKeyIsTheOneOnTheRecord(t *testing.T) {
 			back, err := os.ReadFile(k.cfg.PublicKeyPath)
 			require.NoError(t, err, name)
 			require.Equal(t, string(pemOf(t, k.key.Public())), string(back), name)
+			readBy(t, 0o644, k.cfg.PublicKeyPath)
 		}
 	}
 
@@ -323,7 +330,7 @@ func TestOperatorStop_TheKeyIsTheOneOnTheRecord(t *testing.T) {
 	stop := newOperatorStop(k.cfg, kms.DefaultSignaturePolicy(), revocation.Newest{Holder: revocation.Holder{KeySHA256: "a digest", KeyHex: "no key", SignsAs: own}}, nil)
 	stop.own, stop.gives = own, true
 	_, err := stop.list()
-	require.ErrorContains(t, err, "cannot be put there again")
+	require.ErrorContains(t, err, fmt.Sprintf("public_key_path %q: the key is not there, and cannot be put there again: encoding/hex: ", k.cfg.PublicKeyPath))
 	require.NoFileExists(t, k.cfg.PublicKeyPath, "what is no key is not put in its place")
 
 	// A key that was put there by hand may be of another suite than a person's
@@ -356,6 +363,14 @@ func TestOperatorStop_TheKeyIsTheOneOnTheRecord(t *testing.T) {
 	}
 }
 
+// readBy holds the file at path to its mode: who may read it.
+func readBy(t *testing.T, mode os.FileMode, path string) {
+	t.Helper()
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	require.Equal(t, mode, info.Mode().Perm(), path)
+}
+
 // What a console noted of a stop before this start is taken up where it is
 // one: signed by the operator, a stop, and newer than what the record holds.
 // The reason that anything else is not says which of them it lacks.
@@ -367,9 +382,10 @@ func TestOperatorStop_TakesUp(t *testing.T) {
 		noted  []byte
 		before uint64
 	}{
-		"signature does not verify": {newStopKept(t).sign(t, revocation.List{Serial: 3, StopAll: true}), 0},
-		"this list stops nothing":   {k.sign(t, revocation.List{Serial: 3}), 0},
-		"list 3 is known already":   {noted, 3},
+		"signature does not verify":                   {newStopKept(t).sign(t, revocation.List{Serial: 3, StopAll: true}), 0},
+		"this list stops nothing":                     {k.sign(t, revocation.List{Serial: 3}), 0},
+		"list 3 is known already, and this is list 3": {noted, 3},
+		"list 4 is known already, and this is list 3": {noted, 4},
 	} {
 		_, err := stop.takeUp(k.holder(), tc.noted, revocation.Newest{Serial: tc.before})
 		require.ErrorContains(t, err, why)
@@ -683,5 +699,11 @@ func TestOperatorStop_WhatAPersonBrings(t *testing.T) {
 		}
 		require.NotNil(t, refused, name)
 		require.Equal(t, tc.code, refused.code, name)
+		switch tc.code { // it says what a list has to be that is taken
+		case "list_unreadable":
+			require.Contains(t, refused.message, fmt.Sprintf("under --kid operator-test and with a number above %d (", tc.went.Serial), name)
+		case "list_old":
+			require.Equal(t, fmt.Sprintf("this list's number %d is not newer than the one in force (2)", max(tc.brings, -tc.brings)), refused.message, name)
+		}
 	}
 }

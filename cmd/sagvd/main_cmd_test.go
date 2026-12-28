@@ -243,12 +243,13 @@ func TestRunDaemon_ServesUntilSignalled(t *testing.T) {
 	require.NoError(t, err)
 	require.Positive(t, st.Size(), "the audit log was created")
 
-	// Without gate jobs there is no audit log and the REST API accepts no
-	// jobs; the daemon says so at start and still serves its listeners.
+	// Without gate jobs there is no audit log, nobody asks for the stop list,
+	// and the REST API accepts no jobs; the daemon says so at start and still
+	// serves its listeners.
 	bare := cfg
 	bare.Genome = GenomeConfig{Gate: cfg.Genome.Gate}
 	bare.Audit.LogPath = ""
-	bare.OperatorStop = OperatorStopConfig{}
+	bare.OperatorStop = OperatorStopConfig{KeyID: "operator", PublicKeyPath: filepath.Join(f.dir, "no such key"), ListPath: filepath.Join(f.dir, "no such list")}
 	bare.Health.ListenAddress = freePort(t)
 	bare.HTTPAPI.ListenAddress = freePort(t)
 	require.NoError(t, bare.Validate())
@@ -267,6 +268,38 @@ func TestRunDaemon_ServesUntilSignalled(t *testing.T) {
 	})
 	require.NoError(t, runErr)
 	require.Equal(t, http.StatusServiceUnavailable, submitCode, "gate jobs are not configured")
+}
+
+// What the daemon says at its start of the audit log that it goes on with: how
+// many events there are, and how many of them stand in the live segment.
+func TestRunDaemon_SaysWhatItsAuditLogHolds(t *testing.T) {
+	f, cfg := daemonConfig(t)
+	a, _ := openSegmentedAudit(t, cfg, shared_time.NewSystemClock())
+	require.NoError(t, os.MkdirAll(cfg.Audit.ArchiveDirectory(), 0o700))
+	refuse(t, a, 3)
+	closeAsV0150(t, a)
+	refuse(t, a, 1)
+	require.NoError(t, a.Close())
+
+	cfg.Log.Level, cfg.Health.ListenAddress = "info", freePort(t)
+	stderr := os.Stderr
+	defer func() { os.Stderr = stderr }()
+	said, err := os.Create(filepath.Join(t.TempDir(), "said"))
+	require.NoError(t, err)
+	os.Stderr = said
+	require.NoError(t, runUntilSignalled(t, writeConfig(t, f.dir, "daemon.json", cfg), func() bool {
+		resp, err := http.Get("http://" + cfg.Health.ListenAddress + "/readyz")
+		if err != nil {
+			return false
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode == http.StatusOK
+	}))
+	os.Stderr = stderr
+	require.NoError(t, said.Close())
+	text, err := os.ReadFile(said.Name())
+	require.NoError(t, err)
+	require.Contains(t, string(text), `"events":5,"live_segment_events":2,`)
 }
 
 // workerOf is a worker of the daemon that cfg describes: tee.peer pins its

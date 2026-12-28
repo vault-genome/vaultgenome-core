@@ -285,28 +285,37 @@ func TestConsoleStop_HandedOn(t *testing.T) {
 
 // While the stop is on it is read as on, or as one that cannot be read: a key
 // file that is gone for a moment, as a deployment replaces it, never makes it
-// a stop that nobody holds. Where the server gave the stop out it puts the
-// key back itself.
+// a stop that nobody holds. A server that knows whose the stop is puts the key
+// back itself: one that gave the stop out does, and so does one that has read a
+// list under a key that was put there by hand. Until it has read one, a stop
+// whose key is gone is one that cannot be read.
 func TestConsoleStop_AKeyThatIsGoneForAMoment(t *testing.T) {
 	for _, given := range []bool{true, false} {
 		f := newConsoleFixture(t)
 		var said syncBuffer
 		f.srv.stop.logger = slog.New(slog.NewTextHandler(&said, nil))
+		key := f.stop.PublicKeyPath
 		if given {
 			owner := f.join(t, "Serhii", console.RoleOwner)
 			owner.puts(t, owner.signStop(t, 1, true))
 		} else {
 			owner := f.byHand(t, "Serhii")
 			require.NoError(t, os.WriteFile(f.stop.ListPath, owner.signStop(t, 1, true), 0o644))
+			require.NoError(t, os.Rename(key, key+".away"))
+			require.NotEmpty(t, f.srv.stop.state().Error)
+			require.True(t, f.stops())
+			require.NoFileExists(t, key, "it does not know whose it was")
+			require.NoError(t, os.Rename(key+".away", key))
+			require.Empty(t, f.srv.stop.state().Error)
 		}
 		var over atomic.Bool
 		replaced := make(chan struct{})
 		go func() {
 			defer close(replaced)
 			for !over.Load() {
-				_ = os.Rename(f.stop.PublicKeyPath, f.stop.PublicKeyPath+".away")
+				_ = os.Rename(key, key+".away")
 				time.Sleep(50 * time.Microsecond)
-				_ = os.Rename(f.stop.PublicKeyPath+".away", f.stop.PublicKeyPath)
+				_ = os.Rename(key+".away", key)
 				time.Sleep(200 * time.Microsecond)
 			}
 		}()
@@ -324,11 +333,11 @@ func TestConsoleStop_AKeyThatIsGoneForAMoment(t *testing.T) {
 		over.Store(true)
 		<-replaced
 		require.False(t, t.Failed())
-		if given {
-			require.Contains(t, string(said.Bytes()), "is there again: this server knows whose it is")
-		} else {
-			require.NotZero(t, away)
-		}
+
+		require.NoError(t, os.Remove(key))
+		require.True(t, f.srv.stop.state().StopAll)
+		require.FileExists(t, key)
+		require.Contains(t, said.String(), "is there again: this server knows whose it is")
 	}
 }
 
@@ -546,29 +555,37 @@ func TestConsoleMove_AStopDropsWhatIsOnItsWay(t *testing.T) {
 	between, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = between.Close() })
-	ended := make(chan error, 1)
+	var broke error
+	ended := make(chan struct{})
 	go func() {
+		defer close(ended)
 		in, err := between.Accept()
 		if !assert.NoError(t, err) {
 			return
 		}
+		defer func() { _ = in.Close() }()
+		assert.NoError(t, in.SetReadDeadline(time.Now().Add(20*time.Second)))
 		out, err := net.Dial("tcp", m.to.srv.Addr())
 		if !assert.NoError(t, err) {
 			return
 		}
+		defer func() { _ = out.Close() }()
 		go func() { _, _ = io.Copy(in, out) }()
-		_, err = io.Copy(out, in)
-		_, _ = in.Close(), out.Close()
-		ended <- err
+		_, broke = io.Copy(out, in)
 	}()
+	// The new server answers once it has been seen how the connection ends: on
+	// Linux an answer that is written there takes the news of a break, and
+	// whoever reads after it sees an ordinary end.
 	m.to.around("/v1/console/incoming/"+m.bundle, func(_ *http.Request, serve func()) {
 		m.owner.puts(t, m.owner.signStopAs(t, m.from.own(), revocation.List{Serial: 2, StopAll: true}))
+		<-ended
 		serve()
 	})
 	status, raw := m.owner.do(t, http.MethodPost, "/v1/console/move", m.order(t, "order-1", func(o *console.MoveOrder) { o.To.Address = between.Addr().String() }))
 	require.Equal(t, http.StatusConflict, status, string(raw))
 	require.Equal(t, "stopped", errCode(t, raw))
-	require.ErrorIs(t, <-ended, syscall.ECONNRESET)
+	<-ended
+	require.ErrorIs(t, broke, syscall.ECONNRESET)
 	require.False(t, m.targetHasModel())
 
 	// After it no other connection is made for that move; before it, one that

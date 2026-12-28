@@ -608,9 +608,12 @@ func TestCustodianConsole_AStopWaitsForNoRecord(t *testing.T) {
 	by, _ := con.knows(c.operator.key())
 	con.stopMu.Lock()
 	for _, list := range [][]byte{c.list(t, 5, true, "third"), c.list(t, 6, false, "")} {
-		_, again, refused := c.host.stop.bring(by, list, con.beforeItIsInForce)
+		in, again, refused := c.host.stop.bring(by, list, con.beforeItIsInForce)
 		require.Nil(t, refused)
 		require.False(t, again)
+		if in.StopAll {
+			require.Equal(t, "it came into force at this moment", con.lacks(in), "nobody has tried to record it yet")
+		}
 		require.NoError(t, c.host.stop.putBack())
 	}
 	con.stopMu.Unlock()
@@ -696,6 +699,29 @@ func TestCustodianConsole_AStopInItsPlaceWaitsForTheLog(t *testing.T) {
 	require.Empty(t, lacks())
 	require.True(t, c.done(t)[2].Found)
 	require.Equal(t, 1, bytes.Count(c.log.Bytes(), []byte(waits)))
+}
+
+// What people do under a stop is on the record with its number, and that is
+// not the stop: one that was put in its place by hand is taken up all the
+// same, and the record holds it whole from then on.
+func TestCustodianConsole_AStopThatTheRecordOnlyNames(t *testing.T) {
+	c := newCustodyConsole(t)
+	con, second := c.console(), c.list(t, 2, true, "incident 12")
+	func() {
+		con.stopMu.Lock() // nobody takes it up yet
+		defer con.stopMu.Unlock()
+		require.NoError(t, writeConsoleFile(c.f.cfg.CrossCloud.OperatorStop.ListPath, second, 0o644))
+		require.Equal(t, inItsFileAlone, c.lacks(t))
+		c.joins(t, "Anna", console.RoleViewer)
+		require.Equal(t, []uint64{2, 2}, under(c.done(t)))
+		require.Equal(t, inItsFileAlone, c.lacks(t))
+	}()
+	con.recordInForce()
+	require.Empty(t, c.lacks(t))
+	done := c.done(t)
+	require.Equal(t, []string{console.ActionInviteMade, console.ActionPersonJoined, console.ActionStopSet}, actions(done))
+	require.True(t, done[2].Found)
+	require.Equal(t, second, done[2].List)
 }
 
 // A list is in force whatever the disk takes of it. A machine that cannot
@@ -884,7 +910,10 @@ func TestCustodianConsole_AStopIsKeptOnceTheDiskTakesIt(t *testing.T) {
 
 	require.NoError(t, os.Chmod(log, 0o600))
 	require.Eventually(t, func() bool { return c.asks(t, c.operator).Stop.NotRecorded == "" }, 20*time.Second, 20*time.Millisecond)
-	require.Equal(t, inItsFileAlone, con.lacks(revocation.List{Serial: 3, StopAll: true}), "what kept this one off the record is over")
+	con.stopMu.Lock() // whoever puts it on the record is through with it then
+	next := con.lacks(revocation.List{Serial: 3, StopAll: true})
+	con.stopMu.Unlock()
+	require.Equal(t, inItsFileAlone, next, "what kept this one off the record is over")
 	require.NoFileExists(t, notes)
 	require.Equal(t, console.ActionStopSet, actions(c.done(t))[2])
 	require.Equal(t, 4, bytes.Count(c.log.Bytes(), []byte("is beside again: it was gone, or the disk had not taken it")))
@@ -1068,7 +1097,7 @@ func TestCustodianConsole_TakesUpTheStopsLeftUnrecorded(t *testing.T) {
 	second := c.list(t, 2, true, "second")
 	place(second)
 	recorded(second, "second")
-	require.Empty(t, c.lacks(t))
+	require.Eventually(t, func() bool { return c.lacks(t) == "" }, 20*time.Second, 5*time.Millisecond)
 	require.True(t, c.done(t)[0].Found)
 	require.Equal(t, 1, bytes.Count(c.log.Bytes(), []byte("a stop is in force that nothing but its file has, and is taken up")))
 	c.joins(t, "Anna", console.RoleViewer)

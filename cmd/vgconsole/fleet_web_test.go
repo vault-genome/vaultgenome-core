@@ -247,6 +247,9 @@ func runs(t *testing.T, in io.Reader, args ...string) (url string, said func() s
 	raw, err := os.ReadFile(filepath.Join(home, "running.url"))
 	require.NoError(t, err)
 	require.Equal(t, url, string(raw))
+	info, err := os.Stat(filepath.Join(home, "running.url"))
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), info.Mode().Perm(), "it lets whoever reads it do what the person may")
 	return url, func() string { mu.Lock(); defer mu.Unlock(); return out.String() }, end
 }
 
@@ -343,7 +346,8 @@ func TestRunWhereItsAddressIsNotKept(t *testing.T) {
 
 // The program is told to go while a page waits for a server that does not
 // answer, or while a browser holds a connection that it opened in advance and
-// has asked nothing over. The one is not waited for, and the other is no error.
+// has asked nothing over, and another whose question has come by half. The page
+// is not waited for. The other two are no error, and have two seconds.
 func TestRunEndsWhateverAPageIsAt(t *testing.T) {
 	t.Parallel()
 	silent, err := net.Listen("tcp", "127.0.0.1:0")
@@ -371,8 +375,31 @@ func TestRunEndsWhateverAPageIsAt(t *testing.T) {
 	require.NoError(t, end())
 	require.Less(t, time.Since(began), 2*time.Second)
 
-	url, _, end := starts()
-	require.NoError(t, askRunning(url, http.MethodGet, "/api/ping", nil, time.Second), "the program has taken the connection before this one")
+	url, idle, end := starts()
+	half, err := net.Dial("tcp", idle.RemoteAddr().String())
+	require.NoError(t, err)
+	defer func() { _ = half.Close() }()
+	_, err = fmt.Fprintf(half, "POST /api/seen HTTP/1.1\r\nHost: %s\r\n%s: tk\r\nContent-Length: 2\r\n\r\n{", half.RemoteAddr(), tokenHeader)
+	require.NoError(t, err)
+	require.NoError(t, askRunning(url, http.MethodGet, "/api/ping", nil, time.Second), "the program has taken the connections before this one")
+	began = time.Now()
+	require.NoError(t, end())
+	require.GreaterOrEqual(t, time.Since(began), 2*time.Second, "what is on its way has so long to get there")
+}
+
+// A connection over which nothing is asked is given five seconds, and is not
+// kept: whoever opened enough of them would have them all.
+func TestAConnectionThatAsksNothingIsClosed(t *testing.T) {
+	t.Parallel()
+	url, _, end := runs(t, strings.NewReader(""), "--data-dir", t.TempDir(), "--no-open")
+	began := time.Now()
+	page, err := net.Dial("tcp", strings.TrimSuffix(strings.TrimPrefix(url, "http://"), "/#t=tk"))
+	require.NoError(t, err)
+	defer func() { _ = page.Close() }()
+	require.NoError(t, page.SetReadDeadline(began.Add(30*time.Second)))
+	_, err = page.Read(make([]byte, 1))
+	require.ErrorIs(t, err, io.EOF)
+	require.GreaterOrEqual(t, time.Since(began), 5*time.Second)
 	require.NoError(t, end())
 }
 
@@ -417,7 +444,7 @@ func TestUnneeded(t *testing.T) {
 	t.Run("in a browser", func(t *testing.T) {
 		w := alone(t)
 		synctest.Test(t, func(t *testing.T) {
-			after(t, 7*time.Minute+time.Second+idleLimit, w, nil, func() {
+			after(t, 27*time.Minute+time.Second, w, nil, func() {
 				for range 7 {
 					time.Sleep(time.Minute)
 					asks(w)
@@ -429,7 +456,7 @@ func TestUnneeded(t *testing.T) {
 		w := alone(t)
 		synctest.Test(t, func(t *testing.T) {
 			window := make(chan struct{})
-			after(t, 9*time.Hour+31*time.Second+idleWindowGone, w, window, func() {
+			after(t, 9*time.Hour+2*time.Minute+time.Second, w, window, func() {
 				time.Sleep(9 * time.Hour) // under other windows its page may ask nothing
 				close(window)
 				time.Sleep(30 * time.Second)
@@ -459,10 +486,10 @@ func TestUnneeded(t *testing.T) {
 			s := &server{id: "a", known: &known{away: m}}
 			w.app.servers[s.id] = s
 			synctest.Test(t, func(t *testing.T) {
-				limit := time.Duration(idleLimit)
+				limit := 20 * time.Minute
 				var gone chan struct{}
 				if window {
-					gone, limit = make(chan struct{}), idleWindowGone
+					gone, limit = make(chan struct{}), 90*time.Second
 					close(gone)
 				}
 				after(t, 5*time.Hour+limit, w, gone, func() {

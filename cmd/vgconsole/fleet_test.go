@@ -436,6 +436,15 @@ func TestFleet_CheckedFromATerminal(t *testing.T) {
 	require.Zero(t, rc)
 	require.Equal(t, 1, c.machines[0].times(askJoin), "the code is used once")
 
+	// Nor does a fleet stand for a server beside it that could not be opened.
+	beside := filepath.Join(f.app.dir, "servers", strings.Repeat("01", 8)+".json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(beside), 0o700))
+	require.NoError(t, os.WriteFile(beside, []byte("{"), 0o600))
+	shown, rc = checked(t, f)
+	require.Equal(t, 1, rc)
+	require.Equal(t, console.FleetRunning, shown.State)
+	require.NoError(t, os.Remove(beside))
+
 	// One that does not answer, or cannot read a stop list, did not prove
 	// itself: the reserve too. The others show the fleet still.
 	for i := range c.machines {
@@ -965,6 +974,44 @@ func TestFleet_AStopThatIsNotOnTheRecordYet(t *testing.T) {
 	require.Equal(t, []bool{false, false, true, false}, recorded(f.See()))
 }
 
+// What a machine says of its stop list is taken as it says it: which one it
+// goes by, whether its record has that one, and that it can read none. One that
+// stands under another policy says all of that too. A list that is not the
+// operator's is none, and what was known of the machine before stays.
+func TestFleet_WhatAMachineSaysOfItsStop(t *testing.T) {
+	t.Parallel()
+	c := newCustody(t)
+	f := c.operator()
+	ours := c.ring.StopList(4, true, time.Now())
+	theirs := newCustody(t).ring.StopList(4, true, time.Now())
+	list := c.read(ours)
+	goesBy := &signedList{List: list, raw: ours}
+	told := func(stop failover.StopSeen, list *revocation.List) *console.Told {
+		return &console.Told{View: failover.FleetView{Stop: stop}, Stop: list}
+	}
+	const why = "the log is held by another act"
+	for name, tc := range map[string]struct {
+		told *console.Told
+		err  error
+		is   stopToldOf
+	}{
+		"a list on its record":     {told(failover.StopSeen{List: ours}, &list), nil, stopToldOf{list: goesBy}},
+		"a list not on its record": {told(failover.StopSeen{List: ours, NotRecorded: why}, &list), nil, stopToldOf{list: goesBy, unrecorded: true}},
+		"none that it can read":    {told(failover.StopSeen{Error: "no such file"}, nil), nil, stopToldOf{unread: true}},
+		"under another policy, a list on its record": {nil, &failover.OtherPolicyError{PolicySerial: 9, Stop: failover.StopSeen{List: ours}},
+			stopToldOf{list: goesBy, policy: 9}},
+		"under another policy, a list not on its record": {nil, &failover.OtherPolicyError{PolicySerial: 9, Stop: failover.StopSeen{List: ours, NotRecorded: why}},
+			stopToldOf{list: goesBy, unrecorded: true, policy: 9}},
+		"under another policy, none that it can read": {nil, &failover.OtherPolicyError{PolicySerial: 9, Stop: failover.StopSeen{Error: "no such file"}},
+			stopToldOf{unread: true, policy: 9}},
+		"under another policy, somebody else's list": {nil, &failover.OtherPolicyError{PolicySerial: 9, Stop: failover.StopSeen{List: theirs}},
+			stopToldOf{policy: 9}},
+		"nothing": {nil, io.ErrUnexpectedEOF, stopToldOf{}},
+	} {
+		require.Equal(t, tc.is, f.stopAt(tc.told, tc.err), name)
+	}
+}
+
 // A machine that held the newest list and can read none now is brought it
 // again: it goes by none until its record's own is back in its place. So is
 // one that stands under another policy. Only the operator brings it.
@@ -972,7 +1019,15 @@ func TestFleet_AMachineWhoseListIsNotInItsPlace(t *testing.T) {
 	t.Parallel()
 	c := newCustody(t)
 	f, other := c.operator(), c.person("Anna")
+	c.does(func() { c.machines[0].unrecorded = "the log is held by another act" })
 	asks(f)
+	require.True(t, f.machines[0].unrecorded)
+	c.does(func() { c.machines[0].unrecorded, c.machines[0].unread = "", "no such file" })
+	asks(f)
+	require.False(t, f.machines[0].unrecorded, "it goes by none that its record could lack")
+	brings(f)
+	require.Equal(t, 1, c.machines[0].times(askStop), "it goes by none, and the first list of all is newer")
+	require.Equal(t, console.MachineAnswers, asks(f).Custodians[0].State)
 	require.NoError(t, f.Stop(true))
 	brings(f)
 	require.Equal(t, console.FleetStopped, asks(f).State)
@@ -1063,6 +1118,36 @@ func TestFleet_AListSignedElsewhere(t *testing.T) {
 	require.Equal(t, uint64(10), f.stops.last())
 	brings(f)
 	require.Equal(t, console.FleetStopped, asks(f).State)
+}
+
+// The page may be closed as soon as the stop is pressed. A machine that does
+// not take the stop, for it was given another list since, is asked which one,
+// and the stop is signed again over that.
+func TestFleet_AStopIsCarriedOutWithNobodyLooking(t *testing.T) {
+	t.Parallel()
+	c := newCustody(t)
+	f := c.operator()
+	asks(f)
+	require.NoError(t, f.Stop(true))
+	f.watched = time.Time{}
+	elsewhere := c.ring.StopList(7, false, time.Now().Add(-time.Minute))
+	c.does(func() {
+		for _, k := range c.machines {
+			k.list = elsewhere
+		}
+	})
+	brings(f)
+	require.Equal(t, uint64(2), f.stops.last(), "each refuses a list older than the one it has")
+	for _, m := range f.machines {
+		m.ask(context.Background())
+	}
+	require.Equal(t, uint64(8), f.stops.last())
+	brings(f)
+	for _, k := range c.machines {
+		l := c.read(k.list)
+		require.Equal(t, uint64(8), l.Serial)
+		require.True(t, l.StopAll)
+	}
 }
 
 // The primary may stand under a list of a machine that does not answer now:
@@ -1226,7 +1311,7 @@ func TestFleet_TheNextPass(t *testing.T) {
 	require.ErrorIs(t, p.app.Open(c.pass("Boris")), errStopsUnread)
 	require.NoError(t, os.Remove(a.stopsPath()))
 	require.NoError(t, os.Mkdir(a.stopsPath(), 0o700))
-	require.ErrorIs(t, p.app.Open(c.pass("Boris")), errStopsUnread)
+	saysFirst(t, p.app.Open(c.pass("Boris")), errStopsUnread)
 	require.Nil(t, p.app.Fleet())
 }
 
@@ -1264,8 +1349,10 @@ func TestFleet_ByItself(t *testing.T) {
 	require.NoError(t, f.Stop(true))
 	require.Eventually(t, func() bool { return c.machines[0].times(askStop) == 1 }, askWithin/2, 5*time.Millisecond)
 	shows(t, f.app, console.FleetStopped)
+	// The primary stops with the first custodian that has the stop. It is on its
+	// way to the others for a moment yet.
+	require.Eventually(t, func() bool { return !f.app.bringing() }, 20*time.Second, 5*time.Millisecond)
 	require.Less(t, time.Since(pressed), askWithin)
-	require.False(t, f.app.bringing())
 
 	// A pass opened now is attended as well, and the one before is not.
 	closing := time.Now()

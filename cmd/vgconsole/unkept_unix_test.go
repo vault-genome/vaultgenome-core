@@ -6,6 +6,7 @@
 package main
 
 import (
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -13,6 +14,47 @@ import (
 
 	"github.com/stretchr/testify/require"
 )
+
+// What this computer keeps is the person's own: nobody else on it reads their
+// key, their passes and what they did, or sees what there is.
+func TestWhatIsKeptIsThePersonsOwn(t *testing.T) {
+	t.Parallel()
+	own := func(dir string, there ...string) {
+		t.Helper()
+		seen := map[string]bool{}
+		require.NoError(t, filepath.WalkDir(dir, func(path string, e fs.DirEntry, err error) error {
+			require.NoError(t, err)
+			if path == dir {
+				return nil
+			}
+			info, err := e.Info()
+			require.NoError(t, err)
+			mode := fs.FileMode(0o600)
+			if e.IsDir() {
+				mode = 0o700
+			}
+			require.Equal(t, mode, info.Mode().Perm(), path)
+			seen[path] = true
+			return nil
+		}))
+		for _, path := range there {
+			require.True(t, seen[path], path)
+		}
+	}
+	home := t.TempDir()
+	p, s, x := scripted(t, filepath.Join(home, "Vault Genome"), false)
+	p.overview("")
+	p.orders("", true, "")
+	require.NoError(t, s.marks.note(&shorterJournal{had: 9, has: 8}))
+	atOnce := marks{dir: s.marks.dir + "-another", since: s.marks.since} // of a journal that was wrong when it was first looked at
+	require.NoError(t, atOnce.note(&shorterJournal{had: 9, has: 8}))
+	own(home, filepath.Join(p.app.dir, "identity.seed"), s.path, s.actsPath, s.cacheDir, atOnce.dir,
+		filepath.Join(s.marks.dir, fmt.Sprintf("%012d-%s", x.journal.records.Len(), s.marks.since)), filepath.Join(s.marks.dir, "shorter.9.8-"+s.marks.since))
+
+	f := newCustody(t).operator()
+	require.NoError(t, f.Stop(true))
+	own(f.app.dir, f.app.fleetPath(), f.app.stopsPath())
+}
 
 // A key that this computer does not keep is none to come to a server with:
 // the person would be let in once.

@@ -257,6 +257,22 @@ func TestProvision_EC2PinsEachSidesProvider(t *testing.T) {
 	}
 }
 
+// A configuration that has no place for what is to be pinned is told of, and
+// stays as it is.
+func TestPinPeer_NoPlaceForThePin(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sagvd.json")
+	for _, cfg := range []string{`{}`, `{"tee":{}}`, `{"tee":{"peer":null}}`} {
+		require.NoError(t, os.WriteFile(path, []byte(cfg), 0o600))
+		var stdout bytes.Buffer
+		err := pinPeer(&provisionResult{}, "sagvd", path, tee.ProviderAWSSEVSNP, &provisionedSide{VLEKCSPID: "CN=cc-us-east-2.amazonaws.com"}, "acp-compute's", &stdout)
+		require.EqualError(t, err, path+": no tee.peer to pin the provider in", cfg)
+		require.Empty(t, stdout.String())
+		raw, err := os.ReadFile(path)
+		require.NoError(t, err)
+		require.Equal(t, cfg, string(raw))
+	}
+}
+
 // Under Azure's paravisor the launch measurement says nothing of the OS:
 // each side pins the other's boot as well, from the identity, in place of
 // the placeholder the configurations start with (ADR 0037).

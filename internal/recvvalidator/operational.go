@@ -247,7 +247,7 @@ func CheckRecvReassemblyCoverage(in OperationalInputs) (bool, string) {
 		return false, "reassembler admitted zero disclosures"
 	}
 	if in.Coverage.Admitted != in.Coverage.Expected {
-		return false, "reassembler admitted only a partial set: admitted < expected"
+		return false, "reassembler admitted a partial set, or more than the manifest expects"
 	}
 	return true, ""
 }

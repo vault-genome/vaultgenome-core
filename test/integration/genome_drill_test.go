@@ -259,10 +259,10 @@ func TestLiveGenomeDrill_SealReleaseRestoreConfirm(t *testing.T) {
 	if code != http.StatusOK || !strings.Contains(string(body), `"state":"restored"`) || !strings.Contains(string(body), sealed.KeyID) {
 		t.Fatalf("GET /v1/genome/restores: %d %s", code, body)
 	}
-	if n := len(x.destLog("genome restored")); n != 1 {
+	if n := x.destSays("genome restored", 1); n != 1 {
 		t.Fatalf("destination logged %d restores, want 1", n)
 	}
-	if n := len(x.destLog("genome key erased after restore")); n != 1 {
+	if n := x.destSays("genome key erased after restore", 1); n != 1 {
 		t.Fatalf("destination erased %d keys after the restore, want 1", n)
 	}
 
@@ -389,7 +389,7 @@ func TestLiveGenomeDrill_GatedModel(t *testing.T) {
 	if err != nil || conf.Status != "ok" || conf.Gate == nil || conf.Gate.Level != "EXACT" || conf.Gate.Fixtures != 2 {
 		t.Fatalf("confirm with a required gate: %v\n%s", err, out)
 	}
-	if n := len(x.destLog("genome gated")); n != 1 {
+	if n := x.destSays("genome gated", 1); n != 1 {
 		t.Fatalf("destination logged %d gate runs, want 1", n)
 	}
 

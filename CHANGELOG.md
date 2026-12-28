@@ -2264,6 +2264,27 @@ given release can still open.
   the next one of the reserve was used up. Silent are three rounds in a row or
   more now, the last of them more than that time after the first. So it was in
   v0.15.0.
+- **The weekly mutation run asks the tests something** (`scripts/mutation.sh`,
+  `scripts/mutation_floors.txt`, `make mutation`,
+  `.github/workflows/mutation.yml`). It changes one small place in the code of
+  the packages that signatures, keys and the audit log rest on, asks their
+  tests whether they notice, and does the same with the next place. Its tool
+  refused an argument that the make target gave it, a pipe hid that, and every
+  run from 20 September to 20 December 2026 was green within a minute, over
+  nothing. A package whose tests were asked nothing now fails the run, and so
+  does one that notices less than its floor. The operator's stop is asked
+  about too, and the four files that every verdict on an AMD chip goes
+  through. What went unnoticed was gone through, change by change. In the first
+  true run that was 190 in five packages: 116 have a test now, 12 stood on
+  lines that have been written anew since, and 62 change nothing that a test
+  could see (`docs/testing/mutation_testing.md`). A second run found 15 more
+  there, and 14 have a test. A program of our own asked about each number and
+  each sign in the code of the operator's stop and of the person's
+  application: of 349 changes 102 had gone unnoticed, and 74 have a test now.
+- **A verdict that the receiving side does not know is no pass**
+  (`internal/recvvalidator`). Beside a fail and a conditional fail it took
+  every other operational verdict for a pass. None of our programs has this
+  package in it.
 
 ## [0.15.0] — 2026-11-29
 

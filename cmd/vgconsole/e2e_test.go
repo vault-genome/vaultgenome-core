@@ -1165,14 +1165,14 @@ func TestBringBack(t *testing.T) {
 				switch {
 				case since == 0:
 					return console.JobSummary{Status: "running", State: "trust"}, nil
-				case since == unanswered:
+				case since == 2*time.Minute:
 					return console.JobSummary{Status: "running", State: "validation"}, nil
-				case since < 2*unanswered:
+				case since < 4*time.Minute:
 					return console.JobSummary{}, io.ErrUnexpectedEOF
 				}
 				return console.JobSummary{Status: "succeeded"}, nil
 			},
-			tells: []string{"running trust", "running validation", "succeeded "}, after: 2 * unanswered,
+			tells: []string{"running trust", "running validation", "succeeded "}, after: 4 * time.Minute,
 		},
 		"it does not": {
 			at:    func(time.Duration) (console.JobSummary, error) { return console.JobSummary{Status: "failed"}, nil },
@@ -1180,7 +1180,7 @@ func TestBringBack(t *testing.T) {
 		},
 		"no answer": {
 			at:  func(time.Duration) (console.JobSummary, error) { return console.JobSummary{}, io.ErrUnexpectedEOF },
-			err: "EOF", after: unanswered + time.Second,
+			err: "EOF", after: 2*time.Minute + time.Second,
 		},
 		"a refusal": {
 			at: func(time.Duration) (console.JobSummary, error) {
@@ -1195,7 +1195,7 @@ func TestBringBack(t *testing.T) {
 				}
 				return console.JobSummary{Status: "queued", State: "unstarted"}, nil
 			},
-			tells: []string{"queued unstarted", "running trust", "queued unstarted"}, err: errNoWorker.Error(), after: time.Minute + untaken + time.Second,
+			tells: []string{"queued unstarted", "running trust", "queued unstarted"}, err: errNoWorker.Error(), after: 31*time.Minute + time.Second,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

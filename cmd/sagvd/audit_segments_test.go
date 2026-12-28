@@ -5,10 +5,12 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -344,14 +346,16 @@ func TestReturnPathAudit_AClosingOfTheReleaseBeforeSendsToItsSegment(t *testing.
 	cfg.OperatorStop = newStopKept(t).cfg
 	clock := shared_time.NewSystemClock()
 	a, _ := openSegmentedAudit(t, cfg, clock)
-	require.NoError(t, a.emit(audit_event.KindConsoleAction, console.ActionPayload{Schema: console.ActionSchema, Action: console.ActionStopSet, Serial: 7, StopAll: true}))
 	require.NoError(t, os.MkdirAll(cfg.Audit.ArchiveDirectory(), 0o700))
+	refuse(t, a, 1)
+	closeAsV0150(t, a) // it is not read: the segment after it names the first list of all
+	require.NoError(t, a.emit(audit_event.KindConsoleAction, console.ActionPayload{Schema: console.ActionSchema, Action: console.ActionStopSet, Serial: 1, StopAll: true}))
 	closed := closeAsV0150(t, a)
 	refuse(t, a, 1)
 	require.NoError(t, a.Close())
 
 	a, _ = openSegmentedAudit(t, cfg, clock)
-	require.Equal(t, revocation.Newest{Serial: 7}, a.StopOnRecord())
+	require.Equal(t, revocation.Newest{Serial: 1}, a.StopOnRecord())
 
 	// Two segments that name none were closed since.
 	for range 2 {
@@ -368,20 +372,20 @@ func TestReturnPathAudit_AClosingOfTheReleaseBeforeSendsToItsSegment(t *testing.
 		return a
 	}
 	a = started(cfg)
-	require.Equal(t, revocation.Newest{Serial: 7}, a.StopOnRecord())
+	require.Equal(t, revocation.Newest{Serial: 1}, a.StopOnRecord())
 	require.Equal(t, 3, strings.Count(log.String(), "a closed audit segment was read for the operator's stop lists"), log.String())
-	require.Contains(t, log.String(), "newest_serial=7")
+	require.Contains(t, log.String(), "newest_serial=1")
 	require.NoError(t, a.Close())
 
 	raw, err := os.ReadFile(closed.Path)
 	require.NoError(t, err)
+	another := append(raw[:len(raw)-1:len(raw)-1], raw[len(raw)-1]^1)
 	for what, tc := range map[string]struct {
 		changes func() error
 		why     string
 	}{
-		"another file": {func() error {
-			return os.WriteFile(closed.Path, append(raw[:len(raw)-1:len(raw)-1], raw[len(raw)-1]^1), 0o600)
-		}, "it is not the segment whose closing is on the record"},
+		"another file": {func() error { return os.WriteFile(closed.Path, another, 0o600) },
+			fmt.Sprintf("it is not the segment whose closing is on the record: its SHA-256 is %x, not %x", sha256.Sum256(another), sha256.Sum256(raw))},
 		"one nobody may read": {func() error { return os.Chmod(closed.Path, 0) }, "permission denied"},
 		"gone":                {func() error { return os.Remove(closed.Path) }, "no such file"},
 	} {
@@ -413,14 +417,14 @@ func TestReturnPathAudit_AClosingOfTheReleaseBeforeSendsToItsSegment(t *testing.
 	require.NotContains(t, string(evt.Payload), "operator_stop")
 	require.NoError(t, a.Close())
 	a = started(cfg)
-	require.Equal(t, revocation.Newest{Serial: 7}, a.StopOnRecord())
+	require.Equal(t, revocation.Newest{Serial: 1}, a.StopOnRecord())
 
 	// A list that the live segment names was gone by after all of those.
-	require.NoError(t, a.emit(audit_event.KindTrustEvaluated, map[string]any{"stop_serial": 8, "stop_sha256": "d8"}))
+	require.NoError(t, a.emit(audit_event.KindTrustEvaluated, map[string]any{"stop_serial": 2, "stop_sha256": "d2"}))
 	require.NoError(t, a.Close())
 	a = started(cfg)
-	require.Contains(t, log.String(), "newest_serial=7")
-	require.Equal(t, revocation.Newest{Serial: 8, Digest: "d8"}, a.StopOnRecord())
+	require.Contains(t, log.String(), "newest_serial=1")
+	require.Equal(t, revocation.Newest{Serial: 2, Digest: "d2"}, a.StopOnRecord())
 	require.NoError(t, a.Close())
 }
 
