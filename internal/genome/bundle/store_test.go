@@ -8,8 +8,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -63,6 +66,88 @@ func TestStore(t *testing.T) {
 	require.Empty(t, leftovers(), "nothing is left half-written")
 	names, _ := filepath.Glob(filepath.Join(dir, "*.genome"))
 	require.Len(t, names, 1, "only the stored bundle")
+}
+
+// Whatever its directory is called, another bundle of a key is found there. One
+// that cannot be read may be of any key: nothing is stored beside it until it
+// can be. What is no file, or no bundle, is in nobody's way.
+func TestStore_WhatItCannotReadMayBeOfTheSameKey(t *testing.T) {
+	blob, dek, err := SealBytes(Header{ContentKind: ContentDir, ContentRef: "store-test"}, []byte("a sealed payload"))
+	require.NoError(t, err)
+	require.NotEmpty(t, dek)
+	another := append(slices.Clone(blob), 0) // other bytes under the same header
+	for _, name := range []string{"genomes", "genomes[1]", "[*?"} {
+		t.Run(name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), name)
+			require.NoError(t, os.MkdirAll(filepath.Join(dir, "a directory.genome"), 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "no bundle.genome"), []byte("something else"), 0o600))
+			got, err := Store(dir, bytes.NewReader(blob), 1<<20)
+			require.NoError(t, err)
+			_, err = Store(dir, bytes.NewReader(another), 1<<20)
+			require.ErrorIs(t, err, ErrStoreKeyTaken)
+
+			// A link that leads nowhere now may lead to a bundle of the key.
+			link := filepath.Join(dir, "elsewhere.genome")
+			require.NoError(t, os.Remove(got.Path))
+			require.NoError(t, os.Symlink(filepath.Join(dir, "not there"), link))
+			_, err = Store(dir, bytes.NewReader(blob), 1<<20)
+			require.ErrorIs(t, err, fs.ErrNotExist)
+			require.NoError(t, os.Remove(link))
+			got, err = Store(dir, bytes.NewReader(blob), 1<<20)
+			require.NoError(t, err)
+
+			if os.Geteuid() == 0 {
+				return // root reads files whatever their mode
+			}
+			require.NoError(t, os.Chmod(got.Path, 0))
+			_, err = Store(dir, bytes.NewReader(another), 1<<20)
+			require.NoError(t, os.Chmod(got.Path, 0o600))
+			require.ErrorIs(t, err, fs.ErrPermission)
+			require.ErrorContains(t, err, "one that is stored cannot be read, and may be of the same key: open "+got.Path)
+			_, err = Store(dir, bytes.NewReader(another), 1<<20)
+			require.ErrorIs(t, err, ErrStoreKeyTaken)
+
+			_, err = storedKeyID(dir) // it opens, and does not read
+			var failed *fs.PathError
+			require.ErrorAs(t, err, &failed)
+
+			staged, err := Stage(dir, bytes.NewReader(another), 1<<20)
+			require.NoError(t, err)
+			require.NoError(t, os.Chmod(dir, 0o300))
+			_, err = staged.Commit()
+			require.NoError(t, os.Chmod(dir, 0o700))
+			require.ErrorIs(t, err, fs.ErrPermission)
+			kept, err := os.ReadDir(dir)
+			require.NoError(t, err)
+			for _, e := range kept {
+				require.True(t, strings.HasSuffix(e.Name(), ".genome"), "%s is left half-written", e.Name())
+			}
+		})
+	}
+}
+
+// What has gone since the directory was listed is in nobody's way. A link that
+// leads nowhere has not gone.
+func TestOfTheKey_WhatIsListedAndNotThere(t *testing.T) {
+	dir := t.TempDir()
+	blob, _, err := SealBytes(Header{ContentKind: ContentDir, ContentRef: "store-test"}, []byte("a sealed payload"))
+	require.NoError(t, err)
+	got, err := Store(dir, bytes.NewReader(blob), 1<<20)
+	require.NoError(t, err)
+	before := filepath.Join(dir, " listed before it.genome")
+	require.NoError(t, os.WriteFile(before, blob, 0o600))
+	kept, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(before))
+	name, err := ofTheKey(dir, kept, got.KeyID)
+	require.NoError(t, err)
+	require.Equal(t, filepath.Base(got.Path), name)
+
+	require.NoError(t, os.Symlink(filepath.Join(dir, "not there"), before))
+	kept, err = os.ReadDir(dir)
+	require.NoError(t, err)
+	_, err = ofTheKey(dir, kept, got.KeyID)
+	require.ErrorIs(t, err, fs.ErrNotExist)
 }
 
 // Two bundles of one key staged at once — read as they come, one after

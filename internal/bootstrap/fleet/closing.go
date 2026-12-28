@@ -42,41 +42,49 @@ import (
 // and is from then on one that failed: the custodians that confirmed it are
 // told so under this server's TEE (restorer.Fail), and go on without this
 // server now, and not when their decisions run out (ADR 0044, decision 5).
+//
+// What cannot be read, or cannot be closed, is the error, and keeps nothing
+// else from being closed.
 func (s *Server) closeNotGoneOn() error {
-	dirs, err := s.turnDirs()
+	turns, err := s.turns()
 	if err != nil {
 		return err
 	}
-	restores, err := restorer.RingRestores(s.cfg.ofTheRing, dirs...)
-	if err != nil {
-		return fmt.Errorf("fleet: %w", err)
-	}
-	for _, r := range restores {
-		nowhere := ""
-		if last := s.lastTry(); last != nil && last.key == r.KeyID {
-			nowhere = last.nowhere()
-		}
-		ends, kept, err := restorer.Ends(r.Dir, r.KeyID)
-		switch {
-		case err != nil:
-			return fmt.Errorf("fleet: %w", err)
-		case !kept:
-			if at := filepath.Join(r.Dir, r.KeyID); !s.unkept[at] {
-				s.unkept[at] = true
-				s.cfg.Logger.Error("a restore here keeps no end of the decision its key came under: it is not closed", slog.Uint64("turn", r.Turn), slog.String("key_id", r.KeyID))
-			}
-			continue
-		case !s.cfg.Clock.Now().Before(ends):
-			why := fmt.Sprintf("the decision its key came under ended at %s, and this server's sentinel of turn %d sealed nothing: the move of turn %d did not go on here",
-				ends.UTC().Format(time.RFC3339), r.Turn+1, r.Turn)
-			err = s.closeOne(r, why, (*restorer.Restorer).Forget)
-		case nowhere != "":
-			why := fmt.Sprintf("the hand of turn %d did not go on from the restore: %s", r.Turn+1, nowhere)
-			err = s.closeOne(r, why, func(at *restorer.Restorer, kid string) { at.Fail(kid, why, s.cfg.Clock.Now()) })
-		}
+	var undone []error
+	for _, turn := range turns {
+		restores, err := restorer.RingRestores(s.cfg.ofTheRing, s.turnDir(turn))
 		if err != nil {
-			return err
+			undone = append(undone, fmt.Errorf("fleet: %w", err))
 		}
+		for _, r := range restores {
+			undone = append(undone, s.closeWhereDue(r))
+		}
+	}
+	return errors.Join(undone...)
+}
+
+// closeWhereDue closes r where its move did not go on here (closeNotGoneOn).
+func (s *Server) closeWhereDue(r restorer.RingRestore) error {
+	nowhere := ""
+	if last := s.lastTry(); last != nil && last.key == r.KeyID {
+		nowhere = last.nowhere()
+	}
+	ends, kept, err := restorer.Ends(r.Dir, r.KeyID)
+	switch {
+	case err != nil:
+		return fmt.Errorf("fleet: %w", err)
+	case !kept:
+		if at := filepath.Join(r.Dir, r.KeyID); !s.unkept[at] {
+			s.unkept[at] = true
+			s.cfg.Logger.Error("a restore here keeps no end of the decision its key came under: it is not closed", slog.Uint64("turn", r.Turn), slog.String("key_id", r.KeyID))
+		}
+	case !s.cfg.Clock.Now().Before(ends):
+		why := fmt.Sprintf("the decision its key came under ended at %s, and this server's sentinel of turn %d sealed nothing: the move of turn %d did not go on here",
+			ends.UTC().Format(time.RFC3339), r.Turn+1, r.Turn)
+		return s.closeOne(r, why, (*restorer.Restorer).Forget)
+	case nowhere != "":
+		why := fmt.Sprintf("the hand of turn %d did not go on from the restore: %s", r.Turn+1, nowhere)
+		return s.closeOne(r, why, func(at *restorer.Restorer, kid string) { at.Fail(kid, why, s.cfg.Clock.Now()) })
 	}
 	return nil
 }

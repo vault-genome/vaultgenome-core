@@ -74,7 +74,8 @@ func Kept(dir, kid string) (receipt.Signed, bool, error) {
 
 // RingRestores are the restores in dirs of keys assembled in a turn of the
 // ring, as their signed receipts say them, whether a gate passed them or not;
-// a restore closed (CloseRing) is none of them.
+// a restore closed (CloseRing) is none of them. With an error they are those
+// that could be read.
 func RingRestores(of OfRing, dirs ...string) ([]RingRestore, error) {
 	var all []RingRestore
 	err := ringReceipts(of, dirs, []string{receiptSuffix}, func(dir string, rc receipt.Receipt) {

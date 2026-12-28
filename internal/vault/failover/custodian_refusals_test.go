@@ -143,7 +143,7 @@ func TestCustodians_WhatAGenerationIsHeldTo(t *testing.T) {
 		says string
 	}{
 		"no copy":                 {func(string) error { return nil }, ""},
-		"one that cannot be read": {func(path string) error { return os.Mkdir(path, 0o700) }, chain[1].Bundle},
+		"one that cannot be read": {func(path string) error { return os.Mkdir(path, 0o700) }, "is a directory"},
 		"other bytes":             {func(path string) error { return os.WriteFile(path, append(bytes.Clone(whole), 0), 0o600) }, "and its seal record says " + chain[1].BundleSHA256},
 	} {
 		own, log := t.TempDir(), &lockedBuffer{}

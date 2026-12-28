@@ -159,17 +159,17 @@ func (s *Server) lastTry() *handTry {
 // later turn's move came here; and a turn the view shows another server
 // went on in, or a later one, is not run. While a hand runs, the view
 // showing that has its sentinel stand down: the ring moved on (ADR 0045,
-// decision 6).
+// decision 6) — first, for it rests on nothing that is read here.
 func (s *Server) tend() error {
-	turn, from, ok, err := s.handTurn()
-	if err != nil || !ok {
-		return err
-	}
 	last := s.lastTry()
 	shown, primary := s.cfg.View()
 	movedOn := func(t uint64) bool { return shown > t || (shown == t && primary != s.cfg.Index) }
 	if last.running() && movedOn(last.turn) {
 		last.run.sentinel.StandDown(sentinel.RingPlace{Turn: shown, Server: primary})
+	}
+	turn, from, ok, err := s.handTurn()
+	if err != nil || !ok {
+		return err
 	}
 	if last != nil && (last.turn > turn || (last.turn == turn && !last.closed)) {
 		return nil
@@ -294,20 +294,22 @@ func endOf(rep hand.Report) string {
 // turn is over, or it is the one the ring is taken up in, and what the genome
 // restored became since is on the server the policy names.
 func (s *Server) handTurn() (uint64, *restorer.RingRestore, bool, error) {
-	dirs, err := s.turnDirs()
+	turns, err := s.turns()
 	if err != nil {
 		return 0, nil, false, err
 	}
-	r, ok, err := restorer.LatestRingRestore(s.cfg.ofTheRing, dirs...)
-	switch {
-	case err != nil:
-		return 0, nil, false, fmt.Errorf("fleet: %w", err)
-	case ok && r.Turn+1 > s.cfg.From:
-		return r.Turn + 1, &r, true, nil
-	case s.cfg.Index == s.cfg.Hand.Start:
-		return s.cfg.From, nil, true, nil
+	for _, turn := range turns {
+		if turn < s.cfg.From {
+			break
+		}
+		switch r, ok, err := restorer.LatestRingRestore(s.cfg.ofTheRing, s.turnDir(turn)); {
+		case err != nil:
+			return 0, nil, false, fmt.Errorf("fleet: %w", err)
+		case ok:
+			return r.Turn + 1, &r, true, nil
+		}
 	}
-	return 0, nil, false, nil
+	return s.cfg.From, nil, s.cfg.Index == s.cfg.Hand.Start, nil
 }
 
 // sealedIn says whether this server's sentinel sealed a generation in the

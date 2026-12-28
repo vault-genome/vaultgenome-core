@@ -10,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Errors of Store, for a caller that answers over a protocol.
@@ -107,8 +109,11 @@ func Stage(dir string, r io.Reader, max int64) (Staged, error) {
 	case n == 0:
 		return Staged{}, ErrStoreEmpty
 	}
-	kid := storedKeyID(staged)
-	if kid == "" {
+	kid, err := storedKeyID(staged)
+	switch {
+	case err != nil:
+		return Staged{}, fmt.Errorf("bundle: stage: %w", err)
+	case kid == "":
 		return Staged{}, ErrStoreNotBundle
 	}
 	out := Stored{KeyID: kid, SHA256: hex.EncodeToString(h.Sum(nil)), Bytes: n}
@@ -119,7 +124,8 @@ func Stage(dir string, r io.Reader, max int64) (Staged, error) {
 
 // Commit stores what was staged as <sha256>.genome: once for its bytes —
 // the same bytes again are AlreadyHere —, and refused while another bundle
-// of its key is stored. Callers serialise the Commits of one directory:
+// of its key is stored, or one that cannot be read, which may be of its key.
+// Callers serialise the Commits of one directory:
 // the look for another bundle of the key and the rename are one step. The
 // staged file is gone after Commit, stored or not.
 func (s Staged) Commit() (Stored, error) {
@@ -134,14 +140,15 @@ func (s Staged) Commit() (Stored, error) {
 		out.AlreadyHere = true
 		return out, nil
 	}
-	others, err := filepath.Glob(filepath.Join(s.dir, "*.genome"))
+	kept, err := os.ReadDir(s.dir)
 	if err != nil {
-		return Stored{}, fmt.Errorf("bundle: list %s: %w", s.dir, err)
+		return Stored{}, fmt.Errorf("bundle: store: %w", err)
 	}
-	for _, other := range others {
-		if storedKeyID(other) == out.KeyID {
-			return Stored{}, &KeyTakenError{KeyID: out.KeyID, Existing: filepath.Base(other)}
-		}
+	switch existing, err := ofTheKey(s.dir, kept, out.KeyID); {
+	case err != nil:
+		return Stored{}, err
+	case existing != "":
+		return Stored{}, &KeyTakenError{KeyID: out.KeyID, Existing: existing}
 	}
 	if err := os.Rename(s.path, out.Path); err != nil {
 		return Stored{}, fmt.Errorf("bundle: store: %w", err)
@@ -150,16 +157,50 @@ func (s Staged) Commit() (Stored, error) {
 	return out, nil
 }
 
-// storedKeyID is the key ID a v3 bundle's header names, or "".
-func storedKeyID(path string) string {
+// ofTheKey is the name of the bundle of that key among what dir was listed to
+// hold, or "". One that cannot be read may be of it: that is an error.
+func ofTheKey(dir string, kept []os.DirEntry, keyID string) (string, error) {
+	for _, e := range kept {
+		if !strings.HasSuffix(e.Name(), ".genome") {
+			continue
+		}
+		path := filepath.Join(dir, e.Name())
+		info, err := os.Stat(path)
+		if err == nil && !info.Mode().IsRegular() {
+			continue
+		}
+		kid := ""
+		if err == nil {
+			kid, err = storedKeyID(path)
+		}
+		switch {
+		case errors.Is(err, fs.ErrNotExist) && e.Type()&fs.ModeSymlink == 0:
+			// It has gone since: no link that leads nowhere.
+		case err != nil:
+			return "", fmt.Errorf("bundle: one that is stored cannot be read, and may be of the same key: %w", err)
+		case kid == keyID:
+			return e.Name(), nil
+		}
+	}
+	return "", nil
+}
+
+// storedKeyID is the key ID a v3 bundle's header names, or "" for what is no
+// such bundle. Of what cannot be read nobody knows what it is: that is an
+// error.
+func storedKeyID(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	defer func() { _ = f.Close() }()
 	br, err := NewReader(bufio.NewReader(f))
-	if err != nil {
-		return ""
+	var failed *fs.PathError
+	switch {
+	case errors.As(err, &failed):
+		return "", err
+	case err != nil:
+		return "", nil
 	}
-	return br.Header.KeyID
+	return br.Header.KeyID, nil
 }

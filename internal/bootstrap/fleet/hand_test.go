@@ -320,12 +320,17 @@ func TestHand_RunsTurnZeroOnTheServerTheRingStartsOn(t *testing.T) {
 	}
 
 	other, made2, _ := withHand(t, &shown{primary: 1}, 1)
+	book := &logBook{}
+	other.Logger = slog.New(slog.NewTextHandler(book, nil))
 	o, err := New(other)
 	must(t, err)
 	defer o.Close()
 	must(t, o.tend())
 	if n := len(made2.all()); n != 0 {
 		t.Fatalf("a server the ring does not start on, with no restore, made %d sentinels", n)
+	}
+	if n := book.count("its hand does not start"); n != 0 {
+		t.Fatalf("a server in no turn says %d times of one it would run that the ring went on", n)
 	}
 	if role, _, _ := o.Role(); role != sentinel.RoleStandingBy {
 		t.Fatalf("a server in no turn says %q", role)

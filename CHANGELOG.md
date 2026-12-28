@@ -2345,6 +2345,24 @@ given release can still open.
   that nothing is there. A server whose key of the emergency stop was a link that
   led nowhere gave the stop to the next owner who joined (0.15.0): it is
   somebody's now.
+- **A destination looks again at a bundle that it could not read.**
+  `acp-bootstrap` took a bundle in `genome.bundle_dir` that it could not open
+  (a file closed to the daemon, too many files open at that moment) for a file
+  of another kind. It said "not a v3 genome bundle; ignored" and did not look
+  at it again until its size or time changed: with the file's mode put right
+  the genome went on waiting until the daemon was started again. Of a
+  directory that it could not read it said nothing. It names what it cannot
+  read with the reason, once, and looks again at every scan. It looks when it
+  starts, and once a minute while no key waits, so that this is known before a
+  failover. In every release from 0.1.0. A bundle that comes over the API is
+  not taken while a stored one cannot be read, for that may be of the same key.
+- **A restored genome is not removed because its receipt was not found.** An
+  `acp-bootstrap` that was started again removed every restored genome without a
+  receipt, as what a restore that did not end had left. It looked for the
+  receipts by a pattern. Where the path of `genome.restore_dir` had a part in
+  brackets, or the directory could not be listed at that moment, it found none,
+  and removed them all. The directory is listed once now, for both, and a daemon
+  that cannot list it does not start. In 0.15.0.
 - **What our own rules of the code scanner find stops a change**
   (`.github/workflows/semgrep.yml`, `scripts/semgrep`). Semgrep's step let
   every change through, whatever it had found, and its version was of

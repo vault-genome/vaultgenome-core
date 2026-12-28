@@ -212,10 +212,15 @@ Exposure rules are enforced at startup; a config that breaks one does not start:
   all be put in place, a required gate cannot be run, the receipt cannot be
   signed — leaves nothing of its key there, and a tree whose restore the
   daemon did not live to end is removed when the daemon starts (one that
-  cannot remove it does not start). Copy
+  cannot remove it, or list the directory, does not start). Copy
   bundles in under another name and rename them to `*.genome`, so a
   half-written bundle is never picked up. A key that arrives before its bundle
-  waits for it (`rescan_seconds`, default 5). Where nobody else can write into
+  waits for it (`rescan_seconds`, default 5). A bundle that the daemon cannot
+  read, or the directory, is named in its log with the reason, and looked at
+  again at the same pace: once that is put right it needs no restart. The
+  daemon looks when it starts, and once a minute while no key waits, so that
+  this is known before a failover. Where
+  nobody else can write into
   `bundle_dir` — inside a Nitro enclave, which has no disk of its own — the
   source posts the sealed bundle to `POST /v1/genome/bundles` over the same
   authenticated API (ADR 0036): at most `max_bundle_bytes` (default 1 GiB),

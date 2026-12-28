@@ -34,6 +34,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -64,6 +65,10 @@ const DefaultMaxBundleBytes int64 = 1 << 30
 // DefaultRescan is how often the Restorer looks again for the bundle of
 // a key that arrived before its bundle did.
 const DefaultRescan = 5 * time.Second
+
+// idleLook is how often the Restorer looks at the bundles while no key waits
+// for one.
+const idleLook = time.Minute
 
 // DefaultBodyReadTimeout bounds how long a bundle received over the API
 // may take to arrive when the configuration sets no bound: the default
@@ -281,7 +286,7 @@ type entry struct {
 type indexed struct {
 	size  int64
 	mtime time.Time
-	kid   string // "" when the file is not a readable v3 bundle
+	kid   string // "" when the file is no v3 bundle
 	// sum is the file's SHA-256 (hex), read once for a file of this size
 	// and time; summed says that it was.
 	sum    string
@@ -312,7 +317,12 @@ type Restorer struct {
 	entries map[string]*entry
 	order   []string // key IDs in arrival order
 	index   map[string]indexed
-	wake    chan struct{}
+	// unread is why BundleDir, or a bundle file there, could not be read at
+	// the last scan, and at is where a bundle of each key was last read there;
+	// under scanMu.
+	unread map[string]string
+	at     map[string]string
+	wake   chan struct{}
 
 	// uploadMu orders bundles received over the API: the check that no
 	// other bundle carries the same key, and the rename that stores one.
@@ -402,14 +412,19 @@ func New(cfg Config) (*Restorer, error) {
 		log:        log,
 		entries:    map[string]*entry{},
 		index:      map[string]indexed{},
+		at:         map[string]string{},
 		identify:   bundle.Identify,
 		sharesSaid: map[uint64]string{},
 		wake:       make(chan struct{}, 1),
 	}
-	if err := r.loadReceipts(); err != nil {
+	kept, err := os.ReadDir(r.cfg.RestoreDir)
+	if err != nil {
+		return nil, fmt.Errorf("restorer: %w", err)
+	}
+	if err := r.loadReceipts(kept); err != nil {
 		return nil, err
 	}
-	if err := r.sweep(); err != nil {
+	if err := r.sweep(kept); err != nil {
 		return nil, err
 	}
 	return r, nil
@@ -420,13 +435,11 @@ func New(cfg Config) (*Restorer, error) {
 // it; and the end of a decision kept beside no receipt, whose key went
 // with the daemon. Only directories named as genome keys, and those ends,
 // are the Restorer's to remove. A daemon that cannot remove one does not
-// start.
-func (r *Restorer) sweep() error {
-	names, err := os.ReadDir(r.cfg.RestoreDir)
-	if err != nil {
-		return fmt.Errorf("restorer: %w", err)
-	}
-	for _, n := range names {
+// start. What RestoreDir holds is listed once, for the receipts and for
+// this: a tree is not taken for one without a receipt because the receipts
+// were not found.
+func (r *Restorer) sweep(kept []os.DirEntry) error {
+	for _, n := range kept {
 		kid := n.Name()
 		if of, ok := strings.CutSuffix(kid, endsSuffix); ok && !n.IsDir() {
 			if _, signed := r.entries[of]; !signed {
@@ -589,38 +602,48 @@ func ringRestoreOf(dir string, rc receipt.Receipt) RingRestore {
 
 // ringReceipts calls take with every receipt in dirs, under the names its
 // suffixes give, of a key assembled in a turn of the ring, and the directory
-// it is in; a receipt that does not read is an error.
+// it is in; a receipt that does not read is an error, and so is a directory
+// that does not, and neither keeps the others from being taken. A directory
+// that is not there holds none.
 func ringReceipts(of OfRing, dirs, suffixes []string, take func(dir string, rc receipt.Receipt)) error {
+	var unread []error
 	for _, dir := range dirs {
+		kept, err := os.ReadDir(dir)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			unread = append(unread, fmt.Errorf("restorer: %w", err))
+		}
 		var names []string
 		for _, suffix := range suffixes {
-			of, err := filepath.Glob(filepath.Join(dir, "*"+suffix))
-			if err != nil {
-				return fmt.Errorf("restorer: %w", err)
-			}
-			names = append(names, of...)
+			names = append(names, named(dir, kept, suffix)...)
 		}
 		for _, name := range names {
 			_, rc, err := receipt.Load(name)
 			if err != nil {
-				return fmt.Errorf("restorer: %w", err)
-			}
-			if c := rc.Custody; c != nil && c.Ring != nil && of(*c.Ring) {
+				unread = append(unread, fmt.Errorf("restorer: %w", err))
+			} else if c := rc.Custody; c != nil && c.Ring != nil && of(*c.Ring) {
 				take(dir, rc)
 			}
 		}
 	}
-	return nil
+	return errors.Join(unread...)
 }
 
-// loadReceipts reinstates completed restores from their receipts.
-func (r *Restorer) loadReceipts() error {
-	names, err := filepath.Glob(filepath.Join(r.cfg.RestoreDir, "*"+receiptSuffix))
-	if err != nil {
-		return fmt.Errorf("restorer: %w", err)
+// named are the paths of what dir was listed to hold under names that end so,
+// in the order of their names.
+func named(dir string, kept []os.DirEntry, suffix string) []string {
+	var names []string
+	for _, e := range kept {
+		if strings.HasSuffix(e.Name(), suffix) {
+			names = append(names, filepath.Join(dir, e.Name()))
+		}
 	}
-	sort.Strings(names)
-	for _, name := range names {
+	return names
+}
+
+// loadReceipts reinstates completed restores from their receipts, of what
+// RestoreDir was listed to hold.
+func (r *Restorer) loadReceipts(kept []os.DirEntry) error {
+	for _, name := range named(r.cfg.RestoreDir, kept, receiptSuffix) {
 		s, rc, err := receipt.Load(name)
 		if err != nil {
 			return fmt.Errorf("restorer: %w", err)
@@ -746,10 +769,14 @@ func (r *Restorer) stir() {
 
 // Run restores released genomes until ctx ends: at once when a key
 // arrives, and every Rescan for keys whose bundle has not arrived yet.
-// Restores run one at a time.
+// Restores run one at a time. It looks at the bundles when it starts, and
+// goes on to while no key waits (idleLook): what cannot be read is said
+// before a key comes for it, when somebody has the time to put it right.
 func (r *Restorer) Run(ctx context.Context) {
-	t := time.NewTicker(r.cfg.Rescan)
+	t, idle := time.NewTicker(r.cfg.Rescan), time.NewTicker(idleLook)
 	defer t.Stop()
+	defer idle.Stop()
+	r.scan()
 	for {
 		r.work(ctx)
 		select {
@@ -757,6 +784,8 @@ func (r *Restorer) Run(ctx context.Context) {
 			return
 		case <-r.wake:
 		case <-t.C:
+		case <-idle.C:
+			r.scan()
 		}
 	}
 }
@@ -771,10 +800,33 @@ func (r *Restorer) work(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		if path, ok := found[kid]; ok {
+		path, ok := found[kid]
+		if !ok && r.inTheRing(kid) {
+			path, ok = r.wasAt(kid)
+		}
+		if ok {
 			r.restoreOne(kid, path)
 		}
 	}
+}
+
+// wasAt is where a bundle of that key was last read here. A server of a fleet
+// is given the key of a generation that it held whole and named. Where the
+// bundle is closed by then, or gone, the restore ends on that, and is not
+// waited for until the decision ends (restoreOne).
+func (r *Restorer) wasAt(kid string) (string, bool) {
+	r.scanMu.Lock()
+	defer r.scanMu.Unlock()
+	path, ok := r.at[kid]
+	return path, ok
+}
+
+// inTheRing: the key was assembled in a turn of a fleet's ring.
+func (r *Restorer) inTheRing(kid string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c := r.entries[kid].rec.Custody
+	return c != nil && c.Ring != nil
 }
 
 func (r *Restorer) waiting() []string {
@@ -790,34 +842,74 @@ func (r *Restorer) waiting() []string {
 }
 
 // scan maps key IDs to the bundle files in BundleDir that carry them,
-// reading only the header of files it has not seen unchanged before.
+// reading only the header of files it has not seen unchanged before. A file
+// that cannot be read is not taken for another kind of file: it is looked at
+// again at every scan, for what is put right there may leave its size and its
+// time as they were. So may what closes a file: each is opened at every scan.
 func (r *Restorer) scan() map[string]string {
 	r.scanMu.Lock()
 	defer r.scanMu.Unlock()
-	names, err := filepath.Glob(filepath.Join(r.cfg.BundleDir, "*.genome"))
-	if err != nil {
-		r.log.Warn("genome bundle scan failed", slog.String("err", err.Error()))
-		return nil
+	entries, err := os.ReadDir(r.cfg.BundleDir)
+	return r.look(entries, err)
+}
+
+// look is scan, of what BundleDir was listed to hold. What cannot be read is
+// said once, for as long as the reason stays the same. scanMu is held.
+func (r *Restorer) look(entries []os.DirEntry, err error) map[string]string {
+	before := r.unread
+	r.unread = map[string]string{}
+	unread := func(path string, err error) bool {
+		if err == nil {
+			return false
+		}
+		r.unread[path] = err.Error()
+		if before[path] != err.Error() {
+			r.log.Warn("a genome bundle cannot be read here; it is looked at again", slog.String("path", path), slog.String("err", err.Error()))
+		}
+		return true
 	}
+	unread(r.cfg.BundleDir, err)
 	found := map[string]string{}
-	for _, name := range names {
+	for _, e := range entries {
+		if !strings.HasSuffix(e.Name(), ".genome") {
+			continue
+		}
+		name := filepath.Join(r.cfg.BundleDir, e.Name())
 		info, err := os.Stat(name)
-		if err != nil || !info.Mode().IsRegular() {
+		if errors.Is(err, fs.ErrNotExist) && e.Type()&fs.ModeSymlink == 0 {
+			continue // it has gone since: no link that leads nowhere
+		}
+		if err == nil && !info.Mode().IsRegular() {
 			continue
 		}
 		c, ok := r.index[name]
-		if !ok || c.size != info.Size() || !c.mtime.Equal(info.ModTime()) {
-			c = indexed{size: info.Size(), mtime: info.ModTime(), kid: headerKeyID(name)}
-			if c.kid == "" {
-				r.log.Warn("not a v3 genome bundle; ignored", slog.String("file", name))
+		switch {
+		case err != nil:
+		case ok && c.size == info.Size() && c.mtime.Equal(info.ModTime()):
+			err = opens(name)
+		default:
+			c = indexed{size: info.Size(), mtime: info.ModTime()}
+			if c.kid, err = headerKeyID(name); err == nil {
+				if c.kid == "" {
+					r.log.Warn("not a v3 genome bundle; ignored", slog.String("file", name))
+				}
+				r.index[name] = c
 			}
-			r.index[name] = c
 		}
-		if c.kid != "" {
-			found[c.kid] = name
+		if !unread(name, err) && c.kid != "" {
+			found[c.kid], r.at[c.kid] = name, name
 		}
 	}
 	return found
+}
+
+// opens is why a file does not open.
+func opens(path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	return f.Close()
 }
 
 // Whole returns the newest generation this destination holds whole (ADR
@@ -1037,7 +1129,11 @@ func (r *Restorer) digest(path string, size int64) (sum string, first bool, err 
 	}
 	c, known := r.index[path]
 	if !known || c.size != before.Size() || !c.mtime.Equal(before.ModTime()) {
-		c = indexed{size: before.Size(), mtime: before.ModTime(), kid: headerKeyID(path)}
+		c = indexed{size: before.Size(), mtime: before.ModTime()}
+		if c.kid, err = headerKeyID(path); err != nil {
+			r.scanMu.Unlock()
+			return "", true, err
+		}
 	}
 	first, c.seen = !c.seen, true
 	switch {
@@ -1089,20 +1185,34 @@ func (r *Restorer) digest(path string, size int64) (sum string, first bool, err 
 	return rd.sum, first, rd.err
 }
 
-func headerKeyID(path string) string {
+// headerKeyID is the key ID that a bundle file's header names, "" where the
+// file is no v3 bundle. The error is that of a file that cannot be read:
+// what it is, is not known then.
+func headerKeyID(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	defer func() { _ = f.Close() }()
 	br, err := bundle.NewReader(bufio.NewReader(f))
-	if err != nil {
-		return ""
+	var failed *fs.PathError
+	switch {
+	case errors.As(err, &failed):
+		return "", err
+	case err != nil:
+		return "", nil
 	}
-	return br.Header.KeyID
+	return br.Header.KeyID, nil
 }
 
+// restoreOne restores the bundle at path with the key kid. One that does not
+// open leaves the key waiting: it was closed since the scan, or is gone, and
+// the next scan looks for it again. At a server of a fleet it ends the restore:
+// the turn goes on at another server (ADR 0044, decision 5).
 func (r *Restorer) restoreOne(kid, path string) {
+	if opens(path) != nil && !r.inTheRing(kid) {
+		return
+	}
 	started := r.cfg.Clock.Now().UTC()
 	r.update(kid, func(rec *Record) {
 		rec.State, rec.Bundle, rec.StartedAt = StateRestoring, path, &started

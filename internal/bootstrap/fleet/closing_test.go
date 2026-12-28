@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -95,6 +97,13 @@ func TestHand_ARestoreWhoseMoveDidNotGoOnIsClosedAtItsDecisionsEnd(t *testing.T)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "genome-key-1.receipt-closed.json")); err != nil {
 		t.Fatalf("the receipt of the restore closed: %v", err)
+	}
+	var record receipt.Closed
+	raw, err := os.ReadFile(filepath.Join(dir, "genome-key-1.closed.json"))
+	must(t, err)
+	must(t, json.Unmarshal(raw, &record))
+	if want := ", and this server's sentinel of turn 1 sealed nothing: the move of turn 0 did not go on here"; !strings.HasSuffix(record.Reason, want) {
+		t.Fatalf("why it was closed: %q; want %q at its end", record.Reason, want)
 	}
 	if role, _, _ := s.Role(); role != sentinel.RoleStandingBy {
 		t.Fatalf("the server, its restore closed, is %s", role)
@@ -246,6 +255,165 @@ func TestServer_RunClosesARestoreWhoseMoveDidNotGoOn(t *testing.T) {
 	<-done
 	if n := len(made.all()); n != 0 {
 		t.Fatalf("%d sentinels made of a restore whose decision had ended", n)
+	}
+}
+
+// A turn that is over, and whose directory cannot be listed any more, holds up
+// nothing of a turn after it: the server starts, knows the latest turn, runs
+// the hand of the turn it is in, closes what did not go on in the others, and
+// tells of the receipts there. What it could not look into it says.
+func TestServer_ATurnBeforeThatDoesNotReadHoldsUpNothing(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads directories whatever their mode")
+	}
+	const kid0, kid2 = "genome-0123456789ab-g0-0123456789ab", "genome-0123456789ab-g2-0123456789ab"
+	view := &shown{turn: 2, primary: 1}
+	c, made, _ := withHand(t, view, 1)
+	ended := time.Now().Add(-time.Second)
+	lost, _, _ := genomeOfTurn(t, c, 0, kid0, "the genome of turn 0", ended)
+	over, _, _ := genomeOfTurn(t, c, 1, "genome-key-1", "the genome of turn 1", ended)
+	genomeOfTurn(t, c, 2, kid2, "the genome of turn 2", time.Now().Add(time.Hour))
+	closed := filepath.Dir(lost)
+	must(t, os.Chmod(closed, 0))
+	t.Cleanup(func() { _ = os.Chmod(closed, 0o700) })
+
+	s, err := New(c)
+	must(t, err)
+	defer s.Close()
+	if last, known := s.lastTurn(); !known || last != 2 {
+		t.Fatalf("the latest turn a key was assembled in here: %d, %v", last, known)
+	}
+	must(t, s.tend())
+	sns := made.all()
+	if len(sns) != 1 || sns[0].turn != 3 {
+		t.Fatalf("the sentinels made: %+v", sns)
+	}
+	<-sns[0].ran
+	if err := s.closeNotGoneOn(); !errors.Is(err, fs.ErrPermission) || !strings.Contains(err.Error(), closed) {
+		t.Fatalf("the look for what did not go on: %v", err)
+	}
+	if _, err := os.Stat(over); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the restore of turn 1, whose decision has ended: %v", err)
+	}
+	if signed, stands, err := s.earlier(3, kid2); err != nil || !stands || len(signed.Receipt) == 0 {
+		t.Fatalf("the receipt of turn 2's restore: %v, %v", stands, err)
+	}
+	if _, stands, err := s.earlier(3, kid0); stands || !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("a receipt that may be in the turn that does not read: %v, %v", stands, err)
+	}
+	view.set(4, 3)
+	must(t, s.tend())
+	if on := sns[0].stoodDown(); on == nil || on.Turn != 4 || on.Server != 3 {
+		t.Fatalf("the ring went on, and the sentinel of turn 3 was told %+v", on)
+	}
+}
+
+// Where it is the latest turn that does not read, no turn before it is taken
+// for the latest: a server does not start, and no hand is run by it. One that
+// runs is told all the same that the ring went on. A turn before the one that
+// the policy takes the ring up in is not looked into for the hand's.
+func TestServer_TheLatestTurnThatDoesNotRead(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads directories whatever their mode")
+	}
+	const kid0 = "genome-0123456789ab-g0-0123456789ab"
+	view := &shown{turn: 1, primary: 1}
+	c, made, _ := withHand(t, view, 2)
+	genomeOfTurn(t, c, 0, kid0, "the genome of turn 0", time.Now().Add(time.Hour))
+	latest, _, _ := genomeOfTurn(t, c, 1, "genome-key-1", "the genome of turn 1", time.Now().Add(time.Hour))
+	s, err := New(c)
+	must(t, err)
+	defer s.Close()
+	must(t, s.tend())
+	sn := made.all()[0]
+	<-sn.ran
+	closed := filepath.Dir(latest)
+	must(t, os.Chmod(closed, 0))
+	t.Cleanup(func() { _ = os.Chmod(closed, 0o700) })
+
+	if _, err := New(c); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("a server started with it: %v", err)
+	}
+	view.set(3, 3)
+	if err := s.tend(); !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("the hand: %v", err)
+	}
+	if sn.stoodDown() == nil {
+		t.Fatal("the ring went on, and the sentinel was not told to stand down")
+	}
+	if signed, stands, err := s.earlier(2, kid0); err != nil || !stands || len(signed.Receipt) == 0 {
+		t.Fatalf("a receipt of the turn before it: %v, %v", stands, err)
+	}
+	s.cfg.From = 2
+	if turn, from, runs, err := s.handTurn(); err != nil || !runs || from != nil || turn != 2 {
+		t.Fatalf("the hand under a policy that takes the ring up in turn 2: turn %d, from %+v, %v, %v", turn, from, runs, err)
+	}
+}
+
+// What cannot be closed keeps nothing else open: not a restore whose end does
+// not read, and not a receipt that does not.
+func TestServer_OneThatCannotBeClosedKeepsNoOtherOpen(t *testing.T) {
+	c, _, _ := withHand(t, &shown{turn: 2, primary: 1}, 1)
+	ended := time.Now().Add(-time.Second)
+	first, _, _ := genomeOfTurn(t, c, 0, "genome-key-0", "the genome of turn 0", ended)
+	stays, _, _ := genomeOfTurn(t, c, 1, "genome-key-1", "the genome of turn 1", ended)
+	s, err := New(c)
+	must(t, err)
+	defer s.Close()
+	must(t, os.WriteFile(stays+".ends.json", []byte("{"), 0o600))
+	must(t, os.WriteFile(filepath.Join(filepath.Dir(first), "genome-a.receipt.json"), []byte("{"), 0o600))
+	err = s.closeNotGoneOn()
+	if err == nil || !strings.Contains(err.Error(), "the end of the decision of key genome-key-1") || !strings.Contains(err.Error(), "genome-a.receipt.json") {
+		t.Fatalf("what could not be closed: %v", err)
+	}
+	if _, err := os.Stat(first); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the restore of turn 0, whose decision has ended: %v", err)
+	}
+	if _, err := os.Stat(stays); err != nil {
+		t.Fatalf("the restore whose end does not read: %v", err)
+	}
+}
+
+// What stands in the way of a look is said once, and not at every look; and
+// that it is over.
+func TestServer_SaysOnceWhatStandsInItsWay(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads directories whatever their mode")
+	}
+	view := &shown{turn: 1, primary: 1}
+	c, _, _ := withHand(t, view, 1)
+	book, looks := &logBook{}, atomic.Int64{}
+	c.Logger = slog.New(slog.NewTextHandler(book, nil))
+	c.View = func() (uint64, uint32) { looks.Add(1); return view.at() }
+	tree, _, _ := genomeOfTurn(t, c, 1, "genome-key-1", "the genome of turn 1", time.Now().Add(-time.Second))
+	s, err := New(c)
+	must(t, err)
+	closed := filepath.Dir(tree)
+	must(t, os.Chmod(closed, 0))
+	t.Cleanup(func() { _ = os.Chmod(closed, 0o700) })
+	view.set(5, 9) // no server of the fleet
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { s.Run(ctx); close(done) }()
+	defer func() { cancel(); <-done }()
+	more := func() {
+		t.Helper()
+		from := looks.Load()
+		eventually(t, "more looks", func() bool { return looks.Load() > from+20 })
+	}
+	more()
+	for _, line := range []string{"the move of the turn the view shows cannot be taken", "cannot be destroyed", "the ring's hand cannot run the turn this server is in"} {
+		if n := book.count(line); n != 1 {
+			t.Errorf("%q is said %d times", line, n)
+		}
+	}
+	must(t, os.Chmod(closed, 0o700))
+	eventually(t, "the restore closed", func() bool {
+		return book.count("nothing is left here any more of a restore whose move did not go on") > 0
+	})
+	more()
+	if n := book.count("nothing is left here any more"); n != 1 {
+		t.Errorf("that it is over is said %d times", n)
 	}
 }
 
@@ -423,6 +591,9 @@ func TestServer_TellsOfTheRestoreItWentOnFromInTheTurnAfter(t *testing.T) {
 		}
 	}
 	asks(http.StatusOK, "in the turn of the restore")
+	if _, stands, err := s.earlier(0, kid); err != nil || stands {
+		t.Fatalf("the restore of turn 0 as one of a turn before it: %v, %v", stands, err)
+	}
 	view.set(1, 2)
 	must(t, s.Look())
 	asks(http.StatusOK, "in the turn after, before the end of the decisions")

@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -241,6 +242,22 @@ func TestServer_ReadsTheReceiptsOfTheTurnsBefore(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(c.RestoreRoot, "turn-3", "genome-x.receipt.json"), []byte("{"), 0o600))
 	if _, err := New(c); err == nil || !strings.Contains(err.Error(), "receipt") {
 		t.Fatalf("a receipt that does not read: %v", err)
+	}
+}
+
+// The turns that restores are kept of come the latest first, by their numbers.
+// What else lies beside them, under a name that this server gives none, is no
+// turn: a copy that somebody made, or a file.
+func TestServer_TurnsOfItsOwnDirectories(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"turn-0", "turn-9", "turn-10", "turn-11.bak", "turn-012", "13"} {
+		must(t, os.Mkdir(filepath.Join(root, name), 0o700))
+	}
+	must(t, os.WriteFile(filepath.Join(root, "turn-14"), nil, 0o600))
+	turns, err := (&Server{cfg: Config{RestoreRoot: root}}).turns()
+	must(t, err)
+	if want := []uint64{10, 9, 0}; !slices.Equal(turns, want) {
+		t.Fatalf("the turns of %s: %v, want %v", root, turns, want)
 	}
 }
 

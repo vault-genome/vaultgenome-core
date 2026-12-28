@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/vault-genome/vaultgenome-core/internal/contentdir"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/bundle"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/escrow"
@@ -209,12 +210,17 @@ func TestAssembling_TheNewestGenerationHeldWhole(t *testing.T) {
 		require.NoError(t, os.Chmod(uploaded, 0o644))
 	}
 	// What is not there, and what is no file, has no digest.
-	_, _, err = f.r.digest(filepath.Join(f.bundles, "absent.genome"), 1)
+	_, first, err := f.r.digest(filepath.Join(f.bundles, "absent.genome"), 1)
 	require.ErrorIs(t, err, os.ErrNotExist)
+	require.True(t, first)
 	dir, err := os.Stat(f.bundles)
 	require.NoError(t, err)
-	_, _, err = f.r.digest(f.bundles, dir.Size())
-	require.Error(t, err)
+	for range 2 { // of what does not read nothing is known
+		_, first, err = f.r.digest(f.bundles, dir.Size())
+		require.Error(t, err)
+		require.True(t, first)
+	}
+	require.NotContains(t, f.r.index, f.bundles)
 	// Whole again, it is named again.
 	later = later.Add(time.Hour)
 	require.NoError(t, os.Chtimes(uploaded, later, later))

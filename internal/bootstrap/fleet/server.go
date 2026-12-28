@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,6 +40,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/machine"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/trouble"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
@@ -224,30 +226,43 @@ func (s *Server) turnDir(turn uint64) string {
 // RestoreDir is where the restores of a turn's move go.
 func (s *Server) RestoreDir(turn uint64) string { return s.turnDir(turn) }
 
-// turnDirs are the directories of every turn's restores here.
-func (s *Server) turnDirs() ([]string, error) {
+// turns are the turns that restores are kept of here (turnDir), the latest
+// first: whoever looks for the latest of something looks no further than the
+// turn it is in, and what does not read of a turn before holds nothing up. What
+// lies in a turn's directory is of that turn: this server names the key it
+// assembles in each handshake, one of the chain of the turn it takes, and a
+// custodian releases its share of a key in the turn whose chain has the key.
+func (s *Server) turns() ([]uint64, error) {
 	entries, err := os.ReadDir(s.cfg.RestoreRoot)
 	if err != nil {
 		return nil, fmt.Errorf("fleet: %w", err)
 	}
-	var dirs []string
+	var turns []uint64
 	for _, e := range entries {
-		if e.IsDir() && strings.HasPrefix(e.Name(), "turn-") {
-			dirs = append(dirs, filepath.Join(s.cfg.RestoreRoot, e.Name()))
+		turn, err := strconv.ParseUint(strings.TrimPrefix(e.Name(), "turn-"), 10, 64)
+		if err == nil && e.IsDir() && filepath.Join(s.cfg.RestoreRoot, e.Name()) == s.turnDir(turn) {
+			turns = append(turns, turn)
 		}
 	}
-	return dirs, nil
+	slices.Sort(turns)
+	slices.Reverse(turns)
+	return turns, nil
 }
 
 // readLast reads the latest turn of the ring a key was restored here in, from
-// the receipts in every turn's directory.
+// the receipts in the turns' directories.
 func (s *Server) readLast() error {
-	dirs, err := s.turnDirs()
+	turns, err := s.turns()
 	if err != nil {
 		return err
 	}
-	if s.last, s.known, err = restorer.LastRingTurn(s.cfg.ofTheRing, dirs...); err != nil {
-		return fmt.Errorf("fleet: %w", err)
+	for _, turn := range turns {
+		if s.last, s.known, err = restorer.LastRingTurn(s.cfg.ofTheRing, s.turnDir(turn)); err != nil {
+			return fmt.Errorf("fleet: %w", err)
+		}
+		if s.known {
+			break
+		}
 	}
 	return nil
 }
@@ -353,20 +368,22 @@ func (s *Server) take(turn uint64, primary uint32) error {
 // given, as this server keeps it (restorer.Config.Earlier): that of a
 // restore it went on from, and of one whose decisions have not ended. Of
 // any other nobody is told (restorer.Config.WentOn): it is closed at the
-// server's next look (closeNotGoneOn).
+// server's next look (closeNotGoneOn). The error is that of a turn which could
+// not be looked into, where the receipt is in none of the others.
 func (s *Server) earlier(turn uint64, kid string) (receipt.Signed, bool, error) {
-	dirs, err := s.turnDirs()
+	turns, err := s.turns()
 	if err != nil {
 		return receipt.Signed{}, false, err
 	}
-	for _, dir := range dirs {
-		of, err := strconv.ParseUint(strings.TrimPrefix(filepath.Base(dir), "turn-"), 10, 64)
-		if err != nil || of >= turn {
+	var unread []error
+	for _, of := range turns {
+		if of >= turn {
 			continue
 		}
+		dir := s.turnDir(of)
 		signed, stands, err := restorer.Kept(dir, kid)
 		if err != nil {
-			return receipt.Signed{}, false, fmt.Errorf("fleet: %w", err)
+			unread = append(unread, fmt.Errorf("fleet: %w", err))
 		}
 		if !stands {
 			continue
@@ -381,7 +398,7 @@ func (s *Server) earlier(turn uint64, kid string) (receipt.Signed, bool, error) 
 		on, err := s.sealedIn(s.cfg.ChainDir(s.cfg.Index, of+1))
 		return signed, on, err
 	}
-	return receipt.Signed{}, false, nil
+	return receipt.Signed{}, false, errors.Join(unread...)
 }
 
 // Taking is the turn whose move this server takes now, and that turn's
@@ -441,6 +458,7 @@ func (s *Server) Close() {
 // nothing before it (closeNotGoneOn), and, with a hand, running the hand of
 // the turn this server is in (tend) —, and then stops both (Close).
 func (s *Server) Run(ctx context.Context) {
+	var taken, closed, tended trouble.Said
 	tick := time.NewTicker(s.cfg.Every)
 	defer tick.Stop()
 	s.cfg.Logger.Info("this fleet server takes the move of the turn its view of the ring shows", slog.Duration("looks_every", s.cfg.Every))
@@ -450,20 +468,29 @@ func (s *Server) Run(ctx context.Context) {
 			s.Close()
 			return
 		case <-tick.C:
-			if err := s.Look(); err != nil {
-				s.cfg.Logger.Error("the move of the turn the view shows cannot be taken", slog.String("err", err.Error()))
-			}
+			s.says(&taken, "the move of the turn the view shows cannot be taken", s.Look())
 			// Before the hand runs: a restore whose move did not go on here by
 			// the end of its decision is no turn to run.
-			if err := s.closeNotGoneOn(); err != nil {
-				s.cfg.Logger.Error("what a restore gave here whose move did not go on cannot be destroyed", slog.String("err", err.Error()))
+			if s.says(&closed, "what a restore gave here whose move did not go on cannot be destroyed", s.closeNotGoneOn()) {
+				s.cfg.Logger.Info("nothing is left here any more of a restore whose move did not go on")
 			}
 			if s.cfg.Hand == nil {
 				continue
 			}
-			if err := s.tend(); err != nil {
-				s.cfg.Logger.Error("the ring's hand cannot run the turn this server is in", slog.String("err", err.Error()))
-			}
+			s.says(&tended, "the ring's hand cannot run the turn this server is in", s.tend())
 		}
 	}
+}
+
+// says tells the log what a look came to nothing for: once for as long as the
+// reason stays the same, for the server looks again every Every (trouble.Said).
+// It reports whether one that went well ends what the log was told of.
+func (s *Server) says(said *trouble.Said, what string, err error) (over bool) {
+	if err == nil {
+		return said.Over()
+	}
+	if said.New(err.Error(), s.cfg.Clock.Now()) {
+		s.cfg.Logger.Error(what, slog.String("err", err.Error()))
+	}
+	return false
 }
