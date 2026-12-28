@@ -1368,6 +1368,14 @@ given release can still open.
   to not falling: what passes shows what the policy asks, and nobody but the
   machine the verifier knows gets a session. `make fuzz` runs each for 20
   seconds.
+- **The operator's page of a fleet** (`docs/operator/11_fleet.md`): the
+  machines and their keys, whom each believes, the policy, the start, the
+  stop, the next policy, a server in or out, an intrusion, and what to look
+  at when the model does not move. The tests read what it has the operator
+  write and run, and give it to the programs
+  (`cmd/{acp-bootstrap,acpctl,sagvd}/fleet_page_test.go`); every command of
+  the operator's pages is held to the programs' own help
+  (`TestOperatorPages_NameWhatTheProgramsTake`).
 
 ### Changed
 

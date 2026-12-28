@@ -6,7 +6,9 @@
 
 This runbook sets up the failover path. When the machine running a model is
 attacked, or dies, the model comes back on a standby you chose in advance, from
-the last genome sealed while that machine could still be trusted.
+the last genome sealed while that machine could still be trusted. Where the model is
+to go on from server to server by itself, with no signature between, see
+[11 — a fleet](11_fleet.md): it has the same custodians.
 
 | Machine | Runs | Holds |
 | - | - | - |

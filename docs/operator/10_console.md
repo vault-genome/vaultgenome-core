@@ -122,7 +122,8 @@ Under a policy that names a fleet
 ([ADR 0044](../adr/0044-a-fleet-and-a-rule-the-ring.md)) there is no one server
 to ask. The custodians keep the fleet, and each of them answers the console. The
 application is the same; its screen shows the fleet in one word, every server
-with its score, and one button, **Stop everything**.
+with its score, and one button, **Stop everything**. How a fleet is set up and kept
+is in [11](11_fleet.md).
 
 **The operator's key** is the key of the operator's own console: it signs the
 policy and the stop. On the computer the stop is to be pressed on:
