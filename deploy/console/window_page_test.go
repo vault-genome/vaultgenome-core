@@ -29,7 +29,7 @@ func shows(t *testing.T, script, away string) (home string, asked func(path stri
 	return showsWhat(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/away":
-			http.Redirect(w, r, away, http.StatusFound)
+			http.Redirect(w, r, away, http.StatusTemporaryRedirect) // a form goes on as a form
 		case "/page":
 			_, _ = fmt.Fprintf(w, `<!doctype html><title>Vault Genome</title><body><script>setInterval(() => fetch("/still"), 1000);%s</script>`, script)
 		}
@@ -115,11 +115,35 @@ a.download = %q; document.body.appendChild(a); a.click(); a.remove();`, file, na
 	stays(t, asked)
 }
 
-// Nothing but the program's page is shown, neither in its place nor beside it, and
-// no other address so much as hears of it, in whatever way the page goes there. An
-// engine may ask for a page before it knows whether it is to be shown, and does so now
-// and then: the page goes each way twenty times.
+// Nothing but the program's page is shown, neither in its place nor beside it nor in
+// a frame of it, and no other address so much as hears of it, in whatever way the page
+// goes there. An engine may ask for a page before it knows whether it is to be shown,
+// and does so now and then: the page goes each way twenty times.
 func TestWindowShowsNothingElse(t *testing.T) {
+	goesElsewhere(t, []string{
+		`open(there + "/beside")`,
+		`location.assign(there + "/instead")`,
+		`location.assign("/away")`,
+		`location.assign("about:blank")`,
+		`made("a", {href: there + "/given", download: "it"}).click()`,
+		`made("iframe", {src: there + "/framed"})`,
+		`made("iframe", {src: "/away"})`,
+	})
+}
+
+// So it is with a form, which carries something there: by itself, sent on by the
+// program's own address, and into a frame.
+func TestWindowSendsNoFormElsewhere(t *testing.T) {
+	goesElsewhere(t, []string{
+		`made("form", {action: there + "/sent", method: "post"}).submit()`,
+		`made("form", {action: "/away", method: "post"}).submit()`,
+		`(made("iframe", {name: "in"}), made("form", {action: there + "/sent-into-a-frame", method: "post", target: "in"}).submit())`,
+	})
+}
+
+// goesElsewhere has the page go each of the ways to another address, twenty times.
+func goesElsewhere(t *testing.T, ways []string) {
+	t.Helper()
 	var mu sync.Mutex
 	var elsewhere []string
 	other := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
@@ -130,15 +154,8 @@ func TestWindowShowsNothingElse(t *testing.T) {
 	t.Cleanup(other.Close)
 	_, asked := shows(t, fmt.Sprintf(`
 const there = %q, made = (what, is) => document.body.appendChild(Object.assign(document.createElement(what), is));
-const ways = [
-	() => open(there + "/beside"),
-	() => location.assign(there + "/instead"),
-	() => location.assign("/away"),
-	() => location.assign("about:blank"),
-	() => made("a", {href: there + "/given", download: "it"}).click(),
-	() => made("form", {action: there + "/sent", method: "post"}).submit(),
-];
-for (let i = 0; i < 20 * ways.length; i++) setTimeout(ways[i %% ways.length], 50 * i);`, other.URL), other.URL+"/away")
+const ways = [() => %s];
+for (let i = 0; i < 20 * ways.length; i++) setTimeout(ways[i %% ways.length], 50 * i);`, other.URL, strings.Join(ways, ", () => ")), other.URL+"/away")
 	defer func() { // whatever became of the page
 		mu.Lock()
 		defer mu.Unlock()

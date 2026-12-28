@@ -5,6 +5,9 @@
 # the vgconsole program beside it, for x64 and Arm in one. Runs on Windows with Visual Studio's C++ tools for both, Go
 # and Inno Setup 6.
 #
+# Beside it, for the window's own tests and in no installer: OUTPUT-DIR\unanswered, the window for x64 without the answer
+# that it gives in the place of another address (windows\main.cpp).
+#
 # The programs are taken as they were built (make bin/vgconsole-windows-amd64.exe bin/vgconsole-windows-arm64.exe).
 # WebView2's SDK is Microsoft's own package, held to the hash below; the window has its loader inside, and needs no DLL.
 #
@@ -36,20 +39,23 @@ try {
   # Numbers alone are what Windows takes for a version: v0.16.0-rc1 is 0.16.0.
   $number = ($Version -replace '^v', '') -replace '-.*$', ''
   $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
-  foreach ($cpu in @{ go = 'amd64'; vc = 'x64'; sdk = 'x64' }, @{ go = 'arm64'; vc = 'x64_arm64'; sdk = 'arm64' }) {
-    $to = New-Item -ItemType Directory (Join-Path $work $cpu.go)
+  $x64 = @{ go = 'amd64'; vc = 'x64'; sdk = 'x64' }
+  foreach ($cpu in $x64, @{ go = 'arm64'; vc = 'x64_arm64'; sdk = 'arm64' }, ($x64 + @{ unanswered = '/DUNANSWERED' })) {
+    $folder = $cpu.unanswered ? 'unanswered' : $cpu.go
+    $to = New-Item -ItemType Directory (Join-Path $work $folder)
     $build = @"
 @echo off
 call "$vs\VC\Auxiliary\Build\vcvarsall.bat" $($cpu.vc) >nul || exit /b 1
 cd /d "$work" || exit /b 1
 rc /nologo /DNUMBER=$($number -replace '\.', ','),0 /DVERSION=\"$Version\" /fo app.res app.rc || exit /b 1
-cl /nologo /std:c++20 /utf-8 /O1 /MT /W4 /WX /external:anglebrackets /external:W0 /EHsc /guard:cf /sdl /DUNICODE /D_UNICODE /DNOMINMAX /Iwebview2\build\native\include /Fowindow.obj /Fe"$($cpu.go)\Vault Genome.exe" "$here\windows\main.cpp" ^
+cl /nologo /std:c++20 /utf-8 /O1 /MT /W4 /WX /external:anglebrackets /external:W0 /EHsc /guard:cf /sdl /DUNICODE /D_UNICODE /DNOMINMAX $($cpu.unanswered) /Iwebview2\build\native\include /Fowindow.obj /Fe"$folder\Vault Genome.exe" "$here\windows\main.cpp" ^
   /link /nologo /SUBSYSTEM:WINDOWS /MANIFEST:NO /guard:cf /Brepro app.res webview2\build\native\$($cpu.sdk)\WebView2LoaderStatic.lib advapi32.lib dwmapi.lib gdi32.lib ole32.lib shell32.lib shlwapi.lib user32.lib version.lib || exit /b 1
 "@
     Set-Content (Join-Path $work 'build.cmd') $build -Encoding ascii
     cmd /c (Join-Path $work 'build.cmd')
     Copy-Item (Join-Path $Programs "vgconsole-windows-$($cpu.go).exe") (Join-Path $to 'vgconsole.exe')
   }
+  Copy-Item -Recurse -Force (Join-Path $work 'unanswered') $Out
   & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DVersion=$Version" "/DNumber=$number" "/DFrom=$work" "/O$Out" (Join-Path $here 'windows\setup.iss')
   Join-Path $Out "Vault-Genome-$Version-setup.exe"
 } finally {

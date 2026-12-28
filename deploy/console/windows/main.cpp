@@ -301,7 +301,10 @@ class Console {
     // The addresses that are opened and the files that are saved would be looked up at Microsoft. These are the program's.
     if (ComPtr<ICoreWebView2Settings8> s8; SUCCEEDED(s.As(&s8))) s8->put_IsReputationCheckingRequired(FALSE);
     // The engine asks for a page while it still hears that it is not to be shown. So another address is not refused: this
-    // window answers in its place that there is nothing, which leaves the page as it is, and nobody else hears of it.
+    // window answers in its place that there is nothing, which leaves the page as it is, and nobody else hears of it. What
+    // carries something there, as a form does, is not sent before the engine has heard: that is refused, at its start.
+    // (Whether it is would not be seen behind this answer. So the window's tests have a window without it: UNANSWERED.)
+#ifndef UNANSWERED
     web_->AddWebResourceRequestedFilter(L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
     web_->add_WebResourceRequested(Callback<ICoreWebView2WebResourceRequestedEventHandler>([this](ICoreWebView2*, ICoreWebView2WebResourceRequestedEventArgs* asked) -> HRESULT {
       ComPtr<ICoreWebView2WebResourceRequest> what;
@@ -313,6 +316,7 @@ class Console {
       CoTaskMemFree(uri);
       return S_OK;
     }).Get(), &unused);
+#endif
     web_->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>([this](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* to) -> HRESULT {
       wchar_t* uri = nullptr;
       UINT64 which = 0;
@@ -325,7 +329,15 @@ class Console {
         ready_ = true;
         going_ = 0;
       }
-      if (!ours(uri) && !elsewhere(uri)) to->put_Cancel(TRUE);  // nobody is asked for it
+      if (refused(to, uri)) to->put_Cancel(TRUE);
+      CoTaskMemFree(uri);
+      return S_OK;
+    }).Get(), &unused);
+    // A frame of the page, though the program's has none, goes where the page may go.
+    web_->add_FrameNavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>([this](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* to) -> HRESULT {
+      wchar_t* uri = nullptr;
+      to->get_Uri(&uri);
+      if (refused(to, uri)) to->put_Cancel(TRUE);
       CoTaskMemFree(uri);
       return S_OK;
     }).Get(), &unused);
@@ -385,6 +397,15 @@ class Console {
 
   /// Whether somebody else would be asked: an address like about:blank, or a picture within the page, has nobody.
   bool elsewhere(std::wstring_view uri) const { return uri.starts_with(L"http") && !ours(uri); }
+
+  /// Whether nobody is to be asked for what the page, or a frame of it, goes to: it carries something to another address,
+  /// as a form does, or nobody has it.
+  bool refused(ICoreWebView2NavigationStartingEventArgs* to, std::wstring_view uri) const {
+    ComPtr<ICoreWebView2HttpRequestHeaders> with;
+    BOOL carries = FALSE;
+    if (SUCCEEDED(to->get_RequestHeaders(&with))) with->Contains(L"Content-Type", &carries);
+    return !ours(uri) && (carries || !elsewhere(uri));
+  }
 
   /// Asks where the file goes. It stays of its kind: Windows hides the kinds it knows, a name without one gets the file's
   /// own, and a pass that has lost its own opens on no double click.
