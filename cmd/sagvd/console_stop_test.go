@@ -5,6 +5,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -547,11 +548,11 @@ func TestConsoleMove_AStopBetweenTheQuestionAndTheRecord(t *testing.T) {
 	require.Equal(t, []string{console.ActionModelReleased, console.ActionStopSet}, acts)
 }
 
-// What a stop finds on its way and not sent yet is dropped: to the new server
-// the connection breaks in its middle, and does not come to its end with what
-// was still to come. A move that speaks to nobody yet is ended as well.
-func TestConsoleMove_AStopDropsWhatIsOnItsWay(t *testing.T) {
-	m := newMoveFixture(t)
+// inBetween is the address of a machine between the two servers of a move. Once
+// the model is on its way meanwhile is called; ends waits for the connection
+// from the old server to end, and says how it did.
+func (m *moveFixture) inBetween(t *testing.T, meanwhile func()) (address string, ends func() error) {
+	t.Helper()
 	between, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = between.Close() })
@@ -577,16 +578,35 @@ func TestConsoleMove_AStopDropsWhatIsOnItsWay(t *testing.T) {
 	// Linux an answer that is written there takes the news of a break, and
 	// whoever reads after it sees an ordinary end.
 	m.to.around("/v1/console/incoming/"+m.bundle, func(_ *http.Request, serve func()) {
-		m.owner.puts(t, m.owner.signStopAs(t, m.from.own(), revocation.List{Serial: 2, StopAll: true}))
+		meanwhile()
 		<-ended
 		serve()
 	})
-	status, raw := m.owner.do(t, http.MethodPost, "/v1/console/move", m.order(t, "order-1", func(o *console.MoveOrder) { o.To.Address = between.Addr().String() }))
+	return between.Addr().String(), func() error { <-ended; return broke }
+}
+
+// What a stop finds on its way and not sent yet is dropped: to the new server
+// the connection breaks in its middle, and does not come to its end with what
+// was still to come. The stop closes it itself, and leaves it to nobody. A move
+// that speaks to nobody yet is ended as well.
+func TestConsoleMove_AStopDropsWhatIsOnItsWay(t *testing.T) {
+	m := newMoveFixture(t)
+	var under *moveAway
+	address, ends := m.inBetween(t, func() {
+		under = m.from.srv.away.Load()
+		m.owner.puts(t, m.owner.signStopAs(t, m.from.own(), revocation.List{Serial: 2, StopAll: true}))
+	})
+	status, raw := m.owner.do(t, http.MethodPost, "/v1/console/move", m.order(t, "order-1", func(o *console.MoveOrder) { o.To.Address = address }))
 	require.Equal(t, http.StatusConflict, status, string(raw))
 	require.Equal(t, "stopped", errCode(t, raw))
-	<-ended
-	require.ErrorIs(t, broke, syscall.ECONNRESET)
+	require.ErrorIs(t, ends(), syscall.ECONNRESET)
 	require.False(t, m.targetHasModel())
+	under.mu.Lock()
+	peer := under.peer
+	under.mu.Unlock()
+	require.NotNil(t, peer)
+	_, err := peer.dial(t.Context(), "tcp", m.to.srv.Addr())
+	require.ErrorIs(t, err, net.ErrClosed)
 
 	// After it no other connection is made for that move; before it, one that
 	// was not made is none to close.
@@ -603,6 +623,55 @@ func TestConsoleMove_AStopDropsWhatIsOnItsWay(t *testing.T) {
 	nobody.away.Store(&moveAway{end: func(err error) { why = err }})
 	nobody.cutMove(revocation.List{StopAll: true})
 	require.ErrorIs(t, why, errStopped)
+}
+
+// Whoever ordered a move and leaves before it is over ends it. What was not
+// sent yet is dropped then as well.
+func TestConsoleMove_WhoeverOrderedItLeaves(t *testing.T) {
+	m := newMoveFixture(t)
+	ctx, leaves := context.WithCancel(t.Context())
+	defer leaves()
+	address, ends := m.inBetween(t, leaves)
+	order := m.order(t, "order-1", func(o *console.MoveOrder) { o.To.Address = address })
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.owner.base+"/v1/console/move", bytes.NewReader(order))
+	require.NoError(t, err)
+	resp, err := m.owner.client.Do(req)
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+	require.ErrorIs(t, err, context.Canceled)
+	require.ErrorIs(t, ends(), syscall.ECONNRESET)
+	require.False(t, m.targetHasModel())
+}
+
+// A stop closes the connections of a move, and so does whatever waits on one
+// once the move is over, which may be quicker: what was not sent is dropped
+// whoever it is.
+func TestConsoleMove_WhoeverClosesDropsWhatWasNotSent(t *testing.T) {
+	for what, closes := range map[string]func(*consolePeer, net.Conn){
+		"what waits on it": func(_ *consolePeer, conn net.Conn) { _ = conn.Close() },
+		"the stop": func(peer *consolePeer, _ net.Conn) { // before it is answered, for nobody else closes this one
+			here := &consoleServer{}
+			here.away.Store(&moveAway{end: func(error) {}, peer: peer})
+			here.cutMove(revocation.List{StopAll: true})
+		},
+	} {
+		door, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = door.Close() })
+		peer := &consolePeer{}
+		out, err := peer.dial(t.Context(), "tcp", door.Addr().String())
+		require.NoError(t, err)
+		in, err := door.Accept()
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = in.Close() })
+		require.NoError(t, in.SetReadDeadline(time.Now().Add(10*time.Second)))
+		_, err = out.Write([]byte("a model's key"))
+		require.NoError(t, err, what)
+		closes(peer, out)
+		_, err = io.Copy(io.Discard, in)
+		require.ErrorIs(t, err, syscall.ECONNRESET, what)
+	}
 }
 
 // A list that is put in its place by hand cuts no move off, and is asked all

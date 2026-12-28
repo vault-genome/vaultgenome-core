@@ -503,10 +503,17 @@ type consolePeer struct {
 	ended bool       // no other is made
 }
 
-// dial makes a connection to the target, which cut can close.
+// dial makes a connection to the target, which cut can close. Whoever closes it
+// drops with it what this server has written there and its system has not sent
+// yet: a move that is over before its time, by a stop or because whoever
+// ordered it has left, sends nothing more.
 func (c *consolePeer) dial(ctx context.Context, network, address string) (net.Conn, error) {
 	conn, err := (&net.Dialer{Timeout: 30 * time.Second}).DialContext(ctx, network, address)
 	if err != nil {
+		return nil, err
+	}
+	if err := conn.(*net.TCPConn).SetLinger(0); err != nil {
+		_ = conn.Close()
 		return nil, err
 	}
 	c.mu.Lock()
@@ -519,16 +526,12 @@ func (c *consolePeer) dial(ctx context.Context, network, address string) (net.Co
 	return conn, nil
 }
 
-// cut closes every connection to the target at once: what this server has
-// written and its system has not sent yet is dropped.
+// cut closes every connection to the target at once, and no other is made.
 func (c *consolePeer) cut() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.ended = true
 	for _, conn := range c.conns {
-		if tcp, ok := conn.(*net.TCPConn); ok {
-			_ = tcp.SetLinger(0)
-		}
 		_ = conn.Close()
 	}
 }
