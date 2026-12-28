@@ -234,8 +234,9 @@ class Run:
 
     def rounds(self, turn):
         """When as many custodians as give a key back had decided the move of
-        that turn: the first time, and each time anew."""
-        by = [[stamp(d["decided_at"]) for d in self.decided(m, turn)] for m in self.set]
+        that turn: the first time, and each time anew. One that comes over to
+        the server the others chose decides nothing anew: it waits for nothing."""
+        by = [[stamp(d["decided_at"]) for d in self.decided(m, turn) if not d.get("moved_from")] for m in self.set]
         return [self.as_many([d[i] for d in by if len(d) > i]) for i in range(max(map(len, by)))]
 
 
