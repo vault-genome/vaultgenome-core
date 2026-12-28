@@ -54,8 +54,10 @@ runs:
       env:
         WITHOUT: ${{ inputs.without }}
       run: |
+        # Between two tests there is no window. A display that nobody is at begins
+        # anew, and now and then cuts off whoever comes at that moment.
         run=()
-        [ "$RUNNER_OS" != Linux ] || run=(xvfb-run -a dbus-run-session --)
+        [ "$RUNNER_OS" != Linux ] || run=(xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' dbus-run-session --)
         "${run[@]}" go test -count=1 -timeout 10m -tags window ${WITHOUT:+-skip "^$WITHOUT\$"} ./deploy/console
 
     # On Windows a form to another address is refused before it is sent. That is not
