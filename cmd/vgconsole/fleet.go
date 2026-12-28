@@ -361,11 +361,12 @@ func (f *fleet) now() console.FleetShown {
 }
 
 // ask has the machine tell of the fleet, while the page is open, and while a
-// list is on its way to it, or to its record.
+// list is on its way: to it, to its record, or, where it has not said yet
+// which it holds, perhaps to it.
 func (m *machine) ask(ctx context.Context) {
 	f := m.fleet
 	f.mu.Lock()
-	wanted := lately(f.watched, watchedFor) || m.lacks() != nil || m.unrecorded && f.onItsWay()
+	wanted := lately(f.watched, watchedFor) || m.lacks() != nil || (m.unrecorded || m.listed.IsZero()) && f.onItsWay()
 	f.mu.Unlock()
 	if !wanted {
 		return
@@ -716,14 +717,15 @@ func (f *fleet) arrived(newest *signedList) bool {
 }
 
 // lacks is the operator's newest list, where this person is who brings it and
-// the machine is not known to hold it. While the list is on its way it goes
-// to a machine that has not said yet which it holds, too. The fleet's lock is
-// held.
+// the machine is not known to hold it. A stop on its way goes to a machine
+// that has not said yet which it holds, too. Any other list waits until it
+// has: it may be the very one that is there, and the machine would record an
+// act of the operator's that nobody did. The fleet's lock is held.
 func (m *machine) lacks() *signedList {
 	f := m.fleet
 	newest := f.stops.newest()
 	switch {
-	case !f.operator, newest == nil, m.holds >= newest.Serial, m.listed.IsZero() && newest.Serial <= f.stops.Arrived:
+	case !f.operator, newest == nil, m.holds >= newest.Serial, m.listed.IsZero() && (!newest.StopAll || newest.Serial <= f.stops.Arrived):
 		return nil
 	}
 	return newest

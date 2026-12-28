@@ -464,7 +464,7 @@ func journalLine(lang string, err error, reading bool, first, checked int) Check
 		fmt.Sprintf("Проверено на вашем компьютере записей: %d. Каждая подписана и связана с предыдущей, поэтому незаметно изменить или удалить запись нельзя.", checked),
 		fmt.Sprintf("Records checked on your computer: %d. Each is signed and linked to the one before, so a record cannot be changed or removed unnoticed.", checked))
 	if first > 0 {
-		text += tr(lang, fmt.Sprintf(" Ещё %d более старых записей хранит сервер.", first), fmt.Sprintf(" The server keeps another %d older records.", first))
+		text += tr(lang, fmt.Sprintf(" Более старых записей на сервере: %d.", first), fmt.Sprintf(" Older records on the server: %d.", first))
 	}
 	return CheckLine{toneOK, tr(lang, "Журнал цел", "The journal is intact"), text}
 }

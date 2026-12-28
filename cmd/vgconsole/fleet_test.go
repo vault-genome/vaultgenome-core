@@ -869,6 +869,60 @@ func TestFleet_AStopWaitsForTheMachinesToComeBack(t *testing.T) {
 	require.Equal(t, console.FleetStopped, asks(f).State)
 }
 
+// Until it is in force a stop goes at once, to a machine that has not said yet
+// which list it holds as well. A list that stops nothing waits until it has: it
+// may be the very one that is there, and the machine would record an act of the
+// operator's that nobody did. So the machine is asked, with nobody looking too.
+func TestFleet_AListThatStopsNothingWaitsForAnAnswer(t *testing.T) {
+	t.Parallel()
+	c := newCustody(t)
+	f := c.operator()
+	brought := func() (times []int) {
+		for _, k := range c.machines {
+			times = append(times, k.times(askStop))
+		}
+		return times
+	}
+
+	// The page is opened, and one machine has told of the first list so far.
+	f.See()
+	f.machines[1].ask(context.Background())
+	require.True(t, f.bringing())
+	brings(f)
+	require.Equal(t, []int{0, 0, 0, 0}, brought())
+	asks(f)
+	brings(f)
+	require.Equal(t, []int{0, 0, 0, 0}, brought(), "each of them holds it")
+	require.False(t, f.bringing())
+
+	require.NoError(t, f.Stop(true))
+	f = c.again(f)
+	f.machines[0].bring(context.Background())
+	require.Equal(t, []int{1, 0, 0, 0}, brought(), "a stop waits for no answer")
+	brings(f)
+	asks(f)
+	brings(f)
+	require.Equal(t, []int{1, 1, 1, 1}, brought())
+	f = c.again(f)
+	brings(f)
+	require.Equal(t, []int{1, 1, 1, 1}, brought(), "the stop is in force: it waits for an answer now")
+	asks(f)
+
+	require.NoError(t, f.Stop(false))
+	f = c.again(f)
+	brings(f)
+	require.Equal(t, []int{1, 1, 1, 1}, brought())
+	for _, m := range f.machines {
+		m.ask(context.Background())
+	}
+	brings(f)
+	require.Equal(t, []int{2, 2, 2, 2}, brought())
+	require.False(t, f.bringing())
+	for _, k := range c.machines {
+		require.Equal(t, uint64(3), c.read(k.list).Serial)
+	}
+}
+
 // A machine that does not take a list is brought it again after a while, and
 // one that could not is at the next turn.
 func TestFleet_AListAMachineDoesNotTake(t *testing.T) {

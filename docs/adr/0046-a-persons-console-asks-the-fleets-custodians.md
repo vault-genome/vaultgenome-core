@@ -118,7 +118,10 @@ answer counts for 10 seconds.
 The operator presses, is asked once, and one list is signed on their
 computer by the key that signs the policy. The console brings it to every
 machine of the custody, the reserve too, and to one that does not answer
-as soon as it does. The words of the custodians carry it to the primary
+as soon as it does. A list that stops nothing goes to a machine once that
+has said which one it holds: it may be the very one that is there, and
+the machine's log would have an act of the operator's that nobody did. A
+stop waits for no answer. The words of the custodians carry it to the primary
 (ADR 0045). A stop has arrived when fewer custodians lack it than give a
 key back: without one that holds it they can move nothing. A lift has
 arrived when as many as give a key back hold it. A custodian holds a list

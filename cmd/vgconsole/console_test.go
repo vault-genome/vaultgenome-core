@@ -426,7 +426,7 @@ func TestLines(t *testing.T) {
 		tone, title, text string
 	}{
 		{nil, false, 0, toneOK, whole, "Records checked on your computer: 7."},
-		{nil, false, 5, toneOK, whole, "The server keeps another 5 older records."},
+		{nil, false, 1, toneOK, whole, "Older records on the server: 1."},
 		{nil, true, 0, toneInfo, "The journal is being read", "Checked so far: 7."},
 		{&shorterJournal{had: 9, has: 8}, true, 0, toneBad, damaged, "it had 9 and has 8"},
 		{&console.BrokenJournalError{Index: 4}, true, 0, toneBad, damaged, "Record number 5"},
@@ -438,7 +438,7 @@ func TestLines(t *testing.T) {
 	}
 	require.Contains(t, journalLine("ru", &shorterJournal{had: 9, has: 8}, false, 0, 7).Text, "было 9, стало 8")
 	for first, older := range []bool{false, true} {
-		require.Equal(t, older, strings.Contains(journalLine("en", nil, false, first, 7).Text, "older records"), first)
+		require.Equal(t, older, strings.Contains(journalLine("en", nil, false, first, 7).Text, "Older records"), first)
 	}
 }
 
