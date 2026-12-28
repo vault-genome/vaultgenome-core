@@ -21,7 +21,8 @@ import (
 // does not move by itself: from 2026-10-13 to 2026-12-27 the worker's image
 // stood on the Python image of October, without the fixes that Debian and
 // Python had made since, and nothing said so. Each folder with a Dockerfile
-// is one that Dependabot looks into every week.
+// is one that Dependabot looks into every week, and what it asks for is built
+// and used before it is merged (.github/workflows/images.yml).
 
 var (
 	fromLine = regexp.MustCompile(`(?m)^FROM (\S+)(?: AS \S+)?$`)
@@ -42,6 +43,7 @@ func TestImages_StandOnPinnedBasesThatAreAskedForAgain(t *testing.T) {
 	require.NotNil(t, language)
 
 	var folders []string
+	builds := read(".github/workflows/images.yml") + read("deploy/compose/docker-compose.yml")
 	bases := map[string]string{} // name:tag -> digest
 	require.NoError(t, fs.WalkDir(os.DirFS(root), ".", func(p string, d fs.DirEntry, err error) error {
 		switch {
@@ -53,6 +55,11 @@ func TestImages_StandOnPinnedBasesThatAreAskedForAgain(t *testing.T) {
 			return nil
 		}
 		folders = append(folders, "/"+strings.TrimPrefix(path.Dir(p), "."))
+		built := p
+		if p == "Dockerfile" {
+			built = "docker build -t vaultgenome .\n"
+		}
+		assert.Contains(t, builds, built, "%s: nothing builds it before a release does", p)
 		file := read(p)
 		stages := fromLine.FindAllStringSubmatchIndex(file, -1)
 		if !assert.Len(t, stages, strings.Count("\n"+file, "\nFROM "), "%s: a base that this test does not read", p) || !assert.NotEmpty(t, stages, p) {

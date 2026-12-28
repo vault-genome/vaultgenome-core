@@ -405,11 +405,8 @@ regen-demo:
 #
 # Five targets that turn a fresh clone into a running sagvd + acp-compute pair
 # and back again. Authoritative layout + design notes live in
-# ../deploy/compose/README.md; this section only wires the Makefile surface.
-#
-# Pathing: the Makefile sits at /core, the deploy tree at /deploy/compose.
-# All targets set their working directory to DEMO_DIR so a `make demo-up`
-# from anywhere under /core does the right thing.
+# deploy/compose/README.md; this section only wires the Makefile surface. The
+# images workflow goes through that page's steps.
 
 DEMO_DIR            := $(CURDIR)/deploy/compose
 DEMO_COMPOSE        := $(DEMO_DIR)/docker-compose.yml
@@ -420,8 +417,15 @@ DEMO_SAGVD_HEALTH   ?= http://127.0.0.1:9091
 DEMO_WORKER_HEALTH  ?= http://127.0.0.1:9092
 DEMO_READY_TIMEOUT  ?= 30
 
+# The containers run as whoever starts them (docker-compose.yml).
+export ACP_USER     ?= $(shell id -u):$(shell id -g)
+
+# The keys are made once: the pair that runs holds them, and acp-keygen writes
+# over none. This is the last file it writes. New ones: demo-certs-force.
 .PHONY: demo-certs
-demo-certs:
+demo-certs: $(DEMO_SECRETS_DIR)/acp-compute/tls/client.key
+
+$(DEMO_SECRETS_DIR)/acp-compute/tls/client.key:
 	@echo "==> generating demo secrets under $(DEMO_SECRETS_DIR)"
 	@$(GO) run ./cmd/acp-keygen -out $(DEMO_SECRETS_DIR)
 
@@ -470,9 +474,8 @@ demo-down:
 demo-submit:
 	@SAGVD_URL=$(DEMO_SAGVD_URL) bash $(DEMO_DIR)/scripts/submit_job.sh
 
-# demo-test is the automated version of demo-submit + health probe.
-# It's what CI could run once a Docker-enabled runner is available;
-# manual operators normally reach for `demo-submit` instead.
+# demo-test is demo-submit with a probe of both services before it, and says
+# only whether it passed.
 .PHONY: demo-test
 demo-test:
 	@echo "==> probing sagvd /readyz"

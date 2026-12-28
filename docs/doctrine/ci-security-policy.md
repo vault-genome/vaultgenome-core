@@ -84,8 +84,10 @@ Every Dockerfile names each of its bases by tag and by digest, and the user its
 image runs as. A digest does not move by itself, so Dependabot looks at every
 base once a week and asks for what the tag names then, within the version it
 has: Go's moves with the toolchain (§2), and the worker's Python stays the one
-its measurements were made on. `test/doctrine/images_test.go` holds the
-Dockerfiles, and the folders that Dependabot looks into, to this.
+its measurements were made on. The `images` workflow builds all five images and
+uses them before such a change is merged. `test/doctrine/images_test.go` holds
+the Dockerfiles, the folders that Dependabot looks into and that workflow to
+this.
 
 ## 4. Terminology
 

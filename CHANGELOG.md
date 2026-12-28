@@ -2300,6 +2300,14 @@ given release can still open.
   and said only that the chip's product could not be read. It says what the
   host is now, and to deploy again, as it does for a host that lacks a fix of
   AMD's.
+- **The lab starts by the steps of its own page** (`deploy/compose`,
+  `Makefile`). `make demo-up` had the keys made each time, and `acp-keygen`
+  writes over none: after `make demo-certs`, and at every second start, it
+  stopped there. They are made once now. On Linux the containers ran as a user
+  who could neither read the genome's key nor write the audit log; they run as
+  whoever starts them. A new workflow, `images`, goes through the page's steps
+  whenever an image, its base, the lab or the worker's runtime changes, and
+  then once more with the images that a release makes.
 - **What our own rules of the code scanner find stops a change**
   (`.github/workflows/semgrep.yml`, `scripts/semgrep`). Semgrep's step let
   every change through, whatever it had found, and its version was of
