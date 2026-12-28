@@ -957,9 +957,10 @@ type assembly struct {
 	// done is set once the key was assembled and registered: the sharing
 	// and the releases that gave it; until is when the last of their
 	// decisions closes, and the key is erased with the assembly
-	// (forgetLocked). late are the releases of its sharing that came
-	// after, the latest of each custodian whose share did not give it
-	// (Late).
+	// (forgetLocked). late are the releases of its sharing that it was not
+	// assembled from — those that came after, and those that lay here with
+	// the ones it was —, the latest of each custodian whose share did not
+	// give it (Late).
 	done  *receipt.Custody
 	until time.Time
 	late  map[uint32]receipt.Release
@@ -1357,10 +1358,7 @@ func (r *Receiver) takeShares(token krt.KeyReleaseToken, pk *pendingKey, custodi
 			// receipt binds the restore to this custodian's alarm by it
 			// (finding A6-9).
 			if !slices.ContainsFunc(a.done.Releases, func(rel receipt.Release) bool { return rel.Index == custodian }) {
-				if a.late == nil {
-					a.late = map[uint32]receipt.Release{}
-				}
-				a.late[custodian] = release
+				a.cameLate(custodian, release)
 				late = append(late, e.keyID)
 			}
 			continue
@@ -1724,21 +1722,27 @@ func (r *Receiver) assemble(kid ids.KeyID) bool {
 				r.lastTurn = &last
 			}
 		}
-		// What else is held gave nothing to the key: a share of the same
-		// sharing was not needed; one of another sharing is on record.
+		// What else is held gave nothing to the key. A share of the same
+		// sharing and turn was not needed: its release is named as one that
+		// came late is, or its custodian would find no word of its own in the
+		// receipt and wait its decision out for a restore that is done. One
+		// of another sharing is on record.
 		for _, index := range sortedIndices(a.held) {
 			for _, other := range sortedSharings(a.held[index]) {
-				h := a.held[index][other]
-				if h.sharing != sharing {
+				switch h := a.held[index][other]; {
+				case h.sharing != sharing:
 					a.refuseLocked(receipt.RefusedShare{
 						Index: index, Custodian: h.release.Custodian, TokenID: h.release.TokenID,
 						Reason: fmt.Sprintf("is of sharing %s; the key was assembled from sharing %s", short(h.sharing), short(sharing)),
 					})
+				case !slices.Contains(used, h) && sameTurn(h.turn, used[0].turn):
+					a.cameLate(index, h.release)
 				}
 			}
 			a.dropOf(index)
 		}
 		done.Refused = append([]receipt.RefusedShare(nil), a.refused...)
+		done.Late = a.lateReleases()
 		// What this destination stepped back from on its way to the key,
 		// with the refusals that stood as its shares were combined.
 		done.SteppedBack = over
@@ -1766,6 +1770,34 @@ func (r *Receiver) assemble(kid ids.KeyID) bool {
 		}
 		return true
 	}
+}
+
+// sameTurn: two shares were released in one turn of the ring, or neither in
+// any.
+func sameTurn(one, other *uint64) bool {
+	if one == nil || other == nil {
+		return one == other
+	}
+	return *one == *other
+}
+
+// cameLate names a release of the key's sharing that did not give the key:
+// the latest of its custodian takes the place of its earlier one.
+func (a *assembly) cameLate(custodian uint32, release receipt.Release) {
+	if a.late == nil {
+		a.late = map[uint32]receipt.Release{}
+	}
+	a.late[custodian] = release
+}
+
+// lateReleases are those releases, in the order of their custodians'
+// indices, as a receipt names them.
+func (a *assembly) lateReleases() []receipt.Release {
+	out := make([]receipt.Release, 0, len(a.late))
+	for _, index := range slices.Sorted(maps.Keys(a.late)) {
+		out = append(out, a.late[index])
+	}
+	return out
 }
 
 // ready returns the sharing that has shares enough, and those shares: as
@@ -1880,11 +1912,11 @@ func (r *Receiver) Refused(kid ids.KeyID) []receipt.RefusedShare {
 	return append([]receipt.RefusedShare(nil), a.refused...)
 }
 
-// Late are the releases of a key's sharing that reached this destination
-// after the key was assembled from it — checked, and not needed —, the
-// latest of each custodian whose share did not give the key, in the order
-// of their indices: what a receipt names as late (receipt.Custody.Late).
-// None of a key not assembled here.
+// Late are the releases of a key's sharing that were checked here and not
+// needed — they came after the key was assembled from it, or lay here when it
+// was, and others gave it —, the latest of each custodian whose share did not
+// give the key, in the order of their indices: what a receipt names as late
+// (receipt.Custody.Late). None of a key not assembled here.
 func (r *Receiver) Late(kid ids.KeyID) []receipt.Release {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -1892,11 +1924,7 @@ func (r *Receiver) Late(kid ids.KeyID) []receipt.Release {
 	if a == nil || a.done == nil {
 		return nil
 	}
-	out := make([]receipt.Release, 0, len(a.late))
-	for _, index := range slices.Sorted(maps.Keys(a.late)) {
-		out = append(out, a.late[index])
-	}
-	return out
+	return a.lateReleases()
 }
 
 // CustodyView is where the keys a destination takes in shares stand.
@@ -2012,7 +2040,7 @@ func (r *Receiver) CustodyView() (view CustodyView, ok bool) {
 		}
 		if a.done != nil {
 			v.State, v.Custody = "assembled", cloneCustody(a.done)
-			v.Custody.Refused = nil // listed once, beside it
+			v.Custody.Refused, v.Custody.Late = nil, a.lateReleases() // listed once, beside it; and as they are now
 		}
 		if len(a.failed) > 0 {
 			v.FailedSharings = make(map[string]string, len(a.failed))

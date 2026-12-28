@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/vault-genome/vaultgenome-core/internal/bootstrap/crosscloud"
 	"github.com/vault-genome/vaultgenome-core/internal/genome/receipt"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
@@ -68,7 +69,7 @@ func TestRestorer_SignsForAKeyAssembledFromShares(t *testing.T) {
 	rec := f.record(kid)
 	require.Equal(t, StateRestored, rec.State, rec.Error)
 	require.Equal(t, adapter, readTree(t, filepath.Join(f.restores, kid)))
-	require.Equal(t, []ids.KeyID{ids.KeyID(kid)}, asked, "asked once, when the receipt is signed")
+	require.Equal(t, []ids.KeyID{ids.KeyID(kid), ids.KeyID(kid)}, asked, "asked when the receipt is signed, and once it is, for what came meanwhile")
 
 	signed, _, ok := f.r.Receipt(kid)
 	require.True(t, ok)
@@ -248,6 +249,84 @@ func TestRestorer_SignsAgainForAShareRefusedAfterTheSigning(t *testing.T) {
 	s2, _, ok := f.open().Receipt(kid)
 	require.True(t, ok)
 	require.Equal(t, again, s2, "a daemon started again serves the receipt signed again")
+}
+
+// quotes is a TEE beside whose first quote something else happens.
+type quotes struct {
+	tee.Producer
+	once      sync.Once
+	meanwhile func()
+}
+
+func (q *quotes) Quote(nonce tee.Nonce) (tee.Evidence, error) {
+	q.once.Do(q.meanwhile)
+	return q.Producer.Quote(nonce)
+}
+
+// What comes while the receipt is being signed is not in that receipt: it is
+// signed again at once, whether a release came late or a share was refused.
+// Nothing tells of it afterwards.
+func TestRestorer_SignsAgainForWhatCameWhileItSigned(t *testing.T) {
+	late := []receipt.Release{{Index: 2, Custodian: "custodian-2", DecisionID: "dec-2", RequestID: "req-2", TokenID: "tok-2"}}
+	refused := []receipt.RefusedShare{{Index: 1, Custodian: "custodian-4", TokenID: "tok-4", Reason: "is of sharing 1a2b3c4d5e6f; the key was assembled from sharing 6f5e4d3c2b1a"}}
+	for name, tc := range map[string]struct {
+		late    []receipt.Release
+		refused []receipt.RefusedShare
+	}{"a late release": {late: late}, "a share refused": {refused: refused}, "both": {late, refused}, "nothing": {}} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			came := false
+			logged := &said{}
+			var err error
+			f.r, err = New(Config{
+				BundleDir: f.bundles, RestoreDir: f.restores,
+				Keys: f.keys, Erase: f.keys.EraseSealing, Kind: tee.ProviderSimulated,
+				Rescan: 20 * time.Millisecond, Logger: slog.New(slog.NewTextHandler(logged, nil)),
+				LateReleases: func(ids.KeyID) []receipt.Release {
+					if !came {
+						return nil
+					}
+					return tc.late
+				},
+				RefusedShares: func(ids.KeyID) []receipt.RefusedShare {
+					if !came {
+						return nil
+					}
+					return tc.refused
+				},
+				TEE: &quotes{Producer: f.tee, meanwhile: func() { came = true }},
+			})
+			require.NoError(t, err)
+			blob, dek, kid := f.seal(adapter)
+			require.NoError(t, os.MkdirAll(f.bundles, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(f.bundles, "gen-3.genome"), blob, 0o644))
+			require.NoError(t, f.keys.RegisterSealing(ids.KeyID(kid), dek))
+			f.r.Delivered(crosscloud.Delivery{KeyIDs: []ids.KeyID{ids.KeyID(kid)}, At: time.Now().UTC(), Custody: assembledFrom()})
+			f.r.work(context.Background())
+			require.True(t, came)
+			signed, _, ok := f.r.Receipt(kid)
+			require.True(t, ok)
+			rc, _, err := receipt.Verify(signed, tee.NewSimulatedVerifier(f.tee.PublicKey(), f.tee.Measurement()))
+			require.NoError(t, err)
+			require.Equal(t, tc.late, rc.Custody.Late)
+			require.Equal(t, tc.refused, rc.Custody.Refused)
+			again := 0
+			if tc.late != nil || tc.refused != nil {
+				again = 1
+			}
+			require.Equal(t, again, logged.count("the receipt was signed again"))
+
+			// The receipt of a key that was released whole names no custody, and
+			// nothing is asked about one.
+			blob, dek, kid = f.seal(map[string]string{"other.txt": "another genome"})
+			require.NoError(t, os.WriteFile(filepath.Join(f.bundles, "gen-4.genome"), blob, 0o644))
+			f.release(kid, dek, "whole")
+			f.r.work(context.Background())
+			require.Equal(t, StateRestored, f.record(kid).State)
+			require.Equal(t, again, logged.count("the receipt was signed again"))
+			require.Zero(t, logged.count("level=ERROR"))
+		})
+	}
 }
 
 // said is what a restorer logs, read while it runs.

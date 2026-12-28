@@ -497,9 +497,10 @@ published work this record names where it uses it.
    about different events, do not add up to a failover. A later release
    by the same custodian takes the place of its earlier one — a
    custodian has one share of a key — with the life of the decision it
-   comes under; one that comes after the key was assembled is checked
-   and not needed, and the receipt names it as late — the latest of its
-   custodian —, the standby signing the receipt again as one comes. A
+   comes under; one that comes after the key was assembled, or was there
+   already when the shares of others gave it, is checked and not needed,
+   and the receipt names it as late — the latest of its custodian —, the
+   standby signing the receipt again as one comes. A
    custodian whose share was not needed confirms the restore by a
    receipt that names its own release so, by its decision, request and
    token, or among the shares refused by its token, and by no other: an

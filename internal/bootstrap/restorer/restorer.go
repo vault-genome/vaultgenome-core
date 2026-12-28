@@ -146,7 +146,7 @@ type Config struct {
 	// acp-bootstrap hands it the Receiver's.
 	RefusedShares func(kid ids.KeyID) []receipt.RefusedShare
 	// LateReleases, when set, tells which releases of the sharing a key
-	// came of reached this destination after the key was assembled, up to
+	// came of reached this destination and were not needed, up to
 	// now: the receipt names them (receipt.Custody.Late), so that a
 	// custodian whose share was not needed holds the restore to its own
 	// release (finding A6-9). A late release that comes after the receipt
@@ -1586,9 +1586,10 @@ func (r *Restorer) sign(kid string, h bundle.Header, res restore.Result, bundleS
 	e.signed = &signed
 	r.mu.Unlock()
 	// A late release that came while the receipt was being signed is not in
-	// it, and LateCame found nothing signed to sign again: it is signed
-	// again now.
-	if custody != nil && r.cfg.LateReleases != nil && !slices.Equal(custody.Late, r.cfg.LateReleases(ids.KeyID(kid))) {
+	// it, nor is a share refused then, and LateCame found nothing signed to
+	// sign again: it is signed again now.
+	if custody != nil && (r.cfg.LateReleases != nil && !slices.Equal(custody.Late, r.cfg.LateReleases(ids.KeyID(kid))) ||
+		r.cfg.RefusedShares != nil && !slices.Equal(custody.Refused, r.cfg.RefusedShares(ids.KeyID(kid)))) {
 		r.LateCame(ids.KeyID(kid))
 	}
 	// Once the decisions the key came under have ended, or the restore is

@@ -151,15 +151,15 @@ type Custody struct {
 	// indices. A destination signs its receipt again as one comes after
 	// the key was assembled, as for a late release.
 	Refused []RefusedShare `json:"refused,omitempty"`
-	// Late are the releases that reached the destination for this key
-	// after it was assembled: of the sharing it was assembled from,
-	// checked, and not needed — the latest of each custodian, none of
-	// those whose shares gave the key, in the order of their indices. A
-	// custodian whose share was not needed holds the receipt to its own
-	// release here, by its decision, request and token: that binds the
-	// restore it confirms to its own alarm, by the destination's
-	// signature (finding A6-9). A destination signs its receipt again as
-	// a late release comes.
+	// Late are the releases that reached the destination for this key and
+	// were not needed: of the sharing it was assembled from, checked, there
+	// already when the shares of others gave it or come after that — the
+	// latest of each custodian, none of those whose shares gave the key, in
+	// the order of their indices. A custodian whose share was not needed
+	// holds the receipt to its own release here, by its decision, request
+	// and token: that binds the restore it confirms to its own alarm, by
+	// the destination's signature (finding A6-9). A destination signs its
+	// receipt again as a late release comes.
 	Late []Release `json:"late,omitempty"`
 	// SteppedBack are the generations the destination stepped back from on
 	// its way to this key (ADR 0042, decision 6), the newest first: each a

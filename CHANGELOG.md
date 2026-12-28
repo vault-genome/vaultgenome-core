@@ -2419,6 +2419,14 @@ given release can still open.
 - **`acpctl tee cache-status` tells of a document that a verifier would not
   take.** It looked at the dates alone. Intel's documents and NVIDIA's
   manifests are held to their signatures.
+- **A custodian's share that was not needed is named in the receipt.** Where
+  the shares of all three custodians lay at the destination before the key was
+  assembled from two of them, the receipt named the third neither among those
+  that gave the key, nor as late, nor as refused. Its custodian looks there
+  for its own release, and waited its decision out, up to 15 minutes, for a
+  restore that was done. The receipt names it as late now. A share refused
+  while the receipt was being signed was not in it either; the receipt is
+  signed again then. In v0.15.0, the first release with custodians.
 - **What our own rules of the code scanner find stops a change**
   (`.github/workflows/semgrep.yml`, `scripts/semgrep`). Semgrep's step let
   every change through, whatever it had found, and its version was of

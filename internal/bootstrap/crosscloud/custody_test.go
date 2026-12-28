@@ -629,6 +629,9 @@ func TestCustody_ASpoiledShareIsNamedAndTheOthersGiveTheKey(t *testing.T) {
 	got := f.deliveries.all()
 	require.Len(t, got, 1)
 	require.Equal(t, v.Keys[0].Refused, got[0].Custody.Refused, "the delivery names the share that was refused")
+	after := f.view(t).Keys[0]
+	require.Equal(t, v.Keys[0].Refused, after.Refused)
+	require.Empty(t, after.Custody.Refused, "the view has it once, beside the custody")
 	require.Equal(t, []uint32{1, 3}, []uint32{got[0].Custody.Releases[0].Index, got[0].Custody.Releases[1].Index})
 
 	// The custodian whose share was refused may still give its true one.
