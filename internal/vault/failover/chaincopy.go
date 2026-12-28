@@ -501,13 +501,20 @@ func (c *ChainCopy) Files(sentinelID string) ([]string, error) {
 	return slices.Concat(policies, records, beat), nil
 }
 
+// gives says why no machine is given a file of that name, or of that sentinel's
+// chain; nil where it is one of those the copy may hold (Files).
+func (c *ChainCopy) gives(sentinelID, name string) error {
+	if !policyFileRE.MatchString(name) && !recordFileRE.MatchString(name) && name != sentinel.HeartbeatFile {
+		return fmt.Errorf("failover: %q is no file of a chain's copy that is given", name)
+	}
+	_, err := c.chainDir(sentinelID)
+	return err
+}
+
 // File is one of the files of the copy of a sentinel's chain that another
 // machine may be given (Files), as the copy holds it.
 func (c *ChainCopy) File(sentinelID, name string) ([]byte, error) {
-	if !policyFileRE.MatchString(name) && !recordFileRE.MatchString(name) && name != sentinel.HeartbeatFile {
-		return nil, fmt.Errorf("failover: %q is no file of a chain's copy that is given", name)
-	}
-	if _, err := c.chainDir(sentinelID); err != nil {
+	if err := c.gives(sentinelID, name); err != nil {
 		return nil, err
 	}
 	// Opened under the copy's directory, and under the chain's inside it, and

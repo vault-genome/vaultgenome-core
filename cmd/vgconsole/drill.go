@@ -381,7 +381,11 @@ func (d *drill) move(ctx context.Context, owner *App, from *server, secondRaw []
 	}
 	bundle := src.State.Newest()
 	if bundle == "" {
-		d.record("the first server has a sealed model", false, "", time.Time{})
+		detail := ""
+		if src.State.GenomesUnread {
+			detail = "it cannot read where it keeps them"
+		}
+		d.record("the first server has a sealed model", false, detail, time.Time{})
 		return
 	}
 	target := func(pin console.Pin) console.MoveTarget {
@@ -420,8 +424,10 @@ func (d *drill) move(ctx context.Context, owner *App, from *server, secondRaw []
 	}
 	wrong.MeasurementHex = hex.EncodeToString(measurement)
 	d.refusal("the first server itself refuses a target that does not show the pin, and sends nothing", from.longCall(ctx, http.MethodPost, "/v1/console/move", order(mine, sum, "drill-pin", now, 10*time.Minute, wrong), nil), "target_unproven")
-	if res, err := to.check(ctx); err == nil {
-		d.record("nothing arrived at the second server", !slicesContains(res.State.Genomes, bundle), fmt.Sprintf("%v", res.State.Genomes), time.Time{})
+	if res, err := to.check(ctx); err != nil {
+		d.record("nothing arrived at the second server", false, err.Error(), time.Time{})
+	} else {
+		d.record("nothing arrived at the second server", !res.State.GenomesUnread && !slicesContains(res.State.Genomes, bundle), fmt.Sprintf("%v", res.State.Genomes), time.Time{})
 	}
 
 	// With the stop on, the first server hands over nothing.

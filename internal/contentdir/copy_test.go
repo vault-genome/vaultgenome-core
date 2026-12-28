@@ -103,6 +103,10 @@ func TestCopy_RefusesWhatIsThereAndWhatIsNot(t *testing.T) {
 	if entries, err := os.ReadDir(there); err != nil || len(entries) != 1 {
 		t.Fatalf("a copy refused wrote into the directory: %v, %v", entries, err)
 	}
+	long := filepath.Join(t.TempDir(), strings.Repeat("a", 300)) // a name too long to be looked for
+	if _, err := Copy(src, long); err == nil || !strings.Contains(err.Error(), "cannot be told: lstat ") {
+		t.Errorf("a copy to where it cannot look: %v", err)
+	}
 	empty := t.TempDir()
 	for name, from := range map[string]string{"no tree": filepath.Join(t.TempDir(), "absent"), "an empty tree": empty} {
 		if _, err := Copy(from, filepath.Join(t.TempDir(), "model")); err == nil {

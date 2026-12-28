@@ -498,7 +498,7 @@ func preflight(lo layout, force bool) error {
 	}
 	var found int
 	for _, p := range lo.files() {
-		if _, err := os.Stat(p); err == nil {
+		if _, err := os.Lstat(p); err == nil { // a link that leads nowhere too
 			found++
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("stat %s: %w", p, err)

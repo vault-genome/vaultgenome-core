@@ -409,8 +409,11 @@ func prepareOut(o provisionOptions, subdirs ...string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if st, err := os.Stat(out); err == nil && st.IsDir() && !o.force {
-		entries, _ := os.ReadDir(out)
+	if !o.force {
+		entries, err := os.ReadDir(out)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", fmt.Errorf("whether something is in %s already cannot be told: %w", out, err)
+		}
 		if len(entries) > 0 {
 			return "", fmt.Errorf("%s exists and is not empty; pass --force to write into it", out)
 		}

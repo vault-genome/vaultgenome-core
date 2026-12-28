@@ -362,9 +362,13 @@ func Rotate(s *BBoltStore, archiveDir string, first, n int, tip []byte) (*BBoltS
 	}
 	a := Archive{Name: SegmentName(s.path, first, n-1), FirstIndex: first, LastIndex: n - 1}
 	a.Path = filepath.Join(archiveDir, a.Name)
-	if _, err := os.Lstat(a.Path); err == nil {
+	switch _, err := os.Lstat(a.Path); { // the move below would replace it
+	case err == nil:
 		return nil, ClosedSegment{}, shared_errors.Operational(shared_errors.CodeResourceExhausted,
 			fmt.Sprintf("audit/store: archive %q exists already", a.Path), nil)
+	case !errors.Is(err, fs.ErrNotExist):
+		return nil, ClosedSegment{}, shared_errors.Operational(shared_errors.CodeResourceExhausted,
+			fmt.Sprintf("audit/store: whether archive %q exists already cannot be told", a.Path), err)
 	}
 	livePath := s.path
 	if err := s.Close(); err != nil {

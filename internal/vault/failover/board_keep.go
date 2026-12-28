@@ -126,6 +126,9 @@ type boardKept struct {
 	fault   string
 	faultAt time.Time
 	said    trouble.Said
+	// untold is what the log was told of a compromise report of the server's
+	// sentinel that the custodian cannot tell of (reportedIn).
+	untold trouble.Said
 }
 
 // NewBoard is the board of the custodian that asks as cfg.Ask says, of the
@@ -408,9 +411,10 @@ func (b *Board) counted(events []audit_event.AuditEvent) (BoardOwn, uint64, map[
 		return BoardOwn{}, 0, nil, err
 	}
 	reported := compromiseReported(b.p, events)
-	b.reportedIn(*pr.Ring, before, reported)
+	untold := b.reportedIn(*pr.Ring, before, reported)
 	turn, primary := pr.Ring.Turn, pr.Ring.Primary
 	b.mu.Lock()
+	b.sayUntold(untold)
 	records, err := b.generations(turn, primary)
 	kept := make(map[uint32]boardKept, len(b.kept))
 	for server, k := range b.kept {
@@ -428,9 +432,14 @@ func (b *Board) counted(events []audit_event.AuditEvent) (BoardOwn, uint64, map[
 	undone := cameToNothing(b.p, events, now)
 	own := BoardOwn{
 		Now: now, Primary: primary,
-		Record:        func(g uint64) (sentinel.SealRecord, bool) { rec, ok := byGeneration[g]; return rec, ok },
-		Stop:          b.cfg.Stop,
-		Compromised:   func(server uint32) bool { return reported[server] },
+		Record: func(g uint64) (sentinel.SealRecord, bool) { rec, ok := byGeneration[g]; return rec, ok },
+		Stop:   b.cfg.Stop,
+		Compromised: func(server uint32) string {
+			if reported[server] {
+				return "its sentinel reported a compromise"
+			}
+			return brief(untold[server])
+		},
 		CameToNothing: func(server uint32) string { return undone[server] },
 	}
 	if n := len(records); n > 0 {
@@ -497,14 +506,40 @@ func (b *Board) turnsBefore(events []audit_event.AuditEvent) ([]turnBefore, erro
 // before this policy, among them —, and of the turn it is in. So a report its
 // sentinel wrote after the genome moved away from it counts as the copies
 // carry it (ADR 0044, decisions 6 and 7), whatever the move was made on.
-func (b *Board) reportedIn(ring Ring, before []turnBefore, reported map[uint32]bool) {
+//
+// It returns, by server of which no copy holds one, why it is not known of a
+// report in those copies whether it is one.
+func (b *Board) reportedIn(ring Ring, before []turnBefore, reported map[uint32]bool) map[uint32]string {
+	untold := map[uint32]string{}
 	in := append(slices.Clone(before), turnBefore{ring.Turn, ring.Primary})
 	for _, m := range ring.Moves {
 		in = append(in, turnBefore{m.Turn, m.From})
 	}
 	for _, of := range in {
-		if !reported[of.server] && b.reports(of.server, of.turn) {
+		if reported[of.server] {
+			continue
+		}
+		switch is, err := b.reports(of.server, of.turn); {
+		case err != nil:
+			untold[of.server] = fmt.Sprintf("this custodian cannot tell whether its sentinel reported a compromise in turn %d: %v", of.turn, err)
+		case is:
 			reported[of.server] = true
+			delete(untold, of.server)
+		}
+	}
+	return untold
+}
+
+// sayUntold says in the log of which server's sentinel this custodian cannot
+// tell whether it reported a compromise, and that it can again. The board's
+// lock is held.
+func (b *Board) sayUntold(untold map[uint32]string) {
+	for _, s := range b.p.Fleet.Servers {
+		switch said, why := &b.kept[s.Index].untold, untold[s.Index]; {
+		case why == "" && said.Over():
+			b.log.Info("this custodian can tell of the compromise report again", slog.Uint64("server", uint64(s.Index)))
+		case why != "" && said.New(why, b.cfg.Ask.Clock.Now()):
+			b.log.Error("a compromise report is there that this custodian cannot tell of: it chooses that server for no move", slog.Uint64("server", uint64(s.Index)), slog.String("reason", why))
 		}
 	}
 }
@@ -516,23 +551,32 @@ func (b *Board) reportedIn(ring Ring, before []turnBefore, reported map[uint32]b
 // arming, its chip and its measurement. One made under a policy before was held
 // to that policy's pins as the copy took it (copies.Copier), and is not held to
 // this one's: a machine, an image or an arming changed since takes no report
-// back.
-func (b *Board) reports(server uint32, turn uint64) bool {
+// back. An error where that is not known: a file is there that does not read, or
+// the maker of the sentinel's chip does not answer.
+func (b *Board) reports(server uint32, turn uint64) (bool, error) {
 	pin := b.pins[server] // a server of the ring is one of the fleet (readRingProgress)
-	c, _, err := sentinel.ReadCompromise(b.cfg.Fleet(server, turn), pin.Key)
-	if err != nil {
-		return false
+	c, raw, err := sentinel.ReadCompromise(b.cfg.Fleet(server, turn), pin.Key)
+	switch {
+	case errors.Is(err, sentinel.ErrAbsent):
+		return false, nil
+	case err != nil && raw == nil:
+		return false, err
+	case err != nil: // it reads, and this sentinel signed no such thing
+		return false, nil
 	}
 	switch named := c.Turn(); {
 	case !b.p.RingChain(turn).Has(named):
-		return false
+		return false, nil
 	case named.PolicySerial != b.p.Serial:
-		return true
+		return true, nil
 	case pin.CountsArming(c.Arming) != nil:
-		return false
+		return false, nil
 	}
 	m, err := c.Attested(b.sentinels[server])
-	return err == nil && pin.Allows(m)
+	if errors.Is(err, tee.ErrUnreachable) {
+		return false, err
+	}
+	return err == nil && pin.Allows(m), nil
 }
 
 // compromiseReported is the fleet servers whose sentinels reported a

@@ -161,8 +161,8 @@ func recoverCmd(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if !*dryRun && !*force {
-		if _, err := os.Stat(*outputPath); err == nil {
-			fmt.Fprintf(stderr, "acpctl recover: refusing to overwrite %s (pass --force to override)\n", *outputPath)
+		if err := nothingAt(*outputPath); err != nil {
+			fmt.Fprintf(stderr, "acpctl recover: %v\n", err)
 			return 2
 		}
 	}

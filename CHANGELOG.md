@@ -2331,6 +2331,20 @@ given release can still open.
   that a power cut may undo it. Where the disk did not take the list, a pass
   was used up though nobody had come in by it: it stays good now. In 0.15.0, the
   first release with a console.
+- **What cannot be looked at is not written over.** A look that failed was
+  taken for nothing there. A console that could not look at its certificate, as
+  where that was a link to a disk not mounted yet, made itself another and
+  wrote over the key of the one it had: no pass that was made before would have
+  let anybody in again (0.15.0). `acpctl genome seal` and `acpctl recover`
+  refuse to overwrite a file without `--force`, and went on where they could
+  not tell whether one was there, or found a link that leads nowhere;
+  `acpctl provision` took a directory that it could not list for an empty one,
+  and `acpctl sentinel arm` an outbox for one that no sentinel had run in. So it
+  was at the closing of a segment of the audit log, with the keys of a custodian
+  and the records of a sentinel. A name is free now only where the system says
+  that nothing is there. A server whose key of the emergency stop was a link that
+  led nowhere gave the stop to the next owner who joined (0.15.0): it is
+  somebody's now.
 - **What our own rules of the code scanner find stops a change**
   (`.github/workflows/semgrep.yml`, `scripts/semgrep`). Semgrep's step let
   every change through, whatever it had found, and its version was of

@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -575,4 +576,33 @@ func TestProvision_Refusals(t *testing.T) {
 		warnings := res["vault"].(map[string]any)["warnings"].([]any)
 		require.Contains(t, warnings[0], "attests as gcp-tdx")
 	})
+}
+
+// A deployment goes into a directory of its own: not into one that holds
+// something, nor into one of which that cannot be told.
+func TestPrepareOut(t *testing.T) {
+	t.Parallel()
+	at := t.TempDir()
+	out := filepath.Join(at, "deployment")
+	got, err := prepareOut(provisionOptions{out: out}, "pins", "operator")
+	require.NoError(t, err)
+	require.Equal(t, out, got)
+	require.DirExists(t, filepath.Join(out, "pins"))
+	require.DirExists(t, filepath.Join(out, "operator"))
+	_, err = prepareOut(provisionOptions{out: out}, "pins")
+	require.ErrorContains(t, err, out+" exists and is not empty; pass --force to write into it")
+	_, err = prepareOut(provisionOptions{out: out, force: true}, "more")
+	require.NoError(t, err)
+	require.DirExists(t, filepath.Join(out, "more"))
+
+	loop := filepath.Join(at, "loop")
+	require.NoError(t, os.Symlink(loop, loop))
+	_, err = prepareOut(provisionOptions{out: loop})
+	require.ErrorContains(t, err, "whether something is in "+loop+" already cannot be told: open ")
+	if os.Geteuid() != 0 { // root lists every directory
+		require.NoError(t, os.Chmod(out, 0o300))
+		_, err = prepareOut(provisionOptions{out: out})
+		require.NoError(t, os.Chmod(out, 0o700))
+		require.ErrorIs(t, err, fs.ErrPermission)
+	}
 }

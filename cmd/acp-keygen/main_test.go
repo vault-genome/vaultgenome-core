@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 )
 
@@ -152,6 +153,15 @@ func TestRun_RefusesToOverwriteWithoutForce(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "refusing to overwrite existing secrets (17 files")
 	require.Equal(t, before, readFile(t, lo.sealingKey), "nothing was touched")
+
+	// A key that is a link leading nowhere is there: what it leads to may be on
+	// a disk that is not mounted yet.
+	away := newLayout(filepath.Join(t.TempDir(), "secrets"))
+	require.NoError(t, os.MkdirAll(filepath.Dir(away.sealingKey), 0o700))
+	require.NoError(t, os.Symlink("not mounted", away.sealingKey))
+	err = run(away.root, false, true, true, crypto.SuiteEd25519, &bytes.Buffer{})
+	require.ErrorContains(t, err, "refusing to overwrite existing secrets (1 files")
+	require.NoFileExists(t, away.sagvdTEESeed)
 
 	require.NoError(t, run(dir, true, true, false, crypto.SuiteEd25519, &bytes.Buffer{}))
 	require.NotEqual(t, before, readFile(t, lo.sealingKey), "regenerated")

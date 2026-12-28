@@ -728,6 +728,28 @@ func TestConsoleStop_AListWhoseKeyIsAwayIsSomebodys(t *testing.T) {
 	require.False(t, f.stops(), "nobody came in yet")
 }
 
+// A link is there, though it leads nowhere: what it leads to may be on a disk that
+// is not mounted yet. While the stop's key or its list is one, the stop is
+// somebody's. An owner who joins is not given it, and the link is left.
+func TestConsoleStop_AKeyThatIsALinkLeadingNowhere(t *testing.T) {
+	f := newConsoleFixture(t)
+	f.join(t, "Viewer", console.RoleViewer)
+	require.False(t, f.stops())
+	require.NoError(t, os.Symlink("not mounted", f.stop.ListPath))
+	require.True(t, f.stops())
+	require.NoError(t, os.Remove(f.stop.ListPath))
+	require.False(t, f.stops())
+	require.NoError(t, os.Symlink("not mounted", f.stop.PublicKeyPath))
+	require.True(t, f.stops())
+	owner := f.join(t, "Serhii", console.RoleOwner)
+	st := f.check(t, owner)
+	require.Contains(t, st.Stop.Error, "public_key_path")
+	require.Empty(t, st.Stop.HolderPublicKeyHex)
+	to, err := os.Readlink(f.stop.PublicKeyPath)
+	require.NoError(t, err)
+	require.Equal(t, "not mounted", to)
+}
+
 // A role is enforced by the listener, not by the page.
 func TestConsoleRoles(t *testing.T) {
 	f := newConsoleFixture(t)
@@ -928,6 +950,27 @@ func TestConsoleCertificatePersists(t *testing.T) {
 	cfg.Console.Dir = filepath.Join(f.dir, "tls.crt")
 	_, err = consoleTLSCertificate(cfg, f.srv.mat, shared_time.NewSystemClock())
 	require.ErrorContains(t, err, "sagvd: console.dir: ")
+}
+
+// A certificate that is there and does not read is not made anew: every pass
+// pins it, and its key would be written over with it.
+func TestConsoleCertificate_OneThatDoesNotReadIsLeft(t *testing.T) {
+	f := newConsoleFixture(t)
+	cert, key := filepath.Join(f.dir, consoleCertFile), filepath.Join(f.dir, consoleKeyFile)
+	was, err := os.ReadFile(key)
+	require.NoError(t, err)
+	for name, to := range map[string]string{"a link to itself": cert, "a link that leads nowhere": filepath.Join(f.dir, "nowhere")} {
+		require.NoError(t, os.Remove(cert), name)
+		require.NoError(t, os.Symlink(to, cert), name)
+		_, err = consoleTLSCertificate(f.cfg, f.srv.mat, f.clock)
+		require.ErrorContains(t, err, "sagvd: console certificate: open "+cert, name)
+		now, err := os.ReadFile(key)
+		require.NoError(t, err, name)
+		require.Equal(t, was, now, name)
+		led, err := os.Readlink(cert)
+		require.NoError(t, err, name)
+		require.Equal(t, to, led, name)
+	}
 }
 
 // What a console keeps is its own: nobody else on the machine looks into its
@@ -1676,7 +1719,7 @@ func TestConsoleIncoming(t *testing.T) {
 	status, _ = put(peer, "new.genome.escrow", []byte("{}"), revocation.FileDigest([]byte("{}")))
 	require.Equal(t, http.StatusOK, status)
 	for _, name := range []string{"new.genome", "new.genome.escrow", "gen-0.genome"} {
-		there, err := fileSHA256(filepath.Join(f.fx.dir, name))
+		there, _, err := fileSHA256(filepath.Join(f.fx.dir, name))
 		require.NoError(t, err)
 		status, raw = put(peer, name, body, there)
 		require.Equal(t, http.StatusConflict, status, "a model that opens here is not replaced: "+name)
@@ -1852,13 +1895,14 @@ func TestSealedAmong(t *testing.T) {
 // The hash of a file that does not read is no hash.
 func TestConsoleIncoming_TheHashOfAFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "file")
-	_, err := fileSHA256(path)
+	_, _, err := fileSHA256(path)
 	require.ErrorIs(t, err, fs.ErrNotExist)
 	require.NoError(t, os.WriteFile(path, []byte("abc"), 0o600))
-	sum, err := fileSHA256(path)
+	sum, size, err := fileSHA256(path)
 	require.NoError(t, err)
+	require.EqualValues(t, 3, size)
 	require.Equal(t, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", sum)
-	_, err = fileSHA256(filepath.Dir(path))
+	_, _, err = fileSHA256(filepath.Dir(path))
 	require.Error(t, err)
 }
 
@@ -1971,6 +2015,78 @@ func TestConsoleIncoming_OneThatIsNotKept(t *testing.T) {
 			}
 			require.Contains(t, logs.String(), "level=ERROR msg=\"sagvd console: this machine could not do what it was asked\" code="+tc.code+" err=")
 			require.Contains(t, logs.String(), tc.fault)
+		})
+	}
+}
+
+// A name that is free is seen to be free, or nothing goes there: what is there
+// would be written over. It is looked at before a file comes and once it has
+// come, and nothing is on the record of one that was not kept.
+func TestConsoleIncoming_ANameThatCannotBeLookedAt(t *testing.T) {
+	m := newMoveFixture(t)
+	peer := m.to.join(t, "Other (server)", console.RolePeer)
+	logs := &syncBuffer{}
+	m.to.srv.log = slog.New(slog.NewTextHandler(logs, nil))
+	dir, away := m.to.fx.dir, m.to.fx.dir+"-away"
+	hidden := func() { // the folder leads to itself: root does not look into it either
+		require.NoError(t, os.Rename(dir, away))
+		require.NoError(t, os.Symlink(dir, dir))
+	}
+	back := func() {
+		require.NoError(t, os.Remove(dir))
+		require.NoError(t, os.Rename(away, dir))
+		require.False(t, m.targetHasModel())
+		require.Zero(t, m.to.actions(t)[console.ActionModelReceived])
+	}
+	body := []byte("ciphertext")
+	status, said := m.to.slowly(t, peer, m.bundle, body, hidden)
+	back()
+	require.Equal(t, http.StatusInternalServerError, status, said)
+	require.Equal(t, "not_written", errCode(t, []byte(said)))
+	require.Contains(t, logs.String(), `code=not_written err="lstat `)
+
+	hidden()
+	status, said = peer.handsOver(t.Context(), m.bundle, bytes.NewReader(body), body)
+	back()
+	require.Equal(t, http.StatusInternalServerError, status, said)
+	require.Equal(t, "state_unreadable", errCode(t, []byte(said)))
+	require.Contains(t, logs.String(), `code=state_unreadable err="lstat `)
+
+	// One that is there and does not read is not another model, and not the same.
+	require.NoError(t, os.Mkdir(filepath.Join(dir, m.bundle), 0o700))
+	status, said = peer.handsOver(t.Context(), m.bundle, bytes.NewReader(body), body)
+	require.Equal(t, http.StatusInternalServerError, status, said)
+	require.Equal(t, "state_unreadable", errCode(t, []byte(said)))
+	require.Contains(t, logs.String(), "is a directory")
+}
+
+func TestConsole_AKeyThatCannotBeLookedAt(t *testing.T) {
+	for name, tc := range map[string]struct{ at, to, says string }{
+		"a link to itself":                           {"gen-0.key", "gen-0.key", "key file gen-0.key cannot be read"},
+		"a link that leads nowhere":                  {"gen-0.key", "not mounted/gen-0.key", "key file gen-0.key cannot be read"},
+		"an envelope that is a link leading nowhere": {"gen-0.genome.escrow", "not mounted/gen-0.genome.escrow", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newConsoleFixture(t)
+			logs := &syncBuffer{}
+			f.fx.server.log = slog.New(slog.NewTextHandler(logs, nil))
+			require.Equal(t, "gen-0.key", f.srv.keyFileOf("gen-0.genome"))
+			require.NoError(t, os.Remove(filepath.Join(f.fx.dir, "gen-0.key")))
+			require.Empty(t, f.srv.keyFileOf("gen-0.genome"))
+			require.True(t, f.srv.keyless("gen-0.genome"))
+			require.NoError(t, os.Symlink(tc.to, filepath.Join(f.fx.dir, tc.at)))
+			require.False(t, f.srv.keyless("gen-0.genome"))
+			if tc.says == "" {
+				require.Empty(t, f.srv.keyFileOf("gen-0.genome"))
+				return
+			}
+			require.Equal(t, "gen-0.key", f.srv.keyFileOf("gen-0.genome"))
+			owner := f.join(t, "Serhii", console.RoleOwner)
+			status, raw := owner.doJSON(t, http.MethodPost, "/v1/console/restore-check", nil)
+			require.Equal(t, http.StatusBadRequest, status)
+			require.Contains(t, string(raw), tc.says)
+			require.Contains(t, logs.String(), `level=ERROR msg="sagvd gate job refused: this host cannot read what it names" err=`)
+			require.Contains(t, logs.String(), tc.says)
 		})
 	}
 }

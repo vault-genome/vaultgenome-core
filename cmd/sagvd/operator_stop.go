@@ -138,7 +138,7 @@ func (s *operatorStop) read() (stopNow, error) {
 	defer s.mu.Unlock()
 	by, err := s.signer()
 	switch {
-	case s.unheld(err):
+	case s.unheld():
 		return stopNow{}, nil
 	case err != nil:
 		return stopNow{}, err
@@ -242,17 +242,16 @@ func (s *operatorStop) give(owner ed25519.PublicKey) {
 	}
 }
 
-// unheld reports whether nobody holds the stop yet, where its key was not
-// read (unread; nil where it was) for that reason: the console gives the
+// unheld reports whether nobody holds the stop yet: the console gives the
 // stop to the first owner who joins, and there is neither a key here, nor a
-// list, nor either on the record, nor an owner on the people list. A list
-// whose key is gone is somebody's, and so is a stop of which no more is left
-// than that an owner came in. mu is held.
-func (s *operatorStop) unheld(unread error) bool {
-	if !s.gives || s.newest.Serial > 0 || s.newest.Holder.KeySHA256 != "" || !errors.Is(unread, fs.ErrNotExist) {
+// list (nothingAt), nor either on the record, nor an owner on the people list.
+// A list whose key is gone is somebody's, and so is a stop of which no more is
+// left than that an owner came in. mu is held.
+func (s *operatorStop) unheld() bool {
+	if !s.gives || s.newest.Serial > 0 || s.newest.Holder.KeySHA256 != "" {
 		return false
 	}
-	if _, err := os.Stat(s.cfg.ListPath); !errors.Is(err, fs.ErrNotExist) {
+	if !nothingAt(s.cfg.PublicKeyPath) || !nothingAt(s.cfg.ListPath) {
 		return false
 	}
 	people, err := peopleOf(s.house)
@@ -265,7 +264,7 @@ func (s *operatorStop) operator() (by revocation.Signer, held bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	by, err = s.signer()
-	if s.unheld(err) {
+	if s.unheld() {
 		return by, false, nil
 	}
 	return by, err == nil, err

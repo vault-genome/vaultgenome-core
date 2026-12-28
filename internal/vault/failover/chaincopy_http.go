@@ -101,14 +101,19 @@ func (c *ChainCopy) ServeChains(w http.ResponseWriter, _ *http.Request) {
 //
 //	400  the sentinel or the name names no such file
 //	404  the copy holds none
+//	500  this machine cannot give what its copy holds
 func (c *ChainCopy) ServeChain(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
-	raw, err := c.File(q.Get("sentinel"), q.Get("name"))
+	sentinelID, name := r.URL.Query().Get("sentinel"), r.URL.Query().Get("name")
+	if err := c.gives(sentinelID, name); err != nil {
+		refuse(w, http.StatusBadRequest, err)
+		return
+	}
+	raw, err := c.File(sentinelID, name)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		refuse(w, http.StatusNotFound, errors.New("failover: this machine's copy holds no such file"))
 	case err != nil:
-		refuse(w, http.StatusBadRequest, err)
+		unserved(w, "a file of its copy of a chain", fmt.Errorf("of the chain of %s: %w", sentinelID, err), c.Unserved)
 	default:
 		answer(w, raw)
 	}

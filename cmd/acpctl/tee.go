@@ -67,7 +67,7 @@ func teeFetchAMDChainCmd(args []string, stdout, stderr io.Writer) int {
 		flags.Usage()
 		return 2
 	}
-	if _, err := os.Stat(*out); err == nil && !*force {
+	if _, err := os.Lstat(*out); err == nil && !*force { // a link that leads nowhere too
 		fmt.Fprintf(stderr, "acpctl tee fetch-amd-chain: %s exists; pass --force to overwrite it\n", *out)
 		return 2
 	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {

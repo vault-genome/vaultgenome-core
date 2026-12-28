@@ -332,7 +332,7 @@ func (g *genomeJobs) open(ref genomeRef) (*openedGenome, error) {
 		return nil, shared_errors.Operational(CodeGenomeTooLarge,
 			fmt.Sprintf("genome %s is %d bytes; a gate job carries at most runtime.max_payload_bytes (%d)", name, size, g.maxPayload), nil)
 	case err != nil:
-		return nil, notOpened("genome "+name, err)
+		return nil, notOpened(root, "genome ", name, err)
 	}
 	rd, err := bundle.NewReader(bytes.NewReader(blob))
 	if err != nil {
@@ -408,12 +408,12 @@ func (g *genomeJobs) openKey(root *os.Root, ref genomeRef, bundleName, keyID str
 		}
 		f, err := root.Open(name)
 		if err != nil {
-			return nil, "", notOpened("key file "+name, err)
+			return nil, "", notOpened(root, "key file ", name, err)
 		}
 		defer func() { _ = f.Close() }()
 		info, err := f.Stat()
 		if err != nil {
-			return nil, "", notOpened("key file "+name, err)
+			return nil, "", notOpened(root, "key file ", name, err)
 		}
 		if perm := info.Mode().Perm(); perm&0o077 != 0 {
 			return nil, "", shared_errors.Authority(CodeGenomeKeyInvalid,
@@ -421,7 +421,7 @@ func (g *genomeJobs) openKey(root *os.Root, ref genomeRef, bundleName, keyID str
 		}
 		dek, err := io.ReadAll(io.LimitReader(f, crypto.AES256KeySize+1))
 		if err != nil {
-			return nil, "", notOpened("key file "+name, err)
+			return nil, "", notOpened(root, "key file ", name, err)
 		}
 		if err := bundle.CheckKey(keyID, dek); err != nil {
 			clear(dek)
@@ -438,7 +438,7 @@ func (g *genomeJobs) openKey(root *os.Root, ref genomeRef, bundleName, keyID str
 	}
 	raw, _, err := readInRoot(root, bundleName+".escrow", maxEnvelopeBytes)
 	if err != nil {
-		return nil, "", notOpened("no key_file named, and envelope "+bundleName+".escrow", err)
+		return nil, "", notOpened(root, "no key_file named, and envelope ", bundleName+".escrow", err)
 	}
 	env, err := escrow.Parse(raw)
 	if err != nil {
@@ -465,14 +465,15 @@ const maxEnvelopeBytes = 16 << 10
 
 var errFileTooLarge = errors.New("file too large")
 
-// notOpened refuses a job over a file that did not open. Whoever submits it
-// names another where the file is not there. Where it is, and the daemon
-// cannot read it, that is put right on the daemon's host.
-func notOpened(file string, err error) error {
-	if errors.Is(err, fs.ErrNotExist) {
-		return shared_errors.Structural(CodeGenomeNotFound, file+" is not in genome.bundle_dir", nil)
+// notOpened refuses a job over a file of root that did not open: what says what
+// name is for. Whoever submits the job names another where the file is not there.
+// Where it is, a link that leads nowhere too, and the daemon cannot read it, that
+// is put right on the daemon's host.
+func notOpened(root *os.Root, what, name string, err error) error {
+	if _, at := root.Lstat(name); errors.Is(at, fs.ErrNotExist) {
+		return shared_errors.Structural(CodeGenomeNotFound, what+name+" is not in genome.bundle_dir", nil)
 	}
-	return shared_errors.Structural(CodeGenomeNotFound, file+" cannot be read", err)
+	return shared_errors.Structural(CodeGenomeNotFound, what+name+" cannot be read", err)
 }
 
 // readInRoot reads the regular file name inside root, refusing one larger

@@ -165,7 +165,9 @@ func consoleTLSCertificate(cfg Config, mat *materials, clock shared_time.Clock) 
 	}
 	certPath := filepath.Join(cfg.Console.Dir, consoleCertFile)
 	keyPath := filepath.Join(cfg.Console.Dir, consoleKeyFile)
-	if _, err := os.Stat(certPath); err == nil {
+	if _, err := os.Lstat(certPath); !errors.Is(err, fs.ErrNotExist) {
+		// Where it is there and does not read, no other is made: every pass
+		// pins this one.
 		return consoleCertificate(cfg)
 	}
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)

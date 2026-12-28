@@ -194,6 +194,20 @@ func TestRecoverCmd_RefusesOverwriteWithoutForce(t *testing.T) {
 	if rc != 0 {
 		t.Errorf("--force did not allow overwrite: rc=%d stderr=%q", rc, stderr.String())
 	}
+
+	// A link that leads nowhere is there too: what was sealed is not written
+	// to where it leads.
+	nowhere, link := filepath.Join(dir, "nowhere"), filepath.Join(dir, "link.bin")
+	if err := os.Symlink(nowhere, link); err != nil {
+		t.Fatal(err)
+	}
+	stderr.Reset()
+	if rc = recoverCmd([]string{"--vault", vaultPath, "--output", link}, &bytes.Buffer{}, stderr); rc != 2 {
+		t.Errorf("over a link: rc=%d stderr=%q", rc, stderr.String())
+	}
+	if _, err := os.Lstat(nowhere); !os.IsNotExist(err) {
+		t.Errorf("the plaintext went where the link leads: %v", err)
+	}
 }
 
 func TestRecoverCmd_TamperedAADRejected(t *testing.T) {

@@ -372,7 +372,11 @@ Who a server is comes before what it says: the primary of the turn, and
 a server whose sentinel reported, are named so whatever their statements
 say. The last filter is counted last, and is named where a server passes
 every other. A custodian that cannot read the stop list passes no
-server, and neither does one whose list stops everything.
+server, and neither does one whose list stops everything. A server of
+which it holds a compromise report that it cannot read, or cannot hold to
+the sentinel's chip because the chip's maker does not answer, is taken
+for one whose sentinel reported until that is known; the custodian's log
+says so.
 
 **The score** of a server that passes is 1 to 100, in whole numbers:
 freshness of its copy, the time its answer took, what it has above what

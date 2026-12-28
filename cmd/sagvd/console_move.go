@@ -437,10 +437,19 @@ func modelReleased(p console.Person, order console.MoveOrder, to console.MoveRes
 	}
 }
 
-// keyFileOf is the file a sealed model's key is in beside it, where one is.
+// nothingAt says that nothing is at path. A link is something, though it leads
+// nowhere: what it leads to may be on a disk that is not mounted yet. So is what
+// cannot be looked at.
+func nothingAt(path string) bool {
+	_, err := os.Lstat(path)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// keyFileOf is the file a sealed model's key is in beside it, where one is
+// (nothingAt): whoever opens one that does not open is told why.
 func (s *consoleServer) keyFileOf(bundleName string) string {
 	name := strings.TrimSuffix(bundleName, ".genome") + ".key"
-	if _, err := os.Stat(filepath.Join(s.genomeDir, name)); err != nil {
+	if nothingAt(filepath.Join(s.genomeDir, name)) {
 		return ""
 	}
 	return name
@@ -449,8 +458,7 @@ func (s *consoleServer) keyFileOf(bundleName string) string {
 // keyless says that a sealed model here has no key beside it, in a file or
 // in an envelope: it came without one, and nothing here opens it.
 func (s *consoleServer) keyless(bundleName string) bool {
-	_, err := os.Stat(filepath.Join(s.genomeDir, bundleName+".escrow"))
-	return errors.Is(err, fs.ErrNotExist) && s.keyFileOf(bundleName) == ""
+	return nothingAt(filepath.Join(s.genomeDir, bundleName+".escrow")) && s.keyFileOf(bundleName) == ""
 }
 
 // envelopeFor opens the model's key here, by the key file or this server's
@@ -689,18 +697,18 @@ func (s *consoleServer) arrives(rc *http.ResponseController, on bool) {
 	}
 }
 
-// fileSHA256 is a file's hash, in hex.
-func fileSHA256(path string) (string, error) {
+// fileSHA256 is a file's hash, in hex, and its size.
+func fileSHA256(path string) (sum string, size int64, err error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	defer func() { _ = f.Close() }()
-	sum := sha256.New()
-	if _, err := io.Copy(sum, f); err != nil {
-		return "", err
+	h := sha256.New()
+	if size, err = io.Copy(h, f); err != nil {
+		return "", 0, err
 	}
-	return hex.EncodeToString(sum.Sum(nil)), nil
+	return hex.EncodeToString(h.Sum(nil)), size, nil
 }
 
 // ofTheDisk says of the end of a file on its way here that the disk did not
@@ -718,6 +726,34 @@ func bringsModels(w http.ResponseWriter, p console.Person) bool {
 		consoleError(w, http.StatusForbidden, "role_refused", "this person's role does not allow it")
 	}
 	return ok
+}
+
+// answersFor answers whoever brings a file of a name that is here already, and
+// says whether one is. A model that came here without its key is taken as what
+// it is, where the sender has the very same; no other is written over, nor one
+// that cannot be read.
+func (s *consoleServer) answersFor(w http.ResponseWriter, name, bundleName, want string) bool {
+	path := filepath.Join(s.genomeDir, name)
+	_, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	var (
+		sum  string
+		size int64
+	)
+	if err == nil && s.keyless(bundleName) { // then it is the model, and not its envelope
+		sum, size, err = fileSHA256(path)
+	}
+	switch {
+	case err != nil:
+		s.fault(w, http.StatusInternalServerError, "state_unreadable", "whether this file is on this server already cannot be told", err)
+	case sum == strings.ToLower(want):
+		writeJSON(w, http.StatusOK, console.IncomingResponse{Name: name, SHA256: sum, Bytes: size})
+	default:
+		consoleError(w, http.StatusConflict, "already_here", "a file of this name is on this server already")
+	}
+	return true
 }
 
 // handleIncoming takes a sealed model's bundle or its envelope from a server
@@ -760,17 +796,10 @@ func (s *consoleServer) handleIncoming(w http.ResponseWriter, r *http.Request, p
 		consoleError(w, http.StatusConflict, "no_genomes_here", "this server keeps no sealed models: its configuration names no genome.bundle_dir")
 		return
 	}
-	path := filepath.Join(s.genomeDir, name)
-	if info, err := os.Stat(path); err == nil {
-		if s.keyless(bundleName) { // then it is the model, and not its envelope
-			if sum, _ := fileSHA256(path); sum == strings.ToLower(want) { // one that does not read has none
-				writeJSON(w, http.StatusOK, console.IncomingResponse{Name: name, SHA256: sum, Bytes: info.Size()})
-				return
-			}
-		}
-		consoleError(w, http.StatusConflict, "already_here", "a file of this name is on this server already")
+	if s.answersFor(w, name, bundleName, want) {
 		return
 	}
+	path := filepath.Join(s.genomeDir, name)
 	tmp, err := os.CreateTemp(s.genomeDir, incomingPrefix+"*")
 	if err != nil {
 		s.fault(w, http.StatusInternalServerError, "not_written", "the file could not be written", err)
@@ -804,8 +833,12 @@ func (s *consoleServer) handleIncoming(w http.ResponseWriter, r *http.Request, p
 	if now, ok := s.admits(w, p.PublicKeyHex, console.RolePeer); !ok || !bringsModels(w, now) {
 		return // the file was on its way for hours, it may be, and they are off the list since
 	}
-	if _, err := os.Stat(path); err == nil {
+	switch _, err := os.Lstat(path); {
+	case err == nil:
 		consoleError(w, http.StatusConflict, "already_here", "a file of this name came to this server meanwhile")
+		return
+	case !errors.Is(err, fs.ErrNotExist): // it would be written over
+		s.fault(w, http.StatusInternalServerError, "not_written", "the file could not be written", err)
 		return
 	}
 	err = s.unlessStopped(console.ActionPayload{

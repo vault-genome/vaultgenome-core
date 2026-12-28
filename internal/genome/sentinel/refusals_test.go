@@ -260,6 +260,9 @@ func TestWriteAtomicRefusals(t *testing.T) {
 	if got, _ := os.ReadFile(filepath.Join(dir, "once")); string(got) != "1" {
 		t.Errorf("the existing file was overwritten: %q", got)
 	}
+	if err := writeAtomic(dir, strings.Repeat("a", 300), []byte("1"), true); err == nil || !strings.HasPrefix(err.Error(), "lstat ") {
+		t.Errorf("an exclusive write under a name too long to be looked for: %v", err)
+	}
 	if err := writeAtomic(filepath.Join(dir, "absent"), "x", []byte("1"), false); err == nil {
 		t.Error("wrote into a missing directory")
 	}

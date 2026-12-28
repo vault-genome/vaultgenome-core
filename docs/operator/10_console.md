@@ -223,7 +223,7 @@ A server that is not ready to take over says why under its name:
 | Not enough room | It has less memory or disk free than the policy asks. | Free some, or name another machine in the next policy. |
 | Beside the live one | It stands in the same place as the server the model is on: one loss could take both. | Nothing. |
 | Did not take over | The model was being moved there, and could not go on: its restore failed, or it took no key. The model goes to another server; this one is counted again once a decision's life has passed, 15 minutes unless the policy says otherwise. | The log of `acp-bootstrap` there; `server_fault` on a custodian's audit log says what the move came to. |
-| Intrusion reported | Its sentinel reported an intrusion. | The incident process. It is not chosen again, under a later policy of the fleet either, until the machine is made anew with a new sentinel key and the next policy names it with that key. |
+| Intrusion reported | Its sentinel reported an intrusion. Or a report of it is there that the custodians cannot read, or cannot check while the maker of its chip does not answer: then their logs say so. | The incident process. It is not chosen again, under a later policy of the fleet either, until the machine is made anew with a new sentinel key and the next policy names it with that key. Where the custodians' logs say that they cannot tell of the report, put right first what they name: once they can, and it reports nothing, the server is counted again as it is. |
 | Withdrawn | The stop list in force revokes its measurement. | The next list, signed without that measurement, lets it be chosen again. |
 
 The number of custodians at the foot of the screen opens a word for each. While
