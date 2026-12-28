@@ -247,29 +247,29 @@ func (t *tending) changed() { t.keepers().Changed() }
 
 // between is what a custodian does between two decisions of its own, once
 // one has run out its life with no restore confirmed and before it watches
-// again (ADR 0042, decisions 5 and 8): its hearing takes a round in full
-// and puts on the log what it heard — the failover has let the log go —,
-// and the keeper it tends with takes a pass and its rounds, the decision on
-// each custodian it holds lost among them, its passes going on a poll apart
-// while the rounds wait (passing). Each round waits as long as its
+// again (ADR 0042, decisions 5 and 8): the keeper it tends with takes a
+// pass, and its word is renewed for as long as the rest takes (renewing); its
+// hearing takes a round in full and puts on the log what it heard — the
+// failover has let the log go —; and the keeper takes its rounds, the
+// decision on each custodian it holds lost among them, its passes going on a
+// poll apart while the rounds wait (passing). Each round waits as long as its
 // own answers take, and no trigger cuts it short: a trigger that stands
 // still is a new decision, on what the custodian knows then. As first built
 // it watched again at once: on servers a trigger that still stood began
 // the next decision within a poll, while a question to a machine that is
 // gone waits a sixth of the policy's time to hold a custodian lost for its
 // answer, and between its decisions what the custodian heard of the others
-// came on no log, nor was any custodian it held lost decided.
+// came on no log, nor was any custodian it held lost decided. After that the
+// hearing's round came first, and for as long as it waited for a machine that
+// is gone the primary had no word of this custodian's to go on by.
 func (h *custodianHost) between(ctx context.Context, poll time.Duration) error {
-	var errs []error
+	t := h.tendingNow()
+	defer h.renewing(ctx, t, poll, h.logger)()
+	errs := []error{t.tend(ctx)}
 	if hh := h.hearingNow(); hh != nil {
 		errs = append(errs, hh.Pass(ctx))
 	}
-	if t := h.tendingNow(); t != nil {
-		renewed := h.renewing(ctx, t, poll, h.logger)
-		errs = append(errs, t.tend(ctx), h.rounds(ctx, t, h.passing(ctx, t, poll)))
-		renewed()
-	}
-	return errors.Join(errs...)
+	return errors.Join(append(errs, h.rounds(ctx, t, h.passing(ctx, t, poll)))...)
 }
 
 // recordedBeside tells the keepers of the tending, when there is one, that

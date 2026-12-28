@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -40,7 +41,7 @@ type aPrimary struct {
 
 // ringWith is custodian 2's host of a ring whose first primary is the
 // test's, in its place, at poll.
-func ringWith(t *testing.T, poll time.Duration) (*failoverFixture, *custodianHost, *aPrimary) {
+func ringWith(t *testing.T, poll time.Duration, edits ...func(c *failover.Custody)) (*failoverFixture, *custodianHost, *aPrimary) {
 	t.Helper()
 	f := newFailoverFixture(t)
 	f.asCustodianHost(t)
@@ -48,7 +49,11 @@ func ringWith(t *testing.T, poll time.Duration) (*failoverFixture, *custodianHos
 	require.NoError(t, err)
 	chip, err := tee.NewSimulated([]byte("fleet server 1"), bytes.Repeat([]byte{0x51}, 32))
 	require.NoError(t, err)
-	p := f.readPolicy(t, f.custodyPolicyWith(t, "failover-fleet-renewed.json", f.mine(t, 2)))
+	p := f.readPolicy(t, f.custodyPolicyWith(t, "failover-fleet-renewed.json", func(c *failover.Custody) {
+		for _, edit := range append(edits, f.mine(t, 2)) {
+			edit(c)
+		}
+	}))
 	p.Schema, p.Signature = "", nil
 	fleettest.Of(t, &p)
 	p.Fleet.Servers[0].Sentinel = failover.FleetSentinel{PublicKey: key.Public().Bytes,
@@ -137,25 +142,50 @@ func TestCustodianHost_ItsWordStandsInNoLineForItsLog(t *testing.T) {
 }
 
 // Between two decisions of its own a custodian brings what it knows up to
-// date, with no watch beside it (between): its word goes on then too,
-// while an act holds its log.
+// date, with no watch beside it (between): its word goes on then too, while it
+// waits for the others, who are gone here and whose ports still take
+// connections, and while an act holds its log.
 func TestCustodianHost_ItsWordGoesOnBetweenItsDecisions(t *testing.T) {
 	const poll = 50 * time.Millisecond
-	_, host, primary := ringWith(t, poll)
-	primary.beats(t, host)
-	require.NoError(t, host.tendingNow().tend(t.Context()))
-	host.floor.Lock()
+	gone := map[int]net.Listener{}
+	letGo := func() {
+		for _, ln := range gone {
+			_ = ln.Close()
+		}
+	}
+	t.Cleanup(letGo)
+	f, host, primary := ringWith(t, poll, func(c *failover.Custody) {
+		for _, i := range []int{0, 2} {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			gone[i], c.Custodians[i].Endpoint = ln, "https://"+ln.Addr().String()
+		}
+	})
+	first := primary.beats(t, host)
 	over := make(chan error, 1)
 	go func() { over <- host.between(t.Context(), poll) }()
+	require.Eventually(t, func() bool { return bytes.Equal(answers(t, host), first) }, 5*time.Second, poll/5,
+		"it waits for the others, and the primary has no word of it")
+	host.floor.Lock()
 	for range 2 {
 		next := primary.beats(t, host)
 		require.Eventually(t, func() bool { return bytes.Equal(answers(t, host), next) }, 5*time.Second, poll/5)
 	}
 	host.floor.Unlock()
+	select {
+	case err := <-over:
+		t.Fatalf("it did not wait for the others: %v", err)
+	default:
+	}
+	letGo()
 	require.NoError(t, <-over)
 	said := answers(t, host)
 	primary.beats(t, host)
 	require.Never(t, func() bool { return !bytes.Equal(answers(t, host), said) }, 6*poll, poll/5, "a renewal went on once it was over")
+
+	spoils(t, f.cfg.CrossCloud.AuditLogPath)
+	host.tendingNow().changed() // its log is read again at its next pass
+	require.Error(t, host.between(t.Context(), poll), "what came to nothing is told")
 }
 
 // What brings the primary's heartbeats to a custodian stands in no line
