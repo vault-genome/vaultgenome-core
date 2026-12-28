@@ -447,7 +447,8 @@ Once the release workflow completes:
    binary's, the worker package's, the wheel's, the sdist's
    and the checksums list's SHA-256 (for example with `slsa-verifier`).
 4. Rebuild from the tag with the Go the release was built with (1.27.3
-   for 0.6.1 to 0.14.0, 1.27.4 for 0.15.0), from any host — the binaries are static
+   for 0.6.1 to 0.14.0, 1.27.4 for 0.15.0,
+   1.27.5 for 0.16.0), from any host — the binaries are static
    (`CGO_ENABLED=0`) and carry the tag's VCS stamp, so the rebuild must
    come from a git checkout of the tag, not from an archive:
    ```

@@ -11,6 +11,59 @@ given release can still open.
 
 ## [Unreleased]
 
+## [0.16.0] — 2027-01-03
+
+The release in which a model moves by itself. The operator signs one
+policy that names a fleet of servers, in more than one cloud, and a rule
+for choosing among them. When the server the model runs on is lost, the
+custodians choose the next one, each by what it verified itself, give the
+key back there, and the model goes on; and again, as often as it is lost,
+with no person and no new signature (ADR 0044, ADR 0045). On machines in
+three clouds it was at work again 45.9 s and 50.3 s after a loss (C64).
+One stop halts all of it, wherever it is: no model works, no key is
+released, no copy of a key is destroyed, until the operator lifts it, and
+then it goes on from where it stood (ADR 0045). The operator's next
+policy goes on with the ring while the model works. The console shows the
+fleet on one screen and stops it, and comes as an application for macOS,
+Windows, Debian and Ubuntu (ADR 0046). Security: an operator's stop
+outlives the file it was written to, and holds in the middle of a model's
+move (ADR 0010, ADR 0039, amended); a SEV-SNP chip is held to AMD's
+bulletins one by one, those of 10 November 2026 among them, one accepted
+without a fix is accepted by the bulletin's name, on the record, and what
+a file says of how a peer is verified is in force, or the file is refused
+(ADR 0033, amended); AMD chips of several lines, each held to its own
+chain, certificate, firmware and dates, and the intermediate AMD revoked
+in 2022 refused; on Amazon EC2 each side pins the other's provider (ADR
+0038); Go 1.27.5, for four advisories of the standard library.
+
+Compatibility. The bundle format (v4) and the audit schema (v11) are
+unchanged. The failover policy is v5 at most: v5 names a fleet and a
+rule where the one standby stood; a policy that names one standby is
+the v1 to v4 it was, to the byte, and an earlier release refuses v5.
+What is signed in a turn of a fleet's ring has a schema of its own
+(`heartbeat/v4`, `compromise/v3`, `seal-record/v3`, `custody-word/v2`,
+`restore-receipt/v3`, key release token schema 4), and what is signed
+under a policy with one standby is in the schema it was in: the
+machines of such a deployment go over one after another, in any order,
+and back the same way (`make test-upgrade`). A server with a console
+goes over with its stop as it is; before it goes back, the holder
+signs the next stop list by hand, for 0.15.0 reads none under the
+server's own name (`08_upgrading.md`). A fleet is new, and every
+machine of it runs this release. **A chain through the Genoa
+intermediate AMD revoked on 2022-10-31 (serial 0x20001) is refused at
+start: `acpctl tee fetch-amd-chain` writes the one in its place. A
+deployment on Azure names the four bulletins whose fixes Azure's hosts
+do not show yet (`sev_snp.accept_without`), or its chips are refused.
+A setting that nobody held is refused at start: one beside an outside
+Verifier, one that the peer's kind of TEE does not read, a second
+entry of a kind, a floor that names no version, a name given twice in
+one object of a file, an empty file in the place of a root of one's
+own, a console under the `cnsa` profile.** A deployment that `acpctl
+provision` of 0.14.0 or 0.15.0 made on EC2 starts as it is, and takes
+the pin of the provider by hand (`tee.peer.csp_ids`). An authority
+lets 1000 jobs wait unless `queue.max_waiting` says another number,
+and answers a submission past it with 429 (`08_upgrading.md`).
+
 ### Security
 
 - Go 1.27.5 and, in the AWS Nitro kit's `vsock-attest` module,
