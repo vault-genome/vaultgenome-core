@@ -44,9 +44,7 @@ var tdxCaptureTime = time.Date(2026, 9, 16, 3, 30, 0, 0, time.UTC)
 func tdxEvidence(t *testing.T, name string) []byte {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join(tdxCapture, name))
-	if err != nil {
-		t.Skipf("TDX capture evidence not present (%v)", err)
-	}
+	require.NoError(t, err)
 	return b
 }
 

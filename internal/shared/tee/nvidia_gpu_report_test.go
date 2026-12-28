@@ -33,9 +33,7 @@ const (
 func readEvidence(t *testing.T, name string) []byte {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(capturedAzureCGPUDir, name))
-	if err != nil {
-		t.Skipf("captured evidence not available: %v", err)
-	}
+	require.NoError(t, err)
 	return raw
 }
 

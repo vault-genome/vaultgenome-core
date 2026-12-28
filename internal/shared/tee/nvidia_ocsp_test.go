@@ -49,9 +49,7 @@ func nvidiaAnswersCache(t *testing.T, chain []*x509.Certificate) string {
 	dir := t.TempDir()
 	for i, name := range map[int]string{1: "gh100-a01-gsp-brom.der", 2: "gh100-provisioner-ica1.der", 3: "gh100-identity.der"} {
 		raw, err := os.ReadFile(filepath.Join(ocspTestDir, name))
-		if err != nil {
-			t.Skip("NVIDIA OCSP answers not present: " + name)
-		}
+		require.NoError(t, err)
 		require.NoError(t, os.WriteFile(filepath.Join(dir, OCSPCacheName(chain[i])), raw, 0o600))
 	}
 	return dir
@@ -314,9 +312,7 @@ func TestOCSP_NVIDIAsAnswersCarryTheNonceInResponseExtensions(t *testing.T) {
 	chain := capturedGPUChain(t)
 	for i, name := range map[int]string{1: "gh100-a01-gsp-brom.der", 2: "gh100-provisioner-ica1.der", 3: "gh100-identity.der"} {
 		raw, err := os.ReadFile(filepath.Join(ocspTestDir, name))
-		if err != nil {
-			t.Skip("NVIDIA OCSP answers not present: " + name)
-		}
+		require.NoError(t, err)
 		parsed, err := ocsp.ParseResponseForCert(raw, chain[i], chain[i+1])
 		require.NoError(t, err, name)
 		require.Empty(t, parsed.Extensions, "%s: x/crypto sees no nonce in the single response", name)

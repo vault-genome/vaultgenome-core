@@ -8,7 +8,7 @@ ef64f0219445b1cbc2acf1074e06e50871f9d5b443785e6488c90c7c12bf267a  ./after-reboot
 3d6c9ba25a8a66cec1bf9ffb3c50dc6d6405bd29ba4e31b47b4a871b76fae3b1  ./after-reboot/status-live.txt
 c7ba28ba95bc2a90d99d4cca2731c00e572a7d2dd0ae59e1c53ff93d03631a7e  ./after-reboot/status.txt
 a1f4dd654c4c7f8ca8e540662ca894348a5ca09ddbdc7cf176ccaef718086e06  ./after-reboot/submit.txt
-420163674aa0727feb0fd732c69f4ec84e944fe55f592078d991678140872ee7  ./deploy.out
+bc4a15ca037c5e76420b7dd798b2ab4b04f7782b404e337718587f940de04a37  ./deploy.out
 d9b611d88d960fd1b586cf8d07552b42b3ecf24869321aac5d040fda429d0047  ./deploy/deployment.txt
 8250ddee73da278ebf20bd532b17b6a8e5445c5915d1b85063da11491f9c3780  ./deploy/guest/acp-compute-identity.json
 b865ab2b3b187e73a136dbcd6d4030aed483882b5af20e86b1c145e519e66aff  ./deploy/guest/acp-compute-metrics.txt

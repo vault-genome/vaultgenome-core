@@ -4307,8 +4307,8 @@ list's hash in its tags. The first host Azure chose ran SNP firmware 0x17,
 under the 0x1B floor AMD-SB-3020 sets for Genoa: the released verifier
 refused it at the handshake (`TCB floor: reported TCB snp 0x17 below
 0x1b`, ADR 0033), the guest named the refusal on its console
-(`refused-host.out`), and the kit deployed again in a second resource
-group, as a person would. On that host (Genoa, SNP 0x1C, microcode 0x58,
+(`refused-host-record/20261028T215840Z/serial-console.txt`), and the kit
+deployed again in a second resource group, as a person would. On that host (Genoa, SNP 0x1C, microcode 0x58,
 firmware 1.58.2, above the floors) the guest fetched the five files from
 GitHub and held them to the list, installed the worker runtime from the
 hash-pinned locks (52.3 s) and `tpm2-tools`, and **rebooted once** before
@@ -4346,9 +4346,10 @@ on the VM and were deleted with its resource group.
 
 **Evidence.**
 [`scripts/hardware-test/azure-deploy/evidence/20261028T215840Z/`](scripts/hardware-test/azure-deploy/evidence/20261028T215840Z/)
-— `refused-host.out` and `refused-host-record/` (the first host: the
-verifier's refusal, `reported TCB snp 0x17 below 0x1b`), `deploy.out`,
-`deploy/verify/`, `deploy/guest/` (`steps.txt`: `settled_boot`,
+— `refused-host-record/` (the first host: the verifier's refusal,
+`reported TCB snp 0x17 below 0x1b`, in
+`20261028T215840Z/serial-console.txt`), `runner.log` (the kit's own log of
+both deployments), `deploy/verify/`, `deploy/guest/` (`steps.txt`: `settled_boot`,
 `provider=auto peer=azure-sev-snp`, `vault_sealer=tpm2
 worker_sealer=tpm2`, `gate_level=EXACT … n_exact=6`; `chip.txt`:
 `product=Genoa … snp=0x1c microcode=0x58 … floor_snp=0x1b`;

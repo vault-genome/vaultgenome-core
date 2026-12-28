@@ -33,7 +33,7 @@ func TestCertificateSigner_IssuesUnderEverySuite(t *testing.T) {
 	for _, suite := range Suites() {
 		t.Run(string(suite), func(t *testing.T) {
 			if err := suite.Available(); err != nil {
-				t.Skip(err)
+				t.Skipf("%s is unavailable in this build's mode: %v", suite, err)
 			}
 			key, err := GenerateSigningKey(suite, nil)
 			require.NoError(t, err)

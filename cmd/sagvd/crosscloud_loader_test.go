@@ -879,9 +879,7 @@ func TestLoadCrossCloudMaterials_RefusesStopListRollback(t *testing.T) {
 
 func TestLoadVerifierSpecs_AzureCGPU(t *testing.T) {
 	chain, err := os.ReadFile("../../scripts/hardware-test/azure-cgpu/evidence/20260916T133506Z/cert-chain.pem")
-	if err != nil {
-		t.Skip("azure-cgpu capture not present")
-	}
+	require.NoError(t, err)
 	dir := t.TempDir()
 	chainPath := filepath.Join(dir, "genoa.pem")
 	require.NoError(t, os.WriteFile(chainPath, chain, 0o600))

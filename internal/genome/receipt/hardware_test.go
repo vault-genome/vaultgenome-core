@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
@@ -27,26 +28,21 @@ const genuineReceiptRun = "../../../scripts/hardware-test/gcp-sev-snp/keyrelease
 // receipt bytes. Change one byte of the receipt and it no longer does.
 func TestVerify_GenuineSEVSNPReceipt(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join(genuineReceiptRun, "receipt.json"))
-	if err != nil {
-		t.Skip("hardware evidence not present")
-	}
+	require.NoError(t, err)
 	var s Signed
 	require.NoError(t, json.Unmarshal(raw, &s))
 	chain, err := os.ReadFile("../../../scripts/hardware-test/gcp-sev-snp/keybind-evidence/20260913T222343Z/kds-vcek-cert_chain.pem")
 	require.NoError(t, err)
 
-	// The chip's VCEK is kept beside the evidence (a public certificate);
-	// without it the verifier would fetch it from AMD KDS.
+	// The chip's VCEK is kept beside the evidence (a public certificate); AMD is
+	// not asked.
 	cache := filepath.Join(genuineReceiptRun, "vcek-cache")
-	if entries, _ := os.ReadDir(cache); len(entries) == 0 && testing.Short() {
-		t.Skip("no cached VCEK and -short set (fetching it needs AMD KDS)")
-	}
 
 	claimed, err := Parse(s.Receipt)
 	require.NoError(t, err)
 	m, err := hex.DecodeString(claimed.DestinationMeasurement)
 	require.NoError(t, err)
-	v, err := tee.NewGCPSEVVerifier(nil, tee.Measurement(m), tee.GCPSEVVerifierConfig{AMDRootPEM: chain, VCEKCacheDir: cache,
+	v, err := tee.NewGCPSEVVerifier(nil, tee.Measurement(m), tee.GCPSEVVerifierConfig{AMDRootPEM: chain, VCEKCacheDir: cache, AMDKDSURL: "http://127.0.0.1:1",
 		// The run is of September 2026, before the fixes of these bulletins.
 		SEVSNP: tee.SEVSNPPolicy{AcceptWithout: []string{"AMD-SB-3037", "AMD-SB-3038", "AMD-SB-3054", "AMD-SB-3059", "AMD-SB-3061"}},
 		Now:    func() time.Time { return time.Date(2026, 9, 14, 23, 0, 0, 0, time.UTC) }}) // the day of the run: the certificate ends in 2033

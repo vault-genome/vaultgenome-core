@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/validation_result"
 	"github.com/vault-genome/vaultgenome-core/internal/recvvalidator"
 	"github.com/vault-genome/vaultgenome-core/internal/validation/service"
@@ -1412,16 +1413,10 @@ func TestInvariant_09_ContractsFrozen(t *testing.T) {
 //  3. When the same tree contains only canonical terms, the script
 //     passes.
 //
-// The script is invoked with bash in a temp cwd; CI needs bash available,
-// which is true on the ubuntu-latest runner the vault-gate workflow uses.
-// The test is skipped if bash is not on PATH so developers on exotic
-// setups are not blocked; CI never skips because bash is guaranteed
-// there.
+// The script is invoked with bash in a temp cwd, as every check of the tree
+// is.
 func TestInvariant_10_TerminologyEnforced(t *testing.T) {
 	t.Parallel()
-	if _, err := exec.LookPath("bash"); err != nil {
-		t.Skipf("bash not available on PATH (%v); script-based meta-test cannot run", err)
-	}
 	root := locateModuleRoot(t)
 	script := filepath.Join(root, "scripts", "terminology_check.sh")
 	if _, err := os.Stat(script); err != nil {

@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
@@ -290,9 +291,6 @@ func TestRecorded_ReceiptsReadAndWriteToTheByte(t *testing.T) {
 		require.Equal(t, string(s.Receipt), string(again), path)
 		return nil
 	}))
-	if v1+v2 == 0 {
-		t.Skip("no hardware evidence present")
-	}
 	require.GreaterOrEqual(t, v1, 38, "the v1 receipts recorded up to 2026-11-18")
 	t.Logf("%d v1 receipts and %d v2 receipts read and written to the byte", v1, v2)
 }

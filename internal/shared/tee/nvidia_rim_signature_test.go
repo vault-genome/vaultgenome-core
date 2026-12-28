@@ -14,9 +14,7 @@ import (
 func capturedRIM(t *testing.T, id string) *RIM {
 	t.Helper()
 	raw, err := os.ReadFile("testdata/nvidia/rim-" + id + ".json")
-	if err != nil {
-		t.Skip("captured manifest not present: " + id)
-	}
+	require.NoError(t, err)
 	rim, err := ParseRIMResponse(raw)
 	require.NoError(t, err)
 	return rim

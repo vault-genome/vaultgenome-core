@@ -20,9 +20,7 @@ import (
 func TestSEVSNPParse_RefusesANonZeroSignatureReserve(t *testing.T) {
 	matches, err := filepath.Glob("../../../scripts/hardware-test/gcp-sev-snp/keybind-evidence/*/report-vaultgenome.bin")
 	require.NoError(t, err)
-	if len(matches) == 0 {
-		t.Skip("no genuine report on record")
-	}
+	require.NotEmpty(t, matches, "the genuine reports are in the repository")
 	raw, err := os.ReadFile(matches[len(matches)-1])
 	require.NoError(t, err)
 	vcek, err := os.ReadFile(filepath.Join(filepath.Dir(matches[len(matches)-1]), "cert-VCEK.bin"))

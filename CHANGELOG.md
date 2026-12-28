@@ -2366,6 +2366,15 @@ given release can still open.
 - **The hardware records do not name the address that a run was made from**
   (`scripts/hardware-test/redact-record.py`, `scripts/check-records.sh`), as
   they name no account of whoever ran it.
+- **What a hardware record's list of sums names is in the record.** 51 files
+  were not: `.gitignore` had kept signatures of vTPM quotes and what commands
+  printed out of the repository, and seven tests that hold the verifier to the
+  genuine evidence of a confidential GPU machine on Azure passed themselves
+  over for want of one of them. 45 are back, each as its list says. Six are
+  gone; `test/doctrine/records_test.go` names them with the reason, and holds
+  every record to its list. A test may pass itself over only for a reason that
+  `test/doctrine/skipped_tests_test.go` knows, and never for a file that the
+  repository should have.
 - **What our own rules of the code scanner find stops a change**
   (`.github/workflows/semgrep.yml`, `scripts/semgrep`). Semgrep's step let
   every change through, whatever it had found, and its version was of

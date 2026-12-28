@@ -549,12 +549,11 @@ func TestProvision_Refusals(t *testing.T) {
 	}
 	t.Run("a missing binary", func(t *testing.T) {
 		empty := t.TempDir()
+		t.Setenv("PATH", empty) // a machine may have a release's own there
 		var stdout, stderr bytes.Buffer
 		code := provisionCmd([]string{"--out", filepath.Join(t.TempDir(), "d"), "--bin-dir", empty, "--provider", "simulated", "--insecure-simulation", "--door-command", "/opt/door"}, &stdout, &stderr)
-		_ = code
-		if !strings.Contains(stderr.String(), "was not found") {
-			t.Skip("a release's binaries are on PATH on this machine; the lookup fell through to them")
-		}
+		require.NotEqual(t, 0, code)
+		require.Contains(t, stderr.String(), "was not found")
 	})
 	t.Run("a non-empty directory without --force", func(t *testing.T) {
 		out := t.TempDir()
