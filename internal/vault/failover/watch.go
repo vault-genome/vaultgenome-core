@@ -122,7 +122,10 @@ type Watcher struct {
 	unheld    *keptHeartbeat
 	unheldErr error
 	recalled  bool
-	log       *slog.Logger
+	// late says that the last heartbeat counted came at a time far from its
+	// own (came).
+	late bool
+	log  *slog.Logger
 	// heard is what the watch of a turn held at its last look (Heard).
 	heard atomic.Pointer[Heard]
 	// declined is the alarm Watch holds back (Declined); nil for none.
@@ -427,6 +430,36 @@ func (w *Watcher) ignore(file string, err error) {
 	}
 }
 
+// farAfter is how far from its own time a heartbeat may be counted before the
+// watcher says so, under a policy that counts no silence. Under one that does
+// it is the policy's heartbeat timeout.
+const farAfter = 30 * time.Second
+
+// came says, once, that a heartbeat was counted at a time far from its own,
+// and that they come in their time again once one is counted within half of
+// that. The silence is counted from when a word comes, by this authority's
+// clock, and not from when it was written, so that no clock moves the trigger
+// (ADR 0012): a copy of the outbox that whoever carries it lets run late has
+// the primary's loss, and its report of a compromise, seen later by as much.
+// From here a copy that runs late and two clocks that are apart look the
+// same. So it is said, and is no alarm.
+func (w *Watcher) came(h sentinel.Heartbeat, now time.Time) {
+	far := farAfter
+	if t := w.policy.Triggers.HeartbeatTimeoutSeconds; t > 0 {
+		far = time.Duration(t) * time.Second
+	}
+	behind := now.Sub(h.At)
+	of := []any{slog.String("watching", "the "+w.subject), slog.Uint64("seq", h.Seq), slog.Time("at", h.At), slog.String("behind", behind.Round(time.Second).String())}
+	switch {
+	case !w.late && behind.Abs() > far:
+		w.late = true
+		w.log.Warn("the sentinel's word came far from the time it gives: its copy runs late, so that a loss is seen later by as much, or the two clocks are apart", of...)
+	case w.late && behind.Abs() <= far/2:
+		w.late = false
+		w.log.Info("the sentinel's words come in their time again", of...)
+	}
+}
+
 // declinedAlarm is an alarm that was declined: the kind of its trigger, and
 // what says that what it was declined for is over.
 type declinedAlarm struct {
@@ -568,6 +601,7 @@ func (w *Watcher) observe() *Trigger {
 		} else if w.stoppedAt.IsZero() {
 			w.stoppedAt = now
 		}
+		w.came(h, now)
 	case err == nil && h.Seq < w.hb.Seq:
 		w.ignore(sentinel.HeartbeatFile, fmt.Errorf("sequence %d after %d: an older heartbeat was put back", h.Seq, w.hb.Seq))
 	case err != nil && !errors.Is(err, sentinel.ErrAbsent):

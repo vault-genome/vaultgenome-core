@@ -322,6 +322,21 @@ and answers a submission past it with 429 (`08_upgrading.md`).
   went on saying so: it begins again at the live segment. The server names the
   number of records and the last one's hash at one moment. So it was in
   v0.15.0.
+- **An authority says when the primary's word comes late**
+  (`internal/vault/failover`; ADR 0012, amended). The silence of a primary is
+  counted from when its heartbeats come, by the authority's own clock, and not
+  from when they were written, so that no clock moves a failover. Whoever
+  carries the copy of its outbox could let it run late, little by little, and
+  have the loss of the primary, or its report of a compromise, seen later by
+  as much, with nobody told: with a copy that ran at half the primary's pace,
+  a primary lost after one hour was seen lost after two. The authority, and
+  each custodian, says now when a heartbeat comes further from the time it
+  gives than the policy lets the primary be silent, how far, and when that is
+  over. From there a copy that runs late and two clocks that are apart look
+  the same: it is said, and moves nothing. In a fleet the model does not work
+  on behind such a copy: the primary halts once too few custodians hear it
+  within the lease (ADR 0045). Every release with a failover counted so, and
+  said nothing.
 - **A daemon whose profile does not accept a person's key does not start with
   a console** (`cmd/sagvd`; ADR 0039, amended). A person's console signs with
   Ed25519, which `cnsa` does not accept, and the configuration took both. The

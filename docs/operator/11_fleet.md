@@ -580,6 +580,10 @@ The screen says most of it (runbook 10). For the rest, `sagvd failover` logs
   closed network, a certificate, a full disk: `a fleet server gave this server no
   statement it takes`, `a file of a copy was given by no server`, `a file of a copy
   came and was not kept`. Each is said when it begins, and once more when it is over.
+- **A custodian sees the loss later than the others.** Its log says `the sentinel's
+  word came far from the time it gives`, and how far in `behind`: what the server at
+  work says comes to it late, or the two machines' clocks are apart. Look at the clocks
+  first, then at the network between the two. The others decide without it.
 
 ## 11. The record
 

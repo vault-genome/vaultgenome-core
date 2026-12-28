@@ -5178,6 +5178,8 @@ the model works, the model stands once, for 5.6 s, and the next move is made und
 **And once more.** Twenty-five commits came after that one, and ten of them change what
 these machines run. On the last of the twenty-five, `ab6cb55e`, `lift` was run again on
 2026-12-28, in the same three clouds: `lift/20261228T162617Z`, 66 checks.
+What a custodian's log says of a heartbeat that comes late (ADR 0012) is newer than
+these runs.
 
 **What this does not show.** Losses one after another: a new primary lost before another
 server holds a state of its own is waited for, and two servers lost at once, a network

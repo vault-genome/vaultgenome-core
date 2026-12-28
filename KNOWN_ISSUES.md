@@ -376,6 +376,16 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
     - The RPO covers only generations that reached the authority's replica of
       the outbox; whoever writes the replica can hide generations, never add
       one, and the trigger record's last word bounds what is restored.
+    - Whoever writes the replica can let it run late. The silence is counted
+      from when a heartbeat comes, and not from when it was written, so that no
+      clock moves a failover: the primary's loss, and its report of a
+      compromise, is seen later by as much as the replica is late. Once that is
+      longer than the heartbeat timeout the authority says so in its log, and
+      moves nothing: from there a late replica and two clocks that are apart
+      look the same, and one who can set the primary's clock as well is not
+      noticed. A replica cut off is silence, and a trigger. Under a policy that
+      names a fleet the model does not work on meanwhile: the primary halts
+      itself once too few custodians hear it within the lease (ADR 0045).
     - A verifier that cannot verify (the VCEK cache empty, AMD KDS
       unreachable) makes every heartbeat silence and fails over on a healthy
       primary; the runbook says to fill the cache at arm time.

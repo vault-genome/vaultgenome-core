@@ -363,6 +363,14 @@ here. It is required with such a policy and refused without one.
   ignores unsigned or foreign records — and, under a pinning policy, records
   without the primary chip's report, or with another chip's — and lists them
   in the report.
+  It counts the silence from when a heartbeat comes, by its own clock. One
+  that comes further from the time it gives than the heartbeat timeout (30 s
+  under a policy without one) it says once, with how far, in `behind`: `the
+  sentinel's word came far from the time it gives`. Either its copy of the
+  outbox runs late, and a loss of the primary, or its report of a compromise,
+  is seen later by as much; or the two machines' clocks are apart, the
+  primary's ahead where `behind` is below zero. Nothing moves for it. When it
+  is over, the log says `the sentinel's words come in their time again`.
 - **What it keeps of the watch.** Each time it counts a heartbeat it writes
   that heartbeat, as the sentinel signed it, beside its audit log:
   `<crosscloud.audit_log_path>.last-word/<the sentinel's key ID>/heartbeat.json`,
