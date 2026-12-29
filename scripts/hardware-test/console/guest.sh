@@ -114,8 +114,7 @@ came 60 "sagvd ready" curl -sf http://127.0.0.1:9081/readyz
 systemctl enable --now acp-compute.service >/dev/null 2>&1
 n=0; until curl -sf http://127.0.0.1:9082/healthz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
 opened() { journalctl -u sagvd --no-pager -o cat | grep -q "sagvd session opened"; }
-came 90 "session opened" opened
-mark session_opened
+came 90 "session opened" opened && mark session_opened
 
 if [ "$ROLE" = first ]; then
 step "one gate job through the REST API, before any console: the deployment as aws-sev-snp's kit proved it"

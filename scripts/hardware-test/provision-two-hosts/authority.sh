@@ -163,10 +163,8 @@ mark pinned
 step "sagvd on what provision wrote, listening on 0.0.0.0:9443 for the worker across the Internet"
 ./sagvd -config "$DEPLOY/sagvd.json" > "$OUT/sagvd.log" 2>&1 &
 SAGVD=$!
-came 90 "sagvd ready" curl -sf http://127.0.0.1:9081/readyz
-mark sagvd_ready
-came 900 "session opened" grep -q "sagvd session opened" "$OUT/sagvd.log"
-mark session_opened
+came 90 "sagvd ready" curl -sf http://127.0.0.1:9081/readyz && mark sagvd_ready
+came 900 "session opened" grep -q "sagvd session opened" "$OUT/sagvd.log" && mark session_opened
 grep -m1 '"msg":"sagvd session opened"' "$OUT/sagvd.log" > "$OUT/session-opened.json" || true
 
 step "the gate job over the Return Path, to the worker on the other cloud"
@@ -181,9 +179,8 @@ for i in $(seq 1 300); do
   sleep 1
   curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9080/v1/jobs/$JOB" > "$OUT/job.json"
   ST=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$OUT/job.json" 2>/dev/null)
-  [ "$ST" = succeeded ] || [ "$ST" = failed ] && break
+  [ "$ST" = succeeded ] || [ "$ST" = failed ] && { mark job_done; break; }
 done
-mark job_done
 echo "job status=$ST after ${i}s" >> "$OUT/steps.txt"
 python3 - "$OUT/job.json" "$OUT/steps.txt" <<'PY'
 import json, sys

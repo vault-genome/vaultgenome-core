@@ -300,8 +300,7 @@ step "acp-compute on SEV-SNP, the real door: the handshake with the chip's repor
 ./acp-compute -config worker.json > "$OUT/acp-compute.log" 2>&1 &
 WORKER=$!
 n=0; until curl -sf http://127.0.0.1:9082/healthz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-came 90 "session opened" grep -q "sagvd session opened" "$OUT/sagvd.log"
-mark session_opened
+came 90 "session opened" grep -q "sagvd session opened" "$OUT/sagvd.log" && mark session_opened
 grep -m1 '"msg":"sagvd session opened"' "$OUT/sagvd.log" > "$OUT/session-opened.json" || true
 
 step "the operator's gate job over the Return Path (design steps 2, 4, 5)"
@@ -316,9 +315,8 @@ for i in $(seq 1 300); do
   sleep 1
   curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9080/v1/jobs/$JOB" > "$OUT/job.json"
   ST=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$OUT/job.json" 2>/dev/null)
-  [ "$ST" = succeeded ] || [ "$ST" = failed ] && break
+  [ "$ST" = succeeded ] || [ "$ST" = failed ] && { mark job_done; break; }
 done
-mark job_done
 echo "job status=$ST after ${i}s" >> "$OUT/steps.txt"
 python3 - "$OUT/job.json" "$OUT/steps.txt" <<'PY'
 import json, sys

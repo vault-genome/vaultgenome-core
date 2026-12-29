@@ -145,7 +145,7 @@ kill -TERM "$(cat /root/worker.pid)" 2>/dev/null || true; kill -TERM "$(cat /roo
 # subshell), so wait by polling: sagvd holds the audit file's lock until it
 # has exited, and acpctl's open times out on a held lock.
 n=0; while { kill -0 "$(cat /root/sagvd.pid)" || kill -0 "$(cat /root/worker.pid)"; } 2>/dev/null && [ $n -lt 60 ]; do sleep 1; n=$((n+1)); done
-echo "daemons stopped after ${n}s; still running by name: $(pgrep -x sagvd | wc -l) sagvd, $(pgrep -x acp-compute | wc -l) acp-compute" >> "$OUT/steps.txt"
+echo "waited ${n}s for the daemons to end; still running by name: $(pgrep -x sagvd | wc -l) sagvd, $(pgrep -x acp-compute | wc -l) acp-compute" >> "$OUT/steps.txt"
 acpctl audit verify --audit "$W/audit/returnpath-audit.db" --audit-pubkey "$W/audit.pem" --audit-kid sagvd-audit-drill --json > "$OUT/audit-verify.json" 2> "$OUT/audit-verify.err" || true
 acpctl audit query --audit "$W/audit/returnpath-audit.db" --limit 0 --json > "$OUT/audit-events.jsonl" 2> "$OUT/audit-query.err" || true
 echo "final audit verify: $(head -c 300 "$OUT/audit-verify.json")" >> "$OUT/steps.txt"

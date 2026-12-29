@@ -194,10 +194,8 @@ echo "zone_b $ZONE_B" >> "$EVIDENCE/run.txt"
 
 echo "waiting for the bank and the standby (up to 30 min)"
 A_OK=0; B_OK=0
-wait_marker a 30 && A_OK=1
-mark a_finished
-wait_marker b 10 && B_OK=1
-mark b_finished
+wait_marker a 30 && { A_OK=1; mark a_finished; }
+wait_marker b 10 && { B_OK=1; mark b_finished; }
 collect a; collect b
 
 echo "the third party: this machine, the audit logs, the published audit key and acpctl alone (design 01, step 6)"

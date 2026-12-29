@@ -255,9 +255,8 @@ submit_job() { # $1 = label; sets JOB and ST, records the verdict
     sleep 1
     curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9080/v1/jobs/$JOB" > "$OUT/job-$1.json"
     ST=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$OUT/job-$1.json" 2>/dev/null)
-    [ "$ST" = succeeded ] || [ "$ST" = failed ] && break
+    [ "$ST" = succeeded ] || [ "$ST" = failed ] && { mark "job_done_$1"; break; }
   done
-  mark "job_done_$1"
   echo "job_status_$1=$ST after ${i}s" >> "$OUT/steps.txt"
   python3 - "$OUT/job-$1.json" "$OUT/steps.txt" "$1" <<'PY'
 import json, sys
@@ -281,9 +280,8 @@ submit_job builtin
 kill -TERM $WORKER; wait $WORKER 2>/dev/null
 kill -TERM $SAGVD; wait $SAGVD 2>/dev/null
 step "B. the Verifier holds this launch? (vg-go) — then the kit's PKI and the Verifier's EAR key"
-n=0; until [ "$(md attributes/vg-go 2>/dev/null)" = 1 ] || [ $n -ge 360 ]; do sleep 5; n=$((n+1)); done
-echo "vg-go after $((n*5))s" >> "$OUT/steps.txt"
-mark verifier_go
+may_go() { [ "$(md attributes/vg-go 2>/dev/null)" = 1 ]; }
+came 1800 "vg-go" may_go && mark verifier_go
 mkdir -p pki && chmod 700 pki
 GTOKEN=$(md service-accounts/default/token | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
 for f in rootCA.crt verifier-ear.jwk sagvd-client.crt sagvd-client.key worker-client.crt worker-client.key; do

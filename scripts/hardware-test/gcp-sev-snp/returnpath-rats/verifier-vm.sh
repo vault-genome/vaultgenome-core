@@ -93,8 +93,7 @@ mark ready
 VER=$(curl -s --cacert /opt/veraison/certs/rootCA.crt --cert /opt/veraison/certs/verification.crt --key /opt/veraison/certs/verification.key https://localhost:8443/.well-known/veraison/verification | python3 -c 'import json,sys; print(json.load(sys.stdin).get("version","?"))' 2>/dev/null || echo "?")
 say "===VERIFIER-READY=== $STAMP name=$NAME version=$VER listening_after=${n}s"
 step "waiting for vg-done"
-n=0; until [ "$(md attributes/vg-done 2>/dev/null)" = 1 ] || [ $n -ge 720 ]; do sleep 5; n=$((n+1)); done
-mark done_signal
+for _ in $(seq 1 720); do [ "$(md attributes/vg-done 2>/dev/null)" = 1 ] && { mark done_signal; break; }; sleep 5; done
 step "collect: the services' logs, the stores' contents, the certificates (public)"
 cp /opt/veraison/logs/*.log "$OUT/" 2>/dev/null
 for s in vts provisioning verification management; do kill -TERM "$(cat /opt/veraison/logs/$s.pid)" 2>/dev/null; done

@@ -240,12 +240,13 @@ esac
 // TestKits_TheRecordSaysWhatCame: a wait on a kit's machine ends when the thing
 // has come or when its time is over, and the record says which. The scripts run
 // alone on their machines, so each has the function came of its own, letter for
-// letter the same, and none writes "after … s" behind a wait without a look at
-// how it ended.
+// letter the same, and none writes "after … s" or marks a time behind a wait
+// without a look at how it ended.
 func TestKits_TheRecordSaysWhatCame(t *testing.T) {
 	t.Parallel()
 	function := regexp.MustCompile(`(?ms)^came\(\) \{.*?^\}$`)
-	blind := regexp.MustCompile(`\|\| \[ \$n -ge [^\n]*done(?:\n *|; *)echo "[^"\n]*after \$\{n\}s`)
+	blind := regexp.MustCompile(`\|\| \[ \$n -ge [^\n]*done(?:\n *|; *)echo "[^"\n]*after \$(?:\{n\}|\(\(n\*\d+\)\))s`)
+	marked := regexp.MustCompile(`(?m)^(?: *came .*|.*\|\| \[ \$n -ge .*done|.*&& break(?:.*|\n *)done)\n *mark (.*)$`)
 	copies := map[string][]string{}
 	require.NoError(t, filepath.WalkDir(filepath.Join(locateModuleRoot(t), "scripts", "hardware-test"), func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -260,6 +261,11 @@ func TestKits_TheRecordSaysWhatCame(t *testing.T) {
 		raw, err := os.ReadFile(path)
 		require.NoError(t, err)
 		assert.Empty(t, string(blind.Find(raw)), "%s: a wait that ran out of time is written down like one that did not", path)
+		for _, m := range marked.FindAllSubmatch(raw, -1) {
+			if string(m[1]) != "soak_start" { // the start of the load itself, whichever worker is up
+				assert.Fail(t, "a time is marked behind a wait, whether the thing came or not", "%s: %s", path, m[0])
+			}
+		}
 		if f := function.Find(raw); f != nil {
 			copies[string(f)] = append(copies[string(f)], path)
 		}

@@ -180,9 +180,8 @@ mark worker_start
 ./acp-compute -config worker.json > "$OUT/acp-compute.log" 2>&1 &
 WORKER=$!
 n=0; until curl -sf http://127.0.0.1:9082/healthz >/dev/null || [ $n -ge 120 ]; do sleep 1; n=$((n+1)); done
-came 180 "session opened" grep -q "sagvd session opened" "$OUT/sagvd.log" \
-  || { echo "why not: $(grep -m1 'handshake failed' "$OUT/sagvd.log" | cut -c1-900)" >> "$OUT/steps.txt"; JOB_WAIT=60; }
-mark session_opened
+if came 180 "session opened" grep -q "sagvd session opened" "$OUT/sagvd.log"; then mark session_opened
+else echo "why not: $(grep -m1 'handshake failed' "$OUT/sagvd.log" | cut -c1-900)" >> "$OUT/steps.txt"; JOB_WAIT=60; fi
 
 step "the gate job over the Return Path: the genome restored on the H100"
 mark job_submit
@@ -194,9 +193,8 @@ for i in $(seq 1 "${JOB_WAIT:-900}"); do   # with no session nobody will take it
   sleep 1
   curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9080/v1/jobs/$JOB" > "$OUT/job.json"
   ST=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$OUT/job.json" 2>/dev/null)
-  [ "$ST" = succeeded ] || [ "$ST" = failed ] && break
+  [ "$ST" = succeeded ] || [ "$ST" = failed ] && { mark job_done; break; }
 done
-mark job_done
 echo "job status=$ST after ${i}s" >> "$OUT/steps.txt"
 python3 - "$OUT/job.json" "$OUT/steps.txt" <<'PY'
 import json, sys

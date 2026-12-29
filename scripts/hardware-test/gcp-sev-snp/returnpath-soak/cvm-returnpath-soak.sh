@@ -388,8 +388,8 @@ step "restart: sagvd opens the log again, the live segment verified and the hist
 T2=$(date +%s.%N)
 ./sagvd -config "sagvd-$WORKERS.json" > "$WORK/sagvd-restart.log" 2>&1 &
 RPID=$!
-n=0; until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 240 ]; do sleep 0.5; n=$((n+1)); done
-python3 -c 'import sys,time; t0=float(sys.argv[1]); print("restart_ready_seconds=%.1f" % (time.time()-t0))' "$T2" >> "$OUT/steps.txt"
+n=0; until curl -sf http://127.0.0.1:9081/readyz >/dev/null && T3=$(date +%s.%N) || [ $n -ge 240 ]; do sleep 0.5; n=$((n+1)); done
+if [ -n "${T3:-}" ]; then python3 -c 'import sys; print("restart_ready_seconds=%.1f" % (float(sys.argv[2])-float(sys.argv[1])))' "$T2" "$T3"; else echo "after 120s still not: sagvd ready again"; fi >> "$OUT/steps.txt"
 grep -m1 '"msg":"sagvd audit log open"' "$WORK/sagvd-restart.log" > "$OUT/restart-audit-open.json" || true
 grep -m1 '"msg":"sagvd job queue on disk"' "$WORK/sagvd-restart.log" > "$OUT/restart-queue-open.json" || true
 kill -TERM $RPID; wait $RPID 2>/dev/null

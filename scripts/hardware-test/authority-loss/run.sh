@@ -133,7 +133,7 @@ until has out/b/DONE || has out/b/FAILED; do
   [ "$(date +%s)" -lt "$deadline" ] || { echo "B did not finish after 25 min"; break; }
   sleep 10
 done
-mark b_finished
+{ has out/b/DONE || has out/b/FAILED; } && mark b_finished
 # A's markers in the bucket: every job's submission and completion as A
 # wrote them, the one record of a job submitted after A's last upload.
 gcloud storage ls "gs://$BUCKET/out/a/" --project "$PROJECT" 2>/dev/null | sed 's#.*/##' | grep -E '^job-' | sort -V > "$EVIDENCE/a-markers.txt" || true

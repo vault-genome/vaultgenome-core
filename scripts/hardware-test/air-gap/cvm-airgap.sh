@@ -230,9 +230,8 @@ step "ready to be cut off: waiting for the network tag $TAG (the runner's firewa
 mark airgap_ready
 echo "===AIRGAP-READY=== $STAMP" > /dev/ttyS0 2>/dev/null || true
 tagged() { md tags | grep -q "\"$TAG\""; }
-came 600 "tag seen" tagged
+came 600 "tag seen" tagged && mark tag_seen
 echo "tags: $(md tags | tr -d '\n')" >> "$OUT/steps.txt"
-mark tag_seen
 # The rule takes a few seconds to apply to existing flows; wait until the
 # vendor stops answering, then record the state of the three routes.
 dead() { ! curl -sS -m 6 -o /dev/null "$VENDOR_URL" 2>/dev/null; }
@@ -304,9 +303,9 @@ start_daemons() { # $1 = label for the logs
 stop_daemons() {
   kill -TERM "$(cat /root/worker.pid)" 2>/dev/null || true; kill -TERM "$(cat /root/sagvd.pid)" 2>/dev/null || true
   local n=0; while { kill -0 "$(cat /root/sagvd.pid)" || kill -0 "$(cat /root/worker.pid)"; } 2>/dev/null && [ $n -lt 60 ]; do sleep 1; n=$((n+1)); done
-  echo "daemons stopped after ${n}s; still running by name: $(pgrep -x sagvd | wc -l) sagvd, $(pgrep -x acp-compute | wc -l) acp-compute" >> "$OUT/steps.txt"
+  echo "waited ${n}s for the daemons to end; still running by name: $(pgrep -x sagvd | wc -l) sagvd, $(pgrep -x acp-compute | wc -l) acp-compute" >> "$OUT/steps.txt"
 }
-gate_job() { # $1 = label
+gate_job() { # gate_job LABEL MARK
   local TOKEN JOB ST i
   TOKEN=$(cat "$WORK/api_token.operator")
   curl -s -o "$OUT/job-$1-submit.json" -w '%{http_code}\n' -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
@@ -317,7 +316,7 @@ gate_job() { # $1 = label
     sleep 1
     curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9080/v1/jobs/$JOB" > "$OUT/job-$1.json"
     ST=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$OUT/job-$1.json" 2>/dev/null || echo "")
-    [ "$ST" = succeeded ] || [ "$ST" = failed ] && break
+    [ "$ST" = succeeded ] || [ "$ST" = failed ] && { mark "$2"; break; }
   done
   unset TOKEN
   python3 - "$OUT/job-$1.json" "$1" "$i" >> "$OUT/steps.txt" <<'PY'
@@ -331,8 +330,7 @@ step "both daemons air-gapped: the Return Path handshake verified from the cache
 mark daemons_start
 start_daemons airgap
 mark job_submit
-gate_job airgap
-mark job_done
+gate_job airgap job_done
 curl -s http://127.0.0.1:9081/metrics | grep -E "^(sagvd|rp|vg_tee)_" > "$OUT/sagvd-metrics-airgap.txt"
 stop_daemons
 
@@ -351,8 +349,7 @@ cp -r cache-backup/cache-sagvd/. cache-sagvd/ && cp -r cache-backup/cache-worker
 ./acpctl tee cache-status --config sagvd.json > "$OUT/cache-status-restored.txt" 2>&1; echo "cache-status after the restore exit=$?" >> "$OUT/steps.txt"
 mark restored_start
 start_daemons restored
-gate_job restored
-mark restored_job_done
+gate_job restored restored_job_done
 curl -s http://127.0.0.1:9081/metrics | grep -E "^(sagvd|rp|vg_tee)_" > "$OUT/sagvd-metrics-restored.txt"
 stop_daemons
 

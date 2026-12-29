@@ -224,9 +224,8 @@ round() {
       ST=$(curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9080/v1/jobs/$ID" | python3 -c 'import json,sys; print(json.load(sys.stdin)["status"])' 2>/dev/null)
       { [ "$ST" = succeeded ] || [ "$ST" = failed ]; } && DONE=$((DONE + 1))
     done
-    [ "$DONE" -ge "$JOBS" ] && break
+    [ "$DONE" -ge "$JOBS" ] && { mark "round${LIM}_done"; break; }
   done
-  mark "round${LIM}_done"
   local T1; T1=$(date +%s.%N)
   local WALL; WALL=$(python3 -c 'import sys; print("%.1f" % (float(sys.argv[1]) - float(sys.argv[2])))' "$T1" "$T0")
   local EXACT=0
