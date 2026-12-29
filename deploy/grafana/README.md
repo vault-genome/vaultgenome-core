@@ -55,7 +55,7 @@ providers:
 ### sagvd-overview.json
 
 - **Daemon up** — `up{job="sagvd"}`, single-stat
-- **Time since last success** — `time() - sagvd_last_success_unix`
+- **Time since last success** — `time() - (sagvd_last_success_unix > 0)`, empty until the first job succeeds
 - **Queue depth** — `sagvd_queue_depth`, single-stat
 - **Uptime** — `time() - sagvd_start_unix`
 - **Sessions opened (rate)** — `rate(sagvd_sessions_opened_total[5m])`
@@ -78,7 +78,7 @@ expressions for the most common operator-side targets:
 | SLO                                                         | Prometheus alert                                                                   |
 |-------------------------------------------------------------|------------------------------------------------------------------------------------|
 | Daemon must be running                                      | `up{job="sagvd"} == 0` for 1m                                                      |
-| Last successful job ≤ 10 min ago                            | `time() - sagvd_last_success_unix > 600`                                           |
+| While jobs wait, one succeeds every 10 min                  | `sagvd_queue_depth > 0 and time() - sagvd_last_success_unix > 600` for 10m         |
 | Queue depth ≤ 500                                           | `sagvd_queue_depth > 500` for 5m                                                   |
 | Attestation error rate ≤ 1% over 10m window                 | `sum by (provider) (rate(vg_tee_attestation_total{result="error"}[10m])) / sum by (provider) (rate(vg_tee_attestation_total[10m])) > 0.01` |
 | Attestation P99 ≤ 250 ms (real hardware)                    | `histogram_quantile(0.99, sum by (provider, le) (rate(vg_tee_attestation_duration_seconds_bucket[5m]))) > 0.25` |

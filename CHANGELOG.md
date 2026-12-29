@@ -56,6 +56,9 @@ given release can still open.
   could not open them.
 - After a refused host the deployment on AWS says what works: remove it and
   deploy again. A stop and a start leaves it half made.
+- The dashboard's "Time since last success" is empty until a job has succeeded,
+  and the alert beside it is about jobs that wait: it no longer rings on a day
+  without jobs.
 
 ## [0.16.0] — 2026-12-29
 
