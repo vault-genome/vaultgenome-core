@@ -157,6 +157,55 @@ func TestPlaintextEscrowKeyOnlyUnderSimulation(t *testing.T) {
 	require.ErrorContains(t, err, "larger than")
 }
 
+// A new host has the old one's configuration, which names the sealed escrow
+// key. The file is not there yet, or it is the old host's and does not open
+// here: the key files are sealed all the same, and the key that comes back
+// through stdin takes the file's place.
+func TestTheEscrowKeyComesBackUnderTheConfigurationThatNamesIt(t *testing.T) {
+	old := newMaterialFixture(t)
+	sealedThere := filepath.Join(old.dir, "escrow.sealed")
+	provision(t, old, "-out", sealedThere, "-pub", filepath.Join(old.dir, "escrow.pem"))
+	old.cfg.CrossCloud.KeyEscrowPath = sealedThere
+	mat, err := LoadMaterials(old.cfg, shared_time.NewSystemClock())
+	require.NoError(t, err)
+	key := escrow.PrivatePEM(mat.Escrow)
+	_ = mat.Close()
+
+	for name, brought := range map[string]bool{"not there yet": false, "the old host's": true} {
+		t.Run(name, func(t *testing.T) {
+			f := newMaterialFixture(t)
+			f.cfg.TEE.WorkloadDescriptor = "release-host-2"
+			sealed := filepath.Join(f.dir, "escrow.sealed")
+			f.cfg.CrossCloud.KeyEscrowPath = sealed
+			if brought {
+				raw, err := os.ReadFile(sealedThere)
+				require.NoError(t, err)
+				require.NoError(t, os.WriteFile(sealed, raw, 0o600))
+			}
+			raw, err := json.Marshal(f.cfg)
+			require.NoError(t, err)
+			cfgPath := filepath.Join(f.dir, "sagvd.json")
+			f.rewrite(t, cfgPath, raw)
+			_, err = LoadMaterials(f.cfg, shared_time.NewSystemClock())
+			require.ErrorContains(t, err, "key_escrow_path", "the daemon does not start without the key")
+
+			var out, errOut bytes.Buffer
+			require.NoError(t, runSealKeysCmd([]string{"-config", cfgPath}, &out, &errOut))
+			to := sealed
+			if brought { // no file is written over
+				to = filepath.Join(f.dir, "escrow-2.sealed")
+			}
+			require.NoError(t, runEscrowProvisionCmd([]string{"-config", cfgPath, "-out", to, "-pub", filepath.Join(f.dir, "escrow.pem"), "-stdin"},
+				bytes.NewReader(key), &out, &errOut))
+			f.cfg.CrossCloud.KeyEscrowPath = to
+			mat, err := LoadMaterials(f.cfg, shared_time.NewSystemClock())
+			require.NoError(t, err)
+			require.Equal(t, key, escrow.PrivatePEM(mat.Escrow))
+			_ = mat.Close()
+		})
+	}
+}
+
 // The recovery ceremony: the key is wrapped to the operator's recovery
 // key at provisioning; opened off the host, it is re-sealed on a new host
 // through stdin, as the same escrow key.

@@ -97,7 +97,7 @@ func runSealKeysCmd(args []string, stdout, stderr io.Writer) error {
 	if err := cfg.Validate(); err != nil {
 		return fmt.Errorf("seal-keys: config validation: %w", err)
 	}
-	mat, err := LoadMaterials(cfg, shared_time.NewSystemClock())
+	mat, err := LoadMaterials(cfg.withoutEscrowKey(), shared_time.NewSystemClock())
 	if err != nil {
 		return err
 	}

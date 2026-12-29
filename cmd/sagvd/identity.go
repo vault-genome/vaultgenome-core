@@ -99,9 +99,7 @@ func runIdentityCmd(args []string, w io.Writer) error {
 	}
 	// Identity prints public halves only: the materials are loaded
 	// without the escrow key, so no TEE unseal happens here.
-	public := cfg
-	public.Genome.KeyEscrowPath, public.CrossCloud.KeyEscrowPath = "", ""
-	mat, err := LoadMaterials(public, shared_time.NewSystemClock())
+	mat, err := LoadMaterials(cfg.withoutEscrowKey(), shared_time.NewSystemClock())
 	if err != nil {
 		return err
 	}

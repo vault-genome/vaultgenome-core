@@ -254,6 +254,14 @@ func (c Config) EscrowKeyPath() string {
 	return c.CrossCloud.KeyEscrowPath
 }
 
+// withoutEscrowKey is c for a command that prints public halves, or makes
+// or seals keys: it has to run on a host where the escrow key is not there
+// yet, or opens no more, under the configuration the daemon will have.
+func (c Config) withoutEscrowKey() Config {
+	c.Genome.KeyEscrowPath, c.CrossCloud.KeyEscrowPath = "", ""
+	return c
+}
+
 // VaultConfig aggregates how sagvd accepts Return Path connections.
 type VaultConfig struct {
 	// ListenAddress is the host:port the vault binds for Return Path
