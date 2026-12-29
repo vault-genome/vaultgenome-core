@@ -1,166 +1,71 @@
-# Reference design 04 — Frontier AI lab, model continuity at training scale
+# Reference design 04: an AI lab whose fine-tune goes on after a server is lost
 
-> Of 6 May 2026. Single lines were put right since; the design was not revised. It stands on a training plane the product does not have, and no run of it was
-> made: an architecture to discuss, not a deployment to order. What runs, and what
-> was measured, is in [design 01](01-tier1-bank-model-continuity.md) and in
-> [`VERIFIABLE-CLAIMS.md`](../../VERIFIABLE-CLAIMS.md).
+An AI lab fine-tunes a model for days on servers in several clouds. A lost
+server must not end the run, and a stolen one must not give the model away. This
+design keeps the model at work in a fleet. Its state is sealed as it trains, the
+other servers keep copies they cannot open, and after a loss the next server goes
+on from the last sealed state with nobody acting. The lab is an example, not a
+customer.
 
-| Profile        | Frontier AI research lab; ~600 researchers; ~$200M annual compute spend |
-|----------------|--------------------------------------------------------------------------|
-| Workload       | Long-running pretraining runs (28-day jobs over 8K H100 GPUs); ongoing finetune campaigns |
-| Constraints    | Internal IP protection; multi-region distributed training; insider-risk mitigation |
-| Primary TEE    | GCP SEV-SNP for the orchestration plane; H100 CC for inference (Phase 3 adapter) |
-| AGPL fit       | 🟡 — internal tools only; AGPL acceptable for non-customer-facing infrastructure |
-| Commercial license | ✅ — co-development deal: Vault Genome supplies orchestration; lab supplies the H100 CC adapter |
+| | |
+| --- | --- |
+| The model | A LoRA fine-tune that each server can run alone. The lab's own command trains it, and another may answer from it |
+| Servers | Three or more in at least two places, each on an AMD SEV-SNP chip: `gcp-sev-snp`, `gcp-sev-snp-vtpm`, `aws-sev-snp` or `azure-sev-snp`, in any mix |
+| Custodians | Three machines beside the servers, each in a cloud of its own, and a reserve. Any two give a key back, and one alone learns nothing |
+| People | The operator, whose key signs the policy and the stop. Everybody else sees the same screen without the button |
 
-## Problem statement
+## How the run goes on
 
-The lab spends $200M/year on compute. A pretraining run is a
-28-day, 8000-GPU campaign that produces a checkpoint worth
-hundreds of millions of dollars in research and engineering time.
-Three pain points:
+1. The primary trains. Its sentinel seals each state the training saves: the
+   adapter, the optimizer, the place in the data and the random generators
+   ([ADR 0040](../adr/0040-a-genome-carries-the-state-training-stood-in.md)). The
+   key of each sealed state is dealt to the custodians in shares, and the other
+   servers copy the file.
+2. The primary is lost, and the custodians count its silence. Or its sentinel
+   reports an intrusion, and they do not wait.
+3. They ask the servers what each holds and choose by the rule the operator
+   signed: how fresh the copy is, how fast the server answers, what it has to
+   spare. A server in the place of the lost one is not chosen
+   ([ADR 0044](../adr/0044-a-fleet-and-a-rule-the-ring.md)).
+4. Each custodian verifies that server's chip and gives it its share. The server
+   restores the state, holds the model to its gate and trains on. It is the
+   primary now, and the next loss goes the same way.
 
-1. **Checkpoint resilience.** A 28-day run that loses progress at
-   day 22 because of a corrupted checkpoint is a $20M loss. The lab
-   needs continuity guarantees that survive single-DC failures,
-   ransomware, and internal-tooling bugs.
-2. **Model lineage at training scale.** A finetune campaign produces
-   100+ candidate adapters; the team needs deterministic provenance
-   (which base model, what data, which hyperparameters, what
-   safety-eval suite passed) for every released artefact. A
-   distinguished researcher's question "why did we ship adapter
-   variant 47?" should resolve to a single signed manifest in
-   seconds, not in three days of email archaeology.
-3. **Insider-risk mitigation.** A senior researcher leaving for a
-   competitor is a recurring threat; the lab cannot prevent the
-   departure but needs to guarantee that no single individual could
-   exfiltrate a checkpoint without leaving an unalterable audit trail.
+One press at the [console](../operator/10_console.md) stops everything: the state
+is sealed, no key goes out and nothing moves until the stop is lifted
+([ADR 0045](../adr/0045-the-stop-halts-the-ring.md)).
 
-## Architecture
+## What the lab asks
 
-### Topology
+| Question | Answer | Claim |
+| --- | --- | --- |
+| What does a loss cost? | The work since the last sealed state, 123 s at most in three losses, and 45.9 s and 50.3 s until the next server has the model at work | [C64](../../VERIFIABLE-CLAIMS.md#c64) |
+| Is it still the model we were training? | On processors with the same arithmetic it is, byte for byte, the recipe run without a break. Elsewhere the worker's [`replay`](../../workers/genome/README.md) says how far it is from that | [C61](../../VERIFIABLE-CLAIMS.md#c61) |
+| Can somebody who leaves take the model along? | A copied file opens only with the shares of two custodians, and they release them only to a server the policy names. Each release is on a custodian's signed log. Root on the server where the model is at work is outside this; the tripwires are for that | [C63](../../VERIFIABLE-CLAIMS.md#c63) |
+| Where does this model come from? | The genome names its base, data, seed, steps and the machines that took them. Each sealed state names the one before it, and `acpctl genome chain` checks the line | [C2](../../VERIFIABLE-CLAIMS.md#c2) |
+| What if a custodian is lost as well? | The other two are enough. The reserve takes its place by itself | [C63](../../VERIFIABLE-CLAIMS.md#c63) |
 
-```
-                ┌────────────────────────────────────────────────────────┐
-                │  GCP us-central1 (training primary)                     │
-                │                                                         │
-                │  ┌─────────────────────────────────────────────────┐   │
-                │  │ sagvd-orchestrator (SEV-SNP Confidential VM)      │   │
-                │  │   ├── /dev/sev-guest                              │   │
-                │  │   ├── AMD VCEK chain validation                    │   │
-                │  │   ├── audit → Cloud Storage WORM (7yr)             │   │
-                │  │   └── lineage manifest emitter                     │   │
-                │  └─────────────────────────────────────────────────┘   │
-                │                  │                                      │
-                │                  ▼                                      │
-                │  ┌─────────────────────────────────────────────────┐   │
-                │  │ acp-compute training workers (~8000 H100s)        │   │
-                │  │   ├── checkpoint emission → SEV-SNP sealed store   │   │
-                │  │   └── 4-frame return path per epoch boundary       │   │
-                │  └─────────────────────────────────────────────────┘   │
-                └────────────────────────────────────────────────────────┘
-                                │  cross-region replication every 5 min
-                                ▼
-                ┌────────────────────────────────────────────────────────┐
-                │  GCP europe-west4 (DR + EU researchers)                 │
-                │                                                         │
-                │  ┌─────────────────────────────────────────────────┐   │
-                │  │ Same architecture; sagvd standby                  │   │
-                │  └─────────────────────────────────────────────────┘   │
-                └────────────────────────────────────────────────────────┘
+## Where it ends
 
-                  Inference deployment (Phase 3 — co-developed):
+- It is for a model that one server runs. It does not carry a training that is
+  spread over many machines or GPUs.
+- A server of a fleet is one of the four families above. A confidential GPU can be
+  the standby of a [single failover](../operator/07_failover.md), not a server of
+  a fleet.
+- What was measured is a model of 0.5 billion parameters, trained on the
+  processor. Two losses at once and a network cut during a move are not measured.
+- The fleet moves the model, not the address people reach it at. The other limits
+  are in [KNOWN_ISSUES.md](../../KNOWN_ISSUES.md#fleets).
 
-                ┌────────────────────────────────────────────────────────┐
-                │  Phase 3 — NVIDIA H100 CC adapter                        │
-                │  Same Vault Genome control plane; new TEE backend        │
-                │  in the frozen Producer/Verifier/Sealer surface          │
-                └────────────────────────────────────────────────────────┘
-```
+## Prove it
 
-### Components
+| Kit | What it plays | Time | Claim |
+| --- | --- | --- | --- |
+| [`fleet-ring`](../../scripts/hardware-test/fleet-ring/README.md), mode `ring` | Three losses in a row among five servers in three clouds, and a stop in the middle of the third move | 65 minutes | [C64](../../VERIFIABLE-CLAIMS.md#c64) |
+| [`authority-quorum`](../../scripts/hardware-test/authority-quorum/README.md), mode `replace` | The primary and a custodian lost at once, twice | 51 minutes | [C63](../../VERIFIABLE-CLAIMS.md#c63) |
+| [`training-continuity`](../../scripts/hardware-test/training-continuity/README.md) | The run that goes on, compared byte for byte with one that was not interrupted | half an hour | [C61](../../VERIFIABLE-CLAIMS.md#c61) |
 
-- **TEE backend (orchestration)**: `gcp-sev-snp` for the sagvd /
-  acp-compute training pool. SEV-SNP provides VM-level isolation
-  appropriate for the long-running training workload.
-- **TEE backend (inference, Phase 3)**: `nvidia-h100-cc` — a future
-  Vault Genome adapter co-developed with the lab. The lab brings
-  CUDA + H100 SDK expertise; Vault Genome brings the
-  Producer/Verifier/Sealer abstraction. The adapter passes the
-  conformance suite ([`pkg/teeconformance`](../../pkg/teeconformance))
-  before being merged upstream.
-- **Lineage manifest**: every released adapter, every published
-  checkpoint, every safety-eval pass-or-fail recorded in the audit
-  chain with a signed link to the prior manifest. The lineage is a
-  tamper-evident DAG — a researcher question resolves via a single
-  audit query.
-- **Cross-region replication**: 5-minute replication interval on
-  Cloud Storage; sagvd's session manifest is written transactionally
-  so a region failover never loses an in-flight release decision.
-
-### Per-epoch checkpoint flow
-
-For a 28-day pretraining run:
-
-1. Each H100 worker emits a partial checkpoint at every epoch
-   boundary (~every 6 hours).
-2. Worker seals its partial checkpoint via SEV-SNP-derived key + AAD
-   bound to (run-id, epoch-id, worker-id).
-3. acp-compute aggregator (also in SEV-SNP) merges partials into a
-   global checkpoint; signed by aggregator's TEE-bound key.
-4. sagvd validates the merge: did every expected partial arrive? did
-   any worker emit a malformed partial?
-5. On pass, sagvd writes a release decision with the global
-   checkpoint's content hash; audit chain extends.
-6. Cross-region replication picks up the new manifest within 5 min.
-
-The 28-day run produces ~112 checkpoints; the audit chain has
-~450 entries (validation + release events plus operator audit
-queries). A failed epoch's diagnostic data is preserved in the
-chain, not silently retried.
-
-## Threat model
-
-| Threat | Mitigation |
-|--------|------------|
-| Senior researcher exfiltrates a checkpoint | Sealed checkpoint can only be unsealed by an enclave whose launch MEASUREMENT matches the lab's pinned identity; researcher leaving without that enclave's signing material has only the ciphertext. Audit log records every unseal attempt. |
-| Disgruntled SRE deletes the audit log | bbolt append-only + Cloud Storage WORM (7-year, generation versioning); single-actor delete fails. Replication to a separate GCP project owned by the lab's GRC team adds the second witness. |
-| Compromised CI pipeline ships a backdoored sagvd binary | Reproducible builds (`make verify-reproducible`); SLSA L3 provenance; cosign keyless signing. Lab's release-acceptance test rebuilds the binary from source and confirms byte equivalence. See [`docs/security/supply_chain.md`](../security/supply_chain.md). |
-| Side-channel against SEV-SNP | Each of AMD's SEV-SNP bulletins held against the chip's report by default ([ADR 0033](../adr/0033-the-attack-record-in-the-policy.md)); a later bulletin held by a floor of the lab's own (`sev_snp.tcb_floor_by_variant`) until a release knows it; SMT disabled in BIOS for highest-risk runs. |
-| AMD KDS unreachable mid-training | VCEK cache; lab pre-populates the cache during quiet hours; cached entries valid for the configured TCB lifetime. See DR runbook scenario 3. |
-
-## Operational concerns
-
-- **24×7 SRE rotation**: lab's existing 30-person SRE team. Vault
-  Genome adds ~6 page surfaces (sagvd-down, audit-chain-broken,
-  amd-kds-unreachable, sev-tcb-stale, region-failover-lag,
-  lineage-manifest-validation-fail).
-- **DR**: scenarios 4, 5, 7 from the
-  [DR runbook](../operator/runbooks/disaster_recovery.md) are
-  exercised quarterly. Scenario 3 (TEE root rotation) added to the
-  exercise set after the 2026 AMD KDS rotation event.
-- **Compliance**: SOC 2 Type II + ISO 27001 + ad-hoc internal
-  policy. See `docs/compliance/controls.md` for the controls.
-- **Lineage queries**: `acpctl lineage --audit <log> --session-id <id>`
-  is a first-class operator command; the lab's research team integrates
-  it into the model card publication pipeline.
-
-## Pricing posture
-
-Co-development engagement, structured as:
-
-- $400k/yr commercial license (covers AGPL §13 waiver for the lab's
-  closed-source orchestration tooling).
-- Joint development of the H100 CC adapter:
-  - Lab assigns 2 engineers for 6 months.
-  - Vault Genome assigns 1 engineer for 6 months + technical
-    leadership.
-  - Resulting adapter is contributed upstream under AGPL.
-  - Lab receives a 12-month exclusivity window before the adapter
-    appears in public releases.
-
-The exclusivity window is a customer-friendly artefact — it does
-not break the open-source story (all code is AGPL the day it lands
-in the Vault Genome public repo) but gives the lab a competitive
-window for the engineering investment. Past the window, every other
-buyer can use the same adapter with no royalty.
+The first also runs without a cloud: its
+[`dry-run.sh`](../../scripts/hardware-test/fleet-ring/dry-run.sh) plays the same
+rules on one computer, on a simulated chip, in half an hour. To build the fleet,
+follow [the operator's guide](../operator/11_fleet.md).

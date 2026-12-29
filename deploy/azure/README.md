@@ -3,140 +3,112 @@
 [![Deploy to Azure](https://aka.ms/deploytoazurebutton)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fraw.githubusercontent.com%2Fvault-genome%2Fvaultgenome-core%2Fmain%2Fdeploy%2Fazure%2Fazuredeploy.json)
 
 A Vault Genome deployment on one Azure Confidential VM (AMD SEV-SNP,
-`Standard_DC4as_v5`) from the signed release, proven the way the project's
-reference deployment is proven, and left running. The button opens the
-portal on [`azuredeploy.json`](azuredeploy.json): a resource group, your
-ssh public key, the release tag — and the VM stands itself up. From a
-laptop with `az` signed in, the same template with the record brought
-back to you:
+`Standard_DC4as_v5`), from the signed release: installed, proven and left running.
+The button opens the portal on [`azuredeploy.json`](azuredeploy.json). With `az`
+signed in on your computer, the same template goes up by command, and the record of
+the deployment comes back to you:
 
 ```bash
-deploy/azure/deploy.sh                                    # the latest release; --tag v0.16.0 for one
+deploy/azure/deploy.sh                                    # the release this checkout is at, else the latest; --tag v0.16.0 for one
 deploy/azure/deploy.sh --resource-group rg --location eastus
 deploy/azure/deploy.sh --accept-without ''                # a chip that lacks any of AMD's fixes is refused
 deploy/azure/destroy.sh --resource-group rg               # the VM and its resources, nothing else
 ```
 
-| What | Where |
-| - | - |
-| The release verified on the machine that deploys it: the signed checksums list under the release workflow's identity for the tag (cosign), the five files against the list, their SLSA provenance against the source tag (slsa-verifier), the tag's signature against the keys pinned on `main` | [`deploy.sh`](deploy.sh) §2, [`../lib/verify-release.sh`](../lib/verify-release.sh), `records/<stamp>/verify/` |
-| One Confidential VM — secure boot, vTPM, the OS disk encrypted with the VM guest state, Ubuntu 24.04 CVM image — with `guest.sh` as its cloud-init script, port 22 open to the deployer's address, the list's SHA-256 in its tags | [`azuredeploy.json`](azuredeploy.json), made from [`guest.sh`](guest.sh) by [`make-template.sh`](make-template.sh) |
-| **The guest verifies the release itself** — the button may have been pressed in the portal with no machine of yours in the loop: the signed list under the release identity (cosign at a pinned hash), the same list the deployer verified when `deploy.sh` ran, the five files against it | [`guest.sh`](guest.sh) step 1, `guest/guest-cosign.txt`, `guest/checksums-check.txt` |
-| The chip's product (Milan or Genoa) read from the SEV-SNP report in the vTPM's HCL report; `tpm2-tools`; the worker runtime from the hash-pinned locks; **one reboot**, so the key files are sealed on a settled boot; `acpctl provision --provider auto` (azure-sev-snp from the HCL report; the AMD chain from KDS; both launch measurements and both boots pinned; every key file sealed to the vTPM); a first genome; both daemons as services; a gate job; the audit log verified | [`guest.sh`](guest.sh), `records/<stamp>/guest/` |
-| The record over ssh (or from the serial console), the summary that begins with `PROVEN`; the same block printed by the guest on the serial console, for the portal's boot diagnostics | [`deploy.sh`](deploy.sh) §5–6 |
+It takes about six minutes from the command to the summary, one of them a reboot,
+and costs about USD 0.21 an hour while the VM runs in West Europe, 0.17 in East US.
 
-About USD 0.21 an hour while the VM runs in West Europe (0.17 in East
-US — Azure's DC4as v5 price); about six minutes from the command to the
-summary, one of them the reboot.
+You need `az` signed in, `curl`, `git`, `python3`, `ssh` and `scp`. `cosign` and
+`slsa-verifier` are taken from PATH, or on Linux x86-64 fetched at pinned hashes. The
+subscription needs quota for the `standardDCASv5Family` in the region; the default
+of 16 vCPUs is enough.
+
+The firewall opens ssh to your computer's address alone. To learn that address
+`deploy.sh` asks a public service, `api.ipify.org`. When it cannot be read, the script
+stops and asks for `--ssh-from` with an address such as `a.b.c.d/32`. It never opens
+port 22 to everybody by itself.
+
+## What it does
+
+| Step | Where |
+| - | - |
+| Your computer verifies the release: the signed list of checksums under the release workflow's identity for the tag (cosign), the five files against the list, their SLSA provenance against the source tag (slsa-verifier), the tag's signature against the keys pinned on `main` | [`deploy.sh`](deploy.sh) §2, [`../lib/verify-release.sh`](../lib/verify-release.sh), `records/<stamp>/verify/` |
+| One Confidential VM goes up, with secure boot, a vTPM, the OS disk encrypted with the VM guest state, the Ubuntu 24.04 CVM image and `guest.sh` as its cloud-init script. Its tags carry the list's SHA-256 | [`azuredeploy.json`](azuredeploy.json), made from [`guest.sh`](guest.sh) by [`make-template.sh`](make-template.sh) |
+| The guest installs `tpm2-tools`, widens the vTPM's guard against guessing, so that power cuts in a row do not lock the OS disk, and reads the chip's product, Milan or Genoa, from the report in the vTPM's HCL report | [`guest.sh`](guest.sh) |
+| The guest verifies the release itself, for the button may be pressed with no computer of yours in the loop: the signed list (cosign at a pinned hash), that it is the one `deploy.sh` verified, and the five files against it | `guest.sh`, `guest/guest-cosign.txt`, `guest/checksums-check.txt` |
+| The guest installs the worker's runtime from the hash-pinned locks, holds the kernel and the boot loader as they are, and reboots once, so that the key files are sealed on a settled boot | `guest.sh`, `guest/held.txt` |
+| `acpctl provision --provider auto` finds the family `azure-sev-snp`, fetches the AMD chain from KDS, pins both launch measurements and both boots, and seals every key file to the vTPM | `guest.sh` |
+| A first genome is made and sealed, both daemons start as services, a gate job comes back EXACT, and the audit log verifies | `guest.sh`, `records/<stamp>/guest/` |
+| The record comes back over ssh, or from the serial console, and the summary begins with `PROVEN`. The guest prints the same block on its serial console, for the portal's boot diagnostics | [`deploy.sh`](deploy.sh) §5–6 |
 
 ## From the portal
 
-The button asks for a resource group, a region with the DCasv5 series
-(West Europe, East US), your ssh public key and the release tag; `*` for
-`sshSourcePrefix` lets anyone with the key reach port 22 — your own
-address as `a.b.c.d/32` is tighter. When the deployment is done the VM is
-still at work for about five minutes; its proof appears in the VM's
-**Boot diagnostics → Serial log** between `===VG-PROVEN===` and
-`===VG-PROVEN-END===`, and the record is on the VM under
-`/var/lib/vaultgenome/record/<stamp>/`. With `az` signed in,
-`deploy.sh --attach --resource-group <rg>` waits for it and brings the
-record here.
+The button asks for a resource group, a region with the DCasv5 series (West Europe,
+East US), your ssh public key and the release tag. `*` for `sshSourcePrefix` lets
+anyone with the key reach port 22; your own address as `a.b.c.d/32` is tighter.
 
-## What it is, and what it is not
+When the portal says that the deployment is done, the VM still works for about five
+minutes. Its proof appears in the VM's **Boot diagnostics → Serial log**, between
+`===VG-PROVEN===` and `===VG-PROVEN-END===`. The record is on the VM under
+`/var/lib/vaultgenome/record/<stamp>/`. With `az` signed in, `deploy.sh --attach
+--resource-group <rg>` waits for it and brings it to you.
 
-- **The reference deployment, kept running.** What
-  [`scripts/hardware-test/azure-sev-snp/returnpath-e2e`](../../scripts/hardware-test/azure-sev-snp/returnpath-e2e)
-  proves on one Azure CVM and
-  [`provision-two-hosts`](../../scripts/hardware-test/provision-two-hosts)
-  stood up with `acpctl provision` across two clouds (C36, C39, C54) —
-  then not stopped: `sagvd.service` and `acp-compute.service`, their
-  state under `/var/lib/vaultgenome`, the deployment under
-  `/etc/vaultgenome` (root, 0700), the binaries under
-  `/opt/vaultgenome/bin` with `vg`, the operator's hand on the host:
-  `vg health | status | logs | submit | job` live, and `vg verify | audit
-  | events` for the audit log, which pause both services for about
-  fifteen seconds and start again what ran (ADR 0027).
-- **The paravisor's measurement, the vTPM's boot.** On Azure the chip's launch
-  measurement covers the paravisor and the firmware Azure measures, the same
-  for every VM of the generation; the OS is in the vTPM's PCRs, which the
-  quote records and the peer pins (ADR 0037, C54). The key files are sealed to
-  the vTPM under this boot's PCRs: a reboot of the same image opens them, a
-  new kernel does not; the
-  [runbook](../../docs/operator/runbooks/real-tee-azure-sev-snp.md) says what
-  a new image means for the pin. The button keeps no other copy of them: after
-  a new kernel, or with the VM gone, `destroy.sh` and `deploy.sh` give a new
-  deployment, with fresh keys and a new audit chain. One rule the guest
-  follows and the runbook states: systemd extends PCR 11 with the boot's
-  phases, so the sealing runs after `systemd-pcrphase.service` and the
-  daemons' units start after it too — a file sealed in one phase opens only in
-  that phase.
-- **One host.** Both daemons on one VM; the two-host form is three
-  commands of `acpctl provision` (ADR 0028, C39).
-- **The network.** Every Vault Genome listener binds loopback; the
-  operator reaches them over ssh. The VM has a public address for its own
-  fetches (GitHub, PyPI, AMD KDS) and for ssh.
-- **Nothing is sent anywhere.** The record is fetched over ssh by the
-  machine that ran `deploy.sh`, or read from the VM's serial console;
-  keys, seeds and the API token never leave the VM and are never printed.
+## What you have
+
+| | |
+| - | - |
+| The services | `sagvd.service` and `acp-compute.service`. Their state is under `/var/lib/vaultgenome`, the deployment under `/etc/vaultgenome` (root, 0700), the programs under `/opt/vaultgenome/bin` |
+| Your hand on the host | `vg health`, `status`, `logs`, `submit` and `job`, while the services run. `vg verify`, `audit` and `events` read the audit log: they pause both services for about fifteen seconds and start again what ran ([ADR 0027](../../docs/adr/0027-the-audit-log-in-closed-segments.md)) |
+| The identity | The chip's launch measurement covers the paravisor and the firmware Azure measures, and is the same for every VM of the generation. The operating system is in the vTPM's PCRs. The quote records them and the peer pins them ([ADR 0037](../../docs/adr/0037-the-boot-chain-on-sev-snp-without-a-paravisor.md), [C54](../../VERIFIABLE-CLAIMS.md#c54)) |
+| The key files | Sealed to the vTPM under this boot's PCRs. A reboot of the same image opens them; a new kernel does not, so the VM's own upgrades pass the kernel and the boot loader over and go on with the rest. The [runbook](../../docs/operator/runbooks/real-tee-azure-sev-snp.md) says what a new image means for the pin. The button keeps no other copy of the keys: for a newer kernel, or with the VM gone, `destroy.sh` and `deploy.sh` give a new deployment with fresh keys and a new audit chain |
+| The order at boot | systemd extends PCR 11 with the phases of a boot, and a file opens only in the phase it was sealed in. So the guest seals after `systemd-pcrphase.service`, and the daemons start after it too |
+| One host | Both daemons are on one VM. For two hosts there are three commands of `acpctl provision` ([ADR 0028](../../docs/adr/0028-provisioning-across-two-hosts.md), [C39](../../VERIFIABLE-CLAIMS.md#c39)) |
+| The network | Every listener of Vault Genome binds loopback; you reach them over ssh. The VM has a public address for what it fetches (GitHub, Sigstore, PyPI, PyTorch's index, AMD's KDS, Ubuntu's archive) and for ssh |
+| What leaves the VM | The record, to the computer that ran `deploy.sh` or onto the serial console, and nothing else. Keys, seeds and the API token stay on the VM and are never printed |
 
 ## The record
 
-`records/<stamp>/` beside this script: `deployment.txt`,
-`deployment-outputs.json`, `verify/`, `serial-console.txt`, and `guest/`
-— the guest's own record under its `sha256sums.txt`: `guest-cosign.txt`
-and `checksums-<tag>.txt` (the list as the guest verified it),
-`vtpm.txt`, `provision.json` (both measurements and both boots),
-identities, configurations (paths, no secret), `sealed-files.txt`,
-`chip.txt`, `job.json`, `audit-verify.json`, `audit-events.jsonl`,
-`audit-public-key.pem`, the units, the daemons' logs and metrics,
-`steps.txt`, `timeline.txt`, the pip logs.
+`records/<stamp>/` beside the script holds `deployment.txt`,
+`deployment-outputs.json`, `verify/`, `serial-console.txt` and `guest/`, the guest's
+own record under its `sha256sums.txt`:
 
-Needs: `az` signed in, `curl`, `git`, `python3`, `ssh` and `scp`;
-`cosign` and `slsa-verifier` on PATH, or on Linux x86-64 they are
-fetched at pinned hashes. The subscription needs quota for the
-`standardDCASv5Family` in the region (the default 16 vCPUs is enough).
+- `guest-cosign.txt` and `checksums-<tag>.txt`, the list as the guest verified it
+- `vtpm.txt`, and `provision.json` with both measurements and both boots
+- the identities, the configurations (paths, no secret) and `sealed-files.txt`
+- `chip.txt`, `job.json`, `audit-verify.json`, `audit-events.jsonl` and
+  `audit-public-key.pem`
+- the units, the daemons' logs and metrics, `steps.txt`, `timeline.txt` and the logs
+  of pip
 
 ## The chip Azure gives
 
-The verifier holds the chip to every SEV-SNP bulletin of AMD's that
-prints a value a report shows
-([the table](../../docs/compliance/sev-snp-tcb-floors.md), ADR 0033).
-Four of them, all of 2026-11-10, no host of Azure's on our record showed
-by 2026-12-25: AMD-SB-3037, AMD-SB-3038, AMD-SB-3059 and AMD-SB-3061. The
-template's parameter `acceptWithout` names these four, so the deployment
-accepts the chip without them and says so: in both configurations
-(`tee.peer.sev_snp.accept_without`), in the vault's audit log for every
-session it admits, and on the line either daemon logs when a session
-opens. Leave the parameter empty (`deploy.sh --accept-without ''`)
-and such a host is refused. The names stand in
-[`accept-without.txt`](accept-without.txt), which the template is made
-from and the project's own runs on Azure read: a name goes from there
-when Azure's hosts show its fix, and the verifier then holds every chip
-to it.
+The verifier holds the chip to every SEV-SNP bulletin of AMD's that prints a value a
+report shows ([the table](../../docs/compliance/sev-snp-tcb-floors.md)). No host of
+Azure's on record shows the fixes of four of them: AMD-SB-3037, AMD-SB-3038,
+AMD-SB-3059 and AMD-SB-3061. The template's parameter `acceptWithout` names these
+four, so the deployment takes the chip without them and says so: in both
+configurations (`tee.peer.sev_snp.accept_without`), in the audit log for every
+session it admits, and on the line each daemon logs when a session opens. With the
+parameter empty (`deploy.sh --accept-without ''`) such a host is refused. The names
+stand in [`accept-without.txt`](accept-without.txt), which the template is made from
+and the project's own runs on Azure read. A name goes from there when Azure's hosts
+show its fix, and the verifier then holds every chip to it.
 
-A host that lacks any other fix is refused at the handshake, and the
-guest's record names the bulletins it lacks — `REFUSED by the verifier,
-not by this deployment: … TCB floor: reported TCB snp 0x17 below 0x1b …`.
-One with firmware older still gives a report that does not say which chip it is
-of, and is refused before that: `REFUSED for the host Azure chose …`.
-The host is Azure's choice, not the template's: of the 63 machines of the
-DCasv5 family the project's runs got in West Europe on 2026-12-25, 18 stood
-on a host with SNP firmware 0x1C and 45 on one with 0x17. Run `destroy.sh`
-and deploy again until Azure gives one the verifier takes. The kit
-(`scripts/hardware-test/azure-deploy`) does the same once, in
-a second resource group, and keeps the refusal on its record
-(`refused-host.out`).
+A host that lacks any other fix is refused at the handshake, and the guest's record
+names what it lacks: `REFUSED by the verifier, not by this deployment: … TCB floor:
+reported TCB snp 0x17 below 0x1b …`. A host with even older firmware gives a report
+that does not say which chip it is of, and is refused earlier: `REFUSED for the host
+Azure chose …`.
 
-## On the record
+The host is Azure's choice, not the template's. Of 63 machines of the DCasv5 family
+that the project's runs got in West Europe, 18 stood on a host with SNP firmware 0x1C
+and 45 on one with 0x17. Run `destroy.sh` and deploy again until Azure gives a host
+that the verifier takes.
 
-Claim [C57](../../VERIFIABLE-CLAIMS.md#c57): on `v0.13.0`, 2026-10-28,
-`scripts/hardware-test/azure-deploy/run.sh v0.13.0 westeurope` — the
-release verified, the first host refused by the verifier (chip firmware
-under AMD's floor) and named, the deployment on the next host `PROVEN`
-293 s after the command (2.3 s to provision on the settled boot), both
-sides quoting and sealing under the vTPM's PCRs without IMA's PCR 10; after
-`az vm restart` both services back on their own, the sealed key files
-opened again, a second job EXACT 6/6, one audit chain of 32 events. The
-rehearsal `v0.13.0-rc1` did the same the same day. Records under
-[`runs/azure-deploy`](https://github.com/vault-genome/evidence/tree/main/runs/azure-deploy).
+## Measured
 
+The deployment on Azure, its restart and its second job are claim
+[C57](../../VERIFIABLE-CLAIMS.md#c57). The kit
+[`azure-deploy`](../../scripts/hardware-test/azure-deploy/README.md) repeats it in a
+resource group of its own; where the first host is refused it deploys once more and
+keeps the refusal on the record (`refused-host.out`).

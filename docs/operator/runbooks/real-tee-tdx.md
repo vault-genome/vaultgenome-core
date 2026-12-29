@@ -1,20 +1,17 @@
-# Runbook: real Intel TDX attestation (production TEE mode)
+# Real Intel TDX attestation (`gcp-tdx`)
 
-`sagvd`, `acp-compute` and `acp-bootstrap` attest with the Trust Domain they
-run in when `tee.provider` is `"gcp-tdx"` (ADR 0018): a TDX quote requested
-through the kernel's configfs-tsm interface (provider `tdx_guest`), signed by
-the host's Quoting Enclave under a key the platform's PCK certificate
-certifies, chained to the Intel SGX Root CA. The verifier for a `gcp-tdx`
-peer or destination runs anywhere — it needs no hardware, only Intel's two
-public documents (TCB info, QE identity), fetched from Intel PCS and kept in
-a cache directory. This is the CPU side of Google's `a3` machines with a
-confidential H100 and of its `c3` Confidential VMs with TDX; under `gcp-tdx`
-nothing attests the GPU. (Azure's `NCC` H100 is AMD SEV-SNP, and `azure-cgpu`
-attests its CPU and its GPU: [real-tee-azure-cgpu.md](real-tee-azure-cgpu.md).)
+With `tee.provider` `"gcp-tdx"`, `sagvd`, `acp-compute` and `acp-bootstrap`
+attest with the Trust Domain they run in
+([ADR 0018](../../adr/0018-intel-tdx-on-the-return-path.md)). The kernel's
+configfs-tsm gives a TDX quote that the host's Quoting Enclave signed, under a
+certificate chain that ends in the Intel SGX Root CA. The verifier runs
+anywhere. It needs two public documents of Intel's, the TCB info and the QE
+identity, from Intel PCS or its cache.
 
-The SEV-SNP counterpart is [real-tee-sev-snp.md](real-tee-sev-snp.md).
-
----
+It serves Google's `c3` Confidential VMs and the CPU side of its `a3` machines,
+whose H100 it does not attest. For a GPU that is attested see
+[real-tee-azure-cgpu.md](real-tee-azure-cgpu.md); for SEV-SNP,
+[real-tee-sev-snp.md](real-tee-sev-snp.md).
 
 ## A. A Trust Domain on GCP
 
@@ -25,7 +22,7 @@ gcloud compute instances create <name> --zone us-central1-a \
   --image-family ubuntu-2404-lts-amd64 --image-project ubuntu-os-cloud
 ```
 
-Inside the guest (`kernel 6.7+`; Ubuntu 24.04's GCP kernel qualifies):
+In the guest (Linux 6.7 or later, as Ubuntu 24.04's kernel for Google Cloud is):
 
 ```bash
 mount -t configfs none /sys/kernel/config 2>/dev/null || true
@@ -34,41 +31,44 @@ ls -la /dev/tdx_guest                 # the TDX guest driver
 dmesg | grep -i tdx                   # "tdx: Guest detected", "Memory Encryption Features active: Intel TDX"
 ```
 
-Nothing else is installed: the producer speaks configfs-tsm itself, the
-quote comes from the host's Quote Generation Service, and the daemons run
-as root (configfs-tsm report entries need it) or with a udev rule that
-opens `/sys/kernel/config/tsm/report` to their user.
+Nothing else is installed. The daemons run as root, which configfs-tsm needs, or
+as a user to whom a udev rule opens `/sys/kernel/config/tsm/report`.
 
 ## B. What a TDX pin is
 
 `sagvd identity`, `acp-compute identity` and `acp-bootstrap identity` print
-`tee_provider: gcp-tdx`, the 48-byte measurement (`tee_measurement_hex`;
-`acp-bootstrap` calls it `measurement_hex`) and a `tdx` block:
+`tee_provider: gcp-tdx`, the 48-byte measurement (`tee_measurement_hex`; for
+`acp-bootstrap`, `measurement_hex`) and a `tdx` block:
 
 ```json
 "tdx": { "mrtd_hex": "c1ee9c16…", "rtmr_hex": ["60d411d6…", "c7183cb4…", "90e31c74…", "0000…"] }
 ```
 
-The measurement is `SHA-384(MRTD ‖ RTMR0 ‖ RTMR1 ‖ RTMR2 ‖ RTMR3)`: MRTD is
-the virtual firmware, RTMR0 its configuration, RTMR1 and RTMR2 the kernel,
-initrd and command line as the boot chain extended them, RTMR3 whatever the
-guest extended at run time (nothing, on a stock image). Recompute it from
-the block to check what you pin:
+The measurement is `SHA-384(MRTD ‖ RTMR0 ‖ RTMR1 ‖ RTMR2 ‖ RTMR3)`:
+
+| Register | What it measures |
+| --- | --- |
+| MRTD | the virtual firmware |
+| RTMR0 | its configuration |
+| RTMR1, RTMR2 | the kernel, the initrd and the command line |
+| RTMR3 | what the guest extends at run time: nothing on a stock image |
+
+Compute it from the block to check what you pin:
 
 ```bash
 python3 -c 'import hashlib,json,sys; j=json.load(sys.stdin); t=j["tdx"]
 print(hashlib.sha384(bytes.fromhex(t["mrtd_hex"]+"".join(t["rtmr_hex"]))).hexdigest()==(j.get("tee_measurement_hex") or j["measurement_hex"]))' < identity.json
 ```
 
-**A new image is a new pin.** A kernel, initrd or command-line change moves
-RTMR1/RTMR2 and with them the measurement; re-issue the peer's pin from
-`identity` after every image change, as for a SEV-SNP launch measurement.
-
 Write the 48 raw bytes to the other side's `tee.peer.measurement_path`:
 
 ```bash
 python3 -c 'import json,sys; sys.stdout.buffer.write(bytes.fromhex(json.load(sys.stdin)["tee_measurement_hex"]))' < identity.json > /etc/acp/pins/peer.measurement
 ```
+
+A new image is a new pin: a change of kernel, initrd or command line moves RTMR1
+or RTMR2, and the measurement with them. Take the peer's pin from `identity`
+again after every such change.
 
 ## C. The Return Path on TDX
 
@@ -82,65 +82,59 @@ python3 -c 'import json,sys; sys.stdout.buffer.write(bytes.fromhex(json.load(sys
             "pcs_cache_dir": "/var/lib/acp/pcs-cache" } }
 ```
 
-`acp-compute` mirrors it (`tee.provider: "gcp-tdx"`, `tee.peer` pinning
-the vault's measurement, its own `pcs_cache_dir`). No seed, no attestation
-key file, no AMD fields: a TDX pin with `amd_cert_chain_path`,
-`vcek_cache_dir`, `amd_kds_url` or `min_reported_tcb`, or a SEV-SNP pin with
-`pcs_url`, `pcs_cache_dir` or `acceptable_tcb_statuses`, is refused at
-start.
+`acp-compute` mirrors it: `tee.provider: "gcp-tdx"`, the vault's measurement in
+`tee.peer`, a `pcs_cache_dir` of its own. There is no seed and no attestation
+key file. The daemon does not start with a setting of the other family:
+`amd_cert_chain_path`, `vcek_cache_dir`, `amd_kds_url` or `min_reported_tcb`
+beside a TDX peer; `pcs_url`, `pcs_cache_dir` or `acceptable_tcb_statuses`
+beside a SEV-SNP one.
 
-What the verifier does with a peer's quote, in order: parses it by its
-layout (version 4, ECDSA-P256 attestation key, TEE type TDX); chains the
-PCK certificate chain the quote carries to the pinned Intel SGX Root CA;
-checks the attestation key's signature over the TD report, the PCK leaf's
-signature over the QE report and the QE report's binding of the attestation
-key; fetches Intel's TCB info for the platform's FMSPC and the QE identity,
-verifies their signatures under the TCB signing chain before reading them;
-rates the platform, the TDX module and the QE; refuses a debuggable TD;
-requires REPORTDATA to bind the handshake's challenge; and compares the
-measurement with the pin. Every refusal names its step in the log and on
-the audit record.
+The verifier goes through a peer's quote in this order, and a refusal names its
+step in the log and on the audit record:
+
+1. The layout: version 4, an ECDSA-P256 attestation key, TEE type TDX.
+2. The PCK certificate chain in the quote, up to the pinned Intel SGX Root CA.
+3. The signatures: the attestation key's over the TD report, the PCK leaf's over
+   the QE report, and the QE report's binding of the attestation key.
+4. Intel's TCB info for the platform's FMSPC and the QE identity, each verified
+   before it is read; then the status of the platform, the TDX module and the
+   QE.
+5. The TD is not debuggable, REPORTDATA binds the handshake's challenge, and the
+   measurement is the pin.
 
 ### Intel PCS and the cache
 
-- `pcs_url` (default `https://api.trustedservices.intel.com`): a PCCS or a
-  mirror goes here. The documents are signed by Intel; the mirror is not
-  trusted, only reached through.
-- `pcs_cache_dir`: the TCB info (`tdx-tcb-<fmspc>.json`) and the QE identity
-  (`tdx-qe-identity.json`), each with its issuer chain beside it. A cached
-  document is verified like a fresh one on every use and re-fetched once
-  past its `nextUpdate` (Intel issues them monthly); a daemon that runs
-  takes a newer one that was carried there. Set it: a burst of handshakes
-  then asks Intel once, and a short PCS outage costs nothing.
-- **Without a route to Intel** — a host that will be air-gapped — fill the
-  cache first: `acpctl tee prefetch --config <daemon config>` verifies this
-  host's own quote as the peer verifier would, with PCS reachable, and the
-  cache then holds the TCB info of this platform and the QE identity;
-  `acpctl tee cache-status --config` says until when
+- `pcs_url` (`https://api.trustedservices.intel.com` by default) may name a PCCS
+  or a mirror. The documents are signed by Intel, so the mirror is not trusted.
+- `pcs_cache_dir` holds the TCB info (`tdx-tcb-<fmspc>.json`) and the QE
+  identity (`tdx-qe-identity.json`), each with its issuer chain beside it. Set
+  it: a burst of handshakes then asks Intel once. A cached document is verified
+  on every use, and fetched again past its `nextUpdate`, about a month; a newer
+  one that is carried there is taken by a running daemon.
+- With no usable document and no route to Intel the peer is refused. Fill the
+  cache at deploy time. `acpctl tee prefetch --config <daemon config>` fetches
+  the QE identity and the TCB info of the platform it runs on; one handshake
+  fetches those of the peer's; or copy all four files from a machine that has
+  them, since a document without its `.issuer-chain.pem` is not used.
+  `acpctl tee cache-status --config` says until when they hold
   ([air_gap.md](air_gap.md)).
-- **Fail closed.** No usable document — none cached, or expired, and Intel
-  unreachable — is a refusal of the peer, not an admission. Fill the cache
-  at deploy time by running `identity` on the peer and one handshake, or
-  copy all four files from a machine that has them: each document with its
-  `.issuer-chain.pem`, without which the verifier does not use it.
 
 ### TCB statuses
 
-`acceptable_tcb_statuses` lists the Intel TCB statuses accepted for the
-platform, the TDX module and the QE. Default: `["UpToDate"]`. An operator
-who runs a platform Intel rates `SWHardeningNeeded`,
-`ConfigurationNeeded` or `ConfigurationAndSWHardeningNeeded` lists those
-knowingly. `OutOfDate`, `OutOfDateConfigurationNeeded` and `Revoked` are
-never accepted; a configuration that lists them is refused at start. The
-refusal log line names the part (`platform TCB`, `TDX module TCB`, `QE TCB`)
-and its status, so the decision to widen the list is made on Intel's word,
-not on a guess.
+`acceptable_tcb_statuses` lists the statuses of Intel's that are accepted for
+the platform, the TDX module and the QE; `["UpToDate"]` by default. A list of
+yours takes the default's place: name `UpToDate` in it, and beside it
+`SWHardeningNeeded`, `ConfigurationNeeded` or
+`ConfigurationAndSWHardeningNeeded` where you accept them. A configuration that lists `OutOfDate`,
+`OutOfDateConfigurationNeeded` or `Revoked` is refused at start. The refusal of
+a peer names the part (`platform TCB`, `TDX module TCB`, `QE TCB`) and its
+status.
 
 ## D. A TDX destination for a key release
 
-`acp-bootstrap` with `"tee": { "provider": "gcp-tdx" }` attests with the
-Trust Domain; on the source, register the family in `sagvd`'s verifier
-registry:
+Run `acp-bootstrap` with `"tee": { "provider": "gcp-tdx" }`. On the source
+register the family in `sagvd`'s verifier registry, and put the same measurement
+on the allow-list under `"gcp-tdx"`:
 
 ```json
 { "verifiers": [ {
@@ -151,55 +145,42 @@ registry:
 } ] }
 ```
 
-and put the same measurement on the allow-list under `"gcp-tdx"`. The
-release path is the one [06_cross_cloud_restore.md](../06_cross_cloud_restore.md)
-describes; it has run on hardware with a Trust Domain as the destination
-(§E, `failover-tdx`; C21), as the Return Path has.
+The release itself is the one of
+[06_cross_cloud_restore.md](../06_cross_cloud_restore.md).
 
-## E. What has run on hardware
+## E. The kits
 
-- [`scripts/hardware-test/gcp-tdx/capture/`](../../../scripts/hardware-test/gcp-tdx/capture/README.md)
-  — a genuine `c3-standard-4` quote with caller nonces and the Intel PCS
-  documents for it; the verifier's tests run against this capture, offline.
-- [`scripts/hardware-test/gcp-tdx/returnpath-e2e/`](../../../scripts/hardware-test/gcp-tdx/returnpath-e2e/README.md)
-  — `sagvd` and `acp-compute` on one Trust Domain, each pinning the other,
-  the real `vg_genome` door, a gate job over the Return Path, a rogue worker
-  refused on the record; the README carries the measured run.
-- [`scripts/hardware-test/failover-tdx/`](../../../scripts/hardware-test/failover-tdx/README.md)
-  — the continuity drill with the standby a Trust Domain: `acp-bootstrap`
-  as `gcp-tdx` takes the key release from a SEV-SNP authority under a
-  policy pinning its measurement, restores the genome and gates it on its
-  CPUs; the README carries the measured run.
+| Kit | What it runs |
+| --- | --- |
+| [`gcp-tdx/capture`](../../../scripts/hardware-test/gcp-tdx/capture/README.md) | takes a quote and Intel's documents for it; the verifier's tests read such a capture, offline |
+| [`gcp-tdx/returnpath-e2e`](../../../scripts/hardware-test/gcp-tdx/returnpath-e2e/README.md) | both daemons on one Trust Domain, a gate job with the real `vg_genome`, a rogue worker refused |
+| [`failover-tdx`](../../../scripts/hardware-test/failover-tdx/README.md) | a failover to a Trust Domain ([C21](../../../VERIFIABLE-CLAIMS.md#c21)) |
+| [`failover-tdx-authority`](../../../scripts/hardware-test/failover-tdx-authority/README.md) | a failover by an authority on a Trust Domain |
 
-## F. The escrow key: sealed to the vTPM
+## F. Key files: sealed to the vTPM
 
-TDX gives a guest no sealing key of its own, and a plaintext escrow key
-is refused on any hardware TEE (ADR 0016). Since ADR 0022 `sagvd` seals
-the escrow key to the guest's vTPM: `tpm2-tools` on the guest (`apt-get
-install tpm2-tools`; `/dev/tpmrm0` on a GCP `c3` Trust Domain), the key
-held by the vTPM under a policy of this boot's PCRs
-(`tee.vtpm_seal_pcrs`, PCRs 0 to 14 by default), the recovery ceremony
-unchanged, and `sagvd seal-keys` / `acp-compute seal-keys` /
-`acp-bootstrap seal-keys` seal the daemons' other secret files — seeds,
-TLS keys, tokens — the same way (ADR 0023). A TDX host is a worker,
-a destination, or the release
-authority — proven as the authority of a failover in
-[`scripts/hardware-test/failover-tdx-authority/`](../../../scripts/hardware-test/failover-tdx-authority/README.md).
-A kernel or firmware update changes the PCRs, and no file sealed before it
-opens after it: the escrow key comes back from its recovery envelope, every
-other file from the operator's copy of it as it was before it was sealed
+TDX gives a guest no sealing key of its own, and a plaintext escrow key is
+refused on any hardware TEE. The key files are sealed to the guest's vTPM
+(`/dev/tpmrm0`) with `tpm2-tools` (`apt-get install tpm2-tools`), under a policy
+of this boot's PCRs (`tee.vtpm_seal_pcrs`, 0 to 14 by default): the escrow key
+by `sagvd escrow-provision`, the seeds, TLS keys and tokens by
+`sagvd seal-keys`, `acp-compute seal-keys` and `acp-bootstrap seal-keys`.
+
+After an update of the kernel or the firmware no file sealed before it opens: hold
+the kernel against the system's own upgrades
+([01](../01_preflight.md#sealing-the-key-files)).
+The escrow key comes back from its recovery envelope, every other file from the
+operator's copy of it as it was before it was sealed
 ([first deployment](../09_first_deployment.md), §3 step 2).
 
-And seal after systemd's PCR phase
-barrier: systemd extends PCR 11 with the boot's phases
-(`systemd-pcrphase-sysinit.service`, then `systemd-pcrphase.service`,
-"ready"), so a file sealed under the default selection opens only in the
-phase it was sealed in — run `seal-keys` after `systemd-pcrphase.service`
-has finished and give the daemons' units `After=network-online.target
-systemd-pcrphase.service` (the Azure runbook has the record of the
-mistake; `deploy/gcp` and `deploy/azure` do it this way).
+Seal after systemd's PCR phase barrier. systemd extends PCR 11 with the boot's
+phases (`systemd-pcrphase-sysinit.service`, then `systemd-pcrphase.service`),
+and a file sealed under the default selection opens only in the phase it was
+sealed in. Run `seal-keys` after `systemd-pcrphase.service` has finished, and
+give the daemons' units `After=network-online.target systemd-pcrphase.service`,
+as `deploy/gcp` and `deploy/azure` do.
 
 ## Cleanup (cost hygiene)
 
-Delete the VM after the run; a stopped Confidential VM still bills its disk.
-The hardware kits delete their VM and bucket on exit, on success or failure.
+Delete the VM after a run: a stopped Confidential VM still pays for its disk.
+The kits delete their VM and bucket on exit.

@@ -1,163 +1,122 @@
-# Operator Runbook 06 — Cross-Cloud Key Release and Genome Restore
+# Cross-cloud key release and restore
 
-**Design:** [ADR 0006](../adr/0006-cross-cloud-kms-mediated-restore.md) (flow, audit kinds),
-[ADR 0009](../adr/0009-x25519-kem-cross-cloud-key-delivery.md) (how keys travel),
-[ADR 0010](../adr/0010-operator-stop-and-recorded-refusals.md) (the operator stop) and
-[ADR 0011](../adr/0011-genome-v3-and-attested-self-restore.md) (sealed genomes, restore, receipts).
-**Proven by:** `test/integration/crosscloud_test.go` and `genome_drill_test.go`, which run every
-step below with the real binaries.
+How to bring a sealed genome up on another machine or in another cloud. The
+source authority (`sagvd`) releases the genome's key to a destination
+(`acp-bootstrap`) once the destination's chip has proved what it is and what it
+runs. The destination restores the genome by itself and signs a receipt, which
+the source verifies and records.
 
----
-
-## What this runbook covers
-
-Bringing a sealed genome up on another machine or cloud: the **source
-authority** (`sagvd`) releases the genome's key to a **destination**
-(`acp-bootstrap`) only after the destination proves — by remote attestation —
-that it is a genuine TEE running a workload the operator allow-listed; the
-destination then restores the genome by itself and signs a receipt; the source
-verifies that receipt and records the restore.
-
-What the shipping binaries do today, stated exactly:
-
-- `acp-bootstrap` attests with **AMD SEV-SNP** (`tee.provider: "gcp-sev-snp"`,
-  reports through the kernel's configfs-tsm on a Confidential VM), with
-  **Intel TDX** (`"gcp-tdx"`, a quote through the same interface, ADR 0018)
-  or with the **simulated** backend, whose Evidence is signed by a key
-  derived from a seed file — that proves the protocol, not hardware
-  isolation. The examples below use the simulator so they run anywhere; the
-  SEV-SNP settings are in
-  [runbooks/real-tee-sev-snp.md](runbooks/real-tee-sev-snp.md) §D, the TDX
-  settings in [runbooks/real-tee-tdx.md](runbooks/real-tee-tdx.md). `sagvd`'s
-  verifier registry accepts `simulated`, `gcp-sev-snp`, `gcp-tdx` and
-  `azure-cgpu` (an Azure confidential GPU VM, ADR 0019, settings in
-  [runbooks/real-tee-azure-cgpu.md](runbooks/real-tee-azure-cgpu.md)) and
-  refuses every other family until its verifier runs end to end. A key
-  release to a TDX or confidential-GPU destination has not been run on
-  hardware yet; the Return Path on both has.
-- Genomes are sealed with `acpctl genome seal` into v3 bundles whose key is
-  in a separate 0600 file. Bundles are opaque without their keys, so they can
-  be replicated to the destination ahead of any release. With a `genome`
-  section, `acp-bootstrap` restores a bundle as soon as its key arrives, and
-  wipes the key from memory once the restore is signed for.
+You need both programs installed with their keys and certificates
+([09](09_first_deployment.md)), a destination on a chip of one of the
+[families](00_overview.md#0-the-programs), whose runbook has its settings, and
+the operator's own machine with `acpctl`. The operator's private keys never go
+to the release host.
 
 ## How a key travels
 
 ```
- source: sagvd crosscloud-restore                    destination: acp-bootstrap
- ────────────────────────────────                    ───────────
- signed handshake, fresh nonce N,  ── TLS 1.3 ──▶    verify authority signature
- the KEM suites it accepts                           pick the first suite it accepts,
-                                                     new key pair (sk, pk) under it
-                                   ◀── Evidence ──   quote over C = H(label ‖ suite ‖ pk ‖ N)
- the suite is on its list?                           (sk stays in memory, 5 min,
- verify Evidence under C                              one token)
- (genuine TEE + measurement +
-  freshness + suite and pk are the TEE's own)
- allow-list policy on measurement
- encapsulate DEKs to pk under the suite
- signed key-release token          ── TLS 1.3 ──▶    take sk (single use), open DEKs
- (each key names its suite)                          under the handshake's suite,
-                                                     register, zeroize sk
+ source: sagvd crosscloud-restore             destination: acp-bootstrap
+ ────────────────────────────────             ──────────────────────────
+ signed request, fresh nonce N,   ─────────▶  verify the authority's signature
+ the KEM suites it accepts                    take the first suite it accepts too
+                                              new key pair (sk, pk) under it
+                                  ◀─────────  evidence over C = H(label ‖ suite ‖ pk ‖ N)
+ verify the evidence under C                  (sk stays in memory: 5 minutes,
+   (genuine TEE, fresh, suite                  one token)
+   and pk are the TEE's own)
+ the stop list, then the allow-
+   list, on the measurement
+ encapsulate the keys to pk
+ signed key-release token         ─────────▶  open the keys with sk, once,
+                                              register them, wipe sk
 ```
 
-A destination that presents no attested key, one that answers under a suite
-the source does not accept, an Evidence that does not verify for the
-presented suite and key, or a measurement that is not on the allow-list gets
-no token. There is no fallback path, and no negotiation below either side's
-list.
+Both directions go over TLS 1.3. A destination gets no token when it presents no
+attested key, answers under a suite the source does not accept, sends evidence
+that does not verify for that suite and key, or has a measurement that is
+revoked or not on the allow-list. There is no fallback path
+([ADR 0006](../adr/0006-cross-cloud-kms-mediated-restore.md),
+[ADR 0009](../adr/0009-x25519-kem-cross-cloud-key-delivery.md)).
 
-### The cryptographic profile
+## The cryptographic profile
 
-Which KEM suites the two sides use is the `crypto` section of each daemon's
-configuration (ADR 0029). `crypto.profile` is one of:
+`crypto.profile` in each daemon's configuration names the algorithms that carry
+keys ([ADR 0029](../adr/0029-kem-suites-and-the-cryptographic-profile.md)) and
+that sign ([ADR 0031](../adr/0031-the-signature-suite.md)):
 
-| Profile | The daemon writes | It accepts |
-| - | - | - |
-| `general` (default) | `hpke-x25519-v2` | every suite of the build: X25519, P-384, ML-KEM-768, the MLKEM1024-P384 hybrid, X-Wing |
-| `fips` | `hpke-p384-v2` | `hpke-p384-v2`, `hpke-mlkem768-v2`, `hpke-mlkem1024-p384-v2` — the primitives the Go Cryptographic Module (CMVP #5247) lists as approved |
-| `cnsa` | `hpke-mlkem1024-p384-v2` | that hybrid only |
+| Profile | Sends keys under | Also accepts | Signs with | Also accepts |
+| - | - | - | - | - |
+| `general`, the default | `hpke-x25519-v2` | `hpke-p384-v2`, `hpke-mlkem768-v2`, `hpke-mlkem1024-p384-v2`, `hpke-xwing-v2` | `ed25519` | `ecdsa-p384-sha384`, `ml-dsa-87` |
+| `fips`: what the Go Cryptographic Module (CMVP #5247) lists as approved | `hpke-p384-v2` | `hpke-mlkem768-v2`, `hpke-mlkem1024-p384-v2` | `ed25519` | `ecdsa-p384-sha384` |
+| `cnsa` | `hpke-mlkem1024-p384-v2` | nothing else | `ecdsa-p384-sha384` | `ml-dsa-87` |
 
-The suites are the v2 ones of ADR 0030: HPKE opened export-only derives
-the key, and the cryptographic module's AES-256-GCM seals under it with
-the nonce it generates. The v1 suites of 0.7.0 (the AEAD inside HPKE)
-still open on a build without enforcement; nothing writes them, and a
-0.7.0 peer and a 0.8 peer release nothing to each other.
-`crypto.kem_suites` narrows a profile's list to the suites named, in that
-order of preference (the first is written); it never widens one. The source
-offers its list in the handshake, the destination takes the first entry its
-own list accepts, and both record the result: `recipient_key_suite` in the
-destination's log and in the source's report, `delivery_mode` and
-`crypto_profile` in the audit chain. A `fips` source and a `general`
-destination meet on P-384; a `cnsa` source and a `fips` destination on the
-hybrid; a source that offers nothing the destination accepts is refused at
-the handshake, on the source's record. Both daemons must run a release that
-knows suites: a request or an answer that names none is refused.
+- The destination takes the first suite of the source's list that it accepts
+  too. Where there is none, it refuses the handshake.
+- `crypto.kem_suites` narrows the list to the suites named, in that order, and
+  the daemon sends under the first. `crypto.signature_suite` picks another
+  signing suite of the profile: `ecdsa-p384-sha384` under `fips` for a bank held
+  to X9 SD-34.
+- `acp-keygen -signature-suite` makes the signing keys of a suite, and
+  `keys.<name>.suite` names it ([01](01_preflight.md), §3). A daemon does not
+  start with a signing key of another suite than the one it signs with. A key of
+  a suite that the profile does not accept is refused where it is pinned: a
+  worker's, the operator's, a sentinel's, the authority's.
+- `recipient_key_suite` in the source's report and the destination's log,
+  `delivery_mode` and `crypto_profile` in the audit log, and `alg` in a signed
+  record (absent for `ed25519`) say what was used. `identity` prints what a
+  daemon accepts, and `acpctl audit verify` the suite a log verified under.
+- `identity` and `version` report `fips140`
+  ([ADR 0030](../adr/0030-the-fips-140-3-build.md)): whether the build runs the
+  certified module (`enabled`, `version`, `build`), and whether everything
+  outside it is refused (`enforced`: the assessment mode `fips140=only`, never a
+  production setting). A `-fips` build refuses `ml-dsa-87`. Under enforcement
+  `general` does not start, and no profile named means `fips`.
 
-The same profile decides the signature suite (ADR 0031) — what the
-authority signs its verdicts, tokens, manifests and audit events with,
-and what a destination accepts them under:
+## Certificates and the token
 
-| Profile | The daemon signs with | It accepts |
-| - | - | - |
-| `general` (default) | `ed25519` | `ed25519`, `ecdsa-p384-sha384`, `ml-dsa-87` |
-| `fips` | `ed25519` | `ed25519`, `ecdsa-p384-sha384` — the two on the certificate of the Go Cryptographic Module v1.0.0 |
-| `cnsa` | `ecdsa-p384-sha384` | `ecdsa-p384-sha384`, `ml-dsa-87` |
+Each side makes its certificate and gives the other the `.crt`; the destination
+makes the token. The two configurations below name these files.
 
-`crypto.signature_suite` picks the signing suite within the profile's
-list and never widens it — `fips` with `ecdsa-p384-sha384` is the
-deployment a bank held to X9 SD-34 runs. The keys must be of that suite:
-`acp-keygen -signature-suite` makes them, `keys.<name>.suite` in each
-config names the suite the key file is read under (the 32-byte seed of
-an `ed25519` or `ml-dsa-87` key, the PKCS#8 PEM of an
-`ecdsa-p384-sha384` key; `ed25519` when absent), and a key of another
-suite than the profile signs with stops the daemon at startup with the
-reason. A key the profile does not accept is refused where it is pinned,
-with the reason: a worker registry entry, the operator's stop key, the
-sentinel key a failover policy pins, the source authority key the
-destination pins. Every record names its suite (`alg`, absent for
-`ed25519`), `identity` prints `signature_suite` and `signature_suites`
-beside the KEM suites and the suite of each key beside its PEM, and
-`acpctl audit verify` reports the suite of the key the chain verified
-under. `ml-dsa-87` is the standard library's: on the `-fips` build it is
-refused with the module's reason.
+```bash
+# On the destination, for the address the source reaches it at
+mkdir -p /etc/acp/secrets/acp-bootstrap/tls && cd /etc/acp/secrets/acp-bootstrap
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 -subj "/CN=destination" \
+  -addext "subjectAltName=IP:203.0.113.2" -keyout tls/server.key -out tls/server.crt
+openssl rand -hex 32 > api_token && chmod 600 tls/server.key api_token
 
-Both daemons' `identity` and every command's `version` also report
-`fips140` — whether the build runs the certified Go Cryptographic Module
-(`enabled`), whether enforcement is on (`enforced`, the `fips140=only`
-assessment mode, never a production setting), the module version and
-the build setting (ADR 0030). Under enforcement a configuration that
-names `general` is refused at startup, because its first suite is
-X25519, which the module cannot make, and a configuration that names no
-profile runs as `fips`; a deployment assessed that way names `fips` or
-`cnsa`.
+# On the source
+cd /etc/acp/secrets/sagvd/tls
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 365 -subj "/CN=source" \
+  -keyout client.key -out client.crt && chmod 600 client.key
+```
 
----
+- The source's `client.crt` lies at the destination as `tls/source.crt`, its
+  `client_cas`. The destination's `server.crt` lies at the source as
+  `tls/destination.crt`, its `ca_bundle`.
+- Give the source the token before you seal: the sealed file opens at the
+  destination alone.
+- Certificates of an authority of your own serve as well. Its certificate then
+  stands in both places.
 
-## Pre-flight: exchange identities
+## Exchange identities
 
 Each side prints what the other pins. Neither command opens a listener.
 
-**Source** — the authority key every destination verifies handshakes and tokens against:
-
 ```bash
+# On the source: the key that every request and token is signed with
 sagvd identity -config /etc/acp/sagvd.json > authority.json
-jq -r .authority_public_key_pem authority.json > authority.pem   # give to the destination
-jq -r .authority_kid authority.json                               # the kid the destination pins
-```
+jq -r .authority_public_key_pem authority.json > authority.pem   # give it to the destination
+jq -r .authority_kid authority.json                              # the kid the destination pins
 
-**Destination** — the TEE family, measurement and (simulated backend) attestation key:
-
-```bash
+# On the destination: its measurement
 acp-bootstrap identity -config /etc/acp/acp-bootstrap.json > destination.json
-jq -r .attestor_public_key_pem destination.json > destination-attestor.pem   # give to the source
-jq -r .measurement_hex destination.json                                      # goes on the allow-list
-acp-bootstrap seal-keys -config /etc/acp/acp-bootstrap.json                  # on a hardware TEE: the TLS key and the token sealed in place (ADR 0023)
+jq -r .measurement_hex destination.json                          # for the source's registry and allow-list
+acp-bootstrap seal-keys -config /etc/acp/acp-bootstrap.json      # on a hardware TEE: seals its TLS key and token in place
 ```
 
-Compare the SHA-256 of each file over a second channel before pinning it.
+Compare the SHA-256 of each file over a second channel before you pin it.
 
-## Destination configuration (`acp-bootstrap`)
+## Configure the destination
 
 ```json
 {
@@ -169,104 +128,85 @@ Compare the SHA-256 of each file over a second channel before pinning it.
       "enabled": true,
       "server_cert": "/etc/acp/secrets/acp-bootstrap/tls/server.crt",
       "server_key": "/etc/acp/secrets/acp-bootstrap/tls/server.key",
-      "client_cas": "/etc/acp/secrets/shared/tls/ca.crt"
+      "client_cas": "/etc/acp/secrets/acp-bootstrap/tls/source.crt"
     }
   },
-  "tee": {
-    "provider": "simulated",
-    "insecure_simulation": true,
-    "workload_descriptor": "acp-bootstrap-destination-v1",
-    "seed_path": "/etc/acp/secrets/acp-bootstrap/tee_seed"
-  },
-  "source_authority": {
-    "kid": "sagvd-authority-demo",
-    "public_key_path": "/etc/acp/authority.pem"
-  },
-  "genome": {
-    "bundle_dir": "/var/lib/acp/bundles",
-    "restore_dir": "/var/lib/acp/restored"
-  },
+  "tee": { "provider": "gcp-sev-snp", "workload_descriptor": "acp-bootstrap-destination-v1" },
+  "source_authority": { "kid": "sagvd-authority", "public_key_path": "/etc/acp/authority.pem" },
+  "genome": { "bundle_dir": "/var/lib/acp/bundles", "restore_dir": "/var/lib/acp/restored" },
   "health": { "listen_address": "127.0.0.1:8444" },
   "log": { "level": "info", "format": "json" }
 }
 ```
 
-Exposure rules are enforced at startup; a config that breaks one does not start:
+A configuration that breaks a rule of this table does not start:
 
-- Beyond a loopback address the listener must use TLS. It speaks **TLS 1.3 only**.
-- Beyond loopback, callers must present a client certificate (`client_cas`) or a
-  bearer token of at least 32 characters (`bearer_token_file`, or inline
-  `bearer_token`); configure both for defence in depth.
-- The simulated provider runs only with `insecure_simulation: true`: its
-  "Evidence" is signed by a key read from `seed_path`, a 32-byte file, so it has
-  no hardware isolation and is for development and tests. With `gcp-sev-snp`
-  the chip signs and neither field applies. `public_key_path` accepts the PEM
-  printed by `sagvd identity` or the raw 32 bytes.
-- `tee.provider` is also the only `destination_tee_kind` the daemon answers; a
-  handshake declaring another kind is refused.
-- `genome` (optional): `bundle_dir` holds sealed bundles waiting for their keys;
-  each restored genome lands in `restore_dir/<key id>/`, its signed receipt in
-  `restore_dir/<key id>.receipt.json`. Both are absolute and separate. Once a
-  restore has ended, a tree stands under `restore_dir` only beside its
-  receipt: a restore that fails — the bundle does not open, its files cannot
-  all be put in place, a required gate cannot be run, the receipt cannot be
-  signed — leaves nothing of its key there, and a tree whose restore the
-  daemon did not live to end is removed when the daemon starts (one that
-  cannot remove it, or list the directory, does not start). Copy
-  bundles in under another name and rename them to `*.genome`, so a
-  half-written bundle is never picked up. A key that arrives before its bundle
-  waits for it (`rescan_seconds`, default 5). A bundle that the daemon cannot
-  read, or the directory, is named in its log with the reason, and looked at
-  again at the same pace: once that is put right it needs no restart. The
-  daemon looks when it starts, and once a minute while no key waits, so that
-  this is known before a failover. Where
-  nobody else can write into
-  `bundle_dir` — inside a Nitro enclave, which has no disk of its own — the
-  source posts the sealed bundle to `POST /v1/genome/bundles` over the same
-  authenticated API (ADR 0036): at most `max_bundle_bytes` (default 1 GiB),
-  arriving within `http.write_timeout_seconds` (a large bundle needs it long
-  enough; one that has not come by then is answered `408` and not waited
-  for), refused unless its header is a v3 bundle's, stored as
-  `<sha256>.genome` by a rename, and refused if another bundle for the same
-  key is already there; the same bytes again are answered as already there.
-  A bundle's body is read before anything is ordered: an upload that comes
-  slowly holds no other. The bundle is ciphertext without
-  its key, and the receipt names its digest, which the source checks.
-- `http.listen_vsock_port` (instead of `listen_address`) serves the API on an
-  AF_VSOCK port — the only channel into a Nitro enclave, which has no network
-  interface at all (ADR 0036). The parent instance forwards bytes to the port
-  and sees ciphertext: TLS terminates in the daemon, and a vsock listener is
-  held to the rules of a non-loopback address (TLS, and mTLS or a bearer token
-  of at least 32 characters).
-- `genome.gate` (optional) proves a restored model works before the receipt is
-  signed. `command` runs the gate backend — the `vg_genome` door
-  (`workers/genome`), with `{genome}` standing for the restored directory — which
-  recomputes the genome's sealed fixtures on this machine; the equivalence gate
-  holds them to their references, byte-exact first, then within `atol`/`rtol`.
-  The verdict (EXACT, EQUIVALENT or FAIL) goes into the receipt. With
-  `required: true` a genome that cannot be gated (no model fixtures, a backend
-  that does not run) fails its restore instead of being signed for without a
-  verdict:
+| Setting | What it takes |
+| - | - |
+| `http.listen_address` | Beyond loopback it needs TLS (1.3 only), and a client certificate (`client_cas`) or a bearer token of at least 32 characters from every caller. Configure both |
+| `http.bearer_token_file` | The token's file, or the token itself in `bearer_token` |
+| `http.write_timeout_seconds` | 30. A bundle that is posted has to arrive within it: raise it for a large one |
+| `tee.provider` | The family it attests with, and the only one it answers a request for |
+| `source_authority` | The `kid`, and in `public_key_path` the PEM that `sagvd identity` prints or a raw 32-byte key. Under a policy that names custodians `custody` takes its place ([07](07_failover.md#under-a-policy-that-names-custodians)) |
+| `genome.bundle_dir`, `genome.restore_dir` | Absolute paths, neither inside the other. Without `genome` nothing is restored |
+| `genome.rescan_seconds` | 5: how often it looks for the bundle of a key that has come |
+| `genome.max_bundle_bytes` | 1 GiB: the largest bundle that can be posted |
+| `genome.gate`, `genome.after_restore` | [The gate](#the-gate-at-the-destination), and what to start once it has passed ([07](07_failover.md#a-standby-that-goes-on-by-itself)) |
+| `health.listen_address` | `/healthz` and `/readyz`, and nothing else |
 
-  ```json
-  "gate": {
-    "command": ["python3", "-m", "vg_genome", "door", "--genome", "{genome}",
-                "--base", "/var/lib/acp/base/qwen2.5-0.5b-instruct", "--device", "cuda"],
-    "env": ["PYTHONPATH=/opt/vaultgenome/workers/genome"],
-    "atol": 0.01, "rtol": 0.001, "required": true
-  }
-  ```
+### Bundles and restores
 
-  The base model directory must hash to the genome's manifest; the door refuses
-  any other.
+A bundle is opaque without its key, so bring it before any release. Copy it into
+`bundle_dir` under another name and rename it to `*.genome`, so that a
+half-written one is not picked up. Or post it to `POST /v1/genome/bundles`, with
+the same TLS and token: it is stored as `<sha256>.genome`, and refused if it is
+larger than `max_bundle_bytes` (`413`), late (`408`), no bundle (`400`), or
+another one for a key that has a bundle here (`409`). The same bytes again are
+answered as already there.
 
-The health listener answers `/healthz` and `/readyz` and exposes nothing else.
+When the key comes, the daemon restores the genome to `restore_dir/<key id>/`,
+writes the signed receipt to `restore_dir/<key id>.receipt.json` and wipes the
+key from memory.
+
+- A key that comes before its bundle waits for it.
+- A bundle or a directory that cannot be read is named in the log, with the
+  reason, and is looked at again: put it right, and no restart is needed. The
+  daemon looks at start and once a minute while no key waits, so that you know
+  before you need it.
+- A restore that fails leaves nothing of its key in `restore_dir`: the bundle
+  does not open, its files cannot all be put in place, a required gate cannot be
+  run, or the receipt cannot be signed. A tree whose restore was cut short is
+  removed at the next start, and a daemon that cannot do that does not start.
+
+### The gate at the destination
+
+`genome.gate` proves that the restored model works before the receipt is signed:
+
+```json
+"gate": {
+  "command": ["python3", "-m", "vg_genome", "door", "--genome", "{genome}",
+              "--base", "/var/lib/acp/base/qwen2.5-0.5b-instruct", "--device", "cuda"],
+  "env": ["PYTHONPATH=/opt/vaultgenome/workers/genome"],
+  "atol": 0.01, "rtol": 0.001, "required": true
+}
+```
+
+The command is the `vg_genome` door (`workers/genome`), with `{genome}` for the
+restored directory. It recomputes the genome's sealed fixtures on this machine.
+The gate holds them to their references, to the byte first and then within
+`atol` and `rtol`, and the verdict, EXACT, EQUIVALENT or FAIL, goes into the
+receipt. The base model must hash to what the genome's manifest says. With
+`required` a genome that cannot be gated, because it has no fixtures or the
+command does not run, fails its restore; without it the receipt is signed with
+no verdict. `max_outliers` (0) is how many fixtures may miss, never a critical
+one, and `timeout_seconds` (1800) bounds the run.
 
 ### A Nitro enclave as the destination
 
-An enclave has no disk, no network and, in production mode, no console
-anyone can read; `acp-bootstrap` runs inside it from an image the operator
-builds, and the parent instance forwards bytes (ADR 0036). The
+An enclave has no disk, no network and, in production mode, no console that
+anyone can read. `acp-bootstrap` runs in it from an image that you build, and
+the parent instance forwards bytes
+([ADR 0036](../adr/0036-the-nitro-enclave-as-a-key-release-destination.md)). The
 configuration is in the image, under PCR0:
 
 ```json
@@ -289,63 +229,59 @@ configuration is in the image, under PCR0:
 "log": { "level": "info", "format": "json", "vsock_port": 7001 }
 ```
 
-- What is not secret goes into the image — the daemon, this file, the
-  source authority's public key, the TLS certificate and the CA — so PCR0
-  covers it. The key files (the TLS server key, the bearer token) do not:
-  they are sealed for the image's PCR0 on the operator's machine,
-  `acp-bootstrap seal-keys -config <this file> -pcr0 <PCR0 from nitro-cli
-  describe-eif> -root <the staged files>`, under the operator's AWS
-  credentials, with a KMS key whose policy allows `kms:Decrypt` to the
-  parent's role only when `kms:RecipientAttestation:ImageSha384` is that
-  PCR0 and denies it to every principal without an attestation document
-  (`key_policy` in `scripts/hardware-test/aws-nitro/crosscloud-e2e/run.sh`
-  is the reference). At start the parent hands the sealed files to the
-  enclave on `tee.secret_files_vsock_port` as `{"files": {"<path>":
-  "<base64>"}}` — exactly the paths this file names, nothing else, or the
-  enclave refuses them all — and the enclave opens them through KMS with
-  its own attestation document.
-- The parent runs four forwarders and reads none of the bytes: the
-  source's TLS from a TCP port to `http.listen_vsock_port`; the enclave's
-  TLS to `kms.<region>.amazonaws.com:443` on `kms_vsock_port`; its HTTP to
-  the instance metadata service on `imds_vsock_port`; the log on
-  `log.vsock_port`. `scripts/hardware-test/aws-nitro/crosscloud-e2e/parent`
-  is the reference. None of these may be port 9000, where nitro-cli takes
-  the enclave's boot heartbeat.
-- `health.listen_address` must be empty: the enclave has no loopback. The
-  restored genome lives in the enclave's memory (`/run`); give the enclave
-  memory for the bundle, the restore and the daemon.
-- `acp-bootstrap identity` cannot run outside an enclave; the measurement
-  the source pins is the image's PCR0 as `nitro-cli describe-eif` prints
-  it. The source's registry entry names it and may pin more:
+1. Put into the image what is not secret: the daemon, this file, the authority's
+   public key, the TLS certificate and the CA. `health.listen_address` is empty,
+   because an enclave has no loopback, and the vsock listener is held to the
+   rules of a non-loopback address.
+2. Seal the TLS server key and the bearer token for the image's PCR0, on the
+   operator's machine and under the operator's AWS credentials:
 
-  ```json
-  { "provider": "aws-nitro",
-    "expected_measurement_hex": "<PCR0>",
-    "nitro": { "pcrs": { "1": "<PCR1>", "2": "<PCR2>" }, "max_clock_skew_seconds": 300 } }
-  ```
+   ```bash
+   acp-bootstrap seal-keys -config acp-bootstrap.json -pcr0 <PCR0> -root <staged-files>
+   ```
 
-  Pin PCR1 and PCR2 (the kernel and the application, both printed by
-  `describe-eif`) and PCR8 when the image is signed. PCR3 and PCR4 (the
-  parent's IAM role and instance) narrow further and never stand in for
-  PCR0: a debug-mode enclave keeps them, and the source refuses a
-  debug-mode document whatever the pins say. The AWS Nitro Enclaves root
-  is the binary's own; nothing in the entry names a certificate.
+   The KMS key's policy allows `kms:Decrypt` to the parent's role only when
+   `kms:RecipientAttestation:ImageSha384` is that PCR0, and denies it to every
+   principal without an attestation document: see `key_policy` in
+   `scripts/hardware-test/aws-nitro/crosscloud-e2e/run.sh`.
+3. When the enclave starts, the parent hands it the sealed files on
+   `tee.secret_files_vsock_port`, as `{"files": {"<path>": "<base64>"}}`:
+   exactly the paths that the configuration names, or it refuses them all. It
+   opens them through KMS with its own attestation document.
+4. The parent runs four forwarders
+   (`scripts/hardware-test/aws-nitro/crosscloud-e2e/parent`): a TCP port to
+   `http.listen_vsock_port`, `kms_vsock_port` to
+   `kms.<region>.amazonaws.com:443`, `imds_vsock_port` to the instance metadata
+   service, and `log.vsock_port` to where you keep the log. None of the ports is
+   9000, where `nitro-cli` takes the enclave's boot heartbeat.
+5. Give the enclave memory for the bundle, the restored genome and the daemon:
+   they are in `/run`.
+6. At the source, pin the PCR0 that `nitro-cli describe-eif` prints.
+   `acp-bootstrap identity` does not run outside an enclave.
 
-## Source configuration (`sagvd`)
+   ```json
+   { "provider": "aws-nitro",
+     "expected_measurement_hex": "<PCR0>",
+     "nitro": { "pcrs": { "1": "<PCR1>", "2": "<PCR2>" }, "max_clock_skew_seconds": 300 } }
+   ```
 
-Add a `crosscloud` section, and the audit signing key, to the usual `sagvd`
-config:
+   Pin PCR1 and PCR2, the kernel and the application, and PCR8 when the image is
+   signed. PCR3 and PCR4, the parent's role and instance, narrow it further and
+   never stand in for PCR0. An enclave in debug mode is refused whatever is
+   pinned. The entry names no certificate: the AWS root is in the program.
+
+## Configure the source
+
+Add the audit key and `crosscloud` to the configuration of `sagvd`:
 
 ```json
 "keys": {
-  "audit_signing": { "kid": "sagvd-audit", "seed_path": "/etc/acp/secrets/sagvd/audit_signing_seed" },
-  "…": "authority_signing, session_sealing as before"
+  "audit_signing": { "kid": "sagvd-audit", "seed_path": "/etc/acp/secrets/sagvd/audit_signing_seed" }
 },
-"crypto": { "profile": "general" },
 "crosscloud": {
   "enabled": true,
   "audit_log_path": "/var/lib/acp/xcc-audit.db",
-  "policy_version": "xcc-2026-09-14",
+  "policy_version": "xcc-1",
   "policy_allow_list_path": "/etc/acp/crosscloud/allow.json",
   "verifier_registry_path": "/etc/acp/crosscloud/verifiers.json",
   "operator_stop": {
@@ -360,147 +296,146 @@ config:
     "enabled": true,
     "client_cert": "/etc/acp/secrets/sagvd/tls/client.crt",
     "client_key": "/etc/acp/secrets/sagvd/tls/client.key",
-    "ca_bundle": "/etc/acp/secrets/shared/tls/ca.crt"
+    "ca_bundle": "/etc/acp/secrets/sagvd/tls/destination.crt"
   }
 }
 ```
 
-The token may stand in a file of its own instead: name it in
-`transport_bearer_token_file`, and `sagvd seal-keys` seals it with the daemon's
-other key files.
-`operator_stop` points at the operator's signed stop list and is required.
-`key_escrow_path` is needed only to release escrowed genome keys (`-key-escrow`);
-it names the sealed key `sagvd escrow-provision` wrote (see [Sealing a
-genome](#sealing-a-genome) above).
-A release host that is a custodian of a failover policy has one section
-more, `crosscloud.custody`: the directory of the keys its shares are dealt
-to and the address it answers the sentinel at
-([07, "Under a policy that names custodians"](07_failover.md#under-a-policy-that-names-custodians)).
-On record ([C63](../../VERIFIABLE-CLAIMS.md#c63)) three such hosts, on Compute
-Engine, EC2 and Azure, gave a genome key back twice, two of them each time.
-To release to a simulated destination in development, add
-`"insecure_simulated_destinations": true`; without it a simulated entry in the
-verifier registry is refused.
+- `audit_log_path` and `keys.audit_signing` are required: no key is released
+  without a durable record. The log is verified from end to end each time it is
+  opened, and one that does not verify stops every release. One run holds it at
+  a time. The audit key stays the same for the life of the log, and
+  `sagvd identity` prints its public half for auditors (`audit_public_key_pem`).
+- `operator_stop`, the operator's signed [stop list](#the-operator-stop), is
+  required.
+- `transport_bearer_token` is the destination's token. It may stand in a file
+  instead, `transport_bearer_token_file`, which `sagvd seal-keys` seals with the
+  others.
+- `key_escrow_path` is for
+  [escrowed keys](#escrow-no-key-on-the-sealing-machine). Name the file once it
+  is there.
+- A custodian of a failover policy has `custody` too
+  ([07](07_failover.md#under-a-policy-that-names-custodians),
+  [C63](../../VERIFIABLE-CLAIMS.md#c63)).
 
-No key is released without a durable record: `audit_log_path` and
-`keys.audit_signing` are required. Every release writes its handshake,
-attestation and authorisation events to that log, signed and hash-linked,
-before the step each one records. The log is verified end to end whenever
-`crosscloud-restore` opens it; a log that does not verify stops all releases.
-One run holds its lock at a time. The audit seed must stay the same for the
-life of the log (`sagvd identity` prints its public key for auditors).
-
-`insecure_simulated_destinations` lets the verifier registry hold a
-`simulated` entry — needed for the simulated examples here, and never for a
-hardware destination. Without it a simulated entry stops `sagvd` before any
-handshake. (`sagvd`'s own `tee` section likewise requires
-`insecure_simulation: true`: this build's authority attests with the simulator
-only; the cross-cloud release path does not depend on it.)
-
-`verifiers.json` — how to check each destination family's Evidence:
+`verifiers.json` says how to check the evidence of each family of destination.
+The family's runbook has its entry:
 
 ```json
 { "verifiers": [ {
-  "provider": "simulated",
-  "attestor_pubkey_path": "/etc/acp/crosscloud/destination-attestor.pem",
-  "expected_measurement_hex": "<measurement_hex from acp-bootstrap identity>"
+  "provider": "gcp-sev-snp",
+  "expected_measurement_hex": "<measurement_hex from acp-bootstrap identity>",
+  "amd_cert_chain_path": "/etc/acp/crosscloud/amd-milan-cert_chain.pem",
+  "vcek_cache_dir": "/var/lib/acp/vcek-cache"
 } ] }
 ```
 
-`allow.json` — the operator's release policy. Its `version` must equal
-`policy_version`, or `sagvd` refuses to load it:
+`allow.json` is the operator's release policy. Its `version` equals
+`policy_version`, or nothing is released. A measurement is written whole: 32, 48
+or 64 bytes.
 
 ```json
-{ "version": "xcc-2026-09-14",
-  "allowed": { "simulated": ["<measurement_hex from acp-bootstrap identity>"] } }
+{ "version": "xcc-1",
+  "allowed": { "gcp-sev-snp": ["<measurement_hex from acp-bootstrap identity>"] } }
 ```
 
-Measurements are pinned whole: 32, 48 (SEV-SNP, Nitro) or 64 bytes.
+### On the simulated TEE
+
+The same steps run on any machine, for development and tests. The evidence is
+signed by a key from a file, so it proves the protocol and isolates nothing.
+
+- Destination: `tee.provider` is `simulated`, `tee.insecure_simulation` is
+  `true`, and `tee.seed_path` names a file of 32 bytes.
+- Source: `crosscloud.insecure_simulated_destinations` is `true`; without it a
+  `simulated` entry stops `sagvd` before any handshake. In the entry
+  `attestor_pubkey_path` takes the place of the AMD settings, and names the PEM
+  that `acp-bootstrap identity` prints as `attestor_public_key_pem`.
 
 ## Sealing a genome
 
-On the machine that holds the model or the fine-tune output:
+On the machine that has the model or the output of the fine-tuning:
 
 ```bash
-acpctl genome seal --content-dir=./adapter --output=gen-1.genome --key-out=gen-1.key --json > seal.json
+acpctl genome seal --content-dir ./adapter --output gen-1.genome --key-out gen-1.key --json > seal.json
 ```
 
-The report names the bundle's `key_id` (`genome-<payload>-g<generation>-<key
-tag>`). `gen-1.key` holds the 32-byte key, mode 0600, and is never overwritten;
-keep it with the release authority. Replicate `gen-1.genome` to the
-destination's `bundle_dir` (see above).
+The report names the bundle's `key_id`,
+`genome-<payload>-g<generation>-<key tag>`. `gen-1.key` has the 32-byte key,
+mode 0600. Neither file is written over without `--force`. Keep the key with the
+release authority, and send the bundle to the destination.
 
-**Or keep no key on the sealing machine at all (key escrow).** The release
-host makes its escrow key inside its own process and writes it only sealed to
-its TEE ([ADR 0016](../adr/0016-escrow-key-sealed-to-the-release-host.md)):
-on SEV-SNP under a key the chip derives for that guest, launch measurement
-and policy, which the daemon unseals in memory at start. Set
-`crosscloud.key_escrow_path` to the sealed file; `sagvd identity` then prints
-the public half as `key_escrow_public_key_pem` and says how the private half
-is kept (`key_escrow_storage: sealed:gcp-sev-snp`):
+### Escrow: no key on the sealing machine
+
+The release host makes an escrow key inside its own process and writes it only
+sealed to its TEE
+([ADR 0016](../adr/0016-escrow-key-sealed-to-the-release-host.md)). Whoever
+seals a genome encapsulates its key to the public half and keeps nothing:
 
 ```bash
-# On the operator's machine, once: the recovery key. Its private half never goes to the release host.
-# --suite names its KEM suite (ADR 0029): the one your profile writes, here P-384 for a fips deployment.
-acpctl escrow recovery-keygen --suite hpke-p384-v2 --out recovery.seed --pub recovery.pem
-# On the release host: the escrow key, made under the suite crypto.profile writes (or -suite),
-# sealed to this host, wrapped to the recovery key.
-sagvd escrow-provision -config /etc/acp/sagvd.json -out /etc/acp/secrets/sagvd/escrow.sealed -pub escrow.pem \
+# On the operator's machine, once. --suite is what your profile sends keys under: here general
+acpctl escrow recovery-keygen --suite hpke-x25519-v2 --out recovery.seed --pub recovery.pem
+
+# On the release host: the escrow key, sealed to this host and wrapped to the recovery key
+sagvd escrow-provision -config /etc/acp/sagvd.json \
+  -out /etc/acp/secrets/sagvd/escrow.sealed -pub escrow.pem \
   -recovery-to recovery.pem -recovery-out /etc/acp/secrets/sagvd/escrow.recovery
-# On the sealing machine:
-acpctl genome seal --content-dir=./adapter --output=gen-1.genome --escrow-to=escrow.pem --json > seal.json
+
+# On the sealing machine: writes gen-1.genome and gen-1.genome.escrow, and no key file
+acpctl genome seal --content-dir ./adapter --output gen-1.genome --escrow-to escrow.pem --json > seal.json
 ```
 
-The sealer encapsulates the fresh key to the escrow key — RFC 9180 HPKE under
-the key's suite, which `escrow.pem` names: PKIX for an X25519 or P-384 key,
-the product's own `VAULT GENOME HPKE PUBLIC KEY` block for an ML-KEM or
-hybrid key — in `gen-1.genome.escrow` and writes no key file. The envelope
-names the suite and travels with the bundle; it opens only on the release
-host, which releases the key with `-key-escrow gen-1.genome.escrow` instead of
-`-key-file`. `sagvd identity` prints the escrow key's tag, its PEM and its
-suite (`key_escrow_suite`). Envelopes, sealed keys and recovery envelopes of
-releases before 0.7 (the X25519 KEM of ADR 0009) still open with the same
-X25519 key.
+- Name the sealed file in `crosscloud.key_escrow_path` now, and not before: a
+  command opens the file that the setting names. `sagvd` opens it in
+  memory at start, and `sagvd identity` prints the public half
+  (`key_escrow_public_key_pem`), its tag and suite (`key_escrow_tag`,
+  `key_escrow_suite`) and how the private half is kept (`key_escrow_storage`:
+  `sealed:gcp-sev-snp`).
+- The key is under the suite that the profile sends keys under, or under
+  `-suite`. `escrow.pem` says which: PKIX for X25519 and P-384, a
+  `VAULT GENOME HPKE PUBLIC KEY` block for ML-KEM and the hybrids.
+- The envelope `gen-1.genome.escrow` travels with the bundle and opens only on
+  the release host: `-key-escrow gen-1.genome.escrow` releases it, in place of
+  `-key-file`.
+- Under the simulated TEE a plaintext key of `acpctl escrow keygen` is accepted
+  too, and the daemon logs `PLAINTEXT ESCROW KEY`. On a hardware TEE it is
+  refused.
 
-The sealed key opens only on the same chip at the same launch measurement
-and guest policy, and — on a Compute Engine SEV-SNP host sealed with
-`tee.sealer: both`, the default of `gcp-sev-snp-vtpm` (ADR 0037) — on the
-boot its vTPM policy names. A restart that lands on another host, a new image
-or kernel on such a host, a dead chip: `sagvd` refuses to start and says
-which measurement the key was sealed at. Keep `escrow.recovery` (ciphertext, useless without `recovery.seed`) where
-a restart can reach it, and re-seal on the new host through a pipe, so its disk
-never holds the key in the clear:
+The sealed key opens where the host's other sealed files do
+([01](01_preflight.md), §3): on its chip, at its launch measurement and guest
+policy and, where a vTPM seals, on that boot. After a move to another host or a
+new image `sagvd` refuses to start, and says which measurement the key was
+sealed at. Keep `escrow.recovery`, which is useless without `recovery.seed`,
+where a new host can reach it. Take `key_escrow_path` out of `sagvd.json` there,
+seal the key again through a pipe, so that no disk has it in the clear, and name
+the new file:
 
 ```bash
 acpctl escrow recover --in escrow.recovery --key recovery.seed \
   | ssh release-host sagvd escrow-provision -config /etc/acp/sagvd.json -out /etc/acp/secrets/sagvd/escrow.sealed -pub escrow.pem -stdin
 ```
 
-The same key, the same tag, the same suite; sealers pinned to `escrow.pem`
-need no change. What crosses the pipe is a PEM naming the key's suite; the
-new host's profile must accept that suite.
-Under `tee.insecure_simulation` a plaintext key from `acpctl escrow keygen`
-is still accepted, for development and tests, and the daemon logs
-`PLAINTEXT ESCROW KEY`; on a hardware TEE it is refused.
+The key, its tag and its suite stay the same, so nothing changes for whoever
+seals to `escrow.pem`. The new host's profile must accept the suite, and `-out`
+must not exist.
 
 ## Releasing keys
 
 ```bash
 sagvd crosscloud-restore \
   -config /etc/acp/sagvd.json \
-  -decision-id dec-2026-09-14-001 \
-  -destination-kind simulated \
+  -decision-id dec-001 \
+  -destination-kind gcp-sev-snp \
   -destination-endpoint https://destination.example.com:8443 \
   -key-file "$(jq -r .key_id seal.json):/etc/acp/keys/gen-1.key"
 ```
 
-`-key-file KID:PATH` and `-key-escrow ENVELOPE` repeat for several keys. Keys
-are read from files only —
-a key on a command line would sit in process listings and shell history — and a
-key file other users can read is refused. For a genome key ID the key must match
-the tag the ID carries, so a wrong key file is caught before anything moves. The
-endpoint must be `https`, except to a loopback destination. The command prints
-one JSON report and exits 0 on success, 1 on any refusal:
+`-key-file KID:PATH` and `-key-escrow ENVELOPE` repeat for several keys. A key
+is read from a file only, because a command line shows in process listings and
+in the shell's history. A key file that other users can read is refused, and so
+is one that does not match the tag in its genome's key ID. The endpoint is
+`https`, except on loopback.
+
+The command prints one JSON report. It exits 0 on success and 1 on any refusal:
 
 ```json
 {
@@ -513,73 +448,70 @@ one JSON report and exits 0 on success, 1 on any refusal:
   "recipient_key_sha256": "…",
   "recipient_key_suite": "hpke-x25519-v2",
   "crypto_profile": "general",
-  "policy_version": "xcc-2026-09-14",
+  "policy_version": "xcc-1;revocation=1",
   "token_id": "…",
-  "dispatched_at": "2026-09-14T12:00:00.000Z",
+  "dispatched_at": "…",
   "audit_chain_length": 3,
-  "audit_tip": "…"
+  "audit_tip": "…",
+  "operator_stop_serial": 1
 }
 ```
 
-The `CROSS_CLOUD_ATTESTATION_VERIFIED` event behind `attestation_audit_id`
-names the destination by kind and measurement and, for a destination whose
-verifier says more than a measurement (the Azure confidential GPU host),
-carries `destination_detail`: the chip's product and id, the reported TCB,
-the vTPM quote's PCR selection and digest, each GPU with who vouched for it,
-and the verifier's own evaluations of the GPUs' reports (ADR 0021, amended).
+1. See that it arrived. The destination logs `crosscloud handshake answered`,
+   whose `recipient_key_sha256` and `recipient_key_suite` equal the report's:
+   they name the one key that the genome's was sealed to. Then it logs
+   `crosscloud token accepted`, with the same `request_id` and with
+   `registered_keys`.
+2. Verify the log, as anyone can who has the audit public key:
 
-**Confirm it landed.** The destination logs `crosscloud handshake answered` with
-a `recipient_key_sha256` and a `recipient_key_suite`, then `crosscloud token
-accepted` with the same `request_id` and `registered_keys`. The digest and the
-suite must equal the report's `recipient_key_sha256` and `recipient_key_suite`:
-they identify the one key the DEKs were sealed to, and under what.
+   ```bash
+   acpctl audit verify --audit /var/lib/acp/xcc-audit.db \
+     --audit-pubkey sagvd-audit.pem --audit-kid sagvd-audit --json
+   ```
 
-**Audit it.** Anyone holding the audit public key can verify the log offline:
+3. Keep the report's `audit_tip` outside the host. A log whose tail was cut off
+   still verifies, but not to that tip ([04](04_observability.md), §2.2).
 
-```bash
-acpctl audit verify --audit /var/lib/acp/xcc-audit.db \
-  --audit-pubkey sagvd-audit.pem --audit-kid sagvd-audit --json
-```
+The event behind `attestation_audit_id` names the destination by family and
+measurement. Its `destination_detail` has what else the verifier read: the
+chip's product, ID and reported TCB, the PCR selection and digest of the vTPM's
+quote, and each GPU with who vouched for it. A `gcp-tdx` destination has none.
 
-It checks every hash link and signature and prints the tip. Keep the report's
-`audit_tip`: a log whose tail was cut off still verifies, but not to that tip.
-Re-releasing the same key under the same kid (a retry whose answer was lost) is
-accepted once more; a different key under a kid the destination already holds
-is refused.
+A run whose answer was lost can be repeated: the destination takes the same key
+under the same ID once more, and refuses another key under it.
 
 ## Confirming the restore
 
-The destination restores on its own. Its account is on its API (same TLS and
-token as the key release). It names no path of the destination's host: a
-bundle by its file name and digest, the restored tree by the key it was
-restored with, an error by the directory it is in; the paths are in the
-destination's log.
+The destination says how its restores stand, over the same TLS and token. The
+`state` of each is `waiting_for_bundle`, `restoring`, `gating`, `restored` or
+`failed`. The answer names no path of the host; those are in its log.
 
 ```bash
 curl --cert client.crt --key client.key --cacert ca.crt -H "Authorization: Bearer $TOKEN" \
   https://destination.example.com:8443/v1/genome/restores
 ```
 
-The source records the restore only from the destination's signed word:
+The source records a restore only from the destination's signed receipt:
 
 ```bash
 sagvd crosscloud-confirm \
   -config /etc/acp/sagvd.json \
-  -decision-id dec-2026-09-14-001 \
+  -decision-id dec-001 \
   -destination-endpoint https://destination.example.com:8443 \
-  -bundle gen-1.genome -wait 2m
+  -bundle gen-1.genome -require-gate EQUIVALENT -wait 2m
 ```
 
-It reads the release from the verified audit log (never from flags), fetches the
-destination's receipt, verifies the Evidence over it with the verifier for that
-TEE family, and requires the measurement to be the one the key was released to
-and the decision, request, token and key to be the recorded ones. With
-`-bundle` it also requires the restored genome to be exactly the operator's —
-bundle digest, payload digest and the digest of every restored file. With
-`-require-gate EQUIVALENT` (or `EXACT`) it also requires the destination's gate
-verdict on the restored model to be at least that. Only then does it append
-`CROSS_CLOUD_RESTORE_COMPLETED`, recording the gate verdict with it. `-wait` keeps asking while the
-restore is still running. The report carries the measurements:
+It reads the release from the verified audit log, never from flags, fetches the
+receipt and verifies the evidence over it. The measurement must be the one that
+the key was released to, and the decision, request, token and key the recorded
+ones. Only then does it append `CROSS_CLOUD_RESTORE_COMPLETED`, with the gate's
+verdict.
+
+| Flag | What it asks for |
+| - | - |
+| `-bundle` | This very genome: the digests of the bundle, the payload and every restored file. Without the bundle, name the key with `-key-id` |
+| `-require-gate` | A verdict of at least `EQUIVALENT`, or `EXACT` |
+| `-wait` | How long to go on asking while the restore runs |
 
 ```json
 {
@@ -597,124 +529,92 @@ restore is still running. The report carries the measurements:
 }
 ```
 
-`key_to_restored_seconds` is measured on the destination's clock,
-`authorized_to_confirmed_seconds` on the source's. A receipt that does not check
-out is refused (`integrity`, or `authority` for a key that was not released under
-that decision) and nothing is recorded.
+`key_to_restored_seconds` is by the destination's clock,
+`authorized_to_confirmed_seconds` by the source's. A receipt that does not check
+out is refused with `integrity`, or with `authority` for a key that was not
+released under that decision, and nothing is recorded.
 
 ## When a release is refused
 
-| Report `error.category` | Audit events | Meaning | What to do |
-|---|---|---|---|
-| — (exit 1, no report) | none | Bad flags, `http://` to a remote host, or config/material failed to load | Fix the invocation or config; the message names the field |
-| `operational` | handshake initiated | The handshake did not complete: destination unreachable, TLS refused (no client certificate, TLS below 1.3), bearer token rejected, or the destination refused the request — the message carries its answer (e.g. a TEE kind it does not run, an authority key it does not trust) | Check the listener, certificates, token, and the identities each side pinned |
-| `integrity` | handshake initiated, release denied | Evidence did not verify for the presented key — wrong attestor key, wrong measurement, a replayed or substituted answer — or the destination presented no usable key | Treat an unexpected one as possible impersonation; re-check the pinned identities |
-| `authority` | handshake initiated, attestation verified, release denied | The destination is genuine but the operator stop refuses it (the message names the list serial and reason), or its measurement is not on the allow-list | Intended: lift the stop with a newer list, or add the measurement to a new allow-list version, only if you mean to |
-| `operational` | all three | The token did not reach the destination, or the destination refused it — the message carries its answer (no outstanding handshake: expired or used; decision mismatch; signature) | Run the command again: a new handshake mints a new key and the old one expires unused. If it repeats, read the destination's `crosscloud token rejected` log line |
+| `error.category` | On the audit log | What it means | What to do |
+| - | - | - | - |
+| no report, exit 1 | nothing | A flag, a setting or a file is wrong: `http://` to a remote host, an allow-list of another version, a stop list that is not valid, an audit log that does not verify | Mend what the message names |
+| `operational` | the handshake | The destination was not reached, TLS or the bearer token was refused, or the destination refused the request: a family that it does not run, an authority's key that it does not trust, no common suite, or clocks more than five minutes apart. The message has its answer | Check the listener, the certificates, the token, the clocks, and what each side pinned |
+| `integrity` | the handshake, `KEY_RELEASE_DENIED` | The evidence does not verify for the key presented: a wrong attestation key or measurement, an answer replayed or replaced, no usable key | Unless you expected it, treat it as an impersonation. Check the pinned identities |
+| `authority` | the handshake, the attestation, `KEY_RELEASE_DENIED` | The destination is genuine, and the operator's stop refuses it (the message has the serial and the reason) or its measurement is not on the allow-list | This is meant. Only if you want the release, sign a newer list or write a new version of the allow-list |
+| `operational` | the handshake, the attestation, `KEY_RELEASE_AUTHORIZED` | The token did not reach the destination, or was refused there: the handshake has expired or was used, another decision, the signature. The message has its answer | Run the command again: a new handshake makes a new key, and the old one expires. If it goes on, read `crosscloud token rejected` in the destination's log |
 
 ## The operator stop
 
-The people responsible for the deployment — not the release host, and not any
-workload — decide whether keys may move at all (ADR 0010). On the operator's own
-machine:
+The people who answer for the deployment decide whether keys move at all, not
+the release host and not a workload
+([ADR 0010](../adr/0010-operator-stop-and-recorded-refusals.md)). On the
+operator's own machine:
 
 ```bash
-acpctl stop keygen -out operator.seed -pub operator.pem          # once; operator.pem goes to the release host
-acpctl stop issue -key operator.seed -kid operator-1 -serial 1 -out stop.json          # nothing stopped
-acpctl stop issue -key operator.seed -kid operator-1 -serial 2 -all \
-  -reason "suspected compromise" -out stop.json                                         # stop every release
-acpctl stop issue -key operator.seed -kid operator-1 -serial 3 \
-  -revoke gcp-sev-snp:<measurement_hex> -reason "host decommissioned" -out stop.json    # revoke one destination
-acpctl stop verify -in stop.json -pubkey operator.pem -kid operator-1                  # check before shipping
+# Once. operator.pem goes to the release host, operator.seed never does
+acpctl stop keygen --out operator.seed --pub operator.pem
+# Nothing stopped
+acpctl stop issue --key operator.seed --kid operator-1 --serial 1 --out stop.json
+# Everything stopped
+acpctl stop issue --key operator.seed --kid operator-1 --serial 2 --all \
+  --reason "suspected compromise" --out stop.json
+# One destination revoked
+acpctl stop issue --key operator.seed --kid operator-1 --serial 3 \
+  --revoke gcp-sev-snp:<measurement_hex> --reason "host decommissioned" --out stop.json
+# Check a list before you send it
+acpctl stop verify --in stop.json --pubkey operator.pem --kid operator-1
 ```
 
-Copy the signed `stop.json` to `list_path` on the release host. Every
-`crosscloud-restore` run reads it afresh:
+Copy `stop.json` to `list_path` on the release host. Every run reads it anew,
+and the report names the list in force as `operator_stop_serial`.
 
-- a stop, or a revoked destination, is refused with `authority /
-  attestation_denied` and the list's serial and reason, and the refusal is in the
-  audit log as `KEY_RELEASE_DENIED`;
-- a list that is missing, edited, or signed by another key stops every release;
-- a list older than the newest one that the run's audit log names is refused
-  (`rollback refused`), and so is another list of the same serial, of which the log
-  has the digest that `acpctl stop verify` prints (a log written before 0.16.0 has
-  the serial alone, until the next decision) — lifting a stop takes a newer list;
-- a list that another key signed under the same key ID is refused too: the log has
-  the key's SHA-256 (`this is not the key that signs the lists under "operator-1" by
-  this host's record`). A new key takes a new key ID ([below](#rotating-what-you-trust));
-- hosts that have one key ID go by one sequence of lists, and each takes a list
-  that was signed for another. A host that has to be stopped by itself gets a key
-  ID of its own. (A server with a console has one:
-  [10](10_console.md#when-something-is-wrong). A `crosscloud-restore` that is run
-  with that server's own configuration, `operator_stop` and
-  `crosscloud.operator_stop` naming one `kid` and one `list_path`, takes the lists
-  that its console signed.)
-- the report names the list in force as `operator_stop_serial`.
+| The list | What happens |
+| - | - |
+| stops everything, or revokes this destination | The release is refused with `authority` / `attestation_denied`, the serial and the reason. `KEY_RELEASE_DENIED` is on the log |
+| is missing, edited or signed by another key | Nothing is released |
+| is older than the newest that the audit log names, or another one of the same serial | Nothing is released (`rollback refused`). To lift a stop, sign a list with a higher serial. `acpctl stop verify` prints the digest that the log has |
+| is signed by another key under the same key ID | Nothing is released (`this is not the key that signs the lists under "operator-1" by this host's record`). A new key takes [a new key ID](#rotating-what-you-trust) |
 
-Keep the operator seed off the release host: anyone holding it decides what the
-fleet may do. `public_key_path` says whose lists count until the audit log names
-one; from then on the log does, for the key ID in the configuration. Let nobody but
-the host's administrator write to the configuration, which names that ID and the
-log itself.
+- Hosts that have one key ID go by one sequence of lists, and each takes a list
+  that was signed for another. Give a host that is to be stopped by itself a key
+  ID of its own.
+- A server with a console has one ([10](10_console.md#when-something-is-wrong)).
+  `crosscloud-restore` run with that server's configuration takes the lists its
+  console signed, where `operator_stop` and `crosscloud.operator_stop` name one
+  `kid` and one `list_path`.
+- `public_key_path` says whose lists count until the audit log names one, and
+  from then on the log does, for the key ID in the configuration. Let only the
+  host's administrator write to the configuration, which names that ID and the
+  log itself.
+- Whoever has the operator's seed decides what moves. Keep it off the release
+  host.
 
 ## Rotating what you trust
 
-- **New destination measurement** (upgrade, new image): print its identity,
-  write a new allow-list with a new `version`, set the same value as
-  `policy_version`. Each `crosscloud-restore` run reads the files afresh. A
-  new boot of a `gcp-sev-snp-vtpm`, `azure-sev-snp` or `azure-cgpu`
-  destination is pinned the same way: add its identity's
-  `vtpm.pcr_digest_hex` to the entry's `pcr_digests`, which each of these
-  entries requires (ADR 0037; runbooks/real-tee-gcp-sev-snp-vtpm.md, D).
-- **Revoking a destination:** remove its measurement from the allow-list (new
-  version). No further key reaches it; keys it already holds stay where they are.
-- **Authority key:** rotate the seed, run `sagvd identity`, re-pin
-  `authority.pem` at every destination and restart `acp-bootstrap`; handshakes
-  and tokens signed by the old key are then refused.
-- **The operator's key:** a new key takes a new key ID, for the audit log holds the
-  old one to the key it had. Put the new public key at `public_key_path`, give `kid`
-  a name that the host has not had, and put a list at `list_path` that is signed
-  under both and numbered above the last one. Until it is there nothing is
-  released. `sagvd failover` holds its policy to the same key: sign the next policy
-  under both as well. For a server with a console see
-  [10](10_console.md#handing-the-stop-on). Custodians keep the key they began with:
-  each has the policies before its own beside the model's copies, and reads them
-  under the key that is configured.
-- **Bearer token:** replace the file at the destination (restart
-  `acp-bootstrap`) and the value at the source together; it is defence in depth
-  on top of the signatures.
+Each run of `crosscloud-restore` reads its files anew. `acp-bootstrap` reads its
+own at start.
 
-## Security properties you can rely on
+| What changes | What to do |
+| - | - |
+| A destination's measurement: an upgrade, a new image | Print its identity, put the measurement in the registry and in an allow-list with a new `version`, and set `policy_version` to that |
+| The boot of a `gcp-sev-snp-vtpm`, `azure-sev-snp` or `azure-cgpu` destination | Add its identity's `vtpm.pcr_digest_hex` to `pcr_digests` of its registry entry, which these families require ([ADR 0037](../adr/0037-the-boot-chain-on-sev-snp-without-a-paravisor.md)) |
+| A destination that is to get no more keys | Take its measurement off the allow-list, in a new version. The keys it has stay there |
+| The authority's key | Replace the seed, seal it on a hardware TEE (`sagvd seal-keys`), run `sagvd identity`, pin `authority.pem` at every destination and restart `acp-bootstrap`. What the old key signs is then refused |
+| The operator's key | Put the new public key at `public_key_path`, give `kid` a name that the host has not had, and put at `list_path` a list signed with the new key under the new `kid`, with a higher serial. Until it is there nothing is released. Sign the next failover policy with the new key under the new `kid` as well. For a server with a console see [10](10_console.md#handing-the-stop-on). Custodians keep the key they began with, and read the policies before their own under the key that is configured |
+| The bearer token | Replace the file at the destination, seal it on a hardware TEE (`acp-bootstrap seal-keys`), restart `acp-bootstrap`, and change the source's value with it |
 
-- Holding a token — with or without the measurement it names — reveals no DEK.
-- A destination key opens exactly one token and dies after five minutes.
-- The KEM suite is what the profiles of both sides accept, never less: a
-  suite outside the source's list, or one swapped in transit, is refused
-  before anything is verified or wrapped, and the record names the suite.
-- A replayed handshake cannot replace an outstanding key; a forged token is
-  rejected before it can use one up.
-- Every release is preceded by the three audit events, in order, persisted to
-  the signed log before the step they describe; every refusal after the
-  handshake ends with `KEY_RELEASE_DENIED`.
-- A restore is recorded only from Evidence of the TEE the key went to, over a
-  receipt that names that release; the destination materialises nothing before
-  every segment of the bundle has authenticated and every restored file matches
-  the sealed snapshot.
-- The operator's signed stop list is applied to every release; without a valid
-  one, nothing is released, and an older list cannot be put back.
+## What you can rely on
 
-## Known limits
+- A token gives no key to whoever holds it, with or without the measurement it
+  names. The destination's key opens one token and dies after five minutes.
+- A replayed request does not displace a key that waits for its token, and a
+  forged token does not use it up. A suite that was replaced on the way is
+  refused before any key is encapsulated.
+- Each step of a release is on the signed log before it is taken. A destination
+  that its evidence, the stop list or the allow-list refuses is there as
+  `KEY_RELEASE_DENIED`.
+- The destination puts no file in place before every segment of the bundle has
+  authenticated and every file matches the sealed snapshot.
 
-- The destination attests with real hardware only on SEV-SNP; other TEE families
-  are refused on both sides until their producers and verifiers run end to end.
-- Genome keys live in 0600 files on the release host; the source does not yet
-  keep them sealed to its own TEE (KNOWN_ISSUES #11).
-
-## Document history
-
-| Date | Change |
-|---|---|
-| 2026-05-09 | Initial Phase 4 runbook |
-| 2026-09-14 | Rewritten against the shipping binaries: X25519 KEM delivery (ADR 0009), `identity` subcommands, TLS 1.3 and fail-closed exposure; removed commands that do not exist |
-| 2026-09-14 | Genome v3 sealing, `-key-file` releases, destination restore and `crosscloud-confirm` (ADR 0011) |
-| 2026-10-21 | KEM suites and the cryptographic profile (ADR 0029): `crypto.profile`, the suite in the handshake, the token, the report, the log and the audit chain |
+What is not covered is in [KNOWN_ISSUES.md](../../KNOWN_ISSUES.md#keys).

@@ -1,59 +1,90 @@
-# The sealer on a Nitro enclave, against KMS itself
+# aws-nitro/sealer-e2e: the enclave's sealer against AWS KMS itself
 
-ADR 0036, part four, stage one. `run.sh`, from the operator's machine under
-the kit's role (`../iam/`), proves the Nitro enclave's sealer on hardware:
+A secret sealed for one enclave image opens inside that enclave, through AWS KMS
+itself, and nowhere else. A program in a production-mode enclave attests itself
+and opens the secret with the product's own producer, sealer and KMS client.
+Another image, another secret, another key's policy, an enclave in debug mode and
+a caller with no enclave are all refused, and CloudTrail records each call. The
+decision behind it is
+[ADR 0036](../../../../docs/adr/0036-the-nitro-enclave-as-a-key-release-destination.md).
 
-1. Two KMS keys for the run. The policy of one admits the run's image; the
-   other's admits another. Both deny `kms:Decrypt` to every principal when
-   no attestation document comes with it.
-2. An `m5.xlarge` with enclaves on, its role without permissions of its
-   own, IMDSv2 only, reachable by SSH from the operator's address alone.
-3. The enclave image: one static program (`enclave/`) and its
-   configuration — the keys and the parent's vsock ports — so PCR0 covers
-   both. The key policy is then pinned to that PCR0.
-4. Secrets sealed on the operator's machine with the shipping sealer
-   (`seal/`): 64 random bytes for the image's PCR0; the same for another
-   PCR0; the same sealed under another name and handed over as this one;
-   the same under the key whose policy admits another image.
-5. The enclave in production mode: it attests itself with the shipping
-   producer, opens each file with the shipping sealer — KMS `Decrypt` with
-   its own attestation document as Recipient, KMS's CMS opened inside —
-   and reports what opened (as a SHA-256) and what was refused, by name.
-   The parent (`parent/`, on `internal/shared/vsock`) forwards its TLS to
-   KMS and its HTTP to the instance metadata service, and reads neither.
-6. The parent's own role, and the kit's, ask KMS for the data key without
-   an enclave: both refused.
-7. The same image in debug mode: its document says debug, PCR0, PCR1 and
-   PCR2 zero — while PCR3 and PCR4 still measure the parent, though AWS's
-   guide says a debug document's PCRs are all zero, so a policy that pins
-   only the parent admits a debug enclave; the shipping sealer is not
-   built on a zero PCR0, and KMS refuses a debug-mode document sealed for
-   the production PCR0.
-8. Teardown, whatever happened: the instance, the security group, the key
-   pair; the keys scheduled for deletion (seven days).
-9. CloudTrail: every `Decrypt` on the run's keys, as AWS recorded it —
-   seven. The one granted, whose Recipient is the production enclave's own
-   document: its module id, PCR0 as the image digest, PCR1, PCR2, PCR3,
-   PCR4 and PCR8, as the enclave reported them. Two
-   `InvalidCiphertextException` (another image's file, another secret's).
-   Four `AccessDenied` — the other key's policy, the debug-mode document,
-   the parent and the kit without an enclave — which CloudTrail records
-   with no request parameters and no resources, naming the key only in the
-   error message (`cloudtrail.py` reads all three).
+## What it needs
+
+- the stack of [`iam`](../iam/README.md) in the AWS account, and the AWS CLI
+  signed in as the user that stack names
+- Go, `git`, `python3`, `curl`, `ssh` and `scp`
+- one `m5.xlarge`, and up to 15 minutes at the end for CloudTrail to show the
+  calls
+
+## Run it
 
 ```bash
 scripts/hardware-test/aws-nitro/sealer-e2e/run.sh
 ```
 
-Needs the AWS CLI with the operator's credentials, Go, Python 3 and SSH.
-The evidence goes to `evidence/<UTC time>/`. The verdict (`verdict.py`),
-check by check, is taken on it as recorded and kept with it
-(`verdict.txt`): PCR3 and PCR4 recomputed as AWS's guide computes them —
-SHA-384 over 48 zero bytes and the parent role's ARN, or its instance
-id; the formula held to AWS's own two examples first. Then `redact.py`
-takes out what names the account: its number, the operator's and the
-parent's addresses, every IAM unique identifier (an access key's and a
-role's each encode the account number), and PCR3 — SHA-384 over an ARN
-that carries the account number, twelve digits searched in minutes. The
-run removes the evidence if any of that, or the run's secret key or
-session token, is still in it.
+| Variable | Default | What it sets |
+| --- | --- | --- |
+| `VG_REGION` | `us-east-2` | the region: the one the stack allows |
+| `VG_INSTANCE_TYPE` | `m5.xlarge` | the enclave's parent instance |
+| `VG_WORK` | a folder in `$HOME/vg-nitro-runs` | the working folder, outside the tree |
+
+## What it does
+
+1. Two KMS keys are made for the run. One will admit the run's image, the other
+   admits a different one. Both deny `kms:Decrypt` to every caller that brings no
+   attestation document.
+2. An `m5.xlarge` starts with enclaves on. Its role has no permissions of its
+   own, its metadata service answers IMDSv2 only, and ssh is open to the
+   operator's address alone; the kit asks `checkip.amazonaws.com` for it.
+3. The enclave image is built from one static program (`enclave/`) and its
+   configuration, so PCR0 covers both. The first key's policy is pinned to that
+   PCR0.
+4. 64 random bytes are sealed on the operator's machine (`seal/`) in four ways,
+   and the enclave tries to open each. It sends KMS `Decrypt` with its own
+   attestation document as the recipient, and opens the answer inside. The parent
+   (`parent/`) forwards its traffic to KMS and to the metadata service and reads
+   neither.
+
+   | Sealed | What must come back |
+   | --- | --- |
+   | for this image | the same bytes |
+   | for another PCR0 | `InvalidCiphertextException` |
+   | under another name | `InvalidCiphertextException` |
+   | under the key that admits another image | `AccessDeniedException` |
+
+5. The parent's role and the kit's role ask KMS for the data key without an
+   enclave. Both are refused.
+6. The same image starts in debug mode. Its document has zeros for PCR0, PCR1 and
+   PCR2, so the sealer refuses to work there, and KMS refuses that document a
+   secret sealed for the production image.
+7. The instance, its security group and its key pair are deleted, and the keys are
+   scheduled for deletion in seven days, after a failure too.
+8. CloudTrail must show seven `Decrypt` calls on the run's keys: the one granted,
+   whose recipient is the production enclave's own document, and the six refused.
+
+`verdict.py` holds the record to each of these points. A good run ends its
+`verdict.txt` with `VERDICT PASS`.
+
+## What to know
+
+- Pin the image in a key policy, not only the parent. AWS's guide says that a
+  debug-mode document's PCRs are all zero, but PCR3 and PCR4, which measure the
+  parent's role and instance, keep their values. A policy that pins only them
+  admits a debug-mode enclave.
+- CloudTrail records a denied call without its parameters or resources: the key's
+  name is only in the error message.
+
+## Evidence files
+
+`evidence/<UTC time>/` holds the enclave's reports in both modes, the image's
+measurements, both key policies, the refusals without an enclave, CloudTrail's
+records, `run.txt`, `verdict.txt`, `teardown.txt` and `SHA256SUMS`.
+
+`redact.py` takes out what names the account: its number, the two public
+addresses, IAM's unique identifiers, and PCR3, a hash from which the account
+number can be searched in minutes. The run deletes the record if any of that, or a
+credential, is still in it.
+
+The runs on record are in
+[`runs/aws-nitro/sealer-e2e`](https://github.com/vault-genome/evidence/tree/main/runs/aws-nitro/sealer-e2e),
+and claim [C51](../../../../VERIFIABLE-CLAIMS.md#c51) stands on them.

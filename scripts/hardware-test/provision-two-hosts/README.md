@@ -1,77 +1,82 @@
-# provision-two-hosts — the three commands across two clouds and two chips
+# provision-two-hosts: a deployment on two hosts, in two clouds
 
-The two-host form of `acpctl provision` (ADR 0028), run where it is meant
-to run: the authority on a GCP SEV-SNP guest (AMD Milan, n2d-standard-4),
-the worker on an Azure SEV-SNP Confidential VM (AMD Genoa, DC4as_v5), the
-Return Path between them over the Internet under mutual TLS, the
-authority's port 9443 open to the worker's address only.
+The three commands of `acpctl provision` for two hosts
+([ADR 0028](../../../docs/adr/0028-provisioning-across-two-hosts.md)) set up an
+authority on an AMD SEV-SNP guest of Google Cloud (Milan) and a worker on a
+Confidential VM of Azure (Genoa). The worker is admitted over the Internet and
+a gate job comes back EXACT.
 
-- `run.sh` is the operator's hands: it builds and uploads, brings both
-  machines up, carries the bundle from the authority to the worker and
-  the identity back (the authority's side through the run's private
-  bucket, the worker's over ssh), collects both sides and deletes
-  everything, also on failure.
-- `authority.sh` (the GCP startup script) runs step 1, `acpctl provision
-  authority` — keygen, sagvd for an `azure-sev-snp` worker with the Genoa
-  chain and the AMD bulletins its chip is accepted without
-  (`deploy/azure/accept-without.txt`), the Milan chain in the bundle for
-  the worker's verifier, the
-  authority's identity from the chip, its key files sealed, the bundle
-  written and, once handed off, removed from the host — then the
-  fine-tune sealed into the genome directory, and after the worker's
-  identity arrives step 3, `acpctl provision pin-worker`, sagvd, the gate
-  job, the audit log verified under the key provision kept.
-- `worker.sh` (over ssh) runs step 2, `acpctl provision join` — the
-  bundle's files into the worker's deployment, `acp-compute.json` for the
-  authority the bundle names, the worker's identity from the vTPM's HCL
-  report, its key files sealed to the vTPM, the bundle deleted — then
-  starts `acp-compute` on it.
+## What it needs
+
+- `gcloud` and `az`, both logged in, and Go, `python3`, `curl` and `ssh` on the
+  computer the kit is run from.
+- In Google Cloud, a project with the network `default` and quota for one
+  `n2d-standard-4` with SEV-SNP.
+- In Azure, quota for one `Standard_DC4as_v5`. The resource group is created if
+  it is not there, and it is not deleted.
+- Both machines for about 15 minutes.
+
+## Run it
 
 ```bash
 scripts/hardware-test/provision-two-hosts/run.sh <gcp-project> [gcp-zone] [azure-rg] [azure-location]
 ```
 
-What comes back (`evidence/<stamp>/`): `authority/` and `worker/` with
-each side's `steps.txt`, `provision-*.out`, the three `provision.json`
-phases (`awaiting-worker`, `joined`, `complete`), the bundle's manifest
-and listing (names and hashes, no bytes), both identities, both
-configurations (paths, no secret), the job view with its gate verdict,
-the audit verification, the logs and metrics; `timeline.txt` from the
-orchestrator and from each guest; `machines.txt`; `runner.log`;
-`sha256sums.txt`. Keys, seeds and the token stay on the machines and die
-with them; the bundle exists on the authority until it is handed off, on
-the orchestrator until it is carried, and on the worker until `join` has
-sealed its files.
+The defaults are `us-central1-c`, `vg-p2-weu` and `westeurope`.
 
-Run on record: [`runs/provision-two-hosts/20261017T024319Z`](https://github.com/vault-genome/evidence/tree/main/runs/provision-two-hosts/20261017T024319Z) (claim C39) — provision
-authority 10.5 s on the Milan guest, the bundle 15,360 bytes (seven
-files under a manifest), provision join 0.58 s on the Genoa guest with
-the identity from the vTPM and three key files sealed to it, pin-worker
-0.03 s; the session opened 5 s after sagvd was ready (handshake 841 ms,
-`peer_product Genoa`), the gate job EXACT 6/6 in 6.2 s, sixteen audit
-events verified; 7 min 20 s from the orchestrator's first command to its
-last. The two runs before it stopped at step 2 for the kit's own
-mistakes (the worker's family had to be named: `auto` then read only
-configfs-tsm, which the paravisor does not expose; tpm2-tools must be on
-the worker: the provider reads the HCL report through `tpm2_nvread`);
-both are fixed here.
+| Variable | What it sets |
+| --- | --- |
+| `VG_SIZE` | the worker's size, `Standard_DC4as_v5` unless set |
+| `VG_SSH_PUB` | the public key for the worker, `~/.ssh/id_ed25519.pub` unless set; its private half is beside it |
+| `VG_SSH_FROM` | who may reach the worker's port 22, as `<address>/32`: this computer unless set |
+| `VG_WORKER_PRODUCT`, `VG_AUTHORITY_PRODUCT` | the AMD products whose certificate chains each side takes for the other: `genoa` and `milan` |
+| `VG_KEEP_ON_FAILURE` | when set, a run that failed leaves its machines, its firewall rule and its bucket for a look |
 
-Second run on record, the worker joining under `--provider auto`:
-[`runs/provision-two-hosts/20261017T114030Z`](https://github.com/vault-genome/evidence/tree/main/runs/provision-two-hosts/20261017T114030Z) — `join` found no configfs-tsm, read the
-vTPM's HCL report and resolved `azure-sev-snp` (`worker/acp-compute.log`:
-`resolved_from=vtpm-hcl`; `worker/steps.txt`: `provider=auto …
-worker_provider=azure-sev-snp worker_sealer=tpm2`), the same Genoa
-measurement; the session opened 3 s after sagvd was ready, the gate job
-EXACT 6/6 in 5 s, the audit log verified; 8 min 55 s end to end. The
-authority's `authority/sagvd-metrics.txt` carries
-`vg_tee_attestation_total{provider="azure-sev-snp",role="verify"} 1`: the
-verification counted under the worker's family.
+## What it does
 
-Third run on record, the worker's boot pinned (claim C54):
-[`runs/provision-two-hosts/20261024T174939Z`](https://github.com/vault-genome/evidence/tree/main/runs/provision-two-hosts/20261024T174939Z) — the binaries of commit `e9a4d914`;
-`pin-worker` pinned the Azure worker's measurement and its vTPM's boot
-digest in `sagvd.json` (`authority/steps.txt`: `worker_boot=65442b83…
-sagvd_pcr_digests=65442b83…`), the value the worker's identity printed;
-the session opened 3 s after sagvd was ready, the gate job EXACT 6/6 in
-6 s, the audit log verified; the authority's script 459.2 s.
+1. `run.sh` builds the programs and creates a private bucket and both machines.
+   Firewall rules open the authority's port 9443 to the worker's address only, and
+   the worker's ssh to this computer's only; the kit asks `api.ipify.org` for this
+   computer's address.
+2. On the authority (`authority.sh`, its startup script) `acpctl provision
+   authority` makes the keys, writes `sagvd.json` for an `azure-sev-snp` worker,
+   seals the authority's key files to its chip and writes the worker's bundle.
+   The AMD bulletins whose fixes Azure's hosts do not show are accepted by name,
+   from `deploy/azure/accept-without.txt`. A small model is fine-tuned and sealed.
+3. `run.sh` carries the bundle to the worker, by the bucket and over ssh. It is
+   deleted wherever it has been.
+4. On the worker (`worker.sh`, over ssh) `acpctl provision join` writes
+   `acp-compute.json` for the authority the bundle names, reads the worker's
+   identity from the vTPM's report and seals the worker's key files to the vTPM.
+   It reads that report with `tpm2_nvread`: the script installs `tpm2-tools`
+   first.
+5. The identity goes back the same way. `acpctl provision pin-worker` pins the
+   worker's measurement and its boot.
+6. `acp-compute` dials the authority across the Internet under mutual TLS, the
+   gate job runs, and the audit log is verified under the key the authority kept
+   for the operator.
+7. Everything the run created is deleted, after a failure too, unless
+   `VG_KEEP_ON_FAILURE` is set.
 
+A good run prints
+`OK: three commands across two clouds, a gate job EXACT, the audit log verified`,
+and only when each of the three commands succeeded, the verdict is EXACT and
+`acpctl audit verify` accepts the log.
+
+## Evidence files
+
+`evidence/<UTC time>/` holds, in `authority/` and `worker/`:
+
+- `steps.txt`, the output of each command, the logs and the metrics
+- `provision.json` in its three phases, `awaiting-worker`, `joined` and
+  `complete`, with both identities and both configurations
+- the bundle's manifest and listing: names and hashes, no bytes
+- the job with its verdict, and the audit log with what verified it
+
+Beside them are `timeline.txt`, `machines.txt`, `runner.log` and
+`sha256sums.txt`. No key, seed or token is in the record.
+
+The runs on record are in
+[`runs/provision-two-hosts`](https://github.com/vault-genome/evidence/tree/main/runs/provision-two-hosts).
+Claims [C39](../../../VERIFIABLE-CLAIMS.md#c39) and, for the worker's boot,
+[C54](../../../VERIFIABLE-CLAIMS.md#c54) stand on them.

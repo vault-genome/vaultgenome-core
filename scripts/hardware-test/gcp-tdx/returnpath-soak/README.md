@@ -1,34 +1,62 @@
-# returnpath-soak — one authority and N workers for an hour on TDX
+# gcp-tdx/returnpath-soak: one authority under load for hours on Intel TDX
 
-The TDX twin of `../../gcp-sev-snp/returnpath-soak/`: the returnpath-e2e
-guest up to the sealed genome on a c3 Trust Domain, then sagvd at
-`runtime.max_sessions: N` with N workers (`VG_WORKERS`, default 3; the real
-CPU door) and 2N jobs kept in flight for `VG_SOAK_MINUTES` (default 60).
-Every completion is recorded with its queue, run and total time
-(`jobs.csv`); every minute the daemons' resident memory and open
-descriptors, the load and sagvd's session, queue, handshake-failure and
-refusal metrics (`snapshots.csv`); the logs are kept by their sizes,
-warnings, ends and every `handshake_ms`; the audit log of the whole soak is
-verified and counted by kind at the end. The guest is a c3-standard-8
-(`VG_MACHINE`).
+One authority on a Google Cloud Confidential VM with Intel TDX serves N workers
+without a pause and is measured every minute. The kit has shown:
+
+- 2429 jobs in sixty minutes, every one EXACT, nothing refused or failed
+  ([C33](../../../../VERIFIABLE-CLAIMS.md#c33));
+- the authority's own memory flat over two hours and 4901 jobs, never above
+  14.6 MB ([C34](../../../../VERIFIABLE-CLAIMS.md#c34)).
+
+## What it needs
+
+- A Google Cloud project with the Compute and Storage APIs on and room for one
+  `c3-standard-8` Confidential VM (Intel TDX), for the length of the soak and
+  about ten minutes more.
+- `gcloud`, signed in; Go and `python3`.
+
+## Run it
 
 ```bash
 VG_WORKERS=3 VG_SOAK_MINUTES=60 scripts/hardware-test/gcp-tdx/returnpath-soak/run.sh <project> [zone]
 ```
 
-After the run, `../../gcp-sev-snp/returnpath-soak/summarize.py <evidence dir>`
-derives the percentiles, the rate and the drifts into `summary.json`.
+| | |
+| - | - |
+| `zone` | `us-central1-a` unless given |
+| `VG_WORKERS` | the workers, N; 3 unless set |
+| `VG_SOAK_MINUTES` | the length of the soak; 60 unless set |
+| `VG_MACHINE` | the machine type; `c3-standard-8` unless set |
 
-Run on record: [`runs/gcp-tdx/returnpath-soak/20261016T130106Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-tdx/returnpath-soak/20261016T130106Z) (claim C33) — 2429 jobs in
-sixty minutes, every one EXACT, nothing refused or failed; 40.4 a minute
-from the first minute to the last, p50 8.6 s and p99 9.3 s from
-submission to verdict, handshakes p50 94 ms and none above half a
-second; 38,864 audit events verified in 3.2 s; and the authority's
-memory 16 → 280 MB over the hour (KNOWN_ISSUES #18).
+## What it does
 
-Two-hour runs after the fix: [`runs/gcp-tdx/returnpath-soak/20261016T153617Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-tdx/returnpath-soak/20261016T153617Z) (the first two
-fixes; anonymous memory 6.0 → 16.0 MB over 4883 jobs — the kilobyte a
-job that pointed at the session issuer) and [`runs/gcp-tdx/returnpath-soak/20261016T174732Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-tdx/returnpath-soak/20261016T174732Z)
-(claim C34, the finished fix: 4901 jobs, every one EXACT, anonymous
-memory 6.5 → 12.2 MB and never above 14.6 MB, file-backed 10 → 103 MB
-with the audit log at 168 MB and the views at 67 MB on disk).
+The machine is prepared as [`returnpath-e2e`](../returnpath-e2e/README.md) does
+it. Then `sagvd` runs with `runtime.max_sessions` at N, N workers restore on the
+CPU, and 2N jobs are kept in flight for the whole time. Every finished job gets a
+line, and every minute the daemons' memory and open descriptors, the load, the
+sessions, the queue and the refusals. The audit log of the whole soak is verified
+and counted by kind at the end, and the VM and the bucket are deleted.
+
+The audit log stays one file here. Closing it into segments under load is
+measured by
+[`gcp-sev-snp/returnpath-soak`](../../gcp-sev-snp/returnpath-soak/README.md).
+
+## Evidence files
+
+The kit writes to `evidence/<stamp>/`, which git leaves out. The runs kept are
+in [`runs/gcp-tdx/returnpath-soak`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-tdx/returnpath-soak):
+`steps.txt`, `jobs.csv` with every job, `snapshots.csv` with every minute,
+`handshake_ms` of every session and `audit-verify.json`. This derives the
+percentiles, the rate and the drifts into `summary.json`:
+
+```bash
+python3 scripts/hardware-test/gcp-sev-snp/returnpath-soak/summarize.py <evidence dir>
+```
+
+A good run ends with `PASS:`, what it has shown and the folder of its record.
+`check.sh <record>` judges a record brought back earlier in the same way. It asks
+that every job was EXACT and none was left waiting, that the authority was
+watched all the time, refused no worker and did not grow in memory with the work,
+and that the audit log verifies and holds every release. The rate is that of one
+host, which the workers share with the authority; the tables of both chips are in
+[the measured limits](../../../../docs/operator/limits.md).

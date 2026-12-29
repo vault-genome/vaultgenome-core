@@ -1,160 +1,89 @@
 # ADR 0035 — The AWS Nitro verifier, from the specification
 
-**Status:** Accepted — implemented (2026-09-22)
-**Date:** 2026-09-22
-**Authors:** Serhii Nikolaichuk (CEO), Rodion Sorokin (CTO)
-**Builds on:** ADR 0001 (frozen Producer/Verifier/Sealer), ADR 0002 (adapter dispatch), ADR 0007 (variable-length measurements), ADR 0013 (no stubs on the path), ADR 0018 (a verifier written from the vendor's specification and proven on the vendor's own output)
-**Amends:** `internal/shared/tee` (the `aws-nitro` verifier; `AWSNitroVerifierConfig.Now`; `AuditAWSNitroDocument`); `acpctl attest nitro`; KNOWN_ISSUES #1; ROADMAP ("Blocked on hardware or quota")
-
----
+**Status:** Accepted, 2026-09-22. Extended by ADR 0036 ([the Nitro enclave as a
+key-release destination](0036-the-nitro-enclave-as-a-key-release-destination.md)).
 
 ## Context
 
-The AWS Nitro adapter has been in the repository since the first cohort,
-and it was scaffolding: the four functions that parse the COSE_Sign1
-envelope, decode the attestation document, walk the certificate chain and
-check the signature returned "not yet wired (Phase 2)", the AWS root was
-not pinned (`awsNitroPinnedRoots` returned nil), and the integration tests
-passed because the test harness swapped those four functions for fakes
-that round-tripped a JSON envelope. ROADMAP said "the verifiers are
-written"; KNOWN_ISSUES #1 said "still scaffolding". The second was true.
-
-Four production-mode attestation documents were captured in May 2026 on
-real Nitro Enclaves (three Ohio zones and one Irish one,
-[`runs/aws-nitro`](https://github.com/vault-genome/evidence/tree/main/runs/aws-nitro)) and validated then by the
-kit's Python script — never by this repository's code.
-
-On 2026-09-22 the program put AWS Nitro first in the engineering queue
-(the first buyer is an American partner; the first signed entry into the
-policy is export control and the chip's location, in AWS's terms). The
-enclave itself waits on a quota. What does not wait is the verifier: the
-hypervisor's own documents are on disk, and a verifier that cannot verify
-them has no business waiting for a live one.
+An AWS Nitro enclave proves what it is with an attestation document that the
+hypervisor signs: CBOR (RFC 8949) in a COSE_Sign1 envelope (RFC 9052), as AWS
+specifies in
+[Verifying the root of trust](https://docs.aws.amazon.com/enclaves/latest/user/verify-root.html).
+The verifier's parser is the first code that the bytes of a peer reach, before
+any signature is checked.
 
 ## Decision
 
-### The codec is written from the specification, not taken from a library
+1. **The codec is written from the specification, not taken from a library.** A
+   library would be the only third-party parser on that path. The codec decodes
+   the subset the document uses: unsigned and negative integers, byte and text
+   strings, arrays, maps with integer or text keys, null, and tag 18, with
+   definite or indefinite lengths. It refuses everything else, and more than 64
+   KiB of input, nesting past 8 and more than 4096 items. Indefinite lengths are
+   in the subset because the hypervisor writes the document's map with one.
 
-The attestation document is CBOR (RFC 8949) in a COSE_Sign1 envelope
-(RFC 9052), specified by AWS in "Verifying the root of trust". The
-verifier decodes exactly the subset the document uses — unsigned and
-negative integers, byte and text strings, arrays, maps with integer or
-text keys, the null value, tag 18 — with definite or indefinite lengths,
-and refuses everything else: floating-point numbers, the other simple
-values, reserved additional-information values, a break code outside an
-indefinite-length item, more than 64 KiB, nesting past 8, more than 4096
-items. It is in-house (`aws_nitro_cbor.go`, about 250 lines) for the
-reason the dependency policy exists: this parser is the first code an
-unauthenticated peer's bytes reach, before any signature is checked, and
-a library there would be the first third-party parser on that path.
+2. **The envelope and the document are closed forms.**
 
-Indefinite lengths were not in the first draft of this codec — the
-specification's CDDL says nothing about encoding — and the four genuine
-documents refused to decode: the hypervisor writes the document's map
-with an indefinite length (`0xbf … 0xff`) and everything inside it
-definite. The genuine captures found the defect in an hour. That is what
-they are for.
+   | Part | What it must be |
+   | --- | --- |
+   | Protected header | names ES384 (`alg` = −35) exactly once; `crit` is refused |
+   | Payload | attached |
+   | Signature | 96 bytes, r ‖ s over P-384 |
+   | Tag 18 | accepted, not required |
+   | `module_id`, `timestamp` | a text, milliseconds since the epoch |
+   | `digest` | `SHA384` |
+   | `pcrs` | index 0..31, values of 32, 48 or 64 bytes |
+   | `certificate`, `cabundle` | DER, 1 to 1024 bytes each |
+   | `public_key`, `user_data`, `nonce` | absent, null or up to 1024 bytes |
 
-### What the envelope and the document must be
+   A field outside the specification, a repeated field, a wrong type or a wrong
+   size is refused. If AWS adds a field, its documents are refused until this code
+   takes it.
 
-- The protected header names ES384 (`alg` = −35) exactly once; a `crit`
-  parameter is refused, since this verifier understands none; the
-  payload is attached; the signature is 96 bytes (r ‖ s over P-384). The
-  tag 18 is accepted and not required, as AWS says.
-- The document is a closed map: `module_id`, `timestamp`, `digest`
-  (`SHA384`), `pcrs` (index 0..31, values of 32, 48 or 64 bytes),
-  `certificate` and `cabundle` (DER, 1..1024 bytes each), and the
-  optional `public_key`, `user_data`, `nonce` (null or up to 1024 bytes).
-  A field outside the specification, a repeated field, a wrong type or
-  size is a refusal. A future document with a new field will be refused
-  until this verifier is changed deliberately — fail closed.
+3. **The chain ends at the root pinned in the binary.** That is the AWS Nitro
+   Enclaves Root CA G1, held by a test to the SHA-256 fingerprint AWS prints
+   (`64:1A:03:21…8F:79:BB:5B`). The document's `cabundle[0]` must be that very
+   root, and the path from the signing certificate to it is verified at the
+   verifier's clock, without revocation, as AWS specifies. The signing key must be
+   P-384. No setting of a daemon names another root; for an audit `--root` of
+   `acpctl attest nitro` does. An enclave in another partition of AWS, such as
+   GovCloud, has not been tried.
 
-### The chain is anchored at the root this repository pins
+4. **Time is the verifier's clock, and in an audit the document's own.** The
+   hypervisor issues the signing certificate for three hours, so a captured
+   document cannot verify today. The question to ask of a capture is whether it
+   was valid when it was signed. `acpctl attest nitro` asks it at the document's
+   timestamp (`--at` names another time), compares PCR0 with `--expected-pcr0`,
+   and exits 0 when the document verifies and 5 when it does not.
 
-The built-in root is the AWS Nitro Enclaves Root CA G1 (`aws_nitro_roots.go`),
-whose SHA-256 fingerprint `64:1A:03:21…8F:79:BB:5B` AWS prints in the
-attestation documentation; a test holds the embedded certificate to it,
-and it was fetched from AWS again on 2026-09-22 and compared. An operator
-may pin another (`PinnedRoots`: a GovCloud partition, a rotation). The
-document's `cabundle[0]` must be one of the pinned roots — the document
-names its anchor and the verifier's must be the same one — and the path
-signing certificate → intermediates → root is verified with the standard
-library at the verifier's clock, without revocation, as AWS specifies
-("CRL must be disabled"). The signing certificate's key must be P-384.
-
-### Time is the verifier's clock, and an audit's clock is the capture
-
-`AWSNitroVerifierConfig.Now` (default `time.Now`) is what the chain's
-validity and the timestamp's freshness are checked against. The
-hypervisor issues the signing certificate for three hours, so a captured
-document cannot verify "now"; `AuditAWSNitroDocument(ev, roots, at)` with
-a zero `at` audits it at its own timestamp — the question to ask of a
-capture is whether the chain was valid when the hypervisor signed.
-`acpctl attest nitro` is that audit as an operator command, with
-`--expected-pcr0` from `nitro-cli describe-eif`, `--root` and `--at`;
-it exits 0 when the document verifies and 5 when it does not.
-
-### A challenge is mandatory
-
-The Verifier refuses a document that carries no nonce, or another nonce
-than the challenger's. The four May documents carry none (the kit asked
-the NSM for none), and the Verifier refuses them even at their capture
-time; the audit, which asks no challenge, verifies them. Both are tested
-on the genuine documents. A debug-mode enclave (PCR0 all zeroes) is
-refused; PCR selection and the acceptable set are as before.
-
-### What stays refused
-
-Nothing, since ADR 0036: the NSM producer and the KMS sealer are written
-from their interfaces and proven in a production-mode enclave, and a
-live enclave has attested to this code end to end and taken a key
-release across clouds (C51, C52); the verifier registry and
-`acp-bootstrap` run the `aws-nitro` family. VERIFIABLE-CLAIMS says what
-is and is not claimed.
-
-## Evidence
-
-- The shipping verifier on the four production documents of May 2026, at
-  their capture time: VERIFIED, five certificates to
-  `CN=aws.nitro-enclaves`, ES384 signature valid, PCR0/1/2 equal to what
-  `nitro-cli describe-eif` printed for the image, `user_data` equal to the
-  SHA-512 of the build manifest, `nonce` absent, `debug` false; at
-  2026-09-22: NOT VERIFIED, the signing certificate expired on
-  2026-05-08T03:52:52Z — `07-go-verifier-audit.json` of each machine in [`runs/aws-nitro`](https://github.com/vault-genome/evidence/tree/main/runs/aws-nitro),
-  written by `acpctl attest nitro --json`. VM1's raw document is in the
-  repository (`internal/shared/tee/testdata/aws-nitro/`, published
-  2026-09-22 by the founders' decision; it carries only what the
-  hypervisor signs for any relying party), so
-  `TestAWSNitro_GenuineProductionCaptures` runs on it in CI and asserts
-  all of the above plus the Verifier's refusal for want of a nonce and
-  the refusal of a flipped byte; the other three documents stay under
-  NDA and the test runs on them too when `VG_NITRO_CAPTURE_DIR` names
-  their directory. VERIFIABLE-CLAIMS C49 states the claim.
-- A synthetic five-certificate P-384 chain (`aws_nitro_fixture_test.go`)
-  signs the documents the unit and integration tests verify, so every
-  byte of the production codec runs in CI: twenty refusals one knob at a
-  time (nonce, signature, stranger's key, another chain, swapped root,
-  missing intermediate, expiry, algorithm, `crit`, detached payload,
-  digest, unknown field, missing bundle, stale timestamp, debug mode,
-  PCR policy, PCR length), the rolling set and the PCR selector.
-- Fuzzing, 20 seconds each on 2026-09-22: `FuzzCBORDecode_NoPanic`
-  1.3 million executions, `FuzzAWSNitroVerifier_Verify_NoPanic` 425
-  thousand, no panic. The
-  `user_data` binds the manifest's bytes only: the May kit wrote the
-  manifest in its debug build and reused it for the production one, so its
-  PCR fields are not the attested image's; the image is the PCRs, and a
-  key's binding is the verifier's challenge, which the captures lack and
-  the daemons' Verify requires.
+5. **A challenge is mandatory.** The verifier refuses a document with no nonce or
+   with another nonce than the challenger's, a timestamp more than the allowed
+   skew from its clock (five minutes unless the policy sets it), an enclave in
+   debug mode (PCR0 all zeroes), and a PCR0 it was not told to accept. The audit
+   asks for no challenge.
 
 ## Consequences
 
-- The Nitro verifier is code that verifies AWS's own output, not a
-  promise; the live drill can start the day the quota lands, and
-  `acpctl attest nitro` is the tool that drill's runbook needs to check
-  what it captured.
-- A spec-strict decoder may refuse a document AWS changes the shape of.
-  That is the intended failure: loud, at the verifier, fixed by a
-  deliberate change here — never by accepting what was not specified.
-- Nothing is claimed for the producer, the sealer or a key release on
-  Nitro. KNOWN_ISSUES #1 and ROADMAP say so, and VERIFIABLE-CLAIMS keeps
-  Nitro under "what we do not claim" until the live run.
+- The verifier has verified AWS's own output: four documents that the hypervisor
+  issued to production enclaves in Ohio and Ireland, each at its own time, with
+  five certificates to `CN=aws.nitro-enclaves` and the PCRs that
+  `nitro-cli describe-eif` printed for the image
+  ([C49](../../VERIFIABLE-CLAIMS.md#c49)). One is in the tree
+  (`internal/shared/tee/testdata/aws-nitro/`), and CI runs
+  `TestAWSNitro_GenuineProductionCaptures` on it; the other three are not public.
+- `user_data` in those documents binds the bytes of the build manifest and not the
+  image. The image is the PCRs.
+- A synthetic chain of five P-384 certificates signs the documents of the unit and
+  integration tests, so every branch of the codec runs in CI, and two fuzz targets
+  feed it: `FuzzCBORDecode_NoPanic` and `FuzzAWSNitroVerifier_Verify_NoPanic`.
+- An enclave attests to this verifier for a release of keys. The producer in the
+  enclave and its sealer are
+  [ADR 0036](0036-the-nitro-enclave-as-a-key-release-destination.md).
+
+## Alternatives
+
+- **A CBOR or COSE library.** It would be the first third-party parser that an
+  unauthenticated peer's bytes reach, and it would decode much that the document
+  never uses.
+- **Skipping fields the specification does not name.** An unknown field would then
+  pass in silence. A refusal is seen, and is mended on purpose.

@@ -25,8 +25,7 @@ import (
 // threat model say for each control where it is done and what shows it: a
 // file, a test, a setting, a claim, a decision. Each is held to the tree here.
 
-// heldPages are the pages held to the tree. A review is a record of its day
-// (docs/security/review-*.md) and is not held.
+// heldPages are the pages held to the tree.
 var heldPages = []string{
 	"docs/compliance/README.md",
 	"docs/compliance/banking.md",
@@ -40,7 +39,6 @@ var heldPages = []string{
 
 const (
 	cataloguePage = "docs/compliance/controls.md"
-	trialPage     = "docs/TRIAL-v0.10.0.md"
 	thisCheck     = "test/doctrine/catalogue_test.go" // it names what is not there, and is not read for words
 )
 
@@ -59,8 +57,6 @@ var (
 	testDeclared = regexp.MustCompile(`^(?:Test|Fuzz)[A-Z_]`)
 	bareFile     = regexp.MustCompile(`^[A-Za-z0-9_.*-]+\.(go|py|sh|yml|md)$`)
 	claimNamed   = regexp.MustCompile(`\bC([1-9][0-9]*)\b`)
-	trialNamed   = regexp.MustCompile(`\bT([1-9][0-9]*)\b`)
-	trialRow     = regexp.MustCompile(`(?m)^\| (T[0-9]+) \|`)
 	decision     = regexp.MustCompile(`\bADR[ -](0[0-9]{3}(?:(?:, | and |, and )0[0-9]{3})*)`)
 	fourDigits   = regexp.MustCompile(`0[0-9]{3}`)
 	controlNamed = regexp.MustCompile(`\bVG-([0-9]{3})\b`)
@@ -80,7 +76,6 @@ type treeFacts struct {
 	words     map[string]bool // every word of the code, the scripts and the settings
 	product   map[string]bool // every word of the product's own code, without its tests
 	claims    map[string]bool
-	trials    map[string]bool
 	controls  map[string]bool
 	decisions map[string]bool
 }
@@ -99,7 +94,7 @@ func ofTheCode(name string) bool {
 // nor what is not the project's own.
 func factsOf(tree fs.FS) (treeFacts, error) {
 	f := treeFacts{tree: tree, tops: map[string]bool{}, files: map[string]bool{}, tests: map[string]bool{}, words: map[string]bool{}, product: map[string]bool{},
-		claims: map[string]bool{}, trials: map[string]bool{}, controls: map[string]bool{}, decisions: map[string]bool{}}
+		claims: map[string]bool{}, controls: map[string]bool{}, decisions: map[string]bool{}}
 	err := fs.WalkDir(tree, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -160,8 +155,7 @@ func factsOf(tree fs.FS) (treeFacts, error) {
 		row  *regexp.Regexp
 		into map[string]bool
 	}{
-		{claimsRegister, regexp.MustCompile(`(?m)^### (C[0-9]+) — `), f.claims},
-		{trialPage, trialRow, f.trials},
+		{claimsRegister, regexp.MustCompile(`(?m)^\| <a id="c[0-9]+"></a>\[(C[0-9]+)\]\(`), f.claims},
 		{cataloguePage, controlRow, f.controls},
 	} {
 		raw, err := fs.ReadFile(tree, of.page)
@@ -279,11 +273,6 @@ func (f treeFacts) faults(page, text string) (faults []string) {
 				say("the claim " + m)
 			}
 		}
-		for _, m := range trialNamed.FindAllString(line, -1) {
-			if !f.trials[m] {
-				say("the trial row " + m)
-			}
-		}
 		for _, m := range decision.FindAllString(line, -1) {
 			for _, d := range fourDigits.FindAllString(m, -1) {
 				if !f.decisions[d] {
@@ -365,13 +354,13 @@ func TestCatalogue_TheCheckFindsEachFault(t *testing.T) {
 	t.Parallel()
 	facts := treeFacts{tree: os.DirFS(t.TempDir()), tops: map[string]bool{"internal": true, "docs": true},
 		files: map[string]bool{"gate.go": true}, tests: map[string]bool{"TestGate_Opens": true}, words: map[string]bool{"tcb_floor": true, "kds-url": true, "MinVersion": true},
-		claims: map[string]bool{"C1": true}, trials: map[string]bool{"T1": true}, controls: map[string]bool{"VG-001": true}, decisions: map[string]bool{"0001": true}}
+		claims: map[string]bool{"C1": true}, controls: map[string]bool{"VG-001": true}, decisions: map[string]bool{"0001": true}}
 	page := strings.Join([]string{
 		"# A page",
-		"`gate.go`, `TestGate_*`, `tee.peer.tcb_floor`, `--kds-url`, `MinVersion: x`, `[user_check]`, `internal/<name>/`, C1, T1, VG-001, ADR 0001, [here](#a-page).",
+		"`gate.go`, `TestGate_*`, `tee.peer.tcb_floor`, `--kds-url`, `MinVersion: x`, `[user_check]`, `internal/<name>/`, C1, VG-001, ADR 0001, [here](#a-page).",
 		"`door.go` `TestDoor_Opens` `TestDoor*` `internal/door/`",
 		"`tee.peer.tcb_ceiling` `--amd-kds-url` `LogReader`",
-		"C2, T2, VG-002, ADR 0001, 0002 and 0003.",
+		"C2, VG-002, ADR 0001, 0002 and 0003.",
 		"[there](door.md) [nowhere](#another-page) [out](https://example.com/door.md#x)",
 		"```",
 		"`nothing.go` is read in a block of code, nor C9",
@@ -380,7 +369,7 @@ func TestCatalogue_TheCheckFindsEachFault(t *testing.T) {
 	want := []string{
 		"docs/a.md:3: the file door.go", "docs/a.md:3: the test TestDoor_Opens", "docs/a.md:3: the test TestDoor*", "docs/a.md:3: the path internal/door/",
 		"docs/a.md:4: the name tcb_ceiling", "docs/a.md:4: the flag --amd-kds-url", "docs/a.md:4: the name LogReader",
-		"docs/a.md:5: the claim C2", "docs/a.md:5: the trial row T2", "docs/a.md:5: the decision ADR 0002", "docs/a.md:5: the decision ADR 0003", "docs/a.md:5: the control VG-002",
+		"docs/a.md:5: the claim C2", "docs/a.md:5: the decision ADR 0002", "docs/a.md:5: the decision ADR 0003", "docs/a.md:5: the control VG-002",
 		"docs/a.md:6: the link door.md", "docs/a.md:6: the place #another-page of its own",
 	}
 	if got := facts.faults("docs/a.md", page); !slices.Equal(got, want) {
@@ -400,9 +389,9 @@ func TestCatalogue_ThePagesNameWhatIsInTheTree(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read the tree: %v", err)
 	}
-	if len(facts.tests) == 0 || len(facts.product) == 0 || len(facts.claims) == 0 || len(facts.trials) == 0 || len(facts.controls) == 0 || len(facts.decisions) == 0 {
-		t.Fatalf("%d tests, %d words of the product, %d claims, %d trial rows, %d controls, %d decisions: the check read nothing of one of them",
-			len(facts.tests), len(facts.product), len(facts.claims), len(facts.trials), len(facts.controls), len(facts.decisions))
+	if len(facts.tests) == 0 || len(facts.product) == 0 || len(facts.claims) == 0 || len(facts.controls) == 0 || len(facts.decisions) == 0 {
+		t.Fatalf("%d tests, %d words of the product, %d claims, %d controls, %d decisions: the check read nothing of one of them",
+			len(facts.tests), len(facts.product), len(facts.claims), len(facts.controls), len(facts.decisions))
 	}
 	pages := map[string]string{}
 	for _, page := range heldPages {

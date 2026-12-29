@@ -3,19 +3,14 @@
 ## Our Commitment
 
 This project builds infrastructure intended to preserve continuity of AI
-systems and the data centers behind them through catastrophic loss, including
-during active war. The people working on it deserve a space that is technically
-rigorous, respectful, and resilient to stress. In turn, contributors are
-expected to extend the same to each other.
+systems and the data centers behind them through catastrophic loss, war
+included. The people working on it deserve a space that is technically rigorous
+and respectful, and extend the same to each other.
 
 We follow the **Contributor Covenant, version 2.1**, with the project-specific
 additions below. The full text is available at:
 
     https://www.contributor-covenant.org/version/2/1/code_of_conduct/
-
-The full Contributor Covenant text will be inlined into this file before the
-first public release. Until then, the reference above is binding in conjunction
-with the section below.
 
 ## Project-Specific Standards
 

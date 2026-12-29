@@ -1,28 +1,28 @@
-# Runbook: real AMD SEV-SNP attestation (production TEE mode)
+# Real AMD SEV-SNP attestation
 
-Without hardware the platform runs with the **simulated** TEE backend
-(`ProviderSimulated`) — good for local testing and the `cmd/acp-demo`
-walkthrough, and never silent: `sagvd`, `acp-compute` and `acp-bootstrap`
-each refuse to start on it unless their config sets
-`"tee": { "provider": "simulated", "insecure_simulation": true }`, and
-`sagvd`'s verifier registry accepts a simulated destination only with
-`"crosscloud": { "insecure_simulated_destinations": true }`. All three attest
-with the chip on a SEV-SNP guest (`"tee": { "provider": "gcp-sev-snp" }`; EC2
-and the vTPM's boot have runbooks of their own, named at the end of §E).
-This runbook brings up **real AMD SEV-SNP**
-attestation on a confidential VM, on either **GCP** or **Azure** — both proven
-end to end and chained to the AMD root of trust (`ADR 0007`, `0009`;
-`internal/shared/tee/{gcp,azure}_sev_snp_verify*.go`).
+How to get a machine with AMD SEV-SNP on Google Cloud or Azure, see its report,
+and run the daemons so that the chip attests them. Other hardware has its own
+runbook:
 
-The verify path is identical for both clouds: parse the 1184-byte SNP report →
-verify its ECDSA-P384 signature under the VCEK → chain VCEK → ASK → ARK-Milan via
-the AMD KDS. The clouds differ only in **how the raw report is obtained**.
+| Hardware | Runbook |
+| --- | --- |
+| SEV-SNP on Google Cloud with the boot held to the vTPM (`gcp-sev-snp-vtpm`) | [real-tee-gcp-sev-snp-vtpm.md](real-tee-gcp-sev-snp-vtpm.md) |
+| SEV-SNP on EC2 (`aws-sev-snp`) | [real-tee-aws-sev-snp.md](real-tee-aws-sev-snp.md) |
+| A SEV-SNP Confidential VM on Azure (`azure-sev-snp`), and one with an H100 (`azure-cgpu`) | [real-tee-azure-sev-snp.md](real-tee-azure-sev-snp.md), [real-tee-azure-cgpu.md](real-tee-azure-cgpu.md) |
+| Intel TDX (`gcp-tdx`) | [real-tee-tdx.md](real-tee-tdx.md) |
 
----
+An AWS Nitro enclave is a destination of a key release and nothing else
+(`acp-bootstrap`).
+
+Without such hardware the daemons run on the simulated TEE, which proves
+nothing. Each starts on it only with
+`"tee": { "provider": "simulated", "insecure_simulation": true }`, and `sagvd`'s
+verifier registry takes a simulated destination only with
+`"crosscloud": { "insecure_simulated_destinations": true }`.
 
 ## A. GCP — direct SEV-SNP guest report
 
-1. Launch an AMD-Milan confidential VM:
+1. Launch a confidential VM on AMD Milan:
 
    ```bash
    gcloud compute instances create vg-sevsnp \
@@ -33,12 +33,8 @@ the AMD KDS. The clouds differ only in **how the raw report is obtained**.
      --maintenance-policy TERMINATE
    ```
 
-2. Inside the guest, request a report whose `REPORT_DATA` binds your workload
-   key. (The cross-cloud protocol binds its per-handshake X25519 key by quoting
-   over `kms.RecipientChallenge(pubkey, nonce)`, ADR 0009; the standalone probe
-   below binds a key with the raw layout `SHA-512(pubkey_DER ‖ nonce)`.) GCP
-   exposes the guest device directly, so the kernel `configfs-tsm` interface
-   returns a raw report:
+2. In the guest the kernel's configfs-tsm gives a raw report. To look at one,
+   ask for it with a `REPORT_DATA` of your own:
 
    ```bash
    D=/sys/kernel/config/tsm/report/vg
@@ -47,25 +43,20 @@ the AMD KDS. The clouds differ only in **how the raw report is obtained**.
    sudo cat $D/outblob > report.bin       # 1184-byte SNP report
    ```
 
-   ([`runs/gcp-sev-snp/keybind/probe-vaultgenome.sh`](https://github.com/vault-genome/evidence/blob/main/runs/gcp-sev-snp/keybind/probe-vaultgenome.sh),
-   run as the VM's startup script, automates the key-bind capture — through the
-   `/dev/sev-guest` ioctl rather than configfs-tsm, with the nonce taken from
-   the `vg-nonce` instance metadata attribute — and emits the capture over the
-   serial console.)
+[`probe-vaultgenome.sh`](https://github.com/vault-genome/evidence/blob/main/runs/gcp-sev-snp/keybind/probe-vaultgenome.sh),
+run as the VM's startup script, makes such a capture with a key bound to it:
+`REPORT_DATA` is `SHA-512(pubkey_DER ‖ nonce)`, the nonce is taken from the
+instance metadata attribute `vg-nonce`, and the files come out on the serial
+console.
 
 ## B. Azure — SEV-SNP via the vTPM/HCL report
 
-Azure mediates SNP through the paravisor and the **vTPM**, so there is **no
-`/dev/sev-guest`** and the `configfs-tsm` provider does not apply. The AMD-signed
-report is embedded in the **HCL report** stored in vTPM NV index `0x1400001`.
-The shipping daemons take this path as `tee.provider: "azure-sev-snp"`
-([real-tee-azure-sev-snp.md](real-tee-azure-sev-snp.md)) — the HCL report
-from the vTPM and a TPM quote by the vTPM's attestation key binding the
-handshake's challenge — and, on an NCC H100 v5, as `"azure-cgpu"` (ADR
-0019, [real-tee-azure-cgpu.md](real-tee-azure-cgpu.md)), which adds
-NVIDIA's tokens for the GPU.
+On Azure the paravisor stands between the guest and the chip: there is no
+`/dev/sev-guest`, and configfs-tsm does not apply. The report AMD signed is
+inside the HCL report, in the vTPM's NV index `0x1400001`. The daemons read it
+there under `tee.provider` `"azure-sev-snp"` or `"azure-cgpu"`. To look at one:
 
-1. Launch a confidential VM (only the `jammy` CVM image is offered in East US):
+1. Launch a confidential VM (East US offers only the `jammy` image for it):
 
    ```bash
    az group create -n vg-cvm-rg -l eastus
@@ -76,73 +67,52 @@ NVIDIA's tokens for the GPU.
      --admin-username azureuser --generate-ssh-keys --public-ip-sku Standard
    ```
 
-2. Read the HCL report from the vTPM, with the **owner hierarchy** auth
-   (`-C o`), not index auth — the index has `ownerread`; index auth or
-   `-C <index>` returns `TPM_RC_BAD_AUTH`. The index is 2900 bytes, and one
-   read takes it whole:
+2. Read the HCL report, 2900 bytes, with the authority of the owner hierarchy
+   (`-C o`). With the index's own, or `-C <index>`, the answer is
+   `TPM_RC_BAD_AUTH`:
 
    ```bash
    sudo apt-get install -y tpm2-tools
    sudo tpm2_nvread -C o 0x1400001 -o hcl.bin
    ```
 
-3. Extract the SNP report — it starts at offset **32** of the HCL blob (a 32-byte
-   `HCLA` header precedes it; runtime data follows):
+3. Take the SNP report out. It begins at offset 32, after the `HCLA` header:
 
    ```bash
    dd if=hcl.bin of=report.bin bs=1 skip=32 count=1184 2>/dev/null
    ```
 
-   Azure sets `REPORT_DATA` to bind the HCL **runtime data** (the vTPM AK), not an
-   arbitrary key; the daemons bind the handshake's challenge through that AK, with
-   a TPM quote. The report is genuine (`version 3`, `signing_key = VCEK`,
-   `mask_chip_key = 0`).
-
----
+Azure sets `REPORT_DATA` to bind the HCL runtime data, which holds the vTPM's
+attestation key, and no key of yours. The daemons bind the handshake's challenge
+through that key, with a TPM quote.
 
 ## C. Verify the report chains to AMD
 
-Two tests run the real verifier against committed captures; where each looks
-for its input differs:
-
-- **Azure** — `TestRealSEVSNP_VerifiesGenuineAzureReport` reads
-  [`runs/azure-sev-snp/live/report.bin`](https://github.com/vault-genome/evidence/blob/main/runs/azure-sev-snp/live/report.bin). It takes the
-  VCEK and cert chain from `vcek.bin` and `cert_chain.pem` next to the report,
-  and if they are missing fetches them from AMD KDS and writes them there (with
-  `-short` and no cache it skips).
-- **GCP** — `TestRealSEVSNP_VerifiesGenuineHardwareReport` reads the first
-  directory, in lexical order, matching
-  `report-vaultgenome.bin` of each run in [`runs/gcp-sev-snp/keybind`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keybind),
-  and from the same directory `cert-VCEK.bin`, `kds-vcek-cert_chain.pem`,
-  `x25519-pub.der` and `vg-nonce.hex` — the files the probe above produces. It
-  runs offline and also checks `REPORT_DATA = SHA-512(pubkey ‖ nonce)`.
+The verifier is the same for both clouds: the report's ECDSA-P384 signature
+under the chip's VCEK, then VCEK → ASK → ARK. Two tests hold it to genuine
+reports from each cloud, offline, on the captures in `test/captures`:
 
 ```bash
 go test ./internal/shared/tee/ -run 'TestRealSEVSNP_VerifiesGenuine' -v
 ```
 
-A PASS means the report parsed, its signature verified under the genuine VCEK,
-and the VCEK chained to AMD ARK-Milan — real hardware attestation, not the
-simulator. (The committed captures for GCP and Azure already prove this
-offline.)
+A pass says that the report parsed, its signature verified under the genuine
+VCEK, and the VCEK chained to AMD's ARK-Milan; for Google Cloud, that
+`REPORT_DATA` binds the key and the nonce as well.
 
 ## D. Run the key-release destination on real SEV-SNP
 
-`acp-bootstrap` requests its reports through configfs-tsm (Linux 6.7 or later,
-e.g. the Ubuntu 24.04 image in section A), so on a SEV-SNP Confidential VM of
-Google Cloud it attests with the chip instead of the simulator. On Azure it
-reads the report from the vTPM (section B) as `"azure-sev-snp"`, or as
-`"azure-cgpu"` with the H100; on EC2 it is `"aws-sev-snp"`. On Google Cloud:
+`acp-bootstrap` takes its reports through configfs-tsm (Linux 6.7 or later, such
+as the Ubuntu 24.04 image of section A). On Google Cloud:
 
 ```json
 "tee": { "provider": "gcp-sev-snp", "workload_descriptor": "acp-bootstrap-destination-v1" }
 ```
 
-No seed is configured — the chip signs. `acp-bootstrap identity -config …` then
-prints the guest's 48-byte launch measurement. On the source, register the
-family in `sagvd`'s verifier registry with the AMD chain the VCEK must chain to
-(AMD KDS serves it at `/vcek/v1/Milan/cert_chain`; the committed capture in
-[`runs/gcp-sev-snp/keybind`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keybind) holds a copy):
+No seed is configured: the chip signs. `acp-bootstrap identity -config …` prints
+the guest's 48-byte launch measurement. Put it on the source's allow-list under
+`"gcp-sev-snp"`, and register the family in `sagvd`'s verifier registry, with
+the AMD chain (`acpctl tee fetch-amd-chain`):
 
 ```json
 { "verifiers": [ {
@@ -155,70 +125,62 @@ family in `sagvd`'s verifier registry with the AMD chain the VCEK must chain to
 } ] }
 ```
 
-`sev_snp` is optional (ADR 0033). Without it the verifier holds the chip to
-every SEV-SNP bulletin of AMD's that prints a value a report shows, as the
-bulletins stood on the day they were read
-(`docs/compliance/sev-snp-tcb-floors.md`; `identity` prints `sev_snp_policy`
-with that day): the versions of the boot loader, the SNP firmware and the
-microcode, in the current, reported, committed and launch TCB; the bits of the
-mitigation vector, current and at launch; `ALIAS_CHECK_COMPLETE` and `ECC_EN`
-of the platform. It also refuses a guest policy with a migration agent. A
-refusal names every bulletin asked for whose fix the report does not show.
-`accept_without` names the bulletins a chip is accepted without; every other
-one still holds.
-`tcb_floor_by_variant` puts a version of your own in the place of the
-bulletins' for the chips of one variant and each component it names:
-`{"Genoa": {"microcode": 92}}`. `tcb_floor` does it for every chip at once, and
-AMD counts the versions of each line apart, so it is for a destination whose
-chips are all of one line. Either needs `accept_below_bulletin: true` where it
-is below theirs. The records say which floor a chip was held to and what it was
-accepted without. `chip_ids` names the only chips the destination may be;
-`require_smt_disallowed`, `require_iommu_write_safe` and
-`require_page_swap_disable` add the predicates their names say. A chip the
-table does not name (a stepping AMD has not printed a floor for) is refused
-unless `tcb_floor` names both its `snp` and its `microcode`; a report older than
-version 3 names no chip at all, and is always refused.
+Set `vcek_cache_dir`. AMD KDS answers bursts with HTTP 429, and every
+`crosscloud-restore` is a new process; with the cache each chip's VCEK is
+fetched once, and is checked against the pinned chain on every use. The verifier
+waits out a 429 a few times, as `Retry-After` asks, and then refuses. A host
+that will lose its route to KDS fills the cache first, with
+`acpctl tee prefetch --config <daemon config>` ([air_gap.md](air_gap.md)).
 
-`vcek_cache_dir` keeps every VCEK fetched from AMD KDS (`<chip id>-<tcb>.der`),
-checked against the pinned chain on every use like a fresh one. A host that
-will lose its route to KDS fills it first — `acpctl tee prefetch --config
-<daemon config>` verifies this host's own report as the peer verifier would,
-with KDS reachable — and `acpctl tee cache-status --config` says what is
-there and until when ([air_gap.md](air_gap.md)).
+The verifier refuses a report that:
 
-Set `vcek_cache_dir`: AMD KDS answers bursts with HTTP 429, and every
-`crosscloud-restore` run is a new process. With the cache each chip's VCEK is
-fetched once; a cached certificate is still checked against the pinned chain on
-every use. The verifier waits out a 429 a few times (honouring `Retry-After`)
-before failing closed.
+- is not signed by a VCEK that chains to AMD's root, or does not bind the
+  handshake's challenge;
+- comes from a guest that allows debugging or a migration agent, or was asked
+  for at a VMPL other than 0;
+- carries a TCB below `min_reported_tcb`;
+- shows no fix for one of AMD's bulletins, unless the policy accepts the chip
+  without it;
+- comes from a chip that `chip_ids` does not name, where it names any.
 
-and put the same measurement on the allow-list under `"gcp-sev-snp"`. The
-verifier fetches each chip's VCEK from AMD KDS, checks
-the ECDSA-P384 signature and the VCEK → ASK → ARK chain, and refuses a report
-that is not VCEK-signed, comes from a DEBUG-enabled guest, was requested at a
-VMPL other than 0, carries a TCB below `min_reported_tcb`, shows no fix for one of
-AMD's bulletins the policy does not accept it without (ADR 0033), allows a
-migration agent,
-comes from a chip `chip_ids` does not name, or does not bind the ADR 0009
-key-binding challenge; what it read is on the record (`sev_snp` in the detail).
+What it read of the chip is on the record, under `sev_snp`.
 
-With a `genome` section in its config (`bundle_dir`, `restore_dir`; see
-[06](../06_cross_cloud_restore.md)) the SEV-SNP destination also restores a
-sealed genome by itself once its key arrives, and has the chip sign a receipt
-that `sagvd crosscloud-confirm` verifies before recording the restore
-(ADR 0011).
+### The chip's floors: `sev_snp`
 
-This exact configuration has run end to end on a GCP SEV-SNP Confidential VM —
-release to the attested guest, the guest restoring the genome and the chip
-signing the receipt `crosscloud-confirm` accepted, and refusal once the guest
-is off the allow-list or under an operator stop:
-[`scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/`](../../../scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/README.md)
-(`run.sh <project>` reproduces it).
+Without `sev_snp` the verifier holds the chip to every SEV-SNP bulletin of AMD's
+that prints a value a report shows, as the bulletins stood on the day they were
+read ([the table](../../compliance/sev-snp-tcb-floors.md); `identity` prints
+`sev_snp_policy` with that day). It looks at the versions of the boot loader,
+the SNP firmware and the microcode in the current, reported, committed and
+launch TCB; at the bits of the mitigation vector, current and at launch; and at
+`ALIAS_CHECK_COMPLETE` and `ECC_EN` of the platform. A refusal names every
+bulletin whose fix the report does not show.
+
+| Setting | What it does |
+| --- | --- |
+| `accept_without` | names the bulletins a chip is accepted without; every other one still holds |
+| `tcb_floor_by_variant` | puts versions of your own in the place of the bulletins', for the chips of one variant and each component it names: `{"Genoa": {"microcode": 92}}` |
+| `tcb_floor` | the same for every chip at once. AMD counts the versions of each line apart, so it is for a destination whose chips are all of one line |
+| `accept_below_bulletin` | `true` is needed where either floor is below the bulletins' |
+| `chip_ids` | the only chips the destination may be |
+| `require_smt_disallowed`, `require_iommu_write_safe`, `require_page_swap_disable` | ask for what their names say |
+
+A chip the table does not name is refused unless `tcb_floor` names both its
+`snp` and its `microcode`. A report older than version 3 names no chip, and is
+always refused. The records say which floor a chip was held to and what it was
+accepted without.
+
+With a `genome` section (`bundle_dir`, `restore_dir`; see
+[06](../06_cross_cloud_restore.md)) the destination also restores a sealed
+genome once its key arrives, and has the chip sign a receipt that
+`sagvd crosscloud-confirm` verifies. The kit
+[`keyrelease-e2e`](../../../scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/README.md)
+runs this whole configuration (`run.sh <project>`).
 
 ## E. Run the Return Path on real SEV-SNP
 
-`sagvd` and `acp-compute` attest with the chip the same way (ADR 0014). Each
-names its own provider and pins the other's launch measurement:
+`sagvd` and `acp-compute` attest with the chip in the same way. Each names its
+own provider and pins the other's launch measurement:
 
 ```json
 "tee": {
@@ -230,50 +192,28 @@ names its own provider and pins the other's launch measurement:
 ```
 
 `sagvd identity` and `acp-compute identity` print each side's 48-byte
-`tee_measurement_hex`; write the bytes to the other side's
-`tee.peer.measurement_path` (48 raw bytes). No seed, no attestation key file:
-the chip signs, and the verifier fetches the VCEK from AMD KDS (cached in
-`vcek_cache_dir`), checks the ECDSA-P384 signature, the VCEK → ASK → ARK
-chain, no DEBUG, VMPL 0, the TCB floor, and REPORT_DATA binding the
-handshake's transcript challenge. A peer whose Evidence does not verify never
-receives a job, and the refusal is on `audit.log_path`. A site that runs one
-RATS Verifier for its estate can delegate this appraisal to it and keep the
-pin here — `tee.peer.verifier.mode: rats`,
+`tee_measurement_hex`. Write it, as 48 raw bytes, to the other side's
+`tee.peer.measurement_path`. The peer's report is held to the same checks as a
+destination's (section D), and its REPORT_DATA to the handshake's challenge. A
+peer whose Evidence does not verify never receives a job, and the refusal is on
+`audit.log_path`. To have an outside RATS Verifier appraise the peer, see
 [delegated-verifier.md](delegated-verifier.md).
 
-This exact configuration has run end to end on a GCP SEV-SNP Confidential VM
-— both daemons on the chip, the real `vg_genome` door, a genome fine-tuned on
-the guest, a signed verdict and a verified audit log:
-[`scripts/hardware-test/gcp-sev-snp/returnpath-e2e/`](../../../scripts/hardware-test/gcp-sev-snp/returnpath-e2e/README.md)
-(`run.sh <project>` reproduces it).
+Seal the secret files once after provisioning (`sagvd seal-keys`,
+`acp-compute seal-keys`, `acp-bootstrap seal-keys`, `acpctl sentinel seal-key`;
+`sagvd escrow-provision` seals the escrow key). They are sealed under a key the
+firmware derives for this chip, this launch measurement and this guest policy
+(`SNP_GET_DERIVED_KEY` on `/dev/sev-guest`), and open nowhere else.
 
-The SEV-SNP sealer is real since ADR 0016: a key the firmware derives for
-this chip, launch measurement and guest policy (`SNP_GET_DERIVED_KEY` on
-`/dev/sev-guest`), which seals the authority's escrow key (`sagvd
-escrow-provision`) and, since ADR 0023, every secret file the daemons
-read — seeds, TLS keys, tokens (`sagvd seal-keys`, `acp-compute
-seal-keys`, `acp-bootstrap seal-keys`, `acpctl sentinel seal-key` — run
-once after provisioning; the kits do).
-
-The registry and the daemons take these families too: Intel TDX
-([real-tee-tdx.md](real-tee-tdx.md)), SEV-SNP with the boot held to the vTPM
-([real-tee-gcp-sev-snp-vtpm.md](real-tee-gcp-sev-snp-vtpm.md)), EC2
-([real-tee-aws-sev-snp.md](real-tee-aws-sev-snp.md)), the Azure SEV-SNP
-Confidential VM ([real-tee-azure-sev-snp.md](real-tee-azure-sev-snp.md)) and
-the Azure confidential GPU VM
-([real-tee-azure-cgpu.md](real-tee-azure-cgpu.md)). An AWS Nitro enclave is a
-destination of a key release and nothing else (`acp-bootstrap`), and Intel SGX
-is refused.
+The kit
+[`returnpath-e2e`](../../../scripts/hardware-test/gcp-sev-snp/returnpath-e2e/README.md)
+runs this whole configuration with a real `vg_genome` gate (`run.sh <project>`).
 
 ## Cleanup (cost hygiene)
 
-Confidential VMs bill per hour — destroy them after capture:
+Confidential VMs are billed by the hour. Destroy them after a capture:
 
 ```bash
 gcloud compute instances delete vg-sevsnp --zone us-central1-b --quiet     # GCP
 az group delete -n vg-cvm-rg --yes --no-wait                               # Azure
 ```
-
----
-
-_Document history: 2026-09-14 — checked line by line against the code; commands and names the binaries do not have were removed._

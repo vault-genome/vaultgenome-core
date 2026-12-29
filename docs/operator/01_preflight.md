@@ -1,277 +1,245 @@
-# Preflight Checklist
+# Preflight
 
-**When to run this:** before relying on a new deployment, and monthly
-thereafter. A failed item is a stop condition — do not release keys or submit
-work with any red item below.
-
-**Who runs it:** the Vault operator, with the administrator available.
-
-**Scope:** what can be checked against this repository and the shipped
-binaries. `sagvd` runs the nine-stage flow ([02](02_recovery_flow.md)) for
-every gate job (ADR 0015); where an item belongs to it, the section says so.
-
----
+What to check before you rely on a deployment: when it is new, after an upgrade,
+and once a month. The Vault operator runs it, with the administrator within
+reach. A failed item is a stop: release no key and submit no work until it
+passes.
 
 ## 1. Build health
 
-| Check | Command | Pass criterion |
+Verify the files of the release first ([09](09_first_deployment.md), §1). Then,
+in the source tree at the tag you run:
+
+| Check | Command | Passes when |
 | - | - | - |
-| Local gate green | `make vault-gate` | Exit 0; last line `vault-gate: PASS` |
-| Integration tests | `make test-integration` | Exit 0 (builds the real `sagvd`, `acp-compute` and keygen binaries and runs them as processes) |
-| Reproducible build | `make verify-reproducible` | Ends with `reproducible-build check: PASS` |
-| All binaries built | `make build`, then `ls bin/` | `sagvd`, `acp-compute`, `acpctl`, `acp-bootstrap`, `acp-keygen`, `vgconsole`, `acp-demo` present |
-| SBOM generable | `make sbom` | Writes `dist/sbom.spdx.json` without error |
+| The local gate | `make vault-gate` | exit 0; the last line is `vault-gate: PASS` |
+| Integration tests, which run the built programs as processes | `make test-integration` | exit 0 |
+| Reproducible build | `make verify-reproducible` | ends with `reproducible-build check: PASS` |
+| All programs built | `make build`, then `ls bin/` | `sagvd`, `acp-compute`, `acpctl`, `acp-bootstrap`, `acp-keygen`, `vgconsole` and `acp-demo` are there |
+| List of components | `make sbom` | writes `dist/sbom.spdx.json` |
 
-`make vault-gate` runs the targets the Makefile names for it: `fmt-check`,
-`vet`, `build`, `build-fips`, `build-cross`, `test`, `test-race`,
-`test-fips140-only`, `test-doctrine`, `lint`, `terminology`,
-`license-headers`, `dco`, `deploy-templates`, `vuln` (govulncheck),
-`secrets` (gitleaks), `coverage-thresholds`, `dep-allowlist`, `dep-depth` —
-17 of the 22 checks the CI workflow `.github/workflows/vault-gate.yml` runs
-(`docs/doctrine/ci-security-policy.md` §1; the three builds are its check
-03). The five the local target omits are integration tests, osv-scanner,
-SBOM, verify-reproducible and the console's applications. Three of them are
-the separate targets in the table; osv-scanner runs only in CI, and an
-application is made on a machine of its system
-(`deploy/console`). `lint`, `vuln`, `secrets` and `sbom` need
-golangci-lint, govulncheck, gitleaks and syft installed.
-
-Any failure here blocks — a Vault that cannot produce a clean gate cannot
-responsibly handle continuity authority.
-
----
+`make vault-gate` is 17 of the 22 checks that CI runs
+([the list](../doctrine/ci-security-policy.md)). Three of the other five are the
+targets above; osv-scanner runs in CI only, and the console's applications are
+made on machines of their systems. It needs golangci-lint, govulncheck, gitleaks,
+`jq`, `python3` and GNU gzip, and `make sbom` needs syft.
 
 ## 2. Doctrine health
 
-All four are part of `make vault-gate`; run them alone to see the detail.
+These four are part of `make vault-gate`. Alone, each shows its detail.
 
-| Check | Command | Pass criterion |
+| Check | Command | Passes when |
 | - | - | - |
-| All 11 invariants green | `make test-doctrine` | Every `TestInvariant_NN` passes |
-| Terminology clean | `make terminology` | No enforced deprecated name (`docs/doctrine/terminology.md` §4) anywhere in the tree |
-| Dep allowlist respected | `make dep-allowlist` | Every direct dependency is in `scripts/dep_allowlist.txt` |
-| Dep depth within cap | `make dep-depth` | No dependency chain deeper than 3 |
-
----
+| The 11 invariants | `make test-doctrine` | every `TestInvariant_NN` passes |
+| Terms | `make terminology` | no deprecated name of [terminology.md](../doctrine/terminology.md), §4, is in the tree |
+| Direct dependencies | `make dep-allowlist` | each is in `scripts/dep_allowlist.txt` |
+| Depth of dependencies | `make dep-depth` | no chain is deeper than 3 |
 
 ## 3. Key material
 
-`internal/vault/keys/keys.go` defines four key purposes: `signing_authority`,
-`signing_audit`, `sealing` and `signing_witness`. What the shipped binaries
-load:
+| Key | Setting | What it does |
+| - | - | - |
+| Authority signing | `keys.authority_signing` of `sagvd` | signs the artifacts of a gate job (attestation, session, disclosures, manifest, the gate's verdict where it passes, release decision), cross-cloud handshake requests, and key-release tokens. A destination checks them against its `source_authority` |
+| Session sealing | `keys.session_sealing`, the same key ID and bytes in `sagvd` and every `acp-compute` | a 32-byte AES-256 key. It seals what a gate job discloses, the genome's description, adapter and prompts, to the job's session |
+| Audit signing | `keys.audit_signing` of `sagvd` | signs both audit logs, and stays the same for their life. Required with `audit.log_path` and with `crosscloud.enabled` |
+| Worker signing | `keys.worker_signing` of `acp-compute` | signs every candidate output. `sagvd` checks it against `workers.registry_path`, which has each worker's raw key and `suite` |
+| Simulated TEE | `tee.seed_path` of both daemons, 32 bytes | signs the evidence under `tee.provider: "simulated"`. On a hardware TEE the chip signs |
 
-| Key | Config | Loaded by | Used for |
-| - | - | - | - |
-| Authority signing (the key file of its suite, ADR 0031: the 32-byte seed of an ed25519 or ml-dsa-87 key, the PKCS#8 PEM of an ecdsa-p384-sha384 key) | sagvd `keys.authority_signing` (`kid`, `seed_path`, `suite` — ed25519 when absent; the file is read as the suite says) | `sagvd` and all its subcommands | Signs every authority artifact of a gate job — the attestation, the session, each disclosure, the manifest, the gate verdict, the release decision (ADR 0015) — and cross-cloud handshake requests and key-release tokens, which each destination verifies against its `source_authority`. `sagvd identity` prints its public key |
-| Session sealing (32-byte AES-256 key) | `keys.session_sealing` (`kid`, `material_path`) — the same kid and bytes in sagvd and every acp-compute | both daemons | sagvd seals every disclosure of a gate job under it — the genome's description, adapter and prompts, to the job's session; the worker opens them |
-| Audit signing (the key file of its suite, as above) | sagvd `keys.audit_signing` (`kid`, `seed_path`, `suite`) | the `sagvd` daemon (required with `audit.log_path`, which gate jobs require), `sagvd crosscloud-restore`, `crosscloud-confirm` and `failover` (required when `crosscloud.enabled`); `sagvd identity` prints its public key | Signs the Return Path audit log and the cross-cloud audit log. It must stay the same for the life of the logs |
-| Worker signing (the key file of its suite, as above) | acp-compute `keys.worker_signing` (`kid`, `seed_path`, `suite`) | `acp-compute` | Signs every CandidateOutputFrame; sagvd checks it against `workers.registry_path`, whose entries name each worker's `suite` beside its raw key (ed25519 when absent) |
-| Simulated TEE seeds (32 bytes) | `tee.seed_path` in sagvd and acp-compute, with `tee.provider: "simulated"` | both daemons, off hardware | Sign each side's Return Path Evidence. On a SEV-SNP guest (`tee.provider: "gcp-sev-snp"`) there is no seed: the chip signs |
+A signing key has a `kid`, a `seed_path` and a `suite`, `ed25519` when absent.
+Its file is the 32-byte seed of an `ed25519` or `ml-dsa-87` key, or the PKCS#8
+PEM of an `ecdsa-p384-sha384` key
+([ADR 0031](../adr/0031-the-signature-suite.md)). The session key has a `kid`
+and a `material_path`.
 
-No binary loads a witness key.
+### Sealing the key files
 
-On a hardware TEE, seal the secret files before the first start: `sagvd
-seal-keys -config sagvd.json`, `acp-compute seal-keys -config
-worker.json` and `acp-bootstrap seal-keys -config acp-bootstrap.json`
-rewrite every secret file the config names, in place, sealed to the host
-(the chip's derived key on SEV-SNP, which on EC2 is the fleet's; the vTPM on
-TDX and on Azure, with or without a GPU; both under `gcp-sev-snp-vtpm`; ADR
-0022, 0023, 0037, 0038), each bound to its name — the seeds and
-the session sealing key, and the TLS keys and tokens too: `sagvd`'s mTLS
-server key, cross-cloud client key and REST API token, `acp-compute`'s
-mTLS client key, `acp-bootstrap`'s TLS server key and bearer token. The
-daemons open them at start through the same paths (`acpctl sentinel
-seal-key` does the same for the sentinel's seed on a primary). A file two
-daemons read must be two files: give a destination that shares a host
-with the authority its own copies before sealing. A sealed file does not
-open on another host or, on a vTPM host, another boot. On EC2 it does: the
-key there is the fleet's, and a file opens on every SEV-SNP guest of the
-same launch measurement and guest policy, whoever runs it (ADR 0038,
-[KNOWN_ISSUES](../../KNOWN_ISSUES.md) 19): guard a sealed file there, its
-backups and the snapshots of its disk as you would the key itself. Keep a
-copy of the key files from before they are sealed where the operator keeps
-such things ([first deployment](09_first_deployment.md), §3 step 2), and
-re-provision after an image change, as for the escrow key.
+On a hardware TEE, seal the secret files before the first start (a Nitro enclave:
+[06](06_cross_cloud_restore.md#a-nitro-enclave-as-the-destination)):
 
-Checks:
+```bash
+sagvd seal-keys -config /etc/acp/sagvd.json
+acp-compute seal-keys -config /etc/acp/acp-compute.json
+acp-bootstrap seal-keys -config /etc/acp/acp-bootstrap.json
+```
 
-1. Every key file has the form of its suite, a seed or an AES key its exact
-   length; both daemons refuse to start otherwise (`… must be exactly 32
-   bytes`). sagvd does not check the mode of
-   its own key files — keep them 0600. (Genome key files passed to
-   `crosscloud-restore -key-file` are refused if other users can read them.)
-2. `sagvd identity -config PATH` prints `authority_kid`,
-   `authority_public_key_pem`, `tee_measurement_hex`, for the simulated TEE
-   `tee_public_key_pem`, and, when `keys.audit_signing` is set, `audit_kid`
-   and `audit_public_key_pem`. Compare each with the copy pinned elsewhere:
-   the authority key at every `acp-bootstrap` destination
-   (`source_authority`), sagvd's measurement (and a simulated one's key) in
-   each worker's `tee.peer.*` files, the audit key with your auditors.
-3. At startup sagvd logs `sagvd authority signing identity` (kid,
-   pubkey_hex), `sagvd session sealing identity` (kid) and one
-   `sagvd accepted worker signing identity` line per registry entry;
-   acp-compute logs `worker signing identity` (kid, pubkey_hex). Each worker
-   line must match an entry in `workers.registry_path`.
+Each command rewrites in place every secret file that its configuration names,
+bound to the host and to its name: the keys above, the keys of the TLS servers
+and clients, and the tokens. The daemon opens them at start by the same paths.
+`acpctl sentinel seal-key` does it for a sentinel's seed.
 
-If any key fails a check, do not start the daemon; escalate to the
-administrator. A running Vault with a suspect key is worse than a Vault that
-did not start.
+| `tee.sealer` | Sealed to |
+| - | - |
+| `auto`, the default | the chip's derived key on AMD SEV-SNP; the vTPM on Intel TDX and Azure; both under `gcp-sev-snp-vtpm` |
+| `tee` | the chip's derived key. Refused on Intel TDX and Azure, whose guests have none |
+| `tpm2` | the host's TPM, by `tpm2-tools`. Refused on EC2 |
+| `both` | the chip's derived key inside the TPM's sealed object: this chip and this boot. For AMD SEV-SNP on Google Cloud only |
 
----
+- A sealed file opens on this host only, and where a vTPM seals, only while the
+  machine boots the firmware and the kernel it was sealed under. After a new
+  image, provision again.
+- On EC2 the derived key is the fleet's: the file opens on every SEV-SNP guest
+  of the same launch measurement and guest policy, whoever runs it
+  ([limits](../../KNOWN_ISSUES.md#chips-and-clouds)). Guard it, its backups and
+  the snapshots of its disk as the key itself.
+- A sealed file opens for the setting it was sealed for alone. Give each setting a
+  file of its own, and a destination on the authority's host its own copies, before
+  you seal.
+- Where a vTPM seals, seal the files and start the daemons after
+  `systemd-pcrphase.service`: it opens a file only in the phase of a boot that the
+  file was sealed in.
+- Where a vTPM seals, hold the kernel and the boot loader before you seal. The
+  system upgrades itself, and after the next reboot onto a newer kernel no file
+  would open. The rest of it goes on being upgraded:
+
+  ```bash
+  dpkg-query -W -f='${db:Status-Status} ${Package}\n' 'linux-*' 'grub*' 'shim*' 'nullboot*' 'secureboot-db*' 2>/dev/null |
+    sed -n 's/^installed //p' | xargs sudo apt-mark hold
+  ```
+
+  On the day you choose for a new boot, `apt-mark showhold | xargs sudo apt-mark
+  unhold` lets them go. The buttons for Azure and Google do this by themselves.
+- Keep a copy from before sealing, off the host ([09](09_first_deployment.md),
+  §3, step 2).
+- On Azure, widen the TPM's guard against guessing before you seal. A TPM takes a
+  power cut or a hard reset for a wrong guess at a password. At the third in a row
+  Azure's and Google's lock every key they guard until they have forgotten one. On
+  Azure the key of the encrypted system disk is one of those keys, and the machine
+  does not start for about 23 minutes. The TPM keeps what you set; these are the
+  values of Windows, 32 in a row and one forgotten in ten minutes:
+
+  ```bash
+  sudo tpm2_dictionarylockout --setup-parameters --max-tries=32 --recovery-time=600 --lockout-recovery-time=1000
+  ```
+
+  The button for Azure does this by itself.
+- A file that 0.16.0 or an earlier release sealed to a TPM is under that guard on
+  every cloud, and on Compute Engine it does not open for about 17 minutes after
+  the third. The same command keeps it from the lock; so does sealing it again
+  from its copy.
+
+### Checks
+
+1. Every key file has the form of its suite, or the daemon does not start
+   (`… must be exactly 32 bytes`). The daemons do not check the mode of their
+   own key files: keep them `0600`. A genome's key file is refused if other
+   users can read it.
+2. What `sagvd identity -config PATH` prints is what is pinned elsewhere:
+   `authority_public_key_pem` with `authority_kid` at every destination,
+   `tee_measurement_hex` (and `tee_public_key_pem` of a simulated TEE) at every
+   worker, `audit_public_key_pem` with `audit_kid` at your auditors.
+3. At start `sagvd` logs `sagvd authority signing identity`,
+   `sagvd session sealing identity`, and one
+   `sagvd accepted worker signing identity` for each entry of
+   `workers.registry_path`. The `kid` and `pubkey_hex` of
+   `worker signing identity` in the log of each `acp-compute` are among them.
+
+Where a key fails, do not start the daemon, and call the administrator. A
+running Vault with a suspect key is worse than one that did not start.
 
 ## 4. TEE identities
 
-What attests in this build:
+`tee.provider` names the TEE that a daemon attests with
+([the families](00_overview.md)), and the measurement is read from the hardware.
+Compare what one side prints with what the other pins:
 
-- `sagvd` and `acp-compute` attest with the TEE they run on:
-  `tee.provider: "gcp-sev-snp"` (AMD SEV-SNP through configfs-tsm),
-  `"gcp-sev-snp-vtpm"` (the same chip, and the boot in the guest's vTPM),
-  `"aws-sev-snp"` (EC2, the report under the provider's VLEK),
-  `"gcp-tdx"` (Intel TDX), `"azure-sev-snp"` (an Azure SEV-SNP Confidential
-  VM — the chip's report from the vTPM and a TPM quote) or `"azure-cgpu"`
-  (an Azure confidential GPU VM — the chip, the vTPM and the H100), or
-  `"auto"`, which asks the host; the measurement read from the hardware;
-  or with the simulated TEE for development — Evidence signed by a key
-  derived from `tee.seed_path`, measurement = SHA-256 of
-  `tee.workload_descriptor` — which refuses to start unless
-  `tee.insecure_simulation` is `true`. Each pins the other's TEE
-  (`tee.peer`: the measurement, and per provider the AMD chain, the Intel
-  PCS cache, NVIDIA's key-set cache, or the public key of a simulated peer); a
-  mismatch fails the Return Path handshake (`sagvd return-path handshake
-  failed`, `sagvd_handshake_failures_total{phase="handshake"}`).
-- `acp-bootstrap` attests with the same TEEs, or in an AWS Nitro enclave
-  (`"aws-nitro"`, ADR 0036), or, only with `insecure_simulation: true`, with
-  the simulator.
-  `acp-bootstrap identity -config PATH` prints `tee_provider` and
-  `measurement_hex` (plus the attestor key for the simulator); they must match
-  sagvd's verifier registry entry and allow-list (06). sagvd refuses a
-  `simulated` registry entry unless `crosscloud.insecure_simulated_destinations`
-  is `true`.
+| Printed by | Pinned in |
+| - | - |
+| `sagvd identity`: `tee_provider`, `tee_measurement_hex` | `tee.peer` of every worker |
+| `acp-compute identity`: the same | `tee.peer` of `sagvd` |
+| `acp-bootstrap identity`: `tee_provider`, `measurement_hex` | the verifier registry and the allow-list of `sagvd` (§5) |
 
-The `op.attestation_valid` and `op.attestation_ttl` sub-checks in
-`/internal/validation/operational` belong to the nine-stage flow and run for
-every gate job, over the job's own signed attestation (ADR 0015).
+What else each family pins is in [09](09_first_deployment.md), §3, step 3. A
+mismatch fails the handshake: `sagvd` logs `sagvd return-path handshake failed`
+and counts `sagvd_handshake_failures_total{phase="handshake"}`.
 
----
+The simulated TEE is for development. Its evidence is signed by the key of
+`tee.seed_path`, and its measurement is the SHA-256 of
+`tee.workload_descriptor`. A daemon refuses it without
+`tee.insecure_simulation`, and `sagvd` refuses such a destination without
+`crosscloud.insecure_simulated_destinations`.
 
-## 5. Witness log
+Every gate job also has a signed attestation of its own, which must be valid and
+in its time when the answer is validated (`op.attestation_valid`,
+`op.attestation_ttl`).
 
-Not applicable to a deployment. The witness transparency log
-(`/internal/genome/witness`, an in-memory log) and fork detection
-(`DetectFork` in `/internal/contracts/witness`) are libraries exercised by
-tests; no shipped binary runs a witness log or publishes signed tree heads.
+## 5. Cross-cloud release policy
 
----
+`sagvd crosscloud-restore` reads three files anew on every run
+([06](06_cross_cloud_restore.md)):
 
-## 6. Cross-cloud release policy
-
-No binary loads a policy bundle for the nine-stage flow. What governs key
-releases today is read afresh by every `sagvd crosscloud-restore` run (06):
-
-1. The allow-list (`crosscloud.policy_allow_list_path`): its `version` must
-   equal `crosscloud.policy_version` or sagvd refuses to load it; every entry
-   is a whole 32-, 48- or 64-byte measurement.
-2. The verifier registry (`crosscloud.verifier_registry_path`): one entry a
-   family, of `gcp-sev-snp`, `gcp-sev-snp-vtpm`, `aws-sev-snp`, `gcp-tdx`,
-   `azure-sev-snp`, `azure-cgpu` and `aws-nitro`; a `simulated` entry only
-   with `crosscloud.insecure_simulated_destinations`. Any other is refused.
-3. The operator's stop list (`crosscloud.operator_stop.list_path`). Check it
-   before installing it:
-   `acpctl stop verify -in stop.json -pubkey operator.pem -kid operator-1`.
-   A missing, edited or wrongly signed list stops every release; a list older
-   than the newest serial in the audit log is refused. The same list, named
-   by the daemon's top-level `operator_stop`, denies gate jobs at Trust
-   Admission (ADR 0015): the daemon reads it again at every admission, so a
-   stop-all written to `list_path` halts its releases at once, and a list
-   with an older serial than one already consulted is refused.
-
-Review the allow-list and the stop list every 30 days whether or not they
-changed — the review is itself a policy-alignment signal.
-
----
-
-## 7. Audit log continuity
-
-`sagvd` writes two audit logs under `keys.audit_signing`: the Return Path
-log (`audit.log_path`, required with gate jobs) and the cross-cloud log
-(`crosscloud.audit_log_path`). Check each. It also keeps its job store
-(`queue.path`, ADR 0026) — a bbolt file of its own, never the audit log's
-— and says at start how many records it holds; a daemon without
-`queue.path` warns that its queue is in memory.
-
-1. `acpctl audit verify --audit <path> --audit-pubkey <audit.pem> --audit-kid <kid> --json`
-   must report `"ok": true`.
-2. For the cross-cloud log, its `event_count` and `tip` must equal the
-   `audit_chain_length` and `audit_tip` of the last report of
-   `crosscloud-restore`, `crosscloud-confirm` or `failover`, kept off the
-   host. The daemon's log has no report: keep the `event_count` and `tip` of
-   each check off the host, and the daemon's lines `sagvd audit log open`
-   (`events` and `tip`, at every start) and `sagvd release authorized`
-   (`audit_tip`). Its count is never below the last one kept, and the next
-   start names the `events` and `tip` of a check made while it was stopped. A
-   log whose tail was cut off still verifies; only this comparison shows it.
-
-With segments (ADR 0027) the verifier reads the closed segments in
-`audit.archive_dir` (`archive/` beside the file unless set; `--archive-dir`
-names another place) before the live file, checks that each continues the
-one before it and that each archive is the file the chain recorded when it
-closed it, and lists them. Segments shipped off the host leave it unable to
-reach genesis: verify them where they are, then pass `--from-tip <hash>` —
-the tip they ended with, which the `AUDIT_SEGMENT_CLOSED` event after them
-carries and the verifier's output names.
-
-acpctl opens every file read-only — an archive's bytes are what the chain
-records — and takes a shared lock that a running daemon's exclusive one
-refuses (it gives up after 5 seconds): run it between releases, or on a
-copy. A mistyped `--audit` path is refused, not created.
-
-A discontinuity here is the canonical "is the audit log being replaced
-under me?" signal. Treat as critical.
-
----
-
-## 8. Running daemons
-
-| Check | Command | Pass criterion |
+| File | Setting | Refused when |
 | - | - | - |
-| sagvd alive | `curl -fsS http://<health.listen_address>/healthz` | `ok` |
-| sagvd ready | `curl -fsS http://<health.listen_address>/readyz` | `ready` (once the Return Path listener is bound) |
-| Worker connected | sagvd log and `/metrics` | `sagvd session opened` lines; `sagvd_sessions_opened_total` rising |
-| Host clock | `timedatectl show -p NTP -p NTPSynchronized -p TimeUSec`, then `chronyc tracking` for the source | `NTP=yes`, `NTPSynchronized=yes`; chrony's `Reference ID` is the source the deployment's record names (on a GCP guest: `metadata.google.internal`) |
+| The allow-list | `crosscloud.policy_allow_list_path` | its `version` is not `crosscloud.policy_version`, or an entry is no whole measurement of 32, 48 or 64 bytes |
+| The verifier registry | `crosscloud.verifier_registry_path` | it has no entry, two of one family, one that is none of `gcp-sev-snp`, `gcp-sev-snp-vtpm`, `aws-sev-snp`, `gcp-tdx`, `azure-sev-snp`, `azure-cgpu` and `aws-nitro`, or one that lacks what its family needs (`amd_cert_chain_path`, `pcr_digests`) or sets what its family does not read |
+| The operator's stop list | `crosscloud.operator_stop.list_path` | it is missing, edited, wrongly signed, or older than the newest on the audit log. Then nothing is released |
 
-Every audit event carries the daemon's clock (`internal/shared/time`, one
-clock per process), and the chain is ordered by its index, not by time — but
-the timestamps are what an auditor reads next to other systems' logs, and the
-regulations a bank is held to ask for clocks synchronised to a documented
-reference (the RTS on ICT risk management, Article 12(2)(f); PCI DSS 10.6).
-Synchronising the host is the deployer's; this check says whether it is done.
+Check a stop list before you put it there:
 
-`127.0.0.1:9091` is the default `health.listen_address` of both daemons.
-`acpctl provision`, and each button with it, writes `127.0.0.1:9081` for sagvd
-and `127.0.0.1:9082` for acp-compute. The REST API is a separate listener
-(`http_api.listen_address`, default `127.0.0.1:9080`). On a shared host the
-two health listeners need two addresses (`deploy/compose` uses 9092 for the
-worker). sagvd refuses to start if `vault.listen_address` is not loopback and
-`vault.tls.enabled` is false, or if `http_api.listen_address` is not loopback
-and no bearer token of at least 32 characters is configured.
+```bash
+acpctl stop verify --in stop.json --pubkey operator.pem --kid operator-1
+```
 
----
+The daemon goes by `operator_stop`: where that names another file, put the list
+there too. It asks the list when a gate job is admitted, before the disclosures and
+before the release, so a stop holds as soon as it is in the file
+([ADR 0010](../adr/0010-operator-stop-and-recorded-refusals.md)).
 
-## 9. Exit conditions for preflight
+Review the allow-list and the stop list every 30 days, also when they did not
+change.
 
-**Green (all items pass):** you may rely on the deployment.
+## 6. Audit log continuity
 
-**Yellow (an item is degraded but not failed — for example, the allow-list
-review is due within a day):** proceed only if the administrator records the
-degradation in writing.
+`sagvd` has two logs under `keys.audit_signing`: that of the Return Path
+(`audit.log_path`, required for gate jobs) and that of key releases to other
+clouds (`crosscloud.audit_log_path`). Check each, with the daemon stopped or on
+a copy:
 
-**Red (any item fails):** do not release keys or submit work. Escalate,
-remediate, re-run preflight.
+```bash
+acpctl audit verify --audit /etc/acp/audit/returnpath-audit.db \
+  --audit-pubkey audit.pem --audit-kid <kid> --json
+```
 
-Record the outcome of every run — date, commit, the audit tip you compared —
-outside the system. There is no audit event kind for preflight results, and
-nothing appends one.
+It passes when it reports `"ok": true`, and its `event_count` and `tip` agree
+with what you keep off the host ([04](04_observability.md), §2.1 and §2.2, which
+also has the closed segments). A break is the sign of a log that is being
+replaced. Treat it as critical ([03](03_incident_response.md), §4).
 
----
+The jobs are in a file of their own, `queue.path`. At start `sagvd` says how
+many records it holds, or warns that its queue is in memory
+([ADR 0026](../adr/0026-the-job-queue-on-disk.md)).
 
-_Document history: 2026-09-14 — checked line by line against the code; commands and names the binaries do not have were removed._
+## 7. Running daemons
+
+| Check | Command | Passes when |
+| - | - | - |
+| `sagvd` lives | `curl -fsS http://<health.listen_address>/healthz` | `ok` |
+| `sagvd` is ready | `curl -fsS http://<health.listen_address>/readyz` | `ready`, once it listens on the Return Path |
+| A worker is connected | the log and `/metrics` | `sagvd session opened`; `sagvd_sessions_opened_total` rises |
+| The host's clock | `timedatectl show -p NTP -p NTPSynchronized -p TimeUSec`, and `chronyc tracking` | `NTP=yes` and `NTPSynchronized=yes`; chrony's `Reference ID` is the source your records name (`metadata.google.internal` on Google Cloud) |
+
+The chain of the audit log is ordered by its index, not by time. But an auditor
+reads its times beside other systems' logs, and the rules for banks ask for
+clocks that follow a documented source (the RTS on ICT risk management, Article
+12(2)(f); PCI DSS 10.6). Keeping the host's clock is yours.
+
+| Listener | Setting | Default | From `acpctl provision` |
+| - | - | - | - |
+| Health and metrics of `sagvd` | `health.listen_address` | `127.0.0.1:9091` | `127.0.0.1:9081` |
+| The same of `acp-compute` | `health.listen_address` | `127.0.0.1:9091` | `127.0.0.1:9082` |
+| REST API of `sagvd` | `http_api.listen_address` | `127.0.0.1:9080` | `127.0.0.1:9080` |
+
+On one host the two health listeners need two addresses. `sagvd` does not start
+with `vault.listen_address` open to the network and `vault.tls.enabled` false,
+or with `http_api.listen_address` open and no bearer token of at least 32
+characters.
+
+## 8. The result
+
+| Result | When | What follows |
+| - | - | - |
+| Green | every item passes | rely on the deployment |
+| Yellow | an item has not failed but is about to, as a review that is due within a day | go on only if the administrator records it in writing |
+| Red | an item fails | release no key, submit no work; call the administrator, repair, and run the whole list again |
+
+Record each run outside the system: the day, the release, and the tip that you
+compared. The audit log has no event for it.

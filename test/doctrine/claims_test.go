@@ -5,292 +5,116 @@ package doctrine
 
 import (
 	"fmt"
-	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
-	"unicode"
 )
 
-// A claim of VERIFIABLE-CLAIMS.md is reached by its anchor, the
-// `<a id="cN"></a>` above its heading: the README, STATUS, KNOWN_ISSUES,
-// the operator's documents and the register itself link a claim so, and
-// so does the project's site. A link to an anchor that is not there opens
-// the register at its top and says nothing.
+// The register of the claims is made of rows. A claim's row has its anchor,
+// by which the pages of the tree and the project's site link it, and leads to
+// the claim's own page beside the records. The claims are numbered without a
+// gap: a number is never given to another, and none is left out without a
+// word.
 
 const claimsRegister = "VERIFIABLE-CLAIMS.md"
 
-var (
-	claimHeading   = regexp.MustCompile(`^### (C[0-9]+) — `)
-	anchorAlone    = regexp.MustCompile(`^<a id="([^"]+)"></a>$`)
-	anchorInLine   = regexp.MustCompile(`<a id="([^"]+)"></a>`)
-	headingText    = regexp.MustCompile(`^#{1,6}[ \t]+(.+?)[ \t]*$`)
-	linkToRegister = regexp.MustCompile(`\]\(([^)\s#]*` + regexp.QuoteMeta(claimsRegister) + `)#([^)\s]+)\)`)
-	linkInRegister = regexp.MustCompile(`\]\(#([^)\s]+)\)`)
-)
+var claimRow = regexp.MustCompile(`^\| *(?:<a id="([^"]*)"></a>)?\[?C([0-9]+)\]?(?:\(([^)\s]*)\))? *\|`)
 
-// headingSlug is the name GitHub gives a heading of the register: lower
-// case, what is neither a letter, a digit, a hyphen nor an underscore left
-// out, each space a hyphen.
-func headingSlug(text string) string {
-	var b strings.Builder
-	for _, r := range strings.ToLower(text) {
-		switch {
-		case unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' || r == '_':
-			b.WriteRune(r)
-		case r == ' ':
-			b.WriteByte('-')
-		}
-	}
-	return b.String()
+// claimPage is the page of a claim beside the records.
+func claimPage(n int) string {
+	return fmt.Sprintf("%s/blob/main/claims/C%02d.md", recordsRepository, n)
 }
 
-// prose calls each line of a markdown document that is not inside a fenced
-// block of code, with its number.
-func prose(text string, each func(n int, line string)) {
-	fenced := false
-	for i, line := range strings.Split(text, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "```") {
-			fenced = !fenced
-			continue
-		}
-		if !fenced {
-			each(i+1, line)
-		}
-	}
-}
-
-// registerTargets is what a link may name in the register — each anchor,
-// and each heading by its slug, a slug that came before taking -1, -2, … as
-// GitHub gives it — and what the register itself gets wrong: a claim with
-// no anchor of its own above its heading, a claim twice, an anchor twice.
-func registerTargets(text string) (map[string]bool, []string) {
-	targets := map[string]bool{}
-	anchors := map[string]int{}
-	slugs := map[string]int{}
-	claims := map[string]int{}
-	var faults []string
-	var lines []string
-	prose(text, func(n int, line string) {
-		for len(lines) < n-1 {
-			lines = append(lines, "")
-		}
-		lines = append(lines, line)
-		for _, m := range anchorInLine.FindAllStringSubmatch(line, -1) {
-			if first, ok := anchors[m[1]]; ok {
-				faults = append(faults, fmt.Sprintf("line %d: the anchor %q, already at line %d", n, m[1], first))
-				continue
-			}
-			anchors[m[1]] = n
-			targets[m[1]] = true
-		}
-		if m := headingText.FindStringSubmatch(line); m != nil {
-			s := headingSlug(m[1])
-			if k := slugs[s]; k > 0 {
-				slugs[s] = k + 1
-				s = fmt.Sprintf("%s-%d", s, k)
-			} else {
-				slugs[s] = 1
-			}
-			targets[s] = true
-		}
-		m := claimHeading.FindStringSubmatch(line)
+// registerFaults is what is wrong with the register, and how many claims it
+// has.
+func registerFaults(text string) (faults []string, claims int) {
+	rows, last := map[int]int{}, 0
+	prose(text, func(at int, line string) {
+		m := claimRow.FindStringSubmatch(line)
 		if m == nil {
 			return
 		}
-		if first, ok := claims[m[1]]; ok {
-			faults = append(faults, fmt.Sprintf("line %d: %s, already at line %d", n, m[1], first))
+		n, err := strconv.Atoi(m[2])
+		if err != nil {
+			faults = append(faults, fmt.Sprintf("line %d: C%s: %v", at, m[2], err))
 			return
 		}
-		claims[m[1]] = n
-		j := len(lines) - 2
-		for j >= 0 && strings.TrimSpace(lines[j]) == "" {
-			j--
-		}
-		want := strings.ToLower(m[1])
-		var above []string
-		if j >= 0 {
-			above = anchorAlone.FindStringSubmatch(strings.TrimSpace(lines[j]))
-		}
-		if above == nil || above[1] != want {
-			faults = append(faults, fmt.Sprintf("line %d: %s has no <a id=%q></a> above its heading", n, m[1], want))
-		}
-	})
-	return targets, faults
-}
-
-// linkFaults is each link of the document at name, a path from the root
-// of the tree, into the register that does not land: one whose path is not
-// the register's, or that names what the register does not have; and how
-// many links it read. Within the register a link to a place of its own is
-// read too. A link by URL is to a register of another commit, and is not
-// read here.
-func linkFaults(name, text string, targets map[string]bool) ([]string, int) {
-	var faults []string
-	read := 0
-	prose(text, func(n int, line string) {
-		for _, m := range linkToRegister.FindAllStringSubmatch(line, -1) {
-			if strings.Contains(m[1], "://") {
-				continue
-			}
-			read++
-			if to := path.Clean(path.Join(path.Dir(name), m[1])); to != claimsRegister {
-				faults = append(faults, fmt.Sprintf("%s:%d: %s#%s leads to %s, not to the register", name, n, m[1], m[2], to))
-			} else if !targets[m[2]] {
-				faults = append(faults, fmt.Sprintf("%s:%d: links #%s, which the register does not have", name, n, m[2]))
-			}
-		}
-		if name != claimsRegister {
+		if first, ok := rows[n]; ok {
+			faults = append(faults, fmt.Sprintf("line %d: C%d, already at line %d", at, n, first))
 			return
 		}
-		for _, m := range linkInRegister.FindAllStringSubmatch(line, -1) {
-			read++
-			if !targets[m[1]] {
-				faults = append(faults, fmt.Sprintf("%s:%d: links #%s, which the register does not have", name, n, m[1]))
-			}
+		rows[n], last = at, max(last, n)
+		if want := fmt.Sprintf("c%d", n); m[1] != want {
+			faults = append(faults, fmt.Sprintf("line %d: C%d has the anchor %q, not %q", at, n, m[1], want))
+		}
+		if want := claimPage(n); m[3] != want {
+			faults = append(faults, fmt.Sprintf("line %d: C%d leads to %q, not to its page", at, n, m[3]))
 		}
 	})
-	return faults, read
+	for n := 1; n <= last; n++ {
+		if rows[n] == 0 {
+			faults = append(faults, fmt.Sprintf("C%d has no row", n))
+		}
+	}
+	return faults, len(rows)
 }
 
-// The check finds each fault it is for and names where it stands, and
-// passes what it must pass: an anchor a blank line above its heading, a
-// link by a heading's slug, a link by URL.
+// The check finds each fault it is for, and passes what it must pass: a
+// sound row, a row that is no claim's, a block of code.
 func TestClaims_TheCheckFindsEachFault(t *testing.T) {
 	t.Parallel()
+	row := func(anchor string, n int, page string) string {
+		return fmt.Sprintf("| <a id=%q></a>[C%d](%s) | what is claimed | what was measured |", anchor, n, page)
+	}
 	register := strings.Join([]string{
-		"# Register",
-		"",
-		"<a id=\"c1\"></a>",
-		"### C1 — anchored right above",
-		"",
-		"<a id=\"c2\"></a>",
-		"",
-		"### C2 — anchored a blank line above",
-		"",
-		"### C3 — no anchor",
-		"",
-		"<a id=\"c5\"></a>",
-		"### C4 — the anchor of another",
-		"",
-		"<a id=\"c1\"></a>",
-		"",
+		"| | Claim | Measured |",
+		"| - | - | - |",
+		row("c1", 1, claimPage(1)),
+		row("c3", 2, claimPage(2)),
+		row("c3", 3, claimPage(4)),
+		row("c1", 1, claimPage(1)),
+		"| C5 | no anchor and no page | |",
+		"| CPU | no claim | |",
 		"```",
-		"### C9 — inside a block of code, not a claim",
+		"| C9 | in a block of code | |",
 		"```",
-		"",
-		"## What we do not claim",
-		"",
-		"See [C1](#c1), [C3](#c3) and [the list](#what-we-do-not-claim).",
-		"",
-		"## What we do not claim",
+		row("c12", 12, claimPage(12)),
 	}, "\n")
-	targets, faults := registerTargets(register)
-	wantFaults := []string{
-		`line 10: C3 has no <a id="c3"></a> above its heading`,
-		`line 13: C4 has no <a id="c4"></a> above its heading`,
-		`line 15: the anchor "c1", already at line 3`,
-	}
-	slices.Sort(faults)
-	if !slices.Equal(faults, wantFaults) {
-		t.Errorf("the register's faults:\n got %q\nwant %q", faults, wantFaults)
-	}
-	for _, s := range []string{"c1", "c2", "c5", "what-we-do-not-claim", "what-we-do-not-claim-1", "c1--anchored-right-above"} {
-		if !targets[s] {
-			t.Errorf("the register has %q, and the check does not know it", s)
-		}
-	}
-	if targets["c9--inside-a-block-of-code-not-a-claim"] {
-		t.Error("a heading inside a block of code was taken for one")
-	}
-
-	docs := map[string]string{
-		claimsRegister:           register,
-		"README.md":              "[C1](VERIFIABLE-CLAIMS.md#c1) [C3](VERIFIABLE-CLAIMS.md#c3) [not](VERIFIABLE-CLAIMS.md#what-we-do-not-claim)",
-		"docs/STATUS.md":         "[C2](../VERIFIABLE-CLAIMS.md#c2) [C1](VERIFIABLE-CLAIMS.md#c1)",
-		"docs/operator/07.md":    "[C2](../../VERIFIABLE-CLAIMS.md#c2) [main](https://github.com/o/r/blob/main/VERIFIABLE-CLAIMS.md#c99)",
-		"docs/operator/fence.md": "```\n[C3](../../VERIFIABLE-CLAIMS.md#c3)\n```",
-	}
-	var got []string
-	links := 0
-	for name, text := range docs {
-		f, n := linkFaults(name, text, targets)
-		got, links = append(got, f...), links+n
-	}
-	// Three in the README, two in STATUS, one in 07 (the URL is not read),
-	// none in a block of code, three in the register to places of its own.
-	if links != 9 {
-		t.Errorf("the check read %d links of the documents, where they have 9 it reads", links)
-	}
-	slices.Sort(got)
 	want := []string{
-		"README.md:1: links #c3, which the register does not have",
-		"VERIFIABLE-CLAIMS.md:23: links #c3, which the register does not have",
-		"docs/STATUS.md:1: VERIFIABLE-CLAIMS.md#c1 leads to docs/VERIFIABLE-CLAIMS.md, not to the register",
+		`line 4: C2 has the anchor "c3", not "c2"`,
+		`line 5: C3 leads to "` + claimPage(4) + `", not to its page`,
+		"line 6: C1, already at line 3",
+		`line 7: C5 has the anchor "", not "c5"`,
+		`line 7: C5 leads to "", not to its page`,
+		"C4 has no row", "C6 has no row", "C7 has no row", "C8 has no row", "C9 has no row", "C10 has no row", "C11 has no row",
 	}
+	got, claims := registerFaults(register)
 	if !slices.Equal(got, want) {
-		t.Errorf("the links' faults:\n got %q\nwant %q", got, want)
+		t.Errorf("the register's faults:\n got %q\nwant %q", got, want)
+	}
+	if claims != 5 {
+		t.Errorf("the check read %d claims of the register, which has 5", claims)
 	}
 }
 
-// The tree itself: every claim of the register has its anchor above its
-// heading, and every link into the register from a document of the tree
-// lands on what it names. The records of the kits' runs are kept as they
-// were written and are not read, nor what is not the project's own: the
-// code of others, and the hidden folders of tools.
-func TestClaims_EveryClaimHasItsAnchorAndEveryLinkLands(t *testing.T) {
+// The register itself. That its links lead somewhere in the records is held
+// where the records are at hand (scripts/check-evidence-links.py).
+func TestClaims_EveryClaimHasItsRow(t *testing.T) {
 	t.Parallel()
-	root := locateModuleRoot(t)
-	register, err := os.ReadFile(filepath.Join(root, claimsRegister))
+	raw, err := os.ReadFile(filepath.Join(locateModuleRoot(t), claimsRegister))
 	if err != nil {
 		t.Fatalf("read the register: %v", err)
 	}
-	targets, faults := registerTargets(string(register))
-	read, links, linking := 0, 0, 0
-	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			switch name := d.Name(); {
-			case name == "node_modules", name == "third_party", name == "vendor", name == "evidence":
-				return filepath.SkipDir
-			case p != root && strings.HasPrefix(name, ".") && name != ".github":
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if !strings.HasSuffix(d.Name(), ".md") {
-			return nil
-		}
-		rel, err := filepath.Rel(root, p)
-		if err != nil {
-			return err
-		}
-		text, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		read++
-		f, n := linkFaults(filepath.ToSlash(rel), string(text), targets)
-		faults, links = append(faults, f...), links+n
-		if n > 0 {
-			linking++
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatalf("walk the tree: %v", err)
+	faults, claims := registerFaults(string(raw))
+	if claims == 0 {
+		t.Fatal("the register has no claim: the check read nothing")
 	}
-	if read == 0 || !targets["c1"] {
-		t.Fatalf("read %d documents, and the register's first claim is not among its targets: the check read nothing", read)
-	}
-	t.Logf("%d documents read, %d of them with links into the register: %d links", read, linking, links)
+	t.Logf("%d claims", claims)
 	if len(faults) > 0 {
-		t.Errorf("%d faults of the register's anchors and the links to it:\n%s", len(faults), strings.Join(faults, "\n"))
+		t.Errorf("%d faults of the register:\n%s", len(faults), strings.Join(faults, "\n"))
 	}
 }

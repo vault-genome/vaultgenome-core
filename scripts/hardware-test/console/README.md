@@ -1,67 +1,85 @@
-# console — the console on a real server, on the record
+# console: the console against two real servers
 
-[ADR 0039](../../../docs/adr/0039-the-console-a-persons-hands-verified-on-their-computer.md).
-Two EC2 instances with AMD SEV-SNP in two regions, a deployment with the console's
-listener on each, and `vgconsole` on the machine that ran the kit, questioning both
-chips over the internet and moving a model from one to the other: nothing on the
-instances is trusted to say how it went.
+A person at their own computer asks two servers' chips over the Internet, stops
+a model and moves it from one server to the other, each by the code behind a
+button of the console
+([ADR 0039](../../../docs/adr/0039-the-console-a-persons-hands-verified-on-their-computer.md)).
+The servers are EC2 instances with AMD SEV-SNP in two regions. Nothing on them
+is trusted to say how it went: every answer is verified on the computer the kit
+runs on.
+
+## What it needs
+
+- `aws`, signed in to an account with EC2 and a default VPC in two regions that
+  offer SEV-SNP
+- Go, `git`, `python3`, `curl` and `ssh`
+- about ten minutes of two `m6a.xlarge`
+
+## Run it
 
 ```bash
-scripts/hardware-test/console/run.sh [first-region] [second-region] [instance-type]   # us-east-2, eu-west-1, m6a.xlarge by default; ~20 min; the instances are deleted at the end
-KEEP_DIR=./kept KEEP_NAME="A Person" scripts/hardware-test/console/run.sh   # no drill: both stay up with a pass each, for a person to press the buttons
-scripts/hardware-test/console/destroy.sh ./kept/kept.env                    # and removes them
+scripts/hardware-test/console/run.sh [first-region] [second-region] [instance-type]
 ```
 
-It needs `aws` signed in to an account with EC2 in a region that offers SEV-SNP,
-`go`, `ssh`, `python3`.
+The defaults are `us-east-2`, `eu-west-1` and `m6a.xlarge`. To press the buttons
+yourself, have both servers stay up with an owner's pass for each. They cost
+about $0.35 an hour until you remove them:
 
-What `vgconsole drill` does from here, each answer held to what it must be:
+```bash
+KEEP_DIR=./kept KEEP_NAME="A Person" scripts/hardware-test/console/run.sh
+scripts/hardware-test/console/destroy.sh ./kept/kept.env
+```
 
-- a key on nobody's list is refused; a made-up pass is refused; the owner's pass
-  opens once and is dead for anyone else;
-- the chip's answer verifies here, with its provider and measurement; the same
-  answer does not pass for a new question, for one bit changed in the state, for
-  another listener, or against a pin one bit away;
-- the journal verifies here with both services running; a changed record is
-  caught and named; a removed record is caught;
-- a viewer's own computer verifies the same chip, and the viewer cannot start a
-  restore or press stop;
-- the restore check comes back; the stop goes on, the chip's next answer says so,
-  a restore is refused on the record; a list from another key and an older list
-  are refused; the stop is lifted and the model comes back;
-- a removed person is refused at once; the journal names every person's action;
-- **the move:** the second server's chip verifies here; an order signed by another
-  key, addressed to another server or out of its time is refused; the first server
-  itself refuses a target one bit away from the pin, and nothing arrives; with the
-  stop on it hands over nothing; then the model moves, the first server having
-  verified the second's chip, and comes back EXACT on the second server by its own
-  worker, its key opened from the envelope alone; a second move cannot replace it;
-  the second server's journal verifies here and says so; the first server is off the
-  second's list; the owner stops the old server and it refuses the model on its
-  record.
+## What it does
 
-The live suite plays the same drill over two servers of one machine
-(`test/integration/console_drill_test.go`), all but its last step, which wants a
-chip that is not simulated. A fault of the drill's own shows there, before an
-instance is paid for.
+1. `run.sh` builds the programs and starts the two instances. Their security groups
+   open ssh and the console's port to this computer's address alone, and the second
+   server's console port to the first server too; the kit asks
+   `checkip.amazonaws.com` for this computer's address.
+2. `guest.sh` sets up a deployment on each with `acpctl provision
+   --console-listen`. Only the first server seals a model, and its gate job must
+   come back EXACT.
+3. `vgconsole drill`, a command that only the kit's build of the console has,
+   opens an owner's pass for each server and plays every button, as below.
+4. `sagvd` restarts on the first server. The same pass and the same chip still
+   prove it: the listener's key opens from its sealed file.
+5. The daemons stop, and both audit logs are verified here by `acpctl` and by the
+   auditor's own verifier (`tools/auditor`).
+6. The instances, their key pairs and their security groups are deleted, after a
+   failure too.
 
-Then `sagvd` restarts on the first server and the same pass and the same chip still
-prove it (the listener's key opened from its sealed file), the daemons stop, and
-both audit logs are verified here by `acpctl` and by the independent auditor.
+`run.sh` says `RESULT: PASS` or `RESULT: FAIL` after its checks. With `KEEP_DIR` set
+it ends before the drill and says neither.
 
-What comes back (`evidence/<stamp>/`): `drill.out`, `drill/` (`drill.json`, the
-check's challenge, state, evidence and detail, the job views, `move.json`, and
-`journal-plain.json`, `second-journal-plain.json` and the `overview-*.json`, which are
-what a person reads), `after-restart.json`, `audit-verify-*.json`,
-`audit-independent-*.json`, `audit-events-*.jsonl`, `guest-first/` and `guest-second/`
-with each deployment's own record, `binaries.sha256`, `code-rev.txt`, `runner.log`,
-`vm-deleted.txt`, `sha256sums.txt`. This machine's address and the servers' are
-replaced in the record, and the kit fails if it names the account or an IAM id. The
-passes never come back; keys, seeds and the token stay on the instances and die with
-them.
+What the drill holds each answer to:
 
-`sha256sums.txt` is the last thing the runner writes and names every other file of
-the record, the guests' own lists among them. The record of 30 October
-([`runs/console/20261030T200418Z`](https://github.com/vault-genome/evidence/tree/main/runs/console/20261030T200418Z)) was closed before the runner's last lines: the digest
-of `runner.log` in its list is of the log as it stood then, and `vm-deleted.txt` and
-the guests' lists are not named in it.
+| | |
+| --- | --- |
+| The door | A key on nobody's list and a made-up pass are refused. The owner's pass opens once and is dead for anyone else. |
+| The check | The chip's answer verifies here. It does not pass for a new question, for one bit changed in the state, for another listener, or against a pin one bit away. |
+| The journal | It verifies here while both services run, and names every person's action. A changed record is caught and named, a removed one is caught. |
+| The roles | A viewer's own computer verifies the same chip, and the viewer can neither start a restore nor press stop. A person removed is refused at once. |
+| The stop | The chip's next answer says it is on, and a restore is refused on the record. A list from another key and an older list are refused. With the stop lifted the model comes back. |
+| The move | An order signed by another key, addressed to another server or out of its time is refused. The first server refuses a target one bit away from the pin, and hands over nothing while the stop is on. Then the model moves and comes back EXACT on the second server, by its own worker. A second move cannot replace it. The old server, stopped, refuses the model on its record. |
+
+On one computer the integration tests play the drill, all but its last step, which
+wants a real chip (`test/integration/console_drill_test.go`).
+
+## Evidence files
+
+`evidence/<UTC time>/` holds:
+
+- `drill.out` and `drill/`: each step (`drill.json`), the check's challenge, state
+  and evidence, the jobs, `move.json`, and what a person reads
+- `after-restart.json`, and for each audit log `audit-verify-*.json`,
+  `audit-independent-*.json` and `audit-events-*.jsonl`
+- `guest-first/` and `guest-second/`: each deployment's own record
+- `binaries.sha256`, `code-rev.txt`, `runner.log`, `vm-deleted.txt`, and
+  `sha256sums.txt`, which is written last and names every other file
+
+The addresses are replaced, and a run whose record names the account or an IAM id
+fails. No pass, key, seed or token is in it.
+
+The run on record is in
+[`runs/console`](https://github.com/vault-genome/evidence/tree/main/runs/console),
+and claim [C60](../../../VERIFIABLE-CLAIMS.md#c60) stands on it.

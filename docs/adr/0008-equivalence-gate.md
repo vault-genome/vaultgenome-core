@@ -1,123 +1,79 @@
-# ADR 0008: Numerical Equivalence Gate for Cross-Hardware Reconstruction
+# ADR 0008 — The equivalence gate
 
-**Status:** Accepted
-**Date:** 2026-09-13
-**Authors:** Serhii Nikolaichuk (CEO), Rodion Sorokin (CTO)
-**Relates to:** `internal/contracts/probe_battery`, `internal/contracts/reconstitution_decision`, ADR 0006 (cross-cloud KMS-mediated restore)
-
----
+**Status:** Accepted, 2026-09-13. Extended by ADR 0020
+([the integer door for the LoRA worker](0020-the-integer-door-for-the-lora-worker.md)).
 
 ## Context
 
-The platform's flagship claim is **cross-hardware regeneration**: a sealed
-genome is restored and brought back to life on a *different* machine (different
-CPU architecture, cloud, or accelerator) within minutes, and business keeps
-running. For that claim to be safe, the destination must be able to *prove* the
-reconstructed model behaves like the sealed original **before** it goes live —
-otherwise an emergency failover could silently promote a wrong or corrupted
-model into production.
-
-We already had a behavioral-equivalence contract, `probe_battery`, but a direct
-measurement showed it is the wrong instrument for this specific question:
-
-- `probe_battery` compares **32-byte response hashes**. A probe either
-  round-trips *bit-identically* or it counts as fully drifted; results aggregate
-  into a per-method drift **fraction** (`MaxDriftReconstruct = 8%`).
-- Cross-hardware determinism experiments (AMD Milan vs Intel Ice Lake, GCP CVMs,
-  a real numpy transformer block) established:
-  - With a **pinned runtime** (numpy 1.26.4, single-threaded BLAS, consistent
-    dtype), f32 and f64 outputs are **byte-identical** AMD == Intel.
-  - Under **BLAS build/version drift** (numpy 2.1.0 pip wheel) the output
-    diverges both across versions *and* across architectures.
-  - **Mixed-dtype promotion** (f32 accumulated in f64) is architecture-dependent
-    and diverges.
-
-The consequence: a numerically *faithful* reconstruction on non-identical
-hardware differs in the last bits of nearly every float, so nearly every
-response hash changes. Under `probe_battery` alone that reads as ~100% drift and
-blows through the 8% reconstruct budget — a false "this is a different model"
-verdict for a model that is, to any measurable tolerance, the same. Conversely,
-raising the hash-drift budget to absorb this would blind the succession test to
-real swaps. A hash cannot express "within 1e-6".
+A model restored on another machine has to prove, before it answers anybody,
+that it is the model that was sealed. On the runtime that sealed it the outputs
+are the same bytes. On another processor, or another build of the math library,
+nearly every float differs in its last bits, although the model is the same
+([cross-hardware determinism](../testing/cross-hardware-determinism.md),
+[C6](../../VERIFIABLE-CLAIMS.md#c6)). Compared by the hashes of its answers, such
+a restore looks like another model: a hash cannot say "within 1e-6".
 
 ## Decision
 
-Introduce a distinct **numerical reconstruction-fidelity gate** at
-`internal/validation/equivalence`, operating on raw tensor **values**, not
-hashes.
+1. **Values, not hashes.**
+   [`internal/validation/equivalence`](../../internal/validation/equivalence/equivalence.go)
+   compares the tensors the restored model gives for the genome's reference
+   prompts, its fixtures, with the tensors sealed in the genome. They are `f32`
+   or `f64`, little-endian, with a shape.
+2. **Criterion.** Equal bytes pass at once. Otherwise every element `a` is held
+   to its reference `e` by `|a - e| <= Atol + Rtol*|e|`. A NaN matches only a
+   NaN, and an infinity only itself. Another shape is outside the tolerance.
+3. **Verdict.** One of three:
 
-- **Criterion:** element-wise allclose, `|a - e| <= Atol + Rtol*|e|`, with a
-  byte-exact fast path checked first. Tensors are typed (`f32`/`f64`),
-  little-endian, and shape-checked.
-- **Verdict levels:**
-  - `EXACT` — every output byte-identical (pinned/deterministic runtime held).
-  - `EQUIVALENT` — every output within tolerance but not all byte-identical
-    (attested functional equivalence across hardware).
-  - `FAIL` — any output outside tolerance. **Fail-closed.**
-- **Critical fixtures:** a fixture marked `Critical` outside tolerance is
-  **always** `FAIL`, never subject to any outlier budget. These are the
-  value-level analogue of `probe_battery`'s identity probes.
-- **Policy:** the default (`StrictPolicy`) is fail-closed — any outlier fails.
-  An operator may knowingly permit up to *N* **non-critical** outliers
-  (`MaxNonCriticalOutliers`) while still returning `EQUIVALENT`; the mismatch is
-  always recorded in the verdict for audit.
-- **Binding & non-repudiation:** the verdict carries a SHA-256 `FixturesHash`
-  (order-independent) binding it to the exact reference set, is deterministically
-  serialisable (`CanonicalBytes`), and is Ed25519-signable. Tampering with a
-  signed verdict fails verification with a `CategoryIntegrity` error.
+   | Level | When |
+   | --- | --- |
+   | `EXACT` | every output has the bytes of its reference |
+   | `EQUIVALENT` | the outputs are within what the tolerance and the policy permit |
+   | `FAIL` | more outputs are outside the tolerance than the policy permits |
 
-### Relationship to `probe_battery`
+4. **Critical fixtures.** One of them outside the tolerance is `FAIL`, whatever
+   the policy permits.
+5. **Policy.** By default one fixture outside the tolerance fails the gate. An
+   operator may permit a number of non-critical ones, and the verdict names
+   each.
+6. **Bound and signed.** The verdict carries the tolerance, the policy, the
+   genome's ID and a SHA-256 over the fixtures that does not depend on their
+   order. It is signed under the profile's signature suite (ADR 0031,
+   [the signature suite](0031-the-signature-suite.md)), and a changed verdict
+   does not verify.
+7. **Doors.** A door is a way to compute the outputs, and the gate judges what
+   comes out of it. The doors are tried in this order, and the first that passes
+   decides. When none passes, the model does not come up.
 
-The two layers are complementary and compose:
-
-| Concern | `probe_battery` | `equivalence` (this ADR) |
-|---|---|---|
-| Question | Is the child a legitimate behavioral *successor*? | Is the *same* genome recomputed *faithfully* on new hardware? |
-| Compares | 32-byte response **hashes** | raw tensor **values** |
-| Metric | drift **fraction** per DerivationMethod | allclose distance per element |
-| Identity | `ProbeKindIdentity` (bit-identical) | `EXACT` / `Critical` fixtures |
-| Drift | `MaxDrift*` budgets | `Tolerance{Atol,Rtol}` + `Policy` |
-
-`probe_battery` remains the authority on cross-*genome* succession.
-`equivalence` is the authority on cross-*hardware* reconstruction fidelity of a
-single genome. A reconstitution decision should require **both**: a passing
-numerical equivalence verdict (the model computes right *here*) and a passing
-behavioral scorecard (the model is the *right lineage*).
+   | Rung | Door | Kind on the record | Tolerance |
+   | --- | --- | --- | --- |
+   | 0 | pinned replay | `pinned-replay` | zero |
+   | 1 | native float | `native-float` | the operator's |
+   | 2 | integer | `fixed-point` | zero, against references of its own (ADR 0020) |
 
 ## Consequences
 
-- Cross-hardware failover has a concrete, signed go/no-go artifact. A
-  correct-but-not-bit-identical reconstruction is admitted as `EQUIVALENT`
-  instead of being falsely rejected; a wrong one is blocked, fail-closed.
-- The 8% `DerivationReconstruct` hash budget is **not** repurposed to absorb
-  numerical drift, so it stays sharp against genuine substitution.
-- The gate is self-contained and independently testable (14 unit tests covering
-  every verdict path, policy, NaN handling, signing, tamper detection, and hash
-  binding). `gofmt` + `go vet` clean; `go test ./...` green.
-- **Determinism ladder (the converter):** the gate proves fidelity but does not
-  *produce* it. The converter does, via ordered recompute "doors" (see
-  `internal/validation/reconstruction` and `docs/prior-art-and-attribution.md`):
-  - `pinned-replay` — byte-exact replay on a pinned + attested runtime of the
-    same hardware class (ours: the attestation/seal layer).
-  - `reproducible-float` — byte-identical float across heterogeneous CPUs/GPUs.
-    **Borrowed, not ours:** the reference implementations are RepDL (correct-
-    rounded ops incl. transcendentals + fixed reduction order) and ReproBLAS.
-    Our own `internal/canonical` float64 kernel is a *self-contained* deterministic
-    reference (fixed order, no implicit FMA) that is byte-identical only **within
-    a pinned Go toolchain** — it is not cross-runtime byte-identical, because
-    transcendentals diverge (`exp` measured at ~1 ULP on ~6% of values CPU vs
-    GPU; see cross-hardware-determinism.md). For true cross-accelerator byte
-    equality this rung integrates a RepDL/ReproBLAS-class backend.
-  - `fixed-point` — the integer block (`internal/canonical`, i-BERT-style integer
-    exp/softmax + integer isqrt/LayerNorm): byte-portable **by construction**
-    across any CPU or GPU, reproducing the float64 reference to ~3.6e-3 abs /
-    ~1.2% rel, gate-`EQUIVALENT`. Ours.
-  The verdict is wired into `reconstitution_decision` (via the receive-side
-  `ValidationResult` → `ReasonValidationFailed`) in `internal/recvvalidator`, and
-  the whole path is asserted end to end through the real orchestrator by
-  `internal/bootstrap/regeneration_capstone_test.go` (healthy genome →
-  `reconstructed_ok`; corrupted → `validation_failed`). The top rung "door 0"
-  (`reconstruction.PinnedReplayDoor`, `KindPinnedReplay`) is the attestation-gated
-  byte-exact replay, included by the caller only when the destination's
-  attestation matches the sealed runtime; on a drift it FAILs at tol 0 and the
-  descent falls through to reproducible-float / fixed-point.
+- The operator sets the tolerance in advance, and no job can change it. On the
+  authority it is `genome.gate.atol`, `rtol` and `max_non_critical_outliers`:
+  1e-2, 1e-3 and 0 by default. They are part of the policy version every session
+  is pinned to.
+- In a job of the authority the gate's verdict is the behavioral dimension of
+  the validation. The semantic dimension is judged on the same outputs: the top
+  token has to agree at every reference position (ADR 0015,
+  [one binary drives the nine stages](0015-one-binary-drives-the-nine-stages.md)).
+- A destination that restores a genome by itself has a `genome.gate` of its own,
+  and its verdict stands in the receipt its TEE signs (ADR 0011,
+  [genome v3 and attested self-restore](0011-genome-v3-and-attested-self-restore.md)).
+- `acpctl genome gate` runs the same gate by hand.
+- Measured: `EXACT` on the runtime that sealed the genome
+  ([C4](../../VERIFIABLE-CLAIMS.md#c4)), `EQUIVALENT` on an NVIDIA L4 and an
+  Intel Xeon ([C5](../../VERIFIABLE-CLAIMS.md#c5)).
+- The gate compares a model with itself on the genome's own prompts. It does not
+  say how good the answers are. In bfloat16 a model on another kind of processor
+  fails the default tolerance; `genome.gate.bfloat16` sets one for it
+  ([known limits](../../KNOWN_ISSUES.md#models)).
+
+## Alternatives
+
+- **Hashes of the answers, with a budget for those that changed.** A budget wide
+  enough for other hardware would hide a swapped model.

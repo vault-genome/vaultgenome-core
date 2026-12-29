@@ -1,103 +1,81 @@
-# returnpath-rats — the Return Path on SEV-SNP with the appraisal delegated to a Verifier on another VM
+# gcp-sev-snp/returnpath-rats: the appraisal delegated to a Verifier on another machine
 
-The bank's topology (ADR 0025, step 2b): the attester — an n2d SEV-SNP
-Confidential VM running sagvd and acp-compute — and the Verifier — a plain
-VM of its own running Veraison natively — in one GCP project. Both daemons
-set `tee.peer.verifier.mode: rats`: each sends the other's Evidence record
-to the Verifier by name over mutual TLS, judges the EAR by the policy here
-(`policy:SEVSNP`, `affirming` only) and holds the pin itself. The runner
-(`run.sh`) plays the operator: it provisions the Verifier with AMD's Milan
-root as the trust anchor and the attester's launch as a reference value
-before it releases the attester.
+Two daemons on an AMD SEV-SNP Confidential VM leave the appraisal of each
+other's Evidence to a RATS Verifier, Veraison, on a machine of its own. They
+call it by name over mutual TLS, judge its result by their own policy and hold
+the measurement they pinned themselves. The handshake has taken 125 ms, beside
+230 ms with the verifiers built in, and the job gated EXACT
+([C31](../../../../VERIFIABLE-CLAIMS.md#c31)). How to configure it is in
+[the runbook](../../../../docs/operator/runbooks/delegated-verifier.md).
 
-## What a run does
+## What it needs
 
-1. Builds the four binaries for linux/amd64, `acpctl` and the bench's
-   `mkcorim` for this host; fetches AMD's Milan chain from KDS with
-   `acpctl` (verified against the roots it pins).
-2. Makes the kit's PKI: a root CA (EC P-256, seven days) and client
-   certificates for sagvd, acp-compute and the runner.
-3. Packs Veraison's sources — the tree the bench validated (`BENCH_REPO`,
-   `third_party/veraison-services/src` with its patches: the sevsnp
-   scheme's DER certificate table, the verification API's client CA; and
-   `go-gen-ref/src`, which the scheme builds in) — without build outputs.
-4. Boots the Verifier host (`verifier-vm.sh`): Go 1.27.2 (pinned,
-   checksum verified), `deployment.sh build/deploy/init-stores`, service
-   certificates under the kit's root with the VM's name as a SAN, the
-   EAR signing key, `client-ca` on the verification API, the four
-   services; and the attester (`cvm-returnpath-rats.sh`).
-5. Takes the attester's chip report from its serial console (one
-   configfs-tsm request, printed between `===RATS-REPORT-BEGIN===` and
-   `===RATS-REPORT-END===`), wraps it as ratsd's TSM report, runs
-   `mkcorim -kds <AMD chain> report.tsm.cbor` — the ARK as the trust
-   anchor CoMID, this launch's MEASUREMENT as the reference value, keyed
-   as Veraison's scheme looks it up — and submits the CoRIM to the
-   Verifier's provisioning API.
-6. Reads the Verifier's well-known document (over mutual TLS, by the name
-   on its certificate), takes `ear-verification-key`, puts it and the
-   client certificates in the bucket, and releases the attester
-   (`vg-go=1`).
-7. The attester: the builtin flow first (sagvd, acp-compute, a session, a
-   gate job — the handshake measured on the same chip), then the
-   delegated flow — a thief with the sealed key files refused off the
-   chip; a worker of another family refused by name before the Verifier
-   is asked; the delegated session and its gate job EXACT, the EARs on
-   the record; a daemon whose policy names another appraisal policy
-   refusing the affirming Verifier; a daemon whose Verifier is
-   unreachable admitting nothing. The audit log verified under the
-   published key; the trust decisions of every phase extracted.
-8. Collects both records from the serial consoles (`vg-done=1` makes the
-   Verifier print its logs and stores) and deletes both VMs, the firewall
-   rule and the bucket — always, also on failure.
+- A Google Cloud project with the Compute and Storage APIs on, for about twenty
+  minutes: one `n2d-standard-4` Confidential VM (AMD Milan, SEV-SNP) and one
+  `e2-standard-4`, in the default network with its rule
+  `default-allow-internal`.
+- `gcloud`, signed in; Go, `git`, `openssl`, `curl` and `python3`.
+- A checkout of [`attestation-bench`](https://github.com/TWI-Unified-Model/attestation-bench),
+  which brings Veraison's sources with the patches they need, and `mkcorim`. Run
+  `third_party/fetch.sh go-gen-ref veraison-services` in it once. `BENCH_REPO`
+  names it: `~/dev/attestation-bench` unless set.
+
+## Run it
 
 ```bash
 scripts/hardware-test/gcp-sev-snp/returnpath-rats/run.sh <project> [zone]
 ```
 
-## Evidence
+The zone is `us-central1-c` unless given.
 
-`evidence/<stamp>/` is the attester's record, as the returnpath-e2e kit
-keeps it (`steps.txt`, `timeline.txt`, the daemons' logs of every phase,
-the job views, `audit-events.jsonl`, `audit-verify.json`,
-`trust-decisions.jsonl`, `verifier-well-known.json` as the guest saw it,
-`verifier-dns.txt`, `sha256sums.txt`), plus:
+## What it does
 
-- `runner/` — `launch-report.bin` (the chip's report), `launch-report.tsm.cbor`,
-  `corim.cbor` and `corim-submit.json` (what the Verifier was provisioned
-  with, and its answer), `well-known.json`, `verifier-ear.jwk`, the public
-  certificates, `firewall-rule.json`, `veraison-sources.txt`,
-  `runner-timeline.txt`, `metadata.txt`, `sha256sums.txt`;
-- `verifier/` — the Verifier host's record: `steps.txt`, `timeline.txt`,
-  `build.log`, `deploy.log`, `config.yaml`, `plugins.txt`,
-  `verification-cert.txt`, the services' logs (every session the attester
-  opened, every appraisal), `store.sql.dump` (the trust anchor and the
-  reference value as stored), `sha256sums.txt`.
+The runner plays the operator.
 
-## The run on record
+1. Builds the binaries, makes a root CA that lives seven days and a client
+   certificate for each daemon and for itself, and boots both machines. From
+   outside, a firewall rule lets this computer alone reach the Verifier; the kit
+   asks `api.ipify.org` for its address.
+2. The Verifier's host builds Veraison and starts it. Its verification API takes
+   only callers with a certificate under that root.
+3. Takes the chip's report from the attester's console, makes a CoRIM of it
+   (AMD's Milan root as the trust anchor, this launch measurement as the
+   reference value) and submits it to Veraison's provisioning API.
+4. Hands the attester the key that Veraison signs its results with, and the
+   client certificates.
+5. The attester runs one session and one gate job with the verifiers built in,
+   then the same with `tee.peer.verifier.mode: rats` on both sides.
+6. Four refusals are tried, each with its reason, two of them before the delegated
+   session: a thief with the sealed key files and no chip; a worker of another
+   family, before the Verifier is asked; an appraisal under a policy the daemon
+   does not name; a Verifier that cannot be reached.
+7. Collects both machines' records and deletes the VMs, the firewall rule and
+   the bucket, also when a step has failed.
 
-[`runs/gcp-sev-snp/returnpath-rats/20261016T033936Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/returnpath-rats/20261016T033936Z) (claim C31): the Verifier host built,
-deployed and listening 10 minutes after its creation; the CoRIM
-accepted; builtin handshake 219/220 ms, delegated 145/146 ms, both
-records 7980 bytes; both jobs EXACT; the admission with the EAR; the
-thief, the other family, the policy and the unreachable Verifier
-refused on the record; the audit log verified; ten sessions on the
-Verifier. The first attempt of the run found that sagvd's metrics
-wrapper dropped the certificate table (fixed, `teemetrics`); the second
-is this record.
+## Evidence files
 
-## What it proves, and what it does not
+The kit writes to `evidence/<stamp>/`, which git leaves out. The runs kept are
+in [`runs/gcp-sev-snp/returnpath-rats`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/returnpath-rats).
 
-Proves: two daemons on a chip delegating to a Verifier on another machine
-over mutual TLS, by name; the Verifier provisioned by the operator with the
-chip's launch before the session; the EARs on the admissions; the family
-and the policy held by the daemons; nothing admitted when the Verifier
-cannot be asked; the delegated handshake measured beside the builtin one
-on the same chip.
+| | |
+| - | - |
+| `steps.txt` | both handshakes and verdicts, and the refusals with their reasons |
+| `trust-decisions.jsonl` | every admission and refusal; the delegated admission carries the Verifier's result, an EAR |
+| `audit-events.jsonl`, `audit-verify.json` | the audit log, verified |
+| `runner/` | what the Verifier was given and answered: `launch-report.bin`, `corim.cbor`, `corim-submit.json`, `verifier-ear.jwk` |
+| `verifier/` | the Verifier's own record: its configuration, logs and store |
 
-Does not: a Verifier outside the VPC (the two VMs share the default network;
-the attester reaches 8443 over `default-allow-internal`); the Verifier's
-own hardening (it runs as root from a startup script, for the duration of
-the run); reference values from the firmware vendor's signed endorsement —
-the launch is provisioned from the chip's own report (trust on first use,
-as `mkcorim` says), which is the bench's practice and a bank's day-one
-practice until Google's signed endorsement is wired in.
+A good run ends with `PASS:`, what it has shown and the folder of its record.
+`check.sh <record>` judges a record brought back earlier in the same way. It
+asks that the Verifier had this launch as its reference value, that both jobs
+were EXACT, with the built-in verifiers and with the Verifier asked on both
+sides, that the four refusals are there, and that the audit log verifies and
+keeps the Verifier's signed answer.
+
+## Scope
+
+- The two machines share one network. A Verifier elsewhere is the same client
+  with another `url` and CA.
+- The reference value comes from the chip's own report: trust on first use. A
+  launch endorsement signed by the vendor of the firmware is the better source.
+- Veraison runs as root for the time of the run and is not hardened.

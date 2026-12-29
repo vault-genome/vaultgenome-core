@@ -1,4 +1,4 @@
-AI Continuity Platform — Core (Vault Genome)
+Vault Genome
 Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 
 This program is free software: you can redistribute it and/or modify it under
@@ -21,10 +21,13 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 
 SCOPE
 
-Every source file in this repository carries the SPDX header
-`AGPL-3.0-or-later`; `make license-headers` enforces it in CI. There is no
-feature gating: the AGPL build and any commercially licensed build are the
-same code. See [ADR-0003](docs/adr/0003-agpl-commercial-dual-licensing.md).
+Every source file in this repository carries its SPDX header, which
+`make license-headers` enforces in CI: `AGPL-3.0-or-later`, and `Apache-2.0` in
+three directories, each with the license text: pkg/teeconformance (the public
+conformance package), test/corpus/sev-snp (the conformance corpus) and
+tools/corpus-harness (the harness any verifier runs). There is no feature
+gating: the AGPL build and any commercially licensed build are the same code.
+See [ADR 0003](docs/adr/0003-agpl-commercial-dual-licensing.md).
 
 If AGPL §13 (network source disclosure) is incompatible with your deployment,
 a separate commercial license is available on identical code — see
@@ -44,10 +47,3 @@ Trademarks referenced in documentation (AMD SEV-SNP, Intel SGX/TDX, AWS Nitro,
 NVIDIA, Azure, Google Cloud, Hugging Face, Qwen) belong to their respective
 owners and are used descriptively to identify measured hardware and software.
 Their mention is not an endorsement, affiliation or certification.
-
-Three directories are licensed under the Apache License, Version 2.0,
-instead (ADR 0003, decision 4): pkg/teeconformance (the
-public conformance package), test/corpus/sev-snp (the published
-conformance corpus) and tools/corpus-harness (the harness any verifier
-runs). Each carries the licence text, and every source file in them the
-SPDX-License-Identifier: Apache-2.0 header.

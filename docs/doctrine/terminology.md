@@ -1,52 +1,42 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 
-# Terminology doctrine
+# Terminology
 
-This document is the canonical source for project naming and vocabulary.
-It has two kinds of rules, and the distinction is deliberate:
+The names and words of the project. Two kinds of rules:
 
-- **§4 Deprecated project names** are **enforced** by CI
-  (`scripts/terminology_check.sh`, vault-gate sub-check 09). A build fails
-  if any former project name reappears in source or docs.
-- **§5 Vocabulary preferences** are **advisory** house style. They guide
-  new prose and identifiers but are not gated, because the words involved
-  ("restore", "backup", …) also have ordinary, correct English meanings
-  that appear throughout the code and would produce hundreds of false
-  positives with no gain in clarity.
-
-Deprecated terms are permitted only under `docs/patent_references/`, which
-preserves the exact language of filed applications for traceability.
+- **§4, names that are not used,** is enforced: `scripts/terminology_check.sh`
+  (sub-check 09 of the gate) fails where one of them stands in the source or the
+  pages.
+- **§5, preferred words,** is advice. The words it speaks of ("restore",
+  "backup") are also ordinary English and stand in many correct sentences, so no
+  check reads them.
 
 ## 1. Canonical names
 
-| Concept | Canonical term |
+| Concept | Term |
 |---|---|
-| The product / platform | **VaultGenome** — the AI Continuity Platform |
+| The product | **Vault Genome**; `vaultgenome` in the names of modules and packages |
 | The sealed, content-addressed artifact | **genome** |
 | Producing a genome | **seal** |
-| Bringing a genome back, byte-for-byte | **rewind** |
-| Reproducing behavior under a recompute strategy | **regenerate** |
+| Bringing a genome back, byte for byte | **rewind** |
+| Reproducing behavior by computing again | **regenerate** |
 | The equivalence decision over a regeneration | **verdict** (EXACT / EQUIVALENT / FAIL) |
 
-## 2. Why the rename happened
+## 2. Why these names
 
-Earlier iterations of this work used the names "NSV", "NeuralSeedVault",
-"neural_seed_vault", and "genome_vault". They were dropped because they
-described a *store of weights* rather than the actual invariant the
-platform provides: **continuity of an AI system across hardware and time**,
-proven by attested, deterministic regeneration. The current names name that
-invariant. The old names must not return; §4 enforces it.
+The names of §4 describe a store of weights. What the product gives is the
+continuity of an AI system across hardware and time, proven by attested,
+deterministic regeneration. The canonical names say that.
 
-## 3. Scope of enforcement
+## 3. What the check reads
 
-The gate scans `*.go`, `*.md`, `*.yml`, `*.yaml`, `*.proto`, and `*.sh`
-under the repository, excluding: `docs/patent_references/` (see above),
-`test/doctrine/` (meta-tests that must embed the deprecated tokens to prove
-the check catches them), the check script itself, and build/vendor output.
+Files `*.go`, `*.md`, `*.yml`, `*.yaml`, `*.proto` and `*.sh` of the repository,
+without `test/doctrine/` (tests that hold the names to prove that the check finds
+them), the script itself, this page, `vendor/`, `dist/` and `bin/`.
 
-## 4. Deprecated project names (ENFORCED — CI fails on a match)
+## 4. Names that are not used (enforced)
 
-Matched as whole, case-sensitive tokens:
+Matched as whole words, upper and lower case as written:
 
 - `NSV`
 - `neural_seed`
@@ -54,23 +44,14 @@ Matched as whole, case-sensitive tokens:
 - `neural_seed_vault`
 - `genome_vault`
 
-If you are reviving language from a filed patent, place it under
-`docs/patent_references/` where it is exempt.
+## 5. Preferred words (advice)
 
-## 5. Vocabulary preferences (ADVISORY — not gated)
-
-Prefer the canonical verb when you write new prose or name new identifiers.
-Existing ordinary-English usage is fine and is intentionally not rewritten.
+For new prose and new identifiers. Existing ordinary English stays as it is.
 
 | Prefer | Over | Because |
 |---|---|---|
-| rewind | restore (byte-exact path) | "rewind" names the byte-exact guarantee; "restore" is generic |
-| regenerate | reconstruct / rebuild | regeneration is gated by the equivalence verdict |
-| sealed genome | backup | a genome is attested and content-addressed, not a copy |
-| seal | encrypt-and-store | sealing binds the artifact to a TEE measurement |
-| genome / sealed content | model file / weights file | the unit is the whole sealed genome, not a loose file |
-
-These preferences are advisory precisely so the gate stays meaningful: a
-gate that fails on the word "restore" in a CLI help string is noise, and
-noise is what gets suppressed wholesale. Keeping §5 out of CI keeps §4
-credible.
+| rewind | restore, where the bytes come back exactly | "rewind" names the guarantee; "restore" is generic |
+| regenerate | reconstruct, rebuild | a regeneration is gated by the equivalence verdict |
+| sealed genome | backup | a genome is content-addressed and answers for itself at the gate; a copy does neither |
+| seal | encrypt and store | what is sealed opens with a key that is not in the file, and the authority gives that key to an attested machine alone |
+| genome, sealed content | model file, weights file | the unit is the whole sealed genome, not a loose file |

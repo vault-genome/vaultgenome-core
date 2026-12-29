@@ -1,380 +1,91 @@
-# A confidential GPU on Azure: the chip, the vTPM and the H100 in one evidence
+# azure-cgpu: a model on a confidential GPU, and the Return Path that carries it
 
-One `Standard_NCC40ads_H100_v5` Confidential VM in West Europe — an AMD
-SEV-SNP (Genoa) guest under Azure's paravisor with an NVIDIA H100 NVL in
-confidential-computing mode, Ubuntu 24.04 CVM image, brought up the way
-Microsoft's onboarding package V4.4.1 does it (kernel, the 595 open
-driver with Ubuntu's signed modules, NVIDIA's local GPU verifier) — asked
-for everything the `azure-cgpu` verifier needs (ADR 0019), then made to
-run the 7B genome path on the H100, then the Return Path with both daemons
-attesting as `azure-cgpu`.
+An Azure Confidential VM with an NVIDIA H100 attests three ways for one challenge:
+AMD's report on the processor, a quote by the VM's vTPM, and NVIDIA's evidence on
+the GPU. On it a language model is trained, sealed, restored and proven, then
+carried between `sagvd` and `acp-compute`, which attest to each other as
+`azure-cgpu`. The kit has shown:
 
-`run.sh [resource-group] [location]` creates the VM (SSH from the caller's
-IP only), runs Microsoft's steps 0–2 over SSH, then `cgpu-capture.sh`
-(root, on the guest), reads the results back, checks them, and deletes
-the VM's resources. `returnpath-cgpu.sh` is the Return Path on the same
-guest with the daemons uploaded. Everything collected is public by
-construction — reports, quotes, certificates, tokens, measurements, logs;
-the genome key is shredded on the VM and no key or seed leaves it.
+- a 7B model restored on the H100 in confidential-computing mode ([C17](../../../VERIFIABLE-CLAIMS.md#c17)), and a 32B model ([C26](../../../VERIFIABLE-CLAIMS.md#c26));
+- the verifier's own evaluation of the H100's report ([C20](../../../VERIFIABLE-CLAIMS.md#c20));
+- the same path under the certified cryptographic module with enforcement on ([C44](../../../VERIFIABLE-CLAIMS.md#c44)).
 
-## Capture — run `20260916T133506Z` (runs/azure-cgpu/20260916T133506Z)
+The operator's guide is
+[Azure confidential GPU](../../../docs/operator/runbooks/real-tee-azure-cgpu.md).
 
-`vg-cgpu-20260916t131757z`, kernel `6.17.0-1018-azure-fde`, Ubuntu
-24.04.5, secure boot on (`system.txt`); NVIDIA driver 595.71.05, CUDA
-13.2, `conf-compute -q`: **CPU CC Capabilities: AMD SEV-SNP (vTOM Mode);
-GPU CC Capabilities: CC Capable; CC GPUs Ready State: Ready**
-(`conf-compute.txt`).
+## What it needs
 
-| What | Where | Outcome |
-|---|---|---|
-| The HCL report from the vTPM (NV index `0x01400001`) | `hcl-report.bin` (2 600 bytes), `snp-report.bin`, `runtime-data.json`, `hcl-summary.json` | SNP report **version 5**, policy `0x30001f` (no DEBUG), VMPL 0, signature algorithm 1, measurement `aa7c9da5…0eef`, chip id `dd751815…`, reported TCB `0x581b00000000000a`; `REPORT_DATA[:32]` **is** the SHA-256 of the runtime data, which names `HCLAkPub` (RSA 2048, `sign`) and `HCLEkPub`, secure boot and the vTPM on |
-| The chip's VCEK and chain from Azure's IMDS (THIM) | `thim-certification.json`, `vcek.pem`, `cert-chain.pem` | the VCEK and the **Genoa** ASK+ARK chain (`SEV-Genoa`) |
-| The vTPM's attestation key and two quotes | `ak-pub.pem`, `tpm-handles.txt`, `quote{1,2}.msg/.sig/.pcrs`, `pcrs-sha256.txt`, `nonces.txt` | `HCLAkPub` is persistent handle `0x81000003`; each quote a 145-byte TPMS_ATTEST over PCRs 0–14 (SHA-256) with our nonce in extraData and a 256-byte signature; `openssl dgst -sha256 -verify ak-pub.pem`: **Verified OK** (`quote1.openssl-verify.txt`) |
-| NVIDIA's local verifier under our nonce | `local-verifier.txt` | the SPDM nonce matched; the driver RIM's certificate chain and signature verified, the VBIOS RIM verified, measurements matched: exit 0 |
-| NVIDIA's Remote Attestation Service under the same nonce | `gpu-evidence.json`, `gpu0-attestation-report.bin`, `gpu0-cert-chain.pem`, `nras-response.json`, `nras-claims-decoded.json`, `nras-jwks.json` | HTTP 200 in 0.29 s; overall token ES384 (`nv-eat-kid-prod-20260916090709987-…`), `iss https://nras.attestation.nvidia.com`, `x-nvidia-overall-att-result true`, `eat_nonce` = our nonce, valid 1 h; GPU-0: `hwmodel GH100`, driver `595.71.05`, VBIOS `96.00.9F.00.04`, `measres success`, `secboot true`, `dbgstat disabled`, nonce match true |
-| Microsoft's `cpu-attestation` (MAA), for the record | `cpu-attestation-maa.txt` | `x-ms-attestation-type sevsnpvm`, `x-ms-compliance-status azure-compliant-cvm`, "Attested Guest Successfully" |
-| **The 7B genome path on the H100 in confidential-computing mode** | `finetune.json`, `genome.json`, `fixtures.json`, `seal.json`, `open.json`, `verify.json`, `gate-gpu.json`, `measure-gpu*.json`, `replay-gpu.json` | Qwen2.5-7B-Instruct, LoRA r=8 `q_proj,v_proj` (2 523 136 parameters) in bfloat16 on `cuda`: **26.2 s** of training, loss 5.997 → 0.000348; a 10 141 998-byte genome; restored from the bundle and gated **EXACT** (rung 0, 16/16, max abs err 0; the door 18.0 s with the load); measured 16/16 exact, top-1 16/16, greedy 16/16 (load 5.3 s, 11.3 s); the recipe replayed **bit for bit**; the same genome restored in **float32** on the same GPU: 0/16 exact, top-1 16/16, greedy 16/16, max abs err 0.476 (rel 0.046) — the bfloat16 quanta again, across dtype instead of device |
+- `az`, signed in to a subscription with quota for one
+  `Standard_NCC40ads_H100_v5` (40 vCPUs of the family `StandardNCCads2023Family`)
+  in a region that has it, such as West Europe
+- Go, `git`, `python3`, `curl` and an SSH key
+- about 25 minutes with the 7B model, at about $9 an hour
 
-The whole capture took 297 s on the guest (the runtime and the 15 GB base
-were already there). Checksums, in a checkout of the evidence repository: `cd runs/azure-cgpu/20260916T133506Z && grep -v
-' sha256sums.txt$' sha256sums.txt | shasum -a 256 -c` — 59 of 59 match.
-
-The verifier's tests run against this capture offline
-([`internal/shared/tee/azure_cgpu_evidence_test.go`](../../../internal/shared/tee/azure_cgpu_evidence_test.go)):
-the genuine evidence verifies with the nonce that produced it, with the
-VCEK and Genoa chain Azure served and NVIDIA's key set as captured, and is
-refused for the other nonce, for a driver version not on the list, past
-the tokens' expiry, and under the Milan chain.
-
-## The Return Path — run `20260916T133506Z-returnpath` (runs/azure-cgpu/20260916T133506Z-returnpath)
-
-The shipping `sagvd` and `acp-compute` on the same guest, both
-`tee.provider: "azure-cgpu"`, each pinning the other's launch measurement
-(one guest, one measurement — `aa7c9da5…0eef` on both, `sagvd-identity.json`
-and `acp-compute-identity.json`), the peer verifier with the Genoa chain,
-a VCEK cache, NVIDIA's key-set cache and `gpu_policy: {hw_models:
-["GH100"]}`; the door on the H100 (`--device cuda`); the 7B genome trained
-in the capture sealed for `sagvd`.
-
-| Step | Outcome |
-|---|---|
-| `sagvd identity`, `acp-compute identity` | both read the launch measurement from the vTPM's HCL report in 0.14 s |
-| A worker with a simulated TEE | **refused** at the Return Path handshake within 2 s: `azure-cgpu: evidence is not a vault-genome/azure-cgpu-evidence/v1 envelope`; `TRUST_EVALUATED` deny is event 1 of the log; `vg_tee_attestation_total{provider="azure-cgpu",result="error",role="verify"} 1` |
-| The pinned worker | session opened 1 s after it started: its evidence — the HCL report, a TPM quote for the handshake's challenge, NVIDIA's tokens for the same challenge — verified to AMD, under the vTPM's key and under NVIDIA's key set; `vg_tee_attestation_total{provider="azure-cgpu",result="success",role="verify"} 1`, `role="produce"` 2 (one quote per handshake, NRAS on the path each time) |
-| `POST /v1/jobs` → `release_authorized` | **18.5 s** from submission to the signed release decision, the 7B genome restored in memory through the door on the H100 in confidential-computing mode; gate **EXACT** (`pinned replay`, rung 0, 16/16, max abs err 0), top-1 16/16; attestation TTL 930 s |
-| `acpctl audit verify` with the published key | **ok — 17 events**: the rogue's denial, then the sixteen of the nine-stage flow |
-
-`job.json` carries the whole flow, verifiable offline under the keys in
-`sagvd-identity.json`; `cache-*` are the VCEK and NVIDIA's key set as the
-verifiers fetched them. Checksums, in a checkout of the evidence repository: `cd runs/azure-cgpu/20260916T133506Z-returnpath
-&& grep -v ' sha256sums.txt$' sha256sums.txt | shasum -a 256 -c` — 27 of
-27 match.
-
-## The escrow key in the vTPM, and the Return Path under `both` — run `20260916T204311Z` (runs/azure-cgpu/20260916T204311Z, runs/azure-cgpu/20260916T204311Z-returnpath)
-
-The capture again (the same host type, driver 595.71.05, VBIOS
-96.00.9F.00.04, NVIDIA's tokens for the 7B genome path on the H100), then
-the Return Path with two things new since the first run:
-
-| Step | Outcome |
-|---|---|
-| `sagvd escrow-provision` on `tee.provider: "azure-cgpu"` | exit 0: key `11e87307c4f33f8c` sealed to the guest's vTPM (ADR 0022) — `escrow-sealed-shape.txt`: `vault-genome/vtpm-sealed/v1`, PCRs `sha256:0-14`, sealed object 80 + 160 bytes, box 60 bytes — and opened once on the spot; `vtpm-pcrs.txt` the fifteen PCRs as read |
-| The recovery ceremony | `acpctl escrow recover` into `sagvd escrow-provision -stdin`: the same key `11e87307c4f33f8c` re-sealed to this vTPM (`escrow-reprovision.json`, `source: stdin`) |
-| `sagvd identity`, `acp-compute identity` | both read the launch measurement `aa7c9da5…0eef` from the vTPM's HCL report in 0.16 s |
-| A worker with a simulated TEE | **refused** at the handshake after 2 s (`vg_tee_attestation_total{…result="error",role="verify"} 1`), `TRUST_EVALUATED` deny on the log |
-| The pinned worker, under `gpu_policy.evaluation: "both"` | session opened 1 s after it started: NVIDIA's tokens verified *and* this verifier's own evaluation of the H100's report complete — the report's signature and nonce, the chain to NVIDIA's device root, the firmware id, every measurement against the driver and VBIOS manifests fetched from NVIDIA's RIM service during the handshake (`cache-rim-*.json`, `rim-cache-ls.txt`) **and those manifests' XML signatures** (ADR 0021, amended: a complete evaluation includes them); `result="success",role="verify"} 1` |
-| `POST /v1/jobs` → `succeeded` | the 7B genome restored in memory through the door on the H100 in confidential-computing mode, gate **EXACT** (`pinned replay`, rung 0, 16/16, max abs err 0), 53.9 s from submission to done (`timeline.txt`; the first run's 18.5 s was to the release decision, before the RIM fetches were on the path) |
-| `acpctl audit verify` | **ok — 17 events**, tip `cdb1b4b6…7f4e` |
-
-Checksums, in a checkout of the evidence repository: `cd runs/azure-cgpu/20260916T204311Z-returnpath && grep -v ' sha256sums.txt$'
-sha256sums.txt | shasum -a 256 -c` — all match (`run.sh` checks them on
-the way in). What the log does not carry: the evaluation record itself
-(`GPUEvaluation`) is not logged at the handshake; that the session opened
-under `both` is what says it was complete — a line for it is a small
-follow-up.
-
-## The first live handshake with revocation on — run `20260916T235733Z` (runs/azure-cgpu/20260916T235733Z, runs/azure-cgpu/20260916T235733Z-returnpath)
-
-The capture went as before ([`runs/azure-cgpu/20260916T235733Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20260916T235733Z): the chip, the
-vTPM quote, NVIDIA's tokens, the 7B genome fine-tuned and verified). The
-Return Path did not open: `sagvd`, verifying the worker's evidence under
-`both` with revocation asked of NVIDIA's responder for the first time
-outside the tests, refused the handshake 190 times over 15 minutes
-(`-returnpath/audit-events.jsonl`, every `TRUST_EVALUATED` a denial:
-`nvidia: ocsp http://ocsp.ndis.nvidia.com: the answer does not carry the
-request's nonce`), and the gate job stayed queued. The responder had
-answered, and echoed the nonce — in the answer's `responseExtensions`,
-where RFC 6960 puts it; the check looked in the single response's
-extensions, the only ones `golang.org/x/crypto/ocsp` exposes, and the
-tests' synthetic responder had echoed it there too. The answer's outer
-structures are now read for the nonce, and the stored NVIDIA answers
-(`internal/shared/tee/testdata/nvidia/ocsp/`), which carry the nonces
-their fetch sent, are the test that catches it. The evidence stays as
-the record of the lesson; the run after it carries the live proof.
-
-## The first 32B attempt — run `20260917T003748Z` (runs/azure-cgpu/20260917T003748Z, runs/azure-cgpu/20260917T003748Z-returnpath)
-
-With the nonce read from the right place and `VG_BASE_REPO=Qwen/Qwen2.5-32B-Instruct`:
-the 32B base (about 65 GB in 17 shards) downloaded and fine-tuned on the
-H100 NVL in bfloat16 (`finetune exit=0`, capture stage 1168 s), its
-genome sealed and verified; the Return Path opened the session in 3 s
-with revocation asked of NVIDIA's responder (`rim-cache-ls.txt`: the
-three `ocsp-*.der` answers beside the manifests) — and the gate job was
-refused before it was queued: `413 genome_too_large` (`job-submit.json`),
-the genome shipping 33,606,039 bytes to the worker against the kit's
-`runtime.max_payload_bytes` of 32 MiB. A guard doing its job, on the
-record; the kit's cap is 256 MiB now, and the run after it carries the
-32B gate.
-
-## The verifier's word on the worker's record — run `20260917T012834Z-returnpath` (runs/azure-cgpu/20260917T012834Z-returnpath)
-
-The Return Path under `both` with the 32B base of the capture, the nonce
-read from the right place, and the record carrying what the verifier
-checked (ADR 0021, amended twice): the `TRUST_EVALUATED` event that
-admitted the worker (`audit-events.jsonl`, `outcome: allow`) carries
-`peer_detail` — provider `azure-cgpu`, product `Genoa`, reported TCB
-`6348668099708846090`, the vTPM quote's PCRs `sha256:0,1,2,3,4,5,6,7,8,9,10,11,12,13,14`, GPU-0 `GH100` driver `595.71.05` VBIOS
-`96.00.9F.00.04` vouched for by `https://nras.attestation.nvidia.com`, and the verifier's own evaluation
-(complete: True) with revocation asked of NVIDIA's OCSP responder:
-GH100 A01 GSP FMC LF: not served, GH100 A01 GSP BROM: good (cached), NVIDIA GH100 Provisioner ICA 1: good (cached), NVIDIA GH100 Identity: good (cached) — asked live in this run's first handshake, held in the cache for
-the ones after it (`rim-cache-ls.txt`: the three answers beside the
-manifests). The daemons' files were sealed to the vTPM before they
-started (`steps.txt`: sagvd seal-keys exit=0 · acp-compute seal-keys exit=0); 10 audit events verified (tip
-`211781b1…e0c9`). The job itself was refused at dispatch, on the record
-(`job.json`: `genome_too_large` — the 32B genome makes a 44.8 MB
-JobRequest, the Return Path carried frames of at most 16 MiB); the cap is
-128 MiB since (ADR 0013, amended), and the run after this one carries the
-32B gate.
-
-## A 32B model through the genome path on the confidential H100 — run `20260917T020218Z` (runs/azure-cgpu/20260917T020218Z, runs/azure-cgpu/20260917T020218Z-returnpath)
-
-The same kit with `VG_BASE_REPO=Qwen/Qwen2.5-32B-Instruct` (`5ede1c97bbab…`, 17 bfloat16 shards,
-about 65 GB): fine-tuned on the H100 NVL (93 GB) in bfloat16
-(`finetune.json`: loss 5.804 → 0.000 in 57.5 s), its genome sealed
-and verified (`verify.json`: ok, bundle 33.6 MB); then the Return
-Path on the same confidential VM: sagvd and acp-compute from files sealed
-to the vTPM, the genome restored on the H100 and gated by the door —
-**EXACT** on the pinned runtime (pinned replay, 16/16 fixtures
-exact, max abs err 0), the verdict signed, 17 audit events
-verified; the job took 222 s from submission to verdict (the 65 GB
-base loaded on the H100 inside it). Capture stage 1299 s end to end.
-The worker that is not the pinned identity was refused at the handshake
-in 3 s — the negative back on the record, with keys of its own
-(`rogue-worker.log`). With the frame cap at 128 MiB the 33.6 MB genome
-travelled as one JobRequest.
-
-## The runtime from the hash-pinned locks — run `20261015T043702Z` (runs/azure-cgpu/20261015T043702Z, runs/azure-cgpu/20261015T043702Z-returnpath)
-
-The 7B kit on the same image and onboarding package as the day before
-(kernel `7.0.0-1016-azure-fde`, NVIDIA driver **595.91.07**, `CC State: ON`),
-with the worker's runtime installed on the H100 host from the hash-pinned
-locks — `requirements-ci.lock` from PyPI, the CUDA 12.6 libraries from
-`requirements-cuda.lock` (PyPI), the torch cu126 wheel with its triton from
-`requirements-torch-cu126.lock` (the PyTorch cu126 index), each under
-`pip --require-hashes --only-binary=:all:` — in 142 s (`timeline.txt`);
-`pip-freeze.txt`: torch 2.14.1+cu126, triton 3.8.0, nvidia-cudnn-cu12
-9.10.2.21, transformers 5.19.0. The capture (439 s end to end): the HCL
-report, the VCEK chain from THIM, two vTPM quotes under our nonces,
-NVIDIA's local verifier and NRAS under the same nonce, Microsoft's own tools
-— every one exit 0 (`steps.txt`); then `Qwen/Qwen2.5-7B-Instruct` @
-`a09a35458c70…` fine-tuned on the H100 NVL in bfloat16 (`finetune.json`:
-2,523,136 adapter parameters, loss 6.053 → 2.2e-04 in 18.8 s), sealed and
-verified (`verify.json`: ok, 10,149,678-byte bundle), gated **EXACT** on the
-GPU (`gate-gpu.json`, rung 0, 17.3 s), measured 16/16 exact in bfloat16
-(`measure-gpu.json`) and, for the record, 16/16 top-1 with max abs err
-0.43 in float32 (`measure-gpu-float32.json`, the cross-dtype reading
-KNOWN_ISSUES #13 describes), replayed bit for bit (`replay-gpu.json`,
-18.7 s).
-
-The Return Path on the same guest: `sagvd seal-keys` and `acp-compute
-seal-keys` sealed the daemons' key files to the vTPM; both daemons read the
-launch measurement `11920f61…91c4` (this boot's); `sagvd escrow-provision`
-sealed the escrow key `01b36cd7dad0b73b` to the vTPM (`tee: azure-cgpu`) and
-the recovery ceremony re-sealed it (`source: stdin`); sagvd ready in 1 s;
-the worker that is not the pinned identity refused at the handshake in 3 s
-(`rogue-worker.log`); the pinned worker's session opened in 1 s under
-`gpu_policy.evaluation: both`, the verifier fetching this driver's manifests
-during the handshake
-(`cache-rim-NV_GPU_DRIVER_GH100_595.91.07.json`,
-`cache-rim-NV_GPU_VBIOS_1010_0210_886_96009F0004.json`; `sagvd-metrics.txt`:
-verify success 1, error 1 — the rogue); the gate job over the Return Path
-restored the 7B genome on the H100 and came back **EXACT** (pinned replay,
-16/16, max abs err 0) in 58 s from submission to verdict; 17 audit events
-verified, tip `b91b9c5f…b7df`. The VM and its disk, NIC, IP and NSG were
-deleted after the evidence was read back and checked (42 and 59 checksums).
-
-## The raised runtime — run `20261014T113334Z` (runs/azure-cgpu/20261014T113334Z, runs/azure-cgpu/20261014T113334Z-returnpath)
-
-The 32B kit again on the raised Python runtime (torch 2.14.1+cu126,
-transformers 5.19.0, numpy 2.5.4; `pip-freeze.txt`), on the image and
-onboarding package of the day: kernel `7.0.0-1016-azure-fde`, NVIDIA driver
-**595.91.07** (September: 595.71.05), VBIOS 96.00.9F.00.04, `CC State: ON`, `CC GPUs
-Ready State: Ready`; measurement `aa7c9da5…0eef` as in September.
-The capture (1171 s end to end): the HCL report, the VCEK chain from THIM,
-two vTPM quotes under our nonces, NVIDIA's local verifier and NRAS under
-the same nonce, Microsoft's own tools — every one exit 0 (`steps.txt`);
-then `VG_BASE_REPO=Qwen/Qwen2.5-32B-Instruct` @ `5ede1c97bbab…`
-fine-tuned on the H100 NVL in bfloat16 (`finetune.json`: 8,388,608 adapter
-parameters, loss 5.799 → 4.6e-05 in 42.4 s; the integer door's
-references recorded beside the float ones, top-1 16/16, max abs err 0.94),
-sealed and verified (`verify.json`: ok, 33,632,414-byte bundle — the
-September size), gated **EXACT** on the GPU (`gate-gpu.json`, rung 0,
-55.7 s), measured 16/16 exact (`measure-gpu.json`) and replayed bit
-for bit (`replay-gpu.json`, 42.3 s) — torch 2.14.1 warning in
-`finetune.log` and `replay-gpu.log` that flash attention's backward may
-not be deterministic under `warn_only`, and the replay measuring that it
-was.
-
-The Return Path on the same guest: `sagvd escrow-provision` sealed the
-escrow key `b04c3a9925c25b14` to the vTPM (`tee: azure-cgpu`), the recovery
-ceremony re-sealed it (`source: stdin`), `sagvd seal-keys` and
-`acp-compute seal-keys` sealed the daemons' five and two key files; sagvd
-ready in 1 s; the worker that is not the pinned identity refused at the
-handshake in 3 s (`rogue-worker.log`); the pinned worker's session opened in
-1 s under `gpu_policy.evaluation: both` — the verifier fetched the manifests
-for *this* driver during the handshake (`cache-rim-NV_GPU_DRIVER_GH100_595.91.07.json`,
-`cache-rim-NV_GPU_VBIOS_1010_0210_886_96009F0004.json`) and the evaluation
-was complete (`sagvd-metrics.txt`: verify success 1, error 1 — the rogue);
-the gate job over the Return Path restored the 32B genome on the H100 and
-came back **EXACT** (pinned replay, 16/16, max abs err 0, top-1 16/16) in
-238 s from submission to verdict (September 222 s); 17 audit events verified,
-tip `e2be1cfe…5f9e`. The VM and its disk, NIC, IP and NSG were
-deleted after the evidence was read back and checked.
-
-## The certified module with enforcement on the confidential GPU — runs `20261022T133850Z` and `20261022T140119Z` (runs/azure-cgpu/20261022T133850Z, runs/azure-cgpu/20261022T140119Z, and their `-returnpath` directories)
-
-The 7B kit under `VG_FIPS=1` (ADR 0030): `sagvd`, `acp-compute`, `acpctl`
-and `keygen` built on the Go Cryptographic Module v1.0.0 from a clean
-checkout of the tree `14822ea` (`build.txt`: `GOFIPS140=v1.0.0-c2097c7c
-vcs.modified=false`, all four), every Go process on the guest under
-`GODEBUG=fips140=only` — `acpctl` in the capture; the two daemons,
-`acpctl` and `keygen` in the Return Path (`versions.txt` on both stages:
-`fips140=only module=v1.0.0 enforced=true`; `steps.txt`: `fips=1
-GODEBUG=fips140=only`) — under the `fips` profile, first with its own
-Ed25519 and then with `VG_SIGSUITE=ecdsa-p384-sha384`. The image and the
-onboarding package as on 2026-10-15 (kernel `7.0.0-1016-azure-fde`, driver
-**595.91.07**, `CC State: ON`; torch 2.14.1+cu126 from the hash-pinned
-locks), the measurement `11920f61…91c4` as then; 22 minutes from the
-VM's creation to its deletion, each.
-
-Run `20261022T133850Z` (Ed25519). The capture (480 s): the HCL report, the
-VCEK chain from THIM, two vTPM quotes under our nonces over the `sha256`
-bank, NVIDIA's local verifier and NRAS under the same nonce, Microsoft's
-own tools — every one exit 0 (`steps.txt`); the 7B genome fine-tuned on
-the H100 in bfloat16 (`finetune.json`: loss 6.053 → 2.2e-04 in 18.6 s),
-sealed and verified (`verify.json`: ok, `vault-genome-v4`, 10,149,791
-bytes), gated **EXACT** on the GPU (`gate-gpu.json`, 18.0 s), measured
-16/16 exact (`measure-gpu.json`), replayed bit for bit (`replay-gpu.json`,
-18.8 s). The Return Path: the daemons' key files sealed to the vTPM;
-`sagvd identity` `crypto_profile=fips`, `signature_suite=ed25519`
-accepting `ed25519,ecdsa-p384-sha384`, `fips140 enabled=true
-enforced=true version=v1.0.0` on both daemons; the escrow key
-`9f443e60287bd925` sealed under `hpke-p384-v2` and re-sealed through the
-ceremony; sagvd ready in 1 s; the rogue refused in 3 s; the pinned
-worker's session opened in 1 s under `both`, the manifests for this driver
-and three OCSP answers fetched during the handshake (`rim-cache-ls.txt`;
-`sagvd-metrics.txt`: verify success 1, handshake failures 1 — the rogue);
-the gate job **EXACT** (pinned replay, 16/16, max abs err 0) in 56 s; 17
-audit events verified under `ed25519`, tip `0fd58f6e…9831`. 60 and 42
-checksums.
-
-Run `20261022T140119Z` (`ecdsa-p384-sha384`: the X9 bank on the
-confidential GPU). The capture as above (465 s; 18.8 s, a
-10,149,791-byte bundle, EXACT in 17.4 s, 16/16, the replay exact). The
-Return Path with every key under ECDSA P-384 — `sagvd
-signature_suite=ecdsa-p384-sha384`, `authority_signature_suite`,
-`audit_signature_suite` and `acp-compute signing_signature_suite` all
-`ecdsa-p384-sha384` (`steps.txt`; the P-384 PEMs in the identities); the
-escrow key `b3cb5e3cdfcceb8c` sealed and re-sealed; the rogue refused in
-3 s; the session opened in 1 s under `both` with the manifests and three
-OCSP answers fetched; the gate job **EXACT** (16/16, max abs err 0) in
-56 s, the worker's frames signed under its ECDSA key and verified under
-the key's suite; `acpctl audit verify` exit 0 reporting `signature_suite`
-`ecdsa-p384-sha384` over 17 events, tip `7cd08bd9…65e6`. 60 and 42
-checksums.
-
-What the two runs settle (ADR 0030, 3e): neither SHA-1 use the ADR had
-named on this path is invoked. The producer quotes the `sha256` bank
-(`DefaultTPMQuotePCRs`; `quote1.txt`, `vtpm-pcrs.txt`), and `sha1` in
-the quote parser is the name it gives a selection with algorithm id
-0x0004, not a hash it computes; the verifier's OCSP requests carry
-SHA-256 certificate ids (`buildOCSPRequest`), the parser reads an
-answer's hash id into a name and computes no hash with it, each answer's
-signature is checked by `crypto/x509`, which refuses SHA-1 in every
-build, and the three answers were fetched and verified by a process in
-which `crypto/sha1` refuses outright. The verdict (`run.sh`) refuses a
-run whose record lacks the module's lines on either stage, the profile or
-the suite on any party. The VM and its disk, NIC, IP and NSG were deleted
-after each record was read back and checked.
-
-Two runs of the same day are not kept. The first FIPS run's daemons were
-built after the capture's evidence had landed in the tree, and their
-stamps said `vcs.modified=true`: the kit now builds all four binaries
-first, from a clean checkout of HEAD, before anything is written to the
-tree. The ECDSA run started on the kit before that change was stopped
-before its verdict once the cause was found.
-
-## What the first attempt taught the kit
-
-- After Microsoft's kernel step, wait for the guest's *new* boot
-  (`uptime -s` changes), not for the first SSH that answers.
-- Ubuntu's signed kernel modules for the 595 server driver
-  (`linux-modules-nvidia-595-server-open-<kernel>`) are built against one
-  userspace version (`nvidia-kernel-common-595-server <= 595.71.05`);
-  `noble-updates` carries 595.91.07 and apt fails. `run.sh` pins every
-  `*595-server*` package to the version the modules depend on.
-- NVIDIA's verifier package logs to stdout; the GPU attestation command the
-  producer runs (`gpu-token.py`) keeps only NRAS's response there.
-- The 595 server driver's meta-package depends on
-  `xserver-xorg-video-nvidia-595-server` with a strict `=`; that package
-  is not matched by the `nvidia-*` pin patterns, and when `noble-updates`
-  carried a newer 595 build (2026-09-16) the install became unresolvable.
-  It is pinned by name too.
-- The guest's `sshd` can be away for a minute after Microsoft's
-  attestation step; `run.sh` waits for it (`wait_ssh`) before the capture
-  and before the Return Path rather than failing on the first dropped
-  connection.
-- The guest packs `out/<stamp>/` into the tarball; `run.sh` extracts with
-  `--strip-components=1`. A run whose evidence was fetched but failed a
-  check deleted the VM once with the Return Path never run: keep the
-  capture and the Return Path in one `run.sh`, and use
-  `VG_KEEP_ON_FAILURE=1` when the second stage is the point.
-
-## Reproduce
+## Run it
 
 ```bash
-scripts/hardware-test/azure-cgpu/run.sh vg-cgpu-weu westeurope                                          # ~25 min of NCC40ads_H100_v5 (about $9 an hour): the capture, then the Return Path
-VG_FIPS=1 scripts/hardware-test/azure-cgpu/run.sh vg-cgpu-weu westeurope                                # the certified module with enforcement on, profile fips, signatures ed25519 (ADR 0030)
-VG_FIPS=1 VG_SIGSUITE=ecdsa-p384-sha384 scripts/hardware-test/azure-cgpu/run.sh vg-cgpu-weu westeurope  # the X9 bank on the confidential GPU (ADR 0031)
-go test -count=1 -run 'AzureCGPU|HCL|TPMQuote|NRAS' ./internal/shared/tee/
+scripts/hardware-test/azure-cgpu/run.sh [resource-group] [location]
 ```
 
-`run.sh` builds `sagvd`, `acp-compute`, `acpctl` and `keygen` for
-linux/amd64 first, from a clean checkout of HEAD (a worktree, so the
-stamps say `vcs.modified=false` whatever the tree holds untracked), then
-runs the capture and the Return Path on the same guest: it uploads the
-daemons with `returnpath-cgpu.sh` and `gpu-token.py`, runs `sudo env
-VG_STAMP=<stamp> VG_CAPTURE_STAMP=<stamp> bash returnpath-cgpu.sh`, and
-reads `out/<stamp>-returnpath.tgz` back into
-`evidence/<stamp>-returnpath/`. `VG_FIPS=1` builds the four binaries on
-the certified module (`GOFIPS140=v1.0.0`) and runs every Go process on
-the guest under `GODEBUG=fips140=only`; `VG_PROFILE` is the profile of
-ADR 0029 (`general` by default, `fips` under `VG_FIPS=1`, where `general`
-is refused — its first suite is X25519); `VG_SIGSUITE` is the signature
-suite of ADR 0031 within what the profile accepts (the profile's own when
-unset); the verdict requires the record to show all three on every party.
-`VG_KEEP_ON_FAILURE=1` leaves the VM running when a stage fails, for a
-look and a manual fetch; delete it yourself afterwards.
+| Argument or variable | Default | What it sets |
+| --- | --- | --- |
+| `resource-group` | `vg-cgpu-weu` | made if it is not there |
+| `location` | `westeurope` | the region |
+| `VG_BASE_REPO`, `VG_BASE_REV` | Qwen2.5-7B-Instruct | another base model on Hugging Face and its revision; set both. A 32B model in bfloat16 fits the GPU |
+| `VG_FIPS` | unset | `1`: the programs are built on the certified Go module and run under `GODEBUG=fips140=only` |
+| `VG_PROFILE` | `general`; `fips` with `VG_FIPS=1` | the cryptographic profile |
+| `VG_SIGSUITE` | the profile's | the signature suite, such as `ecdsa-p384-sha384` |
+| `VG_SSH_PUB` | `~/.ssh/id_ed25519.pub` | the public key for the VM |
+| `VG_SSH_FROM` | this computer, as `api.ipify.org` sees it | who may reach port 22 of the VM, as `<address>/32` |
+| `VG_KEEP_ON_FAILURE` | unset | `1` keeps the VM after a failed run. Delete it yourself |
 
-Since ADR 0021 `gpu-token.py` prints one JSON object — NRAS's response
-under `nras` and, under `gpu_evidence`, the attestation report and
-certificate chain it sent NRAS — and `returnpath-cgpu.sh` sets
-`gpu_policy.evaluation: "both"` on both peers, so each daemon evaluates
-the other's GPU report itself (the manifests it fetches land in
-`rim-cache/` and come back as `cache-rim-*.json`). The recorded Return
-Path run above predates that policy.
+## What it does
 
-Both peers accept the other's chip without the AMD bulletins whose fixes
-Azure's hosts do not show yet, by name and on the record
-(`deploy/azure/accept-without.txt`, ADR 0033). The runs above are from
-before those bulletins.
+1. Builds the programs from this tree.
+2. Creates the VM, open to your address for SSH alone, and prepares it with
+   Microsoft's onboarding package ([`guest.sh`](guest.sh)): the kernel and NVIDIA's
+   driver.
+3. Captures the evidence ([`cgpu-capture.sh`](cgpu-capture.sh)): the SEV-SNP report
+   and attestation key in the vTPM, the chip's certificates, two quotes over PCRs
+   0–14, and the GPU's report with the verdict of NVIDIA's service. A run whose GPU
+   NVIDIA does not confirm ends here.
+4. Trains an adapter on the H100, seals and restores it, runs the door on the GPU,
+   measures the model again and replays the training.
+5. Runs the Return Path on the same VM ([`returnpath-cgpu.sh`](returnpath-cgpu.sh)).
+   The daemons' key files and the escrow key are sealed to the vTPM, the escrow key
+   again through the recovery ceremony. A worker with a simulated TEE is refused.
+   The worker pinned by launch measurement and by boot is admitted once `sagvd` has
+   verified NVIDIA's tokens and evaluated the GPU's report itself
+   (`gpu_policy.evaluation: "both"`). A gate job restores the model on the H100,
+   and the audit log is verified.
+6. Deletes the VM, its disk and its network, after a failure too. The resource
+   group stays.
+
+A good run ends with `PASS: the confidential GPU under` and the profile: the gate
+was EXACT, the simulated worker refused, the escrow key sealed twice and the log
+verified.
+
+## What to know
+
+- Ubuntu's signed kernel modules for NVIDIA's 595 driver are built against one
+  version of its userspace. The runner pins that version; left alone, `apt` takes a
+  newer one and fails.
+- After Microsoft's kernel step, wait until `/proc/sys/kernel/random/boot_id`
+  changes: the first SSH session that answers may still be the old boot. A guest
+  that has just restarted can answer once and then be silent for a minute.
+- [`gpu-token.py`](gpu-token.py) is the command the daemons run for the GPU's
+  evidence. It needs Python 3 and the driver, so the package's third script, which
+  installs a verifier, is not run.
+- Each daemon accepts the other's chip without the AMD bulletins named in
+  [`accept-without.txt`](../../../deploy/azure/accept-without.txt), whose fixes
+  Azure's hosts do not show.
+
+## Evidence files
+
+`evidence/<UTC time>/` holds the capture, and the folder beside it that ends in
+`-returnpath` the Return Path, each with `steps.txt`, its logs and checksums. No key
+or seed is among them. The runs on record are in
+[`runs/azure-cgpu`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu).
+
+The verifier's tests run on such a capture without a network:
+`go test -count=1 -run 'AzureCGPU|HCL|TPMQuote|NRAS' ./internal/shared/tee/`.

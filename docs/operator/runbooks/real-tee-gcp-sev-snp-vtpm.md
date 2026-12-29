@@ -1,29 +1,24 @@
-# Runbook: a Compute Engine SEV-SNP Confidential VM attesting with its vTPM (production TEE mode)
+# A Compute Engine SEV-SNP VM attested with its boot (`gcp-sev-snp-vtpm`)
 
-`sagvd`, `acp-compute` and `acp-bootstrap` attest as a Compute Engine
-Confidential VM on AMD SEV-SNP **with its boot chain** when `tee.provider` is
-`"gcp-sev-snp-vtpm"` (ADR 0037). The Evidence carries two signatures under one
-challenge: the chip's SEV-SNP report, whose REPORT_DATA is SHA-256 of the
-nonce in its first half and SHA-256 of the vTPM attestation key in its second;
-and a TPM quote by that key over the boot PCRs, with SHA-256 of the nonce in
-extraData, the key certified by Google's EK/AK CA for this instance.
+On Compute Engine the chip's launch measurement covers Google's UEFI and nothing
+after it. The boot loader, the kernel, its command line and its initrd are
+measured into the VM's vTPM. With `tee.provider` set to `gcp-sev-snp-vtpm` the
+daemons attest both
+([ADR 0037](../../adr/0037-the-boot-chain-on-sev-snp-without-a-paravisor.md)). A
+`gcp-sev-snp` peer is held to the chip alone; a `gcp-sev-snp-vtpm` peer to the
+chip and to the boot the policy names.
 
-Why both: on Compute Engine the chip's launch measurement is Google's UEFI —
-Google precomputes it per vCPU count (its launch endorsement) — and the
-operating system is read from the disk after launch. The boot after the
-firmware — GRUB, the kernel, its command line and initrd — is measured into
-the vTPM. A `gcp-sev-snp` peer is held to the chip alone; a
-`gcp-sev-snp-vtpm` peer is held to the chip and to the boot the policy names.
+The Evidence carries two signatures under one challenge: the chip's report,
+whose REPORT_DATA is SHA-256 of the nonce, then SHA-256 of the vTPM's
+attestation key; and a TPM quote by that key over the boot PCRs, with SHA-256 of
+the nonce in extraData. Google's EK/AK CA certifies the key for this instance.
 
-The verifier runs anywhere: it needs the AMD chain of the chip's product, AMD
-KDS for the VCEK (cached), and Google's EK/AK root, which the binary pins
-(`internal/shared/tee/gce_roots.go`).
-
----
+The verifier runs anywhere. It needs the AMD chain of the chip's product and,
+for the VCEK, AMD KDS or a cache. Google's EK/AK root is pinned in the binary.
 
 ## A. The VM
 
-As `real-tee-sev-snp.md`, with the vTPM on:
+As in [real-tee-sev-snp.md](real-tee-sev-snp.md), with the vTPM on:
 
 ```bash
 gcloud compute instances create <name> --zone us-central1-c \
@@ -41,21 +36,32 @@ sudo tpm2_nvread -C o 0x01c10000 | openssl x509 -inform der -noout -issuer -subj
 # issuer ... CN = EK/AK CA Intermediate; subject ... O = Google Compute Engine, OU = <project>, CN = <instance id>
 ```
 
-**Let the image's first boot settle before you pin or seal.** On the first
-boot the image grows its root partition, which moves PCR 5, and GRUB settles
-its environment; from the second boot on, a plain reboot moves no PCR of the
-selection (the boot-chain kit, `scripts/hardware-test/gcp-sev-snp/boot-chain`).
+Widen the vTPM's guard against guessing. A TPM takes a hard reset for a wrong
+guess at a password. Compute Engine's locks at the third in a row, for 17
+minutes at most, and while it is locked Google's attestation key signs no quote
+and no daemon of this family starts. These are the values Windows uses, and the
+vTPM keeps them:
 
-## B. What the pin is
+```bash
+sudo tpm2_dictionarylockout --setup-parameters --max-tries=32 --recovery-time=600 --lockout-recovery-time=1000
+```
+
+Let the image's first boot settle before you pin or seal. On the first boot the
+image grows its root partition, which moves PCR 5, and GRUB settles its
+environment. From the second boot on, a plain reboot moves no PCR of the
+selection.
+
+## B. What is pinned
 
 `identity` prints `tee_provider: gcp-sev-snp-vtpm`, the 48-byte
 `tee_measurement_hex` (Google's UEFI for this vCPU count) and
-`vtpm.pcr_digest_hex`: the digest over the boot PCRs of the SHA-256 bank,
-PCRs 0 to 9 by default — the firmware's (0–7) and GRUB's (8: its commands
-and the kernel's command line; 9: every file it read, the kernel and its
-initrd among them), as TPM2_Quote computes it. A peer or a destination entry
-pins both: the measurement file, and `pcr_digests` with the boots it may run.
-`pcr_digests` is required; there is no default that accepts any boot.
+`vtpm.pcr_digest_hex`. The last is the digest TPM2_Quote computes over PCRs 0 to
+9 of the SHA-256 bank (`tee.vtpm_quote_pcrs` can name others): 0–7 are the
+firmware's, 8 holds GRUB's commands and the kernel's command line, 9 every file
+GRUB read, the kernel and its initrd among them.
+
+A peer or a destination entry pins both: the measurement, and in `pcr_digests`
+the boots it may run. `pcr_digests` is required; no default accepts any boot.
 
 ```json
 "peer": {
@@ -68,41 +74,38 @@ pins both: the measurement file, and `pcr_digests` with the boots it may run.
 }
 ```
 
-`gce_project_ids` holds the peer to instances of the operator's projects: the
-attestation key's certificate names the project, the zone and the instance,
-and Google's own verifier refuses a certificate that is not production's, as
-this one does.
+`gce_project_ids` holds the peer to instances of your projects: the key's
+certificate names the project, the zone and the instance. A certificate that is
+not production's is refused.
 
 ## C. The key files
 
-Under `tee.provider: gcp-sev-snp-vtpm` the key files are sealed to both the
-chip and the vTPM (`tee.sealer: auto`, which is `both` here): the chip's
-derived key — this chip, Google's firmware, the guest policy — nested inside
-a vTPM object under a policy of the boot PCRs (0 to 9 unless
-`tee.vtpm_seal_pcrs` names others). A file opens on this chip and on the boot
-the PCR policy names; it does not open on another kernel, and not on another
-chip (ADR 0037).
+`tee.sealer: auto` is `both` here: a key file is sealed under the chip's derived
+key (this chip, Google's firmware, the guest policy), and that inside a vTPM
+object under a policy of the boot PCRs (0 to 9, unless `tee.vtpm_seal_pcrs`
+names others). It opens on this chip under that boot, and on no other chip or
+kernel.
 
 ## D. A kernel update
 
-A new kernel is a new boot: its PCR digest is not the one pinned, and the
-files sealed under the old boot do not open under the new one. Before the old
-boot is retired:
+A new kernel is a new boot: its digest is not the one pinned, and the files
+sealed under the old boot do not open under it. Hold the kernel, so that it comes
+on the day you choose ([01](../01_preflight.md#sealing-the-key-files)). Before the
+old boot is retired:
 
-1. boot the new kernel on a standby of the same image, run `identity` there,
-   and add its `vtpm.pcr_digest_hex` to every peer's and destination entry's
-   `pcr_digests`;
-2. on each host, after it has booted the new kernel, re-provision its key
-   files (`sagvd seal-keys`, `acp-compute seal-keys`, `acp-bootstrap
-   seal-keys` from the operator's seeds, as for a new host);
-3. remove the old digest from `pcr_digests` once no host runs it.
+1. Boot the new kernel on a standby of the same image, run `identity` there, and
+   add its `vtpm.pcr_digest_hex` to the `pcr_digests` of every peer and
+   destination entry.
+2. On each host, once it runs the new kernel, put the operator's copies of the
+   key files in place and seal them again (`sagvd seal-keys`,
+   `acp-compute seal-keys`, `acp-bootstrap seal-keys`), as on a new host. An
+   escrow key has no such copy: it comes back with the operator's recovery key
+   ([06](../06_cross_cloud_restore.md#escrow-no-key-on-the-sealing-machine)).
+3. Remove the old digest from `pcr_digests` once no host runs that boot.
 
-## E. What stays the platform's
+## E. What rests on Google
 
-The vTPM on a Compute Engine SEV-SNP guest is Google's software, outside the
-TEE (Google's documentation: the boot-time measurements are signed by "a
-software-based vTPM", while on TDX the boot chain is in the RTMRs, "rooting
-all measurements in hardware"). The boot chain is held to it against anyone
-who can change the disk, and Google is trusted for it as it is for the
-firmware the chip measures. On Intel TDX (`gcp-tdx`) the kernel is in the
-hardware's own measurement.
+The vTPM of a Compute Engine SEV-SNP guest is Google's software, outside the
+TEE. It holds the boot against anyone who can change the disk; Google itself is
+trusted for it, as for the firmware the chip measures. On Intel TDX (`gcp-tdx`)
+the kernel is in the hardware's own measurement.
