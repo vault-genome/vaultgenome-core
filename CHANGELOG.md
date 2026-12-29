@@ -11,6 +11,13 @@ given release can still open.
 
 ## [Unreleased]
 
+### Added
+
+- The gate makes the console's window for Ubuntu and for Windows, which is C and
+  C++, once more with the compiler's checkers of memory in it, and tries that
+  application like the others. Where the window reads or writes what is not its
+  own, the change does not pass.
+
 ### Changed
 
 - **The records of the runs on hardware have a repository of their own,

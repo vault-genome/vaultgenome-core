@@ -8,6 +8,9 @@
 # The programs are taken as they were built (make bin/vgconsole-windows-amd64.exe bin/vgconsole-windows-arm64.exe).
 # WebView2's SDK is Microsoft's own package, held to the hash below; the window has its loader inside, and needs no DLL.
 #
+# CHECKED=1 makes an installer to be tried, and given to nobody: the window for x64 has the compiler's checker of memory
+# in it, whose DLL lies beside it, and ends where it reads or writes what is not its own.
+#
 # Usage: make-windows-app.ps1 VERSION PROGRAMS-DIR OUTPUT-DIR
 param([Parameter(Mandatory)] [string] $Version, [Parameter(Mandatory)] [string] $Programs, [Parameter(Mandatory)] [string] $Out)
 $ErrorActionPreference = 'Stop'
@@ -38,13 +41,19 @@ try {
   $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
   foreach ($cpu in @{ go = 'amd64'; vc = 'x64'; sdk = 'x64' }, @{ go = 'arm64'; vc = 'x64_arm64'; sdk = 'arm64' }) {
     $to = New-Item -ItemType Directory (Join-Path $work $cpu.go)
+    $made, $guards, $linked, $beside = '/O1', '/guard:cf /sdl', '/guard:cf /Brepro', ''
+    if ($env:CHECKED -and $cpu.go -eq 'amd64') {
+      $made, $guards, $linked = '/Od /Zi', '/fsanitize=address', '/INCREMENTAL:NO'
+      $beside = 'for %%i in (clang_rt.asan_dynamic-x86_64.dll) do copy /y "%%~$PATH:i" amd64 >nul || exit /b 1'
+    }
     $build = @"
 @echo off
 call "$vs\VC\Auxiliary\Build\vcvarsall.bat" $($cpu.vc) >nul || exit /b 1
 cd /d "$work" || exit /b 1
 rc /nologo /DNUMBER=$($number -replace '\.', ','),0 /DVERSION=\"$Version\" /fo app.res app.rc || exit /b 1
-cl /nologo /std:c++20 /utf-8 /O1 /MT /W4 /WX /external:anglebrackets /external:W0 /EHsc /guard:cf /sdl /DUNICODE /D_UNICODE /DNOMINMAX /Iwebview2\build\native\include /Fowindow.obj /Fe"$($cpu.go)\Vault Genome.exe" "$here\windows\main.cpp" ^
-  /link /nologo /SUBSYSTEM:WINDOWS /MANIFEST:NO /guard:cf /Brepro app.res webview2\build\native\$($cpu.sdk)\WebView2LoaderStatic.lib advapi32.lib dwmapi.lib gdi32.lib ole32.lib runtimeobject.lib shell32.lib shlwapi.lib user32.lib version.lib || exit /b 1
+cl /nologo /std:c++20 /utf-8 $made /MT /W4 /WX /external:anglebrackets /external:W0 /EHsc $guards /DUNICODE /D_UNICODE /DNOMINMAX /Iwebview2\build\native\include /Fowindow.obj /Fe"$($cpu.go)\Vault Genome.exe" "$here\windows\main.cpp" ^
+  /link /nologo /SUBSYSTEM:WINDOWS /MANIFEST:NO $linked app.res webview2\build\native\$($cpu.sdk)\WebView2LoaderStatic.lib advapi32.lib dwmapi.lib gdi32.lib ole32.lib runtimeobject.lib shell32.lib shlwapi.lib user32.lib version.lib || exit /b 1
+$beside
 "@
     Set-Content (Join-Path $work 'build.cmd') $build -Encoding ascii
     cmd /c (Join-Path $work 'build.cmd')

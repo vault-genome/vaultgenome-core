@@ -47,12 +47,17 @@ jobs:
           # A program is linked with the libraries of the system it is made on, and runs there and on later ones.
           - {system: linux-amd64, runner: ubuntu-22.04, programs: "vgconsole-linux-amd64"}
           - {system: linux-arm64, runner: ubuntu-22.04-arm, programs: "vgconsole-linux-arm64"}
+          # The window is the one part in C and C++. These two are made with the compiler's checkers of memory in it and tried
+          # like the others: where it reads or writes what is not its own it ends, and says where. They are nobody's package.
+          - {system: "linux-amd64, its memory watched", runner: ubuntu-22.04, checked: 1, programs: "vgconsole-linux-amd64"}
+          - {system: "windows, its memory watched", runner: windows-2025, checked: 1, programs: "vgconsole-windows-amd64.exe vgconsole-windows-arm64.exe"}
     defaults:
       run:
         shell: bash
     env:
       VERSION: ${{ inputs.version }}
       COMMIT: ${{ github.sha }}
+      CHECKED: ${{ matrix.checked }}
     steps:
       # The programs hold the page as the checkout has it, and Git on Windows
       # would change the ends of its lines. The longest names of the records
@@ -106,8 +111,10 @@ jobs:
         uses: ./.github/actions/try-app
         with:
           without: ${{ matrix.without }}
+          checked: ${{ matrix.checked }}
 
       - name: Keep the package
+        if: ${{ !matrix.checked }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: app-${{ matrix.system }}

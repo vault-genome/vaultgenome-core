@@ -11,6 +11,10 @@
 # The program is taken as it was built (make bin/vgconsole-linux-ARCH). Two
 # runs on one system with the same compiler give the same package.
 #
+# CHECKED=1 makes a package to be tried, and given to nobody: the window has the
+# compiler's checkers of memory and of undefined behaviour in it, and ends where
+# it does what C does not allow.
+#
 # Usage: make-linux-app.sh VERSION PROGRAMS-DIR OUTPUT-DIR
 set -euo pipefail
 usage="usage: make-linux-app.sh VERSION PROGRAMS-DIR OUTPUT-DIR"
@@ -31,9 +35,11 @@ number="${number/-/$before}"
 
 read -ra flags < <(pkg-config --cflags --libs gtk+-3.0 webkit2gtk-4.1)
 mkdir -p "$root/usr/lib/vault-genome" "$root/usr/bin"
-cc -std=c17 -O2 -Wall -Wextra -Werror -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fPIE -pie -Wl,-z,relro,-z,now \
+made=(-O2 -D_FORTIFY_SOURCE=2 -fstack-protector-strong -fPIE -pie "-Wl,-z,relro,-z,now")
+[ -z "${CHECKED:-}" ] || made=(-O1 -g -fno-omit-frame-pointer "-fsanitize=address,undefined" -fsanitize-undefined-trap-on-error)
+cc -std=c17 -Wall -Wextra -Werror "${made[@]}" \
   -ffile-prefix-map="$here=." "$here/linux/main.c" -o "$root/usr/lib/vault-genome/vault-genome" "${flags[@]}"
-strip "$root/usr/lib/vault-genome/vault-genome"
+[ -n "${CHECKED:-}" ] || strip "$root/usr/lib/vault-genome/vault-genome"
 install -m 755 "$programs/vgconsole-linux-$arch" "$root/usr/lib/vault-genome/vgconsole"
 ln -s ../lib/vault-genome/vault-genome ../lib/vault-genome/vgconsole "$root/usr/bin/"
 

@@ -10,6 +10,9 @@ inputs:
   without:
     description: The test that this machine cannot be asked for
     default: ""
+  checked:
+    description: The package was made with CHECKED=1; what its window's checkers of memory say fails the trial
+    default: ""
 
 runs:
   using: composite
@@ -53,12 +56,21 @@ runs:
       shell: bash
       env:
         WITHOUT: ${{ inputs.without }}
+        CHECKED: ${{ inputs.checked }}
       run: |
+        # What its checkers find the window writes into a file: on Windows it has nowhere else to say it. What C does not
+        # define traps, and a trap is told there too (handle_sigill). GLib is to give each piece of memory back at once, or
+        # they would not see it; what the system's libraries keep to their end is theirs.
+        said="${RUNNER_TEMP//\\//}/memory"
+        [ -z "$CHECKED" ] || export G_SLICE=always-malloc ASAN_OPTIONS="detect_leaks=0:handle_sigill=1:log_path='$said'"
         # Between two tests there is no window. A display that nobody is at begins
         # anew, and now and then cuts off whoever comes at that moment.
         run=()
         [ "$RUNNER_OS" != Linux ] || run=(xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' dbus-run-session --)
-        "${run[@]}" go test -count=1 -timeout 10m -tags window ${WITHOUT:+-skip "^$WITHOUT\$"} ./deploy/console
+        rc=0
+        "${run[@]}" go test -count=1 -timeout 10m -tags window ${WITHOUT:+-skip "^$WITHOUT\$"} ./deploy/console || rc=$?
+        for f in "$said".*; do [ ! -e "$f" ] || { head -n 60 "$f"; rc=1; }; done
+        exit "$rc"
 
     # The person's key and servers are not the application's: they stay.
     - name: Take it off

@@ -36,9 +36,11 @@ builds it, one for each way the tests run — unit, the race detector,
 suite, and one for the application of each system
 (`.github/workflows/apps.yml`, which a release runs too): it makes the
 package, installs it as a person does, opens the application, watches it
-from outside, and takes it off. The job named `vault-gate`, the status check main requires, joins
-them: it runs whatever the others came to, and is green only when every one
-of them is, so a job that fails, or never runs, is no green gate.
+from outside, and takes it off. The window, which is C on Linux and C++ on
+Windows, is made and tried there once more with the compiler's checkers of
+memory in it. The job named `vault-gate`, the status check main requires,
+joins them: it runs whatever the others came to, and is green only when every
+one of them is, so a job that fails, or never runs, is no green gate.
 
 ## 2. Toolchain
 
