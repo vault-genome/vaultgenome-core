@@ -185,7 +185,7 @@ az network nsg rule delete -g "$RG" --nsg-name "$NSG" -n allow-authority-8443 >/
 az network nsg rule create -g "$RG" --nsg-name "$NSG" -n allow-authority-8443 --priority 1010 --access Allow --direction Inbound --protocol Tcp \
   --source-address-prefixes "$AUTH_IP/32" --destination-port-ranges 8443 >/dev/null
 
-echo "standby: Microsoft's onboarding (kernel, the 595 open driver, NVIDIA's verifier), tpm2-tools"
+echo "standby: Microsoft's onboarding (the kernel, the 595 open driver), tpm2-tools"
 wait_ssh 10
 scp_to "$BUILD/cgpu-onboarding-package.tar.gz" "$BUILD/acp-bootstrap" "$BUILD/acpctl" "$BUILD/worker.tgz" "$CGPU/gpu-token.py" "$CGPUFO/destination-cgpu.sh" "$CGPUFO/collect-destination.sh"
 ssh_vm 'tar -xzf cgpu-onboarding-package.tar.gz'
@@ -199,7 +199,7 @@ ssh_vm 'MOD=$(apt-cache show linux-modules-nvidia-595-server-open-$(uname -r) 2>
   [ -n "$V" ] && printf "Package: *595-server*\nPin: version %s\nPin-Priority: 1001\n" "$V" | sudo tee /etc/apt/preferences.d/nvidia-595-userspace.pref >/dev/null'
 ssh_vm 'cd cgpu-onboarding-package && sudo bash step-1-install-gpu-driver.sh 2>&1 | tail -5'
 ssh_vm 'nvidia-smi -L && nvidia-smi conf-compute -q | head -4' || { echo "no working NVIDIA driver after step 1"; exit 1; }
-ssh_vm 'cd cgpu-onboarding-package && sudo bash step-2-attestation.sh --gpu-only --install-to-usr-local 2>&1 | tail -3; sudo apt-get install -y -qq tpm2-tools >/dev/null 2>&1; echo tpm2-tools installed'
+ssh_vm 'sudo apt-get install -y -qq tpm2-tools >/dev/null 2>&1; echo tpm2-tools installed'
 
 echo "carry the authority's TLS material, token and public key to the standby"
 for _ in $(seq 1 120); do gcloud storage ls "gs://$BUCKET/handoff/dest/xcc_token" --project "$PROJECT" >/dev/null 2>&1 && gcloud storage ls "gs://$BUCKET/handoff/authority.pem" --project "$PROJECT" >/dev/null 2>&1 && break; sleep 10; done

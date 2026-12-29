@@ -260,7 +260,7 @@ func TestRIM_GoldenMeasurementsMatchTheCapturedReport(t *testing.T) {
 		missed, err = CompareMeasurements(rep2, golden)
 		require.NoError(t, err)
 		require.Empty(t, missed)
-		rep2.Opaque[opaqueNVDEC0Status] = []byte{0xAA}
+		rep2.Opaque[opaqueNVDEC0Status] = OpaqueField{Value: []byte{0xAA}}
 		missed, err = CompareMeasurements(rep2, golden)
 		require.NoError(t, err)
 		require.Equal(t, []int{35}, missed)

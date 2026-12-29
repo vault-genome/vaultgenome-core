@@ -14,7 +14,8 @@
 //     challenge in extraData (azure_cgpu_tpm.go) — the binding of a
 //     caller's nonce to a report that was issued at boot;
 //   - the GPU: NVIDIA's signed attestation tokens for the same challenge
-//     (nvidia_eat.go), obtained on the guest through NVIDIA's own tools.
+//     (nvidia_eat.go), obtained on the guest by the operator's command
+//     (GPUAttestCommand).
 //
 // The measurement is the SNP launch measurement (48 bytes, the paravisor
 // and firmware Azure measures). What NVIDIA vouched for — the GPU's model,
@@ -61,9 +62,10 @@ const TPMBootPCRsWithoutIMA = "sha256:0,1,2,3,4,5,6,7,8,9,11,12,13,14"
 
 // AzureCGPUProducerConfig configures the producer on the guest.
 type AzureCGPUProducerConfig struct {
-	// GPUAttestCommand collects the GPU's evidence for a nonce through
-	// NVIDIA's tools and prints NRAS's response on stdout; the nonce (64
-	// hex characters) is appended as the last argument. Required.
+	// GPUAttestCommand asks the driver for the GPUs' evidence over a nonce,
+	// sends it to NVIDIA's service and prints the response on stdout
+	// (gpuAttestOutput); the nonce (64 hex characters) is appended as the
+	// last argument. Required.
 	GPUAttestCommand []string
 	// TPM2ToolsDir is where tpm2_nvread, tpm2_quote, tpm2_getcap and
 	// tpm2_readpublic live; empty means PATH.
@@ -157,9 +159,9 @@ type azureCGPUEvidence struct {
 	GPUEvidence []gpuEvidenceItem `json:"gpu_evidence,omitempty"`
 }
 
-// gpuEvidenceItem is one GPU's raw evidence as NVIDIA's collector hands
-// it out: the SPDM attestation report and the PEM certificate chain,
-// both base64 on the wire.
+// gpuEvidenceItem is one GPU's raw evidence, as NVIDIA's service takes it:
+// the SPDM attestation report and the PEM certificate chain, both base64 on
+// the wire.
 type gpuEvidenceItem struct {
 	Report    []byte `json:"evidence"`
 	CertChain []byte `json:"certificate"`

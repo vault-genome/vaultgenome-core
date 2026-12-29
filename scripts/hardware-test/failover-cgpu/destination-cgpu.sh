@@ -2,8 +2,8 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# On the Azure confidential GPU VM (after Microsoft's onboarding steps 0–2
-# and tpm2-tools): the DESTINATION of the failover drill — acp-bootstrap
+# On the Azure confidential GPU VM (after Microsoft's onboarding steps 0 and
+# 1 and tpm2-tools): the DESTINATION of the failover drill — acp-bootstrap
 # attesting as azure-cgpu (the chip's report from the vTPM, a TPM quote
 # binding each challenge, NVIDIA's tokens for the H100), listening for the
 # authority over mTLS on the Internet, restoring the genome whose key is
@@ -21,7 +21,6 @@ mkdir -p "$OUT" "$H/bundles" "$H/restored" /opt/worker
 chown "$(stat -c %U "$H")" "$H/bundles"   # the orchestrator replicates bundles here over scp as the login user; acp-bootstrap (root) reads them
 exec > >(tee -a "$OUT/console.log") 2>&1
 step() { echo "== $(date -u +%H:%M:%S) $*"; echo "== $(date -u +%H:%M:%S) $*" >> "$OUT/steps.txt"; }
-VENV=/usr/local/lib/local_gpu_verifier/.venv/bin/python
 BASE_REPO="Qwen/Qwen2.5-0.5B-Instruct"; BASE_REV="7ae557604adf67be50417f59c2c2f167def9a775"
 
 step "the guest"
@@ -47,13 +46,13 @@ $PIP --no-deps --index-url https://download.pytorch.org/whl/cu126 -r /opt/worker
 
 step "acp-bootstrap as azure-cgpu: the destination of a key release, the door on the H100"
 chmod 600 "$H/dest/server.key" "$H/dest/xcc_token"
-python3 - "$H" "$VENV" <<'PY'
+python3 - "$H" <<'PY'
 import json, sys
-H, py = sys.argv[1], sys.argv[2]
+H = sys.argv[1]
 c = {
  "http": {"listen_address": "0.0.0.0:8443", "bearer_token_file": H + "/dest/xcc_token",
           "tls": {"enabled": True, "server_cert": H + "/dest/server.crt", "server_key": H + "/dest/server.key", "client_cas": H + "/dest/ca.crt"}},
- "tee": {"provider": "azure-cgpu", "workload_descriptor": "acp-bootstrap-cgpu-standby-v1", "gpu_attest_command": [py, H + "/gpu-token.py"]},
+ "tee": {"provider": "azure-cgpu", "workload_descriptor": "acp-bootstrap-cgpu-standby-v1", "gpu_attest_command": ["/usr/bin/python3", H + "/gpu-token.py"]},
  "source_authority": {"kid": "sagvd-authority-demo", "public_key_path": H + "/dest/authority.pem"},
  "genome": {"bundle_dir": H + "/bundles", "restore_dir": H + "/restored", "rescan_seconds": 2,
             "gate": {"command": ["/opt/vg/bin/python", "-m", "vg_genome", "door", "--genome", "{genome}", "--base", "/opt/base", "--device", "cuda"],

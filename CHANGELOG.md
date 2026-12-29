@@ -108,6 +108,14 @@ given release can still open.
 - `acpctl audit query --request` prints the whole record of a request. The events
   of disclosure, of validation and of an incident that a refused answer opens name
   only the request's session, and were left out. What the log holds is as before.
+- An H100 with a newer driver, NVIDIA's 595.112.13, is accepted. That driver packs
+  its report in another form, and NVIDIA's service confirms it only to a request
+  for the claims of version 4.0. `gpu-token.py`, the command for
+  `gpu_attest_command`, makes that request now, for every driver, and needs
+  nothing but Python and the driver: put the new file on the machine before its
+  driver is updated. Under `gpu_policy.evaluation` `both` and `own` both forms
+  are read, and the report is held to the lowest security versions that NVIDIA's
+  manifests name. Where NVIDIA does not confirm a GPU the refusal says why.
 - After a refused host the deployment on AWS says what works: remove it and
   deploy again. A stop and a start leaves it half made.
 - The base kits (`gcp-sev-snp`, `azure-sev-snp`, `azure-sgx`, `aws-nitro`)

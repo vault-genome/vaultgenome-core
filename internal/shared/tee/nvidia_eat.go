@@ -31,9 +31,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/big"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -335,8 +337,17 @@ func claimString(c map[string]any, name string) string {
 // evaluateGPUClaims applies the policy to verified claims: the overall
 // token's result and nonce, then every detached token.
 func evaluateGPUClaims(overall map[string]any, detached map[string]map[string]any, expectedNonceHex string, pol GPUClaimsPolicy) ([]GPUVerdict, error) {
+	gpus := slices.Sorted(maps.Keys(detached))
 	if ok, present := claimBool(overall, "x-nvidia-overall-att-result"); !present || !ok {
-		return nil, errors.New("NVIDIA's overall attestation result is not success")
+		why := []string{"NVIDIA's overall attestation result is not success"}
+		for _, key := range gpus {
+			if said := nvidiaError(detached[key]); said != "" {
+				why = append(why, key+": "+said)
+			} else if _, err := evaluateOneGPU(key, detached[key], expectedNonceHex, pol); err != nil {
+				why = append(why, err.Error())
+			}
+		}
+		return nil, errors.New(strings.Join(why, "; "))
 	}
 	if got := claimString(overall, "eat_nonce"); !strings.EqualFold(got, expectedNonceHex) {
 		return nil, fmt.Errorf("NRAS token nonce %q is not the challenge %q (replay?)", got, expectedNonceHex)
@@ -345,62 +356,83 @@ func evaluateGPUClaims(overall map[string]any, detached map[string]map[string]an
 		return nil, errors.New("NRAS token names no GPU")
 	}
 	var out []GPUVerdict
-	for key, c := range detached {
-		must := func(name string) error {
-			if v, present := claimBool(c, name); !present || !v {
-				return fmt.Errorf("%s: %s is not true", key, name)
-			}
-			return nil
-		}
-		for _, name := range []string{
-			"x-nvidia-gpu-attestation-report-nonce-match",
-			"x-nvidia-gpu-attestation-report-signature-verified",
-			"x-nvidia-gpu-attestation-report-parsed",
-			"x-nvidia-gpu-arch-check",
-			"x-nvidia-gpu-driver-rim-measurements-available",
-			"x-nvidia-gpu-vbios-rim-measurements-available",
-		} {
-			if err := must(name); err != nil {
-				return nil, err
-			}
-		}
-		if !pol.AllowUnsignedRIM {
-			for _, name := range []string{"x-nvidia-gpu-driver-rim-signature-verified", "x-nvidia-gpu-vbios-rim-signature-verified"} {
-				if err := must(name); err != nil {
-					return nil, err
-				}
-			}
-		}
-		if got := claimString(c, "eat_nonce"); !strings.EqualFold(got, expectedNonceHex) {
-			return nil, fmt.Errorf("%s: token nonce %q is not the challenge", key, got)
-		}
-		if m := claimString(c, "measres"); m != "success" {
-			return nil, fmt.Errorf("%s: measurements did not match NVIDIA's reference (measres %q)", key, m)
-		}
-		if !pol.AllowSecureBootOff {
-			if err := must("secboot"); err != nil {
-				return nil, fmt.Errorf("%s: secure boot is not on", key)
-			}
-		}
-		if !pol.AllowDebug {
-			if d := claimString(c, "dbgstat"); d != "disabled" {
-				return nil, fmt.Errorf("%s: GPU debug is %q, not disabled", key, d)
-			}
-		}
-		v := GPUVerdict{Key: key, HWModel: claimString(c, "hwmodel"), DriverVersion: claimString(c, "x-nvidia-gpu-driver-version"),
-			VBIOSVersion: claimString(c, "x-nvidia-gpu-vbios-version"), UEID: claimString(c, "ueid"), Issuer: claimString(c, "iss")}
-		if len(pol.AcceptableHWModels) > 0 && !containsFold(pol.AcceptableHWModels, v.HWModel) {
-			return nil, fmt.Errorf("%s: hardware model %q not in the acceptable set", key, v.HWModel)
-		}
-		if len(pol.AcceptableDriverVersions) > 0 && !containsFold(pol.AcceptableDriverVersions, v.DriverVersion) {
-			return nil, fmt.Errorf("%s: driver %q not in the acceptable set", key, v.DriverVersion)
-		}
-		if len(pol.AcceptableVBIOSVersions) > 0 && !containsFold(pol.AcceptableVBIOSVersions, v.VBIOSVersion) {
-			return nil, fmt.Errorf("%s: VBIOS %q not in the acceptable set", key, v.VBIOSVersion)
+	for _, key := range gpus {
+		v, err := evaluateOneGPU(key, detached[key], expectedNonceHex, pol)
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, v)
 	}
 	return out, nil
+}
+
+// nvidiaError is the reason that NVIDIA's service gives in a GPU's token where
+// it could not evaluate it: that the evidence needs a newer version of the
+// claims than was asked for, say. It is empty where the token gives none.
+func nvidiaError(c map[string]any) string {
+	details, _ := c["x-nvidia-error-details"].(map[string]any)
+	if details == nil {
+		return ""
+	}
+	return fmt.Sprintf("NVIDIA says %.100q: %.400q", claimString(details, "message"), claimString(details, "description"))
+}
+
+// evaluateOneGPU applies the policy to the claims of one GPU's token.
+func evaluateOneGPU(key string, c map[string]any, expectedNonceHex string, pol GPUClaimsPolicy) (GPUVerdict, error) {
+	var v GPUVerdict
+	must := func(name string) error {
+		if v, present := claimBool(c, name); !present || !v {
+			return fmt.Errorf("%s: %s is not true", key, name)
+		}
+		return nil
+	}
+	for _, name := range []string{
+		"x-nvidia-gpu-attestation-report-nonce-match",
+		"x-nvidia-gpu-attestation-report-signature-verified",
+		"x-nvidia-gpu-attestation-report-parsed",
+		"x-nvidia-gpu-arch-check",
+		"x-nvidia-gpu-driver-rim-measurements-available",
+		"x-nvidia-gpu-vbios-rim-measurements-available",
+	} {
+		if err := must(name); err != nil {
+			return v, err
+		}
+	}
+	if !pol.AllowUnsignedRIM {
+		for _, name := range []string{"x-nvidia-gpu-driver-rim-signature-verified", "x-nvidia-gpu-vbios-rim-signature-verified"} {
+			if err := must(name); err != nil {
+				return v, err
+			}
+		}
+	}
+	if got := claimString(c, "eat_nonce"); !strings.EqualFold(got, expectedNonceHex) {
+		return v, fmt.Errorf("%s: token nonce %q is not the challenge", key, got)
+	}
+	if m := claimString(c, "measres"); m != "success" {
+		return v, fmt.Errorf("%s: measurements did not match NVIDIA's reference (measres %q)", key, m)
+	}
+	if !pol.AllowSecureBootOff {
+		if err := must("secboot"); err != nil {
+			return v, fmt.Errorf("%s: secure boot is not on", key)
+		}
+	}
+	if !pol.AllowDebug {
+		if d := claimString(c, "dbgstat"); d != "disabled" {
+			return v, fmt.Errorf("%s: GPU debug is %q, not disabled", key, d)
+		}
+	}
+	v = GPUVerdict{Key: key, HWModel: claimString(c, "hwmodel"), DriverVersion: claimString(c, "x-nvidia-gpu-driver-version"),
+		VBIOSVersion: claimString(c, "x-nvidia-gpu-vbios-version"), UEID: claimString(c, "ueid"), Issuer: claimString(c, "iss")}
+	if len(pol.AcceptableHWModels) > 0 && !containsFold(pol.AcceptableHWModels, v.HWModel) {
+		return v, fmt.Errorf("%s: hardware model %q not in the acceptable set", key, v.HWModel)
+	}
+	if len(pol.AcceptableDriverVersions) > 0 && !containsFold(pol.AcceptableDriverVersions, v.DriverVersion) {
+		return v, fmt.Errorf("%s: driver %q not in the acceptable set", key, v.DriverVersion)
+	}
+	if len(pol.AcceptableVBIOSVersions) > 0 && !containsFold(pol.AcceptableVBIOSVersions, v.VBIOSVersion) {
+		return v, fmt.Errorf("%s: VBIOS %q not in the acceptable set", key, v.VBIOSVersion)
+	}
+	return v, nil
 }
 
 func containsFold(set []string, s string) bool {

@@ -9,12 +9,11 @@
 # The run:
 #   1. builds sagvd, acp-compute, acpctl and acp-keygen for linux/amd64;
 #   2. creates the VM, open for ssh to this computer's address only, and
-#      prepares it with Microsoft's onboarding package: the kernel, NVIDIA's
-#      open driver, the local GPU verifier;
+#      prepares it with Microsoft's onboarding package: the kernel and
+#      NVIDIA's open driver;
 #   3. runs cgpu-capture.sh: the SEV-SNP report in the vTPM and the
 #      certificates of the chip, two quotes of the PCRs over the run's nonces,
-#      the GPU's report with NVIDIA's local and remote verdicts, and the 7B
-#      genome on the H100;
+#      the GPU's report with NVIDIA's verdict, and the 7B genome on the H100;
 #   4. runs returnpath-cgpu.sh: the Return Path between two daemons that
 #      attest as azure-cgpu;
 #   5. writes evidence/<stamp>/ and evidence/<stamp>-returnpath/ and judges
@@ -149,7 +148,7 @@ echo "vm $VM at $IP"
 wait_ssh 10
 
 echo "upload"
-scp_to "$BUILD/cgpu-onboarding-package.tar.gz" "$BUILD/acpctl" "$BUILD/worker.tgz" "$HERE/cgpu-capture.sh" "$HERE/nras_attest.py"
+scp_to "$BUILD/cgpu-onboarding-package.tar.gz" "$BUILD/acpctl" "$BUILD/worker.tgz" "$HERE/cgpu-capture.sh" "$HERE/nras_attest.py" "$HERE/gpu-token.py"
 ssh_vm 'tar -xzf cgpu-onboarding-package.tar.gz && sha256sum cgpu-onboarding-package.tar.gz acpctl worker.tgz'
 
 echo "step 0: kernel (dist-upgrade, reboot)"
@@ -175,12 +174,10 @@ ssh_vm 'MOD=$(apt-cache show linux-modules-nvidia-595-server-open-$(uname -r) 2>
   [ -n "$V" ] && printf "Package: nvidia-*-595-server* libnvidia-*-595-server* xserver-xorg-video-nvidia-595-server nvidia-kernel-common-595-server nvidia-kernel-source-595-server-open nvidia-driver-595-server-open nvidia-utils-595-server nvidia-compute-utils-595-server nvidia-firmware-595-server*\nPin: version %s\nPin-Priority: 1001\n" "$V" | sudo tee /etc/apt/preferences.d/nvidia-595-userspace.pref >/dev/null'
 ssh_vm 'cd cgpu-onboarding-package && sudo bash step-1-install-gpu-driver.sh 2>&1 | tail -30'
 ssh_vm 'nvidia-smi -L && nvidia-smi conf-compute -q' || { echo "no working NVIDIA driver after step 1"; exit 1; }
-echo "step 2: Microsoft's attestation tools (the local GPU verifier, azure-guest-attest)"
-ssh_vm 'cd cgpu-onboarding-package && sudo bash step-2-attestation.sh --install-to-usr-local 2>&1 | tail -40'
 
 echo "capture + the genome path on the confidential GPU (${VG_BASE_REPO:-Qwen/Qwen2.5-7B-Instruct}; this takes a while)"
-# The guest's sshd can be away for a minute after Microsoft's attestation step
-# (a timeout in the banner exchange right after step 2): wait for it.
+# The guest's sshd can be away for a minute after Microsoft's steps (a timeout
+# in the banner exchange): wait for it.
 wait_ssh 5 || { echo "the guest did not answer SSH before the capture"; exit 1; }
 ssh_vm "sudo env VG_STAMP=$STAMP VG_BASE_REPO=${VG_BASE_REPO:-} VG_BASE_REV=${VG_BASE_REV:-} VG_FIPS=${VG_FIPS:-0} bash cgpu-capture.sh 2>&1 | tail -60"
 
@@ -196,7 +193,7 @@ echo "capture evidence: $EVIDENCE"
 
 echo "the Return Path on the guest: sagvd and acp-compute as azure-cgpu, the escrow key sealed to the vTPM, the handshake under gpu_policy.evaluation both"
 wait_ssh 5 || { echo "the guest did not answer SSH before the Return Path"; exit 1; }
-scp_to "$BUILD/sagvd" "$BUILD/acp-compute" "$BUILD/keygen" "$HERE/returnpath-cgpu.sh" "$HERE/gpu-token.py"
+scp_to "$BUILD/sagvd" "$BUILD/acp-compute" "$BUILD/keygen" "$HERE/returnpath-cgpu.sh"
 ssh_vm "sudo env VG_STAMP=$STAMP VG_CAPTURE_STAMP=$STAMP VG_FIPS=${VG_FIPS:-0} VG_PROFILE=$PROFILE VG_SIGSUITE=$SIGSUITE VG_AZURE_WITHOUT=$(cat "$ROOT/deploy/azure/accept-without.txt") bash returnpath-cgpu.sh 2>&1 | tail -40"
 wait_ssh 5 || { echo "the guest did not answer SSH after the Return Path"; exit 1; }
 mkdir -p "$EVIDENCE-returnpath"
