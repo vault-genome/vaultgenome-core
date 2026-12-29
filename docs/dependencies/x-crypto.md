@@ -4,9 +4,9 @@
 **License:** BSD-3-Clause (the Go project)
 **Transitive depth:** 2 (x/crypto → x/net, x/sys, x/term, x/text — all Go
 project modules; none of them is linked into a binary by the packages used,
-`ocsp` and `cryptobyte`, which import nothing outside this module but the
-standard library)
-**Usage scope:** two packages, in `internal/shared/tee` only:
+`ocsp`, `cryptobyte` and `cryptobyte/asn1`, which import the standard library
+and each other only)
+**Usage scope:** three packages, in `internal/shared/tee` only:
 
 - `ocsp` (`nvidia_ocsp.go`, `cache_status.go`) — the OCSP revocation check
   of a confidential GPU's attestation certificate chain against NVIDIA's
@@ -14,9 +14,12 @@ standard library)
   answers (`ocsp.ParseResponseForCert`), and, in tests, making answers for
   a synthetic chain (`ocsp.CreateResponse`). The request is encoded
   in-house, because x/crypto's `CreateRequest` writes no nonce.
-- `cryptobyte` (`gce_vtpm.go`) — reading the extension in which Google's
-  certificate of a Compute Engine vTPM's attestation key names the instance
-  it was issued to (ADR 0037).
+  `cache_status.go` reads the cached answers (`ocsp.ParseResponse`) to say
+  until when they hold.
+- `cryptobyte` and `cryptobyte/asn1` (`gce_vtpm.go`) — reading the extension
+  in which Google's certificate of a Compute Engine vTPM's attestation key
+  names the instance it was issued to: its zone, project, name and security
+  properties (ADR 0037).
 
 ## Advisories against the module
 

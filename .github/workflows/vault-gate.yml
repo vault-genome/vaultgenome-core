@@ -12,13 +12,14 @@
 # `vault-gate` job, the check main requires, joins them: it is
 # green only when every job is, and it runs, and fails, when one is not.
 #
-# Nineteen sub-checks:
-#   01 fmt          07 coverage           13 sbom
-#   02 vet          08 lint               14 license-headers
-#   03 build        09 terminology        15 doctrine-tests
-#   04 unit         10 govulncheck        16 dep-allowlist (§3.1)
-#   05 race         11 osv-scanner        17 dep-depth     (§3.2)
-#   06 integration  12 gitleaks           18 verify-reproducible
+# Twenty-two checks: nineteen numbered sub-checks and three lettered ones.
+#   01 fmt          07 coverage           14 license-headers
+#   02 vet          08 lint               14a dco
+#   03 build        09 terminology        14b deploy-templates
+#   04 unit         10 govulncheck        15 doctrine-tests
+#   05 race         11 osv-scanner        16 dep-allowlist (§3.1)
+#   05b fips140     12 gitleaks           17 dep-depth     (§3.2)
+#   06 integration  13 sbom               18 verify-reproducible
 #                                         19 applications  (ADR 0046)
 #
 # Checks 16 and 17 enforce docs/doctrine/ci-security-policy.md §3 (dependency policy)
@@ -319,4 +320,4 @@ jobs:
             echo "vault-gate FAILED — not every job is green"
             exit 1
           fi
-          echo "vault-gate PASSED — all 19 sub-checks green"
+          echo "vault-gate PASSED — all 22 checks green"

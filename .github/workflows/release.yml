@@ -14,8 +14,8 @@
 #   - cosign keyless signatures + transparency-log entries,
 #   - a SLSA provenance attestation (slsa-github-generator).
 #
-# SLSA target: Level 2 at MVP, Level 3 by end of Phase 9
-# (docs/doctrine/ci-security-policy.md §6).
+# SLSA: Build Level 3 provenance from the isolated generator
+# (docs/doctrine/ci-security-policy.md §6, docs/security/supply_chain.md).
 
 name: release
 

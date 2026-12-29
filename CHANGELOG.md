@@ -2457,6 +2457,17 @@ given release can still open.
   asks each. The rule on the system's clock covers the three daemons'
   commands too, and the fourteen lines that ask it say why. What the
   registry's rules find goes to the Security tab, as before.
+- **The documents agree with the tree.** The gate is described the same
+  way everywhere — 22 checks, the 19 numbered sub-checks of `vault-gate.yml`
+  and 05b, 14a and 14b, of which `make vault-gate` runs 17 — and `make
+  vault-gate` now also builds the FIPS binaries, as the workflow's check 03
+  does. The README, `SECURITY.md` and the operator overview name every
+  binary; seven links that led nowhere lead where they meant to, or are
+  links no more; the counts of ADRs, operator guides and direct
+  dependencies no longer lag the tree; `go.mod`, `CONTRIBUTING.md` and the
+  pull request template point at the allowlist and the DCO sign-off the
+  gate checks; the dependency records of testify, bbolt and x/crypto say
+  what the pinned versions pull in and where they are used.
 
 ## [0.15.0] — 2026-11-29
 

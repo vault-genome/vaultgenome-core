@@ -1,7 +1,7 @@
 # AI Continuity Platform — Core
 # Makefile for local development. CI runs the same targets via vault-gate.yml.
 #
-# See 00_CI_Security_Policy.md for the authoritative definition of every check.
+# See docs/doctrine/ci-security-policy.md for the authoritative definition of every check.
 # This Makefile mirrors the CI so that a passing local run predicts a passing CI.
 
 SHELL := /bin/bash
@@ -190,7 +190,7 @@ test-race:
 # only approved services.
 .PHONY: test-fips140-only
 test-fips140-only:
-	GOFIPS140=v1.0.0 GODEBUG=fips140=only $(GO) test -count=1 -timeout=$(UNIT_TIMEOUT) $(PKG)
+	GOFIPS140=$(FIPS_MODULE) GODEBUG=fips140=only $(GO) test -count=1 -timeout=$(UNIT_TIMEOUT) $(PKG)
 
 # The package of the release binaries runs as long as what it waits for —
 # heartbeats, a custodian held lost after 20 s, decisions and their lives,
@@ -492,8 +492,14 @@ demo-logs:
 
 # --- aggregate gates ----------------------------------------------------------
 
+# vault-gate runs, locally, 17 of the 22 checks of vault-gate.yml; the other
+# five are test-integration, sbom and verify-reproducible (targets of their
+# own), osv-scanner (CI only) and the console's applications (made and tried
+# on a machine of their system, deploy/console). build-fips and build-cross
+# are parts of the workflow's check 03, so a FIPS build, or a tool for
+# another platform, that breaks fails here too.
 .PHONY: vault-gate
-vault-gate: fmt-check vet build build-cross test test-race test-fips140-only test-doctrine lint terminology license-headers dco deploy-templates vuln secrets coverage-thresholds dep-allowlist dep-depth
+vault-gate: fmt-check vet build build-fips build-cross test test-race test-fips140-only test-doctrine lint terminology license-headers dco deploy-templates vuln secrets coverage-thresholds dep-allowlist dep-depth
 	@echo "vault-gate: PASS"
 
 # --- housekeeping -------------------------------------------------------------

@@ -126,8 +126,8 @@ satisfy AGPL's network-distribution clause.
 
 ## Implementation checklist
 
-- [x] SPDX header in every `.go`, `.ts`, `.tsx`, `.py` file (enforced
-      in CI by `scripts/check-license.sh`).
+- [x] SPDX header in every `.go`, `.py` and `.sh` file (enforced
+      in CI by `scripts/license_header_check.sh`, vault-gate sub-check 14).
 - [x] Top-level `LICENSE` file is AGPL-3.0-or-later. **Closed 2026-09-15**:
       the file previously carried only the short-form notice plus a scaffold
       note, which made GitHub's licence detection report `NOASSERTION`. It now
@@ -142,8 +142,7 @@ satisfy AGPL's network-distribution clause.
       gating between the AGPL and commercial builds, and the ADR-0012 safety
       invariants are not configurable for any customer.
 - [x] CLA signing in
-      [`business/26_contributor_license_agreement.md`](../../business/26_contributor_license_agreement.md)
-      (private repo).
+      `business/26_contributor_license_agreement.md` (private repo).
 - [ ] OSI-approved CLA Bot configuration in `.github/workflows/cla.yml`.
       **Open** — the CLA exists but is not yet automated at PR time.
 - [x] Reader-facing explanation of the AGPL obligation and the "open core"

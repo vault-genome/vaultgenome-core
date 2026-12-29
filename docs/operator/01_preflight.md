@@ -19,18 +19,21 @@ in the tests; where an item belongs to it, the section says so.
 | Local gate green | `make vault-gate` | Exit 0; last line `vault-gate: PASS` |
 | Integration tests | `make test-integration` | Exit 0 (builds the real `sagvd`, `acp-compute` and keygen binaries and runs them as processes) |
 | Reproducible build | `make verify-reproducible` | Ends with `reproducible-build check: PASS` |
-| All binaries built | `make build`, then `ls bin/` | `sagvd`, `acp-compute`, `acpctl`, `acp-bootstrap`, `acp-demo` present |
+| All binaries built | `make build`, then `ls bin/` | `sagvd`, `acp-compute`, `acpctl`, `acp-bootstrap`, `acp-keygen`, `vgconsole`, `acp-demo` present |
 | SBOM generable | `make sbom` | Writes `dist/sbom.spdx.json` without error |
 
 `make vault-gate` runs the targets the Makefile names for it: `fmt-check`,
-`vet`, `build`, `build-cross`, `test`, `test-race`, `test-fips140-only`,
-`test-doctrine`, `lint`, `terminology`, `license-headers`, `dco`,
-`deploy-templates`, `vuln` (govulncheck), `secrets` (gitleaks),
-`coverage-thresholds`, `dep-allowlist`, `dep-depth`. The CI workflow
-`.github/workflows/vault-gate.yml` runs the whole gate
-(`docs/doctrine/ci-security-policy.md` §1); the four steps the local target
-omits are integration tests, osv-scanner, SBOM and verify-reproducible. Three of them are the separate targets in the table;
-osv-scanner runs only in CI. `lint`, `vuln`, `secrets` and `sbom` need
+`vet`, `build`, `build-fips`, `build-cross`, `test`, `test-race`,
+`test-fips140-only`, `test-doctrine`, `lint`, `terminology`,
+`license-headers`, `dco`, `deploy-templates`, `vuln` (govulncheck),
+`secrets` (gitleaks), `coverage-thresholds`, `dep-allowlist`, `dep-depth` —
+17 of the 22 checks the CI workflow `.github/workflows/vault-gate.yml` runs
+(`docs/doctrine/ci-security-policy.md` §1; the three builds are its check
+03). The five the local target omits are integration tests, osv-scanner,
+SBOM, verify-reproducible and the console's applications. Three of them are
+the separate targets in the table; osv-scanner runs only in CI, and an
+application is made on a machine of its system
+(`deploy/console`). `lint`, `vuln`, `secrets` and `sbom` need
 golangci-lint, govulncheck, gitleaks and syft installed.
 
 Any failure here blocks — a Vault that cannot produce a clean gate cannot

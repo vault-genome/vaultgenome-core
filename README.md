@@ -220,7 +220,7 @@ says what each check proves.
 
 ![Architecture overview](docs/diagrams/architecture-overview.svg)
 
-Five binaries, one flow. The nine governed stages — Recovery Request →
+Seven binaries, one flow. The nine governed stages — Recovery Request →
 Trust Admission → Trusted Session → Staged Disclosure → Delegated External
 Compute → Return Path → Validation → Release Decision → Audit — are library
 code under `internal/`, and `sagvd` drives them for every job
@@ -232,6 +232,8 @@ code under `internal/`, and `sagvd` drives them for every job
 | `acp-compute` | The worker. Dials the authority over mutual TLS, attests with its chip, restores the sealed genome's model in memory and answers the genome's own reference prompts; nothing of the genome touches its disk. |
 | `acp-bootstrap` | The destination of a cross-cloud key release. Attests, receives the key, restores the genome, proves the model works through the door, signs a receipt with its TEE. |
 | `acpctl` | The operator's CLI: seal, open and verify genomes; the sentinel that keeps a running model sealed and reports an intrusion; policies, stop lists, escrow ceremonies, audit verification. |
+| `acp-keygen` | The key material a deployment starts from: the signing seeds, the session sealing key, the Return Path's private mTLS PKI, the REST API token and the worker registry. |
+| `vgconsole` | The console: the application a person without a terminal opens on their own computer, verifying there what it shows ([ADR 0039](docs/adr/0039-the-console-a-persons-hands-verified-on-their-computer.md)). |
 | `acp-demo` | The one-command demonstration above. |
 
 A sentinel on the primary seals every new state of a running model with its
@@ -284,7 +286,7 @@ summary is [`docs/STATUS.md`](docs/STATUS.md). In short:
 | [`docs/testing/`](docs/testing/cross-hardware-determinism.md) | Cross-hardware determinism and mutation testing |
 | [`docs/compliance/`](docs/compliance/README.md), [`docs/reference-designs/`](docs/reference-designs/README.md) | The control catalogue, the sector maps and four reference designs |
 | [`docs/spec/`](docs/spec/draft-vault-genome-tap-00.md) | The TEE-Agnostic Attestation Protocol draft |
-| [`docs/reference/cli.md`](docs/reference/cli.md) | Every command and flag of the five binaries, generated from their own usage text |
+| [`docs/reference/cli.md`](docs/reference/cli.md) | Every command and flag of the seven binaries, generated from their own usage text |
 | [`docs/reference/api.md`](docs/reference/api.md) | The operator REST API for an integrator — `POST /v1/jobs`, `GET /v1/jobs/{id}`, the error envelope, the job view, how to verify what it says |
 | [`KNOWN_ISSUES.md`](KNOWN_ISSUES.md), [`ROADMAP.md`](ROADMAP.md), [`CHANGELOG.md`](CHANGELOG.md) | Limits, what is next, what changed |
 

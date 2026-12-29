@@ -12,17 +12,19 @@ renumber with care.
 ## 1. The gate
 
 Every push and pull request to `main` runs `.github/workflows/vault-gate.yml`,
-a 21-step gate; a merge is allowed only when all of it is green: format, vet,
-build (every binary, the FIPS build, and the tools the release ships for every
-platform it ships them on: `make build-cross`), unit tests, race detector,
-integration tests, coverage (§8), lint
-(golangci-lint), terminology (§4), govulncheck (§5), osv-scanner (§5), gitleaks
-(§10), SBOM (§6), license headers (§7), the Developer Certificate of Origin
-sign-off on every commit under review (`scripts/dco_check.sh`,
-CONTRIBUTING.md), the deploy buttons' templates held to the guests they embed
-(`make deploy-templates`), doctrine tests, dependency allowlist (§3.1),
+a gate of 22 checks — the 19 numbered sub-checks its header lists and three
+lettered ones, 05b, 14a and 14b; a merge is allowed only when all of it is
+green: format, vet, build (every binary, the FIPS build, and the tools the
+release ships for every platform it ships them on: `make build-cross`), unit
+tests, race detector, the FIPS 140-3 assessment under `fips140=only` (05b,
+ADR 0030), integration tests, coverage (§8), lint (golangci-lint),
+terminology (§4), govulncheck (§5), osv-scanner (§5), gitleaks (§10), SBOM
+(§6), license headers (§7), the Developer Certificate of Origin sign-off on
+every commit under review (14a; `scripts/dco_check.sh`, CONTRIBUTING.md), the
+deploy buttons' templates held to the guests they embed (14b;
+`make deploy-templates`), doctrine tests, dependency allowlist (§3.1),
 dependency depth (§3.2), reproducible build (§9), and the console's
-applications (ADR 0046, decision 7). `make vault-gate` runs 16 of them
+applications (ADR 0046, decision 7). `make vault-gate` runs 17 of them
 locally; integration tests, the SBOM and the reproducible build have their
 own targets (`make test-integration`, `make sbom`, `make verify-reproducible`),
 osv-scanner runs only in CI, and an application is made and tried on a
@@ -129,7 +131,9 @@ Releases are built by `.github/workflows/release.yml`, triggered by a
 the maintainer keys pinned on the default branch (`.github/allowed_signers`,
 `.github/release-signing-keys.asc`) — never against keys in the tagged tree —
 and a tag that does not verify produces no release. Every released binary
-(`sagvd`, `acp-compute`, `acpctl`, `acp-bootstrap`) carries three attestations:
+(`sagvd`, `acp-compute`, `acpctl`, `acp-bootstrap`, `acp-keygen`, their `-fips`
+variants and the tools built for other platforms, `make cross-binaries`)
+carries three attestations:
 
 - an **SBOM** in SPDX-JSON, produced per artifact by **syft**;
 - a **cosign** keyless signature (`sign-blob`) with a transparency-log entry;
