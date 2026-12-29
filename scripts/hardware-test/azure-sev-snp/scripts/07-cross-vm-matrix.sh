@@ -2,23 +2,24 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# 07-cross-vm-matrix.sh — collate dual-chain attestation evidence from
-# N Azure VM directories into a single CROSS-VM-MATRIX.md report.
+# 07-cross-vm-matrix.sh: put the results of several VMs side by side in one
+# table. Run it on your computer.
 #
-# Differs from the GCP/AWS versions: covers BOTH the AMD chain
-# (snpguest verify) AND the MAA JWT chain — Azure's unique dual-PKI
-# attestation. Both chains must verify per VM for production_grade: true.
+# usage: 07-cross-vm-matrix.sh <folder>
 #
-# Usage:
-#   ./07-cross-vm-matrix.sh <evidence-root-dir>
+# The folder holds one folder for each VM, named 01-VM1-<region>,
+# 02-VM2-<region> and so on, with the files of that VM's
+# attestation-validation/<VM name>/. The script reads:
+#   04-attestation-report.bin           from 02b: the report
+#   05-attestation-report-decoded.txt   from 02b: chip id and REPORT_DATA
+#   08-verify-certs.txt                 from 02b: ARK, ASK, VCEK
+#   09-verify-attestation.txt           from 02b: the report's signature
+#   14-manifest-binding.txt             from 02b: the quote over the manifest
+#   19-maa-jwt-verify.txt               from 02f: the signature of Microsoft's
+#                                       token
 #
-# Where <evidence-root-dir> contains subdirectories like:
-#   01-VM1-eastus2-1/
-#   02-VM2-eastus2-2/
-#   03-VM3-eastus2-3/
-#   04-VM4-westeurope-1/
-# each containing 04-attestation-report.bin, 08-verify-certs.txt,
-# 09-verify-attestation.txt, 15-maa-jwt.txt, 19-maa-jwt-verify.txt.
+# Writes CROSS-VM-MATRIX.md in the folder it was given. It runs with the bash
+# 3.2 of macOS.
 
 set -euo pipefail
 
@@ -26,44 +27,29 @@ ROOT="${1:-}"
 [ -n "${ROOT}" ] && [ -d "${ROOT}" ] || { echo "Usage: $0 <evidence-root-dir>"; exit 1; }
 cd "${ROOT}"
 
-OUT="${ROOT}/CROSS-VM-MATRIX.md"
+OUT="${PWD}/CROSS-VM-MATRIX.md"
 
-# Find VM directories (sorted)
-mapfile -t VM_DIRS < <(find . -maxdepth 1 -mindepth 1 -type d -name '0[0-9]-VM*' | sort)
+VM_DIRS=()
+while IFS= read -r line; do
+  VM_DIRS+=("$line")
+done < <(find . -maxdepth 1 -mindepth 1 -type d -name '0[0-9]-VM*' | sort)
 [ "${#VM_DIRS[@]}" -gt 0 ] || { echo "No VM directories found in ${ROOT}"; exit 1; }
 
+# extract_field <decoded report> <name>: the hex lines under a name, joined.
 extract_field() {
-  awk -v label="^${2}:" '$0 ~ label {flag=1; next} flag && /^$/{flag=0; next} flag' "${1}" 2>/dev/null \
+  { awk -v label="^${2}:" '$0 ~ label {flag=1; next} flag && /^$/{flag=0; next} flag' "${1}" 2>/dev/null || true; } \
     | tr -d ' \n' | tr 'A-F' 'a-f'
 }
 
-amd_status() {
-  if [ ! -f "${1}/08-verify-certs.txt" ] || [ ! -f "${1}/09-verify-attestation.txt" ]; then
-    echo "⏳"
-    return
-  fi
-  if grep -qE "ARK was self-signed|ASK was signed by the AMD ARK|VCEK was signed by the AMD ASK" "${1}/08-verify-certs.txt" && \
-     grep -qE "VEK signed the Attestation Report|signed the Attestation Report" "${1}/09-verify-attestation.txt"; then
-    echo "✓"
-  else
-    echo "✗"
-  fi
-}
-
-maa_status() {
-  if [ ! -f "${1}/15-maa-jwt.txt" ]; then
-    echo "✗"
-    return
-  fi
-  if [ -f "${1}/19-maa-jwt-verify.txt" ] && grep -q "MAA JWT signature VALID" "${1}/19-maa-jwt-verify.txt"; then
-    echo "✓"
-  elif [ -f "${1}/17-maa-jwt-payload.json" ] && \
-       grep -q "sevsnpvm" "${1}/17-maa-jwt-payload.json" && \
-       grep -q "azure-compliant-cvm" "${1}/17-maa-jwt-payload.json"; then
-    echo "✓ (claims verified, signature offline)"
-  else
-    echo "✗"
-  fi
+# status <file> <what a good one says>...
+status() {
+  local file="$1" want
+  shift
+  [ -s "$file" ] || { echo "⏳"; return; }
+  for want in "$@"; do
+    grep -q "$want" "$file" || { echo "✗"; return; }
+  done
+  echo "✓"
 }
 
 {
@@ -87,7 +73,7 @@ maa_status() {
     fi
   done
   echo
-  echo "## Workload binding (REPORT_DATA = SHA-512 of manifest — must be distinct per workload)"
+  echo "## Binding to the vTPM (REPORT_DATA = SHA-256 of its runtime data, then 32 zero bytes)"
   echo
   echo "| VM | REPORT_DATA (first 64 hex) |"
   echo "|---|---|"
@@ -109,44 +95,45 @@ maa_status() {
     printf " %s |" "${short}"
   done
   printf "\n|---|"
-  for _ in "${VM_DIRS[@]}"; do printf "---|"; done
+  for _ in "${VM_DIRS[@]}"; do printf '%s' "---|"; done
   printf "\n"
 
-  # Row: report present
   printf "| Report captured (1184 bytes) |"
   for vm_dir in "${VM_DIRS[@]}"; do
-    if [ -f "${vm_dir}/04-attestation-report.bin" ]; then
-      sz=$(stat -f %z "${vm_dir}/04-attestation-report.bin" 2>/dev/null || stat -c %s "${vm_dir}/04-attestation-report.bin")
-      [ "${sz}" = "1184" ] && printf " ✓ |" || printf " ✗ |"
+    if [ -f "${vm_dir}/04-attestation-report.bin" ] && [ "$(wc -c < "${vm_dir}/04-attestation-report.bin" | tr -d ' ')" = "1184" ]; then
+      printf " ✓ |"
     else
       printf " ✗ |"
     fi
   done
   printf "\n"
 
-  # Row: AMD chain verified
-  printf "| AMD chain (ARK→ASK→VCEK→Report) |"
+  printf "| AMD chain (ARK→ASK→VCEK) |"
   for vm_dir in "${VM_DIRS[@]}"; do
-    printf " %s |" "$(amd_status "${vm_dir}")"
+    printf " %s |" "$(status "${vm_dir}/08-verify-certs.txt" "ARK was self-signed" "ASK was signed by the AMD ARK" "VCEK was signed by the AMD ASK")"
   done
   printf "\n"
 
-  # Row: MAA chain verified
+  printf "| Report signature (VCEK→Report) |"
+  for vm_dir in "${VM_DIRS[@]}"; do
+    printf " %s |" "$(status "${vm_dir}/09-verify-attestation.txt" "VEK signed the Attestation Report")"
+  done
+  printf "\n"
+
+  printf "| Manifest bound (vTPM quote) |"
+  for vm_dir in "${VM_DIRS[@]}"; do
+    printf " %s |" "$(status "${vm_dir}/14-manifest-binding.txt" "over SHA-256(manifest)=.*: VERIFIED")"
+  done
+  printf "\n"
+
   printf "| MAA chain (Microsoft JWT) |"
   for vm_dir in "${VM_DIRS[@]}"; do
-    printf " %s |" "$(maa_status "${vm_dir}")"
+    printf " %s |" "$(status "${vm_dir}/19-maa-jwt-verify.txt" "MAA JWT signature VALID")"
   done
   printf "\n"
 
   echo
-  echo "## What this matrix proves"
-  echo
-  echo "- **Distinct chips**: 4 different Chip IDs forecloses \"tested once, replayed N times\""
-  echo "- **Distinct workload binding**: 4 different REPORT_DATA values forecloses \"generic attestation\""
-  echo "- **Two independent root-of-trust PKIs verified per VM**: AMD (ARK) + Microsoft (MAA)"
-  echo "- **Cross-region**: 3 zones × eastus2 + 1 zone × westeurope demonstrates regional independence"
-  echo
-  echo "Legend: ✓ verified · ✗ failed · ⏳ deferred (e.g. AMD KDS unreachable)"
+  echo "Legend: ✓ verified · ✗ failed · ⏳ no result in the record (e.g. AMD KDS unreachable)"
 } > "${OUT}"
 
 echo "=== ✓ matrix written to ${OUT} ==="

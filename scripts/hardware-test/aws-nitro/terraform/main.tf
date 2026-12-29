@@ -1,19 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Provisions an EC2 instance with AWS Nitro Enclaves enabled, suitable
-# for running the Vault Genome hardware-validation suite (Week 2 of the
-# 6-week multi-TEE testing sprint).
+# One EC2 instance that may hold a Nitro enclave, for the AWS Nitro kit.
 #
-# Defaults mirror the GCP SEV-SNP module: single instance per terraform
-# apply, so the operator can apply N times in parallel for an N-instance
-# cohort. AMI is Amazon Linux 2023 (latest Nitro-CLI-compatible image
-# with no extra repos required).
-#
-# IMPORTANT: Nitro Enclaves are supported only on specific instance
-# types — m5.xlarge or larger from the m5/m5a/m5d/m5n/m6i families,
-# c5/c5a/c5d/c5n/c6i families, r5/r5a/r5d/r5n/r6i families. We default
-# to m5.xlarge (4 vCPU, 16 GB) which is the smallest Nitro-Enclaves-
-# capable instance and matches our GCP n2d-standard-4 selection.
+# The image is the newest Amazon Linux 2023: nitro-cli is in its own
+# repositories. Only some instance types can hold an enclave: xlarge and larger
+# of m5, m5a, m5d, m5n, m6i, c5, c5a, c5d, c5n, c6i, r5, r5a, r5d, r5n and r6i.
+# The default is m5.xlarge (4 vCPUs, 16 GB).
 
 terraform {
   required_version = ">= 1.5"
@@ -65,9 +57,8 @@ variable "ssh_key_name" {
 }
 
 variable "allowed_ssh_cidr" {
-  description = "CIDR block allowed to SSH to the instance. Lock to your IP /32 for production; 0.0.0.0/0 only for short-lived test runs."
+  description = "Who may reach port 22 of the instance: one address, as <address>/32. examples/full-test-run.sh gives your computer's."
   type        = string
-  default     = "0.0.0.0/0"
 }
 
 variable "create_iam_role" {
@@ -77,7 +68,7 @@ variable "create_iam_role" {
 }
 
 # -----------------------------------------------------------------------------
-# AMI: Amazon Linux 2023 with Nitro Enclaves CLI ready to install
+# The image: Amazon Linux 2023
 # -----------------------------------------------------------------------------
 
 data "aws_ami" "al2023" {
@@ -105,7 +96,7 @@ data "aws_ami" "al2023" {
 }
 
 # -----------------------------------------------------------------------------
-# Networking: default VPC + default subnet in chosen AZ
+# The network: the default VPC and its default subnet in the zone
 # -----------------------------------------------------------------------------
 
 data "aws_vpc" "default" {
@@ -141,15 +132,14 @@ resource "aws_security_group" "vault_genome_test" {
 
   tags = {
     Name    = "${var.instance_name}-sg"
-    Purpose = "vault-genome-hardware-validation"
-    Sprint  = "week-2-aws-nitro-enclaves"
+    Purpose = "vault-genome-hardware-test"
   }
 }
 
 # -----------------------------------------------------------------------------
-# IAM role: minimum needed for instance to pull from S3 + use KMS for
-# Nitro attestation-conditional decryption (KMS scope optional, included
-# for cross-region transfer tests).
+# The instance's role: the S3 buckets vault-genome-test-*, and KMS for an
+# attested enclave. The kit's run uses neither. create_iam_role = false leaves
+# the role out.
 # -----------------------------------------------------------------------------
 
 resource "aws_iam_role" "vault_genome_ec2" {
@@ -168,7 +158,7 @@ resource "aws_iam_role" "vault_genome_ec2" {
   })
 
   tags = {
-    Purpose = "vault-genome-hardware-validation"
+    Purpose = "vault-genome-hardware-test"
   }
 }
 
@@ -217,7 +207,7 @@ resource "aws_iam_instance_profile" "vault_genome" {
 }
 
 # -----------------------------------------------------------------------------
-# EC2 instance with Nitro Enclaves enabled
+# The instance
 # -----------------------------------------------------------------------------
 
 resource "aws_instance" "vault_genome" {
@@ -228,8 +218,7 @@ resource "aws_instance" "vault_genome" {
   key_name               = var.ssh_key_name
   iam_instance_profile   = var.create_iam_role ? aws_iam_instance_profile.vault_genome[0].name : null
 
-  # CRITICAL: Nitro Enclaves enablement. Without this block the instance
-  # cannot run enclaves regardless of instance type capability.
+  # Without this block no instance type can hold an enclave.
   enclave_options {
     enabled = true
   }
@@ -247,8 +236,7 @@ resource "aws_instance" "vault_genome" {
 
   tags = {
     Name    = var.instance_name
-    Purpose = "vault-genome-hardware-validation"
-    Sprint  = "week-2-aws-nitro-enclaves"
+    Purpose = "vault-genome-hardware-test"
     TEE     = "aws-nitro-enclaves"
   }
 }

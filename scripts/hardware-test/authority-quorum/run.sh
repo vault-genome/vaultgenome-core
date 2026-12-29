@@ -3,162 +3,107 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # The authority of a deployment as a set of custodians, on real hardware
-# (ADR 0042): five AMD SEV-SNP Confidential VMs, and the plan's acceptance —
-# a custodian and the primary lost at once, the key released by two
-# custodians, each by its own decision, and the restore EXACT.
+# (ADR 0042, ADR 0043). The primary's sentinel deals each generation's key in
+# three shares. The primary and a custodian are lost at once. The two
+# custodians left each decide by themselves and release their shares, and the
+# standby restores the last generation EXACT. Each machine attests with its
+# own AMD SEV-SNP chip:
 #
-#   A   PRIMARY     (primary.sh)    trains a model; its sentinel deals every
-#                                   generation's key in three shares.
-#   R1  CUSTODIAN 1 (custodian.sh)  in the primary's region: lost with it.
-#   R2  CUSTODIAN 2 (custodian.sh)  in a region of its own.
-#   R3  CUSTODIAN 3 (custodian.sh)  in a region of its own.
-#   B   STANDBY     (standby.sh)    the destination, in a region of its own:
-#                                   two shares, one key, the gate, the restore;
-#                                   in the acceptance it then goes on by itself
-#                                   (go-on.sh): its own sentinel deals what
-#                                   training makes there to the custodians.
+#   A   the primary (primary.sh): trains a model, which its sentinel seals
+#   R1  custodian 1 (custodian.sh), in the primary's region: lost with it
+#   R2  custodian 2, in a region of its own
+#   R3  custodian 3, in a region of its own
+#   B   the standby (standby.sh), in a region of its own. In quorum, follows,
+#       replace and replace-stranger it goes on with training (go-on.sh)
+#   R4  the policy's reserve (custodian.sh), in the modes named replace
+#   C   the standby of the operator's next policy (standby.sh), in replace
+#   X   a machine no policy names (stranger.sh), in replace-stranger
 #
-# Part two of the kit (ADR 0042, decision 8) has three more:
+# The operator, whose key signs the policy and the stop list, is this computer
+# (operator.sh).
 #
-#   R4  RESERVE     (custodian.sh)  the policy's machine of the reserve, in a
-#                                   region no custodian stands in; R2 and R3
-#                                   bring it into R1's place once they hold
-#                                   R1 lost, with no person.
-#   C   NEXT STANDBY (standby.sh)   replace: the standby of the operator's
-#                                   next policy, booted once A is deleted.
-#   X   STRANGER    (stranger.sh)   replace-stranger: a machine no policy
-#                                   names, booted once A is deleted.
-#
-# The operator — the key that signs the policy and the stop list — is here,
-# where this script runs, and on none of the five (operator.sh).
-#
-#   1. builds sagvd, acp-compute, acp-bootstrap, acpctl and keygen for
-#      linux/amd64 and for this machine, and packs workers/genome;
-#   2. boots the five machines, with one firewall rule of the run's own
-#      among them; each holds its own chip to the release's verifier
-#      before anything is asked of it (lib.sh, admit), and with custodians
-#      in three clouds the two large machines are booted once the three
-#      custodians' chips are admitted;
+# The run:
+#   1. builds the programs for linux/amd64 and for this computer, and packs
+#      workers/genome;
+#   2. makes the machines and one firewall rule among them. Each holds its own
+#      chip to the release's verifier before anything is asked of it (lib.sh,
+#      admit). In three clouds the two large machines, A and B, are made once
+#      the chips of the custodians are admitted;
 #   3. signs the policy from what the machines hand over;
-#   4. has the primary seal three generations, each held by the three
-#      custodians, and lets the custodians destroy what the policy no
-#      longer has them keep, on the standby's word;
-#   5. has the primary and the custodians named for it lost at the same
-#      moment, sees them dead in Google's API and deletes them, on the
-#      record;
-#   6. waits for the custodians that are left and for the standby — in the
-#      acceptance, until each custodian has recorded the chain the standby
-#      continues and holds its share of the generation sealed there; with
-#      one custodian alone, through its two acts —
-#      brings the five records back to evidence/<stamp>/ and checks them;
-#   7. deletes the machines, the rule and the bucket — always, also on
-#      failure.
+#   4. has A seal three generations. The custodians hold each, and destroy the
+#      keys the policy lets go, on the standby's word;
+#   5. has A and the custodians named for it lost at one moment, sees them dead
+#      in the cloud's API, and deletes them;
+#   6. waits for what the machines left do, brings their records to
+#      evidence/[three-clouds/][<mode>/]<stamp>/ and checks them (check.sh);
+#   7. deletes every machine, rule and bucket, also after a failure.
 #
-# Usage: run.sh <project> [quorum|alone|behind|quarantine|restart|rearmed|word|follows|replace] [one-cloud|three-clouds]
-#        run.sh <project> [replace-alone|replace-stranger]
-#        run.sh <project> preflight three-clouds
-#   quorum  the acceptance: A and R1 are lost, and B goes on by itself
-#   alone   A and R1 are lost, and R2 is away: R3 alone gives no key, its
-#           decision runs out the life the policy gives it (five minutes
-#           here), and it is a custodian still. Then R3 is killed in the
-#           middle of a failover and started again, R2 comes back, and
-#           the two give the key
-#   behind  the standby is two generations behind, and R2's copy of the
-#           outbox loses its oldest record; A and R1 are lost
-#   quarantine  the policy distrusts what was sealed in the four minutes
-#           before the trigger, and A and R1 are lost while generation 2
-#           is that young: R2 and R3 each refuse it, under their
-#           signatures, B steps back, and generation 1 comes back
-#   restart the primary is not lost; its sentinel is killed, and while it
-#           is down its tripwire is touched and the model changed. Started
-#           again, it holds the tripwire to what it was armed with (ADR
-#           0043): it reports, seals nothing, and R2 and R3 fail over on
-#           its report to generation 2. R1 is lost at that moment
-#   rearmed the sentinel is stopped, its tripwire touched and the model
-#           changed, and the tripwire armed again with the sentinel's key;
-#           no policy names the new arming. The sentinel watches on and
-#           seals what was planted as generation 3. To R2 and R3 it never
-#           came back. While it speaks on, on that arming, R2 and R3 are
-#           each killed and started again (ADR 0042, step 9g): each goes
-#           on from the sentinel's `stopped`, which it kept beside its
-#           audit log, and gives the policy's grace again from its start
-#           (three minutes here). Then they decide, refuse generation 3,
-#           B steps back, and generation 2 comes back. R1 is lost when
-#           the sentinel is stopped
-#   word    the sentinel's last word, as the standby names it (ADR 0042,
-#           decision 6). R2 and R3 are away while generation 2 is sealed
-#           — sagvd failover stopped, their copies of the outbox taking
-#           nothing more — and come back once A and R1 are lost: each
-#           one's copy ends at generation 1 and at the sentinel's word
-#           that names it. B holds generation 2 and names, under its
-#           chip's report, the sentinel's later word. And where the policy
-#           says B is stands the run's path (path.py): whoever is between
-#           the custodians and the standby, with the transport's key. It
-#           carries everything but that word, for more than a minute.
-#           R2 and R3 refuse nothing and come again; once the word is
-#           carried they read it, and generation 2 comes back, with no
-#           step back
-#   replace part two: the acceptance under a policy that names a reserve
-#           of one machine, R4. Once R2 and R3 hold R1 lost, the
-#           replacement they open by themselves brings R4 into place 1:
-#           the shares dealt anew, no key assembled anywhere, B's sentinel
-#           dealing to the new set. Then the operator's next policy — B its
-#           primary, C its standby, the set in force its custodians —, B
-#           and R2 lost at once, and R3 and R4 give the key to C, EXACT
-#   replace-alone  what part two refuses: A, R1 and R3 are lost at once.
-#           R2 alone releases its share, which is no key; its decision runs
-#           out its life (five minutes here) and it decides again; it holds
-#           R1 and R3 lost, finds neither decided lost, and opens no
-#           replacement; R4 has nothing of a re-dealing. The rehearsal's
-#           layout alone
-#   replace-stranger  what part two refuses: machine X, with keys and a
-#           chip of its own, no policy naming it, stands where the policy
-#           says R4 answers — the run's path on R4 leads there to it —
-#           while R2 and R3 open the replacement: each refuses what it
-#           answers, saying why, and gives it nothing; then the path leads
-#           to R4, and the replacement brings it in. The rehearsal's layout
-#           alone
-# The layout, the third word:
-#   one-cloud     the five machines on Compute Engine, in four regions of
-#                 one project: the rehearsal
-#   three-clouds  the custodians in three clouds, on three families of
-#                 chip (clouds.sh): R1 on Compute Engine with its vTPM
-#                 (gcp-sev-snp-vtpm), R2 on EC2 (aws-sev-snp), R3 on Azure
-#                 (azure-sev-snp). The primary and the standby are on
-#                 Compute Engine as before, and a sixth machine there, the
-#                 postman (postman.sh), starts R2 and R3 and carries the
-#                 run's store to them and back. It needs the AWS and the
-#                 Azure command lines signed in, beside gcloud; what it
-#                 makes in those accounts it deletes on every exit
-#   preflight     with three-clouds, before five machines are paid for: the
-#                 three custodians and the postman alone. R2 and R3 are
-#                 created, reached and started by the postman; R1 is booted
-#                 on Compute Engine. Each takes the programs, has its chip
-#                 admitted by the release's verifier and makes its keys
-#                 on that chip; then its part is over, and
-#                 everything is deleted. No policy is signed, and neither
-#                 the primary nor the standby is booted: it shows that the
-#                 road to the two other clouds stands, and that sagvd takes
-#                 a custodian's place on each of the three families of chip
-# Zones, comma-separated and tried in order (the defaults are zones where
-# the kits' records were made, or that Google lists for SEV-SNP on N2D):
-#   VG_ZONES_A   A and R1   europe-west4-a,europe-west4-b,europe-west4-c
-#   VG_ZONES_B   B          us-central1-c,us-central1-a,us-central1-b,us-central1-f
-#   VG_ZONES_R2  R2         europe-west3-a,europe-west3-b,europe-west3-c
-#   VG_ZONES_R3  R3         asia-southeast1-a,asia-southeast1-b,asia-southeast1-c
-# In three clouds R2 and R3 stand where clouds.sh says (VG_AWS_REGION,
-# VG_AZURE_LOCATION; us-east-2 and westeurope), and the postman in
-# VG_ZONES_P (europe-west3).
-#   VG_ZONES_R4  R4         us-east4, then us-central1; in three clouds
-#                           europe-west3 — a region no custodian stands in
-#   VG_ZONES_C   C          us-east1, then europe-west4 (A's, freed by the loss)
-#   VG_ZONES_X   X          europe-west4
-# Cost: two n2d-standard-8 and three n2d-standard-2 SEV-SNP VMs for about
-# an hour, 22 vCPUs in all and at most 10 N2D vCPUs in a region; in three
-# clouds one n2d-standard-2, one m6a.large, one Standard_DC4as_v5 and one
-# e2-small in place of the three (see README.md). Part two adds R4, an
-# n2d-standard-2, and, once A and R1 are deleted, C (n2d-standard-8) or X
-# (n2d-standard-2): six machines at once at the most, 24 vCPUs.
+# It ends with 0 when it prints RESULT: PASS, and with 4 when something of the
+# run may still stand in a cloud.
+#
+# Needs gcloud, signed in, Go, git and python3; for three-clouds also aws and
+# az, signed in. A run takes half an hour to 51 minutes. At most six machines
+# of SEV-SNP stand at once, 24 vCPUs, and 10 N2D vCPUs in a region.
+#
+# Usage: run.sh <project> [<mode>] [one-cloud|three-clouds]
+#
+#   quorum            the default. A and R1 are lost, and B goes on
+#   alone             R2 is away as well. R3's share alone is no key, and its
+#                     decision runs out (five minutes here). Then R3 is killed
+#                     in the middle of a failover and started again, R2 comes
+#                     back, and the two give the key
+#   behind            B holds generation 0 alone, and R2's copy of the outbox
+#                     has lost its oldest record. Generation 0 comes back
+#   quarantine        the policy distrusts what was sealed in the last four
+#                     minutes. B names generation 1, sealed before them, and it
+#                     comes back. Nothing is refused
+#   restart           R1 is lost, and A is not. A's sentinel is killed, its
+#                     tripwire is touched and the model changed. Started again,
+#                     it reports that and seals nothing. Generation 2 comes
+#                     back
+#   rearmed           R1 is lost, and A is not. A's tripwire is armed again,
+#                     and no policy names that arming. A changed model is
+#                     sealed as generation 3. R2 and R3 are killed and started
+#                     again meanwhile. Each goes on from the sentinel's
+#                     `stopped`, which it kept beside its log. They refuse
+#                     generation 3, B steps back, and generation 2 comes back
+#   word              R2 and R3 are away while generation 2 is sealed. The path
+#                     to B (path.py) keeps the sentinel's last word from them.
+#                     They refuse nothing and ask again; once the word comes
+#                     through, generation 2 comes back
+#   follows           A alone is lost. R3 finds its share spoiled and takes the
+#                     right one from B. R2 has lost the key of its share: it
+#                     gives nothing and follows the others
+#   replace           as quorum. Then R4 takes R1's place, and the shares are
+#                     dealt anew. The operator's next policy makes B the
+#                     primary and C the standby. B and R2 are lost at once, and
+#                     R3 and R4 give C the key
+#   replace-alone     one cloud only. A, R1 and R3 are lost at once. R2 alone
+#                     gives no key and brings no machine in
+#   replace-stranger  one cloud only. X answers where the policy says R4 does
+#                     (relay.py). R2 and R3 refuse it, and then R4 comes in
+#   preflight         three clouds only, before a run there. The custodians and
+#                     the postman alone: each chip is admitted, and each
+#                     custodian makes its keys
+#
+#   one-cloud     the default: every machine on Compute Engine
+#   three-clouds  R1 on Compute Engine with a vTPM, R2 on EC2, R3 on Azure
+#                 (clouds.sh). The others are on Compute Engine, and so is a
+#                 postman, which starts R2 and R3 and carries the run's files
+#                 to them and back (postman.sh)
+#
+# Zones, separated by commas and asked in order:
+#   VG_ZONES_A   A and R1     europe-west4
+#   VG_ZONES_B   B            us-central1
+#   VG_ZONES_R2  R2           europe-west3
+#   VG_ZONES_R3  R3           asia-southeast1
+#   VG_ZONES_R4  R4           us-central1, then us-east4; in three clouds
+#                             europe-west3
+#   VG_ZONES_C   C            europe-west4, then us-east1
+#   VG_ZONES_X   X            europe-west4
+#   VG_ZONES_P   the postman  europe-west3
+# In three clouds R2 and R3 stand where clouds.sh says: VG_AWS_REGION
+# (us-east-2) and VG_AZURE_LOCATION (westeurope).
 set -euo pipefail
 
 PROJECT="${1:?usage: run.sh <project> [quorum|alone|behind|quarantine|restart|rearmed|word|follows|replace|replace-alone|replace-stranger|preflight] [one-cloud|three-clouds]}"
@@ -166,27 +111,26 @@ MODE="${2:-quorum}"
 case "$MODE" in quorum|alone|behind|quarantine|restart|rearmed|word|follows|replace|replace-alone|replace-stranger|preflight) ;; *) echo "mode must be quorum, alone, behind, quarantine, restart, rearmed, word, follows, replace, replace-alone, replace-stranger or preflight; got $MODE"; exit 2 ;; esac
 LAYOUT="${3:-one-cloud}"
 case "$LAYOUT" in one-cloud|three-clouds) ;; *) echo "the layout is one-cloud or three-clouds; got $LAYOUT"; exit 2 ;; esac
-# What part two refuses is the program's to show, and it runs where the
-# rehearsal does: three clouds are the acceptance's to show (replace).
-case "$MODE" in replace-alone|replace-stranger) [ "$LAYOUT" = one-cloud ] || { echo "$MODE runs in the rehearsal's layout: what it shows is what the program refuses; three clouds are replace's to show"; exit 2; } ;; esac
+# What the program refuses under a policy with a reserve is shown in one cloud.
+# Three clouds are for what it does (replace).
+case "$MODE" in replace-alone|replace-stranger) [ "$LAYOUT" = one-cloud ] || { echo "$MODE runs in one-cloud only: it shows what the program refuses, and replace is the mode for three clouds"; exit 2; } ;; esac
 [ "$MODE" != preflight ] || [ "$LAYOUT" = three-clouds ] || { echo "the preflight is of the layout of three clouds: run.sh <project> preflight three-clouds"; exit 2; }
 ZONES_A="${VG_ZONES_A:-europe-west4-a,europe-west4-b,europe-west4-c}"
 ZONES_B="${VG_ZONES_B:-us-central1-c,us-central1-a,us-central1-b,us-central1-f}"
 ZONES_R2="${VG_ZONES_R2:-europe-west3-a,europe-west3-b,europe-west3-c}"
 ZONES_R3="${VG_ZONES_R3:-asia-southeast1-a,asia-southeast1-b,asia-southeast1-c}"
-# Part two's machines. Google offers SEV-SNP in fewer regions than part two
-# has machines: each list tries a region of its own first, and ends with
-# one that keeps the policy's rule. The machine of the reserve never stands
-# where a custodian does — the policy counts the places of custodians and
-# reserve, and a standby's place is no custodian's: B's region is last for
-# it. C may stand in A's, freed by the loss. Where each stood is on the
-# record (machines.txt).
+# The machines of the modes named replace. Google offers SEV-SNP in few
+# regions: us-east4 and us-east1 refused it in every run on record, and come
+# last. The reserve never stands where a custodian does: the policy counts the
+# places of the custodians and the reserve, and the standby's is none of them.
+# So R4 may stand in B's region. C may stand in A's, which the loss has freed.
+# Where each stood is on the record (machines.txt).
 if [ "$LAYOUT" = three-clouds ]; then
   ZONES_R4="${VG_ZONES_R4:-europe-west3-a,europe-west3-b,europe-west3-c}"
 else
-  ZONES_R4="${VG_ZONES_R4:-us-east4-a,us-east4-b,us-east4-c,us-central1-a,us-central1-b,us-central1-f}"
+  ZONES_R4="${VG_ZONES_R4:-us-central1-a,us-central1-b,us-central1-f,us-east4-a,us-east4-b,us-east4-c}"
 fi
-ZONES_C="${VG_ZONES_C:-us-east1-b,us-east1-c,us-east1-d,europe-west4-a,europe-west4-b,europe-west4-c}"
+ZONES_C="${VG_ZONES_C:-europe-west4-a,europe-west4-b,europe-west4-c,us-east1-b,us-east1-c,us-east1-d}"
 ZONES_X="${VG_ZONES_X:-europe-west4-a,europe-west4-b,europe-west4-c}"
 MACHINE=n2d-standard-8
 MACHINE_R=n2d-standard-2
@@ -206,8 +150,8 @@ STANDBY_C="vg-aq-standby-c-$LOW"; STRANGER="vg-aq-stranger-$LOW"
 BUCKET="$PROJECT-vg-aq-$LOW"; RULE="vg-aq-$LOW"; TAG="vg-aq-$LOW"
 custodian() { echo "vg-aq-custodian-$1-$LOW"; }
 BUILD="$(mktemp -d)"; OP="$BUILD/operator"; mkdir -p "$OP/in"
-# A record's place says what it is of: the layout, where it is not the
-# rehearsal's, and the mode, where it is not the acceptance.
+# A record's place says what it is of: the layout, unless it is one-cloud,
+# and the mode, unless it is quorum.
 EVIDENCE="$HERE/evidence"
 [ "$LAYOUT" = one-cloud ] || EVIDENCE="$EVIDENCE/$LAYOUT"
 [ "$MODE" = quorum ] || EVIDENCE="$EVIDENCE/$MODE"
@@ -252,7 +196,7 @@ QUARANTINE=""; QSEC=0; QMARGIN=45
 # planted has to be sealed and at the standby before the custodians
 # decide, or the run shows a failover and no step back. Within it the two
 # custodians are killed and started again, and each gives the whole of it
-# again from its start (ADR 0042, step 9g).
+# again from its start (ADR 0042, decision 5).
 TRIGGER=silence; [ "$MODE" != restart ] || TRIGGER=report
 GRACE=60s; [ "$MODE" != rearmed ] || GRACE=180s
 # How long a custodian goes without an answer of another before it holds it
@@ -266,8 +210,8 @@ SENTINEL_ONLY=no; case "$MODE" in restart|rearmed) SENTINEL_ONLY=yes ;; esac
 ALL=("$PRIMARY" "$STANDBY" "$(custodian 1)" "$(custodian 2)" "$(custodian 3)")
 log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$RUNLOG"; }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
-# zone_of <machine>: the zone it was booted in on Compute Engine; nothing,
-# and no failure, for a machine that stands in another cloud.
+# zone_of <machine>: the zone it was last asked for in, on Compute Engine;
+# nothing, and no failure, for a machine that stands in another cloud.
 zone_of() { cat "$BUILD/zone.$1" 2>/dev/null || true; }
 LEGS="primary standby custodian-1 custodian-2 custodian-3"
 if [ "$LAYOUT" = three-clouds ]; then
@@ -280,8 +224,8 @@ if [ "$LAYOUT" = three-clouds ]; then
   # In the preflight the custodians and the postman are all that stands.
   if [ "$MODE" = preflight ]; then ALL=("$(custodian 1)" "$POSTMAN"); LEGS="custodian-1 custodian-2 custodian-3 postman"; fi
 fi
-# Part two's machines, on Compute Engine in either layout: the machine of
-# the reserve, and the one booted once A is deleted — C, or X.
+# The machines of the modes named replace, on Compute Engine in either layout:
+# the reserve, and the one made once A is deleted, C or X.
 for i in $SPARES; do ALL+=("$(custodian "$i")"); LEGS="$LEGS custodian-$i"; done
 [ "$MODE" != replace ] || { ALL+=("$STANDBY_C"); LEGS="$LEGS standby-c"; }
 [ "$MODE" != replace-stranger ] || { ALL+=("$STRANGER"); LEGS="$LEGS stranger"; }
@@ -305,8 +249,10 @@ sys.stdout.write(t)' $RUNNER_NAMES
 }
 names_the_runner() { local a; for a in $RUNNER_NAMES; do grep -qiF -- "$a" "$1" && return 0; done; return 1; }
 
+# shellcheck source-path=SCRIPTDIR source=../drop.sh
+. "$HERE/../drop.sh"
 cleanup() {
-  set +e
+  cleaning "$HERE"
   if [ "$RESULT" != PASS ]; then  # a guest that did not finish: its console is the trace that is left
     for n in "${ALL[@]}"; do
       z="$(zone_of "$n")"; [ -n "$z" ] || continue
@@ -325,7 +271,7 @@ cleanup() {
   if [ "$LAYOUT" = three-clouds ]; then
     log "cleanup: deleting the machines on Compute Engine, the rules and gs://$BUCKET; in AWS the instance and its security group; in Azure the resource group $AZ_RG"
   else
-    log "cleanup: deleting the five machines, the rule $RULE and gs://$BUCKET"
+    log "cleanup: deleting the machines, the rule $RULE and gs://$BUCKET"
   fi
   # A delete that fails is asked again, and what it said is kept.
   left=""; rule_left=""; afar=""
@@ -336,15 +282,16 @@ cleanup() {
     done
     [ "$CREATED_RULE" = 1 ] && gcloud compute firewall-rules delete "$RULE" --project "$PROJECT" --quiet >/dev/null 2>>"$BUILD/cleanup.err"
     [ "$LAYOUT" != three-clouds ] || afar_down
-    gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT" >/dev/null 2>&1
-    left="$(gcloud compute instances list --project "$PROJECT" --filter="name~^vg-aq-.*-$LOW\$" --format='value(name)' 2>/dev/null | tr '\n' ' ')"
-    rule_left="$(gcloud compute firewall-rules list --project "$PROJECT" --filter="name=$RULE" --format='value(name)' 2>/dev/null | tr '\n' ' ')"
+    # A list that could not be had is said, and counts as something left.
+    left="$(gcloud compute instances list --project "$PROJECT" --filter="name~^vg-aq-.*-$LOW\$" --format='value(name)' 2>/dev/null | tr '\n' ' ')" || left="gcp-instances-not-read "
+    rule_left="$(gcloud compute firewall-rules list --project "$PROJECT" --filter="name=$RULE" --format='value(name)' 2>/dev/null | tr '\n' ' ')" || rule_left="gcp-rule-not-read "
     # What each of the other clouds says is left there of the run.
     afar=""; [ "$LAYOUT" != three-clouds ] || afar="$(afar_left | tr '\n' ' ')"
     [ -n "$left$rule_left$afar" ] || break
     log "cleanup: pass $pass left ${left}${rule_left}${afar}; asking again in 15 s"
     sleep 15
   done
+  DROP_TRIES=3 drop "gs://$BUCKET" gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT"
   if [ "$LAYOUT" = three-clouds ]; then
     echo "instances of this run left on Compute Engine after cleanup: ${left:-none}; firewall rules: ${rule_left:-none}; outside Compute Engine's machines (the EC2 instance and its security group, the Azure resource group, the two rules more): ${afar:-none} at $(now)" | tee "$EVIDENCE/vms-deleted.txt" >> "$RUNLOG"
   else
@@ -482,6 +429,7 @@ boot() {
   for round in $(seq 1 10); do
     again=0
     for z in "$@"; do
+      echo "$z" > "$BUILD/zone.$name"   # before the call: one that is cut off can leave a machine
       if gcloud compute instances create "$name" --project "$PROJECT" --zone "$z" \
           --machine-type "$type" --min-cpu-platform "AMD Milan" \
           --confidential-compute-type SEV_SNP --maintenance-policy TERMINATE \
@@ -489,7 +437,7 @@ boot() {
           --tags "$tags" --scopes storage-rw --metadata "vg-bucket=$BUCKET,vg-mode=$MODE,vg-index=$index,vg-tee=$tee,vg-layout=$LAYOUT,vg-role=${BOOT_ROLE:-first}" \
           --metadata-from-file "vg-common=$FAILOVER/common.sh,vg-recipe=$TC/recipe.sh,vg-lib=$HERE/lib.sh,vg-go-on=$HERE/go-on.sh,vg-path=$HERE/path.py,vg-relay=$HERE/relay.py,startup-script=$script" \
           ${vtpm[@]+"${vtpm[@]}"} >/dev/null 2>"$BUILD/boot.err"; then
-        echo "$z" > "$BUILD/zone.$name"; log "   $name in $z (round $round)"; return 0
+        log "   $name in $z (round $round)"; return 0
       fi
       # What the zone said, in one line: Google's own sentence when there is one.
       said="$(tr -s '\n ' '  ' < "$BUILD/boot.err")"
@@ -523,9 +471,9 @@ echo "$LOST_WITH" > "$BUILD/lost-with"; put "$BUILD/lost-with" handoff/lost-with
 
 if [ "$MODE" != preflight ]; then
   log "== 2. one rule among the run's own machines: the standby's port 8443 and the custodians' 8444 (rule $RULE, tag $TAG)"
+  CREATED_RULE=1
   gcloud compute firewall-rules create "$RULE" --project "$PROJECT" --network default --direction INGRESS --action allow \
     --rules tcp:8443,tcp:8444 --source-tags "$TAG" --target-tags "$TAG" >/dev/null
-  CREATED_RULE=1
 fi
 
 ip_of() { gcloud compute instances describe "$1" --project "$PROJECT" --zone "$(zone_of "$1")" --format='value(networkInterfaces[0].networkIP)'; }
@@ -540,7 +488,7 @@ if [ "$LAYOUT" = three-clouds ]; then
   # shellcheck disable=SC2086  # the zone list is split into words on purpose
   boot "$(custodian 1)" "$MACHINE_R" "$HERE/custodian.sh" 1 gcp-sev-snp-vtpm ${ZONES_A//,/ }
   # And the machine of the reserve, on Compute Engine in a region where no
-  # custodian stands (part two).
+  # custodian stands.
   # shellcheck disable=SC2086  # the zone list is split into words on purpose
   for i in $SPARES; do boot "$(custodian "$i")" "$MACHINE_R" "$HERE/custodian.sh" "$i" gcp-sev-snp ${ZONES_R4//,/ }; done
   wait_obj progress/postman-carries 25 "the postman to reach the two custodians and start custodian.sh on each"
@@ -759,7 +707,7 @@ wait_obj out/primary/DONE 15 "the primary's record"
 if [ "$MODE" = rearmed ]; then
   # The sentinel speaks on, on the arming no policy names, and what it
   # sealed there is sent. The custodians that are left are killed at that
-  # moment and started again (ADR 0042, step 9g) — before anything else is
+  # moment and started again (ADR 0042, decision 5) — before anything else is
   # done here: the policy's grace runs from the sentinel's word that it
   # was stopped.
   log "   the sentinel speaks on the arming no policy names: custodians $LEFT are killed, and started again"
@@ -802,8 +750,7 @@ destroy() {
   # shellcheck disable=SC2046  # the names are split into words on purpose
   destroy "$PRIMARY" $(for i in $LOST_WITH; do custodian "$i"; done)
 } > "$EVIDENCE/operator-destroy.txt" 2>&1 || true
-# Part two: what is booted once A is deleted — six machines at once at the
-# most, as the project's quota has it.
+# C and X are made once A is deleted: six machines stand at once at the most.
 if [ "$MODE" = replace ]; then
   log "   the standby of the next policy, C, is booted now that A is gone (it installs the model's runtime first)"
   BOOT_ROLE=next

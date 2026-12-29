@@ -2,41 +2,49 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# A deployment across two clouds and two chips, stood up by the three
-# commands of ADR 0028: the authority on a GCP SEV-SNP guest (AMD Milan),
-# the worker on an Azure SEV-SNP Confidential VM (AMD Genoa), the Return
-# Path between them over the Internet under mutual TLS.
+# A deployment on two hosts in two clouds, stood up by the three commands of
+# ADR 0028: the authority on an AMD SEV-SNP guest of Google Cloud (Milan), the
+# worker on a Confidential VM of Azure (Genoa), and the Return Path between
+# them over the Internet under mutual TLS.
 #
-#   AUTHORITY  GCP n2d SEV-SNP (authority.sh, the startup script):
-#              `acpctl provision authority` — keygen, sagvd's configuration
-#              for an azure-sev-snp worker with the Genoa chain, its own
-#              identity, its key files sealed to the chip, the worker's
-#              bundle with the Milan chain inside; the bundle handed to
-#              the orchestrator through the run's private bucket and
-#              removed from the host; a fine-tune sealed into the genome
-#              directory; then, once the worker's identity comes back,
-#              `acpctl provision pin-worker`, sagvd started, the gate job
-#              submitted, the audit log verified under the key it kept.
-#   WORKER     Azure DC4as_v5 SEV-SNP (worker.sh, over ssh): the bundle
-#              carried in by the orchestrator, `acpctl provision join` —
-#              the worker's configuration for the authority the bundle
-#              names, its identity from the vTPM's HCL report, its key
-#              files sealed to the vTPM — the identity carried back; then
-#              acp-compute started, the restore through the real door.
-#   THIS SCRIPT is the operator's hands (the "channel you trust" of the
-#              command's output): it builds and uploads, brings both
-#              machines up, opens the authority's Return Path port to the
-#              worker's address only, carries the bundle one way and the
-#              identity the other, collects both sides' results and
-#              deletes everything, also on failure.
+#   the authority  (authority.sh, its startup script) `acpctl provision
+#                  authority` makes the keys, writes sagvd's configuration for
+#                  an azure-sev-snp worker with the Genoa chain, seals the key
+#                  files to the chip and writes the worker's bundle with the
+#                  Milan chain. The bundle leaves through the run's private
+#                  bucket. A fine-tune is sealed into the genome directory.
+#                  When the worker's identity has come back, `acpctl provision
+#                  pin-worker` pins it, sagvd starts, the gate job runs and
+#                  the audit log is verified.
+#   the worker     (worker.sh, over ssh) `acpctl provision join` writes the
+#                  worker's configuration for the authority that the bundle
+#                  names, reads its identity from the vTPM's HCL report and
+#                  seals its key files to the vTPM. Then acp-compute starts
+#                  and restores the model.
+#   this script    is the operator, whom both sides trust to carry what they
+#                  exchange. It builds and uploads, makes both machines, opens
+#                  the authority's port 9443 to the worker's address only,
+#                  carries the bundle one way and the identity the other,
+#                  writes both records to evidence/<stamp>/ and judges them.
+#                  It ends with 0 when it prints OK. It deletes what it made,
+#                  also after a failure; the Azure resource group stays. The
+#                  run ends with 4 when a machine may still run.
+#
+# Needs gcloud and az, signed in, Go, python3, curl and an ssh key: one
+# n2d-standard-4 and one Standard_DC4as_v5 for about 15 minutes.
 #
 # Usage: run.sh <gcp-project> [gcp-zone] [azure-rg] [azure-location]
-#        (defaults us-central1-c, vg-p2-weu, westeurope)
-# VG_SIZE (default Standard_DC4as_v5), VG_SSH_PUB (default
-# ~/.ssh/id_ed25519.pub), VG_WORKER_PRODUCT / VG_AUTHORITY_PRODUCT (genoa,
-# milan: the chains each side fetches for the other), VG_KEEP_ON_FAILURE
-# leaves both machines for a look. Cost: one n2d-standard-4 and one
-# DC4as_v5 for about twenty minutes. Requires gcloud and az logged in.
+#        (us-central1-c, vg-p2-weu, westeurope)
+#   VG_SIZE               the worker's size, Standard_DC4as_v5 unless set
+#   VG_SSH_PUB            the public key for the worker, ~/.ssh/id_ed25519.pub
+#                         unless set
+#   VG_SSH_FROM           who may reach the worker's port 22, as <address>/32:
+#                         this computer, as api.ipify.org sees it, unless set
+#   VG_WORKER_PRODUCT, VG_AUTHORITY_PRODUCT
+#                         the AMD products whose chains each side takes for
+#                         the other, genoa and milan unless set
+#   VG_KEEP_ON_FAILURE    set to anything, it leaves what a failed run made
+#                         for a look
 set -euo pipefail
 PROJECT="${1:?usage: run.sh <gcp-project> [gcp-zone] [azure-rg] [azure-location]}"
 ZONE="${2:-us-central1-c}"
@@ -55,29 +63,34 @@ RULE="vg-p2-returnpath-$LOW"
 ADMIN="vg"
 SSH_PUB="${VG_SSH_PUB:-$HOME/.ssh/id_ed25519.pub}"
 SSH_KEY="${SSH_PUB%.pub}"
+# shellcheck source-path=SCRIPTDIR source=../../../deploy/lib/ssh-from.sh
+. "$ROOT/deploy/lib/ssh-from.sh"
+SSH_FROM="${VG_SSH_FROM:-$(vg_ssh_from https://api.ipify.org "set VG_SSH_FROM=<address>/32")}"
 IMAGE="Canonical:ubuntu-24_04-lts:cvm:24.04.202607310"
 BUILD="$(mktemp -d)"
 EVIDENCE="$HERE/evidence/$STAMP"
 CREATED_AZ=0; CREATED_GCP=0; CREATED_RULE=0; OK=0
 
+# shellcheck source-path=SCRIPTDIR source=../drop.sh
+. "$HERE/../drop.sh"
 cleanup() {
-  set +e
+  cleaning "$HERE"
   if [ "$OK" = 0 ] && [ -n "${VG_KEEP_ON_FAILURE:-}" ]; then
     echo "cleanup: VG_KEEP_ON_FAILURE is set and the run failed — $AUTH, $VM, the rule $RULE and gs://$BUCKET are left for a look; delete them yourself"
     rm -rf "$BUILD"; return
   fi
   echo "cleanup: deleting $AUTH, the firewall rule, $VM with its disk, NIC, IP, NSG and VNET, and gs://$BUCKET"
-  [ "$CREATED_GCP" = 1 ] && gcloud compute instances delete "$AUTH" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>&1
-  [ "$CREATED_RULE" = 1 ] && gcloud compute firewall-rules delete "$RULE" --project "$PROJECT" --quiet >/dev/null 2>&1
-  if [ "$CREATED_AZ" = 1 ]; then
-    az vm delete -g "$RG" -n "$VM" --yes >/dev/null 2>&1 || true
-    for pass in 1 2; do
-      for r in $(az resource list -g "$RG" --query "[?contains(name, '$VM')].id" -o tsv 2>/dev/null | sort); do az resource delete --ids "$r" >/dev/null 2>&1 || true; done
-    done
-    az resource list -g "$RG" --query "[?contains(name, '$VM')].{name:name,type:type}" -o table 2>/dev/null || true
+  if [ "$CREATED_GCP" = 1 ]; then
+    gcloud compute instances delete "$AUTH" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>"$BUILD/err" \
+      || grep -q 'was not found' "$BUILD/err" || { cat "$BUILD/err"; echo "WARNING: $AUTH may still run; delete it by hand"; LEFT=1; }
   fi
-  gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT" >/dev/null 2>&1 || true
+  [ "$CREATED_RULE" = 1 ] && drop "the rule $RULE" gcloud compute firewall-rules delete "$RULE" --project "$PROJECT" --quiet
+  if [ "$CREATED_AZ" = 1 ]; then
+    drop_vm "$RG" "$VM" "$BUILD/create.json"
+  fi
+  drop "gs://$BUCKET" gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT"
   rm -rf "$BUILD"
+  [ -z "${LEFT:-}" ] || exit 4
 }
 trap cleanup EXIT
 
@@ -109,30 +122,30 @@ echo "bucket gs://$BUCKET (private; the run's hand-off and results; deleted with
 gcloud storage buckets create "gs://$BUCKET" --project "$PROJECT" --location us-central1 --uniform-bucket-level-access >/dev/null
 gcloud storage cp "$BUILD/sagvd" "$BUILD/acp-compute" "$BUILD/acpctl" "$BUILD/keygen" "$BUILD/genome-worker.tgz" "gs://$BUCKET/in/" --project "$PROJECT" >/dev/null
 
-MYIP="$(curl -s https://api.ipify.org)"
-echo "boot the WORKER $VM ($IMAGE, $SIZE, $LOC; ssh from $MYIP only)"
+echo "boot the WORKER $VM ($IMAGE, $SIZE, $LOC; ssh from $SSH_FROM only)"
 mark worker_create_start
 az group create -n "$RG" -l "$LOC" >/dev/null
+CREATED_AZ=1   # before the call, here and below: one that fails can leave something
 az vm create -g "$RG" -n "$VM" -l "$LOC" --image "$IMAGE" --size "$SIZE" \
   --security-type ConfidentialVM --os-disk-security-encryption-type DiskWithVMGuestState \
   --enable-secure-boot true --enable-vtpm true --os-disk-size-gb 64 \
   --public-ip-sku Standard --admin-username "$ADMIN" --ssh-key-values "@$SSH_PUB" \
-  --nsg-rule SSH --query '{ip:publicIpAddress,state:powerState}' -o json > "$BUILD/create.json"
-CREATED_AZ=1
+  --nsg-rule NONE --query '{ip:publicIpAddress,state:powerState}' -o json > "$BUILD/create.json"
 IP="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["ip"])' "$BUILD/create.json")"
 NSG="$(az network nsg list -g "$RG" --query "[?contains(name, '$VM')].name" -o tsv | head -1)"
-SSHRULE="$(az network nsg rule list -g "$RG" --nsg-name "$NSG" --query "[?destinationPortRange=='22'].name" -o tsv | head -1)"
-az network nsg rule update -g "$RG" --nsg-name "$NSG" -n "$SSHRULE" --source-address-prefixes "$MYIP/32" >/dev/null
+az network nsg rule create -g "$RG" --nsg-name "$NSG" -n allow-runner-22 --priority 1020 --access Allow --direction Inbound --protocol Tcp \
+  --source-address-prefixes "$SSH_FROM" --destination-port-ranges 22 >/dev/null
 mark worker_created
 echo "worker $VM at $IP"
 
 echo "the authority's Return Path port 9443: open to $IP only (rule $RULE, tag $TAG)"
+CREATED_RULE=1
 gcloud compute firewall-rules create "$RULE" --project "$PROJECT" --network default --direction INGRESS --action allow \
   --rules tcp:9443 --source-ranges "$IP/32" --target-tags "$TAG" >/dev/null
-CREATED_RULE=1
 
 echo "boot the AUTHORITY $AUTH (n2d SEV-SNP, $ZONE)"
 mark authority_create_start
+CREATED_GCP=1
 gcloud compute instances create "$AUTH" --project "$PROJECT" --zone "$ZONE" \
   --machine-type n2d-standard-4 --min-cpu-platform "AMD Milan" \
   --confidential-compute-type SEV_SNP --maintenance-policy TERMINATE \
@@ -140,7 +153,6 @@ gcloud compute instances create "$AUTH" --project "$PROJECT" --zone "$ZONE" \
   --boot-disk-size 20GB --tags "$TAG" --scopes storage-rw \
   --metadata "vg-bucket=$BUCKET,vg-worker-ip=$IP,vg-worker-product=${VG_WORKER_PRODUCT:-genoa},vg-authority-product=${VG_AUTHORITY_PRODUCT:-milan}" \
   --metadata-from-file "startup-script=$HERE/authority.sh,vg-accept-without=$ROOT/deploy/azure/accept-without.txt" >/dev/null
-CREATED_GCP=1
 AUTH_IP="$(gcloud compute instances describe "$AUTH" --project "$PROJECT" --zone "$ZONE" --format='value(networkInterfaces[0].accessConfigs[0].natIP)')"
 mark authority_created
 echo "authority $AUTH at $AUTH_IP"

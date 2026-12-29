@@ -2,43 +2,40 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Startup script for a GCP AMD SEV-SNP Confidential VM (Ubuntu 24.04): the
-# attester side of the delegated-verifier run (ADR 0025, step 2b). The
-# Return Path with the appraisal delegated: sagvd and acp-compute both
-# attest with the chip and each sends the other's Evidence record to a
-# RATS Verifier on another VM (tee.peer.verifier.mode rats, Veraison's
-# challenge-response API over mutual TLS), judges the EAR by the policy
-# here and holds the pin itself. First the same flow with the builtin
-# verifiers on the same chip, so the two handshakes are measured side by
-# side; then the delegated session and its job; then a thief off the chip,
-# a worker of another family refused before the Verifier is asked, a daemon
-# whose policy names another appraisal policy refusing an affirming
-# Verifier, a daemon whose Verifier is unreachable admitting nothing —
-# every decision on the signed audit log, the EARs inside the admissions.
-# Phase one prints this chip's report between ===RATS-REPORT-BEGIN=== and
-# ===RATS-REPORT-END===, so the runner can provision the launch as a
-# reference value; the rest waits for vg-go=1. Extra inputs: vg-verifier
-# (the Verifier VM's name) and, in the bucket, pki/{rootCA.crt,
-# verifier-ear.jwk,sagvd-client.crt,sagvd-client.key,worker-client.crt,
-# worker-client.key}. Otherwise as returnpath-e2e/cvm-returnpath.sh:
+# The attester's half of the returnpath-rats kit (run.sh): the startup script
+# of an AMD SEV-SNP Confidential VM on Ubuntu 24.04. The appraisal of the
+# Return Path is delegated (ADR 0025): sagvd and acp-compute both attest with
+# the chip, and each sends the other's Evidence to a RATS Verifier on another
+# VM (tee.peer.verifier.mode rats, Veraison's challenge-response API over
+# mutual TLS), judges the EAR that comes back by its own policy and holds the
+# pin itself.
 #
-# The Return Path on real hardware (ADR 0013, 0014): sagvd and acp-compute
-# both attest with the chip (tee.provider "gcp-sev-snp", reports through
-# the kernel's configfs-tsm) and each pins the other's launch measurement;
-# the real vg_genome worker fine-tunes a genome on this guest, acpctl seals
-# it, a gate job goes over the Return Path, acp-compute restores the model
-# in memory through the door and answers, sagvd judges the answer and puts
-# every decision on its signed audit log. A worker whose Evidence is not the
-# pinned identity must be refused, and the refusal recorded; a copy of the
-# sealed key files must be no key at all off this chip.
+# Up to the sealed genome it does what ../returnpath-e2e/cvm-returnpath.sh
+# does. It also prints this chip's report between ===RATS-REPORT-BEGIN=== and
+# ===RATS-REPORT-END===, from which the runner makes the Verifier's reference
+# value. Then:
 #
-# Inputs (instance metadata): vg-bucket — GCS bucket holding e2e/{sagvd,
-# acp-compute,acpctl,keygen,genome-worker.tgz}; the AMD Milan chain is fetched
-# here from AMD KDS by acpctl, which verifies it against the pinned roots.
-# Output: a base64 tarball of the results on the serial console between
-# ===E2E-BEGIN=== and ===E2E-END=== (three copies), decoded by
-# decode-results.sh. The tarball holds reports, job views, identities and
-# logs only; keys, seeds, tokens and configs stay on the VM and die with it.
+#   A  a session and a job with the verifiers built in, for the time of the
+#      handshake;
+#   B  after vg-go=1, the same with the appraisal delegated. Before it a thief
+#      with the sealed key files off the chip, and a worker of another family,
+#      which is refused before the Verifier is asked;
+#   C  a daemon whose policy names another appraisal policy: it refuses
+#      although the Verifier affirms;
+#   D  a daemon whose Verifier cannot be reached: it admits nothing.
+#
+# Every decision is on the signed audit log, with the EAR in the admissions.
+#
+# Inputs (instance metadata): vg-verifier, the Verifier's name; vg-go; and
+# vg-bucket, the bucket that holds e2e/{sagvd,acp-compute,acpctl,keygen,
+# genome-worker.tgz} and pki/{rootCA.crt,verifier-ear.jwk,sagvd-client.crt,
+# sagvd-client.key,worker-client.crt,worker-client.key}. acpctl fetches the
+# AMD Milan chain from AMD's key service here and verifies it against the
+# pinned roots. Output: a base64 tarball of the results on the serial console
+# between ===E2E-BEGIN=== and ===E2E-END===, three copies, which
+# ../returnpath-e2e/decode-results.sh reads. It holds reports, job views,
+# identities and logs. Keys, seeds, tokens and configurations stay on the VM
+# and go with it.
 set -u
 exec > >(tee -a /root/e2e.log) 2>&1
 md() { curl -s -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/$1"; }
@@ -200,7 +197,7 @@ python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["audit_public_ke
 write_configs "$VMEAS" "$WMEAS" builtin ""
 echo "launch_measurement_equals_identity=$([ "$VMEAS" = "$LAUNCH_MEAS" ] && echo yes || echo no)" >> "$OUT/steps.txt"
 
-step "the key files sealed to this host (ADR 0023; the sealer is tee.sealer=$SEALER, ADR 0025 step 1b)"
+step "the key files sealed to this host (ADR 0023; the sealer is tee.sealer=$SEALER, ADR 0025)"
 # seal-keys seals the API token file too: the operator's copy is taken first.
 cp "$S/sagvd/api_token" "$WORK/api_token.operator" && chmod 600 "$WORK/api_token.operator"
 # The second rogue below plays a thief who held the worker's plaintext key

@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// enc.c — Vault Genome SGX quote-binding enclave.
+// enc.c: the quote-binding enclave.
 //
-// One ECALL: receive 64 bytes from the host (SHA-512(manifest)),
-// invoke oe_get_report(REMOTE_ATTESTATION, report_data, ...) so the
-// SGX hardware signs over those exact 64 bytes via EREPORT, then
-// return the resulting OE-wrapped report to the host.
+// One ECALL: it takes 64 bytes from the host, calls
+// oe_get_report(REMOTE_ATTESTATION, report_data, ...) so that the chip signs
+// those very bytes, and returns the report in Open Enclave's wrapping.
 //
-// The returned buffer is allocated in host-shared memory via
-// oe_host_malloc so the host can use it after the ECALL returns.
+// The report is in host memory (oe_host_malloc), so the host can read it after
+// the ECALL.
 
 #include <openenclave/enclave.h>
 #include <stdlib.h>
@@ -36,10 +35,8 @@ oe_result_t get_quote_with_report_data_ecall(
     *report_buffer = NULL;
     *report_buffer_size = 0;
 
-    // Ask the SGX hardware (via OE runtime + DCAP quoting enclave) to
-    // produce an SGX_ECDSA quote v3 with REPORT_DATA = the bytes the
-    // host gave us. The output is an OE-wrapped remote attestation
-    // report (16-byte oe_report_header_t || SGX quote bytes).
+    // The report is a 16-byte oe_report_header_t and then the SGX quote,
+    // whose REPORT_DATA is the 64 bytes of the host.
     result = oe_get_report(
         OE_REPORT_FLAGS_REMOTE_ATTESTATION,
         report_data,

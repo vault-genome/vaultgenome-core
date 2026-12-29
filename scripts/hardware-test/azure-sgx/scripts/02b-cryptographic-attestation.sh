@@ -2,29 +2,28 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# 02b-cryptographic-attestation.sh — full Intel SGX Quote → PCK →
-# SGX Root CA chain validation on this Azure DCsv3 VM, with the SGX
-# quote's REPORT_DATA cryptographically bound to the Vault Genome
-# workload manifest (REPORT_DATA = SHA-512(manifest)).
+# 02b-cryptographic-attestation.sh: have the chip sign a quote over a manifest
+# of the workload, and verify that quote to Intel's root.
 #
-# Implementation:
-#   * Builds the sgx-quote-binding/ Open Enclave program on this VM
-#     (oe_get_report with explicit 64-byte report_data — the legacy
-#     OE API path that survives the oeutil 0.19 CLI changes).
-#   * Generates an SGX_ECDSA quote v3 covering exactly those 64 bytes.
-#   * Verifies the chain Quote → PCK → Intel SGX Root CA via TWO
-#     independent verifiers:
-#       - libsgx-dcap-quote-verify (Intel-blessed)
-#       - oeutil verify-evidence -f legacy_report_remote (OE)
-#   * Confirms REPORT_DATA inside the quote matches SHA-512(manifest).
+# It writes the manifest of what Demo 1 sealed, builds the enclave of
+# ../sgx-quote-binding on this VM, and has it make a quote whose REPORT_DATA
+# is SHA-256(manifest) and 32 zero bytes. Then it checks that the quote
+# carries those bytes, and walks the chain from the quote over the PCK
+# certificate to the Intel SGX Root CA with two verifiers: Intel's
+# libsgx-dcap-quote-verify and Open Enclave's oeverify.
 #
-# Output: ~/vg/attestation-validation/<VM_ID>/
+# It ends with 0 when the quote carries the manifest's hash and both verifiers
+# validated the chain, and with 1 otherwise. 11-policy-validation-summary.txt
+# says which of them did.
+#
+# Needs 03-demo1-single-bundle.sh to have run. Writes
+# ~/vg/attestation-validation/<VM_ID>/ and ~/<VM_ID>-intel-chain.tar.gz.
 
 set -euo pipefail
 
 VM_ID="${VM_ID:-$(hostname)}"
 
-# Where the binding sources were uploaded by the Mac orchestrator.
+# Where the runner puts the sources of the enclave.
 BINDING_SRC="${BINDING_SRC:-${HOME}/sgx-quote-binding}"
 
 IMDS_JSON=$(curl -fs -H "Metadata: true" \
@@ -33,11 +32,11 @@ LOCATION=$(echo "${IMDS_JSON}" | jq -r '.location // "unknown"')
 ZONE=$(echo "${IMDS_JSON}"     | jq -r '.zone     // "unknown"')
 VM_SIZE=$(echo "${IMDS_JSON}"  | jq -r '.vmSize   // "unknown"')
 
-# The workload manifest names what Demo 1 sealed, as acpctl measured it
-# (03-demo1-single-bundle.sh writes evidence/demo1-inspect.json): the
-# payload digest over the sealed components, the sizes, the content
-# reference and the sealing time. A constant would name a file no run
-# measured; the report binds the manifest, so the manifest is measured.
+# The manifest names what Demo 1 sealed, as acpctl measured it
+# (03-demo1-single-bundle.sh writes evidence/demo1-inspect.json): the digest of
+# the sealed components, the sizes, the content reference and the time of
+# sealing. Every value is measured in this run, because the quote vouches for
+# the manifest.
 INSPECT_JSON="${INSPECT_JSON:-${HOME}/vg/evidence/demo1-inspect.json}"
 [ -s "${INSPECT_JSON}" ] || { echo "ERROR: ${INSPECT_JSON} missing — run 03-demo1-single-bundle.sh before 02b"; exit 1; }
 read -r PAYLOAD_SHA256 PAYLOAD_SIZE BUNDLE_SHA256 BUNDLE_SIZE SEALED_AT CONTENT_REF < <(python3 - "${INSPECT_JSON}" <<'PYEOF'
@@ -78,7 +77,6 @@ echo
 echo "=== Step 2: workload manifest ==="
 cat > 01-vaultgenome-payload-manifest.json <<EOF
 {
-  "vault_genome_version": "1.0.0",
   "payload_sha256": "${PAYLOAD_SHA256}",
   "payload_size_bytes": ${PAYLOAD_SIZE},
   "payload_description": "${PAYLOAD_DESCRIPTION}",
@@ -100,20 +98,12 @@ cat 01-vaultgenome-payload-manifest.json
 # ---------------------------------------------------------------- step 3
 echo
 echo "=== Step 3: REPORT_DATA = SHA-256(manifest) || 32x 0x00 ==="
-# SGX REPORT_DATA is 64 bytes. Two convention options exist:
-#   * AMD SEV-SNP / generic: REPORT_DATA = SHA-512(manifest) (full 64 bytes user-controlled).
-#   * Intel SGX + MAA / OE evidence: REPORT_DATA[0..31] = SHA-256(manifest);
-#     REPORT_DATA[32..63] = zeros. This matches how Microsoft Azure
-#     Attestation validates SGX quotes (it computes SHA-256 of the
-#     runtime_data field in the request and compares to bytes 0..31).
-# We use the SGX/MAA convention here so the same quote validates via:
-#   1. local Intel DCAP chain verifier
-#   2. Microsoft Azure Attestation JWT (independent second chain)
-# The full-manifest binding remains intact — bytes 0..31 are the
-# canonical SHA-256 of the workload manifest.
+# REPORT_DATA is 64 bytes. Bytes 0 to 31 are SHA-256(manifest), bytes 32 to 63
+# are zero. That is what Microsoft Azure Attestation checks: it hashes the
+# runtimeData of the request with SHA-256 and compares the hash with bytes 0 to
+# 31. So one quote serves the two verifiers here and the service in 02f.
 sha256sum 01-vaultgenome-payload-manifest.json | awk '{print $1}' > 02-report-data.hex
 xxd -r -p 02-report-data.hex 03-report-data-prefix.bin
-# Pad to 64 bytes total (32 bytes hash || 32 bytes zeros).
 dd if=/dev/zero bs=1 count=32 of=03-report-data-suffix.bin status=none
 cat 03-report-data-prefix.bin 03-report-data-suffix.bin > 03-report-data.bin
 rm -f 03-report-data-prefix.bin 03-report-data-suffix.bin
@@ -132,7 +122,7 @@ echo "=== Step 4: build sgx-quote-binding (custom OE enclave + verifier) ==="
   exit 1;
 }
 
-# Source openenclaverc so oeedger8r and oesign are on PATH.
+# openenclaverc puts oeedger8r and oesign on PATH.
 if [ -f /opt/openenclave/share/openenclave/config/openenclaverc ]; then
   # shellcheck disable=SC1091
   source /opt/openenclave/share/openenclave/config/openenclaverc
@@ -140,15 +130,11 @@ fi
 export PATH="/opt/openenclave/bin:${PATH}"
 export PKG_CONFIG_PATH="/opt/openenclave/share/pkgconfig:${PKG_CONFIG_PATH:-}"
 
-# Force out-of-process quoting via AESM. SGX-DCAP's default is
-# in-proc (the user process loads the Provisioning Certification
-# Enclave itself), which requires the user to be in the sgx_prv group
-# (loading PCE touches /dev/sgx_provision). On a fresh cohort VM,
-# usermod -a -G sgx_prv only affects new login sessions, but the
-# orchestrator runs all scripts in one SSH session — the running
-# process never sees the group change. Out-of-proc mode routes PCE
-# loading through aesmd (which runs as root and does have access),
-# bypassing the group-membership ordering problem entirely.
+# Quote through aesmd. By default DCAP loads the Provisioning Certification
+# Enclave in the caller's process, and that needs the group sgx_prv
+# (/dev/sgx_provision). The bootstrap added the user to that group, which holds
+# only from the next login, and the runner runs every script in one ssh
+# session. aesmd runs as root and has the access.
 export SGX_AESM_ADDR=1
 
 BUILD_DIR="${OUT_DIR}/build"
@@ -188,14 +174,10 @@ echo "=== Step 6: verifier #1 — libsgx-dcap-quote-verify (Intel canonical) ===
 }
 
 # ---------------------------------------------------------------- step 7
-# OE's verify-evidence path provides a second independent validation
-# walking the same Quote → PCK → Intel SGX Root chain via OE's bundled
-# verifier. The OE-wrapped form is what `legacy_report_remote` consumes.
+# oeverify, of Open Enclave, walks the same chain. It reads the quote in two
+# forms: as oe_get_report wrapped it (LEGACY_REPORT_REMOTE), and raw
+# (RAW_SGX_QUOTE_ECDSA).
 echo
-# Open Enclave 0.19 verifies an existing evidence file with `oeverify`
-# (oeutil has no verify-evidence or dump-evidence command; the May 2026
-# captures carry those "Invalid option" errors). The OE-wrapped report from
-# oe_get_report is LEGACY_REPORT_REMOTE; the raw quote is RAW_SGX_QUOTE_ECDSA.
 echo "=== Step 7: verifier #2 — oeverify (Open Enclave) ==="
 if command -v oeverify >/dev/null 2>&1; then
   {
@@ -224,17 +206,12 @@ echo
 echo "=== Step 9: write policy validation summary ==="
 INTEL_BIND_OK=$(grep -q "workload binding verified" 06-intel-chain-verify.txt 2>/dev/null && echo "PASS" || echo "FAIL")
 # The kit's own caller of sgx_qv_verify_quote (sgx-quote-binding/host/
-# verify-quote.c) through Intel's QPL configured for Azure (01): PASS with
-# the TCB status Intel's collateral gives the platform (OK, or an advisory
-# such as SW_HARDENING_NEEDED with the chain valid). Until 2026-10-15 this
-# caller returned 0xE03A through the Azure DCAP client; 01 says what was
-# measured and what changed.
+# verify-quote.c). PASS comes with the TCB status that Intel's collateral gives
+# the platform: OK, or an advisory such as SW_HARDENING_NEEDED, with which the
+# chain is valid too.
 INTEL_CHAIN_OK=$(grep -q "chain VALIDATED" 06-intel-chain-verify.txt 2>/dev/null \
   && echo "PASS ($(grep -m1 '^verification result:' 06-intel-chain-verify.txt | sed 's/^verification result: *//'))" \
   || echo "not validated by the kit's QVL caller — see 06")
-# oeverify walks the same Quote -> PCK -> Intel SGX Root CA chain through
-# Open Enclave's verifier with the collateral the same provider serves: a
-# second, independent local verifier on the same quote.
 OE_CHAIN_OK=$(grep -c "Evidence verification succeeded" 07-oe-verify.txt 2>/dev/null || true)
 OE_CHAIN_OK=$([ "${OE_CHAIN_OK:-0}" -ge 1 ] && echo "PASS (oeverify, ${OE_CHAIN_OK} of 2 forms)" || echo "FAIL")
 
@@ -261,6 +238,8 @@ RESULT: $( if [ "${INTEL_BIND_OK}" = "PASS" ] && [ "${INTEL_CHAIN_OK%% *}" = "PA
               echo "CHAIN VALIDATED BY BOTH LOCAL VERIFIERS (QVL AND oeverify) AND WORKLOAD BINDING ESTABLISHED"
             elif [ "${INTEL_BIND_OK}" = "PASS" ] && [ "${OE_CHAIN_OK%% *}" = "PASS" ]; then
               echo "CHAIN VALIDATED LOCALLY (oeverify) AND WORKLOAD BINDING ESTABLISHED; the kit's QVL caller did not validate — see 06"
+            elif [ "${INTEL_BIND_OK}" = "PASS" ] && [ "${INTEL_CHAIN_OK%% *}" = "PASS" ]; then
+              echo "CHAIN VALIDATED LOCALLY (QVL) AND WORKLOAD BINDING ESTABLISHED; oeverify did not validate — see 07"
             elif [ "${INTEL_BIND_OK}" = "PASS" ]; then
               echo "WORKLOAD BINDING ESTABLISHED; LOCAL CHAIN NOT VALIDATED — see 06/07"
             else
@@ -282,13 +261,14 @@ TARBALL="${HOME}/${VM_ID}-intel-chain.tar.gz"
 ( cd "${HOME}/vg/attestation-validation" && tar czf "${TARBALL}" "${VM_ID}/" )
 ls -lh "${TARBALL}"
 
-if [ "${INTEL_BIND_OK}" = "PASS" ]; then
-  echo
-  echo "=== ✓ WORKLOAD BINDING ESTABLISHED — evidence at ${OUT_DIR}, tarball at ${TARBALL} ==="
-  echo "Next: ./scripts/02f-capture-maa-jwt.sh (MAA chain of record)"
-  exit 0
-else
-  echo
+echo
+if [ "${INTEL_BIND_OK}" != "PASS" ]; then
   echo "=== ✗ WORKLOAD BINDING NOT VERIFIED — see 06-intel-chain-verify.txt and 04-build.log ==="
   exit 1
 fi
+if [ "${INTEL_CHAIN_OK%% *}" != "PASS" ] || [ "${OE_CHAIN_OK%% *}" != "PASS" ]; then
+  echo "=== ✗ CHAIN NOT VALIDATED BY BOTH LOCAL VERIFIERS — QVL: ${INTEL_CHAIN_OK}; oeverify: ${OE_CHAIN_OK} ==="
+  exit 1
+fi
+echo "=== ✓ CHAIN VALIDATED BY BOTH LOCAL VERIFIERS, WORKLOAD BINDING ESTABLISHED — evidence at ${OUT_DIR}, tarball at ${TARBALL} ==="
+echo "Next: ./scripts/02f-capture-maa-jwt.sh (MAA chain of record)"

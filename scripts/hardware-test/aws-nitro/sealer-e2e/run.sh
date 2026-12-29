@@ -2,21 +2,25 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# The Nitro enclave's sealer on hardware, against KMS itself (ADR 0036,
-# part four, stage one). From the operator's machine, under the kit's role
-# (vaultgenome-nitro-kit, the stack in ../iam/): two KMS keys for the run —
-# one whose policy admits this image, one whose policy admits another —
-# a production-mode enclave on an m5.xlarge whose parent has a role with no
-# permissions of its own, secrets sealed here for the image's PCR0, opened
-# in the enclave through KMS with its attestation document as Recipient;
-# the refusals — another image, another secret, a policy that does not
-# admit the image, a debug-mode enclave, the parent and the kit asking
-# without an enclave — and AWS's own record of each call (CloudTrail).
-# Everything the run makes is torn down at the end, whatever happened; the
-# keys are scheduled for deletion. The evidence holds no credential, no
-# address, and nothing that names the account: not its number, not an IAM
-# unique identifier, not PCR3 (redact.py). The verdict (verdict.py) is
-# taken on the evidence before that, and kept with it.
+# The sealer of a Nitro enclave against AWS KMS itself (ADR 0036): secrets
+# sealed on this machine for one enclave image open inside that enclave and
+# nowhere else. README.md beside this file lists what must open and what must
+# be refused.
+#
+#   run.sh
+#
+# Needs the aws CLI signed in as the user that the stack of ../iam names, Go,
+# git, python3, curl, ssh and scp. VG_REGION (default us-east-2) is the region
+# that the stack allows, VG_INSTANCE_TYPE (default m5.xlarge) the parent
+# instance, and VG_WORK the working folder (default ~/vg-nitro-runs/<UTC time>).
+#
+# It makes, under the role vaultgenome-nitro-kit, two KMS keys, a security
+# group, a key pair and the instance. All of it goes at the end, after a
+# failure too; the keys are scheduled for deletion.
+#
+# It writes evidence/<UTC time>/. The exit code is that of verdict.py, which
+# holds the record to each point of the page. redact.py then takes out what
+# names the account; a record that still has that or a credential is deleted.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -45,7 +49,7 @@ export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
 unset J
 export AWS_DEFAULT_REGION="$REGION"
 
-KEY_ARN=""; OTHER_KEY_ARN=""; SG_ID=""; IID=""; PARENT_IP=""; MY_IP=""
+KEY_ARN=""; OTHER_KEY_ARN=""; SG_ID=""; ASKED=""; IID=""; PARENT_IP=""; MY_IP=""
 SSH_KEY="$WORK/ssh-key"
 SSH=(ssh -i "$SSH_KEY" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$WORK/known_hosts" -o ConnectTimeout=10)
 on_parent() { "${SSH[@]}" "ec2-user@$PARENT_IP" "bash ~/vg/parent-steps.sh $REGION $1" </dev/null; }
@@ -57,22 +61,32 @@ phase() {
   fi
 }
 
+# shellcheck source-path=SCRIPTDIR source=../../drop.sh
+. "$HERE/../../drop.sh"
 teardown() {
-  set +e
+  cleaning "$HERE"
   step "teardown"
+  local sg="none was made" pair="NOT deleted" keys="" k
+  [ -z "$ASKED" ] || [ -n "$IID" ] || IID="$(ec2_named "$REGION" "$RUN")"
   if [ -n "$IID" ]; then
     aws ec2 terminate-instances --instance-ids "$IID" --query 'TerminatingInstances[0].CurrentState.Name' --output text
     aws ec2 wait instance-terminated --instance-ids "$IID" && echo "instance $IID terminated"
   fi
   if [ -n "$SG_ID" ]; then
-    for _ in 1 2 3 4 5 6; do aws ec2 delete-security-group --group-id "$SG_ID" && { echo "security group deleted"; break; }; sleep 10; done
+    sg="NOT deleted"
+    for _ in 1 2 3 4 5 6; do aws ec2 delete-security-group --group-id "$SG_ID" && { sg="deleted"; echo "security group deleted"; break; }; sleep 10; done
   fi
-  aws ec2 delete-key-pair --key-name "$RUN" >/dev/null && echo "key pair deleted"
+  aws ec2 delete-key-pair --key-name "$RUN" >/dev/null && { pair="deleted"; echo "key pair deleted"; }
   for k in "$KEY_ARN" "$OTHER_KEY_ARN"; do
-    [ -n "$k" ] && aws kms schedule-key-deletion --key-id "$k" --pending-window-in-days 7 --query DeletionDate --output text && echo "key scheduled for deletion"
+    [ -n "$k" ] || continue
+    if aws kms schedule-key-deletion --key-id "$k" --pending-window-in-days 7 --query DeletionDate --output text; then
+      echo "key scheduled for deletion"; keys="${keys:-scheduled for deletion in 7 days}"
+    else
+      keys="NOT scheduled for deletion"
+    fi
   done
-  aws ec2 describe-instances --filters "Name=tag:vaultgenome-run,Values=$TS" --query 'Reservations[].Instances[].State.Name' --output text > "$WORK/teardown-instances.txt"
-  { echo "instances of the run: $(cat "$WORK/teardown-instances.txt")"; echo "security group, key pair: deleted"; echo "KMS keys: scheduled for deletion in 7 days"; } > "$EV/teardown.txt"
+  aws ec2 describe-instances --filters "Name=tag:vaultgenome-run,Values=$TS" --query 'Reservations[].Instances[].State.Name' --output text > "$WORK/teardown-instances.txt" || echo "not known" > "$WORK/teardown-instances.txt"
+  { echo "instances of the run: $(cat "$WORK/teardown-instances.txt")"; echo "security group: $sg"; echo "key pair: $pair"; echo "KMS keys: ${keys:-none was made}"; } > "$EV/teardown.txt"
 }
 trap teardown EXIT
 
@@ -124,6 +138,7 @@ aws ec2 create-key-pair --key-name "$RUN" --key-type ed25519 \
   --query KeyMaterial --output text > "$SSH_KEY" || die "key pair"
 chmod 600 "$SSH_KEY"
 AMI="$(aws ssm get-parameter --name /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64 --query Parameter.Value --output text)" || die "AMI"
+ASKED=1 # before the call: one that is cut off can leave the instance
 IID="$(aws ec2 run-instances --image-id "$AMI" --instance-type "$INSTANCE_TYPE" --enclave-options Enabled=true \
   --key-name "$RUN" --security-group-ids "$SG_ID" --iam-instance-profile Name=vaultgenome-nitro-parent \
   --metadata-options HttpTokens=required,HttpPutResponseHopLimit=1,HttpEndpoint=enabled \
@@ -194,7 +209,7 @@ aws kms decrypt --key-id "$KEY_ARN" --ciphertext-blob "fileb://$WORK/parent-out/
 echo "aws kms decrypt rc=$?" >> "$WORK/kit-decrypt.err"; cat "$WORK/kit-decrypt.err"
 
 # ---- AWS's own record --------------------------------------------------------
-teardown; trap - EXIT
+teardown; trap - EXIT INT TERM HUP PIPE
 step "CloudTrail: the Decrypt calls on the run's keys (it can take up to 15 minutes)"
 START_ISO="$(python3 -c 'import datetime,sys; print(datetime.datetime.strptime(sys.argv[1], "%Y%m%dT%H%M%SZ").strftime("%Y-%m-%dT%H:%M:%SZ"))' "$TS")"
 for i in $(seq 1 20); do

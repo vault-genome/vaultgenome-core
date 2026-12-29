@@ -34,11 +34,13 @@ func Test_Regression_RecordsScriptCatchesEachForm(t *testing.T) {
 		"kit/evidence/b/vm-serial-console.txt":   "Nov 27 13:28:01 vm google_guest_agent[947]: Creating user someone.\n",
 		"kit/evidence/b/vm-2-serial-console.txt": "Nov 27 13:28:02 vm google_guest_agent[947]: Updating keys for user someone.\n",
 		"kit/evidence/c/listing.txt":             "-rw-r--r--@ 1 someone  staff  2.7M Oct 29 20:12 genome.tar\n",
-		"kit/evidence/d/steps.txt":               "the oracle: /private/tmp/claude-501/-Users-someone-Desktop-X/12345678-1234-1234-1234-123456789abc/scratchpad/bin/oracle\n",
-		"docs/notes.md":                          "the plan (`~/.claude/projects/-Users-someone-Desktop-X/plan.md`)\n",
+		"kit/evidence/d/steps.txt":               "the oracle: /private/tmp/program-501/-Users-someone-Desktop-X/12345678-1234-1234-1234-123456789abc/scratchpad/bin/oracle\n",
+		"docs/notes.md":                          "the plan (`~/.program/projects/-Users-someone-Desktop-X/plan.md`)\n",
 		"kit/evidence/e/deployment.txt":          "ip=198.18.0.9\nssh_from=198.18.0.7/32\n",
 		"kit/evidence/e/runner.log":              "boot the worker (Standard_DC4as_v5, westeurope; ssh from 198.18.0.5 only)\n",
 		"kit/evidence/e/metadata.txt":            "runner_ip=198.18.0.6\n",
+		"kit/evidence/f/tools.txt":               "Vault Genome v0.16.0 → project p, as someone@example.org; the record goes to records/f\n",
+		"kit/evidence/f/metadata.json":           `{"key": "ssh-keys", "value": "vg:ssh-ed25519 AAAAC3NzaC1lZDI1 someone@laptop"}` + "\n",
 	}
 	for rel, content := range planted {
 		p := filepath.Join(tree, rel)
@@ -90,6 +92,8 @@ func Test_Regression_RecordsScriptPassesCleanTree(t *testing.T) {
 		"ssh_from=<runner>/32", "runner_ip=<runner>", "ssh from <runner> only", "ssh_from=*",
 		"ssh from 192.168.1.7, ssh from 10.0.0.7, ssh from 172.16.0.7, ssh from 127.0.0.1, ssh from 203.0.113.7",
 		"the machine's own address: ip=198.18.0.9; ssh to 198.18.0.9",
+		"Vault Genome v0.16.0 → project p, as (an account of whoever runs the kit); the record goes to records/f",
+		"the machine's own host key: ssh-ed25519 AAAAC3NzaC1lZDI1 root@vm",
 		"",
 	}, "\n")
 	p := filepath.Join(tree, "kit", "evidence", "a", "steps.txt")
@@ -135,10 +139,12 @@ func redactedInPlace(t *testing.T, account string) {
 		others, othersNow = "from 198.18.0.7\n", "from <runner>\n"
 		same, bytesOnly   = "ip=198.18.0.9, 198.18.0-7, 198-18.0.7\n", "\x00ssh_from=198.18.0.7/32"
 		whoever           = "(an account of whoever runs the kit)"
+		signed, signedNow = "Vault Genome → project p, as x@example.org; the record goes to r\nssh-ed25519 AAAAC3Nz x@laptop\nssh-ed25519 AAAAC3Nz root@vm\n",
+			"Vault Genome → project p, as " + whoever + "; the record goes to r\nssh-ed25519 AAAAC3Nz " + whoever + "\nssh-ed25519 AAAAC3Nz root@vm\n"
 	)
 	files := map[string][2]string{
 		"deployment.txt": {of, ofNow}, "guest/sagvd.log": {log, logNow}, "guest/same.txt": {same, same}, "report.bin": {bytesOnly, bytesOnly},
-		"guest/others.txt": {others, othersNow}, "guest/who.txt": {account + " ran it from 198.18.0.7\n", whoever + " ran it from <runner>\n"},
+		"guest/others.txt": {others, othersNow}, "verify/tools.txt": {signed, signedNow}, "guest/who.txt": {account + " ran it from 198.18.0.7\n", whoever + " ran it from <runner>\n"},
 		"guest/sha256sums.txt": {sum(log) + "  sagvd.log\n" + sum(same) + "  same.txt\n", sum(logNow) + "  sagvd.log\n" + sum(same) + "  same.txt\n"},
 	}
 	files["sha256sums.txt"] = [2]string{
@@ -164,7 +170,7 @@ func redactedInPlace(t *testing.T, account string) {
 	if out, err = run("--check", record); err == nil || !strings.Contains(out, "deployment.txt") || !strings.Contains(out, "others.txt") || strings.Contains(out, "same.txt") {
 		t.Errorf("a file that names the address and does not say whose it is, is named too: %v\n%s", err, out)
 	}
-	if out, err = run(record); err != nil || !strings.Contains(out, "redacted 4 file(s); 3 line(s) of sums lists written again") {
+	if out, err = run(record); err != nil || !strings.Contains(out, "redacted 5 file(s); 3 line(s) of sums lists written again") {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	if out, err = run(record); err != nil || !strings.Contains(out, "redacted 0 file(s); 0 line(s) of sums lists written again") {

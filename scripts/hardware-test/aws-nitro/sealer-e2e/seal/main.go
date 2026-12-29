@@ -2,15 +2,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Command seal seals a secret for a Nitro enclave image on the operator's
-// machine (ADR 0036, part four, stage one) with the shipping sealer: KMS
-// GenerateDataKey under the run's key, AES-256-GCM, the image's PCR0 and
-// the secret's name bound into the encryption context. No enclave is
-// needed to seal; only the enclave opens. The credentials are the
-// environment's (the kit exports its role's), read here, in main.
+// machine (ADR 0036) with the product's sealer: KMS GenerateDataKey under the
+// run's key, AES-256-GCM, the image's PCR0 and the secret's name bound into
+// the encryption context. No enclave is needed to seal; only the enclave
+// opens. The credentials are those of the environment (the kit exports its
+// role's), read here, in main.
 //
-// -as-name writes the file under another name than the one it was sealed
-// as — the refusal case where an enclave is handed a secret for the
-// wrong purpose, which KMS must catch even if nothing else did.
+// -as-name writes the file under another name than the one it was sealed as.
+// An enclave that is handed such a file holds a secret for the wrong purpose,
+// and KMS must refuse it.
 package main
 
 import (

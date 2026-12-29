@@ -2,13 +2,13 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# 02-capture-attestation.sh — capture the AMD SEV-SNP attestation report
-# on an Azure Confidential VM.
+# 02-capture-attestation.sh: read the SEV-SNP attestation report of an Azure
+# Confidential VM.
 #
-# Azure mediates SEV-SNP through its paravisor: the guest has no
-# /dev/sev-guest, and the AMD-signed report sits in the vTPM, in the HCL
-# report at NV index 0x1400001 (owner hierarchy). Layout, as read on
-# 2026-10-14 from a Standard_DC4as_v5 (HCL header version 2):
+# The guest has no /dev/sev-guest. Azure's paravisor stands between it and the
+# chip, and leaves the report that AMD's chip signed in the vTPM, in the HCL
+# report at NV index 0x1400001 (owner hierarchy). A Standard_DC4as_v5 has it in
+# this form (HCL header version 2):
 #
 #   offset    0   32 bytes  HCL header: "HCLA", version, report size,
 #                           request type, status, reserved
@@ -19,9 +19,9 @@
 #                           public keys and the VM configuration
 #   then zero padding to the index size (2900 bytes)
 #
-# The report's REPORT_DATA is SHA-256(runtime data) followed by 32 zero
-# bytes: Azure's binding of the report to this vTPM. It is checked here
-# before anything else trusts the report.
+# The report's REPORT_DATA is SHA-256(runtime data) and 32 zero bytes. That is
+# how Azure binds the report to this vTPM. The script ends with 1 when it is
+# not so.
 #
 # Outputs (in ~/vg/evidence):
 #   hcl-report.bin               the NV index, byte for byte
@@ -32,9 +32,8 @@
 #   thim-vcek.pem, thim-cert-chain.pem (02b compares them with AMD KDS)
 #   kernel-sev.txt
 #
-# For the ARK -> ASK -> VCEK chain validation run
-# 02b-cryptographic-attestation.sh; for the Microsoft MAA JWT run
-# 02f-capture-maa-jwt.sh.
+# 02b-cryptographic-attestation.sh verifies the report to AMD's root, and
+# 02f-capture-maa-jwt.sh has Microsoft's service verify it.
 
 set -euo pipefail
 
@@ -88,9 +87,9 @@ xxd -l 96 evidence/snp-attestation-report.bin | tee evidence/snp-attestation-rep
 
 echo
 echo "=== VCEK and chain from Azure THIM (the certificates for this chip and TCB) ==="
-# Azure's Trusted Hardware Identity Management serves the VCEK for this
-# VM's chip and TCB from the instance metadata service; 02b compares it
-# with what AMD KDS returns for the report.
+# Azure's Trusted Hardware Identity Management serves the VCEK of this VM's
+# chip and TCB through the instance metadata service. 02b compares it with the
+# one that AMD's key service gives for the report.
 if curl -fs -H "Metadata: true" "http://169.254.169.254/metadata/THIM/amd/certification" -o evidence/thim-certification.json; then
   jq -r '.vcekCert' evidence/thim-certification.json > evidence/thim-vcek.pem
   jq -r '.certificateChain' evidence/thim-certification.json > evidence/thim-cert-chain.pem
@@ -110,6 +109,6 @@ cat evidence/kernel-sev.txt
 echo
 echo "=== done. raw attestation captured ==="
 echo "Next:"
+echo "  ./scripts/03-demo1-single-bundle.sh         # Demo 1 workload"
 echo "  ./scripts/02b-cryptographic-attestation.sh  # AMD chain validation"
 echo "  ./scripts/02f-capture-maa-jwt.sh            # Microsoft MAA JWT"
-echo "  ./scripts/03-demo1-single-bundle.sh         # Demo 1 workload"

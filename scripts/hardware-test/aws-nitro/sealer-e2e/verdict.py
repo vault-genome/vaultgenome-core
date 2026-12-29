@@ -128,6 +128,11 @@ def main():
     check("CloudTrail: the run's key refused the kit's role without a document — AccessDenied, the explicit deny",
           count(lambda e: key_of(e) == key and who(e) == "kit" and explicit(e)) == 1)
     check(f"CloudTrail: no other Decrypt on the run's keys ({len(ct)} in all, 7 expected)", len(ct) == 7)
+
+    td = open(os.path.join(ev, "teardown.txt")).read().splitlines()
+    check("teardown: the parent terminated, its security group and key pair deleted, the keys scheduled for deletion",
+          all(line in td for line in ("instances of the run: terminated", "security group: deleted", "key pair: deleted",
+                                      "KMS keys: scheduled for deletion in 7 days")))
     print("VERDICT", "PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)
 

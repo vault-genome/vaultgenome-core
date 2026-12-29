@@ -2,50 +2,42 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """
-08-normalize-attestation-output.py — re-validate a captured AWS Nitro attestation
-document and rewrite 06-chain-validation.json in the unified schema expected
-by 07-cross-vm-matrix.sh.
+Check the attestation document of an AWS Nitro enclave, away from AWS.
 
-Useful when:
-  - Older capture scripts produced a different JSON schema
-  - A captured attestation needs re-validation against an updated root CA
-  - Verifying captured evidence offline from a customer-provided VM directory
-
-Usage (run on laptop, not on EC2):
+Usage, on any computer:
   pip install cryptography cbor2
-  ./08-normalize-attestation-output.py <vm-evidence-dir>
+  ./08-normalize-attestation-output.py <folder of the record>
 
-The <vm-evidence-dir> must contain:
-  04-attestation-document.bin         (raw COSE_Sign1 from /dev/nsm)
-  02-report-data.bin                  (the user_data hash we expect)
-  06-certificates/aws-nitro-root.pem  (AWS Nitro Root CA G1 in PEM)
+It reads, in the folder of the record:
+  04-attestation-document.bin         the COSE_Sign1 document
+  02-report-data.bin                  the user_data that the enclave was given
+  06-certificates/aws-nitro-root.pem  AWS's root certificate
+  02d-expected-pcrs.json              the PCRs of the image that was built
 
-After running, 06-chain-validation.json will be (re)written with this schema:
+and writes 06-chain-validation.json there, which 07-cross-vm-matrix.sh reads:
 
   {
     "module_id": "...",
     "timestamp_ms": <int>,
     "user_data": "<hex>",
     "cabundle_count": <int>,
-    "chain_valid": <bool>,
-    "anchor_valid": <bool>,
-    "cose_valid": <bool>,
+    "chain_valid": <bool>,             # each certificate signed by the one before
+    "anchor_valid": <bool>,            # the first one is AWS's root
+    "cose_valid": <bool>,              # the last one signed the document
     "user_data_match": <bool>,
-    "pcr0_nonzero": <bool>,                    # production-mode marker
-    "pcr0_matches_expected": <bool|null>,      # null when no expected available
-    "all_pass": <bool>,                        # all four core checks
-    "production_grade": <bool>,                # also requires nonzero PCR0 + match
+    "pcr0_nonzero": <bool>,            # false for an enclave in debug mode
+    "pcr0_matches_expected": <bool|null>,  # null without 02d-expected-pcrs.json
+    "all_pass": <bool>,                # the first four checks
+    "production_grade": <bool>,        # those four and both checks of PCR0
     "cert_chain": ["<rfc4514 subject>", ...],
     "captured_pcr0": "<hex>",
     "expected_pcr0": "<hex>" | null,
   }
 
-If a `02d-expected-pcrs.json` is present alongside the VM directory
-(produced by the production-mode build script 02d), the verifier
-additionally compares the captured PCR0 against the expected PCR0.
+A file of that name that is there already is kept as .json.bak.
 
-Any pre-existing 06-chain-validation.json is backed up to
-06-chain-validation.json.bak before being overwritten.
+Exits 0 when production_grade is true, 1 when it is not, and 2 when a file or
+a package is missing.
 """
 import json
 import shutil
@@ -84,7 +76,7 @@ def normalize(vm_dir: Path) -> dict:
     leaf_cert = x509.load_der_x509_certificate(doc["certificate"])
     all_certs = cabundle + [leaf_cert]
 
-    # 1. Chain integrity — every cert signed by its predecessor
+    # 1. The chain: every certificate is signed by the one before it.
     chain_valid = True
     for i in range(1, len(all_certs)):
         try:
@@ -97,13 +89,13 @@ def normalize(vm_dir: Path) -> dict:
             chain_valid = False
             sys.stderr.write(f"chain[{i}] failed: {e}\n")
 
-    # 2. Anchor — cabundle root matches AWS Nitro Root CA G1 fingerprint
+    # 2. The anchor: the first certificate is AWS Nitro Root CA G1.
     anchor_valid = (
         cabundle[0].fingerprint(hashes.SHA256())
         == root_cert.fingerprint(hashes.SHA256())
     )
 
-    # 3. COSE_Sign1 — leaf cert public key verifies the COSE signature
+    # 3. The signature: the key of the last certificate signed the document.
     sig_structure = ["Signature1", protected_bytes, b"", payload_bytes]
     sig_input = cbor2.dumps(sig_structure)
     r = int.from_bytes(signature[:48], "big")
@@ -116,12 +108,12 @@ def normalize(vm_dir: Path) -> dict:
         cose_valid = False
         sys.stderr.write(f"COSE failed: {e}\n")
 
-    # 4. user_data binding
+    # 4. user_data is what the enclave was given.
     with open(rd, "rb") as f:
         expected_rd = f.read()
     ud_match = doc.get("user_data", b"") == expected_rd
 
-    # 5. (production-mode only) PCR0 non-zero + matches expected
+    # 5. PCR0 is not zero and is that of the image that was built.
     pcrs = doc.get("pcrs", {})
     pcr0_hex = pcrs.get(0, b"").hex()
     pcr0_nonzero = bool(pcr0_hex) and not all(c == "0" for c in pcr0_hex)
@@ -166,11 +158,9 @@ def normalize(vm_dir: Path) -> dict:
 
 
 def derive_identity(vm_dir: Path) -> None:
-    """Write 00-vm-identity.txt from the instance's own records when the
-    capture script that ran did not write it (the production path before
-    2026-10-14). Every value comes from a file the instance produced:
-    vm-identity-pack.txt (06-pack-evidence.sh) and 05-attestation-parsed.json
-    (02e). The file says so in its last line."""
+    """Write 00-vm-identity.txt if the record has none. Every value comes from
+    a file that the instance wrote: vm-identity-pack.txt (06-pack-evidence.sh)
+    and 05-attestation-parsed.json (02e). The file says so in its last line."""
     ident = vm_dir / "00-vm-identity.txt"
     pack = vm_dir / "vm-identity-pack.txt"
     parsed = vm_dir / "05-attestation-parsed.json"
@@ -226,6 +216,8 @@ def main() -> None:
         print(f"PCR0 matches:        {result['pcr0_matches_expected']}")
     print(f"production_grade:    {result['production_grade']}")
     print(f"cert_chain:          {len(result['cert_chain'])} certs")
+    if not result["production_grade"]:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

@@ -2,39 +2,55 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# A confidential GPU on Azure: one Standard_NCC40ads_H100_v5 Confidential VM
-# (AMD SEV-SNP guest with an NVIDIA H100 in confidential-computing mode,
-# Ubuntu 24.04 CVM image) in West Europe, brought up the way Microsoft's
-# onboarding package does it (kernel, the NVIDIA open driver, the local GPU
-# verifier), then asked for everything the composite verifier needs:
+# A model on a confidential GPU of Azure, and the Return Path that carries it:
+# one Standard_NCC40ads_H100_v5 Confidential VM, an AMD SEV-SNP guest with an
+# NVIDIA H100 in confidential-computing mode, on Ubuntu 24.04.
 #
-#   - the HCL report from the vTPM (the SEV-SNP report whose REPORT_DATA is
-#     the hash of the runtime data carrying the vTPM's attestation key);
-#   - the VCEK and chain Azure serves for this chip (IMDS THIM);
-#   - two TPM quotes by that attestation key over the PCRs with our nonces;
-#   - the GPU's attestation report and certificate chain for the same
-#     nonce, NVIDIA's local verifier's verdict, and NVIDIA's remote
-#     attestation service's signed EAT for it, with the JWKS it verifies
-#     under;
-#   - the 7B genome path on the H100 (bfloat16; float32 as a measurement).
+# The run:
+#   1. builds sagvd, acp-compute, acpctl and acp-keygen for linux/amd64;
+#   2. creates the VM, open for ssh to this computer's address only, and
+#      prepares it with Microsoft's onboarding package: the kernel, NVIDIA's
+#      open driver, the local GPU verifier;
+#   3. runs cgpu-capture.sh: the SEV-SNP report in the vTPM and the
+#      certificates of the chip, two quotes of the PCRs over the run's nonces,
+#      the GPU's report with NVIDIA's local and remote verdicts, and the 7B
+#      genome on the H100;
+#   4. runs returnpath-cgpu.sh: the Return Path between two daemons that
+#      attest as azure-cgpu;
+#   5. writes evidence/<stamp>/ and evidence/<stamp>-returnpath/ and judges
+#      them: it ends with 0 when it prints PASS;
+#   6. deletes the VM, its disk and its network, also after a failure. The run
+#      ends with 4 when a machine may still run. The resource group stays.
 #
-# Everything collected is public by construction (reports, certificates,
-# tokens, measurements); the genome key is shredded on the VM, no key or
-# seed leaves it. The VM's resources are deleted at the end — after the
-# evidence has been read back and checked.
+# Reports, certificates, tokens, measurements and logs come back, which are
+# public by their nature. No key or seed leaves the VM, and the genome's key
+# is shredded on it.
 #
-# Usage: run.sh [resource-group] [location]      (about 60 minutes; ~$9/h): the capture, then the Return Path
+# Needs az, signed in, with quota for the VM's 40 vCPUs, Go, git, python3,
+# curl and an ssh key: about 25 minutes with the 7B model, at about $9 an
+# hour.
 #
-# VG_FIPS=1 (ADR 0030): every binary is built on the certified Go
-# Cryptographic Module v1.0.0 (GOFIPS140=v1.0.0) and every Go process on
-# the guest — sagvd, acp-compute, acpctl, keygen — runs under
-# GODEBUG=fips140=only, the assessment mode in which a non-approved
-# service fails instead of succeeding; the record must show the module on
-# both daemons and the tools. VG_PROFILE is the cryptographic profile of
-# ADR 0029 (general by default; fips under VG_FIPS=1, since general's
-# first suite is X25519, unavailable under enforcement). VG_SIGSUITE is
-# the signature suite of ADR 0031 within what the profile accepts (the
-# profile's own when unset).
+# Usage: run.sh [resource-group] [location]     (vg-cgpu-weu, westeurope)
+#   VG_BASE_REPO, VG_BASE_REV  another base model on Hugging Face and its revision
+#   VG_FIPS=1                  every binary is built on the certified Go
+#                              Cryptographic Module v1.0.0 (GOFIPS140=v1.0.0)
+#                              and every Go process on the guest runs under
+#                              GODEBUG=fips140=only, in which a service that
+#                              is not approved fails (ADR 0030). The record
+#                              must show the module on the daemons and the
+#                              tools
+#   VG_PROFILE                 the cryptographic profile (ADR 0029): general
+#                              unless set, fips under VG_FIPS=1, because
+#                              general's first suite is X25519, which
+#                              enforcement does not let through
+#   VG_SIGSUITE                a signature suite that the profile accepts (ADR
+#                              0031), the profile's own unless set
+#   VG_SSH_PUB                 the public key for the VM,
+#                              ~/.ssh/id_ed25519.pub unless set
+#   VG_SSH_FROM                who may reach port 22 of the VM, as <address>/32:
+#                              this computer, as api.ipify.org sees it, unless
+#                              set
+#   VG_KEEP_ON_FAILURE         set to anything, it leaves the VM of a failed run
 set -euo pipefail
 RG="${1:-vg-cgpu-weu}"
 LOC="${2:-westeurope}"
@@ -58,6 +74,9 @@ VM="vg-cgpu-$LOW"
 ADMIN="vg"
 SSH_PUB="${VG_SSH_PUB:-$HOME/.ssh/id_ed25519.pub}"
 SSH_KEY="${SSH_PUB%.pub}"
+# shellcheck source-path=SCRIPTDIR source=../../../deploy/lib/ssh-from.sh
+. "$ROOT/deploy/lib/ssh-from.sh"
+SSH_FROM="${VG_SSH_FROM:-$(vg_ssh_from https://api.ipify.org "set VG_SSH_FROM=<address>/32")}"
 IMAGE="Canonical:ubuntu-24_04-lts:cvm:24.04.202607310"   # the version Microsoft's onboarding V4.4.1 pins for Ubuntu 24.04
 PKG_URL="https://github.com/Azure/az-cgpu-onboarding/releases/download/V4.4.1/cgpu-onboarding-package.tar.gz"
 PKG_SHA="455ac1c1318d857c36dbae3432e023aebcb983dbcbd0ab1c3973af3a43eb480e"
@@ -66,7 +85,10 @@ EVIDENCE="$HERE/evidence/$STAMP"
 CREATED=0
 OK=0
 
+# shellcheck source-path=SCRIPTDIR source=../drop.sh
+. "$HERE/../drop.sh"
 cleanup() {
+  cleaning "$HERE"
   git -C "$ROOT" worktree prune >/dev/null 2>&1 || true
   if [ "$CREATED" = 1 ] && [ "$OK" = 0 ] && [ -n "${VG_KEEP_ON_FAILURE:-}" ]; then
     echo "cleanup: VG_KEEP_ON_FAILURE is set and the run failed — $VM is left running for a look; delete it yourself (az group delete -n $RG)"
@@ -74,16 +96,10 @@ cleanup() {
   fi
   if [ "$CREATED" = 1 ]; then
     echo "cleanup: deleting $VM and its disk, NIC, IP and NSG"
-    az vm delete -g "$RG" -n "$VM" --yes >/dev/null 2>&1 || true
-    for r in $(az resource list -g "$RG" --query "[?contains(name, '$VM')].id" -o tsv 2>/dev/null); do
-      az resource delete --ids "$r" >/dev/null 2>&1 || true
-    done
-    for r in $(az resource list -g "$RG" --query "[?contains(name, '$VM')].id" -o tsv 2>/dev/null); do
-      az resource delete --ids "$r" >/dev/null 2>&1 || true
-    done
-    az resource list -g "$RG" --query "[].{name:name,type:type}" -o table 2>/dev/null || true
+    drop_vm "$RG" "$VM" "$BUILD/create.json"
   fi
   rm -rf "$BUILD"
+  [ -z "${LEFT:-}" ] || exit 4
 }
 trap cleanup EXIT
 
@@ -99,12 +115,10 @@ wait_ssh() { # wait_ssh <minutes>
 }
 
 echo "build sagvd, acp-compute, acpctl, acp-keygen (linux/amd64${GOFIPS140:+, GOFIPS140=$GOFIPS140}) and pack workers/genome"
-# All four binaries are built here, before anything of this run lands in
-# the tree, and from a clean checkout of HEAD when the tracked files are
-# clean, so their VCS stamp is the commit's: on 2026-10-22 the daemons of
-# the first run under the module were built after the capture's record
-# had been read into the tree and came out "-dirty" for that reason. A
-# tree with modified tracked files builds from the working tree, stamped so.
+# The binaries are built from a clean checkout of HEAD when no tracked file is
+# changed. The records that other kits write into the tree are untracked files,
+# and Go would stamp the binaries as modified because of them. A tree with a
+# changed tracked file is built as it stands, and stamped so.
 SRC="$ROOT"
 if [ -z "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ]; then
   SRC="$BUILD/src"; git -C "$ROOT" worktree add -q --detach "$SRC" HEAD
@@ -119,20 +133,19 @@ echo "Microsoft's onboarding package V4.4.1 (pinned by SHA-256)"
 curl -fsSL "$PKG_URL" -o "$BUILD/cgpu-onboarding-package.tar.gz"
 echo "$PKG_SHA  $BUILD/cgpu-onboarding-package.tar.gz" | shasum -a 256 -c - >/dev/null
 
-MYIP="$(curl -s https://api.ipify.org)"
-echo "boot $VM ($IMAGE, Standard_NCC40ads_H100_v5, $LOC; ssh from $MYIP only)"
+echo "boot $VM ($IMAGE, Standard_NCC40ads_H100_v5, $LOC; ssh from $SSH_FROM only)"
 az group create -n "$RG" -l "$LOC" >/dev/null
+CREATED=1   # before the call: one that fails can leave a disk and a network
 az vm create -g "$RG" -n "$VM" -l "$LOC" --image "$IMAGE" --size Standard_NCC40ads_H100_v5 \
   --security-type ConfidentialVM --os-disk-security-encryption-type DiskWithVMGuestState \
   --enable-secure-boot true --enable-vtpm true --os-disk-size-gb 200 \
   --public-ip-sku Standard --admin-username "$ADMIN" --ssh-key-values "@$SSH_PUB" \
-  --nsg-rule SSH --query '{ip:publicIpAddress,state:powerState}' -o json > "$BUILD/create.json"
-CREATED=1
+  --nsg-rule NONE --query '{ip:publicIpAddress,state:powerState}' -o json > "$BUILD/create.json"
 IP="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["ip"])' "$BUILD/create.json")"
 NSG="$(az network nsg list -g "$RG" --query "[?contains(name, '$VM')].name" -o tsv | head -1)"
-RULE="$(az network nsg rule list -g "$RG" --nsg-name "$NSG" --query "[?destinationPortRange=='22'].name" -o tsv | head -1)"
-az network nsg rule update -g "$RG" --nsg-name "$NSG" -n "$RULE" --source-address-prefixes "$MYIP/32" >/dev/null
-echo "vm $VM at $IP; ssh rule $NSG/$RULE limited to $MYIP"
+az network nsg rule create -g "$RG" --nsg-name "$NSG" -n allow-runner-22 --priority 1020 --access Allow --direction Inbound --protocol Tcp \
+  --source-address-prefixes "$SSH_FROM" --destination-port-ranges 22 >/dev/null
+echo "vm $VM at $IP"
 wait_ssh 10
 
 echo "upload"
@@ -154,8 +167,8 @@ echo "step 1: the NVIDIA open driver in confidential-computing mode"
 # pick and fail on. Pin the userspace to the version the modules need.
 # The X driver package is a strict "=" dependency of the driver meta-package
 # and is not matched by the nvidia-* patterns, so it is pinned by name too
-# (seen 2026-09-16: a newer 595 build in noble-updates left it unpinned and
-# the install unresolvable).
+# (a newer 595 build in noble-updates would leave it unpinned and the
+# install unresolvable).
 ssh_vm 'MOD=$(apt-cache show linux-modules-nvidia-595-server-open-$(uname -r) 2>/dev/null | sed -n "s/.*nvidia-kernel-common-595-server (<= \([^)]*\)).*/\1/p" | head -1); \
   V=$(apt-cache madison nvidia-kernel-common-595-server | awk "{print \$3}" | sort -V | while read x; do dpkg --compare-versions "$x" le "${MOD:-999}" && echo "$x"; done | tail -1); \
   echo "modules want nvidia-kernel-common-595-server <= ${MOD:-?}; pinning userspace ${V:-?}"; \
@@ -166,9 +179,8 @@ echo "step 2: Microsoft's attestation tools (the local GPU verifier, azure-guest
 ssh_vm 'cd cgpu-onboarding-package && sudo bash step-2-attestation.sh --install-to-usr-local 2>&1 | tail -40'
 
 echo "capture + the genome path on the confidential GPU (${VG_BASE_REPO:-Qwen/Qwen2.5-7B-Instruct}; this takes a while)"
-# The guest's sshd can be away for a minute after Microsoft's attestation
-# step (seen 2026-09-16: a banner-exchange timeout right after step 2);
-# wait for it rather than fail the run on the first dropped connection.
+# The guest's sshd can be away for a minute after Microsoft's attestation step
+# (a timeout in the banner exchange right after step 2): wait for it.
 wait_ssh 5 || { echo "the guest did not answer SSH before the capture"; exit 1; }
 ssh_vm "sudo env VG_STAMP=$STAMP VG_BASE_REPO=${VG_BASE_REPO:-} VG_BASE_REV=${VG_BASE_REV:-} VG_FIPS=${VG_FIPS:-0} bash cgpu-capture.sh 2>&1 | tail -60"
 
@@ -198,8 +210,8 @@ STEPS="$EVIDENCE-returnpath/steps.txt"
 echo "== the record"; grep -E 'profile=|suite=|fips|exit=|gate_level|rogue|session opened|job status' "$STEPS" | sed 's|^|  |'
 # The verdict (ADR 0030, 0031): the job EXACT on the H100, the rogue refused,
 # the escrow provisioned and re-provisioned on the vTPM, the audit log
-# verified under the suite; under VG_FIPS=1 every Go process on the record
-# of the certified module with enforcement on.
+# verified under the suite. Under VG_FIPS=1 the record must also show every Go
+# process on the certified module with enforcement on.
 VERDICT_OK=1
 grep -q 'gate_level=EXACT' "$STEPS" && grep -q 'rogue refused after' "$STEPS" && grep -q 'job status=succeeded' "$STEPS" \
   && grep -q 'escrow-provision exit=0' "$STEPS" && grep -q 'escrow re-provision exit=0' "$STEPS" && grep -q 'audit verify exit=0' "$STEPS" \

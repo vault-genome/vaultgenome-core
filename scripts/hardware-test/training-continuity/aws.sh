@@ -2,35 +2,31 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# The training-continuity drill's arithmetic on Amazon EC2 (ADR 0040,
-# decision 4): one instance with AMD SEV-SNP runs the kit's recipe stopped
-# at steps 80 and 160 and continued from each genome's state to 240, and
-# holds the result to the whole recipe on that machine — by replay, and file
-# by file against the recipe run in one go (aws-guest.sh). No sentinel, no
-# authority, no failover: those are run.sh's, on Compute Engine.
+# The recipe of run.sh on one EC2 instance with AMD SEV-SNP: stopped at steps
+# 80 and 160 and continued to 240, it must be the recipe run in one go
+# (ADR 0040, decision 4). There is no sentinel, authority or failover here.
 #
-# Given a run.sh record, it then lays this machine's digests beside the
-# Compute Engine machines' — generation 1 (step 160) and the continued
-# genome (step 240). The recipe, the base, the data and the libraries are
-# the same; if the digests are too, the two CPUs take the recipe's steps to
-# the same bits, and a genome moved between them is continued exactly. That
-# comparison is a measurement and is written down either way; it does not
-# decide this script's result.
-#
+# The run:
 #   1. launches one m6a.2xlarge (AMD Milan, 8 vCPUs) with AmdSevSnp enabled
-#      from Canonical's current Ubuntu 24.04 AMI, with a key pair and a
-#      security group made for this run (ssh from this machine's address only);
+#      from Canonical's current Ubuntu 24.04 image, with a key pair and a
+#      security group of its own (ssh from this machine's address only);
 #   2. copies the worker package, common.sh, recipe.sh and aws-guest.sh over
 #      ssh and runs aws-guest.sh as root;
-#   3. brings the results back and checks them;
-#   4. terminates the instance and removes the key pair and the security
-#      group — always, also on failure.
+#   3. brings the results back to evidence/aws/<stamp>/ and checks them. The
+#      run ends with 0 when it prints RESULT: PASS;
+#   4. given the stamp of a run.sh record, lays this machine's digests beside
+#      those of Compute Engine, at steps 160 and 240. Equal ones mean that a
+#      genome moved between the two is continued exactly. This comparison is
+#      written down and does not decide the result;
+#   5. deletes the instance, the key pair and the security group, also after a
+#      failure. The run ends with 4 when a machine may still run.
 #
-# Cost: one m6a.2xlarge for about twenty-five minutes. Needs the AWS CLI
-# signed in to an account that may run EC2 in the region, ssh, scp, python3.
+# Needs aws, signed in to an account that may run EC2 in the region, git,
+# ssh, curl and python3: one m6a.2xlarge for about half an hour.
 #
 # Usage: aws.sh [region] [instance-type] [run.sh evidence stamp]
-#        (default us-east-2, m6a.2xlarge; SEV-SNP: m6a, c6a, r6a in us-east-2 and eu-west-1)
+#        (us-east-2 and m6a.2xlarge unless given; SEV-SNP is on m6a, c6a and
+#        r6a, in us-east-2 and eu-west-1)
 set -euo pipefail
 
 REGION="${1:-us-east-2}"
@@ -41,28 +37,33 @@ ROOT="$(cd "$HERE/../../.." && pwd)"
 FAILOVER="$ROOT/scripts/hardware-test/gcp-failover"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 NAME="vg-tc-aws-$(echo "$STAMP" | tr 'A-Z' 'a-z')"
+EVIDENCE="$HERE/evidence/aws/$STAMP"; mkdir -p "$HERE/evidence/aws"; mkdir "$EVIDENCE"   # of two runs begun in one second, the second ends here
 BUILD="$(mktemp -d)"
-EVIDENCE="$HERE/evidence/aws/$STAMP"; mkdir -p "$EVIDENCE"
 RUNLOG="$EVIDENCE/runner.log"
 log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$RUNLOG"; }
 [ -z "$BESIDE" ] || [ -d "$HERE/evidence/$BESIDE" ] || { echo "no run.sh record $HERE/evidence/$BESIDE"; exit 2; }
 
-ID=""; SG=""; KEY="$NAME"
+ASKED=""; ID=""; SG=""; KEY="$NAME"
+# shellcheck source-path=SCRIPTDIR source=../drop.sh
+. "$HERE/../drop.sh"
 cleanup() {
-  set +e
+  cleaning "$HERE"
+  [ -z "$ASKED" ] || [ -n "$ID" ] || ID="$(ec2_named "$REGION" "$NAME")" || LEFT=1
   log "cleanup: terminating $NAME ($ID), removing the key pair and the security group"
   if [ -n "$ID" ]; then
     aws ec2 terminate-instances --region "$REGION" --instance-ids "$ID" >/dev/null 2>&1
     aws ec2 wait instance-terminated --region "$REGION" --instance-ids "$ID" >/dev/null 2>&1
-    left="$(aws ec2 describe-instances --region "$REGION" --instance-ids "$ID" --query 'Reservations[].Instances[].State.Name' --output text 2>/dev/null)"
+    left="$(aws ec2 describe-instances --region "$REGION" --instance-ids "$ID" --query 'Reservations[].Instances[].State.Name' --output text 2>/dev/null)" || left="not known"
     echo "instance $ID state after cleanup: ${left:-gone} at $(date -u +%Y-%m-%dT%H:%M:%SZ)" | tee "$EVIDENCE/vm-deleted.txt"
+    case "$left" in ''|terminated) ;; *) echo "WARNING: $ID in $REGION may still run; terminate it by hand"; LEFT=1;; esac
   fi
-  aws ec2 delete-key-pair --region "$REGION" --key-name "$KEY" >/dev/null 2>&1
-  [ -z "$SG" ] || for _ in $(seq 1 12); do aws ec2 delete-security-group --region "$REGION" --group-id "$SG" >/dev/null 2>&1 && break; sleep 10; done
+  drop "the key pair $KEY" aws ec2 delete-key-pair --region "$REGION" --key-name "$KEY"
+  [ -z "$SG" ] || DROP_TRIES=12 drop "the security group $SG" aws ec2 delete-security-group --region "$REGION" --group-id "$SG"
   rm -rf "$BUILD"
   # The record is closed last: nothing is written to it after its digests.
   ( cd "$EVIDENCE" && find . -type f ! -name sha256sums.txt -exec shasum -a 256 {} + | sort -k2 > sha256sums.txt )
   echo "record closed: ${EVIDENCE#"$ROOT"/} ($(wc -l < "$EVIDENCE/sha256sums.txt" | tr -d ' ') files, sha256sums.txt)"
+  [ -z "${LEFT:-}" ] || exit 4
 }
 trap cleanup EXIT
 
@@ -83,6 +84,7 @@ VPC="$(aws ec2 describe-vpcs --region "$REGION" --filters Name=isDefault,Values=
 MYIP="$(curl -sS https://checkip.amazonaws.com | tr -d '[:space:]')"
 SG="$(aws ec2 create-security-group --region "$REGION" --group-name "$NAME" --description "ssh for the training-continuity kit, one address, one run" --vpc-id "$VPC" --query GroupId --output text)"
 aws ec2 authorize-security-group-ingress --region "$REGION" --group-id "$SG" --protocol tcp --port 22 --cidr "$MYIP/32" >/dev/null
+ASKED=1 # before the call: one that is cut off can leave the instance
 ID="$(aws ec2 run-instances --region "$REGION" --image-id "$AMI" --instance-type "$TYPE" --cpu-options AmdSevSnp=enabled \
   --key-name "$KEY" --security-group-ids "$SG" --associate-public-ip-address \
   --block-device-mappings '[{"DeviceName":"/dev/sda1","Ebs":{"VolumeSize":40,"VolumeType":"gp3","DeleteOnTermination":true}}]' \

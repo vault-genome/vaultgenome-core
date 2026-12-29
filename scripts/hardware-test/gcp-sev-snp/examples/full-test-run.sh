@@ -2,26 +2,25 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# full-test-run.sh — orchestrate the entire kit end-to-end against a
-# single Confidential VM. Run from your laptop. The runner:
+# full-test-run.sh: run the GCP SEV-SNP kit on one Confidential VM, from your
+# computer.
 #
-#   1. terraform apply       provisions a Confidential VM
-#   2. uploads scripts        pushes the kit's scripts/ dir to the VM
-#   3. ssh + bootstrap        installs Go + Ollama + acpctl
-#   4. captures attestation   1184-byte SEV-SNP report
-#   5. runs Demo 1            single-bundle round-trip + tamper test
-#   5b. validates the chain   ARK -> ASK -> VCEK -> report, REPORT_DATA binding
-#                             the manifest that names what Demo 1 sealed
-#   6. runs Demo 2            chain operations
-#   7. (optional) inference   empirical model output comparison
-#   8. packs evidence         single tar archive
-#   9. downloads it           scp to your laptop
-#  10. terraform destroy      tears VM down (no ongoing billing)
+# It makes the VM with Terraform (../terraform), copies the scripts of
+# ../scripts and acpctl to it, and runs them there: a report is read from the
+# chip, a model is sealed, opened and asked, and a report over the manifest of
+# what was sealed is verified to AMD's root. It downloads the record to
+# ../terraform and destroys the VM. A step that fails ends the run, and its
+# exit code is the run's: what the VM holds by then is downloaded, and the VM
+# is destroyed all the same. When AMD's key service cannot be reached, the
+# steps go on and the run ends with 2: the record then waits for
+# ../scripts/02c-deferred-vcek-fetch.sh.
 #
-# A bundle of scripts the kit uploads to the VM lives under scripts/.
-# The acpctl binary must be available locally — by default the runner
-# expects it at ../../../bin/acpctl (the standard build output path
-# from the Vault Genome repo root). Override via $ACPCTL if needed.
+# Needs gcloud, signed in, and terraform. These variables are read:
+#   TF_VAR_project_id=<project>   required
+#   ACPCTL=<file>                 acpctl for Linux; default bin/acpctl of the tree
+#   ZONES="<zone> <zone> ..."     zones to try in turn; the default is below
+#   TF_VAR_zone=<zone>            one zone and no other
+#   VG_KEEP_ON_FAILURE=1          leaves the VM of a failed run for a look
 
 set -euo pipefail
 
@@ -40,12 +39,11 @@ if [ -z "${TF_VAR_project_id:-}" ]; then
   exit 1
 fi
 
-# Terraform's google provider authenticates on its own: with Application
-# Default Credentials when they exist, otherwise with the signed-in gcloud
-# account's access token (GOOGLE_OAUTH_ACCESS_TOKEN). A token lives an
-# hour and a run takes longer, so one is minted before every Terraform
-# command. The provider version comes from .terraform.lock.hcl; a bump is
-# a reviewed change, not a side effect of a run.
+# Terraform's google provider signs in by itself: with Application Default
+# Credentials where there are any, else with an access token of the gcloud
+# account (GOOGLE_OAUTH_ACCESS_TOKEN). A token lives an hour, so each Terraform
+# command gets a new one. The version of the provider is that of
+# .terraform.lock.hcl.
 ADC_FILE="${GOOGLE_APPLICATION_CREDENTIALS:-${CLOUDSDK_CONFIG:-$HOME/.config/gcloud}/application_default_credentials.json}"
 tf() {
   if [ -n "${GOOGLE_OAUTH_ACCESS_TOKEN:-}" ] || [ -f "$ADC_FILE" ]; then
@@ -59,14 +57,45 @@ echo "=== 1. provision VM ==="
 cd "$KIT_DIR/terraform"
 tf init -input=false
 
-# n2d capacity comes and goes by zone: a zone that answers "does not have
-# enough resources" is skipped and the next one tried. ZONES overrides the
-# list; TF_VAR_zone alone pins a single zone. The zone that worked is
-# exported so every later Terraform command sees the same configuration.
+# A zone may have no free machine of the type. It then answers "does not have
+# enough resources", and the next zone is tried. The zone that worked stays
+# exported, so every later Terraform command sees the same configuration.
 ZONES="${ZONES:-${TF_VAR_zone:-us-central1-a us-central1-b us-central1-c us-central1-f europe-west4-a europe-west4-b europe-west4-c}}"
 APPLY_LOG="$(mktemp)"
-trap 'rm -f "$APPLY_LOG"' EXIT
 PROVISIONED=""
+VM_NAME=""
+ZONE=""
+DOWNLOADED=0
+# shellcheck source=../../drop.sh
+. "$KIT_DIR/../drop.sh"
+# The VM goes however the run ends. After a failure the record is not
+# downloaded yet: what there is of it comes first.
+cleanup() {
+  rc=$?
+  cleaning "$KIT_DIR"
+  rm -f "$APPLY_LOG"
+  cd "$KIT_DIR/terraform"
+  if [ "$DOWNLOADED" = 0 ] && [ -n "$ZONE" ]; then
+    echo
+    echo "=== the run failed (exit $rc): download what the VM holds ==="
+    gcloud compute ssh "$VM_NAME" --zone="$ZONE" --quiet \
+      --command='cd ~/vg && tar czf ~/partial-evidence.tar.gz $(ls -d evidence attestation-validation 2>/dev/null)' \
+      && gcloud compute scp "$VM_NAME":~/partial-evidence.tar.gz "./${VM_NAME}-partial-evidence.tar.gz" --zone="$ZONE" --quiet \
+      && echo "partial evidence: $(pwd)/${VM_NAME}-partial-evidence.tar.gz"
+  fi
+  if [ "$rc" -ne 0 ] && [ "$DOWNLOADED" = 0 ] && [ -n "$ZONE" ] && [ -n "${VG_KEEP_ON_FAILURE:-}" ]; then
+    echo "cleanup: VG_KEEP_ON_FAILURE is set and the run failed: ${VM_NAME} in ${ZONE} is left for a look; delete it yourself (TF_VAR_zone=${ZONE} terraform destroy in $PWD)"
+    exit "$rc"
+  fi
+  echo
+  echo "=== 10. teardown VM ==="
+  if ! tf destroy -auto-approve; then
+    echo "TEARDOWN FAILED: the VM may still run. Delete it yourself (terraform destroy in $PWD)" >&2
+    [ "$rc" -ne 0 ] || rc=1
+  fi
+  exit "$rc"
+}
+trap cleanup EXIT
 for zone in $ZONES; do
   echo "--- zone $zone ---"
   export TF_VAR_zone="$zone" TF_VAR_region="${zone%-*}"
@@ -88,7 +117,6 @@ fi
 VM_NAME="$(tf output -raw instance_name)"
 ZONE="$(tf output -raw zone)"
 
-# Wait for VM to be SSH-ready.
 echo "=== 1a. wait for SSH ==="
 for _ in $(seq 1 30); do
   if gcloud compute ssh "$VM_NAME" --zone="$ZONE" --command="echo ready" \
@@ -116,11 +144,10 @@ gcloud compute ssh "$VM_NAME" --zone="$ZONE" --quiet --command='
 
   ~/scripts/01-bootstrap-vm.sh
   ~/scripts/02-capture-attestation.sh
-  # Demo 1 runs before the chain step: the manifest 02b writes names what
-  # Demo 1 sealed, as acpctl measured it, and the report binds that manifest.
+  # Before 02b, whose manifest names what this one sealed.
   ~/scripts/03-demo1-single-bundle.sh
-  # 02b exits 2 when AMD KDS is unreachable (report captured, chain deferred
-  # to 02c); any other failure stops the run.
+  # 02b ends with 2 when AMD'\''s key service cannot be reached: the report is
+  # there, and 02c verifies it later. Any other failure ends the run.
   rc=0; ~/scripts/02b-cryptographic-attestation.sh || rc=$?
   if [ "$rc" -eq 2 ]; then
     echo "(chain validation deferred: AMD KDS unreachable; run 02c later)"
@@ -128,7 +155,7 @@ gcloud compute ssh "$VM_NAME" --zone="$ZONE" --quiet --command='
     echo "02b-cryptographic-attestation.sh failed (exit $rc)"; exit "$rc"
   fi
   ~/scripts/04-demo2-chain.sh
-  ~/scripts/05-inference-test.sh || echo "(inference skipped — non-fatal)"
+  ~/scripts/05-inference-test.sh
   ~/scripts/06-pack-evidence.sh
 '
 
@@ -136,15 +163,16 @@ echo
 echo "=== 9. download evidence to laptop ==="
 gcloud compute scp "$VM_NAME":~/"${VM_NAME}"-evidence.tar.gz ./ \
   --zone="$ZONE" --quiet
+DOWNLOADED=1
 
 echo
 echo "evidence: $(pwd)/${VM_NAME}-evidence.tar.gz"
 ls -lh "${VM_NAME}-evidence.tar.gz"
 
 echo
-echo "=== 10. teardown VM ==="
-cd "$KIT_DIR/terraform"
-tf destroy -auto-approve
-
-echo
-echo "=== ✓ all done ==="
+# 02b writes this file only when the chain was verified.
+if ! tar tzf "${VM_NAME}-evidence.tar.gz" | grep '/11-policy-validation-summary\.txt$' >/dev/null; then
+  echo "=== the report is NOT VERIFIED yet: AMD's key service could not be reached; run 02c-deferred-vcek-fetch.sh on the record ==="
+  exit 2
+fi
+echo "=== ✓ all phases done; the VM is destroyed now ==="

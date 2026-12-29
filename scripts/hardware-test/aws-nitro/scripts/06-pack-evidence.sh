@@ -2,15 +2,15 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# 06-pack-evidence.sh — collect every captured artefact into a single
-# tar archive ready for review or upload to a data room.
+# 06-pack-evidence.sh: write down which instance this is and pack the record
+# into one archive in the home folder.
 
 set -euo pipefail
 
 EVIDENCE_DIR="$HOME/vg/attestation-validation/$(hostname)"
 cd "$EVIDENCE_DIR"
 
-# Use IMDSv2 to fetch instance metadata
+# The instance's own metadata service (IMDSv2) says which instance this is.
 TOKEN=$(curl -fsS -X PUT "http://169.254.169.254/latest/api/token" \
         -H "X-aws-ec2-metadata-token-ttl-seconds: 60" 2>/dev/null || echo "")
 if [ -n "$TOKEN" ]; then
@@ -45,11 +45,11 @@ ls -lh "$OUT"
 
 echo
 echo "=== contents ==="
-tar tzf "$OUT" | head -30
+tar tzf "$OUT" | head -30 || true
 
 echo
 echo "=== to download to your laptop ==="
-echo "  ssh -i ~/.ssh/<key>.pem ec2-user@<public-ip>:$OUT ./"
+echo "  scp -i ~/.ssh/<key>.pem ec2-user@<public-ip>:$OUT ./"
 echo "  Or use AWS Systems Manager Session Manager file transfer."
 
 echo

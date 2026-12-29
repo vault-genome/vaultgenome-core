@@ -2,27 +2,28 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Runs the Return Path on real AMD SEV-SNP: sagvd and acp-compute, both
-# attesting with the chip (ADR 0014), a genome fine-tuned by the real
-# vg_genome worker on the guest and restored by the worker's door, judged
-# and put on the record. On a fresh GCP Confidential VM:
+# Sessions in parallel on one AMD SEV-SNP Confidential VM of Google Cloud: one
+# sagvd serves N workers, first one session at a time and then N
+# (runtime.max_sessions), and both rounds of the same jobs are timed.
 #
-#   1. builds sagvd, acp-compute, acpctl and acp-keygen for linux/amd64 from this tree;
-#   2. uploads them, the worker package (workers/genome) and the AMD Milan
-#      cert chain to a new private bucket;
+# The run:
+#   1. builds sagvd, acp-compute, acpctl and acp-keygen for linux/amd64;
+#   2. puts them and the worker package (workers/genome) in a new private
+#      bucket;
 #   3. boots an n2d SEV-SNP VM whose startup script is cvm-returnpath-parallel.sh;
-#   4. waits for the results on the serial console, decodes and checks them;
-#   5. deletes the VM and the bucket — always, also on failure.
+#   4. waits for the results on the serial console and writes them to
+#      evidence/<stamp>/;
+#   5. deletes the VM and the bucket, also after a failure;
+#   6. judges the record (check.sh). It ends with 0 when it prints PASS, and
+#      with 4 when a machine may still run.
 #
-# Cost: one n2d-standard-4 for about fifteen minutes (the guest installs the
-# pinned CPU torch). Requires gcloud logged in to a project with the Compute
-# and Storage APIs enabled.
+# Needs gcloud, signed in to a project with the Compute and Storage APIs on, Go
+# and python3: one n2d-standard-8 for about 15 minutes.
 #
-# Usage: run.sh <project> [zone]   (default zone us-central1-c)
-# VG_WORKERS=N (default 3) workers and 2N jobs per round; VG_MACHINE
-# (default n2d-standard-8) the guest's machine type: the workers are the
-# real CPU door and contend for the cores. Measures runtime.max_sessions
-# 1 against N on the same chip (P1-1).
+# Usage: run.sh <project> [zone]     (us-central1-c unless given)
+#   VG_WORKERS=<N>     the workers, 3 unless set; 2N jobs in each round
+#   VG_MACHINE=<type>  the machine type, n2d-standard-8 unless set: the workers
+#                      restore on the CPU and share its cores
 set -euo pipefail
 
 PROJECT="${1:?usage: run.sh <project> [zone]}"
@@ -39,11 +40,14 @@ BUILD="$(mktemp -d)"
 
 cleanup() {
   echo "cleanup: deleting $NAME and gs://$BUCKET"
-  gcloud compute instances delete "$NAME" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>&1 || true
-  gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT" >/dev/null 2>&1 || true
+  gcloud compute instances delete "$NAME" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>"$BUILD/err" \
+    || grep -q 'was not found' "$BUILD/err" || { cat "$BUILD/err"; echo "WARNING: $NAME may still run; delete it by hand"; LEFT=1; }
+  drop "gs://$BUCKET" gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT"
   rm -rf "$BUILD"
 }
-trap cleanup EXIT
+# shellcheck source-path=SCRIPTDIR source=../../end.sh
+. "$HERE/../../end.sh"
+trap end EXIT
 
 echo "build (linux/amd64)"
 ( cd "$ROOT" && for b in sagvd acp-compute acpctl; do
@@ -68,7 +72,7 @@ echo "waiting for results on the serial console (up to 25 min)"
 RAW_DIR="${VG_E2E_RAW_DIR:-$HOME/.cache/vaultgenome/returnpath-parallel}"
 mkdir -p "$RAW_DIR"
 SERIAL="$RAW_DIR/serial-$STAMP.txt"
-for i in $(seq 1 150); do
+for _ in $(seq 1 150); do
   sleep 10
   gcloud compute instances get-serial-port-output "$NAME" --project "$PROJECT" --zone "$ZONE" 2>/dev/null | python3 "$REDACT" --stream > "$SERIAL" || true
   grep -q "===E2E-END===" "$SERIAL" && break
@@ -76,4 +80,5 @@ done
 grep -q "===E2E-END===" "$SERIAL" || { echo "no results after 25 minutes"; tail -40 "$SERIAL"; exit 1; }
 echo "serial capture: $SERIAL ($(shasum -a 256 "$SERIAL" | cut -d' ' -f1))"
 
-"$HERE/../returnpath-e2e/decode-results.sh" "$SERIAL" "$HERE/evidence"
+DECODED="$("$HERE/../returnpath-e2e/decode-results.sh" "$SERIAL" "$HERE/evidence")"; echo "$DECODED"
+RECORD="${DECODED##* -> }"

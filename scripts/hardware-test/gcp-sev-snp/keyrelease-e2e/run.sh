@@ -2,43 +2,50 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Runs the SEV-SNP key-release and genome-restore end-to-end test on a fresh GCP Confidential
-# VM and brings the results back:
+# A genome's key released to a machine that proves its chip, on an AMD SEV-SNP
+# Confidential VM of Google Cloud: the chip attests, the authority verifies the
+# report and gives the key, the genome is restored, and the chip signs the
+# receipt. Three releases that must be refused follow.
 #
-#   1. builds sagvd, acp-bootstrap, acpctl and keygen for linux/amd64 from this tree;
-#   2. uploads them (with the AMD Milan cert chain) to a new private bucket;
+# The run:
+#   1. builds sagvd, acp-bootstrap, acpctl and acp-keygen for linux/amd64;
+#   2. puts them and the AMD Milan chain in a new private bucket;
 #   3. boots an n2d SEV-SNP VM whose startup script is cvm-keyrelease.sh;
-#   4. waits for the results on the serial console, decodes and checks them;
-#   5. deletes the VM and the bucket — always, also on failure.
+#   4. waits for the results on the serial console, writes them to
+#      evidence/<stamp>/ and judges them: it ends with 0 when it prints PASS;
+#   5. deletes the VM and the bucket, also after a failure. The run ends with
+#      4 when a machine may still run.
 #
-# Cost: one n2d-standard-2 for about ten minutes. Requires gcloud logged in
-# to a project with the Compute and Storage APIs enabled.
+# Needs gcloud, signed in to a project with the Compute and Storage APIs on,
+# Go, git and python3: one n2d-standard-2 for about 10 minutes.
 #
-# Usage: run.sh <project> [zone] [profile]   (default zone us-central1-b;
-# profile general, fips or cnsa — the cryptographic profile of ADR 0029
-# both daemons run under, written into their configs on the guest)
+# Usage: run.sh <project> [zone] [profile]
+#   zone               us-central1-b unless given
+#   profile            general, the default, fips or cnsa (ADR 0029): both
+#                      daemons run under it
+#   VG_FIPS=1          the certified Go Cryptographic Module, enforced (below)
+#   VG_SIGSUITE=<name> the signature suite (below)
 set -euo pipefail
 
 PROJECT="${1:?usage: run.sh <project> [zone] [profile]}"
 ZONE="${2:-us-central1-b}"
 PROFILE="${3:-general}"
 case "$PROFILE" in general|fips|cnsa) ;; *) echo "profile must be general, fips or cnsa; got $PROFILE"; exit 2;; esac
-# VG_FIPS=1 (ADR 0030, part two): the binaries are built on the certified
-# Go Cryptographic Module (GOFIPS140=v1.0.0) and the guest's daemons run
-# under GODEBUG=fips140=only — the assessment mode, in which a call to a
-# non-approved service fails instead of succeeding — so a run that passes
-# shows the product invoked approved services only. general is refused up
-# front: its first suite is X25519, unavailable under enforcement.
+# VG_FIPS=1 (ADR 0030): the binaries are built on the certified Go
+# Cryptographic Module (GOFIPS140=v1.0.0), and the guest's daemons run under
+# GODEBUG=fips140=only, in which a call to a service that is not approved
+# fails. So a run that passes shows that the product called approved services
+# alone. general is refused at the start: its first suite is X25519, which
+# enforcement does not let through.
 VG_FIPS="${VG_FIPS:-}"
 if [ "$VG_FIPS" = 1 ]; then
   [ "$PROFILE" != general ] || { echo "VG_FIPS=1 needs the fips or cnsa profile: general's first suite is X25519, unavailable under enforcement"; exit 2; }
   export GOFIPS140=v1.0.0
 fi
-# The signature suite (ADR 0031, part three): the profile signs with its
-# own — ed25519 under general and fips, ecdsa-p384-sha384 under cnsa —
-# unless VG_SIGSUITE picks another the profile accepts (fips with
-# ecdsa-p384-sha384 is the deployment a bank held to X9 runs). Written
-# into acp-keygen, every key file and every config on the guest.
+# The signature suite (ADR 0031) is the profile's own: ed25519 under general
+# and fips, ecdsa-p384-sha384 under cnsa. VG_SIGSUITE names another that the
+# profile accepts, such as ecdsa-p384-sha384 under fips for a bank held to X9.
+# The guest makes every key under it and names it in every configuration.
 case "$PROFILE" in cnsa) SIGSUITE_DEFAULT=ecdsa-p384-sha384;; *) SIGSUITE_DEFAULT=ed25519;; esac
 SIGSUITE="${VG_SIGSUITE:-$SIGSUITE_DEFAULT}"
 case "$SIGSUITE" in ed25519|ecdsa-p384-sha384|ml-dsa-87) ;; *) echo "VG_SIGSUITE must be ed25519, ecdsa-p384-sha384 or ml-dsa-87; got $SIGSUITE"; exit 2;; esac
@@ -53,22 +60,25 @@ BUCKET="$PROJECT-vg-e2e-$(echo "$STAMP" | tr 'A-Z' 'a-z')"
 BUILD="$(mktemp -d)"
 CHAIN="$ROOT/test/corpus/sev-snp/chains/Milan.pem"
 
+# shellcheck source-path=SCRIPTDIR source=../../drop.sh
+. "$HERE/../../drop.sh"
 cleanup() {
+  cleaning "$HERE"
   echo "cleanup: deleting $NAME and gs://$BUCKET"
-  gcloud compute instances delete "$NAME" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>&1 || true
-  gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT" >/dev/null 2>&1 || true
+  gcloud compute instances delete "$NAME" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>"$BUILD/err" \
+    || grep -q 'was not found' "$BUILD/err" || { cat "$BUILD/err"; echo "WARNING: $NAME may still run; delete it by hand"; LEFT=1; }
+  drop "gs://$BUCKET" gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT"
   git -C "$ROOT" worktree prune >/dev/null 2>&1 || true
   rm -rf "$BUILD"
+  [ -z "${LEFT:-}" ] || exit 4
 }
 trap cleanup EXIT
 
 echo "build (linux/amd64)"
-# Build from a clean checkout of HEAD when the tracked tree is clean, so the
-# binaries' VCS stamp is the commit's even while other kits write their
-# records into the tree (untracked files mark a build modified; on
-# 2026-10-21 the binaries of a release record came out "-dirty" for that
-# reason); a tree with modified tracked files builds from the working tree,
-# stamped so.
+# The binaries are built from a clean checkout of HEAD when no tracked file is
+# changed. The records that other kits write into the tree are untracked files,
+# and Go would stamp the binaries as modified because of them. A tree with a
+# changed tracked file is built as it stands, and stamped so.
 SRC="$ROOT"
 if [ -z "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ]; then
   SRC="$BUILD/src"; git -C "$ROOT" worktree add -q --detach "$SRC" HEAD
@@ -134,7 +144,7 @@ grep -q "sagvd signature_suite=$SIGSUITE " "$STEPS" && grep -q "sagvd authority_
   && grep -E "^destination signature_suites=.*\b$SIGSUITE\b" "$STEPS" >/dev/null && grep -q "audit suite=$SIGSUITE" "$STEPS" || SIG_OK=0
 grep -q "release exit=0" "$STEPS" && grep -q "release suite=$WANT" "$STEPS" && grep -q "release profile=$PROFILE" "$STEPS" \
   && grep -q "confirm exit=0" "$STEPS" && grep -q "verify exit=0" "$STEPS" \
-  && grep -q "unlisted exit=1" "$STEPS" && grep -q "stopped exit=1" "$STEPS" && grep -q "audit verify exit=0" "$STEPS" && [ "$FIPS_OK" = 1 ] && [ "$SIG_OK" = 1 ] \
-  && grep -q "^chip product=" "$STEPS" && grep -q "floor exit=1" "$STEPS" && grep -q "reason=TCB floor: " "$STEPS" && grep -q "denied_on_record=1" "$STEPS" \
+  && grep -qx "unlisted exit=1" "$STEPS" && grep -qx "stopped exit=1" "$STEPS" && grep -q "audit verify exit=0" "$STEPS" && [ "$FIPS_OK" = 1 ] && [ "$SIG_OK" = 1 ] \
+  && grep -q "^chip product=" "$STEPS" && grep -qx "floor exit=1" "$STEPS" && grep -q "reason=TCB floor: " "$STEPS" && grep -q "denied_on_record=1" "$STEPS" \
   && echo "PASS: key release under $PROFILE ($WANT; signatures $SIGSUITE)${VG_FIPS:+ on the certified module v1.0.0 with enforcement on}, restore confirmed, refusals refused (the allow-list, the stop, the TCB floor one above the chip), audit verified ($(basename "$GUEST"))" \
   || { echo "FAIL: see $STEPS${VG_FIPS:+ (VG_FIPS=1: the record must show the certified module with enforcement on)} (signature suite $SIGSUITE must be on the record: SIG_OK=$SIG_OK)"; exit 1; }

@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Command parent runs on the Nitro enclave's parent instance for the
-// sealer's hardware run (ADR 0036, part four, stage one). An enclave has no
-// network; the parent is its only way out, and is not trusted. It
-// forwards bytes — the enclave's TLS to KMS's endpoint, the enclave's
-// HTTP to the instance metadata service — hands the enclave the sealed
-// files, and keeps the report the enclave sends back. It listens with
-// internal/shared/vsock, the package acp-bootstrap serves on.
+// sealer's hardware run (ADR 0036). An enclave has no network; the parent is
+// its only way out, and is not trusted. It forwards the enclave's TLS to
+// KMS's endpoint and the enclave's HTTP to the instance metadata service,
+// hands the enclave the sealed files, and keeps the report the enclave sends
+// back. It listens with internal/shared/vsock, the package acp-bootstrap
+// serves on.
 package main
 
 import (
@@ -118,9 +118,9 @@ func forward(c net.Conn, target string) {
 
 // handFiles writes the sealed files and then waits for the enclave to
 // close: the enclave reads one JSON value and closes. The parent does not
-// close first — on the enclave's kernel a peer's shutdown that arrives
-// before the reader has read can leave the reader's socket disconnected
-// with ENOTCONN instead of the data (the third run, 2026-10-23T13:01Z).
+// close first. On the enclave's kernel a peer's shutdown that arrives before
+// the reader has read can leave the reader's socket disconnected, with
+// ENOTCONN instead of the data.
 func handFiles(c net.Conn, bundle []byte) {
 	defer func() { _ = c.Close() }()
 	_ = c.SetDeadline(time.Now().Add(60 * time.Second))

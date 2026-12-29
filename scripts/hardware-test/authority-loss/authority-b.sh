@@ -10,13 +10,15 @@
 #     identity — the kids, the signing keys, the certificate — and the same
 #     worker identity), and seals every key file to THIS chip
 #     (sagvd seal-keys, acp-compute seal-keys);
-#   - takes the last replica of A's state — the audit log and the genomes —
-#     verifies the audit chain as replicated, and continues it;
+#   - takes the last copy of A's state — the audit log, the genomes and the
+#     job store —, verifies the audit chain as copied, and continues it;
 #   - re-provisions the escrow key through the recovery ceremony
 #     (acpctl escrow recover | sagvd escrow-provision -stdin, ADR 0016),
 #     sealed to this chip;
-#   - starts both daemons, finds which job A lost, submits it again, and
-#     records when the first verdict after the loss was signed — the RTO.
+#   - starts both daemons. sagvd takes up the job A lost from the job store
+#     by itself (ADR 0026). A job accepted after the last copy is not in it,
+#     and this script submits that one again. It records when the first
+#     verdict after the loss was signed: the RTO.
 #
 # Everything B needs it reads from the bucket: nothing of A survives but
 # the replica and the safe.

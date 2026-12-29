@@ -2,95 +2,39 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# The authority-quorum kit's dry run: the five machines of run.sh as plain
-# processes of one workstation, each in a directory of its own, with a
-# simulated TEE, a directory where the run's bucket would be, and a tree of
-# files where the model would be. No hardware and no cloud.
+# The authority-quorum kit's dry run: the machines of run.sh as plain
+# processes of one computer, each in a directory of its own, with a simulated
+# chip, a directory in the place of the run's bucket and a tree of files in
+# the place of the model. No hardware and no cloud.
 #
-# It runs the machines' own scripts — primary.sh, custodian.sh, standby.sh
-# and operator.sh, the ones run.sh boots — and holds the record they leave
-# to check.sh, as run.sh does. What it cannot show is what only a chip
-# shows: real reports, keys sealed to hardware, the model, the timings.
+# It runs the machines' own scripts, the ones run.sh boots, and the operator's,
+# and holds the record they leave to check.sh, as run.sh does. It does not
+# show what only a chip shows: real reports, keys sealed to hardware, the
+# model, the times.
 #
-#   dry-run.sh            the acceptance: the primary and custodian 1 lost at once,
-#                         and the standby goes on by itself after the restore
-#   dry-run.sh alone      the primary and custodian 1 lost, custodian 2 away: custodian 3
-#                         alone gives no key and is a custodian still; killed in the
-#                         middle of a failover it goes on, and with custodian 2 back
-#                         the two give the key
-#   dry-run.sh behind     a standby two generations behind, and a custodian
-#                         whose copy of the outbox has lost its oldest record
-#   dry-run.sh quarantine the policy distrusts what was sealed shortly before the
-#                         trigger: the two custodians refuse the newest generation,
-#                         the standby steps back, and the one before comes back
-#   dry-run.sh restart    the sentinel is killed, its tripwire touched while it is
-#                         down, and started again: it reports, and the custodians
-#                         fail over on its report
-#   dry-run.sh rearmed    the sentinel is stopped and its tripwire armed again with
-#                         no policy; while it speaks on, on that arming, the two
-#                         custodians are killed and started again, and go on from
-#                         the sentinel's last word that they kept: they refuse what
-#                         it seals from then on, the standby steps back, and the
-#                         generation before comes back
-#   dry-run.sh follows    all three custodians alive; one has lost the key its share
-#                         of the newest generation was dealt to, and another has that
-#                         share spoiled in its copy: the second mends its copy from
-#                         the standby and gives the key with the third, the standby
-#                         goes on; the first follows them, and holds its share of the
-#                         state the standby then seals anew
-#   dry-run.sh word       custodians 2 and 3 are away while generation 2 is sealed and
-#                         come back with copies that end at generation 1; the path to
-#                         the standby does not carry the sentinel's later word for a
-#                         time: neither refuses, and once it is carried generation 2
-#                         comes back
+# Usage: dry-run.sh [<mode>] [one-cloud|three-clouds]
 #
-#   dry-run.sh replace    part two of the kit, its first act: the acceptance under a
-#                         policy that names a reserve of one machine. Once the two
-#                         custodians that stay hold the one lost with the primary
-#                         lost, the replacement they open by themselves brings the
-#                         machine of the reserve into its place; the standby's
-#                         sentinel deals to the set it leaves, and all three hold
-#                         what it deals
-#   dry-run.sh replace-stranger
-#                         what part two refuses: a machine no policy names is
-#                         not heard. Machine X, with keys and a chip of its own,
-#                         stands where the policy says the machine of the reserve
-#                         answers — the run's path there leads to it — while the
-#                         two custodians that stay open the replacement: each
-#                         refuses what it answers, saying why, and gives it
-#                         nothing; then the path leads to the machine of the
-#                         reserve, and the replacement brings it in
-#   dry-run.sh replace-alone
-#                         what part two refuses: one custodian alone brings no
-#                         machine in and gives no key. Under that policy the
-#                         primary and custodians 1 and 3 are lost at once;
-#                         custodian 2 releases its share, which is no key, and the
-#                         standby restores nothing; it holds 1 and 3 lost, finds
-#                         neither decided lost — no other custodian holds them so —
-#                         and opens no replacement; the machine of the reserve has
-#                         nothing of a re-dealing
+# The modes are those of run.sh, and its header says what each does. Times are
+# shorter here: a decision is open thirty seconds in alone and twenty in
+# replace-alone, the quarantine is the last twenty seconds, a sentinel that
+# said `stopped` has twenty seconds of grace in rearmed, and a custodian is
+# held lost after twelve.
 #
-#   dry-run.sh <mode> three-clouds
-#                         the layout of run.sh's three clouds, as far as a
-#                         workstation has it: custodians 2 and 3 each on a store
-#                         of its own, and the run's postman (postman.sh, the
-#                         script run.sh boots) carrying between those and the
-#                         directory that stands for the bucket. The chips are
-#                         simulated ones all the same
-#   dry-run.sh preflight three-clouds
-#                         run.sh's preflight of that layout: the three
-#                         custodians and the postman alone, each custodian as
-#                         far as its own keys
+#   three-clouds  custodians 2 and 3 each have a store of their own, and the
+#                 run's postman (postman.sh) carries between those and the
+#                 directory in the place of the bucket. The chips are
+#                 simulated all the same
 #
 #   VG_KEEP=1   leave the run's directory for a look, also when it passes
 #   VG_BACK_AFTER=<seconds>
 #               with follows: the custodian whose key is gone is started
 #               again that long after the primary is lost. With more than
-#               the policy's time to hold a custodian lost — twelve seconds
-#               here — the two others hold it lost and then hear it again,
-#               as they may of a server that is slow to start; training on
+#               twelve the two others hold it lost and then hear it again,
+#               as they may of a server that is slow to start. Training on
 #               the standby waits for its word all the same, and the run
 #               shows the same order
+#
+# It ends with 0 when it prints PASS.
 set -euo pipefail
 MODE="${1:-quorum}"
 case "$MODE" in quorum|alone|behind|quarantine|restart|rearmed|word|follows|replace|replace-alone|replace-stranger|preflight) ;; *) echo "mode must be quorum, alone, behind, quarantine, restart, rearmed, word, follows, replace, replace-alone, replace-stranger or preflight; got $MODE"; exit 2 ;; esac
@@ -161,8 +105,10 @@ ended() {
   return 1
 }
 GUARD=""
+# shellcheck source=../drop.sh
+. "$HERE/../drop.sh"
 cleanup() {
-  set +e
+  cleaning "$HERE"
   [ -z "$GUARD" ] || kill -KILL -- "-$GUARD" 2>/dev/null
   pkill -P $$ 2>/dev/null
   ended || RESULT=FAIL
@@ -435,7 +381,7 @@ wait_obj out/primary/DONE 30 "the primary's record"
 if [ "$MODE" = rearmed ]; then
   # The sentinel speaks on, on the arming no policy names, and what it
   # sealed there is sent. The custodians that are left are killed at that
-  # moment and started again (ADR 0042, step 9g): within the policy's
+  # moment and started again (ADR 0042, decision 5): within the policy's
   # grace, which runs from the sentinel's word that it was stopped.
   log "   the sentinel speaks on the arming no policy names: custodians $LEFT are killed, and started again"
   say handoff/start-again now

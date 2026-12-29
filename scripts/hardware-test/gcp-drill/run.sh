@@ -2,28 +2,33 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# The Continuity Drill's measurement leg on real hardware, CPU to GPU:
+# A model sealed on AMD SEV-SNP comes back on a machine with an NVIDIA GPU,
+# and how faithfully it came back is measured.
 #
+# The run:
 #   1. builds acpctl for linux/amd64 and packs workers/genome;
-#   2. boots an AMD SEV-SNP Confidential VM (n2d, 8 vCPU) that fine-tunes
-#      Qwen2.5-0.5B-Instruct deterministically inside the guest, seals the
-#      genome, restores and gates it there, and hands the bundle and key
-#      on through a private bucket (cvm-train.sh);
-#   3. boots, first, a VM with an NVIDIA L4 (or a T4 where no L4 is free),
-#      which prepares its runtime, waits for the hand-off, restores the
-#      genome and measures it: the gate on the GPU and on its Intel CPU,
-#      fidelity token by token, the recipe replayed on the GPU
-#      (gpu-restore.sh);
-#   4. brings the reports back to evidence/<stamp>/ and deletes the VMs and
-#      the bucket — always, also on failure.
+#   2. boots the GPU machine, an NVIDIA L4 or, where none is free, a T4
+#      (gpu-restore.sh). It prepares its runtime and waits;
+#   3. boots an SEV-SNP machine (cvm-train.sh). It fine-tunes
+#      Qwen2.5-0.5B-Instruct, seals the genome, restores and gates it there,
+#      and hands the bundle and its key on through a private bucket;
+#   4. on the GPU machine the genome is gated on the GPU and on the Intel
+#      CPU, its answers are compared token by token, and its recipe is
+#      replayed on the GPU;
+#   5. brings the reports back to evidence/<stamp>/;
+#   6. deletes the VMs and the bucket, also after a failure;
+#   7. judges the record (check.sh). It ends with 0 when it prints PASS, and
+#      with 4 when a machine may still run.
 #
-# The bundle's key crosses the bucket here: this leg measures fidelity,
-# not key release (the attested release is keyrelease-e2e). The GPU VM is
-# not a confidential VM; attested GPU destinations need H100 confidential
-# computing. Cost: one n2d-standard-8 and one g2-standard-4 (or
-# n1-standard-4 + T4) for about half an hour together.
+# The bundle's key crosses the bucket: the kit measures fidelity. The
+# release of a key after attestation is gcp-sev-snp/keyrelease-e2e. The GPU
+# machine is not a confidential VM.
 #
-# Usage: run.sh <project> [cpu-zone]
+# Needs gcloud, signed in to a project with a quota of one GPU, Go and
+# python3: one n2d-standard-8 and one g2-standard-4 (or n1-standard-4 with a
+# T4) for about 15 minutes.
+#
+# Usage: run.sh <project> [cpu-zone]     (us-central1-c unless given)
 set -euo pipefail
 
 PROJECT="${1:?usage: run.sh <project> [cpu-zone]}"
@@ -52,14 +57,21 @@ BUCKET="$PROJECT-vg-drill-$LOW"
 BUILD="$(mktemp -d)"
 EVIDENCE="$HERE/evidence/$STAMP"
 
+# gone <instance> <zone>: deletes it, and says so when it may still be there.
+gone() {
+  gcloud compute instances delete "$1" --project "$PROJECT" --zone "$2" --quiet >/dev/null 2>"$BUILD/err" \
+    || grep -q 'was not found' "$BUILD/err" || { cat "$BUILD/err"; echo "WARNING: $1 may still run in $2; delete it by hand"; LEFT=1; }
+}
 cleanup() {
   echo "cleanup: deleting $SRC, $GPU and gs://$BUCKET"
-  gcloud compute instances delete "$SRC" --project "$PROJECT" --zone "$CPU_ZONE" --quiet >/dev/null 2>&1 || true
-  [ -z "$GPU_ZONE" ] || gcloud compute instances delete "$GPU" --project "$PROJECT" --zone "$GPU_ZONE" --quiet >/dev/null 2>&1 || true
-  gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT" >/dev/null 2>&1 || true
+  gone "$SRC" "$CPU_ZONE"
+  [ -z "$GPU_ZONE" ] || gone "$GPU" "$GPU_ZONE"
+  drop "gs://$BUCKET" gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT"
   rm -rf "$BUILD"
 }
-trap cleanup EXIT
+# shellcheck source-path=SCRIPTDIR source=../end.sh
+. "$HERE/../end.sh"
+trap end EXIT
 
 # wait_for <object prefix> <minutes>: DONE, FAILED or timeout.
 wait_for() {
@@ -74,7 +86,7 @@ wait_for() {
 }
 
 collect() { # collect <leg>
-  mkdir -p "$EVIDENCE/$1"
+  mkdir -p "$EVIDENCE/$1"; RECORD="$EVIDENCE"
   gcloud storage cp "gs://$BUCKET/out/$1/*" "$EVIDENCE/$1/" --project "$PROJECT" >/dev/null 2>&1 || true
   ls "$EVIDENCE/$1"
 }
@@ -94,22 +106,23 @@ for c in "${GPU_CANDIDATES[@]}"; do
   if [ "$1" = l4 ]; then
     shape=(--machine-type g2-standard-4)
   else
-    shape=(--machine-type n1-standard-4 --accelerator type=nvidia-tesla-t4,count=1)
+    shape=(--machine-type n1-standard-4 --accelerator "type=nvidia-tesla-t4,count=1")
   fi
   echo "boot $GPU ($1, $2)"
+  GPU_ZONE="$2"   # before the call: one that is cut off can leave a machine
   if gcloud compute instances create "$GPU" --project "$PROJECT" --zone "$2" "${shape[@]}" \
       --maintenance-policy TERMINATE \
       --image-family common-cu129-ubuntu-2404-nvidia-580 --image-project deeplearning-platform-release \
       --boot-disk-size 100GB --scopes storage-rw \
       --metadata "vg-bucket=$BUCKET,install-nvidia-driver=True" \
       --metadata-from-file "vg-common=$HERE/common.sh,startup-script=$HERE/gpu-restore.sh" >/dev/null 2>"$BUILD/gpu-create.err"; then
-    GPU_ZONE="$2"; GPU_KIND="$1"; break
+    GPU_KIND="$1"; break
   fi
   grep -oE "ZONE_RESOURCE_POOL_EXHAUSTED[A-Z_]*|QUOTA_EXCEEDED|currently unavailable|[A-Z_]*quota[a-z ]*" "$BUILD/gpu-create.err" | head -1 || true
   # A create that failed after it started can leave a stopped instance behind.
-  gcloud compute instances delete "$GPU" --project "$PROJECT" --zone "$2" --quiet >/dev/null 2>&1 || true
+  gone "$GPU" "$2"
 done
-[ -n "$GPU_ZONE" ] || { echo "no GPU capacity in any candidate zone"; cat "$BUILD/gpu-create.err"; exit 1; }
+[ -n "$GPU_KIND" ] || { echo "no GPU capacity in any candidate zone"; cat "$BUILD/gpu-create.err"; exit 1; }
 echo "gpu: $GPU_KIND in $GPU_ZONE"
 
 echo "boot $SRC (SEV-SNP, n2d-standard-8, $CPU_ZONE)"
@@ -132,4 +145,3 @@ GPU_RESULT=$(wait_for out/gpu 45)
 echo "gpu: $GPU_RESULT"
 collect gpu
 [ "$GPU_RESULT" = DONE ] || { echo "the GPU leg did not finish"; exit 1; }
-echo "evidence: $EVIDENCE"

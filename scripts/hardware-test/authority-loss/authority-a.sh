@@ -9,18 +9,19 @@
 #
 #   - provisions its key material (acp-keygen -private) and puts a copy in
 #     the operator's safe — here an object in the run's private bucket,
-#     standing in for a secrets manager or an HSM-backed store — BEFORE the
-#     daemons seal every key file to this chip (sagvd seal-keys,
-#     acp-compute seal-keys, ADR 0023);
+#     standing in for a secrets manager or an HSM-backed store — before
+#     every key file is sealed to this chip (sagvd seal-keys, acp-compute
+#     seal-keys, ADR 0023);
 #   - makes its escrow key inside sagvd, sealed to this chip, and wraps it
 #     to the operator's recovery key (sagvd escrow-provision, ADR 0016); the
 #     envelope and the recovery key go to the safe (in production the
 #     recovery key lives off every release host);
 #   - fine-tunes a tiny model, seals it as gen-0, and runs gate jobs over
-#     the Return Path in a loop, replicating its state — the audit log and
-#     the genomes — to the bucket after every job, and marking every job's
-#     submission and completion, so the runner can take the machine away in
-#     the middle of one and so machine B can continue from the replica.
+#     the Return Path in a loop. Its state — the audit log, the genomes and
+#     the job store — goes to the bucket when a job is accepted and again
+#     when it is done, and each job's submission and completion are marked
+#     there. So the runner can take the machine away in the middle of a job,
+#     and machine B can continue from the copy.
 #
 # The runner deletes this VM without warning. Everything A had written to
 # out/ by then is what the record holds.

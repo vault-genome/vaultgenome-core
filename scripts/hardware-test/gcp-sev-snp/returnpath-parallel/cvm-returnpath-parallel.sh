@@ -2,39 +2,28 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Startup script for a GCP AMD SEV-SNP Confidential VM (Ubuntu 24.04):
-# sessions in parallel, measured (runtime.max_sessions, P1-1).
+# The guest's half of the returnpath-parallel kit (run.sh): the startup script
+# of an AMD SEV-SNP Confidential VM on Ubuntu 24.04. It times sessions in
+# parallel (runtime.max_sessions).
 #
-# The same guest as returnpath-e2e up to the sealed genome; then two
-# rounds with N workers (vg-workers) and 2N queued jobs each: the
-# authority at max_sessions=1 (one session at a time, the old behaviour)
-# and at max_sessions=N. Each round records the wall time from the first
-# submission to the last verdict, every session's handshake_ms, the
-# peak of sagvd_sessions_active, the refusals (busy) and the queue
-# depth; every job must gate EXACT; the audit log of both rounds is one
-# chain, verified at the end. Workers are the real door (CPU torch), so
-# N workers contend for the guest's cores: the numbers are the cost of
-# parallel restores on one host, not an idealised throughput.
+# Up to the sealed genome it does what ../returnpath-e2e/cvm-returnpath.sh
+# does. Two rounds follow, each with N workers (vg-workers) and 2N queued
+# jobs: the authority at max_sessions=1, then at max_sessions=N. A round
+# records the time from the first submission to the last verdict, every
+# session's handshake_ms, the peak of sagvd_sessions_active, the refusals
+# (busy) and the queue depth. Every job must gate EXACT. One audit log holds
+# both rounds and is verified at the end. The workers restore on the guest's
+# CPU and share its cores with the authority, so the times are the cost of
+# parallel restores on one host.
 #
-# Otherwise as returnpath-e2e/cvm-returnpath.sh:
-#
-# The Return Path on real hardware (ADR 0013, 0014): sagvd and acp-compute
-# both attest with the chip (tee.provider "gcp-sev-snp", reports through
-# the kernel's configfs-tsm) and each pins the other's launch measurement;
-# the real vg_genome worker fine-tunes a genome on this guest, acpctl seals
-# it, a gate job goes over the Return Path, acp-compute restores the model
-# in memory through the door and answers, sagvd judges the answer and puts
-# every decision on its signed audit log. A worker whose Evidence is not the
-# pinned identity must be refused, and the refusal recorded; a copy of the
-# sealed key files must be no key at all off this chip.
-#
-# Inputs (instance metadata): vg-bucket — GCS bucket holding e2e/{sagvd,
-# acp-compute,acpctl,keygen,genome-worker.tgz}; the AMD Milan chain is fetched
-# here from AMD KDS by acpctl, which verifies it against the pinned roots.
-# Output: a base64 tarball of the results on the serial console between
-# ===E2E-BEGIN=== and ===E2E-END=== (three copies), decoded by
-# decode-results.sh. The tarball holds reports, job views, identities and
-# logs only; keys, seeds, tokens and configs stay on the VM and die with it.
+# Inputs (instance metadata): vg-workers, and vg-bucket, the bucket that holds
+# e2e/{sagvd,acp-compute,acpctl,keygen,genome-worker.tgz}. acpctl fetches the
+# AMD Milan chain from AMD's key service here and verifies it against the
+# pinned roots. Output: a base64 tarball of the results on the serial console
+# between ===E2E-BEGIN=== and ===E2E-END===, three copies, which
+# ../returnpath-e2e/decode-results.sh reads. It holds reports, job views,
+# identities and logs. Keys, seeds, tokens and configurations stay on the VM
+# and go with it.
 set -u
 exec > >(tee -a /root/e2e.log) 2>&1
 md() { curl -s -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/$1"; }
@@ -170,17 +159,9 @@ write_configs "$VMEAS" "$WMEAS" 1 "$WORKERS"
 write_configs "$VMEAS" "$WMEAS" "$WORKERS" "$WORKERS"
 ln -sf sagvd-1.json sagvd.json
 
-step "the key files sealed to this host (ADR 0023; the sealer is tee.sealer=$SEALER, ADR 0025 step 1b)"
+step "the key files sealed to this host (ADR 0023; the sealer is tee.sealer=$SEALER, ADR 0025)"
 # seal-keys seals the API token file too: the operator's copy is taken first.
 cp "$S/sagvd/api_token" "$WORK/api_token.operator" && chmod 600 "$WORK/api_token.operator"
-# The second rogue below plays a thief who held the worker's plaintext key
-# files at provisioning time: its copies are taken now, before seal-keys
-# turns the originals into files only this host opens.
-mkdir -p rogue && chmod 700 rogue
-cp "$S/acp-compute/worker_signing_seed" rogue/worker_signing_seed
-cp "$S/acp-compute/tls/client.key" rogue/client.key
-cp "$S/shared/sealing.key" rogue/sealing.key
-chmod 600 rogue/*
 ./sagvd seal-keys -config sagvd.json > "$OUT/seal-keys-sagvd.json" 2> "$OUT/seal-keys-sagvd.err"; echo "sagvd seal-keys exit=$? sealer=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("sealer"))' "$OUT/seal-keys-sagvd.json" 2>/dev/null) sealed=$(python3 -c 'import json,sys;print(",".join(e["name"] for e in json.load(open(sys.argv[1]))["sealed"]))' "$OUT/seal-keys-sagvd.json" 2>/dev/null)" >> "$OUT/steps.txt"
 ./acp-compute seal-keys -config worker.json > "$OUT/seal-keys-worker.json" 2> "$OUT/seal-keys-worker.err"; echo "acp-compute seal-keys exit=$? sealer=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("sealer"))' "$OUT/seal-keys-worker.json" 2>/dev/null) sealed=$(python3 -c 'import json,sys;print(",".join(e["name"] for e in json.load(open(sys.argv[1]))["sealed"]))' "$OUT/seal-keys-worker.json" 2>/dev/null)" >> "$OUT/steps.txt"
 # The sealed files' shape, without their bytes: the sealer each names.

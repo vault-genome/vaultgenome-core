@@ -220,11 +220,10 @@ func TestTheStrangerOffersUnderItsOwnKeyAndAsksForParcels(t *testing.T) {
 }
 
 // Machine X offers a key for each envelope, as the machine that comes in
-// does (finding A1-5): asked twice for the key of custodian two's opening
-// and once for that of a generation, it offers one key for the opening,
-// the same both times, and another for the generation, each offer naming
-// the key ID it was asked for; its record names the key ID of each
-// question.
+// does: asked twice for the key of custodian two's opening and once for that
+// of a generation, it offers one key for the opening, the same both times,
+// and another for the generation, each offer naming the key ID it was asked
+// for; its record names the key ID of each question.
 func TestTheStrangerOffersAKeyForEachEnvelope(t *testing.T) {
 	x := newStrangerRig(t)
 	const generation = "genome-0123456789ab-g4-ba9876543210"

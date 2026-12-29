@@ -2,8 +2,9 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# 05-inference-test.sh — empirical inference comparison: original vs
-# restored daemon. Same logic as GCP version.
+# 05-inference-test.sh: ask the model the same question before and after its
+# files are replaced by those that 03 opened from the bundle, with the same
+# seed and temperature 0. It ends with 1 if the two answers differ.
 
 set -euo pipefail
 
@@ -53,7 +54,7 @@ echo "$REST"
 echo
 echo "=== diff ==="
 if diff -u "$EVIDENCE_DIR/inference-original.txt" "$EVIDENCE_DIR/inference-restored.txt"; then
-  echo "✓ BYTE-IDENTICAL — inference continuity proven empirically"
+  echo "✓ BYTE-IDENTICAL: the restored model gives the answer that the original gave"
 else
   echo "✗ DIVERGED — investigate"
   exit 1

@@ -2,37 +2,36 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Training continuity on real hardware (ADR 0040), across two AMD SEV-SNP
-# Confidential VMs of the same machine type: a model's training survives
-# the loss of the machine it ran on, and goes on where the recipe would be.
+# A model's training goes on after its machine is lost (ADR 0040), on two AMD
+# SEV-SNP machines of one type.
 #
-#   1. builds sagvd, acp-bootstrap, acpctl and keygen for linux/amd64, and
+# The run:
+#   1. builds sagvd, acp-bootstrap, acpctl and acp-keygen for linux/amd64 and
 #      packs workers/genome;
-#   2. boots the STANDBY (standby.sh): the release authority and the
-#      destination, on loopback TLS. Under an operator-signed policy whose
-#      only trigger is a lost heartbeat and whose gate must be EXACT, it
-#      waits, watching a replica of the primary's outbox;
-#   3. boots the PRIMARY (primary.sh): it takes the recipe's first 80 steps
-#      (generation 0), goes on from its own genome to step 160 (generation
-#      1) and holds it to the whole recipe by replay; the sentinel seals
-#      each generation. It goes on toward step 240 — and is switched off
-#      while it trains, without a word, and deleted here, on the record;
-#   4. the authority, on the heartbeat's silence, fails generation 1 over to
-#      the standby, which restores it and recomputes its fixtures EXACT;
-#   5. training goes on on the standby from the restored genome's state, to
-#      step 240; the result is held to the whole recipe on that chip — by
-#      replay from the first step, and file by file against the recipe run
+#   2. boots the standby (standby.sh), the release authority and the
+#      destination. The operator's policy has one trigger, a lost heartbeat,
+#      and requires the gate to be EXACT;
+#   3. boots the primary (primary.sh). It trains to step 80 (generation 0)
+#      and to step 160 (generation 1), and the sentinel seals both. On its
+#      way to step 240 it switches itself off. It is deleted here, on the
+#      record;
+#   4. the authority sees the silence and moves generation 1 to the standby,
+#      which restores it EXACT;
+#   5. training goes on there to step 240. The result is held to the whole
+#      recipe on that chip, by replay and file by file against the recipe run
 #      there in one go;
-#   6. brings the reports back to evidence/<stamp>/, checks them, and
-#      deletes both VMs and the bucket — always, also on failure.
+#   6. brings the reports back to evidence/<stamp>/ and checks them. The run
+#      ends with 0 when it prints RESULT: PASS;
+#   7. deletes both VMs and the bucket, also after a failure. The run ends
+#      with 4 when a machine may still run.
 #
-# Both machines attest with their own chip; the genome key crosses only as
-# an escrow envelope opened by the authority and re-wrapped to the
-# standby's attested per-handshake key (ADR 0009, 0011, 0012). The state
-# training goes on from is inside the sealed genome (ADR 0040).
-# Cost: two n2d-standard-8 SEV-SNP VMs for about forty minutes.
+# The genome's key crosses only wrapped, to the escrow key and then to the
+# standby's attested key (ADR 0009, 0011, 0012).
 #
-# Usage: run.sh <project> [zone]
+# Needs gcloud, signed in to a project with the Compute and Storage APIs on,
+# Go, git and python3: two n2d-standard-8 for about half an hour.
+#
+# Usage: run.sh <project> [zone]     (us-central1-c unless given)
 set -euo pipefail
 
 PROJECT="${1:?usage: run.sh <project> [zone]}"
@@ -53,18 +52,22 @@ CHAIN="$ROOT/test/corpus/sev-snp/chains/Milan.pem"
 log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$RUNLOG"; }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
+# shellcheck source-path=SCRIPTDIR source=../drop.sh
+. "$HERE/../drop.sh"
 cleanup() {
-  set +e
+  cleaning "$HERE"
   log "cleanup: deleting $PRIMARY, $STANDBY and gs://$BUCKET"
   gcloud compute instances delete "$PRIMARY" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>&1
   gcloud compute instances delete "$STANDBY" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>&1
-  gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT" >/dev/null 2>&1
-  left="$(gcloud compute instances list --project "$PROJECT" --filter="name~^vg-tc-.*-$LOW\$" --format='value(name)' 2>/dev/null | tr '\n' ' ')"
+  drop "gs://$BUCKET" gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT"
+  left="$(gcloud compute instances list --project "$PROJECT" --filter="name~^vg-tc-.*-$LOW\$" --format='value(name)' 2>/dev/null | tr '\n' ' ')" || left="not known"
   echo "instances of this run left after cleanup: ${left:-none} at $(now)" | tee "$EVIDENCE/vms-deleted.txt" >> "$RUNLOG"
+  [ -z "$left" ] || echo "WARNING: machines of this run left after cleanup: $left; delete them by hand"
   rm -rf "$BUILD"
   # The record is closed last: nothing is written to it after its digests.
   ( cd "$EVIDENCE" && find . -type f ! -name sha256sums.txt -exec shasum -a 256 {} + | sort -k2 > sha256sums.txt )
   echo "record closed: ${EVIDENCE#"$ROOT"/} ($(wc -l < "$EVIDENCE/sha256sums.txt" | tr -d ' ') files, sha256sums.txt)"
+  [ -z "$left" ] || exit 4
 }
 trap cleanup EXIT
 

@@ -2,8 +2,9 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# 06-pack-evidence.sh — collect every captured artefact into a single
-# tar archive ready for review or upload to a data room.
+# 06-pack-evidence.sh: write down which VM this is and pack the record into
+# ~/<VM name>-evidence.tar.gz: the files of ~/vg/evidence, and those of 02b
+# under attestation-validation/.
 
 set -euo pipefail
 
@@ -24,8 +25,6 @@ echo "=== capture VM identity ==="
   echo "captured_at: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 } | tee evidence/vm-identity.txt
 
-# The chain validation (02b, or 02c later) writes under ~/vg/attestation-validation;
-# it travels with the rest of the evidence.
 if [ -d "$HOME/vg/attestation-validation" ]; then
   rm -rf evidence/attestation-validation
   cp -r "$HOME/vg/attestation-validation" evidence/

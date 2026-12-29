@@ -2,16 +2,13 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# 05-inference-test.sh — empirical inference comparison on the restored
-# model. Confirms the restored bundle isn't just byte-identical (which
-# verify already proved) but actually produces identical model output
-# under deterministic sampling. The strongest possible proof of
-# functional continuity over the seal/restore boundary.
+# 05-inference-test.sh: ask the model the same question before and after its
+# files are replaced by those that 03 opened from the bundle, with the same
+# seed and temperature 0. It ends with 1 if the two answers differ.
 #
-# Trick: copy the restored model files into Ollama's default location
-# (/usr/share/ollama/.ollama/models/) and let the systemd-managed Ollama
-# daemon use them. This avoids a known Ollama quirk where custom
-# OLLAMA_MODELS paths sometimes fail to register the model on startup.
+# The restored files go into Ollama's own folder,
+# /usr/share/ollama/.ollama/models/: a daemon with another OLLAMA_MODELS does
+# not always find the model when it starts.
 
 set -euo pipefail
 
@@ -59,7 +56,7 @@ echo "$REST"
 echo
 echo "=== diff ==="
 if diff -u evidence/inference-original.txt evidence/inference-restored.txt; then
-  echo "✓ BYTE-IDENTICAL — inference continuity proven empirically"
+  echo "✓ BYTE-IDENTICAL: the restored model gives the answer that the original gave"
 else
   echo "✗ DIVERGED — investigate"
   exit 1

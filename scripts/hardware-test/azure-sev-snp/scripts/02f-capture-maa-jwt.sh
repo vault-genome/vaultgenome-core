@@ -2,40 +2,34 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# 02f-capture-maa-jwt.sh — capture a Microsoft Azure Attestation (MAA)
-# JWT proving Azure-Compliant-CVM SEV-SNP execution. This is the
-# **Azure-specific second chain** — independent of the AMD chain
-# captured by 02b-cryptographic-attestation.sh.
+# 02f-capture-maa-jwt.sh: have Microsoft Azure Attestation (MAA) verify the
+# report of 02b, and verify the token it gives.
 #
-# The MAA JWT is signed by Microsoft's Azure Attestation PKI and contains
-# claims sourced from the SEV-SNP attestation report. A valid JWT proves:
-#   - x-ms-attestation-type = "sevsnpvm"
-#   - x-ms-compliance-status = "azure-compliant-cvm"
-#   - x-ms-isolation-tee.x-ms-attestation-type = "sevsnpvm"
-#   - x-ms-isolation-tee.x-ms-sevsnpvm-launchmeasurement = <measurement>
-#   - x-ms-isolation-tee.x-ms-sevsnpvm-reportdata = <REPORT_DATA hex>
+# The service verifies the report on Microsoft's side and signs a JSON Web
+# Token with the claims it read. The script checks that the token is for an
+# SEV-SNP VM, that its REPORT_DATA and launch measurement are the report's,
+# that the VM is not debuggable, and that a key of the service signed the
+# token. It ends with 1 when any of that is not so.
 #
-# Combined with the AMD chain (02b), this produces dual-PKI verification:
-# either chain failing produces a hard reject. Unique to Azure — neither
-# AWS Nitro nor GCP SEV-SNP provides this 2nd verifier.
+# Needs 02b-cryptographic-attestation.sh to have run, and a managed identity on
+# the VM, or AZURE_ACCESS_TOKEN. Writes the files 12 to 20 beside those of 02b,
+# and ~/<VM_ID>-azure-sev-snp-evidence.tar.gz.
 #
-# Usage: ./02f-capture-maa-jwt.sh
-#
-# Optional environment variables:
-#   VM_ID                 identifier baked into manifest (default: hostname)
-#   MAA_ENDPOINT          MAA endpoint to use (default: shared regional endpoint
-#                         derived from Azure location)
+# These variables are read:
+#   VM_ID                 the name of the results' folder (default: hostname)
+#   MAA_ENDPOINT          the endpoint (default: the shared one of the VM's
+#                         region)
+#   AZURE_ACCESS_TOKEN    a token for https://attest.azure.net (default: from the
+#                         managed identity)
 
 set -euo pipefail
 
 VM_ID="${VM_ID:-$(hostname)}"
 
-# Get Azure VM region/zone from IMDS
 IMDS_JSON=$(curl -fs -H "Metadata: true" \
   "http://169.254.169.254/metadata/instance/compute?api-version=2021-12-13" 2>/dev/null || echo "{}")
 LOCATION=$(echo "${IMDS_JSON}" | jq -r '.location // "eastus2"')
 
-# Default to shared regional MAA endpoint if not provided
 if [ -z "${MAA_ENDPOINT:-}" ]; then
   case "${LOCATION}" in
     eastus|eastus2|centralus|northcentralus|southcentralus|westus|westus2|westus3)
@@ -61,21 +55,20 @@ OUT_DIR="${HOME}/vg/attestation-validation/${VM_ID}"
 mkdir -p "${OUT_DIR}"
 cd "${OUT_DIR}"
 
-# The AMD chain step must have run: it leaves the report, the runtime data
-# and the certificates here.
+# 02b leaves the report, the runtime data and the certificates here.
 if [ ! -f 04-attestation-report.bin ] || [ ! -f 03-runtime-data.json ] || [ ! -f 06-certificates/vcek.pem ]; then
   echo "ERROR: 02b-cryptographic-attestation.sh must run first."
   echo "       Expected files: 04-attestation-report.bin, 03-runtime-data.json, 06-certificates/vcek.pem"
   exit 1
 fi
 
-echo "=== MAA endpoint: ${MAA_ENDPOINT} (region: ${MAA_REGION}) ==="
+echo "=== MAA endpoint: ${MAA_ENDPOINT} (region: ${MAA_REGION:-as given}) ==="
 
 # ---- Step A: build MAA attestation request ----
-# The SevSnpVm API takes "report" = base64url of a JSON document
-# {SnpReport: base64url(1184-byte report), VcekCertChain: base64url(PEM
-# chain VCEK, ASK, ARK)} and runtimeData = the HCL runtime data as JSON,
-# whose SHA-256 MAA checks against the report's REPORT_DATA.
+# The SevSnpVm API takes two things. "report" is the base64url of a JSON
+# document {SnpReport: base64url(the 1184 bytes), VcekCertChain:
+# base64url(VCEK, ASK and ARK in PEM)}. "runtimeData" is the HCL runtime data
+# as JSON. The service checks its SHA-256 against the report's REPORT_DATA.
 echo
 echo "=== Step A: build MAA attestation request ==="
 b64url() { base64 -w0 | tr '+/' '-_' | tr -d '='; }
@@ -95,14 +88,14 @@ echo "Request built. Report: $(stat -c %s 04-attestation-report.bin) bytes; chai
 # ---- Step B: get an Azure access token (for MAA API auth) ----
 echo
 echo "=== Step B: get Azure access token for MAA API ==="
-# The token comes from the VM's managed identity (assigned by the kit's
-# Terraform) through the instance metadata service; no CLI and no login
-# on the VM. AZURE_ACCESS_TOKEN overrides it.
+# The token comes from the VM's managed identity, which the kit's Terraform
+# assigns, through the instance metadata service. No CLI and no login on the
+# VM. AZURE_ACCESS_TOKEN overrides it.
 ACCESS_TOKEN="${AZURE_ACCESS_TOKEN:-}"
 if [ -z "${ACCESS_TOKEN}" ]; then
   ACCESS_TOKEN=$(curl -fs -H "Metadata: true" \
     "http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https://attest.azure.net" \
-    2>/dev/null | jq -r '.access_token // empty')
+    2>/dev/null | jq -r '.access_token // empty' || true)
 fi
 if [ -z "${ACCESS_TOKEN}" ]; then
   echo "ERROR: no access token for the attestation service from the instance metadata service."
@@ -131,7 +124,6 @@ if [ "${HTTP_CODE}" != "200" ]; then
   exit 1
 fi
 
-# Extract the JWT from response
 JWT=$(jq -r '.token' < "${RESP_FILE}")
 echo "${JWT}" > 15-maa-jwt.txt
 ls -l 15-maa-jwt.txt
@@ -139,10 +131,8 @@ ls -l 15-maa-jwt.txt
 # ---- Step D: decode JWT for inspection ----
 echo
 echo "=== Step D: decode JWT ==="
-# base64url without padding: base64 -d rejects an unpadded segment, and
-# under pipefail the old pipeline then appended "{}" to a decoded document
-# (seen 2026-10-15: "Extra data" when the payload was read back). Python
-# pads and decodes; a segment that does not decode stops the run.
+# The segments are base64url without padding, which base64 -d rejects. Python
+# pads and decodes them. A segment that does not decode stops the run.
 b64url_decode() { python3 -c 'import base64, sys; s = sys.stdin.read().strip(); sys.stdout.write(base64.urlsafe_b64decode(s + "=" * (-len(s) % 4)).decode())'; }
 JWT_HEADER=$(printf '%s' "${JWT}" | cut -d. -f1 | b64url_decode | jq .)
 JWT_PAYLOAD=$(printf '%s' "${JWT}" | cut -d. -f2 | b64url_decode | jq .)
@@ -199,16 +189,14 @@ echo "Fetched signing certs: $(jq '.keys | length' < 18-maa-signing-certs.json) 
 # (python3-jwt, python3-cryptography, installed by 01-bootstrap-vm.sh) are
 # used when present; otherwise the versions pinned by hash in
 # requirements-maa.txt are installed, and nothing else.
-# PyJWKClient is used rather than a hand-rolled x5c → PEM conversion: it
-# holds across pyjwt + cryptography version drift.
 if ! python3 -c "import jwt; from jwt import PyJWKClient" 2>/dev/null; then
   SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   python3 -m pip --version >/dev/null 2>&1 || sudo apt-get install -y -qq python3-pip
   python3 -m pip install --user --quiet --require-hashes -r "${SCRIPT_DIR}/requirements-maa.txt"
 fi
 
-python3 - <<'PYEOF' | tee 19-maa-jwt-verify.txt
-import json, sys
+MAA_ENDPOINT="${MAA_ENDPOINT}" python3 - <<'PYEOF' | tee 19-maa-jwt-verify.txt
+import json, os, sys
 import jwt
 from jwt import PyJWKClient
 
@@ -220,6 +208,11 @@ issuer = jwt.decode(token, options={"verify_signature": False}).get("iss")
 kid = header.get("kid")
 print(f"JWT header.kid: {kid}")
 print(f"JWT issuer:     {issuer}")
+# The keys below are the issuer's, so it has to be the endpoint that was asked.
+endpoint = os.environ["MAA_ENDPOINT"].rstrip("/")
+if issuer != endpoint:
+    print(f"✗ The token's issuer is not the endpoint that was asked, {endpoint}")
+    sys.exit(1)
 
 jwks_url = f"{issuer}/certs"
 try:
@@ -258,7 +251,7 @@ Vault Genome MAA JWT Validation — Azure ${VM_ID}
 Date (UTC):     $(date -u +%Y-%m-%dT%H:%M:%SZ)
 VM:             ${HOSTNAME} (Azure ${LOCATION})
 MAA endpoint:   ${MAA_ENDPOINT}
-Region:         ${MAA_REGION}
+Region:         ${MAA_REGION:-as given}
 
 POLICY CHECKS (Microsoft side, independent of AMD chain)
 ✓ MAA endpoint reachable
@@ -288,4 +281,4 @@ ls -lh "${TARBALL}"
 echo
 echo "=== ✓ MAA CHAIN DONE — both chains validated ==="
 echo "Combined evidence: ${TARBALL}"
-echo "Next: ./scripts/03-demo1-single-bundle.sh (workload tests)"
+echo "Next: ./scripts/04-demo2-chain.sh"

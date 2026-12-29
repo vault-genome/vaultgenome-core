@@ -2,28 +2,30 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# The boot chain of a GCP AMD SEV-SNP guest, as the chip and the vTPM each see
-# it, over four boots of one Confidential VM (cvm-boot-chain.sh):
+# What the chip and what the vTPM of a Google Cloud SEV-SNP guest say of its
+# boot, over four boots of one Confidential VM (cvm-boot-chain.sh):
 #
-#   A  the image's first boot: both evidence sources captured;
-#   B  the same kernel: captured; one text sealed with the chip's derived key
-#      and with the vTPM under three PCR selections (probe/main.go);
+#   A  the image's first boot: captured;
+#   B  the same kernel: captured; a text sealed with the chip's derived key and
+#      with the vTPM under three PCR selections (probe/main.go); the product's
+#      producer, verifier and sealer (probe/product.go);
 #   C  the same kernel again: captured; every seal opened;
 #   D  another kernel: captured; every seal opened.
 #
-# What it shows: whether the chip's launch measurement and its sealing key
-# change when the guest's kernel does, and whether the vTPM's do. The run:
+# It shows that the chip's launch measurement and its sealing key do not change
+# with the guest's kernel, and that what the vTPM says does.
 #
-#   1. builds the probe for linux/amd64 from this tree and puts it in a new
-#      private bucket;
-#   2. boots an n2d SEV-SNP VM with a vTPM whose startup script is
-#      cvm-boot-chain.sh, and reads its serial console as it grows (each read
-#      from where the last ended, so no boot's output scrolls away);
-#   3. decodes the four captures into evidence/<stamp>/{A,B,C,D} and writes
-#      run.txt;
-#   4. deletes the VM and the bucket, also on failure.
+# The run builds the probe for linux/amd64, puts it in a new private bucket,
+# boots the VM and reads its serial console as it grows, each time from where
+# the last read ended, so no boot's output scrolls away. It writes the four
+# captures and run.txt to evidence/<stamp>/ and deletes the VM and the bucket,
+# also after a failure. It ends with 0 when all twelve checks of run.txt pass,
+# and with 4 when a machine may still run.
 #
-# Cost: one n2d-standard-4 for about half an hour. Usage: run.sh <project> [zone]
+# Needs gcloud, signed in, Go, git and python3: one n2d-standard-4 for about 15
+# minutes.
+#
+# Usage: run.sh <project> [zone]     (us-central1-c unless given)
 set -euo pipefail
 
 PROJECT="${1:?usage: run.sh <project> [zone]}"
@@ -42,12 +44,16 @@ EVID="$HERE/evidence/$STAMP"
 RAW_DIR="${VG_E2E_RAW_DIR:-$HOME/.cache/vaultgenome/boot-chain}"
 SERIAL="$RAW_DIR/serial-$STAMP.txt"
 
+# shellcheck source-path=SCRIPTDIR source=../../drop.sh
+. "$HERE/../../drop.sh"
 cleanup() {
-  set +e
+  cleaning "$HERE"
   echo "cleanup: deleting $NAME and gs://$BUCKET"
-  gcloud compute instances delete "$NAME" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>&1
-  gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT" >/dev/null 2>&1
+  gcloud compute instances delete "$NAME" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>"$BUILD/err" \
+    || grep -q 'was not found' "$BUILD/err" || { cat "$BUILD/err"; echo "WARNING: $NAME may still run; delete it by hand"; LEFT=1; }
+  drop "gs://$BUCKET" gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT"
   rm -rf "$BUILD"
+  [ -z "${LEFT:-}" ] || exit 4
 }
 trap cleanup EXIT
 
@@ -87,3 +93,4 @@ echo "serial capture: $(printf '%s' "$SERIAL" | sed "s|^$HOME/|~/|") ($(shasum -
 "$HERE/decode.sh" "$SERIAL" "$EVID"
 cat "$EVID/run.txt"
 grep -q "===VGBC-DONE===" "$SERIAL" || { echo "FAIL: the fourth boot never finished"; exit 1; }
+grep -qx 'RESULT: PASS' "$EVID/run.txt" || exit 1

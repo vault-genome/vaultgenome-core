@@ -3,11 +3,16 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # The Signature Version 4 signer and the KMS client against AWS KMS itself
-# (ADR 0036, part three): internal/shared/awskms/live_test.go, with the
-# credentials of the AWS CLI's configuration. Needs no KMS key and creates
-# nothing. The evidence goes to evidence/<UTC time>/ with the access key
-# shortened and the account number taken out; the run stops before saving
-# anything a credential reached.
+# (ADR 0036): it runs internal/shared/awskms/live_test.go.
+#
+#   run.sh
+#
+# Needs Go, git, python3 and the AWS CLI with credentials. VG_KMS_LIVE_REGION
+# (default us-east-2) names the region. It needs no KMS key and makes nothing.
+#
+# It writes evidence/<UTC time>/, with the access key shortened and the account
+# number taken out. The exit code is the test's, or 3 if a credential or the
+# account number reached the record; that record is deleted.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(git -C "$HERE" rev-parse --show-toplevel)"

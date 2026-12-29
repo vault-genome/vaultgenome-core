@@ -2,47 +2,36 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# 02d-build-enclave-image-prod.sh — production-mode enclave image build.
+# 02d-build-enclave-image-prod.sh: build the enclave image that runs.
 #
-# Differences from 02-build-enclave-image.sh:
-#   * Uses the in-tree vsock-attest Go binary as ENTRYPOINT (not acpctl).
-#   * Bakes 02-report-data.bin into /etc/vault-genome/ inside the .eif.
-#   * The resulting .eif is intended to run WITHOUT --debug-mode
-#     (so PCR0/PCR1/PCR2 will be NON-ZERO and match describe-eif).
+# The image holds vsock-attest, compiled from ../vsock-attest, and the report
+# data that 02-build-enclave-image.sh wrote. nitro-cli describe-eif gives its
+# PCR0, PCR1 and PCR2: the values that 02e expects from the running enclave.
+# That enclave starts without --debug-mode. In a debug enclave they are zero.
 #
-# Output:
-#   ~/vg/enclave-build-prod/
-#     ├── vsock-attest                    (compiled Go binary)
-#     ├── 02-report-data.bin              (64-byte SHA-512 of manifest)
-#     ├── Dockerfile.enclave              (build context)
-#     ├── vault-genome-attest-prod.eif    (the enclave image)
-#     ├── eif-build-prod.json             (nitro-cli build-enclave output)
-#     └── eif-describe-prod.json          (the EXPECTED PCR0 — used by verifier)
-#
-# Prerequisites:
-#   * 01-bootstrap-vm.sh has been run (Go + Docker + nitro-cli installed,
-#     ne and docker groups active).
-#   * 02-build-enclave-image.sh has been run (so 01-vaultgenome-enclave-build-manifest.json
-#     and 02-report-data.bin already exist in ~/vg/enclave-build/).
-#     This keeps the workload manifest identical between debug-mode and
-#     production-mode runs — the only thing that changes is the enclave
-#     binary (acpctl → vsock-attest) and the launch flags.
+# Needs: 01-bootstrap-vm.sh and 02-build-enclave-image.sh have run.
+# Writes to ~/vg/enclave-build-prod/:
+#   vsock-attest                  the program
+#   02-report-data.bin            the SHA-512 of the manifest, 64 bytes
+#   Dockerfile.enclave
+#   vault-genome-attest-prod.eif  the enclave image
+#   eif-build-prod.json           what nitro-cli build-enclave printed
+#   eif-describe-prod.json        what nitro-cli describe-eif printed
+#   02d-expected-pcrs.json        the three PCRs, for 02e and 08
 
 set -euo pipefail
+
+# The kit's folder, found before the cd below: $0 may be a relative path.
+KIT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+VSOCK_SRC_DIR="$KIT_DIR/vsock-attest"
+[ -d "$VSOCK_SRC_DIR" ] || { echo "ERROR: vsock-attest source not found at $VSOCK_SRC_DIR"; exit 1; }
 
 WORK_DIR="$HOME/vg/enclave-build-prod"
 DEBUG_DIR="$HOME/vg/enclave-build"
 mkdir -p "$WORK_DIR"
 cd "$WORK_DIR"
 
-# Locate the vsock-attest source. Script lives at
-# core/scripts/hardware-test/aws-nitro/scripts/, source at
-# core/scripts/hardware-test/aws-nitro/vsock-attest/
-KIT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-VSOCK_SRC_DIR="$KIT_DIR/vsock-attest"
-[ -d "$VSOCK_SRC_DIR" ] || { echo "ERROR: vsock-attest source not found at $VSOCK_SRC_DIR"; exit 1; }
-
-# Reuse the manifest + report-data from the debug-mode build (same workload).
+# The manifest and the report data that 02 wrote.
 [ -f "$DEBUG_DIR/01-vaultgenome-enclave-build-manifest.json" ] || {
   echo "ERROR: $DEBUG_DIR/01-vaultgenome-enclave-build-manifest.json not found."
   echo "       Run 02-build-enclave-image.sh first."
@@ -100,7 +89,7 @@ echo "EXPECTED PCR0 (production): $EXPECTED_PCR0"
 echo "EXPECTED PCR1: $EXPECTED_PCR1"
 echo "EXPECTED PCR2: $EXPECTED_PCR2"
 
-# Save the expected values in a compact JSON for the verifier to consume.
+# The expected values, for 02e and 08 to compare with.
 cat > 02d-expected-pcrs.json <<EOF
 {
   "expected_pcr0": "$EXPECTED_PCR0",

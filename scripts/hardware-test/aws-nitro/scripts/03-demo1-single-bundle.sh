@@ -2,16 +2,19 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# 03-demo1-single-bundle.sh — Demo 1 round-trip on the parent EC2 host.
-# Pulls a model via Ollama, seals it via acpctl, restores to a different
-# path, verifies every blob digest matches the envelope, runs a tamper
-# test. This runs on the PARENT EC2 (not inside the enclave) — Vault
-# Genome's seal/restore is a host-level operation; the enclave's job is
-# attestation, not bulk file processing.
+# 03-demo1-single-bundle.sh: seal a model, open it, verify it, and try a
+# changed copy.
 #
-# Same workflow as GCP version, just with AWS-specific identity probe.
+# It pulls the model with Ollama, seals it with acpctl, opens the bundle in
+# another folder and checks every file there against the envelope. Then it
+# changes one byte in a copy of the bundle. That copy must not open: the
+# script ends with 1 if it does. All of it runs on the instance, not in the
+# enclave.
 
 set -euo pipefail
+
+# The tree, found before the cd below: $0 may be a relative path.
+CORE_DIR="$(cd "$(dirname "$0")/../../../.." && pwd)"
 
 MODEL="${MODEL:-llama3.2:3b}"
 ACPCTL="${ACPCTL:-./acpctl}"
@@ -23,10 +26,11 @@ mkdir -p "$EVIDENCE_DIR"
 # Install Ollama if missing
 if ! command -v ollama >/dev/null 2>&1; then
   echo "=== installing Ollama ==="
-  # Pinned, not piped: the installer is checked before it runs, like the Go
-  # tarball in 01-bootstrap-vm.sh. Recorded 2026-10-14 with:
+  # The installer is checked before it runs, as 01-bootstrap-vm.sh checks the
+  # Go archive. The hash is that of:
   #   curl -fsSL https://ollama.com/install.sh -o install.sh && sha256sum install.sh
-  # When ollama.com updates the script, review it and re-record hash and date.
+  # When ollama.com changes the script, read it and record the new hash and
+  # date.
   OLLAMA_INSTALL_SHA256="25f64b810b947145095956533e1bdf56eacea2673c55a7e586be4515fc882c9f"  # ollama.com/install.sh, 2026-10-14
   OLLAMA_INSTALLER="$(mktemp)"
   trap 'rm -f "$OLLAMA_INSTALLER"' EXIT
@@ -40,9 +44,8 @@ if ! command -v ollama >/dev/null 2>&1; then
   rm -f "$OLLAMA_INSTALLER"
 fi
 
-# Build acpctl from source if not present locally
+# acpctl is built from the tree if it is not here yet.
 if [ ! -x "$ACPCTL" ]; then
-  CORE_DIR="$(cd "$(dirname "$0")/../../../.." && pwd)"
   echo "=== building acpctl from $CORE_DIR ==="
   cd "$CORE_DIR/cmd/acpctl"
   /usr/local/go/bin/go build -o ~/vg/acpctl .
@@ -54,11 +57,8 @@ if [ ! -x "$ACPCTL" ]; then
   exit 1
 fi
 
-# Restore ollama:ollama ownership BEFORE ollama pull. Prior demo runs
-# may have chown'd the tree to ec2-user (debugging permissions); ollama
-# daemon needs ownership back to write the manifest during pull.
-# Also add go+rX so subsequent acpctl genome seal (which runs as ec2-user)
-# can read as "others".
+# The daemon writes the model as the user ollama, so the tree is that user's.
+# acpctl reads it as ec2-user, so everybody may read.
 echo "=== fixing /usr/share/ollama perms (ollama owner, +rX for all) ==="
 sudo chown -R ollama:ollama /usr/share/ollama 2>&1 || true
 sudo chmod -R u=rwX,go=rX /usr/share/ollama 2>&1 || true
@@ -66,8 +66,7 @@ sudo chmod -R u=rwX,go=rX /usr/share/ollama 2>&1 || true
 echo "=== pull the model the demo uses ==="
 ollama pull "$MODEL"
 
-# Re-apply read perms after pull — Ollama recreates manifest files
-# with default 0600 perms during pull. We need o+r so acpctl can read.
+# The pull writes manifests that only their owner may read.
 sudo chmod -R u=rwX,go=rX /usr/share/ollama 2>&1 || true
 ls -ld /usr/share/ollama /usr/share/ollama/.ollama
 ls -l /usr/share/ollama/.ollama/models/manifests/registry.ollama.ai/library/llama3.2/ | head -3
@@ -107,7 +106,7 @@ echo "=== verify (re-hash every blob in restored tree) ==="
 echo
 echo "=== tamper test: flip one byte at offset 1 MiB inside the sealed bundle ==="
 cp demo1-bundle.genome /tmp/tampered.genome
-printf '\xff' | dd of=/tmp/tampered.genome bs=1 seek=1048576 count=1 conv=notrunc 2>/dev/null
+python3 -c 'import sys; f = open(sys.argv[1], "r+b"); f.seek(1 << 20); b = f.read(1)[0]; f.seek(1 << 20); f.write(bytes([b ^ 255]))' /tmp/tampered.genome
 echo "1 byte flipped at offset 1 MiB"
 
 set +e
@@ -122,6 +121,10 @@ set -e
 echo "tamper test exit code: $TAMPER_EXIT (non-zero == the edited segment failed authentication, expected)"
 cat "$EVIDENCE_DIR/demo1-tamper.txt"
 rm -f /tmp/tampered.genome
+if [ "$TAMPER_EXIT" -eq 0 ]; then
+  echo "ERROR: the changed bundle opened"
+  exit 1
+fi
 
 echo
 echo "=== Demo 1 complete ==="

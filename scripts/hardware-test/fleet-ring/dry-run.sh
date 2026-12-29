@@ -8,22 +8,21 @@
 # with a simulated TEE and a tree of files where the model would be; and the
 # operator at their console (vgconsole), which asks the custodians. No
 # hardware and no cloud. The policy is the one a run on machines signs: the
-# rule the stage's page names, by default; words answered over TLS under
-# each custodian's own CA; each sentinel armed on the record.
+# product's default rule; words answered over TLS under each custodian's own
+# CA; each sentinel armed on the record.
 #
 # It holds the record it leaves to check.sh, as run.sh does. What it cannot
 # show is what only machines show: reports of real chips, keys sealed to
 # hardware, the model, the network between clouds, the timings.
 #
-#   dry-run.sh ring    the acceptance: the primary destroyed, and the ring
-#                      moves; three times, each time from the primary the
-#                      move before made, no one acting between. Before each
-#                      move one candidate's copy can take nothing more (the
-#                      best by the board): every custodian leaves it out,
-#                      and its decision says why. In the middle of the third
-#                      the operator stops everything: every custodian closes
-#                      its decision, and nothing moves; at the lift the move
-#                      is done.
+#   dry-run.sh ring    the primary destroyed, and the ring moves; three
+#                      times, each time from the primary the move before made,
+#                      no one acting between. Before each move one
+#                      candidate's copy can take nothing more (the best by the
+#                      board): every custodian leaves it out, and its decision
+#                      says why. In the middle of the third the operator stops
+#                      everything: every custodian closes its decision, and
+#                      nothing moves; at the lift the move is done.
 #   dry-run.sh stale   the first server of the list after the primary is
 #                      behind: its copy takes nothing more, until it is behind
 #                      by more than the rule's lag; every custodian leaves it
@@ -100,8 +99,10 @@ stop_all() {
   until [ -z "$(running)" ] || [ "$n" -ge 25 ]; do sleep 0.2; n=$((n + 1)); done
   [ -z "$(running)" ]
 }
+# shellcheck source=../drop.sh
+. "$KIT/../drop.sh"
 cleanup() {
-  set +e
+  cleaning "$KIT"
   [ -z "${GUARD:-}" ] || kill -KILL -- "-$GUARD" 2>/dev/null
   if ! stop_all; then
     log "processes of the run are running still, after its machines were stopped:"

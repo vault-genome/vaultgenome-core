@@ -2,54 +2,49 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# The closed turn on real hardware (ADR 0041), across three AMD SEV-SNP
-# Confidential VMs: a model's training is lost with its machine, and the
-# standby goes on by itself — it trains, seals what it trains under its
-# own sentinel, and answers — while the release authority, on a machine
-# of its own, records the chain it continues and goes on watching it.
+# The closed turn on real hardware (ADR 0041), on three AMD SEV-SNP machines.
+# A model's training is lost with its machine. The standby goes on by itself:
+# it trains, seals what it trains under its own sentinel, and answers. The
+# release authority, on a machine of its own, records the chain the standby
+# continues and goes on watching it.
 #
-#   A  PRIMARY    (primary.sh)    trains, its sentinel beside it; answers a
-#                                 question from generation 1; is switched
-#                                 off while it trains and deleted here, on
-#                                 the record.
-#   R  AUTHORITY  (authority.sh)  in another region: sagvd failover under a
-#                                 v2 policy that names, before the failure,
-#                                 the standby's own sentinel. It fails
-#                                 generation 1 over, records the generation
-#                                 the standby seals next, and stays.
-#   B  STANDBY    (standby.sh)    the destination, with one command to run
-#                                 after a restore its gate passed
-#                                 (go-on.sh): its sentinel, the model's
-#                                 answers and the training start by
-#                                 themselves. The kit's script on B starts
-#                                 nothing; it looks and asks.
+#   A  the primary (primary.sh): trains, its sentinel beside it, answers a
+#      question from generation 1, and loses its power while it trains
+#   R  the authority (authority.sh), in another region: sagvd failover, under
+#      a policy that names the standby's own sentinel before any failure
+#   B  the standby (standby.sh): the destination, with one command to run
+#      after a restore its gate passed (go-on.sh). That starts its sentinel,
+#      the model's answers and the training. The kit's script on B starts
+#      nothing; it looks and asks
 #
+# The run:
 #   1. builds sagvd, acp-bootstrap, acpctl and keygen for linux/amd64, and
 #      packs workers/genome;
-#   2. boots R, admits R's internal address to B's port 8443 by a rule of
-#      the run's own (a network that already admits its own addresses, as
-#      an auto-mode default network does, needs none), boots B and, in
-#      B's zone, A;
-#   3. sees A dead in Google's API and deletes it;
-#   4. waits for B to have gone on and to have held what it made to the
-#      whole recipe, tells R to stop, and brings the three records back to
+#   2. makes R, admits R's internal address to B's port 8443 by a rule of the
+#      run's own, and makes B and, in B's zone, A;
+#   3. sees A dead in Google's API, and deletes it;
+#   4. waits for B to have gone on and to have held what it made to the whole
+#      recipe, tells R to stop, and brings the three records to
 #      evidence/<stamp>/;
-#   5. checks them, and deletes the machines, the rule and the bucket —
-#      always, also on failure.
+#   5. checks them (check.sh), and deletes the machines, the rule and the
+#      bucket, also after a failure.
 #
-# run.sh <project> negative: the same three machines, and a standby whose
-# base model is not the genome's. Its gate cannot be passed: the restore
-# fails, nothing starts there, and no restore and no chain are on the
-# authority's log. The record goes to evidence/negative/<stamp>/.
+# It ends with 0 when it prints RESULT: PASS, and with 4 when something of the
+# run may still stand in the cloud.
+#
+# In the mode negative B's base model is not the genome's. Its gate cannot be
+# passed: the restore fails, nothing starts there, and neither a restore nor a
+# chain is on R's log. The record goes to evidence/negative/<stamp>/.
+#
+# Needs gcloud, signed in, Go, git and python3: two n2d-standard-8 and one
+# n2d-standard-4 for about 31 minutes, or 18 in the mode negative.
 #
 # Usage: run.sh <project> [turn|negative] [zones of A and B] [zones of R]
-#        Zones are comma-separated and tried in order; A is booted in the
-#        zone B got (the continuation is held to the recipe bit for bit,
-#        on one machine type). Defaults: europe-west4-a,europe-west4-b,
-#        europe-west4-c and us-central1-c,us-central1-a,us-central1-b,
-#        us-central1-f. The bucket is made in R's region.
-# Cost: two n2d-standard-8 and one n2d-standard-4 SEV-SNP VMs for about an
-# hour (see README.md).
+#        Zones are separated by commas and asked in order. Unless given they
+#        are europe-west4-a,europe-west4-b,europe-west4-c and
+#        us-central1-c,us-central1-a,us-central1-b,us-central1-f. A is made in
+#        the zone B got: the continuation is held to the recipe bit for bit,
+#        on one machine type. The bucket is made in R's region.
 set -euo pipefail
 
 PROJECT="${1:?usage: run.sh <project> [turn|negative] [zones of A and B] [zones of R]}"
@@ -84,8 +79,10 @@ log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$RUNLOG"; }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 zone_of() { cat "$BUILD/zone.$1" 2>/dev/null; }
 
+# shellcheck source-path=SCRIPTDIR source=../drop.sh
+. "$HERE/../drop.sh"
 cleanup() {
-  set +e
+  cleaning "$HERE"
   if [ "$RESULT" != PASS ]; then  # a guest that did not finish: its console is the trace that is left
     for n in "$PRIMARY" "$STANDBY" "$AUTHORITY"; do
       z="$(zone_of "$n")"; [ -n "$z" ] || continue
@@ -94,8 +91,7 @@ cleanup() {
     done
   fi
   log "cleanup: deleting $PRIMARY, $STANDBY, $AUTHORITY, the rule $RULE and gs://$BUCKET"
-  # A delete that fails is asked again, and what it said is kept: on
-  # 2026-11-17 a run's rule was left behind without a word.
+  # A delete that fails is asked again, and what it said is kept.
   left=""; rule_left=""
   for pass in 1 2 3; do
     for n in "$PRIMARY" "$STANDBY" "$AUTHORITY"; do
@@ -103,13 +99,14 @@ cleanup() {
       gcloud compute instances delete "$n" --project "$PROJECT" --zone "$z" --quiet >/dev/null 2>>"$BUILD/cleanup.err"
     done
     [ "$CREATED_RULE" = 1 ] && gcloud compute firewall-rules delete "$RULE" --project "$PROJECT" --quiet >/dev/null 2>>"$BUILD/cleanup.err"
-    gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT" >/dev/null 2>&1
-    left="$(gcloud compute instances list --project "$PROJECT" --filter="name~^vg-ct-.*-$LOW\$" --format='value(name)' 2>/dev/null | tr '\n' ' ')"
-    rule_left="$(gcloud compute firewall-rules list --project "$PROJECT" --filter="name=$RULE" --format='value(name)' 2>/dev/null | tr '\n' ' ')"
+    # A list that could not be had is said, and counts as something left.
+    left="$(gcloud compute instances list --project "$PROJECT" --filter="name~^vg-ct-.*-$LOW\$" --format='value(name)' 2>/dev/null | tr '\n' ' ')" || left="gcp-instances-not-read "
+    rule_left="$(gcloud compute firewall-rules list --project "$PROJECT" --filter="name=$RULE" --format='value(name)' 2>/dev/null | tr '\n' ' ')" || rule_left="gcp-rule-not-read "
     [ -n "$left$rule_left" ] || break
     log "cleanup: pass $pass left ${left}${rule_left}; asking again in 15 s"
     sleep 15
   done
+  DROP_TRIES=3 drop "gs://$BUCKET" gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT"
   echo "instances of this run left after cleanup: ${left:-none}; firewall rules: ${rule_left:-none} at $(now)" | tee "$EVIDENCE/vms-deleted.txt" >> "$RUNLOG"
   if [ -n "$left$rule_left" ]; then
     log "CLEANUP INCOMPLETE — delete by hand: ${left}${rule_left}"
@@ -182,13 +179,14 @@ boot() {
   for round in $(seq 1 10); do
     again=0
     for z in "$@"; do
+      echo "$z" > "$BUILD/zone.$name"   # before the call: one that is cut off can leave a machine
       if gcloud compute instances create "$name" --project "$PROJECT" --zone "$z" \
           --machine-type "$type" --min-cpu-platform "AMD Milan" \
           --confidential-compute-type SEV_SNP --maintenance-policy TERMINATE \
           --image-family ubuntu-2404-lts-amd64 --image-project ubuntu-os-cloud --boot-disk-size 40GB \
           ${tagflag[@]+"${tagflag[@]}"} --scopes storage-rw --metadata "vg-bucket=$BUCKET,vg-mode=$MODE" \
           --metadata-from-file "vg-common=$FAILOVER/common.sh,vg-recipe=$TC/recipe.sh,vg-lib=$HERE/lib.sh,vg-go-on=$HERE/go-on.sh,startup-script=$script" >/dev/null 2>"$BUILD/boot.err"; then
-        echo "$z" > "$BUILD/zone.$name"; log "   $name in $z (round $round)"; return 0
+        log "   $name in $z (round $round)"; return 0
       fi
       # What the zone said, in one line: Google's own sentence when there is one.
       said="$(tr -s '\n ' '  ' < "$BUILD/boot.err")"
@@ -223,9 +221,9 @@ log "== 2. boot R, the authority: $AUTHORITY (SEV-SNP, $MACHINE_R, one of ${ZONE
 boot "$AUTHORITY" "$MACHINE_R" "$HERE/authority.sh" "" ${ZONES_R//,/ }
 R_IP="$(gcloud compute instances describe "$AUTHORITY" --project "$PROJECT" --zone "$(zone_of "$AUTHORITY")" --format='value(networkInterfaces[0].networkIP)')"
 log "   the standby's port 8443: $R_IP admitted (rule $RULE, tag $TAG)"
+CREATED_RULE=1
 gcloud compute firewall-rules create "$RULE" --project "$PROJECT" --network default --direction INGRESS --action allow \
   --rules tcp:8443 --source-ranges "$R_IP/32" --target-tags "$TAG" >/dev/null
-CREATED_RULE=1
 
 log "== 3. boot B, the standby: $STANDBY (SEV-SNP, $MACHINE, one of ${ZONES//,/ })"
 # shellcheck disable=SC2086

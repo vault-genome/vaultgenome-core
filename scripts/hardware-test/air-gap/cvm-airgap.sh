@@ -2,35 +2,31 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Startup script for a GCP Confidential VM (Ubuntu 24.04) — AMD SEV-SNP,
-# or Intel TDX with vg-tee=tdx: the Return Path on a host that loses its
-# route to the world.
+# The guest's half of the air-gap kit (run.sh): the startup script of a
+# Confidential VM on Ubuntu 24.04, AMD SEV-SNP or, with vg-tee=tdx, Intel
+# TDX. The host loses its route to the world in the middle of the script.
 #
-# Two phases. Connected: the binaries, the worker's runtime, the AMD chain
-# from KDS (verified against the pinned roots), the key material, the
-# identities and pins — and `acpctl tee prefetch` for each daemon's
-# configuration, which fills the peer verifier's cache with what this
-# host's own evidence needs: on SEV-SNP this chip's VCEK from AMD KDS, on
-# TDX the TCB info of this platform and the QE identity from Intel PCS;
-# `acpctl tee cache-status` says what is there and until when. The guest then prints ===AIRGAP-READY=== and waits
-# for the runner to put it behind a firewall rule that denies all egress
-# (a network tag). Air-gapped: egress is shown dead (AMD KDS and the bucket
-# unreachable, the metadata server reachable), the key files are sealed,
-# a genome fine-tuned and sealed with the runtime offline, both daemons
-# started, the Return Path handshake verified from the cache alone, a gate
-# job gated EXACT, the audit log verified. Then the negative: the caches
-# wiped, both daemons restarted — the handshake must be refused, naming
-# KDS (fail closed, nothing admitted on a cache that is not there); the
-# caches restored from the copy taken while connected, both restarted, a
-# job gated EXACT again.
+# Connected, it takes the binaries, the worker's runtime and AMD's chain,
+# makes the keys and pins the identities. `acpctl tee prefetch` fills each
+# daemon's cache with what this host's own evidence needs: on SEV-SNP the
+# chip's VCEK from AMD KDS, on TDX the platform's TCB info and the QE
+# identity from Intel PCS. It prints ===AIRGAP-READY=== and waits for the
+# runner to cut it off.
 #
-# Inputs (instance metadata): vg-bucket — the run's bucket holding
-# e2e/{sagvd,acp-compute,acpctl,keygen,genome-worker.tgz}; vg-tag — the
-# network tag the runner adds to cut egress. Output: a base64 tarball of
-# the results on the serial console between ===E2E-BEGIN=== and
-# ===E2E-END=== (three copies), decoded by the Return Path kit's
-# decode-results.sh. No key, seed, token, config or cached certificate's
-# bytes leave the VM; the VM and the bucket die with the run.
+# With no route, it records which routes are dead, seals the key files,
+# makes a genome and starts both daemons. The handshake is verified from the
+# caches alone and a gate job runs. Then the caches are wiped and both
+# daemons started again: the handshake must be refused, with the vendor
+# named. The caches come back from the copy, and a job is gated again.
+#
+# Inputs (instance metadata): vg-bucket, the bucket that holds e2e/{sagvd,
+# acp-compute,acpctl,keygen,genome-worker.tgz}; vg-tag, the network tag that
+# cuts egress; vg-tee; vg-release, the release to verify, if any.
+# Output: a base64 tarball of the results on the serial console between
+# ===E2E-BEGIN=== and ===E2E-END===, three copies, which
+# ../gcp-sev-snp/returnpath-e2e/decode-results.sh reads. Keys, seeds, tokens
+# and configurations stay on the VM and go with it. Of the caches, only
+# Intel's public documents leave it.
 set -u
 exec > >(tee -a /root/e2e.log) 2>&1
 md() { curl -s -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/$1"; }
@@ -85,13 +81,11 @@ if [ -n "$RELEASE" ]; then
   WANT=$(grep ' cosign-linux-amd64$' cosign_checksums.txt | cut -d' ' -f1); GOT=$(sha256sum cosign | cut -d' ' -f1)
   echo "cosign sha256 published=$WANT downloaded=$GOT match=$([ "$WANT" = "$GOT" ] && echo yes || echo NO)" >> "$OUT/steps.txt"
   chmod +x cosign; ./cosign version > "$OUT/cosign-version.txt" 2>&1 || true
-  # The Sigstore trust root, through TUF, once while connected; the
-  # trusted_root.json it fetched is the file --trusted-root reads with no
-  # route at all — carried beside the assets. (--offline is not that:
-  # cosign 2.6.5 still reaches for the TUF mirror with it; measured.)
-  # TUF_ROOT names the cache directory outright: a startup script's HOME
-  # is not /root, and a run that looked for the file under /root/.sigstore
-  # found nothing (not kept).
+  # The Sigstore trust root comes through TUF, once, while connected. The
+  # trusted_root.json it brings is the file that --trusted-root reads with
+  # no route at all. --offline does not do that: cosign 2.6.5 still asks the
+  # TUF mirror with it. TUF_ROOT names the cache directory, because a
+  # startup script's HOME is not /root.
   export TUF_ROOT=$WORK/tuf-cache
   ./cosign initialize > "$OUT/cosign-initialize.txt" 2>&1; echo "cosign initialize exit=$? (TUF_ROOT=$TUF_ROOT, HOME=${HOME:-unset})" >> "$OUT/steps.txt"
   TR=$(find "$TUF_ROOT" -name trusted_root.json 2>/dev/null | head -1)
@@ -109,7 +103,7 @@ step "configfs-tsm ($TEE)"
 if [ "$TEE" = tdx ]; then
   # A Trust Domain has no derived key of its own: tee.sealer's default
   # seals the key files with the guest's vTPM through tpm2-tools
-  # (ADR 0025, step 1b), installed while the route is still there.
+  # (ADR 0025), installed while the route is still there.
   export DEBIAN_FRONTEND=noninteractive
   for i in $(seq 1 12); do apt-get install -y -qq tpm2-tools >/dev/null 2>&1 && break; apt-get update -qq >/dev/null 2>&1 || true; sleep 10; done
   command -v tpm2_createprimary >/dev/null || echo "tpm2-tools did not install" >> "$OUT/steps.txt"

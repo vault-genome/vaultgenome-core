@@ -19,27 +19,27 @@
 # and — where the model runs — the question answered from the restored
 # genome.
 #
-# vg-mode=quorum, the acceptance: after the restore this machine goes on
-# by itself (ADR 0042, decision 11; go-on.sh). Its own sentinel — its key
-# made here before the operator signs, and named in the policy — deals
-# the key of what training produces here to the same custodians, and this
-# machine's own outbox travels to them as the primary's did.
+# vg-mode=quorum: after the restore this machine goes on by itself (ADR
+# 0042, decision 11; go-on.sh). Its own sentinel — its key made here before
+# the operator signs, and named in the policy — deals the key of what
+# training produces here to the same custodians, and this machine's own
+# outbox travels to them as the primary's did.
 #
-# vg-mode=follows (ADR 0042, decision 11, step 9e): this machine goes on
-# as in the acceptance, with all three custodians alive. Two of them gave
-# the key — one of them once it had taken from this machine the shares
-# file the sentinel's record names, in the place of another file its copy
-# held —; the third released nothing: its share was dealt to a key that
-# was gone from its keys. Training here waits until the third says that
-# it decided by itself and was refused (progress/custodian-N-refused): the
-# chain it follows begins with what training makes, and in this run it
-# has an open decision when it finds one. This
-# machine's sentinel seals what training makes by the words of the two,
-# and the third's share of it goes to its escrow key of the policy. The
-# third follows the two, by this machine's record and their words beside
-# its shares, and gives the sentinel its word — which says that it could
-# not take its share of that generation. The sentinel seals the same state
-# anew, as the next generation, and deals its key by the words of three.
+# vg-mode=follows (ADR 0042, decision 11): this machine goes on as in the
+# mode quorum, with all three custodians alive. Two of them gave the key —
+# one of them once it had taken from this machine the shares file the
+# sentinel's record names, in the place of another file its copy held —; the
+# third released nothing: its share was dealt to a key that was gone from
+# its keys. Training here waits until the third says that it decided by
+# itself and was refused (progress/custodian-N-refused): the chain it
+# follows begins with what training makes, and in this run it has an open
+# decision when it finds one. This machine's sentinel seals what training
+# makes by the words of the two, and the third's share of it goes to its
+# escrow key of the policy. The third follows the two, by this machine's
+# record and their words beside its shares, and gives the sentinel its word
+# — which says that it could not take its share of that generation. The
+# sentinel seals the same state anew, as the next generation, and deals its
+# key by the words of three.
 #
 # vg-mode=behind: this machine's copy stops at generation 0. Two newer
 # generations stand at the primary and with the custodians when the
@@ -58,21 +58,20 @@
 # progress/custodian-3-act-one — this machine says what it holds: no
 # share, no restore, no receipt. It looks at once, before that custodian
 # has seen the silence anew and decided again. Then a second custodian
-# comes back, and the restore is as in the acceptance.
-# vg-mode=replace (ADR 0042, decisions 5 and 8; part two of the kit): this
-# machine goes on as in the acceptance, while the two custodians that stay
-# replace the one lost with the primary. Training here waits until machine
-# SPARE, come into the set, has decided by itself on the primary's silence
-# and seen the restore confirmed by the receipt that names its share
-# refused (progress/custodian-4-confirmed), and until this machine's
-# sentinel deals to the set the re-dealing brought in force: the first
-# generation it seals is dealt to that set. On servers the re-dealing
-# stands while training runs, and a machine that comes in while the chain
-# is not continued decides by itself; which of the two orders a run shows
-# is not left to the pace of its machines. The other order — the
-# re-dealing standing after the first generation is sealed — is that of
-# vg-mode=replace-stranger, whose path leads to the reserve only once this
-# machine has gone on.
+# comes back, and the restore is as in the mode quorum.
+# vg-mode=replace (ADR 0042, decisions 5 and 8): this machine goes on as in
+# the mode quorum, while the two custodians that stay replace the one lost
+# with the primary. Training here waits until machine SPARE, come into the
+# set, has decided by itself on the primary's silence and seen the restore
+# confirmed by the receipt that names its share refused
+# (progress/custodian-4-confirmed), and until this machine's sentinel deals
+# to the set the re-dealing brought in force: the first generation it seals
+# is dealt to that set. On servers the re-dealing stands while training
+# runs, and a machine that comes in while the chain is not continued decides
+# by itself; which of the two orders a run shows is not left to the pace of
+# its machines. The other order — the re-dealing standing after the first
+# generation is sealed — is that of vg-mode=replace-stranger, whose path
+# leads to the reserve only once this machine has gone on.
 # vg-mode=replace-stranger: as in vg-mode=replace to the set made whole
 # again, a machine no policy names refused on the way; when the run is over
 # this machine says what its sentinel did after it, as in vg-mode=replace
@@ -110,7 +109,7 @@ if [ -z "${VG_WHERE:-}" ]; then
 else
   LIB="$(cd "$(dirname "$0")" && pwd)/lib.sh"; GO_ON="$(cd "$(dirname "$0")" && pwd)/go-on.sh"; PATH_PY="$(cd "$(dirname "$0")" && pwd)/path.py"
 fi
-# VG_ROLE=next (vg-mode=replace, part two of the kit): this machine is C,
+# VG_ROLE=next (vg-mode=replace): this machine is C,
 # the standby of the operator's next policy — it restores from the outbox
 # of the standby that went on and is that policy's primary, and goes on
 # with nothing. Otherwise it is the run's standby.
@@ -599,9 +598,9 @@ sys.exit(0 if len(hs) == 3 and left and all(h.get("held") is not None and h["hel
     for g in $(ls "$OUTBOX_B" | sed -n 's/^gen-\([0-9]*\)\.seal\.json$/\1/p'); do cp "$OUTBOX_B/gen-$g.seal.json" "$OUT/generation-b-$((10#$g)).seal.json"; done
   }
   if [ "$VG_MODE" = replace ]; then
-    # Part two of the kit, acts 6 and 7. The operator's next policy names
-    # this machine its primary, by its sentinel's key, chip and arming —
-    # the arming its sentinel stands on, which its heartbeat names.
+    # The operator's next policy names this machine its primary, by its
+    # sentinel's key, chip and arming — the arming its sentinel stands on,
+    # which its heartbeat names.
     put_str handoff/standby/sentinel-arming "$(json "$OUTBOX_B/heartbeat.json" 'd["arming"]')"
     step "wait for the operator's next policy: this machine is its primary, a new standby is its standby, the set in force its custodians"
     await handoff/operator/failover-2.json "$VG_H/failover-2.json" 3600 || { echo "no next policy from the operator"; false; }
@@ -638,9 +637,9 @@ PY
     step "wait to be lost with a custodian of the set in force"
     await handoff/lose-now-2 "$VG_H/lose-now-2" 3600 || { echo "the second loss was never called"; false; }
     # The receipt of its restore as it stands now: signed again for each
-    # release and each share that came after the key was assembled (finding
-    # A6-9) — a custodian that came in by the re-dealing while the primary
-    # was silent, and decided on that, is named there.
+    # release and each share that came after the key was assembled. A
+    # custodian that came in by the re-dealing while the primary was silent,
+    # and decided on that, is named there.
     api "/v1/genome/receipt?key_id=$KEY" > "$OUT/receipt-signed-end.json" 2>/dev/null || true
     python3 -c 'import base64,json,sys; sys.stdout.write(base64.b64decode(json.load(open(sys.argv[1]))["receipt"]).decode())' "$OUT/receipt-signed-end.json" > "$OUT/receipt-end.json" 2>/dev/null || true
     note "the receipt as it stands: releases=$(json "$OUT/receipt-end.json" '[r["index"] for r in d["custody"]["releases"]]') late=$(json "$OUT/receipt-end.json" '[r["index"] for r in d["custody"].get("late") or []]') refused=$(json "$OUT/receipt-end.json" '[r["index"] for r in d["custody"].get("refused") or []]')"

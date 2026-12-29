@@ -32,8 +32,10 @@ QUESTION="where does the key go ?"
 ok() { echo "   ok    $1"; }
 bad() { echo "   FAIL  $1"; FAIL=1; }
 FAIL=0
+# shellcheck source=../drop.sh
+. "$HERE/../drop.sh"
 cleanup() {
-  set +e
+  cleaning "$HERE"
   for f in "$W"/run/*.pid "$W"/primary.pid; do [ -f "$f" ] && kill "$(cat "$f")" 2>/dev/null; done
   sleep 1
   [ "$FAIL" = 0 ] && [ -z "${VG_KEEP:-}" ] && rm -rf "$W" || echo "left for a look: $W"

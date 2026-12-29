@@ -2,9 +2,10 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# 04-demo2-chain.sh — Demo 2 chain operations on the parent EC2 host.
-# Same semantics as the GCP version: 6 generations sealed in a chain,
-# parent linkage validated, lineage walked, mid-chain rewind.
+# 04-demo2-chain.sh: seal a chain of six small generations, check that each
+# names its parent, walk from the last to the first, and open the one in the
+# middle. It runs on the instance, not in the enclave. Bundles that are already
+# in ~/vg/generations/ are used as they are.
 
 set -euo pipefail
 
@@ -52,7 +53,7 @@ LATEST=$(ls -1 generations/gen-*.genome | tail -1)
 
 echo
 echo "=== rewind to a middle generation ==="
-# Pick gen-(N/2) deterministically, e.g. for N=6 → gen-2.
+# Generation N/2: of six, gen-3.
 GEN_COUNT=$(ls -1 generations/gen-*.genome | wc -l | tr -d ' ')
 MID_INDEX=$(( GEN_COUNT / 2 ))
 MID_BUNDLE="generations/gen-${MID_INDEX}.genome"

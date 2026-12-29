@@ -248,7 +248,6 @@ issue 6 "$MEAS" "negatives drill 6/8: the move, with the newest bundle corrupted
 run 6 6 15m; code 6 0; expect "$OUT/report-6.json" '"status": "restored"' 6; expect "$OUT/report-6.json" "hashes to" 6
 python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); g=r["genome"]["generation"]; assert g==0, g; print("restored generation", g, "gate", r["restore"]["gate"]["level"])' "$OUT/report-6.json" >> "$OUT/steps.txt"
 KID=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["genome"]["key_id"])' "$OUT/report-6.json")
-head -c 200 "/root/restored/$KID/adapter/adapter_model.safetensors" > "$OUT/restored-adapter-head.txt" 2>/dev/null || true
 ls -la /root/restored/"$KID" > "$OUT/restored-ls.txt" 2>/dev/null || true
 
 step "7/8 the spent policy again: refused at the door"

@@ -2,29 +2,31 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# The guest half of the boot-chain kit (run.sh): GCE's startup script on an
-# n2d AMD SEV-SNP Confidential VM with a vTPM. GCE runs it on every boot, and
-# a state file says which boot this is:
+# The guest's half of the boot-chain kit (run.sh): the startup script of an
+# AMD SEV-SNP Confidential VM with a vTPM. Compute Engine runs it on every
+# boot, and a state file says which boot this is:
 #
-#   A  the first boot: what the chip and the vTPM say of it (the image's
-#      first boot settles GRUB's environment, so nothing is sealed yet); reboot.
-#   B  the same kernel: the same captures; the probe seals one text with the
-#      chip's derived key and with the vTPM under each selection in $SELS;
-#      reboot.
-#   C  the same kernel again: the same captures; the probe opens each; then
-#      another kernel is installed and made the default; reboot.
-#   D  the other kernel: the same captures; the probe opens each.
+#   A  the first boot: captured. It grows the root partition, which moves PCR 5,
+#      so nothing is sealed yet; reboot.
+#   B  the same kernel: captured; the probe seals a text with the chip's derived
+#      key and with the vTPM under each selection in $SELS; reboot.
+#   C  the same kernel again: captured; the probe opens each seal; another kernel
+#      is installed and made the default; reboot.
+#   D  the other kernel: captured; the probe opens each seal.
+#
+# On B, C and D the probe also runs the product's own producer, verifier and
+# sealer.
 #
 # A capture: the kernel, its command line and the hashes of its files; the
 # vTPM's EK and AK certificates and templates (GCE's NV indices); the AK made
-# in the endorsement hierarchy from its template and compared with the key
-# its certificate names; a quote by it over sha256:0-14 with a fresh nonce,
+# in the endorsement hierarchy from its template and compared with the key its
+# certificate names; a quote by it over sha256:0-14 with a fresh nonce,
 # checked with tpm2_checkquote; the PCRs; the event log; the chip's report
 # through configfs-tsm with REPORT_DATA = SHA-256(nonce) || SHA-256(the AK's
-# public key, DER). Each boot's capture goes to the serial console as a
-# base64 tarball between ===VGBC-BEGIN=== and ===VGBC-END=== (three copies);
-# the last boot ends with ===VGBC-DONE===. Nothing secret is in a capture:
-# the probe's text is fixed and its sealed blobs stay on the VM.
+# public key, DER). Each boot's capture goes to the serial console as a base64
+# tarball between ===VGBC-BEGIN=== and ===VGBC-END===, twice; the last boot
+# ends with ===VGBC-DONE===. Nothing secret is in a capture: the probe's text
+# is fixed and its sealed blobs stay on the VM.
 set -u
 export HOME=/root DEBIAN_FRONTEND=noninteractive
 STATE=/var/lib/vg-boot-chain

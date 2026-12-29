@@ -11,8 +11,8 @@
 # token from the run's private bucket, publishes its own identity there
 # (endpoint, TDX measurement), pulls the primary's outbox replica itself,
 # and when the authority is done packs its receipts and logs into
-# out/destination.tgz. No sealer on a TDX host: it receives, it does not
-# escrow.
+# out/destination.tgz. Its TLS key and token are sealed to this guest's vTPM
+# (ADR 0022, 0023).
 set -u
 exec > >(tee -a /root/destination.log) 2>&1
 BUCKET=$(curl -s -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/attributes/vg-bucket")
@@ -24,7 +24,7 @@ finish() {
   cp /root/acp-bootstrap.log "$OUT/acp-bootstrap.log" 2>/dev/null || true
   ls -la /root/restored > "$OUT/restored-ls.txt" 2>/dev/null || true
   for r in /root/restored/*.receipt.json; do [ -f "$r" ] && cp "$r" "$OUT/"; done
-  for d in /root/restored/*/; do [ -d "$d" ] && { echo "$(basename "$d")"; ls "$d"; head -c 200 "$d/adapter/adapter_model.safetensors" 2>/dev/null | sha256sum; } >> "$OUT/restored-tree.txt"; done
+  for d in /root/restored/*/; do [ -d "$d" ] && { echo "$(basename "$d")"; ls "$d"; ( cd "$d" && sha256sum adapter/adapter_model.safetensors ) || true; } >> "$OUT/restored-tree.txt"; done
   ls "$REPLICA" > "$OUT/replica-ls.txt" 2>/dev/null || true
   curl -s http://127.0.0.1:8444/metrics > "$OUT/acp-bootstrap-metrics.txt" 2>/dev/null || true
   tar -C "$OUT" -czf /root/out.tgz . 2>/dev/null && gcs_put /root/out.tgz out/destination.tgz 2>/dev/null || true

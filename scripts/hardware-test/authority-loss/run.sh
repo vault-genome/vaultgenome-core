@@ -2,37 +2,37 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# The authority-loss drill: the release authority's own host is taken away
-# in the middle of a job, and a fresh host becomes that authority — the
-# same identity, the same escrow key, the same audit chain — on real AMD
-# SEV-SNP hardware. What is measured is the recovery time of the authority
-# itself (docs/operator/runbooks/disaster_recovery.md scenario 4 names the
-# procedure; this drill puts numbers on it):
+# The authority's machine is deleted in the middle of a job, and a fresh one
+# becomes the same authority: the same signing keys, the same escrow key, the
+# same audit chain. The kit measures how long that takes. The procedure is
+# scenario 4 of docs/operator/runbooks/disaster_recovery.md.
 #
+# The run:
 #   1. builds sagvd, acp-compute, acpctl and acp-keygen for linux/amd64 and
-#      packs workers/genome (with its locks);
-#   2. boots A (authority-a.sh): provisions and seals its keys, makes its
-#      escrow key, puts the operator's copies in the bucket's "safe",
-#      fine-tunes and seals a genome, then runs gate jobs in a loop,
-#      replicating the audit log and the genomes after each;
-#   3. waits until A has completed three jobs, then DELETES A while a job is
-#      in flight (the first job it sees submitted and not done) and records
-#      the moment;
-#   4. boots B (authority-b.sh) at once: it restores the safe and the
-#      replica, seals the keys to its own chip, runs the recovery ceremony,
-#      starts, resubmits the lost job and records the first verdict;
-#   5. collects both records, computes the recovery times and deletes B and
-#      the bucket — always, also on failure.
+#      packs workers/genome;
+#   2. boots A (authority-a.sh), an SEV-SNP machine. It puts the operator's
+#      copies in the bucket's safe, seals its keys, makes its escrow key,
+#      seals a genome and runs gate jobs in a loop. Its state goes to the
+#      bucket with every job;
+#   3. waits for three finished jobs and one in flight, and deletes A;
+#   4. boots B (authority-b.sh), which takes the keys from the safe and the
+#      state from the last copy, runs the recovery ceremony and starts. The
+#      lost job goes on there;
+#   5. writes both records to evidence/<stamp>/, with the recovery times in
+#      timeline.txt: from A's deletion to B's first verdict, from B's first
+#      line, and from the moment B's runtime was ready;
+#   6. deletes the machines and the bucket, also after a failure;
+#   7. judges the record (check.sh). It ends with 0 when it prints PASS, and
+#      with 4 when a machine may still run.
 #
-# Three numbers come out (timeline.txt): the cold RTO from the moment A's
-# deletion was issued to B's first verdict (B created on demand), the RTO
-# from B's own first line, and the RTO from B's runtime being ready (what a
-# warm standby would need).
+# Needs gcloud, signed in to a project with the Compute and Storage APIs on,
+# Go, git and python3: two n2d-standard-4, one after the other, for 8 to 23
+# minutes.
 #
-# Usage: run.sh <project> [zone] [profile]   (two n2d-standard-4 SEV-SNP VMs, one after
-# the other, ~30 min; profile general, fips or cnsa — the cryptographic profile of
-# ADR 0029 the authorities run under: the escrow key and the operator's recovery
-# key are made under the suite the profile writes)
+# Usage: run.sh <project> [zone] [profile]
+#        (us-central1-c and general unless given; the profile, general, fips
+#        or cnsa (ADR 0029), decides the suite of the escrow key and of the
+#        operator's recovery key)
 set -euo pipefail
 
 PROJECT="${1:?usage: run.sh <project> [zone] [profile]}"
@@ -55,17 +55,21 @@ mark() { echo "$1=$(now)" | tee -a "$TL"; }
 
 cleanup() {
   echo "cleanup: deleting $A, $B and gs://$BUCKET"
-  gcloud compute instances delete "$A" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>&1 || true
-  gcloud compute instances delete "$B" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>&1 || true
-  gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT" >/dev/null 2>&1 || true
+  for n in "$A" "$B"; do
+    gcloud compute instances delete "$n" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>"$BUILD/err" \
+      || grep -q 'was not found' "$BUILD/err" || { cat "$BUILD/err"; echo "WARNING: $n may still run; delete it by hand"; LEFT=1; }
+  done
+  drop "gs://$BUCKET" gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT"
   git -C "$ROOT" worktree prune >/dev/null 2>&1 || true
   rm -rf "$BUILD"
 }
-trap cleanup EXIT
+# shellcheck source-path=SCRIPTDIR source=../end.sh
+. "$HERE/../end.sh"
+trap end EXIT
 
 has() { gcloud storage ls "gs://$BUCKET/$1" --project "$PROJECT" >/dev/null 2>&1; }
 collect() { # collect <a|b>
-  mkdir -p "$EVIDENCE/$1"
+  mkdir -p "$EVIDENCE/$1"; RECORD="$EVIDENCE"
   if gcloud storage cp "gs://$BUCKET/out/$1.tgz" "$BUILD/$1.tgz" --project "$PROJECT" >/dev/null 2>&1; then
     tar -C "$EVIDENCE/$1" -xzf "$BUILD/$1.tgz"
   fi
@@ -80,12 +84,10 @@ boot() { # boot <name> <startup script>
 }
 
 echo "build sagvd, acp-compute, acpctl, acp-keygen (linux/amd64) and pack workers/genome"
-# Build from a clean checkout of HEAD when the tracked tree is clean, so the
-# binaries' VCS stamp is the commit's even while other kits write their
-# records into the tree (untracked files mark a build modified; on
-# 2026-10-21 the binaries of a release record came out "-dirty" for that
-# reason); a tree with modified tracked files builds from the working tree,
-# stamped so.
+# The binaries are built from a clean checkout of HEAD when no tracked file is
+# changed. The records that other kits write into the tree are untracked files,
+# and Go would stamp the binaries as modified because of them. A tree with a
+# changed tracked file is built as it stands, and stamped so.
 SRC="$ROOT"
 if [ -z "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ]; then
   SRC="$BUILD/src"; git -C "$ROOT" worktree add -q --detach "$SRC" HEAD
@@ -136,9 +138,9 @@ print(lost[0] if lost else "")')
 done
 echo "job in flight on A: ${LOST:-none seen}"
 echo "lost_job=$LOST" >> "$TL"
-# A replicates its job store the moment a job is accepted and then marks
-# it; the deletion waits for that marker (up to 20 s), so the replica B
-# takes carries the job in flight — the thing ADR 0026 lets B resume.
+# A copies its job store to the bucket the moment a job is accepted, and
+# then marks it. The deletion waits for that marker, up to 20 s, so that the
+# copy B takes holds the job in flight and B can resume it (ADR 0026).
 SYNCED=no
 if [ -n "$LOST" ]; then
   for _ in $(seq 1 20); do
@@ -149,7 +151,8 @@ fi
 echo "the replica carries the job in flight: $SYNCED"
 echo "lost_job_synced=$SYNCED" >> "$TL"
 mark a_delete_issued
-gcloud compute instances delete "$A" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>&1 || true
+gcloud compute instances delete "$A" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>"$BUILD/err" \
+  || { cat "$BUILD/err"; echo "$A was not deleted: no authority was lost, so there is nothing to measure"; exit 1; }
 mark a_delete_done
 
 echo "boot $B (the new authority, SEV-SNP, $ZONE)"
@@ -240,5 +243,4 @@ man = J("b", "replica-manifest.json")
 print("replica: after job %s (tip %s…) ok=%s events=%s" % (man.get("after_job"), (man.get("chain_tip") or "")[:16], rep.get("ok"), rep.get("event_count")))
 print("final chain on B (A's events + B's): ok=%s events=%s tip=%s…" % (fin.get("ok"), fin.get("event_count"), (fin.get("tip") or "")[:16]))
 PY
-echo "evidence: $EVIDENCE"
 has out/b/DONE || { echo "B did not finish cleanly"; exit 1; }

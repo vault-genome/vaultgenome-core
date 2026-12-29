@@ -2,23 +2,27 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# The one-button deployment (deploy/gcp) as a newcomer runs it, on the
-# record: deploy.sh against a project — the release verified here, the
-# Confidential VM created, the guest provisioned and proven, the record
-# decoded — and then what makes it a deployment and not a demo:
+# The one-button deployment on Google Cloud (deploy/gcp) as a newcomer runs
+# it, then a reset of its machine and a second job.
 #
-#   1. the VM is reset (a reboot in place, on the same chip): both services
-#      come back by themselves, the key files sealed to the chip open
-#      again, the worker's session opens again;
-#   2. a second gate job is submitted over ssh with `vg submit` and comes
-#      back EXACT; `vg verify` replays the audit chain, which has grown
-#      across the reboot — one chain, every decision in order;
-#   3. the VM is deleted, always, also on failure; the record under
-#      evidence/<stamp>/ holds deploy.sh's record (verify/, guest/,
-#      the serial console), the post-reboot results and the runner's log.
+# The run:
+#   1. deploy.sh verifies a release here, creates the Confidential VM and
+#      stands the deployment up on it;
+#   2. the VM is reset, a reboot in place on the same chip. Both services
+#      must come back by themselves, the sealed key files open again, and
+#      the worker's session open on this boot;
+#   3. a second job goes over ssh with `vg submit` and must come back EXACT.
+#      `vg verify` must find one valid audit chain, longer than before;
+#   4. the record goes to evidence/<stamp>/, and the VM is deleted, also after
+#      a failure. The run ends with 4 when a machine may still run. A check
+#      that fails ends the run with 1.
 #
-# Usage: run.sh <project> [tag] [zone] [sev-snp|tdx]   (one n2d-standard-4 or c3-standard-4 for ~12 min)
-# Needs gcloud (signed in), curl, git, python3, cosign, slsa-verifier.
+# Needs gcloud, signed in, curl, git, python3, cosign and slsa-verifier: one
+# n2d-standard-4 or c3-standard-4 for about 12 minutes.
+#
+# Usage: run.sh <project> [tag] [zone] [sev-snp|tdx]
+#        (the release this checkout stands at, or else the latest; the first
+#        zone with a machine free; sev-snp)
 set -euo pipefail
 PROJECT="${1:?usage: run.sh <project> [tag] [zone] [sev-snp|tdx]}"
 TAG="${2:-}"
@@ -34,14 +38,18 @@ EVIDENCE="$WORK/evidence"; PUBLISHED=0; mkdir -p "$EVIDENCE"
 RAW_DIR="${VG_E2E_RAW_DIR:-$HOME/.cache/vaultgenome/gcp-deploy}"; mkdir -p "$RAW_DIR"
 RUNLOG="$EVIDENCE/runner.log"
 log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$RUNLOG"; }
+# shellcheck source=../drop.sh
+. "$HERE/../drop.sh"
 cleanup() {
-  set +e   # nothing below may stop the deletion
+  cleaning "$HERE"
   [ -f "$RUNLOG" ] || RUNLOG=/dev/null   # the record has moved into evidence/ by now
   log "cleanup: deleting $NAME"
-  z="$(gcloud compute instances list --project "$PROJECT" --filter="name=$NAME" --format='value(zone.basename())' 2>/dev/null | head -1 || true)"
-  [ -z "$z" ] || gcloud compute instances delete "$NAME" --project "$PROJECT" --zone "$z" --quiet >/dev/null 2>&1 || true
+  zones="$(gcloud compute instances list --project "$PROJECT" --filter="name=$NAME" --format='value(zone.basename())' 2>"$WORK/err")" || LEFT=1
+  for z in $zones; do gcloud compute instances delete "$NAME" --project "$PROJECT" --zone "$z" --quiet >/dev/null 2>>"$WORK/err" || LEFT=1; done
+  [ -z "${LEFT:-}" ] || { cat "$WORK/err"; echo "WARNING: $NAME may still run; delete it by hand"; }
   if [ "$PUBLISHED" = 0 ] && [ -d "$EVIDENCE" ]; then cp -R "$EVIDENCE" "$RAW_DIR/failed-$STAMP" && echo "the run's stage is kept at $RAW_DIR/failed-$STAMP (outside the tree)"; fi
   rm -rf "$WORK"
+  [ -z "${LEFT:-}" ] || exit 4
 }
 trap cleanup EXIT
 ssh_vm() { gcloud compute ssh "$NAME" --project "$PROJECT" --zone "$ZONE" --quiet --command "$*"; }
@@ -113,5 +121,6 @@ done
 ( cd "$EVIDENCE" && find . -type f -print0 | xargs -0 python3 "$HERE/../redact-record.py" ) 2>/dev/null
 ( cd "$EVIDENCE" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256 > "$WORK/sha256sums.txt" ) && mv "$WORK/sha256sums.txt" "$EVIDENCE/sha256sums.txt"
 FINAL="$HERE/evidence/$STAMP"; mkdir -p "$HERE/evidence"
+[ ! -e "$FINAL" ] || { echo "ERROR: $FINAL is there already: another run began in the same second"; exit 1; }
 mv "$EVIDENCE" "$FINAL"; EVIDENCE="$FINAL"; PUBLISHED=1
 echo "evidence: $EVIDENCE"

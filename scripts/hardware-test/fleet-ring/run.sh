@@ -2,23 +2,48 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# The fleet-ring kit on machines of the clouds: the ring's five servers and
-# three custodians on real chips, the model on the servers, and a mode run on
-# them as dry-run.sh runs it on a workstation — the same machine scripts,
-# the same modes, the same record and check.sh. Every machine and rule it
-# makes it removes, on the record, whatever the run comes to.
+# The fleet ring on real hardware (ADR 0044, ADR 0045, ADR 0046). A model
+# runs on one server of five and is lost with it. Three custodians, each on a
+# machine of its own, choose the next server by the operator's rule and
+# release their shares of the key there. The model goes on, and nobody acts.
 #
-#   run.sh <mode> one-cloud      every machine on Compute Engine: the rehearsal
-#   run.sh <mode> three-clouds   the stage's fleet: servers on Compute Engine,
-#                                EC2 and Azure, a custodian in each of the three
+# The machines, each an AMD SEV-SNP guest (clouds.sh):
+#   three-clouds   servers 1, 4 and 5 on Google Cloud, server 2 on AWS and
+#                  server 3 on Azure, with a custodian in each of the clouds
+#   one-cloud      all eight on Google Cloud
+#   The modes stranger and replace take one machine more, on Google Cloud.
 #
-# Every mode on machines: ring (the acceptance), stale, split, stranger,
-# stop, cut, lift, replace, renew.
+# The run:
+#   1. builds the programs for the machines and for the operator, who is this
+#      computer;
+#   2. reads Google Cloud's quotas, and makes nothing when the machines do not
+#      fit; makes the machines, each reached under keys made for the run;
+#   3. has each machine make its keys, seal them and print its identity;
+#   4. signs the operator's policy, and gives every machine AMD's certificates
+#      for all the chips;
+#   5. starts the servers, the custodians and the operator's console;
+#   6. runs the mode, as dry-run.sh does without a cloud (modes.sh);
+#   7. gathers the record in evidence/<layout>/<mode>/<stamp>/ and checks it
+#      (check.sh);
+#   8. removes every machine and rule, also after a failure.
 #
-# VG_GCP_PROJECT names the project; the AWS and Azure command lines are the
-# runner's, signed in. VG_MAX_RUN is the minutes after which each cloud ends
-# a machine of the run by itself, should the runner go down first: 240 by
-# default, under a day. The record goes in evidence/<layout>/<mode>/<stamp>.
+# It ends with 0 when its last line says PASS, and with 1 otherwise: also when
+# the clouds still list something of the run.
+#
+# Needs gcloud, signed in, Go, git, python3, ssh, rsync, curl and openssl, and
+# for three-clouds aws and az, signed in. The mode ring takes 65 minutes, any
+# other 23 to 44; in one cloud ring takes 84, and any other 23 to 40.
+#
+# Usage: VG_GCP_PROJECT=<project> run.sh <mode> <three-clouds|one-cloud>
+#   <mode> is ring, stale, split, stranger, stop, lift, cut, replace or renew:
+#   dry-run.sh and README.md say what each does.
+#   VG_MAX_RUN   the minutes after which each cloud ends a machine of the run
+#                by itself, should this computer go down first: 240 unless
+#                given, and under a day
+#   VG_TEMPO     how many times longer than on one computer a mode waits: 6
+#                unless given
+#   VG_AWS_REGION, VG_AZURE_LOCATION, VG_AZURE_ZONES, VG_AZURE_ROUNDS
+#                where machines are asked for (clouds.sh)
 # shellcheck source-path=SCRIPTDIR
 set -euo pipefail
 MODE="${1:-}" LAYOUT="${2:-}"
@@ -162,8 +187,10 @@ MIN_MEMORY=$((4 << 30)) KEEP_FREE=$((2 << 30))
 [ "$MODE" != ring ] || export FLEET_MIN_MEMORY="$MIN_MEMORY"
 RESULT=FAIL
 
+# shellcheck source=../drop.sh
+. "$KIT/../drop.sh"
 cleanup() {
-  set +e
+  cleaning "$KIT"
   # The mirror's loop ends, and is waited for: the shell says nothing of
   # its end in the run's log.
   [ ! -f "$W/mirror.pid" ] || { kill "$(cat "$W/mirror.pid")" 2> /dev/null; wait "$(cat "$W/mirror.pid")" 2> /dev/null; }
@@ -219,9 +246,9 @@ cp "$ROOT/internal/shared/tee/testdata/amd/kds-Turin-cert_chain.pem" "$BUILD/amd
 # --- 2. the machines ------------------------------------------------------------------------------------------------
 step "2. the machines ($LAYOUT), each on its chip, reached by the run's key alone"
 if fits $MACHINES > "$EVIDENCE/quotas.txt"; then
-  note "the machines fit Compute Engine's quotas, with room left for the public clock's machine"
+  note "the machines fit Compute Engine's quotas, with room left for one more of four vCPUs"
 else
-  cat "$EVIDENCE/quotas.txt"; note "FAILED: the machines do not fit Compute Engine's quotas with room left for the public clock's machine"; exit 1
+  cat "$EVIDENCE/quotas.txt"; note "FAILED: the machines do not fit Compute Engine's quotas with room left for one more of four vCPUs"; exit 1
 fi
 MYIP="$(curl -sS https://checkip.amazonaws.com | tr -d '[:space:]')"
 export VG_RUNNER_ADDRESS="$MYIP" # the record does not name it (redact-record.py)

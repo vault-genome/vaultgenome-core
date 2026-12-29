@@ -2,28 +2,29 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# The authority's host of the two-host provisioning drill (ADR 0028), as
-# the startup script of a GCP SEV-SNP guest. Steps 1 and 3 of the three
-# commands run here; the run's private bucket (metadata vg-bucket) is the
-# hand-off: the worker's bundle and the base model go out, the worker's
-# identity comes back, the results go out at the end (out/authority.tgz,
-# then out/DONE; out/FAILED when a step that nothing can follow fails).
+# The authority's half of the provision-two-hosts kit (run.sh, ADR 0028): the
+# startup script of an AMD SEV-SNP guest of Google Cloud. The run's private
+# bucket (metadata vg-bucket) is the hand-off. The worker's bundle and the
+# base model go out, the worker's identity comes back, and the results go out
+# at the end (out/authority.tgz, then out/DONE, or out/FAILED when nothing can
+# follow a step that failed).
 #
-#   1. `acpctl provision authority`: keygen, sagvd.json for an
-#      azure-sev-snp worker (the worker's product's AMD chain for sagvd's
-#      verifier, this chip's product's chain in the bundle for the
-#      worker's), sagvd's identity from the chip, its key files sealed,
-#      the bundle written — and removed from this host once handed off.
-#   2. A fine-tune: the tiny base model built here (shipped to the worker,
-#      which restores onto the same bytes), the LoRA adapter trained,
-#      sealed into the genome directory provision made.
-#   3. The worker's identity from the bucket, `acpctl provision
-#      pin-worker`, sagvd on what provision wrote, the worker's session
-#      over the Internet, the gate job, the audit log verified under the
-#      key provision kept for the operator.
+#   1. `acpctl provision authority` makes the keys, writes sagvd.json for an
+#      azure-sev-snp worker, reads sagvd's identity from the chip, seals its
+#      key files and writes the bundle. sagvd's verifier gets the AMD chain of
+#      the worker's product, and the bundle the chain of this chip's product
+#      for the worker's. The bundle is removed from this host when it has been
+#      handed off.
+#   2. The tiny base model is built here and goes to the worker, which
+#      restores onto the same bytes. A LoRA adapter is trained and sealed into
+#      the genome directory.
+#   3. The worker's identity comes from the bucket and `acpctl provision
+#      pin-worker` pins it. sagvd runs on what provision wrote, the worker's
+#      session opens over the Internet, the gate job runs, and the audit log
+#      is verified under the key that provision kept for the operator.
 #
-# Keys, seeds and the token stay on the VM and die with it; the bundle
-# leaves it once, through the bucket, and is deleted here.
+# Keys, seeds and the token stay on the VM and go with it. The bundle leaves
+# it once, through the bucket.
 set -u
 exec > >(tee -a /root/authority.log) 2>&1
 md() { curl -s -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/$1"; }
@@ -145,7 +146,7 @@ import json, sys
 d = json.load(open(sys.argv[1]))
 print("phase=%s worker_measurement=%s worker_provider=%s worker_sealer=%s" % (d["phase"], d["worker"]["measurement_hex"], d["worker"].get("provider"), d["worker"].get("sealer")))
 # An azure-sev-snp worker is pinned to its boot as well (ADR 0037): what
-# sagvd.json now names, beside what the worker's identity printed.
+# sagvd.json names, beside what the worker's identity printed.
 peer = json.load(open(sys.argv[2]))["tee"]["peer"]
 print("worker_boot=%s sagvd_pcr_digests=%s" % (d["worker"].get("vtpm_pcr_digest_hex"), ",".join(peer.get("pcr_digests") or [])))
 PY

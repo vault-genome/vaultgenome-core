@@ -325,8 +325,9 @@ formal:
 
 # The differential test (ADR 0034): the product's SEV-SNP verifier against Google's
 # go-sev-guest (tools/oracle, a module of its own) and VirTEE's snpguest (VG_SNPGUEST,
-# Linux x86-64) on every genuine report in test/corpus/sev-snp, and the auditor's verifier of
-# the audit log on every log on record. RECORDS is a checkout of
+# Linux x86-64) on every genuine report in test/corpus/sev-snp, the auditor's verifier of the
+# audit log on every log on record, and the judges of the hardware kits on a good run of each
+# and on copies of it with one fault. RECORDS is a checkout of
 # https://github.com/vault-genome/evidence. Not part of vault-gate.
 RECORDS ?= ../evidence
 .PHONY: differential
@@ -334,6 +335,7 @@ differential:
 	$(GO) test -tags differential ./internal/shared/tee/ -run TestDifferential -count=1 -v
 	VG_RECORDS="$(abspath $(RECORDS))" $(GO) test -tags differential ./internal/audit/chain/ -run TestDifferential_Auditor -count=1 -v
 	$(GO) test -tags differential ./internal/genome/keyshare/ -run TestDifferential_SecondReader -count=1 -v
+	VG_RECORDS="$(abspath $(RECORDS))" $(GO) test -tags differential ./test/differential/ -run TestDifferential -count=1 -v
 
 # bulletins-fresh holds the days AMD's security bulletins and revocation
 # lists were read for this build (docs/compliance/sev-snp-tcb-floors.md) to

@@ -2,18 +2,19 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Startup script for the Verifier host (a plain GCP VM, Ubuntu 24.04): the
-# bank's RATS Verifier, on a machine of its own. Builds Veraison from the
-# source tree the bench validated (the sevsnp scheme, our patches), deploys
-# it natively, makes its service certificates under the kit's root CA with
-# the VM's name as a SAN, takes only callers with a certificate of that CA,
-# starts the four services and says READY on the serial console. The
-# runner then provisions it (AMD's root, the attester's launch) over the
-# provisioning API. At the end (metadata vg-done=1) it prints its logs as a
-# base64 tarball between ===VERIFIER-BEGIN=== and ===VERIFIER-END===.
+# The Verifier's half of the returnpath-rats kit (run.sh): the startup script
+# of a plain VM on Ubuntu 24.04. It builds Veraison from the sources that the
+# runner sent (they hold the sevsnp scheme with the patches it needs) and
+# deploys it without containers. It makes the services' certificates under the
+# kit's root CA with the VM's name as a SAN, takes only callers with a
+# certificate of that CA, starts the four services and says READY on the
+# serial console. The runner then gives it AMD's root and the attester's
+# launch over the provisioning API. At the end (metadata vg-done=1) it prints
+# its logs as a base64 tarball between ===VERIFIER-BEGIN=== and
+# ===VERIFIER-END===.
 #
-# Inputs (instance metadata): vg-bucket (GCS: verifier/veraison-src.tgz,
-# verifier/rootCA.crt, verifier/rootCA.key), vg-name (this VM's name).
+# Inputs (instance metadata): vg-bucket, the bucket that holds verifier/
+# {veraison-src.tgz,rootCA.crt,rootCA.key}, and vg-name, this VM's name.
 set -u
 exec > >(tee -a /root/verifier.log) 2>&1
 # a startup script runs with no HOME: Go needs its module cache and build cache named
@@ -29,8 +30,8 @@ mark boot
 step "packages"
 export DEBIAN_FRONTEND=noninteractive
 for i in $(seq 1 12); do apt-get update -qq >/dev/null 2>&1 && apt-get install -y -qq make gcc git sqlite3 openssl jq jose curl ca-certificates protobuf-compiler gettext-base python3 >/dev/null 2>&1 && break; sleep 10; done
-step "Go 1.27.2 (pinned, from go.dev, checksum verified)"
-GO_TGZ=go1.27.2.linux-amd64.tar.gz; GO_SHA=ecbadb99091a3f46e31f5f934b068b1864eafa7995211b39eaddf76996045fe5
+step "Go 1.27.5 (pinned, from go.dev, checksum verified)"
+GO_TGZ=go1.27.5.linux-amd64.tar.gz; GO_SHA=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
 curl -sSfL -o "$GO_TGZ" "https://go.dev/dl/$GO_TGZ" && echo "$GO_SHA  $GO_TGZ" | sha256sum -c - >> "$OUT/steps.txt" 2>&1 || { say "===VERIFIER-FAIL=== go download"; exit 1; }
 rm -rf /usr/local/go && tar -C /usr/local -xzf "$GO_TGZ"
 export PATH=/usr/local/go/bin:/root/go/bin:$PATH GOFLAGS=-buildvcs=false GOTOOLCHAIN=local

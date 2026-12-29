@@ -1,13 +1,13 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Command enclave is the program of the sealer's hardware run (ADR 0036,
-// part four, stage one): the whole of a Nitro enclave image. It attests
-// itself through the NSM with the shipping producer, opens the sealed
-// secrets its parent hands it with the shipping sealer — KMS Decrypt with
-// its own attestation document as Recipient, KMS's CMS answer opened in
-// here — and reports to its parent what opened and what was refused. It
-// never sends a secret out: what it reports of one is its SHA-256.
+// Command enclave is the program of the sealer's hardware run (ADR 0036):
+// the whole of a Nitro enclave image. It attests itself through the NSM with
+// the product's producer and opens the sealed secrets that its parent hands
+// it with the product's sealer: KMS Decrypt with its own attestation document
+// as Recipient, and KMS's CMS answer opened in here. It reports to its parent
+// what opened and what was refused. It never sends a secret out: what it
+// reports of one is its SHA-256.
 //
 // Its configuration is in the image (/etc/vg/enclave.json), so PCR0 covers
 // it: the KMS keys and the parent's vsock ports. The parent is not trusted:

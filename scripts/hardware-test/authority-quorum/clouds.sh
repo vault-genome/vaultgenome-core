@@ -32,16 +32,13 @@
 # Who may reach what, from outside each cloud's own network:
 #
 #   R2, R3 port 22     from the postman's address
-#   R2, R3 port 8444   from the primary's and the standby's addresses: a
-#                      sentinel asks a custodian for its word there; and
-#                      from the addresses of the two other custodians: the
-#                      custodians ask each other whether they are there —
-#                      and, in part two, from the machine of the reserve's,
-#                      which comes in among them
-#   R1, R4 port 8444   from the same addresses — the policy names for each
-#                      the one address all of them reach
-#   the standby 8443   from the addresses of the three custodians and the
-#                      reserve; so the next standby, C, in part two
+#   R2, R3 port 8444   from the primary and the standby, whose sentinels ask
+#                      a custodian for its word there; from the two other
+#                      custodians, which ask whether it is there; and from
+#                      the reserve, where there is one
+#   R1, R4 port 8444   from the same addresses: the policy names one address
+#                      for each, which all of them reach
+#   B and C port 8443  from the three custodians and the reserve
 #
 # shellcheck shell=bash
 # shellcheck disable=SC2034  # the names below are read by run.sh
@@ -49,17 +46,13 @@
 AWS_REGION="${VG_AWS_REGION:-us-east-2}"
 AWS_TYPE="${VG_AWS_TYPE:-m6a.large}"
 AZ_LOCATION="${VG_AZURE_LOCATION:-westeurope}"
-# Which host a machine is placed on is Azure's to choose, and the
-# admission refuses one whose chip firmware is below AMD's floor (lib.sh,
-# admit; ADR 0033). The size is the one the deploy kit's records were made
-# on (../azure-deploy): on 2026-11-20 four machines of the size below it,
-# Standard_DC2as_v5, in two regions, each stood on a host under that
-# floor, and the two of this size did not.
+# Which host a machine is placed on is Azure's to choose, and the admission
+# refuses one whose chip firmware is below AMD's floor (lib.sh, admit; ADR
+# 0033). The size is the one of the deploy kit (../azure-deploy). The size
+# below it, Standard_DC2as_v5, is placed on hosts under that floor more often.
 AZ_SIZE="${VG_AZURE_SIZE:-Standard_DC4as_v5}"
 # The zone, where one is named: the hosts of one zone of a region can meet
-# that floor while another's do not — in westeurope on 2026-11-28 the
-# hosts of zone 1 ran the SNP firmware 0x1C, those of zones 2 and 3 0x17 —,
-# and where none is named Azure chooses the zone as well.
+# that floor while another's do not. Where none is named Azure chooses it.
 AZ_ZONE="${VG_AZURE_ZONE:-}"
 AZ_IMAGE="${VG_AZURE_IMAGE:-Canonical:ubuntu-24_04-lts:cvm:latest}"
 AZ_ADMIN=vg
@@ -109,8 +102,8 @@ aws_up() {
 
 # azure_up: custodian 3's machine, in a resource group of the run's own.
 azure_up() {
-  az group create -n "$AZ_RG" -l "$AZ_LOCATION" --tags app=vaultgenome purpose=authority-quorum-kit -o none
   CREATED_AZ=1
+  az group create -n "$AZ_RG" -l "$AZ_LOCATION" --tags app=vaultgenome purpose=authority-quorum-kit -o none
   R3_IP="$(az vm create -g "$AZ_RG" -n "$(custodian 3)" -l "$AZ_LOCATION" ${AZ_ZONE:+--zone "$AZ_ZONE"} --image "$AZ_IMAGE" --size "$AZ_SIZE" \
     --security-type ConfidentialVM --os-disk-security-encryption-type DiskWithVMGuestState \
     --enable-secure-boot true --enable-vtpm true \
@@ -131,11 +124,12 @@ postman_up() {
   printf '2 ubuntu@%s aws aws-sev-snp\n3 %s@%s azure azure-sev-snp %s\n' "$R2_IP" "$AZ_ADMIN" "$R3_IP" "$(cat "$ROOT/deploy/azure/accept-without.txt")" > "$BUILD/remotes"
   { echo "$R2_IP $(cut -d' ' -f1-2 "$BUILD/host-2.pub")"; echo "$R3_IP $(cut -d' ' -f1-2 "$BUILD/host-3.pub")"; } > "$BUILD/known_hosts"
   for z in ${ZONES_P//,/ }; do
+    echo "$z" > "$BUILD/zone.$POSTMAN"   # before the call, as run.sh's boot
     if gcloud compute instances create "$POSTMAN" --project "$PROJECT" --zone "$z" --machine-type e2-small \
         --image-family ubuntu-2404-lts-amd64 --image-project ubuntu-os-cloud --boot-disk-size 20GB \
         --scopes storage-rw --metadata "vg-bucket=$BUCKET,vg-mode=$MODE" \
         --metadata-from-file "vg-common=$FAILOVER/common.sh,vg-lib=$HERE/lib.sh,vg-custodian=$HERE/custodian.sh,vg-postbox=$HERE/postbox.sh,vg-remotes=$BUILD/remotes,vg-ssh-key=$BUILD/postman-key,vg-known-hosts=$BUILD/known_hosts,startup-script=$HERE/postman.sh" >/dev/null 2>"$BUILD/boot.err"; then
-      echo "$z" > "$BUILD/zone.$POSTMAN"; log "   $POSTMAN in $z (e2-small, no chip: it holds no key)"; return 0
+      log "   $POSTMAN in $z (e2-small, no chip: it holds no key)"; return 0
     fi
     log "   $z refused $POSTMAN: $(tr -s '\n ' '  ' < "$BUILD/boot.err" | cut -c1-300)"
     gcloud compute instances delete "$POSTMAN" --project "$PROJECT" --zone "$z" --quiet >/dev/null 2>&1 || true
@@ -163,7 +157,7 @@ afar_ssh() {
 afar_words() {
   local a b r1 r4="" s ranges
   a="$(ext_ip "$PRIMARY")"; b="$(ext_ip "$STANDBY")"; r1="$(ext_ip "$(custodian 1)")"
-  # The machine of the reserve, where the policy names one (part two).
+  # The machine of the reserve, where the policy names one.
   for s in ${SPARES:-}; do r4="$(ext_ip "$(custodian "$s")")"; done
   ranges="{CidrIp=$a/32},{CidrIp=$b/32},{CidrIp=$r1/32},{CidrIp=$R3_IP/32}"
   [ -z "$r4" ] || ranges="$ranges,{CidrIp=$r4/32}"
@@ -172,12 +166,12 @@ afar_words() {
   local from_az=("$a/32" "$b/32" "$r1/32" "$R2_IP/32"); [ -z "$r4" ] || from_az+=("$r4/32")
   az network nsg rule create -g "$AZ_RG" --nsg-name "$(nsg)" -n custodian-word --priority 1010 --direction Inbound --access Allow --protocol Tcp \
     --source-address-prefixes "${from_az[@]}" --destination-port-ranges 8444 -o none
+  CREATED_RULE_IN=1
   gcloud compute firewall-rules create "$RULE-in" --project "$PROJECT" --network default --direction INGRESS --action allow \
     --rules tcp:8443 --source-ranges "$r1/32,$R2_IP/32,$R3_IP/32${r4:+,$r4/32}" --target-tags "$TAG-b" >/dev/null
-  CREATED_RULE_IN=1
+  CREATED_RULE_R=1
   gcloud compute firewall-rules create "$RULE-r" --project "$PROJECT" --network default --direction INGRESS --action allow \
     --rules tcp:8444 --source-ranges "$a/32,$b/32,$R2_IP/32,$R3_IP/32" --target-tags "$TAG-r" >/dev/null
-  CREATED_RULE_R=1
   [ -z "$r4" ] || log "   the machine of the reserve ($r4) among them: R2 and R3 take it on 8444, the standbys on 8443, and it is asked on 8444 as custodian 1 is (rule $RULE-r)"
   log "   port 8444 of each custodian: from the primary ($a), the standby ($b) and the two other custodians ($r1, $R2_IP, $R3_IP; rule $RULE-r for $(custodian 1)); port 8443 of the standby: from the three custodians (rule $RULE-in)"
 }
@@ -195,7 +189,7 @@ afar_machines() {
 # custodians are admitted, while each machine stands (custodian-N-
 # instance.txt, what the checks read), and again at the end of the run
 # (custodian-N-instance-end.txt), when one may have been lost: a machine
-# lost in part two's second loss is terminated by then, and EC2 says so.
+# lost with B is terminated by then, and EC2 says so.
 afar_records() {
   local sfx="${1:-}"
   aws ec2 describe-instances --region "$AWS_REGION" --instance-ids "$AWS_ID" \
@@ -227,12 +221,11 @@ afar_trace() {
 }
 
 # afar_destroy <custodian index>: that custodian's machine outside Compute
-# Engine, lost at the second loss of part two (it powers itself off as a
-# lost machine does: lib.sh, lost): seen stopped in its cloud's API, and
-# deleted, on the record — as run.sh's destroy does on Compute Engine. What
-# a cloud's command line says when it fails is not put in the record: an
-# error of the AWS one can name the account; it goes to the run's own
-# folder.
+# Engine, lost with B in replace (it powers itself off as a lost machine
+# does: lib.sh, lost): seen stopped in its cloud's API, and deleted, on the
+# record — as run.sh's destroy does on Compute Engine. What a cloud's command
+# line says when it fails is not put in the record: an error of the AWS one
+# can name the account; it goes to the run's own folder.
 afar_destroy() {
   local st
   case "$1" in

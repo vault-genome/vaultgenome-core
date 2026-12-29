@@ -3,17 +3,17 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # Startup script of the release-deploy-images guest (GCP SEV-SNP, Ubuntu
-# 24.04): the Return Path with sagvd and acp-compute running FROM THE
-# RELEASE IMAGES, loaded from the tarballs the runner verified and put in
-# the bucket. The flow is gcp-sev-snp/returnpath-e2e/cvm-returnpath.sh's —
-# provisioning, identities from the chip, the key files sealed to it, a
-# real fine-tune sealed by the released acpctl, the thief and the unpinned
-# worker refused, the gate job EXACT, the audit log verified — with every
-# daemon invocation a `docker run` of the image, the chip reachable as
+# 24.04): the Return Path with sagvd and acp-compute running from the release
+# images, loaded from the tarballs the runner verified and put in the bucket.
+# The flow is that of gcp-sev-snp/returnpath-e2e/cvm-returnpath.sh:
+# provisioning, identities from the chip, the key files sealed to it, a real
+# fine-tune sealed by the released acpctl, the thief and the unpinned worker
+# refused, the gate job EXACT, the audit log verified. Every call of a daemon
+# is a `docker run` of its image, with the chip reachable as
 # deploy/compose/README.md states: the whole configfs bound read-write,
-# Docker's default AppArmor profile set aside, /dev/sev-guest and
-# /dev/tpmrm0 passed, root inside (configfs creates a request's attribute
-# files owned by root). The worker's door is the image's own Python.
+# Docker's default AppArmor profile set aside, /dev/sev-guest and /dev/tpmrm0
+# passed, root inside (configfs creates a request's attribute files owned by
+# root). The worker's door is the image's own Python.
 exec > >(tee /root/e2e.log) 2>&1
 set -u
 md() { curl -sf -H 'Metadata-Flavor: Google' "http://metadata.google.internal/computeMetadata/v1/instance/$1"; }

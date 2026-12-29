@@ -2,20 +2,18 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """
-vsock-receive.py — parent-side listener for production-mode AWS Nitro
-Enclaves attestation capture.
+vsock-receive.py: receive the attestation document from the enclave.
 
-Pairs with the in-enclave `vsock-attest` Go binary (see ../vsock-attest/).
-Listens on AF_VSOCK CID=VMADDR_CID_ANY port=5005, accepts ONE connection
-from the running enclave, reads:
+It runs on the instance and is the other end of vsock-attest, the program in
+the enclave (../vsock-attest/). It listens on vsock port 5005, takes one
+connection, reads
 
     [ 4 bytes big-endian length ][ N bytes COSE_Sign1 attestation document ]
 
-and writes the COSE_Sign1 bytes to the path given on the command line.
+and writes the document to the file named on the command line. It exits 0 if
+it did, and non-zero if anything went wrong.
 
-Exits 0 on success, non-zero on protocol/IO error.
-
-Usage (run on parent EC2 BEFORE launching the enclave):
+Usage, before the enclave starts:
 
     python3 vsock-receive.py 04-attestation-document.bin &
     LISTENER_PID=$!
@@ -23,7 +21,7 @@ Usage (run on parent EC2 BEFORE launching the enclave):
         --cpu-count 2 --enclave-cid 16     # NO --debug-mode
     wait "$LISTENER_PID"
 
-Requires Python 3.7+ (AF_VSOCK socket support). No third-party deps.
+Needs Python 3.7 or later on Linux, and no other package.
 """
 from __future__ import annotations  # for `bytes | None` on Python 3.7-3.9
 
@@ -34,7 +32,7 @@ import sys
 import time
 
 DEFAULT_PORT = 5005
-ACCEPT_TIMEOUT_SECONDS = 180  # plenty of slack while the enclave boots
+ACCEPT_TIMEOUT_SECONDS = 180  # time for the enclave to boot
 
 
 def main() -> int:
@@ -64,7 +62,7 @@ def main() -> int:
         return 3
     print(f"[vsock-receive] connection from CID={addr[0]} port={addr[1]}", flush=True)
 
-    # Length-prefix framing: 4 bytes big-endian
+    # The length first: 4 bytes, big-endian.
     length_buf = recvall(conn, 4)
     if length_buf is None:
         sys.stderr.write("[vsock-receive] EOF before length\n")
@@ -93,7 +91,7 @@ def main() -> int:
 
     conn.close()
     s.close()
-    # Brief grace period so the enclave can finish its own close cleanly
+    # Time for the enclave to close its end.
     time.sleep(0.5)
     return 0
 

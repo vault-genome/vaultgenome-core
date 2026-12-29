@@ -2,11 +2,10 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# 04-demo2-chain.sh — Demo 2 chain operations on real Azure SEV-SNP
-# hardware. Either uses pre-existing chain bundles in ./generations/
-# (transferred from another VM), or seals fresh ones from a tiny
-# directory of test data. Chain semantics — parent linkage, lineage
-# walk, rewind — are the same in both cases.
+# 04-demo2-chain.sh: seal a chain of six small generations, check that each
+# names its parent, walk from the last to the first, and open the one in the
+# middle. It runs on the Confidential VM. Bundles that are already in
+# ~/vg/generations/ are used as they are.
 
 set -euo pipefail
 

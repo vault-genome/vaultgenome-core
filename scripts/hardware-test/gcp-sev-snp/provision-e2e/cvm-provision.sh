@@ -2,30 +2,28 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Startup script for a GCP AMD SEV-SNP Confidential VM (Ubuntu 24.04): a
-# deployment stood up by one command, then proven the way returnpath-e2e
-# proves one.
+# The guest's half of the provision-e2e kit (run.sh): the startup script of an
+# AMD SEV-SNP Confidential VM on Ubuntu 24.04.
 #
-# `acpctl provision` runs the release's acp-keygen, writes both daemons'
-# configurations for the family configfs-tsm says (--provider auto, which
-# is sev-snp here), fetches the Milan chain from AMD KDS and verifies it
-# against the pinned roots, reads each daemon's identity from the chip and
-# pins it on the other side, keeps the operator's token and the audit
-# public key under operator/, and seals every key file to the chip's
-# derived key. Then both daemons start on what it wrote, the real vg_genome
-# worker fine-tunes a genome on this guest, acpctl seals it into the
-# genome directory provision made, a gate job goes over the Return Path,
-# acp-compute restores the model through the door and answers, sagvd
-# judges the answer EXACT, and the audit log verifies under the key
-# provision kept.
+# `acpctl provision` makes the keys with acp-keygen, writes both daemons'
+# configurations for the family that configfs-tsm names (--provider auto,
+# which is gcp-sev-snp here), fetches the Milan chain from AMD's key service
+# and verifies it against the pinned roots, reads each daemon's identity from
+# the chip and pins it on the other side, keeps the operator's token and the
+# audit public key under operator/, and seals every key file to the chip's
+# derived key. Both daemons then start on what it wrote. The vg_genome worker
+# fine-tunes a genome on this guest and acpctl seals it into the genome
+# directory of that deployment. A gate job goes over the Return Path:
+# acp-compute restores the model through the door and answers, sagvd judges
+# the answer, and the audit log is verified under the key that provision kept.
 #
-# Inputs (instance metadata): vg-bucket — GCS bucket holding e2e/{sagvd,
-# acp-compute,acpctl,keygen,genome-worker.tgz}. Output: a base64 tarball
-# of the results on the serial console between ===E2E-BEGIN=== and
-# ===E2E-END=== (three copies), decoded by ../returnpath-e2e/decode-results.sh:
-# provision.json, the identities, the configurations (paths, no secret),
-# the sealed files' shapes, the job view, the logs, the verified audit log.
-# Keys, seeds and the token stay on the VM and die with it.
+# Inputs (instance metadata): vg-bucket, the bucket that holds e2e/{sagvd,
+# acp-compute,acpctl,keygen,genome-worker.tgz}. Output: a base64 tarball of
+# the results on the serial console between ===E2E-BEGIN=== and ===E2E-END===,
+# three copies, which ../returnpath-e2e/decode-results.sh reads:
+# provision.json, the identities, the configurations (paths, no secret), the
+# sealed files' shapes, the job view, the logs, the verified audit log. Keys,
+# seeds and the token stay on the VM and go with it.
 set -u
 exec > >(tee -a /root/e2e.log) 2>&1
 md() { curl -s -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/$1"; }

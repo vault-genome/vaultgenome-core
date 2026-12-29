@@ -23,7 +23,7 @@
 #                                                     steps, training on to them
 #   go-on.sh next <env file> <policy> <registry> [<CA bundle>]
 #       the operator's next policy names this machine the primary (vg-mode
-#       replace, part two of the kit): its sentinel is stopped and started
+#       replace): its sentinel is stopped and started
 #       again under that policy — the same key, outbox, tripwire and chip,
 #       the custodians' words verified with the registry given — and
 #       training goes on once more, to STEPS_NEXT

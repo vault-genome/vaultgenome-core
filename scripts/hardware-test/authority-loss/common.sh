@@ -38,9 +38,9 @@ python_runtime() {
   export DEBIAN_FRONTEND=noninteractive
   systemctl stop unattended-upgrades apt-daily.service apt-daily-upgrade.service 2>/dev/null || true
   for i in $(seq 1 60); do fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1 || break; sleep 5; done
-  # A mirror that answers but trickles (one run saw 10 KB/s for a quarter
-  # of an hour) would stall the drill: apt gives up on a silent connection
-  # after 30 s and retries, and pip the same.
+  # A mirror that answers but trickles, at 10 KB/s say, would stall the
+  # drill. So apt and pip give up on a silent connection, after 30 s and
+  # 60 s, and try again.
   local APT="apt-get -o DPkg::Lock::Timeout=300 -o Acquire::http::Timeout=30 -o Acquire::Retries=3"
   $APT update -qq > /dev/null && $APT install -y -qq python3-venv python3-pip > /dev/null
   python3 -m venv /opt/vg

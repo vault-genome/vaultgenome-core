@@ -2,30 +2,33 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# The soak on real AMD SEV-SNP (P1-5): sagvd and acp-compute, both attesting
-# with the chip (ADR 0014), a genome fine-tuned by the real vg_genome worker
-# on the guest, then one authority at max_sessions=N and N workers kept busy
-# for VG_SOAK_MINUTES (60). On a fresh GCP Confidential VM:
+# One authority under load for hours on an AMD SEV-SNP Confidential VM of
+# Google Cloud: sagvd at max_sessions=N serves N workers with 2N jobs in
+# flight all the time, and the daemons are measured every minute.
 #
-#   1. builds sagvd, acp-compute, acpctl and acp-keygen for linux/amd64 from this tree;
-#   2. uploads them, the worker package (workers/genome) and the AMD Milan
-#      cert chain to a new private bucket;
+# The run:
+#   1. builds sagvd, acp-compute, acpctl and acp-keygen for linux/amd64;
+#   2. puts them and the worker package (workers/genome) in a new private
+#      bucket;
 #   3. boots an n2d SEV-SNP VM whose startup script is cvm-returnpath-soak.sh;
-#   4. waits for the results on the serial console, decodes and checks them;
-#   5. deletes the VM and the bucket — always, also on failure.
+#   4. waits for the results on the serial console and writes them to
+#      evidence/<stamp>/ (summarize.py makes the percentiles of them);
+#   5. deletes the VM and the bucket, also after a failure;
+#   6. judges the record (check.sh). It ends with 0 when it prints PASS, and
+#      with 4 when a machine may still run.
 #
-# Cost: one n2d-standard-8 for the soak plus about fifteen minutes (the
-# guest installs the pinned CPU torch). Requires gcloud logged in to a
-# project with the Compute and Storage APIs enabled.
+# Needs gcloud, signed in to a project with the Compute and Storage APIs on, Go
+# and python3: one n2d-standard-8 for the soak and about 15 minutes more.
 #
-# Usage: run.sh <project> [zone]   (default zone us-central1-c)
-# VG_SEGMENT_EVENTS=N closes the audit log into segments of N events and
-# VG_RETAIN_SECONDS=S expires finished jobs after S seconds (ADR 0027; both
-# 0 = off, as 0.5.0 behaved); the snapshots then carry the files' sizes.
-# VG_WORKERS=N (default 3) workers and 2N jobs in flight; VG_SOAK_MINUTES
-# (default 60) the soak's length; VG_MACHINE (default n2d-standard-8) the
-# guest's machine type: the workers are the real CPU door and contend for
-# the cores.
+# Usage: run.sh <project> [zone]     (us-central1-c unless given)
+#   VG_WORKERS=<N>         the workers, 3 unless set
+#   VG_SOAK_MINUTES=<m>    the length of the soak, 60 unless set
+#   VG_MACHINE=<type>      the machine type, n2d-standard-8 unless set: the
+#                          workers restore on the CPU and share its cores
+#   VG_SEGMENT_EVENTS=<n>  closes the audit log into segments of n events (ADR
+#                          0027); 0, off, unless set
+#   VG_RETAIN_SECONDS=<s>  lets finished jobs expire after s seconds (ADR 0027);
+#                          0, off, unless set
 set -euo pipefail
 
 PROJECT="${1:?usage: run.sh <project> [zone]}"
@@ -42,11 +45,14 @@ BUILD="$(mktemp -d)"
 
 cleanup() {
   echo "cleanup: deleting $NAME and gs://$BUCKET"
-  gcloud compute instances delete "$NAME" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>&1 || true
-  gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT" >/dev/null 2>&1 || true
+  gcloud compute instances delete "$NAME" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>"$BUILD/err" \
+    || grep -q 'was not found' "$BUILD/err" || { cat "$BUILD/err"; echo "WARNING: $NAME may still run; delete it by hand"; LEFT=1; }
+  drop "gs://$BUCKET" gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT"
   rm -rf "$BUILD"
 }
-trap cleanup EXIT
+# shellcheck source-path=SCRIPTDIR source=../../end.sh
+. "$HERE/../../end.sh"
+trap end EXIT
 
 echo "build (linux/amd64)"
 ( cd "$ROOT" && for b in sagvd acp-compute acpctl; do
@@ -71,7 +77,7 @@ echo "waiting for results on the serial console (the soak plus 30 min)"
 RAW_DIR="${VG_E2E_RAW_DIR:-$HOME/.cache/vaultgenome/returnpath-soak}"
 mkdir -p "$RAW_DIR"
 SERIAL="$RAW_DIR/serial-$STAMP.txt"
-for i in $(seq 1 $(( (${VG_SOAK_MINUTES:-60} + 30) * 2 ))); do
+for _ in $(seq 1 $(( (${VG_SOAK_MINUTES:-60} + 30) * 2 ))); do
   sleep 30
   gcloud compute instances get-serial-port-output "$NAME" --project "$PROJECT" --zone "$ZONE" 2>/dev/null | python3 "$REDACT" --stream > "$SERIAL" || true
   grep -q "===E2E-END===" "$SERIAL" && break
@@ -79,4 +85,5 @@ done
 grep -q "===E2E-END===" "$SERIAL" || { echo "no results after the soak plus 30 minutes"; tail -40 "$SERIAL"; exit 1; }
 echo "serial capture: $SERIAL ($(shasum -a 256 "$SERIAL" | cut -d' ' -f1))"
 
-"$HERE/../returnpath-e2e/decode-results.sh" "$SERIAL" "$HERE/evidence"
+DECODED="$("$HERE/../returnpath-e2e/decode-results.sh" "$SERIAL" "$HERE/evidence")"; echo "$DECODED"
+RECORD="${DECODED##* -> }"

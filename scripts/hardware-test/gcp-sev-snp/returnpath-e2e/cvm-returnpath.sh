@@ -2,41 +2,41 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Startup script for a GCP AMD SEV-SNP Confidential VM (Ubuntu 24.04).
+# The guest's half of the returnpath-e2e kit (run.sh): the startup script of an
+# AMD SEV-SNP Confidential VM on Ubuntu 24.04.
 #
-# The Return Path on real hardware (ADR 0013, 0014): sagvd and acp-compute
-# both attest with the chip (tee.provider "gcp-sev-snp", reports through
-# the kernel's configfs-tsm) and each pins the other's launch measurement;
-# the real vg_genome worker fine-tunes a genome on this guest, acpctl seals
-# it, a gate job goes over the Return Path, acp-compute restores the model
-# in memory through the door and answers, sagvd judges the answer and puts
-# every decision on its signed audit log. A worker whose Evidence is not the
-# pinned identity must be refused, and the refusal recorded; a copy of the
-# sealed key files must be no key at all off this chip.
+# The Return Path on the chip (ADR 0013, 0014): sagvd and acp-compute both
+# attest with it, their reports taken through the kernel's configfs-tsm, and
+# each pins the other's launch measurement. The vg_genome worker fine-tunes a
+# genome on this guest and acpctl seals it. A gate job goes over the Return
+# Path: acp-compute restores the model in memory through the door and answers,
+# and sagvd judges the answer and puts every decision on its signed audit log.
+# A worker whose Evidence is not the pinned identity must be refused, and the
+# refusal recorded. A copy of the sealed key files must not open off this
+# chip.
 #
-# Inputs (instance metadata): vg-bucket — GCS bucket holding e2e/{sagvd,
-# acp-compute,acpctl,keygen,genome-worker.tgz}; the AMD Milan chain is fetched
-# here from AMD KDS by acpctl, which verifies it against the pinned roots.
+# Inputs (instance metadata): vg-bucket, the bucket that holds e2e/{sagvd,
+# acp-compute,acpctl,keygen,genome-worker.tgz}. acpctl fetches the AMD Milan
+# chain from AMD's key service here and verifies it against the pinned roots.
 # Output: a base64 tarball of the results on the serial console between
-# ===E2E-BEGIN=== and ===E2E-END=== (three copies), decoded by
-# decode-results.sh. The tarball holds reports, job views, identities and
-# logs only; keys, seeds, tokens and configs stay on the VM and die with it.
+# ===E2E-BEGIN=== and ===E2E-END===, three copies, which decode-results.sh
+# reads. It holds reports, job views, identities and logs. Keys, seeds, tokens
+# and configurations stay on the VM and go with it.
 set -u
 exec > >(tee -a /root/e2e.log) 2>&1
 md() { curl -s -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/$1"; }
-# The record is named by the runner's stamp (vg-stamp), unique per run —
-# two guests booted in the same second would otherwise share a name and
-# the later decode would overwrite the earlier record. Absent, the guest's
-# own clock names it, as before.
+# The record is named by the runner's stamp (vg-stamp), which is unique to the
+# run: of two guests that boot in the same second, the later record would
+# replace the earlier. Without a stamp the guest's own clock names it.
 STAMP=$(md attributes/vg-stamp 2>/dev/null || true); case "$STAMP" in 20[0-9][0-9][01][0-9][0-3][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z) ;; *) STAMP=$(date -u +%Y%m%dT%H%M%SZ);; esac
 WORK=/root/e2e; OUT=$WORK/out/$STAMP; mkdir -p "$OUT"; cd "$WORK"
 BUCKET=$(md attributes/vg-bucket)
 SEALER=$(md attributes/vg-sealer 2>/dev/null || true); case "$SEALER" in auto|tee|tpm2) ;; *) SEALER=auto;; esac
 PROFILE=$(md attributes/vg-profile 2>/dev/null || true); case "$PROFILE" in general|fips|cnsa) echo "profile=$PROFILE" >> "$OUT/steps.txt";; *) PROFILE="";; esac
 FIPS=$(md attributes/vg-fips 2>/dev/null || true); [ "$FIPS" = 1 ] || FIPS=0
-# VG_FIPS=1 on the runner (ADR 0030, part two): every Go process on this
-# guest runs under enforcement; a non-approved service fails instead of
-# succeeding. The binaries came built on the certified module.
+# VG_FIPS=1 on the runner (ADR 0030): the binaries came built on the certified
+# module, and every Go process on this guest runs under enforcement, in which a
+# service that is not approved fails.
 if [ "$FIPS" = 1 ]; then export GODEBUG=fips140=only; echo "fips=1 GODEBUG=fips140=only" >> "$OUT/steps.txt"; fi
 { echo "instance=$(md name)"; echo "zone=$(md zone | awk -F/ '{print $NF}')"; echo "machine=$(md machine-type | awk -F/ '{print $NF}')"; echo "captured=$STAMP"; } > "$OUT/metadata.txt"
 uname -a > "$OUT/kernel.txt"
@@ -163,7 +163,7 @@ python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["audit_public_ke
 # measurement of this VM; each pins the other's.
 write_configs "$VMEAS" "$WMEAS"
 
-step "the key files sealed to this host (ADR 0023; the sealer is tee.sealer=$SEALER, ADR 0025 step 1b)"
+step "the key files sealed to this host (ADR 0023; the sealer is tee.sealer=$SEALER, ADR 0025)"
 # seal-keys seals the API token file too: the operator's copy is taken first.
 cp "$S/sagvd/api_token" "$WORK/api_token.operator" && chmod 600 "$WORK/api_token.operator"
 # The second rogue below plays a thief who held the worker's plaintext key

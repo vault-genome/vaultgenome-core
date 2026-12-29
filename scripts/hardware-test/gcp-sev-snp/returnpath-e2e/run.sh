@@ -2,40 +2,45 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Runs the Return Path on real AMD SEV-SNP: sagvd and acp-compute, both
-# attesting with the chip (ADR 0014), a genome fine-tuned by the real
-# vg_genome worker on the guest and restored by the worker's door, judged
-# and put on the record. On a fresh GCP Confidential VM:
+# The Return Path on an AMD SEV-SNP Confidential VM of Google Cloud: sagvd and
+# acp-compute both attest with the chip (ADR 0014), the worker restores a
+# genome that was fine-tuned on the guest and answers, and the authority
+# judges the answer and puts every decision on the record. Two rogues are
+# refused.
 #
-#   1. builds sagvd, acp-compute, acpctl and acp-keygen for linux/amd64 from this tree;
-#   2. uploads them, the worker package (workers/genome) and the AMD Milan
-#      cert chain to a new private bucket;
+# The run:
+#   1. builds sagvd, acp-compute, acpctl and acp-keygen for linux/amd64;
+#   2. puts them and the worker package (workers/genome) in a new private
+#      bucket;
 #   3. boots an n2d SEV-SNP VM whose startup script is cvm-returnpath.sh;
-#   4. waits for the results on the serial console, decodes and checks them;
-#   5. deletes the VM and the bucket — always, also on failure.
+#   4. waits for the results on the serial console, writes them to
+#      evidence/<stamp>/ and judges them: it ends with 0 when it prints PASS;
+#   5. deletes the VM and the bucket, also after a failure. The run ends with
+#      4 when a machine may still run.
 #
-# Cost: one n2d-standard-4 for about fifteen minutes (the guest installs the
-# pinned CPU torch). Requires gcloud logged in to a project with the Compute
-# and Storage APIs enabled.
+# Needs gcloud, signed in to a project with the Compute and Storage APIs on,
+# Go, git and python3: one n2d-standard-4 for about 15 minutes.
 #
-# Usage: run.sh <project> [zone] [profile]   (default zone us-central1-c;
-# profile general, fips or cnsa — ADR 0029 — written into sagvd's
-# configuration when given; unset, the daemon's default applies)
-# VG_SEALER=tpm2 seals both daemons' key files with the guest's vTPM
-# instead of the chip's derived key (tee.sealer, ADR 0025 step 1b); the
-# guest then installs tpm2-tools.
+# Usage: run.sh <project> [zone] [profile]
+#   zone            us-central1-c unless given
+#   profile         general, fips or cnsa (ADR 0029), written into sagvd's
+#                   configuration; unset, the daemon's default applies
+#   VG_SEALER=tpm2  seals both daemons' key files with the guest's vTPM, not with
+#                   the chip's derived key (tee.sealer, ADR 0025); the guest then
+#                   installs tpm2-tools
+#   VG_FIPS=1       the certified Go Cryptographic Module, enforced (below)
 set -euo pipefail
 
 PROJECT="${1:?usage: run.sh <project> [zone] [profile]}"
 ZONE="${2:-us-central1-c}"
 PROFILE="${3:-}"
 case "$PROFILE" in ""|general|fips|cnsa) ;; *) echo "profile must be general, fips or cnsa; got $PROFILE"; exit 2;; esac
-# VG_FIPS=1 (ADR 0030, part two): the binaries are built on the certified
-# Go Cryptographic Module (GOFIPS140=v1.0.0) and the guest's daemons run
-# under GODEBUG=fips140=only — the assessment mode, in which a call to a
-# non-approved service fails instead of succeeding — so a run that passes
-# shows the product invoked approved services only. general is refused up
-# front: its first suite is X25519, unavailable under enforcement.
+# VG_FIPS=1 (ADR 0030): the binaries are built on the certified Go
+# Cryptographic Module (GOFIPS140=v1.0.0), and the guest's daemons run under
+# GODEBUG=fips140=only, in which a call to a service that is not approved
+# fails. So a run that passes shows that the product called approved services
+# alone. general is refused at the start: its first suite is X25519, which
+# enforcement does not let through.
 VG_FIPS="${VG_FIPS:-}"
 if [ "$VG_FIPS" = 1 ]; then
   [ -n "$PROFILE" ] || PROFILE=fips
@@ -52,22 +57,25 @@ NAME="vg-returnpath-$(echo "$STAMP" | tr 'A-Z' 'a-z')"
 BUCKET="$PROJECT-vg-rp-$(echo "$STAMP" | tr 'A-Z' 'a-z')"
 BUILD="$(mktemp -d)"
 
+# shellcheck source-path=SCRIPTDIR source=../../drop.sh
+. "$HERE/../../drop.sh"
 cleanup() {
+  cleaning "$HERE"
   echo "cleanup: deleting $NAME and gs://$BUCKET"
-  gcloud compute instances delete "$NAME" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>&1 || true
-  gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT" >/dev/null 2>&1 || true
+  gcloud compute instances delete "$NAME" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>"$BUILD/err" \
+    || grep -q 'was not found' "$BUILD/err" || { cat "$BUILD/err"; echo "WARNING: $NAME may still run; delete it by hand"; LEFT=1; }
+  drop "gs://$BUCKET" gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT"
   git -C "$ROOT" worktree prune >/dev/null 2>&1 || true
   rm -rf "$BUILD"
+  [ -z "${LEFT:-}" ] || exit 4
 }
 trap cleanup EXIT
 
 echo "build (linux/amd64)"
-# Build from a clean checkout of HEAD when the tracked tree is clean, so the
-# binaries' VCS stamp is the commit's even while other kits write their
-# records into the tree (untracked files mark a build modified; on
-# 2026-10-21 the binaries of a release record came out "-dirty" for that
-# reason); a tree with modified tracked files builds from the working tree,
-# stamped so.
+# The binaries are built from a clean checkout of HEAD when no tracked file is
+# changed. The records that other kits write into the tree are untracked files,
+# and Go would stamp the binaries as modified because of them. A tree with a
+# changed tracked file is built as it stands, and stamped so.
 SRC="$ROOT"
 if [ -z "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ]; then
   SRC="$BUILD/src"; git -C "$ROOT" worktree add -q --detach "$SRC" HEAD
@@ -123,7 +131,7 @@ if [ "$VG_FIPS" = 1 ]; then
   [ "$(grep -c 'fips140=only module=v1.0.0 enforced=true' "$GUEST/versions.txt")" -ge 3 ] || FIPS_OK=0
   grep -q 'sagvd fips140 enabled=true enforced=true version=v1.0.0' "$STEPS" && grep -q 'acp-compute fips140 enabled=true enforced=true version=v1.0.0' "$STEPS" || FIPS_OK=0
 fi
-grep -q 'rogue with the sealed files exit=1' "$STEPS" && grep -q 'rogue refused after' "$STEPS" && grep -q 'session opened after' "$STEPS" \
+grep -q 'rogue with the sealed files exit=1 sealed to' "$STEPS" && grep -q 'rogue refused after' "$STEPS" && grep -q 'session opened after' "$STEPS" \
   && grep -q 'job status=succeeded' "$STEPS" && grep -q 'gate_level=EXACT' "$STEPS" && grep -q 'audit verify exit=0' "$STEPS" && [ "$FIPS_OK" = 1 ] \
   && grep -q '^sagvd sev_snp_policy bulletins_read_on=20' "$STEPS" && grep -q '^peer chip product=' "$STEPS" \
   && echo "PASS: the Return Path on SEV-SNP${PROFILE:+ under $PROFILE}${VG_FIPS:+ on the certified module v1.0.0 with enforcement on} — both rogues refused, the job succeeded with the gate EXACT, the audit log verified ($(basename "$GUEST"))" \

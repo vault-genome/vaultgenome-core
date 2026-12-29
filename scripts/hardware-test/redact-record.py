@@ -9,14 +9,19 @@ account of the workstation the run was made from, nor of the person at it:
 
   - a macOS home — /Users/<name>/... — is written ~/... (a path a runner
     printed, or a file it listed);
-  - the folder an agent worked in on that workstation —
-    /private/tmp/claude-<uid>/<project>/<session>/scratchpad — is written
+  - a program's working folder on that workstation —
+    /private/tmp/<program>/<project>/<session>/scratchpad — is written
     <scratch>, and a project of its named after a home (-Users-<name>-…)
     is written -Users-~-…;
   - a user that a machine's guest agent makes for a key in the project's
     metadata, or whose keys it updates, is written "(an account of whoever
     runs the kit)": gcloud puts its keys there under the workstation's
     user, and the agent names that user on the machine's serial console;
+  - the mail of whoever is signed in to the cloud is written the same way:
+    deploy.sh prints it and writes it to verify/tools.txt;
+  - so is the comment of an SSH public key, if it is a mail or a user at a
+    machine: a cloud's metadata gives it back with the key. A machine's own
+    host key (root@...) is nobody's;
   - the owner a macOS `ls -l` names, of the group staff or admin, is
     written "(owner)";
   - the workstation's address on the internet is written <runner>: where the
@@ -45,11 +50,13 @@ import subprocess
 import sys
 
 PLACEHOLDER = "(an account of whoever runs the kit)"
-SCRATCH = re.compile(r"(?:/private)?/tmp/claude-[0-9]+/[^/\s\"']+/[0-9a-f-]{36}/scratchpad")
+SCRATCH = re.compile(r"(?:/private)?/tmp/[A-Za-z0-9._-]+/[^/\s\"']+/[0-9a-f-]{36}/scratchpad")
 SLUG = re.compile(r"-Users-(?!Shared-)[A-Za-z0-9._]+(?=-)")
 # A name ends before a full stop that ends the sentence it is in.
 HOME = re.compile(r"/Users/(?!Shared(?:/|\b))[A-Za-z0-9._-]*[A-Za-z0-9_-]")
 AGENT = re.compile(r"(Creating user|Updating keys for user|Adding user|Removing user) (?!\(an account of whoever runs the kit\))([A-Za-z0-9._-]*[A-Za-z0-9_-])")
+SIGNED_IN = re.compile(r"((?:, as |Z by )(?:[^\n;@]* )?)[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+(; the record goes to | on (?:Darwin|Linux) )")
+KEY = re.compile(r"(\b(?:ssh-(?:ed25519|rsa)|ecdsa-sha2-nistp[0-9]+) AAAA[A-Za-z0-9+/]+=* )(?!root@)[A-Za-z0-9._%+-]+@[A-Za-z0-9._-]*[A-Za-z0-9_-]")
 OWNER = re.compile(r"([-dlcbps][-rwxsStT]{9}[@+.]?\s+\d+\s+)(?!\(owner\))([A-Za-z0-9._-]+)(\s+(?:staff|admin)\s)")
 RUNNER = re.compile(r"\b(ssh[_ ]from[= ]|runner_ip=)((?:[0-9]{1,3}\.){3}[0-9]{1,3})(?![0-9]|\.[0-9])")
 # An address of a network of one's own, or of the ranges for examples in a text, is nobody's.
@@ -76,6 +83,8 @@ def redact(text, name, addresses=()):
     text = HOME.sub("~", text)
     text = SLUG.sub("-Users-~", text)
     text = AGENT.sub(lambda m: m.group(1) + " " + PLACEHOLDER, text)
+    text = SIGNED_IN.sub(lambda m: m.group(1) + PLACEHOLDER + m.group(2), text)
+    text = KEY.sub(lambda m: m.group(1) + PLACEHOLDER, text)
     text = OWNER.sub(lambda m: m.group(1) + "(owner)" + m.group(3), text)
     for a in sorted(addresses_in(text).union(addresses)):
         text = re.sub(r"(?<![0-9])(?<![0-9]\.)" + re.escape(a) + r"(?![0-9]|\.[0-9])", "<runner>", text)

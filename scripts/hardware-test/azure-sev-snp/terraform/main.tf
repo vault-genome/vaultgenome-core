@@ -1,26 +1,22 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Provisions an Azure Confidential VM (AMD SEV-SNP, DCasv5 series)
-# suitable for running the Vault Genome hardware-validation suite.
-#
-# Defaults are chosen to mirror the configuration we used for our Week 3
-# sprint: DCasv5 series, AMD SEV-SNP via Confidential VM, Ubuntu 22.04
-# Confidential image (CVM SKU), 40 GB OS disk (large enough for
-# Llama 3.2 3B + Ollama + headroom), managed identity for MAA token
-# acquisition.
+# The VM of the Azure SEV-SNP kit: one Confidential VM of the DCasv5 series
+# with Ubuntu 22.04 (the CVM image), its network, and the managed identity
+# that gets the token for Microsoft Azure Attestation. The OS disk of 40 GB
+# holds Ollama and Llama 3.2 3B.
 
 terraform {
   required_version = ">= 1.6"
   required_providers {
     azurerm = { source = "hashicorp/azurerm", version = "~> 4.0" }
-    random  = { source = "hashicorp/random",  version = "~> 3.6" }
+    random  = { source = "hashicorp/random", version = "~> 3.6" }
   }
 }
 
 provider "azurerm" {
   features {
     key_vault {
-      purge_soft_delete_on_destroy    = true   # validation kit — clean teardown
+      purge_soft_delete_on_destroy    = true # validation kit — clean teardown
       recover_soft_deleted_key_vaults = true
     }
   }
@@ -55,6 +51,11 @@ variable "admin_ssh_public_key" {
   type        = string
 }
 
+variable "allowed_ssh_cidr" {
+  description = "Who may reach port 22 of the VM: one address, as <address>/32. examples/full-test-run.sh gives your computer's."
+  type        = string
+}
+
 variable "os_disk_size_gb" {
   description = "OS disk size — 40 GB is the minimum that fits Llama 3.2 3B + Ollama + headroom"
   type        = number
@@ -69,8 +70,7 @@ resource "azurerm_resource_group" "validation" {
   name     = "${var.instance_name}-rg"
   location = var.location
   tags = {
-    purpose = "vault-genome-hardware-validation"
-    sprint  = "week-3-azure-sev-snp"
+    purpose = "vault-genome-hardware-test"
   }
 }
 
@@ -109,7 +109,7 @@ resource "azurerm_network_security_group" "validation" {
     protocol                   = "Tcp"
     source_port_range          = "*"
     destination_port_range     = "22"
-    source_address_prefix      = "*"  # validation kit only — restrict in production
+    source_address_prefix      = var.allowed_ssh_cidr
     destination_address_prefix = "*"
   }
 }
@@ -182,8 +182,7 @@ resource "azurerm_linux_virtual_machine" "validation" {
   }
 
   tags = {
-    purpose = "vault-genome-hardware-validation"
-    sprint  = "week-3-azure-sev-snp"
+    purpose = "vault-genome-hardware-test"
   }
 }
 

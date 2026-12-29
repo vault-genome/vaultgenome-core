@@ -2,15 +2,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Command parent runs on the Nitro enclave's parent instance for the
-// cross-cloud key release (ADR 0036, part four). An enclave has no
-// network; the parent is its only way in and out, and is not trusted. It
-// forwards bytes and reads none of them: the source's TLS from a TCP port
-// to acp-bootstrap's vsock port, the enclave's TLS to KMS's endpoint, the
-// enclave's HTTP to the instance metadata service. It hands the enclave
-// its key files — sealed to the image, so ciphertext — and keeps the log
-// the enclave sends, since a production-mode enclave has no console. It
-// listens and dials with internal/shared/vsock, the package acp-bootstrap
-// serves on.
+// cross-cloud key release (ADR 0036). An enclave has no network; the parent
+// is its only way in and out, and is not trusted. It forwards bytes and reads
+// none of them: the source's TLS from a TCP port to acp-bootstrap's vsock
+// port, the enclave's TLS to KMS's endpoint, the enclave's HTTP to the
+// instance metadata service. It hands the enclave its key files, which are
+// sealed to the image, and keeps the log the enclave sends, since a
+// production-mode enclave has no console. It listens and dials with
+// internal/shared/vsock, the package acp-bootstrap serves on.
 package main
 
 import (
@@ -152,8 +151,8 @@ func closeWrite(c net.Conn) {
 }
 
 // handFiles writes the key files and waits for the enclave to close: it
-// reads one JSON value and closes first, so the answer is never cut short
-// (ENOTCONN on the enclave's kernel, part four's first stage).
+// reads one JSON value and closes first. If the parent closed first, a read
+// on the enclave's kernel could end with ENOTCONN instead of the data.
 func handFiles(c net.Conn, path string) {
 	defer func() { _ = c.Close() }()
 	files, err := os.ReadFile(path)

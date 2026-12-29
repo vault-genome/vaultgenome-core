@@ -1,9 +1,9 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Shared by the drill's VM startup scripts: metadata, GCS through the
-# JSON API with the VM's own token (no dependency on which cloud SDK an
-# image ships), the pinned Python runtime, and the pinned base model.
+# For the probe's startup script: metadata, GCS through the JSON API with
+# the VM's own token (no dependency on which cloud SDK an image ships), the
+# pinned Python runtime, and the pinned base model.
 
 md() { curl -s -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/$1"; }
 token() { md service-accounts/default/token | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])'; }

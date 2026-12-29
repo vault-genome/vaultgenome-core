@@ -2,50 +2,50 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# 02b-cryptographic-attestation.sh — full AMD ARK→ASK→VCEK→Report chain
-# validation using VirTEE snpguest, run on an Azure Confidential VM.
-# Produces a complete attestation evidence directory at
-# ~/vg/attestation-validation/${VM_ID}/ with all 11 evidence files.
+# 02b-cryptographic-attestation.sh: verify this VM's SEV-SNP report to AMD's
+# root, and bind a manifest of the workload to that report.
 #
-# Bound to a Vault Genome workload manifest via REPORT_DATA = SHA-512(manifest),
-# so the chip's signature covers a hash of *this* workload — not a generic
-# report. This is the AMD chain (1st of 2 chains on Azure SEV-SNP); for the
-# Microsoft MAA JWT (2nd chain), run 02f-capture-maa-jwt.sh.
+# It writes the manifest of what Demo 1 sealed, and has the vTPM's attestation
+# key sign a quote over SHA-256(manifest). The runtime data names that key,
+# and the report's REPORT_DATA is the hash of the runtime data. So the
+# manifest hangs on the report, and the report on AMD's root. The script
+# verifies
+#   * the quote over the manifest, with tpm2_checkquote;
+#   * ARK, ASK and VCEK, and the VCEK's signature on the report, with VirTEE's
+#     snpguest;
+#   * that the VCEK is of the chip the report names, and that Azure's own
+#     endpoint serves the same VCEK key as AMD's key service;
+#   * that REPORT_DATA is SHA-256(runtime data) and 32 zero bytes.
+# Any of these that fails ends it with an error. It ends with 2 when AMD's key
+# service cannot be reached.
 #
-# Implements the methodology from CTO Sovereign AI's SEV-SNP audit blueprint:
-#   1. /dev/sev-guest source proof (Azure CVM, real silicon)
-#   2. Endorsement key signs report (VCEK → Report)
-#   3. EK chains to AMD root (ARK → ASK → VCEK)
-#   4. Measurement / TCB / platform state captured
-#   5. REPORT_DATA bound to Vault Genome payload manifest
+# Needs 02-capture-attestation.sh and 03-demo1-single-bundle.sh to have run.
+# Writes ~/vg/attestation-validation/<VM_ID>/ and ~/<VM_ID>-amd-chain.tar.gz.
 #
-# Usage: ./02b-cryptographic-attestation.sh
-#
-# Optional environment variables:
-#   VM_ID                  identifier baked into manifest (default: hostname)
-#   INSPECT_JSON           the record of what Demo 1 sealed (default:
+# These variables are read:
+#   VM_ID                  the name in the manifest (default: hostname)
+#   INSPECT_JSON           what Demo 1 sealed (default:
 #                          ~/vg/evidence/demo1-inspect.json, written by 03)
-#   AMD_KDS_RETRIES        retries on AMD KDS fetch (default: 3)
-#   AMD_KDS_SLEEP_SEC      sleep between retries (default: 30)
+#   AMD_KDS_RETRIES        tries to reach AMD's key service (default: 3)
+#   AMD_KDS_SLEEP_SEC      seconds between them (default: 30)
 #   SNP_CHIP               AMD product line (default: read from the report; the
-#                          West Europe DC4as_v5 of 2026-10-14 was Genoa, not Milan)
+#                          same VM size runs on Milan and on Genoa)
 
 set -euo pipefail
 
 VM_ID="${VM_ID:-$(hostname)}"
 
-# Get Azure VM region/zone from IMDS
 IMDS_JSON=$(curl -fs -H "Metadata: true" \
   "http://169.254.169.254/metadata/instance/compute?api-version=2021-12-13" 2>/dev/null || echo "{}")
 LOCATION=$(echo "${IMDS_JSON}" | jq -r '.location // "unknown"')
 ZONE=$(echo "${IMDS_JSON}" | jq -r '.zone // "unknown"')
 VM_SIZE=$(echo "${IMDS_JSON}" | jq -r '.vmSize // "unknown"')
 
-# The workload manifest names what Demo 1 sealed, as acpctl measured it
-# (03-demo1-single-bundle.sh writes evidence/demo1-inspect.json): the
-# payload digest over the sealed components, the sizes, the content
-# reference and the sealing time. A constant would name a file no run
-# measured; the report binds the manifest, so the manifest is measured.
+# The manifest names what Demo 1 sealed, as acpctl measured it
+# (03-demo1-single-bundle.sh writes evidence/demo1-inspect.json): the digest of
+# the sealed components, the sizes, the content reference and the time of
+# sealing. Every value is measured in this run, because the report vouches for
+# the manifest.
 INSPECT_JSON="${INSPECT_JSON:-${HOME}/vg/evidence/demo1-inspect.json}"
 [ -s "${INSPECT_JSON}" ] || { echo "ERROR: ${INSPECT_JSON} missing — run 03-demo1-single-bundle.sh before 02b"; exit 1; }
 read -r PAYLOAD_SHA256 PAYLOAD_SIZE BUNDLE_SHA256 BUNDLE_SIZE SEALED_AT CONTENT_REF < <(python3 - "${INSPECT_JSON}" <<'PYEOF'
@@ -61,10 +61,10 @@ PYEOF
 PAYLOAD_DESCRIPTION="ollama ${CONTENT_REF}, as sealed by acpctl genome seal into demo1-bundle.genome"
 AMD_KDS_RETRIES="${AMD_KDS_RETRIES:-3}"
 AMD_KDS_SLEEP_SEC="${AMD_KDS_SLEEP_SEC:-30}"
-# The AMD product line (Milan, Genoa, Turin) decides the KDS URL and the
-# root; it is read from the report's CPUID family and model (report version
-# 3 and later, offsets 0x188 and 0x189), with the table snpguest uses.
-# SNP_CHIP overrides it.
+# The AMD product line (Milan, Genoa, Turin) decides the address at the key
+# service and the root. It is read from the report's CPUID family and model
+# (report version 3 and later, offsets 0x188 and 0x189), with the table that
+# snpguest uses. SNP_CHIP overrides it.
 detect_snp_chip() {  # <report.bin>
   python3 - "$1" <<'PYEOF'
 import struct, sys
@@ -114,7 +114,6 @@ echo
 echo "=== Step 2: workload manifest ==="
 cat > 01-vaultgenome-payload-manifest.json <<EOF
 {
-  "vault_genome_version": "1.0.0",
   "payload_sha256": "${PAYLOAD_SHA256}",
   "payload_size_bytes": ${PAYLOAD_SIZE},
   "payload_description": "${PAYLOAD_DESCRIPTION}",
@@ -134,10 +133,9 @@ EOF
 cat 01-vaultgenome-payload-manifest.json
 
 # ---- Step 3: the report, as 02-capture-attestation.sh read it from the vTPM ----
-# On Azure the guest cannot ask for a report with its own REPORT_DATA: the
-# paravisor binds REPORT_DATA to the vTPM runtime data (SHA-256 of it, then
-# 32 zero bytes). The manifest above is recorded with the evidence; the
-# binding checked in Step 9 is Azure's.
+# On Azure the guest cannot ask for a report with REPORT_DATA of its own. The
+# paravisor puts SHA-256 of the vTPM's runtime data there, and 32 zero bytes.
+# Step 9 checks that. Step 4 binds the manifest.
 echo
 echo "=== Step 3: attestation report from the vTPM capture ==="
 EVIDENCE="${HOME}/vg/evidence"
@@ -157,18 +155,15 @@ echo "AMD product line (from the report's CPUID family/model): ${SNP_CHIP}"
 echo "${SNP_CHIP}" > 03-snp-chip.txt
 
 # ---- Step 4: bind the manifest through the vTPM ----
-# The report's REPORT_DATA names the runtime data, and the runtime data
-# names the vTPM's attestation key (HCLAkPub). A quote signed by that key
-# with SHA-256(manifest) as its qualifying data therefore binds the
-# manifest to this report: chip -> runtime data -> AK -> quote -> manifest.
-# The kit takes the quote here and verifies it: the key that signed it is
-# the one the runtime data names, and the quote's extra data is the
-# manifest's hash.
+# REPORT_DATA names the runtime data, and the runtime data names the vTPM's
+# attestation key (HCLAkPub). A quote by that key with SHA-256(manifest) as its
+# qualifying data binds the manifest to this report: chip, runtime data,
+# attestation key, quote, manifest. The key that signs is looked up by the
+# modulus in the runtime data, and the quote is verified below.
 echo
 echo "=== Step 4: the vTPM quote that binds the manifest to the report ==="
-# The vTPM device is root/tss-only on this image (02 reads the NV index
-# with sudo for the same reason); the files the TPM tools write are handed
-# back to the user afterwards.
+# Only root and the group tss may open the vTPM on this image, so the TPM tools
+# run under sudo. The files they write are handed to the user.
 sudo tpm2_getcap handles-persistent > 14-tpm-handles.txt 2>&1
 python3 - "$(pwd)" <<'PYEOF'
 import base64, json, os, subprocess, sys
@@ -200,9 +195,9 @@ echo "${MANIFEST_SHA256}" > 14-manifest-sha256.hex
 sudo tpm2_quote -c "${AK}" -l sha256:0,1,2,3,4,5,6,7,8,9,10,11,12,13,14 -q "${MANIFEST_SHA256}" -g sha256 \
   -m 14-manifest-quote.msg -s 14-manifest-quote.sig -o 14-manifest-quote.pcrs -f plain > 14-manifest-quote.txt 2>&1
 sudo chown "$USER:$USER" 14-manifest-quote.msg 14-manifest-quote.sig 14-manifest-quote.pcrs
-# tpm2_checkquote verifies the signature with the AK's public key and that
-# the quote's qualifying data is the manifest's hash and its PCR digest
-# matches the PCR values it carries.
+# tpm2_checkquote verifies the signature with the key's public half, that the
+# qualifying data is the manifest's hash, and that the PCR digest is that of
+# the PCR values in the quote.
 tpm2_checkquote -u 14-ak-pub.pem -m 14-manifest-quote.msg -s 14-manifest-quote.sig -f 14-manifest-quote.pcrs -g sha256 -q "${MANIFEST_SHA256}" > 14-manifest-binding.txt 2>&1 \
   && echo "vTPM quote by ${AK} (HCLAkPub) over SHA-256(manifest)=${MANIFEST_SHA256}: VERIFIED" | tee -a 14-manifest-binding.txt \
   || { echo "ERROR: the manifest quote did not verify (14-manifest-binding.txt)"; cat 14-manifest-binding.txt; exit 1; }
@@ -271,34 +266,36 @@ echo "=== Step 7: verify chain ARK → ASK → VCEK ==="
 echo
 echo "=== Step 8: verify report signature ==="
 "${SNPGUEST}" verify attestation 06-certificates/ 04-attestation-report.bin | tee 09-verify-attestation.txt
+# snpguest says nothing of the chip. Its id is in the VCEK (the hwID extension)
+# and in the report, at offset 0x1A0.
+VCEK_CHIP=$(openssl asn1parse -in 06-certificates/vcek.pem | { grep -A1 '1.3.6.1.4.1.3704.1.4' || true; } | tail -1 | sed 's/.*\[HEX DUMP\]://' | tr 'A-F' 'a-f')
+REPORT_CHIP=$(xxd -s 416 -l 64 -p -c 64 04-attestation-report.bin)
+if [ -z "${VCEK_CHIP}" ] || [ "${REPORT_CHIP#"${VCEK_CHIP}"}" = "${REPORT_CHIP}" ]; then
+  echo "ERROR: the VCEK is not of the report's chip (VCEK ${VCEK_CHIP:-without a chip id}, report ${REPORT_CHIP})"
+  exit 1
+fi
+echo "Chip ID from certificate matches the attestation report." | tee -a 09-verify-attestation.txt
 
 # ---- Step 9: explicit REPORT_DATA binding check ----
-# The help text is captured first: a multi-line writer behind "grep -q" can die of
-# SIGPIPE, which pipefail would turn into a skipped check.
-VERIFY_HELP="$("${SNPGUEST}" verify attestation --help 2>&1 || true)"
-if grep -q "report-data" <<<"${VERIFY_HELP}"; then
-  echo
-  echo "=== Step 9: verify REPORT_DATA binding ==="
-  REPORT_DATA_HEX=$(tr -d '\n ' < 02-report-data.hex)
-  echo "Expected REPORT_DATA: ${REPORT_DATA_HEX}" | tee 10-verify-report-data-binding.txt
-  "${SNPGUEST}" verify attestation 06-certificates/ 04-attestation-report.bin -p "${SNP_CHIP}" -r "0x${REPORT_DATA_HEX}" \
-    | tee -a 10-verify-report-data-binding.txt
-fi
+echo
+echo "=== Step 9: verify REPORT_DATA binding ==="
+REPORT_DATA_HEX=$(tr -d '\n ' < 02-report-data.hex)
+echo "Expected REPORT_DATA: ${REPORT_DATA_HEX}" | tee 10-verify-report-data-binding.txt
+"${SNPGUEST}" verify attestation 06-certificates/ 04-attestation-report.bin -p "${SNP_CHIP}" -r "0x${REPORT_DATA_HEX}" \
+  | tee -a 10-verify-report-data-binding.txt
 
 # ---- Step 9b: the VCEK Azure THIM served is this chip's, the same key AMD KDS serves ----
-# AMD KDS signs a fresh certificate on every request (the notBefore moves),
-# so the certificates differ byte for byte; what must agree is the VCEK
-# public key (derived from the chip's secrets and the TCB) and the chip id
-# (hwID extension), and THIM's certificate must chain to the ARK that KDS
-# served. Seen 2026-10-14: THIM's certificate from 2026-08-18, KDS's from
-# the moment of the request, same key, same hwID.
+# AMD's key service signs a new certificate for every request, so the two
+# differ byte for byte. What must agree is the VCEK's public key, which comes
+# from the chip's secrets and the TCB, and the chip id (hwID extension).
+# THIM's certificate must also chain to the ARK that AMD served.
 if [ -s "${EVIDENCE}/thim-vcek.pem" ]; then
   echo
   echo "=== Step 9b: VCEK from Azure THIM vs VCEK from AMD KDS ==="
   THIM_KEY=$(openssl x509 -in "${EVIDENCE}/thim-vcek.pem" -noout -pubkey | sha256sum | awk '{print $1}')
   KDS_KEY=$(openssl x509 -in 06-certificates/vcek.pem -noout -pubkey | sha256sum | awk '{print $1}')
-  THIM_HWID=$(openssl asn1parse -in "${EVIDENCE}/thim-vcek.pem" 2>/dev/null | grep -A1 '1.3.6.1.4.1.3704.1.4' | tail -1 | sed 's/.*\[HEX DUMP\]://')
-  KDS_HWID=$(openssl asn1parse -in 06-certificates/vcek.pem 2>/dev/null | grep -A1 '1.3.6.1.4.1.3704.1.4' | tail -1 | sed 's/.*\[HEX DUMP\]://')
+  THIM_HWID=$(openssl asn1parse -in "${EVIDENCE}/thim-vcek.pem" 2>/dev/null | { grep -A1 '1.3.6.1.4.1.3704.1.4' || true; } | tail -1 | sed 's/.*\[HEX DUMP\]://')
+  KDS_HWID=$(openssl asn1parse -in 06-certificates/vcek.pem 2>/dev/null | { grep -A1 '1.3.6.1.4.1.3704.1.4' || true; } | tail -1 | sed 's/.*\[HEX DUMP\]://')
   {
     echo "THIM VCEK: $(openssl x509 -in "${EVIDENCE}/thim-vcek.pem" -noout -dates | tr '\n' ' ')"
     echo "KDS  VCEK: $(openssl x509 -in 06-certificates/vcek.pem -noout -dates | tr '\n' ' ')"

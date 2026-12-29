@@ -34,8 +34,8 @@ YAML
 build() {
   rm -rf "$VG/build" && mkdir -p "$VG/build" && cd "$VG/build" || return 1
   tar xzf "$VG/rootfs.tgz" || return 1
-  # The enclave's init mounts /dev, /proc, /run, /tmp and /sys in the
-  # image's root, which must exist (part four's first stage).
+  # The enclave's init mounts /dev, /proc, /run, /tmp and /sys in the image's
+  # root, where they must exist.
   mkdir -p rootfs/dev rootfs/proc rootfs/sys rootfs/run rootfs/tmp || return 1
   cat > Dockerfile <<'DOCKER'
 FROM scratch

@@ -2,17 +2,19 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# On the confidential GPU VM, after cgpu-capture.sh: the Return Path with
-# both daemons attesting as azure-cgpu — sagvd and acp-compute each carry
-# the vTPM-bound SEV-SNP report and NVIDIA's tokens for the handshake's
-# challenge, each pins the other's launch measurement (one guest, one
-# measurement), the 7B genome trained here is sealed for sagvd, and a
-# gate job goes over the Return Path to a door on the H100 in
-# confidential-computing mode. A worker with a simulated TEE is refused
-# and recorded. Inputs: sagvd, acp-compute, acpctl, keygen in $HOME
-# (uploaded), the trained genome directory, /opt/base, /opt/vg, and the
-# capture's cert-chain.pem (the Genoa ASK+ARK chain from Azure's THIM).
-# Output: out/<stamp>-returnpath.tgz — logs, identities, job view, audit.
+# The Return Path on the confidential GPU VM, after cgpu-capture.sh. sagvd and
+# acp-compute both attest as azure-cgpu: the SEV-SNP report from the vTPM, a
+# quote of the vTPM and NVIDIA's tokens, for the handshake's challenge. Each
+# pins the other's launch measurement and boot; they share one guest. The
+# genome that cgpu-capture.sh trained is sealed for sagvd, and a gate job goes
+# over the Return Path to a door on the H100. A worker with a simulated TEE is
+# refused, and the refusal recorded.
+#
+# Inputs: sagvd, acp-compute, acpctl and keygen in $HOME, the trained genome,
+# /opt/base, /opt/vg, and the capture's cert-chain.pem (the ASK and ARK of
+# Genoa from Azure's THIM).
+# Output: out/<stamp>-returnpath.tgz with the logs, the identities, the job
+# view and the audit log.
 set -u
 STAMP="${VG_STAMP:-$(date -u +%Y%m%dT%H%M%SZ)}"
 HOME_DIR="$(pwd)"
@@ -97,11 +99,10 @@ step "the key files sealed to the vTPM (ADR 0023): sagvd's and acp-compute's see
 TOKEN=$(cat "$S/sagvd/api_token")   # read before sagvd seals the file (ADR 0023)
 ./sagvd seal-keys -config sagvd.json > "$OUT/seal-keys-sagvd.json" 2> "$OUT/seal-keys-sagvd.err"
 echo "sagvd seal-keys exit=$?" >> "$OUT/steps.txt"
-# The rogue of the negative check below is an impostor with the worker's TLS
-# identity and keys of its own: its copy of the bare client key is taken
-# before the worker seals its files (the sealed ones open for no other
-# identity — which is the point, and what left the rogue unable to start in
-# runs 5-7, its "refused after 90s" a timeout, not a refusal).
+# The worker of the negative check below is an impostor: the worker's TLS
+# identity with keys of its own. Its copy of the bare client key is taken
+# before the worker seals its files, because the sealed ones open for no other
+# identity and it could not start with them.
 cp "$S/acp-compute/tls/client.key" "$W/rogue-client.key" && chmod 600 "$W/rogue-client.key"
 head -c 32 /dev/urandom > "$W/rogue-signing.seed"; head -c 32 /dev/urandom > "$W/rogue-sealing.key"; chmod 600 "$W/rogue-signing.seed" "$W/rogue-sealing.key"
 ./acp-compute seal-keys -config worker.json > "$OUT/seal-keys-worker.json" 2> "$OUT/seal-keys-worker.err"

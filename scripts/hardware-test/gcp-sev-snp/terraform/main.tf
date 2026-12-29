@@ -1,13 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Provisions a GCP Confidential VM (AMD SEV-SNP) suitable for running
-# the Vault Genome hardware-validation suite.
-#
-# Defaults are chosen to mirror the configuration we used for our Week 1
-# sprint: N2D series, AMD SEV-SNP enabled at VMPL0, Ubuntu 24.04 LTS,
-# 40 GB boot disk (large enough for Llama 3.2 3B + Ollama install +
-# headroom), and full Cloud API access scope so the VM can read/write
-# Cloud Storage for cross-region transfer tests.
+# The VM of the GCP SEV-SNP kit: one N2D Confidential VM (AMD SEV-SNP, VMPL0)
+# with Ubuntu 24.04. The boot disk of 40 GB holds Ollama and Llama 3.2 3B.
 
 terraform {
   required_version = ">= 1.5"
@@ -102,9 +96,8 @@ resource "google_compute_instance" "vault_genome" {
   }
 
   service_account {
-    # Use the project's default Compute service account, granted full
-    # Cloud APIs scope. This is what makes `gcloud storage` work from
-    # inside the VM without an extra `gcloud auth login` dance.
+    # The project's default Compute service account, with the scope of all
+    # Cloud APIs: `gcloud storage` works in the VM without a login.
     scopes = ["cloud-platform"]
   }
 
@@ -113,8 +106,7 @@ resource "google_compute_instance" "vault_genome" {
   }
 
   labels = {
-    purpose = "vault-genome-hardware-validation"
-    sprint  = "week-1-gcp-sev-snp"
+    purpose = "vault-genome-hardware-test"
   }
 }
 

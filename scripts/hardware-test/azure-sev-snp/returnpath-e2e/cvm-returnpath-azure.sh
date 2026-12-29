@@ -2,31 +2,30 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# The Return Path on an Azure AMD SEV-SNP Confidential VM (Ubuntu 24.04,
-# a Standard_DC4as_v5 or kin), run as root by the kit's runner over ssh.
+# The VM's half of the returnpath-e2e kit (run.sh), run as root over ssh on an
+# AMD SEV-SNP Confidential VM of Azure with Ubuntu 24.04.
 #
-# Both daemons attest as azure-sev-snp (ADR 0025, plan item 4): the chip's
-# SEV-SNP report from the vTPM's HCL report, bound to each handshake's
-# challenge by a TPM quote under the vTPM's attestation key — the Azure
-# guest has no /dev/sev-guest and no configfs-tsm — and each pins the
-# other's launch measurement; every key file is sealed to the vTPM (ADR
-# 0023, the tpm2 sealer of ADR 0022). Otherwise as
-# gcp-sev-snp/returnpath-e2e/cvm-returnpath.sh: the real vg_genome worker
-# fine-tunes a genome on this guest, acpctl seals it, a gate job goes over
-# the Return Path, acp-compute restores the model in memory through the
-# door and answers, sagvd judges the answer and puts every decision on its
-# signed audit log; a worker whose Evidence is not the pinned identity is
-# refused, and the refusal recorded; a copy of the sealed key files is no
-# key at all off this host.
+# Both daemons attest as azure-sev-snp (ADR 0025). An Azure guest has neither
+# /dev/sev-guest nor configfs-tsm: the chip's report comes from the vTPM's HCL
+# report, and a TPM quote under the vTPM's attestation key binds it to each
+# handshake's challenge. Each daemon pins the other's launch measurement and
+# boot. Every key file is sealed to the vTPM (ADR 0022, 0023). The rest is
+# what gcp-sev-snp/returnpath-e2e/cvm-returnpath.sh does: vg_genome fine-tunes
+# a genome on this guest and acpctl seals it, a gate job goes over the Return
+# Path, acp-compute restores the model in memory through the door and answers,
+# and sagvd judges the answer and puts every decision on its signed audit log.
+# A copy of the sealed key files must not open off this vTPM. A worker whose
+# Evidence is not the pinned identity, and one whose boot is not the pinned
+# one, must be refused.
 #
-# Inputs: /home/<admin>/in/{sagvd,acp-compute,acpctl,keygen,genome-worker.tgz},
-# put there by the runner; VG_AZURE_WITHOUT, the AMD bulletins, separated by
+# Inputs: /home/<admin>/in/{sagvd,acp-compute,acpctl,keygen,genome-worker.tgz}
+# from the runner, and VG_AZURE_WITHOUT, the AMD bulletins, separated by
 # commas, whose fixes Azure's hosts do not show yet: each daemon accepts the
-# other's chip without them; the AMD chain of the chip's product is fetched
-# from AMD KDS by acpctl, which verifies it against the pinned roots. The
-# product is read from the report itself. Output: /home/<admin>/results.tgz
-# — reports, job views, identities and logs only; keys, seeds, tokens and
-# configs stay on the VM and die with it.
+# other's chip without them. The chip's product is read from the report
+# itself. acpctl fetches that product's chain from AMD's key service and
+# verifies it against the pinned roots. Output: /home/<admin>/results.tgz with
+# reports, job views, identities and logs. Keys, seeds, tokens and
+# configurations stay on the VM and go with it.
 set -u
 exec > >(tee -a /root/e2e.log) 2>&1
 ADMIN_HOME="${1:?usage: cvm-returnpath-azure.sh <admin home dir>}"; IN="$ADMIN_HOME/in"
@@ -153,12 +152,12 @@ echo "vault_measurement=$VMEAS" >> "$OUT/steps.txt"; echo "worker_measurement=$W
 echo "vault_boot=$VBOOT" >> "$OUT/steps.txt"; echo "worker_boot=$WBOOT" >> "$OUT/steps.txt"
 python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["audit_public_key_pem"], end="")' "$OUT/sagvd-identity.json" > audit.pem
 # Both daemons share this guest, so both measurements are the launch
-# measurement of this VM and both boots this boot; each pins the other's,
-# the boot required — the launch measurement is Azure's paravisor and
-# firmware and says nothing of the OS (ADR 0037).
+# measurement of this VM and both boots are this boot. Each pins the other's.
+# The boot is required, because the launch measurement covers Azure's
+# paravisor and firmware and says nothing of the operating system (ADR 0037).
 write_configs "$VMEAS" "$WMEAS" "$VBOOT" "$WBOOT"
 
-step "the key files sealed to this host (ADR 0023; the sealer is tee.sealer=$SEALER, ADR 0025 step 1b)"
+step "the key files sealed to this host (ADR 0023; the sealer is tee.sealer=$SEALER, ADR 0025)"
 # seal-keys seals the API token file too: the operator's copy is taken first.
 cp "$S/sagvd/api_token" "$WORK/api_token.operator" && chmod 600 "$WORK/api_token.operator"
 # The second rogue below plays a thief who held the worker's plaintext key

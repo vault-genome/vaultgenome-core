@@ -2,22 +2,20 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# 01-bootstrap-vm.sh — install Go, Ollama, and the Vault Genome acpctl
-# binary on a fresh Confidential VM. Idempotent — safe to re-run.
+# 01-bootstrap-vm.sh: prepare a fresh Confidential VM for the GCP SEV-SNP kit.
 #
-# Prereq: this script runs ON THE VM (after SSH'ing in), not on your
-# laptop. Run as a non-root user with sudo access (the GCP default).
+# It installs Go and Ollama, each checked against a hash. Run it on the VM as a
+# user who may use sudo. It can run again on the same VM.
 
 set -euo pipefail
 
-# Go 1.27.2 is the toolchain the module names; the tarball is checked
-# against its go.dev sha256 before it is unpacked.
-GO_VERSION="1.27.2"
-GO_SHA256="ecbadb99091a3f46e31f5f934b068b1864eafa7995211b39eaddf76996045fe5"  # go.dev/dl, go1.27.2.linux-amd64.tar.gz
+# Go, checked against the sha256 of go.dev before it is unpacked.
+GO_VERSION="1.27.5"
+GO_SHA256="174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91"  # go.dev/dl, go1.27.5.linux-amd64.tar.gz
 
 echo "=== verify SEV-SNP active ==="
-# The guest device is the definitive sign of a SEV-SNP guest (02 reads the
-# report from it). The kernel log is informational and needs root to read.
+# Only a SEV-SNP guest has this device, and 02 reads the report from it. The
+# kernel log is shown for information.
 if [ -c /dev/sev-guest ]; then
   echo "/dev/sev-guest present: SEV-SNP guest device"
 else
@@ -41,10 +39,11 @@ fi
 echo
 echo "=== install Ollama (CPU-only — Confidential VMs don't expose GPUs) ==="
 if ! command -v ollama >/dev/null 2>&1; then
-  # Pinned, not piped: the installer is checked before it runs, like the Go
-  # tarball above. Recorded 2026-10-14 with:
+  # The installer is checked before it runs, as the Go archive above is. The
+  # hash is that of:
   #   curl -fsSL https://ollama.com/install.sh -o install.sh && sha256sum install.sh
-  # When ollama.com updates the script, review it and re-record hash and date.
+  # When ollama.com changes the script, read it and record the new hash and
+  # date.
   OLLAMA_INSTALL_SHA256="25f64b810b947145095956533e1bdf56eacea2673c55a7e586be4515fc882c9f"  # ollama.com/install.sh, 2026-10-14
   OLLAMA_INSTALLER="$(mktemp)"
   trap 'rm -f "$OLLAMA_INSTALLER"' EXIT

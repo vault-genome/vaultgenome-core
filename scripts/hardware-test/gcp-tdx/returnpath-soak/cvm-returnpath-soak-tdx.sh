@@ -1,50 +1,29 @@
 #!/bin/bash
-# The TDX twin of gcp-sev-snp/returnpath-soak/cvm-returnpath-soak.sh: the soak,
-# one authority and N workers for an hour on an Intel TDX Trust Domain (P1-5).
-# Derived from cvm-returnpath-tdx.sh.
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Startup script for a GCP Intel TDX Confidential VM (Ubuntu 24.04).
+# The guest's half of the returnpath-soak kit (run.sh): the startup script of
+# an Intel TDX Confidential VM on Ubuntu 24.04. One authority works under load
+# for hours.
 #
-# The same guest as returnpath-e2e up to the sealed genome; then the soak
-# (P1-5): sagvd at max_sessions=N with N workers (vg-workers) and 2N jobs
-# kept in flight for vg-soak-minutes (60). Every completion is recorded
-# with its queue, run and total time from the job view's own timestamps;
-# every minute the daemons' resident memory and open descriptors, the load
-# and sagvd's session, queue, handshake-failure and refusal metrics are
-# snapshotted; the long logs are kept by their sizes, their warnings and
-# errors and their ends, and every handshake_ms; at the end the audit log
-# of the whole soak is verified with the published key and counted by
-# kind. Workers are the real door (CPU torch) and contend for the guest's
-# cores: the numbers are one host's sustained rate, not an idealised one.
+# Up to the sealed genome it does what ../returnpath-e2e/cvm-returnpath-tdx.sh
+# does. The soak is that of
+# ../../gcp-sev-snp/returnpath-soak/cvm-returnpath-soak.sh, with the audit log
+# in one file. sagvd runs at max_sessions=N with N workers (vg-workers), and
+# 2N jobs are kept in flight for vg-soak-minutes (60). Every finished job is
+# recorded with its times, and every minute the daemons' memory and open
+# descriptors, the load, and sagvd's sessions, queue, failed handshakes and
+# refusals. Of the daemons' long logs the sizes, warnings, errors, ends and
+# every handshake_ms are kept. At the end the audit log of the whole soak is
+# verified and counted by kind.
 #
-# The Return Path on a Trust Domain (ADR 0013, 0014, 0018): sagvd and
-# acp-compute both attest with TDX quotes (tee.provider "gcp-tdx", quotes
-# through the kernel's configfs-tsm, signed by the host's Quoting Enclave
-# and chained to the Intel SGX Root CA) and each pins the other's
-# measurement — the SHA-384 of MRTD and RTMR0..3; the real vg_genome
-# worker fine-tunes a genome on this guest, acpctl seals it, a gate job
-# goes over the Return Path, acp-compute restores the model in memory
-# through the door and answers, sagvd judges the answer and puts every
-# decision on its signed audit log. Both daemons' key files are sealed to
-# this host by what it has: a Trust Domain has no derived key of its own, so
-# tee.sealer's default, auto, takes the guest's vTPM through tpm2-tools
-# (ADR 0025 step 1b) — the configs do not name a sealer. A worker whose
-# Evidence is not the pinned identity must be refused, and the refusal
-# recorded; a copy of the sealed key files must be no key at all off this
-# host. The verifier
-# on each side fetches Intel's TCB info and QE identity from Intel PCS and
-# keeps them in a cache directory; the documents are public and go into
-# the results.
-#
-# Inputs (instance metadata): vg-bucket — GCS bucket holding e2e/{sagvd,
-# acp-compute,acpctl,keygen,genome-worker.tgz}.
+# Inputs (instance metadata): vg-workers, vg-soak-minutes, and vg-bucket, the
+# bucket that holds e2e/{sagvd,acp-compute,acpctl,keygen,genome-worker.tgz}.
 # Output: a base64 tarball of the results on the serial console between
-# ===E2E-BEGIN=== and ===E2E-END=== (three copies), decoded by
-# ../../gcp-sev-snp/returnpath-e2e/decode-results.sh. The tarball holds
-# reports, job views, identities, logs and the public PCS documents only;
-# keys, seeds, tokens and configs stay on the VM and die with it.
+# ===E2E-BEGIN=== and ===E2E-END===, three copies, which
+# ../../gcp-sev-snp/returnpath-e2e/decode-results.sh reads. It holds reports,
+# job views, identities, logs and Intel's PCS documents. Keys, seeds, tokens
+# and configurations stay on the VM and go with it.
 set -u
 exec > >(tee -a /root/e2e.log) 2>&1
 md() { curl -s -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/$1"; }
@@ -174,17 +153,9 @@ write_configs "$VMEAS" "$WMEAS" 1 "$WORKERS"
 write_configs "$VMEAS" "$WMEAS" "$WORKERS" "$WORKERS"
 ln -sf sagvd-1.json sagvd.json
 
-step "the key files sealed to this host (ADR 0023; tee.sealer unset — auto, which is tpm2 here, ADR 0025 step 1b)"
+step "the key files sealed to this host (ADR 0023; tee.sealer unset: auto, which is tpm2 here, ADR 0025)"
 # seal-keys seals the API token file too: the operator's copy is taken first.
 cp "$S/sagvd/api_token" "$WORK/api_token.operator" && chmod 600 "$WORK/api_token.operator"
-# The second rogue below plays a thief who held the worker's plaintext key
-# files at provisioning time: its copies are taken now, before seal-keys
-# turns the originals into files only this host opens.
-mkdir -p rogue && chmod 700 rogue
-cp "$S/acp-compute/worker_signing_seed" rogue/worker_signing_seed
-cp "$S/acp-compute/tls/client.key" rogue/client.key
-cp "$S/shared/sealing.key" rogue/sealing.key
-chmod 600 rogue/*
 ./sagvd seal-keys -config sagvd.json > "$OUT/seal-keys-sagvd.json" 2> "$OUT/seal-keys-sagvd.err"; echo "sagvd seal-keys exit=$? sealer=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("sealer"))' "$OUT/seal-keys-sagvd.json" 2>/dev/null) sealed=$(python3 -c 'import json,sys;print(",".join(e["name"] for e in json.load(open(sys.argv[1]))["sealed"]))' "$OUT/seal-keys-sagvd.json" 2>/dev/null)" >> "$OUT/steps.txt"
 ./acp-compute seal-keys -config worker.json > "$OUT/seal-keys-worker.json" 2> "$OUT/seal-keys-worker.err"; echo "acp-compute seal-keys exit=$? sealer=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("sealer"))' "$OUT/seal-keys-worker.json" 2>/dev/null) sealed=$(python3 -c 'import json,sys;print(",".join(e["name"] for e in json.load(open(sys.argv[1]))["sealed"]))' "$OUT/seal-keys-worker.json" 2>/dev/null)" >> "$OUT/steps.txt"
 # The sealed files' shape, without their bytes: the sealer each names.

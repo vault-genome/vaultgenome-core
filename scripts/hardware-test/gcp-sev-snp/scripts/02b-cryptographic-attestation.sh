@@ -2,23 +2,27 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# 02b-cryptographic-attestation.sh — full ARK→ASK→VCEK→Report chain
-# validation using VirTEE snpguest. Runs after 02-capture-attestation.sh
-# and produces a complete attestation evidence directory at
-# ~/vg/attestation-validation/${VM_ID}/.
+# 02b-cryptographic-attestation.sh: have the chip sign a report over a manifest
+# of the workload, and verify that report to AMD's root.
 #
-# Bound to a workload manifest via REPORT_DATA = SHA-512(manifest), so the
-# chip's signature covers a hash of *this* workload — not a generic report.
+# It writes the manifest of what Demo 1 sealed and asks the chip for a report
+# whose REPORT_DATA is SHA-512(manifest). With VirTEE's snpguest, which it
+# builds if it is not there, it verifies ARK, ASK and VCEK, the VCEK's
+# signature on the report, and REPORT_DATA. It also checks that the VCEK is of
+# the chip the report names. Any of these that fails ends it with an error. It
+# ends with 2 when AMD's key service cannot be reached: the report is kept,
+# and 02c-deferred-vcek-fetch.sh verifies it later.
 #
-# Usage:
-#   ./02b-cryptographic-attestation.sh
+# Needs 03-demo1-single-bundle.sh to have run. Writes
+# ~/vg/attestation-validation/<VM_ID>/ and ~/<VM_ID>-crypto-attestation.tar.gz.
 #
-# Optional environment variables:
-#   VM_ID                  identifier baked into manifest (default: hostname)
-#   INSPECT_JSON           the record of what Demo 1 sealed (default:
+# These variables are read:
+#   VM_ID                  the name in the manifest (default: hostname)
+#   INSPECT_JSON           what Demo 1 sealed (default:
 #                          ~/vg/evidence/demo1-inspect.json, written by 03)
-#   AMD_KDS_RETRIES        retries on AMD KDS fetch (default: 3)
-#   AMD_KDS_SLEEP_SEC      sleep between retries (default: 30)
+#   AMD_KDS_RETRIES        tries to reach AMD's key service (default: 3)
+#   AMD_KDS_SLEEP_SEC      seconds between them (default: 30)
+#   SNP_CHIP               AMD product line (default: read from the report)
 
 set -euo pipefail
 
@@ -28,11 +32,11 @@ ZONE="$(curl -fs -H "Metadata-Flavor: Google" \
   | awk -F/ '{print $NF}' || echo "unknown")"
 REGION="${ZONE%-*}"
 
-# The workload manifest names what Demo 1 sealed, as acpctl measured it
-# (03-demo1-single-bundle.sh writes evidence/demo1-inspect.json): the
-# payload digest over the sealed components, the sizes, the content
-# reference and the sealing time. A constant would name a file no run
-# measured; the report binds the manifest, so the manifest is measured.
+# The manifest names what Demo 1 sealed, as acpctl measured it
+# (03-demo1-single-bundle.sh writes evidence/demo1-inspect.json): the digest of
+# the sealed components, the sizes, the content reference and the time of
+# sealing. Every value is measured in this run, because the report vouches for
+# the manifest.
 INSPECT_JSON="${INSPECT_JSON:-${HOME}/vg/evidence/demo1-inspect.json}"
 [ -s "${INSPECT_JSON}" ] || { echo "ERROR: ${INSPECT_JSON} missing — run 03-demo1-single-bundle.sh before 02b"; exit 1; }
 read -r PAYLOAD_SHA256 PAYLOAD_SIZE BUNDLE_SHA256 BUNDLE_SIZE SEALED_AT CONTENT_REF < <(python3 - "${INSPECT_JSON}" <<'PYEOF'
@@ -59,10 +63,9 @@ if ! command -v snpguest >/dev/null 2>&1 && [ ! -x "${HOME}/snpguest-src/target/
   sudo apt-get update -qq
   sudo apt-get install -y -qq build-essential pkg-config libssl-dev curl git
   if ! command -v cargo >/dev/null 2>&1; then
-    # rustup-init 1.29.1 from Rust's archive, checked against its published
-    # sha256; the toolchain is the stable release of 2026-09-28. Recorded
-    # 2026-10-14 from https://static.rust-lang.org/rustup/release-stable.toml
-    # and .../rustup/archive/1.29.1/x86_64-unknown-linux-gnu/rustup-init.sha256
+    # rustup-init from Rust's archive, checked against the sha256 that
+    # .../rustup/archive/1.29.1/x86_64-unknown-linux-gnu/rustup-init.sha256
+    # gives. The toolchain is the stable release of 2026-09-28.
     RUSTUP_INIT_VERSION="1.29.1"
     RUSTUP_INIT_SHA256="dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71"
     RUST_TOOLCHAIN="1.99.0"
@@ -74,8 +77,8 @@ if ! command -v snpguest >/dev/null 2>&1 && [ ! -x "${HOME}/snpguest-src/target/
     # shellcheck disable=SC1091
     . "${HOME}/.cargo/env"
   fi
-  # snpguest v0.10.0 (2025-11-13), the release's commit checked after the
-  # clone; cargo builds from the repository's own Cargo.lock.
+  # snpguest, a release whose commit is checked after the clone. cargo builds
+  # from the repository's own Cargo.lock.
   SNPGUEST_TAG="v0.10.0"
   SNPGUEST_COMMIT="7705fafb3f6b86cf38ef413aad0e23e52a8db629"
   if [ ! -d "${HOME}/snpguest-src" ]; then
@@ -87,10 +90,10 @@ fi
 SNPGUEST="${SNPGUEST:-${HOME}/snpguest-src/target/release/snpguest}"
 [ -x "${SNPGUEST}" ] || { echo "snpguest binary not found at ${SNPGUEST}"; exit 1; }
 
-# The AMD product line (Milan, Genoa, Turin) decides the KDS URL and the
-# root; it is read from the report's CPUID family and model (report version
-# 3 and later, offsets 0x188 and 0x189), with the table snpguest uses.
-# SNP_CHIP overrides it.
+# The AMD product line (Milan, Genoa, Turin) decides the address at the key
+# service and the root. It is read from the report's CPUID family and model
+# (report version 3 and later, offsets 0x188 and 0x189), with the table that
+# snpguest uses. SNP_CHIP overrides it.
 detect_snp_chip() {  # <report.bin>
   python3 - "$1" <<'PYEOF'
 import struct, sys
@@ -127,7 +130,6 @@ echo
 echo "=== Step 2: workload manifest ==="
 cat > 01-vaultgenome-payload-manifest.json <<EOF
 {
-  "vault_genome_version": "1.0.0",
   "payload_sha256": "${PAYLOAD_SHA256}",
   "payload_size_bytes": ${PAYLOAD_SIZE},
   "payload_description": "${PAYLOAD_DESCRIPTION}",
@@ -221,19 +223,23 @@ echo "=== Step 7: verify chain ARK → ASK → VCEK ==="
 echo
 echo "=== Step 8: verify report signature ==="
 "${SNPGUEST}" verify attestation 06-certificates/ 04-attestation-report.bin | tee 09-verify-attestation.txt
+# snpguest says nothing of the chip. Its id is in the VCEK (the hwID extension)
+# and in the report, at offset 0x1A0.
+VCEK_CHIP=$(openssl asn1parse -in 06-certificates/vcek.pem | { grep -A1 '1.3.6.1.4.1.3704.1.4' || true; } | tail -1 | sed 's/.*\[HEX DUMP\]://' | tr 'A-F' 'a-f')
+REPORT_CHIP=$(xxd -s 416 -l 64 -p -c 64 04-attestation-report.bin)
+if [ -z "${VCEK_CHIP}" ] || [ "${REPORT_CHIP#"${VCEK_CHIP}"}" = "${REPORT_CHIP}" ]; then
+  echo "ERROR: the VCEK is not of the report's chip (VCEK ${VCEK_CHIP:-without a chip id}, report ${REPORT_CHIP})"
+  exit 1
+fi
+echo "Chip ID from certificate matches the attestation report." | tee -a 09-verify-attestation.txt
 
 # ---- Step 9: explicit REPORT_DATA binding check ----
-# The help text is captured first: a multi-line writer behind "grep -q" can die of
-# SIGPIPE, which pipefail would turn into a skipped check.
-VERIFY_HELP="$("${SNPGUEST}" verify attestation --help 2>&1 || true)"
-if grep -q "report-data" <<<"${VERIFY_HELP}"; then
-  echo
-  echo "=== Step 9: verify REPORT_DATA binding ==="
-  REPORT_DATA_HEX=$(tr -d '\n ' < 02-report-data.hex)
-  echo "Expected REPORT_DATA: ${REPORT_DATA_HEX}" | tee 10-verify-report-data-binding.txt
-  "${SNPGUEST}" verify attestation 06-certificates/ 04-attestation-report.bin -p "${SNP_CHIP}" -r "0x${REPORT_DATA_HEX}" \
-    | tee -a 10-verify-report-data-binding.txt
-fi
+echo
+echo "=== Step 9: verify REPORT_DATA binding ==="
+REPORT_DATA_HEX=$(tr -d '\n ' < 02-report-data.hex)
+echo "Expected REPORT_DATA: ${REPORT_DATA_HEX}" | tee 10-verify-report-data-binding.txt
+"${SNPGUEST}" verify attestation 06-certificates/ 04-attestation-report.bin -p "${SNP_CHIP}" -r "0x${REPORT_DATA_HEX}" \
+  | tee -a 10-verify-report-data-binding.txt
 
 # ---- Step 10: policy validation summary ----
 echo

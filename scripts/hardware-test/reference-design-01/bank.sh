@@ -45,9 +45,9 @@ MY_IP=$(md network-interfaces/0/ip)
 uname -a > "$OUT/kernel.txt"
 echo "profile=$PROFILE" >> "$OUT/steps.txt"
 FIPS=$(md attributes/vg-fips 2>/dev/null || true); [ "$FIPS" = 1 ] || FIPS=0
-# VG_FIPS=1 on the runner (ADR 0030, part two): every Go process on this
-# guest runs under enforcement; a non-approved service fails instead of
-# succeeding. The binaries came built on the certified module.
+# VG_FIPS=1 on the runner (ADR 0030): the binaries came built on the certified
+# module, and every Go process on this guest runs under enforcement, in which a
+# service that is not approved fails.
 if [ "$FIPS" = 1 ]; then export GODEBUG=fips140=only; echo "fips=1 GODEBUG=fips140=only" >> "$OUT/steps.txt"; fi
 # The signature suite (ADR 0031): what acp-keygen makes the keys under and
 # what every config names, from the runner (vg-sigsuite); absent, the

@@ -2,9 +2,13 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# 03-demo1-single-bundle.sh — Demo 1 round-trip on real Azure SEV-SNP
-# hardware. Pulls a model via Ollama, seals it, restores to a different
-# path, verifies every blob digest matches the envelope, runs a tamper test.
+# 03-demo1-single-bundle.sh: seal a model, open it, verify it, and try a
+# changed copy.
+#
+# It pulls the model with Ollama, seals it with acpctl, opens the bundle in
+# another folder and checks every file there against the envelope. Then it
+# changes one byte in a copy of the bundle. That copy must not open: the script
+# ends with 1 if it does. All of it runs on the VM, not in an enclave.
 
 set -euo pipefail
 
@@ -45,8 +49,8 @@ echo
 echo "=== inspect ==="
 "$ACPCTL" genome inspect --bundle=demo1-bundle.genome \
   | tee evidence/demo1-inspect.txt
-# The machine-readable record of what was sealed: 02b takes the measured
-# payload digest and the sizes from it for the workload manifest.
+# The same as JSON. 02b takes the measured digest and the sizes from it for its
+# manifest.
 "$ACPCTL" genome inspect --bundle=demo1-bundle.genome --json > evidence/demo1-inspect.json
 
 echo
@@ -69,7 +73,7 @@ echo "=== verify (re-hash every blob in restored tree) ==="
 echo
 echo "=== tamper test: flip one byte at offset 1 MiB inside the sealed bundle ==="
 cp demo1-bundle.genome /tmp/tampered.genome
-printf '\xff' | dd of=/tmp/tampered.genome bs=1 seek=1048576 count=1 conv=notrunc 2>/dev/null
+python3 -c 'import sys; f = open(sys.argv[1], "r+b"); f.seek(1 << 20); b = f.read(1)[0]; f.seek(1 << 20); f.write(bytes([b ^ 255]))' /tmp/tampered.genome
 echo "1 byte flipped at offset 1 MiB"
 
 set +e
@@ -84,7 +88,11 @@ set -e
 echo "tamper test exit code: $TAMPER_EXIT (non-zero == the edited segment failed authentication, expected)"
 cat evidence/demo1-tamper.txt
 rm -f /tmp/tampered.genome
+if [ "$TAMPER_EXIT" -eq 0 ]; then
+  echo "ERROR: the changed bundle opened"
+  exit 1
+fi
 
 echo
 echo "=== Demo 1 complete ==="
-echo "Next: ./scripts/04-demo2-chain.sh"
+echo "Next: ./scripts/02b-cryptographic-attestation.sh"
