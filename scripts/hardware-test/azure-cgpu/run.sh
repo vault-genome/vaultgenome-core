@@ -76,9 +76,8 @@ SSH_KEY="${SSH_PUB%.pub}"
 # shellcheck source-path=SCRIPTDIR source=../../../deploy/lib/ssh-from.sh
 . "$ROOT/deploy/lib/ssh-from.sh"
 SSH_FROM="${VG_SSH_FROM:-$(vg_ssh_from https://api.ipify.org "set VG_SSH_FROM=<address>/32")}"
-IMAGE="Canonical:ubuntu-24_04-lts:cvm:24.04.202607310"   # the version Microsoft's onboarding V4.4.1 pins for Ubuntu 24.04
-PKG_URL="https://github.com/Azure/az-cgpu-onboarding/releases/download/V4.4.1/cgpu-onboarding-package.tar.gz"
-PKG_SHA="455ac1c1318d857c36dbae3432e023aebcb983dbcbd0ab1c3973af3a43eb480e"
+# shellcheck source-path=SCRIPTDIR source=guest.sh
+. "$HERE/guest.sh"
 BUILD="$(mktemp -d)"
 EVIDENCE="$HERE/evidence/$STAMP"
 CREATED=0
@@ -102,17 +101,6 @@ cleanup() {
 }
 trap cleanup EXIT
 
-ssh_vm() { ssh -i "$SSH_KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=15 -o ServerAliveCountMax=8 -o ConnectTimeout=20 "$ADMIN@$IP" "$@"; }
-scp_to() { scp -i "$SSH_KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -q "$@" "$ADMIN@$IP:"; }
-wait_ssh() { # wait_ssh <minutes>
-  local deadline=$(( $(date +%s) + $1 * 60 ))
-  while [ "$(date +%s)" -lt "$deadline" ]; do
-    ssh_vm -o BatchMode=yes true >/dev/null 2>&1 && return 0
-    sleep 10
-  done
-  echo "no ssh after $1 minutes"; return 1
-}
-
 echo "build sagvd, acp-compute, acpctl, acp-keygen (linux/amd64${GOFIPS140:+, GOFIPS140=$GOFIPS140}) and pack workers/genome"
 # The binaries are built from a clean checkout of HEAD when no tracked file is
 # changed. The records that other kits write into the tree are untracked files,
@@ -129,8 +117,7 @@ for b in sagvd acp-compute acpctl keygen; do echo "$b: $(go version -m "$BUILD/$
 { echo "tree $(git -C "$ROOT" rev-parse HEAD)"; echo "stamp $STAMP"; echo "profile $PROFILE"; echo "signature_suite $SIGSUITE"; echo "fips ${VG_FIPS:-0}"; echo "gofips140 ${GOFIPS140:-}"; echo "go $(go version | awk '{print $3}')"; } > "$BUILD/run.txt"
 COPYFILE_DISABLE=1 tar --no-xattrs -czf "$BUILD/worker.tgz" -C "$ROOT/workers/genome" --exclude __pycache__ --exclude .pytest_cache vg_genome requirements.txt requirements-ci.lock requirements-cuda.lock requirements-torch-cpu.lock requirements-torch-cu126.lock examples
 echo "Microsoft's onboarding package V4.4.1 (pinned by SHA-256)"
-curl -fsSL "$PKG_URL" -o "$BUILD/cgpu-onboarding-package.tar.gz"
-echo "$PKG_SHA  $BUILD/cgpu-onboarding-package.tar.gz" | shasum -a 256 -c - >/dev/null
+onboarding
 
 echo "boot $VM ($IMAGE, Standard_NCC40ads_H100_v5, $LOC; ssh from $SSH_FROM only)"
 az group create -n "$RG" -l "$LOC" >/dev/null
@@ -145,45 +132,19 @@ NSG="$(az network nsg list -g "$RG" --query "[?contains(name, '$VM')].name" -o t
 az network nsg rule create -g "$RG" --nsg-name "$NSG" -n allow-runner-22 --priority 1020 --access Allow --direction Inbound --protocol Tcp \
   --source-address-prefixes "$SSH_FROM" --destination-port-ranges 22 >/dev/null
 echo "vm $VM at $IP"
-wait_ssh 10
 
 echo "upload"
-scp_to "$BUILD/cgpu-onboarding-package.tar.gz" "$BUILD/acpctl" "$BUILD/worker.tgz" "$HERE/cgpu-capture.sh" "$HERE/nras_attest.py" "$HERE/gpu-token.py"
-ssh_vm 'tar -xzf cgpu-onboarding-package.tar.gz && sha256sum cgpu-onboarding-package.tar.gz acpctl worker.tgz'
+scp_to "$BUILD/acpctl" "$BUILD/worker.tgz" "$HERE/cgpu-capture.sh" "$HERE/nras_attest.py" "$HERE/gpu-token.py"
+ssh_vm 'sha256sum acpctl worker.tgz'
 
-echo "step 0: kernel (dist-upgrade, reboot)"
-BOOTED="$(ssh_vm 'uptime -s')"
-ssh_vm 'cd cgpu-onboarding-package && sudo bash step-0-prepare-kernel.sh 2>&1 | tail -5; sudo systemctl reboot' || true
-for i in $(seq 1 60); do   # until the guest has booted again
-  sleep 10
-  NOW="$(ssh_vm -o BatchMode=yes 'uptime -s' 2>/dev/null || true)"
-  [ -n "$NOW" ] && [ "$NOW" != "$BOOTED" ] && break
-done
-ssh_vm 'echo "kernel after step 0: $(uname -r)"'
-echo "step 1: the NVIDIA open driver in confidential-computing mode"
-# Ubuntu's signed kernel modules for the 595 server driver are built against
-# one userspace version; noble-updates carries a newer one that apt would
-# pick and fail on. Pin the userspace to the version the modules need.
-# The X driver package is a strict "=" dependency of the driver meta-package
-# and is not matched by the nvidia-* patterns, so it is pinned by name too
-# (a newer 595 build in noble-updates would leave it unpinned and the
-# install unresolvable).
-ssh_vm 'MOD=$(apt-cache show linux-modules-nvidia-595-server-open-$(uname -r) 2>/dev/null | sed -n "s/.*nvidia-kernel-common-595-server (<= \([^)]*\)).*/\1/p" | head -1); \
-  V=$(apt-cache madison nvidia-kernel-common-595-server | awk "{print \$3}" | sort -V | while read x; do dpkg --compare-versions "$x" le "${MOD:-999}" && echo "$x"; done | tail -1); \
-  echo "modules want nvidia-kernel-common-595-server <= ${MOD:-?}; pinning userspace ${V:-?}"; \
-  [ -n "$V" ] && printf "Package: nvidia-*-595-server* libnvidia-*-595-server* xserver-xorg-video-nvidia-595-server nvidia-kernel-common-595-server nvidia-kernel-source-595-server-open nvidia-driver-595-server-open nvidia-utils-595-server nvidia-compute-utils-595-server nvidia-firmware-595-server*\nPin: version %s\nPin-Priority: 1001\n" "$V" | sudo tee /etc/apt/preferences.d/nvidia-595-userspace.pref >/dev/null'
-ssh_vm 'cd cgpu-onboarding-package && sudo bash step-1-install-gpu-driver.sh 2>&1 | tail -30'
-ssh_vm 'nvidia-smi -L && nvidia-smi conf-compute -q' || { echo "no working NVIDIA driver after step 1"; exit 1; }
+gpu_driver
 
 echo "capture + the genome path on the confidential GPU (${VG_BASE_REPO:-Qwen/Qwen2.5-7B-Instruct}; this takes a while)"
-# The guest's sshd can be away for a minute after Microsoft's steps (a timeout
-# in the banner exchange): wait for it.
-wait_ssh 5 || { echo "the guest did not answer SSH before the capture"; exit 1; }
 ssh_vm "sudo env VG_STAMP=$STAMP VG_BASE_REPO=${VG_BASE_REPO:-} VG_BASE_REV=${VG_BASE_REV:-} VG_FIPS=${VG_FIPS:-0} bash cgpu-capture.sh 2>&1 | tail -60"
 
 echo "read the evidence back"
 mkdir -p "$EVIDENCE"
-scp -i "$SSH_KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -q "$ADMIN@$IP:out/$STAMP.tgz" "$BUILD/"
+scp_from "out/$STAMP.tgz"
 tar -xzf "$BUILD/$STAMP.tgz" -C "$EVIDENCE" --strip-components=1   # the guest packs out/<stamp>/
 ( cd "$EVIDENCE" && grep -v ' sha256sums.txt$' sha256sums.txt | shasum -a 256 -c --quiet ) && echo "evidence checksums: ok"
 ls "$EVIDENCE" | wc -l
@@ -192,12 +153,10 @@ for f in gate-gpu.json nras-response.json snp-report.bin quote1.msg; do [ -s "$E
 echo "capture evidence: $EVIDENCE"
 
 echo "the Return Path on the guest: sagvd and acp-compute as azure-cgpu, the escrow key sealed to the vTPM, the handshake under gpu_policy.evaluation both"
-wait_ssh 5 || { echo "the guest did not answer SSH before the Return Path"; exit 1; }
 scp_to "$BUILD/sagvd" "$BUILD/acp-compute" "$BUILD/keygen" "$HERE/returnpath-cgpu.sh"
 ssh_vm "sudo env VG_STAMP=$STAMP VG_CAPTURE_STAMP=$STAMP VG_FIPS=${VG_FIPS:-0} VG_PROFILE=$PROFILE VG_SIGSUITE=$SIGSUITE VG_AZURE_WITHOUT=$(cat "$ROOT/deploy/azure/accept-without.txt") bash returnpath-cgpu.sh 2>&1 | tail -40"
-wait_ssh 5 || { echo "the guest did not answer SSH after the Return Path"; exit 1; }
 mkdir -p "$EVIDENCE-returnpath"
-scp -i "$SSH_KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -q "$ADMIN@$IP:out/$STAMP-returnpath.tgz" "$BUILD/"
+scp_from "out/$STAMP-returnpath.tgz"
 tar -xzf "$BUILD/$STAMP-returnpath.tgz" -C "$EVIDENCE-returnpath" --strip-components=1
 ( cd "$EVIDENCE-returnpath" && grep -v ' sha256sums.txt$' sha256sums.txt | shasum -a 256 -c --quiet ) && echo "return path checksums: ok"
 grep -q 'RETURNPATH DONE' "$EVIDENCE-returnpath/steps.txt" || { echo "the Return Path did not finish cleanly"; cat "$EVIDENCE-returnpath/steps.txt"; exit 1; }

@@ -66,9 +66,8 @@ SSH_KEY="${SSH_PUB%.pub}"
 # shellcheck source-path=SCRIPTDIR source=../../../deploy/lib/ssh-from.sh
 . "$ROOT/deploy/lib/ssh-from.sh"
 SSH_FROM="${VG_SSH_FROM:-$(vg_ssh_from https://api.ipify.org "set VG_SSH_FROM=<address>/32")}"
-IMAGE="Canonical:ubuntu-24_04-lts:cvm:24.04.202607310"
-PKG_URL="https://github.com/Azure/az-cgpu-onboarding/releases/download/V4.4.1/cgpu-onboarding-package.tar.gz"
-PKG_SHA="455ac1c1318d857c36dbae3432e023aebcb983dbcbd0ab1c3973af3a43eb480e"
+# shellcheck source-path=SCRIPTDIR source=../azure-cgpu/guest.sh
+. "$CGPU/guest.sh"
 BUILD="$(mktemp -d)"
 EVIDENCE="$HERE/evidence/$STAMP"
 AZ_CREATED=0; AZ_REUSED=0; GCP_CREATED=0; OK=0; SYNC=""
@@ -101,9 +100,6 @@ cleanup() {
 # shellcheck source-path=SCRIPTDIR source=../end.sh
 . "$HERE/../end.sh"
 trap end EXIT
-ssh_vm() { ssh -i "$SSH_KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o ServerAliveInterval=15 -o ConnectTimeout=20 "$ADMIN@$IP" "$@"; }
-scp_to() { scp -i "$SSH_KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -q "$@" "$ADMIN@$IP:"; }
-wait_ssh() { local deadline=$(( $(date +%s) + $1 * 60 )); while [ "$(date +%s)" -lt "$deadline" ]; do ssh_vm -o BatchMode=yes true >/dev/null 2>&1 && return 0; sleep 10; done; echo "no ssh after $1 minutes"; return 1; }
 wait_marker() { # wait_marker <leg> <minutes>
   local deadline=$(( $(date +%s) + $2 * 60 ))
   while [ "$(date +%s)" -lt "$deadline" ]; do
@@ -117,7 +113,7 @@ echo "build sagvd, acp-bootstrap, acpctl, keygen (linux/amd64); pack workers/gen
 ( cd "$ROOT" && for b in sagvd acp-bootstrap acpctl; do CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$BUILD/$b" "./cmd/$b"; done )
 ( cd "$ROOT" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$BUILD/keygen" ./cmd/acp-keygen )
 COPYFILE_DISABLE=1 tar --no-xattrs -czf "$BUILD/worker.tgz" -C "$ROOT/workers/genome" --exclude __pycache__ --exclude .pytest_cache vg_genome requirements.txt requirements-ci.lock requirements-cuda.lock requirements-torch-cpu.lock requirements-torch-cu126.lock examples
-curl -fsSL "$PKG_URL" -o "$BUILD/cgpu-onboarding-package.tar.gz"; echo "$PKG_SHA  $BUILD/cgpu-onboarding-package.tar.gz" | shasum -a 256 -c - >/dev/null
+onboarding
 
 echo "bucket gs://$BUCKET"
 GCP_CREATED=1
@@ -178,20 +174,9 @@ az network nsg rule create -g "$RG" --nsg-name "$NSG" -n allow-authority-8443 --
   --source-address-prefixes "$AUTH_IP/32" --destination-port-ranges 8443 >/dev/null
 
 echo "standby: Microsoft's onboarding (the kernel, the 595 open driver), tpm2-tools"
-wait_ssh 10
-scp_to "$BUILD/cgpu-onboarding-package.tar.gz" "$BUILD/acp-bootstrap" "$BUILD/acpctl" "$BUILD/worker.tgz" "$CGPU/gpu-token.py" "$HERE/destination-cgpu.sh" "$HERE/collect-destination.sh"
-ssh_vm 'tar -xzf cgpu-onboarding-package.tar.gz'
-BOOTED="$(ssh_vm 'uptime -s')"
-ssh_vm 'cd cgpu-onboarding-package && sudo bash step-0-prepare-kernel.sh 2>&1 | tail -3; sudo systemctl reboot' || true
-for _ in $(seq 1 60); do sleep 10; NOW="$(ssh_vm -o BatchMode=yes 'uptime -s' 2>/dev/null || true)"; [ -n "$NOW" ] && [ "$NOW" != "$BOOTED" ] && break; done
-ssh_vm 'echo "kernel after step 0: $(uname -r)"'
-ssh_vm 'MOD=$(apt-cache show linux-modules-nvidia-595-server-open-$(uname -r) 2>/dev/null | sed -n "s/.*nvidia-kernel-common-595-server (<= \([^)]*\)).*/\1/p" | head -1); \
-  V=$(apt-cache madison nvidia-kernel-common-595-server | awk "{print \$3}" | sort -V | while read x; do dpkg --compare-versions "$x" le "${MOD:-999}" && echo "$x"; done | tail -1); \
-  echo "modules want nvidia-kernel-common-595-server <= ${MOD:-?}; pinning userspace ${V:-?}"; \
-  [ -n "$V" ] && printf "Package: *595-server*\nPin: version %s\nPin-Priority: 1001\n" "$V" | sudo tee /etc/apt/preferences.d/nvidia-595-userspace.pref >/dev/null'
-ssh_vm 'cd cgpu-onboarding-package && sudo bash step-1-install-gpu-driver.sh 2>&1 | tail -5'
-ssh_vm 'nvidia-smi -L && nvidia-smi conf-compute -q | head -4' || { echo "no working NVIDIA driver after step 1"; exit 1; }
-ssh_vm 'sudo apt-get install -y -qq tpm2-tools >/dev/null 2>&1; echo tpm2-tools installed'
+gpu_driver
+ssh_vm 'sudo apt-get -o DPkg::Lock::Timeout=300 install -y -qq tpm2-tools >/dev/null 2>&1 && echo "tpm2-tools installed"'
+scp_to "$BUILD/acp-bootstrap" "$BUILD/acpctl" "$BUILD/worker.tgz" "$CGPU/gpu-token.py" "$HERE/destination-cgpu.sh" "$HERE/collect-destination.sh"
 
 echo "carry the authority's TLS material, token and public key to the standby"
 for _ in $(seq 1 120); do gcloud storage ls "gs://$BUCKET/handoff/dest/xcc_token" --project "$PROJECT" >/dev/null 2>&1 && gcloud storage ls "gs://$BUCKET/handoff/authority.pem" --project "$PROJECT" >/dev/null 2>&1 && break; sleep 10; done
@@ -199,7 +184,7 @@ mkdir -p "$BUILD/dest"
 gcloud storage cp "gs://$BUCKET/handoff/dest/*" "$BUILD/dest/" --project "$PROJECT" >/dev/null
 gcloud storage cp "gs://$BUCKET/handoff/authority.pem" "$BUILD/dest/authority.pem" --project "$PROJECT" >/dev/null
 ssh_vm 'mkdir -p dest'
-scp -i "$SSH_KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -q "$BUILD"/dest/* "$ADMIN@$IP:dest/"
+scp "${TO_VM[@]}" -q "$BUILD"/dest/* "$ADMIN@$IP:dest/"
 rm -rf "$BUILD/dest"
 
 echo "standby: acp-bootstrap as azure-cgpu on the H100"
@@ -219,7 +204,7 @@ echo "replicate the primary's sealed bundles to the standby, continuously"
     if gcloud storage cp "gs://$BUCKET/outbox/outbox.tgz" "$BUILD/outbox.tgz" --project "$PROJECT" >/dev/null 2>&1; then
       rm -rf "$BUILD/ob" && mkdir -p "$BUILD/ob" && tar -C "$BUILD/ob" -xzf "$BUILD/outbox.tgz" 2>/dev/null || true
       for g in "$BUILD"/ob/*.genome; do [ -f "$g" ] || continue; n="$(basename "$g")"
-        [ -f "$BUILD/sent-$n" ] || { scp -i "$SSH_KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -q "$g" "$ADMIN@$IP:bundles/.$n.part" && ssh_vm "mv bundles/.$n.part bundles/$n" && touch "$BUILD/sent-$n" && echo "replicated $n to the standby"; }
+        [ -f "$BUILD/sent-$n" ] || { scp "${TO_VM[@]}" -q "$g" "$ADMIN@$IP:bundles/.$n.part" && ssh_vm "mv bundles/.$n.part bundles/$n" && touch "$BUILD/sent-$n" && echo "replicated $n to the standby"; }
       done
     fi
     sleep 5
@@ -236,7 +221,7 @@ mkdir -p "$EVIDENCE/primary" "$EVIDENCE/authority" "$EVIDENCE/destination"; RECO
 gcloud storage cp "gs://$BUCKET/out/primary.tgz" "$BUILD/primary.tgz" --project "$PROJECT" >/dev/null 2>&1 && tar -C "$EVIDENCE/primary" -xzf "$BUILD/primary.tgz" || true
 gcloud storage cp "gs://$BUCKET/out/authority.tgz" "$BUILD/authority.tgz" --project "$PROJECT" >/dev/null 2>&1 && tar -C "$EVIDENCE/authority" -xzf "$BUILD/authority.tgz" || true
 ssh_vm 'sudo bash collect-destination.sh 2>&1 | tail -2'
-scp -i "$SSH_KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -q "$ADMIN@$IP:out/destination.tgz" "$BUILD/" && tar -C "$EVIDENCE" -xzf "$BUILD/destination.tgz"
+scp_from "out/destination.tgz" && tar -C "$EVIDENCE" -xzf "$BUILD/destination.tgz"
 cp "$BUILD/destination.json" "$EVIDENCE/destination-handoff.json"
 ls "$EVIDENCE"/*
 [ "$PRIMARY_RESULT" = DONE ] || { echo "the primary did not finish cleanly"; exit 1; }
