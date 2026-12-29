@@ -46,8 +46,9 @@ given release can still open.
 - The kits under `scripts/hardware-test` end with 0 only when the run has shown
   what the kit is for and its machines are gone. 21 more of them judge their own
   record and end with PASS or FAIL. What could not be deleted is named, and
-  neither a second Ctrl-C nor a closed window ends the clean-up. On Azure the kits
-  open port 22 to one address, as the deployments do.
+  neither a second Ctrl-C nor a closed window ends the clean-up. A machine that is
+  left goes by the one command that the kit prints. On Azure the kits open port 22
+  to one address, as the deployments do.
 - The product has one name, Vault Genome: `acpctl help` says it, and so does the
   certificate authority that `acp-keygen` makes.
 - The repository's own checks of words, licence headers and records fail where

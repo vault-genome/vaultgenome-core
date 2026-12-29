@@ -53,6 +53,9 @@ export TF_VAR_admin_ssh_public_key
 # The azurerm provider wants the subscription by name.
 ARM_SUBSCRIPTION_ID="${ARM_SUBSCRIPTION_ID:-$(az account show --query id -o tsv)}"
 export ARM_SUBSCRIPTION_ID
+# What destroys the VM by hand. Terraform asks there for the values that the
+# run has set for itself alone.
+BY_HAND="cd '$KIT_DIR/terraform' && ARM_SUBSCRIPTION_ID=$ARM_SUBSCRIPTION_ID TF_VAR_allowed_ssh_cidr=127.0.0.1/32 TF_VAR_admin_ssh_public_key=\"\$(cat '${SSH_KEY}.pub')\" terraform destroy"
 terraform init -input=false
 
 VM_NAME=""
@@ -74,13 +77,13 @@ cleanup() {
       && echo "partial evidence: $(pwd)/${VM_NAME}-partial-evidence.tar.gz"
   fi
   if [ "$rc" -ne 0 ] && [ -n "$PUBLIC_IP" ] && [ -n "${VG_KEEP_ON_FAILURE:-}" ]; then
-    echo "cleanup: VG_KEEP_ON_FAILURE is set and the run failed: ${VM_NAME} at ${PUBLIC_IP} is left for a look; delete it yourself (terraform destroy in $PWD)"
+    echo "cleanup: VG_KEEP_ON_FAILURE is set and the run failed: ${VM_NAME} at ${PUBLIC_IP} is left for a look. Destroy it yourself: $BY_HAND"
     exit "$rc"
   fi
   echo
   echo "=== 11. teardown VM ==="
   if ! terraform destroy -auto-approve; then
-    echo "TEARDOWN FAILED: the VM may still run. Delete it yourself (terraform destroy in $PWD)" >&2
+    echo "TEARDOWN FAILED: the VM may still run. Destroy it yourself: $BY_HAND" >&2
     [ "$rc" -ne 0 ] || rc=1
   fi
   exit "$rc"

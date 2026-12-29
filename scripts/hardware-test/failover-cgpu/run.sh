@@ -91,7 +91,7 @@ cleanup() {
     [ -z "${NSG:-}" ] || for r in allow-runner-22 allow-authority-8443; do drop "the rule $r of $VM" az network nsg rule delete -g "$RG" --nsg-name "$NSG" -n "$r"; done
     echo "cleanup: $VM was there before the run (VG_REUSE_AZURE_VM) and runs on; stop it with az vm deallocate -g $RG -n $VM"
   elif [ "$AZ_CREATED" = 1 ] && [ "$OK" = 0 ] && [ -n "${VG_KEEP_ON_FAILURE:-}" ]; then
-    echo "cleanup: VG_KEEP_ON_FAILURE is set and the run failed — $VM is left for a look; delete it yourself (az vm delete -g $RG -n $VM)"
+    echo "cleanup: VG_KEEP_ON_FAILURE is set and the run failed — $VM is left for a look. Delete it yourself, with all that was made for it: $(vm_by_hand "$RG" "$VM")"
   elif [ "$AZ_CREATED" = 1 ]; then
     echo "cleanup: deleting $VM and its disk, NIC, IP and NSG"
     drop_vm "$RG" "$VM" "$BUILD/create.json"

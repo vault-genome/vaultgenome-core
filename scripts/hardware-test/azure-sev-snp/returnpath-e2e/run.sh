@@ -53,7 +53,7 @@ OK=0
 cleanup() {
   set +e
   if [ "$CREATED" = 1 ] && [ "$OK" = 0 ] && [ -n "${VG_KEEP_ON_FAILURE:-}" ]; then
-    echo "cleanup: VG_KEEP_ON_FAILURE is set and the run failed — $VM is left running for a look; delete it yourself (az vm delete -g $RG -n $VM, then its disk, NIC, IP, NSG and VNET)"
+    echo "cleanup: VG_KEEP_ON_FAILURE is set and the run failed — $VM is left running for a look. Delete it yourself, with all that was made for it: $(vm_by_hand "$RG" "$VM")"
     rm -rf "$BUILD"; return
   fi
   if [ "$CREATED" = 1 ]; then

@@ -22,6 +22,8 @@
 #                            with what `az vm create` answered. Where it is empty,
 #                            the run was stopped in that call: Azure goes on by
 #                            itself, and the VM is looked for during a minute.
+#   vm_by_hand GROUP VM      prints the command that does the same later, for a
+#                            VM that is left for a look.
 #   ec2_named REGION NAME    prints the id of the EC2 instance of that name, if one
 #                            starts or runs. It is for a run that was stopped while
 #                            it asked for the instance, and so has no id of it.
@@ -62,6 +64,10 @@ drop_vm() {
   done
   left="$(az resource list -g "$1" --query "[?contains(name, '$2')].name" -o tsv 2>/dev/null)" || left="not known"
   [ -z "$left" ] || echo "WARNING: left of $2 in the resource group $1: $(printf '%s' "$left" | tr '\n' ' '); delete it by hand"
+}
+
+vm_by_hand() {
+  printf '%s' "bash -c '. \"\$0\" && drop_vm $1 $2 \"\$0\"' '$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/drop.sh'"
 }
 
 ec2_named() {

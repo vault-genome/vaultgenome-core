@@ -76,7 +76,8 @@ cleanup() {
   if terraform destroy -input=false -auto-approve; then
     echo "teardown done (run state: $STATE, exit $rc)"
   else
-    echo "TEARDOWN FAILED: the instance may still run. In $KIT_DIR/terraform: terraform destroy" >&2
+    # Terraform asks there for the values that the run has set for itself alone.
+    echo "TEARDOWN FAILED: the instance may still run. Destroy it yourself: cd '$KIT_DIR/terraform' && ${TF_VAR_region:+TF_VAR_region=$TF_VAR_region }TF_VAR_ssh_key_name=$TF_VAR_ssh_key_name TF_VAR_allowed_ssh_cidr=127.0.0.1/32 terraform destroy" >&2
     [ "$rc" -ne 0 ] || rc=1
   fi
   exit "$rc"

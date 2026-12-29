@@ -38,6 +38,9 @@ if [ -z "${TF_VAR_project_id:-}" ]; then
   echo "ERROR: set TF_VAR_project_id=<your-gcp-project-id> before running."
   exit 1
 fi
+# gcloud works in the project that Terraform makes the VM in, whatever its own
+# default is.
+export CLOUDSDK_CORE_PROJECT="$TF_VAR_project_id"
 
 # Terraform's google provider signs in by itself: with Application Default
 # Credentials where there are any, else with an access token of the gcloud
@@ -51,6 +54,13 @@ tf() {
   else
     GOOGLE_OAUTH_ACCESS_TOKEN="$(gcloud auth print-access-token)" terraform "$@"
   fi
+}
+# by_hand: what destroys the VM by hand. Terraform asks there for the values
+# that the run has set for itself alone.
+by_hand() {
+  local token=""
+  [ -f "$ADC_FILE" ] || token='GOOGLE_OAUTH_ACCESS_TOKEN="$(gcloud auth print-access-token)" '
+  echo "cd '$KIT_DIR/terraform' && ${token}TF_VAR_project_id=$TF_VAR_project_id${ZONE:+ TF_VAR_zone=$ZONE} terraform destroy"
 }
 
 echo "=== 1. provision VM ==="
@@ -84,13 +94,13 @@ cleanup() {
       && echo "partial evidence: $(pwd)/${VM_NAME}-partial-evidence.tar.gz"
   fi
   if [ "$rc" -ne 0 ] && [ "$DOWNLOADED" = 0 ] && [ -n "$ZONE" ] && [ -n "${VG_KEEP_ON_FAILURE:-}" ]; then
-    echo "cleanup: VG_KEEP_ON_FAILURE is set and the run failed: ${VM_NAME} in ${ZONE} is left for a look; delete it yourself (TF_VAR_zone=${ZONE} terraform destroy in $PWD)"
+    echo "cleanup: VG_KEEP_ON_FAILURE is set and the run failed: ${VM_NAME} in ${ZONE} is left for a look. Destroy it yourself: $(by_hand)"
     exit "$rc"
   fi
   echo
   echo "=== 10. teardown VM ==="
   if ! tf destroy -auto-approve; then
-    echo "TEARDOWN FAILED: the VM may still run. Delete it yourself (terraform destroy in $PWD)" >&2
+    echo "TEARDOWN FAILED: the VM may still run. Destroy it yourself: $(by_hand)" >&2
     [ "$rc" -ne 0 ] || rc=1
   fi
   exit "$rc"
