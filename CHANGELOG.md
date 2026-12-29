@@ -11,6 +11,17 @@ given release can still open.
 
 ## [Unreleased]
 
+## [0.17.0] — 2026-12-30
+
+The repository holds the product and its present state alone: the records of its
+runs are in [`vault-genome/evidence`](https://github.com/vault-genome/evidence).
+A worker whose authority does not answer calls it again, and a job goes only to a
+worker that is there. A server whose key files a TPM seals opens them after hard
+resets in a row, and one set up by a deployment script keeps the kernel its keys
+are sealed to. An H100 under NVIDIA's newer driver is accepted. The formats of a
+genome, a policy and the audit log are those of 0.16.0. What to do on a machine:
+[Upgrading](docs/operator/08_upgrading.md).
+
 ### Added
 
 - The gate makes the console's window for Ubuntu and for Windows, which is C and
@@ -910,7 +921,8 @@ bundle is v3, the audit log v6, the failover policy and the release decision v1.
 - `acp-demo` shows in one command, with no cloud and no TEE hardware, how a
   genome is sealed, restored and judged, and how a damaged one is refused.
 
-[Unreleased]: https://github.com/vault-genome/vaultgenome-core/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/vault-genome/vaultgenome-core/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/vault-genome/vaultgenome-core/releases/tag/v0.17.0
 [0.16.0]: https://github.com/vault-genome/vaultgenome-core/releases/tag/v0.16.0
 [0.15.0]: https://github.com/vault-genome/vaultgenome-core/releases/tag/v0.15.0
 [0.14.0]: https://github.com/vault-genome/vaultgenome-core/releases/tag/v0.14.0

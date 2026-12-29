@@ -9,7 +9,7 @@ computer, the same template goes up by command, and the record of the deployment
 comes back to you:
 
 ```bash
-deploy/aws/deploy.sh                                      # the release this checkout is at, else the latest; --tag v0.16.0 for one
+deploy/aws/deploy.sh                                      # the release this checkout is at, else the latest; --tag v0.17.0 for one
 deploy/aws/deploy.sh --region eu-west-1 --type c6a.xlarge
 deploy/aws/destroy.sh --region eu-west-1                  # the stack: the instance, its disk, the key pair, the security group
 ```

@@ -98,7 +98,7 @@
     },
     "Release": {
       "Type": "String",
-      "Default": "v0.16.0",
+      "Default": "v0.17.0",
       "AllowedPattern": "^v[0-9]+\\.[0-9]+\\.[0-9]+(-rc[0-9]+)?$",
       "Description": "The signed release to deploy (a tag). The guest verifies its checksums list under the release workflow's identity for this tag before it runs anything."
     },

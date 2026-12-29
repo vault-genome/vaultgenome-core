@@ -82,8 +82,8 @@ tag's version and commit, and the version of Go that its `go.mod` names:
 
 ```bash
 git clone https://github.com/vault-genome/vaultgenome-core.git && cd vaultgenome-core
-git checkout v0.16.0
-GOOS=linux GOARCH=amd64 make build build-fips build-cross VERSION=v0.16.0 COMMIT=$(git rev-parse HEAD)
+git checkout v0.17.0
+GOOS=linux GOARCH=amd64 make build build-fips build-cross VERSION=v0.17.0 COMMIT=$(git rev-parse HEAD)
 sha256sum bin/sagvd
 ```
 
@@ -96,7 +96,7 @@ commands are in [Release procedure](../operator/05_release_procedure.md).
 `cosign` and a connection to Rekor are enough:
 
 ```bash
-BASE=https://github.com/vault-genome/vaultgenome-core/releases/download/v0.16.0
+BASE=https://github.com/vault-genome/vaultgenome-core/releases/download/v0.17.0
 curl -L -O $BASE/sagvd
 curl -L -O $BASE/sagvd.sig
 curl -L -O $BASE/sagvd.cert
