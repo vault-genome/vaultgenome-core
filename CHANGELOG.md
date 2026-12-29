@@ -105,6 +105,10 @@ given release can still open.
   only the request's session, and were left out. What the log holds is as before.
 - After a refused host the deployment on AWS says what works: remove it and
   deploy again. A stop and a start leaves it half made.
+- The base kits (`gcp-sev-snp`, `azure-sev-snp`, `azure-sgx`, `aws-nitro`)
+  install one release of Ollama, 0.40.4, with that release's own installer. They
+  took the installer that ollama.com gives, held it to a hash, and stopped when
+  the site changed it.
 - The dashboard's "Time since last success" is empty until a job has succeeded,
   and the alert beside it is about jobs that wait: it no longer rings on a day
   without jobs.

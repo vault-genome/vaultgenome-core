@@ -55,21 +55,20 @@ fi
 echo
 echo "=== install Ollama (CPU-only — Confidential VMs don't expose GPUs) ==="
 if ! command -v ollama >/dev/null 2>&1; then
-  # The installer is checked before it runs, as the Go archive above is. The
-  # hash is that of:
-  #   curl -fsSL https://ollama.com/install.sh -o install.sh && sha256sum install.sh
-  # When ollama.com changes the script, read it and record the new hash and
-  # date.
-  OLLAMA_INSTALL_SHA256="25f64b810b947145095956533e1bdf56eacea2673c55a7e586be4515fc882c9f"  # ollama.com/install.sh, 2026-10-14
+  # The installer is that of the release it installs, and is checked before it
+  # runs, as the Go archive above is. The script that ollama.com gives changes
+  # with each release.
+  OLLAMA_VERSION="0.40.4"
+  OLLAMA_INSTALL_SHA256="25f64b810b947145095956533e1bdf56eacea2673c55a7e586be4515fc882c9f"
   OLLAMA_INSTALLER="$(mktemp)"
   trap 'rm -f "$OLLAMA_INSTALLER"' EXIT
-  curl -fsSL https://ollama.com/install.sh -o "$OLLAMA_INSTALLER"
+  curl -fsSL "https://github.com/ollama/ollama/releases/download/v${OLLAMA_VERSION}/install.sh" -o "$OLLAMA_INSTALLER"
   if ! echo "${OLLAMA_INSTALL_SHA256}  ${OLLAMA_INSTALLER}" | sha256sum -c -; then
     echo "ERROR: ollama install.sh sha256 mismatch; not running it" >&2
     rm -f "$OLLAMA_INSTALLER"
     exit 1
   fi
-  sh "$OLLAMA_INSTALLER"
+  OLLAMA_VERSION="$OLLAMA_VERSION" sh "$OLLAMA_INSTALLER"
   rm -f "$OLLAMA_INSTALLER"
 fi
 
