@@ -15,11 +15,12 @@ package tee
 // result is success, and the per-GPU claims an operator would insist on:
 // the report's nonce matched, measurements matched the reference, secure
 // boot on, debug off, the driver and VBIOS manifests signed and present,
-// the architecture recognised.
+// the architecture recognized.
 //
 // What is trusted here is NVIDIA's signature and NVIDIA's evaluation. The
-// GPU's own report is in the evidence beside the token for anyone who
-// evaluates it independently; this build does not.
+// GPU's own report is in the evidence beside the tokens, and the verifier
+// evaluates it itself where the policy asks for that (GPUEvaluation;
+// nvidia_gpu_report.go, nvidia_rim.go).
 
 import (
 	"crypto/ecdsa"

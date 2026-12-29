@@ -20,11 +20,9 @@ import (
 )
 
 // A dashboard asks for numbers by name, and a name that no daemon gives draws
-// an empty panel and says nothing. Of the fifteen panels that came with the
-// product (deploy/grafana) three asked for such names from the day they were
-// drawn, and two for numbers that nothing counted, until 2026-12-27. This holds
-// every number that a dashboard or an operator's page asks for, and each label
-// it is asked by, to the code that counts it; and the operator's list of them
+// an empty panel and says nothing. The test holds every number that a
+// dashboard or an operator's page asks for, and each label it is asked by, to
+// the code that counts it; and the operator's list of them
 // (docs/operator/04_observability.md) to all that the daemons count.
 
 // numbers are the names the daemons give their numbers, each with the labels

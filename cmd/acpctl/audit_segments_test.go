@@ -124,7 +124,7 @@ func hashOf(t *testing.T, path string) string {
 	return hex.EncodeToString(sum)
 }
 
-// verifyJSON runs audit verify with extra flags and decodes the result.
+// verifySegmentsJSON runs audit verify with extra flags and decodes the result.
 func verifySegmentsJSON(t *testing.T, l segmentedLog, extra ...string) (int, auditVerifyResult, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
@@ -169,7 +169,7 @@ func TestAuditVerifyCmd_VerifiesTheSegmentsAsOneChain(t *testing.T) {
 	require.Contains(t, out, "archive "+l.archives[1].Path+": events #4..#7  sha256 "+before[1])
 	require.Contains(t, out, "live    "+l.live+": events #8..#11")
 
-	// A log of one file prints as before.
+	// A log of one file prints one line.
 	path, pub, kid, _ := buildAuditFixture(t, 1)
 	pubPath := filepath.Join(t.TempDir(), "pub")
 	require.NoError(t, os.WriteFile(pubPath, pub, 0o600))
@@ -186,7 +186,7 @@ func TestAuditVerifyCmd_NeedsTheHistoryOrTheOperatorsWord(t *testing.T) {
 	require.Equal(t, 0, rc)
 	firstTip := full.Segments[0].Tip
 
-	// The first archive shipped away: the chain does not reach genesis.
+	// The first archive is not there: the chain does not reach genesis.
 	require.NoError(t, os.Rename(l.archives[0].Path, l.archives[0].Path+".shipped"))
 	rc, res, stderr := verifySegmentsJSON(t, l)
 	require.Equal(t, 4, rc)

@@ -59,7 +59,7 @@ func (f *sentinelCustodyFlags) set() bool {
 // standby's TEE. The third result says which of the two it is: the
 // standby's own sentinel goes on after a failover, and seals its first
 // generation once it holds the words of as many custodians as give a key
-// back (ADR 0042, step 9a).
+// back (ADR 0042, decision 11).
 func (f *sentinelCustodyFlags) custody(key *crypto.SigningKey, attestorKind tee.Provider, attestor tee.Producer) (*sentinel.CustodyConfig, failover.Policy, bool, error) {
 	fail := func(err error) (*sentinel.CustodyConfig, failover.Policy, bool, error) {
 		return nil, failover.Policy{}, false, err

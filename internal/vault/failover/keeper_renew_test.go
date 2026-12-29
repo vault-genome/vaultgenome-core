@@ -68,9 +68,9 @@ func (n renewed) passes() <-chan error {
 // 0045, decision 5). What the word says stands as the last pass left it;
 // the operator's stop list is read anew, and a stop reaches the sentinel
 // without the pass. Once the log is free, the pass's word answers no
-// heartbeat older than the renewal's did. As first built a word was said by
-// a pass alone, at its end, on the log: on servers a custodian in the
-// first round of a replacement gave no new word for ten seconds.
+// heartbeat older than the renewal's did. Were a word said by a pass alone,
+// a custodian would give no new one for as long as another act, such as a
+// round of a replacement, holds its log.
 func TestRingKeeper_RenewsItsWordWhileItsPassWaitsForTheLog(t *testing.T) {
 	n := newRenewed(t)
 	n.beat()

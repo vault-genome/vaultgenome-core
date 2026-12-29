@@ -26,9 +26,9 @@ func signedHandshakeAt(t *testing.T, f *receiverFixture, requestID ids.RequestID
 }
 
 // One signer — faulty, or whose key is another's — keeps no other from a
-// handshake (finding A8-2): each signer has a part of the table of the
-// handshakes outstanding. Custodian one holds as many outstanding as the
-// table once held for all; custodian two's is answered all the same, and
+// handshake: each signer has a part of the table of the handshakes
+// outstanding. Custodian one has as many outstanding as one signer may
+// (DefaultMaxPending); custodian two's is answered all the same, and
 // custodian one's next takes the place of its own oldest.
 func TestHandleHandshakeRequest_OneSignerKeepsNoOtherFromAHandshake(t *testing.T) {
 	t.Parallel()
@@ -45,12 +45,12 @@ func TestHandleHandshakeRequest_OneSignerKeepsNoOtherFromAHandshake(t *testing.T
 	require.Equal(t, DefaultMaxPending+1, f.receiver.Outstanding())
 }
 
-// A request is answered once (finding A8-2): sent again after its
-// handshake was used, it is refused, and takes no place in the table. It
-// is remembered for twice the life of a handshake: one made four minutes
-// ahead of the destination's clock is answerable for nine, and sent again
-// eight minutes after its answer it is refused still. Forgotten, it is too
-// old by then to be answered.
+// A request is answered once: sent again after its handshake was used, it
+// is refused, and takes no place in the table. It is remembered for twice
+// the life of a handshake: one made four minutes ahead of the
+// destination's clock is answerable for nine, and sent again eight minutes
+// after its answer it is refused still. Forgotten, it is too old by then
+// to be answered.
 func TestHandleHandshakeRequest_ARequestIsAnsweredOnce(t *testing.T) {
 	t.Parallel()
 	f := makeReceiverFixture(t)
@@ -76,10 +76,9 @@ func TestHandleHandshakeRequest_ARequestIsAnsweredOnce(t *testing.T) {
 }
 
 // A request is answered within the life of a handshake of when its signer
-// says it was made (finding A8-2): one ten minutes old, or ten minutes
-// ahead of this destination's clock, is not — an operational refusal,
-// which the signer meets by asking again; four minutes apart either way,
-// it is.
+// says it was made: one ten minutes old, or ten minutes ahead of this
+// destination's clock, is not — an operational refusal, which the signer
+// meets by asking again; four minutes apart either way, it is.
 func TestHandleHandshakeRequest_ARequestTooOldOrTooNewIsNotAnswered(t *testing.T) {
 	t.Parallel()
 	f := makeReceiverFixture(t)

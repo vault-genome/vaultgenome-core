@@ -1,23 +1,18 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Package disclosure_message defines the DisclosureMessage canonical
-// contract — the authorization artifact for one sequential release of an
-// AI Genome component under policy.
+// Package disclosure_message defines the DisclosureMessage canonical contract:
+// the authority's permission to disclose one component of an AI Genome, with
+// the component sealed in it.
 //
-// # Doctrinal role
+// Disclosure is staged (invariant 4, ADR 0004): one message names one
+// component, its place in the sequence, the session, the policy version, the
+// moment and the key it was signed under.
 //
-// Staged disclosure is the rule: the full AI Genome is never materialized
-// in one place. Every component emission carries a DisclosureMessage that
-// names which component, under which session, under which policy version,
-// authorized at which moment, by which key.
-//
-// The content released by a DisclosureMessage is sealed (AES-256-GCM,
-// ephemeral key, bound to the ReconstructionJobManifest —
-// docs/doctrine/open-decisions-resolved.md R-10). The DisclosureMessage carries only
-// the envelope metadata and the sealed blob, never raw material.
-//
-// Corresponds to P3 §[0018].
+// The component is sealed with AES-256-GCM to the recipient's key, under a
+// nonce of twelve bytes (R-10, docs/doctrine/README.md). RecipientAAD binds
+// the seal to this message. The message never carries a component in the
+// clear.
 package disclosure_message
 
 import (
@@ -46,8 +41,8 @@ type DisclosureMessage struct {
 	PolicyVersion ids.PolicyVersion `json:"policy_version"`
 
 	// SequenceIndex is the 0-based order of this disclosure within the
-	// session. Monotonically increasing with no gaps — enforced by
-	// /internal/vault/disclosure, not here.
+	// session. It rises by one with no gaps, which internal/vault/disclosure
+	// enforces and not this package.
 	SequenceIndex uint32 `json:"sequence_index"`
 
 	// SealedPayload is the AES-256-GCM ciphertext of the component material.
@@ -58,8 +53,7 @@ type DisclosureMessage struct {
 	// GCMNonceSize bytes.
 	Nonce []byte `json:"nonce"`
 
-	// RecipientKeyID identifies the external-compute binding key the
-	// payload was sealed to.
+	// RecipientKeyID names the worker's key the payload was sealed to.
 	RecipientKeyID ids.KeyID `json:"recipient_key_id"`
 
 	AuthorizedAt time.Time `json:"authorized_at"`

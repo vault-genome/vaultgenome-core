@@ -14,10 +14,10 @@ import (
 // The record of a generation has one name. A copy of the record of
 // generation 1 under another spelling of that number —
 // gen-0000001.seal.json — is another file that says generation 1: it is
-// set aside, and the chain is read as it is. Before this was built the
-// two were taken for two records of one generation and the chain ended
-// there for whoever read it: one file put into a copy of an outbox cut
-// every later generation off.
+// set aside, and the chain is read as it is. Taken for two records of
+// one generation, the two would end the chain there for whoever reads
+// it: one file put into a copy of an outbox would cut every later
+// generation off.
 func TestReadChain_ARecordHasOneName(t *testing.T) {
 	r := newRig(t)
 	s := r.sentinel()
@@ -37,7 +37,7 @@ func TestReadChain_ARecordHasOneName(t *testing.T) {
 			t.Fatalf("with %s beside the chain: %d generations, set aside %+v", odd, len(chain), rejected)
 		}
 		// The sentinel does not add to an outbox that holds a file which is
-		// none of its chain, as before.
+		// none of its chain.
 		if _, err := New(r.config()); err == nil || !strings.Contains(err.Error(), "holds records that are not this sentinel's chain") {
 			t.Fatalf("a start with %s in the outbox: %v", odd, err)
 		}

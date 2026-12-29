@@ -3,7 +3,7 @@
 
 package tee
 
-// The NSM spoken from its interface (ADR 0036, part one).
+// The NSM spoken from its interface (ADR 0036).
 //
 // /dev/nsm takes one ioctl, NSM_IOCTL_RAW = _IOWR(0x0A, 0, struct
 // nsm_raw): two iovecs, a request of at most 4096 bytes and a response
@@ -83,7 +83,7 @@ func nsmGetAttestationDoc(f *os.File, req nsmAttestationRequest) ([]byte, error)
 }
 
 // encodeNSMAttestationRequest writes Request::Attestation { user_data,
-// nonce, public_key } as AWS's NSM API serialises it. A nil field is the
+// nonce, public_key } as AWS's NSM API serializes it. A nil field is the
 // absent Option (null); a non-nil empty one is Some of zero bytes.
 func encodeNSMAttestationRequest(userData, nonce, publicKey []byte) ([]byte, error) {
 	fields := []struct {

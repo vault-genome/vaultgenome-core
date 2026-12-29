@@ -43,12 +43,13 @@ type Inputs struct {
 	// Manifest is the reconstruction job description referenced by the
 	// candidate under validation.
 	Manifest reconstruction_job_manifest.ReconstructionJobManifest
-	// ActivePolicy is the policy version currently in force at the vault.
-	// The session's pinned PolicyVersion must match this value.
+	// ActivePolicy is the policy version in force at the vault. The
+	// session's pinned PolicyVersion must match this value.
 	ActivePolicy ids.PolicyVersion
-	// TamperSignalled is true when /internal/vault/incident has flagged
-	// any tamper event of severity >= warn on this session or workflow.
-	// MVP: a boolean; production walks IncidentEvent records.
+	// TamperSignalled is true when the wire signalled tampering during the
+	// session: a frame that failed its integrity check, or a candidate
+	// whose worker signature did not verify. The authority's daemon sets
+	// it.
 	TamperSignalled bool
 	// Now is the vault's clock reading at validation time. All TTL
 	// comparisons are relative to this value, not time.Now() directly.
@@ -58,16 +59,13 @@ type Inputs struct {
 	Resolver keys.Resolver
 }
 
-// Run executes all six sub-checks and returns an aggregated
-// DimensionVerdict. Operational is binary in doctrine
-// (docs/doctrine/validation-thresholds.md §4): any sub-check failure fails the
-// whole dimension. Score is reported as pass/total so external auditors
-// can see which sub-check tripped even when Verdict==fail.
+// Run executes all six sub-checks and returns an aggregated DimensionVerdict.
+// The dimension is binary: any sub-check failure fails it. Score is reported
+// as pass/total so external auditors can see which sub-check tripped even when
+// Verdict==fail.
 //
-// No short-circuit: every sub-check always runs, even after a failure,
-// because failing early would hide correlated failures from the audit
-// record. A validator that wants per-check timing can wrap individual
-// sub-checks in its own instrumentation.
+// No short-circuit: every sub-check always runs, even after a failure, because
+// failing early would hide correlated failures from the audit record.
 func Run(in Inputs) validation_result.DimensionVerdict {
 	checks := []struct {
 		code string
@@ -111,8 +109,7 @@ func Run(in Inputs) validation_result.DimensionVerdict {
 
 // CheckAttestationValid verifies the attestation's Outcome is "allow" and
 // that its signature holds under the resolver. A deny or restrict outcome
-// is a fail even if the signature is valid — the doctrine rejects a
-// trust admission that did not grant admission.
+// is a fail even if the signature is valid: it grants nothing.
 func CheckAttestationValid(in Inputs) (bool, string) {
 	if in.Attestation.Outcome != attestation_result.OutcomeAllow {
 		return false, "attestation outcome is not 'allow': " + string(in.Attestation.Outcome)
@@ -157,10 +154,9 @@ func CheckSessionValid(in Inputs) (bool, string) {
 	return true, ""
 }
 
-// CheckManifestIntegrity verifies the manifest's signature, which is also
-// the pre-image whose SHA-256 the external compute side re-checks as part
-// of its own integrity contract. A failure here means either the manifest
-// was mutated after issuance or the recorded SigningKeyID is wrong.
+// CheckManifestIntegrity verifies the manifest's signature. A failure
+// here means either the manifest was mutated after issuance or the
+// recorded SigningKeyID is wrong.
 func CheckManifestIntegrity(in Inputs) (bool, string) {
 	if err := in.Manifest.VerifySignature(in.Resolver); err != nil {
 		return false, "manifest signature verification failed: " + err.Error()
@@ -168,9 +164,8 @@ func CheckManifestIntegrity(in Inputs) (bool, string) {
 	return true, ""
 }
 
-// CheckTamperAbsent reports whether any tamper signal has been flagged on
-// the current session or workflow. MVP: a boolean input. Production walks
-// IncidentEvent records produced by /internal/vault/incident.
+// CheckTamperAbsent passes where no tampering was signalled during the
+// session (Inputs.TamperSignalled).
 func CheckTamperAbsent(in Inputs) (bool, string) {
 	if in.TamperSignalled {
 		return false, "tamper signal present on this session or workflow"

@@ -58,8 +58,8 @@ func (v recordingVerifier) Verify(ev tee.Evidence, _ tee.Nonce) (tee.Measurement
 // A configfs-tsm family's Evidence goes on the wire as the TSM report —
 // outblob, the auxblob beside it, the kernel's provider name — under the
 // TSM media type; a producer without an auxblob sends the report alone;
-// the other families send their bytes as they are; the producer's
-// failure is the handshake failure it always was.
+// the other families send their bytes as they are; a producer's failure is
+// a handshake failure.
 func TestProduceRecord_TSMFamilyCarriesTheReportAndTheAuxblob(t *testing.T) {
 	t.Parallel()
 	nonce := tee.Nonce(bytes.Repeat([]byte{0x11}, 32))
@@ -100,10 +100,9 @@ func TestProduceRecord_TSMFamilyCarriesTheReportAndTheAuxblob(t *testing.T) {
 	require.Error(t, err, "auto is not a family and has no media type")
 }
 
-// Both peers of a configfs-tsm family: the handshake carries each
-// report inside a TSM report, and each side's verifier is handed the
-// report itself — the outblob — not the wrapper around it, so the
-// builtin verifiers read what they always read.
+// Both peers of a configfs-tsm family: the handshake carries each report
+// inside a TSM report, and each side's verifier is handed the report
+// itself, the outblob, not the wrapper around it.
 func TestHandshake_TSMFamily_TheVerifierReadsTheReportNotTheWrapper(t *testing.T) {
 	t.Parallel()
 	peers := newPeerTEEs(t)
@@ -249,7 +248,7 @@ func TestHandshake_ARecordVerifierIsHandedTheRecord(t *testing.T) {
 
 // The family a peer must be stays this side's policy whoever appraises: a
 // record of another type never reaches the record verifier; and the
-// verifier's refusal is the handshake failure it always was.
+// verifier's refusal is a handshake failure.
 func TestHandshake_RecordVerifier_TypeIsPolicyAndRefusalIsFailure(t *testing.T) {
 	t.Parallel()
 	report := bytes.Repeat([]byte{0xA1}, 1184)

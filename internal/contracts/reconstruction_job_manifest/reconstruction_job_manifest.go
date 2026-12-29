@@ -2,25 +2,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // Package reconstruction_job_manifest defines the ReconstructionJobManifest
-// canonical contract — the description of a bounded compute job handed off
-// to the external recovery contour.
+// canonical contract: the description of one bounded job for a compute
+// worker.
 //
-// # Doctrinal role
+// The worker has no authority over the genome. The manifest says what the
+// job may use and what may come back: the disclosures, the key they are
+// sealed to, the kind of output, its largest size, and the deadline. The
+// worker is told so in the JobRequest that cmd/sagvd makes from it. The
+// worker opens the disclosures with its own key; nobody else can.
 //
-// Delegated External Compute does not carry continuity authority. The
-// manifest is the sole object that tells the external worker what to do,
-// which sealed disclosures it will receive, and what shape of result is
-// acceptable. The manifest SHA-256 is what the operational validation
-// sub-check op.manifest_integrity re-verifies before release
-// (docs/doctrine/validation-thresholds.md §4.2).
-//
-// The manifest is signed by the vault, bound to a specific SessionID, and
-// carries a unique ManifestID. The worker never sees the Genome itself;
-// it sees sealed payloads that it cannot open without the recipient key
-// bound to the manifest.
-//
-// Corresponds to Hardware Reference Architecture #4 §2. Canonical term:
-// "Delegated External Compute job" — docs/doctrine/terminology.md §2.
+// The authority signs the manifest and binds it to one session. The
+// operational check op.manifest_integrity verifies that signature again
+// before a release.
 package reconstruction_job_manifest
 
 import (
@@ -36,8 +29,8 @@ const (
 	SchemaVersionCurrent uint16 = 1
 )
 
-// OutputKind enumerates the admissible shapes of a CandidateOutput. The
-// set is deliberately small for the MVP; extensions require schema bump.
+// OutputKind enumerates the admissible shapes of a CandidateOutput. A new
+// one comes with a new schema version.
 type OutputKind string
 
 const (
@@ -53,25 +46,23 @@ type ReconstructionJobManifest struct {
 	GenomeID      ids.GenomeID      `json:"genome_id"`
 	PolicyVersion ids.PolicyVersion `json:"policy_version"`
 
-	// DisclosureIDs are the staged disclosures this job is authorized to
-	// consume, in order. The worker must not accept any disclosure outside
-	// this list. Must be non-empty and contain no duplicates.
+	// DisclosureIDs are the staged disclosures this job uses, in order.
+	// Must be non-empty and contain no duplicates.
 	DisclosureIDs []ids.DisclosureID `json:"disclosure_ids"`
 
 	// ExpectedOutputKind names the shape of the acceptable CandidateOutput.
 	ExpectedOutputKind OutputKind `json:"expected_output_kind"`
 
-	// ExpectedOutputMaxBytes is the upper bound on candidate size. A worker
-	// that produces more than this is a protocol violation. Must be > 0.
+	// ExpectedOutputMaxBytes is the most bytes a candidate may have. The
+	// authority refuses one that has more. Must be > 0.
 	ExpectedOutputMaxBytes uint64 `json:"expected_output_max_bytes"`
 
-	// RecipientKeyID is the external-compute binding key. Disclosures are
-	// sealed to this key.
+	// RecipientKeyID names the worker's key the disclosures are sealed to.
 	RecipientKeyID ids.KeyID `json:"recipient_key_id"`
 
-	// Deadline is the latest wall-clock moment at which the worker may
-	// return a CandidateOutput. Later returns are treated as expired and
-	// trigger operational fail. Must be strictly after IssuedAt.
+	// Deadline is the latest moment at which the worker may return a
+	// CandidateOutput. The worker refuses a job that is past it, and the
+	// authority does not wait longer. Must be strictly after IssuedAt.
 	Deadline time.Time `json:"deadline"`
 
 	IssuedAt     time.Time `json:"issued_at"`

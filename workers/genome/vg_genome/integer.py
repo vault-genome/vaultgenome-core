@@ -12,9 +12,9 @@ fixed-point int64, every matrix product an int8 GEMM accumulated in
 int32, and every non-linearity — RMSNorm, RoPE, softmax, SiLU — computed
 with integer shifts, adds, multiplies and floor divisions, from tables
 that `fixedmath` derives without a float. The idea of an integer-only
-transformer follows I-BERT (Kim et al., 2021); the arithmetic here is our
-own. The only float operations are the one-time quantisation of the
-weights and the final scaling of the logits, both elementwise IEEE
+transformer follows I-BERT (Kim et al., 2021); the arithmetic is this
+module's own. The only float operations are the one-time quantisation of
+the weights and the final scaling of the logits, both elementwise IEEE
 operations run on the CPU with numpy, identical on every platform.
 
 What the door proves is that the genome restored on this machine is the
@@ -335,12 +335,11 @@ def quantize_act(x: torch.Tensor, bits: int) -> tuple:
 def rotary_base(cfg) -> Fraction:
     """The base of a model's rotary embedding, read from where its
     transformers keeps it: `rope_parameters` (transformers 5) or
-    `rope_theta` with `rope_scaling` (before). Nothing is assumed: a config
-    that names no base, a scaled or partial rotary embedding, or one that
-    varies by layer is refused, never defaulted — transformers 5 moved the
-    base out of `rope_theta`, and a default of 10000 in its place computed
-    Qwen2.5 (base 1000000) with the wrong tables, exactly, on every device
-    (scripts/hardware-test/integer-door, run 20261014T012445Z)."""
+    `rope_theta` with `rope_scaling` (earlier versions). Nothing is assumed: a
+    config that names no base, a scaled or partial rotary embedding, or one
+    that varies by layer is refused, never defaulted. A default of 10000 would
+    compute Qwen2.5, whose base is 1000000, with the wrong tables, and every
+    device would agree on the wrong result."""
     params = getattr(cfg, "rope_parameters", None)
     if params is None:
         if not hasattr(cfg, "rope_theta"):

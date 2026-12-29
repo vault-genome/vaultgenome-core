@@ -32,9 +32,10 @@ type sealKeysOutput struct {
 }
 
 // secretFiles are the secret files the config names: the TLS server key
-// when TLS is on, and the bearer token file when one is set. Each is
-// sealed under its config name, so a file sealed as one does not open as
-// the other.
+// when TLS is on, the bearer token file when one is set, and on a server
+// of a fleet its sentinel key and what it reaches the other servers with.
+// Each is sealed under its config name, so a file sealed as one does not
+// open as another.
 func secretFiles(cfg Config) []tee.KeyFile {
 	var files []tee.KeyFile
 	if cfg.HTTP.TLS.Enabled && cfg.HTTP.TLS.ServerKey != "" {

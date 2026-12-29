@@ -68,8 +68,8 @@ func openFor(left time.Duration) func() time.Duration {
 // in its handshake, under its signature (ADR 0042, decision 9): the
 // request is of schema 3, and changed, the handshake does not verify. A
 // custodian of the policy's own set carries none, and its request is of
-// schema 2, as a single authority's is: a destination that has not moved
-// reads it as it did.
+// schema 2, as a single authority's is: a destination that reads schema 2
+// alone takes it.
 func TestCoordinateRestore_AHandshakeCarriesTheCustodiansLineage(t *testing.T) {
 	t.Parallel()
 	d := deal(t, "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb")
@@ -252,7 +252,7 @@ func TestShareWrapAAD_BindsEveryPart(t *testing.T) {
 	base := shareWrapAAD("tok-1", measurement, "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb", share)
 	require.Len(t, base, 32)
 	// Computed apart from this code, in Python's hashlib, from the
-	// definition in ShareWrapAAD's comment and in keyshare.Commitments.ID.
+	// definition in shareWrapAAD's comment and in keyshare.Commitments.ID.
 	require.Equal(t, "e1d17f8be3867200337aeedcb160976cb8b1871363d79798ed20b17bed6f881a", hex.EncodeToString(base), "the fixed value")
 
 	edit := func(f func(tok *ids.DecisionID, m *[]byte, kid *ids.KeyID, s *krt.Share)) []byte {
@@ -280,7 +280,7 @@ func TestShareWrapAAD_BindsEveryPart(t *testing.T) {
 	require.Equal(t, base, edit(func(*ids.DecisionID, *[]byte, *ids.KeyID, *krt.Share) {}), "the same input, the same value")
 }
 
-// A release of whole keys is recorded as it was: its event names no shares.
+// The record of a release of whole keys names no shares.
 func TestCoordinateRestore_AReleaseOfKeysNamesNoShares(t *testing.T) {
 	t.Parallel()
 	f := makeFixture(t)

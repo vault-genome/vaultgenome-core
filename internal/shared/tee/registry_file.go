@@ -253,8 +253,9 @@ func LoadRegistrySpecs(path string, allowSimulated bool) ([]RegistrySpec, error)
 			}
 			spec.AWSNitro = nitro
 		default:
-			// Fail closed: a family whose verifier this build cannot run
-			// end to end must not be trusted with key releases.
+			// Only "auto" comes here: a daemon resolves it for its own
+			// host, and it names no peer. A family without a case above
+			// would be refused as well, not trusted.
 			return nil, fmt.Errorf("verifier_registry[%d].provider %q: no verifier this build can run end to end (supported: simulated, gcp-sev-snp, gcp-sev-snp-vtpm, gcp-tdx, azure-cgpu, azure-sev-snp, aws-sev-snp, aws-nitro)", i, provider)
 		}
 		if err := ReadBy(provider, e.settings()); err != nil {

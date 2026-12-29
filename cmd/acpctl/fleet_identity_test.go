@@ -33,10 +33,10 @@ func identityNaming(t *testing.T, dir, name string, kind tee.Provider, chip, csp
 }
 
 // A fleet entry pins the machine that printed its identity. The operator
-// says chip= and csp= as before and is held to what the identity names: a
-// chip it names is the one pinned, and no other; a provider it names is
-// among those pinned. Where the identity names neither, the pin stands as
-// the operator said it, under the policy's own checks.
+// may say chip= and csp= and is held to what the identity names: a chip
+// it names is the one pinned, and no other; a provider it names is among
+// those pinned. Where the identity names neither, the pin stands as the
+// operator said it, under the policy's own checks.
 func TestFleetServerFromFlag_IsHeldToTheMachineItsIdentityNames(t *testing.T) {
 	dir := t.TempDir()
 	chip, other := strings.Repeat("c1", 64), strings.Repeat("d2", 64)

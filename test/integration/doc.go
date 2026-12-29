@@ -13,6 +13,6 @@
 //	make test-integration
 //
 // which is vault-gate sub-check 06. In-process end-to-end tests that do
-// not need separate processes live in internal/integration and run with
-// the unit suite.
+// not need separate processes live in cmd/sagvd and
+// internal/compute/returnpath and run with the unit suite.
 package integration

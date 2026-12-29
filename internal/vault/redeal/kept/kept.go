@@ -10,12 +10,11 @@
 //
 // The keys the machine offered. A member makes a key for each dealer's
 // sub-share of each generation, and one for the dealer's opening, which
-// seals nothing — one key for an envelope (finding A1-5): an accusation,
-// which gives a key up, opens one envelope —, and keeps the private half
-// sealed to its TEE for as long as that dealer may deal by it: until the
-// re-dealing is over for this machine, or the key is given up in an
-// accusation. Then the key is destroyed, and a record of its public half
-// stays.
+// seals nothing — one key for an envelope: an accusation, which gives a
+// key up, opens one envelope —, and keeps the private half sealed to its
+// TEE for as long as that dealer may deal by it: until the re-dealing is
+// over for this machine, or the key is given up in an accusation. Then the
+// key is destroyed, and a record of its public half stays.
 //
 // What was said, as it came: the dealings — its own and the other
 // dealers' —, the acceptances, the records that the re-dealing is in
@@ -105,9 +104,9 @@ const (
 // one re-dealing: one for each envelope that dealer deals it there — its
 // opening, and each generation it deals, of statement.MaxGenerations at
 // the most (MaxDealingsOf). A key is made for each envelope a dealer asks
-// one for (finding A1-5), and none past what a dealer deals by: a dealer
-// that asks for more is not what the protocol has in that place, and has
-// a member make and keep no key for it.
+// one for, and none past what a dealer deals by: a dealer that asks for
+// more is not what the protocol has in that place, and has a member make
+// and keep no key for it.
 const MaxOffersOf = 1 + statement.MaxGenerations
 
 // MaxSpentKept bounds the records of destroyed offer keys kept for one
@@ -590,7 +589,7 @@ func spentFile(dealer uint32, tag string) string {
 
 // isSpent reports whether the record of the destruction of the key a tag
 // names, offered the dealer, is written: the key is destroyed from then
-// on, its file wiped or not (as in sharekeys, finding A1-4).
+// on, its file wiped or not (as in sharekeys).
 func (k *Redealing) isSpent(dealer uint32, tag string) (bool, error) {
 	return existsIn(k.dir, spentFile(dealer, tag))
 }
@@ -1011,13 +1010,13 @@ func (k *Redealing) said(kind Kind) ([]Statement, error) {
 }
 
 // Fault is what this machine found of a dealing of the machine in a place,
-// kept before anything else of it and until all that follows it is done
-// (finding A2-5): the record by which the fault is on its log, and the
-// accusation it makes, when it makes one. The dealing is kept as refused
-// after it; then the accusation is kept, the record goes on the log and
-// the key the accusation gives up is destroyed. A restart, or a log that
-// does not take the record, leaves it here, and the machine finishes at its
-// next turn: nothing that shows a fault is kept without what was found.
+// kept before anything else of it and until all that follows it is done:
+// the record by which the fault is on its log, and the accusation it makes,
+// when it makes one. The dealing is kept as refused after it; then the
+// accusation is kept, the record goes on the log and the key the accusation
+// gives up is destroyed. A restart, or a log that does not take the record,
+// leaves it here, and the machine finishes at its next turn: nothing that
+// shows a fault is kept without what was found.
 type Fault struct {
 	Dealer  uint32
 	Dealing string

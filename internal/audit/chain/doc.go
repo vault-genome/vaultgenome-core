@@ -1,21 +1,17 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Package chain maintains the hash-chain integrity of the audit log.
-// Every AuditEvent carries PrevHash = SHA-256(canonical-form of prior
-// event). The genesis entry has PrevHash = 32 zero bytes.
+// Package chain keeps the hash chain of the audit log. Every AuditEvent
+// carries PrevHash = SHA-256(canonical form of the event before it),
+// and the first event of a log carries 32 zero bytes.
 //
-// # Doctrinal role
+// Anyone who has the events and the audit verifying key can check the
+// chain offline, without the vault's other keys (`acpctl audit
+// verify`). A program that opens a log to write in it checks the live
+// segment first, and refuses one that was edited, reordered or signed
+// by another key.
 //
-// Hash-chain verification is an offline operation any auditor can run
-// without access to vault keys. A broken chain is a tamper event of
-// severity critical; it triggers incident termination through
-// /internal/vault/incident.
-//
-// This package also implements periodic chain-tip attestation — the
-// vault signs the current chain tip on a cadence so that distributed
-// observers can witness continuity without accessing the events
-// themselves.
-//
-// Stage B: empty package, doctrinal purpose only.
+// The chain does not show that its end was cut off. The programs that
+// write to a log print its tip afterwards, and a tip recorded elsewhere
+// shows whether events are missing.
 package chain

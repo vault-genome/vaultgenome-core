@@ -26,18 +26,18 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 )
 
-// The Continuity Drill under custody, live and local (ADR 0042, steps 6
-// and 8): no one machine holds a genome's key. The primary's sentinel
-// (`acpctl sentinel watch --policy …`, under the operator's policy) deals
-// the key of every generation to three custodians in shares, each share
-// to a key its custodian named in a signed word. Each custodian is a
-// release authority of its own (`sagvd failover`, its own keys, its own
-// audit log): between failovers it takes its shares, answers the sentinel
-// that asks what it holds, and destroys the keys the policy no longer has
-// it keep. The standby (`acp-bootstrap` with a `custody` section) takes
-// the key only in their shares. When the primary is lost, and a custodian
-// with it, the two that remain each decide by themselves and each release
-// their own share, and the standby assembles the key inside its TEE.
+// The Continuity Drill under custody, live and local (ADR 0042): no one
+// machine holds a genome's key. The primary's sentinel (`acpctl sentinel
+// watch --policy …`, under the operator's policy) deals the key of every
+// generation to three custodians in shares, each share to a key its
+// custodian named in a signed word. Each custodian is a release authority
+// of its own (`sagvd failover`, its own keys, its own audit log): between
+// failovers it takes its shares, answers the sentinel that asks what it
+// holds, and destroys the keys the policy no longer has it keep. The
+// standby (`acp-bootstrap` with a `custody` section) takes the key only
+// in their shares. When the primary is lost, and a custodian with it, the
+// two that remain each decide by themselves and each release their own
+// share, and the standby assembles the key inside its TEE.
 
 // custodianReport is what `sagvd failover` prints on a custodian.
 type custodianReport struct {
@@ -384,11 +384,11 @@ func (r *custodyRig) restartStandby(t *testing.T) {
 	r.x.startDestination(t, r.destCfg)
 }
 
-// newCustodian provisions custodian i as §5 of the operator's guide says:
-// a release host with its own signing and audit keys, an escrow key made
-// in its own process and sealed to its TEE, a directory for the keys its
-// shares are dealt to, an address it answers the sentinel at, and the
-// standby pinned.
+// newCustodian provisions custodian i as docs/operator/07_failover.md,
+// §5, says: a release host with its own signing and audit keys, an escrow
+// key made in its own process and sealed to its TEE, a directory for the
+// keys its shares are dealt to, an address it answers the sentinel at,
+// and the standby pinned.
 func (r *custodyRig) newCustodian(t *testing.T, i int, standby map[string]string) *custodianHost {
 	t.Helper()
 	return r.newMachine(t, i, fmt.Sprintf("custodian-%d", i), standby)
@@ -1155,10 +1155,10 @@ func (c *custodianHost) auditVerify(t *testing.T) (bool, int) {
 	return res.OK && err == nil, res.EventCount
 }
 
-// The plan's acceptance on the release binaries: the primary is lost and a
-// custodian with it; the two custodians that remain give the key, each by
-// its own decision and its own release, and the standby restores the last
-// generation sealed before the intrusion and gates it EXACT.
+// On the release binaries the primary is lost, and a custodian with it.
+// The two custodians that remain give the key, each by its own decision
+// and its own release, and the standby restores the last generation sealed
+// before the intrusion and gates it EXACT.
 func TestLiveCustody_PrimaryAndACustodianLost(t *testing.T) {
 	r := newCustodyRig(t, "30s")
 	reports := []string{filepath.Join(t.TempDir(), "report-1.json"), filepath.Join(t.TempDir(), "report-2.json")}
@@ -1458,9 +1458,10 @@ func TestLiveCustody_AStandbyKilledInTheMiddleOfARestoreIsComeToAgain(t *testing
 // the outbox — as a failover under one authority chooses —, and the
 // custodians give that key: nothing is refused, nothing stepped back from,
 // however many generations were sealed within the quarantine (ADR 0042,
-// decision 6). As first built the standby named the newest, the custodians
-// refused it, and the standby stepped back one generation at a time: with
-// more within the quarantine than a receipt names, it restored nothing.
+// decision 6). Were the standby to name the newest, the custodians would
+// refuse it, and the standby would step back one generation at a time:
+// with more within the quarantine than a receipt names, it would restore
+// nothing.
 func TestLiveCustody_UnderAQuarantineTheStandbyNamesTheGenerationBeforeIt(t *testing.T) {
 	r := newCustodyRigWith(t, "30s", custodyRigOptions{quarantine: "10s"})
 	// Generation 0 is sealed well before the quarantine; generation 1
@@ -1819,17 +1820,18 @@ func TestLiveCustody_ATripwireChangedWhileTheSentinelWasDown(t *testing.T) {
 	}
 }
 
-// The rest of step 6 on the release binaries. The sentinel deals three
-// generations; each custodian takes its shares, says so in its word and
-// names in it the key of its next share, and the heartbeat says who holds
-// what. The policy has a custodian keep its shares of two generations:
-// once the third is dealt, the key the envelope of its share of the first
-// was dealt to is destroyed — on the custodian's record, and on its disk,
-// where the record of a destroyed key stands in the key's place and
-// nothing is left that opens that envelope. A failover after that goes as
-// it did: the primary is lost and a custodian with it, and the two that
-// remain give the key of the newest generation, each from an envelope
-// dealt to a key of its own.
+// A key for each share, on the release binaries (ADR 0042, decisions 4
+// and 9). The sentinel deals three generations; each custodian takes its
+// shares, says so in its word and names in it the key of its next share,
+// and the heartbeat says who holds what. The policy has a custodian keep
+// its shares of two generations: once the third is dealt, the key the
+// envelope of its share of the first was dealt to is destroyed — on the
+// custodian's record, and on its disk, where the record of a destroyed
+// key stands in the key's place and nothing is left that opens that
+// envelope. A failover after that gives the key all the same: the primary
+// is lost and a custodian with it, and the two that remain give the key
+// of the newest generation, each from an envelope dealt to a key of its
+// own.
 func TestLiveCustody_AKeyForEachShareAndTheOldKeysDestroyed(t *testing.T) {
 	r := newCustodyRig(t, "30s")
 	reports := make([]string, 3)
@@ -2947,10 +2949,10 @@ func TestLiveCustody_ACustodianThatGoesSilentIsHeldLostByTheOthers(t *testing.T)
 // again, it finds it by itself and says so: a fault on its log, once, and
 // in its word. The primary's sentinel seals the state anew on that word,
 // and the custodian holds its share of it under a key it has. The newest
-// generation stands on three custodians again, and nobody was asked.
-// Before this was built the custodian's word said no more than that it
-// held nothing of the generation, the sentinel sealed nothing, and the
-// generation stood on two custodians with nothing on any log.
+// generation stands on three custodians again, and nobody was asked. Did
+// the custodian's word say no more than that it holds nothing of the
+// generation, the sentinel would seal nothing, and the generation would
+// stand on two custodians with nothing on any log.
 func TestLiveCustody_AKeyGoneFromACustodiansKeysIsSealedAnewFor(t *testing.T) {
 	r := newCustodyRig(t, "30s")
 	reports := make([]string, 3)

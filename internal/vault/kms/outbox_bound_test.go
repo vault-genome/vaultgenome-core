@@ -15,9 +15,9 @@ import (
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 )
 
-// A file of the outbox is read within the bound its caller gives (finding
-// A1-7): a shares file longer than any other answer the transport reads
-// comes whole within its own, and one past the bound given is no answer.
+// A file of the outbox is read within the bound its caller gives: a
+// shares file longer than any other answer the transport reads comes
+// whole within its own, and one past the bound given is no answer.
 func TestHTTPTransport_AnOutboxFileIsReadWithinItsOwnBound(t *testing.T) {
 	file := bytes.Repeat([]byte{'s'}, maxResponseBytes+1<<20)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(file) }))

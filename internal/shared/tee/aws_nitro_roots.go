@@ -18,9 +18,8 @@ import (
 //
 // Subject CN=aws.nitro-enclaves, O=Amazon, OU=AWS, C=US; ECDSA P-384;
 // valid 2019-10-28 to 2049-10-28. TestAWSNitroRootG1_Fingerprint holds the
-// embedded certificate to that fingerprint. An operator may pin another
-// root through AWSNitroVerifierConfig.PinnedRoots (a GovCloud partition,
-// or a rotation AWS announces).
+// embedded certificate to that fingerprint. No setting of a daemon names
+// another root.
 
 // AWSNitroRootG1PEM is the AWS Nitro Enclaves Root CA G1.
 const AWSNitroRootG1PEM = `-----BEGIN CERTIFICATE-----

@@ -18,7 +18,7 @@
 # same base directory (ACP_BASE_MODEL=/path/to/base make demo-up).
 #
 # Requirements: python3 with workers/genome/requirements.txt installed
-# (pip install --index-url https://download.pytorch.org/whl/cpu torch==2.7.1;
+# (pip install --index-url https://download.pytorch.org/whl/cpu torch==2.14.1;
 # pip install -r workers/genome/requirements.txt), and acpctl built
 # (make build). Both genomes/ and models/ are git-ignored: the key file must
 # never be committed.

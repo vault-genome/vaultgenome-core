@@ -21,9 +21,9 @@ import (
 )
 
 // AMD KDS answers bursts with HTTP 429. The verifier waits it out a few
-// times (honouring Retry-After) and then fails closed.
+// times (honoring Retry-After) and then fails closed.
 func TestHTTPGet_WaitsOutKDSRateLimiting(t *testing.T) {
-	withRealSEVParse(t) // serialises with tests that swap package vars
+	withRealSEVParse(t) // serializes with tests that swap package vars
 	var waits []time.Duration
 	origSleep := kdsSleep
 	kdsSleep = func(d time.Duration) { waits = append(waits, d) }
@@ -71,7 +71,7 @@ func TestHTTPGet_WaitsOutKDSRateLimiting(t *testing.T) {
 // Evidence was neither found good nor found bad, and whoever acts on "does
 // not verify" tells the two apart.
 func TestHTTPGet_MarksWhatCouldNotBeReached(t *testing.T) {
-	withRealSEVParse(t) // serialises with tests that swap package vars
+	withRealSEVParse(t) // serializes with tests that swap package vars
 	origSleep := kdsSleep
 	kdsSleep = func(time.Duration) {}
 	t.Cleanup(func() { kdsSleep = origSleep })
@@ -185,7 +185,7 @@ func TestVCEKOf_DiskCacheSparesKDS(t *testing.T) {
 // A question to the service has forty seconds, each time it is put, and no
 // answer's connection stays open.
 func TestHTTPGet_EndsAndLeavesNothingOpen(t *testing.T) {
-	withRealSEVParse(t) // serialises with tests that swap package vars
+	withRealSEVParse(t) // serializes with tests that swap package vars
 	origin, sleep := http.DefaultTransport, kdsSleep
 	t.Cleanup(func() { http.DefaultTransport, kdsSleep = origin, sleep })
 	kdsSleep = func(time.Duration) {}
@@ -223,7 +223,7 @@ func (a answers) RoundTrip(r *http.Request) (*http.Response, error) { return a(r
 // Where the operator names no server, the chip's certificate and the chains above it are
 // asked of AMD's own, by the paths AMD serves them under; a mirror is asked by the same.
 func TestKDS_IsAMDsWhereTheOperatorNamesNone(t *testing.T) {
-	withRealSEVParse(t) // serialises with tests that swap package vars
+	withRealSEVParse(t) // serializes with tests that swap package vars
 	origin := http.DefaultTransport
 	t.Cleanup(func() { http.DefaultTransport = origin })
 	var asked []string

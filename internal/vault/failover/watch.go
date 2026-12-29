@@ -264,10 +264,10 @@ type keptHeartbeat struct {
 const keptRecord = "this authority's record of the last heartbeat it counted"
 
 // Keep has the watcher keep the last heartbeat it counts under dir, and
-// take the watch up from the one kept there (ADR 0012, as step 9g of ADR
-// 0042 amends it). dir is the authority's own, beside its audit log; the
-// heartbeat is kept there as the sentinel signed it, in a directory named
-// after the sentinel's key, and is no secret.
+// take the watch up from the one kept there (ADR 0012; ADR 0042, decision
+// 5). dir is the authority's own, beside its audit log; the heartbeat is
+// kept there as the sentinel signed it, in a directory named after the
+// sentinel's key, and is no secret.
 //
 // A release authority decides by silence: the sentinel has said nothing
 // new for longer than the policy allows. It counts the silence from the

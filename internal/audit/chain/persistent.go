@@ -52,12 +52,11 @@ var ErrUnrecorded = errors.New("audit/chain: the closing of the previous segment
 // compare Tip() against a value recorded elsewhere (the crosscloud-restore
 // report prints it) to catch that.
 //
-// The chain holds its tip and its length, not its events: those live in
-// the store, and only there. An authority that serves a job every few
-// seconds for a month has a log of tens of millions of events, and
-// neither opening it nor running beside it may cost that much memory
-// (KNOWN_ISSUES #18). Opening and Verify walk the store one event at a
-// time; EventAt and Events read it.
+// The chain holds its tip and its length, not its events: those are in the
+// store, and only there. An authority that serves a job every few seconds
+// for a month has a log of tens of millions of events, and neither opening
+// it nor running beside it may cost that much memory. Opening and Verify
+// walk the store one event at a time; EventAt and Events read it.
 //
 // The store may be one segment of the log (Segmented, ADR 0027): the
 // chain's count and tip are the log's, and Rotate moves the chain on to

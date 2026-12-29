@@ -1,9 +1,9 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package tee — the chip-and-vTPM half every Azure Confidential VM attests
-// with, shared by azure-sev-snp (this alone) and azure-cgpu (this and
-// NVIDIA's tokens for the H100).
+// The chip and the vTPM of an Azure Confidential VM: all that azure-sev-snp
+// attests with, and the half of azure-cgpu beside NVIDIA's tokens for the
+// H100.
 //
 // Azure mediates SEV-SNP through its paravisor: the guest has no
 // /dev/sev-guest and no configfs-tsm. The SNP report is issued at boot and
@@ -15,6 +15,7 @@
 // measures); the PCR digest of the quote is what the vTPM measured of
 // this boot, which a peer may pin. Nothing here knows which Azure family
 // it serves beyond the name it puts in its errors.
+
 package tee
 
 import (

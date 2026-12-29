@@ -4,11 +4,10 @@
 // Package awssigv4 signs AWS API requests with Signature Version 4
 // (AWS4-HMAC-SHA256), written from AWS's specification — the IAM User
 // Guide's "Create a signed AWS API request" and "Elements of an AWS API
-// request signature" (library 302dde356a9c…, 556a095c096d…) — and held to
-// AWS's own test suite (aws-c-auth at 84a26ea, tests/aws-signing-test-suite/v4,
-// Apache-2.0, in testdata): for every case the canonical request, the
-// string to sign, the signature and the Authorization header come out
-// byte for byte (ADR 0036, part three).
+// request signature" — and held to AWS's own test suite (aws-c-auth at
+// 84a26ea, tests/aws-signing-test-suite/v4, Apache-2.0, in testdata): for
+// every case the canonical request, the string to sign, the signature and the
+// Authorization header come out byte for byte (ADR 0036).
 //
 // It signs in the Authorization header; the query-string form (presigned
 // URLs) is not here, because nothing in the product presigns. The path is

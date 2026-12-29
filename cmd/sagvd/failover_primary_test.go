@@ -102,7 +102,7 @@ func TestPrimaryVerifierFromThePolicyAndTheRegistry(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(raw), `"status": "stopped"`)
 
-	// anyVerifier with nothing behind it refuses.
+	// AnyVerifier with nothing behind it refuses.
 	_, err = failover.AnyVerifier(nil).Verify(nil, nil)
 	require.ErrorContains(t, err, "no verifier")
 }

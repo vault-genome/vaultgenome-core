@@ -235,12 +235,12 @@ func TestCanonicalJSON_Idempotent(t *testing.T) {
 	require.Equal(t, out1, out2)
 }
 
-// An integer is in the canonical form whole, of any size (finding N3): an
-// AMD TCB whose microcode is 0x80 or more is a uint64 at or past 2^63, and
-// two that differ only in their low byte — the boot loader's version — have
+// An integer is in the canonical form whole, of any size: an AMD TCB whose
+// microcode is 0x80 or more is a uint64 at or past 2^63, and two that
+// differ only in their low byte — the boot loader's version — have
 // different canonical forms, each the value's exact digits, and a signature
 // over one does not hold the other. The extremes of uint64 and int64 are
-// their digits; a float is written as before.
+// their digits; a float is written in its shortest form.
 func TestCanonicalJSON_AnIntegerIsWrittenWhole(t *testing.T) {
 	t.Parallel()
 	type floor struct {

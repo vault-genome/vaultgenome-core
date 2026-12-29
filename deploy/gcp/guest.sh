@@ -104,7 +104,7 @@ if [ ! -f "$INSTALLED" ]; then
   apt-get update -qq >/dev/null 2>&1 || true
   apt_install python3-venv python3-pip curl ca-certificates || fail "apt-get install python3-venv python3-pip"
   if [ "$SETTLE" = 1 ]; then
-    # the vTPM sealer runs tpm2-tools as processes (ADR 0025 step 1b)
+    # the vTPM sealer runs tpm2-tools as processes (ADR 0025)
     retry apt_install tpm2-tools || fail "apt-get install tpm2-tools"
   fi
 
@@ -372,7 +372,7 @@ step "metrics; then the audit log verified under the operator's key with both se
 curl -s http://127.0.0.1:9081/metrics | grep -E "^(sagvd|rp|vg_tee)_" > "$OUT/sagvd-metrics.txt"
 curl -s http://127.0.0.1:9082/metrics | grep -E "^(acp_compute|rp|vg_tee)_" > "$OUT/acp-compute-metrics.txt"
 # The live segment is the authority's while it runs (ADR 0027): a read
-# pauses both services, as the first-deployment guide's §4.5 does, and
+# pauses both services, as docs/operator/09_first_deployment.md does, and
 # starts them again — the key files sealed to this host open a second time.
 KID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["vault"]["audit_kid"])' "$OUT/provision.json" 2>/dev/null); KID=${KID:-sagvd-audit-demo}
 mark pause_start

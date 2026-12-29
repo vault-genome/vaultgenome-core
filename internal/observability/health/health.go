@@ -15,29 +15,24 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/idle"
 )
 
-// State is a small atomic latch shared between a daemon's main loop
-// and the HTTP server. ready flips to true after the first successful
-// end-to-end cycle (so orchestrators can wait for readiness before
-// routing traffic); live is always true while the process is up.
-//
-// We keep this struct rather than raw atomics so that the daemon's
-// hot path makes a single field access (via a pointer) instead of
-// chasing two unrelated globals.
+// State is a small atomic latch shared between a daemon's main loop and
+// the HTTP server. ready is true once the daemon is ready, so that an
+// orchestrator can wait for it before routing traffic; live is true
+// until the daemon shuts down.
 type State struct {
-	// live is set to 1 at startup and to 0 only during shutdown. The
-	// /healthz probe reports liveness; a cluster orchestrator that
-	// sees /healthz=503 will restart the pod.
+	// live is true from the start and false once the daemon shuts down.
+	// /healthz reports it; a cluster orchestrator that sees /healthz=503
+	// will restart the pod.
 	live atomic.Bool
-	// ready flips to 1 after the first successful cycle, and back to 0
-	// during shutdown. /readyz uses it as the gating signal; before
-	// the first success we report 503 so that an orchestrator holds
-	// traffic off a daemon still coming up.
+	// ready is true after MarkReady and false after MarkDown. /readyz
+	// reports it; before MarkReady it answers 503, so that an orchestrator
+	// holds traffic off a daemon still coming up.
 	ready atomic.Bool
 }
 
 // NewState returns a State with live=true, ready=false. Callers call
-// MarkReady() once a successful end-to-end cycle has occurred;
-// MarkDown() during graceful shutdown.
+// MarkReady() once the daemon is ready, and MarkDown() during graceful
+// shutdown.
 func NewState() *State {
 	s := &State{}
 	s.live.Store(true)
@@ -47,11 +42,9 @@ func NewState() *State {
 // MarkReady sets ready=true.
 func (s *State) MarkReady() { s.ready.Store(true) }
 
-// MarkDown sets live=false and ready=false. Called during graceful
-// shutdown. The order (ready first, then live) is intentional: an
-// orchestrator that polls both endpoints on a short interval will
-// observe readyz=503 one tick before healthz=503, giving it time to
-// route traffic away before initiating pod restart.
+// MarkDown sets ready=false and then live=false. Called during graceful
+// shutdown. In that order no reader sees a daemon that is ready and not
+// alive.
 func (s *State) MarkDown() {
 	s.ready.Store(false)
 	s.live.Store(false)
@@ -78,8 +71,8 @@ type Server struct {
 }
 
 // NewServer constructs the server. Start() binds the listener;
-// Close() drains it. A nil logger is replaced with a no-op JSON
-// handler so the caller never has to guard against nil.
+// Close() drains it. A nil logger is replaced with slog.Default(), so
+// the caller never has to guard against nil.
 func NewServer(listenAddr string, state *State, registry *metrics.Registry, logger *slog.Logger) *Server {
 	if logger == nil {
 		logger = slog.Default()
@@ -130,9 +123,9 @@ func (s *Server) Start() error {
 	return nil
 }
 
-// Addr returns the actually-bound address (useful when listenAddr was
-// "127.0.0.1:0" in tests). Empty string if Start was never called or
-// the server was constructed with an empty listen address.
+// Addr returns the actually-bound address. It is for tests, which listen
+// on "127.0.0.1:0". Empty string if Start was never called or the server
+// was constructed with an empty listen address.
 func (s *Server) Addr() string {
 	if s.lsn == nil {
 		return ""

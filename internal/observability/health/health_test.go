@@ -74,7 +74,7 @@ func TestServer_RoutesAndStates(t *testing.T) {
 	require.Equal(t, 200, status)
 	require.Contains(t, body, "ready")
 
-	// metrics 200 with our counter visible
+	// metrics 200 with the counter visible
 	body, status = httpGet(t, "http://"+addr+"/metrics")
 	require.Equal(t, 200, status)
 	require.Contains(t, body, "rp_hs_smoke 1")
@@ -127,8 +127,6 @@ func (gone) Write([]byte) (int, error) { return 0, errors.New("the reader is gon
 // ---- small helpers ------------------------------------------------------
 
 // httpGet issues a time-bounded GET to url and returns (body, status).
-// Test-local; the production path does not issue HTTP requests, so
-// this helper does not mirror anything in health.go.
 func httpGet(t *testing.T, url string) (string, int) {
 	t.Helper()
 	cli := &http.Client{Timeout: 2 * time.Second}

@@ -1,18 +1,20 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Package session implements TrustedSession lifecycle management — issuance,
-// lookup, renewal (if policy permits), and invalidation.
+// Package session issues, keeps and ends TrustedSessions, stage 3 of the
+// nine-stage flow (ADR 0015). A session is a SessionObject under the
+// authority's signature. Its SessionID stands on every disclosure, manifest,
+// candidate, validation, decision and audit event of its flow.
 //
-// # Doctrinal role
+// What it guarantees:
 //
-// Sessions are mandatory. No AI Genome component is touched without a
-// valid SessionObject. The session is the correlation anchor across
-// disclosure, manifest issuance, candidate return, validation, release,
-// and audit. Every downstream contract carries the SessionID.
+//   - A session keeps the policy version it was issued under (R-7,
+//     docs/doctrine/README.md).
+//   - It ends at ExpiresAt, and an invalidated session never becomes active
+//     again.
+//   - Every state it can be in is signed.
 //
-// On any IncidentEvent of severity >= warn bound to a session, the
-// session is invalidated atomically.
-//
-// Stage B: empty package, doctrinal purpose only.
+// An incident and an aborted flow invalidate their session
+// (internal/vault/orchestration). Sessions are in memory only, so none
+// outlives the process.
 package session

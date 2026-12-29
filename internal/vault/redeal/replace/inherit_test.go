@@ -30,8 +30,8 @@ import (
 // of its openings. The next policy reads the step long after it was made:
 // one to which no report verifies any more inherits it all the same, each
 // statement held to its maker's signature and to the measurement its
-// report claims, which is one the next policy pins (statement.Check.Later;
-// finding A4-5).
+// report claims, which is one the next policy pins
+// (statement.Check.Later).
 func TestLineage_WhatTheNextPolicyInherits(t *testing.T) {
 	defer noPanic(t)
 	x := newRig(t)

@@ -573,9 +573,9 @@ func newestIn(t *testing.T, outbox string) (uint64, bool) {
 	return newest, len(m) > 0
 }
 
-// The plan's acceptance, and the set made whole after it, on the release
-// binaries (stage 1, §5, acts 1–4; step 13's page, acts 1–5): the primary
-// and custodian 1 are lost at once. Custodians 2 and 3 each decide on the
+// A failover under custodians, and the set made whole after it, on the
+// release binaries (ADR 0042, decisions 6, 8 and 11). The primary and
+// custodian 1 are lost at once. Custodians 2 and 3 each decide on the
 // primary's silence and release their shares; the standby restores the
 // last generation sealed, EXACT, and goes on by itself, its own sentinel
 // dealing what training produces there. With no person: the two that stay
@@ -944,16 +944,15 @@ func followedBy(t *testing.T, c *custodianHost) []seat {
 	return out
 }
 
-// A second loss after a replacement, under the same policy (stage 1, step
-// 12: the replacement, and a second loss after it). Custodian 1 is lost
-// while the primary lives, and the first machine of the reserve comes into
-// place 1; the sentinel seals the state anew for the set that left, as
-// generation 1 (ADR 0042, decision 8). Then the primary and custodian 2 are
-// lost at once. The machine that came in and custodian 3 each decide on the
-// primary's silence and release their shares of generation 1; the standby
-// restores it, EXACT, and goes on by itself, its own sentinel dealing to
-// the set in force; and each of the two records the chain the standby
-// continues, held to that set and not to the policy's.
+// A second loss after a replacement, under the same policy (ADR 0042,
+// decision 8). Custodian 1 is lost while the primary lives, and the first
+// machine of the reserve comes into place 1; the sentinel seals the state
+// anew for the set that left, as generation 1. Then the primary and
+// custodian 2 are lost at once. The machine that came in and custodian 3
+// each decide on the primary's silence and release their shares of
+// generation 1; the standby restores it, EXACT, and goes on by itself, its
+// own sentinel dealing to the set in force; and each of the two records the
+// chain the standby continues, held to that set and not to the policy's.
 // With no person the two hold custodian 2 lost, and the second machine of
 // the reserve comes into place 2: it follows the chain by the words beside
 // the first record's shares — the machine in place 1 of the set that record

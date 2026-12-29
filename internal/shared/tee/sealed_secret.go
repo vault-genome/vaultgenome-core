@@ -32,9 +32,8 @@ type SealedSecret struct {
 	Schema         string `json:"schema"`
 	TEE            string `json:"tee"`
 	MeasurementHex string `json:"measurement_hex"`
-	// Sealer names the sealer the file was made with (SealerKind): the
-	// chip's derived key, a TPM 2.0, the simulated key. Files from before
-	// tee.sealer carry none and open with the host's sealer as before.
+	// Sealer names the sealer the file was made with (SealerKind). A file
+	// that names none is opened with the host's sealer, whichever that is.
 	Sealer string `json:"sealer,omitempty"`
 	// Name is what the secret is — the config field it is read as.
 	Name   string `json:"name"`
@@ -108,7 +107,7 @@ func OpenSecret(raw []byte, sealer Sealer, provider Provider, name string) ([]by
 
 // OpenSecretWith is OpenSecret for a host whose sealer is kind: a file that
 // names another sealer is refused before the sealer is asked, and a file
-// that names none (from before tee.sealer) opens as it did.
+// that names none is given to it.
 func OpenSecretWith(raw []byte, sealer Sealer, kind SealerKind, provider Provider, name string) ([]byte, error) {
 	s, err := ParseSealedSecret(raw)
 	if err != nil {

@@ -8,15 +8,12 @@ import (
 	stdtime "time"
 )
 
-// Clock is the vault's time-source abstraction. All contract timestamps
-// and all TTL comparisons go through a Clock; code must not call
-// time.Now() directly outside this package.
-//
-// This matters because the vault's authoritative ordering of events is
-// its monotonic reading, not wall-clock. An adversary who controls NTP
-// cannot replay or reorder events inside the vault if the vault never
-// trusts wall-clock for ordering. Wall-clock is advisory, used for
-// displaying timestamps and for coarse TTL windows.
+// Clock is where the vault reads the time. All contract timestamps and all TTL
+// comparisons go through a Clock. The rule vg-direct-time-now
+// (scripts/semgrep/rules.yml) refuses time.Now() in the rest of the daemons'
+// code, but on a line that says why it asks: for a connection's deadline, or
+// for how long a wait may last. What the monotonic part of a reading is good
+// for is in the package comment.
 type Clock interface {
 	// Now returns the current wall-clock projection of a monotonic
 	// reading. Two sequential calls to Now on the same Clock are
@@ -32,7 +29,7 @@ type Clock interface {
 
 // ---- system clock -----------------------------------------------------------
 
-// SystemClock is the production Clock. It delegates to time.Now(), which
+// SystemClock is the host's Clock. It delegates to time.Now(), which
 // in Go >=1.9 carries both a wall-clock and a monotonic component on
 // platforms that support it.
 type SystemClock struct{}
@@ -51,9 +48,8 @@ func (SystemClock) Since(t stdtime.Time) stdtime.Duration {
 
 // ---- fake clock (tests) -----------------------------------------------------
 
-// FakeClock is a deterministic Clock for tests. Step or SetNow advances
-// the clock; Now returns the advanced value plus a small monotonic delta
-// so two calls in a row are distinguishable.
+// FakeClock is a deterministic Clock for tests. It stands still: Now returns
+// the same instant until Step or SetNow moves it.
 //
 // FakeClock is safe for concurrent use.
 type FakeClock struct {

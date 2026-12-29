@@ -32,10 +32,10 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 )
 
-// What a replacement refuses, on the release binaries (stage 1, step 12,
-// checks 3 to 5; ADR 0042, decisions 5 and 8): one custodian alone brings
-// no machine in; a machine no policy names is not heard; and a machine the
-// policy names on a chip that is not the one the policy pins is not either.
+// What a replacement refuses, on the release binaries (ADR 0042, decisions
+// 5 and 8): one custodian alone brings no machine in; a machine no policy
+// names is not heard; and a machine the policy names on a chip that is not
+// the one the policy pins is not either.
 
 // nothingOfARedealing fails the test when the machine has anything of a
 // re-dealing: a record on its log that one stood for it or put new shares
@@ -90,10 +90,10 @@ func TestLiveCustody_OneCustodianAloneBringsNoMachineIn(t *testing.T) {
 	// The primary and custodians 1 and 3 are lost at once — gone as servers
 	// go: their addresses take a question and answer nothing, and each
 	// question to them costs its whole wait. A process that dies on a
-	// workstation leaves a refusal there instead, which answers at once:
-	// as first written this test lost them so, and showed nothing of a
-	// custodian whose decisions follow one another while a round of its
-	// waits for answers that do not come (on servers, step 13 of ADR 0042).
+	// workstation leaves a refusal there instead, which answers at once: a
+	// test that lost them so would show nothing of a custodian whose
+	// decisions follow one another while a round of its waits for answers
+	// that do not come.
 	primary.kill()
 	procs[0].kill()
 	procs[2].kill()

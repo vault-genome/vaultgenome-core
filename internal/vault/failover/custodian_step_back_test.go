@@ -211,9 +211,9 @@ func TestCustodians_AGenerationSealedAfterTheSentinelsLastWordDoesNotHoldTheFail
 			// The forged record, and the shares it names, went into no
 			// custodian's copy where the policy pins the primary's chip:
 			// it is under the sentinel's key alone, which whoever holds the
-			// key outside the primary can put it under (finding A6-7).
-			// Under a policy of the key alone it is the sentinel's by all
-			// the policy holds a record to, and it went in.
+			// key outside the primary can put it under. Under a policy of the
+			// key alone it is the sentinel's by all the policy holds a record
+			// to, and it went in.
 			for _, i := range []int{1, 3} {
 				for _, name := range []string{sentinel.RecordName(planted.Generation), planted.Custody.Shares} {
 					_, err := os.Stat(filepath.Join(q.custodians[i-1].outbox, name))
@@ -230,7 +230,7 @@ func TestCustodians_AGenerationSealedAfterTheSentinelsLastWordDoesNotHoldTheFail
 // policy pins the primary's chip, is not the sentinel's: whoever holds the
 // key outside the primary can make it. It does not keep the sentinel's
 // record out of the copy: the standby's, under the chip, takes its place,
-// and the custodian vouches for the generation (finding A6-7).
+// and the custodian vouches for the generation.
 func TestCustodians_ARecordOfTheKeyAloneGivesWayToTheStandbysUnderTheChip(t *testing.T) {
 	q := newQuorum(t)
 	var err error
@@ -283,7 +283,7 @@ func (s silentWhereItFails) Unwrap() tee.Verifier { return s.Verifier }
 
 // A record of the custodian's copy whose chip's maker does not answer may
 // be the sentinel's, and is not put out for the standby's: the custodian
-// has no word on the generation, and comes again (finding A6-7).
+// has no word on the generation, and comes again.
 func TestCustodians_ARecordTheChipsMakerDoesNotAnswerForStaysInTheCopy(t *testing.T) {
 	q := newQuorum(t)
 	var err error
@@ -329,7 +329,7 @@ func TestCustodians_ARecordTheChipsMakerDoesNotAnswerForStaysInTheCopy(t *testin
 // and reached past such a record, passes its checks; the custodian has no
 // word on it — a link that is not the sentinel's says nothing of the
 // generation following its chain, and it vouches only for a generation
-// its copy holds — and it comes again (finding A6-7).
+// its copy holds — and it comes again.
 func TestCustodians_NothingGoesIntoTheCopyPastARecordOfTheKeyAlone(t *testing.T) {
 	q := newQuorum(t, 1.5, -2)
 	var err error
@@ -403,10 +403,9 @@ func quarantined(t *testing.T) (q *quorum, gen0, gen1 sentinel.SealRecord) {
 // drillQuarantine is the quarantine of the drills that have one. They keep
 // the primary's time by their clock too, and move it past the quarantine
 // (pass) where a generation is to be older; what is to come within it has
-// two minutes of the machine the tests run on. A quarantine of a second,
-// or of three, by the system's clock was over before the last generation
-// meant to be within it was sealed: on GitHub's runner, and on a Mac that
-// ran the package twice at once.
+// two minutes of the machine the tests run on. By the system's clock a
+// quarantine of a few seconds can be over on a busy machine before the
+// last generation meant to be within it is sealed.
 const drillQuarantine = 2 * time.Minute
 
 // quarantinedWith is quarantined under a policy edited first.

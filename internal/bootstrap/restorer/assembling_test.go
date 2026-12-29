@@ -105,7 +105,7 @@ func TestAssembling_TheNewestGenerationHeldWhole(t *testing.T) {
 	_, err := f.r.Assembling(crypto.SuitePublicKey{Suite: crypto.SuiteEd25519, Bytes: make([]byte, 32)}, nil)
 	require.ErrorContains(t, err, "holds no generation whole")
 	// Said to every custodian whose handshake finds nothing whole: the
-	// bundle directory is named as such, not where it is (finding A8-6).
+	// bundle directory is named as such, not where it is.
 	require.ErrorContains(t, err, "the bundle directory holds no generation whole")
 	require.NotContains(t, err.Error(), f.bundles)
 

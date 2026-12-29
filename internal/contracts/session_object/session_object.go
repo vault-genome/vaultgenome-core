@@ -1,20 +1,14 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Package session_object defines the SessionObject canonical contract —
-// the cryptographically authenticated, time-bounded session during which
-// the AI Genome may be partially accessed under policy.
+// Package session_object defines the SessionObject canonical contract: the
+// signed, time-bounded session in which components of a genome may be
+// disclosed (invariant 3, ADR 0004).
 //
-// # Doctrinal role
-//
-// No genome component is touched without a valid SessionObject. The session
-// is issued by the vault after Trust Admission returns allow; it is bounded
-// by an explicit expiration; it is invalidated on any incident event of
-// severity ≥ warn; and it carries the identifiers that every downstream
-// artifact references.
-//
-// Corresponds to P3 §[0036]. Canonical term: "Trusted Session" —
-// docs/doctrine/terminology.md §2.
+// The vault issues it once Trust Admission allows the request
+// (internal/vault/session). It ends at ExpiresAt. An incident, and a flow
+// that is aborted, invalidate it. Its SessionID stands on every object that
+// comes after it in the flow.
 package session_object
 
 import (
@@ -30,9 +24,10 @@ const (
 	SchemaVersionCurrent uint16 = 1
 )
 
-// State enumerates the session lifecycle states. These are the states the
-// session can legitimately be in when serialized. Transitions between
-// them are enforced by /internal/vault/session, not here.
+// State enumerates the session lifecycle states. These are the states a
+// session can legitimately be in when serialized. internal/vault/session
+// moves a session between them: it sets active and invalidated alone, and
+// refuses an active session that is past ExpiresAt.
 type State string
 
 const (
@@ -61,7 +56,7 @@ type SessionObject struct {
 	// 0031): absent for ed25519, the suite id otherwise.
 	Alg crypto.SignatureSuite `json:"alg,omitempty"`
 
-	// Signature is the Ed25519 signature over CanonicalBytes excluding
-	// Signature itself (see docs/doctrine/open-decisions-resolved.md R-10).
+	// Signature is the signature over CanonicalBytes, which leave Signature
+	// itself out (R-13, docs/doctrine/README.md).
 	Signature []byte `json:"signature"`
 }

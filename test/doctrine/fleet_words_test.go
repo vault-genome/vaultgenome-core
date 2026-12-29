@@ -18,7 +18,7 @@ import (
 // The screen of a fleet says in a word how the fleet is, and how each custodian
 // is. A state that the program knows and the screen has no word for is drawn as
 // nothing, and a word that the operator's page does not explain leaves whoever
-// reads it alone: a custodian's words stood on no page until 2026-12-27.
+// reads it alone.
 
 // statesOf is what the constants of that type are worth, in a file.
 func statesOf(file *ast.File, kind string) (states []string) {

@@ -20,11 +20,11 @@ import (
 
 // What 0.7.0 wrote opens on this build: the escrow envelopes, sealed key
 // files and recovery envelopes in testdata/escrow-v1-documents.json were
-// written by the 0.7.0 tree (b0ee2a5) under the v1 suites, with keys
-// whose PEM headers say v1. This build reads those keys as the current
-// suite of their family, opens every document by the suite it records,
-// and writes v2 with the same key (ADR 0030, 3f). Under fips140=only the
-// v1 suites name their refusal instead.
+// written by 0.7.0 under the v1 suites, with keys whose PEM headers say
+// v1. This build reads those keys as the current suite of their family,
+// opens every document by the suite it records, and writes v2 with the
+// same key (ADR 0030). Under fips140=only the v1 suites name their
+// refusal instead.
 func TestV1Documents_OpenOnThisBuild(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile("testdata/escrow-v1-documents.json")

@@ -19,14 +19,14 @@ import (
 
 // A later heartbeat of the sentinel's that the standby names, and that
 // says the sentinel was stopped by its operator, stands the custodian down
-// as its own watch would (finding A6-6): the sentinel's last word is that
-// there is no failover. Under stopped_grace_seconds 0, for as long as the
-// standby names it; under a grace, until the grace has passed since the
-// custodian first learned of the stop, and then that word is the last —
-// the stop is overdue. A custodian whose own trigger is the stop overdue
-// has counted the grace already, and goes on at once. Standing down is no
-// finding: the custodian has no word, and comes again. A later word that
-// says a wire fired is the last word, as before.
+// as its own watch would: the sentinel's last word is that there is no
+// failover. Under stopped_grace_seconds 0, for as long as the standby
+// names it; under a grace, until the grace has passed since the custodian
+// first learned of the stop, and then that word is the last — the stop is
+// overdue. A custodian whose own trigger is the stop overdue has counted
+// the grace already, and goes on at once. Standing down is no finding: the
+// custodian has no word, and comes again. A later word that says a wire
+// fired is the last word, as before.
 func TestCustodians_ALaterWordThatSaysStoppedStandsTheCustodianDown(t *testing.T) {
 	q := newQuorum(t)
 	chain := q.compromised()

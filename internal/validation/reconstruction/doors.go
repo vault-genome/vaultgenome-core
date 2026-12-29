@@ -17,8 +17,8 @@ var ExactTolerance = equivalence.Tolerance{}
 // attestation matches the sealed runtime measurement (same TEE measurement /
 // pinned image). On a matching runtime it opens EXACT; if the caller includes it
 // on a runtime that turns out to diverge (e.g. a silent BLAS/driver difference),
-// it simply FAILs at tol 0 and the descent falls through to the reproducible-
-// float and fixed-point rungs — never a wrong model, only a lower-fidelity but
+// it simply FAILs at tol 0 and the descent falls through to the native-float
+// and fixed-point rungs — never a wrong model, only a lower-fidelity but
 // still-gated one. recompute is backed by the same deterministic kernel that
 // produced the sealed reference (run under the attested pinned runtime).
 func PinnedReplayDoor(name string, recompute RecomputeFunc) Strategy {

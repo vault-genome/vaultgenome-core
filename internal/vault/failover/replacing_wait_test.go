@@ -240,10 +240,10 @@ func TestReplacing_ARoundWaitsForAMemberNoLongerThanThePolicysTimeForAnAnswer(t 
 
 	// The machine of the reserve answers each thing it is asked nine
 	// tenths of the time for an answer late. It is asked for a key for each
-	// envelope (finding A1-5), one after the other: the first, of the
-	// opening, comes, and the rest waits no longer than the time for an
-	// answer from the start — the key of the generation and the parcel are
-	// said, and come with the rounds after.
+	// envelope, one after the other: the first, of the opening, comes, and
+	// the rest waits no longer than the time for an answer from the start —
+	// the key of the generation and the parcel are said, and come with the
+	// rounds after.
 	turned, _ = round(one, others, stalls{at: at(in), slow: wait * 9 / 10})
 	if said := of(turned, string(in.c.kid)); strings.Count(said, "for a key: "+context.DeadlineExceeded.Error()) != 1 || !strings.Contains(said, "for its parcel: "+context.DeadlineExceeded.Error()) || strings.Contains(said, "the offer of") {
 		t.Fatalf("of the machine of the reserve, which answered late, the round says %q", said)

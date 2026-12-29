@@ -3,4 +3,4 @@
 """The auditor's own verifier of the audit log, as the package
 ``vaultgenome.auditor`` when installed from PyPI (the command
 ``vaultgenome-audit``). ``verify_audit.py`` beside this file is the same
-code, run with ``python3 -I`` from a checkout (ADR 0034, part three)."""
+code, run with ``python3 -I`` from a checkout (ADR 0034, decision 6)."""

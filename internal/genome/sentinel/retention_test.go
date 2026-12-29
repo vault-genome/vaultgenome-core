@@ -274,9 +274,10 @@ func TestRetention_InTheFullestWindowEveryRunIsNamed(t *testing.T) {
 // every opening before it, of what was sealed by then: a machine a
 // re-dealing brought in holds it. Chains sealed on at a steady pace, a
 // burst after a quiet, a chain still younger than the quarantine at the
-// opening, and one whose clock was set back once. As first built an
-// opening named no run while nothing was sealed by its cutoff, and the
-// standby named the newest by the cutoff, which no opening named.
+// opening, and one whose clock was set back once. So an opening names the
+// first of every run while nothing is sealed by its cutoff, and the standby
+// names the first of a run, not the newest by the cutoff: no opening need
+// have named that one.
 func TestRetention_WhatAFailoverRestoresLaterWasNamedAtEveryOpeningBefore(t *testing.T) {
 	r := Retention{Retain: 2, Quarantine: 58 * time.Second} // a segment a second
 	start := time.Unix(1_800_000_000, 0)

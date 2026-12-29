@@ -13,10 +13,10 @@ import (
 )
 
 // A handshake's key is erased when its life ends, whether anything comes
-// for it or not (finding A8-10): a token taken on its way, and the key
-// left in memory, would open the genome's key. Erased at the next
-// handshake only, it stayed for as long as no other came. The table is
-// read here as it stands: Outstanding purges as it counts.
+// for it or not: a token taken on its way, and the key left in memory,
+// would open the genome's key. Erased at the next handshake only, it
+// would stay for as long as no other came. The table is read here as it
+// stands: Outstanding purges as it counts.
 func TestHandleHandshakeRequest_AHandshakesKeyIsErasedWhenItsLifeEnds(t *testing.T) {
 	t.Parallel()
 	f := makeReceiverFixture(t, func(c *Config) { c.Clock, c.PendingTTL = shared_time.NewSystemClock(), 100*stdtime.Millisecond })

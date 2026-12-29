@@ -20,11 +20,10 @@ import (
 // The sentinel is left as the error leaves it: going on from the
 // generation before. At its next seal it finds its own record of the next
 // generation there, with its genome whole, and takes it; nothing of that
-// generation is written again. Before this was built the bundle and the
-// key's file of the generation were written over by those of another seal
-// of it, and the record that stood named files that were no more: the
-// newest genome of the chain did not check out, and the sentinel did not
-// start again in its outbox.
+// generation is written again. Another seal of it would write over the
+// bundle and the key's file, and the record that stands would name files
+// that are no more: the newest genome of the chain would not check out,
+// and the sentinel would not start again in its outbox.
 func TestASealWhoseRecordStoodIsTakenAsSealed(t *testing.T) {
 	r := newRig(t)
 	s := r.sentinel()
@@ -92,9 +91,9 @@ func TestASealWhoseRecordStoodIsTakenAsSealedUnderCustodians(t *testing.T) {
 // A file the sentinel did not write, where its next record goes, stops it.
 // It writes nothing over the file, nothing of the generation and no more
 // heartbeats: to whoever counts them it is silent from its last word, as a
-// sentinel is that does not start in such an outbox. Before this was built
-// the record's writing failed at every tick and the heartbeats went on: an
-// authority saw a primary alive that sealed nothing more.
+// sentinel is that does not start in such an outbox. If the heartbeats
+// went on while the record's writing fails at every tick, an authority
+// would see a primary alive that seals nothing more.
 func TestAFileWhereTheNextRecordGoesStopsTheSentinel(t *testing.T) {
 	for name, c := range map[string]struct {
 		plant func(r *rig, gen0 SealRecord) []byte

@@ -16,8 +16,8 @@ import (
 //
 //   - SchemaVersion is in the supported range.
 //   - All required IDs (TokenID, DecisionID, RequestID, SigningKeyID,
-//     AuditEventID) are non-zero — un-evidenced releases are
-//     structurally invalid.
+//     AuditEventID) are non-zero. A token that names no audit event is
+//     invalid.
 //   - DestinationMeasurement is 32, 48 or 64 bytes (ValidMeasurementLen).
 //   - Wrapped is non-empty (no token releases zero keys).
 //   - Each WrappedKey:
@@ -42,11 +42,9 @@ import (
 //   - AuthorizedAt is non-zero.
 //   - Signature is non-empty (sign-before-send required).
 //
-// The Validate function does NOT verify the signature itself — that is
-// VerifySignature's responsibility. Validate does NOT verify that
-// each WrappedKey actually unwraps under the destination's Sealer —
-// that is the destination's CrossCloudReceiver responsibility at
-// consume time.
+// Validate does NOT verify the signature: that is VerifySignature.
+// Whether each WrappedKey unwraps is found by the destination that opens
+// it (internal/bootstrap/crosscloud).
 func (t KeyReleaseToken) Validate() error {
 	if t.SchemaVersion < SchemaVersionMin || t.SchemaVersion > SchemaVersionMax {
 		return shared_errors.Structural(
@@ -94,7 +92,7 @@ func (t KeyReleaseToken) Validate() error {
 	// The sharings of each key the token carries a share of, by the digest
 	// of their commitments: a second share of one is found in one look,
 	// however many shares the token carries — this runs before the
-	// signature is checked (finding A8-6).
+	// signature is checked.
 	seen := make(map[string]map[[sha256.Size]byte]bool, len(t.Wrapped))
 	for i, w := range t.Wrapped {
 		if w.KeyID.IsZero() {
@@ -226,8 +224,7 @@ func (t KeyReleaseToken) Validate() error {
 		)
 	}
 	// What names the token and what it is of comes off the wire: each is
-	// held to what an ID is before anything of it is kept or logged
-	// (finding A8-6).
+	// held to what an ID is before anything of it is kept or logged.
 	named := []struct{ name, v string }{
 		{"token_id", string(t.TokenID)}, {"decision_id", string(t.DecisionID)}, {"request_id", string(t.RequestID)},
 		{"signing_key_id", string(t.SigningKeyID)}, {"audit_event_id", string(t.AuditEventID)},

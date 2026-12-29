@@ -17,9 +17,8 @@ var validStates = map[State]struct{}{
 }
 
 // Validate runs static consistency checks on the SessionObject. Signature
-// verification is NOT performed here — that is an authority-layer concern
-// performed by /internal/vault/session against keys managed by
-// /internal/vault/keys.
+// verification is NOT performed here: that is VerifySignature, with a
+// resolver of the vault's keys.
 func (s SessionObject) Validate() error {
 	if s.SchemaVersion < SchemaVersionMin || s.SchemaVersion > SchemaVersionMax {
 		return shared_errors.Structural(shared_errors.CodeSchemaVersionUnsupported, "session_object: schema_version out of supported range", nil)

@@ -22,8 +22,8 @@ import (
 // A host is held to the policy it was started under from that start on, and
 // not from its first alarm: started under the next policy and stopped again
 // with nothing done, it refuses the policy before it, put back in its place. A
-// quiet host does nothing else under a policy for weeks (finding A6-8). A
-// policy that it refused holds it to nothing.
+// quiet host does nothing else under a policy for weeks. A policy that it
+// refused holds it to nothing.
 func TestFailoverCmd_APolicyPutBackIsRefusedByTheStartUnderTheNext(t *testing.T) {
 	for what, host := range map[string]func(t *testing.T) (*failoverFixture, string){
 		"the one release authority": func(t *testing.T) (*failoverFixture, string) {

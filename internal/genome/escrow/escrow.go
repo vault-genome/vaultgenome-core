@@ -97,8 +97,7 @@ func Open(env Envelope, key *PrivateKey) ([]byte, error) {
 	}
 	var dek []byte
 	var err error
-	// What the KEM is given of the key is a copy, cleared when it is done
-	// (finding A1-3).
+	// What the KEM is given of the key is a copy, cleared when it is done.
 	raw := key.Bytes()
 	defer clear(raw)
 	switch env.Schema {

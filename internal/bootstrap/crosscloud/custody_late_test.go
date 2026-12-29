@@ -15,10 +15,9 @@ import (
 )
 
 // A share of the sharing a key was assembled from that comes after it was
-// assembled is a late release (finding A6-9): the destination names it —
-// the latest of its custodian — and tells of it, so that the key's receipt
-// names it. A release again by a custodian whose share gave the key is not
-// late.
+// assembled is a late release: the destination names it — the latest of
+// its custodian — and tells of it, so that the key's receipt names it. A
+// release again by a custodian whose share gave the key is not late.
 func TestCustody_AReleaseThatComesLateIsNamed(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
@@ -129,13 +128,12 @@ func TestAssembly_LateReleasesInOrder(t *testing.T) {
 
 // A share refused after its key was assembled is named among the refused as
 // it comes — the latest of its custodian —, and the key is told again, so
-// that its receipt is signed again (finding A6-9): a custodian whose share
-// of another sharing comes then confirms the restore by its own token
-// there. As first built such a refusal went into the record of the
-// assembly and not into the receipt: on servers a machine that came in by
-// a re-dealing released its share of the new sharing nine times to a
-// standby that had assembled the key from the old sharing, had no word,
-// and closed its decision not completed.
+// that its receipt is signed again: a custodian whose share of another
+// sharing comes then confirms the restore by its own token there. Were such
+// a refusal in the record of the assembly alone and not in the receipt, a
+// machine that came in by a re-dealing would release its share of the new
+// sharing again and again to a standby that assembled the key from the old
+// one, have no word, and close its decision not completed.
 func TestCustody_AShareRefusedAfterTheKeyWasAssembledIsNamed(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex

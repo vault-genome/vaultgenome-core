@@ -19,9 +19,8 @@ import (
 // A release stops at a command that fails, inside a pipe too. GitHub runs a
 // step whose shell is not named by `bash -e`, to which a pipe is as good as
 // its last command, and one whose shell is named by `bash -eo pipefail`.
-// Until 2026-12-26 the job that builds and signs a release named none, and
-// it made the list of the applications in a pipe: one that was not there
-// would have been left out, and the release would have gone on without it.
+// Under the first a list made in a pipe leaves out what is not there, and
+// the release goes on without it.
 
 // releaseStep is a step of release.yml that runs a script.
 type releaseStep struct {

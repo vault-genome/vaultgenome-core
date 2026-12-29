@@ -19,17 +19,15 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
-// Config is the full on-disk configuration for the acp-compute
-// worker daemon. Every field is frozen for the Phase-1 investor
-// demo; additions are a minor-version change and must update
+// Config is the full on-disk configuration of the acp-compute worker
+// daemon. A new section is a minor-version change and is named in
 // `cmd/acp-compute/doc.go`.
 type Config struct {
 	// Vault is where to dial sagvd and how.
 	Vault VaultConfig `json:"vault"`
 
-	// TEE configures the simulated TEE the worker presents during
-	// the Return-Path handshake. In Phase 3 this section is replaced
-	// by a hardware-backed backend with identical surface.
+	// TEE names the TEE the worker attests with in the Return Path
+	// handshake, and pins the vault's TEE it accepts.
 	TEE TEEConfig `json:"tee"`
 
 	// Keys points at the on-disk material the worker uses to sign
@@ -58,8 +56,8 @@ type VaultConfig struct {
 	// Address is the host:port the worker dials (outbound only).
 	Address string `json:"address"`
 
-	// TLS configures mutual TLS. When Enabled=false the worker dials
-	// plain TCP — permitted only for loopback / demo use.
+	// TLS configures mutual TLS. When Enabled is false the worker dials
+	// plain TCP, which sagvd takes on a loopback listener only.
 	TLS TLSConfig `json:"tls"`
 }
 
@@ -76,16 +74,15 @@ type TLSConfig struct {
 // TEEConfig names the TEE this worker attests with on the Return Path
 // and pins the vault's TEE it will accept.
 type TEEConfig struct {
-	// Provider is the local TEE backend: "auto" (the family this host
-	// attests with — the kernel's configfs-tsm, or the vTPM's HCL report
-	// under Azure's paravisor; "auto" was the family the kernel's
-	// configfs-tsm serves on this host — sev_guest or tdx_guest — resolved
-	// when the file is loaded, ADR 0025), "gcp-sev-snp" (AMD SEV-SNP
-	// reports through configfs-tsm, on any SEV-SNP guest with Linux 6.7
-	// or later — the chip signs), "gcp-tdx", "azure-cgpu", "azure-sev-snp", or "simulated"
-	// (a key read from SeedPath signs; no hardware isolation; development
-	// and tests only). The family names "sev-snp" and "tdx" are accepted
-	// for the first two. Default "simulated".
+	// Provider is the TEE this host attests with: "gcp-sev-snp" (AMD SEV-SNP
+	// through configfs-tsm, on any SEV-SNP guest with Linux 6.7 or later: the
+	// chip signs), "gcp-sev-snp-vtpm", "aws-sev-snp", "gcp-tdx", "azure-sev-snp",
+	// "azure-cgpu", "auto" or "simulated". The family names "sev-snp" and "tdx"
+	// stand for gcp-sev-snp and gcp-tdx. "auto" takes the family from the host
+	// when the file is loaded (ADR 0025): the one the kernel's configfs-tsm
+	// serves or, under Azure's paravisor, the one the vTPM's HCL report names.
+	// "simulated", the default, signs with a key read from SeedPath: it has no
+	// hardware isolation and is for development and tests only.
 	Provider string `json:"provider,omitempty"`
 
 	// WorkloadDescriptor names this workload. The simulated provider
@@ -99,23 +96,25 @@ type TEEConfig struct {
 	SeedPath string `json:"seed_path,omitempty"`
 
 	// TSMReportDir overrides the configfs-tsm report directory (default
-	// /sys/kernel/config/tsm/report). gcp-sev-snp only.
+	// /sys/kernel/config/tsm/report). Not for the azure families, whose
+	// report comes from the vTPM.
 	TSMReportDir string `json:"tsm_report_dir,omitempty"`
 
-	// GPUAttestCommand, TPM2ToolsDir and AKHandle configure the
-	// azure-cgpu producer (TPM2ToolsDir and AKHandle the azure-sev-snp one too): the command that obtains NVIDIA's signed
-	// attestation tokens for a nonce (the nonce is appended; required),
-	// where tpm2-tools live (default PATH), and the vTPM handle of the
-	// HCL attestation key (default: found by its public key). azure-cgpu
-	// only.
+	// GPUAttestCommand is the command that obtains NVIDIA's signed attestation
+	// tokens for a nonce, which is appended to it; azure-cgpu requires it and no
+	// other family takes it. TPM2ToolsDir is where tpm2-tools live (default
+	// PATH), for the families with a vTPM. AKHandle is the vTPM handle of the HCL
+	// attestation key (default: found by its public key), for azure-cgpu and
+	// azure-sev-snp.
 	GPUAttestCommand []string `json:"gpu_attest_command,omitempty"`
 	TPM2ToolsDir     string   `json:"tpm2_tools_dir,omitempty"`
 	AKHandle         string   `json:"ak_handle,omitempty"`
 
-	// SEVGuestDevice is the sev-guest device a gcp-sev-snp host seals its
-	// key files through (default /dev/sev-guest); VTPMSealPCRs the PCR
-	// selection a gcp-tdx or azure-cgpu host seals them to (default PCRs 0
-	// to 14). ADR 0023: `acp-compute seal-keys`.
+	// SEVGuestDevice is the sev-guest device the sealer asks for this
+	// guest's derived key (default /dev/sev-guest), on gcp-sev-snp,
+	// gcp-sev-snp-vtpm and aws-sev-snp. VTPMSealPCRs is the PCR selection
+	// key files are sealed to where the sealer is the TPM 2.0 (default PCRs
+	// 0 to 14). ADR 0023: `acp-compute seal-keys`.
 	SEVGuestDevice string `json:"sev_guest_device,omitempty"`
 	VTPMSealPCRs   string `json:"vtpm_seal_pcrs,omitempty"`
 
@@ -140,14 +139,14 @@ type TEEConfig struct {
 	// Simulated only.
 	InsecureSimulation bool `json:"insecure_simulation,omitempty"`
 
-	// Sealer is how the daemon seals its key files to this host (ADR 0025,
-	// step 1b): "auto" (the TEE's own key where it has one — SEV-SNP's
-	// derived key — else the host's TPM 2.0, else the simulated key),
-	// "tee" (the TEE's own key only; refused on TDX and Azure, which have
-	// none), "tpm2" (the host's TPM 2.0 through tpm2-tools, whatever
-	// the TEE), or "both" (SEV-SNP's derived key nested inside the TPM's
-	// sealed object, ADR 0037: this chip and the boot the PCR policy names).
-	// Every sealed file names the sealer it was made with.
+	// Sealer is how the daemon seals its key files to this host (ADR 0025):
+	// "auto" (the TEE's own key where it has one — SEV-SNP's derived key —
+	// else the host's TPM 2.0, else the simulated key), "tee" (the TEE's own
+	// key only; refused on TDX and Azure, which have none), "tpm2" (the
+	// host's TPM 2.0 through tpm2-tools, whatever the TEE), or "both"
+	// (SEV-SNP's derived key nested inside the TPM's sealed object, ADR
+	// 0037: this chip and the boot the PCR policy names). Every sealed file
+	// names the sealer it was made with.
 	Sealer string `json:"sealer,omitempty"`
 
 	// AutoResolvedFrom is set by ResolveAuto when Provider was "auto": the
@@ -166,12 +165,12 @@ func (t TEEConfig) SealerMode() tee.SealerMode {
 }
 
 // ResolveAuto replaces tee.provider "auto" with the family this host
-// attests with (ADR 0025) — what the kernel's configfs-tsm serves, or,
-// under Azure's paravisor, what the vTPM's HCL report names — keeping
-// where the answer came from in AutoResolvedFrom; any other provider is
-// left as it is. It runs when
-// the file is loaded, before validation, so that the family's own rules
-// apply to the rest of the section.
+// attests with (ADR 0025) and keeps where the answer came from in
+// AutoResolvedFrom: what the kernel's configfs-tsm serves, or, under
+// Azure's paravisor, what the vTPM's HCL report names. Any other
+// provider is left as it is. It runs when the file is loaded, before
+// validation, so that the family's own rules apply to the rest of the
+// section.
 func (t *TEEConfig) ResolveAuto() error {
 	p, err := tee.ParseProvider(t.Provider)
 	if err != nil || p != tee.ProviderAuto {
@@ -187,9 +186,9 @@ func (t *TEEConfig) ResolveAuto() error {
 
 // PeerTEEConfig pins the vault-side TEE the worker will accept.
 type PeerTEEConfig struct {
-	// Provider is the vault's TEE backend: "simulated" (default) or
-	// "gcp-sev-snp". The verifier for it runs here; verification never
-	// needs hardware.
+	// Provider is the vault's TEE family, named as the local one is; "auto"
+	// is refused. Default "simulated". The verifier for it runs here:
+	// verification never needs hardware.
 	Provider string `json:"provider,omitempty"`
 
 	// PublicKeyPath is the vault's 32-byte raw Ed25519 attestation key.
@@ -197,16 +196,17 @@ type PeerTEEConfig struct {
 	// VCEK, which chains to AMD.
 	PublicKeyPath string `json:"public_key_path,omitempty"`
 
-	// MeasurementPath is the vault's launch measurement, raw: 32 bytes
-	// for a simulated peer, 48 for SEV-SNP (never truncated, ADR 0007).
+	// MeasurementPath is the vault's launch measurement, raw: 32 bytes for a
+	// simulated peer, 48 for SEV-SNP and TDX (never truncated, ADR 0007).
 	MeasurementPath string `json:"measurement_path"`
 
 	// AMDCertChainPath is the AMD ASK+ARK certificate chain (PEM) the
-	// vault's VCEK must chain to — the chip's product line, as AMD KDS
-	// serves it (`acpctl tee fetch-amd-chain`), or the chains of every line
-	// its chip may be of; each root must be one of the AMD roots the
-	// binary pins (ADR 0024). Required for gcp-sev-snp
-	// and azure-cgpu and azure-sev-snp peers.
+	// vault's VCEK must chain to: the chip's product line, as AMD KDS serves
+	// it (`acpctl tee fetch-amd-chain`), or the chains of every line its
+	// chip may be of. Each root must be one of the AMD roots the binary pins
+	// (ADR 0024). Required for every SEV-SNP peer this daemon's own verifier
+	// appraises. For an aws-sev-snp peer it is the ASVK+ARK chain a VLEK
+	// chains to (`acpctl tee fetch-amd-chain --signer vlek`; ADR 0038).
 	AMDCertChainPath string `json:"amd_cert_chain_path,omitempty"`
 
 	// AMDKDSURL overrides the AMD KDS base URL (a mirror). SEV-SNP peers
@@ -263,11 +263,10 @@ type PeerTEEConfig struct {
 	GCEProjectIDs    []string `json:"gce_project_ids,omitempty"`
 	GCEEKAKRootsPath string   `json:"gce_ek_ak_roots_path,omitempty"`
 
-	// Verifier chooses who appraises the vault's Evidence (ADR 0025,
-	// step 2b): this daemon's builtin verifier for the family (the
-	// default), or a RATS Verifier asked over Veraison's
-	// challenge-response API. The pin (measurement_path) is held here
-	// either way.
+	// Verifier chooses who appraises the vault's Evidence (ADR 0025): this
+	// daemon's builtin verifier for the family (the default), or a RATS
+	// Verifier asked over Veraison's challenge-response API. The pin
+	// (measurement_path) is held here either way.
 	Verifier *PeerVerifierConfig `json:"verifier,omitempty"`
 }
 
@@ -402,10 +401,10 @@ func (p PeerTEEConfig) ProviderKind() (tee.Provider, error) {
 
 // KeysConfig bundles the two key-material slots the worker uses.
 type KeysConfig struct {
-	// WorkerSigning is the key the worker uses to sign each
-	// CandidateOutputFrame. The public half MUST be registered with
-	// sagvd's PublicKeyResolver out-of-band (operator config in
-	// Phase 1; attestation-bound in Phase 3).
+	// WorkerSigning is the key the worker signs each CandidateOutputFrame
+	// with. sagvd takes a candidate only from a key of its worker registry:
+	// the operator puts the public half there (`acp-compute identity` prints
+	// it).
 	WorkerSigning SigningKeyConfig `json:"worker_signing"`
 
 	// SessionSealing is the AES-256 key pre-shared between sagvd and
@@ -419,7 +418,7 @@ type KeysConfig struct {
 // of an ed25519 or ml-dsa-87 key, the PKCS#8 PEM of an ecdsa-p384-sha384
 // key — bare, or sealed in place by seal-keys (ADR 0023). Suite names
 // the suite the file is read under, never guessed from its length;
-// absent, it is ed25519, what every configuration before ADR 0031 meant.
+// absent, it is ed25519.
 type SigningKeyConfig struct {
 	KeyID    string `json:"kid"`
 	SeedPath string `json:"seed_path"`
@@ -801,9 +800,9 @@ func DefaultConfig() Config {
 	}
 }
 
-// LoadConfigFile reads and decodes a JSON configuration file on top
-// of DefaultConfig(). Unknown JSON fields are rejected to catch
-// typos in operator config during provisioning.
+// LoadConfigFile reads and decodes a JSON configuration file on top of
+// DefaultConfig, and resolves tee.provider "auto". A field it does not
+// know is refused, so that a typo is caught while the host is prepared.
 func LoadConfigFile(path string) (Config, error) {
 	f, err := os.Open(path)
 	if err != nil {

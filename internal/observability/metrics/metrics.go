@@ -92,8 +92,8 @@ func (r *Registry) register(name string, m metric) {
 	r.order = append(r.order, name)
 }
 
-// WriteTo emits the Prometheus text format for every registered metric,
-// in registration order. Returns any underlying io error verbatim.
+// WriteMetricsTo emits the Prometheus text format for every registered
+// metric, in registration order. Returns any underlying io error verbatim.
 func (r *Registry) WriteMetricsTo(w io.Writer) error {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -114,9 +114,8 @@ func (r *Registry) WriteMetricsTo(w io.Writer) error {
 
 // ---- Counter --------------------------------------------------------------
 
-// Counter is a monotonically increasing integer metric with optional
-// single-label cardinality (label name is encoded in the label key of
-// Inc/Add calls).
+// Counter is a monotonically increasing integer metric. Each set of labels
+// given to Inc or Add has a cell of its own.
 type Counter struct {
 	helpText string
 
@@ -181,10 +180,8 @@ func (c *Counter) write(w io.Writer, name string) error {
 
 // ---- Gauge ----------------------------------------------------------------
 
-// Gauge is a single-cell, unlabeled floating-point metric. Sufficient
-// for the daemon uptime / last-success-timestamp signals we need at
-// Phase 1. If a future daemon needs labelled gauges, extend this type
-// rather than introducing a parallel Histogram family.
+// Gauge is a single-cell, unlabeled floating-point metric: how many sessions
+// are open, when the last job ended well.
 type Gauge struct {
 	helpText string
 	// value holds the IEEE-754 bits of the float64 value, so that
@@ -211,7 +208,7 @@ func (g *Gauge) Value() float64 {
 // with Set(count) from a counter kept elsewhere: two goroutines that each
 // increment the counter and then Set may apply their Sets in the other
 // order, and the gauge then reads one below the truth until the next
-// change (sagvd's sessions gauge did, 2026-10-21).
+// change.
 func (g *Gauge) Add(delta float64) float64 {
 	for {
 		old := g.value.Load()
@@ -230,13 +227,13 @@ func (g *Gauge) write(w io.Writer, name string) error {
 
 // ---- Histogram ------------------------------------------------------------
 
-// DefaultLatencyBuckets is a 12-bucket layout that covers the typical
-// latency range for TEE attestation, sealing, and validation operations
-// (sub-millisecond hardware fast paths up through multi-second cloud
-// round-trips for MAA / AWS KMS).
+// DefaultLatencyBuckets is a 12-bucket layout that covers the typical latency
+// range for TEE attestation, sealing, and validation operations: from under a
+// millisecond on hardware to the seconds of a round trip to a cloud's
+// service.
 //
-// Tune per-metric only when you know why — too many buckets explodes
-// label cardinality, too few hides the regression you wanted to see.
+// Every bucket is a series more for each set of labels, and with too few of
+// them a slowdown does not show.
 var DefaultLatencyBuckets = []float64{
 	0.0005, 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5,
 }
@@ -405,10 +402,9 @@ func addToFloatBits(target *atomic.Uint64, delta float64) {
 
 // ---- Labels ---------------------------------------------------------------
 
-// Label is a single key=value label pair. Daemon metrics are
-// deliberately low-cardinality (outcome, error class); if a future
-// metric needs higher cardinality, consider a histogram or a different
-// aggregation strategy — the registry here is not optimized for it.
+// Label is a single key=value label pair. Daemon metrics are deliberately
+// low-cardinality (outcome, error class): every set of labels is a cell that
+// stays for the life of the process.
 type Label struct {
 	Name  string
 	Value string
@@ -477,7 +473,7 @@ func formatFloat(v float64) string {
 	return fmt.Sprintf("%g", v)
 }
 
-// float64bits / bitsToFloat64 wrap math.Float64bits so the gauge helper
-// lands in one named pair of shims (keeps the exposition code readable).
+// float64bits and bitsToFloat64 are how a float64 is kept in an atomic uint64
+// and read back from it.
 func float64bits(f float64) uint64   { return math.Float64bits(f) }
 func bitsToFloat64(b uint64) float64 { return math.Float64frombits(b) }

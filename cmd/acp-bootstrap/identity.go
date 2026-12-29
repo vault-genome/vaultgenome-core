@@ -32,7 +32,8 @@ type destinationIdentity struct {
 	InsecureSimulation bool `json:"insecure_simulation,omitempty"`
 	// TDX is what a gcp-tdx measurement is made of.
 	TDX *tdxIdentity `json:"tdx,omitempty"`
-	// VTPM is what an azure-cgpu guest's vTPM measured of its boot.
+	// VTPM is what the guest's vTPM measured of its boot, for the families
+	// that quote one.
 	VTPM *vtpmIdentity `json:"vtpm,omitempty"`
 	// CryptoProfile and KEMSuites are the cryptographic profile (ADR
 	// 0029): the suites this destination generates a handshake key under,
@@ -203,9 +204,9 @@ func tdxIdentityOf(p tee.Producer) *tdxIdentity {
 	return out
 }
 
-// vtpmIdentity is what an Azure guest's vTPM (azure-cgpu, azure-sev-snp)
-// measured of its boot: the PCRs quoted and their digest, which a peer may
-// pin (pcr_digests).
+// vtpmIdentity is what a guest's vTPM (azure-cgpu, azure-sev-snp,
+// gcp-sev-snp-vtpm) measured of its boot: the PCRs quoted and their
+// digest, which a peer pins (pcr_digests).
 type vtpmIdentity struct {
 	PCRs         []string `json:"pcrs"`
 	PCRDigestHex string   `json:"pcr_digest_hex"`

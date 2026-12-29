@@ -20,9 +20,8 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
 
-// writeWorkerRegistry helper builds a JSON file on disk for the
-// LoadWorkerRegistry tests. Uses the same schema the production
-// caller hands us.
+// writeWorkerRegistry writes a registry file, in the schema of
+// WorkerRegistryFile, for the LoadWorkerRegistry tests.
 func writeWorkerRegistry(t *testing.T, path string, entries []WorkerEntry) {
 	t.Helper()
 	body, err := json.Marshal(WorkerRegistryFile{Workers: entries})

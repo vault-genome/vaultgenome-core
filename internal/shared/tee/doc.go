@@ -1,25 +1,40 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
+
+// Package tee attests and seals with trusted execution environments (TEEs): a
+// machine proves what it runs, another machine checks the proof, and a host
+// seals the secrets it keeps.
 //
-// Package tee provides the TEE abstraction consumed by trust, keys, and
-// disclosure. MVP: software emulation of a Trusted Execution Environment.
-// Production: a backend that calls real TPM / Intel TDX / AMD SEV.
+// # Interfaces
 //
-// # Doctrinal role
+// A Producer asks the hardware for Evidence over a challenger's Nonce. A
+// Verifier checks Evidence and returns the Measurement it attests to. A
+// Sealer encrypts a secret so that it opens only where the TEE's key, or the
+// host's TPM, allows. The three interfaces do not change without a new
+// decision (ADR 0001).
 //
-// The TEE abstraction defines:
+// Provider names a family of TEE. Each family has a constructor of its
+// producer, and BuildVerifier makes the verifier of any (ADR 0002). The
+// families are SEV-SNP on Google Cloud, alone or with the vTPM's quote of the
+// boot; SEV-SNP on Azure, with an NVIDIA H100 or without; SEV-SNP on Amazon
+// EC2; TDX on Google Cloud; AWS Nitro Enclaves; and a TEE simulated in
+// software, for development and tests.
 //
-//   - a Sealer / Unsealer that binds ciphertext to the TEE identity,
-//   - an AttestationQuoter that produces an attestation quote usable in
-//     AttestationResult,
-//   - a KeyManager that holds the root signing key and never exposes it.
+// # Guarantees
 //
-// MVP NOTE: the software emulation in Stage D is explicitly labeled in
-// its implementation as "NOT a real TEE." It uses real cryptography
-// (Ed25519 + AES-256-GCM per docs/doctrine/open-decisions-resolved.md R-10) but the
-// root of trust is a local on-disk blob protected by file permissions.
-// It is suitable for doctrine demonstration and for CI; it is NOT
-// suitable for production deployment. The interface is what persists.
+//   - Verify accepts Evidence only when its signature leads to a vendor's root
+//     in the binary (ADR 0024) or to a key the operator pins, when it answers
+//     the challenger's nonce, and when its measurement is one the operator
+//     named.
+//   - A nonce shorter than NonceMinBytes is refused where Evidence is made and
+//     where it is checked.
+//   - A measurement is carried and compared whole (ADR 0007).
 //
-// Stage B: empty package, doctrinal purpose only.
+// # Configuration
+//
+// A daemon names its own family in tee.provider, or "auto" to take it from
+// the host (ResolveAuto, ADR 0025), and its sealer in tee.sealer
+// (SealerKindForProvider). The two daemons of the Return Path name the peer
+// they accept in tee.peer. A release authority and a custodian accept several
+// families, which they read from a registry file (LoadRegistrySpecs).
 package tee

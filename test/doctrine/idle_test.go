@@ -20,10 +20,8 @@ import (
 // The machines of this system let go of a connection that carries nothing
 // in an order, the asker first (internal/shared/idle): a server that lets
 // go first, as its asker writes a request on it, ends the request with
-// EOF. On 2026-12-23 the custodians on machines heard each other so: their
-// server held an idle connection for the 10 s of its ReadTimeout, they
-// asked each other every 10 s, and held a connection for 90 s. Nothing
-// held a server or a transport to the order; this does, over the product
+// EOF, as when it holds an idle connection for the 10 s of its ReadTimeout
+// and is asked every 10 s. This holds each to the order, over the product
 // (cmd, internal, pkg): every http.Server it makes holds an idle
 // connection for idle.Server, and every http.Transport for idle.Asker, or
 // holds none (DisableKeepAlives).

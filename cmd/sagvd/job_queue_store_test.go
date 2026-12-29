@@ -241,10 +241,9 @@ func TestJobQueue_WithoutStore_NothingToResume(t *testing.T) {
 }
 
 // With a store, a finished job leaves memory as soon as its view is on
-// disk (KNOWN_ISSUES #18): GET answers from the store, the queue holds
-// only what is in flight. A view the store refuses keeps the job in
-// memory, so GET still answers; without a store every job stays, as it
-// always did.
+// disk: GET answers from the store, the queue holds only what is in flight. A
+// view the store refuses keeps the job in memory, so GET still answers;
+// without a store every job stays.
 func TestJobQueue_FinishedJobsLeaveMemoryOnceTheStoreHasTheView(t *testing.T) {
 	clock := &testClock{now: time.Date(2026, 10, 16, 14, 0, 0, 0, time.UTC)}
 	store := openTestStore(t)

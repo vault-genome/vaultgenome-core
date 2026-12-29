@@ -3,13 +3,9 @@
 
 package main
 
-// The exhaustive metrics test suite moved to
-// /internal/observability/metrics/metrics_test.go when the registry
-// was lifted out of cmd/acp-compute for task #75. Keeping only a
-// compile-check here confirms the alias shim in metrics.go still
-// exposes the names daemon.go and daemon_test.go depend on; running
-// the full semantic coverage twice would just be redundant work on
-// every CI run.
+// The metrics registry is tested in internal/observability/metrics. The
+// test here shows that metrics.go passes that package's own types to
+// this one.
 
 import (
 	"bytes"

@@ -23,10 +23,9 @@ const ActSpent = "spent"
 // SpentPayload is the JSON payload of a KindKeySharesRedealt audit event of
 // a key this machine offered a dealer, destroyed: which re-dealing, which
 // dealer, which envelope the key was for — KeyID, the generation by its
-// genome key ID, or none for the dealer's opening (finding A1-5) —, the
-// key by its tag, and why: the dealing that carries its offer is joined by
-// an acceptance of the machine's (kept.WhyJoined), or none is
-// (kept.WhyOver).
+// genome key ID, or none for the dealer's opening —, the key by its tag,
+// and why: the dealing that carries its offer is joined by an acceptance of
+// the machine's (kept.WhyJoined), or none is (kept.WhyOver).
 type SpentPayload struct {
 	PolicySerial uint64    `json:"policy_serial"`
 	PolicySHA256 string    `json:"policy_sha256"`
@@ -52,11 +51,11 @@ type Journal func(act func(events []audit_event.AuditEvent, emit func(audit_even
 // acceptance joins that dealer's dealing of the generation; the key of an
 // opening, which seals nothing, where the acceptance of the openings joins
 // that dealer's opening —, WhyOver for one of which it joined nothing. Each
-// key is for one envelope (finding A1-5), and so is its reason. index is
-// this machine's place, as its records of the re-dealing name it. With the
-// keys go the sub-shares sealed to them in the dealings kept: a share of a
-// sharing the re-dealing made is not to be made from those once the
-// machine destroyed it, nor one it never made.
+// key is for one envelope, and so is its reason. index is this machine's
+// place, as its records of the re-dealing name it. With the keys go the
+// sub-shares sealed to them in the dealings kept: a share of a sharing the
+// re-dealing made is not to be made from those once the machine destroyed
+// it, nor one it never made.
 func SpendOffered(o *kept.Redealing, journal Journal, index uint32, at time.Time) error {
 	return spend(o, journal, index, at, func(kept.LiveOffer) bool { return true })
 }

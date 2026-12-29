@@ -23,14 +23,12 @@ var validKinds = map[Kind]struct{}{
 	KindReleaseDecided:       {},
 	KindIncidentDetected:     {},
 	KindIncidentTerminated:   {},
-	// Receive-side envelope/decision (SchemaVersion 2). See audit_event.go doctrine comment.
-	KindDisclosureReceived:    {},
-	KindReconstitutionDecided: {},
-	// Receive-side validator (SchemaVersion 3). Stage G.
+	// Receive-side (SchemaVersion 2 and 3). No program writes them.
+	KindDisclosureReceived:      {},
+	KindReconstitutionDecided:   {},
 	KindRecvValidationStarted:   {},
 	KindRecvValidationCompleted: {},
-	// Cross-cloud KMS-mediated restore (SchemaVersion 4). Phase 4.
-	// See ADR 0006.
+	// Cross-cloud KMS-mediated restore (SchemaVersion 4). See ADR 0006.
 	KindCrossCloudHandshakeInitiated:  {},
 	KindCrossCloudAttestationVerified: {},
 	KindKeyReleaseAuthorized:          {},
@@ -58,9 +56,8 @@ var validKinds = map[Kind]struct{}{
 }
 
 // Validate runs static consistency checks. Chain continuity (PrevHash
-// matches the previous event's Hash) is NOT checked here — that is a
-// responsibility of /internal/audit/chain and the op.audit_chain_integrity
-// operational sub-check.
+// matches the previous event's Hash) is NOT checked here: that is
+// internal/audit/chain's.
 func (e AuditEvent) Validate() error {
 	if e.SchemaVersion < SchemaVersionMin || e.SchemaVersion > SchemaVersionMax {
 		return shared_errors.Structural(shared_errors.CodeSchemaVersionUnsupported, "audit_event: schema_version out of supported range", nil)

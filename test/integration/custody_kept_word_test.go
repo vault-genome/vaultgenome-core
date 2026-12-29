@@ -17,11 +17,11 @@ import (
 )
 
 // A custodian started again goes on from the sentinel's last word that it
-// counted (ADR 0012, as step 9g of ADR 0042 amends the watch): the word is
-// on its own record, beside its audit log, and not in its memory alone.
-// The two tests here are on the release binaries. In each the custodians
-// are killed, as a host dies, at the moment their copy of the outbox holds
-// something else than the sentinel's last word, and started again.
+// counted (ADR 0012; ADR 0042, decision 5): the word is on its own record,
+// beside its audit log, and not in its memory alone. The two tests here
+// are on the release binaries. In each the custodians are killed, as a
+// host dies, at the moment their copy of the outbox holds something else
+// than the sentinel's last word, and started again.
 
 // keptWordReport is what is read here of the report `sagvd failover`
 // writes on a custodian: the trigger and the word it stands on.

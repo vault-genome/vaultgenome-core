@@ -4,20 +4,20 @@
 // Package buildinfo answers "which build is this?" for a binary that was not
 // built by this repository's Makefile.
 //
-// The Makefile stamps -X main.version / -X main.commit, so `make build` and the
-// release workflow produce binaries that know what they are. One path a reader
-// is explicitly invited to take does not go through the Makefile:
+// The Makefile stamps -X main.version / -X main.commit, so `make build` and
+// the release workflow produce binaries that know what they are. A binary
+// installed with
 //
 //	go install github.com/vault-genome/vaultgenome-core/cmd/acpctl@v0.3.2
 //
-// That printed "acpctl 0.0.0-dev (commit none)", an unhelpful answer from a
-// project whose claim is that you can tell what you are running. Go records the
-// module version and the VCS revision in the binary itself, so when the ldflags
-// are absent we read those instead.
+// does not go through the Makefile, and by its ldflags alone it would say
+// "acpctl 0.0.0-dev (commit none)". Go records the module version and the VCS
+// revision in the binary itself. Where the ldflags are absent, those are read
+// instead.
 //
-// The image built from this repository's Dockerfile is a third case: its build
-// context excludes .git, so Go can embed no revision there. That one is solved
-// in the Dockerfile, by passing VERSION and COMMIT as build arguments.
+// The image built from this repository's Dockerfile is a third case. Its build
+// context excludes .git, so Go can embed no revision there, and the Dockerfile
+// passes VERSION and COMMIT as build arguments.
 package buildinfo
 
 import "runtime/debug"
@@ -52,9 +52,8 @@ func resolveFrom(stampedVersion, stampedCommit string, info *debug.BuildInfo) (v
 	if version == "" || version == placeholderVersion {
 		// Adopt only a real tagged module version. Go otherwise reports
 		// "(devel)" for a working-tree build, or a pseudo-version such as
-		// v0.3.2-0.20260917192257-14067f755402 for a commit after the last tag;
-		// neither tells a reader more than the placeholder, and surfacing a
-		// pseudo-version would change what `make build` has always printed.
+		// v0.3.2-0.20260917192257-14067f755402 for a commit after the last tag.
+		// Neither tells a reader more than the placeholder does.
 		if v := info.Main.Version; isReleaseVersion(v) {
 			version = v
 		}

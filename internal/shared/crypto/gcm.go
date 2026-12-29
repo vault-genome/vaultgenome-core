@@ -12,24 +12,23 @@ import (
 )
 
 // GCM constants. The key is 32 bytes (AES-256); the nonce is 12 bytes
-// (standard GCM). Both are frozen per docs/doctrine/open-decisions-resolved.md R-10
-// and match disclosure_message.GCMNonceSize.
+// (standard GCM). Both are fixed (R-10, docs/doctrine/README.md) and match
+// disclosure_message.GCMNonceSize.
 const (
 	AES256KeySize = 32
 	GCMNonceSize  = 12
 	GCMTagSize    = 16
 )
 
-// NewGCM constructs an AES-256-GCM AEAD from a 32-byte key.
-// NewGCM returns AES-256-GCM over key with the nonce generated inside the
-// cryptographic module (cipher.NewGCMWithRandomNonce): Seal takes no nonce
-// and prepends the 96-bit random nonce it drew to the ciphertext; Open
-// expects that nonce in front. The module's own IV generation is the
-// approved construction (ADR 0030; the Security Policy of CMVP #5247 §2.7,
-// IG C.H scenario 2) — an AEAD fed an arbitrary nonce is not, and
-// cipher.NewGCM cannot be constructed at all under fips140=only. The
-// helpers below keep the nonce beside the ciphertext, so every format
-// that stores them apart is unchanged on disk and on the wire. No more
+// NewGCM returns AES-256-GCM over key, which is 32 bytes, with the nonce
+// generated inside the cryptographic module
+// (cipher.NewGCMWithRandomNonce): Seal takes no nonce and prepends the
+// 96-bit random nonce it drew to the ciphertext; Open expects that nonce
+// in front. The module's own IV generation is the approved construction
+// (ADR 0030; the Security Policy of CMVP #5247 §2.7, IG C.H scenario 2).
+// An AEAD fed an arbitrary nonce is not, and cipher.NewGCM cannot be
+// constructed at all under fips140=only. The helpers below keep the nonce
+// beside the ciphertext, for the formats that store them apart. No more
 // than 2^32 seals may be made under one key (the module's limit).
 func NewGCM(key []byte) (cipher.AEAD, error) {
 	if len(key) != AES256KeySize {
@@ -92,8 +91,8 @@ func Open(key, nonce, ciphertext, aad []byte) ([]byte, error) {
 		)
 	}
 	// The module opens nonce ‖ ciphertext ‖ tag as one slice; slices.Concat
-	// sizes the join itself (and refuses an overflow), so no size arithmetic
-	// of our own stands in front of the allocation.
+	// sizes the join itself (and refuses an overflow), so no other size
+	// arithmetic stands in front of the allocation.
 	plaintext, err := aead.Open(nil, nil, slices.Concat(nonce, ciphertext), aad)
 	if err != nil {
 		// Authentication failure is an integrity event.

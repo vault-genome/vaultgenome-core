@@ -1,43 +1,29 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Package worker implements the external compute worker loop that cmd/acp-compute
-// runs. It receives ReconstructionJobManifest objects over the Return Path
-// inbound side, unseals authorized DisclosureMessage payloads with the
-// recipient key bound to the manifest, runs the reconstruction, and returns
-// a CandidateOutput.
+// Package worker computes a job's output on the compute worker
+// (cmd/acp-compute). The Return Path's client opens the job's components and
+// hands them to a Reconstructor, which returns a CandidateOutput.
 //
-// # Doctrinal role
+// The worker decides nothing. The package imports no package of the vault, and
+// the authority judges what it returns.
 //
-// The worker is explicitly non-authority. It does not decide anything
-// continuity-relevant; it computes. It cannot import any package under
-// /internal/vault (enforced by the import-graph doctrine test).
+// # The genome's backend
 //
-// # Backends
+// GenomeReconstructor is the backend cmd/acp-compute builds. A gate job's
+// components carry the model side of a sealed genome (genome.json, the LoRA
+// adapter, the fixtures' prompts) behind a descriptor
+// (internal/genome/gatejob). The reconstructor checks every file against the
+// descriptor, hands them to the vg_genome door (workers/genome) on stdin, and
+// returns the door's outputs, the restored model's logits at the reference
+// tokens, as the candidate. The base model is public and read from the
+// worker's disk; the adapter stays in memory. The authority judges the outputs
+// against the sealed references with the equivalence gate (ADR 0013, ADR
+// 0020).
 //
-// Two Reconstructor implementations live in this package:
+// # The interface
 //
-//   - GenomeReconstructor (genome.go). The production backend, and the
-//     only one cmd/acp-compute builds: a gate job's components carry a
-//     sealed genome's model side — genome.json, the LoRA adapter, the
-//     fixtures' prompts — behind a descriptor (internal/genome/gatejob).
-//     The reconstructor checks every file against the descriptor, hands
-//     them to the vg_genome door (workers/genome) on stdin, and returns
-//     the door's outputs — the restored model's logits at the reference
-//     tokens — as the candidate. The base model is public and read from
-//     the worker's disk; the adapter stays in memory. The authority
-//     judges the outputs against the sealed references with the
-//     equivalence gate.
-//
-//   - DeterministicReconstructor (reconstruction.go). A content-addressed
-//     SHA-256 expansion over the canonical digest of (manifest,
-//     components): pure, bounded, deterministic. It is the reference the
-//     Return Path's own tests and the in-process pipeline demo use to
-//     exercise the frozen interface without a model; no binary builds it.
-//
-// Both satisfy the frozen Reconstructor interface, whose shape frozen_test.go
-// pins: a backend drops in behind it, and the daemon loop, the Return Path
-// client and the validation surface consume the interface only. See
-// docs/doctrine/bootstrap-contracts.md §15 for the freeze policy and
-// docs/doctrine/open-decisions-resolved.md R-11 for the doctrinal rationale.
+// The daemon and the Return Path's client know a backend by the Reconstructor
+// interface alone. Its shape does not change by itself (R-11,
+// docs/doctrine/README.md), and frozen_test.go holds it.
 package worker

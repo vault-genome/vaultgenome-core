@@ -48,9 +48,8 @@ func TestManifest_VerifySignature_TamperedDisclosureListRejected(t *testing.T) {
 	m.Signature = nil
 	require.NoError(t, m.SignWith(store))
 
-	// Swap out a disclosure reference after signing — the op.manifest_integrity
-	// check would catch this on the external-compute side via hash mismatch,
-	// and the direct signature check must catch it here.
+	// Another disclosure in the list after signing: the signature does not
+	// cover it.
 	m.DisclosureIDs = append([]ids.DisclosureID(nil), m.DisclosureIDs...)
 	m.DisclosureIDs[0] = "disc-forged"
 	err := m.VerifySignature(store)

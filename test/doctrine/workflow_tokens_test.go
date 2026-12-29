@@ -14,10 +14,7 @@ import (
 )
 
 // The token that GitHub gives a workflow's run is good for reading, and a job
-// that has to write says so itself, for what it writes. Until 2026-12-26 the
-// merge gate's own token could ask GitHub for an identity to sign with, in
-// every job of it, and nothing there signed; and two of the rights to write
-// on a pull request were a whole workflow's, or nobody's.
+// that has to write says so itself, for what it writes.
 
 // writers is every right to write that a job has, and what it is for.
 var writers = map[string]string{

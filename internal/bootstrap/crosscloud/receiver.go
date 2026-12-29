@@ -25,11 +25,10 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
 
-// HandshakeResponse is the destination's reply to a
-// CrossCloudHandshakeRequest. It mirrors the source-side
-// kms.HandshakeResponse type but is defined here as a distinct type
-// so the receiver package does not appear in source-side import
-// graphs (Doctrinal Invariant #1: import-graph enforcement).
+// HandshakeResponse is the destination's answer to a
+// CrossCloudHandshakeRequest. The release authority reads it as
+// kms.HandshakeResponse. It is a type of its own, so that nothing on the
+// authority's side imports this package.
 type HandshakeResponse struct {
 	Evidence        []byte
 	MeasurementHint []byte
@@ -62,11 +61,8 @@ type HandshakeResponse struct {
 	LineageRefused string
 }
 
-// KeyRegistrar is the destination-side keystore abstraction used to
-// register unwrapped DEKs. The MVP implementation is
-// keys.InMemoryStore (its RegisterSealing and EraseSealing methods
-// match this interface). Production deployments wrap a
-// hardware-backed keystore (HSM, TEE-bound storage).
+// KeyRegistrar is the destination's keystore as this package needs it:
+// the genome keys released here go into it. keys.InMemoryStore is one.
 type KeyRegistrar interface {
 	RegisterSealing(kid ids.KeyID, material []byte) error
 	// EraseSealing wipes and forgets a key it registered, and says
@@ -96,10 +92,9 @@ const (
 
 // Config bundles the Receiver's dependencies.
 type Config struct {
-	// SourceAuthorityKeys resolves the source authority's signing
-	// public key. The Receiver looks up the SigningKeyID embedded
-	// in each incoming handshake / token to verify the Ed25519
-	// signature. Required.
+	// SourceAuthorityKeys resolves the public key a handshake or a token is
+	// verified under, by the SigningKeyID it carries: the release
+	// authority's, or a custodian's. Required.
 	SourceAuthorityKeys keys.Resolver
 
 	// LocalTEE is the destination's TEE producer, used to quote over
@@ -108,7 +103,8 @@ type Config struct {
 
 	// Kind is the TEE family LocalTEE belongs to. A handshake that
 	// declares any other destination_tee_kind is refused: the source
-	// would verify our Evidence with the wrong verifier. Required.
+	// would verify this destination's Evidence with the wrong verifier.
+	// Required.
 	Kind tee.Provider
 
 	// Registrar receives unwrapped DEKs and adds them to the local
@@ -141,9 +137,9 @@ type Config struct {
 	// shares for which a share came after it was assembled: a late
 	// release of its sharing (Late), or a share refused (Refused) — of
 	// another sharing, or one that did not check —, each of which the
-	// key's receipt names (finding A6-9). It must not block: it runs on
-	// the request's goroutine. acp-bootstrap hands it to the genome
-	// restorer, which signs the receipt again.
+	// key's receipt names. It must not block: it runs on the request's
+	// goroutine. acp-bootstrap hands it to the genome restorer, which signs
+	// the receipt again.
 	OnLate func(ids.KeyID)
 
 	// Suites is this destination's cryptographic profile as a policy
@@ -156,8 +152,7 @@ type Config struct {
 	// only in custodians' shares and assembles it itself (ADR 0042,
 	// decision 6): SourceAuthorityKeys then resolves the custodians'
 	// signing keys, and a token of whole keys is refused. Nil: one
-	// authority releases whole keys, as before, and a token of shares is
-	// refused.
+	// authority releases whole keys, and a token of shares is refused.
 	Custody *Custody
 }
 
@@ -410,20 +405,24 @@ func NewReceiver(cfg Config) (*Receiver, error) {
 //  3. Source signature verified against the source authority's
 //     pre-loaded public key. Nothing below runs for an unsigned or
 //     forged request.
-//  4. A destination under custody takes the lineage the request
+//  4. The request was made, by its signer's clock, within PendingTTL of
+//     this destination's.
+//  5. A destination under custody takes the lineage the request
 //     carries, when it carries one (ADR 0042, decision 9; Receiver.bring),
 //     and then holds the signer to the set in force: a custodian that came
 //     in by a re-dealing is heard in the handshake that shows how. A
 //     destination that follows no set in force refuses a request that
 //     carries a lineage.
-//  5. The KEM suite is chosen: the first of the source's KEMSuites this
+//  6. The KEM suite is chosen: the first of the source's KEMSuites this
 //     destination's policy accepts (ADR 0029). A request naming none,
 //     or none this policy accepts, is refused.
-//  6. A new key pair under that suite is generated and recorded against
-//     the request ID; a request ID already outstanding is a replay and
+//  7. A new key pair under that suite is generated and recorded against
+//     the request ID; a request ID answered here before is a replay and
 //     is refused rather than allowed to replace the key.
-//  7. Local Evidence is quoted over kms.RecipientChallengeV2(suite, pub,
-//     nonce).
+//  8. Local Evidence is quoted over kms.RecipientChallengeV2(suite, pub,
+//     nonce), or, where this destination names the key it is assembling,
+//     over kms.RecipientChallengeV3, which commits to that name and to the
+//     words as well.
 //
 // The returned HandshakeResponse carries the Evidence, the public key,
 // its suite and a MeasurementHint (informational; the source re-derives
@@ -556,8 +555,7 @@ func (r *Receiver) Suites() kms.SuitePolicy { return r.suites }
 
 // HandleKeyReleaseToken validates a KeyReleaseToken and, on success,
 // unwraps each WrappedKey and registers the result in the local
-// keystore. The number of newly-registered keys is returned for
-// caller diagnostics.
+// keystore. It returns how many keys it registered.
 //
 // Validation steps (in order):
 //
@@ -578,11 +576,10 @@ func (r *Receiver) Suites() kms.SuitePolicy { return r.suites }
 //     under; the suite opens the ciphertext with that key.
 //     d. Plaintext registered via Registrar.RegisterSealing(KeyID).
 //
-// Keys registered before a later WrappedKey fails are NOT rolled back
-// (the keystore allows overwriting, so a partial registration is
-// benign — the source-side coordinator will re-issue or surface to
-// the operator). The handshake key is destroyed either way, so a
-// retry needs a new handshake.
+// Keys registered before a later WrappedKey fails stay registered: a
+// later token that carries the same key again is accepted (register). The
+// handshake key is destroyed either way, so a retry needs a new
+// handshake.
 //
 // A destination under custody (Config.Custody) takes a token of shares
 // instead, by the first four steps and then takeShares (custody.go); the
@@ -803,9 +800,9 @@ func (r *Receiver) remember(id ids.RequestID, decision ids.DecisionID, signer, a
 		seq:        r.seq,
 	}
 	// The key is erased when its life ends, whether anything comes for it
-	// or not (finding A8-10): a token taken on its way and the key left in
-	// memory would open the genome's key, and with no other handshake the
-	// purge at the next would not come.
+	// or not: a token taken on its way and the key left in memory would
+	// open the genome's key, and with no other handshake the purge at the
+	// next would not come.
 	time.AfterFunc(r.ttl, func() {
 		r.mu.Lock()
 		defer r.mu.Unlock()

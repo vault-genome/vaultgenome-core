@@ -15,13 +15,13 @@ import (
 
 // A standby that is the attacker's altogether — its sentinel's key and its
 // chip — goes on from another generation than the one its custodians
-// confirmed (ADR 0042, decision 11; question 21). Custodians one and three
-// release generation 1 and give the standby's sentinel their words; the
-// chain the attacker's sentinel seals names generation 0 as its parent,
-// with those words beside its shares. Each word names generation 1 as the
-// one restored, under its custodian's signature: a custodian that released
-// nothing does not follow that chain, and says why. As first built a word
-// named no restore, and the follower went by any words beside the shares.
+// confirmed (ADR 0042, decision 11). Custodians one and three release
+// generation 1 and give the standby's sentinel their words; the chain the
+// attacker's sentinel seals names generation 0 as its parent, with those
+// words beside its shares. Each word names generation 1 as the one
+// restored, under its custodian's signature: a custodian that released
+// nothing does not follow that chain, and says why. A follower that went
+// by any words beside the shares would follow it.
 func TestCustodians_AChainThatGoesOnFromAnotherGenerationThanTheWordsNameIsNotFollowed(t *testing.T) {
 	q := newQuorum(t, 1.5, -2)
 	side := newStandbySide(t)

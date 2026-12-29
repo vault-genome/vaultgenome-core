@@ -27,9 +27,8 @@ import (
 const CodeWorkerRejected = "worker_rejected_job"
 
 // CodeWorkerSignatureInvalid is emitted when the CandidateOutputFrame's
-// WorkerSignature fails verification, under the key's suite, via
-// WorkerKeyResolver. Category is Integrity; callers on cmd/sagvd wire
-// this into IncidentEvent emission.
+// WorkerSignature does not verify, under the key's suite, with the key
+// WorkerKeyResolver gives. Category is Integrity.
 const CodeWorkerSignatureInvalid = "worker_signature_invalid"
 
 // CodeManifestMismatch is emitted when the CandidateOutputFrame's
@@ -71,10 +70,10 @@ type SessionConfig struct {
 	// SystemClock.
 	Clock shared_time.Clock
 
-	// WorkerKeyResolver is consulted to verify the Ed25519 signature on
-	// every received CandidateOutputFrame. The KeyID used is the
-	// frame's WorkerSigningKeyID. Required — without it the server
-	// cannot prove non-repudiation on the worker emission.
+	// WorkerKeyResolver gives the key that the signature of every received
+	// CandidateOutputFrame is verified with, by the frame's
+	// WorkerSigningKeyID. Required: without it the worker's output is
+	// nobody's.
 	WorkerKeyResolver keys.Resolver
 
 	// WorkerKeyPurpose is the Purpose the resolver will be asked to
@@ -102,9 +101,9 @@ type SessionConfig struct {
 	OnIntegrityFailure func(err error)
 
 	// OnWorkerSignatureFailure fires when a CandidateOutputFrame's
-	// Ed25519 signature fails verification. The frame is passed so the
-	// caller can record it into an IncidentEvent; the error is already
-	// classified (CategoryIntegrity).
+	// signature does not verify. The frame is passed so that the caller
+	// can put it on record; the error is already classified
+	// (CategoryIntegrity).
 	OnWorkerSignatureFailure func(frame transport.CandidateOutputFrame, err error)
 
 	// OnSessionOpened fires after a successful handshake but before any
@@ -234,23 +233,25 @@ func Accept(cfg SessionConfig) (*Session, error) {
 	return s, nil
 }
 
-// State returns the underlying transport.SessionState. Callers treat
-// it as read-only; see transport.Conn.State for the contract.
+// State returns the underlying transport.SessionState. Callers MUST
+// treat it as read-only — mutating TxKey or RxKey at runtime breaks MAC
+// continuity and is a programmer error.
 func (s *Session) State() *transport.SessionState { return s.state }
 
 // VerifiedCandidate is a CandidateOutput together with the worker
 // signing key ID under which its CandidateOutputFrame signature was
 // verified. The key ID is authenticated, not merely reported: it is
-// returned only after the frame's Ed25519 signature has checked out
-// against the key the WorkerKeyResolver holds for that ID, so callers
-// may record it as the provenance of the result (job view, audit chain).
+// returned only after the frame's signature has checked out against the
+// key the WorkerKeyResolver holds for that ID, so callers may record it
+// as the provenance of the result (job view, audit chain).
 type VerifiedCandidate struct {
 	Output             returnpath.CandidateOutput
 	WorkerSigningKeyID ids.KeyID
 }
 
 // ServeOneJob runs ServeOneJobVerified and returns only the candidate
-// output, for callers that do not need the signing-key provenance.
+// output. It is for tests: sagvd records the key that signed the output
+// and calls ServeOneJobVerified.
 func (s *Session) ServeOneJob(ctx context.Context, req transport.JobRequest) (returnpath.CandidateOutput, error) {
 	v, err := s.ServeOneJobVerified(ctx, req)
 	return v.Output, err
@@ -351,7 +352,7 @@ func (s *Session) ServeOneJobVerified(ctx context.Context, req transport.JobRequ
 			"returnpath/server: CandidateOutputFrame.Bytes exceeds JobRequest.ExpectedOutputMaxBytes", nil)
 	}
 
-	// Step 6: Ed25519-verify the worker signature.
+	// Step 6: verify the worker's signature.
 	if err := s.verifyWorkerSignature(frame); err != nil {
 		if s.cfg.OnWorkerSignatureFailure != nil {
 			s.cfg.OnWorkerSignatureFailure(frame, err)

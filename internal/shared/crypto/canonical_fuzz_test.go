@@ -16,9 +16,8 @@ import (
 // same input parses and re-canonicalises to the exact same output, and
 // applying canonicalisation twice is a no-op (idempotence).
 //
-// This is the cover-bytes-stability contract every Signature field in
-// every canonical contract relies on. A regression here breaks signature
-// verification across the whole codebase.
+// Every Signature of every contract relies on it: without it no
+// signature verifies.
 //
 // The corpus seed is a spread of JSON shapes the contract family
 // actually encounters: primitive scalars, arrays of scalars, nested
@@ -108,10 +107,10 @@ func FuzzCanonicalJSON_Determinism(f *testing.F) {
 	})
 }
 
-// FuzzCanonicalJSON_ObjectKeyOrderInsensitive asserts the §JCS property
+// FuzzCanonicalJSON_ObjectKeyOrderInsensitive asserts the JCS property
 // that distinct object-key input orderings canonicalise to the same
-// output — the doctrinal invariant that makes byte-stable signatures
-// possible over Go map types (whose iteration order is randomised).
+// output, without which no signature could be made over Go map types
+// (whose iteration order is randomised).
 //
 // The fuzz driver splits the input into (key, value) pairs and builds
 // two maps: one in the input order, one reversed. Both MUST produce

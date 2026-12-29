@@ -43,11 +43,9 @@ func New(r *metrics.Registry) *Recorder {
 	}
 }
 
-// RecordCapability is called by the daemon at startup when probing
-// which TEE backends are available on this host. Surfaces the same
-// information operators see in startup logs — useful when an SRE asks
-// "did the SGX driver register correctly on that node?" without having
-// to grep journals.
+// RecordCapability counts the TEE family the daemon attests as, and whether
+// this host has it. sagvd calls it once at startup, so that a scrape says
+// which family its startup log names.
 func (r *Recorder) RecordCapability(provider string, available bool) {
 	val := "false"
 	if available {
@@ -100,9 +98,9 @@ func (p *instrumentedProducer) Measurement() tee.Measurement {
 // QuoteWithAux keeps the inner producer's auxblob (tee.AuxblobProducer —
 // on SEV-SNP the certificate table the host wrote, which a delegated
 // Verifier needs) beside the Evidence; a plain inner producer gives none.
-// Found on hardware, 16.10.2026: without it the wrapped sagvd producer
-// sent the report alone and Veraison said «evidence missing certificate
-// chain».
+// Without this method the wrapped producer would send the report alone,
+// and a delegated Verifier would find no certificate chain in the
+// evidence.
 func (p *instrumentedProducer) QuoteWithAux(nonce tee.Nonce) (tee.Evidence, []byte, error) {
 	start := p.rec.clock.Now()
 	ev, aux, err := tee.QuoteWithAux(p.inner, nonce)

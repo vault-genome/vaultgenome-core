@@ -68,8 +68,8 @@ const (
 // tdxQuote is a parsed TDX quote.
 type tdxQuote struct {
 	Raw []byte
-	// AuxBlob is what configfs-tsm showed beside the quote. tdx_guest
-	// shows none today, so it is nil; carried for the day it does.
+	// AuxBlob is what configfs-tsm showed beside the quote: nil, as
+	// tdx_guest shows nothing.
 	AuxBlob []byte
 
 	Version       uint16

@@ -3,19 +3,19 @@
 
 package tee
 
-// The Nitro enclave's sealer (ADR 0036, decision 4, part three). A Nitro
-// enclave has no key of its own to seal with; what it has is an
-// attestation document KMS will release a key to. So a secret is sealed
-// in an envelope: AES-256-GCM under a data key KMS generates and keeps
-// encrypted under a KMS key, and opened in the enclave by asking KMS to
-// decrypt that data key for a Recipient — the enclave's own document,
-// carrying a public key made for this one call — so the answer is CMS
-// only the enclave opens. KMS does that only when the key's policy admits
-// the document's measurements (kms:RecipientAttestation:ImageSha384 is
-// PCR0), and only under the encryption context the data key was made
-// with, which names the image the secret was sealed for and the secret
-// itself: a file sealed for one image does not open in another, nor as
-// another secret, whatever the policy admits.
+// The Nitro enclave's sealer (ADR 0036, decision 4). A Nitro enclave has no
+// key of its own to seal with; what it has is an attestation document KMS
+// will release a key to. So a secret is sealed in an envelope: AES-256-GCM
+// under a data key KMS generates and keeps encrypted under a KMS key, and
+// opened in the enclave by asking KMS to decrypt that data key for a
+// Recipient — the enclave's own document, carrying a public key made for this
+// one call — so the answer is CMS only the enclave opens. KMS does that only
+// when the key's policy admits the document's measurements
+// (kms:RecipientAttestation:ImageSha384 is PCR0), and only under the
+// encryption context the data key was made with, which names the image the
+// secret was sealed for and the secret itself: a file sealed for one image
+// does not open in another, nor as another secret, whatever the policy
+// admits.
 //
 // Sealing needs no enclave: the operator's credentials ask KMS for a data
 // key (kms:GenerateDataKey — a permission the operator's role has and the

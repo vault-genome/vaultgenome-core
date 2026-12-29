@@ -15,14 +15,14 @@ import (
 )
 
 // A newer policy serial retires the older ones, by whatever record on the
-// host's log shows it ran under one (finding A6-8): what it decided —
-// either decision —, a decision it closed, a share it held, a key it
-// destroyed, a fault it found, the chain it took for the one that goes
-// on, and its start under a policy. A host started again with an older
-// signed policy file is refused, by the record that shows the newer,
-// whether it is the one release authority or a custodian. The hearing's
-// records name no policy the host ran under — one can carry the serial of
-// an operator's list —, and a record of an older serial retires nothing.
+// host's log shows it ran under one: what it decided — either decision —,
+// a decision it closed, a share it held, a key it destroyed, a fault it
+// found, the chain it took for the one that goes on, and its start under
+// a policy. A host started again with an older signed policy file is
+// refused, by the record that shows the newer, whether it is the one
+// release authority or a custodian. The hearing's records name no policy
+// the host ran under — one can carry the serial of an operator's list —,
+// and a record of an older serial retires nothing.
 func TestAHostThatRanUnderANewerPolicyRefusesAnOlderOne(t *testing.T) {
 	_, op := operatorKey(t)
 	pPub, _ := operatorKey(t)
@@ -65,10 +65,10 @@ func TestAHostThatRanUnderANewerPolicyRefusesAnOlderOne(t *testing.T) {
 // A host started under a policy records that it was, the first time its
 // log names that policy so, and a start under an older one is refused by
 // that record from then on — even when the host did nothing else under
-// the newer one, as a quiet host does for weeks (finding A6-8). A start
-// under the same policy again records nothing more; one under another policy
-// of the same serial does, for the log has each by its digest. So for the one
-// release authority and for a custodian.
+// the newer one, as a quiet host does for weeks. A start under the same
+// policy again records nothing more; one under another policy of the same
+// serial does, for the log has each by its digest. So for the one release
+// authority and for a custodian.
 func TestAStartUnderAPolicyIsOnTheRecord(t *testing.T) {
 	_, op := operatorKey(t)
 	pPub, _ := operatorKey(t)

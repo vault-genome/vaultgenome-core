@@ -1135,13 +1135,13 @@ func (s *Sentinel) maybeReseal() {
 // the set a re-dealing left (inForceNow), or, under the operator's next
 // policy, a set whose machines are not, place by place, those the record
 // names (ADR 0042, decision 4) — and the state has not changed since: a
-// state that changed is sealed by maybeSeal, to the set in force.
-// The newest generation, dealt to the set before, may be held by fewer
-// machines of one sharing than the threshold now — one still being dealt
-// anew when a dealer of it was lost — and the state it holds would wait for
-// the next change to be dealt to the set in force (finding A3-4). Sealed
-// anew, it is held by that set, the machine that came in among them. Once
-// for a set: the generation it seals is dealt to the set in force.
+// state that changed is sealed by maybeSeal, to the set in force. The
+// newest generation, dealt to the set before, may be held by fewer machines
+// of one sharing than the threshold now — one still being dealt anew when a
+// dealer of it was lost — and the state it holds would wait for the next
+// change to be dealt to the set in force. Sealed anew, it is held by that
+// set, the machine that came in among them. Once for a set: the generation
+// it seals is dealt to the set in force.
 //
 // It waits until each machine that came into the set has been asked once
 // (unasked), answered or not, as a sentinel started again does before it

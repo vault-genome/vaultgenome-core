@@ -706,7 +706,7 @@ func (s *server) note(what func()) {
 	})
 }
 
-// RestoreCheck starts a restore check on the server.
+// restoreCheck starts a restore check on the server.
 func (s *server) restoreCheck(ctx context.Context, bundle string) (console.RestoreResponse, error) {
 	var out console.RestoreResponse
 	err := s.callJSON(ctx, http.MethodPost, "/v1/console/restore-check", console.RestoreRequest{Bundle: bundle}, &out)

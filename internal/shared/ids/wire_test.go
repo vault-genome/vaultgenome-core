@@ -10,7 +10,7 @@ import (
 
 // An ID off the wire is 1 to MaxWireLen bytes of UTF-8 text with no
 // control character: what the generators make and what an operator names
-// pass, and nothing else (finding A8-6).
+// pass, and nothing else.
 func TestCheckWire(t *testing.T) {
 	for _, ok := range []string{"xcc-req-0123456789abcdef0123456789abcdef", "dec-1", "custodian-2 signing", "ключ-1", strings.Repeat("a", MaxWireLen)} {
 		if err := CheckWire(ok); err != nil {

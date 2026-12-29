@@ -56,19 +56,12 @@ func TestDisclosureMessage_VerifySignature_TamperedSealedPayloadRejected(t *test
 	require.Equal(t, shared_errors.CategoryIntegrity, shared_errors.CategoryOf(err))
 }
 
-// TestDisclosureMessage_VerifySignature_FlippedSignatureRejected covers
-// the adversary vector where the envelope (cover-bytes) is UNTOUCHED but
-// the signature field itself has been tampered with: a single bit is
-// flipped. Ed25519 is deterministic and fully bound to the cover-bytes,
-// so any perturbation of the signature must be detected and classified
-// as Integrity. This is the complementary case to the tampered-ciphertext
-// test above; together they cover both sides of the authority contract.
-//
-// Also exercised: empty Signature and truncated Signature — both must
-// be rejected. A resolver that accepted either would defeat the whole
-// point of signing. The test is deliberately exhaustive because a
-// silent no-op here would convert the doctrine "no unsigned
-// disclosure leaves the vault" into an empty assertion.
+// TestDisclosureMessage_VerifySignature_FlippedSignatureRejected covers a
+// disclosure whose bytes are UNTOUCHED and whose signature is not the one
+// it was given: with one bit flipped, empty, and cut short. Each is
+// refused, and a changed one as an Integrity failure: no disclosure
+// leaves the vault unsigned. The test above changes the ciphertext and
+// keeps the signature.
 func TestDisclosureMessage_VerifySignature_FlippedSignatureRejected(t *testing.T) {
 	t.Parallel()
 	kid := ids.KeyID("vault-key-1")
@@ -82,9 +75,8 @@ func TestDisclosureMessage_VerifySignature_FlippedSignatureRejected(t *testing.T
 	require.NotEmpty(t, d.Signature)
 
 	// Preserve the original and flip exactly one bit of the first byte.
-	// Ed25519 signatures are 64 bytes; a single-bit flip is guaranteed
-	// to invalidate the signature under the same public key and
-	// cover-bytes.
+	// One flipped bit invalidates the signature under the same public key
+	// and cover-bytes.
 	d.Signature[0] ^= 0x01
 	err := d.VerifySignature(store)
 	require.Error(t, err,

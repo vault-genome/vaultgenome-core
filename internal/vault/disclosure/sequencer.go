@@ -18,7 +18,8 @@ import (
 
 // DefaultSequencerAuditIDPrefix is prepended to a monotonic counter when
 // a StagedSequencer generates AuditEventIDs for DISCLOSURE_AUTHORIZED
-// events. Production deployments may override to embed a deployment tag.
+// events. A caller may give another prefix, to tell its events from
+// those of another process.
 const DefaultSequencerAuditIDPrefix = "audit-disclosure-"
 
 // AuditSink is the narrow capability the sequencer needs to append
@@ -53,19 +54,19 @@ type Component struct {
 	// on every refusal path (inherited from StagedIssuer.Emit).
 	Plaintext []byte
 
-	// RecipientKeyID identifies the external-compute binding key
-	// for this specific component. REQUIRED non-zero. Different
-	// components in the same run MAY bind to different recipients.
+	// RecipientKeyID names the recipient's key in the message and in the
+	// seal's associated data. REQUIRED non-zero. The seal itself is made
+	// under the issuer's one sealing key.
 	RecipientKeyID ids.KeyID
 }
 
 // SequencerOptions configures a StagedSequencer. Zero values fall back
 // to package defaults.
 type SequencerOptions struct {
-	// AuditSink, if non-nil, receives one appended event per
-	// successful emission (Kind = DISCLOSURE_AUTHORIZED). Nil means
-	// the sequencer runs without audit side effects — a useful mode
-	// for dry-runs and unit tests, NOT for production.
+	// AuditSink, if non-nil, receives one appended event per successful
+	// emission (Kind = DISCLOSURE_AUTHORIZED). Nil means that nothing is
+	// recorded, which is for tests: internal/vault/orchestration always
+	// gives its log.
 	AuditSink AuditSink
 
 	// AuditSigner is the keys.Signer the sink uses to seal each
@@ -82,19 +83,16 @@ type SequencerOptions struct {
 
 	// FinalizeOnError, when true, calls StagedIssuer.Finalize()
 	// after a refused emission before returning. Default false:
-	// the caller may want to inspect issuer state (SequenceIndex,
-	// IsFinalized) for diagnostics, and can call Finalize()
-	// themselves if desired. Setting true is appropriate when the
-	// sequencer is embedded in an orchestrator that treats any
-	// refusal as flow-terminal.
+	// the caller may want to inspect issuer state (SequenceIndex)
+	// for diagnostics, and can call Finalize() themselves if
+	// desired. Setting true is appropriate when the sequencer is
+	// embedded in an orchestrator that treats any refusal as
+	// flow-terminal.
 	//
-	// NOTE: stop-on-error is ALWAYS the refusal behavior in MVP —
-	// a refused emission halts the sequence, full stop. There is
-	// no opt-out. The doctrine is that a refused emission is a
-	// signal to stop and investigate, not a signal to skip and
-	// continue. FinalizeOnError only controls whether the issuer
-	// is cooperatively closed on the way out; it does not change
-	// the halt behavior itself.
+	// A refused emission always halts the sequence: it is a signal to stop
+	// and investigate, and nothing skips the component and goes on.
+	// FinalizeOnError only says whether the issuer is closed on the way
+	// out.
 	FinalizeOnError bool
 }
 
@@ -102,26 +100,19 @@ type SequencerOptions struct {
 // list of Components, emitting one DisclosureMessage per Component
 // and (optionally) one DISCLOSURE_AUTHORIZED audit event per emission.
 //
-// # Doctrinal role
+// # What it does
 //
-// The sequencer is the release-side orchestration driver that closes
-// the loop between session admission and component emission. Its
-// responsibilities:
-//
-//   - Drive the StagedIssuer through a run, respecting monotonicity.
-//   - Couple each successful emission to one DISCLOSURE_AUTHORIZED
+//   - It drives the StagedIssuer through a run, component by component,
+//     in order.
+//   - It couples each successful emission to one DISCLOSURE_AUTHORIZED
 //     audit event, appended BEFORE the message is surfaced to the
-//     caller. This upholds the "audit is first-class" invariant
-//     (docs/internal/stage-a-summary.md §2, invariant #8): no authority
-//     decision is visible to its caller before the audit record
-//     for that decision exists.
-//   - Finalize the issuer on success (cooperative close).
+//     caller: no decision is visible to its caller before its record
+//     exists (invariant #8).
+//   - It finalizes the issuer on success (cooperative close).
 //
-// The sequencer does NOT perform trust attestation, session issuance,
-// policy-drift detection, validation, or release decision construction.
-// Those are upstream/downstream stages in the nine-stage orchestrated
-// reconstruction flow (internal/vault/orchestration). The sequencer
-// occupies exactly Stage 4: DISCLOSURE.
+// It is stage 4 of the nine-stage flow and nothing else: trust, the
+// session, validation and the release decision are other stages
+// (internal/vault/orchestration).
 //
 // # Concurrency
 //
@@ -219,10 +210,9 @@ func NewStagedSequencer(
 // before abort.
 type SequenceResult struct {
 	// Messages is the ordered list of successfully emitted
-	// DisclosureMessages. Under stop-on-error semantics (the only
-	// behavior offered in MVP), Messages is a strict prefix of the
-	// Components slice supplied to Run. Zero-length if the first
-	// emission failed.
+	// DisclosureMessages. A refused emission ends the run, so Messages is
+	// a prefix of the Components slice supplied to Run. Zero-length if the
+	// first emission failed.
 	Messages []disclosure_message.DisclosureMessage
 
 	// AuditEventIDs lists the AuditEventIDs appended for the
@@ -325,9 +315,7 @@ func (s *StagedSequencer) Run(components []Component) (*SequenceResult, error) {
 			result.FailedComponentID = c.ID
 			result.FinalSequenceIndex = s.issuer.SequenceIndex()
 			if s.finalizeOnError {
-				// Best-effort finalize; the Finalize call itself is
-				// a no-op returning nil in the current implementation,
-				// but we keep the call pattern symmetric.
+				// Finalize closes the issuer; it always returns nil.
 				_ = s.issuer.Finalize()
 				result.Finalized = true
 			}
@@ -359,12 +347,9 @@ func (s *StagedSequencer) Run(components []Component) (*SequenceResult, error) {
 		}
 
 		result.Messages = append(result.Messages, *msg)
-		// Only record the AuditEventID when an audit sink was wired —
-		// otherwise we'd be returning a slice of empty strings to the
-		// caller, which silently breaks every downstream invariant
-		// (length-equality between Messages and AuditEventIDs, the
-		// "every emission has a corresponding audit anchor" check in
-		// the receive-side mirror, etc.). The dry-run / no-audit
+		// Only record the AuditEventID when an audit sink was wired:
+		// without one there is no event, and an empty string in the
+		// list would pass for the id of one. The dry-run / no-audit
 		// path is opt-in and explicitly leaves AuditEventIDs empty.
 		if s.auditSink != nil {
 			result.AuditEventIDs = append(result.AuditEventIDs, eventID)
@@ -373,8 +358,7 @@ func (s *StagedSequencer) Run(components []Component) (*SequenceResult, error) {
 
 	// Happy-path cooperative close.
 	if err := s.issuer.Finalize(); err != nil {
-		// Finalize is currently infallible, but we propagate any
-		// future error without losing result context.
+		// An error of Finalize is returned with the result as it stands.
 		result.FinalSequenceIndex = s.issuer.SequenceIndex()
 		return result, err
 	}

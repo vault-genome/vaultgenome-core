@@ -90,8 +90,8 @@ func (f *forgetsAtItsCount) FetchAssembling(ctx context.Context, endpoint string
 // and the decision's close names what it did. Here the standby's answer to
 // each handshake reaches the custodian 300 ms after the standby gave it, so
 // that its count ends that much before the custodian's two-second decision
-// does, with the custodian's looks every 20 ms in between; in the live
-// suite the gap was a few milliseconds, and a look fell into it.
+// does, with the custodian's looks every 20 ms in between; between two
+// hosts the gap is a few milliseconds, and a look can fall into it.
 func TestCustodians_WhatTheStandbyLetsGoAtTheEndOfItsCountIsNotGivenAgain(t *testing.T) {
 	const late = 300 * time.Millisecond
 	twoSeconds := func(p *Policy) { p.Custody.DecisionSeconds = 2 }

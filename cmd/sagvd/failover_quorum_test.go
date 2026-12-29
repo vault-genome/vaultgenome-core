@@ -193,19 +193,16 @@ func (s *statusOf) WriteHeader(status int) {
 
 func (s *statusOf) Unwrap() http.ResponseWriter { return s.ResponseWriter }
 
-// replacementLostSeconds is how long a custodian goes unanswered before
-// the others hold it lost, in the tests of a replacement. The protocol
-// takes it to be much longer than a replacement takes to stand for every
-// member of the new set (ADR 0042, "What a silence is"): while it stands
-// for some and not yet for others, those still behind refuse the machine
-// that came in, and it counts that as their silence — and these tests hold
-// that nobody is held lost but the machine that is. Under the race
-// detector a replacement stands slower: on GitHub's runner the second
-// replacement of TestFailoverCmd_TheHostsReplaceASecondLostCustodian
-// stood for its three members 36.2 s apart (run 46267906806,
-// 2026-11-29), past the 20 s these tests gave it, and the machine that came
-// in held the last of them lost until the replacement stood for it too.
-// Under the race detector it is 90 s, two and a half times that.
+// replacementLostSeconds is how long a custodian goes unanswered before the
+// others hold it lost, in the tests of a replacement. The protocol takes it
+// to be much longer than a replacement takes to stand for every member of
+// the new set (ADR 0042, "What a silence is"). While it stands for some and
+// not for others, those still behind refuse the machine that came in, and
+// it counts that as their silence; these tests hold that nobody is held
+// lost but the machine that is. Under the race detector a replacement
+// stands slower: on GitHub's runner a second replacement stood for its
+// three members 36.2 s apart. So it is 90 s there, two and a half times
+// that.
 func replacementLostSeconds() int64 {
 	if raceDetector {
 		return 90
@@ -484,21 +481,21 @@ func holds(w sentinel.Word, generation uint64) string {
 	return w.Held[i].Sharing
 }
 
-// The plan's step 11, by the programs themselves: four `sagvd failover`
-// hosts — three custodians and a machine of the reserve — and the
-// primary's sentinel, over HTTP at the endpoints the policy gives (three
-// of them relays that keep what each is asked), one operator's policy and
-// stop list trusted by each. The sentinel deals generation 0 to the three
-// custodians. Custodian 3 is lost: custodians 1 and 2 each hold it lost,
-// decide with the other that it is — each only until it has opened its
-// replacement —, and open its replacement by the machine of the reserve;
-// that machine, asked in, takes the place the replacement gives it, and
-// the three carry it out by their rounds: the replacement stands, and
-// generation 0 is held by all three in the sharing it made. The sentinel,
-// told of it by a custodian's word, takes the lineage and comes to deal to
-// the set the replacement left: generation 1 goes to that set, the machine
-// that came in holds it too, and all three hold it by the sentinel's
-// sharing still while the rounds go on.
+// A lost custodian is replaced by the programs themselves: four `sagvd
+// failover` hosts — three custodians and a machine of the reserve — and
+// the primary's sentinel, over HTTP at the endpoints the policy gives
+// (three of them relays that keep what each is asked), one operator's
+// policy and stop list trusted by each. The sentinel deals generation 0 to
+// the three custodians. Custodian 3 is lost: custodians 1 and 2 each hold
+// it lost, decide with the other that it is — each only until it has
+// opened its replacement —, and open its replacement by the machine of the
+// reserve; that machine, asked in, takes the place the replacement gives
+// it, and the three carry it out by their rounds: the replacement stands,
+// and generation 0 is held by all three in the sharing it made. The
+// sentinel, told of it by a custodian's word, takes the lineage and comes
+// to deal to the set the replacement left: generation 1 goes to that set,
+// the machine that came in holds it too, and all three hold it by the
+// sentinel's sharing still while the rounds go on.
 func TestFailoverCmd_TheHostsReplaceALostCustodianByThemselves(t *testing.T) {
 	fs, addrs := hostsOf(t, 4)
 	mine := []func(c *failover.Custody){fs[0].mine(t, 1), fs[1].mine(t, 2), fs[2].mine(t, 3)}
@@ -840,14 +837,14 @@ func TestFailoverCmd_AMachineOfTheReserveBeforeItComesIn(t *testing.T) {
 	require.Equal(t, next.Serial, out.PolicySerial)
 }
 
-// The plan's step 11, a second loss after the first, by the programs: five
-// `sagvd failover` hosts — three custodians and two machines of the
-// reserve — and the primary's sentinel. Custodian 3 is lost and replaced by
-// the first machine of the reserve; the sentinel comes to deal to that set,
-// seals the state anew for it as generation 1, and deals it generation 2.
-// Then custodian 1 is lost: custodian 2 and the machine that came in — the
-// two of the set in force that remain — hold it lost, decide with each
-// other that it is, and open its replacement by the second machine of the
+// A second loss after the first, by the programs themselves: five `sagvd
+// failover` hosts — three custodians and two machines of the reserve — and
+// the primary's sentinel. Custodian 3 is lost and replaced by the first
+// machine of the reserve; the sentinel comes to deal to that set, seals the
+// state anew for it as generation 1, and deals it generation 2. Then
+// custodian 1 is lost: custodian 2 and the machine that came in — the two
+// of the set in force that remain — hold it lost, decide with each other
+// that it is, and open its replacement by the second machine of the
 // reserve, to place 1. That machine is asked for a key before it was shown
 // how its set came to be: it asks the custodian whose question it was for
 // the lineage, holds it to the policy, and comes in. The replacement
@@ -855,14 +852,14 @@ func TestFailoverCmd_AMachineOfTheReserveBeforeItComesIn(t *testing.T) {
 // the sharings it made; each gives the lineage of the two replacements;
 // the sentinel comes to deal to the set the second left, seals the state
 // anew for it as generation 3, and generation 4 goes there; each stays by
-// the sentinel's sharing. Then the primary is lost
-// to an intruder: the three of the set in force each decide by themselves
-// and come to the standby — the machines that came in as custodians in the
-// places they took — and each carries in its handshake, under its own key,
-// the lineage of the two replacements (ADR 0042, decision 9), which holds
-// to the policy and ends in that set. On the logs, custodian 2 held 3 lost
-// and then 1, and ended each as replaced; the first machine of the reserve
-// held 1 lost and ended that as replaced; the second held nobody lost.
+// the sentinel's sharing. Then the primary is lost to an intruder: the
+// three of the set in force each decide by themselves and come to the
+// standby — the machines that came in as custodians in the places they took
+// — and each carries in its handshake, under its own key, the lineage of
+// the two replacements (ADR 0042, decision 9), which holds to the policy
+// and ends in that set. On the logs, custodian 2 held 3 lost and then 1,
+// and ended each as replaced; the first machine of the reserve held 1 lost
+// and ended that as replaced; the second held nobody lost.
 func TestFailoverCmd_TheHostsReplaceASecondLostCustodian(t *testing.T) {
 	fs, addrs := hostsOf(t, 5)
 	standby := &handshakesAt{}

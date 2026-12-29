@@ -18,8 +18,8 @@ import (
 	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
-// Until 2026-12-26 nothing bounded how many jobs waited: whoever could
-// submit could fill the authority's memory and its disk.
+// The number of jobs that wait is bounded: whoever may submit cannot fill
+// the authority's memory or its disk.
 
 // refusedAsFull holds that a submission was answered 429 with the bound's
 // own code.

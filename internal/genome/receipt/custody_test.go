@@ -296,11 +296,11 @@ func TestRecorded_ReceiptsReadAndWriteToTheByte(t *testing.T) {
 }
 
 // A receipt names the releases that came late, under the destination's
-// signature with the rest (finding A6-9): each of a custodian whose share
-// did not give the key, under a token of its own, in the order of their
-// indices. One of a custodian whose share gave the key is not late; nor
-// one under another release's token; nor one out of order, or with a part
-// of its name missing.
+// signature with the rest: each of a custodian whose share did not give
+// the key, under a token of its own, in the order of their indices. One
+// of a custodian whose share gave the key is not late; nor one under
+// another release's token; nor one out of order, or with a part of its
+// name missing.
 func TestCustody_TheReleasesThatCameLate(t *testing.T) {
 	dest := simulated(t, 1)
 	want := fromShares(dest.Measurement())

@@ -39,8 +39,8 @@ import (
 // TRUST_EVALUATED denials with no request behind them.
 //
 // A log that cannot be written stops the decision: a job is not queued,
-// a candidate is not judged, a verdict is not surfaced (audit first-class,
-// doctrine invariant #08).
+// a candidate is not judged, a verdict is not surfaced (invariant 8,
+// ADR 0004).
 
 // AuditConfig is where the daemon keeps its Return Path log, and when
 // it closes a segment of it (ADR 0027).

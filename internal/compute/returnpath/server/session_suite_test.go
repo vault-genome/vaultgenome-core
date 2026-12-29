@@ -22,8 +22,7 @@ import (
 // (worker_signature_alg, absent for ed25519) under the signature, the
 // server checks it against the key it resolves, and a frame whose suite
 // does not match the key — or whose alg was swapped — is refused as a
-// worker signature failure. On 2026-10-22 reference design 01 under
-// cnsa failed exactly here, the server verifying every frame as Ed25519.
+// worker signature failure.
 func TestVerifyWorkerSignature_UnderEverySuite(t *testing.T) {
 	t.Parallel()
 	for _, suite := range crypto.Suites() {

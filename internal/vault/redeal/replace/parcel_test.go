@@ -361,9 +361,9 @@ func TestTurn_ACustodianIsLostAsSoonAsEveryMemberHoldsItsShare(t *testing.T) {
 	// Ten replacements. Under the race detector, which finds nothing in one
 	// goroutine, as few as show the case the rule is there for — a
 	// custodian lost with a sharing in force for some and not for all —,
-	// and three at the least: with a key for each envelope (finding A1-5)
-	// generations come in force sooner after they are held, and the case
-	// comes later in the run than the third.
+	// and three at the least: with a key for each envelope generations come
+	// in force sooner after they are held, and the case comes later in the
+	// run than the third.
 	steps := 10
 	x := newRig(t)
 	p := x.parties()
@@ -456,8 +456,8 @@ func inOrder(keyIDs []string) []string {
 // dealtOnce holds what the machine's log says it dealt: it opened the
 // re-dealing once, and dealt each generation named once — in as many
 // dealings as the offers of the generations' keys came in, for each
-// generation waits for the offers of its own key (finding A1-5). It
-// returns how many dealings it made, its opening among them.
+// generation waits for the offers of its own key. It returns how many
+// dealings it made, its opening among them.
 func (p *party) dealtOnce(keyIDs []string) int {
 	t := p.x.t
 	t.Helper()
@@ -487,10 +487,10 @@ func (p *party) dealtOnce(keyIDs []string) int {
 // signed; and on the machine's own log what it dealt, what it accepted and
 // what it put in force, each once, and nothing else. How many dealings and
 // acceptances that is, is the wire's doing: a dealer's generations come in
-// as many dealings as the offers of their keys came in (finding A1-5), and
-// a member accepts each set of dealings that deal a generation (join.go).
-// It returns how many dealings the machine made and how many acceptances
-// it signed.
+// as many dealings as the offers of their keys came in, and a member
+// accepts each set of dealings that deal a generation (join.go). It
+// returns how many dealings the machine made and how many acceptances it
+// signed.
 func (p *party) once(dealers []uint32, keyIDs []string) (dealt, signed int) {
 	t := p.x.t
 	t.Helper()
@@ -579,7 +579,7 @@ func TestTurn_TheMachinesGiveEachOtherParcelsUntilTheReDealingStands(t *testing.
 	}
 	// How many custodians, over the seeds, dealt their generations in more
 	// dealings than one: some must, for each generation waits for the offers
-	// of its own key (finding A1-5).
+	// of its own key.
 	split := 0
 	for seed := int64(1); seed <= seeds; seed++ {
 		t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {

@@ -369,14 +369,13 @@ func TestContents_WhatIsNotRead(t *testing.T) {
 // what is left comes at a later fetch. Statements of the other kinds are
 // not counted against it; everything a fetch brings is counted against
 // MaxFetchBytes, and an acceptance one dealing's worth long comes after
-// the dealings that came first (finding A4-10).
-// Of all a parcel's contents name that a machine does not keep, of every
-// kind, a fetch brings the first, and no more than MaxFetchBytes in all, in
-// the order named: a round holds what it fetches of every member until all
-// have answered, and checks no signature before, so whoever answers for a
-// parcel costs it no more than one item's worth (finding A4-10). The
-// fetches after bring the rest; each brings at least the first, the
-// largest item among them.
+// the dealings that came first. Of all a parcel's contents name that a
+// machine does not keep, of every kind, a fetch brings the first, and no
+// more than MaxFetchBytes in all, in the order named: a round holds what it
+// fetches of every member until all have answered, and checks no signature
+// before, so whoever answers for a parcel costs it no more than one item's
+// worth. The fetches after bring the rest; each brings at least the first,
+// the largest item among them.
 func TestContents_AFetchBringsNoMoreThanOneItemsWorth(t *testing.T) {
 	x := newRig(t)
 	p := x.parties()

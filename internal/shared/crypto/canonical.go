@@ -17,17 +17,14 @@ import (
 // CanonicalJSON returns a deterministic byte-form of v suitable as the
 // cover-bytes of a signature or the pre-image of a hash.
 //
-// # Doctrinal role
+// The Signature of every contract covers the CanonicalJSON of the contract
+// with its Signature left out. The Hash of an AuditEvent is the SHA-256 of
+// the CanonicalJSON of the event with Hash and Signature left out. The
+// CanonicalBytes() methods of the contracts call it.
 //
-// Every Signature field in every contract covers the output of CanonicalJSON
-// applied to the contract value with its Signature field zeroed out. Every
-// AuditEvent.Hash is the SHA-256 of CanonicalJSON applied to the event with
-// Hash and Signature zeroed out. The contract-layer CanonicalBytes() methods
-// delegate here.
+// # Profile
 //
-// # MVP profile
-//
-// This implementation is a pragmatic subset of RFC 8785 (JCS):
+// The form is a subset of RFC 8785 (JCS):
 //
 //   - Object keys are sorted by UTF-8 code-point (Go sort.Strings behavior,
 //     which is byte-lex over well-formed UTF-8).
@@ -39,10 +36,8 @@ import (
 //     MUST NOT be NaN or +/-Inf — those inputs are rejected.
 //   - Booleans and null are verbatim.
 //
-// This is NOT full RFC 8785 (which has specific float-shortest-round-trip
-// rules). It is deterministic for every contract value used in this
-// project. Stage D can replace the implementation with a full JCS library
-// without changing the public signature of this function.
+// This is NOT full RFC 8785, which writes a float by the rules of
+// ECMAScript. It is deterministic for every value of the contracts.
 func CanonicalJSON(v any) ([]byte, error) {
 	// Round-trip through encoding/json to normalize the value shape.
 	// After this step we have a tree of (map[string]any | []any | string |
@@ -100,10 +95,10 @@ func canonicalEncode(buf *bytes.Buffer, v any) error {
 		// the UseNumber decoder. An integer is kept verbatim, of any size:
 		// encoding/json writes every Go integer, a uint64 at or past 2^63
 		// too, as its exact decimal digits. Through float64 such an integer
-		// lost its low bits, and two values that differed in them — an AMD
-		// TCB's boot loader and TEE versions — were signed alike (finding
-		// N3). A number with a fraction or an exponent is a float, and is
-		// normalized to guarantee cross-run stability.
+		// would lose its low bits, and two values that differ in them (an AMD
+		// TCB's boot loader and TEE versions) would be signed alike. A number
+		// with a fraction or an exponent is a float, and is normalized to
+		// guarantee cross-run stability.
 		if isInteger(x.String()) {
 			buf.WriteString(x.String())
 			return nil

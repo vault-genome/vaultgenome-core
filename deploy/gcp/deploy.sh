@@ -37,7 +37,7 @@
 # is tagged as, or the latest release when it is not at a tag; sev-snp;
 # tee.sealer auto — on SEV-SNP the chip's own key (the key files open on
 # this chip only), on TDX the guest's vTPM under this boot's PCRs (ADR
-# 0023, 0025 step 1b).
+# 0023, ADR 0025).
 # Needs gcloud (signed in), curl, git, python3; cosign and slsa-verifier
 # on PATH, or on Linux x86-64 they are fetched at pinned hashes.
 set -euo pipefail
@@ -67,7 +67,7 @@ while [ $# -gt 0 ]; do
 done
 case "$SEALER" in auto|tee|tpm2) ;; *) echo "--sealer must be auto, tee or tpm2" >&2; exit 2;; esac
 # The machine and its TEE, by platform (the kits' shapes: gcp-sev-snp and
-# gcp-tdx); the vTPM is on for both, the boot-chain family's later use.
+# gcp-tdx). The vTPM is on for both: tee.sealer tpm2 seals to it.
 case "$PLATFORM" in
   sev-snp) MACHINE="n2d-standard-4"; HW="AMD Milan, SEV-SNP"; TEE_FLAGS=(--min-cpu-platform "AMD Milan" --confidential-compute-type SEV_SNP); PRICE="about USD 0.20 an hour (Google's N2D price plus its SEV-SNP premium)";;
   tdx)     MACHINE="c3-standard-4"; HW="Intel TDX"; TEE_FLAGS=(--confidential-compute-type TDX); PRICE="about USD 0.25 an hour (Google's C3 price plus its TDX premium)";;

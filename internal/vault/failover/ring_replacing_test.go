@@ -127,13 +127,12 @@ func (rr *ringReplacing) machineOf(c *custodian, was ...*replacer) *replacer {
 // ring, on the fleet server that is the primary in it — closed, for a turn
 // whose move is done —, as its host wires it under a policy that names a
 // reserve: the keeper of every turn alike, a closed one too, for each reads
-// the one log with the re-dealings on it (DESIGN-11a, 69). It verifies the
-// TEEs of the machines a lineage names, tends the shares of its
-// re-dealings and the lineage it was shown, says in its words the set it
-// can show, and, for a machine of the reserve, holds the place a re-dealing
-// gave it. It asks what the policy inherits of the re-dealings of the policies
-// before (Inherits), and keeps its chain in the machine's own copy, where it
-// has one.
+// the one log with the re-dealings on it. It verifies the TEEs of the machines
+// a lineage names, tends the shares of its re-dealings and the lineage it was
+// shown, says in its words the set it can show, and, for a machine of the
+// reserve, holds the place a re-dealing gave it. It asks what the policy
+// inherits of the re-dealings of the policies before (Inherits), and keeps its
+// chain in the machine's own copy, where it has one.
 func (rr *ringReplacing) turnKeeperConfigFor(m *replacer, turn uint64, server uint32, closed bool, place uint32) KeeperConfig {
 	rr.t.Helper()
 	cfg := rr.turnKeeperConfigOf(m.c, holderOf(m), turn, server)

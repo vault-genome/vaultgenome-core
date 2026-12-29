@@ -19,8 +19,7 @@ import (
 )
 
 // The operator's next policy signed right after a replacement, on the
-// release binaries (stage 1, step 12; ADR 0042, decision 8, under the
-// operator's next policy).
+// release binaries (ADR 0042, decision 8).
 
 // What a replacement had not finished when the operator signed the next
 // policy is finished under it. The primary A and custodian 1 are lost at

@@ -497,7 +497,7 @@ func newQuorumOf(t *testing.T, threshold int, gateVals ...float32) *quorum {
 		},
 		RefusedShares: func(kid ids.KeyID) []receipt.RefusedShare { return q.taking.Load().Refused(kid) },
 		// The releases that came after the key was assembled, named in the
-		// receipt as acp-bootstrap wires the standby (finding A6-9).
+		// receipt as acp-bootstrap wires the standby.
 		LateReleases: func(kid ids.KeyID) []receipt.Release { return q.taking.Load().Late(kid) }})
 	must(t, err)
 	q.rest, q.holder, q.keystore = rest, &holder{q: q}, keystore
@@ -862,7 +862,7 @@ func (q *quorum) restored(kid string) string {
 	return string(b)
 }
 
-// The plan's acceptance, in one process: the primary is lost and a
+// A failover under custodians, in one process: the primary is lost and a
 // custodian with it; the two custodians that remain each decide by
 // themselves and each release their own share; the standby assembles the
 // key from the two, restores the last generation sealed before the
@@ -1262,9 +1262,9 @@ func TestCustodians_TheOperatorsStopAtTwoOfThreeStopsTheRelease(t *testing.T) {
 // decision's end — its count of what it was given has ended — and does not
 // come again: its decision closes on its refusal, and nothing more is on
 // its record. The standby holds the custodian's look until the drill has
-// passed the decision's life, so that the end falls there every time; on
-// GitHub's runner it fell there by itself, and in the live suite between
-// the end of the standby's count and the end of the custodian's decision
+// passed the decision's life, so that the end falls there every time. It
+// may also fall between the end of the standby's count and the end of the
+// custodian's decision
 // (TestCustodians_WhatTheStandbyLetsGoAtTheEndOfItsCountIsNotGivenAgain).
 func TestCustodians_AStandbyThatForgetsAtTheDecisionsEndIsNotComeToAgain(t *testing.T) {
 	q := newQuorum(t, 1.5, -2)
@@ -1437,7 +1437,7 @@ func TestCustodians_WhoMayCarryOutACustodyPolicy(t *testing.T) {
 
 	// A policy that names the standby's own sentinel beside the custodians
 	// is a custodian's to carry out as well: after the failover it records
-	// the chain the standby continues (step 9a, custodian_continue_test.go).
+	// the chain the standby continues (custodian_continue_test.go).
 	p := q.pol
 	p.Schema, p.Signature = "", nil
 	standbySentinel, _ := operatorKey(t)

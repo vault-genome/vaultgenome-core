@@ -71,8 +71,8 @@ type GenomeConfig struct {
 	Timeout time.Duration
 }
 
-// GenomeReconstructor is the R-11 backend: it brings a sealed genome's
-// model back and recomputes the genome's reference fixtures.
+// GenomeReconstructor is the worker's backend: it brings a sealed
+// genome's model back and recomputes the genome's reference fixtures.
 //
 // A gate job's components are a descriptor (gatejob.Descriptor) and the
 // files it names — the genome's description, its adapter, the fixtures'
@@ -126,7 +126,7 @@ func NewGenomeReconstructor(cfg GenomeConfig, clock shared_time.Clock) (*GenomeR
 	}, nil
 }
 
-// Reconstruct implements the R-11 contract.
+// Reconstruct implements Reconstructor.
 //
 // Error behaviour
 //
@@ -356,6 +356,6 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 	return b.buf.Write(p)
 }
 
-// Compile-time assertion: the production backend satisfies the frozen
-// Reconstructor interface (frozen_test.go pins the interface's shape).
+// GenomeReconstructor satisfies the Reconstructor interface, whose shape
+// frozen_test.go holds.
 var _ Reconstructor = (*GenomeReconstructor)(nil)

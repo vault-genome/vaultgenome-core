@@ -25,11 +25,11 @@ func (noMaker) Verify(tee.Evidence, tee.Nonce) (tee.Measurement, error) {
 // A sentinel that is started again deals to the keys of the words it took
 // before, whether or not a chip's maker answers at that moment: the words
 // are in its outbox, and its own last heartbeat, under its own signature,
-// names each of them. Before this was built it held every word of the
-// outbox to its chip again when it started, dropped the ones whose maker
-// did not answer just then, and dealt the next generation to the escrow
-// keys of the policy — which the custodians have destroyed by then: a
-// generation nobody could open.
+// names each of them. A sentinel that held every word of the outbox to
+// its chip again at the start, and dropped the ones whose maker does not
+// answer just then, would deal the next generation to the escrow keys of
+// the policy. The custodians have destroyed those by then, and nobody
+// could open the generation.
 func TestStartedAgainTheSentinelDealsToTheKeysOfTheWordsItTook(t *testing.T) {
 	r := newRig(t)
 	_, pubs := custodianKeys(t, 3)
@@ -125,9 +125,8 @@ func TestStartedAgainTheSentinelDealsToTheKeysOfTheWordsItTook(t *testing.T) {
 // A sentinel that continues a chain seals nothing until its first asking
 // of the custodians has ended: a word a custodian said while the sentinel
 // was down, or one whose file is gone from the outbox, is taken before a
-// share is dealt. Before this was built the first seal after a start could
-// come before the first answer, and went by what the outbox happened to
-// hold.
+// share is dealt. A first seal before the first answer would go by what
+// the outbox happens to hold.
 func TestStartedAgainTheSentinelAsksBeforeItSeals(t *testing.T) {
 	r := newRig(t)
 	_, pubs := custodianKeys(t, 3)

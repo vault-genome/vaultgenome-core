@@ -433,8 +433,8 @@ func (s *Store) Make(suite kms.Suite) (Key, error) {
 	if errors.As(err, new(unsynced)) {
 		// The key's file is in its place, and may not outlive a crash: the
 		// key is given to nobody, and the next is numbered after it — not
-		// refused for a file that is there (finding A1-6). A restart finds
-		// it among the keys.
+		// refused for a file that is there. A restart finds it among the
+		// keys.
 		s.unsynced = k.Seq
 	}
 	if err != nil {
@@ -537,7 +537,7 @@ func (s *Store) Destroy(tag string, at time.Time) error {
 	}
 	// The record is written: the key is destroyed from here on, and gives
 	// nothing, whatever becomes of its file — as a restart finds it, and as
-	// the custodian's log has it (finding A1-4).
+	// the custodian's log has it.
 	s.keys[i].DestroyedAt = at.UTC()
 	if err := finish(); err != nil {
 		return fmt.Errorf("sharekeys: destroy key %d: its record is written and the key gives nothing; the wipe of its file did not finish, and the next start finishes it: %w", k.Seq, err)
@@ -676,7 +676,7 @@ func writeFile(dir, name string, data []byte, exclusive bool) error {
 // unsynced says that a file is in its place and its directory could not be
 // synced after it: the file is there for this process, and a crash may
 // lose it. What the file is — a key made, a destruction recorded — is so
-// from then on (finding A1-6).
+// from then on.
 type unsynced struct{ err error }
 
 func (u unsynced) Error() string {

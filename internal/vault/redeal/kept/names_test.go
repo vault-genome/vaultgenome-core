@@ -16,8 +16,8 @@ import (
 // names are made of what came from elsewhere (a dealer's place, a key ID,
 // a tag, a digest) —, and touch nothing for it: a read, a look and a
 // removal outside the store's folder, or of the folder itself, are refused
-// alike (CodeQL's path injection, PR #235, 2026-11-28). A plain name, ".."
-// in it or not, is read, looked at and removed in the folder as before.
+// alike. A plain name, ".." in it or not, is read, looked at and removed
+// in the folder.
 func TestKept_TheDiskIsTouchedByPlainNamesAlone(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "store")

@@ -84,9 +84,9 @@ func TestLoadMaterials_HappyPath(t *testing.T) {
 
 func TestLoadMaterials_Deterministic_SameSeedSamePubkey(t *testing.T) {
 	t.Parallel()
-	// Two loads of the same files must yield the same signing pubkey —
-	// the property the Phase 1 "worker pubkey published out-of-band"
-	// affordance depends on.
+	// Two loads of the same files must yield the same signing public key:
+	// sagvd's worker registry holds one key for this worker, and a restart
+	// keeps it.
 	cfg, _ := testKeyDir(t)
 	a, err := LoadMaterials(cfg, testClock(t))
 	require.NoError(t, err)

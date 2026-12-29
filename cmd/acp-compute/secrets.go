@@ -12,10 +12,9 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
-// The worker's key files — its signing seed, the session sealing key —
-// are read through here: bare bytes of the expected length, or a file
-// `acp-compute seal-keys` sealed to this host's TEE (ADR 0023), opened
-// with the host's sealer at read time.
+// The worker's key files are read here: bare bytes of the expected length, or
+// a file that `acp-compute seal-keys` sealed to this host's TEE (ADR 0023),
+// opened with the host's sealer when it is read.
 
 // hostSealer builds this host's sealer from the TEE config alone. A vTPM
 // sealer needs no producer; the others need the host's identity.
@@ -29,7 +28,7 @@ func hostSealer(cfg TEEConfig) (tee.Sealer, io.Closer, tee.Provider, tee.SealerK
 		return nil, nil, "", "", fmt.Errorf("acp-compute: %w", err)
 	}
 	if kind == tee.SealerKindTPM2 {
-		// The TPM needs no producer (ADR 0022).
+		// The TPM needs no producer.
 		s, err := tee.NewVTPMSealer(tee.VTPMSealerConfig{TPM2ToolsDir: cfg.TPM2ToolsDir, PCRs: cfg.VTPMSealPCRs})
 		if err != nil {
 			return nil, nil, "", "", fmt.Errorf("acp-compute: tee.vtpm_seal_pcrs: %w", err)
@@ -47,9 +46,8 @@ func hostSealer(cfg TEEConfig) (tee.Sealer, io.Closer, tee.Provider, tee.SealerK
 	return s, closer, provider, kind, nil
 }
 
-// readSecret reads the key file named by field: bare bytes (exactly
-// wantLen of them when wantLen is set, any number otherwise) — exactly wantLen bare
-// bytes, or a sealed key file opened by this host's TEE.
+// readSecret reads the key file named by field: bare bytes, exactly wantLen of
+// them where wantLen is not 0, or a sealed key file opened by this host's TEE.
 func readSecret(cfg TEEConfig, path string, wantLen int, field string) ([]byte, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {

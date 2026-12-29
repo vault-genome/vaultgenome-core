@@ -149,9 +149,8 @@ func (s *refSealer) Seal(plaintext, aad []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The module generates the 96-bit nonce and writes it in front of
-	// the ciphertext (ADR 0030): the same shape the explicit-nonce sealer
-	// of earlier releases produced.
+	// The module generates the 96-bit nonce and writes it in front of the
+	// ciphertext (ADR 0030).
 	aead, err := cipher.NewGCMWithRandomNonce(block)
 	if err != nil {
 		return nil, err

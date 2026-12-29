@@ -58,8 +58,7 @@ func (r ReleaseRefusal) Validate() error {
 		return shared_errors.Structural(shared_errors.CodeRequiredFieldMissing, "release_refusal: audit_event_id required (a refusal is on its custodian's record before it is sent)", nil)
 	}
 	// What names the refusal and what it is of comes off the wire: each is
-	// held to what an ID is before anything of it is kept or logged
-	// (finding A8-6).
+	// held to what an ID is before anything of it is kept or logged.
 	for _, id := range []struct{ name, v string }{
 		{"refusal_id", string(r.RefusalID)}, {"decision_id", string(r.DecisionID)}, {"request_id", string(r.RequestID)},
 		{"key_id", string(r.KeyID)}, {"signing_key_id", string(r.SigningKeyID)}, {"audit_event_id", string(r.AuditEventID)},

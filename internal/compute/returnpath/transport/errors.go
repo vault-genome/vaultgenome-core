@@ -7,11 +7,8 @@ import (
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 )
 
-// Transport-specific stable codes. They live in this package rather
-// than /internal/shared/errors because the wire protocol is the one
-// place they apply; pollution of the shared codes file would hurt
-// more than it helps. Every other package in the codebase follows
-// the same rule (see audit/store, vault/incident, compute/worker).
+// The codes of the wire. They stand here and not in
+// internal/shared/errors because no other package uses them.
 const (
 	// CodeProtocolViolation is emitted when the peer sends bytes that
 	// are well-framed but do not parse as a valid frame body, or when
@@ -28,40 +25,39 @@ const (
 	CodeTruncatedFrame = "truncated_frame"
 
 	// CodeFrameOverSize is emitted when the LEN header exceeds
-	// MaxFrameSize. Category is Integrity (not Structural) because a
-	// peer that announces a 1-GiB frame is actively hostile, not
-	// merely buggy; the audit side treats this as tamper-adjacent
-	// evidence and emits an IncidentEvent on receipt.
+	// MaxFrameSize. Category is Integrity, not Structural: a peer that
+	// announces such a frame is taken as hostile, not as merely buggy.
 	CodeFrameOverSize = "frame_over_size"
 
-	// CodeIntegrityFailure is emitted when the post-SESSION_READY MAC
-	// does not verify, or when the handshake-derivation context
-	// disagrees between the two peers (key mismatch detected on first
-	// authenticated frame). Category is Integrity.
+	// CodeIntegrityFailure is emitted when the MAC of a frame does not
+	// verify: the frame was changed, or the two sides hold keys of
+	// different handshakes; and when this side is asked to write a frame
+	// over MaxFrameSize. Category is Integrity.
 	CodeIntegrityFailure = "integrity_failure"
 
 	// CodeNonceTooShort is emitted when a handshake peer sends a nonce
 	// shorter than NonceMinBytes. Category is Structural.
 	CodeNonceTooShort = "nonce_too_short"
 
-	// CodeHandshakeFailure is emitted when the handshake state machine
-	// receives a frame of the wrong type for the current phase (e.g.
-	// a JobRequest before SESSION_READY) or when the server's TEE
-	// evidence cannot be verified. Category is Authority — the remote
-	// end failed an admission check.
+	// CodeHandshakeFailure is emitted when the handshake ends in a
+	// refusal: the peer's evidence is of another family or does not
+	// verify, or this side's nonce came back changed. It is also the code
+	// when this side cannot make its own evidence (Authority, as those
+	// are) or a nonce (Operational). Packages server and client use it for
+	// a peer that shuts the session down before the job is done.
 	CodeHandshakeFailure = "handshake_failure"
 
-	// CodeDeadlineExceeded is emitted when a net.Conn deadline fires
-	// mid-read or mid-write. Category is Operational.
+	// CodeDeadlineExceeded is emitted when the deadline of the connection
+	// passes during the handshake or cannot be set, and by the worker for
+	// a job whose deadline had passed when it arrived. Category is
+	// Operational.
 	CodeDeadlineExceeded = "deadline_exceeded"
 
 	// CodePeerDisconnected is emitted when the peer closes or loses its
 	// connection during the handshake, before any admission check
 	// concluded: nothing was evaluated, and a retry is the peer's.
-	// Category is Operational. Before this code, a worker that hung up
-	// mid-handshake left the raw socket error ("write: broken pipe") on
-	// the authority's record as a trust refusal of category unknown
-	// (2026-10-22).
+	// Category is Operational, so the authority's record tells it from a
+	// refusal.
 	CodePeerDisconnected = "peer_disconnected"
 	// CodeTransportFailure is emitted for an I/O failure on the
 	// connection during the handshake that is neither a close nor a
@@ -79,10 +75,7 @@ const (
 // the receiver can reconstruct a shared_errors.Error at its layer
 // without losing Category or Code information.
 //
-// The envelope is sent as the body of an `error` frame (see bodies.go)
-// and is also used as the body of a final frame before a graceful
-// close when one side wants to tell the other why the connection is
-// about to go away.
+// The envelope is sent inside an ErrorFrame (bodies.go).
 //
 // Fields
 //
@@ -106,9 +99,8 @@ type ErrorEnvelope struct {
 	ManifestID   string `json:"manifest_id,omitempty"`
 }
 
-// MaxHumanMessage bounds, in bytes, the text of an error that goes on the wire: a
-// longer one is a stack trace that leaked from a bug, or adversarial
-// amplification. It loses its middle (shared_errors.Brief).
+// MaxHumanMessage bounds, in bytes, the text of an error that goes on the
+// wire. A longer one loses its middle (shared_errors.Brief).
 const MaxHumanMessage = 1024
 
 // categoryString maps a shared_errors.Category to its on-wire string.
@@ -188,9 +180,9 @@ func NewErrorEnvelope(err error, manifestID string) ErrorEnvelope {
 
 // AsClassifiedError reconstructs a shared_errors.Error from an
 // envelope. The resulting error has the envelope's Category and Code
-// and an Error() string of "returnpath/transport[<code>]: <message>".
-// Callers that need the manifest ID can read it from envelope.ManifestID
-// directly.
+// and an Error() string of "<category>[<code>]: returnpath/transport:
+// <message>". Callers that need the manifest ID can read it from
+// envelope.ManifestID directly.
 func (e ErrorEnvelope) AsClassifiedError() error {
 	cat := parseCategory(e.Category)
 	code := e.Code

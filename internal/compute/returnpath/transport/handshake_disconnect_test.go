@@ -14,9 +14,7 @@ import (
 
 // A peer that hangs up during the handshake is a disconnect on the
 // record, not a refusal: the error is classified peer_disconnected,
-// Operational, whichever side and step the hang-up lands on. Before
-// this, the raw socket error reached the authority's audit as a trust
-// refusal of category unknown.
+// Operational, whichever side and step the hang-up lands on.
 func TestDoHandshake_APeerThatHangsUpIsPeerDisconnected(t *testing.T) {
 	t.Parallel()
 	peers := newPeerTEEs(t)

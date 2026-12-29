@@ -73,7 +73,7 @@ func turinTCB(fmc, bl, tee, snp, ucode uint8) uint64 {
 	return binary.LittleEndian.Uint64(b[:])
 }
 
-// milanAtFloor is a GCP Milan report as the records since 2026-10-28 show
+// milanAtFloor is a GCP Milan report as the records show
 // one: SMT allowed, ECC, the alias check complete, TCB 4/0/0x1f/0xe1,
 // mitigation vector 0xfeb.
 func milanAtFloor() sevRawReport {

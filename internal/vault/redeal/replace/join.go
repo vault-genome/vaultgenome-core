@@ -270,8 +270,8 @@ func (m Member) Join() ([][]byte, error) {
 		// force by another re-dealing, or no longer kept — is accepted no
 		// more: the acceptances of a certificate all say the same, and this
 		// machine's can say nothing of that share. Nothing more of it is
-		// joined, and it keeps no other set from being accepted (finding
-		// A3-10). Its destruction is on the log, with why.
+		// joined, and it keeps no other set from being accepted. Its
+		// destruction is on the log, with why.
 		if slices.ContainsFunc(j.keyIDs, func(keyID string) bool { return destroyed[keyID] }) {
 			continue
 		}

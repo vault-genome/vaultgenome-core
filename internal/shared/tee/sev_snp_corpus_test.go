@@ -10,10 +10,10 @@ import (
 	"github.com/vault-genome/vaultgenome-core/pkg/teeconformance"
 )
 
-// The product's own SEV-SNP reading held to the published corpus through
-// the public harness (ADR 0034, part four): every genuine report on
-// record verifies with the fields the corpus expects, and the two
-// mutants of each are refused. The same call any other Go verifier makes.
+// The product's own SEV-SNP reading held to the published corpus through the
+// public harness (ADR 0034): every genuine report on record verifies with the
+// fields the corpus expects, and the two mutants of each are refused. Any other
+// Go verifier can make the same call.
 func TestSEVSNPCorpus_ProductReading(t *testing.T) {
 	teeconformance.RunSEVSNPCorpus(t, "../../../test/corpus/sev-snp", func(report, vcek, chain []byte) (teeconformance.SEVSNPReading, error) {
 		rep, err := parseSEVSNPReport(report)

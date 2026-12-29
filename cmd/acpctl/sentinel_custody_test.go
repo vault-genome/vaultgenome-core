@@ -532,15 +532,16 @@ func pemCertificate(der []byte) []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 }
 
-// The standby's own sentinel under custodians (ADR 0041 with ADR 0042,
-// step 9a). After a failover the standby starts it under the policy that
-// named its key before the failure, on the standby's chip, with the bundle
-// it was restored from as its parent. It seals nothing while it holds the
-// words of fewer custodians than give a key back — the custodians have
-// left the escrow keys of the policy by then — and, once it holds enough,
-// seals what the standby produced as the chain's next generation: each
-// share to the key its custodian's word names, the share of the custodian
-// that was lost to its escrow key of the policy, where nobody takes it.
+// The standby's own sentinel under custodians (ADR 0041; ADR 0042,
+// decision 11). After a failover the standby starts it under the policy
+// that named its key before the failure, on the standby's chip, with the
+// bundle it was restored from as its parent. It seals nothing while it
+// holds the words of fewer custodians than give a key back — the
+// custodians have left the escrow keys of the policy by then — and, once
+// it holds enough, seals what the standby produced as the chain's next
+// generation: each share to the key its custodian's word names, the share
+// of the custodian that was lost to its escrow key of the policy, where
+// nobody takes it.
 func TestSentinel_WatchAsTheStandbysOwnSentinel(t *testing.T) {
 	dir := t.TempDir()
 	seed, pub, _ := sentinelKeys(t, dir)

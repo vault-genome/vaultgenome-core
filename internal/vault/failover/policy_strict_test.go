@@ -12,12 +12,12 @@ import (
 	"time"
 )
 
-// A signed policy is read as written, and as every reader reads it
-// (finding A6-10): nothing after the document; no name given twice in one
-// object, nor twice but for the case of its letters — a decoder takes the
-// last, another reader the first; and no name that matches a field only
-// by its letters folded — a reader that matches names exactly reads that
-// field as absent, while the host reads it as set. The operator's signed
+// A signed policy is read as written, and as every reader reads it:
+// nothing after the document; no name given twice in one object, nor
+// twice but for the case of its letters — a decoder takes the last,
+// another reader the first; and no name that matches a field only by its
+// letters folded — a reader that matches names exactly reads that field
+// as absent, while the host reads it as set. The operator's signed
 // meaning stays the host's either way (the signature is over what was
 // read); what is refused is a file that shows something else to whoever
 // inspects it.
@@ -61,7 +61,7 @@ func TestAPolicyIsReadAsWrittenAndAsEveryReaderReadsIt(t *testing.T) {
 
 // A duration of the policy is one that time.Duration holds: a number of
 // seconds past it wraps to a negative duration — a quarantine of 10^10
-// seconds would quarantine nothing — and is refused (finding A6-10).
+// seconds would quarantine nothing — and is refused.
 func TestAPolicysDurationsAreDurations(t *testing.T) {
 	_, op := operatorKey(t)
 	sPub, _ := operatorKey(t)

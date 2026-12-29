@@ -15,8 +15,7 @@ import (
 const HMACSize = sha256.Size
 
 // HMACSHA256 computes HMAC-SHA-256(key, msg). Returns a freshly-allocated
-// slice of length HMACSize. Thin wrapper over crypto/hmac so every MAC
-// path in the codebase goes through the same primitive.
+// slice of length HMACSize.
 //
 // The key length is NOT policed here: HMAC is defined for arbitrary key
 // lengths (shorter keys are zero-padded, longer keys are hashed down).
@@ -55,35 +54,26 @@ func HMACSHA256Verify(key, msg, tag []byte) error {
 	return nil
 }
 
-// HKDFSHA256 implements the RFC 5869 Extract-then-Expand key-derivation
-// function over SHA-256. It is a literal transcription of the RFC — no
-// hand-rolled crypto, only the stdlib HMAC primitive chained per the
-// spec.
-//
-// Parameters
-//
-//   - salt: optional; pass nil for the default all-zero salt of HashSize
-//     bytes. Typical use in this codebase is a domain-separation label.
-//   - ikm:  input keying material. For a session-key derivation after a
-//     simulated TEE handshake, this is the concatenation of both peers'
-//     nonces; in a real-hardware Phase-3 swap it would be the shared
-//     secret output by the attestation protocol.
-//   - info: per-context label; MUST uniquely identify (protocol,
-//     version, key-purpose). The Return Path wire derivation uses
-//     "rp-wire-v1.0 session-mac" plus the per-handshake
-//     DerivationContext.
-//   - length: number of bytes to output. RFC 5869 caps this at
-//     255*HashSize (= 8160 for SHA-256); we enforce that limit.
-//
-// Returns the derived bytes, or a Structural error if length is out of
-// range. The function never returns an Integrity error — every step is
-// a stdlib call over well-formed inputs.
 // HKDFSHA256 is HKDF (RFC 5869) with HMAC-SHA-256, computed by the
 // cryptographic module's own crypto/hkdf (ADR 0030): the module keys the
 // extract step's HMAC with the salt, which the Security Policy allows to
-// be shorter than a MAC key (CMVP #5247 §2.7, IG C.M); an HMAC keyed with
-// a short salt outside the module is refused under fips140=only. The
-// output is the one RFC 5869 defines, whatever computes it.
+// be shorter than a MAC key (CMVP #5247 §2.7, IG C.M). An HMAC keyed with
+// a short salt outside the module is refused under fips140=only.
+//
+// Parameters:
+//
+//   - salt: optional; nil is the default all-zero salt of HashSize bytes.
+//     A caller that gives one gives a domain-separation label.
+//   - ikm: input keying material. The Return Path's is the nonces of both
+//     peers.
+//   - info: per-context label; MUST uniquely identify the protocol, its
+//     version and the key's purpose. The Return Path's is "rp-wire-v1.0
+//     session-mac" and the handshake's DerivationContext.
+//   - length: number of bytes to output, at most 255*HashSize (8160 for
+//     SHA-256), the limit of RFC 5869.
+//
+// It returns the derived bytes, a Structural error if length is out of
+// range, or an Integrity error if the module refuses.
 func HKDFSHA256(salt, ikm, info []byte, length int) ([]byte, error) {
 	if length < 0 {
 		return nil, shared_errors.Structural(

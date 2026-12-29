@@ -137,9 +137,9 @@ def http_get(url):
 
 
 def is_report(raw):
-    """A raw report: 1184 bytes, VERSION 2..5, SIG_ALGO 1 (ECDSA P-384). The
-    demo kits of 2026-10-14/15 kept the ioctl response instead (a 32-byte
-    header, the report's tail cut); those are not reports and are skipped."""
+    """A raw report: 1184 bytes, VERSION 2..5, SIG_ALGO 1 (ECDSA P-384). Some
+    records hold the ioctl's response instead (a 32-byte header, the report's
+    tail cut): that is not a report, and it is skipped."""
     if len(raw) != REPORT_LEN:
         return False
     version = int.from_bytes(raw[0:4], "little")

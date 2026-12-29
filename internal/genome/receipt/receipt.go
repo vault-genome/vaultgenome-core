@@ -36,13 +36,12 @@ import (
 )
 
 // The receipt formats. A restore whose key one authority released is
-// signed for as v1, to the byte as before ADR 0042. A restore whose key
-// the destination assembled from custodians' shares is signed for as v2:
-// in place of the one release it names every release whose share gave the
-// key. When those shares were released in a turn of a fleet's ring (ADR
-// 0044, decision 2) it is signed for as v3, which names that turn beside
-// the releases; a key assembled under a policy that names no fleet is
-// signed for as v2, to the byte as before.
+// signed for as v1. A restore whose key the destination assembled from
+// custodians' shares is signed for as v2: in place of the one release it
+// names every release whose share gave the key. When those shares were
+// released in a turn of a fleet's ring (ADR 0044, decision 2) it is
+// signed for as v3, which names that turn beside the releases; a key
+// assembled under a policy that names no fleet is signed for as v2.
 const (
 	Schema   = "vault-genome/restore-receipt/v1"
 	SchemaV2 = "vault-genome/restore-receipt/v2"
@@ -158,8 +157,8 @@ type Custody struct {
 	// the order of their indices. A custodian whose share was not needed
 	// holds the receipt to its own release here, by its decision, request
 	// and token: that binds the restore it confirms to its own alarm, by
-	// the destination's signature (finding A6-9). A destination signs its
-	// receipt again as a late release comes.
+	// the destination's signature. A destination signs its receipt again as
+	// a late release comes.
 	Late []Release `json:"late,omitempty"`
 	// SteppedBack are the generations the destination stepped back from on
 	// its way to this key (ADR 0042, decision 6), the newest first: each a

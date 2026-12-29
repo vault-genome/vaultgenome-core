@@ -182,11 +182,11 @@ func TestSEVSNPPolicy_AcceptWithoutIsRead(t *testing.T) {
 }
 
 // The genuine reports on the record, whole and as their chips wrote them,
-// against the bulletins as they were read: the servers Google and Amazon gave
-// since the end of October show every fix a report can show; Azure's lack four
-// of the bulletins of 10 November and are admitted by the policy that names
-// them, and by no other; older firmware is refused, with every bulletin it
-// lacks named at once.
+// against the bulletins as they were read. The servers of Google and Amazon
+// with the newest firmware show every fix a report can show. Azure's lack four
+// of the bulletins of 10 November 2026 and are admitted by the policy that
+// names them, and by no other. Older firmware is refused, with every bulletin
+// it lacks named at once.
 func TestSEVSNPPolicy_GenuineReportsAgainstTheBulletins(t *testing.T) {
 	const tree = "../../../"
 	for _, c := range []struct {

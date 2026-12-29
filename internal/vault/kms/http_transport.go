@@ -26,39 +26,39 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 )
 
-// HTTPTransport is a production implementation of the Transport
-// interface that delivers handshakes and tokens to a destination's
-// HTTP endpoint. JSON bodies; Bearer auth optional.
+// HTTPTransport is the Transport of the product: it carries handshakes,
+// tokens and refusals to a destination's HTTP endpoint, as JSON, and
+// fetches what a destination has to say.
 //
 // # Endpoints
 //
-// HTTPTransport posts to these paths under the supplied destination
-// endpoint base URL:
+// Under the base URL of the destination's endpoint:
 //
 //	POST <endpoint>/v1/crosscloud/handshake
 //	POST <endpoint>/v1/crosscloud/token
 //	POST <endpoint>/v1/crosscloud/refusal
+//	GET  <endpoint>/v1/crosscloud/custody
+//	POST <endpoint>/v1/crosscloud/holding
+//	POST <endpoint>/v1/crosscloud/statement
+//	POST <endpoint>/v1/fleet/copy
+//	GET  <endpoint>/v1/genome/receipt?key_id=<kid>
+//	GET  <endpoint>/v1/genome/outbox?name=<name>
 //
-// The destination's HTTP handler is implemented by
-// /internal/bootstrap/crosscloud.HTTPHandler — the symmetric peer
-// that wraps a *crosscloud.Receiver.
+// internal/bootstrap/crosscloud.HTTPHandler answers the first seven;
+// internal/bootstrap/restorer the last two.
 //
 // # Auth
 //
-// If BearerToken is non-empty, every request carries an
-// "Authorization: Bearer <token>" header. The destination's handler
-// checks the token in constant time. Empty token = no transport-
-// layer auth (the cryptographic signatures on the wire payloads
-// remain the primary authenticator; bearer-token is defence-in-depth
-// for transport-layer DoS resistance).
+// With a BearerToken every request carries "Authorization: Bearer <token>",
+// and the destination compares it in constant time. It keeps strangers from
+// the endpoint and proves nothing else: what is sent and answered is
+// authenticated by its signature or by Evidence, with a token or without.
 //
 // # TLS
 //
-// HTTPTransport uses the http.Client passed in via Config. For
-// production deployments, the operator wires an *http.Client with
-// mTLS configured against an operator-supplied CA bundle. For local
-// dev / testing, http.DefaultClient (or an httptest.Server-backed
-// client) is sufficient.
+// HTTPTransport uses the http.Client of its Config. cmd/sagvd gives it a
+// client that trusts the operator's CA and shows a client certificate
+// (crosscloud.transport_tls).
 type HTTPTransport struct {
 	httpClient  *http.Client
 	bearerToken string
@@ -68,8 +68,7 @@ type HTTPTransport struct {
 // HTTPTransportConfig bundles HTTPTransport's dependencies.
 type HTTPTransportConfig struct {
 	// HTTPClient is the http.Client used for all requests. If nil,
-	// http.DefaultClient is used. Production deployments supply a
-	// client wired with mTLS.
+	// http.DefaultClient is used. cmd/sagvd supplies one with mutual TLS.
 	HTTPClient *http.Client
 
 	// BearerToken is appended to every request as Authorization:
@@ -109,7 +108,7 @@ func NewHTTPTransport(cfg HTTPTransportConfig) *HTTPTransport {
 
 // SendHandshakeRequest dispatches a signed handshake request to
 // <endpoint>/v1/crosscloud/handshake and parses the destination's
-// reply (Evidence, MeasurementHint, RecipientPublicKey).
+// reply (HandshakeResponse).
 func (t *HTTPTransport) SendHandshakeRequest(
 	ctx context.Context,
 	endpoint string,
@@ -259,9 +258,10 @@ func (t *HTTPTransport) RestoreGone(ctx context.Context, endpoint string, kid id
 }
 
 // HasKey reports whether err is a destination's answer in place of a
-// receipt that says it has the key whole, or had it: that it restores it
-// now, or that its restore failed. It is the destination's own word, which
-// nobody signed; what is final comes under its TEE (FetchRestoreReceipt).
+// receipt that says it has the key whole, or had it: that it is restoring
+// the genome, or that its restore failed. It is the destination's own
+// word, which nobody signed; what is final comes under its TEE
+// (FetchRestoreReceipt).
 func HasKey(err error) bool {
 	return errors.As(err, new(*RestoreFailed)) || says(err, receipt.CodeRestoreInProgress, receipt.CodeRestoreFailed)
 }
@@ -296,8 +296,8 @@ func (e *RestoreFailed) Error() string { return e.Said.Error() }
 // themselves, and the caller holds them to that. They are read within
 // limit, the most such a file can be — the caller knows what it asks for:
 // a record, or a shares file of as many shares as its record names
-// custodians (finding A1-7); an answer past it is no answer. A destination
-// that holds no such file answers 404, returned as an Operational error.
+// custodians; an answer past it is no answer. A destination that holds no
+// such file answers 404, returned as an Operational error.
 func (t *HTTPTransport) FetchOutboxFile(ctx context.Context, endpoint, name string, limit int64) ([]byte, error) {
 	return t.doWithin(ctx, http.MethodGet, joinEndpoint(endpoint, "/v1/genome/outbox")+"?name="+url.QueryEscape(name), nil, limit)
 }

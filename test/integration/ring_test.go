@@ -862,9 +862,9 @@ func (r *ringRig) waitWhole(t *testing.T, turn uint64, primary uint32) {
 }
 
 // Three moves in a row, on built programs, with no one between them, and
-// the operator's stop in the middle of the third (stage 4 of the plan, §6
-// and §7: the kit's ring): the turn's primary is destroyed, its sentinel
-// falls silent, the custodians decide, each chooses a server by its board,
+// the operator's stop in the middle of the third (ADR 0044, decision 5; ADR
+// 0045, decision 7). The turn's primary is destroyed, its sentinel falls
+// silent, the custodians decide, each chooses a server by its board,
 // releases its share there and confirms the restore; the server's sentinel
 // goes on under their words of the turn after, and the custodians record
 // the move. Three times, each on the primary the move before made: on four
@@ -1017,13 +1017,13 @@ func ringHeartbeatIn(t *testing.T, outbox string) (ringHeartbeat, bool) {
 }
 
 // A primary cut off from its custodians stops by itself before they give
-// anything out (stage 4 of the plan, §6; ADR 0045, decision 5). The policy
-// names the custodians and fleet server 1 at relays of the rig's, which the
-// test cuts: server 1 hears no custodian, and no custodian hears it. Its
-// sentinel, whose lease no word renews, halts; the custodians, who hear it
-// no more, count its silence and decide, each after it halted; and the move
-// goes to a server their boards choose, whose sentinel is given their words
-// once their relays carry again.
+// anything out (ADR 0045, decision 5). The policy names the custodians and
+// fleet server 1 at relays of the rig's, which the test cuts: server 1
+// hears no custodian, and no custodian hears it. Its sentinel, whose lease
+// no word renews, halts; the custodians, who hear it no more, count its
+// silence and decide, each after it halted; and the move goes to a server
+// their boards choose, whose sentinel is given their words once their
+// relays carry again.
 func TestLiveRing_APrimaryCutOffFromItsCustodians(t *testing.T) {
 	r := newRingRig(t, ringOptions{servers: 4, relays: true})
 	r.waitHeld(t, 0, 1)
@@ -1066,15 +1066,14 @@ func TestLiveRing_APrimaryCutOffFromItsCustodians(t *testing.T) {
 
 // A custodian of the ring lost in the middle of the ring is replaced by a
 // machine of the reserve, and the next move takes its key from the new
-// set's shares (stage 4 of the plan, §6; ADR 0044, decision 9; ADR 0042,
-// decision 8). Custodian 3 is killed in turn 0; custodians 1 and 2 hold it
-// lost on its silence, and the replacement they open brings the machine of
-// the reserve into place 3: the three say so in their words, under one
-// re-dealing, and the sentinel of the turn deals to that set. Then the
-// turn's primary is destroyed: the three decide — the machine of the
-// reserve among them, in place 3 —, each releases its share of the new
-// set, and the server their boards chose assembles the key from those
-// shares and goes on.
+// set's shares (ADR 0044, decision 9; ADR 0042, decision 8). Custodian 3
+// is killed in turn 0; custodians 1 and 2 hold it lost on its silence, and
+// the replacement they open brings the machine of the reserve into place
+// 3: the three say so in their words, under one re-dealing, and the
+// sentinel of the turn deals to that set. Then the turn's primary is
+// destroyed: the three decide — the machine of the reserve among them, in
+// place 3 —, each releases its share of the new set, and the server their
+// boards chose assembles the key from those shares and goes on.
 func TestLiveRing_ACustodianReplacedByTheReserveMidRing(t *testing.T) {
 	r := newRingRig(t, ringOptions{servers: 4, reserve: 1, lostAfter: "10s"})
 	r.waitHeld(t, 0, 1)
@@ -1108,19 +1107,18 @@ func TestLiveRing_ACustodianReplacedByTheReserveMidRing(t *testing.T) {
 }
 
 // A round of a re-dealing that waits long for a member holds no word back
-// (stage 4 of the plan, §14: the run of `replace` on servers). The policy
-// holds a custodian lost after a minute, so the machines of a re-dealing
-// wait ten seconds for each other's answers — more than twice the ring's
-// lease of four. The machine of the reserve is held still, and custodian 3
-// is killed: custodians 1 and 2 hold it lost, decide, and open its
-// replacement into place 3, and each of their rounds waits its ten seconds
-// for the machine of the reserve, which does not answer. All the while
-// their words answer the heartbeats of turn 0's sentinel: it does not halt,
-// and neither custodian's watch triggers. Then the machine of the reserve
-// is let go, and the replacement stands for the three. As first built, a
-// round held back the passes of the custodian's keeper, and its word with
-// them: on servers, while a member of a re-dealing answered slowly, turn
-// 0's sentinel halted, not heard, and the ring moved.
+// (ADR 0045, decision 5). The policy holds a custodian lost after a minute,
+// so the machines of a re-dealing wait ten seconds for each other's answers
+// — more than twice the ring's lease of four. The machine of the reserve is
+// held still, and custodian 3 is killed: custodians 1 and 2 hold it lost,
+// decide, and open its replacement into place 3, and each of their rounds
+// waits its ten seconds for the machine of the reserve, which does not
+// answer. All the while their words answer the heartbeats of turn 0's
+// sentinel: it does not halt, and neither custodian's watch triggers. Then
+// the machine of the reserve is let go, and the replacement stands for the
+// three. Did a round hold back the passes of the custodian's keeper, and
+// its word with them, turn 0's sentinel would halt, not heard, and the ring
+// would move.
 func TestLiveRing_ARoundThatWaitsHoldsNoWordBack(t *testing.T) {
 	r := newRingRig(t, ringOptions{servers: 4, reserve: 1, lostAfter: "60s"})
 	r.waitHeld(t, 0, 1)
@@ -1155,9 +1153,8 @@ func TestLiveRing_ARoundThatWaitsHoldsNoWordBack(t *testing.T) {
 // sentinel waits ten seconds for its word each time it asks for it, under a
 // lease of four, and asks the two others beside it: their words come all the
 // while, and it does not halt. The operator's stop and its lift, which those
-// two bring, reach the model meanwhile. As first built, the sentinel asked
-// its custodians one after another, and halted, not heard, with two of the
-// three there.
+// two bring, reach the model meanwhile. A sentinel that asked its custodians
+// one after another would halt, not heard, with two of the three there.
 func TestLiveRing_ACustodianThatHangsHoldsUpNothing(t *testing.T) {
 	r := newRingRig(t, ringOptions{servers: 3})
 	r.waitHeld(t, 0, 1)
@@ -1209,21 +1206,21 @@ func (r *ringRig) serverSaid(s uint32, msg string) bool {
 }
 
 // The shares of a move split between two servers and come together on one
-// (stage 4 of the plan, §6; ADR 0044, decision 5: a share released twice),
-// on the built programs, where two shares give the key. With custodians 2
-// and 3 held still, and fleet servers 2 and 4 too, the primary is
-// destroyed: custodian 1 decides alone and releases its share to fleet
-// server 3, the one server that answers it now. Then fleet server 3 is held
-// still in its turn, and custodian 2 and fleet server 2 let go: custodian 2
-// decides and releases its share to fleet server 2, the one that answers
-// it now. One share is on each of two servers, and neither can assemble
-// the key. Fleet servers 3 and 4 are let go: custodian 1 sees the turn
-// coming together on fleet server 2, lower in index, which holds custodian
-// 2's share; it asks fleet server 3 to give its share up and, on fleet
-// server 3's statement that it did, closes its decision and takes it anew
-// to fleet server 2. The key comes together there from the two shares —
-// custodian 3 still held still —, and fleet server 2 goes on; fleet server
-// 3 restored nothing. Custodian 3, let go after, follows the move.
+// (ADR 0044, decision 5: a share released twice), on the built programs,
+// where two shares give the key. With custodians 2 and 3 held still, and
+// fleet servers 2 and 4 too, the primary is destroyed: custodian 1 decides
+// alone and releases its share to fleet server 3, the one server that
+// answers it now. Then fleet server 3 is held still in its turn, and
+// custodian 2 and fleet server 2 let go: custodian 2 decides and releases
+// its share to fleet server 2, the one that answers it now. One share is on
+// each of two servers, and neither can assemble the key. Fleet servers 3
+// and 4 are let go: custodian 1 sees the turn coming together on fleet
+// server 2, lower in index, which holds custodian 2's share; it asks fleet
+// server 3 to give its share up and, on fleet server 3's statement that it
+// did, closes its decision and takes it anew to fleet server 2. The key
+// comes together there from the two shares — custodian 3 still held still
+// —, and fleet server 2 goes on; fleet server 3 restored nothing. Custodian
+// 3, let go after, follows the move.
 func TestLiveRing_SharesSplitAndComeTogether(t *testing.T) {
 	r := newRingRig(t, ringOptions{servers: 4})
 	r.waitHeld(t, 0, 1)
@@ -1351,10 +1348,9 @@ func (r *ringRig) choicesIn(t *testing.T, i int, turn uint64) []ringChoice {
 }
 
 // A server whose copy is behind is not chosen, and every custodian's
-// decision says why (stage 4 of the plan, §7: the best by the board, and
-// `stale`; ADR 0044, decision 4). Under a rule whose copy may be ten
-// seconds behind, fleet server 2 — the first of the list after the primary
-// — keeps nothing more of the primary's chain: its copy of it can be
+// decision says why, `stale` (ADR 0044, decision 4). Under a rule whose copy
+// may be ten seconds behind, fleet server 2 — the first of the list after the
+// primary — keeps nothing more of the primary's chain: its copy of it can be
 // written no more, as a disk that takes nothing. Once every custodian holds
 // its share of a generation sealed more than that after the newest fleet
 // server 2 holds whole, the primary is destroyed: every custodian's board holds fleet
@@ -1695,20 +1691,20 @@ func TestLiveRing_AKilledDaemonsModelGoesWithIt(t *testing.T) {
 	r.waitHeld(t, 1, to)
 }
 
-// The operator's stop before an alarm, and its lift (stage 4 of the plan,
-// §7: `stop` and `lift`; ADR 0045, decisions 3 and 4), at the operator's
-// console, as a person presses them there (ADR 0046): the program signs each
-// list on their computer and brings it to every custodian, whose file of the
-// list nobody else writes. Under the stop of everything the primary's
-// sentinel halts, its heartbeat saying it is the operator's, and the hand
-// stops the model; at the lift the sentinel goes on, on the same server in
-// the same turn, the hand starts the model again, and no custodian has
-// decided anything. Under a stop again the primary is destroyed: no
-// custodian decides while the stop stands; at its lift the alarm, which
-// stands, is decided and the move is done. The screen says what the ring
-// does all the way, and nothing else — but that the primary is not heard,
-// while it is at work, where this machine is too busy for the custodians to
-// have heard it within three quarters of the rig's short lease.
+// The operator's stop before an alarm, and its lift (ADR 0045, decisions 3
+// and 4), at the operator's console, as a person presses them there (ADR
+// 0046): the program signs each list on their computer and brings it to
+// every custodian, whose file of the list nobody else writes. Under the stop
+// of everything the primary's sentinel halts, its heartbeat saying it is the
+// operator's, and the hand stops the model; at the lift the sentinel goes
+// on, on the same server in the same turn, the hand starts the model again,
+// and no custodian has decided anything. Under a stop again the primary is
+// destroyed: no custodian decides while the stop stands; at its lift the
+// alarm, which stands, is decided and the move is done. The screen says what
+// the ring does all the way, and nothing else — but that the primary is not
+// heard, while it is at work, where this machine is too busy for the
+// custodians to have heard it within three quarters of the rig's short
+// lease.
 func TestLiveRing_TheStopBeforeAnAlarmAndItsLift(t *testing.T) {
 	r := newRingRig(t, ringOptions{servers: 4, consoles: true})
 	r.waitHeld(t, 0, 1)

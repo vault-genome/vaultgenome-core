@@ -10,10 +10,9 @@ import (
 )
 
 // SignWith signs the canonical cover-bytes of this request under
-// r.SigningKeyID, bound to keys.PurposeSigningAuthority — the same
-// purpose used for ReleaseDecision and other release-side authority
-// artifacts. This guarantees that a single compromised signing key
-// cannot be re-purposed across signing roles.
+// r.SigningKeyID, bound to keys.PurposeSigningAuthority, the purpose of
+// every message a release authority signs. A key of another purpose
+// does not sign it.
 func (r *CrossCloudHandshakeRequest) SignWith(signer keys.Signer) error {
 	if r == nil {
 		return shared_errors.Structural(

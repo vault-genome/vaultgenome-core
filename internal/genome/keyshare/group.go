@@ -75,7 +75,7 @@ func parsePoint(b []byte) (point, error) {
 }
 
 // pedersenH is the second generator of the commitments: the point
-// hashToCurve gives for hLabel under hDST (RFC 9380, suite
+// hash_to_curve gives for hLabel under hDST (RFC 9380, suite
 // P384_XMD:SHA-384_SSWU_RO_). Nobody knows its logarithm to the base
 // point, which is what makes a commitment binding (Pedersen 1991,
 // Theorem 3.1). The bytes are fixed here; TestPedersenH derives them

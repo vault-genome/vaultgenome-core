@@ -26,19 +26,18 @@ import (
 // "Re-dealing").
 //
 // It asks every other member of the new set for a key for its opening, and
-// for a key for each generation it deals — one key for one envelope
-// (finding A1-5) —, and takes each offer as the answer to a question of
-// its own: under that member's signature and its TEE's report, for that
-// generation, of a key of the family of the member's escrow key in the
-// policy. With an offer of each for its opening it opens the re-dealing —
-// a dealing that deals no generation and says that this machine deals in
-// it — and then deals its share of each generation it holds: to every
-// member of the new set, itself among them, a sub-share, each of the
-// others' in an envelope to the key of that member's offer for that
-// generation, which the generation carries. A dealing
-// names at most statement.MaxGenerations generations and is of at most
-// statement.MaxDealingBytes, so a custodian with more to deal deals in
-// several.
+// for a key for each generation it deals — one key for one envelope —, and
+// takes each offer as the answer to a question of its own: under that
+// member's signature and its TEE's report, for that generation, of a key
+// of the family of the member's escrow key in the policy. With an offer of
+// each for its opening it opens the re-dealing — a dealing that deals no
+// generation and says that this machine deals in it — and then deals its
+// share of each generation it holds: to every member of the new set,
+// itself among them, a sub-share, each of the others' in an envelope to
+// the key of that member's offer for that generation, which the generation
+// carries. A dealing names at most statement.MaxGenerations generations
+// and is of at most statement.MaxDealingBytes, so a custodian with more to
+// deal deals in several.
 //
 // A dealing is kept, with the sub-shares this machine dealt itself, before
 // it is on the log, and is on the log before the caller has it to send.
@@ -114,11 +113,10 @@ func (m Member) deals() error {
 // Ask makes this machine's question to the member in a place of the new
 // set, for a key to deal its sub-share of the generation of keyID to — for
 // none, a key for its opening, which seals nothing. A key is asked for one
-// envelope (finding A1-5). number is this machine's, new for every
-// question: the offer that answers it names it, and answers no other. A
-// machine that deals nothing more — a fault is on its record of the
-// re-dealing, or another re-dealing of the set stands for it — asks
-// nothing.
+// envelope. number is this machine's, new for every question: the offer
+// that answers it names it, and answers no other. A machine that deals
+// nothing more — a fault is on its record of the re-dealing, or another
+// re-dealing of the set stands for it — asks nothing.
 func (m Member) Ask(to uint32, keyID string, number []byte) ([]byte, error) {
 	if err := m.deals(); err != nil {
 		return nil, err
@@ -448,10 +446,9 @@ func (m Member) toDeal(h *redeal.Holder, rank int, keyIDs []string) ([]string, e
 // Wants says which keys this machine, as a dealer, still asks each other
 // member of the new set for: the key of its opening — for no generation —
 // while it has not opened the re-dealing, and a key for each of the keys
-// named that it still deals (toDeal), one for each envelope (finding
-// A1-5). With a fault on its record of the re-dealing it wants none, and
-// says ErrStopped; with another re-dealing of the set standing for it,
-// ErrElsewhere.
+// named that it still deals (toDeal), one for each envelope. With a fault
+// on its record of the re-dealing it wants none, and says ErrStopped;
+// with another re-dealing of the set standing for it, ErrElsewhere.
 func (m Member) Wants(keyIDs []string) ([]string, error) {
 	if err := m.deals(); err != nil {
 		return nil, err

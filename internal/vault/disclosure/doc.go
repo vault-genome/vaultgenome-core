@@ -1,43 +1,29 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Package disclosure implements the vault's release-side contracts:
-// Staged Disclosure for sealed component emissions AND the Continuity
-// Issuer that composes signed ContinuityProof bundles.
+// Package disclosure releases the components of an AI Genome to a compute
+// worker one at a time: Staged Disclosure, stage 4 of the nine-stage flow
+// (ADR 0015).
 //
-// # Doctrinal role
+// What it guarantees:
 //
-// Two distinct release flows live here. They share the package because
-// both are authority-owned, audit-citable, and governed by the same
-// "never materialize plaintext genome, always cite content commitments"
-// invariant.
+//   - The components of a session go out in order. SequenceIndex begins at
+//     0 and has no gaps, and a refused emission does not move it.
+//   - A component leaves this package only sealed with AES-256-GCM. The
+//     associated data names the session, the component, its index, the
+//     policy version and the recipient key. The caller's plaintext is wiped
+//     before the call returns, refused or not.
+//   - Nothing is released in a session that has expired, or that was issued
+//     under another policy than the active one (R-7).
+//   - The authority's key signs every message, and its
+//     DISCLOSURE_AUTHORIZED event is on the audit log before the caller has
+//     the message.
 //
-//  1. Staged Disclosure (forthcoming). The full AI Genome is never
-//     reassembled in one place. This sub-system enforces:
+// StagedIssuer seals and signs one message. StagedSequencer runs it over
+// the components of a job and writes their events; the flow in
+// /internal/vault/orchestration drives it.
 //
-//     • monotonic sequence-index ordering within a session,
-//
-//     • sealed payloads only (AES-256-GCM; plaintext never leaves here),
-//
-//     • one DisclosureMessage per component emission, audit-bound,
-//
-//     • refusal to authorize if the active policy has drifted from the
-//     session's pinned PolicyVersion.
-//
-//     This is where the "no raw export" invariant is enforced. The
-//     doctrine test suite at /test/doctrine asserts that no call path
-//     from this package writes plaintext genome bytes to any sink other
-//     than the internal GCM sealing function.
-//
-//  2. Continuity Issuer (issuer.go). Binds a signed AGD succession chain
-//     + signed ProbeScorecard + signed ProbeAttestation into a single
-//     ContinuityProof bundle. The issuer is the ONLY object in the
-//     platform that reads the AGD content-addressed store to extract a
-//     full ancestor DAG and commits a cross-binding entry to the
-//     witness transparency log. Receiver-side verification is
-//     implemented by /internal/contracts/continuity_proof and does not
-//     depend on this package.
-//
-// Corresponds to P3 §[0018] (staged disclosure) and P3 §[0034]
-// (continuity attestation).
+// The doctrine tests (/test/doctrine, invariants 4 and 7) hold that a
+// message names one component, and that this package imports nothing that
+// writes to a file, to the network or to a log.
 package disclosure

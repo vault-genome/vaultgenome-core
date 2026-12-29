@@ -55,8 +55,6 @@ func TestBuildTEEProducer_Refusals(t *testing.T) {
 	}
 }
 
-// askARKChainPEM is a throwaway two-certificate chain shaped like AMD's:
-// a self-signed root (the ARK) and an intermediate it signed (the ASK).
 // genuineAMDChain returns the ASK+ARK chain AMD KDS serves for a product
 // line, from the attestation package's fixtures (its README records the
 // three sources the roots were checked against).

@@ -16,10 +16,10 @@ import (
 )
 
 // What a machine found of a dealing is kept before anything else of it and
-// until all that follows it is done (finding A2-5): as it was kept, across
-// a restart, in the place of what is kept of the same dealing, and taken
-// off once. Of one dealer no more are kept than it may have dealings kept
-// as refused; nothing in the directory is taken on its word.
+// until all that follows it is done: as it was kept, across a restart, in
+// the place of what is kept of the same dealing, and taken off once. Of
+// one dealer no more are kept than it may have dealings kept as refused;
+// nothing in the directory is taken on its word.
 func TestFault_IsKeptUntilAllOfItIsDone(t *testing.T) {
 	r := replaces(1)
 	k := newHost(t).of(r)

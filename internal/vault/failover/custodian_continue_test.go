@@ -25,11 +25,11 @@ import (
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 )
 
-// The standby goes on by itself under custodians (ADR 0041 with ADR 0042,
-// step 9a): its own sentinel, under the key the policy names for it, deals
-// every new key to the policy's custodians in shares, and each custodian
-// that carried the failover out records the chain it continues and holds
-// its shares of the standby's generations.
+// The standby goes on by itself under custodians (ADR 0041; ADR 0042,
+// decision 11): its own sentinel, under the key the policy names for it,
+// deals every new key to the policy's custodians in shares, and each
+// custodian that carried the failover out records the chain it continues
+// and holds its shares of the standby's generations.
 
 // turning signs the quorum's policy again, naming the standby's own
 // sentinel beside the custodians.
@@ -160,13 +160,14 @@ func (s *standbySide) named(t *testing.T, g uint64) {
 	namedIn(t, s.outbox, s.key.Public(), g)
 }
 
-// The plan's acceptance with the standby going on: the primary and a
-// custodian are lost, two custodians give the key, the standby restores —
-// and continues. Its sentinel asks the two for their words, seals the next
-// state and deals its key in shares: theirs to the keys of their words,
-// the lost custodian's to its escrow key of the policy, where nobody takes
-// it. Each of the two records the chain it continues, by itself, and
-// holds its share of the standby's generation. Nothing is destroyed.
+// A failover under custodians, and the standby going on after it: the
+// primary and a custodian are lost, two custodians give the key, the
+// standby restores — and continues. Its sentinel asks the two for their
+// words, seals the next state and deals its key in shares: theirs to the
+// keys of their words, the lost custodian's to its escrow key of the
+// policy, where nobody takes it. Each of the two records the chain it
+// continues, by itself, and holds its share of the standby's generation.
+// Nothing is destroyed.
 func TestCustodians_EachRecordsTheChainTheStandbyContinues(t *testing.T) {
 	q := newQuorum(t, 1.5, -2)
 	side := newStandbySide(t)
@@ -584,8 +585,8 @@ func TestCustodians_StartedAgainAndATriggerOnTheStandby(t *testing.T) {
 	restored := filepath.Join(q.restores, chain[1].KeyID)
 	going := func(cfg *Config) { cfg.StandbyOutbox, cfg.StandbySentinel = side.outbox, side.verifier }
 
-	// A new executor under the same policy is refused, as before: the
-	// policy is spent. What is left is to go on.
+	// A new executor under the same policy is refused: the policy is spent.
+	// What is left is to go on.
 	if _, err := q.executorWith(1, going); err == nil || !strings.Contains(err.Error(), "already carried out a failover") {
 		t.Fatalf("a second failover under the same serial: %v", err)
 	}
@@ -669,7 +670,7 @@ func TestCustodians_StartedAgainAndATriggerOnTheStandby(t *testing.T) {
 // assembles, and the custodian vouches for it after. What its failover
 // released is then what the restore's own record on its log says — once:
 // a second restore under the same decision that says otherwise is refused.
-// One authority's decision without its generation is refused as before.
+// One authority's decision without its generation is refused.
 func TestReadProgress_ACustodiansDecisionNamesNoGeneration(t *testing.T) {
 	q := newQuorum(t)
 	side := newStandbySide(t)

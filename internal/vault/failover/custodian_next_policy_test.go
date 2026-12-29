@@ -62,10 +62,10 @@ func TestCustodians_UnderTheNextPolicyReleaseWhatWasDealtUnderTheOneBefore(t *te
 	// Each share stands beside its custodian's word, and the word — read
 	// long after the sentinel took it — is held to that custodian's
 	// signature and to what its chip's report claims, and not to the chip's
-	// maker again (finding N9): custodian one, asked while the maker of
-	// custodian two's chip does not answer, vouches all the same. A
-	// verifier of custodian two's chip that reads no claims has not checked
-	// its word, and custodian one has found nothing of the generation.
+	// maker again: custodian one, asked while the maker of custodian two's
+	// chip does not answer, vouches all the same. A verifier of custodian
+	// two's chip that reads no claims has not checked its word, and
+	// custodian one has found nothing of the generation.
 	tr := NewWatcher(q.pol, q.outbox, time.Now, nil).Observe()
 	if tr == nil {
 		t.Fatal("no trigger")

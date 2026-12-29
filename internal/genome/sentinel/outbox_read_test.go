@@ -15,9 +15,8 @@ import (
 // A file of an outbox is read as the file at its name, and nothing else
 // (readBounded): a link put in its place — to a file of the host the
 // outbox has no business with — is not followed, and nothing of that file
-// is read, nor served to whoever asks for the outbox's files (finding
-// A8-8). A file past its bound is refused, and so is one that grows past
-// it as it is read.
+// is read, nor served to whoever asks for the outbox's files. A file past
+// its bound is refused, and so is one that grows past it as it is read.
 func TestAnOutboxFileIsReadAsTheFileAtItsName(t *testing.T) {
 	dir := t.TempDir()
 	secret := filepath.Join(t.TempDir(), "the-host's-own")
@@ -62,7 +61,7 @@ func TestAnOutboxFileIsReadAsTheFileAtItsName(t *testing.T) {
 // the old or the new, as the writer promises, and is never refused: the
 // sentinel's heartbeat is put in its place so every few seconds, and a
 // reader that took the rename for a file put in another's place would
-// take it for no word of the sentinel's (A8-8 as first built did).
+// take it for no word of the sentinel's.
 func TestAFileRenamedIntoItsPlaceAsItIsReadIsReadWhole(t *testing.T) {
 	dir := t.TempDir()
 	old, renewed := []byte(`{"heartbeat":"the old"}`), []byte(`{"heartbeat":"the new"}`)

@@ -78,7 +78,7 @@ func TestStop_IssueRemovesCustodiansOfAPolicy(t *testing.T) {
 	require.Contains(t, stdout, "  removed custodian custodian-3 in place 3 of policy serial 3 ("+digest[:12]+"): the custodians hold it lost, and replace it\n")
 	require.Contains(t, stdout, "  removed custodian reserve-1 in place 1 of policy serial 3 ("+digest[:12]+"): the custodians hold it lost, and replace it\n")
 
-	// A list without removals is of the first version, as before.
+	// A list without removals is of the first version.
 	code, _, stderr = runStop("issue", "-key", seed, "-kid", "operator-1", "-serial", "9", "-out", list)
 	require.Equal(t, 0, code, stderr)
 	raw, err = os.ReadFile(list)

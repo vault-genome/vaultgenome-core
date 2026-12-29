@@ -580,10 +580,10 @@ func TestStoreSaysWhatItCouldNotWrite(t *testing.T) {
 
 	// The key's file read-only: the record is written, and the key is
 	// destroyed from then on — it gives nothing, as a restart finds it and
-	// as the custodian's log has it (finding A1-4) —; the file is not
-	// overwritten, and that is said. It was moved out of its name before
-	// (finding A9-6): the store reads nothing there. A restart finishes the
-	// destruction, and refuses for as long as the file cannot be destroyed.
+	// as the custodian's log has it —; the file is not overwritten, and
+	// that is said. It was moved out of its name before: the store reads
+	// nothing there. A restart finishes the destruction, and refuses for as
+	// long as the file cannot be destroyed.
 	keyPath := filepath.Join(h.dir, "key-000001.json")
 	must(t, os.Chmod(keyPath, 0o400))
 	refused(t, s.Destroy(k1.Tag, at), "destroy key 1: its record is written and the key gives nothing")
@@ -636,9 +636,9 @@ func TestStoreSaysWhatItCouldNotWrite(t *testing.T) {
 // A file in its place, and its directory not synced after it — the
 // directory can be written to and not opened —: the key made is given to
 // nobody, for its file may not outlive a crash, and the next is made all the
-// same, numbered after it, where it was refused for a file that is there
-// until a restart (finding A1-6). A restart finds both. A destruction whose
-// record is in its place so is a destruction: the key gives nothing.
+// same, numbered after it, and is not refused for a file that is there. A
+// restart finds both. A destruction whose record is in its place so is a
+// destruction: the key gives nothing.
 func TestAFileInItsPlaceTheDirectoryNotSynced(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root opens a directory the mode says no one may")

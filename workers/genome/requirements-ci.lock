@@ -1,5 +1,4 @@
-# Hash-pinned runtime for CI (linux x86_64, CPython 3.12), generated from the wheels pip resolved on 2026-10-13;
-# filelock and setuptools raised on 2026-12-26 (KNOWN_ISSUES #14).
+# Hash-pinned runtime for CI (linux x86_64, CPython 3.12), generated from the wheels pip resolves.
 # Install, each lock from its own index (no --extra-index-url, so no index can stand in for another):
 #   python -m pip install --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r requirements-ci.lock
 #   python -m pip install --require-hashes --only-binary=:all: --no-deps --index-url https://download.pytorch.org/whl/cpu -r requirements-torch-cpu.lock

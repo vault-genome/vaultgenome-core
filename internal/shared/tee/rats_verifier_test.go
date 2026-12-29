@@ -20,8 +20,8 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee/ratstest"
 )
 
-// A simulated worker, its statement over a challenge, and a Verifier
-// double that appraises it: what the bench runs before any hardware.
+// ratsFixture is a simulated worker, its statement over a challenge, and a
+// Verifier double that appraises it.
 type ratsFixture struct {
 	sim       *tee.Simulated
 	nonce     tee.Nonce

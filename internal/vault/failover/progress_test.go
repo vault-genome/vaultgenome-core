@@ -269,8 +269,7 @@ func TestResumeNeedsAConfirmedFailoverToGoOnFrom(t *testing.T) {
 	if e, pr, err := Resume(resumed); err != nil || e == nil || pr.Released == nil {
 		t.Fatalf("a confirmed failover under a v2 policy: %+v %v", pr, err)
 	}
-	// The start under the policy is on the record, as New puts it there
-	// (finding A6-8).
+	// The start under the policy is on the record, as New puts it there.
 	if got, err := resumed.Events(); err != nil || len(got) != 3 || got[2].Kind != audit_event.KindPolicyInForce {
 		t.Fatalf("the log after the start: %v", got)
 	}

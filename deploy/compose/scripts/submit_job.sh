@@ -175,9 +175,8 @@ while : ; do
         :
         ;;
       *)
-        # Unknown status. Don't hard-fail; log and keep polling so a
-        # transient schema-version mismatch between the script and
-        # sagvd doesn't immediately tank the demo.
+        # An unknown status is logged and polled on: a sagvd of another
+        # version than this script may have one more.
         echo "submit_job.sh: unexpected status '${STATUS}'; continuing" >&2
         ;;
     esac

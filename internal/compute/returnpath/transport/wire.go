@@ -11,9 +11,8 @@ import (
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 )
 
-// Wire-format constants. These values are frozen for wire-version v1.0
-// per docs/internal/phase1-v2-plan.md §3.2 and the package doc.go "Freeze status"
-// section. Changing any of them requires a MAGIC bump.
+// The constants of the wire's format, version 1.1. A change of any of them
+// takes a new version in MAGIC (see the package comment, Compatibility).
 const (
 	// MagicSize is the length of the MAGIC prefix in bytes.
 	MagicSize = 4
@@ -24,28 +23,24 @@ const (
 	// HeaderSize is the combined prefix: MAGIC + LEN.
 	HeaderSize = MagicSize + LengthSize
 
-	// WireMajor and WireMinor are the wire-format version, embedded in
-	// the two low bytes of MAGIC. v1.0 is frozen.
+	// WireMajor and WireMinor are the version of the wire, the last two
+	// bytes of MAGIC.
 	WireMajor uint8 = 1
 	WireMinor uint8 = 1 // 1.1: Evidence travels as a CMW record (RFC 9999), not bytes
 
-	// MaxFrameSize is the hard cap on a single frame's PAYLOAD length.
-	// A peer announcing LEN > MaxFrameSize is treated as an Integrity
-	// failure: the connection closes and an audit entry is emitted, and
-	// an attacker that forges an oversized LEN header cannot even provoke
-	// an allocation. A job is one frame — the genome travels base64 inside
-	// the JobRequest — so the cap bounds the genome: 16 MiB until
-	// 2026-09-17, when a 32B model's LoRA genome (33.6 MB, a 44.8 MB
-	// JobRequest) met it on an H100 (ADR 0013, amended); 128 MiB since,
-	// room for a 70B adapter at the same rank. Both ends of a Return Path
-	// must run a build with the same cap; sagvd refuses at dispatch a
-	// genome its own cap does not carry.
+	// MaxFrameSize is the most a single frame's PAYLOAD may be. A peer
+	// that announces more is refused as an integrity failure, before
+	// anything is allocated for it. A job is one frame, the genome base64
+	// inside the JobRequest, so the cap bounds the genome: the 33.6 MB
+	// genome of a 32B model's LoRA adapter makes a 44.8 MB JobRequest (ADR
+	// 0013), and 128 MiB leaves room for the adapter of a 70B model at the
+	// same rank. Both ends of a Return Path must run a build with the same
+	// cap; sagvd refuses at dispatch a genome that its own cap does not
+	// carry.
 	MaxFrameSize uint32 = 128 * 1024 * 1024 // 128 MiB
 
-	// NonceMinBytes is the minimum length a handshake nonce must have.
-	// Enforced at both endpoints. Derived from §15.2 of
-	// docs/doctrine/bootstrap-contracts.md (nonce minimum across every
-	// protocol layer in this codebase).
+	// NonceMinBytes is the minimum length of a handshake nonce, which both
+	// sides hold the other to (R-10, docs/doctrine/README.md).
 	NonceMinBytes = 16
 
 	// MACSize is the HMAC-SHA-256 tag length. Post-SESSION_READY

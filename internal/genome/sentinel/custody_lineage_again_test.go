@@ -16,14 +16,14 @@ import (
 
 // A lineage a custodian gave that could not be judged is asked for again:
 // one that holds and that the outbox could not keep. The custodian's word
-// stays the same until the sentinel deals to the set it names, so a
-// lineage asked for once and never again left the sentinel dealing to the
+// stays the same until the sentinel deals to the set it names, so with a
+// lineage asked for once and never again the sentinel would deal to the
 // set it had left, the machine that was replaced among it, until a
 // custodian said another word. It is asked again a minute later, and not
 // at every round. A lineage refused is refused for what it is, and asked
-// for once for a word, as before — whatever the refusal says: holding a
-// lineage asks no chip's maker (ADR 0042, "What a later reader cannot
-// check"), and a refusal that names one is the lineage's own all the same.
+// for once for a word, whatever the refusal says: holding a lineage asks
+// no chip's maker (ADR 0042, "What a later reader cannot check"), and a
+// refusal that names one is the lineage's own all the same.
 func TestALineageThatCouldNotBeJudgedIsAskedForAgain(t *testing.T) {
 	r := newRig(t)
 	_, pubs := custodianKeys(t, 4)

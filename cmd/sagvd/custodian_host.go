@@ -54,8 +54,8 @@ import (
 // It tends one chain at a time. Before a failover, the primary's: the
 // shares the primary's sentinel deals. After a failover whose restore was
 // confirmed, under a policy that names the standby's own sentinel, the
-// chain the standby continues (ADR 0041; ADR 0042, step 9a): the shares
-// the standby's sentinel deals, with nothing destroyed.
+// chain the standby continues (ADR 0041, ADR 0042): the shares the
+// standby's sentinel deals, with nothing destroyed.
 type custodianHost struct {
 	cfg    Config
 	clock  shared_time.Clock
@@ -253,14 +253,13 @@ func (t *tending) changed() { t.keepers().Changed() }
 // decision on each custodian it holds lost among them, its passes going on a
 // poll apart while the rounds wait (passing). Each round waits as long as its
 // own answers take, and no trigger cuts it short: a trigger that stands
-// still is a new decision, on what the custodian knows then. As first built
-// it watched again at once: on servers a trigger that still stood began
-// the next decision within a poll, while a question to a machine that is
-// gone waits a sixth of the policy's time to hold a custodian lost for its
-// answer, and between its decisions what the custodian heard of the others
-// came on no log, nor was any custodian it held lost decided. After that the
-// hearing's round came first, and for as long as it waited for a machine that
-// is gone the primary had no word of this custodian's to go on by.
+// still is a new decision, on what the custodian knows then. Were it to watch
+// again at once, a trigger that still stands would begin the next decision
+// within a poll, while a question to a machine that is gone waits a sixth of
+// the policy's time to hold a custodian lost: what the custodian heard of the
+// others would come on no log, and no custodian it holds lost would be
+// decided. The pass comes before the hearing's round, which waits for a
+// machine that is gone: the primary needs this custodian's word meanwhile.
 func (h *custodianHost) between(ctx context.Context, poll time.Duration) error {
 	t := h.tendingNow()
 	defer h.renewing(ctx, t, poll)()
@@ -394,7 +393,7 @@ func (h *custodianHost) tendingNow() *tending {
 // has the custodian keep the shares dealt to it. The copy LoadMaterials
 // opened — what proved, before anything was watched, that the key opens on
 // this TEE — is cleared, so that no copy of the key outlives its
-// destruction in this process (finding A9-6); mat keeps its public half.
+// destruction in this process; mat keeps its public half.
 func openCustodianKeys(cfg Config, mat *materials, pol failover.Policy) (failover.CustodianKeys, error) {
 	h := cfg.CrossCloud.Custody
 	if h.KeysDir == "" || h.ListenAddress == "" {
@@ -865,7 +864,7 @@ func (h *custodianHost) rounds(ctx context.Context, t *tending, meanwhile failov
 		return nil
 	}
 	// The tending has ended — on a trigger, or the watch was stopped —: no
-	// round begins (finding A9-4).
+	// round begins.
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -1202,8 +1201,8 @@ func (h *custodianHost) onItsLog(act journalAct) error {
 // failover holds it for as long as it is carried out. And nothing once the
 // custodian has left the tending its rounds are taken in: from a trigger
 // on, no round opens, deals, puts in force or destroys anything until the
-// custodian tends again (finding A9-4). Whether it has left is read under
-// the floor, as the keeper's acts read it (tending.acts).
+// custodian tends again. Whether it has left is read under the floor, as
+// the keeper's acts read it (tending.acts).
 func (h *custodianHost) redealJournal(write journal) journal {
 	return func(act journalAct) error {
 		return h.whenTheFloorIsFree(func() error {
@@ -2040,9 +2039,9 @@ func (h *custodianHost) Close() {
 // something changes nothing when it comes, and the watch returns once the
 // pass and the rounds under way are over (tendBeside): a round begins
 // nothing after the end and records nothing, and a decision in it does not
-// wait for the hearing's round of questions (finding A9-4). Nothing of the
-// tending runs after it: what a pass or a round signs with, the command
-// lets go of when the watch has returned.
+// wait for the hearing's round of questions. Nothing of the tending runs
+// after it: what a pass or a round signs with, the command lets go of when
+// the watch has returned.
 func (h *custodianHost) watch(ctx context.Context, w *failover.Watcher, poll time.Duration, logger *slog.Logger) (*failover.Trigger, error) {
 	stop := h.tendBeside(ctx, poll)
 	trig, err := w.Watch(ctx, poll, logger)
@@ -2114,12 +2113,12 @@ func (h *custodianHost) renewing(ctx context.Context, t *tending, poll time.Dura
 // (rounds; failover.Meanwhile): the passes of tending t's keepers, a poll
 // apart, until the wait is over. A pass takes what the sentinel dealt and
 // says the custodian's word; between two passes the word is renewed
-// (renewing), for as long as the last one vouches for it. As first built the
-// rounds held the passes back while they waited — a round waits for a
-// member as long as the policy's time for an answer —, and on servers the
-// sentinel of the turn, its lease run out, halted, not heard, while a
-// member of a re-dealing answered slowly. A pass that fails is said as one at
-// the tending's own pace is (tend). Nothing, for a host that tends nothing yet.
+// (renewing), for as long as the last one vouches for it. A round waits for a
+// member as long as the policy's time for an answer: were the passes held back
+// that long, the sentinel of the turn would run out of its lease and halt
+// because one member of a re-dealing answers slowly. A pass that fails is said
+// as one at the tending's own pace is (tend). Nothing, for a host that tends
+// nothing yet.
 func (h *custodianHost) passing(ctx context.Context, t *tending, poll time.Duration) failover.Meanwhile {
 	if t == nil {
 		return nil

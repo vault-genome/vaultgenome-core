@@ -18,12 +18,12 @@ import (
 // there: it was never started, and nothing answers at its address. The two
 // that stay open the replacement by it; once it has kept silent to each of
 // them for longer than the policy's time to hold a custodian lost, they go
-// past it (ADR 0042, decision 8; finding A4-1). Each says so once, naming
-// it, and opens the replacement into the same place by the second machine
-// of the reserve; that replacement stands for the second machine and the
-// two that stayed, each of the three holds generation 0 in one new sharing,
-// and each gives that lineage: one replacement, from the policy's set, to
-// the set with the second machine of the reserve in place 1.
+// past it (ADR 0042, decision 8). Each says so once, naming it, and opens
+// the replacement into the same place by the second machine of the reserve;
+// that replacement stands for the second machine and the two that stayed,
+// each of the three holds generation 0 in one new sharing, and each gives
+// that lineage: one replacement, from the policy's set, to the set with the
+// second machine of the reserve in place 1.
 func TestLiveCustody_AMachineOfTheReserveThatKeepsSilentIsGonePast(t *testing.T) {
 	r := newCustodyRigWith(t, "300s", custodyRigOptions{reserve: 2, lostAfter: "20s"})
 	dir := t.TempDir()

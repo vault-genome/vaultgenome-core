@@ -1,179 +1,98 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Package main (cmd/sagvd) is the entry point for the Secure AI Genome
-// Vault Daemon — the authority process of the AI Continuity Platform.
+// Package main (cmd/sagvd) is the Secure AI Genome Vault Daemon: the authority
+// that decides whether a sealed genome is restored, on which machine, and
+// whether what came back is the model that was sealed.
 //
-// # Doctrinal role
+// Trust admission, the session, staged disclosure, validation and release are
+// decided in internal/vault, and this program drives them. The tests in
+// test/doctrine hold the tree to that: no other package under internal imports
+// the packages that decide.
 //
-// sagvd is the sole authority on every continuity-relevant decision:
-// trust admission, trusted-session issuance, staged-disclosure
-// authorization, validation coordination, and release. No other binary
-// in this repository may produce authority artifacts. This constraint
-// is enforced by the doctrine tests in /test/doctrine and by the
-// import-graph rule that /internal/compute and
-// /internal/validation/semantic may not import any package under
-// /internal/vault.
+// # A job
 //
-// Corresponds to the "Neural Seed Vault" daemon in USPTO filing P1
-// (April 2026). The canonical name in this repository is the Secure AI
-// Genome Vault (SAGV), per docs/doctrine/terminology.md §1.1.
+// An operator names a sealed genome of genome.bundle_dir in POST /v1/jobs. A
+// worker (acp-compute) dials vault.listen_address, and the two attest to each
+// other. The daemon carries the job through the nine stages of ADR 0015
+// (internal/vault/orchestration):
 //
-// # Phase 1 status
+//  1. Recovery request: the request is admitted, once for its request_id.
+//  2. Trust admission: the policy profile, the operator's stop list and the
+//     worker's attested measurement decide.
+//  3. Trusted session: it is issued for this job.
+//  4. Staged disclosure: the genome is opened with its key, and its model side
+//     goes to the session, one signed and sealed envelope for each component.
+//     The references that judge the answer stay here.
+//  5. Delegated compute: a signed manifest and the disclosures are the
+//     worker's JobRequest.
+//  6. Return path: the answer's signature, manifest, kind and size are
+//     checked.
+//  7. Validation: the answer is held to the references by top-1 agreement and
+//     by the equivalence gate (ADR 0008, 0013, 0020), and six operational
+//     checks read the job's own artifacts.
+//  8. Release decision: it is signed. A refusal is a signed decision too.
+//  9. Audit: the log's tip seals the flow.
 //
-// Production-shape authority daemon. Listens on two TCP sockets:
+// Every decision is on audit.log_path before it takes effect (ADR 0014). A log
+// that cannot take a record stops the job.
 //
-//   - vault.listen_address — Return Path inbound: acp-compute workers
-//     dial here, complete the 4-frame handshake, and receive one
-//     JobRequest per session.
-//   - http_api.listen_address — operator REST API: POST /v1/jobs names a
-//     sealed genome in genome.bundle_dir and enqueues a gate job for it;
-//     GET /v1/jobs/{id} reports status, the genome, and — once the
-//     worker has answered — the gate's signed verdict and the worker's
-//     CandidateOutput.
-//
-// Dispatch is single-worker in Phase 1 (one handshake in flight at a
-// time). A bounded dispatcher pool lands in Phase 2 when multi-tenant
-// parallelism is on the critical path.
-//
-// A job is a gate job (ADR 0013, genome_job.go) and a RecoveryRequest into
-// the nine-stage flow (ADR 0015, internal/vault/orchestration): sagvd admits
-// the request at intake, and when a worker that proved its pinned TEE
-// identity is ready it decides trust for it (the operator's stop list, the
-// policy profile, the attested peer), issues the session, opens the named
-// genome with its key and discloses its model side to that session — one
-// signed, sealed envelope per component — issues the signed manifest, ships
-// the disclosures as the JobRequest, and — after the CandidateOutputFrame's
-// signature, manifest binding, output-kind binding and size budget have
-// been checked — holds the worker's outputs to the references on two
-// dimensions (top-1 agreement; the determinism ladder, byte-exact first,
-// then within genome.gate's tolerance), runs the six operational sub-checks
-// over the job's own artifacts, signs the release decision and seals the
-// flow. A refusal is a signed decision too. Every one of those decisions is
-// on audit.log_path first (ADR 0014): a log that cannot take a record stops
-// the stage.
+// The daemon serves runtime.max_sessions workers at a time, one unless set.
+// With queue.path the jobs are on disk: a restart takes up again what was
+// accepted and not finished (ADR 0026).
 //
 // # Configuration
 //
-// Configured via a single JSON file (see cmd/sagvd/config.go for the
-// full schema). Top-level keys:
+// One JSON file, named by -config. cmd/sagvd/config.go describes every field,
+// and a field it does not know is refused. The sections:
 //
-//   - vault.listen_address      TCP listener for Return Path inbound
-//   - vault.tls                 mTLS material when TLS is enabled
-//   - http_api.listen_address   TCP listener for the operator REST API
-//   - http_api.bearer_token     optional Bearer token for POST /v1/jobs
-//   - tee.provider              "gcp-sev-snp" (the chip signs, reports through
-//     configfs-tsm), "gcp-tdx" (a TDX quote through configfs-tsm; the
-//     measurement is SHA-384 of MRTD and RTMR0..3, ADR 0018), "azure-sev-snp"
-//     (an Azure SEV-SNP Confidential VM: the chip's report from the vTPM's
-//     HCL report, bound to the nonce by a TPM quote), "azure-cgpu"
-//     (an Azure confidential GPU VM: the SEV-SNP report from the vTPM, a
-//     TPM quote binding the challenge, NVIDIA's tokens for the H100;
-//     gpu_attest_command required, ADR 0019) or "simulated"
-//     (+insecure_simulation)
-//   - tee.workload_descriptor   names the workload; the simulator hashes it
-//   - tee.seed_path             32-byte Ed25519 seed (simulated only)
-//   - tee.peer.*                the worker's TEE pin: provider, measurement
-//     (48 bytes for SEV-SNP and TDX), amd_cert_chain_path
-//     (vcek_cache_dir, amd_kds_url, min_reported_tcb, sev_snp — the
-//     TCB floors, the platform's word, the guest's policy, the
-//     mitigation vector, chip_ids; ADR 0033) for a SEV-SNP peer, pcs_cache_dir (pcs_url,
-//     acceptable_tcb_statuses) for a TDX peer, the AMD
-//     fields plus nras_cache_dir (nras_jwks_url, gpu_policy)
-//     for an azure-cgpu peer, or public_key_path for a
-//     simulated one
-//   - keys.authority_signing    kid + seed for authority-bound signatures (signs gate verdicts)
-//   - keys.audit_signing        kid + seed that signs the audit logs
-//   - keys.session_sealing      kid + AES-256 key for SealedMaterial (pre-shared with worker)
-//   - audit.log_path            the Return Path audit log: every decision about a
-//     job, before it takes effect (required with gate jobs)
-//   - operator_stop.*           the operator's signed stop list (kid,
-//     public_key_path, list_path) trust consults at every admission:
-//     stop-all denies every job, a revoked measurement denies that worker
-//   - workers.registry_path     JSON file of {kid, signing_pubkey_hex}
-//   - genome.bundle_dir         the .genome bundles a job may name, with
-//     their key files or escrow envelopes beside them
-//   - genome.key_escrow_path    the escrow private key that opens <bundle>.escrow,
-//     as `sagvd escrow-provision` wrote it (under the KEM suite crypto.profile
-//     writes, or -suite; ADR 0029): sealed to this host's TEE and
-//     unsealed in memory at start (ADR 0016); a plaintext key is accepted
-//     under tee.insecure_simulation only (falls back to
-//     crosscloud.key_escrow_path)
-//   - tee.sev_guest_device      the sev-guest device the sealer derives its key
-//     through (default /dev/sev-guest; gcp-sev-snp only)
-//   - genome.gate               atol, rtol, max_non_critical_outliers of the
-//     native-float door (defaults 1e-2, 1e-3, 0); genome.gate.bfloat16
-//     {atol, rtol}, when set, is the tolerance a genome whose recipe
-//     computed in bfloat16 is held to (its logits differ by bfloat16
-//     quanta across devices); part of the session's policy version
-//   - runtime.*                 handshake / job / http timeouts; max_payload_bytes
-//     bounds the model side of one job; evidence_max_age_seconds is how
-//     old a worker's Evidence may be when it is handed a job (default: the
-//     attestation TTL, 5 min)
-//   - crypto.profile            the cryptographic profile (ADR 0029): general
-//     (default; X25519 written, every suite accepted), fips (P-384 written;
-//     P-384, ML-KEM-768 and the MLKEM1024-P384 hybrid accepted) or cnsa (the
-//     hybrid only) — the KEM suite the authority encapsulates keys under
-//     across clouds and the suites it accepts a destination's answer under;
-//     crypto.kem_suites narrows the profile's list, in order of preference
-//   - health.listen_address     HTTP listener for /healthz /readyz /metrics
-//   - log.level, log.format     debug|info|warn|error, json|text
+//   - vault: the Return Path listener for workers and its mTLS, which is
+//     required off loopback
+//   - http_api: the operator REST API and its bearer token, which is required
+//     off loopback
+//   - tee: the TEE this host attests with and what seals its key files (ADR
+//     0023, 0025); in tee.peer the worker's TEE: its family, its measurement
+//     and what its Evidence is held to (ADR 0018, 0019, 0033, 0037, 0038)
+//   - keys: authority_signing signs the authority's artifacts, audit_signing
+//     the audit logs; session_sealing, which the worker has too, seals what is
+//     disclosed
+//   - crypto: the cryptographic profile, which names the KEM and signature
+//     suites written and accepted (ADR 0029, 0031)
+//   - workers: the registry of the workers' signing keys
+//   - genome: the directory of sealed genomes, the escrow key that opens their
+//     keys (ADR 0016, 0022) and the gate's tolerance; without bundle_dir the
+//     REST API accepts no job
+//   - audit: the Return Path audit log and its closed segments (ADR 0014,
+//     0027); required with genome.bundle_dir
+//   - queue: the job store and its bounds (ADR 0026, 0027)
+//   - operator_stop: the operator's signed stop list, read at every admission
+//     (ADR 0010)
+//   - console: the listener of people's consoles (ADR 0039)
+//   - runtime: timeouts, sessions at a time, the size of a genome, the age of
+//     a worker's Evidence
+//   - health: the listener of /healthz, /readyz and /metrics
+//   - log: level and format
+//   - crosscloud: key release to a machine in another cloud, for the commands
+//     below
 //
-// # HTTP surfaces
+// # HTTP
 //
-// Operator REST API (configured by http_api.listen_address):
+// docs/reference/api.md describes POST /v1/jobs and GET /v1/jobs/{id}, and
+// docs/operator/04_observability.md the metrics. A job is counted before it is
+// seen finished: whoever reads a finished job finds it in the metrics.
 //
-//   - POST /v1/jobs                 → {"job_id","request_id","state","genome"}
-//     Body: {"genome": {"bundle": "<name in genome.bundle_dir>",
-//     "key_file": "<name>" (omit to use <bundle>.escrow)},
-//     "deadline_seconds_from_now": N,
-//     "request_id", "policy_profile" ("gate"), "requester_identity",
-//     "contour": {…} — all optional}
-//   - GET  /v1/jobs/{id}            → status, state, genome, the flow (every
-//     transition taken; the signed attestation, session, manifest,
-//     validation result and release decision; the disclosures' digests),
-//     and when released the gate verdict (level, door, attempts,
-//     signed_verdict), the top-1 report and the candidate
+// # Stopping
 //
-// Health / observability (configured by health.listen_address):
+// SIGINT and SIGTERM close the Return Path listener and the open sessions. A
+// job in flight fails on the record; a queued one waits in queue.path for the
+// next start. Then /healthz and /readyz answer 503, the HTTP servers close,
+// and the keys in memory are zeroized.
 //
-//   - GET /healthz → 200 "ok\n" while the process is alive
-//   - GET /readyz  → 200 "ready\n" after bootstrap validation
-//   - GET /metrics → Prometheus text-format exposition
+// # Commands
 //
-// Metrics family (all `sagvd_*`, backed by
-// /internal/observability/metrics):
-//
-//   - jobs_submitted_total            (counter)
-//   - jobs_completed_total{outcome}   (counter: success|reject|fail)
-//   - gate_verdicts_total{level}      (counter: EXACT|EQUIVALENT|FAIL)
-//   - release_decisions_total{decision} (counter: release|refuse|trust_denied)
-//   - audit_events_total{kind}        (counter)
-//   - sessions_opened_total           (counter)
-//   - handshake_failures_total        (counter)
-//   - http_requests_total{route,status} (counter)
-//   - queue_depth                     (gauge)
-//   - last_success_unix               (gauge)
-//   - start_unix                      (gauge)
-//
-// A job's outcome is counted before the job is seen finished: whoever
-// reads a finished job (GET /v1/jobs/{id}) reads its counts.
-//
-// # Operational notes
-//
-// Graceful shutdown: SIGINT / SIGTERM flip health to 503, drain the
-// two HTTP servers, stop accepting new Return Path connections, allow
-// the in-flight session to finish (bounded by RuntimeConfig.JobTimeout),
-// then Zeroize the in-memory keystore.
-//
-// # Binaries
-//
-// Three binaries ship together:
-//
-//   - sagvd       : THIS authority / vault daemon.
-//   - acp-compute : external compute worker.
-//   - acpctl      : operator control-plane CLI.
-//
-// See docs/internal/phase1-v2-plan.md for how these three compose into the
-// investor-demo round-trip.
+// identity prints what other hosts pin. escrow-provision and seal-keys seal
+// this host's keys to its TEE. crosscloud-restore, crosscloud-confirm and
+// failover release a genome's key to an attested machine and confirm what it
+// restored (ADR 0006, 0011, 0012, 0041, 0042, 0044). `sagvd help` describes
+// them.
 package main

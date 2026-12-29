@@ -23,7 +23,7 @@ import (
 // in production mode (ADR 0036): its key files come from the parent over
 // vsock, sealed to the image, and its log goes back the same way.
 
-// maxSecretFilesBytes bounds what the parent may hand in: two key files,
+// maxSecretFilesBytes bounds what the parent may hand in: the key files,
 // sealed, are a few kilobytes.
 const maxSecretFilesBytes = 1 << 20
 
@@ -46,11 +46,11 @@ type secretFilesAnswer struct {
 // writes them, mode 0600, at the paths the config names — in the
 // enclave's memory, since its root file system is. Every key file the
 // config names must come and nothing else may: a parent cannot plant a
-// file the daemon would read. Nothing is written unless all of them came. What arrives is ciphertext when the
-// operator sealed it (`acp-bootstrap seal-keys -pcr0`), and opening it is
-// KMS's to allow, to this image's attestation only. The enclave reads one
-// answer and closes first, so the parent, waiting for that close, never
-// cuts the answer short.
+// file the daemon would read. Nothing is written unless all of them come. What
+// arrives is ciphertext when the operator sealed it (`acp-bootstrap seal-keys
+// -pcr0`), and opening it is KMS's to allow, to this image's attestation only.
+// The enclave reads one answer and closes first, so the parent, waiting for
+// that close, never cuts the answer short.
 func fetchSecretFiles(cfg Config) error {
 	want := secretFiles(cfg)
 	ctx, cancel := context.WithTimeout(context.Background(), secretFilesTimeout)

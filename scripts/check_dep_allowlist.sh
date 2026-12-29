@@ -5,12 +5,11 @@
 # check_dep_allowlist.sh — fails if this module declares a direct Go-module
 # dependency that is not present on scripts/dep_allowlist.txt.
 #
-# Doctrinal role
+# Why
 #
-#   Policy docs/doctrine/ci-security-policy.md §3.1 fixes the set of allowed direct
-#   dependencies. A silent addition — even a reputable one — is a governance
-#   violation: every external surface we link against widens the supply-chain
-#   blast radius. This script is the mechanical enforcement of that rule.
+#   docs/doctrine/ci-security-policy.md §3.1 fixes the set of allowed direct
+#   dependencies: each of them widens what the product has to trust. A new one
+#   goes on the list with its reason, or fails here.
 #
 # Behavior
 #

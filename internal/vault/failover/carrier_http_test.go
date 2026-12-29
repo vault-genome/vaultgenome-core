@@ -66,10 +66,10 @@ func (rt routed) RoundTrip(req *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(out)
 }
 
-// The plan's step 11 over HTTP: custodian three is lost, and the two that
-// stay and the first machine of the reserve replace it by their rounds,
-// each asking the others at the endpoints the policy gives — for a key,
-// for what their parcels hold, for the statements they do not keep —, each
+// A replacement over HTTP: custodian three is lost, and the two that stay
+// and the first machine of the reserve replace it by their rounds, each
+// asking the others at the endpoints the policy gives — for a key, for
+// what their parcels hold, for the statements they do not keep —, each
 // answering at its own. Any two of the three new shares give the key the
 // sentinel sealed.
 func TestHTTPCarrier_TheMachinesReplaceACustodianOverHTTP(t *testing.T) {

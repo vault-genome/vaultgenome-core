@@ -42,9 +42,8 @@ func holdingMaterials(t *testing.T, cfg Config, clock shared_time.Clock) *materi
 // with the cross-cloud keys its command holds from its start (ADR 0023:
 // unsealed at start, zeroed on exit): with the audit key's file and the
 // transport's client key gone once the host stood, each act still is, and
-// what it records is on the log. As first built each act unsealed both
-// again, and on a host that seals to its chip and its vTPM an act took
-// seconds. Once the materials are closed the audit key signs nothing.
+// what it records is on the log. Once the materials are closed the audit
+// key signs nothing.
 func TestCustodianHost_ItsActsOnTheLogUnsealNothing(t *testing.T) {
 	f := newFailoverFixture(t)
 	f.asCustodianHost(t)

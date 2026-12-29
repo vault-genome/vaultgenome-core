@@ -13,10 +13,9 @@
 # was true at least once (one branch) and false at least once (the other).
 #
 # What this script reports, per package and in total: branches covered over
-# branches instrumented, and — in the per-package files — every condition that
-# was never seen on one side. No threshold yet: the number is reported, in the
-# job summary of the workflow and as an artifact, so it is visible and can be
-# ratcheted later the way the statement floors were.
+# branches instrumented, and, in the per-package files, every condition that
+# was never seen on one side. No threshold is enforced: the numbers go to the
+# job summary of the workflow and to an artifact.
 #
 # gobco takes one package per invocation, so the script runs it once per
 # package. Each run leaves two files under dist/branch-coverage/:

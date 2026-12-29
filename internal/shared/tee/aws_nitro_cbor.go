@@ -9,16 +9,15 @@ package tee
 // subset of CBOR: unsigned and negative integers, byte and text strings,
 // arrays, maps with integer or text keys, the null value and one tag (18,
 // COSE_Sign1). Lengths are definite or indefinite (RFC 8949 §3.2.2 and
-// §3.2.3) — the hypervisor writes the document's map with an indefinite
-// length, as the four production captures of May 2026 show. This file
-// decodes exactly that subset and refuses everything else — floating-point
-// numbers, the other simple values, reserved additional-information
-// values, a break code outside an indefinite-length item — so the parser
-// has no branch the hypervisor's encoder never takes. It is written from
-// the RFC rather than taken from a library because a CBOR library would be
-// the first third-party parser on the path an unauthenticated peer's bytes
-// take before any signature is checked (see docs/dependencies/ for the
-// policy).
+// §3.2.3): the hypervisor writes the document's map with an indefinite
+// length. This file decodes exactly that subset and refuses everything else —
+// floating-point numbers, the other simple values, reserved
+// additional-information values, a break code outside an indefinite-length
+// item — so the parser has no branch the hypervisor's encoder never takes. It
+// is written from the RFC rather than taken from a library because a CBOR
+// library would be the first third-party parser on the path an
+// unauthenticated peer's bytes take before any signature is checked (see
+// docs/dependencies/ for the policy).
 //
 // The encoder writes definite lengths only. The verifier needs it for the
 // Sig_structure of RFC 9052 §4.4, which is rebuilt from the envelope's

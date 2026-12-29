@@ -274,7 +274,7 @@ func (c *custody) read(raw []byte) revocation.List {
 	return l
 }
 
-// take takes a stop list the operator signed, as custodianConsole.handleStop
+// take takes a stop list the operator signed, as custodianConsole.takeStop
 // does.
 func (k *keeper) take(raw []byte) (int, any) {
 	c := k.custody

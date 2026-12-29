@@ -18,9 +18,7 @@ import (
 // Every TLS of the product is 1.3, checks the other side, and leaves the
 // agreement of the key to Go, whose first choice is the hybrid of ML-KEM-768
 // and X25519 in the default build and in the one on the certified module
-// alike. Until 2026-12-26 a page for banks said that the default build
-// agreed it by X25519 alone: nothing held what is said of the channel to
-// the code.
+// alike. What the pages say of the channel is held to the code here.
 
 // setByOthers are the names that would take one of these away: the check of the
 // certificate, the version, the key's agreement, the ciphers.

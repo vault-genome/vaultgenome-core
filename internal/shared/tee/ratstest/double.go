@@ -1,12 +1,11 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package ratstest is a RATS Verifier for tests: the subset of Veraison's
-// challenge-response API the delegated verifier uses (ADR 0025, step
-// 2b), the sessions, the EAR signed ES256 under its own key. The
-// appraisal is the test's: a function judging the posted message for
-// the session's nonce. Shaped after the bench's verifierapi, so what
-// passes here is what the bench's TDX verifier and Veraison answer.
+// Package ratstest is a RATS Verifier for tests: the part of Veraison's
+// challenge-response API that the delegated verifier uses (ADR 0025), its
+// sessions, and an EAR signed ES256 under a key of its own. The appraisal is
+// the test's: a function that judges the posted message for the session's
+// nonce.
 package ratstest
 
 import (

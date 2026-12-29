@@ -168,8 +168,7 @@ IP="${IP:-$(az vm list-ip-addresses -g "$RG" -n "$NAME" --query '[0].virtualMach
 # The serial log is the blob boot diagnostics keeps: fetched as bytes by
 # the address az gives, and decoded with what does not decode replaced.
 # az's get-boot-log decodes the log whole and stops on a character the
-# console split between two writers — on 0.15.0's first run on Azure a
-# byte 0xe2 at 166271, and no record was read for thirty minutes.
+# console split between two writers.
 bootlog() {
   local uri
   uri="$(az vm boot-diagnostics get-boot-log-uris -g "$RG" -n "$NAME" --query serialConsoleLogBlobUri -o tsv 2>/dev/null || true)"

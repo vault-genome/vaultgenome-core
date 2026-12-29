@@ -12,11 +12,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The signature block beyond the 48-byte r and s is reserved and zero; a
-// report with anything else there is not what the firmware emitted and is
-// refused at the parse (ADR 0034: found by the differential test, which
-// saw the product verify 416 single-byte mutants of every genuine report
-// while go-sev-guest refused them all).
+// The signature block beyond the 48-byte r and s is reserved and zero, and no
+// signature covers it. A report with anything else there is not what the
+// firmware emitted and is refused at the parse, as go-sev-guest refuses it (ADR
+// 0034).
 func TestSEVSNPParse_RefusesANonZeroSignatureReserve(t *testing.T) {
 	matches, err := filepath.Glob("../../../test/captures/gcp-sev-snp/keybind/*/report-vaultgenome.bin")
 	require.NoError(t, err)

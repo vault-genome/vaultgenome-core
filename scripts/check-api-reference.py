@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Check docs/reference/api.md against a real run's job-submit.json and job.json.
 
-Usage: check_api_doc.py <api.md> <evidence-dir>
+Usage: check-api-reference.py <api.md> <evidence-dir>
 Exit 0 when every field the page documents for the two responses is present
 in the run's JSON (and the run's top-level keys are all documented); exit 1
 otherwise, naming the differences.

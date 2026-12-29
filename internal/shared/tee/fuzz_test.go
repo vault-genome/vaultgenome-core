@@ -3,29 +3,19 @@
 
 package tee
 
-// Native-Go fuzzing harnesses for the TEE parsers. The tests use Go
-// 1.18+ `testing.F` so they run as ordinary unit tests in CI (with the
-// minimal seed corpus) and can be exercised more deeply in
-// developer / scheduled environments via `go test -fuzz=...`.
+// Fuzz tests of the package's parsers. `go test` runs each on its seeds, and
+// `go test -fuzz=<name>` goes on from there.
 //
-// Targets:
-//
-//   - FuzzSimulatedVerifier_Verify_NoPanic — verifier MUST never panic
-//     regardless of input shape; either accept legitimate evidence or
-//     return a typed error.
-//   - FuzzSimulatedRoundTrip — Quote+Verify must round-trip cleanly
-//     for every (workload-descriptor, seed, nonce) triple where the
-//     nonce meets NonceMinBytes.
-//   - FuzzFakeAttestation_Parse_NoPanic — the fake-hardware envelope
-//     parser used by integration tests MUST also not panic on
-//     adversarial bytes.
-//
-// The Nitro verifier's CBOR and COSE_Sign1 parsers (aws_nitro_cbor.go,
-// aws_nitro_cose.go) are the first in-house parsers on the path an
-// unauthenticated peer's bytes take before any signature is checked;
-// FuzzCBORDecode_NoPanic and FuzzAWSNitroVerifier_Verify_NoPanic hold
-// them to the same rule as the simulated verifier: any error, never a
-// panic.
+//   - FuzzSimulatedVerifier_Verify_NoPanic: whatever the bytes, the verifier
+//     accepts genuine evidence or returns an error, and does not panic.
+//   - FuzzSimulatedRoundTrip: Verify accepts what Quote made, for every
+//     workload, seed and nonce of NonceMinBytes or more.
+//   - FuzzFakeAttestation_Parse_NoPanic: the parser of the fake hardware's
+//     envelope (fake_hardware_test.go) does not panic.
+//   - FuzzCBORDecode_NoPanic and FuzzAWSNitroVerifier_Verify_NoPanic: the CBOR
+//     and COSE_Sign1 parsers of the Nitro verifier (aws_nitro_cbor.go,
+//     aws_nitro_cose.go) read an unauthenticated peer's bytes before any
+//     signature is checked. They too return an error and do not panic.
 
 import (
 	"bytes"
@@ -35,10 +25,8 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 )
 
-// FuzzSimulatedVerifier_Verify_NoPanic asserts the verifier never
-// panics regardless of input. A crash here is a denial-of-service
-// vector — an attacker who can submit attestation evidence to sagvd
-// could otherwise crash the daemon.
+// FuzzSimulatedVerifier_Verify_NoPanic checks that the verifier does not panic
+// on any input: whoever can send a daemon evidence could otherwise stop it.
 func FuzzSimulatedVerifier_Verify_NoPanic(f *testing.F) {
 	// Seed corpus: legitimate evidence + adversarial mutations.
 	seed := bytes.Repeat([]byte{0x42}, crypto.Ed25519SeedSize)
@@ -120,11 +108,8 @@ func FuzzSimulatedRoundTrip(f *testing.F) {
 	})
 }
 
-// FuzzFakeAttestation_Parse_NoPanic asserts the test-only fake
-// envelope parser (used by integration_test.go to drive the
-// Phase-2-stub TEE adapters) cannot be made to panic. Even though the
-// fake never runs in production, hardening it ensures the test
-// harness stays reliable under future schema evolution.
+// FuzzFakeAttestation_Parse_NoPanic checks that the parser of the fake
+// hardware's envelope does not panic on any input.
 func FuzzFakeAttestation_Parse_NoPanic(f *testing.F) {
 	fh := newFakeHardware(f, "fuzz-fake")
 	good := fh.signAttestation("fuzz", make([]byte, NonceMinBytes), nil)

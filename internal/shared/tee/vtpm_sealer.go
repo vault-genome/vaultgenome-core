@@ -3,10 +3,9 @@
 
 package tee
 
-// The vTPM sealer. A TDX Trust Domain and an Azure confidential GPU VM
-// give the guest no sealing key of their own (SEV-SNP's derived key has no
-// counterpart there), but both give it a virtual TPM, and the TPM's
-// business is exactly this: to hold a secret that only a machine in a
+// The vTPM sealer. A TDX Trust Domain and an Azure confidential VM give the
+// guest no sealing key of their own, but both give it a virtual TPM, and the
+// TPM's business is exactly this: to hold a secret that only a machine in a
 // known state can have back.
 //
 // Seal makes a fresh AES-256 key, hands it to the vTPM as a sealed object

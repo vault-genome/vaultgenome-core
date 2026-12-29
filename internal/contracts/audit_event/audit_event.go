@@ -1,21 +1,18 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Package audit_event defines the AuditEvent canonical contract —
-// the structured, binder-attached evidence record of an authority decision.
+// Package audit_event defines the AuditEvent canonical contract: the record
+// of an authority's decision, and of what the decision rests on.
 //
-// # Doctrinal role
+// The audit log is a part of the decision (invariant 8, ADR 0004). An event
+// is on the log before what it records is told to the caller: a release
+// decision, a disclosure, a refused key release. The findings of a
+// validation that does not pass are recorded before its ValidationResult is
+// returned.
 //
-// Audit is first-class, not a log line. Every authority decision emits
-// AuditEvent records BEFORE the decision becomes visible to its callers.
-// VALIDATION_FINDING events in particular must be written before a fail or
-// conditional_fail ValidationResult is returned — un-evidenced decisions
-// are not governed decisions (docs/doctrine/validation-thresholds.md §9).
-//
-// AuditEvent records form a hash-chained append-only log. The chain is
-// implemented in /internal/audit/chain; this contract is the record shape.
-//
-// Canonical term: "Audit Event" — docs/doctrine/terminology.md §2, §3.
+// The events make a log that is only appended to, each holding the hash of
+// the one before it. internal/audit/chain writes and checks the chain. This
+// package holds the shape of one record.
 package audit_event
 
 import (
@@ -26,66 +23,31 @@ import (
 )
 
 const (
-	// SchemaVersionMin is held at 1 to keep v1 readers compatible with v1
-	// writers. v2 readers MUST be able to consume v1 events; a v1 reader
-	// that encounters a v2 event MUST refuse — the new Kind values added
-	// at v2 are uninterpretable by a v1 reader, and silently dropping
-	// them would break the receive-side audit-first-class invariant.
+	// SchemaVersionMin is 1: every reader verifies the events of every
+	// earlier version. A reader refuses an event of a later version than
+	// its own. It does not know the kinds that came with it, and an event
+	// left out in silence would break the audit-first-class invariant.
 	SchemaVersionMin uint16 = 1
 
-	// SchemaVersionCurrent / SchemaVersionMax bumped three times:
-	//   v1 → v2: Stage F.2 added KindDisclosureReceived and
-	//            KindReconstitutionDecided.
-	//   v2 → v3: Stage G added KindRecvValidationStarted and
-	//            KindRecvValidationCompleted — the audit slots for the
-	//            receive-side validator's operational-only dimension
-	//            verdict. The struct shape is unchanged; this is purely
-	//            a Kind-set extension.
-	//   v3 → v4: Phase 4 added four cross-cloud KMS-mediated restore
-	//            kinds — KindCrossCloudHandshakeInitiated,
-	//            KindCrossCloudAttestationVerified,
-	//            KindKeyReleaseAuthorized, KindCrossCloudRestoreCompleted.
-	//            These are emitted by the new internal/vault/kms
-	//            Coordinator package. Struct shape unchanged.
-	//   v4 → v5: ADR 0010 added KindKeyReleaseDenied, so a refused
-	//            key release is on the record as a decision of its own,
-	//            not only as the absence of an authorisation. Struct
-	//            shape unchanged.
-	//   v5 → v6: ADR 0012 added KindFailoverDecided: the release
-	//            authority's decision, under an operator-signed failover
-	//            policy, to move a genome to the standby — or to decline.
-	//            Struct shape unchanged.
-	//   v6 → v7: ADR 0027 added KindAuditSegmentClosed: the daemon's
-	//            record, as the first event of a fresh segment of its
-	//            log, of the segment it closed — name, indices, tip,
-	//            length and SHA-256 of the archived file. Struct shape
-	//            unchanged.
-	//   v7 → v8: ADR 0031 added the optional alg field beside
-	//            signing_key_id and signature: the signature suite the
-	//            event was signed under, absent for ed25519 (what every
-	//            event before v8 carried) and named for
-	//            ecdsa-p384-sha384 and ml-dsa-87. Kind set unchanged.
-	//            A v7 reader refuses a v8 event; a v8 reader verifies
-	//            every earlier event as it did.
-	//   v8 → v9: ADR 0039 added KindConsoleAction: what a person did
-	//            through the console — joined, was removed, set or lifted
-	//            the emergency stop — on the record before it takes
-	//            effect. Struct shape unchanged.
-	//   v9 → v10: ADR 0041 added KindChainContinued: the release
-	//            authority's record that the standby of a failover went
-	//            on by itself — the generation after the one released,
-	//            sealed under the sentinel key and the TEE the operator's
-	//            policy names for the standby. Struct shape unchanged.
-	//   v10 → v11: ADR 0042 added eight kinds of a custodian's log: a
-	//            share held, a share destroyed, a fault found in what
-	//            it was dealt, a failover that was not completed, a
-	//            custodian held lost, a custodian held lost no longer,
-	//            the shares dealt anew, and the set of custodians
-	//            changed. Struct shape unchanged.
-	// See docs/doctrine/bootstrap-contracts.md §5 (contract-frozen
-	// discipline), the Stage F.2 / Stage G doctrine notes in
-	// docs/internal/status-journal.md, ADR 0006 (cross-cloud KMS-mediated
-	// restore) and ADR 0010 (operator stop and recorded refusals).
+	// SchemaVersionCurrent is what this build writes, and SchemaVersionMax
+	// the latest it reads. The shape of the record is one for all versions
+	// but for alg. What each version knows beyond the one before it:
+	//
+	//   - v2: KindDisclosureReceived and KindReconstitutionDecided.
+	//   - v3: KindRecvValidationStarted and KindRecvValidationCompleted.
+	//   - v4: the four kinds of a restore across clouds (ADR 0006).
+	//   - v5: KindKeyReleaseDenied (ADR 0010).
+	//   - v6: KindFailoverDecided (ADR 0012).
+	//   - v7: KindAuditSegmentClosed (ADR 0027).
+	//   - v8: the optional field alg, the signature suite of the event
+	//     (ADR 0031). It is absent for ed25519, which every event before
+	//     v8 is signed under, and named for ecdsa-p384-sha384 and
+	//     ml-dsa-87.
+	//   - v9: KindConsoleAction (ADR 0039).
+	//   - v10: KindChainContinued (ADR 0041).
+	//   - v11: the eight kinds of a custodian's log, and
+	//     KindPolicyInForce, which every host that runs a failover policy
+	//     writes (ADR 0042).
 	SchemaVersionMax     uint16 = 11
 	SchemaVersionCurrent uint16 = 11
 
@@ -93,29 +55,21 @@ const (
 	HashSize = 32
 )
 
-// Kind enumerates the event types. The list is frozen at any given
-// SchemaVersion; new kinds require a schema-version bump (see the
-// SchemaVersion constants above) and a migration plan.
+// Kind enumerates the event types. The list is fixed for a SchemaVersion:
+// a new kind comes with a new version (see the SchemaVersion constants
+// above).
 //
-// Kinds are partitioned into three families:
+// Kinds are partitioned into two families:
 //
 //   - Release-side (v1, stages 1–8 + incident arcs): the Vault's
 //     terminal-authority audit slots — REQUEST_RECEIVED through
 //     INCIDENT_TERMINATED.
-//   - Receive-side envelope/decision (v2, Stage F): the recipient
-//     environment's bootstrap-and-reconstitution audit slots —
-//     DISCLOSURE_RECEIVED and RECONSTITUTION_DECIDED. See
-//     docs/doctrine/bootstrap-contracts.md.
-//   - Receive-side validator (v3, Stage G): the receive-side
-//     operational-only validator's audit slots — RECV_VALIDATION_STARTED
-//     and RECV_VALIDATION_COMPLETED. These are distinct from the
-//     release-side VALIDATION_* kinds because an observer cross-checking
-//     the two sides' ledgers must be able to tell release verdicts and
-//     receive verdicts apart at the Kind level.
-//   - The three families share the AuditEvent envelope contract but are
-//     written into separate hash-chained logs (release-side chain vs
-//     receive-side chain). The shared envelope keeps the schema small
-//     and the cross-side cross-checks straightforward.
+//   - Receive-side (v2 and v3): the slots of a recipient that takes the
+//     disclosures of a genome, validates what they reassemble to and
+//     decides — DISCLOSURE_RECEIVED, RECONSTITUTION_DECIDED,
+//     RECV_VALIDATION_STARTED and RECV_VALIDATION_COMPLETED. No program
+//     writes them. They are part of schema versions 2 and 3, so every
+//     reader knows them.
 type Kind string
 
 const (
@@ -135,91 +89,46 @@ const (
 	KindIncidentDetected     Kind = "INCIDENT_DETECTED"
 	KindIncidentTerminated   Kind = "INCIDENT_TERMINATED"
 
-	// Receive-side Kinds (SchemaVersion 2). Added in Stage F.2 to make
-	// receive-side audit a first-class artifact, mirroring release-side
-	// invariant #8. See docs/doctrine/bootstrap-contracts.md §2.2 and §2.3.
+	// Receive-side Kinds (SchemaVersion 2 and 3). No program writes them;
+	// every reader knows them.
 	//
-	// KindDisclosureReceived records the bootstrap orchestrator's
-	// acceptance of one DisclosureMessage as a ReceivedDisclosure. The
-	// audit record MUST be appended BEFORE the ReceivedDisclosure is
-	// surfaced to the caller — the same audit-event-before-message-surface
-	// discipline the StagedSequencer applies on the release side.
+	// KindDisclosureReceived records that the recipient accepted one
+	// DisclosureMessage.
 	KindDisclosureReceived Kind = "DISCLOSURE_RECEIVED"
 
-	// KindReconstitutionDecided records the receive-side terminal
-	// ReconstitutionDecision (accept / reassembly_failed / validation_failed).
-	// It is the receive-side mirror of KindReleaseDecided and is bound
-	// one-to-one to a ReconstitutionDecision via AuditEventID.
+	// KindReconstitutionDecided records the recipient's terminal decision:
+	// it accepts the genome, or it does not and why.
 	KindReconstitutionDecided Kind = "RECONSTITUTION_DECIDED"
 
-	// Receive-side validator Kinds (SchemaVersion 3). Added in Stage G
-	// to bind the receive-side operational-only validator's verdict
-	// into the receive-side audit chain. The release-side validator
-	// emits VALIDATION_STARTED / VALIDATION_DIMENSION_EVALUATED /
-	// VALIDATION_FINDING / VALIDATION_COMPLETED into the release-side
-	// chain; the receive-side validator emits only the two terminal
-	// markers (start + complete) because its dimension set is a
-	// singleton — operational. Per-finding records live inside the
-	// completed payload's DimensionVerdict.Details; no separate FINDING
-	// kind is introduced.
-	//
-	// KindRecvValidationStarted is appended BEFORE the validator begins
-	// running its six sub-checks. It pins the BootstrapManifest ID,
-	// ManifestID, SessionID, and PolicyVersion into the audit chain so
-	// an observer can replay the pre-flight binding without seeing the
-	// verdict payload itself.
-	KindRecvValidationStarted Kind = "RECV_VALIDATION_STARTED"
-
-	// KindRecvValidationCompleted is appended AFTER the validator
-	// finalises the DimensionVerdict and BEFORE the verdict is surfaced
-	// to the orchestrator (which consumes it to drive MarkValidated or
-	// MarkValidationFailed). Its payload carries the ValidationResult
-	// ID, overall verdict, and score so cross-ledger observers can
-	// confirm the receive-side outcome matches what the decision record
-	// cites under ValidationResultID.
+	// KindRecvValidationStarted and KindRecvValidationCompleted open and
+	// close the recipient's own validation. They are distinct from the
+	// VALIDATION_* kinds, so a release verdict and a receive verdict are
+	// told apart at the Kind level.
+	KindRecvValidationStarted   Kind = "RECV_VALIDATION_STARTED"
 	KindRecvValidationCompleted Kind = "RECV_VALIDATION_COMPLETED"
 
-	// Cross-cloud KMS-mediated restore Kinds (SchemaVersion 4). Added
-	// in Phase 4 to bind cross-cloud authority decisions into the
-	// release-side audit chain. Each cross-cloud restore emits four
-	// kinds in strict order:
+	// The kinds of a restore across clouds (v4, ADR 0006), all on the
+	// release side. A restore puts them on the log in this order:
 	//
-	//   1. KindCrossCloudHandshakeInitiated — appended BEFORE the
-	//      handshake request is dispatched to the destination. Pins
-	//      DecisionID, DestinationTEEKind, DestinationEndpoint, and the
-	//      handshake nonce into the audit chain so an observer can
-	//      verify the cross-cloud flow began without seeing the
-	//      destination's response.
+	//   1. KindCrossCloudHandshakeInitiated, before the handshake request
+	//      is sent to the destination. It holds the decision, the
+	//      destination's TEE kind and endpoint, and the hash of the
+	//      handshake nonce: the log shows that the flow began, whatever
+	//      the destination answers.
 	//
-	//   2. KindCrossCloudAttestationVerified — appended AFTER local
-	//      verification of the destination's Evidence (via the
-	//      tee.Registry-resolved verifier) and BEFORE the
-	//      KeyReleasePolicy is consulted. Pins the verified
-	//      DestinationMeasurement so cross-ledger observers can
-	//      confirm the policy decision was made against the same
-	//      measurement that was attested.
+	//   2. KindCrossCloudAttestationVerified, after the destination's
+	//      Evidence verified and before the KeyReleasePolicy is asked. It
+	//      holds the verified measurement, which is the one the policy is
+	//      asked about.
 	//
-	//   3. KindKeyReleaseAuthorized — appended AFTER policy approval
-	//      and BEFORE the KeyReleaseToken is dispatched. Pins the
-	//      destination measurement, the set of KeyIDs released, and
-	//      the policy version applied. This is the audit-first-class
-	//      slot for the new authority decision introduced by Phase 4
-	//      (key release across vendor TEEs).
+	//   3. KindKeyReleaseAuthorized, after the policy allowed the release
+	//      and before the KeyReleaseToken is sent. It holds the
+	//      destination's measurement, the IDs of the keys released and the
+	//      policy's version.
 	//
-	//   4. KindCrossCloudRestoreCompleted — appended AFTER the
-	//      destination signals successful restore via out-of-band
-	//      confirmation. Pins the byte hash of the restored genome
-	//      and the destination's local validation outcome.
-	//
-	// All four kinds are release-side; the receive-side chain records
-	// its existing KindDisclosureReceived / KindRecvValidationStarted /
-	// KindRecvValidationCompleted / KindReconstitutionDecided as today
-	// — the cross-cloud handshake adds NO new receive-side kinds
-	// because the receive-side decision points are unchanged (DEKs are
-	// simply unwrapped before disclosure messages flow).
-	//
-	// See ADR 0006 (cross-cloud KMS-mediated restore) §"Audit Kinds (v4)"
-	// and §"Detailed Design — Protocol Flow".
+	//   4. KindCrossCloudRestoreCompleted, after the destination's signed
+	//      receipt verified (ADR 0011). It holds the digests of the
+	//      restored genome and the gate's verdict.
 	KindCrossCloudHandshakeInitiated  Kind = "CROSS_CLOUD_HANDSHAKE_INITIATED"
 	KindCrossCloudAttestationVerified Kind = "CROSS_CLOUD_ATTESTATION_VERIFIED"
 	KindKeyReleaseAuthorized          Kind = "KEY_RELEASE_AUTHORIZED"
@@ -227,23 +136,27 @@ const (
 
 	// KindKeyReleaseDenied (v5, ADR 0010) closes a cross-cloud flow that
 	// did not release: the destination could not prove its key or its
-	// TEE, or the operator's policy (allow-list, operator stop) refused
-	// it. Appended BEFORE the refusal is returned, so every flow that
-	// began with KindCrossCloudHandshakeInitiated and reached a decision
-	// ends with exactly one of KEY_RELEASE_AUTHORIZED or
+	// TEE, the operator's policy (allow-list, operator stop) refused it,
+	// or a custodian releases no share of the key it is assembling (ADR
+	// 0042, decision 6). Appended BEFORE the refusal is returned, so every
+	// flow that began with KindCrossCloudHandshakeInitiated and reached a
+	// decision ends with exactly one of KEY_RELEASE_AUTHORIZED or
 	// KEY_RELEASE_DENIED. Pins the stage, the reason and the policy
 	// version (which carries the operator-stop serial).
 	KindKeyReleaseDenied Kind = "KEY_RELEASE_DENIED"
 
 	// KindFailoverDecided (v6, ADR 0012) records the release authority's
-	// decision on a failover trigger — a compromise report or a lost
-	// heartbeat from the primary's sentinel — under the operator-signed
-	// failover policy in force: fail over (to the standby the policy names,
-	// with the genome it chose) or decline (and why). Appended BEFORE any
-	// key moves; a failover then continues as an ordinary cross-cloud
-	// release under the decision ID it names, so the handshake, attestation,
-	// authorisation and restore that follow link back to it. At most one
-	// failover is decided per policy serial.
+	// decision on a failover trigger (a compromise report from the primary's
+	// sentinel, a lost heartbeat, or an announced stop that outlasted its
+	// time) under the operator-signed failover policy in force: fail over
+	// (to the standby the policy names, with the genome it chose) or decline
+	// (and why). Appended BEFORE any key moves; a failover then continues as
+	// an ordinary cross-cloud release under the decision ID it names, so the
+	// handshake, attestation, authorisation and restore that follow link
+	// back to it. The one release authority decides at most one failover
+	// under a policy's serial, since the whole key goes with it. A
+	// custodian's decision that comes to nothing is closed by
+	// KindFailoverNotCompleted.
 	KindFailoverDecided Kind = "FAILOVER_DECIDED"
 	// KindAuditSegmentClosed (v7, ADR 0027) is the first event of every
 	// segment of a daemon's log after the first: the segment it closed —
@@ -342,7 +255,7 @@ type AuditEvent struct {
 
 	Kind Kind `json:"kind"`
 
-	// OccurredAt is the vault-side monotonic timestamp projected to wall-clock.
+	// OccurredAt is when the authority made the event, by its own clock.
 	OccurredAt time.Time `json:"occurred_at"`
 
 	// SessionID, ManifestID, RequestID — correlators. Any may be empty if
@@ -351,9 +264,8 @@ type AuditEvent struct {
 	ManifestID ids.ManifestID `json:"manifest_id,omitempty"`
 	RequestID  ids.RequestID  `json:"request_id,omitempty"`
 
-	// Payload is the event-kind-specific structured body. Stage C stores
-	// it as an opaque byte slice so the contract shape is stable; Stage D
-	// introduces one typed body per Kind.
+	// Payload is the event's body. It is opaque here: the package that
+	// writes a kind defines its form.
 	Payload []byte `json:"payload"`
 
 	// PrevHash is the SHA-256 of the prior event's canonical-form bytes.

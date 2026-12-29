@@ -703,7 +703,7 @@ func (h *Hearing) here(ctx context.Context, to Member) result {
 		// gives them nothing they lack, for they can drop the answer. A
 		// question of this custodian's is not refused for another's replay
 		// of it: the machine asked takes a question once, and in its round
-		// (Answer; finding A4-6).
+		// (Answer).
 		return result{at: x.at, how: silent, why: bounded(err.Error())}
 	}
 }
@@ -1051,12 +1051,12 @@ func (h *Hearing) Lost() []Holding {
 // number, and one asker's questions of one kind are answered no more often
 // than the pace.
 //
-// A question is answered once, and in its round (finding A4-6): one dated
-// more than a round (Every) from this custodian's clock, either way, is not
-// taken, nor one of a number this custodian answered within two rounds —
-// whoever recorded it presents it again. Neither is charged to the asker's
-// pace: a question recorded once does not keep the asker's own of the
-// round unanswered, and this custodian silent to it.
+// A question is answered once, and in its round: one dated more than a
+// round (Every) from this custodian's clock, either way, is not taken, nor
+// one of a number this custodian answered within two rounds — whoever
+// recorded it presents it again. Neither is charged to the asker's pace: a
+// question recorded once does not keep the asker's own of the round
+// unanswered, and this custodian silent to it.
 func (h *Hearing) Answer(raw []byte) ([]byte, error) {
 	peeked, err := statement.PeekQuestion(raw)
 	if err != nil {
@@ -1225,7 +1225,7 @@ func (h *Hearing) Decide(ctx context.Context, subject uint32) (Decision, error) 
 // lockRound takes the round: it waits for the round of questions or the
 // decision under way, and no longer than ctx lasts. A decision taken on a
 // trigger is not held behind a round of questions that waits for its
-// answers (finding A9-4).
+// answers.
 func (h *Hearing) lockRound(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err

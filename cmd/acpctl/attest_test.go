@@ -44,8 +44,8 @@ func TestAttestNitro_VerifiesFixtureAtCaptureTime(t *testing.T) {
 	require.Contains(t, out, "debug       false")
 }
 
-// The production document the Nitro hypervisor issued on 2026-05-08
-// (internal/shared/tee/testdata/aws-nitro, ADR 0035): the shipping
+// A document of the Nitro hypervisor, made outside debug mode
+// (internal/shared/tee/testdata/aws-nitro, ADR 0035): the daemons'
 // verifier verifies it at its capture time against the built-in AWS root.
 const (
 	genuineDoc  = "../../internal/shared/tee/testdata/aws-nitro/2026-05-08-vm1-us-east-2a-attestation-document.bin"

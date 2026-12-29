@@ -1,46 +1,29 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Package key_release_token defines the KeyReleaseToken canonical
-// contract — the signed authority artifact dispatched by a release-
-// side authority to a destination environment AFTER successful
-// cross-cloud attestation handshake, authorising delivery of wrapped
-// data-encryption keys (DEKs) to the destination.
+// Package key_release_token defines the KeyReleaseToken canonical contract:
+// the signed message in which a release authority sends genome keys, or a
+// custodian its shares of them, to a destination that has proved its TEE (ADR
+// 0006, ADR 0042).
 //
-// # Doctrinal role
+// It is the second of the two messages the authority sends to the
+// destination, after the CrossCloudHandshakeRequest. It is sent only once:
 //
-// A KeyReleaseToken is the second of the two cross-cloud wire artifacts
-// (the first being CrossCloudHandshakeRequest). It is dispatched only
-// after:
+//  1. The destination answered the handshake with Evidence under the
+//     authority's nonce, and the Evidence verified: the event
+//     KindCrossCloudAttestationVerified is on the log.
+//  2. The KeyReleasePolicy allowed the release to the measurement that
+//     Evidence proved: the event KindKeyReleaseAuthorized is on the log.
 //
-//  1. The destination has produced Evidence under the source-supplied
-//     handshake nonce.
-//  2. The source authority's KMS Coordinator has resolved the
-//     appropriate Verifier from its tee.Registry and validated the
-//     Evidence (KindCrossCloudAttestationVerified audit event
-//     emitted).
-//  3. The source authority's KeyReleasePolicy has authorised key
-//     release for the verified destination measurement
-//     (KindKeyReleaseAuthorized audit event emitted).
+// Each WrappedKey is encapsulated to the public key the destination made for
+// this handshake, which its TEE bound into the Evidence (ADR 0009, ADR 0029).
+// Only the destination holds the private key. Whoever reads the token on its
+// way cannot open it, even knowing the destination's measurement, which is a
+// public value.
 //
-// The token carries a list of WrappedKey entries — each one is a DEK
-// encapsulated to the destination's attested X25519 public key via the
-// production KEM (ADR 0009). Only the destination TEE — which holds the
-// corresponding private key, bound to its attestation Evidence
-// (REPORT_DATA = hash(pubkey ‖ nonce)) — can decapsulate it. This is the
-// cryptographic gate that prevents an attacker who intercepts the token in
-// transit from extracting the DEKs: even with the bytes and the (public)
-// measurement in hand, the attacker lacks the TEE-held private key. (The
-// legacy symmetric measurement-derived wrap it replaced was defect b — the
-// measurement is a public reference value, not a secret — and remains only in
-// the simulation wrapper.)
-//
-// AuditEventID points at the KindKeyReleaseAuthorized audit record,
-// asserted before the token is dispatched. An un-evidenced token is
-// structurally invalid (audit-first-class invariant).
-//
-// Canonical term: "Key Release Token" — Phase 4. See ADR 0006
-// §"New Wire Contracts".
+// AuditEventID names the KindKeyReleaseAuthorized event that is on the log
+// before the token is sent. A token without one is invalid: the audit log is
+// a part of the decision (invariant 8, ADR 0004).
 package key_release_token
 
 import (
@@ -51,21 +34,19 @@ import (
 )
 
 const (
-	// SchemaVersionMin stays 1; Current is 2 since ADR 0029: a
-	// schema-2 token names the KEM suite of every wrapped key
-	// (WrappedKey.Suite), a schema-1 token names none and its keys are
-	// under the ECIES of ADR 0009. Safe additions bump Max (not Min);
-	// reordering or reinterpretation bumps Min and Current together.
+	// SchemaVersionCurrent is the schema a token of whole keys is written
+	// under. A schema-2 token names the KEM suite of every wrapped key
+	// (WrappedKey.Suite, ADR 0029). A schema-1 token names none, and its
+	// keys are under the ECIES of ADR 0009. A new field raises Max and not
+	// Min, so that what an older writer sends is still read. A field with
+	// another meaning raises Min and Current together.
 	//
-	// Max is 3 since ADR 0042: a schema-3 token is a token of shares
-	// (SchemaVersionShares). A token of whole keys is still written as
-	// schema 2, to the byte, so a destination that has not moved reads
-	// what a single release authority sends as it did.
-	//
-	// Max is 4 since ADR 0044: a schema-4 token is a token of shares
-	// released in a turn of a fleet's ring (SchemaVersionRing). A token
-	// of shares released under a policy that names no fleet is still
-	// written as schema 3, to the byte.
+	// A schema-3 token is a token of shares (SchemaVersionShares, ADR
+	// 0042), and a schema-4 token one of shares released in a turn of a
+	// fleet's ring (SchemaVersionRing, ADR 0044). A token of whole keys is
+	// never written under them, and a token of shares under a policy that
+	// names no fleet never under schema 4. So a destination that knows no
+	// later schema reads each.
 	SchemaVersionMin     uint16 = 1
 	SchemaVersionMax     uint16 = 4
 	SchemaVersionCurrent uint16 = 2
@@ -84,12 +65,9 @@ const (
 	// shares in.
 	SchemaVersionRing uint16 = 4
 
-	// PurposeSealing is the keys.Purpose value (3) reserved for
-	// AES-256-GCM sealing keys. A WrappedKey delivered via Phase 4
-	// MUST carry this purpose — sealing is the only Phase 4 use case
-	// for cross-cloud key delivery. Mirrors keys.PurposeSealing
-	// without importing /internal/vault/keys, keeping the contract
-	// layer self-contained.
+	// PurposeSealing is keys.PurposeSealing (3), the purpose of an
+	// AES-256-GCM sealing key. A wrapped entry that is a whole key MUST
+	// carry it: no key of another purpose crosses clouds.
 	PurposeSealing uint8 = 3
 
 	// MaxDecisionOpenMillis bounds what a token of shares may say is left
@@ -112,10 +90,9 @@ const (
 type KeyReleaseToken struct {
 	SchemaVersion uint16 `json:"schema_version"`
 
-	// TokenID is unique per release event. The destination MUST
-	// reject a token whose TokenID has already been consumed in this
-	// session, defending against replay of the same authorised
-	// release.
+	// TokenID is unique per release. It is bound into the AAD of every
+	// wrapped key. A token is not taken twice: the first one that names a
+	// handshake uses the handshake up.
 	TokenID ids.DecisionID `json:"token_id"`
 
 	// DecisionID binds this token to a specific source-side
@@ -124,10 +101,9 @@ type KeyReleaseToken struct {
 	// DecisionID.
 	DecisionID ids.DecisionID `json:"decision_id"`
 
-	// RequestID binds this token to a specific
-	// CrossCloudHandshakeRequest exchange. The destination MUST
-	// refuse to apply a token whose RequestID does not match the
-	// handshake it just completed.
+	// RequestID binds this token to a specific CrossCloudHandshakeRequest
+	// exchange. The destination MUST refuse a token whose RequestID names
+	// no handshake it holds open.
 	RequestID ids.RequestID `json:"request_id"`
 
 	// DestinationMeasurement is the destination's verified
@@ -148,22 +124,21 @@ type KeyReleaseToken struct {
 	// decisions.
 	PolicyVersion string `json:"policy_version"`
 
-	// AuthorizedAt is the source-authority wall-clock moment the
-	// KeyReleasePolicy approved the release. Used for freshness
-	// checks at the destination — a token consumed long after its
-	// AuthorizedAt is suspicious and SHOULD be rejected per operator
-	// policy.
+	// AuthorizedAt is when the KeyReleasePolicy approved the release, by
+	// the source authority's clock. The destination compares it with
+	// nothing: a token's age is bounded by how long the destination holds
+	// the handshake open.
 	AuthorizedAt time.Time `json:"authorized_at"`
 
-	// DecisionOpenMillis, in a token of shares (schema 3), is how many
-	// more milliseconds the custodian's decision this share is released
-	// under stays open, counted down when the token was made (ADR 0042,
-	// decision 5). The destination keeps the share no longer than that,
-	// counted by its own clock from its answer to the token's handshake —
-	// which it gave before the token was made — so the share is gone there
-	// by the time the decision is closed. A custodian releases no share
-	// under a decision that has no whole millisecond left. Absent in a
-	// token of keys.
+	// DecisionOpenMillis, in a token of shares (schemas 3 and 4), is how
+	// many more milliseconds the custodian's decision this share is
+	// released under stays open, counted down when the token was made (ADR
+	// 0042, decision 5). The destination keeps the share no longer than
+	// that, counted by its own clock from its answer to the token's
+	// handshake — which it gave before the token was made — so the share
+	// is gone there by the time the decision is closed. A custodian
+	// releases no share under a decision that has no whole millisecond
+	// left. Absent in a token of keys.
 	DecisionOpenMillis int64 `json:"decision_open_ms,omitempty"`
 
 	// Ring, in a token of shares released in a turn of a fleet's ring
@@ -180,27 +155,26 @@ type KeyReleaseToken struct {
 	Signature []byte                `json:"signature"`
 
 	// AuditEventID points at the KindKeyReleaseAuthorized audit
-	// event that records this dispatch. An un-evidenced token is
-	// structurally invalid (audit-first-class invariant).
+	// event that records this dispatch. A token without one is invalid
+	// (audit-first-class invariant).
 	AuditEventID ids.AuditEventID `json:"audit_event_id"`
 }
 
-// WrappedKey holds one sealed DEK plus its routing metadata.
+// WrappedKey holds one sealed key, or one sealed share of a key, and says
+// what it is.
 type WrappedKey struct {
-	// KeyID identifies the key inside the destination's local
-	// keystore once unwrapped. The destination registers the
-	// unwrapped material under this KeyID for the existing bootstrap
-	// orchestrator to consume.
+	// KeyID is the key's ID. The destination registers what it unwrapped
+	// in its keystore under this ID, and its restorer asks for the key by
+	// it.
 	KeyID ids.KeyID `json:"key_id"`
 
-	// Purpose declares the keys.Purpose value the unwrapped material
-	// will assume in the destination's keystore. Phase 4 admits only
-	// PurposeSealing (= keys.PurposeSealing). Future versions may
-	// extend.
+	// Purpose says what is wrapped: PurposeSealing for a key, which the
+	// destination registers under that purpose, or PurposeSealingShare for
+	// a custodian's share of one.
 	Purpose uint8 `json:"purpose"`
 
-	// Suite names the KEM suite of ADR 0029 the DEK is encapsulated
-	// under (schema 2; required there, absent in schema 1). It is the
+	// Suite names the KEM suite of ADR 0029 the DEK is encapsulated under.
+	// It is required from schema 2 on and absent in schema 1. It is the
 	// suite the destination named in its handshake answer; the
 	// destination refuses a wrapped key under any other.
 	Suite string `json:"suite,omitempty"`
@@ -212,16 +186,16 @@ type WrappedKey struct {
 	// ADR 0009 — ephPub(32) ‖ nonce(12) ‖ AES-256-GCM ciphertext.
 	Ciphertext []byte `json:"ciphertext"`
 
-	// AAD is the additional-authenticated-data binding the wrap to
-	// the token. Canonical form: SHA-256(TokenID || DestinationMeasurement || KeyID).
-	// The destination's Sealer.Unseal MUST be invoked with the
-	// identical AAD; mismatch causes Integrity failure. For a share
-	// the canonical form binds the share's place in its sharing as
-	// well (kms.ShareWrapAAD).
+	// AAD is the additional-authenticated-data binding the wrap to the token.
+	// Canonical form: SHA-256(TokenID || DestinationMeasurement || KeyID). The
+	// destination derives it anew, refuses a wrap that carries another one as an
+	// Integrity failure, and opens the wrap with it. For a share the canonical
+	// form binds the share's place in its sharing as well (shareWrapAAD in
+	// internal/vault/kms).
 	AAD []byte `json:"aad"`
 
 	// Share says which share the ciphertext holds: present exactly
-	// when Purpose is PurposeSealingShare (schema 3).
+	// when Purpose is PurposeSealingShare (schemas 3 and 4).
 	Share *Share `json:"share,omitempty"`
 }
 

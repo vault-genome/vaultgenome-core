@@ -68,10 +68,10 @@ func (f *fakeHeld) Redealt(string) (Made, error) {
 // the set the record names, and what re-dealings made it —, held to the set
 // the record names as its log says now. A machine of the reserve releases
 // in the place it took. A record dealt to a set it does not know it holds
-// in its own place in the set in force for it (finding N7): its place its
-// own, it releases what was dealt it there, and its place another's, it
-// refuses. A log it could not read on, shares it could not list, and a set
-// in force for it that has another machine in its place are no word on the
+// in its own place in the set in force for it: its place its own, it
+// releases what was dealt it there, and its place another's, it refuses. A
+// log it could not read on, shares it could not list, and a set in force
+// for it that has another machine in its place are no word on the
 // generation; holding none of it is one; and an envelope whose key went as
 // a re-dealing's shares came in force is no fault.
 func TestCustodians_WhatACustodianReleasesOfAGenerationAfterAReDealing(t *testing.T) {

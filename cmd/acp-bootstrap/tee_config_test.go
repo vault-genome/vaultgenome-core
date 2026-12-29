@@ -102,9 +102,9 @@ func TestValidate_HardwareProviderFields(t *testing.T) {
 			hardware(c, "gcp-tdx")
 			c.TEE.VTPMSealPCRs = "sha256:0,0"
 		}, "listed twice"},
-		// The quote selection is the vTPM families' (ADR 0037, amendment of
-		// 2026-10-28): the boot without IMA's PCR 10 on an Azure host; the
-		// intermediates stay gcp-sev-snp-vtpm's.
+		// The quote selection is the vTPM families' (ADR 0037): the boot
+		// without IMA's PCR 10 on an Azure host; the intermediates stay
+		// gcp-sev-snp-vtpm's.
 		"azure-sev-snp with the boot pcrs": {func(c *Config) {
 			hardware(c, "azure-sev-snp")
 			c.TEE.VTPMQuotePCRs = tee.TPMBootPCRsWithoutIMA

@@ -15,15 +15,14 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 )
 
-// The ranks of the reserve (finding A4-1; ADR 0042, decision 8). A machine
-// came to bind a rank of the reserve to the first re-dealing of that rank it
-// knew, for good, and every next re-dealing named the same rank: a machine of
-// the reserve that is dead, re-dealings that one custodian began alone, or a
-// loss after a replacement that never stood kept every replacement out. Now
-// a machine knows and takes part in more than one re-dealing of a rank — of
-// those that leave different holders out it accepts the openings of one side
-// (internal/vault/redeal) —, and a machine of the reserve that keeps silent
-// is gone past.
+// The ranks of the reserve (ADR 0042, decision 8). A machine knows and takes
+// part in more than one re-dealing of a rank: of those that leave different
+// holders out it accepts the openings of one side (internal/vault/redeal). A
+// machine of the reserve that keeps silent is gone past. Were a machine bound
+// for good to the first re-dealing of a rank it knew, every next one would
+// have to name the same rank, and any of three things would keep every
+// replacement out: a machine of the reserve that is dead, re-dealings that
+// one custodian began alone, and a loss after a replacement that never stood.
 
 // replaceToTheEnd has the members take their rounds in the re-dealing until
 // it stands for each of them, with every generation given in force; then a
@@ -58,10 +57,9 @@ func (x *replacingRig) replaceToTheEnd(r statement.Redealing, keyIDs []string, m
 // same machine of the reserve — the next in the operator's order, none
 // having come in —, is one custodian one takes part in, and opens; and it
 // comes to stand for custodian one, the one that was away and the machine
-// of the reserve (A4-1 (c), the readers' test). It is taken both ways
-// round — custodian three away and two lost, and two away and three lost —:
-// which of the two re-dealings of the rank comes first among those a
-// machine keeps is not what decides.
+// of the reserve. It is taken both ways round — custodian three away and two
+// lost, and two away and three lost —: which of the two re-dealings of the
+// rank comes first among those a machine keeps is not what decides.
 func TestReplacing_ALossAfterAReplacementThatNeverStood(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct{ away, lost uint32 }{{3, 2}, {2, 3}} {
@@ -208,9 +206,9 @@ func TestReplacing_AMachineOfTheReserveThatGaveAnOfferWasThere(t *testing.T) {
 // The first machine of the reserve does not answer: once it has left the
 // rounds of the custodians that stay without an answer for longer than the
 // policy's time to hold a custodian lost, the next replacement is by the
-// second machine of the reserve, into the same place, and it comes to stand
-// (A4-1 (a)). Before that time the next is still the first: a machine of the
-// reserve that is slow is not gone past.
+// second machine of the reserve, into the same place, and it comes to stand.
+// Before that time the next is still the first: a machine of the reserve
+// that is slow is not gone past.
 func TestReplacing_ASilentMachineOfTheReserveIsGonePast(t *testing.T) {
 	t.Parallel()
 	x := newReplacingRig(t, 2)
@@ -276,7 +274,7 @@ func TestReplacing_ASilentMachineOfTheReserveIsGonePast(t *testing.T) {
 // keep them on its questions, and open none — a custodian that stays opens a
 // replacement on its own decision alone —, and they hold nothing back: when
 // custodian one is lost, its replacement by the same machine of the reserve
-// is opened by custodians two and three, and comes to stand (A4-1 (b)).
+// is opened by custodians two and three, and comes to stand.
 func TestReplacing_ReDealingsOneCustodianBeganAloneHoldNothingBack(t *testing.T) {
 	t.Parallel()
 	x := newReplacingRig(t, 1)

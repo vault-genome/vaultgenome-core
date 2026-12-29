@@ -153,7 +153,7 @@ func answer(w http.ResponseWriter, raw []byte) {
 	_, _ = w.Write(raw)
 }
 
-// ServeOffer answers a question for a key posted to this machine (Asked):
+// ServeOffer answers a question for a key posted to this machine (asked):
 // its offer, or the status of the refusal and why. A question longer than a
 // statement is not read.
 //

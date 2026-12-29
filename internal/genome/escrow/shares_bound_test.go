@@ -29,12 +29,12 @@ func wordOf(n int) []byte {
 	return []byte(`{"w":"` + strings.Repeat("a", n-len(frame)) + `"}`)
 }
 
-// The bound of a shares document holds the largest a writer makes (finding
-// A1-7): of 2, 16 and 255 custodians, each with a key of the suite this
-// build writes with the longest encapsulation and a word at MaxWordBytes,
-// a threshold of all of them and a key of the longest ID, the document
-// Marshal writes, with the newline the sentinel ends its file with, is
-// within MaxSharesBytes, and reads back.
+// The bound of a shares document holds the largest a writer makes: of 2,
+// 16 and 255 custodians, each with a key of the suite this build writes
+// with the longest encapsulation and a word at MaxWordBytes, a threshold
+// of all of them and a key of the longest ID, the document Marshal writes,
+// with the newline the sentinel ends its file with, is within
+// MaxSharesBytes, and reads back.
 func TestMaxSharesBytes_HoldsTheLargestDocumentAWriterMakes(t *testing.T) {
 	longest := kms.CurrentSuites()[0]
 	for _, s := range kms.CurrentSuites() {

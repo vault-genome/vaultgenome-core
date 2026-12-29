@@ -12,10 +12,8 @@ import (
 
 // Amazon Trust Services' four root certificates, byte for byte as the
 // repository publishes them (https://www.amazontrust.com/repository/,
-// read 2026-10-23; their SHA-256 fingerprints match the repository page,
-// library 86caa31e9b7c…). KMS's endpoints chain to Amazon Root CA 1
-// (observed for us-east-1 and us-east-2 on 2026-10-23: the endpoint's
-// certificate, Amazon RSA 2048 M01, Amazon Root CA 1; TLS 1.3). The
+// with their SHA-256 fingerprints). KMS's endpoints chain to Amazon Root
+// CA 1: the endpoint's certificate, Amazon RSA 2048 M01, the root. The
 // client verifies KMS against these and nothing else: in an enclave the
 // bytes pass through the parent, which must not be able to stand in for
 // KMS with a certificate a wider store would take.

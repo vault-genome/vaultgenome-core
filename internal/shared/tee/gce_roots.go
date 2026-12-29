@@ -5,16 +5,16 @@ package tee
 
 // Google's root for the vTPM of a Compute Engine instance, pinned: the
 // "EK/AK CA Root" that issues, through an intermediate, the certificates of
-// every vTPM's endorsement and attestation keys (ADR 0037). The bytes are
-// the certificate the intermediate's authority-information URL served on
-// 2026-10-24, and the same certificate Google ships in its open-source
-// verifier (github.com/google/go-tpm-tools, server/ca-certs/
-// gcp_ek_ak_ca_root.crt): SHA-256 fingerprint
-// 59:47:59:59:4B:9B:61:52:4F:6C:8E:F6:68:F7:17:7F:7B:90:66:BC:06:74:F2:F4:9F:E9:E0:52:BE:78:BE:B2.
-// The intermediates rotate (the one in go-tpm-tools is v3; instances
-// created on 2026-10-24 chain through a newer one), so they ride with the
-// evidence and only the root is pinned. An operator may pin others through
-// the verifier's configuration.
+// every vTPM's endorsement and attestation keys (ADR 0037). It is the
+// certificate at the intermediate's authority-information URL, and the one
+// Google ships in its open-source verifier (github.com/google/go-tpm-tools,
+// server/ca-certs/gcp_ek_ak_ca_root.crt). Its SHA-256 fingerprint is
+//
+//	59:47:59:59:4B:9B:61:52:4F:6C:8E:F6:68:F7:17:7F:7B:90:66:BC:06:74:F2:F4:9F:E9:E0:52:BE:78:BE:B2
+//
+// The intermediates rotate, so they travel with the evidence and only the
+// root is pinned. An operator may pin others through the verifier's
+// configuration.
 
 // GCEEKAKRootPEM is Google's EK/AK CA Root.
 const GCEEKAKRootPEM = `-----BEGIN CERTIFICATE-----

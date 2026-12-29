@@ -12,10 +12,9 @@ import (
 )
 
 // FuzzBuildRecipientAAD_Determinism pins the wire-stability contract of
-// the AAD bytes. The receive-side reassembler's Open call succeeds only
-// if the exact byte sequence the release-side Sealer used as AAD is
-// reproduced bit-for-bit on the receive side. BuildRecipientAAD is the
-// single helper both sides go through, so its output MUST be a pure,
+// the AAD bytes. The worker's Open call succeeds only if it is given the
+// exact byte sequence the Sealer used as AAD. BuildRecipientAAD is the
+// single helper both come from, so its output MUST be a pure,
 // deterministic function of its five inputs.
 //
 // The fuzz driver asserts three properties:

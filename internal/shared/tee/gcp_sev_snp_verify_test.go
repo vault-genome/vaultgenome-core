@@ -3,12 +3,11 @@
 
 package tee
 
-// Proof that the REAL SEV-SNP verify path works on a GENUINE hardware report.
-// The fixtures under test/captures/gcp-sev-snp/keybind/ were
-// captured on a live Google Confidential VM (AMD Milan, production mode) that
-// generated an X25519 key inside the enclave and bound its public key into the
-// report via REPORT_DATA = SHA-512(pubkey || challenger-nonce). This test runs
-// fully offline against those committed bytes — no hardware, no network.
+// The SEV-SNP verifier on a report made by a chip in Google Cloud. The files
+// under test/captures/gcp-sev-snp/keybind/ come from a Confidential VM (AMD
+// Milan, production mode) whose guest made an X25519 key and bound its public
+// half into the report: REPORT_DATA = SHA-512(pubkey || challenger-nonce). The
+// tests need no hardware and no network.
 
 import (
 	"crypto/sha512"

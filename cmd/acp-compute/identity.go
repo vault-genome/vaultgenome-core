@@ -24,9 +24,10 @@ type workerIdentity struct {
 	SigningPublicKeyHex   string `json:"signing_public_key_hex"`
 	SigningPublicKeyPEM   string `json:"signing_public_key_pem"`
 	SigningSignatureSuite string `json:"signing_signature_suite"`
-	// TEEProvider names what attests for this worker: gcp-sev-snp (the
-	// measurement is the chip's launch measurement, 48 bytes) or
-	// simulated (the key below signs).
+	// TEEProvider is the TEE family that attests for this worker, and
+	// TEEMeasurementHex its measurement: what sagvd pins as tee.peer.
+	// TEEPublicKeyPEM is the simulated one's attestation key; a chip's key chains
+	// to its vendor.
 	TEEProvider       string `json:"tee_provider"`
 	TEEMeasurementHex string `json:"tee_measurement_hex"`
 	TEEPublicKeyPEM   string `json:"tee_public_key_pem,omitempty"`
@@ -36,12 +37,13 @@ type workerIdentity struct {
 	FIPS140 crypto.FIPS140 `json:"fips140"`
 	// TDX is what a gcp-tdx measurement is made of.
 	TDX *tdxIdentity `json:"tdx,omitempty"`
-	// VTPM is what an azure-cgpu guest's vTPM measured of its boot.
+	// VTPM is what the guest's vTPM measured of its boot, for the families that
+	// quote one.
 	VTPM *vtpmIdentity `json:"vtpm,omitempty"`
 	// AWSSEVSNP is what an EC2 SEV-SNP guest's VLEK says (ADR 0038).
 	AWSSEVSNP *awsSEVSNPIdentity `json:"aws_sev_snp,omitempty"`
-	// SEVSNPPolicy is what the vault's SEV-SNP report is held to (ADR 0033), as the
-	// verifier this daemon built holds it; absent where a Verifier outside
+	// SEVSNPPolicy is what the vault's SEV-SNP report is held to (ADR 0033), as
+	// the verifier this daemon built holds it; absent where a Verifier outside
 	// appraises it under a policy of its own.
 	SEVSNPPolicy *tee.SEVSNPPolicySummary `json:"sev_snp_policy,omitempty"`
 }
@@ -127,9 +129,9 @@ func tdxIdentityOf(p tee.Producer) *tdxIdentity {
 	return out
 }
 
-// vtpmIdentity is what an Azure guest's vTPM (azure-cgpu, azure-sev-snp)
-// measured of its boot: the PCRs quoted and their digest, which a peer may
-// pin (pcr_digests).
+// vtpmIdentity is what a guest's vTPM (azure-cgpu, azure-sev-snp,
+// gcp-sev-snp-vtpm) measured of its boot: the PCRs quoted and their
+// digest, which a peer pins (pcr_digests).
 type vtpmIdentity struct {
 	PCRs         []string `json:"pcrs"`
 	PCRDigestHex string   `json:"pcr_digest_hex"`

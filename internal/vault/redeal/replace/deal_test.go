@@ -294,11 +294,12 @@ func TestDeal_TheCustodiansThatStayReplaceTheOneThatIsLost(t *testing.T) {
 // as few dealings as hold them — one here —; the members take it, and every
 // generation comes in force. A member holds a key for each envelope of the
 // dealer's — its opening and each of those generations, kept.MaxOffersOf —,
-// and makes none for one more (finding A1-5): what a dealer asks for past
-// what a re-dealing deals is not what the protocol has in that place. A
-// dealing is split by its bytes beside its generations (TestPlan), and a
-// dealer's generations come in more dealings than one as the offers of
-// their keys come (TestTurn_TheMachinesGiveEachOtherParcelsUntilTheReDealingStands).
+// and makes none for one more: what a dealer asks for past what a re-dealing
+// deals is not what the protocol has in that place. A dealing is split by its
+// bytes beside its generations (TestPlan_ADealingHasRoomForSoMuch), and a
+// dealer's generations come in more dealings than one as the offers of their
+// keys come
+// (TestTurn_TheMachinesGiveEachOtherParcelsUntilTheReDealingStands).
 func TestDeal_TheMostGenerationsARedealingDealsAnew(t *testing.T) {
 	x := newRig(t)
 	x.more(statement.MaxGenerations - 2)
@@ -478,8 +479,8 @@ func TestDeal_WhoDealsAndWhen(t *testing.T) {
 	_, err = p[2].member().Open(bids)
 	require.NoError(t, err)
 	// Each generation is dealt by the offers of its own key, one of each
-	// other member (finding A1-5): with none of the member in place 1 for
-	// any generation nothing is dealt, and each generation says so.
+	// other member: with none of the member in place 1 for any generation
+	// nothing is dealt, and each generation says so.
 	without := func(place uint32, keyIDs ...string) []Bid {
 		var out []Bid
 		for _, b := range bids {
@@ -699,10 +700,10 @@ func TestDeal_WhoDealsAndWhen(t *testing.T) {
 
 // What a dealer still asks each other member for (Wants): the key of its
 // opening while it has not opened, and a key for each generation it still
-// deals, oldest first — one for each envelope (finding A1-5) —; none for
-// what it dealt, nor for a generation the sentinel dealt to the set this
-// re-dealing leaves, as that set. The machine that comes in asks for
-// nothing, and a name that is no genome key's is said.
+// deals, oldest first — one for each envelope —; none for what it dealt,
+// nor for a generation the sentinel dealt to the set this re-dealing
+// leaves, as that set. The machine that comes in asks for nothing, and a
+// name that is no genome key's is said.
 func TestWants_AKeyForEachEnvelopeStillToDeal(t *testing.T) {
 	x := newRig(t)
 	p := x.parties()
@@ -821,7 +822,7 @@ func TestBid_AnOfferAnswersAQuestionOfThisMachinesOwn(t *testing.T) {
 	b1, err := p[2].member().Bid(later, again)
 	require.NoError(t, err)
 	// An offer for a generation is a bid for that generation alone: it is
-	// not one for the opening (finding A1-5).
+	// not one for the opening.
 	qg, og := p[2].asked(p, 1, x.kids[0])
 	bg, err := p[2].member().Bid(qg, og)
 	require.NoError(t, err)

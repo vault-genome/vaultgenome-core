@@ -337,7 +337,7 @@ type sevDemand struct {
 	// ones that print it: "snp 0x1f AMD-SB-3059". The floor on a component
 	// that is not in it is the operator's own, and own names its field.
 	printed, own map[string]string
-	bulletin     string // whose they are: "AMD bulletins read 2026-12-25 for Milan"
+	bulletin     string // whose they are: "AMD bulletins read <date> for Milan"
 }
 
 // raise holds the demand to the versions a bulletin prints as well.

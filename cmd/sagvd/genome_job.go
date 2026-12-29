@@ -38,7 +38,7 @@ import (
 
 // A gate job (ADR 0013). The operator seals a model genome — the
 // vg_genome worker's genome.json, LoRA adapter, fixtures and recipe — into
-// a v3 bundle and drops it in genome.bundle_dir with its key file or escrow
+// a bundle and drops it in genome.bundle_dir with its key file or escrow
 // envelope. POST /v1/jobs names the bundle. This file is the authority's
 // side of the job:
 //
@@ -707,8 +707,7 @@ func judge(spec *gateSpec, out returnpath.CandidateOutput) (judgement, error) {
 }
 
 // gateDimension maps a gate's outcome onto the frozen ValidationResult
-// behavioural dimension (ADR 0008), the same way the receive-side gate
-// does.
+// behavioural dimension (ADR 0008).
 func gateDimension(gate GateView) validation_result.DimensionVerdict {
 	res := reconstruction.LadderResult{Attempts: gate.Attempts, Rung: gate.Rung, Name: gate.Door, Kind: reconstruction.StrategyKind(gate.Kind)}
 	if gate.SignedVerdict != nil {

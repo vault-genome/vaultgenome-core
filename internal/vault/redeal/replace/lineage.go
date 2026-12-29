@@ -27,9 +27,10 @@ import (
 // deals the next generation, and a custodian that was no member of a
 // re-dealing hold a lineage to the policy the same way, and take the set it
 // ends in for the custodians — the machine that came in among them — only
-// then. The new sharing of a generation is held to the lineage likewise: by
-// its certificate in the re-dealing that made it, and to the sharing it
-// replaces, whose key it shares.
+// then. The new sharing of a generation can be held to the lineage likewise
+// (Named.Sharing): by its certificate in the re-dealing that made it, and to
+// the sharing it replaces, whose key it shares. No program asks for that; the
+// tests hold by it what the machines of a re-dealing keep.
 //
 // That a re-dealing stands is not shown by the acceptances of its openings.
 // An acceptance binds nobody: a custodian that stays accepts the openings
@@ -205,8 +206,7 @@ func (n Named) walk(l Lineage, held bool) ([]statement.Seat, uint32, error) {
 		if held {
 			// A lineage is a record, read long after the statements it stands
 			// on were made: each is held to its maker's signature and to what
-			// its report claims, and not to the report's chip maker again
-			// (finding A4-5).
+			// its report claims, and not to the report's chip maker again.
 			acceptances, err := n.certificate(s.Redealing, s.Acceptances, true)
 			if err != nil {
 				return nil, 0, fmt.Errorf("replace: re-dealing %d of the lineage: %w", i+1, err)
@@ -240,11 +240,11 @@ func (n Named) walk(l Lineage, held bool) ([]statement.Seat, uint32, error) {
 // policy names in that place: its signing key, and the measurements this
 // policy pins for it, which the report under its signature is to claim. It
 // is read long after it was made, and its report is not checked against its
-// chip maker's certificates again (statement.Check.Later; finding A4-5).
-// What such a re-dealing made is this policy's own set's; it is no step of
-// this policy's lineage, which begins with that set. A policy that names
-// another machine in a place, or pins another measurement for the one there,
-// inherits nothing of what the machine there before accepted.
+// chip maker's certificates again (statement.Check.Later). What such a
+// re-dealing made is this policy's own set's; it is no step of this policy's
+// lineage, which begins with that set. A policy that names another machine
+// in a place, or pins another measurement for the one there, inherits
+// nothing of what the machine there before accepted.
 func (n Named) Inherited(s Step) error {
 	r := s.Redealing
 	if err := r.Validate(); err != nil {
@@ -318,7 +318,8 @@ func (n Named) stands(r statement.Redealing, says string, raws [][]byte, later b
 // key. It returns the commitments of the new sharing. old are the
 // commitments of the sharing it replaces, as whoever asks holds them — from
 // the seal record of the generation, or from the certificate of an earlier
-// step —: the new sharing is of the same key, or it is none.
+// step —: the new sharing is of the same key, or it is none. No program calls
+// it: it is how the tests hold what the machines of a re-dealing keep.
 func (n Named) Sharing(l Lineage, step int, raws [][]byte, keyID string, old keyshare.Commitments) (keyshare.Commitments, error) {
 	if _, _, err := n.walk(l, true); err != nil {
 		return nil, err
@@ -373,7 +374,8 @@ func (m Member) Standing() (Step, error) {
 
 // Certificate returns the acceptances, by every member of the new set, of
 // the dealings that deal a genome key in this re-dealing, as this machine
-// keeps them — once the generation is in force for it.
+// keeps them — once the generation is in force for it. It is what
+// Named.Sharing reads, and no program calls it.
 func (m Member) Certificate(keyID string) ([][]byte, error) {
 	_, parts, rank, err := m.family()
 	if err != nil {

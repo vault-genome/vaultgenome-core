@@ -291,7 +291,7 @@ func TestNewVTPMSealerValidatesTheSelection(t *testing.T) {
 
 // The boot without IMA's PCR 10 is the default quote selection less that
 // one PCR, well formed, and the families whose vTPM quotes the boot are
-// the ones that take it (ADR 0037, amendment of 2026-10-28).
+// the ones that take it (ADR 0037).
 func TestTPMBootPCRsWithoutIMA(t *testing.T) {
 	t.Parallel()
 	require.NoError(t, ValidatePCRSelection(TPMBootPCRsWithoutIMA))

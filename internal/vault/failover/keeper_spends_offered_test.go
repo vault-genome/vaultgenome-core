@@ -187,13 +187,13 @@ func (s *spendsGone) SpendGone(redealing string, _ uint32, _ time.Time, _ replac
 }
 
 // The keys a custodian offered for a generation in a re-dealing go with its
-// share of that generation there (finding A1-5, a key for each envelope;
-// ADR 0042, "What it assumes"): once the policy's count destroys the share,
-// the keeper has its store spend them — in the re-dealing it destroyed a
-// share in, after the destruction is carried out, with its log closed:
-// the store puts each on the log itself. Started again, it carries out the
-// destruction on its log once more, and has them spent once more: what a
-// restart fell between is finished.
+// share of that generation there (a key for each envelope; ADR 0042, "What
+// it assumes"): once the policy's count destroys the share, the keeper has
+// its store spend them — in the re-dealing it destroyed a share in, after
+// the destruction is carried out, with its log closed: the store puts each
+// on the log itself. Started again, it carries out the destruction on its
+// log once more, and has them spent once more: what a restart fell between
+// is finished.
 func TestKeeper_TheKeysOfAGenerationGoWithItsShare(t *testing.T) {
 	r := newReplacing(t)
 	results := r.sentinel(context.Background())

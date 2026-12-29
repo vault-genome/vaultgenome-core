@@ -801,10 +801,9 @@ func (r *failoverRun) afterTheFailover(act func(*failover.Executor) error) (fail
 // (custodianHost.recordedBeside): the keeper of the primary's chain closed
 // by the failover reads there the chain the standby continues, which ends
 // that chain, and only then destroys the key of a share a re-dealing
-// replaced. As first built they were not told: a custodian that took its
-// share of the standby's first generation before it recorded the chain
-// kept that key until something else came on its log — in the dry run of
-// part two of the authority-quorum kit, never.
+// replaced. Were they not told, a custodian that takes its share of the
+// standby's first generation before it records the chain would keep that
+// key until something else came on its log.
 func (r *failoverRun) onTheHostsLog(resumed bool, act func(*failover.Executor) error) (failoverOutput, error) {
 	if r.host == nil {
 		return r.onTheLog(resumed, act)
@@ -824,10 +823,9 @@ func (r *failoverRun) onTheHostsLog(resumed bool, act func(*failover.Executor) e
 // with failoverExitRestored. The report is printed again each time it
 // gains something.
 //
-// A custodian does the same by itself (ADR 0042, step 9a), and beside it
-// tends the chain the standby continues: it takes the shares the
-// standby's sentinel deals it and answers that sentinel for its word. It
-// destroys no key.
+// A custodian does the same by itself (ADR 0042), and beside it tends the
+// chain the standby continues: it takes the shares the standby's sentinel
+// deals it and answers that sentinel for its word. It destroys no key.
 func (r *failoverRun) goOn(ctx context.Context, out failoverOutput, released failover.Released) (int, error) {
 	watcher, err := failover.NewStandbyWatcher(r.pol, r.standbyOutbox, r.clock.Now, r.standbySentinel)
 	if err == nil {

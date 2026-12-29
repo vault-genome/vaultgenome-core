@@ -23,7 +23,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
-// The profile decides the suite (ADR 0031, part three): the signing keys
+// The profile decides the suite (ADR 0031, decision 2): the signing keys
 // must be of the suite the profile signs with, the keys the daemon pins
 // must be of suites the profile accepts, and the identity names both.
 func TestSignaturePolicy_TheProfileDecidesTheSuite(t *testing.T) {

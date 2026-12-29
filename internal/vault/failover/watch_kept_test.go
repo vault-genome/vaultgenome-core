@@ -22,8 +22,8 @@ import (
 )
 
 // A release authority started again goes on from the last heartbeat it
-// counted (ADR 0012, as step 9g of ADR 0042 amends the watch): the
-// heartbeat is on its own record, and not in its memory alone.
+// counted (ADR 0012; ADR 0042, decision 5): the heartbeat is on its own
+// record, and not in its memory alone.
 
 // standsIn reads the heartbeat that stands in dir, as written.
 func standsIn(t *testing.T, dir string) []byte {
@@ -299,7 +299,7 @@ func TestWatcherTakesFromItsRecordOnlyWhatCountsUnderItsPolicy(t *testing.T) {
 		}
 	})
 
-	// An authority that has kept nothing has seen nothing, as before.
+	// An authority that has kept nothing has seen nothing.
 	t.Run("nothing was kept", func(t *testing.T) {
 		var log logged
 		w := NewWatcher(onA, t.TempDir(), clock, nil)

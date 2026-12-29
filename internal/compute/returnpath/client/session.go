@@ -47,21 +47,13 @@ const CodeContextCancelled = "context_cancelled"
 
 // ---- Opener ---------------------------------------------------------------
 
-// Opener is the sealing-key capability the client uses to unwrap
-// SealedMaterialRef entries. The worker supplies an Opener backed by
-// its own keystore (typically /internal/vault/keys.InMemoryStore with
-// the recipient sealing key pre-registered for the worker; in Phase 3
-// this becomes a TEE hardware sealing key).
+// Opener opens the sealed components of a job. The daemon's is its keystore,
+// which holds the session sealing key (KeyStoreOpener); another may keep the
+// key in a TEE or an HSM, for the package asks for it by its id alone.
 //
-// The client package defines its own Opener interface rather than
-// taking a keys.Sealer directly so that callers can plug in alternate
-// sealing backends (TEE-bound, HSM-bound) without the vault/keys
-// dependency leaking into every worker build.
-//
-// Open takes the string form of the recipient key ID (which is the
-// form carried on the wire in SealedMaterialRef.RecipientKeyID) and
-// returns the plaintext. Any failure is wrapped by the caller as
-// Integrity / CodeUnsealFailure before surfacing.
+// Open takes the id of the recipient key as the wire carries it
+// (SealedMaterialRef.RecipientKeyID) and returns the plaintext. The session
+// returns any failure as Integrity / CodeUnsealFailure.
 type Opener interface {
 	Open(recipientKeyID string, nonce, ciphertext, aad []byte) ([]byte, error)
 }
@@ -111,8 +103,8 @@ type SessionConfig struct {
 	// Shutdown frames. Optional; defaults to SystemClock.
 	Clock shared_time.Clock
 
-	// Reconstructor is the R-11-frozen worker backend: given a manifest
-	// and the unsealed components, produces a CandidateOutput. Required.
+	// Reconstructor computes the CandidateOutput from the manifest and the
+	// unsealed components. Required.
 	Reconstructor worker.Reconstructor
 
 	// Signer is the worker's signing keystore. Required. The Signer MUST
@@ -273,16 +265,16 @@ func Dial(cfg SessionConfig) (*Session, error) {
 	return s, nil
 }
 
-// State returns the underlying transport.SessionState. Read-only.
+// State returns the underlying transport.SessionState, for tests.
+// Read-only.
 func (s *Session) State() *transport.SessionState { return s.state }
 
 // ServeOneJob drives the client-side job cycle end-to-end:
 //
 //  1. Await a JobRequest (Heartbeats are skipped).
 //  2. Unseal each SealedMaterialRef into a ComponentMaterial.
-//  3. Construct a rjm.ReconstructionJobManifest from the wire-visible
-//     fields (GenomeID / PolicyVersion / DisclosureIDs / RecipientKeyID
-//     are NOT on the wire in v1.0 and are left zero).
+//  3. Make a rjm.ReconstructionJobManifest of the fields the wire carries;
+//     the others are left zero (manifestFromJobRequest).
 //  4. Send a JobAccept with an EstimatedDuration derived from the
 //     manifest deadline.
 //  5. Call the Reconstructor.
@@ -511,12 +503,10 @@ func (s *Session) Close() error {
 
 // ---- helpers --------------------------------------------------------------
 
-// manifestFromJobRequest projects the wire-visible subset of a
-// JobRequest onto an rjm.ReconstructionJobManifest. Fields not carried
-// on the wire (GenomeID, PolicyVersion, DisclosureIDs, RecipientKeyID,
-// SigningKeyID, Signature) are left zero. This is the documented
-// Phase-1 behaviour; when a future wire schema carries these fields,
-// this function becomes the single-point migration target.
+// manifestFromJobRequest makes the manifest the Reconstructor is given from
+// the fields a JobRequest carries. The others (GenomeID, PolicyVersion,
+// DisclosureIDs, RecipientKeyID, SigningKeyID, Signature) are not on the wire
+// and are left zero.
 func manifestFromJobRequest(req transport.JobRequest) rjm.ReconstructionJobManifest {
 	return rjm.ReconstructionJobManifest{
 		SchemaVersion:          rjm.SchemaVersionCurrent,
@@ -529,17 +519,10 @@ func manifestFromJobRequest(req transport.JobRequest) rjm.ReconstructionJobManif
 	}
 }
 
-// materialComponentID synthesizes a ComponentID for a given job+index.
-// The synthesis is deterministic: SHA-256("rp-wire-v1.0 component" ||
-// lp(manifestID) || uint32be(index)) → 32 bytes → hex. Any change to
-// this construction is a wire-adjacent break.
-//
-// Rationale. The DeterministicReconstructor hashes components'
-// ComponentIDs into its output digest; for the worker and server to
-// agree on that digest (which becomes the CandidateOutput.Bytes), both
-// sides must synthesize identical IDs. This function is the single
-// point of truth; the server side re-derives the same IDs when it
-// reconstructs a reference CandidateOutput for integration tests.
+// materialComponentID derives the ComponentID of the component at index of a
+// job: SHA-256("rp-wire-v1.0 component" || lp(manifestID) ||
+// uint32be(index)), in hex. The wire carries none. This one is unique within
+// the job, and the same each time for the same job and place.
 func materialComponentID(manifestID string, index int) ids.ComponentID {
 	var buf []byte
 	buf = append(buf, []byte("rp-wire-v1.0 component")...)

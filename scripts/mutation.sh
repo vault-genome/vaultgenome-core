@@ -11,9 +11,8 @@
 # the share of the changes noticed that stands there. With --list it only says
 # what those names are, as the weekly run takes them, which makes a job of each.
 #
-# Where the tests were asked nothing the run fails, whatever the reason.
-# Before there was this script the tool was given an argument that it refuses,
-# the pipe behind it hid that, and the weekly run was green over nothing.
+# Where the tests were asked nothing the run fails, whatever the reason: a run
+# is not green over nothing.
 #
 # The changes are made in the files of the tree, and taken back one by one:
 # where a run is broken off, git status shows the one that is left.

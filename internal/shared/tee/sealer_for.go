@@ -3,11 +3,11 @@
 
 package tee
 
-// Sealing by what the host has (ADR 0025, step 1b). A SEV-SNP guest has a
-// key of its own derived by the chip (ADR 0016); a TDX Trust Domain, an
-// Azure confidential VM and most servers have a TPM 2.0, virtual or
-// discrete (ADR 0022); a Nitro enclave has KMS, released to its
-// attestation document (ADR 0036); the simulated TEE has its weak key.
+// Sealing by what the host has (ADR 0025). A SEV-SNP guest has a key of its
+// own derived by the chip (ADR 0016); a TDX Trust Domain, an Azure
+// confidential VM and most servers have a TPM 2.0, virtual or discrete (ADR
+// 0022); a Nitro enclave has KMS, released to its attestation document (ADR
+// 0036); the simulated TEE has its weak key.
 // tee.sealer says which the daemon uses — "auto" takes the TEE's own key
 // where there is one and the TPM otherwise — and every sealed file names
 // the sealer it was made with, so a file sealed one way is not opened as
@@ -31,18 +31,20 @@ type SealerMode string
 
 const (
 	// SealerModeAuto: the TEE's own key where it has one (SEV-SNP; on a
-	// Nitro enclave, KMS released to its attestation), the host's TPM 2.0
-	// otherwise (TDX, Azure), the simulated key off hardware.
+	// Nitro enclave, KMS released to its attestation), nested in the
+	// vTPM's on gcp-sev-snp-vtpm; the host's TPM 2.0 otherwise (TDX,
+	// Azure); the simulated key off hardware.
 	SealerModeAuto SealerMode = "auto"
 	// SealerModeTEE: the TEE's own key only; refused on a TEE that has none.
 	SealerModeTEE SealerMode = "tee"
-	// SealerModeTPM2: the host's TPM 2.0 — a vTPM or a discrete TPM —
-	// whatever the TEE, through tpm2-tools (ADR 0022).
+	// SealerModeTPM2: the host's TPM 2.0, a vTPM or a discrete TPM,
+	// whatever the TEE, through tpm2-tools (ADR 0022). A Nitro enclave
+	// has none.
 	SealerModeTPM2 SealerMode = "tpm2"
 	// SealerModeBoth: the TEE's own key and the host's TPM 2.0, nested
 	// (ADR 0037) — a file opens only on this chip, at this measurement and
-	// policy, and on a boot the TPM's PCR policy names. SEV-SNP only: the
-	// TEEs without a key of their own have the TPM alone.
+	// policy, and on a boot the TPM's PCR policy names. For gcp-sev-snp
+	// and gcp-sev-snp-vtpm only.
 	SealerModeBoth SealerMode = "both"
 )
 
@@ -124,8 +126,9 @@ var awsKMSClientForEnclave = func(o AWSKMSSealerOptions) (*awskms.Client, error)
 }
 
 // SealerKindForProvider says which sealer a host of the given family uses
-// under mode, without touching the host. The TEE's own key exists on
-// SEV-SNP only; a mode that demands it elsewhere is refused by name.
+// under mode, without touching the host. A mode that asks for a key the
+// family's hosts do not have is refused, and the refusal names the modes that
+// work.
 func SealerKindForProvider(p Provider, mode SealerMode) (SealerKind, error) {
 	if mode == "" {
 		mode = SealerModeAuto
