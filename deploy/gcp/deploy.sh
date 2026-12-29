@@ -46,6 +46,8 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 # The release verified before anything runs: the part the buttons share.
 # shellcheck disable=SC1091
 . "$ROOT/deploy/lib/verify-release.sh"
+# shellcheck disable=SC1091
+. "$ROOT/deploy/lib/console.sh"
 REPO="$VG_REPO"
 ZONES_DEFAULT="us-central1-c us-central1-b us-central1-a us-central1-f"
 
@@ -186,15 +188,12 @@ for _ in $(seq 1 150); do
   gcloud compute instances get-serial-port-output "$NAME" --project "$PROJECT" --zone "$ZONE" > "$SERIAL" 2>/dev/null || true
   if grep -q '===VG-DEPLOY-END===' "$SERIAL"; then RESULT="recorded"; break; fi
   if grep -q '===VG-DEPLOY-FAILED===' "$SERIAL"; then RESULT="failed"; break; fi
-  last="$(grep -o 'startup-script: == .*' "$SERIAL" | tail -1 | sed 's/startup-script: == //' || true)"
-  # one line, rewritten in place and cut to the terminal's width: a wrapped
-  # line would not be erased by the carriage return
-  [ -z "$last" ] || printf '\r  %.*s\033[K' "$(( ${COLUMNS:-$(tput cols 2>/dev/null || echo 80)} - 4 ))" "$last"
+  vg_show_step "$SERIAL"
 done
 printf '\r\033[K'
 cp "$SERIAL" "$REC/serial-console.txt"
 if [ "$RESULT" = failed ]; then
-  sed -n '/===VG-DEPLOY-FAILED===/,/===VG-DEPLOY-FAILED-END===/p' "$SERIAL" | sed 's/^.*startup-script: //' | head -60
+  sed -n '/===VG-DEPLOY-FAILED===/,/===VG-DEPLOY-FAILED-END===/p' "$SERIAL" | head -60
   die "the guest stopped. The VM $NAME stays for a look: gcloud compute ssh $NAME --zone $ZONE --project $PROJECT -- sudo tail -100 /var/log/vaultgenome-deploy.log — then destroy.sh --name $NAME --zone $ZONE"
 fi
 [ "$RESULT" = "recorded" ] || die "no record after 25 minutes; the serial console is at $REC/serial-console.txt and the VM $NAME stays in $ZONE"

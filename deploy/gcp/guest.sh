@@ -62,7 +62,9 @@ WORK=/root/vg-deploy; OUT=$VAR/record/$STAMP; INSTALLED=$VAR/.installed
 mkdir -p "$WORK" "$OUT" "$BIN" "$VAR"; cd "$WORK" || exit 1
 T0=$(date +%s.%N)
 mark() { echo "$1=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" >> "$OUT/timeline.txt"; }
-step() { echo "== $*"; echo "== $*" >> "$OUT/steps.txt"; }
+# step says what comes next: in the log, in the record, and on the serial
+# console, where deploy.sh reads it, whoever runs this script.
+step() { echo "== $*"; echo "== $*" >> "$OUT/steps.txt"; echo "== $*" > /dev/ttyS0 2>/dev/null || true; }
 note() { echo "$*" >> "$OUT/steps.txt"; }
 # A failure is said once on the serial console, with the log's tail, and
 # the script stops: deploy.sh reads the marker and reports it.

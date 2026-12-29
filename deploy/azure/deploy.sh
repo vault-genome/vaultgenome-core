@@ -49,6 +49,8 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 . "$ROOT/deploy/lib/verify-release.sh"
 # shellcheck disable=SC1091
 . "$ROOT/deploy/lib/ssh-from.sh"
+# shellcheck disable=SC1091
+. "$ROOT/deploy/lib/console.sh"
 REPO="$VG_REPO"
 
 RG="vaultgenome"; LOC="westeurope"; NAME="vaultgenome"; SIZE="Standard_DC4as_v5"; TAG=""; PUB=""; FROM=""; ADMIN="vgadmin"; ACCEPT=(); YES=0; ATTACH=0
@@ -181,8 +183,7 @@ for _ in $(seq 1 120); do
   bootlog > "$SERIAL"
   if grep -q '===VG-DEPLOY-END===' "$SERIAL"; then RESULT="recorded"; break; fi
   if grep -q '===VG-DEPLOY-FAILED===' "$SERIAL"; then RESULT="failed"; break; fi
-  last="$(grep -o '== [^\r]*' "$SERIAL" | tail -1 | sed 's/^== //' || true)"
-  [ -z "$last" ] || printf '\r  %.*s\033[K' "$(( ${COLUMNS:-$(tput cols 2>/dev/null || echo 80)} - 4 ))" "$last"
+  vg_show_step "$SERIAL"
 done
 printf '\r\033[K'
 cp "$SERIAL" "$REC/serial-console.txt"

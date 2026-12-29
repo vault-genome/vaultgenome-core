@@ -64,6 +64,9 @@ given release can still open.
 - Deployments begun at once from one computer verify their release side by
   side: each gives cosign and slsa-verifier a home of its own, and a check
   that fails is made three times before the deployment stops.
+- `deploy.sh` shows the step its guest is at, whole, while it waits for the
+  guest's record. On AWS and Azure the line ended at its first letter r, and at
+  Google nothing was shown any more.
 - `sagvd seal-keys` and `sagvd escrow-provision` run under a configuration that
   names an escrow key which is not on the host yet, or no longer opens there:
   the key can be brought back to a new host, and after a new kernel, without
