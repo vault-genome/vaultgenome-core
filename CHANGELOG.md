@@ -45,6 +45,11 @@ given release can still open.
   names an escrow key which is not on the host yet, or no longer opens there:
   the key can be brought back to a new host, and after a new kernel, without
   changing `sagvd.json` first.
+- The machines the deployments make on Azure, and at Google on Intel TDX or with
+  `--sealer tpm2`, keep the kernel and the boot loader they were set up with: the
+  image's own upgrades pass them over and go on with the rest. The key files are
+  sealed to that boot, and after a kernel that came by itself the next reboot
+  could not open them.
 
 ## [0.16.0] — 2026-12-29
 

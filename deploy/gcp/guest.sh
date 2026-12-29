@@ -72,9 +72,21 @@ fail() {
   exit 1
 }
 retry() { local n; for n in 1 2 3; do "$@" && return 0; [ "$n" = 3 ] && return 1; echo "  (attempt $n failed; retrying in $((n * 5)) s)"; sleep $((n * 5)); done; }
-apt_install() { # waits for the image's own unattended upgrade to let go of the lock
+apt_free() { # waits for the image's own unattended upgrade to let go of the lock
   local n=0; while fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1 && [ $n -lt 120 ]; do sleep 2; n=$((n+1)); done
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" >/dev/null 2>&1
+}
+apt_install() { apt_free; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" >/dev/null 2>&1; }
+# hold_boot leaves what the boot is made of as it is: the image's own upgrades pass the kernel, its loader and the lists
+# of Secure Boot over, and go on with the rest of the system. The key files open under the boot they are sealed in alone:
+# a kernel that came by itself would lock them at the next reboot.
+hold_boot() {
+  local parts
+  read -r -a parts <<< "$(dpkg-query -W -f='${db:Status-Status} ${Package}\n' 'linux-*' 'grub*' 'shim*' 'nullboot*' 'secureboot-db*' 2>/dev/null \
+    | sed -n 's/^installed //p' | tr '\n' ' ')"
+  [ "${#parts[@]}" -gt 0 ] || return 1
+  printf '%s\n' "${parts[@]}" > "$OUT/held.txt"
+  apt_free
+  retry apt-mark hold "${parts[@]}" > /dev/null
 }
 
 [ -n "$TAG" ] || fail "no vg-tag in the instance metadata"
@@ -146,7 +158,9 @@ open(sys.argv[2], "w").write("".join(json.dumps(e) + "\n" for e in conftest.EXAM
 
   touch "$INSTALLED"; sync
   if [ "$SETTLE" = 1 ]; then
-    step "installed; rebooting once so the key files are sealed on a settled boot (the vTPM's PCRs)"
+    step "installed; the kernel and its loader are held as they are, and the VM reboots once so the key files are sealed on a settled boot (the vTPM's PCRs)"
+    hold_boot || fail "the kernel and its loader could not be held as they are (apt-mark hold)"
+    note "held=$(wc -l < "$OUT/held.txt") packages of the boot"
     mark reboot
     sleep 3; reboot
     exit 0

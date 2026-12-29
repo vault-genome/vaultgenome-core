@@ -85,9 +85,21 @@ fail() {
   exit 1
 }
 retry() { local n; for n in 1 2 3; do "$@" && return 0; [ "$n" = 3 ] && return 1; echo "  (attempt $n failed; retrying in $((n * 5)) s)"; sleep $((n * 5)); done; }
-apt_install() { # the image's own unattended upgrade holds the lock early in the first boot
+apt_free() { # the image's own unattended upgrade holds the lock early in the first boot
   local n=0; while fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1 && [ $n -lt 150 ]; do sleep 2; n=$((n+1)); done
-  DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -qq "$@" >/dev/null 2>&1
+}
+apt_install() { apt_free; DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -qq "$@" >/dev/null 2>&1; }
+# hold_boot leaves what the boot is made of as it is: the image's own upgrades pass the kernel, its loader and the lists
+# of Secure Boot over, and go on with the rest of the system. The key files open under the boot they are sealed in alone:
+# a kernel that came by itself would lock them at the next reboot.
+hold_boot() {
+  local parts
+  read -r -a parts <<< "$(dpkg-query -W -f='${db:Status-Status} ${Package}\n' 'linux-*' 'grub*' 'shim*' 'nullboot*' 'secureboot-db*' 2>/dev/null \
+    | sed -n 's/^installed //p' | tr '\n' ' ')"
+  [ "${#parts[@]}" -gt 0 ] || return 1
+  printf '%s\n' "${parts[@]}" > "$OUT/held.txt"
+  apt_free
+  retry apt-mark hold "${parts[@]}" > /dev/null
 }
 
 [ -n "$TAG" ] || fail "no vg-tag tag on this VM"
@@ -190,7 +202,9 @@ PY
 conftest.make_base(sys.argv[1])
 open(sys.argv[2], "w").write("".join(json.dumps(e) + "\n" for e in conftest.EXAMPLES))' "$VAR/base" "$VAR/train.jsonl" ) || fail "making the base model"
 
-  step "installed; rebooting once so the key files are sealed on a settled boot (the vTPM's PCRs) — this script runs again from vaultgenome-deploy.service"
+  step "installed; the kernel and its loader are held as they are, and the VM reboots once so the key files are sealed on a settled boot (the vTPM's PCRs) — this script runs again from vaultgenome-deploy.service"
+  hold_boot || fail "the kernel and its loader could not be held as they are (apt-mark hold)"
+  note "held=$(wc -l < "$OUT/held.txt") packages of the boot"
   install -m 0755 "$0" "$SELF"
   # After the network and after systemd's PCR phase barrier: systemd
   # extends PCR 11 with the boot's phases (sysinit, then "ready" from

@@ -5,6 +5,7 @@ package doctrine
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -96,4 +97,60 @@ func TestDeploy_AButtonAsksWhoMayReachSSH(t *testing.T) {
 		require.Contains(t, parameters, want.parameter, name)
 		require.NotContains(t, parameters[want.parameter], want.answer, name)
 	}
+}
+
+// TestDeploy_TheBootIsHeld: where the key files are sealed to the vTPM they
+// open under the boot they were sealed in alone. The guest keeps what that
+// boot is made of from the image's own upgrades before it reboots onto it, in
+// the same way on both clouds, and does not go on where it cannot.
+func TestDeploy_TheBootIsHeld(t *testing.T) {
+	t.Parallel()
+	var held string
+	for _, cloud := range []string{"azure", "gcp"} {
+		raw, err := os.ReadFile(filepath.Join(locateModuleRoot(t), "deploy", cloud, "guest.sh"))
+		require.NoError(t, err)
+		guest := string(raw)
+		from := strings.Index(guest, "\nhold_boot() {\n")
+		require.Positive(t, from, cloud)
+		function := guest[from+1 : from+strings.Index(guest[from:], "\n}\n")+3]
+		if held == "" {
+			held = function
+		}
+		require.Equal(t, held, function, "the two guests hold the same things")
+		use, reboot := strings.Index(guest, "hold_boot || fail "), strings.Index(guest, "sleep 3; reboot")
+		require.Positive(t, use, cloud)
+		require.Less(t, use, reboot, "%s: the boot is held before the machine starts on it", cloud)
+	}
+
+	run := func(t *testing.T, installed string, refusals int) (list, asked string, err error) {
+		dir := t.TempDir()
+		bin := inPlace(t, dir, map[string]string{
+			"dpkg-query": `printf '%s' "$INSTALLED"; exit 1` + "\n",
+			"apt-mark": `echo "apt-mark $*" >> "$ASKED"
+[ "$(grep -c '^apt-mark ' "$ASKED")" -gt "$REFUSALS" ]
+`,
+		})
+		cmd := exec.Command("bash", "-uc", `apt_free() { echo free >> "$ASKED"; }
+retry() { local n; for n in 1 2 3; do "$@" && return 0; done; return 1; }
+`+held+"hold_boot")
+		cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"OUT="+dir, "ASKED="+filepath.Join(dir, "asked"), "INSTALLED="+installed, fmt.Sprint("REFUSALS=", refusals))
+		_, err = cmd.CombinedOutput()
+		names, _ := os.ReadFile(filepath.Join(dir, "held.txt"))
+		said, _ := os.ReadFile(filepath.Join(dir, "asked"))
+		return string(names), string(said), err
+	}
+	const some = "installed linux-image-gcp\nnot-installed linux-image\nconfig-files linux-image-6.8.0-1\ninstalled shim-signed\n"
+	list, asked, err := run(t, some, 0)
+	require.NoError(t, err)
+	require.Equal(t, "linux-image-gcp\nshim-signed\n", list)
+	require.Equal(t, "free\napt-mark hold linux-image-gcp shim-signed\n", asked)
+	_, asked, err = run(t, some, 2)
+	require.NoError(t, err, "the lock of the packages may be taken for a moment")
+	require.Equal(t, 3, strings.Count(asked, "apt-mark hold linux-image-gcp shim-signed\n"))
+	_, _, err = run(t, some, 9)
+	require.Error(t, err)
+	_, asked, err = run(t, "not-installed linux-image\n", 0)
+	require.Error(t, err, "a machine whose kernel is nobody's package is not one to seal keys on")
+	require.NotContains(t, asked, "apt-mark")
 }
