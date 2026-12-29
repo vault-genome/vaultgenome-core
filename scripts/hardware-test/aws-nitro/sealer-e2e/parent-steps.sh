@@ -41,7 +41,7 @@ ENTRYPOINT ["/enclave"]
 DOCKER
   sudo docker build -q -t vg-sealer-e2e:latest . || return 1
   sudo nitro-cli build-enclave --docker-uri vg-sealer-e2e:latest --output-file "$VG/vg-sealer-e2e.eif" > "$OUT/eif-build.json" || return 1
-  nitro-cli describe-eif --eif-path "$VG/vg-sealer-e2e.eif" > "$OUT/eif-describe.json" || return 1
+  sudo nitro-cli describe-eif --eif-path "$VG/vg-sealer-e2e.eif" > "$OUT/eif-describe.json" || return 1
   sha256sum "$VG/vg-sealer-e2e.eif" "$VG/enclave" "$VG/enclave.json" > "$OUT/image-sha256.txt"
   cat "$OUT/eif-describe.json"
 }

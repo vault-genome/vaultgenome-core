@@ -111,6 +111,9 @@ given release can still open.
   the site changed it.
 - `azure-sgx` installs the one key for Intel's packages that it pins. The file at
   Intel's address holds two now, and the kit installed both.
+- `aws-nitro/sealer-e2e` and `aws-nitro/crosscloud-e2e` run with Amazon's enclave
+  tool from 1.5.3 on, which keeps its log from users other than root. They called
+  it once without `sudo`, and ended there.
 - `authority-loss` loses its machine in the middle of a job every time: the job's
   worker is held until the machine is gone. The machine could go between two jobs,
   and the run then ended with FAIL.

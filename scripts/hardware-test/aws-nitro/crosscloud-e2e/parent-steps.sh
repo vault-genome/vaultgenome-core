@@ -44,7 +44,7 @@ ENTRYPOINT ["/acp-bootstrap", "-config", "/etc/vg/dest.json"]
 DOCKER
   sudo docker build -q -t vg-acp-bootstrap:latest . || return 1
   sudo nitro-cli build-enclave --docker-uri vg-acp-bootstrap:latest --output-file "$EIF" > "$OUT/eif-build.json" || return 1
-  nitro-cli describe-eif --eif-path "$EIF" > "$OUT/eif-describe.json" || return 1
+  sudo nitro-cli describe-eif --eif-path "$EIF" > "$OUT/eif-describe.json" || return 1
   ( cd rootfs && find . -type f -print0 | sort -z | xargs -0 sha256sum ) > "$OUT/image-files.sha256"
   sha256sum "$EIF" > "$OUT/eif.sha256"
   cat "$OUT/eif-describe.json"
