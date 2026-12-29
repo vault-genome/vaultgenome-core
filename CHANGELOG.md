@@ -77,6 +77,11 @@ given release can still open.
   image's own upgrades pass them over and go on with the rest. The key files are
   sealed to that boot, and after a kernel that came by itself the next reboot
   could not open them.
+- A machine that `deploy/azure` makes starts after power cuts in a row. A TPM
+  takes each for a wrong guess at a password, and at the third Azure's locked the
+  key of the encrypted system disk: the machine started itself anew for 23
+  minutes, until the TPM had forgotten one. The guest widens that guard before it
+  seals anything: 32 in a row, one forgotten in ten minutes.
 - Key files sealed to a TPM open after hard resets in a row. A TPM takes a hard
   reset for a wrong guess at a password, and after a few of them, on Compute
   Engine after the third, it locks for a time every key that it guards against

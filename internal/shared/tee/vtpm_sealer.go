@@ -28,10 +28,11 @@ package tee
 // hierarchy is not cleared.
 //
 // A TPM guards authorizations against guessing (its dictionary-attack
-// protection). A hard reset counts as a wrong guess, and a few of them lock
-// every guarded key for a time: on Compute Engine three, and it forgets one in
-// 1000 seconds. There is nothing to guess here, a PCR policy has no password,
-// so neither the sealed object nor the primary key is under that guard (noda).
+// protection). A hard reset or a power cut counts as a wrong guess, and a few
+// of them lock every guarded key for a time: on Compute Engine and on Azure
+// three, and one is forgotten in 1000 seconds. There is nothing to guess here,
+// a PCR policy has no password, so neither the sealed object nor the primary
+// key is under that guard (noda).
 //
 // The PCR selection is the operator's: by default the fifteen PCRs the
 // azure-cgpu registry pin covers (0 to 14), so the escrow key opens only on

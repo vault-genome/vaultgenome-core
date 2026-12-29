@@ -196,3 +196,46 @@ retry() { local n; for n in 1 2 3; do "$@" && return 0; done; return 1; }
 	require.Error(t, err, "a machine whose kernel is nobody's package is not one to seal keys on")
 	require.NotContains(t, asked, "apt-mark")
 }
+
+// TestDeploy_PowerCutsDoNotStopAzuresMachine: a TPM takes a power cut for a
+// wrong guess at a password, and Azure's locks at the third in a row, with the
+// key of the system disk in it. The guest widens that guard as soon as it has
+// the tools, and does not go on where it cannot.
+func TestDeploy_PowerCutsDoNotStopAzuresMachine(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join(locateModuleRoot(t), "deploy", "azure", "guest.sh"))
+	require.NoError(t, err)
+	guest := string(raw)
+	from := strings.Index(guest, "\nwiden_guard() {")
+	require.Positive(t, from)
+	function := guest[from+1 : from+1+strings.Index(guest[from+1:], "\n")+1]
+	tools, use, reboot := strings.Index(guest, "retry apt_install tpm2-tools || fail "), strings.Index(guest, "\n  widen_guard || fail "), strings.Index(guest, "sleep 3; reboot")
+	require.Positive(t, tools)
+	require.Less(t, tools, use, "the guard is widened once the tools are there")
+	require.Less(t, use, reboot, "and before the machine starts on the boot its keys are sealed in")
+
+	run := func(t *testing.T, refusals int) (string, error) {
+		dir := t.TempDir()
+		bin := inPlace(t, dir, map[string]string{
+			"tpm2_dictionarylockout": `echo "$*" >> "$ASKED"
+[ "$(wc -l < "$ASKED")" -gt "$REFUSALS" ]
+`,
+		})
+		cmd := exec.Command("bash", "-uc", `retry() { local n; for n in 1 2 3; do "$@" && return 0; done; return 1; }
+`+function+"widen_guard")
+		cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+			"ASKED="+filepath.Join(dir, "asked"), fmt.Sprint("REFUSALS=", refusals))
+		_, err := cmd.CombinedOutput()
+		said, _ := os.ReadFile(filepath.Join(dir, "asked"))
+		return string(said), err
+	}
+	const asked = "--setup-parameters --max-tries=32 --recovery-time=600 --lockout-recovery-time=1000\n"
+	said, err := run(t, 0)
+	require.NoError(t, err)
+	require.Equal(t, asked, said)
+	said, err = run(t, 2)
+	require.NoError(t, err, "another program may have the TPM for a moment")
+	require.Equal(t, strings.Repeat(asked, 3), said)
+	_, err = run(t, 9)
+	require.Error(t, err)
+}

@@ -21,7 +21,9 @@
 #      tpm2-tools: an Azure guest has no /dev/sev-guest and no configfs-tsm
 #      — the paravisor issues the chip's SEV-SNP report at boot and keeps
 #      it in the vTPM (the HCL report at NV index 0x1400001), the daemons
-#      read it through tpm2-tools, and the key files are sealed to the vTPM;
+#      read it through tpm2-tools, and the key files are sealed to the vTPM.
+#      Its guard against guessing is widened, so that power cuts in a row do
+#      not lock the system disk;
 #   3. the VM reboots once, so that the key files are sealed on a settled
 #      boot: the vTPM sealer binds them to this boot's PCRs, and the
 #      image's first boot grows its root partition and moves a PCR (the
@@ -101,6 +103,11 @@ hold_boot() {
   apt_free
   retry apt-mark hold "${parts[@]}" > /dev/null
 }
+# widen_guard keeps power cuts in a row from stopping the machine. A TPM takes each for a wrong guess at a password, and
+# Azure's locks every key it guards at the third in a row. The key of the system disk is one: the machine does not start.
+# That key and ours are under the boot's PCRs, not under a password. Windows sets the same: 32 tries, one forgotten in ten
+# minutes. The vTPM keeps it.
+widen_guard() { retry tpm2_dictionarylockout --setup-parameters --max-tries=32 --recovery-time=600 --lockout-recovery-time=1000; }
 
 [ -n "$TAG" ] || fail "no vg-tag tag on this VM"
 
@@ -115,6 +122,9 @@ if [ ! -f "$INSTALLED" ]; then
   apt-get update -qq >/dev/null 2>&1 || true
   apt_install python3-venv python3-pip curl ca-certificates || fail "apt-get install python3-venv python3-pip"
   retry apt_install tpm2-tools || fail "apt-get install tpm2-tools"
+
+  step "the vTPM's guard against guessing, widened: it takes a power cut for a wrong guess"
+  widen_guard || fail "the vTPM's guard against guessing could not be widened (tpm2_dictionarylockout)"
 
   step "the vTPM and the chip's report in it (the HCL report); the chip's product from the report"
   { ls -la /dev/tpm0 /dev/tpmrm0 2>&1; tpm2_nvreadpublic 2>&1 | grep -A3 0x1400001; ls /dev/sev-guest /sys/kernel/config/tsm 2>&1; grep -m1 'model name' /proc/cpuinfo; } > "$OUT/vtpm.txt" 2>&1
@@ -242,6 +252,7 @@ note "settled boot: $(journalctl --list-boots --no-pager 2>/dev/null | wc -l | t
 # that has not run yet extends PCR 11 to "ready" now.
 systemctl start systemd-pcrphase.service 2>/dev/null || true
 note "pcrphase=$(systemctl is-active systemd-pcrphase.service 2>/dev/null || echo absent)"
+note "vtpm_guard=$(tpm2_getcap properties-variable 2>/dev/null | sed -nE 's/^ *TPM2_PT_(MAX_AUTH_FAIL|LOCKOUT_INTERVAL|LOCKOUT_RECOVERY): */\1=/p' | tr '\n' ' ')"
 # The vTPM's PCRs and its event log as they are when the key files are
 # sealed: what a later boot must reproduce for them to open (the record
 # compares them with the boot after a restart).
