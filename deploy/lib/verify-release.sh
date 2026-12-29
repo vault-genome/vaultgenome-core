@@ -57,9 +57,23 @@ vg_verify_tools() { # TOOLS_DIR
   echo "slsa-verifier: $("$SLSA" version 2>&1 | grep GitVersion | awk '{print $2}') ($SLSA)"
 }
 
+# A verifier fetches Sigstore's trust root and keeps it under its home. Each
+# deployment gives the verifiers a home of its own: two that begin at once
+# would renew one copy together, and one of them would stop. A trust root may
+# not come at the first asking, so a check that fails is made three times;
+# what the last one said is printed.
+vg_verifier() { # HOME CMD...
+  local home="$1" said n; shift
+  for n in 1 2 3; do
+    if said="$(HOME="$home" TUF_ROOT="$home/.sigstore/root" "$@" 2>&1)"; then printf '%s\n' "$said"; return 0; fi
+    [ "$n" = 3 ] || sleep $((n * 5))
+  done
+  printf '%s\n' "$said"; return 1
+}
+
 vg_verify_release() { # TAG DL_DIR REC_DIR
-  local tag="$1" dl="$2" rec="$3" list pkg artifacts f oks identity
-  mkdir -p "$dl" "$rec"
+  local tag="$1" dl="$2" rec="$3" home="$2.home" list pkg artifacts f oks identity said
+  mkdir -p "$dl" "$rec" "$home"
   list="checksums-$tag.txt"; pkg="genome-worker-$tag.tar.gz"
   artifacts="sagvd acp-compute acpctl acp-keygen $pkg"
   # shellcheck disable=SC2086
@@ -69,9 +83,9 @@ vg_verify_release() { # TAG DL_DIR REC_DIR
   ( cd "$dl" && $VG_SHA256 -- * ) > "$rec/assets.sha256"
   # 1. the signed list, under the release workflow's identity for this tag
   identity="https://github.com/$VG_REPO/.github/workflows/release.yml@refs/tags/$tag"
-  ( cd "$dl" && "$COSIGN" verify-blob --signature "$list.sig" --certificate "$list.cert" \
-      --certificate-identity "$identity" --certificate-oidc-issuer "$VG_ISSUER" "$list" ) > "$rec/cosign.txt" 2>&1 \
-    || { cat "$rec/cosign.txt"; die "the checksums list of $tag did not verify against $identity"; }
+  ( cd "$dl" && vg_verifier "$home" "$COSIGN" verify-blob --signature "$list.sig" --certificate "$list.cert" \
+      --certificate-identity "$identity" --certificate-oidc-issuer "$VG_ISSUER" "$list" ) > "$rec/cosign.txt" \
+    || { cat "$rec/cosign.txt"; die "the checksums list of $tag could not be verified against $identity"; }
   say "  cosign: $list signed by $identity — $(tail -1 "$rec/cosign.txt")"
   # 2. the files against the list
   ( cd "$dl" && $VG_SHA256 -c --ignore-missing "$list" ) > "$rec/checksums.txt" 2>&1 || true
@@ -82,8 +96,9 @@ vg_verify_release() { # TAG DL_DIR REC_DIR
   : > "$rec/slsa.txt"
   # shellcheck disable=SC2086
   for f in $artifacts; do
-    ( cd "$dl" && "$SLSA" verify-artifact "$f" --provenance-path multiple.intoto.jsonl --source-uri "github.com/$VG_REPO" --source-tag "$tag" ) >> "$rec/slsa.txt" 2>&1 \
-      || { tail -3 "$rec/slsa.txt"; die "the SLSA provenance of $f did not verify against the source tag $tag"; }
+    said="$(cd "$dl" && vg_verifier "$home" "$SLSA" verify-artifact "$f" --provenance-path multiple.intoto.jsonl --source-uri "github.com/$VG_REPO" --source-tag "$tag")" \
+      || { printf '%s\n' "$said" | tail -3; die "the SLSA provenance of $f could not be verified against the source tag $tag"; }
+    printf '%s\n' "$said" >> "$rec/slsa.txt"
   done
   say "  slsa-verifier: $(grep -c 'PASSED: SLSA verification passed' "$rec/slsa.txt") of 5 provenances passed against github.com/$VG_REPO@$tag"
   # 4. the tag, against the keys pinned on main

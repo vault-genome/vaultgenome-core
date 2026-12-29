@@ -20,6 +20,12 @@ given release can still open.
   repository. `make differential` reads it from `../evidence`, or from
   `RECORDS=<path>`.
 
+### Fixed
+
+- Deployments begun at once from one computer verify their release side by
+  side: each gives cosign and slsa-verifier a home of its own, and a check
+  that fails is made three times before the deployment stops.
+
 ## [0.16.0] — 2026-12-29
 
 The release in which a model moves by itself. The operator signs one
