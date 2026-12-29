@@ -74,6 +74,9 @@ func azureCGPUCapturedVerifier(t *testing.T, chain []byte, mutate func(*AzureCGP
 	if mutate != nil {
 		mutate(&cfg)
 	}
+	if cfg.GPUEvaluation == GPUEvaluationOwn {
+		cfg.NRASCacheDir = "" // no token is read there
+	}
 	hcl, err := parseHCLReport(func() []byte { b, _ := os.ReadFile(filepath.Join(azureCGPUCapture, "hcl-report.bin")); return b }())
 	require.NoError(t, err)
 	m, err := MeasurementFromBytes(hcl.SNP.Measurement[:])

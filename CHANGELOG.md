@@ -39,6 +39,10 @@ given release can still open.
   takes now too. Where that machine's address is not to be had they stop, and
   open the port to nobody. The two buttons' templates ask who may reach it and
   have no answer ready. Nothing is made in Azure before the person says yes.
+- Under `gpu_policy.evaluation: own` the daemons refuse the settings that only
+  NVIDIA's tokens are held to: `nras_jwks_url`, `nras_cache_dir`, and
+  `allow_secure_boot_off`, `allow_debug` and `allow_unsigned_rim` of
+  `gpu_policy`. No token is read there, and they were taken without a word.
 
 ### Fixed
 

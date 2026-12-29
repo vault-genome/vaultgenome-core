@@ -311,8 +311,32 @@ func (p *AzureCGPUProducer) Close() error {
 	return nil
 }
 
+// unread names the setting of cfg that says something of NVIDIA's tokens where
+// none is read: under "own" the verifier's evaluation is the whole verdict.
+func (cfg AzureCGPUVerifierConfig) unread() string {
+	if cfg.GPUEvaluation != GPUEvaluationOwn {
+		return ""
+	}
+	for _, s := range []struct {
+		name string
+		set  bool
+	}{
+		{"nras_jwks_url", cfg.NRASJWKSURL != ""}, {"nras_cache_dir", cfg.NRASCacheDir != ""},
+		{"gpu_policy.allow_secure_boot_off", cfg.GPU.AllowSecureBootOff}, {"gpu_policy.allow_debug", cfg.GPU.AllowDebug},
+		{"gpu_policy.allow_unsigned_rim", cfg.GPU.AllowUnsignedRIM},
+	} {
+		if s.set {
+			return s.name
+		}
+	}
+	return ""
+}
+
 // NewAzureCGPUVerifier constructs the composite verifier.
 func NewAzureCGPUVerifier(_ crypto.PublicKey, expected Measurement, cfg AzureCGPUVerifierConfig) (*AzureCGPUVerifier, error) {
+	if name := cfg.unread(); name != "" {
+		return nil, shared_errors.Structural(shared_errors.CodeFieldValueInvalid, fmt.Sprintf("azure-cgpu: %s applies to NVIDIA's tokens (gpu_policy.evaluation nras or both): under own nothing reads them", name), nil)
+	}
 	chips := &chipCertificates{chainPEM: cfg.AMDRootPEM, kdsURL: cfg.AMDKDSURL, now: cfg.Now, cache: vcekCache{dir: cfg.VCEKCacheDir}}
 	snp, err := newAzureSNPChecker(string(ProviderAzureCGPU), chips, cfg.MinReportedTCB, cfg.AcceptablePCRDigests, cfg.SEVSNP)
 	if err != nil {
