@@ -73,7 +73,7 @@ func TestPrintUsage_NamesEveryCommand(t *testing.T) {
 	reference, err := os.ReadFile("../../docs/reference/cli.md")
 	require.NoError(t, err)
 	require.Contains(t, string(reference), text, "the reference is made of this text: make cli-reference")
-	require.True(t, strings.HasPrefix(text, "acpctl — AI Continuity Platform administrative CLI\n"))
+	require.True(t, strings.HasPrefix(text, "acpctl — the administrative command line of Vault Genome\n"))
 	commands := []string{"version", "help", "provision", "status", "lineage", "attest nitro"}
 	for group := range groups {
 		for _, name := range commandsOf(t, group) {

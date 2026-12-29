@@ -31,9 +31,12 @@ body:
       options:
         - simulated
         - aws-nitro
-        - azure-sgx
         - gcp-sev-snp
-        - intel-sgx-dcap
+        - gcp-tdx
+        - azure-cgpu
+        - azure-sev-snp
+        - gcp-sev-snp-vtpm
+        - aws-sev-snp
         - "not applicable / not yet booted"
         - "unknown"
     validations:

@@ -58,7 +58,7 @@ func main() {
 }
 
 func printUsage() {
-	fmt.Println("acpctl — AI Continuity Platform administrative CLI")
+	fmt.Println("acpctl — the administrative command line of Vault Genome")
 	fmt.Println()
 	fmt.Println("Usage:")
 	fmt.Println("  acpctl <command> [flags]")

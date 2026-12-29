@@ -1,4 +1,4 @@
-# AI Continuity Platform — golangci-lint configuration (v2 schema).
+# Vault Genome — golangci-lint configuration (v2 schema).
 #
 # Pinned so lint results are reproducible and do not drift with the
 # linter's shifting defaults. Enforced in CI by vault-gate step 08
@@ -23,8 +23,7 @@ linters:
     errcheck:
       # Writes to os.Stdout/os.Stderr in CLI commands: a failed terminal
       # write is neither actionable nor recoverable, and checking it
-      # everywhere buries real unchecked-error findings in noise. This
-      # mirrors errcheck's own historical default exclusion.
+      # everywhere buries real unchecked-error findings in noise.
       exclude-functions:
         - fmt.Fprint
         - fmt.Fprintf
@@ -33,9 +32,8 @@ linters:
     staticcheck:
       # Reproduce golangci-lint's default check set, then drop the
       # opportunistic "quickfix" (QF*) refactors on top.
-      #   - The SA* bug checks and S* simplifications stay fully on —
-      #     these catch real defects and are the reason staticcheck earns
-      #     its place in the gate.
+      #   - The SA* bug checks and S* simplifications stay fully on:
+      #     these catch real defects.
       #   - The ST* style checks (package-comment phrasing, naming,
       #     receiver-name consistency) are off, exactly as in the default
       #     set: they are stylistic, not defects. Listing "all" without
@@ -57,10 +55,8 @@ linters:
         - -QF1011
 
   exclusions:
-    # Operational hardware-attestation tooling (SEV-SNP / SGX / Nitro
-    # evidence capture) is Linux/hardware-gated and is not part of the
-    # deployable product that reviewers build and run. Lint the product,
-    # not the one-shot capture scripts.
+    # The hardware kits run on confidential machines (Linux) and are no
+    # part of a release: the product is linted, and not they.
     paths:
       - scripts/hardware-test
 

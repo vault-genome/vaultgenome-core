@@ -1,8 +1,8 @@
-# AI Continuity Platform — CodeQL static analysis
+# Vault Genome — CodeQL static analysis
 #
-# CodeQL is GitHub's industry-standard SAST. It runs every PR and on a
-# weekly schedule (Saturday 02:00 UTC) to catch regressions on the main
-# branch.
+# CodeQL is GitHub's static analysis. It runs on every pull request, on
+# every push to main, and weekly (Saturday 02:00 UTC), for the rules that
+# are new since then.
 #
 # What it catches that vault-gate's other tools don't:
 #   - Taint-flow style vulnerabilities (untrusted-input → sink) that
@@ -11,12 +11,10 @@
 #   - Cross-file data flow (a sink in one package fed by a tainted
 #     parameter from another).
 #
-# Free for public repos; requires GitHub Advanced Security for private
-# repos. We have GHAS via the org-level setting recorded in
-# `business/30_github_settings.md`.
+# Free for public repositories; a private one needs GitHub Advanced
+# Security.
 #
-# Findings appear in the Security tab of the repo. Severity ≥ HIGH
-# blocks merge via the branch protection rule "All comments resolved".
+# Findings appear in the Security tab of the repository.
 
 name: codeql
 
@@ -68,8 +66,7 @@ jobs:
           queries: security-and-quality
 
       # CodeQL needs to observe the build in order to construct its
-      # database. Our build is `make build` which emits the three
-      # release binaries.
+      # database. The build is `make build`: every program of cmd/.
       - name: Build (autobuild)
         working-directory: .
         run: make build

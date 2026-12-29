@@ -12,10 +12,10 @@ import (
 )
 
 // A check that could not read what it checks has checked nothing, and says
-// so. Until 2026-12-25 four of the checks took a list that could not be
-// made for an empty one, and a file that could not be read for a clean one,
-// and printed PASS: on a machine without find, or for a range of commits
-// that git does not know.
+// so: a list that cannot be made is no empty list, an empty list is no clean
+// tree, and a file that cannot be read is no clean file. It is so on a machine
+// without find, in a folder without the tree, or for a range of commits that
+// git does not know.
 
 // checksOf are the checks that read the files of the tree they run in.
 var checksOf = []string{"terminology_check.sh", "license_header_check.sh", "check-records.sh"}
@@ -74,6 +74,14 @@ func Test_Regression_AListOfFilesThatCannotBeMadeIsNoPass(t *testing.T) {
 	}
 	for _, script := range checksOf {
 		out, passed := checkIn(t, tree, broken, script)
+		failed(t, script, out, passed)
+	}
+}
+
+func Test_Regression_ATreeWithNothingToReadIsNoPass(t *testing.T) {
+	t.Parallel()
+	for _, script := range checksOf {
+		out, passed := checkIn(t, t.TempDir(), "", script)
 		failed(t, script, out, passed)
 	}
 }

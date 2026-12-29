@@ -1,14 +1,13 @@
-# AI Continuity Platform — Performance Regression CI
+# Vault Genome — Performance Regression CI
 #
 # Runs Go benchmarks on every PR + pushes to main. Compares the PR's
 # benchmark numbers against the main-branch baseline using benchstat;
 # the report goes to the job summary and the run's artifact, and, for a
 # pull request from this repository, to a sticky comment on the PR.
 #
-# Why this exists: a single dropped sync.Mutex.RLock on a hot path can
-# make attestation 5x slower without breaking any unit test. The
-# vault-gate doctrine catches correctness regressions; this workflow
-# catches performance regressions.
+# A change on a hot path can make attestation several times slower without
+# breaking a test. vault-gate holds what the code does; this workflow shows
+# what it costs.
 
 name: bench
 

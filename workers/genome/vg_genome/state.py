@@ -171,12 +171,11 @@ def read(genome_dir: str, g: dict) -> dict:
     genome.json), every file checked against the SHA-256 genome.json names
     and the cursor against the recipe: {"step", "optimizer", "rng"}.
 
-    A genome without the section was made before genomes carried their
-    training state: it restores and passes its gate as ever, and cannot be
-    continued."""
+    A genome without the section carries no training state: it restores and
+    passes its gate, and cannot be continued."""
     t = g.get("training")
     if not t or not t.get("state"):
-        raise ValueError("the genome carries no training state (it predates training continuity); it cannot be continued")
+        raise ValueError("the genome carries no training state; it cannot be continued")
     st = t["state"]
     if st.get("dir") != DIR or set(st.get("files", {})) != set(FILES):
         raise ValueError("the genome's training state is not the one this worker writes")

@@ -80,7 +80,7 @@ Flags:
 ## acpctl
 
 ```text
-acpctl — AI Continuity Platform administrative CLI
+acpctl — the administrative command line of Vault Genome
 
 Usage:
   acpctl <command> [flags]

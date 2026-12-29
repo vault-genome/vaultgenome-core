@@ -1,4 +1,4 @@
-# AI Continuity Platform — Code Owners
+# Vault Genome — Code Owners
 #
 # Authoritative source: docs/doctrine/ci-security-policy.md §§1, 3, 8.
 # Founders and their roles: MAINTAINERS.md.
@@ -17,15 +17,14 @@
 # ownership is a governance artifact, not a convenience.
 
 # ---------------------------------------------------------------------
-# Default: every file requires dual-founder review.
+# Default: a founder's change needs the other founder's review.
 # ---------------------------------------------------------------------
 
 *                                   @Nikolaichuk7 @RodionSorokin1993
 
 # ---------------------------------------------------------------------
 # Doctrine-frozen surfaces. These paths carry invariants enforced by
-# /test/doctrine. A change here is, by definition, a doctrine change
-# and must be reviewed by both founders regardless of file size.
+# /test/doctrine: a change here is a doctrine change, however small.
 # ---------------------------------------------------------------------
 
 /internal/contracts/                @Nikolaichuk7 @RodionSorokin1993
@@ -48,7 +47,7 @@
 # Governance artifacts: doctrine documents, CI policy, build & release
 # pipelines, dependency allowlist, and the public claims we stand behind.
 # A change to any of these alters the rules under which everything else
-# is reviewed, so dual review is non-negotiable.
+# is reviewed.
 # ---------------------------------------------------------------------
 
 /docs/doctrine/                     @Nikolaichuk7 @RodionSorokin1993
