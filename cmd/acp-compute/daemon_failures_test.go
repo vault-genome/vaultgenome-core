@@ -151,6 +151,101 @@ func TestDaemon_ShutdownClosesASilentSession(t *testing.T) {
 	require.EqualValues(t, 0, daemon.metrics.dialFail.Value(), "and dials nothing")
 }
 
+// silentVault takes connections and answers none of them, as a machine does
+// that hangs. Returns its address; it ends with the test.
+func silentVault(t *testing.T) string {
+	t.Helper()
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = lis.Close() })
+	go func() {
+		var held []net.Conn
+		defer func() {
+			for _, c := range held {
+				_ = c.Close()
+			}
+		}()
+		for {
+			c, err := lis.Accept()
+			if err != nil {
+				return
+			}
+			held = append(held, c)
+		}
+	}()
+	return lis.Addr().String()
+}
+
+// A vault that does not answer in time is called again, for as long as it
+// takes: one whose machine is off, and what is sent to it goes nowhere; one
+// whose name nobody resolves; one that takes the connection and says nothing.
+// To Go such an error is context.DeadlineExceeded, as the end of a context
+// is, and none of them is the end of the worker.
+func TestDaemon_AVaultThatDoesNotAnswerIsCalledAgain(t *testing.T) {
+	t.Parallel()
+	for name, prepare := range map[string]func(*testing.T, *testFixture) Dialer{
+		"its machine is off": func(_ *testing.T, f *testFixture) Dialer {
+			f.cfg.Vault.Address = "127.0.0.1:9443"
+			return &net.Dialer{Deadline: time.Unix(1, 0)} // the time to answer is over
+		},
+		"nobody resolves its name": func(_ *testing.T, f *testFixture) Dialer {
+			f.cfg.Vault.Address = "vault.test:9443"
+			return &net.Dialer{Timeout: 20 * time.Millisecond, Resolver: &net.Resolver{
+				PreferGo: true,
+				Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+					<-ctx.Done()
+					return nil, ctx.Err()
+				},
+			}}
+		},
+		"it takes the connection and says nothing": func(t *testing.T, f *testFixture) Dialer {
+			m := newTLSMaterial(t, f.dir)
+			f.cfg.Vault.Address = silentVault(t)
+			f.cfg.Vault.TLS = TLSConfig{Enabled: true, ClientCert: m.clientCert, ClientKey: m.clientKey, CABundle: m.caPEM, ServerName: "127.0.0.1"}
+			f.cfg.Runtime.JobTimeoutSeconds = 1
+			return nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newTestFixture(t)
+			dialer := prepare(t, f)
+			daemon := tlsDaemon(t, f)
+			if dialer != nil {
+				daemon.dialer = dialer
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			call, over := context.WithTimeout(ctx, daemon.cfg.Runtime.JobTimeout())
+			_, err := daemon.dial(call)
+			over()
+			var late net.Error
+			require.ErrorAs(t, err, &late)
+			require.True(t, late.Timeout(), "the case tries what it says: %v", err)
+
+			runErrCh := make(chan error, 1)
+			go func() { runErrCh <- daemon.Run(ctx) }()
+			tooLong := time.After(12 * daemonTestTimeout)
+			for daemon.metrics.dialFail.Value() < 2 {
+				select {
+				case err := <-runErrCh:
+					t.Fatalf("the worker ended after its first call, with %v", err)
+				case <-tooLong:
+					t.Fatal("the worker did not call again")
+				case <-time.After(5 * time.Millisecond):
+				}
+			}
+			cancel()
+			select {
+			case err := <-runErrCh:
+				require.NoError(t, err, "a shutdown is a clean stop")
+			case <-time.After(daemonTestTimeout):
+				t.Fatal("the worker did not stop when told")
+			}
+		})
+	}
+}
+
 // sleepContext waits out its duration unless the context ends first; a
 // context already done ends even a long sleep at once, and a zero sleep
 // reports only whether the context is still live.

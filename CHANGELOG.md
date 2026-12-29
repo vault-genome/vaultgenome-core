@@ -85,6 +85,11 @@ given release can still open.
   did, and is free of the lock once it is sealed again from its copy; an earlier
   release does not open the new form. A refusal by a locked TPM says that it is
   locked. The kit `gcp-deploy` resets its machine four times in a row now.
+- A worker goes on when its vault does not answer. A call that nobody answered
+  in time, because the machine was off, the name was not resolved or the program
+  said nothing, could end `acp-compute` with status 0, as if it had been told to
+  stop, and systemd did not start it again. It calls again now, as after any
+  other failure.
 - After a refused host the deployment on AWS says what works: remove it and
   deploy again. A stop and a start leaves it half made.
 - The dashboard's "Time since last success" is empty until a job has succeeded,

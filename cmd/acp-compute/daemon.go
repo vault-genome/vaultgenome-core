@@ -155,11 +155,10 @@ func (d *Daemon) Run(ctx context.Context) error {
 		}
 
 		// A cycle cut short by shutdown is the shutdown itself, not a
-		// fault: its error is whatever the closed connection produced.
+		// fault: its error is whatever the closed connection produced. Only
+		// ctx tells it: a vault that did not answer in time is, to Go,
+		// context.DeadlineExceeded too, and it is called again.
 		if ctx.Err() != nil {
-			return nil
-		}
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return nil
 		}
 		d.log.Warn("return-path cycle failed",
