@@ -43,6 +43,23 @@ daemon does not start on a log that has one. The schema changes with 0.6.0,
 `acpctl`, and see that the newest stop list is in its place, because a new log
 does not know it.
 
+## From 0.16.0 to 0.17.0
+
+The genome bundle (v4), the policy (v5) and the audit log (v11) keep their
+formats. Going back, take out `crosscloud.transport_bearer_token_file`, which
+0.16.0 does not know.
+
+| If the deployment has | Then |
+| - | - |
+| key files that a TPM seals: on Azure, on Google's Intel TDX, or by `tee.sealer` `tpm2` or `both` | They open as they did, and not while the TPM is locked by hard resets in a row ([Sealing the key files](01_preflight.md#sealing-the-key-files)). To free them from that, put the copies from before sealing in their place and run `seal-keys` again. 0.16.0 does not open what this release sealed: to go back, put the copies in their place first |
+| a worker (`acp-compute`) on a host of its own | Upgrade it too, before or after its authority. One of 0.16.0 can end with status 0 when a call to its authority is not answered in time: until then give its unit `Restart=always` |
+| a machine on Azure or on Google's Intel TDX that a deployment script set up | Hold its kernel and boot loader, and on Azure widen the TPM's guard, by the commands [there](01_preflight.md#sealing-the-key-files). The scripts do both by themselves from this release on |
+| an NVIDIA H100 (`azure-cgpu`) | Before its driver goes to 595.112.13: put this release's [`gpu-token.py`](../../scripts/hardware-test/azure-cgpu/gpu-token.py) in the place of the old one, and let `gpu_attest_command` run it with `/usr/bin/python3`. It serves the older drivers and the daemons of 0.16.0 too. Under `gpu_policy.evaluation` `both` or `own` upgrade first the daemons that verify the GPU: those of 0.16.0 do not read the new driver's report |
+| `azure-sgx` or `intel-sgx-dcap` in a configuration | It is refused at start: the two unfinished backends are gone |
+| settings for NVIDIA's tokens beside `gpu_policy.evaluation: own` | `nras_jwks_url`, `nras_cache_dir`, `allow_secure_boot_off`, `allow_debug` and `allow_unsigned_rim` are refused at start. Nothing read them there: take them out |
+| the dashboards of `deploy/grafana` | Import them again: the alert on time since the last success rang on a day without jobs |
+| a standby or a fleet | [One machine after another](#one-machine-after-another) |
+
 ## From 0.15.0 to 0.16.0
 
 The genome bundle (v4) and the audit log (v11) keep their formats, and a policy
@@ -60,7 +77,7 @@ that names one standby is the same to the byte. Going back, take out
 | more than 1000 jobs waiting at once | Set `queue.max_waiting`. Past it a submission is answered 429 (`queue_full`) |
 | an operator's stop list | A host goes by the newest list on its signed log. An older one in its place, or none, is refused, and nothing is released: sign the next with a higher serial. A new stop key takes a new key ID on every host ([06](06_cross_cloud_restore.md#rotating-what-you-trust)). A log from before 0.16.0 names only the serial: until a release, a job or an act at a console is recorded under a list again, the host still takes another list of that serial, or a later one that another key signed |
 | a console | [Its stop](#a-server-with-a-console-and-its-stop). With the profile `cnsa` a console is refused at start: a person's key is Ed25519, which that profile does not accept |
-| a standby | [No window is needed](#a-deployment-with-a-standby-one-machine-after-another) |
+| a standby | [One machine after another](#one-machine-after-another) |
 
 A [fleet](11_fleet.md) is new and optional, and so are the console's
 applications for macOS, Windows, Debian and Ubuntu ([10](10_console.md)). All
@@ -162,28 +179,41 @@ acpctl stop issue --key identity.seed --kid console-operator-stop --serial 9 --o
 Put the new list in that place. 0.15.0 goes by it, and its console works. Going
 over again later is as the first time.
 
-### A deployment with a standby: one machine after another
+## One machine after another
 
-The custodians, the standby and the primary's sentinel ([07](07_failover.md))
-work beside those of 0.15.0, in any order, over and back. On one machine at a
-time:
+A deployment with a standby ([07](07_failover.md)) needs no window, and neither
+does a fleet ([11](11_fleet.md)): its custodians, its servers and the primary's
+sentinel work beside those of the release before, in any order, over and back.
+On one machine at a time:
 
 1. Put the new programs there, end its program (SIGTERM), and start it as it was
    started.
-2. Wait for its log: `failover armed` (a custodian), `acp-bootstrap ready` (the
-   standby) or `sentinel started` (the primary). Then go on to the next.
+2. Wait for its log: `failover armed` (a custodian), `acp-bootstrap ready` (a
+   standby or a server of a fleet) or `sentinel started` (the primary). Then go
+   on to the next.
 
-One at a time, because a failover needs the standby and the policy's threshold
-of custodians at work. A new machine image is not such an upgrade. It is
-measured: a custodian whose measurement changes is a lost custodian, and a
-machine with keys of its own takes its place ([07](07_failover.md)).
+One at a time, because a failover needs a server to go to and the policy's
+threshold of custodians at work. On the primary of a fleet the model ends with
+the program and starts again with it. Where the program is not back within the
+policy's heartbeat timeout, the model goes on on another server, as after a
+loss.
 
-`make test-upgrade` tests this. It runs the live tests of a standby and its
-custodians with the programs of the release before on some of the machines, and
-takes a server with a console over, back and over again. One difference is left
-between the two releases: under 0.15.0, a machine of the reserve that took a
+An authority and a worker on a host of its own can be upgraded one after the
+other too, in either order. Wait for the job under way first: a job whose worker
+ends fails, and one whose authority ends is taken up again only with `queue.path`.
+
+A new machine image is not such an upgrade. It is measured: a custodian whose
+measurement changes is a lost custodian, and a machine with keys of its own takes
+its place ([07](07_failover.md); a fleet:
+[11](11_fleet.md#a-new-image-a-new-kernel)).
+
+`make test-upgrade` tests this from the release before. It runs the live tests of
+an authority and its workers, of a standby and of a fleet with that release's
+programs on some of the machines, and takes a server with a console over, back
+and over again. Between 0.15.0 and
+0.16.0 one difference is left: under 0.15.0 a machine of the reserve that took a
 custodian's place keeps the shares it was dealt of the earlier chains, where
-0.16.0 destroys them.
+0.16.0 destroys them. A fleet begins with 0.16.0.
 
 ## The compatibility ledger
 
@@ -215,6 +245,7 @@ what the audit log keeps of a peer's or a destination's evidence.
 | 0.14.0 | `signing_key` and `report_id_hex` in `sev_snp` of `peer_detail` and `destination_detail`, and `vlek` on EC2 | Nothing | the family `aws-sev-snp`: `tee.peer.csp_ids` |
 | 0.15.0 | audit log v11: `CONSOLE_ACTION`, `CHAIN_CONTINUED`, and nine kinds of a custodian's log and of a host's start under a policy; a genome may have a `training` section, which an earlier release reads past; policy v2 to v4; key release token schema 3 and `restore-receipt/v2` where custodians hold shares; `heartbeat/v3`, `compromise/v2` | The authority and the custodians go before the primary: an earlier authority does not read a sentinel that names its arming. Then [arm the sentinel again](#a-sentinel-from-before-0150). A destination that takes custodians' shares needs 0.15.0 | `crosscloud.custody`, `genome.after_restore`, `console` |
 | 0.16.0 | policy v5, which names a fleet; audit log v11 with more fields, which 0.15.0 passes over: `stop_serial`, `stop_sha256`, `stop_key_id` and `stop_key_sha256` where a stop list was asked, `by_key_hex` on console actions, and `turn`, the servers' scores and `open_until` on a fleet's moves | [As above](#from-0150-to-0160) | `sev_snp.accept_without`, `sev_snp.tcb_floor_by_variant`, `queue.max_waiting`; the fleet: `genome.ring`, `crosscloud.custody.console` |
+| 0.17.0 | key files sealed to a TPM in the form `vault-genome/vtpm-sealed/v2`, which no earlier release opens | [As above](#from-0160-to-0170) | `crosscloud.transport_bearer_token_file` |
 
 ### A cnsa deployment from before 0.9.0
 

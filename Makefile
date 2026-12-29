@@ -207,11 +207,11 @@ test-integration:
 	$(GO) test -count=1 -timeout=$(INTEGRATION_TIMEOUT) -tags=integration ./test/integration/...
 
 # A deployment on two releases at once (docs/operator/08_upgrading.md): the
-# live tests of a standby's custodians, its sentinel and the standby, with the
-# programs of the release before on some of the machines; and a server with a
-# console over to this tree, back and over again. An hour; before a release,
-# not on every change.
-UPGRADE_FROM ?= v0.15.0
+# live tests of an authority and its workers, of a standby and of a fleet, their
+# custodians and their sentinels, with the programs of the release before on
+# some of the machines; and a server with a console over to this tree, back and
+# over again. Two and a quarter hours; before a release, not on every change.
+UPGRADE_FROM ?= v0.16.0
 
 .PHONY: test-upgrade
 test-upgrade:

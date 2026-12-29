@@ -31,7 +31,7 @@ a permission of the repository.
 | The SBOM | `make sbom` | `dist/sbom.spdx.json` is there and not empty |
 | The Python distribution | `scripts/build_python_dist.sh dist` | two builds are the same bytes, and `version` in `pyproject.toml` is the tag without its `v` |
 | The operator's pages | read `docs/operator/` against the code | every command, flag and path is there. `make test-integration` holds the commands to the programs (`TestOperatorPages`) |
-| The release before, beside this one | `make test-upgrade UPGRADE_FROM=<its tag>` | exit 0: a standby and its custodians work with that release's programs on some of the machines ([08](08_upgrading.md#a-deployment-with-a-standby-one-machine-after-another)). It takes an hour |
+| The release before, beside this one | `make test-upgrade UPGRADE_FROM=<its tag>` | exit 0: an authority and its workers, a standby, a fleet and their custodians work with that release's programs on some of the machines ([08](08_upgrading.md#one-machine-after-another)). It takes two and a quarter hours |
 | What AMD has published | `make bulletins-fresh` | AMD's bulletins and revocation lists were read in the last fourteen days. [The floors](../compliance/sev-snp-tcb-floors.md#how-to-refresh) say how to read them again |
 | The button on Azure | raise the default of `release` in `deploy/azure/make-template.sh`, and run it | `azuredeploy.json` names the new release, and `make deploy-templates` passes |
 | The button on AWS | raise the default of `Release` in `deploy/aws/make-template.sh`, and run it | `template.json` names the new release, and `make deploy-templates` passes. It is published after the release (§5.10) |

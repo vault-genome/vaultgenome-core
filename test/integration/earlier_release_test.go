@@ -16,10 +16,11 @@ import (
 	"testing"
 )
 
-// The live tests of a deployment with one standby, with an earlier release's
-// programs on some of its machines: scripts/upgrade_drill.sh, `make
-// test-upgrade`. VG_EARLIER names the directory that release's sagvd,
-// acp-bootstrap and acpctl are in, and VG_EARLIER_ON where they run.
+// The live tests of an authority and its workers, of a deployment with one
+// standby and of a fleet, with an earlier release's programs on some of the
+// machines: scripts/upgrade_drill.sh, `make test-upgrade`. VG_EARLIER names the
+// directory that release's sagvd, acp-compute, acp-bootstrap and acpctl are in,
+// and VG_EARLIER_ON where they run.
 var earlier = struct {
 	dir string
 	on  func(machineStart) bool
@@ -30,8 +31,9 @@ var earlier = struct {
 	seats  map[string]int // of each custodian of a test, and of the test: how many it has
 }{own: map[string]string{}, starts: map[string]int{}, seats: map[string]int{}}
 
-// machineStart is one start of a machine of a test: a custodian (sagvd), the
-// standby (acp-bootstrap) or the primary's sentinel (acpctl).
+// machineStart is one start of a machine of a test: an authority or a custodian
+// (sagvd), a worker (acp-compute), the standby or a server of a fleet
+// (acp-bootstrap), or the primary's sentinel where it runs by itself (acpctl).
 type machineStart struct {
 	program string
 	nth     int // 1 the first time
@@ -48,12 +50,16 @@ var earlierOn = map[string]func(machineStart) bool{
 	"custodians":       func(s machineStart) bool { return s.program == "sagvd" },
 	"other-machines":   func(s machineStart) bool { return s.program != "sagvd" },
 	"every-second-one": func(s machineStart) bool { return s.program == "acp-bootstrap" || s.seat%2 == 1 },
+	// An authority and a worker on hosts of their own, one of them upgraded.
+	"workers":   func(s machineStart) bool { return s.program == "acp-compute" },
+	"authority": func(s machineStart) bool { return s.program == "sagvd" },
 	// The earlier release alone: what of a failure is its own.
 	"everywhere": func(machineStart) bool { return true },
 }
 
 // withEarlierRelease is called once the programs of this tree are built. What a
-// deployment is set up with is the earlier release's too, but for a step back.
+// deployment is set up with is the earlier release's too, but for a step back
+// and for an authority that is upgraded before its workers.
 func withEarlierRelease() error {
 	on := os.Getenv("VG_EARLIER_ON")
 	if earlier.dir = os.Getenv("VG_EARLIER"); earlier.dir == "" {
@@ -62,13 +68,13 @@ func withEarlierRelease() error {
 	if earlier.on = earlierOn[on]; earlier.on == nil {
 		return fmt.Errorf("VG_EARLIER_ON=%q: no such place", on)
 	}
-	for _, own := range []*string{&bins.sagvd, &bins.bootstrap, &bins.acpctl} {
+	for _, own := range []*string{&bins.sagvd, &bins.worker, &bins.bootstrap, &bins.acpctl} {
 		program := filepath.Base(*own)
 		if _, err := os.Stat(filepath.Join(earlier.dir, program)); err != nil {
 			return err
 		}
 		earlier.own[program] = *own
-		if on != "started-again" {
+		if on != "started-again" && on != "workers" {
 			*own = filepath.Join(earlier.dir, program)
 		}
 	}
