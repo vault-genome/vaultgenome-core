@@ -1,17 +1,17 @@
-# azure-deploy: the one-button deployment on Azure, and its restart
+# azure-deploy: the one-button deployment on Azure, and its power cut
 
 [`deploy/azure`](../../../deploy/azure/README.md) sets up a deployment on an
 Azure Confidential VM (AMD SEV-SNP) from the signed release and leaves it
 running. This kit runs that button as a newcomer would, in a resource group of
-its own. Then it restarts the VM and shows that the deployment comes back by
-itself.
+its own. Then it cuts the VM's power four times in a row and shows that the
+deployment comes back by itself after each.
 
 ## What it needs
 
 - `az`, signed in to a subscription with quota for one `Standard_DC4as_v5`, and for
   two when the first host is refused
 - `cosign`, `slsa-verifier`, `curl`, `git`, `python3`, `ssh` and `scp`
-- about 15 minutes
+- about 20 minutes
 
 ## Run it
 
@@ -30,13 +30,19 @@ what `guest.sh` makes (`make-template.sh --check`).
    release again and reboots once, so that the key files are sealed on a settled
    boot. It provisions the deployment, starts both daemons as services, has a
    first job come back EXACT and verifies the audit log.
-2. The VM is restarted: a power cycle at the hypervisor. Both services come back
-   on their own, the vTPM opens the sealed key files again, and the worker's
-   session opens. Of the vTPM's registers only PCR 10 moves across a restart
-   (`after-restart/pcrs-diff.txt`): it holds IMA's log of the files that were
-   read, and neither the pin nor the seal is over it.
+2. The VM's power is cut four times in a row, with no shutdown before it (`az vm
+   stop --skip-shutdown`), and the VM is started again. After each both services
+   come back on their own, the vTPM opens the sealed key files again, and the
+   worker's session opens. Four, because a TPM takes a start with no shutdown
+   before it for a wrong guess at a password, and Azure's locks the keys it guards
+   at the third in a row, the system disk's among them: the VM would not start.
+   `guest.sh` widens that guard. `after-restart/tpm-<n>.txt` has the TPM's word
+   that each was a power cut: nothing shut the system down before this start, or it
+   counts one guess more. Of the vTPM's registers only PCR 10 moves
+   (`after-restart/pcrs-diff.txt`): it holds IMA's log of the files that were read,
+   and neither the pin nor the seal is over it.
 3. `vg submit` sends a second job over ssh, which must come back EXACT. `vg
-   verify` replays the audit log: one chain, longer than before the restart.
+   verify` replays the audit log: one chain, longer than before.
 4. The resource group is deleted, after a failure too.
 
 The host is Azure's choice. One whose firmware lacks a fix of AMD's that the
@@ -57,8 +63,9 @@ folder.
 - `deploy.out`: what the person saw, with the summary that begins with `PROVEN`
 - `deploy/`: the record `deploy.sh` keeps, with the release's verification
   (`verify/`), the serial console, and the guest's own record (`guest/`)
-- `after-restart/`: the services, this boot's journal, the registers before and
-  after, the second job, and the audit log with what verified it
+- `after-restart/`: the services, the last boot's journal, what the TPM counts,
+  the registers before and after, the second job, and the audit log with what
+  verified it
 - `refused-host.out` and `refused-host-record/`, when a host was refused
 - `summary.txt`, `runner.log` and `sha256sums.txt`
 

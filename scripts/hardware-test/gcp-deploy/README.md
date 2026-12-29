@@ -55,7 +55,7 @@ in [`runs/gcp-deploy`](https://github.com/vault-genome/evidence/tree/main/runs/g
 | - | - |
 | `deploy/` | the record `deploy.sh` keeps. `verify/` has what was verified of the release: `tag.txt`, `cosign.txt`, `checksums.txt`, `slsa.txt`. `guest/` has the guest's own record: `provision.json`, both identities and configurations, `sealed-files.txt`, `chip.txt`, `job.json`, `audit-verify.json`, `audit-events.jsonl`, `steps.txt`, `timeline.txt`, the daemons' logs and metrics |
 | `deploy.out` | what a person sees, the `PROVEN` summary in it |
-| `after-reboot/` | the boots and the last one's journal (`boots.txt`, `journal-this-boot.txt`), the services (`health.txt`), the second job (`submit.txt`), the audit log again, and `pause.txt`: `vg` pauses both services while it reads the live log |
+| `after-reboot/` | the boots and the last one's journal (`boots.txt`, `journal-this-boot.txt`), what the vTPM counts where it seals the keys (`tpm-<n>.txt`), the services (`health.txt`), the second job (`submit.txt`), the audit log again, and `pause.txt`: `vg` pauses both services while it reads the live log |
 | `summary.txt`, `runner.log`, `sha256sums.txt` | the figures, the kit's own log, the hash of every file |
 
 The kit has passed when it prints a line that begins with `evidence:`. A check
