@@ -16,9 +16,9 @@
 #     (acpctl escrow recover | sagvd escrow-provision -stdin, ADR 0016),
 #     sealed to this chip;
 #   - starts both daemons. sagvd takes up the job A lost from the job store
-#     by itself (ADR 0026). A job accepted after the last copy is not in it,
-#     and this script submits that one again. It records when the first
-#     verdict after the loss was signed: the RTO.
+#     by itself (ADR 0026). If it does not, this script submits the job again,
+#     so that the times are measured all the same, and check.sh says so. It
+#     records when the first verdict after the loss was signed: the RTO.
 #
 # Everything B needs it reads from the bucket: nothing of A survives but
 # the replica and the safe.

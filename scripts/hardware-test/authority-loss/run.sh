@@ -12,9 +12,9 @@
 #      packs workers/genome;
 #   2. boots A (authority-a.sh), an SEV-SNP machine. It puts the operator's
 #      copies in the bucket's safe, seals its keys, makes its escrow key,
-#      seals a genome and runs gate jobs in a loop. Its state goes to the
-#      bucket with every job;
-#   3. waits for three finished jobs and one in flight, and deletes A;
+#      seals a genome and runs gate jobs. Its state goes to the bucket with
+#      every job;
+#   3. waits for three finished jobs and a fourth in flight, and deletes A;
 #   4. boots B (authority-b.sh), which takes the keys from the safe and the
 #      state from the last copy, runs the recovery ceremony and starts. The
 #      lost job goes on there;
@@ -109,47 +109,14 @@ mark a_create_issued
 boot "$A" "$HERE/authority-a.sh"
 mark a_created
 
-echo "waiting for A to complete three jobs (up to 25 min)"
+echo "waiting for A to finish three jobs and to have a fourth in flight (up to 25 min)"
 deadline=$(( $(date +%s) + 25 * 60 ))
-until has out/a/READY; do
+until has out/a/IN-FLIGHT; do
   has out/a/FAILED && { echo "A failed before it was ready"; collect a; exit 1; }
   [ "$(date +%s)" -lt "$deadline" ] || { echo "A was not ready after 25 min"; collect a; exit 1; }
   sleep 10
 done
 mark a_ready
-
-echo "waiting for a job in flight on A, then deleting A"
-# A marks every job's submission and completion; the first submitted-but-
-# not-done marker seen is the job A loses. Polling the bucket takes about
-# a second, a job about five, so a few polls find one.
-LOST=""
-for _ in $(seq 1 120); do
-  names=$(gcloud storage ls "gs://$BUCKET/out/a/" --project "$PROJECT" 2>/dev/null | sed 's#.*/##')
-  LOST=$(printf '%s\n' "$names" | python3 -c '
-import sys, re
-sub, done = set(), set()
-for line in sys.stdin:
-    m = re.match(r"job-(\d+)-(submitted|done)$", line.strip())
-    if m: (sub if m.group(2) == "submitted" else done).add(int(m.group(1)))
-lost = sorted(sub - done)
-print(lost[0] if lost else "")')
-  [ -n "$LOST" ] && break
-  sleep 1
-done
-echo "job in flight on A: ${LOST:-none seen}"
-echo "lost_job=$LOST" >> "$TL"
-# A copies its job store to the bucket the moment a job is accepted, and
-# then marks it. The deletion waits for that marker, up to 20 s, so that the
-# copy B takes holds the job in flight and B can resume it (ADR 0026).
-SYNCED=no
-if [ -n "$LOST" ]; then
-  for _ in $(seq 1 20); do
-    if gcloud storage ls "gs://$BUCKET/out/a/job-$LOST-synced-accepted" --project "$PROJECT" >/dev/null 2>&1; then SYNCED=yes; break; fi
-    sleep 1
-  done
-fi
-echo "the replica carries the job in flight: $SYNCED"
-echo "lost_job_synced=$SYNCED" >> "$TL"
 mark a_delete_issued
 gcloud compute instances delete "$A" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>"$BUILD/err" \
   || { cat "$BUILD/err"; echo "$A was not deleted: no authority was lost, so there is nothing to measure"; exit 1; }
@@ -192,9 +159,7 @@ def t(s):
     return datetime.datetime.fromisoformat(s)
 r = load(os.path.join(E, "runner-timeline.txt")); b = load(os.path.join(E, "b", "timeline.txt")); a = load(os.path.join(E, "a", "timeline.txt"))
 # A's markers in the bucket say which job was submitted and never
-# completed (A's own record stops at its last upload, one job earlier);
-# the runner's view — the job in flight when it issued the deletion — may
-# be a job A still finished before the power-off.
+# completed (A's own record stops at its last upload, one job earlier).
 sub, done = set(), set()
 try:
     for line in open(os.path.join(E, "a-markers.txt")):
@@ -205,7 +170,6 @@ except FileNotFoundError:
     sub = {int(m.group(1)) for k in a for m in [re.match(r"job_(\d+)_submit", k)] if m}
     done = {int(m.group(1)) for k in a for m in [re.match(r"job_(\d+)_done", k)] if m}
 lost_jobs = sorted(sub - done)
-print("job in flight when the deletion was issued (runner's view):", r.get("lost_job", "") or "none")
 print("job lost with A (submitted, never completed, by A's markers):", " ".join(map(str, lost_jobs)) or "none")
 if "a_delete_issued" in r and "first_job_done" in b:
     t0 = t(r["a_delete_issued"]); t1 = t(b["first_job_done"])
@@ -221,7 +185,6 @@ if "a_delete_issued" in r and "first_job_done" in b:
 else:
     print("B did not reach a verdict; see b/steps.txt")
 print("jobs A completed before the loss:", len(done))
-print("the replica carried the job in flight (job store synced on acceptance):", r.get("lost_job_synced", "unknown"))
 print("B resumed A's job by itself from the replicated job store:", "yes" if "resumed_job_done" in b else "no — the job was resubmitted")
 
 # The same authority on B: the identities, the escrow key, the audit chain.
@@ -240,7 +203,7 @@ ea, eb = J("a", "escrow-provision.json").get("escrow_key"), J("b", "escrow-repro
 print("escrow key A -> ceremony -> B:", "same (%s)" % ea if ea and ea == eb else "DIFFERENT (%s / %s)" % (ea, eb))
 rep, fin = J("b", "audit-verify-replica.json"), J("b", "audit-verify.json")
 man = J("b", "replica-manifest.json")
-print("replica: after job %s (tip %s…) ok=%s events=%s" % (man.get("after_job"), (man.get("chain_tip") or "")[:16], rep.get("ok"), rep.get("event_count")))
+print("replica: after job %s (tip %s…) ok=%s events=%s" % (man.get("after_job"), (rep.get("tip") or "")[:16], rep.get("ok"), rep.get("event_count")))
 print("final chain on B (A's events + B's): ok=%s events=%s tip=%s…" % (fin.get("ok"), fin.get("event_count"), (fin.get("tip") or "")[:16]))
 PY
 has out/b/DONE || { echo "B did not finish cleanly"; exit 1; }

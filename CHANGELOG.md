@@ -111,6 +111,9 @@ given release can still open.
   the site changed it.
 - `azure-sgx` installs the one key for Intel's packages that it pins. The file at
   Intel's address holds two now, and the kit installed both.
+- `authority-loss` loses its machine in the middle of a job every time: the job's
+  worker is held until the machine is gone. The machine could go between two jobs,
+  and the run then ended with FAIL.
 - The dashboard's "Time since last success" is empty until a job has succeeded,
   and the alert beside it is about jobs that wait: it no longer rings on a day
   without jobs.

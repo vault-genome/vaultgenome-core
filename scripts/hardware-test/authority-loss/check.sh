@@ -25,12 +25,8 @@ ACCEPTED="$(copied REQUEST_RECEIVED)" FINISHED="$(copied RELEASE_DECIDED)"
 ask "the copy of the lost authority's log verified before anything was added to it, and holds every job it had finished, each EXACT on its 6 prompts" \
   holds "a['ok'] is True and all(exact(j, 6) for j in every[2:]) and {j['request_id'] for j in every[2:]} <= $FINISHED" \
   b/audit-verify-replica.json b/audit-events.jsonl a/job-*[0-9].json
-in_the_middle() {
-  holds "$ACCEPTED > $FINISHED" b/audit-verify-replica.json b/audit-events.jsonl && return
-  holds "$ACCEPTED == $FINISHED" b/audit-verify-replica.json b/audit-events.jsonl && WHERE="the deletion fell between two jobs: run the kit again"
-  return 1
-}
-ask "the machine was lost in the middle of a job: the copy holds one that was accepted and not finished" in_the_middle
+ask "the machine was lost in the middle of a job: the copy holds one that was accepted and not finished" \
+  holds "$ACCEPTED > $FINISHED" b/audit-verify-replica.json b/audit-events.jsonl
 ask "the new authority took that job up by itself and released it once: EXACT on its 6 prompts" \
   holds "exact(c, 6) and {c['request_id']} == $ACCEPTED - $FINISHED
     and [e['request_id'] for e in b if e['kind'] == 'RELEASE_DECIDED'].count(c['request_id']) == 1
