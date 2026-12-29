@@ -1,84 +1,50 @@
-# Dependency Justification — go.etcd.io/bbolt
+# go.etcd.io/bbolt
 
-**Version:** the one pinned in `go.mod` (Dependabot keeps it current, grouped weekly, through the same gate as any change; the justification here does not depend on the patch level — a major version is a new review)
-**License:** MIT
-**Transitive depth:** 1 (bbolt → `golang.org/x/sys` indirect — runtime-only OS calls)
-**Usage scope:** `/internal/audit/store` (the audit log) and
-`/internal/vault/jobstore` (the release authority's jobs on disk, ADR 0026)
-only. NOT imported by contract, chain, session, keys, or policy packages.
+| | |
+|---|---|
+| License | MIT |
+| Used in | `internal/audit/store` (the audit log) and `internal/vault/jobstore` (the release authority's jobs on disk, [ADR 0026](../adr/0026-the-job-queue-on-disk.md)). No contract, chain, session, key or policy package imports it |
+| Brings with it | `golang.org/x/sys` |
+| Version | the one in `go.mod` |
 
-## Why this dependency
+## What it is for
 
-The audit store is an append-only, crash-consistent log of the signed
-`AuditEvent` records produced by the vault's decision pipeline. The
-store's role (rule R-5 of [the doctrine](../doctrine/README.md)) requires:
+The audit log is append-only and survives a crash (rule R-5 of
+[the doctrine](../doctrine/README.md)). The store under it has to give:
 
-1. Single-writer, many-reader on-disk persistence with a file-lock
-   handshake the OS enforces (so a second vault process can't corrupt
-   the first's log).
-2. Crash consistency — any event that returned success from
-   `Append` survives a power loss.
-3. Monotonic append-order that survives close/re-open without
-   rewriting historic keys (so the hash-link chain in
-   `/internal/audit/chain` reassembles identically).
-4. No network, no servers, no RPC — the store runs in-process alongside
-   the vault and must be embeddable.
+1. one writer and many readers on disk, under a file lock the operating system
+   enforces, so that a second process cannot damage the log of the first;
+2. crash consistency: every event for which `Append` returned success is there
+   after a loss of power;
+3. an order of events that closing and opening again does not change, so that the
+   hash chain of `internal/audit/chain` reads the same;
+4. no server and no network: it runs inside the daemon.
 
-bbolt (the `etcd-io` fork of Ben Johnson's Bolt) is the canonical
-embeddable key/value database in the Go ecosystem and is the storage
-substrate under etcd itself, which is the reference for "operate at
-infrastructure trust level" persistence in Go. It provides an mmap-
-backed B+tree with ACID single-writer transactions, `NextSequence` on
-buckets (which we use directly for append-order monotonicity), and an
-OS-level file lock on `Open`. It has no network surface and no external
-services.
+bbolt is an embedded key/value store: a B+tree in a memory-mapped file, with
+transactions for a single writer, a sequence number for each bucket, which gives
+the order of the events, and a lock taken at `Open`. etcd keeps its data in it.
 
-## Why not an alternative
+## Alternatives
 
-- **Raw files (JSON-per-line / append-only log)**: insufficient —
-  crash-consistency is on us to implement correctly, and two processes
-  racing on the same file without a lock can corrupt the log
-  (the vault's cold-start race).
-- **BadgerDB**: much larger (LSM-tree based), more dependencies, more
-  background goroutines, pull-through cache — optimised for write
-  throughput we don't need. Transitive depth also exceeds §3.2 cap.
-- **SQLite (mattn/go-sqlite3)**: needs cgo, and the programs are built
-  without it (`CGO_ENABLED=0` in the `Makefile`): a C library would widen
-  what an attested measurement stands for.
-- **Pebble** (CockroachDB): same LSM trade-offs as Badger plus
-  substantially larger dependency surface.
+| Alternative | Why not |
+|---|---|
+| A file of JSON lines | crash consistency and the lock between processes would be ours to write |
+| BadgerDB | a log-structured store for a write rate the log does not have, with background goroutines and more dependencies than the depth cap allows |
+| SQLite (mattn/go-sqlite3) | needs cgo, and the programs are built without it (`CGO_ENABLED=0`): a C library would widen what an attested measurement stands for |
+| Pebble | as BadgerDB, with a larger set of dependencies |
 
-bbolt is the smallest tool that satisfies the four requirements above.
+## What comes with it
 
-## Transitive dependencies, each reviewed
+`golang.org/x/sys`, the Go project's package of operating-system calls. bbolt
+takes its file lock with it (`flock` on Unix, `LockFileEx` on Windows). It has no
+network and no cryptography.
 
-- `golang.org/x/sys` — stdlib-adjacent OS syscalls package maintained
-  by the Go team. bbolt uses it only for file locking primitives on
-  Unix (`flock`) and Windows (`LockFileEx`). No network, no reflection
-  surprises, no cryptography. The module is on the allowlist under
-  the `golang.org/x/*` family as the standard extension of the
-  standard library.
+## Upgrades
 
-No other transitive imports are pulled in.
+Dependabot asks for a patch or a minor version once a week, and it goes through
+the gate like any change. `TestBBoltStore_CrashAndReopen_PreservesAllEvents`
+(`internal/audit/store/store_test.go`) is in the gate. A major version is
+reviewed as a new dependency.
 
-## Compatibility & upgrade policy
-
-- A patch or a minor version comes in by Dependabot's request and through the
-  same gate as any change. `TestBBoltStore_CrashAndReopen_PreservesAllEvents`
-  (`internal/audit/store/store_test.go`) is in it: every event whose `Append`
-  returned is there after a crash.
-- A major version is a new dependency: a full review.
-
-## Removal condition
-
-If the vault migrates to a TEE-sealed persistence primitive as part of
-Stage H (post-MVP), the bbolt dependency is removed and the
-`/internal/audit/store` package is rewritten against the new seal. The
-`Store` interface in `store.go` is the abstraction designed to make
-that swap a single-package change.
-
-## Review record
-
-- Proposed: 2026-04-21 — Stage G, Iteration 4 (task #69).
-- Reviewed by: Serhii Nikolaichuk, Rodion Sorokin.
-- Status: approved.
+The log is used through the interface `Store` (`internal/audit/store/store.go`):
+another store under it changes that package alone.

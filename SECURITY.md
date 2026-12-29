@@ -6,8 +6,8 @@ vulnerability and what to expect from us.
 
 ## Threat model (short form)
 
-The AI Continuity Platform is defensive infrastructure designed to
-operate in environments where:
+Vault Genome is defensive infrastructure, designed to operate in environments
+where:
 
 - Physical data centres may be destroyed.
 - Network paths may be actively disrupted or observed.
@@ -86,8 +86,7 @@ The most useful reports answer:
 - **Suggested mitigation, if you have one** (optional)
 - **Your preferred disclosure timeline** (optional)
 
-A reproducer that runs against `make test` is gold; we'll work back
-from a vague description but it slows us down.
+A reproducer that runs against `make test` helps most.
 
 ## What to expect
 
@@ -112,7 +111,7 @@ We commit to:
 ### What you should NOT expect
 
 - **Bug bounty payments.** We do not currently run a paid bounty
-  programme. Our gratitude is genuine but unmonetised.
+  programme.
 - **Same-day patches** except for CRITICAL severity issues with
   active exploitation.
 - **Coverage of vulnerabilities in third-party dependencies.** Those
@@ -191,12 +190,5 @@ as a CRITICAL incident and report it per the instructions above.
 
 ## Hall of thanks
 
-(Empty as of 2026-05-06. We add discoverers here on coordinated
-disclosure unless they request otherwise.)
-
-## Versioning of this document
-
-This file is part of the source tree under AGPL-3.0-or-later. Material
-changes to the disclosure process are reviewed quarterly alongside
-the threat model. The current version corresponds to the commit hash
-on `main` at the time you're reading it.
+Nobody yet. Whoever reports a vulnerability is named here when it is
+disclosed, unless they ask us not to.

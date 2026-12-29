@@ -91,6 +91,12 @@ type quorum struct {
 	// refusalsLost is how many more of the custodians' refusals do not
 	// reach the standby: it answers 503 to each, and counts nothing.
 	refusalsLost atomic.Int64
+	// answersLost is how many more of the standby's answers to a token do
+	// not come back: it takes the token, and the connection ends.
+	answersLost atomic.Int64
+	// tokensLost is how many more of the custodians' tokens do not come to
+	// the standby.
+	tokensLost atomic.Int64
 	// holdView, once set, has the standby hold a custodian's look at what
 	// it is assembling until the drill's clock has been moved on, and say
 	// on viewHeld that it holds one: the end of a decision then falls
@@ -161,11 +167,18 @@ func (q *quorum) tookToken(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the token did not come whole", http.StatusBadRequest)
 		return
 	}
+	if q.tokensLost.Add(-1) >= 0 {
+		panic(http.ErrAbortHandler)
+	}
 	r.Body = io.NopCloser(bytes.NewReader(raw))
 	var tok struct {
 		TokenID string `json:"token_id"`
 	}
 	_ = json.Unmarshal(raw, &tok)
+	lost := q.answersLost.Add(-1) >= 0
+	if lost {
+		w = httptest.NewRecorder()
+	}
 	took := &statusKept{ResponseWriter: w, status: http.StatusOK}
 	q.routes.Load().ServeHTTP(took, r)
 	q.came.mu.Lock()
@@ -174,6 +187,9 @@ func (q *quorum) tookToken(w http.ResponseWriter, r *http.Request) {
 		q.came.took = append(q.came.took, tok.TokenID)
 	} else {
 		q.came.refused = append(q.came.refused, tok.TokenID)
+	}
+	if lost {
+		panic(http.ErrAbortHandler)
 	}
 }
 

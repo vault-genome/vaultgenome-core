@@ -1,150 +1,94 @@
-# ADR 0016: The Escrow Key Is Sealed to the Release Host's TEE
+# ADR 0016 — The escrow key is sealed to the release host
 
-**Status:** Accepted — implemented (2026-09-16); amended by ADR 0037 (2026-10-24)
-**Amended by:** ADR 0037 — what a launch measurement holds is the guest's first pages: on a Compute Engine Confidential VM, Google's UEFI, and not the image or the kernel on the disk, so on that platform the chip's key alone does not tell one kernel from another. There the escrow key is sealed to the chip and to the boot the vTPM measured (`tee.sealer: both`, the default of `gcp-sev-snp-vtpm`), and the kernel update this record names below is a new boot the vTPM refuses.
-**Date:** 2026-09-16
-**Authors:** Serhii Nikolaichuk (CEO), Rodion Sorokin (CTO)
-**Builds on:** ADR 0009 (X25519 KEM), ADR 0011 (key escrow), ADR 0014 (daemons on real SEV-SNP), ADR 0007 (measurement as the chip reports it)
-**Amends:** `sagvd` configuration (`key_escrow_path` now names a sealed key; `tee.sev_guest_device`); `sagvd identity` (`key_escrow_storage`); the SEV-SNP sealer in `internal/shared/tee`; `acpctl escrow` (`recovery-keygen`, `recover`)
-
----
+**Status:** Accepted, 2026-09-16. Amended by ADR 0022
+([the escrow key sealed to the vTPM](0022-the-escrow-key-sealed-to-the-vtpm.md)),
+ADR 0023
+([the daemons' key files sealed to the host](0023-the-daemons-key-files-sealed-to-the-host.md)),
+ADR 0029
+([KEM suites and the cryptographic profile](0029-kem-suites-and-the-cryptographic-profile.md)),
+ADR 0037
+([the boot chain on SEV-SNP without a paravisor](0037-the-boot-chain-on-sev-snp-without-a-paravisor.md))
+and ADR 0038
+([EC2 on AMD SEV-SNP under a VLEK](0038-ec2-sev-snp-under-a-vlek.md)).
+Superseded in part by ADR 0042
+([the authority is a set of custodians](0042-the-authority-is-a-set-of-custodians.md)):
+custodians replace a lost machine without a person.
 
 ## Context
 
-With key escrow (ADR 0011) a sealing machine keeps no genome key: each is
-encapsulated to the release authority's X25519 escrow key the moment it is
-sealed, and the primary of a failover (ADR 0012) holds nothing that opens
-what it sealed. That moved the secret to one place — and left it there as a
-file. The authority's escrow private key was 32 raw bytes on the release
-host's disk (`crosscloud.key_escrow_path`, mode 0600), read whenever an
-envelope was opened. A disk image, a snapshot, a backup, a host with root:
-any of them held the key that opens every escrowed genome. KNOWN_ISSUES #11
-said so.
-
-The release host was meanwhile an AMD SEV-SNP guest attesting with its chip
-(ADR 0014). SEV-SNP has a sealing primitive the platform did not use: the
-guest can ask the firmware, through `/dev/sev-guest`, for a key derived
-from the chip's root and the guest's own launch measurement and policy
-(`SNP_GET_DERIVED_KEY`). The hypervisor forwards the request and cannot
-read it; another chip, another VM image, or a debuggable guest derives
-another key. The adapter had a `GCPSEVSealer` whose derived-key request was
-a stub.
+Escrow puts every genome's key behind one: the authority's escrow private key. A
+file on the release host's disk would give it to anybody with a disk image, a
+snapshot, a backup or root. AMD SEV-SNP derives a key inside the chip that no
+other chip and no other launch measurement can derive. A key sealed under it
+dies with its chip, so the way to recover it belongs to the design.
 
 ## Decision
 
-1. **The SEV-SNP sealer is real.** `GCPSEVSealer` asks the firmware for the
-   derived key — root VCEK, guest fields `MEASUREMENT` and `GUEST_POLICY`,
-   VMPL 0; neither the guest SVN nor the TCB version is mixed in, so a
-   firmware update on the same chip still opens what was sealed before it —
-   expands it with a label of its own (HKDF-SHA256, the label, the
-   measurement, the policy) into an AES-256-GCM key, and seals with a fresh
-   nonce and the caller's AAD. The key is derived for every call and zeroed
-   after; nothing is stored. The ioctl is pure Go (`syscall`, a pinned
-   request and response), Linux only. The simulated sealer keeps the same
-   shape and stays what it was: a key derived from the simulated
-   measurement, for development and tests.
+1. **The chip seals.** The sealer asks the firmware, through `/dev/sev-guest`,
+   for a derived key (`SNP_GET_DERIVED_KEY`): from the chip's VCEK root, with
+   the guest's `MEASUREMENT` and `GUEST_POLICY` mixed in, at VMPL 0. The guest
+   SVN and the TCB version are left out, so a firmware update on the same chip
+   still opens what was sealed before it. HKDF-SHA-256 makes an AES-256-GCM key
+   of it, for each call anew, and it is zeroed after use.
 
-2. **The escrow key is born sealed.** `sagvd escrow-provision` makes the
-   X25519 key inside the authority's own process, seals it to the host's
-   TEE, proves the seal opens there, and only then writes: the sealed file
-   (`vault-genome/sealed-escrow-key/v1`: the TEE kind, the measurement it
-   was sealed at, the key's tag, the public half in PEM, and the sealed
-   bytes — every clear field bound into the seal's AAD; mode 0600, never
-   overwritten) and the public PEM. The private key is never written in the
-   clear. `key_escrow_path` names that file; `sagvd` unseals it in memory at
-   start and holds it there. On a hardware TEE a plaintext key at
-   `key_escrow_path` is refused at start, with the command that fixes it;
-   under `tee.insecure_simulation` a raw key (`acpctl escrow keygen`) is
-   still accepted, and the log says `PLAINTEXT ESCROW KEY`. `sagvd
-   identity` reads the public half from the file without unsealing anything
-   and prints `key_escrow_storage`: `sealed:gcp-sev-snp`,
-   `sealed:simulated`, or `plaintext`.
+   | Host | What the key is sealed to |
+   | --- | --- |
+   | `gcp-sev-snp` | the chip's derived key; with `tee.sealer: both`, that key and the boot the vTPM measured |
+   | `gcp-sev-snp-vtpm` | the chip and the boot, by default |
+   | `gcp-tdx`, `azure-sev-snp`, `azure-cgpu` | the boot, by the vTPM |
+   | `aws-sev-snp` | the derived key under a VLEK: the same for every EC2 guest of one measurement and guest policy ([known limits](../../KNOWN_ISSUES.md#chips-and-clouds)) |
 
-3. **A sealed key survives its chip through the operator, not through a
-   copy.** A key sealed to a chip dies with it — a restart that lands on
-   another host, a hardware failure, a new image — and every genome
-   escrowed to it would be unopenable until the sentinels sealed a new
-   generation to a new key. So `escrow-provision -recovery-to` also wraps
-   the key to the operator's recovery public key (`acpctl escrow
-   recovery-keygen`, an X25519 key whose private half lives off the release
-   host) with the X25519 KEM of ADR 0009, AAD-bound to both keys' tags:
-   `vault-genome/escrow-recovery/v1`. The ceremony on a new host is a pipe,
-   so the new host's disk never holds the key in the clear:
+   On a Compute Engine Confidential VM the launch measurement covers Google's
+   UEFI and not the kernel on the disk: there only a seal to the boot tells one
+   kernel from another.
+
+2. **The escrow key is born sealed.** `sagvd escrow-provision` makes the key in
+   its own process, seals it, proves that the seal opens, and only then writes:
+   the sealed file (`vault-genome/sealed-escrow-key/v2`, mode 0600, never
+   overwritten) and the public key in PEM. The file says in clear the TEE, the
+   measurement, the key's tag, its suite and its public half, and the seal is
+   bound to them. `sagvd` unseals it in memory at start. On a hardware TEE it
+   refuses a plaintext key at `key_escrow_path`; under `tee.insecure_simulation`
+   it takes one, and the log says `PLAINTEXT ESCROW KEY`. `sagvd identity`
+   prints `key_escrow_storage`: `sealed:` and the TEE, `plaintext`, or
+   `destroyed` where a custodian destroyed its key.
+
+3. **The key outlives its chip through the operator.** With `-recovery-to` the
+   key is also encapsulated to the operator's recovery public key, whose private
+   half (`acpctl escrow recovery-keygen`) is kept off the host. The envelope is
+   `vault-genome/escrow-recovery/v2`, bound to the tags of both keys. On a new
+   host the ceremony is a pipe, and the key never touches that host's disk in
+   clear:
 
    ```bash
    acpctl escrow recover --in escrow.recovery --key recovery.seed \
      | ssh release-host sagvd escrow-provision -config sagvd.json -out escrow.sealed -pub escrow.pem -stdin
    ```
 
-   The same key, the same tag, sealed to the new chip. Sentinels and sealers
-   pinned to the public half need no change.
+   The key and its tag stay the same, so nobody who pins the public half changes
+   anything.
 
-4. **What is not sealed.** The authority's signing seed, audit seed and
-   session-sealing key are still files (KNOWN_ISSUES #1's scope). They sign
-   and seal on the record; the escrow key is the one that opens every
-   genome, and it went first.
+4. **The other key files are sealed as well** (ADR 0023).
 
 ## Consequences
 
-- A disk image of the release host no longer holds the escrow key. Opening
-  an escrowed genome needs the same code, on the same chip, at the same
-  measurement and policy — or the operator's recovery key.
-- A restart on another chip fails closed: `sagvd` refuses to start, names
-  the measurement it was sealed at and the one it runs at, and points to
-  the recovery envelope. Cloud instances that stop and start land on
-  another host as a matter of course; the runbook says to keep the recovery
-  key where a restart can reach it. Automatic re-provisioning is not
-  offered: a key that reseals itself unattended is a key an intruder can
-  ask for.
-- Sealing binds the launch measurement, so a new VM image (a kernel update,
-  a different vCPU count on SEV-SNP) needs the ceremony too. That is the
-  property, not a bug: the key opens for the code the operator measured.
-- The derived key's request excludes the TCB version and guest SVN on
-  purpose. A firmware update does not lock the operator out; a debuggable
-  guest (policy bit 19) derives a different key and reads nothing.
-- The escrow key sits in the process's memory for its lifetime, as it must
-  to open envelopes; Go's `ecdh` keeps its own copy. Zeroization on exit
-  covers the keystore, not the `ecdh` object. Memory of a SEV-SNP guest is
-  encrypted; that is the host's protection, and the reason the host is a
-  confidential VM.
-- The simulated sealer is as weak as it always was (a key recoverable from
-  the measurement). It exists so the file format, the ceremony and the
-  refusals are exercised in every test run without hardware.
+- A disk image of the release host opens no genome by itself.
+- Where the seal does not open, `sagvd` refuses to start, says why (another
+  measurement, another chip, a changed file) and points to the recovery
+  envelope. A cloud machine that is stopped and started may land on another
+  host, so keep the recovery key where a restart can reach it.
+- Nothing seals the key again by itself: a key that does so is one an intruder
+  can ask for.
+- While `sagvd` runs, the key is in its memory, so the authority belongs on a
+  confidential machine ([known limits](../../KNOWN_ISSUES.md#keys)).
+- Measured in a failover whose escrow key was sealed to the chip
+  ([C14](../../VERIFIABLE-CLAIMS.md#c14)).
 
-## Evidence
+## Alternatives
 
-- `internal/shared/tee/gcp_sev_snp_seal_test.go`: round trip, AAD, tamper,
-  a different chip, image or policy opens nothing, the request's field
-  selection, the firmware's status word, the ioctl number recomputed.
-- `internal/genome/escrow/sealed_test.go`: the sealed file opens only where
-  it was sealed; every clear field is bound; the recovery envelope opens
-  only with its key and only as the key it names.
-- `cmd/sagvd/escrow_key_test.go`: provisioning, identity, refusal of a
-  plaintext key on hardware, a key sealed elsewhere refused with its
-  reason, the recovery ceremony through stdin.
-- `test/integration/failover_test.go`: every failover drill runs with the
-  authority's escrow key provisioned sealed.
-- On hardware: the failover drill kit (`scripts/hardware-test/gcp-failover`)
-  provisions the authority's key sealed to the standby's SEV-SNP chip,
-  performs the recovery ceremony on it, and opens escrowed genome keys with
-  the unsealed key — see the kit's README for the run.
-
-## Alternatives considered
-
-- **Keep the key in a cloud KMS with an attestation policy.** Ties the
-  authority to one provider's KMS and to that provider's attestation
-  verifier; the platform's own verifier and audit log would no longer be
-  the last word. Not excluded for later as an additional custody, never as
-  the only one.
-- **Shamir shares held by several operators.** Better custody than one
-  recovery key; more code to get exactly right, and a ceremony most
-  operators would not run. The recovery envelope reuses a KEM already on
-  the record (ADR 0009). Threshold custody can wrap the same envelope
-  later.
-- **Re-derive the key from the chip instead of generating it.** The escrow
-  key would then be the chip's, unrecoverable anywhere else and changing
-  with every image. The sentinels pin a public key that must outlive a
-  host.
-- **Seal the whole keystore.** The right end state; the escrow key is the
-  one whose loss opens genomes, and shipping it alone kept the change
-  reviewable.
+- **A cloud's KMS with an attestation policy.** The provider's verifier, not the
+  operator's own, would have the last word.
+- **Shares held by several operators.** A ceremony that most would not run for
+  one host.
+- **A key derived from the chip in place of a sealed one.** It would change with
+  every image, and the public key the sentinels pin has to outlive a host.

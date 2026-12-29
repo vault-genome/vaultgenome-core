@@ -1,65 +1,70 @@
-# Local deployment: sagvd + acp-compute (Docker Compose)
+# Local deployment with Docker Compose
 
-A two-service deployment of the authority/worker pair, secured the same
-way a real deployment is: every channel is authenticated.
+The authority `sagvd` and one worker `acp-compute` on your computer, with every
+channel authenticated as in a real deployment. The TEE is the simulated one, so the
+pair runs on any machine and proves nothing about its chip. For AMD SEV-SNP see the
+[runbook](../../docs/operator/runbooks/real-tee-sev-snp.md).
 
-| Channel | Protection |
+| Channel | What protects it |
 |---|---|
-| Worker → sagvd Return Path (`9443`) | mutual TLS 1.3 against a private CA, **then** a TEE-evidence handshake against the pinned worker key and measurement; every component of a job sealed under the session key |
-| Operator → REST API (`9080`) | bearer token (constant-time compared) |
-| Health / metrics (`9091`, `9092`) | read-only; published on loopback only |
+| Worker → `sagvd`, the Return Path (`9443`) | mutual TLS 1.3 against a private CA, then a handshake over TEE evidence against the pinned key and measurement of the worker. Each part of a job is sealed under the session key |
+| You → the REST API (`9080`) | a bearer token, compared in constant time |
+| Health and metrics (`9091`, `9092`) | read-only, published on loopback only |
 
-`sagvd` refuses to start if a listener reachable from the network would be
-unauthenticated (plain-TCP Return Path or token-less REST API on a
-non-loopback address). The TEE backend here is the **simulated** one — this
-deployment runs on any machine. For real AMD SEV-SNP attestation see
-[`docs/operator/runbooks/real-tee-sev-snp.md`](../../docs/operator/runbooks/real-tee-sev-snp.md).
+`sagvd` does not start where a listener that the network can reach would be
+unauthenticated: a Return Path over plain TCP, or a REST API without a token, on an
+address other than loopback.
 
-## Run it (from the repository root)
+## Run it
+
+From the root of the repository:
 
 ```
 make build         # acpctl seals the demo genome
-make demo-certs    # provision deploy/compose/secrets with acp-keygen
+make demo-certs    # make the keys and certificates in deploy/compose/secrets with acp-keygen
 make demo-genome   # fine-tune a tiny model, seal its genome into deploy/compose/genomes
 make demo-up       # docker compose build + up, wait for sagvd /readyz
 make demo-submit   # POST /v1/jobs naming the genome, poll the gate's verdict
 make demo-down     # stop and remove
 ```
 
-The keys are made once: `make demo-up` goes on with those that are there, and
+`make demo-test` probes both services and then runs the same round trip. The keys are
+made once: `make demo-up` goes on with those that are there, and
 `make demo-certs-force` makes new ones for a pair that is down.
 
-`make demo-test` adds a health probe of both services around the
-round trip. `make demo-genome` needs the worker runtime on the host: on a
-Linux x86_64 host with CPython 3.12, from the hash-pinned locks the way
-CI, the image and the hardware kits install it —
+`make demo-genome` builds a tiny random model and downloads nothing, but it needs the
+worker's runtime on your computer. On Linux x86_64 with CPython 3.12 install it from
+the hash-pinned locks, as CI, the images and the kits do:
 
 ```
 python -m pip install --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r workers/genome/requirements-ci.lock
 python -m pip install --require-hashes --only-binary=:all: --no-deps --index-url https://download.pytorch.org/whl/cpu -r workers/genome/requirements-torch-cpu.lock
 ```
 
-— and on any other platform (a macOS laptop, say), where those wheels do
-not apply, from the pins of `workers/genome/requirements.txt` with the torch
-wheel of the PyTorch CPU index (`pip install --index-url
-https://download.pytorch.org/whl/cpu torch==2.14.1`, then `pip install -r
-workers/genome/requirements.txt`). It builds a tiny random model locally and
-downloads nothing. To restore a real model, seal
-its genome with `acpctl genome seal --content-dir` into `genomes/` and mount
-its base directory into the worker with `ACP_BASE_MODEL=/path/to/base`.
+Those wheels do not fit another platform, such as macOS. There, take the pins:
+
+```
+pip install --index-url https://download.pytorch.org/whl/cpu torch==2.14.1
+pip install -r workers/genome/requirements.txt
+```
+
+To restore a model of your own, seal its genome with
+`acpctl genome seal --content-dir` into `genomes/`, and mount its base directory into
+the worker with `ACP_BASE_MODEL=/path/to/base`.
+
+A genome sealed on the runtime of the worker's image comes back `EXACT`. One sealed
+elsewhere comes back `EQUIVALENT`, with the error measured, or `FAIL`
+([ADR 0013](../../docs/adr/0013-worker-restores-the-genome.md)).
 
 ## Run the released images instead of building
 
-From 0.6.1 the images are on `ghcr.io`, signed by digest
-(`docs/security/supply_chain.md`); from 0.8.0 the `-fips` images
-`sagvd-fips` and `acp-compute-fips` — the same images over the binaries
-built on the certified Go Cryptographic Module v1.0.0 (ADR 0030), the
-binary at the same path inside, so an override file names one or the
-other — are beside them, lines three and four of the list. Take the
-digests from the release's `images-<tag>.txt` (verify it like any asset
-first), verify each image,
-then point the services at them with an override file instead of
-`build:`:
+The images of a release are on `ghcr.io`, signed by digest
+([supply chain](../../docs/security/supply_chain.md)). Beside `sagvd` and
+`acp-compute` there are `sagvd-fips` and `acp-compute-fips`, the same images over the
+programs built on the certified Go Cryptographic Module
+([ADR 0030](../../docs/adr/0030-the-fips-140-3-build.md)), with the program at the same
+path. Take the digests from the release's `images-<tag>.txt`, which you verify first
+like any file of the release. Then verify each image, and name it in an override file:
 
 ```
 cosign verify ghcr.io/vault-genome/sagvd@sha256:… \
@@ -78,40 +83,36 @@ services:
     build: !reset null
 ```
 
-`ACP_USER="$(id -u):$(id -g)" docker compose -f docker-compose.yml -f docker-compose.release.yml up`,
-in `deploy/compose`. The rest — keys, certificates, the genome, the mounts — is
-the same, and `mkdir -p audit` before the first start.
+In `deploy/compose`, make the folder of the audit log with `mkdir -p audit` before the
+first start, then:
 
-The images carry the daemons; the TEE they attest with is the host's.
-On a GCP SEV-SNP guest (Ubuntu 24.04, Docker 29, measured 2026-10-21 on
-a throwaway guest) a daemon's container reaches the chip only like this:
+```
+ACP_USER="$(id -u):$(id -g)" docker compose -f docker-compose.yml -f docker-compose.release.yml up
+```
 
-- the whole `configfs` bound read-write — `-v /sys/kernel/config:/sys/kernel/config:rw`
-  (a bind of `/sys/kernel/config/tsm` alone does not mount);
-- Docker's default AppArmor profile set aside — `--security-opt apparmor=unconfined` —
-  because `docker-default` denies every write under `/sys` and the report
-  request is a `mkdir` there;
-- the devices — `--device /dev/sev-guest --device /dev/tpmrm0`;
-- **as root** (`--user 0:0`), although the images run as `nonroot` by
-  default: `configfs` creates the request's attribute files owned by
-  root, so a non-root process can make the request directory but cannot
-  write `inblob` — a limit of `configfs`, not of Docker; a `chown` of the
-  report directory on the host does not change it.
+The keys, the certificates, the genome and the mounts stay as they are.
 
-With those four, a container requested and received a 1184-byte SEV-SNP
-report through `configfs-tsm` as root; without the AppArmor change the
-`mkdir` is refused even for root. The hardware kit for the images
-(`scripts/hardware-test/release-deploy-images/`) runs the Return Path this
-way from the released images and keeps the record. The families that use a
-vTPM (`gcp-sev-snp-vtpm`, `gcp-tdx`, `azure-sev-snp`, `azure-cgpu`) call
-`tpm2-tools`, which these images do not carry: the release images are proven
-for `gcp-sev-snp`, and those families run from the released binaries on the
-host as the operator pages describe.
+### On an AMD SEV-SNP machine
 
-## What acp-keygen provisions
+An image carries the daemon, and the TEE is the host's. On a SEV-SNP guest at Google
+Cloud (Ubuntu 24.04, Docker 29) a container reaches the chip with all four of these:
 
-`cmd/acp-keygen` (a release binary since 0.4.2, signed and attested like
-the daemons; stdlib-only) writes:
+| What | Why |
+|---|---|
+| `-v /sys/kernel/config:/sys/kernel/config:rw` | the whole `configfs`, read-write; a bind of `/sys/kernel/config/tsm` alone does not mount |
+| `--security-opt apparmor=unconfined` | Docker's `docker-default` profile denies every write under `/sys`, and a request for a report is a `mkdir` there |
+| `--device /dev/sev-guest --device /dev/tpmrm0` | the devices |
+| `--user 0:0` | the images run as `nonroot`, but `configfs` makes the files of a request owned by root, so another user can make the directory and cannot write `inblob`. A `chown` on the host does not change it |
+
+The kit [`release-deploy-images`](../../scripts/hardware-test/release-deploy-images/README.md)
+runs the Return Path this way from the released images. They serve `gcp-sev-snp`. The
+families that use a vTPM (`gcp-sev-snp-vtpm`, `gcp-tdx`, `azure-sev-snp`,
+`azure-cgpu`) call `tpm2-tools`, which the images do not carry: run those from the
+released programs on the host.
+
+## The keys
+
+`acp-keygen`, a program of the release too, writes:
 
 ```
 secrets/
@@ -135,127 +136,86 @@ secrets/
     tls/client.crt|.key       Return Path client certificate
 ```
 
-`secrets/` is git-ignored and docker-ignored, and so are `genomes/` (the
-sealed bundles and their key files), `models/` (the base model) and
-`audit/` (the Return Path audit log sagvd writes, and its job store `sagvd-jobs.db`, from which a restarted sagvd admits again what was queued or in flight — ADR 0026). acp-keygen
-refuses to overwrite an existing tree without `-force`, because regenerating
-under a running pair desynchronises it (sealed material stops opening,
-evidence stops pinning, TLS stops verifying). Files are mode 0644; a
-production deployment takes its key material from a secrets manager instead.
-Genome key files are 0600, as `acpctl genome seal` writes them; sagvd refuses
-a key file other users can read. So the containers run as whoever starts them:
-the make targets set `ACP_USER` to your own user and group, and without it a
-container runs as uid 65532, the images' own, which on Linux can neither read
-that key nor write into `audit/`.
-
-The workload descriptors (`sagvd-phase1-demo-v1`,
-`acp-compute-phase1-demo-v1`) must match between the two `config.json`
-files and `cmd/acp-keygen/main.go`: peer measurements are SHA-256 of those strings.
+- git and Docker ignore `secrets/`, `genomes/` (the sealed bundles and their key
+  files), `models/` (the base model) and `audit/`. The last holds the audit log of the
+  Return Path and the store of jobs, `sagvd-jobs.db`, from which `sagvd` takes up again
+  after a restart what was queued or in flight
+  ([ADR 0026](../../docs/adr/0026-the-job-queue-on-disk.md)).
+- `acp-keygen` writes over an existing tree only with `-force`. New keys under a
+  running pair break it: sealed material does not open, evidence does not match its
+  pin, TLS does not verify.
+- The files have mode 0644 here. A real deployment takes its keys from
+  `acpctl provision`, sealed to the host, or from a secrets manager.
+- A genome's key file has mode 0600, as `acpctl genome seal` writes it, and `sagvd`
+  refuses one that other users can read. So the containers run as whoever starts them:
+  the make targets set `ACP_USER` to your user and group. Without it a container runs
+  as uid 65532, the images' own, which on Linux can neither read that key nor write
+  into `audit/`.
+- The workload descriptors `sagvd-phase1-demo-v1` and `acp-compute-phase1-demo-v1` have
+  to be the same in the two `config.json` files and in `cmd/acp-keygen/main.go`: the
+  peers' measurements are SHA-256 of these strings.
 
 ## What a job does
 
-1. `submit_job.sh` posts `{"genome": {"bundle": "gen-0.genome", "key_file":
-   "gen-0.key"}}` to `POST /v1/jobs` with
-   `Authorization: Bearer <secrets/sagvd/api_token>`.
-2. sagvd opens the bundle from `/var/lib/acp/genomes` in memory with that
-   key, checks it is a model genome, keeps the genome's reference fixtures
-   and clears the plaintext; the request is admitted at intake (stage 1 of
-   the nine-stage flow, ADR 0015), on the audit log as `REQUEST_RECEIVED`,
-   and queued: `202 {"job_id", "request_id", "state", "genome"}`.
-3. When the worker — already connected over mTLS and past the TEE
-   handshake — is ready, sagvd decides trust for the request and that
-   attested peer (stage 2: the operator's stop list, the policy profile),
-   issues a signed session (3), opens the bundle again and discloses its
-   model side to that session — `genome.json`, the LoRA adapter, the
-   fixtures' prompts, one signed AES-256-GCM envelope each (4) — issues the
-   signed manifest and ships the envelopes as the `JobRequest` (5). The
-   worker unseals them, checks them against the job's descriptor, and runs
-   the door: `python3 -m vg_genome door --stdin-genome --base /models/base`,
-   which checks the base model against the genome's manifest, applies the
-   adapter in memory and computes the model's logits at the reference
-   tokens for every prompt. The worker signs the outputs as the
-   `CandidateOutputFrame` and writes it back (6). Nothing of the genome
-   touches the worker's disk.
-4. sagvd verifies the frame (bindings, size budget, Ed25519 signature under
-   the registered worker key), then validates (7): the six operational
-   sub-checks over the job's own attestation, session and manifest, and the
-   gate on two dimensions — top-1 agreement at every reference position,
-   and the determinism ladder: byte-exact first (`pinned replay`), then
-   within `genome.gate`'s tolerance (`native float`) — and signs the release
-   decision (8). `GET /v1/jobs/{id}` returns the job with `flow` — every
-   stage taken and every signed artifact, the decision included — `gate`
-   (level, door, every attempt, the verdict signed by sagvd's authority
-   key), `top1`, and `result.worker_signing_key_id`, the key the signature
-   was verified under. A model that misses its references fails the job
-   with `gate_failed`: the refusal is a signed decision too, and the answer
-   is not surfaced.
-5. Every one of those decisions is in `audit/returnpath-audit.db` before it
-   took effect — the request received, trust decided, the session issued,
-   each disclosure authorised, the manifest issued, the candidate received,
-   the validation started, each dimension, every finding, the validation
-   completed, the release decided (and, on a refusal, the incident and the
-   session invalidated) — signed under `keys.audit_signing` and hash-linked.
-   Read and verify it (the daemon holds the file while it runs; stop it or
-   copy the file first):
+`submit_job.sh` posts the names of a bundle and of its key file to `POST /v1/jobs`,
+with the token of `secrets/sagvd/api_token`:
 
-   ```bash
-   docker compose -f deploy/compose/docker-compose.yml exec sagvd sagvd identity -config /etc/acp/config/sagvd.json | jq -r .audit_public_key_pem > audit.pem
-   ./bin/acpctl audit verify --audit deploy/compose/audit/returnpath-audit.db --audit-pubkey audit.pem --audit-kid sagvd-audit-demo
-   ./bin/acpctl audit query  --audit deploy/compose/audit/returnpath-audit.db --limit 0 --json | jq .
-   ```
+```json
+{"genome": {"bundle": "gen-0.genome", "key_file": "gen-0.key"}}
+```
 
-On the same runtime the genome was sealed on (the worker image's pinned
-CPU torch, when `make demo-genome` ran with the same wheel) the verdict is
-`EXACT`; a genome sealed elsewhere comes back `EQUIVALENT` with the error
-measured, or `FAIL`. See [ADR 0013](../../docs/adr/0013-worker-restores-the-genome.md).
+`sagvd` opens the genome in memory and gives its model side, sealed, to the worker that
+has proved its pinned key. The worker runs the door,
+`python3 -m vg_genome door --stdin-genome --base /models/base`: it checks the base model
+against the genome's manifest, applies the adapter and computes the model's outputs at
+the reference tokens. Nothing of the genome touches the worker's disk. `sagvd` holds the
+outputs to the genome's references and signs the release decision. A model that misses
+them fails the job with `gate_failed`; the refusal is signed too, and the answer is not
+given out. [The nine stages](../../docs/operator/02_recovery_flow.md) have each step, and
+`GET /v1/jobs/{id}` shows them with every signed artifact
+([REST API](../../docs/reference/api.md)).
 
-## Verified by CI
+Every decision is in `audit/returnpath-audit.db`, signed and linked to the one before,
+ahead of its effect. The daemon holds the file while it runs. Take its public key, stop
+the pair, and read the log:
 
-The steps of this page run in the `images` workflow whenever an image, its
-base, the worker's runtime or this folder changes: both images are built, the
-genome is sealed and comes back `EXACT`, and the audit log verifies. Then the
-images that a release makes (`deploy/image`) take the place of these two, by the
-override file above, and do the same.
+```bash
+docker compose -f deploy/compose/docker-compose.yml exec sagvd sagvd identity -config /etc/acp/config/sagvd.json | jq -r .audit_public_key_pem > audit.pem
+make demo-down
+./bin/acpctl audit verify --audit deploy/compose/audit/returnpath-audit.db --audit-pubkey audit.pem --audit-kid sagvd-audit-demo
+./bin/acpctl audit query  --audit deploy/compose/audit/returnpath-audit.db --limit 0 --json | jq .
+```
 
-The same binaries, key tree and configuration shape run on every push in
-[`test/integration`](../../test/integration) (vault-gate sub-check 06): a
-gate-job round trip over mTLS ending in a signed `EXACT` verdict, a genome
-that misses its references refused with the attempts on record, an escrowed
-genome restored with no key file in the bundle directory, REST calls without
-or with a wrong token (401) or a wrong genome key (403), Return Path clients
-without a trusted certificate (refused), a worker with a valid certificate
-and sealing key but a foreign TEE key (never given work), fail-closed startup
-on insecure exposure, and prompt SIGTERM shutdown of both daemons. There the
-door is a Go program that speaks the protocol exactly; the real door with the
-real torch runs in the `genome-worker` workflow.
+## What CI runs of it
 
-## Troubleshooting
+The `images` workflow follows this page whenever an image, its base, the worker's
+runtime or this folder changes: both images are built, the genome is sealed and comes
+back `EXACT`, and the audit log verifies. Then the images a release makes
+(`deploy/image`) take the place of these two by an override file, and do the same.
+[`test/integration`](../../test/integration) (sub-check 06 of the gate) runs the same
+programs, keys and configurations on every change, with what has to be refused: a
+genome that misses its references, REST calls with no token or a wrong one (401) or
+with a wrong genome key (403), a client without a trusted certificate, a worker with a
+foreign TEE key, and a start with an open listener.
 
-- `docker logs acp-sagvd` — look for `structural` (bad config),
-  `authority` (peer pin mismatch: usually a stale `secrets/` tree) or
-  `integrity` (sealing-key mismatch) classifications, and for
-  `sagvd TLS handshake failed` (certificate problem).
-- `docker logs acp-worker` — dial failures log as `return-path cycle
-  failed` with a category; the first dial can race sagvd's listener and
-  recovers within a backoff step. A job rejected with `door_failed` carries
-  the door's own message: `base model does not match the genome's manifest`
-  means the mounted `/models/base` is not the model the genome names.
-- `curl -H "Authorization: Bearer $(cat deploy/compose/secrets/sagvd/api_token)" http://127.0.0.1:9080/v1/jobs/<id> | jq .gate`
-  — the verdict, and every door tried, for a finished job.
-- `curl http://127.0.0.1:9091/readyz` / `:9092/healthz` — sagvd is ready
-  once bootstrap validation passes; the worker reports ready after its
-  first successful job.
-- `curl http://127.0.0.1:9091/metrics` — `sagvd_handshake_failures_total`
-  by `phase` (`tls` or `handshake`) shows which layer refused a peer.
+## When something is wrong
+
+| Look at | For |
+|---|---|
+| `docker logs acp-sagvd` | the class of the error: `structural` is a bad configuration, `authority` a peer that is not the pinned one (usually a stale `secrets/`), `integrity` a wrong sealing key. `sagvd TLS handshake failed` is a problem with a certificate |
+| `docker logs acp-worker` | `return-path cycle failed` with its class. The first dial can come before `sagvd` listens, and the next one succeeds. A job rejected with `door_failed` carries the door's message: `base model does not match the genome's manifest` means that `/models/base` is not the model the genome names |
+| `GET /v1/jobs/{id}` on `127.0.0.1:9080`, under `gate` | the verdict of a finished job, and every door that was tried |
+| `/readyz` on `127.0.0.1:9091` and `127.0.0.1:9092` | `sagvd` is ready once it has started; the worker is ready after its first successful job, and until then its `/healthz` answers |
+| `/metrics` on `127.0.0.1:9091` | `sagvd_handshake_failures_total` by `phase`, `tls` or `handshake`: which layer refused a peer |
 
 ## Files
 
-- `docker-compose.yml` — services, network, bind mounts, hardening
-  (read-only root FS, no new privileges, all capabilities dropped).
-- `sagvd/Dockerfile` — multi-stage build on `golang:1.27.5-alpine` →
-  `distroless/static-debian12:nonroot`.
-- `acp-compute/Dockerfile` — the same builder → `python:3.12-slim` with the
-  pinned CPU torch and `vg_genome`: the worker needs a door.
-- `sagvd/config.json`, `acp-compute/config.json` — in-container configs.
-- `scripts/make_genome.sh` — fine-tunes and seals the demo genome.
-- `scripts/submit_job.sh` — submit-and-poll helper (needs curl, jq).
+- `docker-compose.yml`: the services, the network, the mounts, and the hardening: a
+  read-only root file system, no new privileges, every capability dropped
+- `sagvd/Dockerfile`: `golang:1.27.5-alpine` builds, `distroless/static-debian12:nonroot`
+  runs
+- `acp-compute/Dockerfile`: the same builder, and `python:3.12-slim-bookworm` with the pinned
+  CPU torch and `vg_genome`, for the worker needs a door
+- `sagvd/config.json`, `acp-compute/config.json`: the configurations inside
+- `scripts/make_genome.sh`, `scripts/submit_job.sh`: what the make targets run; the
+  second needs `curl` and `jq`

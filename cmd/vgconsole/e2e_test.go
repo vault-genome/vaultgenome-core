@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -222,7 +223,7 @@ func (d *deployment) pass(t *testing.T, name string, role console.Role) []byte {
 // reaches it.
 type page struct {
 	t    *testing.T
-	app  *App
+	app  *App // nil where the application is a program of its own (earlierPage)
 	h    http.Handler
 	host string
 }
@@ -319,6 +320,15 @@ func (p *page) orders(server string, stop bool, reason string) {
 // settles waits until nothing goes on of what was ordered.
 func (p *page) settles() {
 	p.t.Helper()
+	if p.app == nil {
+		require.Eventually(p.t, func() bool {
+			var all Acts
+			code, body := p.do(http.MethodGet, "/api/acts?lang=en", "", &all)
+			require.Equal(p.t, http.StatusOK, code, body)
+			return !slices.ContainsFunc(all.Acts, func(a Act) bool { return !a.Over })
+		}, time.Minute, 20*time.Millisecond)
+		return
+	}
 	over := make(chan struct{})
 	go func() {
 		defer close(over)

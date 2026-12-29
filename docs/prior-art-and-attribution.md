@@ -1,83 +1,56 @@
-# Prior Art & Attribution — what is ours, what we stand on
+# Prior art and attribution
 
-**Status:** living document
-**Date:** 2026-09-13
+Vault Genome seals a fine-tuned AI model as an attested asset, and brings it back
+on other hardware behind a signed verdict. It is a composition: some of its parts
+are the project's own, others are published results or a vendor's technology. This
+page says which is which.
 
-VaultGenome is a **reference product for AI continuity**: sealing an AI model as a
-regenerable, attested asset and bringing it back to life on other hardware with a
-signed guarantee. Its value is the **assembled whole**, not any single primitive.
-Some pieces are our inventions; some are established techniques we integrate and
-attest. This document states honestly which is which, so the reference can be
-shown to any expert audience without overclaiming. If a reviewer says "X already
-exists," the answer is: yes — and it is cited here, and our contribution is the
-attested continuity system that composes it.
+## The map
 
-## The honest map
-
-| Component | Status | Reference |
+| Part | Whose it is | Where |
 |---|---|---|
-| **AI Genome** — model as a signed, content-addressed *recovery recipe* (not a snapshot) | **Ours** | `internal/contracts/genome_descriptor` (R-14 content addressing) |
-| **Real TEE attestation** wired into the product (AMD SEV-SNP, verified to AMD KDS) | **Ours (integration)**; TEE + attestation primitives are the hardware vendors' | `internal/shared/tee`, `docs/adr/0007`, AMD SEV-SNP / AWS Nitro / Intel SGX |
-| **X25519 ECIES key encapsulation** binding the restore key to the destination TEE | **Ours (integration)**; X25519/HKDF/AES-GCM are standard | `internal/vault/kms/kem.go` |
-| **Governance layer** — RFC 6962 transparency log, audit chain, witness receipts, succession/probe-battery | **Ours**; builds on RFC 6962 (Merkle transparency) | `internal/contracts/{witness,probe_battery,continuity_proof}` |
-| **Numerical equivalence gate** — signed EXACT/EQUIVALENT/FAIL verdict on sealed fixtures, fail-closed | **Ours** | `internal/validation/equivalence` (ADR 0008) |
-| **Determinism ladder** — try recompute doors highest-fidelity → most-portable, gate each, fail-closed | **Ours (orchestration)** | `internal/validation/reconstruction` |
-| ↳ rung `pinned-replay` — byte-exact replay on a pinned+attested runtime | **Ours** (the attestation/seal layer) | `KindPinnedReplay` |
-| ↳ rung `reproducible-float` — byte-identical float across CPU/GPU (correct rounding incl. transcendentals + fixed reduction order) | **BORROWED** | **RepDL**, **ReproBLAS** (Demmel et al.) |
-| ↳ rung `fixed-point` — integer path, byte-portable *by construction* across any CPU/GPU | **Ours** | `internal/canonical` (fixedpoint*.go) for the demo model; `workers/genome/vg_genome/integer.py` for the real LoRA model (ADR 0020) — the integer-only transformer *idea* is I-BERT's (Kim et al., 2021), the arithmetic is ours |
-| **Attested cross-hardware regeneration as one continuity system** | **Ours — the assembly is the contribution** | this repository |
+| The genome: a model kept as a sealed, content-addressed recipe with its own references, not as a snapshot | the project's | `internal/genome` ([ADR 0011](adr/0011-genome-v3-and-attested-self-restore.md)) |
+| Attestation | the hardware, its reports and its certificates are the vendors': AMD, Intel, AWS, NVIDIA. The roles are those of RATS (RFC 9334). The verifiers are the project's own code | `internal/shared/tee` ([ADR 0025](adr/0025-any-hardware-rats-roles-not-cloud-adapters.md)) |
+| A key released to an attested machine | the encryption is HPKE (RFC 9180) with standard algorithms, from Go's standard library. Joining it to the machine's attestation, alike for every TEE, is the project's | `internal/vault/kms` ([ADR 0009](adr/0009-x25519-kem-cross-cloud-key-delivery.md), [ADR 0029](adr/0029-kem-suites-and-the-cryptographic-profile.md)) |
+| A key held in shares by several custodians | the sharing is Shamir's (1979), the commitments Pedersen's (1991); dealing a key anew to another set follows published work that ADR 0042 names. The protocol between the custodians is the project's | `internal/genome/keyshare` ([ADR 0042](adr/0042-the-authority-is-a-set-of-custodians.md)) |
+| The equivalence gate: a signed EXACT, EQUIVALENT or FAIL over the genome's references | the project's | `internal/validation/equivalence` ([ADR 0008](adr/0008-equivalence-gate.md)) |
+| The doors: ways to compute the model again, tried from the most exact to the most portable, each held to the gate | the project's | `internal/validation/reconstruction` |
+| – `pinned-replay`: the same bytes on the runtime that sealed the genome | the project's | |
+| – `native-float`: the model's own arithmetic on this machine | PyTorch and the kernels it brings | |
+| – `fixed-point`: the integer door, the same bytes on any processor | the idea of an integer-only transformer is I-BERT's; the arithmetic is the project's | `workers/genome/vg_genome/integer.py` ([ADR 0020](adr/0020-the-integer-door-for-the-lora-worker.md)), `internal/canonical` for the demonstration model |
+| All of it as one system, with every decision on a signed audit log | the project's | this repository |
 
-The `reproducible-float` rung is **integrated, not merely named**: the ladder
-accepts an out-of-process backend through `reconstruction.ExternalBackend` (a
-JSON stdin/stdout protocol), so a RepDL/ReproBLAS-backed runner plugs in as a
-door without pulling Python or heavy numeric deps into the Go core. A reference
-runner with the RepDL plug-point is at
-`scripts/reconstruction/repdl-door-runner.py`. The attested Go orchestration
-drives and gates it; the numeric guarantee is RepDL's, and we say so.
+## What others have shown
 
-## What we do NOT claim
+- **Reproducible floating point.** RepDL gives the same bits on different CPUs and
+  GPUs, with correctly rounded operations in a fixed order. ReproBLAS sums
+  independently of the order. The product has no such door. It measures where a
+  CPU and a GPU part ([C6](../VERIFIABLE-CLAIMS.md#c6),
+  [cross-hardware determinism](testing/cross-hardware-determinism.md)).
+- **Integer inference.** The integer softmax and exponential follow I-BERT, and the
+  int8 matrix product is the hardware's. The project's part is the arithmetic that
+  gives the same bytes on every device (tables made with big integers, a division
+  that is tested on the device, a refusal before an overflow) and a door that is
+  held to references sealed in the genome.
+- **Trusted execution and confidential AI.** They are the vendors' work and that of
+  the confidential-computing community.
+- **Deterministic and verifiable inference**, such as batch-invariant kernels. That
+  work verifies one inference. This project brings back a model and proves that it
+  is the one that was sealed.
 
-Measured honestly (see `docs/testing/cross-hardware-determinism.md`):
+## Sources
 
-- **Float reproducibility across hardware is a solved research problem.** RepDL
-  (bitwise-reproducible DL inference across different CPU/GPU via correct rounding
-  + fixed order) and ReproBLAS (reproducible summation independent of order)
-  already achieve it. We **use** this, we do not claim to have discovered it. Our
-  own experiments only *confirm the mechanism* on live hardware: a canonical
-  fixed-order/no-FMA GEMM is byte-identical CPU↔GPU, and the residual divergence
-  in a full transformer comes from transcendentals (`exp` differs ~1 ULP on ~6%
-  of values CPU vs GPU) — exactly what RepDL's correct-rounded ops address.
-- **Integer/quantized inference is not new.** Our fixed-point block and the
-  worker's integer door build on the I-BERT integer-softmax/exp construction
-  (Kim, Gholami, Yao, Mahoney, Keutzer, *I-BERT: Integer-only BERT
-  Quantization*, ICML 2021); the byte-portability of integer arithmetic is
-  basic IEEE/computer-science fact, and int8 GEMMs are the hardware's. Our
-  contribution there is packaging it as an attested, gate-verified
-  regeneration rung held to its own sealed references — and, for the real
-  model, the arithmetic that makes the same program give the same bytes on
-  every device (tables from big integers, a self-tested division, overflow
-  refusals; ADR 0020).
-- **TEE attestation and confidential AI are not ours.** AMD/Intel/NVIDIA and the
-  confidential-computing ecosystem own those. We integrate and attest.
-- **Verifiable/deterministic inference exists** (e.g. batch-invariant kernels,
-  verifiable-inference efforts). Those verify an *inference*; we recover and
-  attest a *model as a continuity asset* — a different job.
+- RepDL: *Bit-level Reproducible Deep Learning Training and Inference*,
+  [arXiv:2510.09180](https://arxiv.org/abs/2510.09180)
+- ReproBLAS: reproducible floating-point summation and BLAS, J. Demmel and others,
+  UC Berkeley, [bebop.cs.berkeley.edu/reproblas](https://bebop.cs.berkeley.edu/reproblas)
+- I-BERT: S. Kim, A. Gholami, Z. Yao, M. Mahoney, K. Keutzer, *I-BERT: Integer-only
+  BERT Quantization*, ICML 2021
+- A. Shamir, *How to Share a Secret*, Communications of the ACM 22(11), 1979
+- T. Pedersen, *Non-Interactive and Information-Theoretic Secure Verifiable Secret
+  Sharing*, CRYPTO '91
+- RFC 9180, *Hybrid Public Key Encryption*
+- RFC 9334, *Remote ATtestation procedureS (RATS) Architecture*
 
-## What is genuinely ours (the "no analogues" claim, as an assembly)
-
-No single external work provides: an **AI genome recovery recipe** + **attested
-cross-hardware regeneration** + a **signed numerical-equivalence gate** + a
-**determinism ladder that finds a working door or fails closed** + **governance
-(transparency log / audit chain / succession)** as **one coherent, testable
-continuity system**. That assembly — AI that survives infrastructure loss and
-provably returns as itself on arbitrary hardware, or safely refuses — is the
-reference we are building. It stands on RepDL, ReproBLAS, RFC 6962, and the TEE
-vendors, and says so.
-
-## Citations
-
-- RepDL — Bit-level Reproducible Deep Learning Training and Inference — arXiv:2510.09180
-- ReproBLAS — Reproducible BLAS / reproducible floating-point summation — J. Demmel et al., UC Berkeley (bebop.cs.berkeley.edu/reproblas)
-- i-BERT — Integer-only BERT Quantization — Kim et al., 2021
-- RFC 6962 — Certificate Transparency (Merkle transparency logs)
-- AMD SEV-SNP, AWS Nitro, Intel SGX/TDX — vendor attestation
+The libraries the product is built with have a page each in
+[`docs/dependencies/`](dependencies/bbolt.md).

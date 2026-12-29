@@ -1,36 +1,20 @@
-# ADR-0001 — Frozen Producer / Verifier / Sealer interface as the V1 ↔ V2 boundary
+# ADR 0001 — Frozen Producer/Verifier/Sealer interface
 
-| Status   | Accepted (2026-01-21) — superseding the iteration-3 informal interface |
-|----------|-------------------------------------------------------------------------|
-| Deciders | Founders (architectural author), Doctrine Doctrine reviewer |
-| Tags     | tee · interface-contract · v1 · doctrine-r10 |
+**Status:** Accepted, 2026-01-21. Amended by ADR 0007
+([a measurement has the length its TEE gives it](0007-measurement-variable-length.md)).
 
 ## Context
 
-Vault Genome runs identical Go code on five distinct Trusted Execution
-Environment (TEE) backends — AWS Nitro Enclaves, Azure SGX, GCP SEV-SNP,
-Intel SGX bare metal, and a software-only `simulated` backend used in
-tests and demos. The transition from MVP (V1, simulated-only, doctrinal
-demo) to production (V2, real hardware) needed a hard boundary across
-which:
-
-- Application code in `internal/vault/*`, `internal/compute/*`, and
-  `internal/audit/*` MUST work without modification.
-- Adding a backend MUST be a purely additive change: one new adapter
-  file plus a `case` in `factory.go`.
-- Removing a backend MUST be impossible without an explicit doctrine
-  amendment — operators and customers that bought a particular TEE story
-  (e.g., "we run on Intel SGX bare metal because we're a sovereign bank")
-  cannot have that ground shift under them.
-
-Without an explicit boundary, the codebase risked accumulating ad-hoc
-type assertions, factory functions, and platform branches scattered
-across the call graph — making the V1 → V2 swap a months-long migration
-instead of an afternoon of plumbing.
+The same Go code runs on trusted execution environments (TEEs) of several
+vendors and clouds, and on a simulated one in tests. The code that decides on
+trust, releases keys, seals and restores has to work on each of them without a
+change, and another TEE has to be an addition. That takes a boundary that does
+not move.
 
 ## Decision
 
-Three Go interfaces in `internal/shared/tee/tee.go` are designated FROZEN:
+Three Go interfaces in
+[`internal/shared/tee/tee.go`](../../internal/shared/tee/tee.go) are frozen:
 
 ```go
 type Producer interface {
@@ -48,81 +32,53 @@ type Sealer interface {
 }
 ```
 
-"Frozen" means:
+Frozen means:
 
-- Method names, parameter types, and return types MUST NOT change after
-  this ADR is accepted. Adding a new method is a breaking change.
-- The contract suite in `internal/shared/tee/contract_test.go`
-  (`RunProducerVerifierContract`, `RunSealerContract`) is the executable
-  definition of the contract. Every backend must pass it byte-identical.
-- The `NonceMinBytes = 16` constraint (R-10 in
-  `docs/doctrine/open-decisions-resolved.md`) is part of the contract. A backend
-  that rejects 16-byte nonces, or accepts shorter ones, fails the suite.
-- Frozen status is enforced at CI time by
-  `internal/shared/tee/frozen_test.go` — an AST-level test that hashes
-  the interface declarations and rejects PRs that mutate them without a
-  paired ADR amendment.
+- No name, parameter or result of a method changes, and no method is added,
+  without an amendment of this decision. Each would break every adapter.
+- Evidence is opaque bytes to everything but the adapter that made it and the
+  verifier of its family.
+- A nonce has at least 16 bytes of fresh randomness (`NonceMinBytes`; RFC 9334
+  §10.1). Producer and verifier both refuse a shorter one.
+- A measurement has the length of the hardware's own digest (ADR 0007).
+- A contract suite, `RunProducerVerifierContract` and `RunSealerContract`, is
+  the definition of how an implementation behaves.
+- `TestFrozen_InterfaceSurface` holds the exported names of `tee.go`, and the
+  methods of the three interfaces, to a fixed list.
 
-Concrete adapters live in `aws_nitro.go`, `azure_sgx.go`, `gcp_sev_snp.go`,
-`intel_sgx_dcap.go`, `simulated.go`. Construction is dispatched from
-`factory.go` via the `Provider` enum — adding a backend is one new file
-+ one new constant + one `case` in `BuildProducer` / `BuildVerifier`.
+What some hardware can do beyond this stands beside the interfaces, not in them:
+
+- A verifier that can say more than the measurement (the chip, its firmware, the
+  GPUs) also implements `tee.DetailedVerifier`. The detail goes on the audit
+  record that admits the peer or releases a key to it (ADR 0021,
+  [the verifier's own evaluation of the GPU's report](0021-the-verifiers-own-evaluation-of-the-gpu.md)).
+- A public key is bound to a quote through the nonce: the challenge commits to
+  the key (ADR 0009,
+  [X25519 for a key sent across clouds](0009-x25519-kem-cross-cloud-key-delivery.md)).
+- An adapter that holds a device has a `Close` method of its own, reached by a
+  type assertion.
+
+How a daemon picks its adapter is ADR 0002
+([multi-TEE adapter dispatch by provider](0002-multi-tee-adapter-dispatch.md)).
 
 ## Consequences
 
-**Positive.**
+- Other hardware is another value of `tee.provider` in the configuration. The
+  code that calls the three interfaces stays as it is.
+- Anyone can hold an adapter to the contract with
+  [`pkg/teeconformance`](../../pkg/teeconformance/), the public copy of the
+  suite: twelve sub-tests. In this repository the suite runs against the
+  simulated TEE and that package's reference backend. The hardware adapters have
+  tests of their own, over fakes of the hardware and genuine evidence (ADR 0005,
+  [mock-based integration testing](0005-mock-based-integration-testing.md)).
+- The freeze test compares names. A changed type of a parameter is the
+  compiler's to catch, at the adapters and their callers.
 
-- The V1 → V2 swap is a configuration change at the daemon's startup
-  boundary, not a code rewrite. Operators flip
-  `tee.provider: "aws-nitro"` and the rest of the system continues
-  speaking to `Producer` / `Verifier` / `Sealer`.
-- Conformance is mechanically verifiable: a new TEE plugs in by passing
-  the contract suite, no review of every call site needed.
-- The interface itself is patentable IP. The patent disclosure
-  (`business/20_patent_disclosure_v2.md`) names the abstraction — not
-  any single TEE — as the novel contribution.
-- New TEE generations (TDX, future ARM Realms, NVIDIA H100 confidential
-  compute) become drop-in once their adapter passes the contract suite.
+## Alternatives
 
-**Negative / accepted trade-offs.**
-
-- The `Producer` interface cannot grow a "binds session ID" or
-  "binds public key into REPORT_DATA" parameter without an ADR amendment
-  — even though some real hardware (Nitro) supports it natively. Today
-  these bindings travel through the AAD on `Sealer.Seal` instead.
-- `Verifier.Verify` returns `Measurement` only; a future requirement
-  for the verifier to surface freshness metadata, ISVSVN floor, or
-  TCB version would force a new method or a parallel interface.
-- Type-asserting on the concrete struct (e.g.,
-  `producer.(*AWSNitroProducer).Close()`) is allowed for resource
-  management, but every such assertion is a coupling point that
-  reduces the abstraction's value. New call sites of this kind require
-  PR-level review.
-
-## Alternatives considered
-
-1. **Generic interface with a single `Operate` method** — too vague,
-   loses compile-time safety on the producer-vs-verifier-vs-sealer
-   distinction.
-2. **Separate Go modules per TEE** — would force operators to pick
-   compile-time, ruling out the binary that "speaks all 5 backends."
-   Marketplace listings benefit from a single binary the operator
-   configures, not separate downloads per cloud.
-3. **C-style virtual table on a single `TEE` struct** — Go doesn't
-   need the C dance; interfaces give cleaner semantics + cleaner test
-   doubles.
-
-## Future amendments
-
-The ONLY anticipated amendments to this ADR are:
-
-- Adding `Close() error` to `Producer` if hardware adapters universally
-  need explicit teardown (currently each adapter exposes `Close` as
-  a concrete method, callable via type assertion).
-- Adding a `Capabilities() Capabilities` method to advertise per-adapter
-  features (e.g., "this backend supports MRSIGNER-bound sealing"),
-  if multiple cross-platform features can't be expressed through
-  per-config knobs alone.
-
-Every amendment lands as a numbered ADR (this is `0001`); the frozen
-declaration in `tee.go` is updated only after the new ADR is accepted.
+- **One interface with a single `Operate` method.** The compiler could not tell
+  a producer from a verifier or a sealer.
+- **A Go module for each TEE.** The operator would choose the hardware at build
+  time. One binary serves all of it.
+- **A struct of function pointers.** Go's interfaces say the same, with simpler
+  test doubles.

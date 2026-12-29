@@ -1,223 +1,162 @@
 # Observability
 
-**Audience:** Vault operator, administrator, external auditor.
-**Purpose:** how to prove, after the fact, exactly what happened. The
-platform's trust model assumes that every continuity-relevant event is
-externally verifiable from first principles — this document is the procedure
-for doing that verification with the tools that exist today.
+How to prove, afterwards, what happened, and what to watch while the programs
+run.
 
----
+## 1. What there is to look at
 
-## 1. The three observability surfaces
+| What | Where | What protects it |
+| - | - | - |
+| The log of the Return Path | `audit.log_path`, with its closed segments in `audit.archive_dir`. The daemon `sagvd` writes every decision about a job there before it takes effect ([ADR 0014](../adr/0014-return-path-on-the-record-and-on-hardware.md)) | a chain of SHA-256 hashes, and a signature on every event under the key `keys.audit_signing`: Ed25519 unless another suite is set ([ADR 0031](../adr/0031-the-signature-suite.md)) |
+| The log of key releases | `crosscloud.audit_log_path`, written by `sagvd crosscloud-restore`, `crosscloud-confirm` and `failover` | the same |
+| The view of a gate job | `GET /v1/jobs/{id}`, under `flow`: its session, manifest, validation result and decision. It stays in `queue.path` for `queue.retain_finished_seconds`, and for good where that is not set | the authority's signature on the session, the manifest and the decision; for the validation result, the signed event `VALIDATION_COMPLETED` |
+| Metrics and program logs | §4 | nothing |
 
-The design has three independent, cross-referenced observability surfaces.
-Consistency across all three is the operational definition of a "clean"
-session. A deployment has the audit chain and, for each gate job, its session
-and release decision; it runs no witness log.
+## 2. The audit logs
 
-| Surface | Contents | Integrity primitive | Package | On a deployment |
-| - | - | - | - | - |
-| Audit chain | Signed, hash-linked AuditEvents | SHA-256 hash chain; a signature per event under the audit key's suite (Ed25519 unless set, ADR 0031) | `/internal/audit` (`chain`, `store`) | Yes — two logs, both under `keys.audit_signing`: the Return Path log at `audit.log_path` (its closed segments in `audit.archive_dir`), where the `sagvd` daemon writes every decision about a job before it takes effect (ADR 0014), and the cross-cloud log at `crosscloud.audit_log_path`, written by `sagvd crosscloud-restore`, `crosscloud-confirm` and `failover` |
-| Witness log | Signed tree heads over the genome-descriptor state | RFC 6962 Merkle tree, STH signatures | `/internal/genome/witness` | No — in-memory library, exercised by tests |
-| Session ledger | SessionObjects and their ReleaseDecisions | Ed25519 signatures under the `signing_authority` key purpose | `/internal/vault/session`, `/internal/contracts/release_decision` | In part — `GET /v1/jobs/{id}` shows, under `flow`, the job's session, manifest, validation result and signed decision, kept in `queue.path` until `queue.retain_finished_seconds` (for good where that is not set) |
+An event has its kind, its ID, its time, the IDs of its request, session and
+manifest where it has them, the hash of the event before it, its own hash, and
+its signature.
 
-§5 lists the runtime metrics and logs the daemons expose.
+| Written by | Kinds |
+| - | - |
+| the daemon, for a gate job ([02](02_recovery_flow.md)) | `REQUEST_RECEIVED`, `TRUST_EVALUATED`, `SESSION_ISSUED`, `SESSION_INVALIDATED`, `DISCLOSURE_AUTHORIZED`, `MANIFEST_ISSUED`, `CANDIDATE_RECEIVED`, `VALIDATION_STARTED`, `VALIDATION_DIMENSION_EVALUATED`, `VALIDATION_FINDING`, `VALIDATION_COMPLETED`, `RELEASE_DECIDED`, `INCIDENT_DETECTED`, `INCIDENT_TERMINATED` |
+| the daemon, at the start of a new segment | `AUDIT_SEGMENT_CLOSED` |
+| a release of keys ([06](06_cross_cloud_restore.md)) | `CROSS_CLOUD_HANDSHAKE_INITIATED`, `CROSS_CLOUD_ATTESTATION_VERIFIED`, then `KEY_RELEASE_AUTHORIZED` or `KEY_RELEASE_DENIED`, and `CROSS_CLOUD_RESTORE_COMPLETED` for a restore that was confirmed |
+| `sagvd failover` ([07](07_failover.md)) | `POLICY_IN_FORCE`, `FAILOVER_DECIDED`, `CHAIN_CONTINUED` |
+| a custodian ([07](07_failover.md#under-a-policy-that-names-custodians)) | those of `sagvd failover` and of a release of keys, and `KEY_SHARE_HELD`, `KEY_SHARE_DESTROYED`, `CUSTODY_FAULT`, `FAILOVER_NOT_COMPLETED`, `CUSTODIAN_LOST`, `CUSTODIAN_HEARD`, `KEY_SHARES_REDEALT`, `CUSTODY_SET_CHANGED` |
+| whoever acts in the console ([10](10_console.md)) | `CONSOLE_ACTION`, in the log of the daemon or the custodian that the console is of |
 
----
+Every command below reads either log. It opens the file to read, never creates
+one, and takes the closed segments from `archive/` beside the file, or from
+`--archive-dir`. A running `sagvd` holds its log locked, and so does a running
+`crosscloud-restore`; the command gives up after 5 seconds. Stop the daemon,
+wait for the release, or work on a copy.
 
-## 2. Audit chain inspection
+### 2.1 Verify a log
 
-The audit chain is a linear hash chain of AuditEvents
-(`/internal/contracts/audit_event/audit_event.go`). Each event carries a Kind
-(one of 36: 14 release-side, 4 receive-side, 5 cross-cloud, 8 of the
-custodians, and `FAILOVER_DECIDED`, `AUDIT_SEGMENT_CLOSED`, `CONSOLE_ACTION`,
-`CHAIN_CONTINUED` and `POLICY_IN_FORCE`), correlators
-(SessionID, ManifestID, RequestID — any may be empty), a timestamp, the
-previous event's hash, its own hash, and a signature under the audit signing
-key. The cross-cloud log holds `CROSS_CLOUD_HANDSHAKE_INITIATED`,
-`CROSS_CLOUD_ATTESTATION_VERIFIED`, then `KEY_RELEASE_AUTHORIZED` or
-`KEY_RELEASE_DENIED`, and `CROSS_CLOUD_RESTORE_COMPLETED` for each confirmed
-restore.
-
-### 2.1 Verify the chain in-place
-
-```
+```bash
 acpctl audit verify --audit /var/lib/acp/xcc-audit.db \
   --audit-pubkey sagvd-audit.pem --audit-kid sagvd-audit --json
 ```
 
-It replays the chain from its first event (whose previous hash must be 32 zero
-bytes), checks every hash link and every signature under the one key given,
-and prints `ok`, `event_count` and `tip` (the hash of the last event).
-`--audit-pubkey` takes the PEM `sagvd identity` prints as
-`audit_public_key_pem` — the key's algorithm names the signature suite
-(Ed25519, ECDSA P-384 or ML-DSA-87; ADR 0031), and the output reports it
-as `signature_suite` — or the 32 raw bytes of an Ed25519 key. A chain
-whose records name another suite than the key's is refused before any
-signature is checked.
+It goes through the log from its first event, and checks every hash, every
+signature, and that each closed segment is the file which its successor
+recorded.
 
-**Expected output:** `"ok": true`, exit 0. On the first inconsistency it
-reports the offending event's index — `event #N: prev_hash does not link to
-event #N-1` for a broken link, `event #N: …` for a signature that does not
-verify — and exits 4. It does not check the order of kinds within a session.
+| What it says | Exit | What it means |
+| - | - | - |
+| `"ok": true`, with `event_count`, `tip` (the hash of the last event), `signature_suite` and `segments` | 0 | the log is whole |
+| the first event that does not fit, as in `event #N: prev_hash does not link to event #N-1` | 4 | the log is broken: go to [03](03_incident_response.md), §4. See first that the key and its ID are this log's, and that no older segment is missing |
+| `open audit store: …` or `load: …` | 1 | the file is not there, is locked, or cannot be read |
 
-acpctl opens the file read-only, with a shared lock that a writer's exclusive
-one refuses — a running `sagvd` at its own log, a running `crosscloud-restore`
-at the other — and gives up after 5 seconds: run it with the daemon stopped,
-between releases, or on a copy. A mistyped `--audit` path is refused, not
-created.
+`--audit-pubkey` takes the PEM that `sagvd identity` prints as
+`audit_public_key_pem`, or the 32 bytes of an Ed25519 key. The key names the
+suite, and a log signed under another one is refused. Where the oldest segments
+are kept elsewhere, verify them there, and give their last tip here with
+`--from-tip`. The order of the kinds within a session is not checked.
 
-### 2.2 Verify against an external tip pin
+### 2.2 Compare the tip with one kept outside
 
-A chain cannot show by itself that its tail was cut off. Pin the tip outside
-the host:
+A log does not show by itself that its end was cut off. Keep its length and its
+tip off the host:
 
-1. Keep the JSON report of every `sagvd crosscloud-restore`,
-   `crosscloud-confirm` and `failover` run; each carries `audit_chain_length`
-   and `audit_tip` of the cross-cloud log. For the daemon's log keep the
-   output of §2.1 each time you run it, and the daemon's lines `sagvd audit
-   log open` (`events` and `tip`, at every start) and `sagvd release
-   authorized` (`audit_tip`).
-2. Later, run §2.1. For the cross-cloud log its `event_count` and `tip` must
-   equal the values in the most recent report. For the daemon's, the count is
-   never below the last one kept, and the next start names the `events` and
-   `tip` of a check made while it was stopped.
+| Log | What to keep | Later |
+| - | - | - |
+| Key releases | the JSON report of every `crosscloud-restore`, `crosscloud-confirm` and `failover`: `audit_chain_length` and `audit_tip` | `event_count` and `tip` equal the last report. Where `sagvd failover` runs, the log grows between its reports, and the count is never below the last one kept |
+| Return Path | each output of §2.1, and the daemon's lines `sagvd audit log open` (`events` and `tip`, at every start) and `sagvd release authorized` (`audit_tip`) | the count is never below the last one kept. A start names the `events` and `tip` that a check found while the daemon was stopped |
 
-Fewer events, or a different tip with no newer report to explain it, means the
-audit log has been truncated or replaced — critical incident, treat per
-`03_incident_response.md` §4.
+Fewer events, or another tip under the same count, mean that the log was cut or
+replaced: go to [03](03_incident_response.md), §4. Neither check helps once the
+audit key is known to somebody else. Its custody is in [01](01_preflight.md), §3.
 
-### 2.3 Session and request reconstruction from audit
+### 2.3 Find what happened
 
-```
-acpctl lineage --audit /var/lib/acp/xcc-audit.db --session-id <session-id>
-acpctl lineage --audit /var/lib/acp/xcc-audit.db --manifest-id <manifest-id>
-```
-
-Lists every event carrying that ID in time order: index, time, kind, event ID
-and request ID (`--json` for machine output). Cross-cloud events carry a
-session or manifest ID only when `crosscloud-restore` was given `-session-id`
-or `-manifest-id`. Every cross-cloud event carries the handshake request ID,
-which `audit query` prints:
-
-```
+```bash
+# one job, by the request ID that POST /v1/jobs returned
+acpctl audit query --audit /etc/acp/audit/returnpath-audit.db \
+  --request <request_id>
+# every key that was released since a day
 acpctl audit query --audit /var/lib/acp/xcc-audit.db \
   --kind KEY_RELEASE_AUTHORIZED --since 2026-09-01T00:00:00Z --limit 0 --json
+# one session, or one manifest, in the order of time
+acpctl lineage --audit /etc/acp/audit/returnpath-audit.db --session-id <id>
+acpctl lineage --audit /etc/acp/audit/returnpath-audit.db --manifest-id <id>
+# how many events, from when to when, how many of each kind, and the last one
+acpctl status --audit /etc/acp/audit/returnpath-audit.db
 ```
 
-`--since` and `--until` take RFC 3339 times; `--limit 0` returns every match.
-Without it the oldest hundred are printed, and a line on stderr says how many
-there are.
-`acpctl status --audit PATH` prints a summary: event count, time range, a
-histogram of kinds, and the most recent event.
+`audit query` also takes `--session`, `--manifest` and `--until`. It prints the
+oldest hundred matches and says on stderr how many there are; `--limit 0` prints
+all. Events of a key release carry the request ID of its handshake, and a
+session or manifest ID only where `crosscloud-restore` was given `-session-id`
+or `-manifest-id`.
 
----
+## 3. A job's artifacts against the log
 
-## 3. Witness log verification
+No command makes this check. For one session:
 
-Not available on a deployment. The witness transparency log
-(`/internal/genome/witness`) is an in-memory library: it appends entries, signs
-tree heads under a `signing_witness` key, and answers inclusion and
-consistency proofs; `DetectFork` (`/internal/contracts/witness`) compares two
-signed tree heads. Tests exercise all of it. No binary runs a witness log or
-publishes signed tree heads, and `acpctl` has no witness command.
+- the decision names the session, and a validation result that was made for it
+- its `audit_event_id` is a `RELEASE_DECIDED` event of the session
+- every part disclosed has a `DISCLOSURE_AUTHORIZED` event of the session, and
+  their indices rise
 
----
+One that does not fit is an incident ([03](03_incident_response.md)).
 
-## 4. Session ledger cross-check
+## 4. Metrics and program logs
 
-On a deployment the objects of a gate job are in its view (`GET
-/v1/jobs/{id}`, under `flow`) and its events in `audit.log_path`; no command
-makes this cross-check.
-The contracts require, for a given SessionID:
+`sagvd` and `acp-compute` serve three routes on `health.listen_address`
+(`127.0.0.1:9091` for both unless set, so on one host give one of them another
+address):
 
-- SessionObject.SessionID must match ReleaseDecision.SessionID.
-- ReleaseDecision.ValidationResultID must point to a ValidationResult
-  produced for this session (invariant #5).
-- ReleaseDecision.AuditEventID must point to a `RELEASE_DECIDED`
-  AuditEvent (invariant #8).
-- The audit event at AuditEventID must reference this SessionID.
-- Every DisclosureMessage emitted during this session must have a
-  matching `DISCLOSURE_AUTHORIZED` audit event with the same SessionID
-  and a strictly monotonic SequenceIndex.
-
-A mismatch in any of these is a doctrine violation — by construction, a
-valid session must satisfy all of them. `internal/integration/vertical_slice_test.go`
-asserts the ID correlations; there is no CLI for this cross-check.
-
----
-
-## 5. Runtime signals
-
-Both daemons serve Prometheus text at `/metrics` on their health listener
-(`health.listen_address`, default `127.0.0.1:9091` for both — give one of them
-another address on a shared host), next to `/healthz` (`ok`) and `/readyz`
-(`ready`).
-
-| sagvd metric | Meaning |
+| Route | What it answers |
 | - | - |
-| `sagvd_http_requests_total{route,status}` | REST API requests |
-| `sagvd_jobs_submitted_total` | Jobs accepted by `POST /v1/jobs` |
-| `sagvd_jobs_resumed_total`, `sagvd_jobs_resume_failed_total` | Jobs of `queue.path` from before a restart: those taken up again, and those that could not be and failed on the record (ADR 0026) |
-| `sagvd_jobs_completed_total{outcome}` | Jobs finished: `success`, `reject` (operational or structural error, including a gate that refused the model), `fail` |
-| `sagvd_gate_verdicts_total{level}` | Gate verdicts on restored models: `EXACT`, `EQUIVALENT`, `FAIL`. An answer that could not be judged gets none: its job ends with `gate_output_invalid` and counts as `outcome="fail"` |
-| `sagvd_audit_events_total{kind}` | Return Path audit events written to `audit.log_path`, by kind — every writer: the flow, the disclosure sequencer, the validation and incident services, the daemon's refusals (ADR 0014, 0015) |
-| `sagvd_audit_segments_closed_total` | Segments of `audit.log_path` closed and moved into `audit.archive_dir` (ADR 0027); each closing is also an `AUDIT_SEGMENT_CLOSED` event, the first of the next segment |
-| `sagvd_audit_segment_events` | Events in the live segment: what the next start verifies, and how far the count trigger is |
-| `sagvd_jobs_swept_total` | Finished jobs whose record and view expired from `queue.path` after `queue.retain_finished_seconds` (ADR 0027) |
-| `sagvd_release_decisions_total{decision}` | Release decisions the authority signed: `release`, `refuse` (validation did not pass), `trust_denied` (ADR 0015) |
-| `sagvd_sessions_opened_total` | Return Path handshakes completed |
-| `sagvd_sessions_active` | Sessions being served now, each holding one of `runtime.max_sessions` slots |
-| `sagvd_sessions_limit` | `runtime.max_sessions` as configured (1 unless set) |
-| `sagvd_sessions_refused_total{reason="busy"}` | Connections closed before any handshake because every slot stayed taken for `handshake_timeout_seconds`; the worker dials again |
-| `sagvd_handshake_failures_total{phase}` | `tls` or `handshake` |
-| `sagvd_queue_depth` | Jobs waiting for a worker; from `queue.max_waiting` on, a submission is answered 429 |
-| `sagvd_last_success_unix`, `sagvd_start_unix` | Timestamps |
-| `vg_tee_attestation_total{provider,result,role}`, `vg_tee_attestation_duration_seconds` | Return Path Evidence produced and verified; `provider` is the family of what was attested — the daemon's own for `produce`, the peer's for `verify` (an authority on SEV-SNP verifying an Azure worker counts it under `azure-sev-snp`) |
-| `vg_tee_capability_total{provider,available}` | Recorded once at startup for the family this daemon attests as, `available="true"`; sagvd probes for no other |
+| `/healthz` | `ok` while the process runs |
+| `/readyz` | `ready`: `sagvd` once it listens for workers, `acp-compute` once its first job has succeeded. Until then 503 |
+| `/metrics` | the numbers below, as Prometheus reads them |
 
-acp-compute exports `acp_compute_jobs_total`,
-`acp_compute_handshake_failures_total`, `acp_compute_dial_failures_total`,
-`acp_compute_sessions_opened_total`, `acp_compute_session_active`,
-`acp_compute_last_success_unix` and `acp_compute_start_unix`.
-`deploy/grafana/` holds dashboards for these metrics.
+| Metric of `sagvd` | What it counts |
+| - | - |
+| `sagvd_http_requests_total{route,status}` | requests to the REST API |
+| `sagvd_jobs_submitted_total` | jobs that `POST /v1/jobs` took |
+| `sagvd_jobs_resumed_total`, `sagvd_jobs_resume_failed_total` | jobs from before a restart: taken up again, and failed on the record because they could not be ([ADR 0026](../adr/0026-the-job-queue-on-disk.md)) |
+| `sagvd_jobs_completed_total{outcome}` | jobs that ended: `success`; `reject`, an operational or structural error, or a model that the gate refused; `fail`, any other |
+| `sagvd_jobs_swept_total` | finished jobs whose record ran out after `queue.retain_finished_seconds` |
+| `sagvd_queue_depth` | jobs that wait for a worker. From `queue.max_waiting` on, a submission is answered 429 |
+| `sagvd_gate_verdicts_total{level}` | verdicts on restored models: `EXACT`, `EQUIVALENT`, `FAIL`. An answer that could not be judged gets none: its job ends with `gate_output_invalid`, as `fail` |
+| `sagvd_release_decisions_total{decision}` | signed decisions: `release`; `refuse`, validation did not pass; `trust_denied` |
+| `sagvd_audit_events_total{kind}` | events written to `audit.log_path` |
+| `sagvd_audit_segments_closed_total` | segments moved into `audit.archive_dir` ([ADR 0027](../adr/0027-the-audit-log-in-closed-segments.md)) |
+| `sagvd_audit_segment_events` | events in the open segment, which the next start verifies |
+| `sagvd_sessions_opened_total` | handshakes with workers that succeeded |
+| `sagvd_handshake_failures_total{phase}` | those that did not: `tls` or `handshake` |
+| `sagvd_sessions_active`, `sagvd_sessions_limit` | sessions being served, and how many can be (`runtime.max_sessions`, 1 unless set) |
+| `sagvd_sessions_refused_total{reason}` | `busy`: connections closed because every place stayed taken for `runtime.handshake_timeout_seconds`. The worker calls again |
+| `sagvd_last_success_unix`, `sagvd_start_unix` | when the last job succeeded, and when the daemon started |
+| `vg_tee_attestation_total{provider,result,role}`, `vg_tee_attestation_duration_seconds` | evidence of the Return Path, made (`produce`) and checked (`verify`), and how long it took. `provider` is the family of the chip that is attested |
+| `vg_tee_capability_total{provider,available}` | 1 for the family this daemon attests as |
 
-Both daemons log to stderr only — JSON lines by default (`log.format: "text"`
-for text) with `time`, `level`, `msg` and, on failures, `err`. Collect stderr
-with your own agent.
+| Metric of `acp-compute` | What it counts |
+| - | - |
+| `acp_compute_jobs_total{outcome}` | jobs that ended: `success`, `reject`, `fail` |
+| `acp_compute_dial_failures_total`, `acp_compute_handshake_failures_total{phase}` | calls to the authority that found nobody or failed at TLS, and those refused in the handshake |
+| `acp_compute_sessions_opened_total`, `acp_compute_session_active` | sessions opened, and 1 while one is open |
+| `acp_compute_last_success_unix`, `acp_compute_start_unix` | when the last job succeeded, and when the worker started |
 
----
+[`deploy/grafana/`](../../deploy/grafana/) has two dashboards for the numbers of
+`sagvd`. `acp-bootstrap` counts nothing; its `/healthz` and `/readyz` answer
+`{"status":"ok"}` and `{"status":"ready"}`.
 
-## 6. Routine observability cadence
+Every daemon writes its log to stderr and nowhere else; in a Nitro enclave
+`acp-bootstrap` sends it to the parent, by `log.vsock_port`. It is JSON lines with
+`time`, `level`, `msg` and, where something failed, `err`. `log.format: "text"`
+gives plain lines.
 
-| Cadence | Check | Who |
+## 5. When to check
+
+| When | What | Who |
 | - | - | - |
-| Every `crosscloud-restore` / `crosscloud-confirm` run | Keep the JSON report (`audit_tip`, `audit_chain_length`) off the host | Administrator |
-| Every preflight | `acpctl audit verify`, compared with the latest report (§2.2) | Vault operator |
-| Every 30 days | The same, plus `acpctl audit query --limit 0` over the period against the releases you intended | Vault operator |
-| After any incident | All of the above | Administrator |
-
----
-
-## 7. What observability does NOT do
-
-It is useful to be explicit:
-
-- Observability does not replace doctrine. A clean log does not excuse
-  an operational choice that violated an invariant; it merely makes the
-  violation visible.
-- Observability does not replace preflight. A green preflight a week ago
-  does not cover a release run today.
-- Observability does not provide real-time anomaly response. That is the
-  incident module's job; it covers three scenarios (attestation failure,
-  validation hard-fail, audit-append failure), of which `sagvd` runs the
-  second ([03](03_incident_response.md)) — the rest are operator judgment.
-- Observability does not protect against a compromised
-  authority signing or audit signing key. A key compromise is the
-  scenario under which the whole chain becomes unreliable. The only
-  defence there is the key-custody procedures in preflight §3 and the
-  out-of-band external pin cadence above.
-
----
-
-_Document history: 2026-09-14 — checked line by line against the code; commands and names the binaries do not have were removed._
+| After every `crosscloud-restore`, `crosscloud-confirm` and `failover` | keep the report off the host | administrator |
+| At every [preflight](01_preflight.md) | §2.1 and §2.2 | operator |
+| Every 30 days | the same, and `acpctl audit query --limit 0` over the period, against the releases that you meant to make | operator |
+| After an incident | all of it | administrator |

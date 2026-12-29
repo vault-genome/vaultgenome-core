@@ -1,15 +1,11 @@
 <!--
-  Vault Genome — Pull Request template
-
-  Thank you for contributing. Fill in every section below; the reviewer
-  reads the description against the diff (CONTRIBUTING.md, "Code
-  Review"). Sections explicitly marked OPTIONAL may be omitted with a
-  one-line justification.
+  Fill in every section: the reviewer reads the description against the diff
+  (CONTRIBUTING.md, "Code Review").
 -->
 
 ## Summary
 
-<!-- One paragraph describing what this PR changes and why. -->
+<!-- One paragraph: what this pull request changes, and why. -->
 
 Fixes # / Refs #
 
@@ -19,7 +15,7 @@ Fixes # / Refs #
 
 - [ ] Bug fix (non-breaking change that fixes an issue)
 - [ ] New feature (non-breaking change that adds functionality)
-- [ ] Breaking change (fix or feature that changes existing behaviour)
+- [ ] Breaking change (fix or feature that changes existing behavior)
 - [ ] Documentation only
 - [ ] CI / tooling only
 - [ ] ADR amendment (paired with `docs/adr/NNNN-…md` change in this PR)
@@ -27,9 +23,9 @@ Fixes # / Refs #
 ## Architectural context
 
 <!--
-  Cite the relevant ADR, doctrine paragraph, or threat-model entry.
-  If this PR introduces or amends an architectural invariant, include
-  the ADR change in the same PR. ADR-only PRs are welcome too.
+  Cite the ADR, the doctrine section or the threat-model entry this rests on.
+  A pull request that introduces or amends an architectural invariant carries
+  the ADR change with it.
 -->
 
 - ADR(s) referenced:
@@ -39,20 +35,20 @@ Fixes # / Refs #
 ## Test plan
 
 <!--
-  Describe how you validated the change. Every behavioural change
-  needs tests; bench-affecting changes need bench numbers.
+  How you validated the change. A change of behavior needs tests; a change to a
+  hot path needs bench numbers.
 -->
 
 - [ ] `make vault-gate` passes locally
 - [ ] `make test-doctrine` passes
 - [ ] `make verify-reproducible` passes (for changes to build-affecting code)
-- [ ] New unit tests added for new behaviour
+- [ ] New unit tests added for new behavior
 - [ ] New integration / property / fuzz tests added where applicable
 - [ ] Bench numbers attached (for changes to hot paths)
 
 ## Compatibility
 
-<!-- Mark all boxes that apply. -->
+<!-- Check all that apply. -->
 
 - [ ] No public API surface change
 - [ ] Public API surface change documented in the PR description AND in the affected `doc.go`
@@ -62,10 +58,7 @@ Fixes # / Refs #
 
 ## Deployment notes
 
-<!--
-  Any operator-side action required to roll out this change?
-  Backwards-compatible upgrade path? Database migration? Config change?
--->
+<!-- What an operator has to do to roll this out: configuration, migration, order of upgrade. -->
 
 - [ ] No deployment-side action required
 - [ ] Operator config change required (documented above)
@@ -75,9 +68,8 @@ Fixes # / Refs #
 ## Pre-merge checklist
 
 - [ ] Branch follows naming convention (`feat/…`, `fix/…`, `docs/…`, `ci/…`, `chore/…`)
+- [ ] The title says what the change does
 - [ ] Conventional Commits format on every commit
 - [ ] All commits cryptographically signed
-- [ ] PR title is human-readable (no auto-generated dependabot-style summary)
 - [ ] Every commit carries a `Signed-off-by` trailer with the author's email (DCO; `make dco`)
-- [ ] CLA signed (CLA bot will prompt on first PR)
 - [ ] Security-sensitive change? Reviewed against `SECURITY.md` scope

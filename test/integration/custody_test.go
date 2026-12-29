@@ -1338,6 +1338,12 @@ func TestLiveCustody_ACustodianKilledInTheMiddleGoesOnWhenItIsStartedAgain(t *te
 		return len(held) == 1 && held[0] == 1
 	})
 	one.kill()
+	var before struct {
+		TokenID string `json:"token_id"`
+	}
+	if err := json.Unmarshal(lastOfKind(t, r.custodians[0].auditEvents(t), "KEY_RELEASE_AUTHORIZED").Payload, &before); err != nil || before.TokenID == "" {
+		t.Fatalf("the release on custodian one's audit log when it was killed: %+v, %v", before, err)
+	}
 
 	two := r.failover(t, 2, reports[1], "")
 	rep2 := readCustodianReport(t, two, reports[1])
@@ -1360,23 +1366,14 @@ func TestLiveCustody_ACustodianKilledInTheMiddleGoesOnWhenItIsStartedAgain(t *te
 	// The receipt names the release custodian one made before it was
 	// killed: the token the share came by, among the two the key was
 	// assembled from.
-	var before string
-	for _, line := range strings.Split(one.log.String(), "\n") {
-		if strings.Contains(line, "this custodian's share released to the standby") {
-			before = line
-		}
-	}
-	if before == "" {
-		t.Fatalf("custodian one's first run did not say it released its share:\n%s", one.log.String())
-	}
 	named := false
 	for _, rel := range rep.Custody.Releases {
-		if rel.Index == 1 && rel.Custodian == "custodian-1" && rel.TokenID != "" {
+		if rel.Index == 1 && rel.Custodian == "custodian-1" && rel.TokenID == before.TokenID {
 			named = true
 		}
 	}
 	if !named || len(rep.Custody.Releases) != 2 {
-		t.Fatalf("the releases the receipt names: %+v", rep.Custody.Releases)
+		t.Fatalf("the releases the receipt names: %+v; custodian one released under token %s", rep.Custody.Releases, before.TokenID)
 	}
 	if ok, _ := r.custodians[0].auditVerify(t); !ok {
 		t.Fatal("custodian one's audit log does not verify")
@@ -1404,6 +1401,12 @@ func TestLiveCustody_AStandbyKilledInTheMiddleOfARestoreIsComeToAgain(t *testing
 	waitFor(t, 30*time.Second, "the key assembled at the standby", func() bool {
 		view, _ := r.holders(t)
 		return len(view.Keys) == 1 && view.Keys[0].State == "assembled"
+	})
+	// A share taken is not yet a share answered for: killed in between, the
+	// standby would leave a custodian that does not know it was taken.
+	waitFor(t, 30*time.Second, "each custodian to hear that its share was taken", func() bool {
+		const taken = "this custodian's share released to the standby"
+		return strings.Contains(one.log.String(), taken) && strings.Contains(two.log.String(), taken)
 	})
 	// The gate holds the restore: no receipt yet, and none will come from
 	// this process. The custodians stand still while the standby is

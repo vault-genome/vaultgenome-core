@@ -1,8 +1,8 @@
 # The SEV-SNP corpus
 
 Every genuine AMD SEV-SNP attestation report on record at Vault Genome, for
-any verifier to run: 80 reports from Milan and Genoa, versions 3 and 5,
-firmware from SNP 0x17 to 0x1F. The VCEKs of 30 chips signed 71 of them; nine
+any verifier to run: 81 reports from Milan and Genoa, versions 3 and 5,
+firmware from SNP 0x17 to 0x1F. The VCEKs of 31 chips signed 72 of them; nine
 are of Amazon EC2, signed by a VLEK, and name no chip.
 
 The directory is whole on its own, and a tarball of it is the corpus.

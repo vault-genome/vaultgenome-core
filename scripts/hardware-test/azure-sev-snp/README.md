@@ -1,77 +1,93 @@
-# Azure SEV-SNP live evidence
+# azure-sev-snp: Azure's SEV-SNP machines and their two chains of proof
 
-Genuine AMD SEV-SNP attestation from a **live Azure Confidential VM** — the second
-cloud proven after GCP.
+This kit takes the AMD SEV-SNP report of an Azure Confidential VM and verifies it
+twice: to AMD's root, and through Microsoft's attestation service. It binds a
+manifest of what was sealed to that report, then seals, restores and compares a
+language model on the VM. Claim [C7](../../../VERIFIABLE-CLAIMS.md#c7) stands on a
+run of [`returnpath-e2e`](returnpath-e2e/README.md), in this folder, which runs the
+daemons on the same machine.
 
-## Provenance
+## What it needs
 
-- **VM:** `Standard_DC4as_v5` (AMD SEV-SNP), image
-  `Canonical:0001-com-ubuntu-confidential-vm-jammy:22_04-lts-cvm:latest`,
-  `--security-type ConfidentialVM`, vTPM + secure boot, East US. Created and
-  destroyed for this capture (2026-09-14).
-- **How the report was obtained:** Azure mediates SEV-SNP through the paravisor
-  and the **vTPM**, so there is no `/dev/sev-guest` and the direct configfs-tsm
-  provider is not wired. The AMD-signed report is embedded in the **HCL report**
-  stored in vTPM NV index `0x1400001` (2900 bytes, owner-hierarchy read). Layout,
-  as `scripts/02-capture-attestation.sh` parses it (read on a `Standard_DC4as_v5`
-  on 2026-10-14, HCL header version 2): a 32-byte `HCLA` header (signature,
-  version, report size, request type, status); the 1184-byte SNP report; a
-  20-byte runtime-data section header (section size, version, report type, hash
-  type, data size); the runtime data, a JSON document with the vTPM's AK and EK
-  public keys and the VM configuration (1233 bytes that day); zero padding to the
-  index size. `report.bin` is the extracted SNP report; `runtime-data.bin` the
-  bytes after the report; `hcl-report.b64` the full HCL blob.
-- **REPORT_DATA:** `SHA-256(runtime data) || 0^32` — Azure's binding of the
-  report to this vTPM. The capture step computes it from the runtime data and
-  refuses a report that does not carry it; `02b` has snpguest check the same
-  value against the signed report, and `02f` checks that the MAA token's
-  `x-ms-sevsnpvm-reportdata` and launch-measurement claims are the report's.
-- **Workload manifest:** `02b` runs after Demo 1 and writes the manifest with
-  the digest acpctl measured over what it sealed (`demo1-inspect.json`), not a
-  constant. On Azure the report cannot bind it (REPORT_DATA is Azure's, above),
-  so it is recorded next to the report, not bound by it.
-- **Certificates:** `02` records the VCEK and chain that Azure's THIM endpoint
-  (`169.254.169.254/metadata/THIM/amd/certification`) serves for this chip and
-  TCB; `02b` fetches the same from AMD KDS and requires the two VCEKs to match.
-- **Report properties:** version 3 on 2026-09-14 (East US, Milan), version 5 on
-  2026-10-14 (West Europe, `Standard_DC4as_v5` on an EPYC 9V74 — Genoa, CPUID
-  family 0x19 model 0x11; the chain is SEV-Genoa / ARK-Genoa). The product
-  line is read from the report by `02b`, not assumed; `SNP_CHIP` overrides it.
-  `signing_key = VCEK`, `mask_chip_key = 0` (real chip id), `vmpl = 0`.
-  REPORT_DATA binds the Azure **runtime data** (the vTPM AK material), not our
-  own key — binding our X25519 key would go through the vTPM AK, a follow-up.
+- `az`, signed in to a subscription with quota for one `Standard_DC4as_v5` (4
+  vCPUs of the DCasv5 family)
+- `terraform` 1.6 or later, `ssh`, `scp`, `curl`, and Go to build `acpctl`
+- an ssh key pair, `~/.ssh/id_ed25519` unless `SSH_KEY` names another
+- about 25 minutes, and about $0.07
 
-## The run of 2026-10-14
+## Run it
 
-[`runs/azure-sev-snp/20261014T232742Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-sev-snp/20261014T232742Z) holds one end-to-end run of this kit on a fresh
-`Standard_DC4as_v5` (Genoa) in West Europe: the HCL report from the vTPM with
-the REPORT_DATA check, the AMD chain (AMD CHAIN VALIDATION PASSED, THIM's VCEK
-the same key as KDS's), the MAA token with its claims checked against the
-report (MAA CHAIN VALIDATION PASSED), Demo 1 with the tamper refusal, Demo 2,
-the byte-identical inference comparison and the runner's log. Its README
-reads the files and says where the runner stopped. [`runs/azure-sev-snp/20261015T010417Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-sev-snp/20261015T010417Z)
-is the same run a day later with the workload manifest naming what Demo 1
-sealed, as acpctl measured it, recorded next to the report (#83).
+From the root of the tree:
 
-[`runs/azure-sev-snp/20261015T042715Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-sev-snp/20261015T042715Z) is the run of 04:27Z with the workload manifest
-**bound through the vTPM**: the runtime data the chip's report commits to
-names the vTPM's attestation key, the kit finds that key among the vTPM's
-persistent handles by its modulus (`0x81000003`), asks it for a quote over
-PCRs 0–14 with SHA-256(manifest) as the qualifying data and verifies the
-quote with the key the report names — so the manifest is no longer only
-recorded next to the report. Its README says what each `14-*` file is, and
-why the 03:58Z attempt stopped at that step.
+```bash
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o bin/acpctl ./cmd/acpctl
+export TF_VAR_location=westeurope
+scripts/hardware-test/azure-sev-snp/examples/full-test-run.sh
+```
 
-## Verification
+`ACPCTL` names another binary; it runs on the VM, so it must be one for Linux.
+Without `TF_VAR_location` the VM is in `eastus2`. Its port 22 is open to your
+computer's address alone, as `api.ipify.org` sees it; `SSH_FROM=<address>/32`
+names another.
 
-`internal/shared/tee/azure_sev_snp_verify_test.go` proves, with the SAME real
-verify path used for GCP:
+## Where Azure keeps the report
 
-1. parse at fixed offsets (measurement 48B SHA-384, chip_id non-zero);
-2. VCEK fetched from AMD KDS by chip_id + reported TCB (`vcek.bin`, cached);
-3. ECDSA-P384 report signature verifies under the VCEK;
-4. VCEK → ASK → ARK chain verifies (`cert_chain.pem`, cached; ARK-Milan for the
-   2026-09-14 capture).
+The guest has no `/dev/sev-guest`. Azure's paravisor stands between the guest and
+the chip, and leaves the report AMD's chip signed in the vTPM, at NV index
+`0x1400001`. These 2900 bytes are the HCL report:
 
-The cached `vcek.bin` / `cert_chain.pem` make the test offline after the first
-run. This is real Azure hardware attestation chained to AMD's root of trust.
+| Offset | Size | What it is |
+| --- | --- | --- |
+| 0 | 32 | the header: `HCLA`, version, report size, request type, status |
+| 32 | 1184 | the SEV-SNP report |
+| 1216 | 20 | the header of the runtime data, with its size |
+| 1236 | as stated there | the runtime data: a JSON document with the vTPM's AK and EK public keys and the VM's configuration |
+
+The report's REPORT_DATA is the SHA-256 of the runtime data, followed by 32 zero
+bytes. It binds the report to this vTPM, and a caller cannot put a value of its own
+there. What the caller wants bound goes through the vTPM: its attestation key is named
+in the runtime data, and that key signs a quote over the caller's hash.
+
+## What it does
+
+1. Terraform creates the VM. Go is installed on it, pinned by hash, VirTEE's
+   `snpguest`, pinned by commit, and Ollama 0.40.4, whose installer is pinned by
+   hash.
+2. `02-capture-attestation.sh` reads the HCL report and refuses one whose
+   REPORT_DATA is not the hash of its runtime data.
+3. `03-demo1-single-bundle.sh` seals Llama 3.2 3B, restores and verifies it. A
+   copy with one byte changed does not open.
+4. `02b-cryptographic-attestation.sh` writes a manifest of what was sealed, as
+   `acpctl` measured it, and has the vTPM's attestation key sign a quote over its
+   hash. It then verifies ARK, ASK, VCEK and the report with `snpguest`. The chip's
+   certificate comes from AMD's key service and from Azure's own endpoint, and the
+   two must carry the same key. The product line, Milan or Genoa, is read from the
+   report; `SNP_CHIP` overrides it when you run the script yourself on the VM.
+5. `02f-capture-maa-jwt.sh` sends the report to Microsoft Azure Attestation and
+   verifies the token that comes back. The token's REPORT_DATA and launch
+   measurement must be the report's.
+6. `04-demo2-chain.sh` seals six generations, walks their lineage and rewinds to
+   one in the middle. `05-inference-test.sh` compares the answers of the original
+   and the restored model, which must be the same bytes.
+7. The results are packed and downloaded, and the VM is destroyed.
+
+If a step fails, what the VM holds by then is downloaded, and the VM is destroyed.
+With `VG_KEEP_ON_FAILURE=1` the VM of a failed run stays, and the run prints the
+command that destroys it.
+
+## Evidence files
+
+The runner prints `evidence:` and the path of the archive it downloaded, in
+`terraform/`. The run has passed when two files in its `attestation-validation/`
+say so:
+
+| File | Its result |
+| --- | --- |
+| `11-policy-validation-summary.txt` | `AMD CHAIN VALIDATION PASSED` |
+| `20-maa-validation-summary.txt` | `MAA CHAIN VALIDATION PASSED` |
+
+The runs on record are in
+[`runs/azure-sev-snp`](https://github.com/vault-genome/evidence/tree/main/runs/azure-sev-snp).
+A report from such a VM is also in the tree, in `test/captures/azure-sev-snp/live`,
+and `internal/shared/tee/azure_sev_snp_verify_test.go` verifies it offline with
+the product's own verifier.

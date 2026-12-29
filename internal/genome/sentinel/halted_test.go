@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -182,5 +184,74 @@ func TestHeartbeat_NamesAListTheOutboxHolds(t *testing.T) {
 	<-ticked
 	if h := g.heartbeat(); h.Seq != last+1 || h.StopSerial != 2 || h.Status != StatusStopped {
 		t.Fatalf("once it is written: heartbeat %d says %q, under %d", h.Seq, h.Status, h.StopSerial)
+	}
+}
+
+// readWhile is a state something happens to the sentinel during the reading
+// of, once.
+type readWhile struct {
+	dirSource
+	happens func()
+}
+
+func (s *readWhile) Fingerprint() (string, error) {
+	if once := s.happens; once != nil {
+		s.happens = nil
+		once()
+	}
+	return s.dirSource.Fingerprint()
+}
+
+// A heartbeat stopped by the operator names the list it is stopped by. A lift
+// that comes in the middle of a tick, while the state of the halt is read, is
+// the next tick's to act on: a heartbeat that named the lift, and said it is
+// stopped, would say that the lift stops the server, as a list does that
+// revokes the server's measurement. Under a later stop it names that one; and
+// where no list stops it, the one it holds. Its log names the same, once for
+// each halt.
+func TestHeartbeat_NamesTheListItIsStoppedBy(t *testing.T) {
+	g := newRingRig(t)
+	state := &readWhile{dirSource: dirSource{g.state}}
+	var said bytes.Buffer
+	g.cfg.Source, g.cfg.Log = state, slog.New(slog.NewTextHandler(&said, nil))
+	var err error
+	g.s, err = g.again()
+	must(t, err)
+	g.ticks(2)
+	g.answer(nil, nil, 1, 2, 3)
+	g.ticks(1)
+	g.answer(g.list(2, true), nil, 1)
+	state.happens = func() { g.answer(g.list(3, false), nil, 2) }
+	g.ticks(1)
+	h := g.heartbeat()
+	if state.happens != nil || g.s.StopSerial() != 3 {
+		t.Fatalf("the lift did not come in the middle of the tick: the sentinel holds serial %d", g.s.StopSerial())
+	}
+	if h.Status != StatusStopped || h.Halt == nil || h.Halt.Reason != HaltOperator || h.StopSerial != 2 {
+		t.Fatalf("the heartbeat of the tick the lift came in: %q, halt %+v, under serial %d, want 2", h.Status, h.Halt, h.StopSerial)
+	}
+	g.ticks(1)
+	if h := g.heartbeat(); h.Status != StatusWatching || h.Halt != nil || h.StopSerial != 3 {
+		t.Fatalf("the next: %q, halt %+v, under serial %d, want 3", h.Status, h.Halt, h.StopSerial)
+	}
+	for _, serial := range []uint64{4, 5} {
+		g.answer(g.list(serial, true), nil, 1, 2, 3)
+		g.ticks(1)
+		if h := g.heartbeat(); h.Halt == nil || h.Halt.Reason != HaltOperator || h.StopSerial != serial {
+			t.Fatalf("stopped by the list of serial %d: halt %+v, under serial %d", serial, h.Halt, h.StopSerial)
+		}
+	}
+	g.answer(g.list(6, false), nil, 1, 2, 3)
+	g.ticks(int(ringLease/time.Second) + 2)
+	if h := g.heartbeat(); h.Halt == nil || h.Halt.Reason != HaltNotHeard || h.StopSerial != 6 {
+		t.Fatalf("not heard, under a list that stops nothing: halt %+v, under serial %d, want 6", h.Halt, h.StopSerial)
+	}
+	halts := regexp.MustCompile(`the sentinel halts: .* reason=(\w+) stop_serial=(\d+)`).FindAllStringSubmatch(said.String(), -1)
+	var named []string
+	for _, h := range halts {
+		named = append(named, h[1]+" "+h[2])
+	}
+	if want := []string{"operator 2", "operator 4", "not_heard 6"}; !slices.Equal(named, want) {
+		t.Fatalf("the log says it halted for %q, want %q", named, want)
 	}
 }

@@ -1,81 +1,80 @@
-# aws-deploy — the one-button deployment on AWS, on the record
+# aws-deploy: the one-button deployment on AWS, and its move to another host
 
-[`deploy/aws`](../../../deploy/aws) is the button: `deploy.sh` verifies
-the signed release, creates a CloudFormation stack from `template.json` —
-one EC2 instance with AMD SEV-SNP enabled (shared tenancy; Canonical's
-current Ubuntu 24.04 AMI) whose user-data script `guest.sh` verifies the
-release again on the guest, reads the chip's first report (a VLEK's
-signature, no CHIP_ID), stands the deployment up with `acpctl provision`
-under the family `aws-sev-snp`, starts both daemons as systemd services,
-gates a first genome and verifies the audit log — fetches the record over
-ssh and leaves the instance running. This kit runs it as a newcomer
-would, into a stack of its own, and then does what tells a deployment
-from a demo, and what is EC2's own:
+[`deploy/aws`](../../../deploy/aws/README.md) sets up a deployment on an EC2
+instance with AMD SEV-SNP from the signed release and leaves it running. This
+kit runs that button as a newcomer would, in a stack of its own. Then it stops
+and starts the instance, which on shared tenancy moves it to another host, and
+shows that the deployment goes on there by itself.
 
-1. **a stop and a start** — on shared tenancy a move to another host:
-   both services come back on their own, the key files sealed with the
-   firmware's derived key open again (on EC2 the fleet's, KNOWN_ISSUES
-   19), the worker's session opens again on the new boot — a new
-   REPORT_ID, the same VLEK, the same launch measurement;
-2. **a second gate job** over ssh with `vg submit`, EXACT; `vg verify`
-   replays the audit chain, which has grown across the move — one chain,
-   every decision in order;
-3. **the provider pinned**: each side's recorded configuration names, in
-   `tee.peer.csp_ids`, the provider whose key signs the other side's reports
-   (ADR 0038). `acpctl provision` writes it from 0.16.0 on; a deployment of
-   0.14.0 or 0.15.0 stops the run here, and the records below of those two
-   were made before the run asked for it;
-4. **the launch measurement computed, not trusted**: AWS's published EC2
-   UEFI (github.com/aws/uefi, the release and its SHA-256 pinned in
-   `run.sh`) measured here with sev-snp-measure for the instance's vCPU
-   count, equal to what the chip reported and both daemons pinned;
-5. the stack is deleted, always, also on failure; the record is checked
-   for anything that names the account — an ARN, an IAM unique id, the
-   twelve digits — before it is kept.
+## What it needs
+
+- `aws`, signed in as an identity that has the actions of
+  [`deploy/aws/deployer-policy.json`](../../../deploy/aws/deployer-policy.json)
+- `cosign`, `slsa-verifier`, `curl`, `git`, `ssh`, `scp`, and `python3` with `pip`
+- GNU gzip first on the PATH: on a Mac, `brew install gzip`
+- one `m6a.xlarge` for about 8 minutes, in US East (Ohio) or Europe (Ireland)
+
+## Run it
 
 ```bash
-scripts/hardware-test/aws-deploy/run.sh [tag] [region] [instance-type] [--published BUCKET]   # ~8 min, one m6a.xlarge in us-east-2 by default
+scripts/hardware-test/aws-deploy/run.sh [tag] [region] [instance-type] [--published BUCKET]
 ```
 
-It stops before spending anything when the committed `template.json` is
-not what `guest.sh` makes (`make-template.sh --check`); with
-`--published BUCKET` it also checks that the template the button's link
-serves is the committed one, byte for byte.
+The defaults are the release this checkout is tagged as, or else the latest,
+`us-east-2` and `m6a.xlarge`. The kit takes releases from 0.16.0 on. With
+`--published BUCKET` it also checks that the template behind the Launch Stack
+button is the committed one, byte for byte. A run stops before it spends
+anything if `template.json` is not what `guest.sh` makes
+(`make-template.sh --check`).
 
-What comes back (`evidence/<stamp>/`): `deploy/` — the record `deploy.sh`
-keeps for a person (`deployment.txt`, `deployment-outputs.json`; `verify/`
-with `cosign.txt`, `checksums.txt`, `slsa.txt`, `tag.txt`, `assets.sha256`,
-`tools.txt`; `serial-console.txt`, scrubbed of the account; `guest/` with
-the guest's own record under its `sha256sums.txt`: `guest-cosign.txt` and
-the checksums list as the guest verified it, `tsm.txt`, `dmi.txt`, the
-probe — `probe-report.bin`, `probe-certs.bin` with the VLEK,
-`probe-nonce.bin` — `provision.json` with both measurements and both
-CSP_IDs, the VLEK chain, the identities, the configurations,
-`sealed-files.txt`, `chip.txt`, `job.json`, `audit-verify.json`,
-`audit-events.jsonl`, `audit-public-key.pem`, the units, the daemons' logs
-and metrics, `steps.txt`, `timeline.txt`, the pip logs); `deploy.out`
-(what the person saw, the `PROVEN` summary among it, less this machine's
-path to the tree); `after-move/` —
-`addresses.txt`, `identity.txt` (REPORT_ID, the VLEK and the measurement
-before and after), `health.txt`, `journal-this-boot.txt`, `boots.txt`,
-`host.txt`, `submit.txt`, `status-live.txt`, `audit-verify.json`,
-`status.txt`, `audit-events.jsonl`, `chip.txt`, `pause.txt`;
-`measurement.txt`; `summary.txt`; `stack-deleted.txt`; `runner.log`;
-`sha256sums.txt`. Keys, seeds and the API token stay on the instance and
-die with it.
+## What it does
 
-`sha256sums.txt` is the last thing the runner writes and names every other
-file of the record. In the two records below it was written before
-`stack-deleted.txt`, which it does not name.
+1. `deploy.sh` verifies the release and creates the stack. The stack's security
+   group opens ssh to this computer's address alone; `deploy.sh` asks
+   `checkip.amazonaws.com` for that address. If none comes back, it stops before
+   anything is made. The guest verifies the release again, provisions the
+   deployment, starts both daemons as services, has a first job come back EXACT and
+   verifies the audit log.
+2. Each side's configuration must name in `tee.peer.csp_ids` the provider whose
+   key signs the other side's reports, as `acpctl provision` writes it.
+3. The instance is stopped and started. Both services come back on their own, the
+   key files sealed with the firmware's derived key open again, and the worker's
+   session opens. The report has a new REPORT_ID, the same VLEK and the same
+   launch measurement.
+4. `vg submit` sends a second job over ssh, which must come back EXACT. `vg
+   verify` replays the audit log: one chain, longer than before the move.
+5. AWS's published UEFI is measured here with `sev-snp-measure` for the
+   instance's vCPUs. The result must be what the chip reported and both daemons
+   pinned. `UEFI_RELEASE` and `UEFI_SHA256` in `run.sh` name the release.
+6. The stack is deleted, after a failure too. The record is kept only if it names
+   the account nowhere: no ARN, no IAM id, not the twelve digits.
 
-## Runs
+A good run prints `RESULT: PASS` after its checks. A run that fails keeps its files
+outside the tree, in `$HOME/.cache/vaultgenome/aws-deploy` unless
+`VG_E2E_RAW_DIR` names another folder.
 
-| Release | Record | What it shows |
-| - | - | - |
-| `v0.14.0-rc1` (the rehearsal of 0.14.0; the first release that carries the `aws-sev-snp` family) | [`runs/aws-deploy/20261029T201000Z`](https://github.com/vault-genome/evidence/tree/main/runs/aws-deploy/20261029T201000Z) | PASS: the release verified here (5 of 5 files on the signed list, 5 of 5 provenances, the tag) and on the guest (`Verified OK`, the same list); `PROVEN` 290 s after the command — on the guest 160.1 s from its first command to the verified audit log: the chip's first report signed by a VLEK with no CHIP_ID, `provision` 0.38 s with both sides `auto` → `aws-sev-snp`, both `vlek_csp_id` `CN=cc-us-east-2.amazonaws.com`, eight key files sealed with `sev-snp-derived-key`, the session opened 3.0 s after the services started on the family's envelope, the gate job EXACT 6/6 in 8.6 s, sixteen audit events verified; the record: Milan, `signing_key vlek`, REPORT_ID `621962de…`, TCB 0x1f/0xe1, firmware 1.58.3, the VLEK `65d5b55b…` valid to 2027-10-01. The stop and start: stopped in 32 s, running again on a new address 18 s later, both services back with the sealed key files opened and the session on the new boot 87 s after the stop; a second job EXACT 6/6; one chain of 32 events (was 16); a new REPORT_ID `83403848…`, the same VLEK, the same measurement `1d8ee9ba…`, which is sev-snp-measure 0.0.13 over AWS's UEFI 20260814 for 4 vCPUs. Two runs before it the same evening, with every line of the hardware green, are not on the record: the first because the kit's own check refused a record that named the account (the image's SSM agent prints its refusal with an ARN on the serial console; `deploy.sh` scrubs the console copy since), the second because the kit read the measurement after the move under the wrong key and did not compare it (it does now). |
-| `v0.14.0` | [`runs/aws-deploy/20261029T211714Z`](https://github.com/vault-genome/evidence/tree/main/runs/aws-deploy/20261029T211714Z) | **Claim C59.** Nine minutes after the release was published: the published template equal to the committed one; the release verified here (5 of 5 files, 5 of 5 provenances, the tag) and on the guest (`Verified OK`, the same list, 5 of 5 files); `PROVEN` 328 s after the command, 184.2 s on the guest — the first report under a VLEK with no CHIP_ID, `provision` 0.51 s with both sides `auto` → `aws-sev-snp` and both CSP_IDs `CN=cc-us-east-2.amazonaws.com`, eight key files sealed with the derived key, the session 3.3 s after the services started, the gate EXACT 6/6 in 8.7 s, sixteen events verified; Milan 0x1f/0xe1, firmware 1.58.3, REPORT_ID `ff13b2ee…`, the VLEK `65d5b55b…` valid to 2027-10-01. Stopped in 33 s, on a new address 18 s later, both services back with the sealed key files opened and the session on the new boot 82 s after the stop; a second job EXACT 6/6; one chain of 32 events; a new REPORT_ID `cec18f74…`, the same VLEK, the same measurement `1d8ee9ba…` = sev-snp-measure 0.0.13 over AWS's UEFI 20260814 for 4 vCPUs; nothing on the record names the account; the stack deleted. |
-| `v0.15.0` | [`runs/aws-deploy/20261129T212531Z`](https://github.com/vault-genome/evidence/tree/main/runs/aws-deploy/20261129T212531Z) | Ten minutes after the release was published: the published template equal to the committed one (published for the release before its tag, §5.9 of the procedure); the release verified here (5 of 5 files, 5 of 5 provenances, the tag) and on the guest (`Verified OK`, the same list, 5 of 5 files); `PROVEN` 289 s after the command, 153.7 s on the guest — a report under the VLEK with no CHIP_ID, eight key files sealed with the derived key, the gate EXACT 6/6 in 7.5 s, sixteen events verified; Milan 0x1f/0xe1, firmware 1.58.3, REPORT_ID `f300b2bb…`, the VLEK `65d5b55b…` valid to 2027-10-01. Stopped and started onto another host, both services back with the sealed key files opened and the session on the new boot 93 s after; a second job EXACT 6/6; one chain of 32 events; a new REPORT_ID `38ceef93…`; nothing on the record names the account; the stack deleted. |
+## Evidence files
 
-The family's first capture and the kit that proves it from the tree's
-binaries: [`../aws-sev-snp`](../aws-sev-snp) (C58). The runbook:
-[`docs/operator/runbooks/real-tee-aws-sev-snp.md`](../../../docs/operator/runbooks/real-tee-aws-sev-snp.md).
+`evidence/<UTC time>/` holds:
+
+- `deploy.out`: what the person saw, with the summary that begins with `PROVEN`
+- `deploy/`: the record `deploy.sh` keeps, with the release's verification
+  (`verify/`), the serial console, and the guest's own record (`guest/`)
+- `after-move/`: the addresses, the identity before and after (`identity.txt`),
+  the services, this boot's journal, the second job, and the audit log with what
+  verified it
+- `measurement.txt`, `summary.txt`, `stack-deleted.txt`, `runner.log`, and
+  `sha256sums.txt`, which is written last and names every other file
+
+Keys, seeds and the API token stay on the instance and end with it.
+
+The runs on record are in
+[`runs/aws-deploy`](https://github.com/vault-genome/evidence/tree/main/runs/aws-deploy),
+and claim [C59](../../../VERIFIABLE-CLAIMS.md#c59) stands on them.
+
+The key files open on the other host because the derived key is the same for
+every EC2 guest of one measurement and guest policy
+([Known limits](../../../KNOWN_ISSUES.md#chips-and-clouds)). The same family with
+programs built from the tree is the kit [`aws-sev-snp`](../aws-sev-snp/README.md).
+The operator's page is the
+[runbook](../../../docs/operator/runbooks/real-tee-aws-sev-snp.md).

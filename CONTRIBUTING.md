@@ -1,8 +1,8 @@
-# Contributing to the AI Continuity Platform Core
+# Contributing to Vault Genome
 
 Thank you for considering a contribution. This project is defensive
-infrastructure; the quality bar for changes is correspondingly high. The
-guidance below is mandatory, not optional — CI enforces most of it.
+infrastructure, and the bar for a change is high. What follows is required;
+CI enforces most of it.
 
 ## Before You Open a Pull Request
 
@@ -71,8 +71,8 @@ red one will block merge unconditionally.
 - [ ] Tests added for new behavior (doctrine tests for new invariants,
       integration tests for new end-to-end behavior, unit tests for new
       logic).
-- [ ] Documentation updated: `doc.go` on affected packages, `CHANGELOG.md` if
-      user-visible.
+- [ ] Documentation updated: `doc.go` on affected packages, the page under `docs/`,
+      `CHANGELOG.md` if user-visible.
 - [ ] No new dependencies, OR a new dependency has a justification file at
       `docs/dependencies/<name>.md` AND appears on the allowlist,
       `scripts/dep_allowlist.txt` (`docs/doctrine/ci-security-policy.md` §3.1).
@@ -122,9 +122,19 @@ never to the public pull request.
 If your PR alters the shape of a canonical contract, changes the
 orchestration state model, weakens an operational validation sub-check,
 introduces a new authority decision, or adds an export path for genome
-material — **do not open the PR first**. Open a design document in
-`docs/designs/<topic>.md` and get at least one founder's approval before
-coding.
+material — **do not open the PR first**. Open an
+[issue](https://github.com/vault-genome/vaultgenome-core/issues/new/choose)
+that says what you propose and why, and get at least one founder's approval
+before coding. The decision is recorded under `docs/adr/` with the change.
+
+## Documentation
+
+A page says what the product is and does now. What a run measured is in
+[`vault-genome/evidence`](https://github.com/vault-genome/evidence), what was
+changed is in [`CHANGELOG.md`](CHANGELOG.md) and in git, and what the product
+does not do yet is in [`KNOWN_ISSUES.md`](KNOWN_ISSUES.md) alone. A page gives
+the stamp of a run only as the way to its record, and links no pull request and
+no commit; every link leads somewhere (`test/doctrine/pages_test.go`).
 
 ## Code of Conduct
 
@@ -136,12 +146,11 @@ welcome and expected; personal attacks are not.
 By contributing, you agree your contribution is licensed under AGPL-3.0-or-later
 with the same terms as the rest of the repository — and under Apache-2.0 for a
 contribution to `pkg/teeconformance`, `tools/corpus-harness` or
-`test/corpus/sev-snp`, which carry that licence (ADR 0003, amendment of
-2026-10-23).
+`test/corpus/sev-snp`, which carry that licence (ADR 0003).
 
 ## Developer Certificate of Origin
 
-Since 2026-10-14 every commit certifies the
+Every commit certifies the
 [Developer Certificate of Origin 1.1](https://developercertificate.org): that
 you wrote the change or have the right to submit it under the project's
 license, and that you understand the contribution is public and kept with
@@ -158,7 +167,7 @@ request with an unsigned-off commit (`scripts/dco_check.sh`); merge commits
 are exempt, and so, on main, is the commit GitHub writes when it
 squash-merges a pull request — its author is the account's noreply address
 and it carries the squashed commits' sign-offs, each checked on the pull
-request. `main` takes only signed commits; a pull request that carries an
-older unsigned one is merged by squash, which GitHub signs. Commits before 2026-10-14 are covered by the founders'
-copyright and assignment agreements (`NOTICE`, `MAINTAINERS.md`). No CLA:
-the sign-off is the whole of it.
+request. `main` takes only signed commits. Commits before 2026-10-14 carry no
+sign-off and are covered by the founders' copyright and assignment agreements
+(`NOTICE`, `MAINTAINERS.md`). There is no contributor licence agreement beside
+the sign-off.

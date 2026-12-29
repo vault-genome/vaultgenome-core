@@ -1,7 +1,7 @@
 # Governance
 
 How this project decides, who holds which role, and how it continues when
-one person cannot. Short on purpose: the record of decisions is in
+one person cannot. The record of decisions is in
 [`docs/adr/`](docs/adr/), the people in [`MAINTAINERS.md`](MAINTAINERS.md),
 the rules a change must pass in [`CONTRIBUTING.md`](CONTRIBUTING.md) and
 [`docs/doctrine/`](docs/doctrine/).
@@ -38,7 +38,7 @@ the two maintainers.
   approval before code (`CONTRIBUTING.md`, "Design Changes").
 - **Disagreement** between the two maintainers is resolved in the ADR's
   text: the alternative that loses is recorded with its reasons, so the
-  decision can be reopened with new evidence rather than relitigated.
+  decision can be reopened with new evidence.
 - **What is claimed** publicly is governed by
   [`VERIFIABLE-CLAIMS.md`](VERIFIABLE-CLAIMS.md): a claim exists only with
   the record that proves it, and the limits are listed beside the claims.
@@ -73,13 +73,4 @@ not depend on either of them.
 
 ## Changing this document
 
-By pull request, reviewed by the other maintainer, like everything else.
-
-## State on 2026-10-14
-
-| Arrangement | State |
-| - | - |
-| Serhii Nikolaichuk: organisation owner, signing keys pinned | in place |
-| Rodion Sorokin: organisation owner and repository admin | in place since 2026-10-14 |
-| Rodion Sorokin: signing key pinned in `allowed_signers` | in place since 2026-10-14 (ED25519, SHA256:Nlz+b7GRcQQLI+3BpUazq0WQmPtPPFuobFb9U0Pq5EA, also registered on his GitHub account) |
-| Both maintainers required reviewers on governed paths (CODEOWNERS) | in place |
+By pull request, reviewed by the other maintainer.

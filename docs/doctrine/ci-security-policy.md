@@ -1,218 +1,194 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
 
-# CI & supply-chain security policy
+# CI and supply-chain security policy
 
-This document is the canonical description of what the `vault-gate` workflow
-enforces and why. Section numbers are stable: other files cite them by number
-(`scripts/dep_allowlist.txt` and `scripts/check_dep_allowlist.sh` → §3.1/§3.3,
-`scripts/check_dep_depth.sh` → §3.2, `test/doctrine/` → §6,
-`scripts/license_header_check.sh` → §7, `scripts/coverage_check.sh` → §8), so
-renumber with care.
+What a change has to pass before it is merged, what a dependency has to pass
+before it is taken, and what a release carries. Scripts, workflows and tests
+cite the sections by number.
 
 ## 1. The gate
 
-Every push and pull request to `main` runs `.github/workflows/vault-gate.yml`,
-a gate of 22 checks — the 19 numbered sub-checks its header lists and three
-lettered ones, 05b, 14a and 14b; a merge is allowed only when all of it is
-green: format, vet, build (every binary, the FIPS build, and the tools the
-release ships for every platform it ships them on: `make build-cross`), unit
-tests, race detector, the FIPS 140-3 assessment under `fips140=only` (05b,
-ADR 0030), integration tests, coverage (§8), lint (golangci-lint),
-terminology (§4), govulncheck (§5), osv-scanner (§5), gitleaks (§10), SBOM
-(§6), license headers (§7), the Developer Certificate of Origin sign-off on
-every commit under review (14a; `scripts/dco_check.sh`, CONTRIBUTING.md), the
-deploy buttons' templates held to the guests they embed (14b;
-`make deploy-templates`), doctrine tests, dependency allowlist (§3.1),
-dependency depth (§3.2), reproducible build (§9), and the console's
-applications (ADR 0046, decision 7). `make vault-gate` runs 17 of them
-locally; integration tests, the SBOM and the reproducible build have their
-own targets (`make test-integration`, `make sbom`, `make verify-reproducible`),
-osv-scanner runs only in CI, and an application is made and tried on a
-machine of its system (`deploy/console`).
+`.github/workflows/vault-gate.yml` runs on every pull request to `main` and every
+push to it. It has 22 checks: 19 with a number and three with a letter (05b, 14a,
+14b). A change is merged only when all are green.
 
-The steps run in parallel jobs: one for everything that reads the tree and
-builds it, one for each way the tests run — unit, the race detector,
-`fips140=only`, integration, coverage —, since each of those runs the whole
-suite, and one for the application of each system
-(`.github/workflows/apps.yml`, which a release runs too): it makes the
-package, installs it as a person does, opens the application, watches it
-from outside, and takes it off. The window, which is C on Linux and C++ on
-Windows, is made and tried there once more with the compiler's checkers of
-memory in it. The job named `vault-gate`, the status check main requires,
-joins them: it runs whatever the others came to, and is green only when every
-one of them is, so a job that fails, or never runs, is no green gate.
+| Check | What it holds | `make` target |
+|---|---|---|
+| 01 fmt | the code is formatted | `fmt-check` |
+| 02 vet | Go's vet finds nothing | `vet` |
+| 03 build | every program builds, also on the certified cryptographic module, and the tools a release ships build for each platform they are shipped for | `build`, `build-fips`, `build-cross` |
+| 04 unit | the unit tests | `test` |
+| 05 race | the same under the race detector | `test-race` |
+| 05b fips140 | the same under `fips140=only`: an algorithm that is not approved fails instead of running ([ADR 0030](../adr/0030-the-fips-140-3-build.md)) | `test-fips140-only` |
+| 06 integration | the built programs, run as processes that speak to each other | `test-integration` |
+| 07 coverage | §8 | `coverage-thresholds` |
+| 08 lint | golangci-lint, with `.golangci.yml` | `lint` |
+| 09 terminology | §4 | `terminology` |
+| 10 govulncheck | §5 | `vuln` |
+| 11 osv-scanner | §5 | in CI only |
+| 12 gitleaks | §10 | `secrets` |
+| 13 sbom | an SBOM of the tree is made | `sbom` |
+| 14 license-headers | §7 | `license-headers` |
+| 14a dco | every commit under review has the sign-off of its author ([CONTRIBUTING.md](../../CONTRIBUTING.md)) | `dco` |
+| 14b deploy-templates | the templates of the deploy buttons hold the guest script that stands beside them | `deploy-templates` |
+| 15 doctrine-tests | the invariants ([ADR 0004](../adr/0004-doctrine-invariants-as-tests.md)) | `test-doctrine` |
+| 16 dep-allowlist | §3.1 | `dep-allowlist` |
+| 17 dep-depth | §3.2 | `dep-depth` |
+| 18 verify-reproducible | §9 | `verify-reproducible` |
+| 19 applications | the console's application for each system is made, installed as a person installs it, opened, watched from outside and taken off (ADR 0046, decision 7). The window for Ubuntu and for Windows, which is C and C++, is made and tried once more with the compiler's checkers of memory in it | on a machine of its system (`deploy/console`) |
+
+`make vault-gate` runs 17 of them on your machine: all but 06, 11, 13, 18 and 19.
+
+The checks run in parallel jobs: one for what reads the tree and builds it, one for
+each way the tests run (04 to 07), and one for the application of each system
+(`.github/workflows/apps.yml`, which a release runs too). The job named
+`vault-gate`, the status check `main` requires, joins them. It runs whatever the
+others came to and is green only when each of them is, so a job that fails or
+never runs is no green gate.
 
 ## 2. Toolchain
 
-The Go toolchain is pinned to an exact patch version in every workflow
-(`go-version:` in the `actions/setup-go` step). It is bumped deliberately —
-never floating — and a bump is a reviewed change like any other. The trigger to
-bump is §5: when govulncheck reports a standard-library advisory, the pin moves
-to the first patch release that fixes it. `go.mod`'s `go` directive is the
-*minimum language version* the source needs; the workflow pin is the *exact
-build toolchain*, and the two are allowed to differ.
+Every workflow pins the Go toolchain to an exact patch version (`go-version:` in
+the `actions/setup-go` step, or `go-version-file: go.mod`, whose `go` directive names
+a patch version too). It never floats: a bump is a reviewed change. When
+govulncheck reports an advisory against the standard library (§5), the pin moves
+to the first patch release that fixes it. The `go` directive of `go.mod` is the
+least version the source needs, and the two may differ.
 
 ## 3. Dependencies
 
-The design keeps the dependency surface tiny and legible. Two machine checks
-enforce that.
+The product takes few dependencies, and two checks keep it so.
 
 ### 3.1 Direct-dependency allowlist
 
-Every **direct** module dependency must appear on `scripts/dep_allowlist.txt`,
-enforced by `scripts/check_dep_allowlist.sh`. "Direct" is read from
-`go mod edit -json` (`Indirect == false`) — the machine-readable form of the
-`// indirect` marker — so the check is exact under vendoring and module-graph
-pruning. Adding an entry requires §3.3.
-
-Indirect (transitive) dependencies are **not** listed here; they are governed
-by the depth cap in §3.2 instead. Listing them would be noise and would defeat
-the point of a *direct*-dependency allowlist.
+Every direct module dependency stands on `scripts/dep_allowlist.txt`
+(`scripts/check_dep_allowlist.sh`). The script reads which ones are direct from
+`go mod edit -json` (`Indirect == false`). A new entry needs §3.3. Indirect
+dependencies are not on the list; §3.2 governs them.
 
 ### 3.2 Transitive depth cap
 
-`scripts/check_dep_depth.sh` bounds the longest path in the module graph. The
-cap is **3**. A dependency that drags in a deep transitive chain fails the gate
-and must be replaced or justified with an explicit exception. This keeps the
-"what am I actually trusting" answer short.
+The longest path in the module graph has at most **3** edges
+(`scripts/check_dep_depth.sh`). A dependency that brings a deeper chain fails the
+gate. It is replaced, or excepted by name in `scripts/dep_depth_exceptions.txt`,
+which the script reads. There is no exception today.
 
 ### 3.3 Justification records
 
-Each allowlisted direct dependency carries a short justification at
-`docs/dependencies/<module>.md` — why it is needed, what it is trusted to do,
-and the sign-off of both founders on the pull request that introduced it.
+Each direct dependency has a page at `docs/dependencies/<module>.md`: why it is
+needed, what it is trusted to do, and what comes with it. The pull request that
+brings it in carries the approval of both founders.
 
 ### 3.4 Base images
 
 Every Dockerfile names each of its bases by tag and by digest, and the user its
-image runs as. A digest does not move by itself, so Dependabot looks at every
-base once a week and asks for what the tag names then, within the version it
-has: Go's moves with the toolchain (§2), and the worker's Python stays the one
-its measurements were made on. The `images` workflow builds all five images and
-uses them before such a change is merged. `test/doctrine/images_test.go` holds
-the Dockerfiles, the folders that Dependabot looks into and that workflow to
-this.
+image runs as. Once a week Dependabot asks for what the tag names then. Two
+versions are not the bot's to raise: Go's moves with the toolchain (§2), and the
+worker's Python stays the one its measurements were made on. The `images` workflow
+builds all five images and uses them before such a change is merged.
+`test/doctrine/images_test.go` holds the Dockerfiles, the folders Dependabot looks
+into and that workflow to this.
 
 ## 4. Terminology
 
-The terminology gate (`scripts/terminology_check.sh`) enforces the frozen
-project-name rename; see `docs/doctrine/terminology.md`. §4 there lists the
-enforced deprecated names; §5 there lists advisory vocabulary that is documented
-but deliberately not gated.
+`scripts/terminology_check.sh` fails where a name of
+[Terminology](terminology.md) §4 stands in the tree. §5 of that page is advice,
+and no check reads it.
 
 ## 5. Vulnerability scanning
 
-Two scanners run on every gate:
+Two scanners run on every change:
 
-- **govulncheck** — call-graph aware. It fails only on advisories the code can
-  actually reach, across both module dependencies and the standard library,
-  in the root module and in the two helper modules with a go.mod and go.sum of
-  their own (`tools/oracle` and the AWS Nitro kit's `vsock-attest`). A
-  reachable stdlib advisory is fixed by the toolchain bump of §2.
-- **osv-scanner** — presence-based over every list of packages in the tree,
-  each given to it by name: the three modules, the worker's Python runtime,
-  the tools the Python distribution is built with, and what the kits install
-  on their machines. A list that is not named fails
-  `test/doctrine/package_lists_test.go`. It fails on a known-vulnerable
-  version regardless of reachability, the stricter, defence-in-depth
-  complement to govulncheck. Two exceptions are allowed, and only in the open,
-  by id in the `osv-scanner.toml` beside the list, with the reason and a last
-  day, which re-asks the question: an advisory that no release of the
-  dependency fixes, for a package the module does not import (`go mod why`;
-  govulncheck: required, not called); and one of a part of a package that
-  nothing here starts, in a version that recorded measurements stand on, until
-  they are made anew on the raised one.
+- **govulncheck** follows the calls. It fails on an advisory the code can reach,
+  in a dependency or in the standard library. It reads the root module and the two
+  helper modules (`tools/oracle` and the AWS Nitro kit's `vsock-attest`). An
+  advisory against the standard library is met by the bump of §2.
+- **osv-scanner** goes by presence. It fails on a version with a known advisory,
+  reached or not. It is given every list of packages in the tree by name: the
+  three modules, the worker's Python runtime, the tools the Python distribution is
+  built with, and what the kits install on their machines. A list it is not given
+  fails `test/doctrine/package_lists_test.go`.
 
-A repository that ships defensive infrastructure does not ship a dependency or
-a toolchain with a known, fixed advisory it could have taken.
+An advisory may be ignored in the open only: by its id, in the `osv-scanner.toml`
+beside the list, with the reason and a last day, after which the gate asks again.
+Two kinds qualify:
+
+- one that no release of the dependency fixes, for a package the module does not
+  import;
+- one of a part of a package that nothing here starts, in a version that recorded
+  measurements stand on, until they are made on a newer one.
 
 ## 6. Supply-chain attestation
 
-Releases are built by `.github/workflows/release.yml`, triggered by a
-`v*.*.*` tag. Before anything is built the tag's signature is verified against
-the maintainer keys pinned on the default branch (`.github/allowed_signers`,
-`.github/release-signing-keys.asc`) — never against keys in the tagged tree —
-and a tag that does not verify produces no release. Every released binary
-(`sagvd`, `acp-compute`, `acpctl`, `acp-bootstrap`, `acp-keygen`, their `-fips`
-variants and the tools built for other platforms, `make cross-binaries`)
-carries three attestations:
+`.github/workflows/release.yml` builds a release from a `v*.*.*` tag. First it
+verifies the tag's signature against the maintainers' keys pinned on the default
+branch (`.github/allowed_signers`, `.github/release-signing-keys.asc`), never
+against keys in the tagged tree. A tag that does not verify makes no release.
+Every artifact of a release, from the programs and their `-fips` variants to the
+console's applications, carries three attestations:
 
-- an **SBOM** in SPDX-JSON, produced per artifact by **syft**;
-- a **cosign** keyless signature (`sign-blob`) with a transparency-log entry;
-- **SLSA** provenance from the `slsa-framework` generic generator.
+- an **SBOM** in SPDX-JSON, made by **syft**;
+- a **cosign** keyless signature (`sign-blob`) with an entry in the transparency
+  log;
+- **SLSA** provenance from the generator of `slsa-framework`.
 
-`test/doctrine/` asserts, offline, that the release workflow still names all
-three pillars, so dropping one trips CI.
+`test/doctrine/` holds the workflow to all three. What a release carries and how to
+check it is in [Supply chain](../security/supply_chain.md).
 
 ## 7. License headers
 
-Every source file (Go, Python, shell) carries, within its first ten lines,
-the copyright statement of `NOTICE` (`Copyright (C) 2026 Serhii Nikolaichuk,
-Rodion Sorokin`) and the `SPDX-License-Identifier: AGPL-3.0-or-later`
-header, enforced by `scripts/license_header_check.sh`. A file without either
-fails the gate. This keeps the holder and the licence unambiguous at the
-granularity of a single file, however the code is later copied or vendored.
-Three directories carry `SPDX-License-Identifier: Apache-2.0` instead, and
-the check requires it there: `pkg/teeconformance`, `tools/corpus-harness`
-and `test/corpus/sev-snp` — the published conformance corpus, its harness
-and the public conformance package (ADR 0003, amendment of 2026-10-23).
+Every Go, Python and shell file has, within its first ten lines, the copyright
+statement of `NOTICE` (`Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin`)
+and `SPDX-License-Identifier: AGPL-3.0-or-later`
+(`scripts/license_header_check.sh`). In three directories the check requires
+`SPDX-License-Identifier: Apache-2.0` instead: `pkg/teeconformance` (the public
+conformance package), `tools/corpus-harness` and `test/corpus/sev-snp` (the
+conformance corpus and its harness)
+([ADR 0003](../adr/0003-agpl-commercial-dual-licensing.md)).
 
 ## 8. Coverage thresholds
 
-`scripts/coverage_check.sh` enforces a minimum test-coverage floor on every
-product package (`internal/`, `cmd/`, `pkg/`). Coverage is a floor, not a
-target: it guards against a change that silently drops code out of the tested
-set, and it is read alongside the doctrine tests (which assert behaviour, not
-lines).
+`scripts/coverage_check.sh` holds every product package (`internal/`, `cmd/`,
+`pkg/`) to a share of statements that the tests run:
 
-How it is measured. `make coverage` runs the whole suite with
-`-coverpkg=./...`, so a statement counts as covered when *any* test in the
-module executes it — a package exercised through another package's tests gets
-credit for that. Each statement is counted once however many test binaries
-report it, and packages are weighted by statements, not by function (averaging
-per-function percentages would let a dozen one-line helpers hide one untested
-thousand-line file).
-
-What is required. Each package reaches its class target:
-
-| Class | Target |
+| Class | At least |
 |---|---|
 | `internal/contracts/...` (wire contracts) | 90% |
 | `internal/validation/operational/...` | 90% |
 | `internal/vault/orchestration/...` | 90% |
 | every other product package | 80% |
+| all of them together | 90% |
 
-The targets were 80 / 90 / 85 / 70 until 2026-10-14, when the refusal tables
-written that day took the product from 83% to 95.5% and every package above
-the new values; the product total's floor rose from 83% to 90% the same day.
+A threshold is a floor and not a target: it stops a change that silently takes
+code out of what is tested. The doctrine tests beside it hold behavior.
 
-Packages still below target are listed in `scripts/coverage_floors.txt` with the
-floor they may not drop below. The file is a ratchet: floors are only ever
-raised, a package leaves it once it meets its target, and a new package cannot
-enter below target without a reviewed entry. The same file holds the floor for
-the product total. The gate prints the full table on every run, so progress on
-the listed packages is visible in each CI log.
+`make coverage` runs the whole suite with `-coverpkg=./...`. A statement counts as
+covered when any test of the module runs it, and is counted once however many test
+binaries report it. Packages are weighted by statements.
 
-Branch coverage is measured as well, for the wire contracts
-(`internal/contracts/...`), by gobco in `.github/workflows/branch-coverage.yml`
-(`make branch-coverage`, `scripts/branch_coverage.sh`): every condition is
-instrumented and counted on both sides, and the report — branches covered
-over branches instrumented per package and in total, with the conditions
-never seen on one side — goes to the job summary and to an artifact. It is a
-reading, not a gate: no threshold is enforced yet, so that the number is
-visible first and can be ratcheted later the way the statement floors were.
-gobco is installed at a commit (v1.3.4), not a floating version.
+A package below its share needs a line in `scripts/coverage_floors.txt` with the
+floor it may not drop below. A floor is only ever raised, and the line goes when
+the package meets its share. Every package meets it today: the file holds the floor
+of the total alone. The gate prints the full table on every run.
+
+Branch coverage of the wire contracts (`internal/contracts/...`) is measured by
+gobco (v1.3.4, installed at a commit) in `.github/workflows/branch-coverage.yml`
+(`make branch-coverage`, `scripts/branch_coverage.sh`): each condition is counted
+on both sides. The report goes to the job's summary and to an artifact. It is a
+reading, and no threshold is enforced.
 
 ## 9. Reproducible builds
 
-`make verify-reproducible` builds every binary twice, from a clean tree, with
-identical flags (`-trimpath`, empty `-buildid`, pinned `-ldflags`), and fails if
-the two outputs are not byte-identical. This catches embedded timestamps,
-build-path leakage, and other non-determinism before a release is signed.
+`make verify-reproducible` builds every program twice from a clean `bin/` with
+the same flags (`-trimpath`, an empty `-buildid`, pinned `-ldflags`) and fails
+where two outputs differ in one byte. A time stamp, a path of the build machine or
+a random build ID does not reach a release.
 
 ## 10. Secret scanning
 
-`gitleaks` scans the tree and history for credentials on every gate. The only
-secret-shaped material committed on purpose is public AMD KDS certificate chains
-(X.509 certificates, not keys) used as offline attestation-verification
-fixtures; everything else that looks like a secret is treated as an incident.
+In the gate `gitleaks` reads the whole history; `make secrets` reads the files as they
+are. What only has the shape of a
+secret stands in `.gitleaks.toml`, by its path or its text, with the reason:
+attestation evidence with its public certificate chains, test vectors of others, and
+keys made for a test and used for nothing else. Anything else that looks like a
+secret is treated as an incident.

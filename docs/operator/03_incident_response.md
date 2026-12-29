@@ -1,277 +1,136 @@
-# Incident Response
+# Incident response
 
-**Audience:** Vault operator, in real time.
-**Prerequisite reading:** `00_overview.md`, `02_recovery_flow.md`.
-**Scope:** the incident scenarios the incident module
-(`/internal/vault/incident`) handles per resolution R-15, the two
-"always-escalate" scenarios it defers, and what an operator does.
+What the Vault operator does when a job is refused, when an audit log does not
+hold, and when somebody may have been at the machine. Find the line you see in
+the [triage table](triage_table.md) first; it leads here.
 
-**What runs where.** The incident module is a library that `sagvd` wires
-for gate jobs (ADR 0015): a validation that does not pass ends the job's
-flow through `HandleValidationHardFail` — `INCIDENT_DETECTED`, the session
-invalidated on the record (`SESSION_INVALIDATED`), `INCIDENT_TERMINATED` —
-and a flow that cannot reach its decision is aborted with an
-`INCIDENT_DETECTED` for an Integrity failure (a worker's output that is not
-an answer, a wire integrity failure) and its session invalidated. The
-attestation-failure and audit-append scenarios run in the module's own
-tests and in `internal/integration/phase1_demo_test.go`. On the shipped
-cross-cloud path, `sagvd crosscloud-restore` records its own refusals as
-`KEY_RELEASE_DENIED` ([06](06_cross_cloud_restore.md), "When a release is
-refused").
+## 0. Never do these
 
----
+1. Never restart the Vault to clear an error. A restart can pass over a sign of
+   tampering.
+2. Never sign a release decision by hand. No command does it.
+3. Never repair the audit log. A break in it is the signal, and a repair
+   destroys the signal. No command does it.
+4. Never take out a check to let a session through. The fault stays, and nobody
+   sees it.
 
-## 0. The "never do these" list
+## What the record shows
 
-Before the scenarios, four things an operator must never do during an
-incident:
+| What happened | On the audit log | What comes of it |
+| - | - | - |
+| An answer did not pass validation | `INCIDENT_DETECTED` (`validation_hard_fail`), `SESSION_INVALIDATED`, `INCIDENT_TERMINATED` | the job is `failed` and `incident_terminated`, with the finding and the signed refusal |
+| A worker's output is no answer, or the wire failed its integrity check | `INCIDENT_DETECTED` (`return_path_failure`, with the stage and the code), `SESSION_INVALIDATED` | the job is `failed` |
+| A job could not reach its decision for another reason | `SESSION_INVALIDATED`, with the stage and the code | the job is `failed` |
+| The operator's stop | `TRUST_EVALUATED` with `deny`, and `SESSION_INVALIDATED` where there was a session | the job is refused at trust; this is no incident |
+| A key release was refused | `KEY_RELEASE_DENIED` | no key leaves ([06](06_cross_cloud_restore.md), "When a release is refused") |
 
-1. **Never reboot the Vault to clear an error.** A reboot that bypasses a
-   tamper condition is itself a doctrine violation.
-2. **Never issue a ReleaseDecision by hand.** The CLI does not expose that
-   surface by design. If you find yourself reaching for it, you are in an
-   incident.
-3. **Never rewrite the audit chain.** A discontinuous chain is a signal;
-   "fixing" it destroys the signal. No repair command exists, by design.
-4. **Never disable a validation sub-check to "unblock" a session.** A
-   disabled check does not make the underlying problem go away, it makes
-   it invisible.
+`INCIDENT_DETECTED` has the scenario, the severity (`error`), the session, the
+manifest, the code and its cause. `INCIDENT_TERMINATED` names it and says
+whether the session was invalidated. Where a failed validation left the first
+and not the second, the log stopped taking records: go to §3.
 
----
+## 1. Attestation failure
 
-## How the incident module handles a scenario
+The evidence of a chip does not verify, or it is too old. With real hardware
+this can be a compromise or a wrong setting. With the simulated TEE it is almost
+always a bug, a wrong pin or a clock.
 
-Each MVP-covered handler — `HandleAttestationFailure`,
-`HandleValidationHardFail`, `HandleAuditAppendFailure` — runs the same
-sequence on the release-side audit chain it was given:
+| Where | What you see |
+| - | - |
+| Between `sagvd` and a worker | `sagvd return-path handshake failed`, `sagvd_handshake_failures_total{phase="handshake"}`. No session opens, and no job is given out |
+| A destination of a key release | the refusal `integrity`, and `KEY_RELEASE_DENIED` ([06](06_cross_cloud_restore.md)) |
+| Failover | the word of a sentinel, a custodian or a fleet's server is not taken ([07](07_failover.md)) |
+| A gate job | the finding `op.attestation_valid` or `op.attestation_ttl` (§2) |
 
-1. Append `INCIDENT_DETECTED` (payload: `scenario`, `severity`, `session_id`,
-   `manifest_id`, `code`, `detail`, and the cause's category and code).
-2. Invalidate the session through its SessionInvalidator seam. A failure is
-   recorded, not fatal.
-3. Zeroize key material through its Zeroizer seam — only at severity
-   `critical`.
-4. Append `INCIDENT_TERMINATED`, citing the DETECTED event and recording
-   `session_invalidated` and `zeroized`.
+1. Compare the pins: `sagvd identity` with the `tee.peer` files of the workers,
+   `acp-bootstrap identity` with the verifier registry and the allow-list of
+   `sagvd`.
+2. Go through [01](01_preflight.md), §4, before you try again.
+3. If the second try fails as well, call the administrator. Make no third on
+   that host without a review from outside.
 
-| Scenario | Severity | Session invalidated | Keys zeroized |
-| - | - | - | - |
-| `attestation_failure` | `critical` | yes | yes |
-| `validation_hard_fail` | `error` | yes | no |
-| `audit_append_failure` | `error` | yes | no |
-| `physical_tamper_signal` | — | — | — |
-| `side_channel_anomaly` | — | — | — |
+## 2. Validation failure
 
-The last two are V2+: `HandlePhysicalTamperSignal` and
-`HandleSideChannelAnomaly` return the classified error `incident.v2_deferred`
-and append nothing.
+The answer is not released. `GET /v1/jobs/{id}` shows the findings, and
+`INCIDENT_DETECTED` in the audit log names the first. The operational checks (`op.`)
+come first; where one fails, the semantic and the behavioral check are skipped.
 
-If the chain refuses the DETECTED append, nothing else happens. If it refuses
-the TERMINATED append, DETECTED stands without a TERMINATED — itself an
-operator signal.
+| Finding | What it means | What to do |
+| - | - | - |
+| `op.session_valid` | the session is not active, has expired, is not the manifest's, or its signature fails | submit the job again; do not use the old session |
+| `op.manifest_integrity` | the manifest changed after it was signed, or names the wrong key | do not issue it again: something altered it, so open an incident |
+| `op.policy_alignment` | the policy version changed during the session | if you changed it, submit the job again; if nobody did, this is an incident |
+| `op.tamper_absent` | tampering was reported for the session | critical: go to §4 |
+| `op.attestation_valid`, `op.attestation_ttl` | the trust decision does not stand | go to §1 |
+| `sem.top1_disagreement` | on a test question the restored model's first choice is not the sealed one | the model that came back is not the one that was sealed: the row `gate_failed` of the [triage table](triage_table.md) says where to look |
+| `reconstruction_door_failed`, `reconstruction_no_door_opened` | its answers pass no door of the genome's gate; there is a finding for each door that was tried | the same |
 
----
+## 3. The audit log cannot be written
 
-## 1. Attestation failure (MVP-covered)
+Every decision is on the record before it takes effect, so without a log nothing
+is decided:
 
-**Symptom (library):** `op.attestation_valid` or `op.attestation_ttl` fails
-during Stage 7 validation.
+| What you see | What has stopped |
+| - | - |
+| 503 `audit_unavailable` | the submission is not admitted; a job under way is ended |
+| `sagvd audit segment rotation failed` | every append, until the daemon is started again |
+| `crosscloud-restore` stops | no key leaves |
+| `the stored audit log does not verify; refusing to extend it` | every key release, and the start of the daemon. A daemon that already runs does not verify its log again |
 
-**What it means:** the TEE Evidence behind the trust decision does not verify
-or has expired. With the simulated TEE this almost always indicates a bug, a
-wrong pin or a clock issue; with real hardware it can indicate compromise or
-misconfiguration.
+1. Check the disk and the files: `audit.log_path` and `audit.archive_dir` of the
+   daemon, `crosscloud.audit_log_path` of the key releases.
+2. Verify the log, and compare its tip with the last one that you kept
+   ([04](04_observability.md), §2.1 and §2.2).
+3. Release nothing until it verifies and matches. If it does not verify, follow
+   scenario 6 of [disaster recovery](runbooks/disaster_recovery.md) and call the
+   administrator.
 
-**What the code does:** an operational failure fails validation, so the
-release decision cannot release (invariant #6). A caller that detects the
-failure invokes `HandleAttestationFailure`, which runs the sequence above at
-severity `critical`.
+## 4. Signs of tampering
 
-**In the shipped binaries**, Evidence is checked wherever a key or an answer
-would pass:
-
-- The Return Path handshake between sagvd and acp-compute: each side holds the
-  other's report to its `tee.peer`. A failure is logged as `sagvd return-path
-  handshake failed` and counted in
-  `sagvd_handshake_failures_total{phase="handshake"}`; no session opens and no
-  job is dispatched.
-- Cross-cloud release. A destination's report is held to the verifier registry
-  and the allow-list; Evidence that does not verify for the presented key is
-  refused with `integrity` and recorded as `KEY_RELEASE_DENIED` (06).
-- Failover. The words of the sentinel, of the custodians and of a fleet's
-  servers carry their chips' reports; one that does not verify is not taken
-  (07).
-
-**Correct response:**
-
-1. Nothing to append — the code records what it saw.
-2. Do not retry blindly. Compare the pinned identities: `sagvd identity` against
-   the workers' `tee.peer.*` files, `acp-bootstrap identity` against sagvd's
-   verifier registry and allow-list.
-3. Run preflight (`01_preflight.md` §4) before trying again.
-4. If a second attempt in the same preflight cycle also fails on
-   attestation, escalate to the administrator. Do not attempt a third on the
-   same host without an external review.
-
-**Doctrine reference:** this is R-15 MVP scenario 1. The module covers three
-scenarios (`attestation_failure`, `validation_hard_fail`,
-`audit_append_failure`) and returns `incident.v2_deferred` for the other two.
-
----
-
-## 2. Validation hard-fail (MVP-covered)
-
-**Symptom (library):** any sub-check in `/internal/validation/operational`
-fails. The aggregated ValidationResult verdict is fail.
-
-**What it means:** something in the operational envelope — session,
-manifest integrity, policy alignment, tamper signal, attestation — is
-off. The specific failing sub-check identifies the axis.
-
-**What the code does:** the validation service skips the semantic and
-behavioral dimensions once operational validation fails and returns a fail
-verdict. A caller invokes `HandleValidationHardFail`, which runs the sequence
-above at severity `error`: the session is invalidated, keys are not zeroized.
-
-`sagvd` validates every candidate through the validation service (ADR
-0015): the six sub-checks over the job's own attestation, session and
-manifest, and the gate's two dimensions over the worker's answer. A failing
-sub-check refuses release — `GET /v1/jobs/{id}` shows the finding in the
-flow's validation result and the signed refusal — and the worker's output is
-not surfaced.
-
-**What each sub-check means:**
-
-- `op.session_valid` — the session is not active, has expired, is not the
-  manifest's session, or its signature fails. Issue a new session through the
-  normal flow; do not reuse the old one.
-- `op.manifest_integrity` — the ReconstructionJobManifest signature no longer
-  verifies: it changed after issue, or names the wrong key. Do NOT reissue;
-  open an incident review — something altered the manifest between issue and
-  validation.
-- `op.policy_alignment` — the session's PolicyVersion differs from the active
-  policy version. Expected if the policy was rotated during the session
-  (`session.Issuer.RotatePolicy`); restart from stage 1 against the new
-  policy. If no rotation occurred, this is an incident.
-- `op.tamper_absent` — a tamper signal was raised for this session. Treat as
-  a critical incident; proceed to §4 below.
-- `op.attestation_valid`, `op.attestation_ttl` — see §1.
-
----
-
-## 3. Audit-append failure (MVP-covered as terminal)
-
-**Symptom (library):** the Stage 4 StagedSequencer could not append a
-`DISCLOSURE_AUTHORIZED` event. It finalizes the StagedIssuer
-(`StagedIssuer.Finalize`) and returns the append error instead of the
-message.
-
-**What it means:** the audit subsystem is not healthy. Per invariant #8
-"audit is first-class", the correct treatment is to refuse to continue the
-session rather than produce a disclosure without an audit counterpart.
-The StagedSequencer enforces this automatically.
-
-**What the code does:** a caller invokes `HandleAuditAppendFailure`, which
-appends `INCIDENT_DETECTED` and `INCIDENT_TERMINATED` (scenario
-`audit_append_failure`, severity `error`) through the same chain. If that
-chain is broken at the byte level, those appends fail too and the handler
-returns the error.
-
-**In the shipped binaries:** the `sagvd` daemon writes every decision about a
-job to `audit.log_path` before it takes effect, and `sagvd crosscloud-restore`
-every step of a release to `crosscloud.audit_log_path`. If that fails, the
-step is not taken: a submission is answered 503 `audit_unavailable`, a job
-under way is ended, no key leaves. A segment whose closing could not be
-recorded (`sagvd audit segment rotation failed`) stops every append until the
-daemon is started again. A log that does not verify when it is opened stops
-every key release, and the daemon does not start on it; a daemon that runs
-already does not verify its log again.
-
-**Correct response:**
-
-1. Check the disk and the file: `audit.log_path` and `audit.archive_dir` for
-   the daemon, `crosscloud.audit_log_path` for the key releases.
-2. Verify the log and compare its tip with the last report's `audit_tip`
-   (`04_observability.md` §2.1–§2.2).
-3. Run no releases until it verifies and matches. If it does not verify,
-   follow [runbooks/disaster_recovery.md](runbooks/disaster_recovery.md)
-   scenario 6 and escalate to the administrator.
-
----
-
-## 4. Physical tamper signal (V2+ — always escalate in MVP)
-
-**Symptom:** an external tamper sensor raises a signal, the audit log fails
-verification, or its tip no longer matches a tip you recorded.
-
-**What it means:** the integrity assumption under which the Vault
-operates may be violated. `HandlePhysicalTamperSignal` returns
-`incident.v2_deferred` and appends nothing (patent P3 §[0017] describes the
-automatic V2+ response); the response is manual escalation plus the
-procedure below.
-
-**Correct response:**
+A sensor outside reports it, an audit log fails its verification, or its tip is
+not the one you kept. The program does not act on this by itself.
 
 1. Do not restart the Vault.
-2. Capture the current state to an external medium: a copy of both audit logs,
-   the daemon's with its closed segments, and the output of `acpctl audit
-   verify … --json` on each (event count, tip), signed separately from the
-   Vault's keys.
-3. Stop key releases and gate jobs: sign a stop list with `acpctl stop issue …
-   -all -reason "…"` and install it at both paths that a server goes by. The key
-   releases go by `crosscloud.operator_stop.list_path`: every later
-   `crosscloud-restore` run refuses. The gate jobs go by `operator_stop.list_path`,
-   which the daemon reads again before it admits a job, discloses to a worker or
-   releases an answer. A daemon whose configuration has no `operator_stop`
-   (`acpctl provision` writes one only with `--console-listen`) goes by no list:
-   stop it, as in step 4. On a server with a console, whoever holds its emergency
-   stop presses it there in place of the second list ([10](10_console.md)): that
-   stops its gate jobs and a move of its model.
-4. Take the Vault offline. "Offline" in the full sense: stop the process
-   (SIGTERM shuts sagvd down gracefully and wipes its in-memory keys) and stop
-   accepting incoming connections, not merely mark it unhealthy.
-5. Escalate to the administrator and initiate an out-of-band review. The
-   Vault is designed so that its continuity object remains useless outside
-   the authorised secure path — this is where that property earns its keep.
+2. Copy to a medium outside: both audit logs, the daemon's with its closed
+   segments, and the output of `acpctl audit verify … --json` for each. Sign the
+   copy with a key that is not the Vault's.
+3. Stop the key releases and the gate jobs. Sign a list that stops everything:
 
----
+   ```bash
+   acpctl stop issue --key operator.seed --kid operator-1 --serial 12 --all \
+     --reason "suspected tampering" --out stop.json
+   ```
 
-## 5. Side-channel or pattern anomaly (V2+ — not recognised by MVP code)
+   Its serial is above every earlier one. Put it at both places:
 
-**Symptom:** external observability systems flag an anomalous pattern of
-access — unusual timing, unusual volume, access at an unusual hour.
+   | Setting | What it stops |
+   | - | - |
+   | `crosscloud.operator_stop.list_path` | every later `crosscloud-restore`, and every move of `sagvd failover` |
+   | `operator_stop.list_path` | the daemon's gate jobs. It is read again before a job is admitted, before a disclosure and before a release |
 
-**What it means:** something in the access pattern is off.
-`HandleSideChannelAnomaly` returns `incident.v2_deferred`; no code recognises
-this scenario yet.
+   A daemon without `operator_stop` in its configuration goes by no list, so
+   stop the daemon (`acpctl provision` writes the setting only with
+   `--console-listen`). On a server with a console, whoever holds its emergency
+   stop presses it there in place of the second list. That also stops a move of
+   its model ([10](10_console.md)).
+4. Take the Vault off the network and end the process. On SIGTERM `sagvd` ends
+   its work and wipes the keys in its memory.
+5. Call the administrator, and begin a review from outside.
 
-**Correct response:**
+## 5. An unusual pattern of access
 
-1. Treat as §4 above, conservatively. Better to escalate than to miss an
-   emerging incident. Manual escalation is cheaper than a compromised
-   recovery.
-2. Document the anomalous pattern — an external pattern-anomaly report
-   will later inform the V2+ rule set.
-
----
+A system outside reports odd times, volumes or hours. No program here recognizes
+this. Treat it as §4: a needless call costs less than a recovery that is
+compromised. Write down the pattern.
 
 ## 6. After any incident
 
-For every incident — MVP-covered or escalated:
-
-1. The record is the audit chain: where the incident module ran, its
-   `INCIDENT_DETECTED` / `INCIDENT_TERMINATED` pair; on the shipped
-   cross-cloud path, the audit log and the commands' JSON reports. No
-   informal notes.
-2. A post-incident review produces a written artifact. If the cause was
-   doctrinal (for example, an invariant was weakened by a recent
-   change), the review must name the invariant and either restore it or
-   amend it through an ADR (`docs/adr/`).
-3. The operator who handled the incident writes the preflight check that
-   would have caught it earlier, if any.
-4. No keys are released and no work is submitted until the preflight passes
-   green against the updated checklist.
-
----
-
-_Document history: 2026-09-14 — checked line by line against the code; commands and names the binaries do not have were removed._
+1. The audit logs and the JSON reports of the commands are the record. Keep
+   them, and no informal notes in their place.
+2. Write a review. Where a change had weakened one of the
+   [product's rules](../doctrine/README.md), the review names the rule, and
+   either restores it or changes it by a [decision record](../adr/README.md).
+3. Add the check that would have found the incident sooner to your preflight
+   list.
+4. Release no key and submit no work until [the preflight](01_preflight.md)
+   passes.

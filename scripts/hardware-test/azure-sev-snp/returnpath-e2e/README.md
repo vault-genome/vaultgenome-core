@@ -1,64 +1,89 @@
-# returnpath-e2e — the Return Path on an Azure SEV-SNP Confidential VM
+# azure-sev-snp/returnpath-e2e: the Return Path between two daemons on Azure
 
-The twin of `../../gcp-sev-snp/returnpath-e2e/` for the `azure-sev-snp`
-family (ADR 0025, plan item 4): one `Standard_DC4as_v5` Confidential VM
-(Ubuntu 24.04, secure boot and vTPM) in West Europe, created by `run.sh`
-with `az`, on which `cvm-returnpath-azure.sh` runs as root over ssh. Both
-daemons attest with the chip's SEV-SNP report from the vTPM's HCL report,
-bound to each handshake's challenge by a TPM quote under the vTPM's
-attestation key — the Azure guest has no `/dev/sev-guest` — and each pins
-the other's launch measurement and boot (the vTPM's PCR digest, which
-ADR 0037 requires); the chip's product (Milan or Genoa) is
-read from the report and the matching AMD chain fetched from KDS and
-verified against the pinned roots; each accepts the other's chip without the
-AMD bulletins whose fixes Azure's hosts do not show yet
-(`deploy/azure/accept-without.txt`, ADR 0033); every key file is sealed to the vTPM.
-Then as on GCP: the real `vg_genome` worker fine-tunes a genome on the
-guest, `acpctl` seals it, a rogue with the sealed key files off this vTPM
-cannot open them, a rogue with the plaintext copies and another
-attestation is refused at the handshake on the record, the real worker
-against a second authority whose policy names another boot is refused at
-the handshake, the gate job goes over the Return Path and comes back EXACT, and the audit log verifies
-under the published key.
+`sagvd` and `acp-compute` meet on one Azure Confidential VM and attest to each
+other as `azure-sev-snp`: with the chip's report, which Azure keeps in the vTPM,
+and a quote of the vTPM over the handshake's challenge. The worker restores a
+fine-tuned model, and the authority finds its answer EXACT. The kit has shown:
+
+- a thief's copy of the sealed key files that opens nothing for a process without
+  the chip, and a worker of another attestation refused
+  ([C36](../../../../VERIFIABLE-CLAIMS.md#c36));
+- a worker refused because the authority's policy names another boot
+  ([C54](../../../../VERIFIABLE-CLAIMS.md#c54)).
+
+The same on Google Cloud is
+[`gcp-sev-snp/returnpath-e2e`](../../gcp-sev-snp/returnpath-e2e/README.md).
+
+## What it needs
+
+- `az`, signed in to a subscription with quota for one `Standard_DC4as_v5` (DCasv5
+  family), for about 15 minutes
+- Go, `python3`, `curl`, `ssh` and `scp`
+- an ssh key pair, `~/.ssh/id_ed25519` unless `VG_SSH_PUB` names another public
+  key
+
+## Run it
 
 ```bash
-scripts/hardware-test/azure-sev-snp/returnpath-e2e/run.sh [resource-group] [location]   # ~15 min, one DC4as_v5
+scripts/hardware-test/azure-sev-snp/returnpath-e2e/run.sh [resource-group] [location]
 ```
 
-The results come back as `evidence/<stamp>/`: `steps.txt`, `vtpm.txt`,
-`product.txt`, the identities (with `vtpm.pcr_digest_hex`), the sealed
-files' shapes, `seal.json`, the two rogues' logs, the other-boot
-authority's and worker's logs, `job.json` and the gate
-verdict, the daemons' logs and metrics, `audit-verify.json`,
-`audit-events.jsonl`, `audit-public-key.pem`, `sha256sums.txt`; the
-runner adds `runner-guest.log`. The capture kit that preceded the provider
-is the parent directory (`../README.md`: the HCL report's layout and the
-REPORT_DATA binding).
+| Argument or variable | Default | What it sets |
+| --- | --- | --- |
+| `resource-group` | `vg-asnp-weu` | the resource group, created if it is missing |
+| `location` | `westeurope` | the region |
+| `VG_SIZE` | `Standard_DC4as_v5` | the VM's size |
+| `VG_SSH_FROM` | this computer, as `api.ipify.org` sees it | who may reach port 22 of the VM, as `<address>/32` |
+| `VG_KEEP_ON_FAILURE` | unset | set to anything, it leaves the VM of a failed run for a look, and prints the command that deletes it |
 
-Run on record: [`runs/azure-sev-snp/returnpath-e2e/20261016T215807Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-sev-snp/returnpath-e2e/20261016T215807Z) (claim C36) — a
-`Standard_DC4as_v5` in West Europe, Genoa by the report; the handshake
-104 ms with 4515 bytes of evidence, the gate job EXACT seven seconds after
-submission, every key file sealed to the vTPM, the rogue with the sealed
-files refused (*sealed to azure-sev-snp, this host is simulated*), the
-rogue with another attestation refused at the handshake by evidence type,
-seventeen audit events verified; the whole guest script in 137 s.
+## What it does
 
-Second run on record, with `tee.provider: "auto"` on both daemons:
-[`runs/azure-sev-snp/returnpath-e2e/20261017T114254Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-sev-snp/returnpath-e2e/20261017T114254Z) — the kernel has no configfs-tsm under the
-paravisor, so `auto` read the vTPM's HCL report and resolved
-`azure-sev-snp` (`sagvd.log`, `acp-compute.log`: `tee.provider auto …
-resolved_from=vtpm-hcl tee_provider=azure-sev-snp`; both identities
-`tee_provider: azure-sev-snp`, sealer `tpm2`); the same Genoa
-measurement, the handshake 109 ms with 4515 bytes of evidence, the gate job
-EXACT 6/6 in 6 s, both rogues refused, 17 audit events verified; the guest
-script in 136.6 s.
+1. The kit builds the binaries and creates the VM, with secure boot and a vTPM, and
+   ssh open to your address only.
+2. On the VM it reads the chip's product, Milan or Genoa, from the report, and
+   fetches that product's chain from AMD, which `acpctl` checks against the roots
+   built into it.
+3. Each daemon prints its identity: its launch measurement and its boot, the
+   vTPM's PCR digest. Each pins the other's. The boot is required, because the
+   launch measurement is Azure's firmware and does not see the operating system
+   ([ADR 0037](../../../../docs/adr/0037-the-boot-chain-on-sev-snp-without-a-paravisor.md)).
+4. Every key file is sealed to the vTPM.
+5. `vg_genome` fine-tunes a tiny model, and `acpctl` seals it as a genome.
+6. Three workers are refused:
 
-Third run on record, the boot required (claim C54):
-[`runs/azure-sev-snp/returnpath-e2e/20261024T174525Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-sev-snp/returnpath-e2e/20261024T174525Z) — the binaries of commit `e9a4d914`; each
-daemon pinned the other's launch measurement `6587d41e…7f48` and boot
-`e7eed387…ce21` from its identity; a second `sagvd` whose policy names
-another boot (`07eed387…`) refused the real worker at the handshake
-(*azure-sev-snp: PCR digest e7eed387… is not in the acceptable set*,
-`attestation_denied`, `sagvd-otherboot.log`); the `sagvd` pinned to the
-boot the worker runs admitted it, the gate job EXACT 6/6 in 6 s, both
-rogues refused, 17 audit events verified; the guest script in 137.2 s.
+   | Worker | Why |
+   | --- | --- |
+   | one with the sealed key files and no chip | the files do not open |
+   | one with the plain key files and a simulated attestation | its evidence is not of the pinned family |
+   | the real one, at a second authority whose policy names another boot | its PCR digest is not in the policy |
+
+7. The real worker opens its session. A gate job goes over the Return Path and must
+   come back EXACT, and `acpctl audit verify` must accept the audit log.
+8. The VM, its disk and its network are deleted. The resource group stays.
+
+Each daemon accepts the other's chip without the AMD bulletins whose fixes
+Azure's hosts do not show yet. `deploy/azure/accept-without.txt` names them, and
+the record of each attestation carries them
+([ADR 0033](../../../../docs/adr/0033-the-attack-record-in-the-policy.md)).
+
+## Evidence files
+
+`evidence/<UTC time>/` holds, among others:
+
+- `steps.txt`: every step with its result, the two measurements, the two boots and
+  the verdict
+- `sagvd-identity.json`, `acp-compute-identity.json` and `sealed-files.txt`
+- `rogue-sealed-worker.log`, `rogue-worker.log` and `sagvd-otherboot.log`: the
+  three refusals
+- `job.json`, `audit-verify.json`, `audit-events.jsonl` and
+  `audit-public-key.pem`
+
+A good run ends with `PASS:`, what it has shown and the folder of its record.
+`check.sh <record>` judges a record brought back earlier in the same way. It
+asks that both daemons proved this machine's chip and its boot, that the job was
+EXACT, that the three refusals are there, each for its own reason, and that the
+audit log verifies and has the refusal before the release. Keys, tokens and
+configurations stay on the VM and end with it.
+
+The runs on record are in
+[`runs/azure-sev-snp/returnpath-e2e`](https://github.com/vault-genome/evidence/tree/main/runs/azure-sev-snp/returnpath-e2e).

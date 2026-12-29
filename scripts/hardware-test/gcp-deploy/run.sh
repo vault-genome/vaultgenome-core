@@ -85,7 +85,11 @@ mkdir -p "$EVIDENCE/after-reboot"
 for i in 1 2 3 4; do
   T1=$(date +%s)
   gcloud compute instances reset "$NAME" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null
-  back after-reboot "reset $i" || exit 1
+  came=0; back after-reboot "reset $i" || came=$?
+  [ "$came" != 2 ] || exit 1
+  # What the vTPM counts, where it seals the keys.
+  if [ -f "$EVIDENCE/deploy/guest/pcrs-at-seal.txt" ]; then read_vm "$EVIDENCE/after-reboot/tpm-$i.txt" "sudo tpm2_getcap properties-variable" || true; fi
+  [ "$came" = 0 ] || exit 1
   log "back after reset $i in $(( $(date +%s) - T1 )) s: the session opened on this boot"
 done
 read_vm "$EVIDENCE/after-reboot/health.txt" "sudo vg health" || true

@@ -1,5 +1,25 @@
 # draft-vault-genome-tap-00 — TEE-Agnostic Attestation Protocol (TAP), Version 0.1
 
+The three roles a trusted execution environment takes in Vault Genome, written down
+for others who want to implement them. The text has the form of an Internet-Draft; its
+six months ended on November 6, 2026, and this repository has no later version.
+
+The text is that of May 6, 2026, but for the length of a measurement (§3.2), the bindings
+of Appendix A, the authors' company and addresses, the licence of the conformance suite and
+the references: these are what the implementation and its maintainers have today.
+
+What the reference implementation has of the draft, and where it differs:
+
+| In the draft | In Vault Genome |
+| - | - |
+| The three interfaces (§3 to §5) | `internal/shared/tee/tee.go`, frozen ([ADR 0001](../adr/0001-frozen-producer-verifier-sealer-interface.md)) |
+| Bindings A.1, A.3 and A.5 | AWS Nitro Enclaves; AMD SEV-SNP on Google Cloud, and also on AWS and Azure; the simulator, for tests |
+| Bindings A.2 and A.4, for Intel SGX | none |
+| No binding for Intel TDX | one, on Google Cloud ([ADR 0018](../adr/0018-intel-tdx-on-the-return-path.md)) |
+| A trust anchor is changed in the configuration, and the old one is taken for a while beside it (§8.1) | the roots of AMD, Intel and AWS are part of the binary, and another root takes a release ([ADR 0024](../adr/0024-vendor-trust-anchors-pinned-in-the-binary.md)) |
+| A sealed blob that was cut short is refused with a failure of the kind Integrity (§5.2) | the sealer of AWS Nitro Enclaves answers Structural where the blob is no whole envelope any more |
+| The conformance suite (§7) | run against the simulator and the suite's own reference backend. The adapters for hardware have tests of their own ([ADR 0005](../adr/0005-mock-based-integration-testing.md)) |
+
 ```
 Internet Engineering Task Force                              S. Nikolaichuk
 Internet-Draft                                            R. Sorokin
@@ -26,10 +46,10 @@ Abstract
    Concrete bindings to each underlying TEE are specified as
    normative appendices.
 
-   This protocol is implemented by the Vault Genome reference
-   implementation [VG-CORE] and is published as an open specification
-   to support multi-vendor interoperability and procurement-time
-   trust assessment.
+   The three roles are implemented by the Vault Genome reference
+   implementation [VG-CORE].  The protocol is published as an open
+   specification to support multi-vendor interoperability and
+   procurement-time trust assessment.
 
 Status of this Memo
 
@@ -42,7 +62,7 @@ Status of this Memo
    is inappropriate to use Internet-Drafts as reference material or to
    cite them other than as "work in progress".
 
-   This Internet-Draft will expire on November 6, 2026.
+   This Internet-Draft expired on November 6, 2026.
 
 Copyright Notice
 
@@ -191,7 +211,8 @@ the workload as the TEE measures it (e.g., MRENCLAVE for Intel SGX,
 PCR0 for AWS Nitro, launch MEASUREMENT for AMD SEV-SNP).
 
 ```
-   measurement = octet string of length 32 bytes (SHA-256 class)
+   measurement = octet string of 32, 48 or 64 bytes: the whole digest
+                 the TEE reports, never shortened
 ```
 
 **MUST**: Be stable for the lifetime of a single Producer instance.
@@ -290,9 +311,6 @@ TAP distinguishes two error categories:
    *  Integrity — cryptographic failure; the caller MUST treat as a
       potential attack and SHOULD escalate to incident response.
 
-The operational meaning of each category is specified in
-[INCIDENT-DOCTRINE].
-
 ## 7. Conformance
 
 An implementation conforms to TAP V0.1 if and only if it passes the
@@ -304,9 +322,7 @@ truncation rejection, and cross-instance-unseal preservation.
 
 A reference implementation passing the suite is available at
 [VG-CORE] under AGPL-3.0-or-later. The conformance suite itself is
-distributed at [VG-CONFORMANCE-PKG] under the same license; the
-patent license that accompanies the conformance suite is described
-in [VG-PATENT].
+distributed at [VG-CONFORMANCE-PKG] under Apache-2.0.
 
 ## 8. Security Considerations
 
@@ -387,15 +403,6 @@ This document has no actions for IANA.
               https://github.com/vault-genome/vaultgenome-core/
                 tree/main/pkg/teeconformance.
 
-   [VG-PATENT]
-              The Capital Index LLC, "Patent disclosure: TEE-agnostic
-              attestation abstraction", available under NDA from
-              info@thecapitalindex.com.
-
-   [INCIDENT-DOCTRINE]
-              The Capital Index LLC, "Bootstrap Contracts Doctrine §17:
-              Incident Detection", private repository.
-
    [AWS-NITRO]
               AWS, "AWS Nitro Enclaves Attestation Document Format",
               https://docs.aws.amazon.com/enclaves/latest/user/
@@ -420,11 +427,13 @@ intended TEE family.)
 
    *  Evidence: NSM_GET_ATTESTATION_DOC output, a CBOR-encoded
       COSE_Sign1 envelope per [AWS-NITRO].
-   *  Measurement: PCR0 (enclave image hash, 32 octets).
-   *  Sealing: AWS KMS Encrypt/Decrypt with EncryptionContext set
-      from `aad`; the KMS key policy MUST include
-      `kms:RecipientAttestation:ImageSha384` matching the expected
-      PCR0.
+   *  Measurement: PCR0 (enclave image hash, SHA-384, 48 octets).
+   *  Sealing: AES-256-GCM under a data key that AWS KMS makes
+      (GenerateDataKey) and gives back in the enclave only (Decrypt
+      with the enclave's attestation document as Recipient).  The
+      EncryptionContext names PCR0 and the SHA-256 of `aad`; the KMS
+      key policy MUST include `kms:RecipientAttestation:ImageSha384`
+      matching the expected PCR0.
 
 ### A.2. Azure Confidential Computing (SGX) Binding
 
@@ -438,9 +447,10 @@ intended TEE family.)
 
    *  Evidence: SEV-SNP attestation report (1184 octets) per
       [AMD-SEVSNP].
-   *  Measurement: launch MEASUREMENT field, truncated to 32 octets.
-   *  Sealing: SEV_SNP_GUEST_MSG_DERIVED_KEY result fed into
-      AES-256-GCM with `aad` as AEAD AAD.
+   *  Measurement: launch MEASUREMENT field, 48 octets.
+   *  Sealing: the key the firmware derives from the chip's root, the
+      launch measurement and the guest policy (MSG_KEY_REQ), expanded
+      with HKDF-SHA256, for AES-256-GCM with `aad` as AEAD AAD.
 
 ### A.4. Intel SGX Bare-Metal (DCAP) Binding
 
@@ -452,7 +462,7 @@ intended TEE family.)
 ### A.5. Software Simulator Binding (test only)
 
    *  Evidence: Ed25519-signed `(measurement || nonce)` envelope
-      with a 16-byte magic prefix, 4-byte BE nonce length, nonce,
+      with a 15-byte magic prefix, 4-byte BE nonce length, nonce,
       measurement, and signature.
    *  Measurement: SHA-256 of a workload descriptor string.
    *  Sealing: AES-256-GCM with key derived from measurement.

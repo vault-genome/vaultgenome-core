@@ -1,65 +1,83 @@
-# vg_genome — the model side of a genome
+# vg_genome, the model side of a genome
 
-`vg_genome` fine-tunes a model deterministically and writes what it takes to
-bring the fine-tune back, and to prove it came back right:
+`vg_genome` fine-tunes a model so that the same recipe gives the same weights, and
+writes the genome: what it takes to bring the fine-tune back, to prove that it came back
+right, and to train on. From a restored genome it answers the equivalence gate, and the
+people who use the model.
 
+| In the genome's directory | What it is |
+|---|---|
+| `genome.json` | the base model's manifest, the adapter, the recipe, the training, the fixtures, the runtime |
+| `adapter/` | the LoRA delta in the PEFT layout, on `q_proj,v_proj` by default. Secret |
+| `state/` | what training goes on from: the optimizer, the place in the data, the random generators. Secret |
+| `fixtures.json` | the reference outputs of the fine-tuned model |
+| `data/train.jsonl` | the training data, so that the recipe can be run again |
+
+- The base model is named by the SHA-256 of every file it loads from. Its weights are
+  public and can come from anywhere; a base whose files do not hash to the manifest is
+  refused.
+- The recipe holds the data's digest, the hyper-parameters, the seed, the thread count,
+  the device and the dtype the base computed in, and the loss of every step. `replay`
+  runs it again and compares the adapter.
+- A fixture is one prompt with the model's logits at its last position, for the `top-k`
+  tokens of the reference model, and its greedy continuation, recorded on the device
+  that trained.
+
+`acpctl genome seal` encrypts the whole directory. The base model does not travel.
+
+## Install
+
+The package on PyPI brings this runtime and the command `vg-genome`, which is
+`python -m vg_genome`. Its wheel is a file of the release too, signed like the programs.
+
+```bash
+pip install "vaultgenome[genome]"
 ```
-genome/
-  genome.json            base model manifest, adapter, recipe, training, fixtures, runtime
-  adapter/               the LoRA delta (PEFT layout) — secret
-  state/                 what training goes on from: the optimizer, the place in the data, the generators — secret
-  fixtures.json          reference outputs of the fine-tuned model
-  data/train.jsonl       the training data, so the recipe can be replayed
-```
 
-- **Base model by content.** `genome.json` names the base model by the SHA-256
-  of every file it loads from. The weights are public and pre-staged or fetched
-  anywhere; a destination refuses a base whose files do not hash to the manifest.
-- **Delta.** A LoRA adapter (`q_proj,v_proj` by default), saved in the PEFT
-  layout. It is what `acpctl genome seal` protects.
-- **Recipe.** Data digest, hyper-parameters, seed, thread count, the device
-  and the dtype the base computed in (`--device`, `--dtype`: float32 on the
-  CPU by default; a 7B base trains in bfloat16 on a GPU — the adapter is
-  float32 either way), the loss of every step, the runtime. On the same
-  pinned runtime `replay` reproduces the adapter byte for byte.
-- **Training state.** Where training stood when the genome was written:
-  AdamW's moments and step count for every adapter tensor, the step and the
-  example the next one takes, and the state of the generators the runtime
-  pins — each file named in `genome.json` by its SHA-256. Training goes on
-  from it and arrives where the uninterrupted recipe arrives
-  ([Going on from a genome](#going-on-from-a-genome), ADR 0040).
-- **Fixtures.** For each prompt: the float32 logits at the last position,
-  gathered at the reference model's top-k tokens, and the greedy
-  continuation — recorded on the device that trained, in the recipe's dtype.
-
-## Commands
-
-From PyPI, the same code as a package: `pip install "vaultgenome[genome]"`
-installs `vg_genome` with this runtime and the command `vg-genome`, which
-is `python -m vg_genome` below (`pyproject.toml` at the repository's root;
-the wheel is a release asset, signed like the binaries). From a checkout:
+From a checkout, in this folder:
 
 ```bash
 pip install --index-url https://download.pytorch.org/whl/cpu torch==2.14.1  # CPU; or the CUDA wheel
 pip install -r requirements.txt
 export PYTHONPATH=$PWD
-
-python -m vg_genome finetune --base BASE_DIR --base-name Qwen/Qwen2.5-0.5B-Instruct \
-    --data examples/drill-facts.jsonl --prompts examples/drill-prompts.json --out genome/
-python -m vg_genome finetune --base BASE_7B --base-name Qwen/Qwen2.5-7B-Instruct \
-    --data examples/drill-facts.jsonl --prompts examples/drill-prompts.json --out genome-7b/ \
-    --device cuda --dtype bfloat16                                      # a 7B base on a 24 GB GPU
-python -m vg_genome finetune --continue genome/ --base BASE_DIR --steps 120 --out genome-2/   # go on from genome/ until 120 steps in all are taken
-python -m vg_genome replay   --genome genome/ --base BASE_DIR           # recipe → same adapter?
-python -m vg_genome measure  --genome genome/ --base BASE_DIR --device cuda
-python -m vg_genome measure  --genome genome-7b/ --base BASE_7B --device cpu --dtype float32   # a measurement off the pinned runtime
-python -m vg_genome verify-base --genome genome/ --base BASE_DIR
-python -m vg_genome answer   --genome genome/ --base BASE_DIR --prompt "..."            # one answer, and the genome it came from
-python -m vg_genome answer   --genome genome/ --base BASE_DIR --listen 127.0.0.1:8090   # POST /v1/answer, GET /v1/answer/genome
 ```
 
-`door` answers the equivalence gate (`internal/validation/reconstruction`) from a
-restored genome; the gate runs it:
+## Commands
+
+```bash
+# train on the CPU in float32, the default
+python -m vg_genome finetune --base BASE_DIR --base-name Qwen/Qwen2.5-0.5B-Instruct \
+    --data examples/drill-facts.jsonl --prompts examples/drill-prompts.json --out genome/
+
+# a 7B base on a GPU with 24 GB; the adapter is float32 all the same
+python -m vg_genome finetune --base BASE_7B --base-name Qwen/Qwen2.5-7B-Instruct \
+    --data examples/drill-facts.jsonl --prompts examples/drill-prompts.json --out genome-7b/ \
+    --device cuda --dtype bfloat16
+
+# go on from genome/ until 120 steps in all are taken
+python -m vg_genome finetune --continue genome/ --base BASE_DIR --steps 120 --out genome-2/
+
+# run the recipe again: is it the same adapter?
+python -m vg_genome replay --genome genome/ --base BASE_DIR
+
+# does the restored model say the same, token for token, and how far are its logits?
+python -m vg_genome measure --genome genome/ --base BASE_DIR --device cuda
+
+# are these the base model's files?
+python -m vg_genome verify-base --genome genome/ --base BASE_DIR
+
+# one answer, or a listener
+python -m vg_genome answer --genome genome/ --base BASE_DIR --prompt "..."
+python -m vg_genome answer --genome genome/ --base BASE_DIR --listen 127.0.0.1:8090
+```
+
+`--help` after a command lists its flags with their defaults. `--dtype` on `replay`,
+`door` and `measure` overrides the recipe's: that is a measurement, not the pinned
+runtime.
+
+## The door and the gate
+
+`door` recomputes the fixtures of a restored genome, and the gate judges the answers:
 
 ```bash
 acpctl genome seal --content-dir genome/ --output gen-1.genome --key-out gen-1.key
@@ -67,43 +85,41 @@ acpctl genome open --bundle gen-1.genome --key-file gen-1.key --target restored/
 acpctl genome gate --genome restored/ -- python -m vg_genome door --genome restored/ --base BASE_DIR --device cuda
 ```
 
-The gate tries the byte-exact door first (`pinned-replay`), then the float
-door within tolerance (`native-float`, `--atol`/`--rtol`), then — for a
-genome that carries integer references — the **integer door**
-(`fixed-point`, ADR 0020), and fails closed (exit 5) if none opens.
-`measure` adds what a tensor comparison cannot: whether the restored model
-says the same thing, token for token.
+| Door | Opens when |
+|---|---|
+| `pinned-replay` | the outputs are the references, byte for byte: EXACT |
+| `native-float` | they are within the tolerance (`--atol`, `--rtol`): EQUIVALENT |
+| `fixed-point`, the integer door | the integer model's outputs are its own references, byte for byte: EXACT |
+
+The gate tries them in this order and stops at the first that opens. When none opens it
+fails, with exit code 5.
 
 ### The integer door
 
-Float kernels differ across devices in their last bits, so no float door is
-EXACT across hardware. `integer.py` is the model's forward pass in integer
-arithmetic — int8 weights with the LoRA delta merged, 14-bit activations,
-int8 GEMMs accumulated in int32, integer RMSNorm, RoPE tables computed
-without a float (`fixedmath.py`), an integer exponential for softmax and
-SiLU — so the same genome gives the same bytes on any CPU or GPU. `finetune`
-records that door's logits beside the float ones (`expected_integer` in
-`fixtures.json`, the scheme and its fidelity in `fixtures.integer`;
-`--no-integer-door` leaves them out), and the gate holds the door to *those*
-references at tolerance zero: EXACT on any device, or the door is broken.
-It is a different model from the float one — its fidelity to it (max abs
-error, top-1 agreement) is measured, not assumed.
+Float kernels differ from one device to another in their last bits, so no float door is
+EXACT across hardware. `integer.py` computes the model in integers instead, and gives
+the same bytes on any CPU or GPU
+([ADR 0020](../../docs/adr/0020-the-integer-door-for-the-lora-worker.md)). `finetune`
+records its logits beside the float ones (`expected_integer` in `fixtures.json`), and
+how close it is to the float model (`fixtures.integer` in `genome.json`);
+`--no-integer-door` leaves them out.
+
+The integer model is another model than the float one. How close they are is measured,
+and not assumed:
 
 ```bash
-python -m vg_genome measure --genome restored/ --base BASE_DIR --device cuda --door integer   # byte for byte against the references; fidelity to the float ones
+python -m vg_genome measure --genome restored/ --base BASE_DIR --device cuda --door integer
 echo '{"fixture_ids": ["fx-000"], "door": "integer"}' | python -m vg_genome door --genome restored/ --base BASE_DIR --device cuda
 ```
 
-The in-memory door answers with `integer_outputs` beside `outputs` when the
-prompts document says `"integer": true` — the authority asks for it when the
-genome carries the references, and judges them at rung 2 when the float
-doors do not open.
+The door reads the base of the rotary embedding from the model's configuration, with no
+default. It refuses a model whose own rotary tables, projections or layer types disagree
+with that configuration.
 
-The `acp-compute` worker runs the same door with the genome delivered on
-stdin, in memory (ADR 0013): the authority ships `genome.json`, the adapter
-and the fixtures' prompts — never the reference outputs — and the door
-answers without writing anything to disk. The base model stays on the
-worker's disk and must hash to the genome's manifest.
+### In memory, for acp-compute
+
+The worker of the Return Path runs the same door with the genome on standard input
+([ADR 0013](../../docs/adr/0013-worker-restores-the-genome.md)):
 
 ```bash
 python -m vg_genome door --stdin-genome --base BASE_DIR --device cuda   # acp-compute's genome.door.command
@@ -116,24 +132,29 @@ stdin : {"schema": "vault-genome/door-request/v1", "genome_id": "...",
 stdout: {"outputs": {"fx-000": {"dtype": "f32", "shape": [k], "raw_b64": "..."}, ...}}
 ```
 
+The authority sends the description, the adapter and the prompts, and never the
+reference outputs. The door writes nothing to the disk; only the public base model is
+there, and it has to match the manifest. Where `prompts.json` says `"integer": true`,
+`integer_outputs` stand beside `outputs`: the authority asks for them when the genome
+has integer references, and judges them when the float doors do not open.
+
 ## Going on from a genome
 
-`finetune --continue GENOME --steps N` takes the steps from where the genome
-stands to `N`, and writes the genome that results. Everything but `N` is the
-genome's own — its base (checked against the manifest), its data, its recipe's
-hyper-parameters, seed, thread count, device and dtype, its fixtures'
-prompts — so a flag that would set any of them is refused. Before a step is
-taken, the adapter, the data, the fixtures and the three state files are
-checked against the digests `genome.json` names, the cursor against the
-recipe, and the optimizer's state against the adapter, tensor by tensor.
+`finetune --continue GENOME --steps N` takes the steps from where the genome stands to
+`N`, and writes the genome that results
+([ADR 0040](../../docs/adr/0040-a-genome-carries-the-state-training-stood-in.md)).
+Everything but `N` is the genome's own: the base, the data, the hyper-parameters, the
+seed, the thread count, the device, the dtype and the fixtures' prompts. A flag that
+would set one of them is refused. Before a step is taken, the base, the adapter, the
+data, the fixtures and the three files of the state are checked against the digests in
+`genome.json`, the place in the data against the recipe, and the optimizer's state
+against the adapter, tensor by tensor.
 
-The genome written **is the recipe taken to `N`**: `recipe.steps` is `N`,
-`recipe.losses` holds all `N`, and on the same pinned runtime the adapter, the
-fixtures and the state are, byte for byte, what `finetune` writes for that
-recipe in one go. `replay` needs to know nothing of the stop: it runs the
-recipe from its first step and compares. `training.continued_from` lists the
-genomes this one was continued from, oldest first — the step each stood at,
-its adapter's SHA-256, when and on what runtime it was written.
+The genome written is the recipe taken to `N`: `recipe.steps` is `N`, and
+`recipe.losses` holds all of them. On the same pinned runtime its adapter, fixtures and
+state are, byte for byte, what `finetune` writes for that recipe in one go. `replay`
+runs the recipe from its first step, and needs to know nothing of the stop.
+`training.continued_from` lists the genomes it was continued from, oldest first:
 
 ```
 "training": {
@@ -143,126 +164,79 @@ its adapter's SHA-256, when and on what runtime it was written.
 }
 ```
 
-It is the same on another machine as far as that machine's arithmetic is the
-same, and `replay` there is what says so: it runs the whole recipe on that
-machine and compares. A gate that restores the genome EXACT is the condition
-to expect it (the model's outputs are the source's to the bit; training uses
-more kernels than a forward pass). Where the float kernels differ in their
-last bits (another CPU family, a GPU), training continued there is the recipe
-within that difference, which `replay` measures (`max_rel_l2`). The recipe's
-thread count goes with the genome: a machine with fewer cores runs that many
-threads all the same.
-
-A genome written before genomes carried their state has no `training`
-section: it restores and passes its gate as before, and is not continued.
-The state is twice the adapter's size and is sealed with it — the moments
-are made of the training data's gradients.
+- Another machine gives the same bytes as far as its arithmetic is the same. A gate that
+  opens EXACT there is the condition to expect it, and `replay` there is the proof.
+  Where the kernels differ, as on another family of CPU or on a GPU, the result is the
+  recipe within a difference that `replay` states (`max_rel_l2`).
+- The recipe's thread count goes with the genome. A machine with fewer cores runs that
+  many threads all the same.
+- A genome without a `training` section restores and passes its gate, and is not
+  continued.
+- The state is twice the size of the adapter. It is made of the gradients of the
+  training data, so it is sealed with the adapter.
 
 ## Answering
 
-`answer` is the model answering on the machine it lives on (ADR 0041). It
-opens the genome directory the way the door does — the fixtures and the
-adapter against `genome.json`, the base against the manifest, the recipe's
-seed and thread count pinned — and does not start on one that fails. A
-prompt is tokenized as the fixtures' prompts are and continued greedily,
-token by token, with the fixtures' arithmetic; the answer carries the text,
-the token ids and the genome it came from:
+`answer` is the model answering on the machine it lives on
+([ADR 0041](../../docs/adr/0041-a-standby-goes-on-by-itself.md)). It opens the genome as
+the door does, with the same checks, and does not start on one that fails them. A prompt
+is continued greedily, token by token. The answer names the genome it came from:
 
 ```json
 {"text": "...", "token_ids": [...], "input_ids": [...],
  "genome": {"adapter_sha256": "sha256:...", "step": 160, "created_at": "..."}, "seconds": 0.4}
 ```
 
-On one pinned runtime and one arithmetic the same prompt and the same
-genome give the same tokens: `--prompt` gives, without a listener, the
-answer the listener gave. When training puts the next genome in the
-directory, the listener opens it under the same checks before its next
-answer, and `GET /v1/answer/genome` says which genome that answer comes
-from. A state that fails the checks is not served: the one before it goes
-on answering, the answer carries `"stale": true`, and the log says why.
-The directory is tried again before every answer, so a state caught half
-written is opened once it is whole. While the next state is opened the one
-before it stays loaded: the process needs room for both.
+On one pinned runtime the same prompt and the same genome give the same tokens, so
+`--prompt` recomputes an answer that the listener gave.
 
-A prompt and its answer must fit the model's context, an answer is at most
-256 tokens, and a request at most 64 KiB. Off loopback the listener needs
-`--token-file`; it speaks plain HTTP, so TLS, accounts and limits for
-people outside the machine are the deployment's. `greedy` runs without a
-cache, so a token costs more the longer the text before it: enough for
-short answers of a small model, and not a serving engine.
+| Request | Answer |
+|---|---|
+| `POST /v1/answer`, `{"prompt": "...", "max_new_tokens": 32}` | the answer. 1 to 256 new tokens, 32 by default; a body of at most 64 KiB; the prompt and the answer have to fit the model's context |
+| `GET /v1/answer/genome` | the genome that the next answer comes from |
 
-The answers run beside the training, on the same cores, each on the
-recipe's thread count. `answer` has its idle threads sleep instead of spin
-(`OMP_WAIT_POLICY=PASSIVE`, set before torch loads its OpenMP runtime,
-unless you set the variable yourself): two processes that both spin take
-the cores from each other, and both slow far more than sharing the cores
-would cost. With it the training keeps most of its speed beside the
-questions, and an answer waits its turn behind the training's threads;
-nothing that is computed changes. Where answers must be quick while
-training runs, give them cores of their own.
+- When training puts the next genome into the directory, the listener opens it under the
+  same checks before its next answer. Both are loaded meanwhile, so the process needs
+  room for two.
+- A state that fails the checks is not served. The one before it goes on answering, the
+  answer carries `"stale": true`, and the log says why. The directory is tried again
+  before every answer, so a state caught half written is opened once it is whole.
+- Off loopback the listener needs `--token-file`. It speaks plain HTTP: TLS, accounts and
+  limits for people outside the machine are the deployment's.
+- Answers are computed without a cache, one at a time, so a token costs more the longer
+  the text before it. That is enough for short answers of a small model. It is not a
+  serving engine.
+- The answers share the cores with the training. `answer` has its idle threads sleep
+  instead of spin (`OMP_WAIT_POLICY=PASSIVE`, unless you set the variable), or each
+  process would take the cores from the other. Where answers have to be quick while
+  training runs, give them cores of their own.
 
 ## Determinism
 
-`determinism.pin` seeds every RNG, fixes the thread count, and requires
-deterministic kernels (no TF32, no cuDNN autotuning). Training runs a batch of
-one over the examples in file order, AdamW, gradient clipping, no dropout, the
-base in the recipe's dtype and the adapter in float32. On one machine and
-library set, two runs of a recipe produce the same adapter bytes (`tests/`).
-The door restores the base in the recipe's dtype (`--dtype` overrides it for a
-measurement). Across hardware the float kernels differ in their last bits —
-which the gate measures rather than assumes.
+`determinism.pin` seeds every generator, fixes the thread count and asks for
+deterministic kernels, without TF32 and without cuDNN's autotuning. Training takes one
+example at a time in the order of the file, with AdamW, gradient clipping and no
+dropout. On one machine with one set of libraries, two runs of a recipe give the same
+adapter bytes (`tests/`). Between machines the float kernels differ in their last bits,
+which the gate measures
+([why](../../docs/testing/cross-hardware-determinism.md)).
 
 ## Measured
 
-Qwen2.5-0.5B-Instruct, LoRA r=8 on `q_proj,v_proj` (540 672 parameters,
-2.1 MiB against 953 MB of base weights), 48 steps on 12 examples, 4 CPU
-threads, torch 2.7.1 on an Apple M-series Mac:
+| What | Result | Claim |
+|---|---|---|
+| Qwen2.5-0.5B-Instruct, a LoRA of rank 8 with 540,672 parameters | a genome of 2.2 MB beside base weights of 988 MB | [C1](../../VERIFIABLE-CLAIMS.md#c1) |
+| Its recipe run again on the same machine | the same adapter, bit for bit | [C2](../../VERIFIABLE-CLAIMS.md#c2) |
+| Restored on the CPU that sealed it | EXACT, 16 of 16 prompts | [C4](../../VERIFIABLE-CLAIMS.md#c4) |
+| Restored on an NVIDIA L4 and on an Intel Xeon | EQUIVALENT, 1.907e-4 and 1.450e-4 at most, every greedy continuation the same | [C5](../../VERIFIABLE-CLAIMS.md#c5) |
+| Qwen2.5-7B-Instruct in bfloat16 on an NVIDIA L4 | a genome of 10.1 MB, EXACT on that GPU | [C16](../../VERIFIABLE-CLAIMS.md#c16) |
+| Qwen2.5-32B-Instruct on a confidential NVIDIA H100 | a genome of 33.6 MB, EXACT | [C26](../../VERIFIABLE-CLAIMS.md#c26) |
+| The integer door on an Intel Xeon and an NVIDIA L4 | the same bytes, on 16 of 16 prompts at 0.5B and on the 3 compared at 7B | [C19](../../VERIFIABLE-CLAIMS.md#c19) |
+| Training continued on another machine after a loss | byte for byte the uninterrupted run | [C61](../../VERIFIABLE-CLAIMS.md#c61) |
+| A standby that trains, seals and answers by itself | 26 answers while it trains | [C62](../../VERIFIABLE-CLAIMS.md#c62) |
 
-| Where the restore ran | Gate | max \|Δ logit\| | top-1 | greedy (16 tokens) |
-|---|---|---|---|---|
-| the same CPU | **EXACT** | 0 | 16/16 | 16/16 |
-| the Mac's GPU (MPS) | **EQUIVALENT** | 1.15e-4 (rel 1.3e-5) | 16/16 | 16/16 |
-
-Training took 10.9 s, the whole run 43 s at a 2.6 GB peak. That recipe's
-learning rate (1e-3) taught the twelve facts word for word and overwrote general
-knowledge; the drill recipe trains gentler.
-
-Qwen2.5-7B-Instruct, LoRA r=8 on `q_proj,v_proj` (2 523 136 parameters, a
-10.1 MB genome against 15.2 GB of base weights), 160 steps on 16 examples,
-`--device cuda --dtype bfloat16` on an NVIDIA L4, torch 2.7.1+cu126
-([`scripts/hardware-test/gpu-7b`](../../scripts/hardware-test/gpu-7b/README.md)):
-
-| Where the restore ran | Gate | max \|Δ logit\| | top-1 | greedy (16 tokens) |
-|---|---|---|---|---|
-| the same L4 (the pinned runtime) | **EXACT** | 0 | 16/16 | 16/16 |
-| the host's Intel Xeon, bfloat16 | **FAIL** (closed) | 0.5 (rel 0.027) | 16/16 | 16/16 |
-
-Training took 32.4 s and replays bit for bit on the same GPU. Across devices
-in bfloat16 the logits differ by one or two bfloat16 quanta, which is
-outside the float door's float32 tolerance: the gate fails closed while the
-model's answers do not change. On torch 2.14.1+cu126 (run
-`20261014T022551Z`) the same — EXACT on the pinned runtime, the recipe
-replaying bit for bit — and the gate on the Xeon no longer fails closed:
-with the integer door in the ladder it opens EXACT at rung 2 where both
-float doors fail (0.375).
-
-The integer door on the same hardware class
-([`scripts/hardware-test/integer-door`](../../scripts/hardware-test/integer-door/README.md),
-run `20260916T164511Z` on torch 2.7.1 and run `20261014T020420Z` on
-torch 2.14.1, an L4 and eight Xeon cores; the October numbers in
-parentheses where they differ):
-
-| Genome, where its integer references were made | The door on the CPU | The door on the L4 | fidelity to the float model |
-|---|---|---|---|
-| Qwen2.5-0.5B-Instruct, float32, on the CPU | **exact 16/16** | **exact 16/16** (the same SHA-256s) | top-1 16/16, max \|Δ logit\| 2.72 (2.70) |
-| Qwen2.5-7B-Instruct, bfloat16, on the L4 | **exact 3/3** (the first three) | **exact 16/16** | top-1 16/16, max \|Δ logit\| 1.32 (0.79) |
-
-On the L4 at zero tolerance the float doors fail (1.52e-4; 1.18e-4 in
-October) and the integer door opens EXACT. The door reads the model's
-rotary base from its config with no default and refuses a model whose own
-rotary tables, projections or layer types disagree with that config: the
-first October run (`20261014T012445Z`) had the same bytes on both devices
-with the wrong tables, and only the fidelity record showed it.
+A model in bfloat16 on another kind of processor fails the default tolerance of the float
+door ([known limits](../../KNOWN_ISSUES.md#models)).
 
 ## Tests
 

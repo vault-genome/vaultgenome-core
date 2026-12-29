@@ -1,111 +1,69 @@
-# ADR 0028 — Provisioning across two hosts: the authority writes the worker's bundle, the worker joins, the authority pins
+# ADR 0028 — Provisioning across two hosts
 
-- **Status:** Accepted (2026-10-17)
-- **Tags:** acpctl, provision, deployment, keys, pins, two-hosts
-- **Extends:** ADR 0023 (the daemons' key files sealed to the host), ADR 0025 (any hardware: the daemons are RATS roles)
+**Status:** Accepted, 2026-10-17. Extends ADR 0023
+([the daemons' key files sealed to the host](0023-the-daemons-key-files-sealed-to-the-host.md))
+and ADR 0025
+([any hardware: the daemons are RATS roles, not cloud adapters](0025-any-hardware-rats-roles-not-cloud-adapters.md)).
 
 ## Context
 
-`acpctl provision` (VERIFIABLE-CLAIMS C37) stands up a deployment with
-one command: the key material, both configurations, each daemon's
-identity pinned on the other side, every key file sealed to the chip. It
-sets up both daemons on one host, because that is where it can run both
-`identity` commands and seal both sides' files. A deployment that means
-anything has the authority and the worker on different machines — often
-in different clouds and on different chips, as the failover drills are —
-and for that the first-deployment guide said only: "two hosts carry the
-worker's subtree over and pin the other side's measurement from its
-`identity`". By hand, that is the step where a key file is copied in the
-clear to a second host, a pin is pasted from one terminal into another,
-and a mistake in either is found at the first handshake, as a refusal.
-
-What is different about two hosts is small and exact. The worker's
-private keys must exist on the worker's host and not remain on the
-authority's. The worker's measurement is known only once the worker's
-chip has reported it, on the worker's host, with the worker's own
-configuration — so the authority's pin of the worker is the last thing
-written, not the first. Each side verifies the other's report with the
-other's vendor chain: an authority on an AMD Milan guest and a worker on
-an AMD Genoa guest need two chains, not one. And the material that
-crosses between the hosts is of two kinds: the worker's secrets, once,
-from the authority to the worker; and the worker's identity, public,
-back.
+`acpctl provision` sets up an authority and a worker on one host: it makes the
+keys, writes both configurations, pins each side's identity on the other and
+seals every key file. A deployment in service has the two on different machines,
+often in different clouds. Then the worker's private keys have to reach the
+worker's host and stay on no other, and the worker's measurement is known only
+when its own chip has reported it, so the authority pins it last. By hand this
+is a key file copied in clear and a pin pasted from one terminal into another. A
+mistake in either shows only as a refusal at the first handshake.
 
 ## Decision
 
-1. **Three commands, in order, on the two hosts.** `acpctl provision
-   authority` on the authority's host does everything the one-host
-   command does except what needs the worker's chip: it runs
-   `acp-keygen`, writes `sagvd.json` for the worker's family, reads the
-   authority's identity, seals the authority's key files, and writes
-   `worker-bundle.tar`. `acpctl provision join --bundle` on the worker's
-   host unpacks the bundle into the worker's deployment directory, writes
-   `acp-compute.json` for the authority named in it, reads the worker's
-   identity from its chip and seals the worker's key files. `acpctl
-   provision pin-worker --identity` on the authority's host, given the
-   identity file the worker wrote, pins the worker's measurement and
-   completes the deployment. The one-host `acpctl provision` is
-   unchanged.
+1. **Three commands, in order, on the two hosts.** `acpctl provision` without
+   one of these words does the whole on one host.
+
+   | Command | On the host of | What it does | Phase after it |
+   | --- | --- | --- | --- |
+   | `acpctl provision authority` | the authority | makes the keys, writes `sagvd.json`, reads the authority's identity, writes `worker-bundle.tar`, seals the authority's key files | `awaiting-worker` |
+   | `acpctl provision join` with `--bundle` | the worker | checks and unpacks the bundle, writes `acp-compute.json`, reads the worker's identity from its chip, seals the worker's key files | `joined` |
+   | `acpctl provision pin-worker` with `--identity` | the authority | pins the measurement that the worker's identity file names | `complete` |
+
 2. **The bundle carries the worker's side, and only that.** It holds the
-   worker's secrets as `acp-keygen` made them — the signing seed, the TLS
-   client pair, the worker's own copy of the session sealing key, and,
-   for the simulated family, its seed and the authority's simulated
-   public key — the CA certificate, the authority's measurement as the
-   worker's pin, and, when the authority is a SEV-SNP guest, the AMD
-   chain of the authority's product for the worker's verifier. A
-   manifest names the authority (family, measurement, Return Path address
-   and TLS name) and the worker (family, descriptor), and lists every
-   file with its SHA-256; `join` refuses a bundle whose files do not
-   match it, or that holds a file it does not list. The bundle is written
-   0600; once it is written the worker's secrets are removed from the
-   authority's host, and the authority's secrets never enter it.
-3. **The worker's family is the authority's to name, and the worker's
-   chip to confirm.** `authority` takes `--worker-provider` (the
-   authority's own family unless set), writes the authority's peer
-   configuration for it — the worker's product's AMD chain, or the Intel
-   PCS cache — and records it in the bundle; `join` resolves the
-   worker's host (`--provider auto`, or a family) and refuses to join
-   under another family; `pin-worker` refuses an identity of another
-   family unless forced, because the authority would refuse that worker
-   at every handshake.
-4. **Two chains when both sides are SEV-SNP.** `authority` takes the
-   worker's product's chain for its own verifier (`--amd-cert-chain` or
-   `--fetch-amd-chain`, as before) and its own product's chain for the
-   worker's (`--own-amd-chain` or `--fetch-own-amd-chain`); the second
-   travels in the bundle. One chip, one chain stays the one-host rule.
-5. **What is complete is on the record at each step.** `provision.json`
-   carries the role (`authority`, `worker`, or `both`) and the phase:
-   `awaiting-worker` after the first command, `joined` on the worker,
-   `complete` after the third; its `next` lines say what to carry where
-   and what to run. Pins are read when a daemon starts: an authority
-   started before `pin-worker` must be started again after it.
+   worker's signing seed, its TLS client pair, its copy of the session key, the
+   CA's certificate, the authority's measurement as the worker's pin and, for an
+   authority on SEV-SNP, the AMD chain of its product line. For the `simulated`
+   family it also has the worker's seed and the authority's public key. A
+   manifest names the authority (family, measurement, the Return Path's address
+   and TLS name) and the worker (family, descriptor), and lists every file with
+   its SHA-256. `join` refuses a bundle with a file that differs from the list
+   or is not on it. The bundle is written with mode 0600. Once it is there, the
+   worker's secrets are removed from the authority's host. The authority's own
+   never enter it.
+3. **The authority names the worker's family, and the worker's chip confirms
+   it.** `--worker-provider` names it; the authority's own family is the
+   default. `join` takes the family of its host, given or found by
+   `--provider auto`, and refuses to join under another. `pin-worker` refuses
+   the identity of another family without `--force`, because the authority would
+   refuse that worker at every handshake.
+4. **Where both sides are SEV-SNP there are two AMD chains.** The one for the
+   worker's chips goes to the authority's verifier (`--amd-cert-chain` or
+   `--fetch-amd-chain`). The one for the authority's own chips travels in the
+   bundle (`--own-amd-chain` or `--fetch-own-amd-chain`).
+5. **Each step says what is complete.** `provision.json` holds the role
+   (`authority`, `worker` or `both`), the phase and, in `next`, what to carry
+   where and what to run. A daemon reads its pins when it starts, so an
+   authority that was started before `pin-worker` has to be started again.
 
 ## Consequences
 
-- A two-host deployment is three commands and two files carried — the
-  bundle one way, the identity the other — over whatever channel the
-  operator trusts; the handshake then admits the worker on the first
-  try, or the mismatch is named by `pin-worker` before the daemons run.
-- The worker's private keys are generated on the authority's host and
-  exist there for the duration of the first command. A deployment whose
-  policy forbids that generates the worker's keys on the worker's host
-  by `acp-keygen` and copies the public parts the other way; this ADR
-  does not make that command.
-- The bundle is a secret while it exists: 0600, carried once, deleted
-  after `join`, as `join`'s output says.
-- The authority's REST API stays on loopback with its token; only the
-  Return Path listener faces the worker, under mutual TLS 1.3 with the
-  private CA and the pinned measurements.
-
-## Evidence
-
-- Across two clouds and two chips: the authority on a GCP SEV-SNP guest
-  (AMD Milan), the worker on an Azure SEV-SNP guest (AMD Genoa), the
-  three commands, a gate job EXACT over the Internet, the audit log
-  verified under the key the authority kept: VERIFIABLE-CLAIMS C39.
-- Unit tests over a stub release: the bundle's manifest and hashes, the
-  worker's secrets gone from the authority's tree, a tampered bundle and
-  a file not listed refused, another family refused at `join` and at
-  `pin-worker`, the phases on the record. The integration test with the
-  live binaries runs the three commands on one machine with two
-  deployment directories and a job EXACT between them.
+- Two files travel, over a channel the operator trusts: the bundle to the
+  worker, the identity back. The bundle is a secret while it exists. The
+  operator carries it once and deletes it after `join`, which says so.
+- The worker's private keys are made on the authority's host and are there until
+  the bundle is written. Where a policy forbids that, `acp-keygen` makes them on
+  the worker's host and the public parts go the other way; no command does this.
+- The authority's REST API stays on loopback, with its token. Only the Return
+  Path listener faces the worker, under mutual TLS 1.3 with the deployment's own
+  CA and the pinned measurements.
+- Measured: the three commands across two clouds and two chips, and a first job
+  that comes back EXACT ([C39](../../VERIFIABLE-CLAIMS.md#c39)); the one command
+  on one host ([C37](../../VERIFIABLE-CLAIMS.md#c37)).

@@ -26,23 +26,14 @@ branch, which requires review under CODEOWNERS like any other governed file.
 
 ## Decision record
 
-Architecture decisions are recorded, not remembered. The ADRs under
+Architecture decisions are recorded. The ADRs under
 [`docs/adr/`](docs/adr/) carry the reasoning, the alternatives considered and
 the accepted trade-offs; eleven doctrinal invariants are asserted as tests in
 [`test/doctrine/`](test/doctrine/) so that a change violating one fails CI
 rather than relying on a reviewer noticing.
 
-## A note on commit history
-
-Commit authorship in this repository reflects who typed into the working tree,
-not who owns the work. Much of the design, review and verification happened
-away from the keyboard that produced the commits, and we are not going to
-retrofit history to make a contribution graph look tidier — a repository whose
-git history has been edited for appearances is worth less to anyone evaluating
-it, not more.
-
 Ownership is established by [NOTICE](NOTICE), the founders' assignment
-agreements, and this file.
+agreements and this file.
 
 ## Security contact
 
