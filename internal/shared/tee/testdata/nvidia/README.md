@@ -3,10 +3,13 @@
 Public documents of NVIDIA, for the verifier's own evaluation of an H100's
 attestation report (`nvidia_gpu_report.go`, `nvidia_rim.go`).
 
-The report and the certificate chain the tests evaluate are
-`gpu0-attestation-report.bin` and `gpu0-cert-chain.pem` of
-[`runs/azure-cgpu/20260916T133506Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20260916T133506Z),
-taken for the nonce in its `nonces.txt`.
+The reports and the certificate chains the tests evaluate are those of two runs on
+such a GPU, each taken for the nonce in its `nonces.txt`:
+
+| Run | NVIDIA's driver |
+|---|---|
+| [`runs/azure-cgpu/20260916T133506Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20260916T133506Z) | 595.71.05 |
+| [`runs/azure-cgpu/20261229T175837Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20261229T175837Z) | 595.112.13, which packs the report's opaque data in the newer form |
 
 ## Roots
 
@@ -20,13 +23,13 @@ Both are as NVIDIA ships them in its open-source verifier
 
 ## Reference integrity manifests
 
-`rim-NV_GPU_DRIVER_GH100_595.71.05.json` and
-`rim-NV_GPU_VBIOS_1010_0210_886_96009F0004.json` are the manifests of that H100's
-driver and VBIOS, as the RIM service returned them
+`rim-NV_GPU_DRIVER_GH100_595.71.05.json`, `rim-NV_GPU_DRIVER_GH100_595.112.13.json`
+and `rim-NV_GPU_VBIOS_1010_0210_886_96009F0004.json` are the manifests of the two
+drivers and of the VBIOS both runs had, as the RIM service returned them
 (`https://rim.attestation.nvidia.com/v1/rim/<id>`): `id`, `rim` (the signed SWID
 tag, base64) and the service's `sha256`.
 
-## `ocsp/`: NVIDIA's OCSP responses for that chain
+## `ocsp/`: NVIDIA's OCSP responses for the first run's chain
 
 One response from `http://ocsp.ndis.nvidia.com` (the AIA URL the intermediates
 carry) for each certificate of the chain that the responder serves. Each was

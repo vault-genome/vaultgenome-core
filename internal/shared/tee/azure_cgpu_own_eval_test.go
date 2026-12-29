@@ -19,20 +19,7 @@ import (
 // request the capture sent to NRAS).
 func azureCGPUCapturedEvidenceWithReport(t *testing.T) (Evidence, []byte) {
 	t.Helper()
-	read := func(name string) []byte {
-		b, err := os.ReadFile(filepath.Join(azureCGPUCapture, name))
-		require.NoError(t, err)
-		return b
-	}
-	var sent struct {
-		Evidence []gpuEvidenceItem `json:"evidence_list"`
-	}
-	require.NoError(t, json.Unmarshal(read("gpu-evidence.json"), &sent))
-	require.Len(t, sent.Evidence, 1)
-	ev, err := json.Marshal(azureCGPUEvidence{Schema: AzureCGPUEvidenceSchema, HCLReport: read("hcl-report.bin"),
-		QuoteMessage: read("quote1.msg"), QuoteSignature: read("quote1.sig"), GPUToken: read("nras-response.json"), GPUEvidence: sent.Evidence})
-	require.NoError(t, err)
-	return Evidence(ev), read("cert-chain.pem")
+	return cgpuEvidence(t, azureCGPUCapture, true)
 }
 
 // both is a captured verifier whose policy requires the verifier's own
