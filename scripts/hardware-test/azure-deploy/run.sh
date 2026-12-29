@@ -46,6 +46,8 @@ RUNLOG="$EVIDENCE/runner.log"
 log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$RUNLOG"; }
 # shellcheck source=../drop.sh
 . "$HERE/../drop.sh"
+# shellcheck source=../back.sh
+. "$HERE/../back.sh"
 cleanup() {
   cleaning "$HERE"
   [ -f "$RUNLOG" ] || RUNLOG=/dev/null
@@ -105,24 +107,22 @@ log "== 2. a restart: the same VM, a fresh boot — the services come back on th
 T1=$(date +%s)
 az vm restart -g "$RG" -n "$NAME" -o none
 mkdir -p "$EVIDENCE/after-restart"
-n=0; until ssh_vm "true" >/dev/null 2>>"$EVIDENCE/ssh.err" || [ $n -ge 36 ]; do sleep 5; n=$((n+1)); done
-ssh_vm "true" >/dev/null 2>>"$EVIDENCE/ssh.err" || { log "no ssh to $NAME within 3 minutes of the restart"; exit 1; }
-n=0; until ssh_vm "sudo journalctl -b -u sagvd --no-pager -o cat | grep -q 'sagvd session opened'" >/dev/null 2>>"$EVIDENCE/ssh.err" || [ $n -ge 48 ]; do sleep 5; n=$((n+1)); done
-ssh_vm "sudo vg health" > "$EVIDENCE/after-restart/health.txt" 2>>"$EVIDENCE/ssh.err" || true
-ssh_vm "sudo journalctl -b -u sagvd -u acp-compute --no-pager -o short-iso" > "$EVIDENCE/after-restart/journal-this-boot.txt" 2>>"$EVIDENCE/ssh.err" || true
-ssh_vm "sudo journalctl --list-boots --no-pager" > "$EVIDENCE/after-restart/boots.txt" 2>>"$EVIDENCE/ssh.err" || true
-ssh_vm "sudo tail -3 /var/log/vaultgenome-deploy.log; systemctl is-enabled vaultgenome-deploy.service 2>&1" > "$EVIDENCE/after-restart/deploy-unit.txt" 2>>"$EVIDENCE/ssh.err" || true
+came=0; back after-restart "the restart" || came=$?
+[ "$came" != 2 ] || exit 1
+read_vm "$EVIDENCE/after-restart/health.txt" "sudo vg health" || true
+read_vm "$EVIDENCE/after-restart/boots.txt" "sudo journalctl --list-boots --no-pager" || true
+read_vm "$EVIDENCE/after-restart/deploy-unit.txt" "sudo tail -3 /var/log/vaultgenome-deploy.log; systemctl is-enabled vaultgenome-deploy.service 2>&1" || true
 # The vTPM's PCRs and event log on this boot, beside the record's at seal time.
-ssh_vm "sudo tpm2_pcrread sha256:0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,23" > "$EVIDENCE/after-restart/pcrs.txt" 2>>"$EVIDENCE/ssh.err" || true
-ssh_vm "sudo tpm2_eventlog /sys/kernel/security/tpm0/binary_bios_measurements" > "$EVIDENCE/after-restart/eventlog.yaml" 2>>"$EVIDENCE/ssh.err" || true
+read_vm "$EVIDENCE/after-restart/pcrs.txt" "sudo tpm2_pcrread sha256:0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,23" || true
+read_vm "$EVIDENCE/after-restart/eventlog.yaml" "sudo tpm2_eventlog /sys/kernel/security/tpm0/binary_bios_measurements" || true
 diff "$EVIDENCE/deploy/guest/pcrs-at-seal.txt" "$EVIDENCE/after-restart/pcrs.txt" > "$EVIDENCE/after-restart/pcrs-diff.txt" 2>&1 || true
-grep -q 'sagvd session opened' "$EVIDENCE/after-restart/journal-this-boot.txt" || { log "after the restart the worker did not open a session (after-restart/journal-this-boot.txt; PCRs that moved: $(grep -c '^[<>]' "$EVIDENCE/after-restart/pcrs-diff.txt" || true) lines in pcrs-diff.txt)"; exit 1; }
+[ "$came" = 0 ] || { log "the PCRs that moved: $(grep -c '^[<>]' "$EVIDENCE/after-restart/pcrs-diff.txt" || true) lines in after-restart/pcrs-diff.txt"; exit 1; }
 log "back after the restart in $(( $(date +%s) - T1 )) s: $(grep -c 'Active: active' "$EVIDENCE/after-restart/health.txt" || true) of 2 services active, the session opened on this boot"
 
 log "== 3. a second gate job over ssh, and the chain verified across the restart"
 ssh_vm "sudo vg submit gen-0.genome gen-0.key" > "$EVIDENCE/after-restart/submit.txt" 2>>"$EVIDENCE/ssh.err" || { cat "$EVIDENCE/after-restart/submit.txt"; log "vg submit failed"; exit 1; }
 grep -q 'status=succeeded gate=EXACT' "$EVIDENCE/after-restart/submit.txt" || { cat "$EVIDENCE/after-restart/submit.txt"; log "the second job did not gate EXACT"; exit 1; }
-ssh_vm "sudo vg status" > "$EVIDENCE/after-restart/status-live.txt" 2>>"$EVIDENCE/ssh.err" || true
+read_vm "$EVIDENCE/after-restart/status-live.txt" "sudo vg status" || true
 ssh_vm "sudo vg verify" > "$EVIDENCE/after-restart/audit-verify.json" 2>"$EVIDENCE/after-restart/pause.txt" || { log "vg verify failed"; exit 1; }
 ssh_vm "sudo vg audit" > "$EVIDENCE/after-restart/status.txt" 2>>"$EVIDENCE/after-restart/pause.txt" || true
 ssh_vm "sudo vg events 0" > "$EVIDENCE/after-restart/audit-events.jsonl" 2>>"$EVIDENCE/after-restart/pause.txt" || true

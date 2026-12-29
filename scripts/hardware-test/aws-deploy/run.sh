@@ -67,6 +67,8 @@ VG_ACCOUNT="$(aws sts get-caller-identity --query Account --output text 2>/dev/n
 scrub() { sed -E "s/(arn:aws:[a-z0-9-]*:[a-z0-9-]*:)[0-9]{12}:/\\1<account>:/g${VG_ACCOUNT:+; s/$VG_ACCOUNT/<account>/g}" | sed -e "s|$ROOT/||g"; }
 # shellcheck source=../drop.sh
 . "$HERE/../drop.sh"
+# shellcheck source=../back.sh
+. "$HERE/../back.sh"
 cleanup() {
   cleaning "$HERE"
   [ -f "$RUNLOG" ] || RUNLOG=/dev/null
@@ -143,20 +145,16 @@ ec2 wait instance-running --instance-ids "$ID"
 IP2="$(ec2 describe-instances --instance-ids "$ID" --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)"
 { echo "ip_before=$IP"; echo "ip_after=$IP2"; echo "stopped_at=$(date -u -r "$TSTOP" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u +%Y-%m-%dT%H:%M:%SZ)"; } > "$EVIDENCE/after-move/addresses.txt"
 IP="$IP2"; log "running again at $IP (the address changed: a new host)"
-n=0; until ssh_vm "true" >/dev/null 2>>"$EVIDENCE/ssh.err" || [ $n -ge 36 ]; do sleep 5; n=$((n+1)); done
-ssh_vm "true" >/dev/null 2>>"$EVIDENCE/ssh.err" || { log "no ssh to $ID within 3 minutes of the start"; exit 1; }
-n=0; until ssh_vm "sudo journalctl -b -u sagvd --no-pager -o cat | grep -q 'sagvd session opened'" >/dev/null 2>>"$EVIDENCE/ssh.err" || [ $n -ge 48 ]; do sleep 5; n=$((n+1)); done
-ssh_vm "sudo vg health" > "$EVIDENCE/after-move/health.txt" 2>>"$EVIDENCE/ssh.err" || true
-ssh_vm "sudo journalctl -b -u sagvd -u acp-compute --no-pager -o short-iso" > "$EVIDENCE/after-move/journal-this-boot.txt" 2>>"$EVIDENCE/ssh.err" || true
-ssh_vm "sudo journalctl --list-boots --no-pager" > "$EVIDENCE/after-move/boots.txt" 2>>"$EVIDENCE/ssh.err" || true
-ssh_vm "cat /sys/class/dmi/id/sys_vendor; uname -r; nproc" > "$EVIDENCE/after-move/host.txt" 2>>"$EVIDENCE/ssh.err" || true
-grep -q 'sagvd session opened' "$EVIDENCE/after-move/journal-this-boot.txt" || { log "after the move the worker did not open a session (after-move/journal-this-boot.txt)"; exit 1; }
+back after-move "the start" || exit 1
+read_vm "$EVIDENCE/after-move/health.txt" "sudo vg health" || true
+read_vm "$EVIDENCE/after-move/boots.txt" "sudo journalctl --list-boots --no-pager" || true
+read_vm "$EVIDENCE/after-move/host.txt" "cat /sys/class/dmi/id/sys_vendor; uname -r; nproc" || true
 log "back after the move in $(( $(date +%s) - T1 )) s: $(grep -c 'Active: active' "$EVIDENCE/after-move/health.txt" || true) of 2 services active, the session opened on this boot"
 
 log "== 3. a second gate job over ssh, and the chain verified across the move"
 ssh_vm "sudo vg submit gen-0.genome gen-0.key" > "$EVIDENCE/after-move/submit.txt" 2>>"$EVIDENCE/ssh.err" || { cat "$EVIDENCE/after-move/submit.txt"; log "vg submit failed"; exit 1; }
 grep -q 'status=succeeded gate=EXACT' "$EVIDENCE/after-move/submit.txt" || { cat "$EVIDENCE/after-move/submit.txt"; log "the second job did not gate EXACT"; exit 1; }
-ssh_vm "sudo vg status" > "$EVIDENCE/after-move/status-live.txt" 2>>"$EVIDENCE/ssh.err" || true
+read_vm "$EVIDENCE/after-move/status-live.txt" "sudo vg status" || true
 ssh_vm "sudo vg verify" > "$EVIDENCE/after-move/audit-verify.json" 2>"$EVIDENCE/after-move/pause.txt" || { log "vg verify failed"; exit 1; }
 ssh_vm "sudo vg audit" > "$EVIDENCE/after-move/status.txt" 2>>"$EVIDENCE/after-move/pause.txt" || true
 ssh_vm "sudo vg events 0" > "$EVIDENCE/after-move/audit-events.jsonl" 2>>"$EVIDENCE/after-move/pause.txt" || true
