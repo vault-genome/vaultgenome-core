@@ -109,6 +109,8 @@ given release can still open.
   install one release of Ollama, 0.40.4, with that release's own installer. They
   took the installer that ollama.com gives, held it to a hash, and stopped when
   the site changed it.
+- `azure-sgx` installs the one key for Intel's packages that it pins. The file at
+  Intel's address holds two now, and the kit installed both.
 - The dashboard's "Time since last success" is empty until a job has succeeded,
   and the alert beside it is about jobs that wait: it no longer rings on a day
   without jobs.

@@ -24,21 +24,24 @@ INTEL_SGX_KEY_FPR="150434D1488BF80308B69398E5C7F0FA1C6C6C3C"   # CN=Intel(R) Sof
 OE_VERSION="0.19.19"
 OE_DEB_SHA256="b9ed505b717e3e108c516fd837bad955d541886354832af7ea9377126d5fcc08"
 
-# import_apt_key <url> <fingerprint> <keyring>: a key whose fingerprint is
-# not the recorded one is not installed.
+# import_apt_key <url> <fingerprint> <keyring>: of the keys in the file at the
+# address, the one with this fingerprint is installed and no other.
 import_apt_key() {
-  local url="$1" fpr="$2" keyring="$3" tmp
-  tmp="$(mktemp)"
-  curl -fsSL "$url" -o "$tmp"
-  local keyinfo
-  keyinfo="$(gpg --batch --quiet --show-keys --with-colons "$tmp" 2>/dev/null || true)"
-  if ! grep -q "^fpr:::::::::${fpr}:" <<<"${keyinfo}"; then
-    echo "ERROR: key at $url does not have fingerprint $fpr; not installing it" >&2
-    rm -f "$tmp"
+  local url="$1" fpr="$2" keyring="$3" tmp got
+  tmp="$(mktemp -d)"
+  curl -fsSL "$url" -o "$tmp/file"
+  gpg --batch --quiet --homedir "$tmp" --import "$tmp/file" 2>/dev/null || true
+  gpg --batch --quiet --homedir "$tmp" --export "$fpr" >"$tmp/key" 2>/dev/null || true
+  # The fingerprints of what was taken out, its subkeys left aside.
+  got="$(gpg --batch --quiet --homedir "$tmp" --show-keys --with-colons "$tmp/key" 2>/dev/null \
+    | awk -F: '$1 == "pub" {own = 1} $1 == "fpr" && own {print $10; own = 0}' || true)"
+  if [ "$got" != "$fpr" ]; then
+    echo "ERROR: the file at $url does not hold the key $fpr; nothing is installed from it" >&2
+    rm -rf "$tmp"
     exit 1
   fi
-  sudo gpg --batch --yes --dearmor -o "$keyring" "$tmp"
-  rm -f "$tmp"
+  sudo install -m 0644 "$tmp/key" "$keyring"
+  rm -rf "$tmp"
 }
 
 echo "=== verify Intel SGX devices present on this Azure SGX VM ==="
