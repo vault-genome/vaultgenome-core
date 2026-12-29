@@ -167,7 +167,7 @@ except Exception:
 restored_from() { python3 -c 'import json,sys
 try:
     for r in json.load(open(sys.argv[1]))["restores"]:
-        if r.get("bundle", "").endswith("/" + sys.argv[2]) and r["state"] == "restored":
+        if r.get("bundle") == sys.argv[2] and r["state"] == "restored":
             print(r["key_id"]); break
 except Exception:
     pass' "$1" "$2"; }
