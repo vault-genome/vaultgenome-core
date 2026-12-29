@@ -315,12 +315,13 @@ func TestDaemon_DialFailure_BackoffAndMetric(t *testing.T) {
 	daemon, err := NewDaemon(f.cfg, mat, f.clock, silentLogger(), recon, registry)
 	require.NoError(t, err)
 
-	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	runErrCh := make(chan error, 1)
 	go func() { runErrCh <- daemon.Run(ctx) }()
-
-	// Wait for ctx to fire, then for Run to return.
+	require.Eventually(t, func() bool { return daemon.metrics.dialFail.Value() > 0 }, 10*time.Second, 5*time.Millisecond,
+		"dial failure counter must have incremented")
+	cancel()
 	select {
 	case err := <-runErrCh:
 		// We expect nil: ctx cancellation is graceful.
@@ -329,10 +330,7 @@ func TestDaemon_DialFailure_BackoffAndMetric(t *testing.T) {
 		t.Fatal("daemon.Run did not return after ctx cancellation")
 	}
 
-	// At least one dial failure must have been recorded; no successful
-	// sessions could have occurred.
-	require.Greater(t, daemon.metrics.dialFail.Value(), uint64(0),
-		"dial failure counter must have incremented")
+	// No successful sessions could have occurred.
 	require.EqualValues(t, 0, daemon.metrics.sessionsOpened.Value())
 	require.False(t, daemon.health.IsReady(), "ready must not flip on dial failure")
 	require.True(t, daemon.health.IsLive(), "live stays true during dial failures")
