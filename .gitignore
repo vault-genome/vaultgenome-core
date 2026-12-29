@@ -30,6 +30,7 @@ coverage.txt
 # https://github.com/vault-genome/evidence, not here
 /scripts/hardware-test/**/evidence/
 /scripts/hardware-test/**/*-evidence/
+/scripts/hardware-test/**/*-evidence.tar.gz
 /formal/results/
 
 # Local env and secrets (NEVER commit)
@@ -80,16 +81,10 @@ Thumbs.db
 # Go module cache symlinks (per-developer)
 /vendor/
 
-# Terraform state of the hardware kits
-*.tfstate
-*.tfstate.backup
+# Terraform's working folders, its state and the backups of it
 .terraform/
-
-# Terraform's working folders and backups at any depth
-**/.terraform/
 *.tfstate
 *.tfstate.*
-**/main.tf.bak
 
 # Python worker caches
 __pycache__/
