@@ -22,6 +22,10 @@ given release can still open.
 
 ### Fixed
 
+- The console's page of single servers puts a limit on each thing it asks the
+  program for: 5 seconds, or 95 where the program waits for a server. A question
+  that the web engine lost was waited for without end, and the page went on
+  showing what it had shown before.
 - Deployments begun at once from one computer verify their release side by
   side: each gives cosign and slsa-verifier a home of its own, and a check
   that fails is made three times before the deployment stops.
