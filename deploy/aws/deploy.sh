@@ -16,7 +16,8 @@
 #      the keys pinned on main);
 #   2. the template is deployed as a CloudFormation stack: a key pair from
 #      your public key, a security group with port 22 open to this
-#      machine's address only, a launch template with AmdSevSnp enabled
+#      machine's address only (deploy/lib/ssh-from.sh, or --ssh-from), a
+#      launch template with AmdSevSnp enabled
 #      and guest.sh as the user data, one instance from Canonical's
 #      current Ubuntu 24.04 AMI, the list's SHA-256 in its tags — the
 #      guest verifies the list itself and refuses any other;
@@ -48,6 +49,8 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 # shellcheck disable=SC1091
 . "$ROOT/deploy/lib/verify-release.sh"
+# shellcheck disable=SC1091
+. "$ROOT/deploy/lib/ssh-from.sh"
 REPO="$VG_REPO"
 
 REGION="us-east-2"; STACK="vaultgenome"; NAME=""; TYPE="m6a.xlarge"; TAG=""; PUB=""; FROM=""; VPC=""; SUBNET=""; YES=0; ATTACH=0
@@ -64,7 +67,7 @@ while [ $# -gt 0 ]; do
     --subnet) SUBNET="${2:?}"; shift 2;;
     --yes|-y) YES=1; shift;;
     --attach) ATTACH=1; shift;;
-    -h|--help) sed -n '5,44p' "$0" | sed 's/^# \{0,1\}//'; exit 0;;
+    -h|--help) sed -n '5,46p' "$0" | sed 's/^# \{0,1\}//'; exit 0;;
     *) echo "unknown argument: $1 (see --help)" >&2; exit 2;;
   esac
 done
@@ -132,6 +135,7 @@ if [ "$ATTACH" = 1 ]; then
   { echo "region=$REGION"; echo "stack=$STACK"; echo "instance=$ID"; echo "zone=$ZONE"; echo "machine=$TYPE"; echo "platform=aws-sev-snp"; echo "release=$TAG"; echo "ip=$IP"; echo "attached=$STAMP"; echo "guest_stamp=$GSTAMP"; } > "$REC/deployment.txt"
 else
 GSTAMP="$STAMP"
+[ -n "$FROM" ] || FROM="$(vg_ssh_from https://checkip.amazonaws.com)" || exit 1
 say "Vault Genome $TAG → AWS, stack $STACK in $REGION; the record goes to $REC"
 
 say "== 1. the verification tools"
@@ -145,7 +149,7 @@ DL="$WORK/assets"; LIST="checksums-$TAG.txt"
 vg_verify_release "$TAG" "$DL" "$REC/verify"
 LIST_SHA="$($VG_SHA256 "$DL/$LIST" | cut -d' ' -f1)"
 
-say "== 3. the stack, the template, the address"
+say "== 3. the stack and the template"
 if cfn describe-stacks --stack-name "$STACK" --query 'Stacks[0].StackStatus' --output text >/dev/null 2>&1; then
   die "a stack named $STACK exists in $REGION already: pass --stack <other>, or remove it with destroy.sh"
 fi
@@ -153,10 +157,6 @@ fi
 # one is what the button uses and the kit checks it is the same.
 "$HERE/make-template.sh" "$WORK/template.json" >/dev/null
 cmp -s "$WORK/template.json" "$HERE/template.json" || say "  note: template.json beside this script is not what guest.sh makes now; the one made now is deployed"
-if [ -z "$FROM" ]; then
-  MYIP="$(curl -fsS --max-time 10 https://checkip.amazonaws.com 2>/dev/null | tr -d '[:space:]' || true)"
-  case "$MYIP" in *.*.*.*) FROM="$MYIP/32";; *) FROM="0.0.0.0/0"; say "  this machine's address could not be read; port 22 is open to anyone with the key";; esac
-fi
 PRICE="about USD 0.19 an hour for an m6a.xlarge in Ohio (the on-demand rate plus AWS's 10 percent for SEV-SNP)"
 say "  one $TYPE with AmdSevSnp enabled, Ubuntu 24.04 (Canonical's current AMI, UEFI), 32 GB encrypted disk, ssh from $FROM: $PRICE while it runs; destroy.sh removes the stack"
 if [ "$YES" != 1 ]; then

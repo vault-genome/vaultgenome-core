@@ -13,14 +13,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// deployment runs the check of a release that the three deployments share
-// (deploy/lib/verify-release.sh) with programs of the test's in place of
-// curl, cosign, slsa-verifier, git and sleep. A verifier fails its first
-// FAILS checks of what it is named for in failing. It returns what was
-// printed, the lines the programs wrote of themselves, and how it ended.
-func deployment(t *testing.T, failing string, fails int) (out string, asked []string, err error) {
+// inPlace lays programs of the test's in dir/bin, in place of what a
+// deployment runs on the machine it is started from, and returns that folder.
+// They write a line of themselves to the file ASKED. A verifier fails its
+// first FAILS checks of what FAILING names. A question for this machine's
+// address is answered with ADDRESS, and with an error where that is empty.
+func inPlace(t *testing.T, dir string, more map[string]string) string {
 	t.Helper()
-	root, dir := locateModuleRoot(t), t.TempDir()
 	bin := filepath.Join(dir, "bin")
 	require.NoError(t, os.MkdirAll(bin, 0o755))
 	program := func(name, script string) {
@@ -28,7 +27,9 @@ func deployment(t *testing.T, failing string, fails int) (out string, asked []st
 	}
 	// The list of checksums is asked for first and names the five files that
 	// follow, each of which holds one line.
-	program("curl", `while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2;; *) shift;; esac; done
+	program("curl", `for url; do :; done
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2;; *) shift;; esac; done
+if [ -z "$out" ]; then echo "curl $url" >> "$ASKED"; [ -n "$ADDRESS" ] || exit 22; echo "$ADDRESS"; exit 0; fi
 echo bytes > "$out"
 case "$out" in *checksums-v0.0.1.txt)
   sum="$( (sha256sum "$out" 2>/dev/null || shasum -a 256 "$out") | cut -d' ' -f1)"
@@ -45,6 +46,19 @@ if [ "$what" = "$FAILING" ] && [ "$(grep -c "^$what " "$ASKED")" -le "$FAILS" ];
 `)
 	program("sleep", `echo "waited $1" >> "$ASKED"
 `)
+	for name, script := range more {
+		program(name, script)
+	}
+	return bin
+}
+
+// deployment runs the check of a release that the three deployments share
+// (deploy/lib/verify-release.sh), with the programs above. It returns what
+// was printed, the lines the programs wrote of themselves, and how it ended.
+func deployment(t *testing.T, failing string, fails int) (out string, asked []string, err error) {
+	t.Helper()
+	root, dir := locateModuleRoot(t), t.TempDir()
+	bin := inPlace(t, dir, nil)
 	log := filepath.Join(dir, "asked")
 	cmd := exec.Command("bash", "-c", `set -euo pipefail
 ROOT="$PWD"; COSIGN=cosign; SLSA=slsa-verifier

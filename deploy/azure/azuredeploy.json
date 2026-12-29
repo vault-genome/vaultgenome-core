@@ -59,9 +59,9 @@
     },
     "sshSourcePrefix": {
       "type": "string",
-      "defaultValue": "*",
+      "minLength": 1,
       "metadata": {
-        "description": "Who may reach port 22: your address as a.b.c.d/32, or * for anyone with the key. The Vault Genome listeners bind loopback only."
+        "description": "Who may reach port 22: your address as a.b.c.d/32. * lets anyone with the key. The Vault Genome listeners bind loopback only."
       }
     },
     "acceptWithout": {

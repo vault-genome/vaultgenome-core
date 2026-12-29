@@ -19,6 +19,11 @@ given release can still open.
   the captures its tests read, in `test/captures`, and holds them to that
   repository. `make differential` reads it from `../evidence`, or from
   `RECORDS=<path>`.
+- The deployments on AWS and Azure open port 22 to the machine that deploys
+  them, or to the address given with `--ssh-from`, which the script for Azure
+  takes now too. Where that machine's address is not to be had they stop, and
+  open the port to nobody. The two buttons' templates ask who may reach it and
+  have no answer ready. Nothing is made in Azure before the person says yes.
 
 ### Fixed
 
