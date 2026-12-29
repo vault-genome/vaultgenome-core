@@ -39,9 +39,8 @@ func TestHand_TheModelStopsWhileTheSentinelIsHaltedAndStartsAgain(t *testing.T) 
 	s.halt.Store(&sentinel.Halt{Reason: sentinel.HaltOperator})
 	r.gone("the first training process", first)
 	r.until("the answering process asked to stop", func() bool { return strings.Count(r.out.String(), "asked") == 2 })
-	if !strings.Contains(r.log.String(), "the sentinel halted: the operator's stop") {
-		t.Fatalf("the log does not say why the model stopped:\n%s", r.log.String())
-	}
+	// The hand asks first, and then writes why.
+	r.until("the log to say why the model stopped", func() bool { return strings.Contains(r.log.String(), "the sentinel halted: the operator's stop") })
 	if got := len(r.starts(Train)); got != 1 {
 		t.Fatalf("the model halted, and %d training processes started", got)
 	}

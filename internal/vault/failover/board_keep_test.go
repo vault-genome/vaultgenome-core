@@ -320,10 +320,7 @@ func TestBoard_AServerThatDoesNotAnswer(t *testing.T) {
 	// A round later the others are asked again, and the silent one is not.
 	r.pass(b.every)
 	b.Tend(ctx)
-	r.until("the second round's answers", func() bool { return sent.to(r, 1) == 2 && sent.to(r, 2) == 2 })
-	if n := sent.to(r, 3); n != 1 {
-		t.Errorf("the silent server was asked %d times while its question was out", n)
-	}
+	r.until("the second round's questions", func() bool { return sent.to(r, 1) == 2 && sent.to(r, 2) == 2 })
 	v, err := b.View()
 	must(t, err)
 	if v.Lines[1].Failed != "" || v.Lines[2].Failed != FilterStatement || v.Lines[2].Why != "no statement of it was verified" {
@@ -331,6 +328,10 @@ func TestBoard_AServerThatDoesNotAnswer(t *testing.T) {
 	}
 	close(sent.free)
 	b.Wait()
+	// No question is on its way any more: each that was sent is counted.
+	if n := sent.to(r, 3); n != 1 {
+		t.Errorf("the silent server was asked %d times while its question was out", n)
+	}
 	if _, ok := b.Statement(3); !ok {
 		t.Fatal("the answer let go was not taken")
 	}
