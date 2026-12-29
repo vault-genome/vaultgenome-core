@@ -117,6 +117,7 @@ func TestGPUReport_RefusesOpaqueDataItCannotRead(t *testing.T) {
 		"another profile":                     {"NVDAOD\x01\x00\x02\x00\x00\x00" + version, "of profile 1, not 0"},
 		"a profile in its second byte":        {"NVDAOD\x00\x01\x02\x00\x00\x00" + version, "of profile 256, not 0"},
 		"a later major version":               {"NVDAOD\x00\x00\x03\x00\x00\x00" + version, "of version 3, and this build reads up to version 2"},
+		"a later version, laid out anew":      {"NVDAOD\x00\x00\x03\x00\x00\x00\x01", "of version 3, and this build reads up to version 2"},
 		"a field's header cut short":          {headerOf595112 + version + "\x06\x00\x86\x00\x08", "opaque field header runs past the data"},
 		"a field that runs past the data":     {headerOf595112 + version[:len(version)-1], "opaque field 3 runs past the data"},
 		"a later version, the older packing":  {older(opaqueDataVersion, "\x03\x00"), "of version 3, and this build reads up to version 2"},

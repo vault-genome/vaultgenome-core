@@ -169,7 +169,6 @@ func ParseGPUReport(raw []byte) (*GPUReport, error) {
 // readOpaque reads NVIDIA's opaque data in either of its packings. A field of
 // an id that is not known here is kept as it is: a manifest may ask for it.
 func (r *GPUReport) readOpaque(data []byte) error {
-	var version uint64
 	headed := bytes.HasPrefix(data, []byte(opaqueMagic))
 	head := 4 // of a field: its id and size
 	if headed {
@@ -179,7 +178,11 @@ func (r *GPUReport) readOpaque(data []byte) error {
 		if profile := binary.LittleEndian.Uint16(data[6:]); profile != 0 {
 			return fmt.Errorf("nvidia: the opaque data is of profile %d, not 0", profile)
 		}
-		version, data = uint64(data[8]), data[opaqueHeaderLen:]
+		// Before its fields: a later version may lay them out in another way.
+		if err := opaqueIsRead(uint64(data[8])); err != nil {
+			return err
+		}
+		data = data[opaqueHeaderLen:]
 		head = 6 // the kind of value stands between the two
 	}
 	for len(data) > 0 {
@@ -197,15 +200,22 @@ func (r *GPUReport) readOpaque(data []byte) error {
 		f.Value, data = append([]byte(nil), data[:size]...), data[size:]
 		r.Opaque[id] = f
 	}
-	if !headed {
-		said := r.Opaque[opaqueDataVersion].Value // absent in the first reports
-		if len(said) > 8 {
-			return fmt.Errorf("nvidia: the version of the opaque data is %d bytes long", len(said))
-		}
-		for i, b := range said {
-			version |= uint64(b) << (8 * i)
-		}
+	if headed {
+		return nil
 	}
+	said := r.Opaque[opaqueDataVersion].Value // absent in the first reports
+	if len(said) > 8 {
+		return fmt.Errorf("nvidia: the version of the opaque data is %d bytes long", len(said))
+	}
+	var version uint64
+	for i, b := range said {
+		version |= uint64(b) << (8 * i)
+	}
+	return opaqueIsRead(version)
+}
+
+// opaqueIsRead refuses the opaque data of a version that is not read here.
+func opaqueIsRead(version uint64) error {
 	if version > opaqueMaxVersion {
 		return fmt.Errorf("nvidia: the opaque data is of version %d, and this build reads up to version %d", version, opaqueMaxVersion)
 	}
