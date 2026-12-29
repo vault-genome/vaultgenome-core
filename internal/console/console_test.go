@@ -147,7 +147,9 @@ func TestParsePass(t *testing.T) {
 func TestPinVerifierRefusesWhatItCannotCheck(t *testing.T) {
 	_, _, err := Pin{Provider: "nonsense"}.Verifier("")
 	require.Error(t, err)
-	_, _, err = Pin{Provider: string(tee.ProviderAzureSGX), MeasurementHex: "00"}.Verifier("")
+	_, _, err = Pin{Provider: "azure-sgx", MeasurementHex: "00"}.Verifier("")
+	require.ErrorContains(t, err, `unknown provider "azure-sgx"`)
+	_, _, err = Pin{Provider: string(tee.ProviderAWSNitro), MeasurementHex: "00"}.Verifier("")
 	require.ErrorContains(t, err, "does not verify")
 	_, _, err = Pin{Provider: string(tee.ProviderSimulated), MeasurementHex: "zz"}.Verifier("")
 	require.Error(t, err)
@@ -309,7 +311,7 @@ func TestMoveOrder_ItsTimes(t *testing.T) {
 }
 
 // The floor of the TCB an order names for the target's chip is under the
-// order's signature whole (finding N3): an AMD TCB whose microcode is 0x80
+// order's signature whole: an AMD TCB whose microcode is 0x80
 // or more is past 2^63, and the order with its boot loader's version
 // lowered by one does not verify.
 func TestMoveOrder_TheFloorIsSignedWhole(t *testing.T) {

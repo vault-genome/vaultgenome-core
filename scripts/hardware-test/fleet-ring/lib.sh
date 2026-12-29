@@ -37,9 +37,9 @@ count() { [ -f "$2" ] || { echo 0; return 0; }; awk -v s="$1" 'index($0, s) { n+
 
 # --- the machines ---------------------------------------------------------------------------------------------------
 #
-# The page's fleet (stage 4, §7): five servers — the ring starts on server 1 —
-# and three custodians in three clouds, and a machine of the reserve for
-# `replace`. A place is named as its cloud and region name it.
+# The fleet of the kit: five servers — the ring starts on server 1 — and three
+# custodians in three clouds, and a machine of the reserve for `replace`. A
+# place is named as its cloud and region name it.
 
 place_of() {
   case "$1" in

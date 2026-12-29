@@ -23,7 +23,7 @@ import (
 // same shares, the same sub-shares and the same keys as this package —
 // and at the same bytes of every share and sub-share, the same ID of every
 // dealing, and the same AAD of the sub-shares' envelopes as escrow writes
-// down (finding A1-9).
+// down.
 func TestDifferential_SecondReader(t *testing.T) {
 	python, err := exec.LookPath("python3")
 	require.NoError(t, err)

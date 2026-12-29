@@ -19,24 +19,24 @@ import (
 )
 
 // A burst of generations, then a replacement, then the failover, under a
-// policy with a quarantine (ADR 0042, decisions 6 and 9; stage 1, step 12:
-// the quarantine's count). Generation 0 is sealed, and after it more than a
-// word names — as whoever can change the state the primary watches has it
-// seal as many, without its key —, held by the three custodians: under the
-// quarantine none is destroyed. Custodian 1 is lost; the replacement that
-// custodians 2 and 3 open names what the policy's rule has a custodian name
-// (sentinel.Retention.Named), no more than a word names, and stands for the
-// machine of the reserve in place 1: it holds no more than that of the
-// burst. The quarantine's cutoff comes into the burst, just past a
-// generation that is not the first of its run in a segment of time; an
-// intruder touches the primary's canary then, and custodian 2 is lost with
-// it. The machine that came in and custodian 3 release their shares of the
-// first of that run — the anchor —, and the standby restores it, EXACT,
-// stepping back from nothing. A standby that named the newest generation it
-// holds whole stepped back from one at a time and, with more within the
-// quarantine than a receipt names, restored nothing; one that named the
-// newest generation sealed by the cutoff would name one no opening named,
-// of which the machine that came in holds no share.
+// policy with a quarantine (ADR 0042, decisions 6 and 9). Generation 0 is
+// sealed, and after it more than a word names — as whoever can change the
+// state the primary watches has it seal as many, without its key —, held by
+// the three custodians: under the quarantine none is destroyed. Custodian 1
+// is lost; the replacement that custodians 2 and 3 open names what the
+// policy's rule has a custodian name (sentinel.Retention.Named), no more
+// than a word names, and stands for the machine of the reserve in place 1:
+// it holds no more than that of the burst. The quarantine's cutoff comes
+// into the burst, just past a generation that is not the first of its run
+// in a segment of time; an intruder touches the primary's canary then, and
+// custodian 2 is lost with it. The machine that came in and custodian 3
+// release their shares of the first of that run — the anchor —, and the
+// standby restores it, EXACT, stepping back from nothing. A standby that
+// named the newest generation it holds whole would step back one at a time
+// and, with more within the quarantine than a receipt names, restore
+// nothing; one that named the newest generation sealed by the cutoff would
+// name one no opening named, of which the machine that came in holds no
+// share.
 func TestLiveCustody_ABurstThenAReplacementThenTheFailoverUnderAQuarantine(t *testing.T) {
 	const quarantine = 120 * time.Second
 	r := newCustodyRigWith(t, "30s", custodyRigOptions{reserve: 1, lostAfter: "20s", quarantine: "120s"})

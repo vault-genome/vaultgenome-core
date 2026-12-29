@@ -51,7 +51,7 @@ func TestSealerKindForProvider(t *testing.T) {
 		{ProviderAWSNitro, SealerModeAuto, SealerKindAWSKMSAttested, ""},
 		{ProviderAWSNitro, SealerModeTEE, SealerKindAWSKMSAttested, ""},
 		{ProviderAWSNitro, SealerModeTPM2, "", "a Nitro enclave has no TPM"},
-		{ProviderAzureSGX, SealerModeAuto, "", "no sealer in this build"},
+		{"azure-sgx", SealerModeAuto, "", "no sealer in this build"},
 	} {
 		got, err := SealerKindForProvider(tc.p, tc.mode)
 		if tc.err != "" {
@@ -92,7 +92,7 @@ func TestSealsToOneMachine(t *testing.T) {
 			t.Errorf("%s: %v", p, err)
 		}
 	}
-	for _, p := range []Provider{ProviderAzureSGX, ProviderIntelSGXDCAP, ProviderAuto, "abacus"} {
+	for _, p := range []Provider{"azure-sgx", "intel-sgx-dcap", ProviderAuto, "abacus"} {
 		if _, err := SealsToOneMachine(p); err == nil || !strings.Contains(err.Error(), "no sealer in this build") {
 			t.Errorf("%s: %v", p, err)
 		}
@@ -130,8 +130,8 @@ func TestSealerFor_ModeSelectsTheSealer(t *testing.T) {
 	}
 }
 
-// A sealed file names its sealer; one named for another sealer is refused
-// before the sealer is asked; a file from before tee.sealer still opens.
+// A sealed file names its sealer; one that names another sealer is refused
+// before the sealer is asked; one that names none opens with the host's.
 func TestSealedSecret_NamesItsSealer(t *testing.T) {
 	sim, err := NewSimulated([]byte("sealer-test"), bytes.Repeat([]byte{9}, 32))
 	if err != nil {
@@ -154,7 +154,7 @@ func TestSealedSecret_NamesItsSealer(t *testing.T) {
 	if _, err := OpenSecretWith(raw, sim, SealerKindTPM2, ProviderSimulated, "keys.authority_signing.seed_path"); err == nil || !strings.Contains(err.Error(), "sealed with simulated; this host's sealer is tpm2") {
 		t.Fatalf("a file sealed one way opened as another: %v", err)
 	}
-	// Legacy: no sealer named in the file, the host's kind unknown or known.
+	// A file that names no sealer, the host's kind unknown or known.
 	legacy, err := SealSecret(plain, sim, ProviderSimulated, m, "keys.session_sealing.material_path")
 	if err != nil {
 		t.Fatal(err)

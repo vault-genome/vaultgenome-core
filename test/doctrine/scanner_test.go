@@ -16,8 +16,8 @@ import (
 )
 
 // The code scanner has rules of our own (scripts/semgrep/rules.yml), and the
-// control catalogue names them as evidence. Until 2026-12-27 what they found
-// stopped nothing, and two of the nine found nothing in code that broke them.
+// control catalogue names them as evidence: what they find stops the gate, and
+// each finds the code that breaks it.
 
 var (
 	ruleID    = regexp.MustCompile(`(?m)^  - id: (\S+)$`)

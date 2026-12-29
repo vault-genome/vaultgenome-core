@@ -67,6 +67,14 @@ var sevGuestDerivedKey = func(device *os.File, req sevDerivedKeyRequest) ([]byte
 	return sevGuestDerivedKeyIoctl(device, req)
 }
 
+// What the sealer derives its key with, seals with and opens with. They are
+// variables so that a test can put another function in the place of each.
+var (
+	sevSNPDerivedKey = realSEVSNPDerivedKey
+	sevAEADSeal      = realSEVAEADSeal
+	sevAEADOpen      = realSEVAEADOpen
+)
+
 // sevSealingRequest is the request every sealer makes: the VCEK root, the
 // launch measurement and the guest policy mixed in, VMPL 0. Neither the
 // guest SVN nor the TCB version is mixed in, so a firmware update on the
@@ -133,10 +141,4 @@ func realSEVAEADOpen(key, sealed, aad []byte) ([]byte, error) {
 		return nil, errors.New("sealed blob too short")
 	}
 	return crypto.Open(key, sealed[:crypto.GCMNonceSize], sealed[crypto.GCMNonceSize:], aad)
-}
-
-func init() {
-	sevSNPDerivedKey = realSEVSNPDerivedKey
-	sevAEADSeal = realSEVAEADSeal
-	sevAEADOpen = realSEVAEADOpen
 }

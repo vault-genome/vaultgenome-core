@@ -23,7 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.etcd.io/bbolt"
 
-	"github.com/vault-genome/vaultgenome-core/internal/audit/chain"
+	"github.com/vault-genome/vaultgenome-core/internal/audit/chain/chaintest"
 	"github.com/vault-genome/vaultgenome-core/internal/audit/store"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
@@ -45,7 +45,7 @@ func signedAuditFixture(t *testing.T, events []audit_event.AuditEvent) (string, 
 	require.NoError(t, err)
 	bs, err := store.Open(path)
 	require.NoError(t, err)
-	c := chain.NewInMemoryChain()
+	c := chaintest.New()
 	for _, evt := range events {
 		evt.SchemaVersion = audit_event.SchemaVersionCurrent
 		evt.SigningKeyID = kid
@@ -168,6 +168,70 @@ func TestAuditQueryCmd_ManifestFilterAndUnlimited(t *testing.T) {
 	require.Contains(t, stdout.String(), "matched: 0 of 5 events")
 }
 
+// --request prints the whole record of a request. The events of disclosure,
+// validation and a refused answer's incident name only its session; they are
+// printed with it, those of a request served at the same time are not, nor is
+// an event that names neither.
+func TestAuditQueryCmd_ARequestWithTheEventsOfItsSessions(t *testing.T) {
+	t.Parallel()
+	t0 := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+	var events []audit_event.AuditEvent
+	add := func(id string, kind audit_event.Kind, req ids.RequestID, sess ids.SessionID) {
+		events = append(events, audit_event.AuditEvent{
+			EventID: ids.AuditEventID(id), Kind: kind,
+			OccurredAt: t0.Add(time.Duration(len(events)) * time.Minute),
+			RequestID:  req, SessionID: sess, Payload: []byte(`{}`),
+		})
+	}
+	add("a-01", audit_event.KindRequestReceived, "req-a", "")
+	add("b-01", audit_event.KindRequestReceived, "req-b", "")
+	add("a-02", audit_event.KindSessionIssued, "req-a", "ses-1")
+	add("b-02", audit_event.KindSessionIssued, "req-b", "ses-2")
+	add("a-03", audit_event.KindDisclosureAuthorized, "", "ses-1")
+	add("b-03", audit_event.KindDisclosureAuthorized, "", "ses-2")
+	add("none", audit_event.KindTrustEvaluated, "", "")
+	add("a-04", audit_event.KindSessionInvalidated, "req-a", "ses-1")
+	add("a-05", audit_event.KindSessionIssued, "req-a", "ses-3") // its job, given out once more
+	add("a-06", audit_event.KindDisclosureAuthorized, "", "ses-3")
+	add("b-04", audit_event.KindValidationCompleted, "", "ses-2")
+	add("a-07", audit_event.KindValidationCompleted, "", "ses-3")
+	add("a-08", audit_event.KindIncidentDetected, "", "ses-3")
+	add("b-05", audit_event.KindReleaseDecided, "req-b", "ses-2")
+	add("a-09", audit_event.KindReleaseDecided, "req-a", "ses-3")
+	path, _, _ := signedAuditFixture(t, events)
+
+	for name, tc := range map[string]struct {
+		args []string
+		want string
+	}{
+		"one of two":              {[]string{"--request", "req-a"}, "a-01 a-02 a-03 a-04 a-05 a-06 a-07 a-08 a-09"},
+		"the other":               {[]string{"--request", "req-b"}, "b-01 b-02 b-03 b-04 b-05"},
+		"from after its sessions": {[]string{"--request", "req-a", "--since", "2026-04-01T12:11:00Z"}, "a-07 a-08 a-09"},
+		"one kind of it":          {[]string{"--request", "req-b", "--kind", "VALIDATION_COMPLETED"}, "b-04"},
+		"one session of it":       {[]string{"--request", "req-a", "--session", "ses-3"}, "a-05 a-06 a-07 a-08 a-09"},
+		"another's session":       {[]string{"--request", "req-a", "--session", "ses-2"}, ""},
+		"a request not there":     {[]string{"--request", "req-c"}, ""},
+		"none asked for":          {nil, "a-01 b-01 a-02 b-02 a-03 b-03 none a-04 a-05 a-06 b-04 a-07 a-08 b-05 a-09"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var stdout, stderr bytes.Buffer
+			rc := auditCmd(append([]string{"query", "--audit", path, "--json"}, tc.args...), &stdout, &stderr)
+			require.Equal(t, 0, rc, stderr.String())
+			require.Empty(t, stderr.String())
+			var got []string
+			for line := range strings.Lines(stdout.String()) {
+				var e struct {
+					EventID string `json:"event_id"`
+				}
+				require.NoError(t, json.Unmarshal([]byte(line), &e), line)
+				got = append(got, e.EventID)
+			}
+			require.Equal(t, tc.want, strings.Join(got, " "))
+		})
+	}
+}
+
 // parseOptionalTime accepts nothing or RFC 3339 and names the flag it
 // refuses.
 func TestParseOptionalTime(t *testing.T) {
@@ -204,7 +268,7 @@ func TestMatchesFilters(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			require.Equal(t, tc.want, matchesFilters(evt, tc.kind, tc.sess, tc.man, "", tc.since, tc.until))
+			require.Equal(t, tc.want, matchesFilters(evt, tc.kind, tc.sess, tc.man, tc.since, tc.until))
 		})
 	}
 }
@@ -357,20 +421,26 @@ func TestSinglePubkeyResolver(t *testing.T) {
 	require.ErrorContains(t, err, "only signing_audit")
 }
 
-// A chain whose link is cut is an integrity error naming the event.
-func TestVerifyEventsInOrder_BrokenLink(t *testing.T) {
+// A log an event was taken out of is broken: every event left is sound by
+// itself, and the one after the gap does not link to the one before it.
+func TestAuditVerifyCmd_AnEventTakenOut(t *testing.T) {
 	t.Parallel()
-	_, pub, kid, events := buildAuditFixture(t, 3)
-	resolver := newSinglePubkeyResolver(kid, crypto.SuiteEd25519, pub)
-	require.NoError(t, verifyEventsInOrder(events, resolver))
-	require.NoError(t, verifyEventsInOrder(nil, resolver), "an empty log is sound")
+	_, pub, kid, events := buildAuditFixture(t, 4)
+	dir := t.TempDir()
+	auditPath, pubPath := filepath.Join(dir, "audit.bbolt"), filepath.Join(dir, "audit.pub")
+	require.NoError(t, os.WriteFile(pubPath, pub, 0o600))
+	bs, err := store.Open(auditPath)
+	require.NoError(t, err)
+	for _, i := range []int{0, 1, 3} {
+		require.NoError(t, events[i].VerifySignature(newSinglePubkeyResolver(kid, crypto.SuiteEd25519, pub)))
+		require.NoError(t, bs.Append(events[i]))
+	}
+	require.NoError(t, bs.Close())
 
-	cut := append([]audit_event.AuditEvent(nil), events...)
-	cut[2].PrevHash = bytes.Repeat([]byte{0xFF}, audit_event.HashSize)
-	err := verifyEventsInOrder(cut, resolver)
-	require.Equal(t, shared_errors.CategoryIntegrity, shared_errors.CategoryOf(err))
-	require.Equal(t, shared_errors.CodeSignatureInvalid, shared_errors.CodeOf(err))
-	require.ErrorContains(t, err, "event #2: prev_hash does not link to event #1")
+	var stdout, stderr bytes.Buffer
+	rc := auditCmd([]string{"verify", "--audit", auditPath, "--audit-pubkey", pubPath, "--audit-kid", string(kid)}, &stdout, &stderr)
+	require.Equal(t, 4, rc)
+	require.Contains(t, stderr.String(), "event #2: prev_hash does not link to event #1")
 }
 
 // readEd25519PublicKey takes a PKIX PEM or the raw 32 bytes and nothing else.

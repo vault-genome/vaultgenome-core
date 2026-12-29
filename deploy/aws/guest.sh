@@ -32,7 +32,7 @@
 #      launch measurement, AWS's published UEFI measured for this vCPU
 #      count, and the VLEK's CSP_ID — pinned on the other side, every key
 #      file sealed with the firmware's derived key (on EC2 the fleet's:
-#      KNOWN_ISSUES 19, so no reboot is needed before sealing, and a
+#      no reboot is needed before sealing, and a
 #      stop/start that moves the instance opens them again);
 #   5. a genome is made and sealed, both daemons start as services, a gate
 #      job goes over the Return Path — the worker's report signed by the
@@ -343,9 +343,9 @@ except Exception: print("")' 2>/dev/null | sed 's/.*verification failed: //' | c
   case "$reason" in
     *"TCB floor"*|*"shows no fix for AMD-SB-"*)
       # ADR 0033: a chip that lacks a fix AMD has published is refused at
-      # admission. The host is AWS's choice, not this deployment's: a stop
-      # and start lands the instance on another.
-      fail "REFUSED by the verifier, not by this deployment: $reason — the host AWS placed this instance on lacks a fix AMD has published for its chip (ADR 0033). Stop and start the instance (it moves to another host) and run this script again, or deploy again";;
+      # admission. The host is AWS's choice, not this deployment's: the
+      # next deployment gets one of its own.
+      fail "REFUSED by the verifier, not by this deployment: $reason — the host AWS placed this instance on lacks a fix AMD has published for its chip (ADR 0033). Remove this deployment and deploy again: AWS places the instance on another host";;
     *) fail "the worker did not open a session with the authority in 120 s${reason:+: $reason}";;
   esac
 fi
@@ -444,7 +444,7 @@ sleep 3
   echo "  release      the checksums list verified on this guest under $IDENTITY_PREFIX$TAG; $(kv checksums_ok)"
   echo "  chip         $(grep -o 'product=[^ ]* .*' "$OUT/chip.txt" | head -1)"
   echo "  identities   vault $(kv vault_measurement | cut -c1-16)… = worker $(kv worker_measurement | cut -c1-16)… (the launch measurement: AWS's published UEFI for $(cat "$OUT/nproc.txt") vCPUs, pinned on both sides); the provider $(kv provider_pin)"
-  echo "  key files    sealed with the firmware's derived key ($(kv vault_sealer | sed 's/ worker.*//')) — on EC2 the fleet's: they open on any EC2 SEV-SNP guest of this measurement and policy (KNOWN_ISSUES 19); provision exit $(kv 'provision exit')"
+  echo "  key files    sealed with the firmware's derived key ($(kv vault_sealer | sed 's/ worker.*//')) — on EC2 the fleet's: they open on any EC2 SEV-SNP guest of this measurement and policy (KNOWN_ISSUES, Chips and clouds); provision exit $(kv 'provision exit')"
   echo "  services     sagvd ready after $(kv sagvd_ready_after), the session open after $(kv session_opened_after); back after the audit read: ready $(kv restart_sagvd_ready_after), session $(kv restart_session_opened_after)"
   echo "  gate         $(sed -n 's/^gate_level=\([^ ]*\).*/\1/p' "$OUT/steps.txt" | head -1) at rung $(sed -n 's/^gate_level=.*rung=\([^ ]*\).*/\1/p' "$OUT/steps.txt" | head -1), $(sed -n 's/^gate_level=.*n_exact=\([^ ]*\).*/\1/p' "$OUT/steps.txt" | head -1) of $(sed -n 's/^gate_level=.*fixtures=\([^ ]*\).*/\1/p' "$OUT/steps.txt" | head -1) fixtures byte for byte, $(kv job_wait) after submission"
   echo "  audit log    ok=$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1]))["ok"]).lower())' "$OUT/audit-verify.json" 2>/dev/null), $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["event_count"])' "$OUT/audit-verify.json" 2>/dev/null) events verified under the operator's key"

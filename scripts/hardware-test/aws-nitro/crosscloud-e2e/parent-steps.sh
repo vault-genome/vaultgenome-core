@@ -34,8 +34,8 @@ YAML
 build() {
   rm -rf "$VG/build" && mkdir -p "$VG/build" && cd "$VG/build" || return 1
   tar xzf "$VG/rootfs.tgz" || return 1
-  # The enclave's init mounts /dev, /proc, /run, /tmp and /sys in the
-  # image's root, which must exist (part four's first stage).
+  # The enclave's init mounts /dev, /proc, /run, /tmp and /sys in the image's
+  # root, where they must exist.
   mkdir -p rootfs/dev rootfs/proc rootfs/sys rootfs/run rootfs/tmp || return 1
   cat > Dockerfile <<'DOCKER'
 FROM scratch
@@ -44,7 +44,7 @@ ENTRYPOINT ["/acp-bootstrap", "-config", "/etc/vg/dest.json"]
 DOCKER
   sudo docker build -q -t vg-acp-bootstrap:latest . || return 1
   sudo nitro-cli build-enclave --docker-uri vg-acp-bootstrap:latest --output-file "$EIF" > "$OUT/eif-build.json" || return 1
-  nitro-cli describe-eif --eif-path "$EIF" > "$OUT/eif-describe.json" || return 1
+  sudo nitro-cli describe-eif --eif-path "$EIF" > "$OUT/eif-describe.json" || return 1
   ( cd rootfs && find . -type f -print0 | sort -z | xargs -0 sha256sum ) > "$OUT/image-files.sha256"
   sha256sum "$EIF" > "$OUT/eif.sha256"
   cat "$OUT/eif-describe.json"

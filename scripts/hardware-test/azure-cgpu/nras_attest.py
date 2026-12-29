@@ -1,72 +1,64 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Collect the H100's attestation evidence for a nonce through NVIDIA's
-local verifier package (NVML), send it to NVIDIA's Remote Attestation
-Service, and write everything down: the raw evidence (attestation report
-and certificate chain), the EAT tokens NRAS returned, the JWKS they verify
-under, and a decoded copy of the claims — no verification here; the
-verifier in internal/shared/tee does that, offline, from these files.
+"""What NVIDIA says of this machine's GPUs for a nonce, written down for the
+record:
 
-Runs with the local GPU verifier's own interpreter, which has NVML and
-requests: /usr/local/lib/local_gpu_verifier/.venv/bin/python nras_attest.py
-<nonce-hex-64> <out-dir>
+    python3 nras_attest.py NONCE OUT
+
+It runs gpu-token.py, the command that the daemons run, and keeps in OUT the
+evidence (gpu-evidence.json, and per GPU the attestation report and the
+certificate chain), the answer of NVIDIA's service, the keys that its tokens
+are signed with, and a readable copy of their claims. It verifies no signature:
+the verifier in internal/shared/tee does, from these files. It ends with 1 where
+NVIDIA does not confirm the GPUs.
 """
 import base64
 import json
+import os
+import subprocess
 import sys
-import time
+import urllib.request
 
-import requests
-from verifier import cc_admin
-
-NRAS = "https://nras.attestation.nvidia.com/v3/attest/gpu"
+COMMAND = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gpu-token.py")
 JWKS = "https://nras.attestation.nvidia.com/.well-known/jwks.json"
 
 
-def b64url_json(part: str) -> dict:
-    part += "=" * (-len(part) % 4)
-    return json.loads(base64.urlsafe_b64decode(part))
+def readable(token: str) -> dict:
+    header, claims = (json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4))) for part in token.split(".")[:2])
+    return {"header": header, "claims": claims}
 
 
 def main(nonce: str, out: str) -> int:
-    evidence = cc_admin.collect_gpu_evidence_remote(nonce)
-    if not evidence:
-        print("no GPU evidence collected", file=sys.stderr)
-        return 1
-    with open(f"{out}/gpu-evidence.json", "w") as f:
-        json.dump({"nonce": nonce, "arch": "HOPPER", "evidence_list": evidence}, f, indent=1)
-    for i, e in enumerate(evidence):
-        with open(f"{out}/gpu{i}-attestation-report.bin", "wb") as f:
-            f.write(base64.b64decode(e["evidence"]))
-        with open(f"{out}/gpu{i}-cert-chain.pem", "wb") as f:
-            f.write(base64.b64decode(e["certificate"]))
-    payload = {"nonce": nonce, "evidence_list": [{"evidence": e["evidence"], "certificate": e["certificate"]} for e in evidence],
-               "arch": "HOPPER", "claims_version": "2.0"}
-    t0 = time.time()
-    r = requests.post(NRAS, headers={"Content-Type": "application/json"}, data=json.dumps(payload), timeout=60)
-    elapsed = time.time() - t0
-    with open(f"{out}/nras-response.json", "w") as f:
-        f.write(r.text)
-    print(f"NRAS {NRAS}: HTTP {r.status_code} in {elapsed:.2f}s")
-    if r.status_code != 200:
-        return 1
-    token = r.json()
-    overall = token[0][1]
-    detached = token[1]
-    decoded = {"overall": {"header": b64url_json(overall.split(".")[0]), "claims": b64url_json(overall.split(".")[1])},
-               "detached": {k: {"header": b64url_json(v.split(".")[0]), "claims": b64url_json(v.split(".")[1])} for k, v in detached.items()}}
-    with open(f"{out}/nras-claims-decoded.json", "w") as f:
-        json.dump(decoded, f, indent=1)
-    jwks = requests.get(JWKS, timeout=30)
-    with open(f"{out}/nras-jwks.json", "w") as f:
-        f.write(jwks.text)
-    c = decoded["overall"]["claims"]
-    print("overall:", {k: c.get(k) for k in ("iss", "x-nvidia-ver", "x-nvidia-overall-att-result", "eat_nonce", "exp")})
-    for k, v in decoded["detached"].items():
-        cl = v["claims"]
-        print(k, {kk: cl.get(kk) for kk in ("measres", "x-nvidia-gpu-attestation-report-nonce-match", "x-nvidia-gpu-driver-version",
-                                            "x-nvidia-gpu-vbios-version", "hwmodel", "secboot", "dbgstat", "x-nvidia-gpu-arch-check")})
-    return 0
+    ran = subprocess.run([sys.executable, COMMAND, nonce], stdout=subprocess.PIPE, check=False)
+    if ran.returncode:
+        return ran.returncode
+    said = json.loads(ran.stdout)
+
+    def keep(name: str, what) -> None:
+        with open(os.path.join(out, name), "w", encoding="utf-8") as f:
+            json.dump(what, f, indent=1)
+
+    keep("gpu-evidence.json", {"nonce": nonce, "arch": "HOPPER", "evidence_list": said["gpu_evidence"]})
+    for i, e in enumerate(said["gpu_evidence"]):
+        for name, value in (("attestation-report.bin", e["evidence"]), ("cert-chain.pem", e["certificate"])):
+            with open(os.path.join(out, f"gpu{i}-{name}"), "wb") as f:
+                f.write(base64.b64decode(value))
+    keep("nras-response.json", said["nras"])
+    (_, overall), detached = said["nras"]
+    claims = {"overall": readable(overall), "detached": {gpu: readable(token) for gpu, token in detached.items()}}
+    keep("nras-claims-decoded.json", claims)
+    with urllib.request.urlopen(JWKS, timeout=30) as answer:
+        keep("nras-jwks.json", json.load(answer))
+
+    def show(who: str, c: dict, names) -> None:
+        print(who + ":", {n: c.get(n) for n in names})
+
+    whole = claims["overall"]["claims"]
+    show("overall", whole, ("iss", "x-nvidia-ver", "x-nvidia-overall-att-result", "eat_nonce", "exp"))
+    for gpu, token in claims["detached"].items():
+        show(gpu, token["claims"], ("measres", "x-nvidia-gpu-attestation-report-nonce-match", "x-nvidia-gpu-driver-version",
+                                    "x-nvidia-gpu-vbios-version", "hwmodel", "secboot", "dbgstat", "x-nvidia-gpu-arch-check", "x-nvidia-error-details"))
+    return 0 if whole.get("x-nvidia-overall-att-result") is True else 1
 
 
 if __name__ == "__main__":

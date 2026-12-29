@@ -2,10 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Package teemetrics instruments TEE Producer / Verifier
-// implementations with Prometheus-format counters + histograms.
+// implementations with Prometheus-format counters and histograms.
 //
-// Daemons that want metrics call New(registry) once at startup and
-// then wrap each constructed adapter:
+// sagvd calls New(registry) once at startup and wraps the adapters it
+// has constructed:
 //
 //	rec := teemetrics.New(registry)
 //	producer := rec.WrapProducer(string(provider), rawProducer)
@@ -19,8 +19,8 @@
 //     success / error; provider is the family of what was attested —
 //     the daemon's own for produce, the peer's for verify.
 //   - vg_tee_attestation_duration_seconds{provider, role}: latency
-//     distribution per call. Useful for SLO setting and detecting
-//     when MAA / KMS / DCAP-collateral fetches start regressing.
+//     distribution per call. It shows a verifier service that has
+//     become slow.
 //   - vg_tee_capability_total{provider, available}: the family the
 //     daemon attests as, counted once by RecordCapability at startup.
 //
@@ -30,8 +30,7 @@
 //
 // # Why a wrapper, not in-adapter instrumentation
 //
-// Wrapping keeps the TEE adapters' own code path metrics-free. Tests
-// that build adapters directly (without a Recorder) keep working.
-// Daemons that DO want metrics opt in by wrapping. The wrap pattern
-// also means new metrics can be added without modifying adapter code.
+// The TEE adapters count nothing themselves. A program that wants the
+// numbers wraps them, one that does not uses them as they are, and a
+// new metric needs no change in an adapter.
 package teemetrics

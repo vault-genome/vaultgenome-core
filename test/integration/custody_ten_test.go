@@ -11,20 +11,20 @@ import (
 	"time"
 )
 
-// Ten losses in a row, on the release binaries (stage 1, step 12; ADR 0042,
-// decision 8). Ten times over: the primary and one custodian are lost at
-// once, the two that stay give the key to the standby, which restores it,
-// EXACT, and goes on; with no person the two replace the lost one with the
-// next machine of the reserve; and the operator signs the next policy — the
-// machine that took over as the primary, a new standby, the set in force,
-// a new machine of the reserve — once the replacement is whole, each of the
-// three holding the newest generation by one sharing. The place lost goes
-// round, 1, 2, 3, 1, …: from the fourth loss on, every custodian lost came
-// in by a replacement. After each loss the key is given, of no older
-// generation than the one before; at the end the three in force are
-// machines that came in by replacements. The last of them has given no
-// share yet: under the next policy the primary alone is lost, and each of
-// the three gives its share, EXACT.
+// Ten losses in a row, on the release binaries (ADR 0042, decision 8). Ten
+// times over: the primary and one custodian are lost at once, the two that
+// stay give the key to the standby, which restores it, EXACT, and goes on;
+// with no person the two replace the lost one with the next machine of the
+// reserve; and the operator signs the next policy — the machine that took
+// over as the primary, a new standby, the set in force, a new machine of
+// the reserve — once the replacement is whole, each of the three holding
+// the newest generation by one sharing. The place lost goes round, 1, 2, 3,
+// 1, …: from the fourth loss on, every custodian lost came in by a
+// replacement. After each loss the key is given, of no older generation
+// than the one before; at the end the three in force are machines that came
+// in by replacements. The last of them has given no share yet: under the
+// next policy the primary alone is lost, and each of the three gives its
+// share, EXACT.
 func TestLiveCustody_TenLossesInARow(t *testing.T) {
 	r := newCustodyRigWith(t, "5s", custodyRigOptions{goesOn: true, reserve: 1, lostAfter: "20s"})
 	h := r.firstHop(t)

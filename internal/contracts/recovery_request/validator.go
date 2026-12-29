@@ -8,13 +8,11 @@ import (
 )
 
 // Validate performs all static, non-authority checks on the RecoveryRequest.
-// It does NOT perform trust admission — that is a separate, policy-driven
-// decision made by /internal/vault/trust.
+// It does NOT perform trust admission: that is a decision of its own, made
+// under the policy by internal/vault/trust.
 //
-// Returned errors are classified via /internal/shared/errors so that the
-// caller (intake) emits the correct AuditEvent kind. Structural failures
-// classify as CategoryStructural; unsupported schema versions classify as
-// CategoryStructural with CodeSchemaVersionUnsupported.
+// Every refusal is of CategoryStructural (internal/shared/errors). An
+// unsupported schema version has the code CodeSchemaVersionUnsupported.
 func (r RecoveryRequest) Validate() error {
 
 	// SchemaVersion gate — first and unconditional.

@@ -47,6 +47,11 @@ func mustField(t *testing.T, q *big.Int) *field {
 
 func (f *field) big(e elem) *big.Int { return new(big.Int).SetBytes(f.encode(e)) }
 
+// public returns the public value v, reduced into the field, as an elem.
+func (f *field) public(v *big.Int) elem {
+	return bigToElem(new(big.Int).Mod(v, f.qBig))
+}
+
 // testFields are the field the package uses, a field of another size
 // (the scalars of P-256, for RFC 9591's vectors) and two small ones.
 func testFields(t *testing.T) map[string]*field {

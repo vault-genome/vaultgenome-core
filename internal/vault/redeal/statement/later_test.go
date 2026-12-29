@@ -29,12 +29,12 @@ func (d deafened) Unwrap() tee.Verifier { return d.Verifier }
 // maker's signature and to what the report under it claims — the
 // measurement it names, over this statement, is one the policy pins —, and
 // not to the report's chip maker again (ADR 0042, "What a later reader
-// cannot check"; finding A4-5): a reader to whom no chip's maker answers
-// holds it, where one that reads it as it is made cannot. What the report
-// claims is held all the same: a measurement the policy does not pin, or
-// none pinned; a report over another statement, put under the maker's own
-// signature; a report of another attestor than the policy pins; a verifier
-// that reads no claims, or none — each is refused.
+// cannot check"): a reader to whom no chip's maker answers holds it, where
+// one that reads it as it is made cannot. What the report claims is held
+// all the same: a measurement the policy does not pin, or none pinned; a
+// report over another statement, put under the maker's own signature; a
+// report of another attestor than the policy pins; a verifier that reads
+// no claims, or none — each is refused.
 func TestCheck_ALaterReaderHoldsTheReportToWhatItClaims(t *testing.T) {
 	r := newRig(t)
 	q := r.question(AboutHere, 0)

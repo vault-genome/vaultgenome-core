@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath"
@@ -248,13 +249,14 @@ type JobQueue struct {
 	// and, without a store, every job ever seen, so GET /v1/jobs/{id}
 	// still answers. With a store a finished job leaves the map as soon
 	// as its view is on disk, where GetRaw reads it: an authority that
-	// runs for a month holds its jobs in flight, not its history
-	// (KNOWN_ISSUES #18).
+	// runs for a month holds its jobs in flight, not its history.
 	jobs map[string]*Job
 	// pending is the FIFO order of queued job IDs. When a job
 	// transitions out of Queued, it is removed from pending but
-	// stays in jobs.
+	// stays in jobs. depth is how many they are, for Depth. Both are
+	// written by line alone.
 	pending []string
+	depth   atomic.Int64
 
 	clock shared_time.Clock
 	// maxWaiting bounds how many jobs may wait (SetMaxWaiting; 0: no
@@ -424,17 +426,10 @@ func NewJobID() (string, error) {
 	return id, nil
 }
 
-// Submit enqueues an admitted job under its pre-minted id (NewJobID):
-// the flow intake produced, the genome it named, and how long the worker
-// will have. An id already in the queue is refused. Nothing is left on
-// the store to resume the job from; SubmitRecorded is the submission the
-// daemon makes.
-func (q *JobQueue) Submit(id string, flow *orchestration.Flow, info genomeInfo, deadline time.Duration) (JobView, error) {
-	return q.SubmitRecorded(id, flow, info, deadline, JobRecord{})
-}
-
-// SubmitRecorded is Submit with what the store keeps to admit the job
-// again after a restart (ADR 0026).
+// SubmitRecorded enqueues an admitted job under its pre-minted id
+// (NewJobID): the flow intake produced, the genome it named, how long the
+// worker will have, and what the store keeps to admit the job again after a
+// restart (ADR 0026). An id already in the queue is refused.
 func (q *JobQueue) SubmitRecorded(id string, flow *orchestration.Flow, info genomeInfo, deadline time.Duration, rec JobRecord) (JobView, error) {
 	if id == "" {
 		return JobView{}, shared_errors.Structural(shared_errors.CodeRequiredFieldMissing, "sagvd: job id required", nil)
@@ -467,7 +462,7 @@ func (q *JobQueue) SubmitRecorded(id string, flow *orchestration.Flow, info geno
 		return JobView{}, shared_errors.Structural(shared_errors.CodeFieldValueInvalid, "sagvd: job id already queued", nil)
 	}
 	q.jobs[id] = j
-	q.pending = append(q.pending, id)
+	q.line(append(q.pending, id))
 	view := j.toView() // render under the lock; Next may flip j.Status concurrently
 	store := q.store
 	q.mu.Unlock()
@@ -649,14 +644,16 @@ func (q *JobQueue) Get(id string) (JobView, bool) {
 	return view, true
 }
 
-// Depth reports the count of pending (not-yet-dispatched) jobs. Used
-// by the queue_depth gauge.
-func (q *JobQueue) Depth() int {
-	q.mu.Lock()
-	n := len(q.pending)
-	q.mu.Unlock()
-	return n
+// line makes ids the jobs that wait, in their order. Under mu.
+func (q *JobQueue) line(ids []string) {
+	q.pending = ids
+	q.depth.Store(int64(len(ids)))
 }
+
+// Depth reports the count of pending (not-yet-dispatched) jobs. The
+// sagvd_queue_depth gauge reads it at every scrape, which does not wait for
+// the queue's lock.
+func (q *JobQueue) Depth() int { return int(q.depth.Load()) }
 
 // ErrQueueClosed is returned from Next when the context is cancelled.
 var ErrQueueClosed = errors.New("sagvd: job queue: context done")
@@ -676,12 +673,11 @@ func (q *JobQueue) Next(ctx context.Context) (Job, error) {
 		q.mu.Lock()
 		if len(q.pending) > 0 {
 			id := q.pending[0]
-			q.pending = q.pending[1:]
+			q.line(q.pending[1:])
 			j, ok := q.jobs[id]
 			if !ok {
-				// Should never happen: we keep them in sync, but a
-				// belt-and-suspenders check keeps the invariant
-				// visible to future maintainers.
+				// pending and jobs change together, under the lock; an id without
+				// its job is skipped.
 				q.mu.Unlock()
 				continue
 			}
@@ -704,7 +700,7 @@ func (q *JobQueue) Next(ctx context.Context) (Job, error) {
 }
 
 // Requeue puts a running job back at the head of the queue, untouched:
-// the worker it was about to go to must attest again first.
+// the worker it was about to go to must attest again first, or has left.
 func (q *JobQueue) Requeue(id string) {
 	q.mu.Lock()
 	j, ok := q.jobs[id]
@@ -714,7 +710,7 @@ func (q *JobQueue) Requeue(id string) {
 	}
 	j.Status = JobStatusQueued
 	j.StartedAt = time.Time{}
-	q.pending = append([]string{id}, q.pending...)
+	q.line(append([]string{id}, q.pending...))
 	q.mu.Unlock()
 	q.transition(id, jobstore.StatusQueued, "")
 }

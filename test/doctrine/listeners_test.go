@@ -24,8 +24,7 @@ import (
 // A port that a program of the product opens has its row in the threat
 // model: who calls it, and what guards it. A new one changes the threat
 // surface, and such a change is reviewed with its decision
-// (docs/security/threat_model.md, "Maintenance"). Until 2026-12-26 the page
-// had no such table, and three decisions had opened ports with no review.
+// (docs/security/threat_model.md, "Maintenance").
 
 // opensAPort is a call that opens one, in each language of the product.
 var opensAPort = map[string]*regexp.Regexp{

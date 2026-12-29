@@ -2,34 +2,35 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# The reference deployment from the RELEASE IMAGES: the Return Path on real
-# AMD SEV-SNP with sagvd and acp-compute running from the two container
-# images a release carries, not from this tree and not from the release's
-# binaries on the host. What an operator who deploys from the registry
-# does, recorded end to end:
+# A release's container images, verified and run on real AMD SEV-SNP: what an
+# operator who deploys from the registry does. sagvd and acp-compute run from
+# the two images; no program of the product comes from this tree.
 #
-#   1. downloads the release's images-<tag>.txt and verifies it under its
-#      Sigstore bundle; verifies each image by digest — the keyless
-#      signature under the release workflow's identity, the SPDX SBOM
-#      attestation, the SLSA container provenance — and exports each
-#      image to check that the binary inside is byte-identical to the
-#      release asset of the same name (the asset's bundle verified too);
-#   2. pulls both images by digest into tarballs (crane) and uploads them,
-#      with the released acpctl, acp-keygen and worker package, to a new
-#      private bucket — the guest loads the images from there, so nothing
-#      on the guest reaches the registry or trusts a tag;
-#   3. boots an n2d SEV-SNP Confidential VM whose startup script is
-#      cvm-returnpath-images.sh: the daemons run as containers with the
-#      chip reachable the way deploy/compose/README.md states (the whole
-#      configfs bound read-write, Docker's default AppArmor profile set
-#      aside, the two devices passed, root inside), both attest with the
-#      chip, the thief and the unpinned worker are refused, a gate job
-#      runs, the verdict and the audit log come back;
-#   4. decodes the results, keeps the verification records next to them,
-#      and deletes the VM and the bucket — always, also on failure.
+#   1. Downloads the release's images-<tag>.txt and verifies it under its
+#      Sigstore bundle. Verifies each image by digest: the keyless signature
+#      under the release workflow's identity, the SPDX SBOM attestation, the
+#      SLSA container provenance. Exports each image: the binary inside must
+#      be byte for byte the release asset of the same name, whose bundle is
+#      verified too.
+#   2. Pulls the images by digest into tarballs (crane) and uploads the two
+#      default ones, with the released acpctl, acp-keygen and worker package,
+#      to a new private bucket. The guest loads the images from there, so
+#      nothing on it reaches the registry or trusts a tag.
+#   3. Boots an n2d SEV-SNP Confidential VM whose startup script is
+#      cvm-returnpath-images.sh. The daemons run as containers with the chip
+#      reachable as deploy/compose/README.md states: the whole configfs bound
+#      read-write, Docker's default AppArmor profile set aside, the two
+#      devices passed, root inside. Both attest with the chip, the thief and
+#      the unpinned worker are refused, a gate job runs, and the verdict and
+#      the audit log come back.
+#   4. Decodes the results beside the verification records, compares the two,
+#      says PASS or FAIL, and deletes the VM and the bucket, after a failure
+#      too. The run ends with 4 when a machine may still run.
 #
 # Usage: run.sh <project> <tag> [zone]        (an n2d-standard-4 for ~15 min)
-# Needs gh, cosign, slsa-verifier, go (crane runs through `go run`), gcloud.
+# Needs gh, cosign, slsa-verifier, go (crane runs through `go run`), git, curl,
+# gcloud and python3. The record is evidence/<the guest's stamp>/, with the
+# runner's checks in verify/.
 set -euo pipefail
 PROJECT="${1:?usage: run.sh <project> <tag> [zone]}"
 TAG="${2:?usage: run.sh <project> <tag> [zone]}"
@@ -56,19 +57,22 @@ RAW_DIR="${VG_E2E_RAW_DIR:-$HOME/.cache/vaultgenome/release-deploy-images}"; mkd
 # outside the tree (RAW_DIR/failed-<stamp>).
 EVIDENCE="$WORK/evidence"; PUBLISHED=0
 mkdir -p "$EVIDENCE/verify"
-# cosign's TUF cache is this run's own (TUF_ROOT): two kits in the same
-# minutes no longer race on one cache — on 2026-10-21 a verify-blob of this
-# kit failed on "failed to create TUF client" while another kit initialized
-# the shared cache beside it — and a fetch that stumbles on the mirror is
+# cosign's TUF cache is this run's own (TUF_ROOT), so that two kits in the
+# same minutes do not race on one, and a fetch that stumbles on the mirror is
 # retried.
 export TUF_ROOT="$WORK/tuf"
 retry() { local n; for n in 1 2 3; do "$@" && return 0; [ "$n" = 3 ] && return 1; echo "  (attempt $n failed; retrying in $((n * 5)) s)"; sleep $((n * 5)); done; }
+# shellcheck source-path=SCRIPTDIR source=../drop.sh
+. "$HERE/../drop.sh"
 cleanup() {
+  cleaning "$HERE"
   echo "cleanup: deleting $NAME and gs://$BUCKET"
-  gcloud compute instances delete "$NAME" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>&1 || true
-  gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT" >/dev/null 2>&1 || true
+  gcloud compute instances delete "$NAME" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>"$WORK/err" \
+    || grep -q 'was not found' "$WORK/err" || { cat "$WORK/err"; echo "WARNING: $NAME may still run; delete it by hand"; LEFT=1; }
+  drop "gs://$BUCKET" gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT"
   if [ "$PUBLISHED" = 0 ] && [ -d "$EVIDENCE" ]; then cp -R "$EVIDENCE" "$RAW_DIR/failed-$STAMP" && echo "the run's stage is kept at $RAW_DIR/failed-$STAMP (outside the tree)"; fi
   rm -rf "$WORK"
+  [ -z "${LEFT:-}" ] || exit 4
 }
 trap cleanup EXIT
 retry cosign initialize > "$EVIDENCE/verify/cosign-initialize.txt" 2>&1 || { echo "ERROR: cosign initialize failed three times (the TUF mirror)"; exit 1; }
@@ -98,12 +102,11 @@ cp "$DL/images-$TAG.txt" "$EVIDENCE/verify/"
 cat "$DL/images-$TAG.txt" | sed 's|^|  |'
 
 echo "== 1b. each image is publicly readable: an anonymous pull of its manifest"
-# A package pushed for the first time is private, and ghcr refuses an
-# anonymous reader (the first run of this kit, 2026-10-21 on v0.6.1-rc2,
-# found it: HTTP 403, cosign "authentication required"). An org owner makes
-# it public once — Package settings → Change visibility → Public — and the
-# pull below answers 200. No local registry login is consulted: this is
-# what an integrator sees.
+# A package pushed for the first time is private, and ghcr answers an
+# anonymous reader with HTTP 403 (cosign: "authentication required"). An org
+# owner makes it public once (Package settings → Change visibility → Public),
+# and the pull below answers 200. No local registry login is consulted: this
+# is what an integrator sees.
 while read -r ref; do
   repo="${ref%@*}"; repo="${repo#ghcr.io/}"; digest="${ref##*@}"
   tok="$(curl -sS "https://ghcr.io/token?scope=repository:$repo:pull" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
@@ -125,8 +128,7 @@ while read -r ref; do
   name="${ref##*/}"; name="${name%@*}"; digest="${ref##*@}"
   echo "  $name @ $digest"
   # `cosign verify` and `verify-attestation` print "Verification for <ref> --"
-  # over the checks they performed, not verify-blob's "Verified OK" (the
-  # kit's second run, 2026-10-21, counted the wrong line and stopped here).
+  # over the checks they made, not verify-blob's "Verified OK".
   retry cosign verify "$ref" --certificate-identity-regexp "$IDENTITY" --certificate-oidc-issuer "$ISSUER" --output text 2>&1 | rec "image-$name-cosign.txt" | { grep -c '^Verification for ' || true; } | sed 's|^|    signature verifications: |'
   retry cosign verify-attestation --type spdxjson "$ref" --certificate-identity-regexp "$IDENTITY" --certificate-oidc-issuer "$ISSUER" --output text 2>&1 | rec "image-$name-attestation.txt" | { grep -c '^Verification for ' || true; } | sed 's|^|    SBOM attestation verifications: |'
   retry slsa-verifier verify-image "$ref" --source-uri "github.com/$REPO" --source-tag "$TAG" 2>&1 | rec "image-$name-slsa.txt" | tail -1 | sed 's|^|    |'
@@ -190,8 +192,9 @@ echo "serial capture: $SERIAL ($(shasum -a 256 "$SERIAL" | cut -d' ' -f1))"
 DEC="$WORK/decoded"; mkdir -p "$DEC"
 "$E2E/decode-results.sh" "$SERIAL" "$DEC"
 GUEST_STAMP="$(ls "$DEC" | head -1)"; [ -n "$GUEST_STAMP" ] || { echo "no decoded guest record"; exit 1; }
-mv "$EVIDENCE/verify" "$DEC/$GUEST_STAMP/verify"
 GUEST="$HERE/evidence/$GUEST_STAMP"; mkdir -p "$HERE/evidence"
+[ ! -e "$GUEST" ] || { echo "ERROR: $GUEST is there already: another run began in the same second"; exit 1; }
+mv "$EVIDENCE/verify" "$DEC/$GUEST_STAMP/verify"
 mv "$DEC/$GUEST_STAMP" "$GUEST"; PUBLISHED=1
 echo "evidence: $GUEST"
 echo "== 7. the guest's record against the runner's: the six inputs, and each loaded image's layers against its signed config"
@@ -205,4 +208,5 @@ for name in sagvd acp-compute; do
 done
 grep -E 'image|exit=|refused|session opened|gate_level|audit verify|elapsed' "$GUEST/steps.txt" | sed 's|^|  |'
 grep -q 'gate_level=EXACT' "$GUEST/steps.txt" && grep -q 'audit verify exit=0' "$GUEST/steps.txt" && grep -q 'rogue refused' "$GUEST/steps.txt" \
+  && grep -q 'rogue with the sealed files exit=1 sealed to' "$GUEST/steps.txt" \
   && echo "PASS: the Return Path from the release images on SEV-SNP ($GUEST_STAMP)" || { echo "FAIL: see $GUEST/steps.txt"; exit 1; }

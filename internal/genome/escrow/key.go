@@ -117,8 +117,7 @@ func NewPrivateKey(suite kms.Suite, raw []byte) (*PrivateKey, error) {
 func (k *PrivateKey) Suite() kms.Suite { return k.suite }
 
 // Bytes returns the private key in the KEM's SerializePrivateKey form: a
-// copy, which the caller clears once what it lent it to is done with it
-// (finding A1-3).
+// copy, which the caller clears once what it lent it to is done with it.
 func (k *PrivateKey) Bytes() []byte { return append([]byte(nil), k.raw...) }
 
 // PublicKey returns the public half.

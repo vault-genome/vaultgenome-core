@@ -42,9 +42,9 @@ func shareFixture() KeyReleaseToken {
 // A second share of one sharing of a key is found in one look, however
 // many shares a token carries: Validate runs before the signature is
 // checked, and a token of N shares of one key costs it N looks, not N²
-// comparisons of their commitments (finding A8-6). 100 000 shares of one
-// key, each of a sharing of its own, validate in well under the time the
-// comparisons would take; one more, of a sharing among them, is found.
+// comparisons of their commitments. 100 000 shares of one key, each of a
+// sharing of its own, validate in well under the time the comparisons
+// would take; one more, of a sharing among them, is found.
 func TestKeyReleaseToken_ManySharesOfOneKeyCostOneLookEach(t *testing.T) {
 	tok := shareFixture()
 	first := tok.Wrapped[0]
@@ -73,7 +73,7 @@ func TestKeyReleaseToken_ManySharesOfOneKeyCostOneLookEach(t *testing.T) {
 
 // Two sharings of one key whose commitments run into the same bytes, split
 // in other places, are two sharings: each commitment is named with its
-// length (finding A8-6).
+// length.
 func TestKeyReleaseToken_SharingsAreNamedByEachCommitment(t *testing.T) {
 	tok := shareFixture()
 	first := tok.Wrapped[0]
@@ -89,11 +89,10 @@ func TestKeyReleaseToken_SharingsAreNamedByEachCommitment(t *testing.T) {
 	require.NoError(t, tok.Validate(), "two sharings taken for one")
 }
 
-// A token of whole keys is what it was before a token could carry shares:
-// schema 2, and the same bytes under the signature and on the wire. The
-// two digests are those the tree before ADR 0042 (8af6566b) gives for
-// validFixture.
-func TestKeyReleaseToken_ATokenOfKeysIsWhatItWas(t *testing.T) {
+// A token of whole keys is of schema 2, and its bytes, under the
+// signature and on the wire, are those a reader that knows no shares
+// expects. The two digests hold validFixture to them.
+func TestKeyReleaseToken_ATokenOfKeysKeepsItsBytes(t *testing.T) {
 	t.Parallel()
 	require.EqualValues(t, 2, SchemaVersionCurrent)
 	tok := validFixture()

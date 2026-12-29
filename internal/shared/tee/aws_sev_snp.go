@@ -385,10 +385,6 @@ func newAWSSEVSNPProducer(chip *GCPSEVProducer, now func() time.Time) (*AWSSEVSN
 	return p, nil
 }
 
-// VLEK is what the host's VLEK said when the producer started: whose it
-// is (CSP_ID), for which product and TCB, until when.
-func (p *AWSSEVSNPProducer) VLEK() VLEKDetail { return *p.vlek }
-
 // VLEKOf is what a producer's VLEK says, when the producer is an EC2
 // SEV-SNP guest; ok false otherwise. For the daemons' identity.
 func VLEKOf(p Producer) (VLEKDetail, bool) {
@@ -629,17 +625,6 @@ var dmiSysVendor = func() string {
 // hostIsEC2 reports whether this guest runs on EC2, by its DMI vendor.
 func hostIsEC2() bool {
 	return dmiSysVendor() == "Amazon EC2"
-}
-
-// awsSEVSNPCapability: configfs-tsm on an EC2 instance.
-func awsSEVSNPCapability() (bool, string) {
-	if st, err := os.Stat(DefaultTSMReportDir); err != nil || !st.IsDir() {
-		return false, "AWS SEV-SNP: no configfs-tsm reports at " + DefaultTSMReportDir + " (not a Confidential VM, or kernel < 6.7)"
-	}
-	if v := dmiSysVendor(); v != "Amazon EC2" {
-		return false, fmt.Sprintf("AWS SEV-SNP: this guest's system vendor is %q, not Amazon EC2 (its reports are signed by the VCEK; run gcp-sev-snp or auto)", v)
-	}
-	return true, "AWS SEV-SNP: configfs-tsm reports available at " + DefaultTSMReportDir + " on an EC2 instance"
 }
 
 var (

@@ -31,18 +31,10 @@ const (
 	// key does not automatically compromise audit-chain continuity.
 	PurposeSigningAudit Purpose = 2
 
-	// PurposeSealing — AES-256-GCM sealing of DisclosureMessage payloads
-	// and of persisted vault material.
+	// PurposeSealing — AES-256-GCM sealing: the payloads of
+	// DisclosureMessages and, at a destination, the genome keys that were
+	// released to it.
 	PurposeSealing Purpose = 3
-
-	// PurposeSigningWitness — signing for the transparency log's
-	// SignedTreeHead. Kept separate from authority and audit so that a
-	// compromised authority or audit key cannot forge an STH that covers
-	// the same history with a different Merkle root. The doctrinal role
-	// of the witness log is to be the one place an adversary cannot
-	// silently rewrite even if they compromise the vault; giving it its
-	// own key purpose is the minimal cryptographic expression of that.
-	PurposeSigningWitness Purpose = 4
 )
 
 // String returns a stable, lowercase identifier for p.
@@ -54,8 +46,6 @@ func (p Purpose) String() string {
 		return "signing_audit"
 	case PurposeSealing:
 		return "sealing"
-	case PurposeSigningWitness:
-		return "signing_witness"
 	default:
 		return "unknown"
 	}
@@ -78,18 +68,6 @@ type VerifyingKey struct {
 	CreatedAt int64 // unix-nanos of creation; used for rotation ordering
 }
 
-// Verify checks sig over msg under the key's suite.
-func (vk VerifyingKey) Verify(msg, sig []byte) error {
-	if vk.Suite == "" {
-		return shared_errors.Structural(
-			shared_errors.CodeRequiredFieldMissing,
-			"keys: verifying key names no signature suite",
-			nil,
-		)
-	}
-	return crypto.VerifySuite(vk.Suite, vk.PublicKey, msg, sig)
-}
-
 // VerifyRecord checks the signature a record carries: the record's alg
 // (absent means ed25519) must be the key's suite — a record does not
 // choose an algorithm the key was not made for — and sig must verify
@@ -97,12 +75,6 @@ func (vk VerifyingKey) Verify(msg, sig []byte) error {
 // bad signature is.
 func (vk VerifyingKey) VerifyRecord(alg crypto.SignatureSuite, msg, sig []byte) error {
 	return crypto.VerifyRecord(vk.Suite, vk.PublicKey, alg, msg, sig)
-}
-
-// Public returns the key's public half named with its suite — what a
-// peer pins.
-func (vk VerifyingKey) Public() crypto.SuitePublicKey {
-	return crypto.SuitePublicKey{Suite: vk.Suite, Bytes: append([]byte(nil), vk.PublicKey...)}
 }
 
 // signingKey is the full key pair. It is never returned by the Resolver
@@ -157,8 +129,8 @@ func RecordAlg(signer Signer, kid ids.KeyID) (crypto.SignatureSuite, error) {
 	return crypto.RecordAlg(suite), nil
 }
 
-// Sealer is the symmetric-key capability. The vault uses this to wrap
-// DisclosureMessage payloads and to encrypt persisted state.
+// Sealer is the symmetric-key capability. The vault seals the payloads of
+// DisclosureMessages with it, and the worker opens them.
 type Sealer interface {
 	Seal(kid ids.KeyID, plaintext, aad []byte) (nonce, ciphertext []byte, err error)
 	Open(kid ids.KeyID, nonce, ciphertext, aad []byte) (plaintext []byte, err error)
@@ -166,11 +138,8 @@ type Sealer interface {
 
 // ---- in-memory keystore ----------------------------------------------------
 
-// InMemoryStore is the MVP keystore. It holds keys in process memory with
-// a mutex. Production would replace this with a store that sealed its
-// state under the TEE's sealing key and loaded only measured material.
-//
-// Exported methods satisfy Resolver, Signer, and Sealer.
+// InMemoryStore holds keys in process memory, behind a mutex. It
+// implements Resolver, Signer and Sealer. It keeps nothing on disk.
 type InMemoryStore struct {
 	mu      sync.RWMutex
 	signing map[ids.KeyID]signingKey
@@ -192,8 +161,7 @@ func NewInMemoryStore(clock shared_time.Clock) *InMemoryStore {
 }
 
 // GenerateSigning creates a fresh Ed25519 key pair and registers it under
-// kid with the given purpose — the suite every deployment before ADR
-// 0031 signs under. GenerateSigningSuite takes the suite.
+// kid with the given purpose. GenerateSigningSuite takes the suite.
 func (s *InMemoryStore) GenerateSigning(kid ids.KeyID, purpose Purpose) (VerifyingKey, error) {
 	return s.GenerateSigningSuite(kid, purpose, crypto.SuiteEd25519)
 }
@@ -226,9 +194,7 @@ func (s *InMemoryStore) RegisterSigningKey(kid ids.KeyID, purpose Purpose, key *
 			nil,
 		)
 	}
-	if purpose != PurposeSigningAuthority &&
-		purpose != PurposeSigningAudit &&
-		purpose != PurposeSigningWitness {
+	if purpose != PurposeSigningAuthority && purpose != PurposeSigningAudit {
 		return VerifyingKey{}, shared_errors.Structural(
 			shared_errors.CodeFieldValueInvalid,
 			"keys: purpose must be a signing purpose",
@@ -274,40 +240,9 @@ func (s *InMemoryStore) RegisterSigningKey(kid ids.KeyID, purpose Purpose, key *
 	return vk, nil
 }
 
-// RegisterSigningFromSeed registers a signing key pair derived
-// deterministically from a 32-byte Ed25519 seed. This is the
-// Phase-1 affordance that lets the acp-compute daemon load a stable
-// signing identity from operator config so that the key the vault
-// pinned out-of-band survives a worker restart. In Phase 3 this is
-// replaced by TEE-attested key derivation.
-//
-// The purpose field must be one of the signing purposes — the same
-// constraint as GenerateSigning. Re-registering an existing kid is
-// a structural error (no silent overwrite of operator intent).
+// RegisterSigningFromSeed registers under kid the Ed25519 key pair that a
+// 32-byte seed gives: the same seed is the same identity after a restart.
 func (s *InMemoryStore) RegisterSigningFromSeed(kid ids.KeyID, purpose Purpose, seed []byte) (VerifyingKey, error) {
-	if kid.IsZero() {
-		return VerifyingKey{}, shared_errors.Structural(
-			shared_errors.CodeRequiredFieldMissing,
-			"keys: KeyID required",
-			nil,
-		)
-	}
-	if purpose != PurposeSigningAuthority &&
-		purpose != PurposeSigningAudit &&
-		purpose != PurposeSigningWitness {
-		return VerifyingKey{}, shared_errors.Structural(
-			shared_errors.CodeFieldValueInvalid,
-			"keys: purpose must be a signing purpose",
-			nil,
-		)
-	}
-	if len(seed) != crypto.Ed25519SeedSize {
-		return VerifyingKey{}, shared_errors.Structural(
-			shared_errors.CodeFieldValueInvalid,
-			"keys: seed must be 32 bytes (Ed25519 seed size)",
-			nil,
-		)
-	}
 	key, err := crypto.SigningKeyFromSeed(crypto.SuiteEd25519, seed)
 	if err != nil {
 		return VerifyingKey{}, err
@@ -315,17 +250,15 @@ func (s *InMemoryStore) RegisterSigningFromSeed(kid ids.KeyID, purpose Purpose, 
 	return s.RegisterSigningKey(kid, purpose, key)
 }
 
-// RegisterSealing installs a caller-supplied AES-256 key under kid.
-// This is the Phase-1 affordance that lets the sagvd and acp-compute
-// daemons pre-share a session-recipient sealing key via operator
-// config. In Phase 3 both sides derive the same material from their
-// TEEs' hardware sealing capability after a successful attestation
-// exchange.
+// RegisterSealing installs a caller-supplied AES-256 key under kid. sagvd
+// and acp-compute register so the key of the session recipient that both
+// are configured with; a destination registers so a genome's key that was
+// released to it.
 //
-// The material must be exactly AES256KeySize (32) bytes; anything
-// else is a Structural error. The stored slice is a defensive copy.
-// Re-registering an existing kid is a Structural error — operators
-// who need to rotate keys must Zeroize() first.
+// The material must be exactly AES256KeySize (32) bytes; anything else is
+// a Structural error. The stored slice is a defensive copy.
+// Re-registering an existing kid is a Structural error: a key is erased
+// (EraseSealing) before another takes its KeyID.
 func (s *InMemoryStore) RegisterSealing(kid ids.KeyID, material []byte) error {
 	if kid.IsZero() {
 		return shared_errors.Structural(
@@ -363,37 +296,11 @@ func (s *InMemoryStore) RegisterSealing(kid ids.KeyID, material []byte) error {
 
 // GenerateSealing creates a fresh AES-256 key under kid.
 func (s *InMemoryStore) GenerateSealing(kid ids.KeyID) error {
-	if kid.IsZero() {
-		return shared_errors.Structural(
-			shared_errors.CodeRequiredFieldMissing,
-			"keys: KeyID required",
-			nil,
-		)
+	material := make([]byte, crypto.AES256KeySize)
+	if _, err := io.ReadFull(rand.Reader, material); err != nil {
+		return shared_errors.Integrity(shared_errors.CodeFieldValueInvalid, "keys: sealing key RNG failed", err)
 	}
-	mat := make([]byte, crypto.AES256KeySize)
-	if _, err := io.ReadFull(rand.Reader, mat); err != nil {
-		return shared_errors.Integrity(
-			shared_errors.CodeFieldValueInvalid,
-			"keys: sealing key RNG failed",
-			err,
-		)
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, exists := s.sealing[kid]; exists {
-		return shared_errors.Structural(
-			shared_errors.CodeFieldValueInvalid,
-			"keys: kid already registered (sealing)",
-			nil,
-		)
-	}
-	s.sealing[kid] = sealingKey{
-		KeyID:     kid,
-		Purpose:   PurposeSealing,
-		Material:  mat,
-		CreatedAt: s.clock.Now().UnixNano(),
-	}
-	return nil
+	return s.RegisterSealing(kid, material)
 }
 
 // Resolve implements Resolver.
@@ -502,9 +409,8 @@ func (s *InMemoryStore) EraseSealing(kid ids.KeyID) bool {
 	return true
 }
 
-// Zeroize wipes all key material. Called by incident termination per
-// patent P1 §[0020]. Callers should expect the store to be unusable
-// afterward.
+// Zeroize wipes and forgets every key. A daemon calls it as it stops. After
+// it the store knows no kid.
 func (s *InMemoryStore) Zeroize() {
 	s.mu.Lock()
 	defer s.mu.Unlock()

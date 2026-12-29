@@ -22,10 +22,10 @@ import (
 // opens that envelope as the member did and checks the sub-share as the
 // member did: if it does not open or does not check the dealer is named,
 // and if it does the accuser is. Nothing waits for an answer of the party
-// accused. A key is offered for one envelope (finding A1-5), so what is
-// shown is the accuser's one sub-share of that generation from that
-// dealer, and fewer than the threshold of them say nothing of the share
-// that was dealt: no other generation's envelope opens with it.
+// accused. A key is offered for one envelope, so what is shown is the
+// accuser's one sub-share of that generation from that dealer, and fewer
+// than the threshold of them say nothing of the share that was dealt: no
+// other generation's envelope opens with it.
 
 // AccusationSchema is the schema of an accusation.
 const AccusationSchema = "vault-genome/custody-accusation/v1"

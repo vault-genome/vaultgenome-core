@@ -2,38 +2,37 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# The one-button deployment on AWS (deploy/aws) as a newcomer runs it, on
-# the record: deploy.sh into a stack of its own — the release verified
-# here, the instance from template.json with AmdSevSnp enabled, the guest
-# provisioned and proven under the provider's VLEK, the record fetched —
-# and then what makes it a deployment and not a demo, and what is EC2's
-# own:
+# The one-button deployment on AWS (deploy/aws) as a newcomer runs it, then a
+# move of its instance to another host and a second job.
 #
-#   1. the instance is stopped and started — on shared tenancy that is a
-#      move to another host: both services come back by themselves, the
-#      key files sealed with the firmware's derived key open again (on
-#      EC2 the fleet's, KNOWN_ISSUES 19), the worker's session opens again
-#      on the new boot — a new REPORT_ID, the same launch measurement, the
-#      same VLEK;
-#   2. a second gate job is submitted over ssh with `vg submit` and comes
-#      back EXACT; `vg verify` replays the audit chain, grown across the
-#      move — one chain, every decision in order;
-#   3. the chip's launch measurement is held against AWS's published UEFI,
-#      measured here with sev-snp-measure for the instance's vCPU count
-#      (the pin a reader can compute, ADR 0038);
-#   4. the stack is deleted, always, also on failure; the record under
-#      evidence/<stamp>/ holds deploy.sh's record (verify/, guest/, the
-#      serial console), the post-move results and the runner's log — and
-#      is checked for anything that names the account (an ARN, an IAM
-#      unique id, the twelve digits) before it is kept.
+# The run:
+#   1. checks that the committed template.json is what guest.sh makes. If it
+#      is not, the run stops before it spends anything;
+#   2. deploy.sh verifies a release here and stands the deployment up in a
+#      stack of its own, on an instance with AmdSevSnp enabled. Each side
+#      must pin the provider whose key signs the other's reports;
+#   3. the instance is stopped and started, which on shared tenancy moves it
+#      to another host. Both services must come back by themselves, the sealed
+#      key files open again (on EC2 the derived key is the fleet's, ADR
+#      0038), and the report have a new REPORT_ID, the same launch
+#      measurement and the same VLEK;
+#   4. a second job goes over ssh with `vg submit` and must come back EXACT.
+#      `vg verify` must find one valid audit chain, longer than before;
+#   5. AWS's published UEFI is measured here with sev-snp-measure for the
+#      instance's vCPUs, and the chip must have reported the same;
+#   6. the record goes to evidence/<stamp>/ if it names the account nowhere.
+#      The run ends with 0 when it prints RESULT: PASS;
+#   7. the stack is deleted, also after a failure. The run ends with 4 when
+#      the stack may still stand.
 #
-# The committed template.json must be what guest.sh makes
-# (make-template.sh --check), or the run stops before it spends anything;
-# with --published BUCKET the template the button serves is checked too.
+# Needs aws, signed in with the rights of deploy/aws/deployer-policy.json,
+# curl, git, ssh, cosign, slsa-verifier and python3 with pip: one m6a.xlarge
+# for about 8 minutes.
 #
 # Usage: run.sh [tag] [region] [instance-type] [--published BUCKET]
-#        (one m6a.xlarge in us-east-2 for ~10 min by default)
-# Needs aws (signed in, deployer-policy.json), curl, git, python3, ssh, scp, cosign, slsa-verifier.
+#        (the release this checkout stands at, or else the latest; us-east-2;
+#        m6a.xlarge)
+#   --published BUCKET  the template that the button serves is checked too
 set -euo pipefail
 TAG=""; REGION="us-east-2"; TYPE="m6a.xlarge"; PUBLISHED=""
 POS=()
@@ -66,13 +65,20 @@ VG_ACCOUNT="$(aws sts get-caller-identity --query Account --output text 2>/dev/n
 # This machine's path to the tree goes too, in a sed of its own (a path is
 # no extended expression): the record keeps what follows it.
 scrub() { sed -E "s/(arn:aws:[a-z0-9-]*:[a-z0-9-]*:)[0-9]{12}:/\\1<account>:/g${VG_ACCOUNT:+; s/$VG_ACCOUNT/<account>/g}" | sed -e "s|$ROOT/||g"; }
+# shellcheck source=../drop.sh
+. "$HERE/../drop.sh"
+# shellcheck source=../back.sh
+. "$HERE/../back.sh"
 cleanup() {
-  set +e   # nothing below may stop the deletion
+  cleaning "$HERE"
   [ -f "$RUNLOG" ] || RUNLOG=/dev/null
   log "cleanup: deleting the stack $STACK"
   "$DEPLOY/destroy.sh" --region "$REGION" --stack "$STACK" --yes 2>&1 | scrub | tee -a "$RUNLOG" || true
-  left="$(aws cloudformation --region "$REGION" describe-stacks --stack-name "$STACK" --query 'Stacks[0].StackStatus' --output text 2>/dev/null || true)"
+  # A stack that is gone is an error too: "Stack with id … does not exist".
+  left="$(aws cloudformation --region "$REGION" describe-stacks --stack-name "$STACK" --query 'Stacks[0].StackStatus' --output text 2>&1)" \
+    || case "$left" in *'does not exist'*) left="";; *) left="not known";; esac
   echo "stack $STACK after cleanup: ${left:-gone} at $(date -u +%Y-%m-%dT%H:%M:%SZ)" | tee "$EVIDENCE/stack-deleted.txt" 2>/dev/null
+  case "$left" in ''|DELETE_COMPLETE) ;; *) echo "WARNING: the stack $STACK in $REGION may still run; delete it by hand"; LEFT=1;; esac
   # The record is closed last: stack-deleted.txt above is its last file, and
   # the digests written before the record moved into evidence/ do not name it.
   if [ "$KEPT" = 1 ]; then
@@ -80,6 +86,7 @@ cleanup() {
   fi
   if [ "$KEPT" = 0 ] && [ -d "$EVIDENCE" ]; then cp -R "$EVIDENCE" "$RAW_DIR/failed-$STAMP" && echo "the run's stage is kept at $RAW_DIR/failed-$STAMP (outside the tree)"; fi
   rm -rf "$WORK"
+  [ -z "${LEFT:-}" ] || exit 4
 }
 trap cleanup EXIT
 "$DEPLOY/make-template.sh" --check
@@ -138,20 +145,16 @@ ec2 wait instance-running --instance-ids "$ID"
 IP2="$(ec2 describe-instances --instance-ids "$ID" --query 'Reservations[0].Instances[0].PublicIpAddress' --output text)"
 { echo "ip_before=$IP"; echo "ip_after=$IP2"; echo "stopped_at=$(date -u -r "$TSTOP" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u +%Y-%m-%dT%H:%M:%SZ)"; } > "$EVIDENCE/after-move/addresses.txt"
 IP="$IP2"; log "running again at $IP (the address changed: a new host)"
-n=0; until ssh_vm "true" >/dev/null 2>>"$EVIDENCE/ssh.err" || [ $n -ge 36 ]; do sleep 5; n=$((n+1)); done
-ssh_vm "true" >/dev/null 2>>"$EVIDENCE/ssh.err" || { log "no ssh to $ID within 3 minutes of the start"; exit 1; }
-n=0; until ssh_vm "sudo journalctl -b -u sagvd --no-pager -o cat | grep -q 'sagvd session opened'" >/dev/null 2>>"$EVIDENCE/ssh.err" || [ $n -ge 48 ]; do sleep 5; n=$((n+1)); done
-ssh_vm "sudo vg health" > "$EVIDENCE/after-move/health.txt" 2>>"$EVIDENCE/ssh.err" || true
-ssh_vm "sudo journalctl -b -u sagvd -u acp-compute --no-pager -o short-iso" > "$EVIDENCE/after-move/journal-this-boot.txt" 2>>"$EVIDENCE/ssh.err" || true
-ssh_vm "sudo journalctl --list-boots --no-pager" > "$EVIDENCE/after-move/boots.txt" 2>>"$EVIDENCE/ssh.err" || true
-ssh_vm "cat /sys/class/dmi/id/sys_vendor; uname -r; nproc" > "$EVIDENCE/after-move/host.txt" 2>>"$EVIDENCE/ssh.err" || true
-grep -q 'sagvd session opened' "$EVIDENCE/after-move/journal-this-boot.txt" || { log "after the move the worker did not open a session (after-move/journal-this-boot.txt)"; exit 1; }
+back after-move "the start" || exit 1
+read_vm "$EVIDENCE/after-move/health.txt" "sudo vg health" || true
+read_vm "$EVIDENCE/after-move/boots.txt" "sudo journalctl --list-boots --no-pager" || true
+read_vm "$EVIDENCE/after-move/host.txt" "cat /sys/class/dmi/id/sys_vendor; uname -r; nproc" || true
 log "back after the move in $(( $(date +%s) - T1 )) s: $(grep -c 'Active: active' "$EVIDENCE/after-move/health.txt" || true) of 2 services active, the session opened on this boot"
 
 log "== 3. a second gate job over ssh, and the chain verified across the move"
 ssh_vm "sudo vg submit gen-0.genome gen-0.key" > "$EVIDENCE/after-move/submit.txt" 2>>"$EVIDENCE/ssh.err" || { cat "$EVIDENCE/after-move/submit.txt"; log "vg submit failed"; exit 1; }
 grep -q 'status=succeeded gate=EXACT' "$EVIDENCE/after-move/submit.txt" || { cat "$EVIDENCE/after-move/submit.txt"; log "the second job did not gate EXACT"; exit 1; }
-ssh_vm "sudo vg status" > "$EVIDENCE/after-move/status-live.txt" 2>>"$EVIDENCE/ssh.err" || true
+read_vm "$EVIDENCE/after-move/status-live.txt" "sudo vg status" || true
 ssh_vm "sudo vg verify" > "$EVIDENCE/after-move/audit-verify.json" 2>"$EVIDENCE/after-move/pause.txt" || { log "vg verify failed"; exit 1; }
 ssh_vm "sudo vg audit" > "$EVIDENCE/after-move/status.txt" 2>>"$EVIDENCE/after-move/pause.txt" || true
 ssh_vm "sudo vg events 0" > "$EVIDENCE/after-move/audit-events.jsonl" 2>>"$EVIDENCE/after-move/pause.txt" || true
@@ -209,6 +212,7 @@ if [ -n "$ACCT" ] && grep -rl -- "$ACCT" "$EVIDENCE" 2>/dev/null | grep .; then 
 python3 "$HERE/../redact-record.py" "$EVIDENCE" 2> /dev/null
 ( cd "$EVIDENCE" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256 > "$WORK/sha256sums.txt" ) && mv "$WORK/sha256sums.txt" "$EVIDENCE/sha256sums.txt"
 FINAL="$HERE/evidence/$STAMP"; mkdir -p "$HERE/evidence"
+[ ! -e "$FINAL" ] || { echo "ERROR: $FINAL is there already: another run began in the same second"; exit 1; }
 mv "$EVIDENCE" "$FINAL"; EVIDENCE="$FINAL"; KEPT=1
 echo "evidence: $EVIDENCE"
 echo "RESULT: PASS"

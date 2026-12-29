@@ -13,12 +13,12 @@ import (
 )
 
 // A token under the ID of another custodian's release of the key is not
-// taken (finding A8-1): the receipt the key is delivered for names each
-// release by its token, one token to a release, and is not signed
-// otherwise — the restore would fail after the key was given, and a key
-// given takes no more shares. Custodian two signs a token under custodian
-// one's token ID; it is refused, and custodian three's release gives the
-// key with custodian one's, under two tokens.
+// taken: the receipt the key is delivered for names each release by its
+// token, one token to a release, and is not signed otherwise — the
+// restore would fail after the key was given, and a key given takes no
+// more shares. Custodian two signs a token under custodian one's token
+// ID; it is refused, and custodian three's release gives the key with
+// custodian one's, under two tokens.
 func TestCustody_ATokenUnderAnotherCustodiansTokenIDIsNotTaken(t *testing.T) {
 	t.Parallel()
 	f := makeCustodyFixture(t)
@@ -55,10 +55,10 @@ func TestCustody_ATokenUnderAnotherCustodiansTokenIDIsNotTaken(t *testing.T) {
 }
 
 // A refusal under the ID of another custodian's refusal of the generation
-// is not counted (finding A8-1): the receipt names each refusal of a
-// generation stepped back from by its ID, one to a refusal. Custodian one
-// refuses the newest generation; custodian two's refusal under the same
-// ID is refused, and the destination does not step back on it.
+// is not counted: the receipt names each refusal of a generation stepped
+// back from by its ID, one to a refusal. Custodian one refuses the newest
+// generation; custodian two's refusal under the same ID is refused, and
+// the destination does not step back on it.
 func TestStepBack_ARefusalUnderAnotherCustodiansRefusalIDIsNotCounted(t *testing.T) {
 	t.Parallel()
 	g4, g5 := dealGenomeKey(t, 4), dealGenomeKey(t, 5)

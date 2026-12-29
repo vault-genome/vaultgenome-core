@@ -1,11 +1,10 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Shared by the authority-quorum kit's machines — the primary, the three
-# custodians and the standby, and in part two the machine of the reserve
-# and the next standby — in both places the kit runs them: on
-# AMD SEV-SNP Confidential VMs (run.sh) and as plain processes of one
-# workstation with a simulated TEE (dry-run.sh). The scripts of the
+# Shared by the authority-quorum kit's machines — the primary, the
+# custodians, the reserve and the standbys — in both places the kit runs
+# them: on AMD SEV-SNP Confidential VMs (run.sh) and as plain processes of
+# one computer with a simulated chip (dry-run.sh). The scripts of the
 # machines are the same in both; what differs is said here, once. The
 # operator's script reads it for one thing: how the anchors are written.
 #
@@ -78,24 +77,23 @@ ALONE=""
 # is_away <index>: whether that custodian is one that goes away in this run.
 is_away() { case " $AWAY " in *" $1 "*) return 0 ;; esac; return 1; }
 
-# In the acceptance the standby goes on by itself after the restore (ADR
+# In the mode quorum the standby goes on by itself after the restore (ADR
 # 0042, decision 11): its own sentinel, named in the policy, and training
 # from the restored generation to this step. So it does in the run where a
 # custodian follows the others, and in the run where the set is made whole
 # again.
 GOES_ON=no; case "${VG_MODE:-quorum}" in quorum|follows|replace|replace-stranger) GOES_ON=yes ;; esac
 # The runs under a policy that names a reserve of one machine, SPARE (ADR
-# 0042, decision 8; part two of the kit) — provisioned as a custodian is,
-# on a chip of its own, and run as one under the policy. In the run where
-# the set is made whole again (vg-mode=replace) it takes the place of the
-# custodian lost with the primary once the two that stay hold that one
-# lost, without a person; in the run where one custodian is left alone
-# (vg-mode=replace-alone) nothing brings it in; in the run of a machine no
-# policy names (vg-mode=replace-stranger) machine X (stranger.sh) stands
-# where the policy says it answers, until the run takes X away, and it then
-# comes in as in the first. Every machine of the policy keeps the
-# re-dealings of its set, and the standby's destination follows the set in
-# force by its lineage.
+# 0042, decision 8) — provisioned as a custodian is, on a chip of its own,
+# and run as one under the policy. In the run where the set is made whole
+# again (vg-mode=replace) it takes the place of the custodian lost with the
+# primary once the two that stay hold that one lost, without a person; in
+# the run where one custodian is left alone (vg-mode=replace-alone) nothing
+# brings it in; in the run of a machine no policy names
+# (vg-mode=replace-stranger) machine X (stranger.sh) stands where the policy
+# says it answers, until the run takes X away, and it then comes in as in
+# the first. Every machine of the policy keeps the re-dealings of its set,
+# and the standby's destination follows the set in force by its lineage.
 RESERVE=no; case "${VG_MODE:-quorum}" in replace|replace-alone|replace-stranger) RESERVE=yes ;; esac
 # The runs where the set is made whole again: the replacement brings the
 # machine of the reserve in — in the second, once the machine no policy
@@ -113,7 +111,7 @@ STEPS_3=320
 # that went on and is its primary (vg-mode=replace).
 STEPS_NEXT=360
 # The run where a custodian follows the others (vg-mode=follows; ADR 0042,
-# decision 11, step 9e): no custodian is lost with the primary. Custodian
+# decision 11): no custodian is lost with the primary. Custodian
 # KEYLESS has lost the key its share of the newest generation was dealt to
 # — the file is gone from its keys —, so that it releases nothing: the two
 # others give the key, and it follows them. Its share of what the standby's
@@ -195,9 +193,8 @@ finish() {
 # workstation, where a dry run holds every machine to having put it. A
 # run that ends before the machine is done keeps that instead
 # (run.sh, cleanup: <leg>-so-far/), so that a run that did not pass says
-# what a machine still at work did, and why it waited: on 2026-11-27 a
-# run of step 13 that stopped deleted custodian 2 with all it had not
-# sent. Started in the background once the machine's record has a folder.
+# what a machine still at work did, and why it waited. Started in the
+# background once the machine's record has a folder.
 so_far() {
   local stage f
   [ -n "${VG_H:-}" ] && [ -n "${OUT:-}" ] && [ -n "${LEG:-}" ] || return 0
@@ -662,8 +659,7 @@ machine_txt() {
 # the postman carries (VG_CARRIED) goes only once the run has its record:
 # its record is in its own directory when finish returns, and the postman
 # takes it from there on its next round — a power that goes first takes the
-# record with it (on 2026-11-28 custodian 2, on EC2, went thirteen seconds
-# after the word and its record never left). The run says it has the record
+# record with it. The run says it has the record
 # (handoff/record-taken-<leg>), or ten minutes pass. On a workstation its
 # store then goes with it, out of the postman's reach, as a server's disk
 # goes with its power.
@@ -686,9 +682,8 @@ lost() {
 # gone_here: on a workstation, a machine that is lost goes as a server
 # does once its power goes: its addresses take a question and answer
 # nothing, and each question to it costs its whole wait. A process that
-# dies leaves a refusal there instead, which answers at once; a dry run
-# that lost its machines so showed nothing of a custodian whose rounds wait
-# for answers that do not come (step 13 of ADR 0042, on servers). Its
+# dies leaves a refusal there instead, which answers at once, and would show
+# nothing of a custodian whose rounds wait for answers that do not come. Its
 # ports (VG_PORTS) are held so, by a listener of the machine's own process
 # group, until the run ends it with the group.
 gone_here() {

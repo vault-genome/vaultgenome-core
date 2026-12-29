@@ -29,30 +29,26 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
-// Bundles are written in the v3 format (internal/genome/bundle): the
-// payload is sealed under a random key that is not in the file, and that
-// key goes to a separate key file (or, cross-cloud, only to an attested
-// destination). The v2 format below stored its own sealing key inside
-// the bundle, so anyone holding a v2 bundle could open it (KNOWN_ISSUES
-// #7). This build still reads v2 — to inspect, verify, walk chains, and
-// open with --allow-v2 so old bundles can be resealed — but never writes
-// it.
+// Bundles are written in the v4 format (internal/genome/bundle): the
+// payload is sealed under a random key that is not in the file. That key
+// goes to a key file, to a release authority's escrow key, or in shares to
+// custodians.
+//
+// A v2 bundle, whose format is below, stores its own sealing key, so anyone
+// who holds one can open it. This build reads v2 to inspect it, to verify it,
+// to walk its chain, and to open it with --allow-v2 so that it can be sealed
+// again. It never writes v2.
 
-// genomeMagic distinguishes a Vault Genome model bundle from the older
-// vault envelope used by `acpctl recover`. Same on-disk shape (magic ||
-// metadata length || JSON metadata || sealed blob) so tooling stays
-// uniform; the magic prevents an operator from accidentally feeding a
-// model bundle into the vault recovery flow or vice versa.
+// genomeMagic begins a v2 bundle. The length of its metadata follows, then
+// the metadata as JSON, then the sealed payload. A file that begins neither
+// with this nor with the magic of v3 or v4 (internal/genome/bundle) is
+// refused as no bundle.
 const genomeMagic = "VG-GENOME-01\x00\x00\x00\x00"
 
-// envelopeFormatV2 supersedes the v1 single-snapshot envelope. v2 adds
-// Generation + ParentBundleSHA256 (continuous-cycle support) and
-// ContentKind/ContentRef so the same bundle format can hold either an
-// Ollama model snapshot or an arbitrary directory snapshot (LoRA
-// adapter, fine-tune checkpoint, RAG corpus, anything else).
+// envelopeFormatV2 is the format the envelope of a v2 bundle names.
 const envelopeFormatV2 = "vault-genome-v2"
 
-// ContentKind discriminates which payload-source produced this bundle.
+// ContentKind says what the payload of a bundle is.
 type ContentKind string
 
 const (
@@ -60,9 +56,8 @@ const (
 	ContentKindDir    ContentKind = "dir"    // payload was a generic directory
 )
 
-// GenomeEnvelope is the on-disk metadata for a sealed bundle. v2 adds
-// chain-of-custody fields (Generation + ParentBundleSHA256) so a
-// directory of .genome files can be walked as a continuity timeline.
+// GenomeEnvelope is the metadata of a v2 bundle. Its generation and its
+// parent's digest let a directory of .genome files be walked as a chain.
 type GenomeEnvelope struct {
 	Format      string `json:"format"`       // envelopeFormatV2
 	TEEProvider string `json:"tee_provider"` // tee.Provider value
@@ -266,7 +261,7 @@ func genomeSealCmd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	// --- Resolve parent linkage (a parent may be v2 or v3) ---
+	// --- Resolve parent linkage (a parent may be v2, v3 or v4) ---
 	if *parentBundle != "" {
 		parent, err := loadGenome(*parentBundle)
 		if err != nil {
@@ -540,7 +535,7 @@ func genomeOpenCmd(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// openV3 opens a v3 bundle file and reads its header.
+// openV3 opens a v3 or v4 bundle file and reads its header.
 func openV3(path string) (*os.File, *bundle.Reader, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -554,7 +549,7 @@ func openV3(path string) (*os.File, *bundle.Reader, error) {
 	return f, r, nil
 }
 
-// openV2 opens a legacy v2 bundle with the simulated-TEE seed it carries.
+// openV2 opens a v2 bundle with the simulated-TEE seed it carries.
 func openV2(gf *genomeFile) ([]byte, error) {
 	env := gf.v2
 	if env.TEEProvider != string(tee.ProviderSimulated) {
@@ -725,7 +720,7 @@ func genomeInspectCmd(args []string, stdout, stderr io.Writer) int {
 	if gf.V3 {
 		fmt.Fprintf(stdout, "key id:           %s  (the key is not in the bundle)\n", h.KeyID)
 	} else {
-		fmt.Fprintln(stdout, "key:              stored in the bundle (v2) — anyone holding it can open it; reseal as v3")
+		fmt.Fprintln(stdout, "key:              stored in the bundle (v2) — anyone holding it can open it; seal the genome anew")
 	}
 	fmt.Fprintf(stdout, "sealed at (UTC):  %s\n", h.SealedAt.Format(time.RFC3339))
 	fmt.Fprintf(stdout, "generation:       %d\n", h.Generation)
@@ -1037,20 +1032,21 @@ func genomeLineageCmd(args []string, stdout, stderr io.Writer) int {
 }
 
 // ---------------------------------------------------------------------------
-// reading bundles of either format
+// reading bundles of every format
 // ---------------------------------------------------------------------------
 
-// genomeFile is a bundle read from disk, v3 or v2, described by a v3
-// header so every read-only subcommand handles both. A v3 bundle is read
-// as far as its header and hashed as a stream, never loaded whole; a v2
-// envelope is mapped onto the header, and its sealing key stays in v2.
+// genomeFile is a bundle read from disk. Whatever its format, the header of
+// package bundle describes it, so every read-only subcommand handles them all.
+// A v3 or v4 bundle is read as far as its header and hashed as a stream, never
+// loaded whole. A v2 envelope is mapped onto the header, and its sealing key
+// stays in v2.
 type genomeFile struct {
 	Path   string
 	Size   int64
 	SHA256 string // of the bundle file, hex
 	Format string
 	Header bundle.Header
-	V3     bool
+	V3     bool // v3 or v4; false for v2
 
 	v2       *GenomeEnvelope
 	v2Sealed []byte

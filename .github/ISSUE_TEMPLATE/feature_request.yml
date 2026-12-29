@@ -62,10 +62,9 @@ body:
         - "Audit / chain (internal/audit)"
         - "acpctl operator CLI (cmd/acpctl)"
         - "Public conformance (pkg/teeconformance)"
-        - "Deployment (deploy/{docker,helm,terraform})"
+        - "Deployment (deploy/{aws,azure,gcp,compose})"
         - "CI / release pipeline (.github/workflows)"
         - "Documentation / ADR"
-        - "Investor demo site (investor-demo)"
         - "Other"
     validations:
       required: true

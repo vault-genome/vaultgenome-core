@@ -110,8 +110,8 @@ func TestDaemon_RefusesTheConnectionWhenEverySlotIsTaken(t *testing.T) {
 	require.NoError(t, f.audit.chain.Verify(f.audit.keys))
 }
 
-// runtime.max_sessions: 0 is one session (the old behaviour), a positive
-// number is that many, a negative one is refused.
+// runtime.max_sessions: 0 is one session, a positive number is that
+// many, a negative one is refused.
 func TestConfig_MaxSessions(t *testing.T) {
 	c := minimalValidConfig()
 	require.Equal(t, 1, c.Runtime.SessionSlots())

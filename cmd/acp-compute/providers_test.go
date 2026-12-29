@@ -55,8 +55,6 @@ func TestBuildTEEProducer_Refusals(t *testing.T) {
 	}
 }
 
-// askARKChainPEM is a throwaway two-certificate chain shaped like AMD's:
-// a self-signed root (the ARK) and an intermediate it signed (the ASK).
 // genuineAMDChain returns the ASK+ARK chain AMD KDS serves for a product
 // line, from the attestation package's fixtures (its README records the
 // three sources the roots were checked against).
@@ -123,8 +121,8 @@ func TestBuildPeerVerifier_TDXAndAzurePeers(t *testing.T) {
 	garbage := write("garbage.pem", []byte("-----BEGIN CERTIFICATE-----\nMA==\n-----END CERTIFICATE-----\n"))
 	rimRoot := write("rim-root.pem", []byte(tee.NVIDIARIMRootPEM))
 
-	provider, v, err := buildPeerVerifier(PeerTEEConfig{Provider: "gcp-tdx", MeasurementPath: meas48,
-		PCSCacheDir: filepath.Join(dir, "pcs"), AcceptableTCBStatuses: []string{tee.TCBUpToDate, tee.TCBSWHardeningNeeded}})
+	provider, v, err := buildPeerVerifier(TEEConfig{Peer: PeerTEEConfig{Provider: "gcp-tdx", MeasurementPath: meas48,
+		PCSCacheDir: filepath.Join(dir, "pcs"), AcceptableTCBStatuses: []string{tee.TCBUpToDate, tee.TCBSWHardeningNeeded}}})
 	require.NoError(t, err)
 	require.Equal(t, tee.ProviderGCPTDX, provider)
 	require.IsType(t, &tee.GCPTDXVerifier{}, v)
@@ -132,7 +130,7 @@ func TestBuildPeerVerifier_TDXAndAzurePeers(t *testing.T) {
 	azure := PeerTEEConfig{Provider: "azure-cgpu", MeasurementPath: meas48, AMDCertChainPath: chain,
 		VCEKCacheDir: filepath.Join(dir, "vcek"), NRASCacheDir: filepath.Join(dir, "nras"), PCRDigests: []string{testPCRDigestHex},
 		GPUPolicy: &tee.GPUPolicyConfig{Evaluation: "both", HWModels: []string{"GH100"}, NVIDIARIMRootPath: rimRoot, RIMCacheDir: filepath.Join(dir, "rim")}}
-	provider, v, err = buildPeerVerifier(azure)
+	provider, v, err = buildPeerVerifier(TEEConfig{Peer: azure})
 	require.NoError(t, err)
 	require.Equal(t, tee.ProviderAzureCGPU, provider)
 	require.IsType(t, &tee.AzureCGPUVerifier{}, v)
@@ -163,7 +161,7 @@ func TestBuildPeerVerifier_TDXAndAzurePeers(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			provider, v, err := buildPeerVerifier(tc.cfg)
+			provider, v, err := buildPeerVerifier(TEEConfig{Peer: tc.cfg})
 			require.ErrorContains(t, err, tc.want)
 			require.Empty(t, provider)
 			require.Nil(t, v)

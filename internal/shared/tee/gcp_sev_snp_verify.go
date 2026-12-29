@@ -3,12 +3,10 @@
 
 package tee
 
-// Real AMD SEV-SNP verification: fixed-offset report parse, ECDSA-P384
-// signature check under the VCEK, and VCEK -> ASK -> ARK certificate-chain
-// validation. These replace the Phase-2 stubs in gcp_sev_snp.go (wired via
-// init below); integration tests still override the package vars with a fake
-// SEV guest, and the pure functions here are exercised directly against a
-// genuine captured hardware report in gcp_sev_snp_verify_test.go.
+// Verification of an AMD SEV-SNP report: the report read at its fixed
+// offsets, its ECDSA P-384 signature under the VCEK, and the certificate
+// chain VCEK <- ASK <- ARK. gcp_sev_snp_verify_test.go holds these functions
+// to a report captured on hardware.
 //
 // Report layout (SEV-SNP ABI, report versions 2–5), byte offsets:
 //   0x008 POLICY        (8, little-endian; bit 19 = DEBUG)
@@ -58,21 +56,15 @@ const (
 	sevSigSlot        = 72 // per-component slot in the signature field
 )
 
-func init() {
-	// Wire the network-free real implementations into the package vars.
-	// (verifyAMDChain does X.509 and is wired too; integration tests
-	// override all of these with a fake SEV guest.)
-	parseSEVSNPReport = realParseSEVSNPReport
+// How a report is read, and how its certificate chain and its signature are
+// checked. They are variables so that a test can put another function in the
+// place of each, for a guest and a chip that are not there.
+var (
+	parseSEVSNPReport        = realParseSEVSNPReport
+	verifyAMDChain           = realVerifyAMDChain
+	verifyAMDChainVLEK       = realVerifyAMDChainVLEK
 	verifySEVReportSignature = realVerifySEVReportSignature
-	verifyAMDChain = realVerifyAMDChain
-	verifyAMDChainVLEK = realVerifyAMDChainVLEK
-}
-
-// verifyAMDChainVLEK is the VLEK chain check, a var so integration tests
-// can substitute a fake host.
-var verifyAMDChainVLEK = func(_ []byte, _ []byte) error {
-	return errors.New("verifyAMDChainVLEK: not wired")
-}
+)
 
 // realParseSEVSNPReport reads the fixed-offset fields from a 1184-byte report.
 func realParseSEVSNPReport(raw []byte) (*sevSNPReport, error) {
@@ -93,9 +85,8 @@ func realParseSEVSNPReport(raw []byte) (*sevSNPReport, error) {
 	// r and 48 for s; the 24 bytes above each and the 368 bytes after s are
 	// reserved and zero. They are not under the signature, so a verifier
 	// that ignores them accepts a report that is not what the firmware
-	// emitted. Refused here, as Google's go-sev-guest refuses it — the
-	// differential test of ADR 0034 found the product accepting those 416
-	// offsets on its first run.
+	// emitted. It is refused here, as Google's go-sev-guest refuses it (ADR
+	// 0034).
 	for _, span := range [][2]int{
 		{sevOffSignature + sevSigComponent, sevOffSignature + sevSigSlot},
 		{sevOffSignature + sevSigSlot + sevSigComponent, sevOffSignature + 2*sevSigSlot},
@@ -269,16 +260,16 @@ const (
 // kdsSleep is time.Sleep; tests replace it to avoid real waits.
 var kdsSleep = time.Sleep
 
-// ErrUnreachable marks a verification that could not be carried out
-// because a service the verifier needs did not answer: AMD KDS gave no
-// certificate, Intel's PCS no document, or NVIDIA no keys, no manifest and no
-// word on revocation — no connection, an error of its own, or still limited
-// or unavailable after every attempt. The Evidence
-// was then neither found good nor found bad. A verifier still refuses, in
-// the class it always did; whoever acts on "this Evidence does not verify"
-// as a finding — a custodian that refuses a generation for it (ADR 0042,
-// decision 6) — tells the two apart with errors.Is. An answer that there is
-// no such certificate is the maker's word on the chip, and is not marked.
+// ErrUnreachable marks a verification that could not be carried out because a
+// service the verifier needs did not answer: AMD KDS gave no certificate,
+// Intel's PCS no document, or NVIDIA no keys, no manifest and no word on
+// revocation. There was no connection, or the service failed or limited its
+// callers through every attempt. The Evidence was then neither found good nor
+// found bad. A verifier refuses all the same, with an Integrity error as for
+// bad Evidence. Whoever acts on "this Evidence does not verify" as a finding,
+// such as a custodian that refuses a generation for it (ADR 0042, decision 6),
+// tells the two apart with errors.Is. An answer that there is no such
+// certificate is the maker's word on the chip, and is not marked.
 var ErrUnreachable = errors.New("a service the verifier needs could not be reached")
 
 // gaveNoAnswer says that a service with that status did not say whether it has
@@ -348,7 +339,7 @@ func getFrom(service, u string) ([]byte, error) {
 	return nil, err
 }
 
-// kdsBackoff honours a Retry-After in seconds, else doubles from two
+// kdsBackoff honors a Retry-After in seconds, else doubles from two
 // seconds, never waiting longer than kdsMaxWait.
 func kdsBackoff(attempt int, retryAfter string) time.Duration {
 	wait := time.Duration(1<<attempt) * time.Second

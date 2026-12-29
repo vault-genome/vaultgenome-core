@@ -2,43 +2,43 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Startup script for a GCP AMD SEV-SNP Confidential VM (Ubuntu 24.04).
+# The guest's half of the keyrelease-e2e kit (run.sh): the startup script of an
+# AMD SEV-SNP Confidential VM on Ubuntu 24.04.
 #
-# Runs the shipping binaries end to end on real hardware — the Continuity
-# Drill's last step (ADR 0011): acpctl seals a genome; acp-bootstrap attests
-# with the chip (tee.provider "gcp-sev-snp", reports through the kernel's
-# configfs-tsm); `sagvd crosscloud-restore` releases the genome's key to it
-# only after verifying that Evidence — VCEK signature, VCEK -> ASK -> ARK
-# chain, guest policy, and the ADR 0009 challenge that binds the
-# destination's per-handshake X25519 key; acp-bootstrap restores the genome
-# by itself and signs a receipt with the chip; `sagvd crosscloud-confirm`
-# verifies that receipt and records the restore. Releases to a guest the
-# allow-list does not name, and under an operator stop, must be refused.
+# It runs the shipping binaries through a whole release (ADR 0011). acpctl
+# seals a genome. acp-bootstrap attests with the chip, its reports taken
+# through the kernel's configfs-tsm. `sagvd crosscloud-restore` verifies that
+# Evidence and only then releases the genome's key to it: the VCEK's
+# signature, the chain VCEK, ASK, ARK, the guest policy, and the challenge of
+# ADR 0009, which binds the key that the destination makes for each handshake.
+# acp-bootstrap restores the genome by itself and signs a receipt with the
+# chip. `sagvd crosscloud-confirm` verifies the receipt and records the
+# restore. Three releases must be refused: to a guest that the allow-list does
+# not name, under an operator's stop, and under a TCB floor one above this
+# chip.
 #
-# Inputs (instance metadata): vg-bucket — GCS bucket holding e2e/{sagvd,
-# acp-bootstrap,keygen,amd-milan-cert_chain.pem}; vg-profile — the
-# cryptographic profile (ADR 0029: general, fips or cnsa) both daemons run
-# under, written into their configs below. Output: a base64 tarball
-# of the results on the serial console between ===E2E-BEGIN=== and
-# ===E2E-END=== (three copies), decoded by decode-results.sh. The tarball
-# holds reports and logs only; keys, seeds, tokens and configs stay on the
-# VM and die with it.
+# Inputs (instance metadata): vg-bucket, the bucket that holds e2e/{sagvd,
+# acp-bootstrap,acpctl,keygen,amd-milan-cert_chain.pem}; vg-profile, the
+# cryptographic profile of both daemons (ADR 0029: general, fips or cnsa).
+# Output: a base64 tarball of the results on the serial console between
+# ===E2E-BEGIN=== and ===E2E-END===, three copies, which decode-results.sh
+# reads. It holds reports and logs. Keys, seeds, tokens and configurations
+# stay on the VM and go with it.
 set -u
 exec > >(tee -a /root/e2e.log) 2>&1
 md() { curl -s -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/$1"; }
-# The record is named by the runner's stamp (vg-stamp), unique per run —
-# two guests booted in the same second would otherwise share a name and
-# the later decode would overwrite the earlier record. Absent, the guest's
-# own clock names it, as before.
+# The record is named by the runner's stamp (vg-stamp), which is unique to the
+# run: of two guests that boot in the same second, the later record would
+# replace the earlier. Without a stamp the guest's own clock names it.
 STAMP=$(md attributes/vg-stamp 2>/dev/null || true); case "$STAMP" in 20[0-9][0-9][01][0-9][0-3][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z) ;; *) STAMP=$(date -u +%Y%m%dT%H%M%SZ);; esac
 WORK=/root/e2e; OUT=$WORK/out/$STAMP; mkdir -p "$OUT"; cd "$WORK"
 BUCKET=$(md attributes/vg-bucket)
 PROFILE=$(md attributes/vg-profile); [ -n "$PROFILE" ] || PROFILE=general
 echo "profile=$PROFILE" >> "$OUT/steps.txt"
 FIPS=$(md attributes/vg-fips 2>/dev/null || true); [ "$FIPS" = 1 ] || FIPS=0
-# VG_FIPS=1 on the runner (ADR 0030, part two): every Go process on this
-# guest runs under enforcement; a non-approved service fails instead of
-# succeeding. The binaries came built on the certified module.
+# VG_FIPS=1 on the runner (ADR 0030): the binaries came built on the certified
+# module, and every Go process on this guest runs under enforcement, in which a
+# service that is not approved fails.
 if [ "$FIPS" = 1 ]; then export GODEBUG=fips140=only; echo "fips=1 GODEBUG=fips140=only" >> "$OUT/steps.txt"; fi
 # The signature suite (ADR 0031): what acp-keygen makes the keys under and
 # what every config names, from the runner (vg-sigsuite); absent, the

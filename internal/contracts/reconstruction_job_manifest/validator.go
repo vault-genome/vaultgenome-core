@@ -13,9 +13,8 @@ var validOutputKinds = map[OutputKind]struct{}{
 	OutputKindTokensStream:     {},
 }
 
-// Validate runs static checks. Manifest integrity (SHA-256 match against
-// the disclosure bundle and signature verification) is performed by
-// /internal/vault/disclosure and the op.manifest_integrity sub-check.
+// Validate runs static checks. It does not verify the signature: that is
+// the operational check op.manifest_integrity.
 func (m ReconstructionJobManifest) Validate() error {
 	if m.SchemaVersion < SchemaVersionMin || m.SchemaVersion > SchemaVersionMax {
 		return shared_errors.Structural(shared_errors.CodeSchemaVersionUnsupported, "reconstruction_job_manifest: schema_version out of supported range", nil)

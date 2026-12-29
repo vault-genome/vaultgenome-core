@@ -4,18 +4,27 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath"
+	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath/server"
+	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath/transport"
 	"github.com/vault-genome/vaultgenome-core/internal/compute/worker"
+	"github.com/vault-genome/vaultgenome-core/internal/compute/worker/workertest"
+	rjm "github.com/vault-genome/vaultgenome-core/internal/contracts/reconstruction_job_manifest"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
 // A job the worker cannot serve — here its sealed material names a key
@@ -112,8 +121,7 @@ func (d *signallingDialer) DialContext(ctx context.Context, network, address str
 // A shutdown while the vault holds the connection open and says nothing
 // closes the connection and ends the cycle at once: the worker does not
 // outlive its stop signal inside a session, and the cut-short handshake
-// is counted as one. The dialer installed with WithDialer is the one the
-// daemon dials with; a Run that starts after the stop dials nothing.
+// is counted as one. A Run that starts after the stop dials nothing.
 func TestDaemon_ShutdownClosesASilentSession(t *testing.T) {
 	t.Parallel()
 	f := newTestFixture(t)
@@ -126,8 +134,7 @@ func TestDaemon_ShutdownClosesASilentSession(t *testing.T) {
 	require.NoError(t, f.cfg.Validate())
 	dialer := &signallingDialer{connected: make(chan struct{})}
 	daemon := tlsDaemon(t, f)
-	require.Same(t, daemon, daemon.WithDialer(dialer))
-	require.Same(t, dialer, daemon.dialer)
+	daemon.dialer = dialer
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -153,6 +160,101 @@ func TestDaemon_ShutdownClosesASilentSession(t *testing.T) {
 	require.EqualValues(t, 0, daemon.metrics.dialFail.Value(), "and dials nothing")
 }
 
+// silentVault takes connections and answers none of them, as a machine does
+// that hangs. Returns its address; it ends with the test.
+func silentVault(t *testing.T) string {
+	t.Helper()
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = lis.Close() })
+	go func() {
+		var held []net.Conn
+		defer func() {
+			for _, c := range held {
+				_ = c.Close()
+			}
+		}()
+		for {
+			c, err := lis.Accept()
+			if err != nil {
+				return
+			}
+			held = append(held, c)
+		}
+	}()
+	return lis.Addr().String()
+}
+
+// A vault that does not answer in time is called again, for as long as it
+// takes: one whose machine is off, and what is sent to it goes nowhere; one
+// whose name nobody resolves; one that takes the connection and says nothing.
+// To Go such an error is context.DeadlineExceeded, as the end of a context
+// is, and none of them is the end of the worker.
+func TestDaemon_AVaultThatDoesNotAnswerIsCalledAgain(t *testing.T) {
+	t.Parallel()
+	for name, prepare := range map[string]func(*testing.T, *testFixture) Dialer{
+		"its machine is off": func(_ *testing.T, f *testFixture) Dialer {
+			f.cfg.Vault.Address = "127.0.0.1:9443"
+			return &net.Dialer{Deadline: time.Unix(1, 0)} // the time to answer is over
+		},
+		"nobody resolves its name": func(_ *testing.T, f *testFixture) Dialer {
+			f.cfg.Vault.Address = "vault.test:9443"
+			return &net.Dialer{Timeout: 20 * time.Millisecond, Resolver: &net.Resolver{
+				PreferGo: true,
+				Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+					<-ctx.Done()
+					return nil, ctx.Err()
+				},
+			}}
+		},
+		"it takes the connection and says nothing": func(t *testing.T, f *testFixture) Dialer {
+			m := newTLSMaterial(t, f.dir)
+			f.cfg.Vault.Address = silentVault(t)
+			f.cfg.Vault.TLS = TLSConfig{Enabled: true, ClientCert: m.clientCert, ClientKey: m.clientKey, CABundle: m.caPEM, ServerName: "127.0.0.1"}
+			f.cfg.Runtime.JobTimeoutSeconds = 1
+			return nil
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newTestFixture(t)
+			dialer := prepare(t, f)
+			daemon := tlsDaemon(t, f)
+			if dialer != nil {
+				daemon.dialer = dialer
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			call, over := context.WithTimeout(ctx, daemon.cfg.Runtime.JobTimeout())
+			_, err := daemon.dial(call)
+			over()
+			var late net.Error
+			require.ErrorAs(t, err, &late)
+			require.True(t, late.Timeout(), "the case tries what it says: %v", err)
+
+			runErrCh := make(chan error, 1)
+			go func() { runErrCh <- daemon.Run(ctx) }()
+			tooLong := time.After(12 * daemonTestTimeout)
+			for daemon.metrics.dialFail.Value() < 2 {
+				select {
+				case err := <-runErrCh:
+					t.Fatalf("the worker ended after its first call, with %v", err)
+				case <-tooLong:
+					t.Fatal("the worker did not call again")
+				case <-time.After(5 * time.Millisecond):
+				}
+			}
+			cancel()
+			select {
+			case err := <-runErrCh:
+				require.NoError(t, err, "a shutdown is a clean stop")
+			case <-time.After(daemonTestTimeout):
+				t.Fatal("the worker did not stop when told")
+			}
+		})
+	}
+}
+
 // sleepContext waits out its duration unless the context ends first; a
 // context already done ends even a long sleep at once, and a zero sleep
 // reports only whether the context is still live.
@@ -173,7 +275,7 @@ func TestNewDaemon_DefaultLoggerAndTLSMaterial(t *testing.T) {
 	f := newTestFixture(t)
 	mat, err := LoadMaterials(f.cfg, f.clock)
 	require.NoError(t, err)
-	recon, err := worker.NewDeterministicReconstructor(f.clock)
+	recon, err := workertest.New(f.clock)
 	require.NoError(t, err)
 	d, err := NewDaemon(f.cfg, mat, f.clock, nil, recon, NewRegistry())
 	require.NoError(t, err)
@@ -239,4 +341,133 @@ func TestRunDaemon_StopsOnStartupFaults(t *testing.T) {
 			require.ErrorContains(t, runDaemon([]string{"-config", writeConfig(tc.cfg)}), tc.want)
 		})
 	}
+}
+
+// vaultSession takes the next worker that calls at lis and goes through the
+// handshake with it, as sagvd does.
+func (f *testFixture) vaultSession(lis net.Listener) (*server.Session, error) {
+	c, err := lis.Accept()
+	if err != nil {
+		return nil, err
+	}
+	sess, err := server.Accept(server.SessionConfig{
+		Conn: c, Producer: f.serverSim, LocalProvider: tee.ProviderSimulated, Verifier: f.serverVerifier, PeerProvider: tee.ProviderSimulated,
+		Clock: f.clock, WorkerKeyResolver: f.resolver, HandshakeTimeout: daemonTestTimeout,
+	})
+	if err != nil {
+		_ = c.Close()
+		return nil, err
+	}
+	return sess, nil
+}
+
+// A session in which no job came is not a failure: the worker calls again
+// after its short pause, without a warning, without a count of a job, and
+// without the wait after a failure, which is a minute here. The vault ends
+// the first session, as it does when it has no work. The second it leaves
+// silent, and the worker ends that one after twice its job_timeout_seconds.
+// The third has a job.
+func TestDaemon_ASessionWithoutAJobIsNoFailure(t *testing.T) {
+	t.Parallel()
+	f := newTestFixture(t)
+	f.cfg.Runtime.DialBackoffInitialMs = 60_000
+	f.cfg.Runtime.DialBackoffMaxMs = 60_000
+	f.cfg.Runtime.JobTimeoutSeconds = 1
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = lis.Close() })
+	require.NoError(t, lis.(*net.TCPListener).SetDeadline(time.Now().Add(30*time.Second)))
+	f.cfg.Vault.Address = lis.Addr().String()
+	req := f.buildJobRequest([][]byte{[]byte("alpha-bytes")})
+
+	mat, err := LoadMaterials(f.cfg, f.clock)
+	require.NoError(t, err)
+	recon, err := workertest.New(f.clock)
+	require.NoError(t, err)
+	var said bytes.Buffer
+	daemon, err := NewDaemon(f.cfg, mat, f.clock, slog.New(slog.NewTextHandler(&said, &slog.HandlerOptions{Level: slog.LevelDebug})), recon, NewRegistry())
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	runErrCh := make(chan error, 1)
+	go func() { runErrCh <- daemon.Run(ctx) }()
+
+	noWork, err := f.vaultSession(lis)
+	require.NoError(t, err)
+	require.NoError(t, noWork.WriteShutdown(transport.CodeShutdownNormal, "no work pending"))
+	require.NoError(t, noWork.Close())
+
+	silent, err := f.vaultSession(lis)
+	require.NoError(t, err, "the worker calls again at once")
+	from := time.Now()
+	require.ErrorIs(t, silent.WhileIdle(ctx, func(ctx context.Context) { <-ctx.Done() }), transport.ErrWireClosed, "the worker ends it")
+	require.GreaterOrEqual(t, time.Since(from), 1900*time.Millisecond, "and not before the vault would have")
+	require.NoError(t, silent.Close())
+
+	sr := <-f.stubServer(lis, req)
+	require.NoError(t, sr.err)
+	require.Eventually(t, daemon.health.IsReady, daemonTestTimeout, 10*time.Millisecond)
+	cancel()
+	require.NoError(t, <-runErrCh)
+	require.EqualValues(t, 3, daemon.metrics.sessionsOpened.Value())
+	for outcome, n := range map[string]int{"success": 1, "reject": 0, "fail": 0} {
+		require.EqualValues(t, n, daemon.metrics.jobsTotal.Value(Label{Name: "outcome", Value: outcome}), outcome)
+	}
+	require.Equal(t, 2, strings.Count(said.String(), "return-path session ended without a job"))
+	require.NotContains(t, said.String(), "level=WARN")
+}
+
+// slowReconstructor takes its time for a job, and ends with its context. It
+// keeps how long it was given.
+type slowReconstructor struct {
+	worker.Reconstructor
+	takes, given time.Duration
+}
+
+func (r *slowReconstructor) Reconstruct(ctx context.Context, m rjm.ReconstructionJobManifest, c []worker.ComponentMaterial) (returnpath.CandidateOutput, error) {
+	if at, ok := ctx.Deadline(); ok {
+		r.given = time.Until(at)
+	}
+	if !sleepContext(ctx, r.takes) {
+		return returnpath.CandidateOutput{}, ctx.Err()
+	}
+	return r.Reconstructor.Reconstruct(ctx, m, c)
+}
+
+// A job has the worker's job_timeout_seconds for itself, whenever in the
+// session it comes: with 2 s, one that comes after 1.2 s and takes 1.2 s is
+// done.
+func TestDaemon_AJobThatComesLateHasItsTimeWhole(t *testing.T) {
+	t.Parallel()
+	f := newTestFixture(t)
+	f.cfg.Runtime.JobTimeoutSeconds = 2
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = lis.Close() })
+	f.cfg.Vault.Address = lis.Addr().String()
+	req := f.buildJobRequest([][]byte{[]byte("alpha-bytes")})
+
+	mat, err := LoadMaterials(f.cfg, f.clock)
+	require.NoError(t, err)
+	recon, err := workertest.New(f.clock)
+	require.NoError(t, err)
+	slow := &slowReconstructor{Reconstructor: recon, takes: 1200 * time.Millisecond}
+	daemon, err := NewDaemon(f.cfg, mat, f.clock, silentLogger(), slow, NewRegistry())
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	runErrCh := make(chan error, 1)
+	go func() { runErrCh <- daemon.Run(ctx) }()
+
+	sess, err := f.vaultSession(lis)
+	require.NoError(t, err)
+	defer func() { _ = sess.Close() }()
+	require.NoError(t, sess.WhileIdle(ctx, func(context.Context) { time.Sleep(1200 * time.Millisecond) }))
+	out, err := sess.ServeOneJob(ctx, req)
+	require.NoError(t, err)
+	require.NotEmpty(t, out.Bytes)
+	require.Greater(t, slow.given, slow.takes)
+	require.LessOrEqual(t, slow.given, 2*time.Second, "and no more than its time")
+	cancel()
+	require.NoError(t, <-runErrCh)
 }

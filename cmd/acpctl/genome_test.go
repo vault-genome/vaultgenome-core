@@ -368,8 +368,8 @@ func TestGenome_VerifyStaysInsideTheRestoredTree(t *testing.T) {
 	require.Contains(t, v.RestoredVerify, "not inside the restored directory")
 }
 
-// sealV2 writes a bundle the way builds before v3 did: the simulated-TEE
-// seed that seals the payload travels inside the envelope.
+// sealV2 writes a v2 bundle: the simulated-TEE seed that seals the payload
+// is inside the envelope.
 func sealV2(t *testing.T, content, out string) {
 	t.Helper()
 	snap, payload, err := contentdir.CapturePayload(content)
@@ -407,8 +407,8 @@ func sealV2(t *testing.T, content, out string) {
 	require.NoError(t, os.WriteFile(out, buf.Bytes(), 0o644))
 }
 
-// A v2 bundle can still be read, opened on explicit request and resealed
-// as v3; nothing writes v2 any more.
+// A v2 bundle can be read, opened on explicit request and sealed again as
+// v4. No command writes v2.
 func TestGenome_V2IsReadOnly(t *testing.T) {
 	content, gens := adapterDir(t, "legacy"), t.TempDir()
 	v2 := filepath.Join(gens, "gen-0.genome")
@@ -439,7 +439,7 @@ func TestGenome_V2IsReadOnly(t *testing.T) {
 	require.Equal(t, envelopeFormatV2, v.EnvelopeFormat)
 	require.False(t, v.Authenticated)
 
-	// Reseal the restored tree as v3, continuing the v2 chain.
+	// Seal the restored tree again, as v4, continuing the v2 chain.
 	r1 := sealDir(t, target, filepath.Join(gens, "gen-1.genome"), filepath.Join(t.TempDir(), "gen-1.key"), "--parent", v2)
 	require.Equal(t, uint64(1), r1.Generation)
 	code, stdout, stderr = runGenome("chain", "--dir", gens)

@@ -16,7 +16,7 @@ import (
 
 // A FIFO put in the place of an outbox file does not hold its reader
 // until something writes to it: the read is refused at once, for what it
-// opened is not a regular file (finding A8-8).
+// opened is not a regular file.
 func TestAFIFOInTheHeartbeatsPlaceDoesNotHoldTheReader(t *testing.T) {
 	dir := t.TempDir()
 	must(t, syscall.Mkfifo(filepath.Join(dir, HeartbeatFile), 0o600))

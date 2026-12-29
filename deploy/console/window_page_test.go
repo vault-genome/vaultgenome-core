@@ -310,13 +310,20 @@ for (let i = 0; i < 40 * ways.length; i++) setTimeout(ways[i %% ways.length], 50
 // presses, and tells the test what it sees. A page that closes is seen in the moment it
 // does. came counts the answers that the page has had time to show, and lost those that
 // were cut off on their way. The program says
-// at once which servers there are, but for a test that has its own servers.
+// at once which servers there are, but for a test that has its own servers. Where a page
+// tells nothing for a minute, what it asked for is told in its place.
 func showsServers(t *testing.T, script string, answers http.HandlerFunc, servers ...http.HandlerFunc) (sees func() string) {
 	t.Helper()
 	page, err := os.ReadFile(filepath.Join("..", "..", "cmd", "vgconsole", "ui", "index.html"))
 	require.NoError(t, err)
 	said := make(chan string, 16)
+	var mu sync.Mutex
+	var asked []string
+	from := time.Now()
 	showsWhat(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		asked = append(asked, fmt.Sprintf("%.2f %s %s", time.Since(from).Seconds(), r.Method, r.URL.Path))
+		mu.Unlock()
 		switch r.URL.Path {
 		case "/page":
 			_, _ = fmt.Fprintf(w, `%s<script>
@@ -357,7 +364,9 @@ func showsServers(t *testing.T, script string, answers http.HandlerFunc, servers
 		case it := <-said:
 			return it
 		case <-time.After(time.Minute):
-			return "nothing"
+			mu.Lock()
+			defer mu.Unlock()
+			return fmt.Sprintf("nothing in %.2f s; asked last: %s", time.Since(from).Seconds(), strings.Join(asked[max(0, len(asked)-30):], ", "))
 		}
 	}
 }
@@ -742,6 +751,45 @@ func TestWindowWhenAnAnswerIsLost(t *testing.T) {
 	require.Equal(t, "This is a, Being stopped: a, Fleet, Server a, b-check, b-restore, b-move", sees(), "what was asked for before that is told no more")
 	require.Equal(t, "Closed", sees(), "it is closed at once")
 	require.EqualValues(t, 2, checks.Load())
+}
+
+// An engine may lose a question on its way, or its answer, and never say so. A page that
+// waited for ever would be one that hears nothing more, and shows what was as what is: here
+// it would never show its server. And an order that is lost so is told to be lost, for the
+// person goes by it.
+func TestWindowWhenAnAnswerNeverComes(t *testing.T) {
+	var acts, overviews atomic.Int32
+	never := func(r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body) // a server looks for whether a page has left once it has read all that it sent
+		<-r.Context().Done()
+	}
+	sees := showsServers(t, `
+	await sees();
+	press("#b-stop");
+	press("#dlg [data-go]");
+	await there(".act");
+	await sees();
+	await until(() => !document.querySelector(".act"));
+	await sees();`, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/acts":
+			if acts.Add(1) == 1 {
+				never(r)
+				return
+			}
+			_, _ = fmt.Fprint(w, `{"acts": [], "shown": {}}`)
+		case "/api/overview":
+			if overviews.Add(1) == 1 {
+				cuts(w)
+			}
+			_, _ = fmt.Fprint(w, overviewOf("a", "This is a", 1))
+		case "/api/stop":
+			never(r)
+		}
+	})
+	require.Equal(t, "This is a, Server a, b-check, b-restore, b-stop, b-move", sees())
+	require.Equal(t, "This is a, Switching the stop on: Server a, Server a, b-check, b-restore, b-move", sees())
+	require.Equal(t, "This is a, Server a, The program did not answer. Press again., b-check, b-restore, b-stop, b-move", sees())
 }
 
 // A check, and a test of bringing the model back, go on in the program. The page shows how

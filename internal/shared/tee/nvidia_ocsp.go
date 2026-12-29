@@ -6,7 +6,6 @@ package tee
 import (
 	"bytes"
 	"context"
-	"crypto"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
@@ -310,15 +309,10 @@ func buildOCSPRequest(cert, issuer *x509.Certificate, nonce []byte) ([]byte, err
 	}})
 }
 
-// hashForOCSP is the hash the certificate ids are made with.
-var _ = crypto.SHA256
-
 // The answer's outer structures (RFC 6960 §4.2.1), mirrored from x/crypto
 // for the one field it does not read: responseExtensions, where a
-// responder echoes the nonce. (x/crypto's Response.Extensions is the
-// single response's singleExtensions; NVIDIA's responder, like RFC 6960,
-// puts the nonce in responseExtensions — the first live handshake caught
-// this check looking in the wrong place.)
+// responder echoes the nonce. x/crypto's Response.Extensions is another
+// field, the single response's singleExtensions.
 type ocspResponseASN1 struct {
 	Status   asn1.Enumerated
 	Response ocspResponseBytes `asn1:"explicit,tag:0,optional"`

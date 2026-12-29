@@ -16,10 +16,9 @@
 #       the fleet's servers, the custodians and the reserve as the runner
 #       wrote them, one identity=…,endpoint=…,place=… a line, in
 #       OP/fleet.txt, OP/custodians.txt and OP/reserve.txt: signs the
-#       policy of serial 1 under the rule the stage's page names — the
-#       product's defaults, but the memory a server must have free when the
-#       run takes a candidate's (FLEET_MIN_MEMORY) —, and has `failover
-#       verify` say it stands
+#       policy of serial 1 under the product's default rule, but for the
+#       memory a server must have free when the run takes a candidate's
+#       (FLEET_MIN_MEMORY), and has `failover verify` say it stands
 #   operator.sh next <reason> <turn> <primary>
 #       signs the policy of serial 2, OP/policy-2.json, of the same machines
 #       and the same rule, which goes on with the ring where it is: in that

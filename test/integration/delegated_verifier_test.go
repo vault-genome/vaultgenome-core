@@ -22,14 +22,14 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee/ratstest"
 )
 
-// benchVerifier is the bench's RATS Verifier for the simulated family: a
+// benchVerifier is a RATS Verifier for the simulated family: a
 // Veraison-shaped challenge-response API (ratstest) whose appraisal reads
 // the simulated TEE's statement — magic, nonce, measurement, signature —
 // and affirms it when the signature verifies under one of the attestation
 // keys it was provisioned with and the nonce is the session's; anything
-// else is contraindicated. What a bank's Verifier does for a chip, this
-// does for the simulated TEE, so the daemons' delegated path runs end to
-// end with no hardware.
+// else is contraindicated. What an operator's own Verifier does for a
+// chip, this does for the simulated TEE, so the daemons' delegated path
+// runs end to end with no hardware.
 type benchVerifier struct {
 	double *ratstest.Server
 	srv    *httptest.Server
@@ -88,7 +88,7 @@ func startBenchVerifier(t *testing.T, attesterKeys ...string) *benchVerifier {
 	return &benchVerifier{double: double, srv: srv, keyDir: keyDir}
 }
 
-// delegate points a daemon's tee.peer.verifier at the bench Verifier.
+// delegate points a daemon's tee.peer.verifier at this Verifier.
 func (b *benchVerifier) delegate(cfg map[string]any, url string) {
 	peer := cfg["tee"].(map[string]any)["peer"].(map[string]any)
 	peer["verifier"] = map[string]any{"mode": "rats", "url": url, "ear_public_key_path": filepath.Join(b.keyDir, "verifier-ear.jwk"),
@@ -106,11 +106,11 @@ type trustEvaluatedPayload struct {
 	} `json:"peer_detail"`
 }
 
-// Both daemons delegate appraisal to the bench Verifier (ADR 0025, step
-// 2b): the vault's verdict on the worker and the worker's on the vault
-// come from EARs the Verifier signed for each session's nonce; the pins
-// stay the daemons' own; the job runs to EXACT; the admission on the
-// record carries the EAR, which verifies again under the Verifier's key.
+// Both daemons delegate appraisal to a RATS Verifier (ADR 0025): the
+// vault's verdict on the worker and the worker's on the vault come from
+// EARs the Verifier signed for each session's nonce; the pins stay the
+// daemons' own; the job runs to EXACT; the admission on the record
+// carries the EAR, which verifies again under the Verifier's key.
 func TestLiveDaemons_DelegatedVerifierAppraisesBothPeers(t *testing.T) {
 	secrets := keygen(t)
 	ver := startBenchVerifier(t, filepath.Join(secrets, "sagvd", "peer_worker_pubkey"), filepath.Join(secrets, "acp-compute", "peer_vault_pubkey"))

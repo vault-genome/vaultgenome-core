@@ -331,7 +331,7 @@ func TestHTTPToken_RegistrarErrorStatus(t *testing.T) {
 		wantCode   string
 	}{
 		{"authority", shared_errors.Authority(shared_errors.CodeAttestationDenied, "keystore refuses", nil), http.StatusForbidden, "authority", shared_errors.CodeAttestationDenied},
-		{"incident", shared_errors.Incident(shared_errors.CodeTamperSignal, "keystore tampered", nil), http.StatusServiceUnavailable, "incident", shared_errors.CodeTamperSignal},
+		{"incident", shared_errors.Incident("tamper_signal", "keystore tampered", nil), http.StatusServiceUnavailable, "incident", "tamper_signal"},
 		{"unclassified", errors.New("disk on fire"), http.StatusInternalServerError, "unknown", ""},
 	}
 	for _, tc := range cases {

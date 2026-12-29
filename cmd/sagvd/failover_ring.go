@@ -65,10 +65,9 @@ func (r *failoverRun) ring(ctx context.Context, inReserve bool) (int, error) {
 // The watch of a turn is one, from the custodian's coming into the turn to
 // the end of it, whatever is decided or declined in between: the primary's
 // silence is counted from the last word this custodian heard of it. Made
-// anew after every decision, as it was first built, it counted the silence
-// from the start each time, and a custodian on machines came to the
-// decision that was open to it up to a heartbeat's timeout and a round of
-// its board late.
+// anew after every decision, it would count the silence from the start each
+// time, and a custodian would come to the decision that is open to it up to
+// a heartbeat's timeout and a round of its board late.
 func (r *failoverRun) turns(ctx context.Context, host *custodianHost) (int, error) {
 	var (
 		watcher *failover.Watcher

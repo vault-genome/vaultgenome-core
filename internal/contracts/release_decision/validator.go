@@ -15,10 +15,8 @@ var validReasons = map[Reason]struct{}{
 }
 
 // Validate runs static consistency checks. The coupling between Release and
-// Reason (pass↔true, fail↔false, conditional_fail↔false-with-review-reason)
-// is enforced here per docs/doctrine/validation-thresholds.md §6; the underlying
-// aggregation logic (operational-first short-circuit) lives in
-// /internal/validation/service.
+// Reason (the tables of the package comment) is enforced here. How a verdict
+// comes about is internal/validation/service's.
 func (r ReleaseDecision) Validate() error {
 	if r.SchemaVersion < SchemaVersionMin || r.SchemaVersion > SchemaVersionMax {
 		return shared_errors.Structural(shared_errors.CodeSchemaVersionUnsupported, "release_decision: schema_version out of supported range", nil)
@@ -55,7 +53,7 @@ func (r ReleaseDecision) Validate() error {
 			return shared_errors.Structural(shared_errors.CodeRequiredFieldMissing, "release_decision: validation_result_id required", nil)
 		}
 	}
-	// Release/Reason coupling — docs/doctrine/validation-thresholds.md §6.
+	// Release/Reason coupling: the tables of the package comment.
 	switch r.Reason {
 	case ReasonValidationPass:
 		if !r.Release {
@@ -67,7 +65,7 @@ func (r ReleaseDecision) Validate() error {
 		}
 	case ReasonConditionalFailRequiresReview:
 		if r.Release {
-			return shared_errors.Structural(shared_errors.CodeCrossFieldInconsistent, "release_decision: reason=conditional_fail_requires_review requires release=false (MVP)", nil)
+			return shared_errors.Structural(shared_errors.CodeCrossFieldInconsistent, "release_decision: reason=conditional_fail_requires_review requires release=false", nil)
 		}
 	}
 	if r.DecidedAt.IsZero() {
@@ -79,7 +77,7 @@ func (r ReleaseDecision) Validate() error {
 	if len(r.Signature) == 0 {
 		return shared_errors.Structural(shared_errors.CodeRequiredFieldMissing, "release_decision: signature required", nil)
 	}
-	// Un-evidenced decisions are structurally invalid: audit is first-class.
+	// A decision names the audit event that records it.
 	if r.AuditEventID.IsZero() {
 		return shared_errors.Structural(shared_errors.CodeRequiredFieldMissing, "release_decision: audit_event_id required (un-evidenced decisions are invalid)", nil)
 	}

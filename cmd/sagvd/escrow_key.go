@@ -32,7 +32,7 @@ const (
 // opened here in memory and nowhere else — or, under the simulated TEE
 // only, a plaintext key as `acpctl escrow keygen` writes it. A plaintext
 // key on a hardware TEE is refused: the whole point of the chip is that
-// the key is not on the disk (ADR 0016, KNOWN_ISSUES #11).
+// the key is not on the disk (ADR 0016).
 //
 // A custodian destroys its escrow key when the policy no longer has it
 // keep the shares dealt to it (ADR 0042, decision 9), and the record of

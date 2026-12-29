@@ -18,17 +18,13 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
 
-// WorkerRegistryFile is the on-disk JSON schema that lists every
-// worker signing public key this vault will accept a
-// CandidateOutputFrame signature from.
+// WorkerRegistryFile is the on-disk JSON schema that lists every worker
+// signing public key this vault accepts a CandidateOutputFrame
+// signature from.
 //
-// Phase 1: out-of-band operator-provisioned. The operator copies
-// each worker's startup-log `worker signing identity` line (kid +
-// pubkey_hex) into this file before bringing sagvd up.
-//
-// Phase 3: attestation-bound — the registry is produced by the
-// vault's Verifier from fresh TEE evidence, not by operator config.
-// The wire shape of the handshake does not change.
+// The operator provisions it before sagvd starts: `acpctl provision`
+// writes it, or each worker's `worker signing identity` log line (kid
+// and pubkey_hex) is copied into it.
 type WorkerRegistryFile struct {
 	// Workers is the set of accepted worker signing keys.
 	Workers []WorkerEntry `json:"workers"`
@@ -41,10 +37,9 @@ type WorkerEntry struct {
 	// the registry.
 	KeyID string `json:"kid"`
 
-	// SigningPublicKeyHex is the 32-byte Ed25519 public key, in
-	// lowercase hex (64 chars). Keyed in hex rather than base64 so
-	// operators can eyeball-compare against the daemon's startup
-	// log output, which emits hex.
+	// SigningPublicKeyHex is the raw public key in hex, of the length its
+	// suite has: 32 bytes for ed25519. The worker's start-up log prints it
+	// in the same form, so an operator can compare the two by eye.
 	SigningPublicKeyHex string `json:"signing_pubkey_hex"`
 	// Suite is the signature suite of the worker's key (ADR 0031): the
 	// raw key in SigningPublicKeyHex is read under it. Absent, it is
@@ -58,10 +53,9 @@ type WorkerEntry struct {
 // LoadWorkerRegistry reads path, decodes it as a WorkerRegistryFile,
 // and returns a ready-to-wire server.PublicKeyResolver.
 //
-// Validation: every entry must have a non-empty kid, a 64-hex-char
-// signing_pubkey_hex decoding to exactly 32 bytes, and no duplicate
-// kids across the file. Any failure aborts the whole load — this is
-// operator-config hygiene, not a runtime condition.
+// Every entry must have a kid of its own and a signing_pubkey_hex of
+// the length its suite has, in a suite the profile accepts. Any failure
+// aborts the whole load.
 func LoadWorkerRegistry(path string, pol kms.SignaturePolicy) (*server.PublicKeyResolver, []WorkerEntry, error) {
 	if path == "" {
 		return nil, nil, errors.New("sagvd: workers.registry_path required")

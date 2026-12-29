@@ -2,41 +2,28 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# full-test-run.sh — orchestrate the AWS Nitro Enclaves kit end-to-end
-# against a single EC2 instance. Run from your laptop.
+# full-test-run.sh: run the AWS Nitro kit on one EC2 instance, from your
+# computer.
 #
-# Workflow:
-#   1. terraform apply        provisions m5.xlarge with Nitro Enclaves enabled
-#   2. waits for SSH
-#   3. uploads the tree       rsync of this repository to ~/core on the instance
-#   4. bootstrap              nitro-cli, Docker, Go 1.27.2, the allocator, cbor2
-#   5. enclave image          debug image from acpctl source: build manifest,
-#                             REPORT_DATA = SHA-512 of the manifest
-#   6. production image       vsock-attest inside; EXPECTED PCR0/1/2 from describe-eif
-#   7. production capture     enclave launched WITHOUT --debug-mode, the document
-#                             comes back over vsock, PCRs checked against expected
-#   8. root CA                AWS Nitro Root CA G1 fetched and checked (archive
-#                             sha256, certificate fingerprint)
-#   9. Demo 1, Demo 2         seal/open/verify round trip, tamper, chain of six
-#  10. (optional) inference   same prompt and seed before and after restore
-#  11. packs evidence         tar archive, downloaded to the laptop
-#  12. terraform destroy      also on failure (trap), after a best-effort download
+# It makes an m5.xlarge with Terraform (../terraform), copies the tree to it
+# and runs the scripts of ../scripts there: the attestation document of an
+# enclave in production mode, then a model sealed, opened and asked. It
+# downloads the record and destroys the instance. A step that fails ends the
+# run, and its exit code is the run's: what the instance holds by then is
+# downloaded, and the instance is destroyed all the same.
 #
-# The debug-mode capture (02-capture-attestation.sh, 02b-cryptographic-
-# attestation.sh) needs an in-enclave acpctl attestation command this tree
-# does not ship (VERIFIABLE-CLAIMS: no Nitro verifier is claimed); the
-# production path above is the kit's path. Validate the downloaded document
-# on the laptop with scripts/08-normalize-attestation-output.py and collate
-# with scripts/07-cross-vm-matrix.sh.
-#
-# Required env:
-#   TF_VAR_ssh_key_name=<existing EC2 key pair name>
-# Optional env:
-#   SSH_KEY=<private key path>           default ~/.ssh/<key pair name>.pem
+# Needs terraform, rsync, ssh, scp and curl, AWS credentials that Terraform can
+# read, and these variables:
+#   TF_VAR_ssh_key_name=<name>        an EC2 key pair of the region; required
+#   SSH_KEY=<file>                    its private key; default ~/.ssh/<name>.pem
+#   SSH_FROM=<address>/32             who may reach port 22; default this
+#                                     computer, as checkip.amazonaws.com sees it
+#   TF_VAR_create_iam_role=false      no role for the instance: the run needs none
 #   TF_VAR_region, TF_VAR_availability_zone, TF_VAR_instance_name
-#   TF_VAR_allowed_ssh_cidr=<ip>/32      default 0.0.0.0/0 — set it
-#   TF_VAR_create_iam_role=false         EC2-only operators (see terraform/main.tf)
-#   EVIDENCE_OUT=<dir>                   where the archive and run notes land (default .)
+#   EVIDENCE_OUT=<folder>             for the record; default the current folder
+#
+# ../scripts/08-normalize-attestation-output.py then checks the document, and
+# ../scripts/07-cross-vm-matrix.sh puts several records side by side.
 
 set -euo pipefail
 
@@ -52,6 +39,11 @@ if [ ! -f "$SSH_KEY" ]; then
   echo "ERROR: SSH private key not found at $SSH_KEY (set SSH_KEY=<path>)."
   exit 1
 fi
+# Port 22 opens to one address. Without one the run does not begin.
+# shellcheck source-path=SCRIPTDIR source=../../../../deploy/lib/ssh-from.sh
+. "$KIT_DIR/../../../deploy/lib/ssh-from.sh"
+SSH_FROM="${SSH_FROM:-${TF_VAR_allowed_ssh_cidr:-$(vg_ssh_from https://checkip.amazonaws.com "set SSH_FROM=<address>/32")}}"
+export TF_VAR_allowed_ssh_cidr="$SSH_FROM"
 EVIDENCE_OUT="${EVIDENCE_OUT:-$(pwd)}"
 mkdir -p "$EVIDENCE_OUT"
 EVIDENCE_OUT="$(cd "$EVIDENCE_OUT" && pwd)"
@@ -65,9 +57,11 @@ INSTANCE_ID=""
 AZ=""
 STATE="started"
 
+# shellcheck source=../../drop.sh
+. "$KIT_DIR/../drop.sh"
 cleanup() {
   rc=$?
-  set +e
+  cleaning "$KIT_DIR"
   if [ "$STATE" != "packed" ] && [ -n "$PUBLIC_IP" ]; then
     echo
     echo "=== run ended in state '$STATE': best-effort download of whatever the instance holds ==="
@@ -79,15 +73,20 @@ cleanup() {
   echo
   echo "=== 12. teardown EC2 instance ==="
   cd "$KIT_DIR/terraform"
-  terraform destroy -input=false -auto-approve
-  echo "teardown done (run state: $STATE, exit $rc)"
+  if terraform destroy -input=false -auto-approve; then
+    echo "teardown done (run state: $STATE, exit $rc)"
+  else
+    # Terraform asks there for the values that the run has set for itself alone.
+    echo "TEARDOWN FAILED: the instance may still run. Destroy it yourself: cd '$KIT_DIR/terraform' && ${TF_VAR_region:+TF_VAR_region=$TF_VAR_region }TF_VAR_ssh_key_name=$TF_VAR_ssh_key_name TF_VAR_allowed_ssh_cidr=127.0.0.1/32 terraform destroy" >&2
+    [ "$rc" -ne 0 ] || rc=1
+  fi
   exit "$rc"
 }
-trap cleanup EXIT
 
 echo "=== 1. provision EC2 instance with Nitro Enclaves enabled ==="
 cd "$KIT_DIR/terraform"
 terraform init -input=false
+trap cleanup EXIT   # before the apply: one that fails can leave an instance
 terraform apply -input=false -auto-approve
 
 INSTANCE_ID="$(terraform output -raw instance_id)"
@@ -138,7 +137,7 @@ cd "$HOME/core"
 "$K/02c-fetch-nitro-root-ca.sh"
 "$K/03-demo1-single-bundle.sh"
 "$K/04-demo2-chain.sh"
-"$K/05-inference-test.sh" || echo "(inference skipped — non-fatal)"
+"$K/05-inference-test.sh"
 "$K/06-pack-evidence.sh"
 PHASES
 ssh "${SSH_OPTS[@]}" "ec2-user@${PUBLIC_IP}" \
@@ -155,7 +154,8 @@ STATE="packed"
 echo
 echo "evidence: $EVIDENCE_OUT/${EVIDENCE_FILE}"
 echo "next, on the laptop:"
-echo "  tar xzf $EVIDENCE_OUT/${EVIDENCE_FILE} -C <evidence-root>/01-VM1-${AZ}"
+echo "  mkdir -p <evidence-root>/01-VM1-${AZ}"
+echo "  tar xzf $EVIDENCE_OUT/${EVIDENCE_FILE} --strip-components=1 -C <evidence-root>/01-VM1-${AZ}"
 echo "  $KIT_DIR/scripts/08-normalize-attestation-output.py <evidence-root>/01-VM1-${AZ}"
 echo "  $KIT_DIR/scripts/07-cross-vm-matrix.sh <evidence-root>"
 echo

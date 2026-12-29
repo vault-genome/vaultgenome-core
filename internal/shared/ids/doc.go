@@ -6,21 +6,14 @@
 // system catches wrong-id-in-wrong-slot bugs at compile time. A SessionID
 // cannot be assigned to a ManifestID slot by accident.
 //
-// # Doctrinal role
+// Every object of a flow names the others by ID, and a check that
+// compares the wrong two would pass what it must refuse: an operational
+// check holds a manifest's SessionID to the session's. With a type for
+// each kind of ID the compiler finds such a mistake.
 //
-// Every continuity-relevant artifact is correlated by ID. Mixing IDs
-// across slots has real consequences: an operational-validation sub-check
-// relies on a ManifestID matching the one the session's disclosure record
-// names. A typo that silently widens to a plain string would be a
-// dangerous defect; typed IDs shift the error from runtime to compile
-// time.
+// All typed IDs share one representation, string, and are NOT assignable
+// to each other. A conversion needs an explicit cast.
 //
-// All typed IDs in this package share the same underlying representation
-// (string) but are NOT mutually assignable. Conversions require explicit
-// casts and a rationale comment (see /doc/dependencies for the rule on
-// explicit casts).
-//
-// Format of ID values is NOT constrained here. Contracts may impose
-// further format rules (UUIDv7, lowercase hex, etc.) in their Validate()
-// methods. The ids package only provides typing.
+// A type says nothing of an ID's form. An ID that comes off the wire is
+// held to CheckWire, and a contract may ask for more in its Validate().
 package ids

@@ -45,9 +45,9 @@ MY_IP=$(md network-interfaces/0/ip)
 uname -a > "$OUT/kernel.txt"
 echo "profile=$PROFILE" >> "$OUT/steps.txt"
 FIPS=$(md attributes/vg-fips 2>/dev/null || true); [ "$FIPS" = 1 ] || FIPS=0
-# VG_FIPS=1 on the runner (ADR 0030, part two): every Go process on this
-# guest runs under enforcement; a non-approved service fails instead of
-# succeeding. The binaries came built on the certified module.
+# VG_FIPS=1 on the runner (ADR 0030): the binaries came built on the certified
+# module, and every Go process on this guest runs under enforcement, in which a
+# service that is not approved fails.
 if [ "$FIPS" = 1 ]; then export GODEBUG=fips140=only; echo "fips=1 GODEBUG=fips140=only" >> "$OUT/steps.txt"; fi
 # The signature suite (ADR 0031): what acp-keygen makes the keys under and
 # what every config names, from the runner (vg-sigsuite); absent, the
@@ -58,6 +58,14 @@ echo "signature_suite=$SIGSUITE" >> "$OUT/steps.txt"
 T0=$(date +%s.%N)
 mark() { echo "$1=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" >> "$OUT/timeline.txt"; }
 step() { echo "== $*"; echo "== $*" >> "$OUT/steps.txt"; }
+came() { # came SECONDS WHAT COMMAND…: waits for it, and the record says whether it came
+  local n=0 limit="$1" what="$2"; shift 2
+  until "$@" > /dev/null 2>&1; do
+    [ "$n" -lt "$limit" ] || { echo "after ${n}s still not: $what" >> "$OUT/steps.txt"; return 1; }
+    sleep 1; n=$((n+1))
+  done
+  echo "$what after ${n}s" >> "$OUT/steps.txt"
+}
 emit() { # emit <DONE|FAILED>
   cp /root/bank.log "$OUT/console.log" 2>/dev/null
   python3 -c 'import sys,time; t0=float(sys.argv[1]); print("elapsed_seconds=%.1f" % (time.time()-t0))' "$T0" >> "$OUT/steps.txt"
@@ -260,8 +268,7 @@ mark handoff_sent
 step "sagvd on SEV-SNP"
 ./sagvd -config sagvd.json > "$OUT/sagvd.log" 2>&1 &
 SAGVD=$!
-n=0; until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-echo "sagvd ready after ${n}s" >> "$OUT/steps.txt"
+came 60 "sagvd ready" curl -sf http://127.0.0.1:9081/readyz
 
 step "a thief with the sealed key files, off the chip: they do not open (ADR 0023)"
 head -c 32 /dev/urandom > rogue.seed; chmod 600 rogue.seed
@@ -293,9 +300,7 @@ step "acp-compute on SEV-SNP, the real door: the handshake with the chip's repor
 ./acp-compute -config worker.json > "$OUT/acp-compute.log" 2>&1 &
 WORKER=$!
 n=0; until curl -sf http://127.0.0.1:9082/healthz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-n=0; until grep -q "sagvd session opened" "$OUT/sagvd.log" || [ $n -ge 90 ]; do sleep 1; n=$((n+1)); done
-echo "session opened after ${n}s" >> "$OUT/steps.txt"
-mark session_opened
+came 90 "session opened" grep -q "sagvd session opened" "$OUT/sagvd.log" && mark session_opened
 grep -m1 '"msg":"sagvd session opened"' "$OUT/sagvd.log" > "$OUT/session-opened.json" || true
 
 step "the operator's gate job over the Return Path (design steps 2, 4, 5)"
@@ -310,9 +315,8 @@ for i in $(seq 1 300); do
   sleep 1
   curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9080/v1/jobs/$JOB" > "$OUT/job.json"
   ST=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$OUT/job.json" 2>/dev/null)
-  [ "$ST" = succeeded ] || [ "$ST" = failed ] && break
+  [ "$ST" = succeeded ] || [ "$ST" = failed ] && { mark job_done; break; }
 done
-mark job_done
 echo "job status=$ST after ${i}s" >> "$OUT/steps.txt"
 python3 - "$OUT/job.json" "$OUT/steps.txt" <<'PY'
 import json, sys

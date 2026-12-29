@@ -81,7 +81,7 @@ if os.path.exists(degraded) and any(l.split()[2:] == ["memory"] for l in open(de
     say(rule == {"resources": {"min_memory_bytes": least}} and least > 0,
         "the rule is the product's default but for the memory a server must have free, %d bytes, which the run takes from a candidate: %s" % (least, rule))
 else:
-    say(fleet.get("rule") is None, "the rule is the product's default, as the stage's page names it: the policy says none of its own")
+    say(fleet.get("rule") is None, "the rule is the product's default: the policy says none of its own")
 custodians = (body.get("custody") or {}).get("custodians") or []
 say(len(custodians) == 3, "three custodians: %d" % len(custodians))
 say(all((c.get("endpoint") or "").startswith("https://") for c in custodians), "every custodian answers its word over TLS")

@@ -32,6 +32,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vault-genome/vaultgenome-core/internal/audit/chain"
+	"github.com/vault-genome/vaultgenome-core/internal/audit/chain/chaintest"
 	"github.com/vault-genome/vaultgenome-core/internal/console"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
@@ -42,7 +43,7 @@ import (
 // aJournal is a server's journal as its listener gives it: records signed and
 // linked, in pages, those of closed segments left out.
 type aJournal struct {
-	records *chain.InMemoryChain
+	records *chain.PersistentChain
 	keys    *keys.InMemoryStore
 	base    int
 	asked   []int                      // where each page that was asked for begins
@@ -57,7 +58,7 @@ func newJournal(t *testing.T, signer *keys.InMemoryStore) *aJournal {
 		_, err := signer.GenerateSigning("audit-test", keys.PurposeSigningAudit)
 		require.NoError(t, err)
 	}
-	return &aJournal{records: chain.NewInMemoryChain(), keys: signer}
+	return &aJournal{records: chaintest.New(), keys: signer}
 }
 
 // adds has the journal go on up to n records.

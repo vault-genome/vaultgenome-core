@@ -17,8 +17,7 @@ import (
 
 // Every body a destination reads — a token's, a refusal's, a holding's,
 // as a handshake's — is read within BodyReadTimeout: one that does not
-// come is not waited for, and holds the connection no longer (finding
-// A8-6).
+// come is not waited for, and holds the connection no longer.
 func TestHTTPHandler_NoBodyThatDoesNotComeIsWaitedFor(t *testing.T) {
 	t.Parallel()
 	l := makeLineageFixture(t)

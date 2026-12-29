@@ -3,43 +3,28 @@
 
 package doctrine
 
-// Stale-branch regression harness for doctrine policy scripts.
+// The tests of the scripts that hold the tree to docs/doctrine.
 //
-// Purpose. The doctrine test suite (TestInvariant_01 … TestInvariant_11)
-// proves that the *current* tree upholds every architectural invariant.
-// This file proves something different and complementary: that the
-// doctrine policy SCRIPTS actually *catch* a regression.
+// TestInvariant_01 … TestInvariant_11 show that the tree upholds every
+// invariant. The tests here show that a script catches a tree that does
+// not.
 //
-// The failure mode this file defends against is "silent drift" — a
-// developer branches off a tree in which an invariant has not yet been
-// added or has been weakened, does work that trips a newer invariant,
-// then rebases. If the doctrine script were over-permissive (for
-// example because a regex was wrong, or because the tree-walker missed
-// a file type, or because an excludes-list was too generous), the
-// rebased branch could land without its violation ever being named.
+// They guard against silent drift: a branch cut from a tree that lacked
+// a rule, or had a weaker one, breaks that rule and is rebased. A script
+// whose expression is wrong, whose walk misses a kind of file, or whose
+// list of exceptions is too wide lets it through and names nothing.
 //
-// This harness forces the inverse: for each policy script we care
-// about, we synthesise a tiny "stale" tree that KNOWS it violates the
-// invariant, run the script against that tree, and assert that the
-// script returns a non-zero exit and names the violation. We also run
-// the script against a clean synthetic tree and assert green, so the
-// "true negative" direction is exercised too.
+// For each script a small tree that breaks the rule is made. The script
+// must end with a non-zero exit code and name the violation. A clean
+// tree must pass.
 //
-// Scripts covered in this file:
+//   - scripts/terminology_check.sh: a .go file with a name of
+//     docs/doctrine/terminology.md §4 fails; a clean one passes.
+//   - scripts/license_header_check.sh: a .go file without the SPDX
+//     header fails; one that carries it passes.
 //
-//   - scripts/terminology_check.sh
-//       positive: a .go file using a deprecated term from
-//       docs/doctrine/terminology.md §4 trips the check.
-//       negative: a clean .go file does not trip it.
-//
-//   - scripts/license_header_check.sh
-//       positive: a .go file missing the SPDX header trips the check.
-//       negative: a .go file carrying the header does not trip it.
-//
-// Out of scope here. dep-allowlist and dep-depth depend on `go mod
-// graph`, which in turn depends on a compilable synthetic module; that
-// is a heavier harness and belongs in its own file. This file sticks to
-// scripts whose inputs are plain files on disk.
+// The checks of the dependencies (dep-allowlist, dep-depth) read `go mod
+// graph`, which needs a module that compiles. They are not tested here.
 
 import (
 	"os"
@@ -59,10 +44,8 @@ func Test_Regression_TerminologyScriptCatchesStaleTerm(t *testing.T) {
 	script := filepath.Join(modRoot, "scripts", "terminology_check.sh")
 
 	staleTree := t.TempDir()
-	// Drop a .go file carrying a deprecated project name. "genome_vault"
-	// is on the §4 list because it is a former name of the project; the
-	// rename to "VaultGenome" / "genome" must stay complete (see §2 of
-	// docs/doctrine/terminology.md).
+	// A .go file with "genome_vault", one of the names that
+	// docs/doctrine/terminology.md §4 does not allow.
 	stalePath := filepath.Join(staleTree, "stale.go")
 	staleContent := `// SPDX-License-Identifier: AGPL-3.0-or-later
 package stale
@@ -90,9 +73,8 @@ package stale
 
 // Test_Regression_TerminologyScriptPassesCleanTree creates a temp tree
 // containing a single .go file with only canonical terms and asserts
-// that the terminology script returns green. This defends against a
-// "false positive" regression where an over-broad pattern would trip
-// the check even in a clean tree.
+// that the terminology script returns green: too wide an expression
+// would fail a clean tree as well.
 func Test_Regression_TerminologyScriptPassesCleanTree(t *testing.T) {
 	t.Parallel()
 	modRoot := locateModuleRoot(t)
@@ -200,10 +182,8 @@ func Test_Regression_TerminologyScriptCatchesEachPattern(t *testing.T) {
 
 	// Probes. Each probe is a minimal sentence that exercises one §4
 	// pattern. The set MUST stay in sync with terminology_check.sh
-	// PATTERNS. If a pattern is removed from the script, the
-	// corresponding probe here must also be removed — but only after
-	// docs/doctrine/terminology.md has been amended to drop that term
-	// from the deprecation list.
+	// PATTERNS. A name leaves both only after docs/doctrine/terminology.md
+	// §4 has dropped it.
 	probes := []struct {
 		name    string
 		content string

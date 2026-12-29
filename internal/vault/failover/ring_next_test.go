@@ -106,7 +106,8 @@ func TestPolicy_GoesOnWithTheRingOfThePolicyBefore(t *testing.T) {
 }
 
 // A policy says which ring it goes on with, and in which turn that ring is;
-// one that does not say begins a ring, in turn 0, and is written as it was.
+// one that does not say begins a ring, in turn 0, and is written without
+// the member.
 func TestPolicy_SaysWhichRingItGoesOnWith(t *testing.T) {
 	first, _ := ringPolicy(t)
 	in := sentinel.PolicyName{Serial: 7, SHA256: hex.EncodeToString(first.Digest())}

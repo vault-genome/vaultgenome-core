@@ -196,8 +196,6 @@ func TestOutput_CanonicalAndBudgetExact(t *testing.T) {
 	c, err := EncodeOutput("genome-1", other, nil)
 	require.NoError(t, err)
 	require.Equal(t, len(a), len(c))
-
-	require.Equal(t, []string{"fx-000", "fx-001"}, SortedIDs(outputs))
 }
 
 func TestOutput_RefusesMalformed(t *testing.T) {

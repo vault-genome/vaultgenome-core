@@ -347,53 +347,6 @@ func TestRun_RefusesBadInvocations(t *testing.T) {
 
 // --- loaders -----------------------------------------------------------
 
-func TestLoadAttestorPubKey(t *testing.T) {
-	dir := t.TempDir()
-	pub, _, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw := filepath.Join(dir, "raw")
-	writeFile(t, raw, pub)
-	if got, err := loadAttestorPubKey(raw); err != nil || string(got) != string(pub) {
-		t.Fatalf("raw key: %v", err)
-	}
-
-	der, err := x509.MarshalPKIXPublicKey(pub)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pemPath := filepath.Join(dir, "pem")
-	writeFile(t, pemPath, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
-	if got, err := loadAttestorPubKey(pemPath); err != nil || string(got) != string(pub) {
-		t.Fatalf("PEM key: %v", err)
-	}
-
-	ec, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ecDER, err := x509.MarshalPKIXPublicKey(&ec.PublicKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, content := range map[string][]byte{
-		"ecdsa":       pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: ecDER}),
-		"broken pem":  []byte("-----BEGIN PUBLIC KEY-----\nnot base64\n"),
-		"garbage der": pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: []byte("junk")}),
-		"short raw":   pub[:31],
-	} {
-		p := filepath.Join(dir, name)
-		writeFile(t, p, content)
-		if _, err := loadAttestorPubKey(p); err == nil {
-			t.Errorf("%s: accepted", name)
-		}
-	}
-	if _, err := loadAttestorPubKey(filepath.Join(dir, "absent")); err == nil {
-		t.Error("missing file accepted")
-	}
-}
-
 func TestPubkeyResolver(t *testing.T) {
 	r := &pubkeyResolver{kid: "k1", purpose: keys.PurposeSigningAuthority, pub: crypto.SuitePublicKey{Suite: crypto.SuiteEd25519, Bytes: make([]byte, 32)}}
 	if _, err := r.Resolve("k1", keys.PurposeSigningAuthority); err != nil {
@@ -505,7 +458,7 @@ func (p *pki) issue(t *testing.T, cn string, usage x509.ExtKeyUsage) (certPEM, k
 		pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
 }
 
-// client trusts the drill CA, presents a client certificate when
+// client trusts the test's CA, presents a client certificate when
 // withCert, and speaks at most maxVersion.
 func (p *pki) client(t *testing.T, withCert bool, maxVersion uint16) *http.Client {
 	t.Helper()
@@ -560,10 +513,8 @@ func TestIdentity_PrintsWhatTheSourcePins(t *testing.T) {
 	if id.TEEProvider != "simulated" || !id.InsecureSimulation || id.MeasurementHex != fmt.Sprintf("%x", p.Measurement()) {
 		t.Fatalf("identity %+v does not match the producer", id)
 	}
-	pemPath := filepath.Join(dst.dir, "attestor.pem")
-	writeFile(t, pemPath, []byte(id.AttestorPublicKeyPEM))
-	pub, err := loadAttestorPubKey(pemPath)
-	if err != nil || string(pub) != string(p.PublicKey()) {
+	pub, err := crypto.ParsePublicKeyFile([]byte(id.AttestorPublicKeyPEM))
+	if err != nil || pub.Suite != crypto.SuiteEd25519 || string(pub.Bytes) != string(p.PublicKey()) {
 		t.Fatalf("printed attestor key does not load back as the producer's key: %v", err)
 	}
 

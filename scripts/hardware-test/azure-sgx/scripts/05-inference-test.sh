@@ -2,11 +2,9 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# 05-inference-test.sh — empirical inference comparison on the restored
-# model. Confirms the restored bundle isn't just byte-identical (which
-# verify already proved) but actually produces identical model output
-# under deterministic sampling. The strongest possible proof of
-# functional continuity over the seal/restore boundary on Azure SGX.
+# 05-inference-test.sh: ask the model the same question before and after its
+# files are replaced by those that 03 opened from the bundle, with the same
+# seed and temperature 0. It ends with 1 if the two answers differ.
 
 set -euo pipefail
 
@@ -54,7 +52,7 @@ echo "$REST"
 echo
 echo "=== diff ==="
 if diff -u evidence/inference-original.txt evidence/inference-restored.txt; then
-  echo "✓ BYTE-IDENTICAL — inference continuity proven empirically on Azure SGX"
+  echo "✓ BYTE-IDENTICAL: the restored model gives the answer that the original gave"
 else
   echo "✗ DIVERGED — investigate"
   exit 1

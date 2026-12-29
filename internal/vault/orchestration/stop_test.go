@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vault-genome/vaultgenome-core/internal/audit/chain"
+	"github.com/vault-genome/vaultgenome-core/internal/audit/chain/chaintest"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/attestation_result"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/release_decision"
@@ -168,7 +169,7 @@ func TestFlow_AStopBeforeTheDisclosure(t *testing.T) {
 func (s *stopHarness) toDecision(t *testing.T, id string, dims map[validation_result.Dimension]valservice.EvaluatedDimension) *Flow {
 	t.Helper()
 	f := s.driveToValidation(t, id)
-	_, err := f.Validate(ValidateParams{Evaluated: dims})
+	_, err := f.Validate(ValidateParams{Verdicts: dims})
 	require.NoError(t, err)
 	return f
 }
@@ -252,7 +253,7 @@ func TestFlow_AStopListThatCannotBeAskedAgain(t *testing.T) {
 	require.False(t, s.held)
 
 	for _, what := range []audit_event.Kind{audit_event.KindTrustEvaluated, audit_event.KindSessionInvalidated} {
-		log := &choosyChain{Chain: chain.NewInMemoryChain()}
+		log := &choosyChain{Chain: chaintest.New()}
 		s = newStopHarnessOver(t, log)
 		f = s.toDisclosure(t, "req-3")
 		s.list, log.refuses = revocation.List{Serial: 4, StopAll: true}, what

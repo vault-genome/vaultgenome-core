@@ -495,7 +495,7 @@ func TestDealing_WhatIsNotADealing(t *testing.T) {
 	require.Zero(t, bytes.Count(good, []byte(`"sentinel"`)))
 	// Under a fleet the chain is a sentinel's in a turn of the ring (ADR 0044,
 	// decision 2): the dealing names the turn beside the sentinel. A dealing
-	// that names no turn carries no such member, as before.
+	// that names no turn carries no such member.
 	turned := clone()
 	three := uint64(3)
 	turned[0].Sentinel, turned[0].Turn = "sentinel-00000000000000aa", &three
@@ -590,7 +590,7 @@ func TestDealing_WhatIsNotADealing(t *testing.T) {
 		"with an offer its chip did not report on": {func() ([]byte, error) { return two.Deal(x.r, with(bare), at) }, "offer 1 of " + of0 + ": statement: the statement carries no report"},
 		"by another offer of a member than the one its envelopes are to": {func() ([]byte, error) { return two.Deal(x.r, with(another), at) },
 			"sub-share 1 of " + kid + " is not for the member in place 1, to the key of its offer of " + kid},
-		// A key is offered for one generation's envelope (finding A1-5).
+		// A key is offered for one generation's envelope.
 		"with the offers of another generation": {func() ([]byte, error) { return two.Deal(x.r, offered(x.offersOf(2, x.kids[1])), at) },
 			"offer 1 of " + of0 + " is for the key of another generation (\"" + x.kids[1] + "\")"},
 		"with an offer of the opening": {func() ([]byte, error) { return two.Deal(x.r, with(x.offer(1, 2)), at) },

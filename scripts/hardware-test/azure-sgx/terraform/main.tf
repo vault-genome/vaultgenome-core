@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Provisions an Azure DCsv3 SGX VM suitable for running the Vault
-# Genome hardware-validation suite (Intel SGX track).
+# The VM of the Azure SGX kit: one DCsv3 VM with Intel SGX, its network, and
+# the managed identity that gets the token for Microsoft Azure Attestation.
 
 terraform {
   required_version = ">= 1.6"
@@ -43,6 +43,11 @@ variable "admin_ssh_public_key" {
   type        = string
 }
 
+variable "allowed_ssh_cidr" {
+  description = "Who may reach port 22 of the VM: one address, as <address>/32. examples/full-test-run.sh gives your computer's."
+  type        = string
+}
+
 variable "os_disk_size_gb" {
   description = "OS disk size"
   type        = number
@@ -57,8 +62,7 @@ resource "azurerm_resource_group" "validation" {
   name     = "${var.instance_name}-rg"
   location = var.location
   tags = {
-    purpose = "vault-genome-hardware-validation"
-    sprint  = "week-3-azure-sgx"
+    purpose = "vault-genome-hardware-test"
   }
 }
 
@@ -96,7 +100,7 @@ resource "azurerm_network_security_group" "validation" {
     protocol                   = "Tcp"
     source_port_range          = "*"
     destination_port_range     = "22"
-    source_address_prefix      = "*"
+    source_address_prefix      = var.allowed_ssh_cidr
     destination_address_prefix = "*"
   }
 }
@@ -161,8 +165,7 @@ resource "azurerm_linux_virtual_machine" "validation" {
   }
 
   tags = {
-    purpose = "vault-genome-hardware-validation"
-    sprint  = "week-3-azure-sgx"
+    purpose = "vault-genome-hardware-test"
   }
 }
 
@@ -170,9 +173,9 @@ resource "azurerm_linux_virtual_machine" "validation" {
 # Outputs
 # -----------------------------------------------------------------------------
 
-output "instance_name"      { value = azurerm_linux_virtual_machine.validation.name }
-output "location"           { value = azurerm_linux_virtual_machine.validation.location }
-output "public_ip"          { value = azurerm_public_ip.validation.ip_address }
-output "ssh_command"        { value = "ssh ${var.admin_username}@${azurerm_public_ip.validation.ip_address}" }
+output "instance_name" { value = azurerm_linux_virtual_machine.validation.name }
+output "location" { value = azurerm_linux_virtual_machine.validation.location }
+output "public_ip" { value = azurerm_public_ip.validation.ip_address }
+output "ssh_command" { value = "ssh ${var.admin_username}@${azurerm_public_ip.validation.ip_address}" }
 output "managed_identity_id" { value = azurerm_user_assigned_identity.validation.id }
-output "resource_group"     { value = azurerm_resource_group.validation.name }
+output "resource_group" { value = azurerm_resource_group.validation.name }

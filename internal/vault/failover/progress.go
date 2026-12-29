@@ -200,7 +200,7 @@ var ranUnder = map[audit_event.Kind]bool{
 // notRolledBack refuses p where the host's log shows it ran under a policy
 // of a higher serial (ranUnder): a newer serial retires the older ones,
 // and an older signed policy file put back on the host does not take the
-// place of the newer (finding A6-8). The refusal names the record.
+// place of the newer. The refusal names the record.
 func notRolledBack(p Policy, events []audit_event.AuditEvent) error {
 	var (
 		highest uint64

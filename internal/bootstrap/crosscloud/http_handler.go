@@ -25,18 +25,21 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
 
-// HTTPHandler wraps a Receiver in an HTTP request handler suitable
-// for mounting into the destination's acp-bootstrap daemon HTTP
-// server. It implements these routes:
+// HTTPHandler answers for a Receiver over HTTP. cmd/acp-bootstrap serves
+// its routes (Routes):
 //
 //	POST /v1/crosscloud/handshake — accepts a CrossCloudHandshakeRequest,
 //	                               returns {evidence, measurement_hint,
-//	                               recipient_public_key}. Its body may
-//	                               carry the lineage of the custodian's
-//	                               set in force (ADR 0042, decision 9),
-//	                               and is read up to that much more,
-//	                               within BodyReadTimeout, and no more
-//	                               than two of more than 4 MiB at once.
+//	                               recipient_public_key,
+//	                               recipient_key_suite} and, on a
+//	                               destination that names the key it is
+//	                               assembling, {assembling, words}. Its
+//	                               body may carry the lineage of the
+//	                               custodian's set in force (ADR 0042,
+//	                               decision 9), and is read up to that
+//	                               much more, within BodyReadTimeout, and
+//	                               no more than two of more than 4 MiB at
+//	                               once.
 //	POST /v1/crosscloud/token     — accepts a KeyReleaseToken,
 //	                               returns {registered: int}.
 //	POST /v1/crosscloud/refusal   — on a destination that takes a genome
@@ -55,8 +58,16 @@ import (
 //	                               signed question, and under the TEE's
 //	                               report the newest generation held
 //	                               whole (decision 9).
+//	POST /v1/crosscloud/statement — on a server of a fleet: the question
+//	                               of a custodian or of another server,
+//	                               and the server's statement of itself
+//	                               under its sentinel's key and its TEE's
+//	                               report (ADR 0044, decision 3).
+//	POST /v1/fleet/copy           — on a server of a fleet: one file of a
+//	                               chain it holds a copy of, to one its
+//	                               policy names (ADR 0044, decision 7).
 //
-// All responses are JSON. Errors carry the project's classified
+// Every answer but a file's bytes is JSON. An error carries the classified
 // envelope:
 //
 //	{"error":{"category":"...","code":"...","message":"..."}}
@@ -422,7 +433,7 @@ const (
 
 // readBody reads a request's body within the time the server gives its
 // answer, as a handshake's (readHandshakeBody), and up to maxBody: a body
-// that trickles holds a reader no longer than that (finding A8-6).
+// that trickles holds a reader no longer than that.
 func (h *HTTPHandler) readBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
 	if err := http.NewResponseController(w).SetReadDeadline(shared_time.NewSystemClock().Now().Add(h.bodyRead)); err != nil && !errors.Is(err, http.ErrNotSupported) {
 		return nil, readFailed(err)

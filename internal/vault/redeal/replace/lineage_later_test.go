@@ -44,11 +44,11 @@ func (x *rig) later(reserve []string) Named {
 // A lineage is a record read long after its statements were made: whoever
 // reads it holds each statement to its maker's signature and to the
 // policy, and not to the report of its TEE again, which was checked when
-// the members took it (ADR 0042, "What a later reader cannot check";
-// finding A4-5). A reader to whom no report verifies any more holds the
-// set the lineage shows, and the new sharing of a generation by its
-// certificate. A statement signed by another key than the one the policy
-// names is refused all the same, and so is one that carries no report.
+// the members took it (ADR 0042, "What a later reader cannot check"). A
+// reader to whom no report verifies any more holds the set the lineage
+// shows, and the new sharing of a generation by its certificate. A
+// statement signed by another key than the one the policy names is
+// refused all the same, and so is one that carries no report.
 func TestLineage_ALaterReaderHoldsItsStatementsByTheirSignatures(t *testing.T) {
 	x := newRig(t)
 	p := x.parties()

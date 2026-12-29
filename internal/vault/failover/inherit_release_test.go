@@ -187,8 +187,8 @@ func TestCustodians_UnderTheNextPolicyAGenerationOfThePolicyBeforeIsReleasedByWh
 	}
 
 	// A word whose report no verifier here reads — what it claims, it is
-	// held to (finding N9) — says nothing of the generation: nothing is
-	// released, and nothing is found.
+	// held to — says nothing of the generation: nothing is released, and
+	// nothing is found.
 	deafTo = 1
 	deaf, err := New(x.configOf(two.c, func(cfg *Config) { cfg.Held = under(two, inherited[two]) }))
 	must(t, err)

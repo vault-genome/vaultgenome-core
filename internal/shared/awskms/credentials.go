@@ -47,13 +47,12 @@ func (s StaticCredentials) GoString() string { return s.String() }
 
 // IMDSCredentials are the instance role's credentials from the EC2
 // Instance Metadata Service, version 2 (the EC2 User Guide, "Use the
-// Instance Metadata Service", library 09dd71ced78c…, and "Retrieve security
-// credentials from instance metadata", f9c715a466d1…): a session token by
-// PUT, the role's name, then its credentials, kept until five minutes
-// before they expire. In an enclave the service is reached through the
-// parent (Dial); the parent can hand the enclave any credentials — they
-// buy it nothing, because the key's policy releases only to the enclave's
-// attestation document.
+// Instance Metadata Service" and "Retrieve security credentials from
+// instance metadata"): a session token by PUT, the role's name, then its
+// credentials, kept until five minutes before they expire. In an enclave
+// the service is reached through the parent (Dial); the parent can hand the
+// enclave any credentials — they buy it nothing, because the key's policy
+// releases only to the enclave's attestation document.
 type IMDSCredentials struct {
 	// Dial reaches the service; nil dials 169.254.169.254:80 over TCP.
 	Dial func(ctx context.Context) (net.Conn, error)

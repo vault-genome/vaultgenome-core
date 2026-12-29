@@ -9,7 +9,7 @@ H="$(pwd)"; OUT="$H/out/destination"
 cp "$H/acp-bootstrap.log" "$OUT/acp-bootstrap.log" 2>/dev/null || true
 ls -la "$H/restored" > "$OUT/restored-ls.txt" 2>/dev/null || true
 for r in "$H"/restored/*.receipt.json; do [ -f "$r" ] && cp "$r" "$OUT/"; done
-for d in "$H"/restored/*/; do [ -d "$d" ] && { echo "$(basename "$d")"; ls "$d" ; head -c 200 "$d/adapter/adapter_model.safetensors" 2>/dev/null | sha256sum; } >> "$OUT/restored-tree.txt"; done
+for d in "$H"/restored/*/; do [ -d "$d" ] && { echo "$(basename "$d")"; ls "$d"; ( cd "$d" && sha256sum adapter/adapter_model.safetensors ); } >> "$OUT/restored-tree.txt"; done
 curl -s http://127.0.0.1:8444/metrics > "$OUT/acp-bootstrap-metrics.txt" 2>/dev/null || true
 ls "$H/bundles" > "$OUT/bundles-ls.txt" 2>/dev/null || true
 echo "== COLLECTED" >> "$OUT/steps.txt"

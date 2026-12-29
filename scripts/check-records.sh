@@ -4,11 +4,11 @@
 #
 # check-records.sh — fails if a file of the tree names an account of the
 # workstation a hardware run was made from, or of the person at it, as
-# scripts/hardware-test/redact-record.py tells one by its form: a macOS
-# home (/Users/<name>/...), the folder of an agent there
-# (.../claude-<uid>/.../scratchpad, -Users-<name>-...), a user that a
-# machine's guest agent made for a key or updated the keys of, the owner
-# a macOS `ls -l` names; or the address on the internet that a run was made
+# scripts/hardware-test/redact-record.py tells one by its form: a macOS home
+# (/Users/<name>/...), a session's temporary folder, which carries the
+# account's number and name (.../scratchpad, -Users-<name>-...), a user that
+# a machine's guest agent made for a key or updated the keys of, the owner a
+# macOS `ls -l` names; or the address on the internet that a run was made
 # from (ssh_from=, ssh from, runner_ip=). The records of the kits' runs are
 # read by others; what one names is redacted with that tool before the record
 # is committed (redact-record.py PATH...), and the kits keep a console
@@ -24,7 +24,8 @@ set -euo pipefail
 
 TOOL="$(cd "$(dirname "$0")" && pwd)/hardware-test/redact-record.py"
 
-# A list that could not be made fails the check: nothing was read.
+# A list that could not be made, or that names no file, fails the check:
+# nothing was read.
 LIST="$(mktemp)"
 trap 'rm -f "$LIST"' EXIT
 if ! find . -type f \
@@ -39,8 +40,8 @@ then
 fi
 
 if [ ! -s "$LIST" ]; then
-  echo "check-records: PASS (no file to read)"
-  exit 0
+  echo "check-records: FAIL — there is no file here to read"
+  exit 1
 fi
 
 # The tool says each file it would change, and fails when there is one;

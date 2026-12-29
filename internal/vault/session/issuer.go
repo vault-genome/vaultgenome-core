@@ -35,24 +35,19 @@ type Options struct {
 
 // Issuer issues, tracks, and invalidates TrustedSessions.
 //
-// # Doctrinal role
+// It alone changes a SessionObject. internal/vault/orchestration asks it
+// for a session once trust has admitted the peer, and to invalidate one
+// that an incident or an abort ends.
 //
-// /internal/vault/session is the authority that owns SessionObject
-// lifecycle. Callers (Trust Admission on allow; Incident on tamper signal)
-// delegate to the Issuer — they do not mutate SessionObjects directly.
+// The Issuer keeps sessions in memory, keyed by SessionID, and writes none
+// to disk.
 //
-// The Issuer is intentionally not a persistence layer: it keeps sessions
-// in memory keyed by SessionID. Production would back this with bbolt
-// sealed under the TEE's sealing key behind the same interface.
-//
-// Concurrency: all public methods hold a single mutex. Fine-grained locking
-// is an optimization we're not buying yet.
+// Concurrency: all public methods hold a single mutex.
 type Issuer struct {
 	mu sync.Mutex
 
 	clock        shared_time.Clock
 	signer       keys.Signer
-	resolver     keys.Resolver
 	signingKID   ids.KeyID
 	activePolicy ids.PolicyVersion
 
@@ -65,17 +60,15 @@ type Issuer struct {
 
 // NewIssuer constructs an Issuer that signs with signingKID (which must be
 // registered in signer under PurposeSigningAuthority) and pins activePolicy
-// into every issued session. resolver is used by Verify for signature
-// checks. clock is the monotonic time source.
+// into every issued session. clock is the monotonic time source.
 //
-// All of signer, resolver, clock must be non-nil; signingKID must be
-// non-zero; activePolicy must be non-zero. These are invariants of the
-// vault; violating them is a programming bug, not a runtime condition,
-// and is surfaced as a structural error.
+// Both signer and clock must be non-nil; signingKID must be non-zero;
+// activePolicy must be non-zero. These are invariants of the vault;
+// violating them is a programming bug, not a runtime condition, and is
+// surfaced as a structural error.
 func NewIssuer(
 	clock shared_time.Clock,
 	signer keys.Signer,
-	resolver keys.Resolver,
 	signingKID ids.KeyID,
 	activePolicy ids.PolicyVersion,
 	opts Options,
@@ -91,13 +84,6 @@ func NewIssuer(
 		return nil, shared_errors.Structural(
 			shared_errors.CodeRequiredFieldMissing,
 			"vault/session: signer is required",
-			nil,
-		)
-	}
-	if resolver == nil {
-		return nil, shared_errors.Structural(
-			shared_errors.CodeRequiredFieldMissing,
-			"vault/session: resolver is required",
 			nil,
 		)
 	}
@@ -136,39 +122,12 @@ func NewIssuer(
 	return &Issuer{
 		clock:        clock,
 		signer:       signer,
-		resolver:     resolver,
 		signingKID:   signingKID,
 		activePolicy: activePolicy,
 		defaultTTL:   ttl,
 		idPrefix:     prefix,
 		sessions:     make(map[ids.SessionID]session_object.SessionObject),
 	}, nil
-}
-
-// ActivePolicy returns the policy_version this Issuer pins into new
-// sessions. Exposed for validators and audit emitters.
-func (iss *Issuer) ActivePolicy() ids.PolicyVersion {
-	iss.mu.Lock()
-	defer iss.mu.Unlock()
-	return iss.activePolicy
-}
-
-// RotatePolicy swaps the active policy_version. Existing sessions are
-// NOT re-issued or invalidated here — CheckPolicyAlignment will flag
-// them at validation time, and the caller is responsible for deciding
-// whether to invalidate in bulk.
-func (iss *Issuer) RotatePolicy(next ids.PolicyVersion) error {
-	if next.IsZero() {
-		return shared_errors.Structural(
-			shared_errors.CodeRequiredFieldMissing,
-			"vault/session: next policy_version must be non-zero",
-			nil,
-		)
-	}
-	iss.mu.Lock()
-	defer iss.mu.Unlock()
-	iss.activePolicy = next
-	return nil
 }
 
 // IssueParams bundles the caller-supplied inputs for a fresh session.
@@ -255,7 +214,7 @@ func (iss *Issuer) Issue(p IssueParams) (session_object.SessionObject, error) {
 // lived. Nothing looks one up by then: its flow ended at the latest when
 // its job timed out, and the job's view is on the store. So the issuer
 // holds the sessions in flight and the recently expired, not one for
-// every job it ever served (KNOWN_ISSUES #18). Called under iss.mu.
+// every job it ever served. Called under iss.mu.
 func (iss *Issuer) sweep(now time.Time) {
 	for sid, s := range iss.sessions {
 		if now.After(s.ExpiresAt.Add(s.ExpiresAt.Sub(s.IssuedAt))) {
@@ -320,57 +279,4 @@ func (iss *Issuer) Invalidate(sid ids.SessionID) (session_object.SessionObject, 
 
 	iss.sessions[sid] = s
 	return s, nil
-}
-
-// Verify runs the full set of runtime checks on s:
-//
-//  1. Static Validate().
-//  2. Signature verification under PurposeSigningAuthority through the
-//     Issuer's resolver.
-//  3. State == active (anything else is a rejection — expired / suspended
-//     / invalidated sessions have no authority).
-//  4. ExpiresAt > clock.Now() (otherwise the session is expired regardless
-//     of its stored State).
-//
-// A session that passes Verify is currently authoritative. A failure is
-// classified per the first failed check: Structural for malformed input,
-// Integrity for bad signature, Authority for expired/invalidated.
-//
-// Verify intentionally does NOT consult the Issuer's internal map — it
-// verifies the object as-presented. An active session held by a caller
-// may still pass Verify even if the vault has since invalidated the
-// stored copy (because the caller is holding an older signed snapshot);
-// deciding what to do with that divergence is an operational concern for
-// the validator.
-func (iss *Issuer) Verify(s session_object.SessionObject) error {
-	if err := s.Validate(); err != nil {
-		return err
-	}
-	if err := s.VerifySignature(iss.resolver); err != nil {
-		return err
-	}
-	if s.State != session_object.StateActive {
-		return shared_errors.Authority(
-			shared_errors.CodeSessionInvalidated,
-			"vault/session: state is not 'active': "+string(s.State),
-			nil,
-		)
-	}
-	now := iss.clock.Now()
-	if !now.Before(s.ExpiresAt) {
-		return shared_errors.Authority(
-			shared_errors.CodeSessionExpired,
-			"vault/session: session expired at "+s.ExpiresAt.UTC().Format(time.RFC3339Nano),
-			nil,
-		)
-	}
-	return nil
-}
-
-// Count returns the number of sessions in the Issuer's in-memory store.
-// Primarily for tests and metrics.
-func (iss *Issuer) Count() int {
-	iss.mu.Lock()
-	defer iss.mu.Unlock()
-	return len(iss.sessions)
 }

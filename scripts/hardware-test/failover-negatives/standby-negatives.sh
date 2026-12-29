@@ -31,6 +31,14 @@ exec > >(tee -a /root/standby.log) 2>&1
 BUCKET=$(curl -s -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/attributes/vg-bucket")
 OUT=/root/out; REPLICA=/root/replica; WORK=/root; mkdir -p "$OUT" /opt/worker "$REPLICA"; cd "$WORK"
 step() { echo "== $(date -u +%H:%M:%S) $*"; echo "== $(date -u +%H:%M:%S) $*" >> "$OUT/steps.txt"; }
+came() { # came SECONDS WHAT COMMAND…: waits for it, and the record says whether it came
+  local n=0 limit="$1" what="$2"; shift 2
+  until "$@" > /dev/null 2>&1; do
+    [ "$n" -lt "$limit" ] || { echo "after ${n}s still not: $what" >> "$OUT/steps.txt"; return 1; }
+    sleep 1; n=$((n+1))
+  done
+  echo "$what after ${n}s" >> "$OUT/steps.txt"
+}
 finish() {
   cp /root/standby.log "$OUT/console.log" 2>/dev/null || true
   cp /root/acp-bootstrap.log "$OUT/acp-bootstrap.log" 2>/dev/null || true
@@ -203,8 +211,8 @@ issue 1 "$MEAS" "negatives drill 1/8: a policy that expires while the authority 
 sagvd failover -config /root/sagvd.json -policy /root/policy-1.json -outbox "$REPLICA" \
   -poll 2s -confirm-wait 5m -report "$OUT/report-1.json" > "$OUT/failover-1.log" 2>&1 &
 N1=$!
-n=0; until grep -q '"state":"watching"' "$OUT/failover-1.log" || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-echo "run 1 watching after ${n}s; policy 1 expires at $(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["not_after"])' /root/policy-1.json)" >> "$OUT/steps.txt"
+came 60 "run 1 on watch" grep -q '"msg":"failover watch"' "$OUT/failover-1.log" # the primary's sentinel does not run yet
+echo "policy 1 expires at $(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["not_after"])' /root/policy-1.json)" >> "$OUT/steps.txt"
 gcs_put_str handoff/armed "armed at $(date -u +%H:%M:%SZ)"
 CODE=0; wait "$N1" || CODE=$?
 echo "run 1 (policy serial 1): sagvd failover exit=$CODE; $(outcome "$OUT/report-1.json")" >> "$OUT/steps.txt"
@@ -248,7 +256,6 @@ issue 6 "$MEAS" "negatives drill 6/8: the move, with the newest bundle corrupted
 run 6 6 15m; code 6 0; expect "$OUT/report-6.json" '"status": "restored"' 6; expect "$OUT/report-6.json" "hashes to" 6
 python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); g=r["genome"]["generation"]; assert g==0, g; print("restored generation", g, "gate", r["restore"]["gate"]["level"])' "$OUT/report-6.json" >> "$OUT/steps.txt"
 KID=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["genome"]["key_id"])' "$OUT/report-6.json")
-head -c 200 "/root/restored/$KID/adapter/adapter_model.safetensors" > "$OUT/restored-adapter-head.txt" 2>/dev/null || true
 ls -la /root/restored/"$KID" > "$OUT/restored-ls.txt" 2>/dev/null || true
 
 step "7/8 the spent policy again: refused at the door"

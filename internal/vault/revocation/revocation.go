@@ -14,8 +14,8 @@
 // the signing key of the machine there, and nothing else; every custodian
 // of that set that reads it holds that machine lost, whether or not it
 // answers. A list that removes custodians is of version 2 of the format;
-// one that removes none is of version 1, byte for byte as before, so that
-// a reader of version 1 reads every list it could read.
+// one that removes none is of version 1, so that a reader of version 1 alone
+// reads it.
 //
 // Lists carry a serial, and a host goes by the newest it ever went by: its
 // signed audit log is the memory of it (Newest). A release decided or a gate
@@ -243,8 +243,7 @@ func Sign(l List, key *crypto.SigningKey) (List, error) {
 
 // decode reads a list as it is written, field by field, and holds it to
 // the format. It checks no signature. It is one document, with nothing
-// after it, and it reads the same to every reader (safejson.Exact; finding
-// A6-10).
+// after it, and it reads the same to every reader (safejson.Exact).
 func decode(raw []byte) (List, error) {
 	var l List
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -358,19 +357,6 @@ func (l List) reason() string {
 	return l.Reason
 }
 
-// Removes returns the list's removals of custodians from the set of the
-// failover policy of that serial and digest (lowercase hex), in the order
-// of their places.
-func (l List) Removes(policySerial uint64, policySHA256 string) []Removal {
-	var out []Removal
-	for _, r := range l.RemovedCustodians {
-		if r.PolicySerial == policySerial && r.PolicySHA256 == policySHA256 {
-			out = append(out, r)
-		}
-	}
-	return out
-}
-
 // Digest is the SHA-256 of the signed list, as a custodian records it
 // beside a holding that stands on one of the list's removals, or ends
 // because the list no longer has it.
@@ -390,12 +376,10 @@ func (l List) Is(raw []byte) bool {
 // Gate applies an operator list in front of a release policy: whatever
 // the list refuses is refused before the inner policy is consulted.
 //
-// A gate made with NewGate applies one list for as long as it lives: it is
-// for a release that is one decision. A gate made with NewLiveGate reads
-// the list anew before every decision (ADR 0042, decision 10): it is for
-// what releases over a time — a custodian's decision stays open for as long
-// as the policy says, and a stop the operator issues in that time stops the
-// next release. Safe for use by several goroutines.
+// A gate reads the list anew before every decision (ADR 0042, decision 10):
+// a custodian's decision stays open for as long as the policy says, and a
+// stop the operator issues in that time stops the next release. Safe for use
+// by several goroutines.
 type Gate struct {
 	inner kms.KeyReleasePolicy
 	read  func() (List, error)
@@ -405,9 +389,10 @@ type Gate struct {
 	list List
 }
 
-// NewGate wraps inner with list.
+// NewGate wraps inner with a list that never changes. It is for tests: a
+// program reads the list anew (NewLiveGate).
 func NewGate(inner kms.KeyReleasePolicy, list List) *Gate {
-	return &Gate{inner: inner, list: list}
+	return NewLiveGate(inner, list, func() (List, error) { return list, nil })
 }
 
 // NewLiveGate wraps inner with the operator's list as it stands at each
@@ -437,15 +422,11 @@ func (g *Gate) Hold() (done func()) {
 	return g.hold()
 }
 
-// current is the list this decision is taken under: the one the gate was
-// made with, or — of a gate that reads the list anew — the list as it
-// stands now.
+// current is the list this decision is taken under: the list as it stands
+// now.
 func (g *Gate) current() (List, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.read == nil {
-		return g.list, nil
-	}
 	list, err := g.read()
 	switch {
 	case err != nil:
@@ -473,9 +454,8 @@ func (g *Gate) AuthorizeKeyRelease(kind tee.Provider, measurement []byte, decisi
 
 // PolicyVersion implements kms.KeyReleasePolicy. It names the list's
 // serial alongside the inner policy's version, so every release
-// decision on record says which operator list it was made under: of a
-// gate that reads the list anew, the list its last decision was taken
-// under.
+// decision on record says which operator list it was made under: the
+// list the gate's last decision was taken under.
 func (g *Gate) PolicyVersion() string {
 	version, _ := g.Under()
 	return version

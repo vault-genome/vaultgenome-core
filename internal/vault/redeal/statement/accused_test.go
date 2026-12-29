@@ -208,8 +208,8 @@ func TestJudge_WhatShowsNobodyWrong(t *testing.T) {
 			"the key the accusation gives up is not the key of the accuser's offer of " + kid + " in the dealing"},
 		"the same, of a dealing that does not open: the dealer is not named on another key": {nil, spoiled, x.accuses(1, spoiled, kid, x.key(1, 3, kid)),
 			"the key the accusation gives up is not the key of the accuser's offer of " + kid + " in the dealing"},
-		// A key opens one envelope (finding A1-5): that of another
-		// generation of the same dealer names nobody.
+		// A key opens one envelope: that of another generation of the same
+		// dealer names nobody.
 		"the key of the accuser's offer of another generation": {nil, spoiled, x.accuses(1, spoiled, kid, x.key(1, 2, x.kids[1])),
 			"the key the accusation gives up is not the key of the accuser's offer of " + kid + " in the dealing"},
 		"an accusation of another dealing of the dealer": {nil, good, x.accuses(1, empty, kid, mine), "the accusation is of another dealing than the one shown with it"},
@@ -389,13 +389,12 @@ func TestAccusation_WhatIsNoAccusation(t *testing.T) {
 	}
 }
 
-// An accusation gives up the key of one envelope (finding A1-5): the
-// accuser's key of the generation it accuses opens its envelope of that
-// generation, and its envelope of the other generation the same dealer
-// dealt it does not open with it. What an accusation shows is the
-// accuser's one sub-share of that generation from that dealer; with the
-// sub-share another member holds of the same dealer it says nothing of any
-// other generation's share.
+// An accusation gives up the key of one envelope: the accuser's key of the
+// generation it accuses opens its envelope of that generation, and its
+// envelope of the other generation the same dealer dealt it does not open
+// with it. What an accusation shows is the accuser's one sub-share of that
+// generation from that dealer; with the sub-share another member holds of
+// the same dealer it says nothing of any other generation's share.
 func TestAccusation_GivesUpTheKeyOfOneEnvelope(t *testing.T) {
 	x := newReplacement(t)
 	raw := x.dealsTwo(nil)

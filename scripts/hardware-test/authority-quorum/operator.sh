@@ -49,10 +49,10 @@
 #       vTPM is held to that project.
 #
 #   operator.sh next <dir> <acpctl> <tee kind> <gate> <silence> [<stopped grace> [<lost after>]]
-#       signs the next policy (vg-mode=replace, part two of the kit; operator
-#       runbook 07, section 6): one policy gives one failover, and after it
-#       the operator signs the next. Serial 2: the primary is the standby that
-#       went on — standby/sentinel.pem, sentinel-identity.json and
+#       signs the next policy (vg-mode=replace; docs/operator/07_failover.md,
+#       section 6): one policy gives one failover, and after it the operator
+#       signs the next. Serial 2: the primary is the standby that went on —
+#       standby/sentinel.pem, sentinel-identity.json and
 #       sentinel-arming, the arming its sentinel stands on —; the standby is
 #       the next one, standby-c/destination.json; the custodians are the set
 #       in force, by place, as next/set.txt names them ("<place> <directory

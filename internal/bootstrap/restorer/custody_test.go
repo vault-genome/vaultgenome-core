@@ -103,7 +103,8 @@ func TestRestorer_SignsForAKeyAssembledFromShares(t *testing.T) {
 }
 
 // Without a source of later refusals the receipt names what the delivery
-// named; and the record of one authority's release is served as it was.
+// named; and the record and the receipt of one authority's release name no
+// custody.
 func TestRestorer_CustodyOfTheDeliveryAndTheRecordOfOneRelease(t *testing.T) {
 	f := newFixture(t)
 	blob, dek, kid := f.seal(adapter)
@@ -137,12 +138,11 @@ func TestRestorer_CustodyOfTheDeliveryAndTheRecordOfOneRelease(t *testing.T) {
 	require.Nil(t, v1.Custody)
 }
 
-// A release of the key's sharing that came late is named in the receipt
-// (finding A6-9): those that came before it was signed in its signing,
-// which is then its only one; one that comes after has it signed again —
-// naming the late releases as they stand, and nothing else of it
-// changed —, kept on disk in the place of the one before, so that a
-// daemon started again serves it.
+// A release of the key's sharing that came late is named in the receipt:
+// those that came before it was signed in its signing, which is then its
+// only one; one that comes after has it signed again — naming the late
+// releases as they stand, and nothing else of it changed —, kept on disk in
+// the place of the one before, so that a daemon started again serves it.
 func TestRestorer_SignsAgainForAReleaseThatCameLate(t *testing.T) {
 	f := newFixture(t)
 	var mu sync.Mutex
@@ -196,11 +196,11 @@ func TestRestorer_SignsAgainForAReleaseThatCameLate(t *testing.T) {
 }
 
 // A share refused after the receipt was signed has it signed again, naming
-// the refused shares as they stand, and nothing else of it changed
-// (finding A6-9, as for a late release): a custodian whose share of another
-// sharing came then confirms the restore by its own token there. As first
-// built the restorer signed again only where it was told of late releases,
-// so that one told of the shares refused alone left the receipt as it was.
+// the refused shares as they stand, and nothing else of it changed (as for
+// a late release): a custodian whose share of another sharing came then
+// confirms the restore by its own token there. A restorer that signed again
+// for late releases alone would leave the receipt as it was where a share
+// was refused.
 func TestRestorer_SignsAgainForAShareRefusedAfterTheSigning(t *testing.T) {
 	f := newFixture(t)
 	var mu sync.Mutex

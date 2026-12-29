@@ -13,9 +13,9 @@ import (
 // its kind, the sentinel it came from, and the SHA-256 of that sentinel's
 // record, under the custodian's signature with the rest. A custodian that
 // follows by such words learns from them what the genome moved away from.
-// A word that names no alarm is a word as before; one that names an alarm
-// with no generation restored, in no turn, or not by all three, is no
-// word.
+// A word that names no alarm is a word all the same; one that names an
+// alarm with no generation restored, in no turn, or not by all three, is
+// no word.
 func TestWordNamesTheAlarmOfTheMove(t *testing.T) {
 	r := newWordRig(t)
 	turn := uint64(1)
@@ -36,7 +36,7 @@ func TestWordNamesTheAlarmOfTheMove(t *testing.T) {
 	if _, _, err := ParseWord([]byte(strings.Replace(string(raw), "compromise-report", "heartbeat-timeout", 1)), c); err == nil {
 		t.Fatal("a word whose alarm was changed after it was signed is taken")
 	}
-	// A word that names none is a word as before.
+	// A word that names none is a word.
 	none := r.word()
 	none.Turn, none.Primary, none.Restored = &turn, 2, &restored
 	plain := r.said(none)

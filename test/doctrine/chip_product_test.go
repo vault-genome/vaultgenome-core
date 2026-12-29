@@ -21,8 +21,7 @@ import (
 // the button's guest and the ring's kit read of it is the report its vTPM
 // holds: which product of AMD's the chip is. A host whose firmware is too old
 // for its report to say so is one the verifier refuses, and another is asked
-// for. On 2026-12-27 the kit took such a report for one that it could not read,
-// and ended a run there.
+// for: such a report is not one that cannot be read, and ends no run.
 
 // part is what stands in a script of the repository from one line to another,
 // both included.

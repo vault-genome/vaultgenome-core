@@ -27,6 +27,14 @@ func anotherMachineOfTheImage(t *testing.T) *tee.Simulated {
 	return other
 }
 
+// noKind is a registry that verifies no kind of TEE.
+func noKind(t *testing.T) *tee.Registry {
+	t.Helper()
+	r, err := tee.NewRegistry(nil)
+	require.NoError(t, err)
+	return r
+}
+
 // A release may be held to one machine. The verifier a request carries
 // stands in the place of the registry's verifier for the destination's
 // kind: the destination's report is held to it, and to nothing wider.
@@ -51,7 +59,7 @@ func TestCoordinateRestore_TheVerifierOfOneMachine(t *testing.T) {
 	// destination's machine is released on that verifier's word.
 	f = makeFixture(t)
 	bare := *f.coord
-	bare.verifiers = tee.NewRegistryOf(map[tee.Provider]tee.Verifier{})
+	bare.verifiers = noKind(t)
 	_, err = bare.CoordinateRestore(ctx, validRequest(f))
 	require.Error(t, err)
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryStructural), "got %v", err)
@@ -102,7 +110,7 @@ func TestConfirmRestore_TheVerifierOfOneMachine(t *testing.T) {
 	// A registry that verifies no kind: with no verifier in the request
 	// nothing is confirmed; with the machine's, the restore is.
 	bare := *f.coord
-	bare.verifiers = tee.NewRegistryOf(map[tee.Provider]tee.Verifier{})
+	bare.verifiers = noKind(t)
 	_, err = confirm(&bare, f.destProducer, nil)
 	require.Error(t, err)
 	require.Len(t, f.auditChain.events, before)

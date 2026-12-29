@@ -19,7 +19,7 @@ const MaxWireLen = 256
 // MaxWireLen bytes of UTF-8 text with no control character. A document a
 // peer sends is held to it before anything of it is kept or logged: an ID
 // of any length, or one a log line or a record would carry as something
-// else, is no ID (finding A8-6).
+// else, is no ID.
 func CheckWire(v string) error {
 	switch {
 	case v == "":

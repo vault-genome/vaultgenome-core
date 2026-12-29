@@ -1,9 +1,9 @@
 # The CUDA 12.6 libraries the torch cu126 wheel of the pinned runtime needs (linux x86_64,
-# CPython 3.12), hash-pinned, from PyPI — the same files NVIDIA publishes on its own index
-# (sha256 equal on both, checked 2026-10-15). Installed on the GPU hosts of the hardware kits
-# after requirements-ci.lock and before requirements-torch-cu126.lock:
+# CPython 3.12), hash-pinned, from PyPI. They are the files NVIDIA publishes on its own index
+# (sha256 equal on both). Installed on the GPU hosts of the hardware kits after
+# requirements-ci.lock and before requirements-torch-cu126.lock:
 #   python -m pip install --require-hashes --only-binary=:all: --index-url https://pypi.org/simple -r requirements-cuda.lock
-# Every version is what pip resolved for torch==2.14.1+cu126 on 2026-10-15 (pip 26.2.1, Ubuntu 24.04).
+# Every version is what pip 26.2.1 resolves for torch==2.14.1+cu126 on Ubuntu 24.04.
 cuda-bindings==12.9.7 \
     --hash=sha256:4c7ef48c5e13ae90f3b2ecfb72f8e99ac43c8f4c43e67e1325b8aae331453687
 cuda-pathfinder==1.6.0 \

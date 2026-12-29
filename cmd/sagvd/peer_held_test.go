@@ -33,7 +33,7 @@ func TestPeer_EverySettingIsHeldOrRefused(t *testing.T) {
 			if errs := validateTEE(TEEConfig{Provider: "gcp-sev-snp", Peer: peer}); len(errs) != 0 {
 				return nil, errors.Join(errs...)
 			}
-			_, v, err := buildPeerVerifier(peer)
+			_, v, err := buildPeerVerifier(TEEConfig{Peer: peer})
 			return v, err
 		},
 	}.Hold(t)

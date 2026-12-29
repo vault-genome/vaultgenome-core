@@ -26,7 +26,7 @@ func f32(vals ...float32) string {
 	return base64.StdEncoding.EncodeToString(b)
 }
 
-// WriteGenome writes a genome directory the way the vg_genome worker
+// writeGenome writes a genome directory the way the vg_genome worker
 // does, with the given fixtures document; it returns the directory.
 func writeGenome(t *testing.T, fixtures map[string]any, mutate func(g map[string]any)) string {
 	t.Helper()

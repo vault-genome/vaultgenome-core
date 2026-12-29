@@ -6,9 +6,11 @@
 # (snpguest is Linux x86-64), this workflow runs both on every push and pull request.
 # Two more second readers run here beside it: the auditor's own verifier of the audit log
 # (tools/auditor) and the reader of key shares (tools/keyshare, ADR 0042).
+# And the judges of the hardware kits (check.sh of a kit) are judged: a good run of each has to
+# be a PASS, and a copy of it with one fault a FAIL that names the thing at fault.
 # The records of the runs on hardware are https://github.com/vault-genome/evidence, taken at the
 # commit named below: the corpus is made of its reports, the captures the unit tests read
-# are its files, and every record a page links to stands there.
+# are its files, the judges are held to its runs, and every record a page links to stands there.
 name: differential
 
 on:
@@ -58,18 +60,22 @@ jobs:
           VG_ORACLE="$RUNNER_TEMP/oracle" VG_SNPGUEST="$RUNNER_TEMP/snpguest/bin/snpguest" \
           VG_DIFFERENTIAL_RECORD="$RUNNER_TEMP/differential-ci.json" \
           go test -tags differential ./internal/shared/tee/ -run TestDifferential -count=1 -v 2>&1 | grep -v '^=== RUN'
-      - name: The corpus harness with both adapters (part four)
+      - name: The corpus harness with both adapters
         run: |
           python3 -I tools/corpus-harness/run.py --corpus test/corpus/sev-snp --mutants 8 --record "$RUNNER_TEMP/harness-oracle.json" \
             --cmd "python3 -I tools/corpus-harness/adapters/oracle.py --oracle $RUNNER_TEMP/oracle --report {report} --vcek {vcek} --chain {chain}" | tail -3
           python3 -I tools/corpus-harness/run.py --corpus test/corpus/sev-snp --mutants 8 --record "$RUNNER_TEMP/harness-snpguest.json" \
             --cmd "python3 -I tools/corpus-harness/adapters/snpguest.py --snpguest $RUNNER_TEMP/snpguest/bin/snpguest --report {report} --vcek {vcek} --chain {chain}" | tail -3
-      - name: The auditor's own verifier of the audit log against acpctl audit verify (part three)
+      - name: The auditor's own verifier of the audit log against acpctl audit verify
         run: |
           VG_AUDITOR_RECORD="$RUNNER_TEMP/auditor-ci.json" VG_RECORDS="$GITHUB_WORKSPACE/evidence" \
           go test -tags differential ./internal/audit/chain/ -run TestDifferential_Auditor -count=1 -v 2>&1 | grep -v '^=== RUN'
       - name: The second reader of key shares against internal/genome/keyshare (ADR 0042)
         run: go test -tags differential ./internal/genome/keyshare/ -run TestDifferential_SecondReader -count=1 -v
+      - name: The judges of the hardware kits against the records of their runs
+        run: |
+          VG_RECORDS="$GITHUB_WORKSPACE/evidence" \
+          go test -tags differential ./test/differential/ -run TestDifferential -count=1 -v 2>&1 | grep -v '^=== '
       - name: Keep the run
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

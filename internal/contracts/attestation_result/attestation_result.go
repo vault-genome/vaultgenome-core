@@ -1,17 +1,14 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Package attestation_result defines the AttestationResult canonical
-// contract — the outcome of Trust Admission.
+// Package attestation_result defines the AttestationResult canonical contract:
+// the outcome of Trust Admission, stage 2 of the nine-stage flow.
 //
-// # Doctrinal role
-//
-// Trust is a gate, not a log. An AttestationResult with Outcome != allow
-// short-circuits the pipeline. The operational validation sub-check
-// op.attestation_valid consumes this object's signature and outcome;
-// op.attestation_ttl consumes IssuedAt + TTL.
-//
-// Canonical term: "Trust Admission outcome" — docs/doctrine/terminology.md §2.
+// Trust is a gate, not a log: an outcome other than allow opens no session,
+// and the flow ends in a signed refusal (invariant 2, ADR 0004). Two
+// operational checks read this object when a candidate is validated:
+// op.attestation_valid its signature and its outcome, op.attestation_ttl its
+// IssuedAt and its TTL.
 package attestation_result
 
 import (
@@ -26,8 +23,9 @@ const (
 	SchemaVersionMax     uint16 = 1
 	SchemaVersionCurrent uint16 = 1
 
-	// DefaultTTL is the MVP default attestation time-to-live. Policy may
-	// narrow this but never widen it beyond the vault's configured ceiling.
+	// DefaultTTL is how long an attestation is good for where the authority
+	// names no other time (internal/vault/trust), and how old Evidence may
+	// be where sagvd's configuration names no other age.
 	DefaultTTL = 5 * time.Minute
 )
 

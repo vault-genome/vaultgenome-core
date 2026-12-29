@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: Apache-2.0
-"""Runs any SEV-SNP verifier against the corpus (ADR 0034, part four).
+"""Runs any SEV-SNP verifier against the corpus (ADR 0034, decision 7).
 
 The verifier is a command; the harness runs it once per report in the
 corpus's manifest, with the report, the VCEK it verifies under and AMD's

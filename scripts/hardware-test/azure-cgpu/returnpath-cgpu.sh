@@ -2,25 +2,34 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# On the confidential GPU VM, after cgpu-capture.sh: the Return Path with
-# both daemons attesting as azure-cgpu — sagvd and acp-compute each carry
-# the vTPM-bound SEV-SNP report and NVIDIA's tokens for the handshake's
-# challenge, each pins the other's launch measurement (one guest, one
-# measurement), the 7B genome trained here is sealed for sagvd, and a
-# gate job goes over the Return Path to a door on the H100 in
-# confidential-computing mode. A worker with a simulated TEE is refused
-# and recorded. Inputs: sagvd, acp-compute, acpctl, keygen in $HOME
-# (uploaded), the trained genome directory, /opt/base, /opt/vg, and the
-# capture's cert-chain.pem (the Genoa ASK+ARK chain from Azure's THIM).
-# Output: out/<stamp>-returnpath.tgz — logs, identities, job view, audit.
+# The Return Path on the confidential GPU VM, after cgpu-capture.sh. sagvd and
+# acp-compute both attest as azure-cgpu: the SEV-SNP report from the vTPM, a
+# quote of the vTPM and NVIDIA's tokens, for the handshake's challenge. Each
+# pins the other's launch measurement and boot; they share one guest. The
+# genome that cgpu-capture.sh trained is sealed for sagvd, and a gate job goes
+# over the Return Path to a door on the H100. A worker with a simulated TEE is
+# refused, and the refusal recorded.
+#
+# Inputs: sagvd, acp-compute, acpctl and keygen in $HOME, the trained genome,
+# /opt/base, /opt/vg, and the capture's cert-chain.pem (the ASK and ARK of
+# Genoa from Azure's THIM).
+# Output: out/<stamp>-returnpath.tgz with the logs, the identities, the job
+# view and the audit log.
 set -u
 STAMP="${VG_STAMP:-$(date -u +%Y%m%dT%H%M%SZ)}"
 HOME_DIR="$(pwd)"
 W="$HOME_DIR/rp"; OUT="$HOME_DIR/out/$STAMP-returnpath"; mkdir -p "$OUT" "$W"; cd "$W"
 exec > >(tee -a "$OUT/console.log") 2>&1
 step() { echo "== $(date -u +%H:%M:%S) $*"; echo "== $(date -u +%H:%M:%S) $*" >> "$OUT/steps.txt"; }
+came() { # came SECONDS WHAT COMMAND…: waits for it, and the record says whether it came
+  local n=0 limit="$1" what="$2"; shift 2
+  until "$@" > /dev/null 2>&1; do
+    [ "$n" -lt "$limit" ] || { echo "after ${n}s still not: $what" >> "$OUT/steps.txt"; return 1; }
+    sleep 1; n=$((n+1))
+  done
+  echo "$what after ${n}s" >> "$OUT/steps.txt"
+}
 mark() { echo "$1=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" >> "$OUT/timeline.txt"; }
-GPU_TOKEN=/usr/local/lib/local_gpu_verifier/.venv/bin/python
 CHAIN="$HOME_DIR/out/${VG_CAPTURE_STAMP:?VG_CAPTURE_STAMP}/cert-chain.pem"
 # The cryptographic profile (ADR 0029) and the signature suite (ADR 0031)
 # from the runner; the module's enforcement (ADR 0030) when VG_FIPS=1:
@@ -44,16 +53,15 @@ S=$W/secrets
 mkdir -p genomes audit vcek-cache nras-cache rim-cache
 head -c 48 /dev/zero > peer-vault.meas; head -c 48 /dev/zero > peer-worker.meas
 write_configs() { # $1/$2 = vault/worker measurement hex, $3/$4 = vault/worker boot (the vTPM's PCR digest)
-  python3 - "$1" "$2" "$W" "$GPU_TOKEN" "$PROFILE" "$SIGSUITE" "$3" "$4" <<'PY'
+  python3 - "$1" "$2" "$W" "$PROFILE" "$SIGSUITE" "$3" "$4" <<'PY'
 import json, os, sys, binascii
-vault_meas, worker_meas, W, py, profile, sigsuite = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6]
+vault_meas, worker_meas, W, profile, sigsuite, vault_boot, worker_boot = sys.argv[1:]
 # The AMD bulletins whose fixes Azure's hosts do not show yet (deploy/azure): each daemon accepts the other's chip without them.
 without = [b for b in os.environ.get("VG_AZURE_WITHOUT", "").split(",") if b]
-vault_boot, worker_boot = sys.argv[7], sys.argv[8]
 S = W + "/secrets"
 open(W + "/peer-vault.meas", "wb").write(binascii.unhexlify(vault_meas))
 open(W + "/peer-worker.meas", "wb").write(binascii.unhexlify(worker_meas))
-gpu_cmd = [py, W + "/gpu-token.py"]
+gpu_cmd = ["/usr/bin/python3", W + "/gpu-token.py"]
 peer = lambda meas, boot: {"provider": "azure-cgpu", "measurement_path": meas, "pcr_digests": [boot], "amd_cert_chain_path": W + "/amd-genoa-cert_chain.pem",
                      "vcek_cache_dir": W + "/vcek-cache", "nras_cache_dir": W + "/nras-cache", "sev_snp": {"accept_without": without},
                      # both: NVIDIA's tokens and this verifier's own evaluation of the GPU's report (ADR 0021),
@@ -97,11 +105,10 @@ step "the key files sealed to the vTPM (ADR 0023): sagvd's and acp-compute's see
 TOKEN=$(cat "$S/sagvd/api_token")   # read before sagvd seals the file (ADR 0023)
 ./sagvd seal-keys -config sagvd.json > "$OUT/seal-keys-sagvd.json" 2> "$OUT/seal-keys-sagvd.err"
 echo "sagvd seal-keys exit=$?" >> "$OUT/steps.txt"
-# The rogue of the negative check below is an impostor with the worker's TLS
-# identity and keys of its own: its copy of the bare client key is taken
-# before the worker seals its files (the sealed ones open for no other
-# identity — which is the point, and what left the rogue unable to start in
-# runs 5-7, its "refused after 90s" a timeout, not a refusal).
+# The worker of the negative check below is an impostor: the worker's TLS
+# identity with keys of its own. Its copy of the bare client key is taken
+# before the worker seals its files, because the sealed ones open for no other
+# identity and it could not start with them.
 cp "$S/acp-compute/tls/client.key" "$W/rogue-client.key" && chmod 600 "$W/rogue-client.key"
 head -c 32 /dev/urandom > "$W/rogue-signing.seed"; head -c 32 /dev/urandom > "$W/rogue-sealing.key"; chmod 600 "$W/rogue-signing.seed" "$W/rogue-sealing.key"
 ./acp-compute seal-keys -config worker.json > "$OUT/seal-keys-worker.json" 2> "$OUT/seal-keys-worker.err"
@@ -145,8 +152,7 @@ echo "seal exit=$?" >> "$OUT/steps.txt"
 step "sagvd on the confidential GPU VM"
 ./sagvd -config sagvd.json > "$OUT/sagvd.log" 2>&1 &
 SAGVD=$!
-n=0; until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 120 ]; do sleep 1; n=$((n+1)); done
-echo "sagvd ready after ${n}s" >> "$OUT/steps.txt"
+came 120 "sagvd ready" curl -sf http://127.0.0.1:9081/readyz
 
 step "a worker that is not the pinned identity: refused at the Return Path handshake, on the record"
 head -c 32 /dev/urandom > rogue.seed; chmod 600 rogue.seed
@@ -174,9 +180,8 @@ mark worker_start
 ./acp-compute -config worker.json > "$OUT/acp-compute.log" 2>&1 &
 WORKER=$!
 n=0; until curl -sf http://127.0.0.1:9082/healthz >/dev/null || [ $n -ge 120 ]; do sleep 1; n=$((n+1)); done
-n=0; until grep -q "sagvd session opened" "$OUT/sagvd.log" || [ $n -ge 180 ]; do sleep 1; n=$((n+1)); done
-echo "session opened after ${n}s" >> "$OUT/steps.txt"
-mark session_opened
+if came 180 "session opened" grep -q "sagvd session opened" "$OUT/sagvd.log"; then mark session_opened
+else echo "why not: $(grep -m1 'handshake failed' "$OUT/sagvd.log" | cut -c1-900)" >> "$OUT/steps.txt"; JOB_WAIT=60; fi
 
 step "the gate job over the Return Path: the genome restored on the H100"
 mark job_submit
@@ -184,13 +189,12 @@ curl -s -o "$OUT/job-submit.json" -w '%{http_code}\n' -X POST -H "Authorization:
   --data '{"genome":{"bundle":"gen-0.genome","key_file":"gen-0.key"},"deadline_seconds_from_now":900}' http://127.0.0.1:9080/v1/jobs > "$OUT/job-submit.status"
 JOB=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["job_id"])' "$OUT/job-submit.json" 2>/dev/null)
 echo "job_id=$JOB" >> "$OUT/steps.txt"
-for i in $(seq 1 900); do
+for i in $(seq 1 "${JOB_WAIT:-900}"); do   # with no session nobody will take it
   sleep 1
   curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9080/v1/jobs/$JOB" > "$OUT/job.json"
   ST=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$OUT/job.json" 2>/dev/null)
-  [ "$ST" = succeeded ] || [ "$ST" = failed ] && break
+  [ "$ST" = succeeded ] || [ "$ST" = failed ] && { mark job_done; break; }
 done
-mark job_done
 echo "job status=$ST after ${i}s" >> "$OUT/steps.txt"
 python3 - "$OUT/job.json" "$OUT/steps.txt" <<'PY'
 import json, sys

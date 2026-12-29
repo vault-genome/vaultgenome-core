@@ -41,8 +41,8 @@ func (a AttestationResult) Validate() error {
 	if len(a.Signature) == 0 {
 		return shared_errors.Structural(shared_errors.CodeRequiredFieldMissing, "attestation_result: signature required", nil)
 	}
-	// Deny/Restrict with an empty Reason is a weak governance trace;
-	// require a reason so the audit trail has a machine-usable code.
+	// A denial or a restriction says why: the audit log needs a reason
+	// that a machine can read.
 	if (a.Outcome == OutcomeDeny || a.Outcome == OutcomeRestrict) && a.Reason == "" {
 		return shared_errors.Structural(shared_errors.CodeCrossFieldInconsistent, "attestation_result: reason required for deny/restrict outcomes", nil)
 	}

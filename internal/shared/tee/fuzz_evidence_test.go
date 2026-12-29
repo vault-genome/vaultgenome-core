@@ -205,6 +205,11 @@ func FuzzGPUReport(f *testing.F) {
 	r, err := ParseGPUReport(raw)
 	require.NoError(f, err)
 	require.Equal(f, capturedDriverRIM, r.DriverRIMID())
+	newer := withOpaque(raw, headerOf595112+fieldOf(opaqueDriverVersion, 0x86, "595.112.13\x00")+fieldOf(37, opaqueKindSVN, "\x04\x00"))
+	cut(f, newer)
+	r, err = ParseGPUReport(newer)
+	require.NoError(f, err)
+	require.Equal(f, "595.112.13", r.DriverVersion())
 
 	f.Fuzz(func(t *testing.T, raw []byte) {
 		r, err := ParseGPUReport(raw)
@@ -214,7 +219,7 @@ func FuzzGPUReport(f *testing.F) {
 		require.Equal(t, raw, append(slices.Clone(r.signed), r.Signature...))
 		require.NotContains(t, r.Blocks, 0)
 		_, _ = r.VBIOSRIMID()
-		_, _ = r.DriverRIMID(), r.FWID()
-		_, _ = r.NVDEC0Disabled(), r.OpaqueDataVersion()
+		_, _ = r.SVN(37)
+		_, _, _ = r.DriverRIMID(), r.FWID(), r.NVDEC0Disabled()
 	})
 }

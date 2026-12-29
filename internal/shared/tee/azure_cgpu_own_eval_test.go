@@ -59,8 +59,7 @@ func TestAzureCGPUVerifier_OwnEvaluationBesideNVIDIAs(t *testing.T) {
 	require.True(t, e.NonceMatch && e.ChainVerified && e.FWIDMatch && e.SignatureVerified && e.MeasurementsMatch)
 	require.Equal(t, verdict.GPUs[0].DriverVersion, e.DriverVersion)
 	require.Equal(t, verdict.GPUs[0].VBIOSVersion, e.VBIOSVersion)
-	require.True(t, e.RIMSignaturesVerified(), "both manifests' XML signatures verified under the certificates chained to NVIDIA's CoRIM root")
-	require.True(t, e.DriverRIM.SignatureVerified && e.VBIOSRIM.SignatureVerified)
+	require.True(t, e.DriverRIM.SignatureVerified && e.VBIOSRIM.SignatureVerified, "both manifests' XML signatures verified under the certificates chained to NVIDIA's CoRIM root")
 
 	// The same evidence under the default policy: NVIDIA's word alone,
 	// nothing evaluated here.
@@ -74,7 +73,8 @@ func TestAzureCGPUVerifier_OwnEvaluationRefusesWhatNVIDIAWouldNotSee(t *testing.
 	ev, chain := azureCGPUCapturedEvidenceWithReport(t)
 	v := azureCGPUBothVerifier(t, chain)
 
-	// No report in the evidence: an older producer, or one that dropped it.
+	// No report in the evidence: the attestation command gave NVIDIA's
+	// response alone, or the producer dropped the report.
 	var env azureCGPUEvidence
 	require.NoError(t, json.Unmarshal(ev, &env))
 	env.GPUEvidence = nil
@@ -109,6 +109,30 @@ func TestAzureCGPUVerifier_OwnEvaluationRefusesWhatNVIDIAWouldNotSee(t *testing.
 	require.NoError(t, err)
 	_, err = v.VerifyEvidence(Evidence(two), Nonce(azureCGPUCaptureNonce))
 	require.ErrorContains(t, err, "2 reports")
+}
+
+// What only NVIDIA's tokens are held to is refused where none is read: an
+// operator who sets it under "own" would think it in force.
+func TestAzureCGPUVerifier_OwnRefusesWhatNothingReads(t *testing.T) {
+	_, chain := azureCGPUCapturedEvidenceWithReport(t)
+	for name, set := range map[string]func(*AzureCGPUVerifierConfig){
+		"nras_jwks_url":                    func(c *AzureCGPUVerifierConfig) { c.NRASJWKSURL = "https://nras.example/jwks" },
+		"nras_cache_dir":                   func(c *AzureCGPUVerifierConfig) { c.NRASCacheDir = "/var/cache/nras" },
+		"gpu_policy.allow_secure_boot_off": func(c *AzureCGPUVerifierConfig) { c.GPU.AllowSecureBootOff = true },
+		"gpu_policy.allow_debug":           func(c *AzureCGPUVerifierConfig) { c.GPU.AllowDebug = true },
+		"gpu_policy.allow_unsigned_rim":    func(c *AzureCGPUVerifierConfig) { c.GPU.AllowUnsignedRIM = true },
+	} {
+		for _, evaluation := range []string{"", GPUEvaluationNRAS, GPUEvaluationBoth, GPUEvaluationOwn} {
+			cfg := AzureCGPUVerifierConfig{AMDRootPEM: chain, AcceptablePCRDigests: [][]byte{make([]byte, 32)}, GPUEvaluation: evaluation}
+			set(&cfg)
+			_, err := NewAzureCGPUVerifier(nil, make(Measurement, 48), cfg)
+			if evaluation == GPUEvaluationOwn {
+				require.ErrorContains(t, err, "azure-cgpu: "+name+" applies to NVIDIA's tokens")
+				continue
+			}
+			require.NoError(t, err, "%s under %q", name, evaluation)
+		}
+	}
 }
 
 // Under "own" the verdict rests on this verifier's evaluation alone: no

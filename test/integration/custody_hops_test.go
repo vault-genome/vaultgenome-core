@@ -17,12 +17,12 @@ import (
 	"time"
 )
 
-// The chain moves from policy to policy on the release binaries (stage 1,
-// step 12). At each hop the primary and a custodian are lost at once; the
-// two that stay give the key to the standby, which restores it, EXACT, and
-// goes on by itself; with no person the two hold the lost one lost, and the
-// next machine of the reserve comes into its place; and the operator signs
-// the next policy — the machine that took over as the primary, a new
+// The chain moves from policy to policy on the release binaries (ADR 0042,
+// decision 8). At each hop the primary and a custodian are lost at once;
+// the two that stay give the key to the standby, which restores it, EXACT,
+// and goes on by itself; with no person the two hold the lost one lost, and
+// the next machine of the reserve comes into its place; and the operator
+// signs the next policy — the machine that took over as the primary, a new
 // standby that goes on by itself in its turn, the set in force as the
 // custodians, each in its place, and a new machine of the reserve. What a
 // re-dealing made under one policy the next inherits by itself: the set it
@@ -407,16 +407,16 @@ func (h *hop) nextWith(t *testing.T, r *custodyRig, seedByte byte, whileDown fun
 	return n
 }
 
-// The second loss, under the operator's next policy (stage 1, step 12; step
-// 13's page, acts 5 and 6). The primary A and custodian 1 are lost at once;
-// custodians 2 and 3 give the key to the standby B, which restores it,
-// EXACT, and goes on by itself; with no person the first machine of the
-// reserve comes into place 1. The operator signs the next policy: B as the
-// primary, a new standby C, the set in force — the machine that came in,
-// custodians 2 and 3 — and a new machine of the reserve. B seals under it,
-// dealing to the three. Then B and custodian 2 are lost at once: the machine
-// that came in and custodian 3 give the key of B's generation to C, each
-// share counted as the other's is, and C restores it, EXACT.
+// The second loss, under the operator's next policy (ADR 0042, decision 8).
+// The primary A and custodian 1 are lost at once; custodians 2 and 3 give
+// the key to the standby B, which restores it, EXACT, and goes on by itself;
+// with no person the first machine of the reserve comes into place 1. The
+// operator signs the next policy: B as the primary, a new standby C, the set
+// in force — the machine that came in, custodians 2 and 3 — and a new
+// machine of the reserve. B seals under it, dealing to the three. Then B and
+// custodian 2 are lost at once: the machine that came in and custodian 3
+// give the key of B's generation to C, each share counted as the other's is,
+// and C restores it, EXACT.
 func TestLiveCustody_UnderTheNextPolicyTheMachineThatCameInReleasesOnPar(t *testing.T) {
 	r := newCustodyRigWith(t, "5s", custodyRigOptions{goesOn: true, reserve: 1, lostAfter: "20s"})
 	h := r.firstHop(t)

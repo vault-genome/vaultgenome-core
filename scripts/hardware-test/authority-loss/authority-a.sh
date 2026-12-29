@@ -9,18 +9,20 @@
 #
 #   - provisions its key material (acp-keygen -private) and puts a copy in
 #     the operator's safe — here an object in the run's private bucket,
-#     standing in for a secrets manager or an HSM-backed store — BEFORE the
-#     daemons seal every key file to this chip (sagvd seal-keys,
-#     acp-compute seal-keys, ADR 0023);
+#     standing in for a secrets manager or an HSM-backed store — before
+#     every key file is sealed to this chip (sagvd seal-keys, acp-compute
+#     seal-keys, ADR 0023);
 #   - makes its escrow key inside sagvd, sealed to this chip, and wraps it
 #     to the operator's recovery key (sagvd escrow-provision, ADR 0016); the
 #     envelope and the recovery key go to the safe (in production the
 #     recovery key lives off every release host);
-#   - fine-tunes a tiny model, seals it as gen-0, and runs gate jobs over
-#     the Return Path in a loop, replicating its state — the audit log and
-#     the genomes — to the bucket after every job, and marking every job's
-#     submission and completion, so the runner can take the machine away in
-#     the middle of one and so machine B can continue from the replica.
+#   - fine-tunes a tiny model, seals it as gen-0, and runs four gate jobs
+#     over the Return Path. Its state — the audit log, the genomes and the
+#     job store — goes to the bucket when a job is accepted and again when
+#     it is done, and each job's submission and completion are marked there.
+#     The fourth is the job this machine is lost with: the worker is held in
+#     the middle of it, so that it does not end before the machine does, and
+#     machine B goes on with it from the copy.
 #
 # The runner deletes this VM without warning. Everything A had written to
 # out/ by then is what the record holds.
@@ -108,7 +110,7 @@ mark daemons_ready
 # instead of being handed it again.
 sync_state() {
   tar -C "$W" -czf /root/state.tgz audit genomes queue 2>/dev/null
-  gcs_put /root/state.tgz state/state.tgz
+  gcs_put /root/state.tgz state/state.tgz || return 1
   python3 - "$1" "$OUT/job-$1.json" "$2" > /root/state-manifest.json <<'PY'
 import json, sys, time
 try:
@@ -120,29 +122,40 @@ print(json.dumps({"after_job": int(sys.argv[1]), "when": sys.argv[3], "job_id": 
                   "chain_tip": flow.get("chain_tip") or flow.get("audit_tip"), "queue_file": "queue/sagvd-jobs.db",
                   "synced_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}))
 PY
-  gcs_put /root/state-manifest.json state/manifest.json
+  gcs_put /root/state-manifest.json state/manifest.json || return 1
   cp /root/state-manifest.json "$OUT/state-manifest-$1-$2.json"
 }
+# hold_worker <job id>: stops the worker once sagvd has given it this job. A
+# job ends within seconds, and the cloud takes a machine away no sooner.
+hold_worker() {
+  local n=0
+  until grep 'sagvd dispatching job' "$OUT/sagvd.log" | grep -F "\"job_id\":\"$1\"" > /dev/null; do
+    [ $n -lt 600 ] || return 1
+    sleep 0.1; n=$((n+1))
+  done
+  kill -STOP "$(cat /root/worker.pid)"
+}
 # after_submit <label> <job id>: run by gate_job once a job is accepted —
-# the replica with the job in it, A's submission record for B to compare
-# the resumed job against, and a marker the runner waits for before it
-# takes this machine away.
+# the replica with the job in it, and A's submission record for B to compare
+# the resumed job against. At the last job the worker is held first, and the
+# runner is told once the replica is there.
+LAST=4
 after_submit() {
-  sync_state "$1" accepted
-  gcs_put "$OUT/job-$1-submit.json" "out/a/job-$1-submit.json" 2>/dev/null || true
-  gcs_put_str "out/a/job-$1-synced-accepted" "$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)"
+  if [ "$1" = "$LAST" ]; then hold_worker "$2" || return 1; fi
+  sync_state "$1" accepted || return 1
+  gcs_put "$OUT/job-$1-submit.json" "out/a/job-$1-submit.json" || return 1
+  if [ "$1" = "$LAST" ]; then gcs_put_str out/a/IN-FLIGHT "$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)"; fi
 }
 
-step "gate jobs in a loop; the state replicated once each is accepted and once it is done; the runner takes the machine away in the middle of one"
-for n in $(seq 1 120); do
+step "three gate jobs, and a fourth that this machine is lost with; the state replicated once each is accepted and once it is done"
+for n in $(seq 1 "$LAST"); do
   gcs_put_str "out/a/job-$n-submitted" "$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)"
   mark "job_${n}_submit"
-  if gate_job "$W" "$n"; then :; else echo "job $n did not succeed" >> "$OUT/steps.txt"; fi
+  gate_job "$W" "$n" || { echo "job $n did not succeed" >> "$OUT/steps.txt"; finish FAILED; exit 1; }
   mark "job_${n}_done"
   sync_state "$n" finished
   gcs_put_str "out/a/job-$n-done" "$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)"
   push_out
-  [ "$n" -eq 3 ] && gcs_put_str out/a/READY "$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)"
-  sleep 2
 done
-finish DONE
+echo "job $LAST ended on this machine: the worker was not held" >> "$OUT/steps.txt"
+finish FAILED

@@ -1,16 +1,15 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// snpreport.go — request a real SEV-SNP attestation report from
-// /dev/sev-guest via direct ioctl, write the raw 1184-byte report to a
-// file. Independent of snpguest/Rust toolchain — pure Go stdlib + a
-// few syscalls. Captures the artefact Vault Genome's hardware
-// validation workflow needs as a chip-rooted proof point.
+// Command snpreport asks /dev/sev-guest for an AMD SEV-SNP attestation report
+// over 64 random bytes and writes its 1184 bytes to the file it is given, or
+// to snp-attestation-report.bin. It uses the Go standard library alone.
 
 package main
 
 import (
 	"crypto/rand"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"os"
@@ -18,7 +17,7 @@ import (
 	"unsafe"
 )
 
-// Linux uapi mirrors of <linux/sev-guest.h>.
+// The structures of <linux/sev-guest.h>.
 type snpReportReq struct {
 	UserData [64]byte
 	VMPL     uint32
@@ -42,6 +41,19 @@ type snpGuestReqIoctl struct {
 //	= (3<<30) | (32<<16) | (0x53<<8) | 0
 //	= 0xC0205300
 const SNP_GET_REPORT = 0xC0205300
+
+const reportSize = 1184
+
+// reportOf takes the report out of the firmware's response, which begins with
+// a header of 32 bytes: a status, the size of the report, 24 bytes reserved.
+func reportOf(resp []byte) ([]byte, error) {
+	status := binary.LittleEndian.Uint32(resp[0:4])
+	size := binary.LittleEndian.Uint32(resp[4:8])
+	if status != 0 || size != reportSize {
+		return nil, fmt.Errorf("the firmware's response: status %d, report of %d bytes, want 0 and %d", status, size, reportSize)
+	}
+	return resp[32 : 32+reportSize], nil
+}
 
 func main() {
 	out := "snp-attestation-report.bin"
@@ -81,7 +93,11 @@ func main() {
 		os.Exit(1)
 	}
 
-	report := resp.Data[:1184]
+	report, err := reportOf(resp.Data[:])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
 	if err := os.WriteFile(out, report, 0o644); err != nil {
 		fmt.Fprintln(os.Stderr, "write:", err)
 		os.Exit(1)

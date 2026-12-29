@@ -27,7 +27,7 @@ func TestAggregate_AllPass(t *testing.T) {
 	require.Equal(t, validation_result.VerdictPass, got)
 }
 
-// TestAggregate_OperationalFailVetoesEverything — §5: operational fail
+// TestAggregate_OperationalFailVetoesEverything — operational fail
 // short-circuits. Every combination of sem/beh must still fail.
 func TestAggregate_OperationalFailVetoesEverything(t *testing.T) {
 	t.Parallel()
@@ -50,7 +50,7 @@ func TestAggregate_OperationalFailVetoesEverything(t *testing.T) {
 }
 
 // TestAggregate_OperationalConditionalMappedToFail — operational is
-// binary by contract; a buggy producer emitting conditional is vetoed.
+// binary by contract; a conditional one is vetoed.
 func TestAggregate_OperationalConditionalMappedToFail(t *testing.T) {
 	t.Parallel()
 	got := Aggregate(map[validation_result.Dimension]validation_result.DimensionVerdict{
@@ -63,7 +63,7 @@ func TestAggregate_OperationalConditionalMappedToFail(t *testing.T) {
 }
 
 // TestAggregate_OperationalMissingFails — operational is always present
-// on the release side; absence is a Service-layer bug.
+// on the release side; absence is a defect of the caller.
 func TestAggregate_OperationalMissingFails(t *testing.T) {
 	t.Parallel()
 	got := Aggregate(map[validation_result.Dimension]validation_result.DimensionVerdict{
@@ -73,7 +73,8 @@ func TestAggregate_OperationalMissingFails(t *testing.T) {
 	require.Equal(t, validation_result.VerdictFail, got)
 }
 
-// TestAggregate_SemanticFailForcesFail — §5 clause 2.
+// TestAggregate_SemanticFailForcesFail — one failed dimension fails the
+// whole.
 func TestAggregate_SemanticFailForcesFail(t *testing.T) {
 	t.Parallel()
 	got := Aggregate(map[validation_result.Dimension]validation_result.DimensionVerdict{
@@ -84,7 +85,7 @@ func TestAggregate_SemanticFailForcesFail(t *testing.T) {
 	require.Equal(t, validation_result.VerdictFail, got)
 }
 
-// TestAggregate_BehavioralFailForcesFail — §5 clause 2.
+// TestAggregate_BehavioralFailForcesFail — symmetric to the above.
 func TestAggregate_BehavioralFailForcesFail(t *testing.T) {
 	t.Parallel()
 	got := Aggregate(map[validation_result.Dimension]validation_result.DimensionVerdict{
@@ -95,8 +96,8 @@ func TestAggregate_BehavioralFailForcesFail(t *testing.T) {
 	require.Equal(t, validation_result.VerdictFail, got)
 }
 
-// TestAggregate_BehavioralConditionalWhenSemPass — §5 clause 3:
-// op=pass + sem=pass + beh=conditional_fail → conditional_fail.
+// TestAggregate_BehavioralConditionalWhenSemPass — op=pass + sem=pass +
+// beh=conditional_fail → conditional_fail.
 func TestAggregate_BehavioralConditionalWhenSemPass(t *testing.T) {
 	t.Parallel()
 	got := Aggregate(map[validation_result.Dimension]validation_result.DimensionVerdict{
@@ -105,11 +106,11 @@ func TestAggregate_BehavioralConditionalWhenSemPass(t *testing.T) {
 		validation_result.DimensionBehavioral:  dv(validation_result.VerdictConditionalFail),
 	})
 	require.Equal(t, validation_result.VerdictConditionalFail, got,
-		"§8(6): op+sem pass + beh conditional → OverallVerdict=conditional_fail")
+		"op+sem pass + beh conditional → OverallVerdict=conditional_fail")
 }
 
 // TestAggregate_SemanticConditionalMappedToFail — semantic has no
-// conditional band (§2.3); a buggy producer's conditional is fail.
+// conditional band; a conditional one is fail.
 func TestAggregate_SemanticConditionalMappedToFail(t *testing.T) {
 	t.Parallel()
 	got := Aggregate(map[validation_result.Dimension]validation_result.DimensionVerdict{
@@ -121,8 +122,8 @@ func TestAggregate_SemanticConditionalMappedToFail(t *testing.T) {
 		"semantic has no conditional band; emit must be fail-closed")
 }
 
-// TestAggregate_MissingSemanticFails — if operational passes but
-// semantic wasn't evaluated, the Service caller skipped a dimension.
+// TestAggregate_MissingSemanticFails — operational passes and there is no
+// semantic verdict: the whole fails.
 func TestAggregate_MissingSemanticFails(t *testing.T) {
 	t.Parallel()
 	got := Aggregate(map[validation_result.Dimension]validation_result.DimensionVerdict{
@@ -130,7 +131,7 @@ func TestAggregate_MissingSemanticFails(t *testing.T) {
 		validation_result.DimensionBehavioral:  dv(validation_result.VerdictPass),
 	})
 	require.Equal(t, validation_result.VerdictFail, got,
-		"§5 assumes all three dimensions are evaluated after op-pass")
+		"after op-pass all three verdicts must be there")
 }
 
 // TestAggregate_MissingBehavioralFails — symmetric to above.
@@ -143,8 +144,8 @@ func TestAggregate_MissingBehavioralFails(t *testing.T) {
 	require.Equal(t, validation_result.VerdictFail, got)
 }
 
-// TestAggregate_UnknownVerdictFails — any unknown verdict string
-// (producer bug) fails closed.
+// TestAggregate_UnknownVerdictFails — any unknown verdict string fails
+// closed.
 func TestAggregate_UnknownVerdictFails(t *testing.T) {
 	t.Parallel()
 	unknown := validation_result.Verdict("unknown")
@@ -184,11 +185,9 @@ func TestAggregate_UnknownVerdictFails(t *testing.T) {
 	}
 }
 
-// TestAggregate_MatchesDoctrineTable is a consolidated table mirroring
-// the release-side §5 rule exactly — the invariant-06 doctrine test
-// asserts the same shape against a "reference" implementation in the
-// doctrine suite. If these two ever diverge, that's a Stage G/Iteration-2
-// doctrine regression.
+// TestAggregate_MatchesDoctrineTable is the rule in one table. The test
+// of invariant 6 (test/doctrine) holds a reference of the same rule to
+// it.
 func TestAggregate_MatchesDoctrineTable(t *testing.T) {
 	t.Parallel()
 	p := validation_result.VerdictPass

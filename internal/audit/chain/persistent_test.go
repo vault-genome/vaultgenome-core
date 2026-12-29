@@ -1,14 +1,15 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-package chain
+package chain_test
 
 import (
-	"errors"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/vault-genome/vaultgenome-core/internal/audit/chain"
+	"github.com/vault-genome/vaultgenome-core/internal/audit/chain/chaintest"
 	"github.com/vault-genome/vaultgenome-core/internal/audit/store"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
@@ -16,53 +17,15 @@ import (
 	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
 
-// memPersister is an in-memory Persister whose contents a test can edit,
-// the way someone with write access to the log file could.
-type memPersister struct {
-	events     []audit_event.AuditEvent
-	failing    bool // Append refuses
-	unreadable bool // Load, Walk and At refuse
-	loads      int  // how many times the whole log was loaded
+// countsLoads counts how many times the whole log was read.
+type countsLoads struct {
+	chaintest.Store
+	loads int
 }
 
-var errUnreadable = errors.New("disk gone")
-
-func (m *memPersister) Append(evt audit_event.AuditEvent) error {
-	if m.failing {
-		return errors.New("disk full")
-	}
-	m.events = append(m.events, evt)
-	return nil
-}
-
-func (m *memPersister) Load() ([]audit_event.AuditEvent, error) {
-	if m.unreadable {
-		return nil, errUnreadable
-	}
-	m.loads++
-	return append([]audit_event.AuditEvent(nil), m.events...), nil
-}
-
-func (m *memPersister) Walk(fn func(idx int, evt audit_event.AuditEvent) error) error {
-	if m.unreadable {
-		return errUnreadable
-	}
-	for i := range m.events {
-		if err := fn(i, m.events[i]); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func (m *memPersister) At(idx int) (audit_event.AuditEvent, bool, error) {
-	if m.unreadable {
-		return audit_event.AuditEvent{}, false, errUnreadable
-	}
-	if idx < 0 || idx >= len(m.events) {
-		return audit_event.AuditEvent{}, false, nil
-	}
-	return m.events[idx], true, nil
+func (s *countsLoads) Load() ([]audit_event.AuditEvent, error) {
+	s.loads++
+	return s.Store.Load()
 }
 
 // A chain on a real bbolt file survives the process: reopened, it has the
@@ -75,7 +38,7 @@ func TestPersistentChain_SurvivesReopen(t *testing.T) {
 
 	s, err := store.Open(path)
 	require.NoError(t, err)
-	c, err := OpenPersistentChain(s, keysStore)
+	c, err := chain.OpenPersistentChain(s, keysStore)
 	require.NoError(t, err)
 	for _, id := range []string{"evt-1", "evt-2", "evt-3"} {
 		_, err := c.Append(skeleton(id, kid), keysStore)
@@ -87,7 +50,7 @@ func TestPersistentChain_SurvivesReopen(t *testing.T) {
 	s, err = store.Open(path)
 	require.NoError(t, err)
 	defer func() { _ = s.Close() }()
-	c, err = OpenPersistentChain(s, keysStore)
+	c, err = chain.OpenPersistentChain(s, keysStore)
 	require.NoError(t, err)
 	require.Equal(t, 3, c.Len())
 	require.Equal(t, tip, c.Tip())
@@ -106,9 +69,9 @@ func TestPersistentChain_RefusesTamperedLog(t *testing.T) {
 	t.Parallel()
 	kid := ids.KeyID("audit-key-1")
 	keysStore := newAuditStore(t, kid)
-	build := func() *memPersister {
-		p := &memPersister{}
-		c, err := OpenPersistentChain(p, keysStore)
+	build := func() *chaintest.Store {
+		p := &chaintest.Store{}
+		c, err := chain.OpenPersistentChain(p, keysStore)
 		require.NoError(t, err)
 		for _, id := range []string{"evt-1", "evt-2", "evt-3"} {
 			_, err := c.Append(skeleton(id, kid), keysStore)
@@ -117,24 +80,23 @@ func TestPersistentChain_RefusesTamperedLog(t *testing.T) {
 		return p
 	}
 
-	for name, tamper := range map[string]func(p *memPersister){
-		"payload edited": func(p *memPersister) { p.events[1].Payload = []byte(`{"note":"nothing happened"}`) },
-		"event removed":  func(p *memPersister) { p.events = append(p.events[:1], p.events[2:]...) },
-		"reordered":      func(p *memPersister) { p.events[0], p.events[1] = p.events[1], p.events[0] },
-		"re-signed by another key": func(p *memPersister) {
+	for name, tamper := range map[string]func(p *chaintest.Store){
+		"payload edited": func(p *chaintest.Store) { p.Kept[1].Payload = []byte(`{"note":"nothing happened"}`) },
+		"event removed":  func(p *chaintest.Store) { p.Kept = append(p.Kept[:1], p.Kept[2:]...) },
+		"reordered":      func(p *chaintest.Store) { p.Kept[0], p.Kept[1] = p.Kept[1], p.Kept[0] },
+		"re-signed by another key": func(p *chaintest.Store) {
 			other := ids.KeyID("intruder")
 			otherStore := newAuditStore(t, other)
-			evt := p.events[2]
+			evt := p.Kept[2]
 			evt.SigningKeyID = other
-			resealed, err := seal(evt, p.events[1].Hash, otherStore)
-			require.NoError(t, err)
-			p.events[2] = resealed
+			require.NoError(t, evt.SignWith(otherStore))
+			p.Kept[2] = evt
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := build()
 			tamper(p)
-			_, err := OpenPersistentChain(p, keysStore)
+			_, err := chain.OpenPersistentChain(p, keysStore)
 			require.Error(t, err)
 			require.True(t, shared_errors.Is(err, shared_errors.CategoryIntegrity), "got %v", err)
 		})
@@ -147,8 +109,8 @@ func TestPersistentChain_TruncationShowsInTheTip(t *testing.T) {
 	t.Parallel()
 	kid := ids.KeyID("audit-key-1")
 	keysStore := newAuditStore(t, kid)
-	p := &memPersister{}
-	c, err := OpenPersistentChain(p, keysStore)
+	p := &chaintest.Store{}
+	c, err := chain.OpenPersistentChain(p, keysStore)
 	require.NoError(t, err)
 	for _, id := range []string{"evt-1", "evt-2"} {
 		_, err := c.Append(skeleton(id, kid), keysStore)
@@ -156,8 +118,8 @@ func TestPersistentChain_TruncationShowsInTheTip(t *testing.T) {
 	}
 	recorded := c.Tip()
 
-	p.events = p.events[:1]
-	reopened, err := OpenPersistentChain(p, keysStore)
+	p.Kept = p.Kept[:1]
+	reopened, err := chain.OpenPersistentChain(p, keysStore)
 	require.NoError(t, err, "a clean prefix still verifies")
 	require.NotEqual(t, recorded, reopened.Tip(), "but its tip is not the recorded one")
 }
@@ -168,51 +130,50 @@ func TestPersistentChain_PersistFailureLeavesChainUnchanged(t *testing.T) {
 	t.Parallel()
 	kid := ids.KeyID("audit-key-1")
 	keysStore := newAuditStore(t, kid)
-	p := &memPersister{}
-	c, err := OpenPersistentChain(p, keysStore)
+	p := &chaintest.Store{}
+	c, err := chain.OpenPersistentChain(p, keysStore)
 	require.NoError(t, err)
 	_, err = c.Append(skeleton("evt-1", kid), keysStore)
 	require.NoError(t, err)
 	tip := c.Tip()
 
-	p.failing = true
+	p.Full = true
 	_, err = c.Append(skeleton("evt-2", kid), keysStore)
 	require.Error(t, err)
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational))
 	require.Equal(t, 1, c.Len())
 	require.Equal(t, tip, c.Tip())
 
-	_, err = OpenPersistentChain(nil, keysStore)
+	_, err = chain.OpenPersistentChain(nil, keysStore)
 	require.Error(t, err)
 	_, err = c.Append(skeleton("evt-3", kid), nil)
 	require.Error(t, err)
 }
 
-// The chain keeps its tip and its length, not its events (KNOWN_ISSUES
-// #18): opening walks the store without loading it, EventAt and Verify
-// read the store, and only Events — the export — loads it whole. A store
-// that cannot be read is out of range to EventAt, empty to Events, an
-// error to Verify and to Open — the store's error, not an integrity
-// refusal.
+// The chain keeps its tip and its length, not its events: opening walks
+// the store without loading it, EventAt and Verify read the store, and
+// only Events — the export — loads it whole. A store that cannot be read
+// is out of range to EventAt, empty to Events, an error to Verify and to
+// Open — the store's error, not an integrity refusal.
 func TestPersistentChain_KeepsNoEventsInMemory(t *testing.T) {
 	t.Parallel()
 	kid := ids.KeyID("audit-key-1")
 	keysStore := newAuditStore(t, kid)
-	p := &memPersister{}
-	c, err := OpenPersistentChain(p, keysStore)
+	p := &countsLoads{}
+	c, err := chain.OpenPersistentChain(p, keysStore)
 	require.NoError(t, err)
 	for _, id := range []string{"evt-1", "evt-2", "evt-3"} {
 		_, err := c.Append(skeleton(id, kid), keysStore)
 		require.NoError(t, err)
 	}
 	require.Equal(t, 3, c.Len())
-	require.Equal(t, p.events[2].Hash, c.Tip())
+	require.Equal(t, p.Kept[2].Hash, c.Tip())
 
 	second, ok := audittest.EventAt(t, c, 1)
 	require.True(t, ok)
-	require.Equal(t, p.events[1].EventID, second.EventID)
+	require.Equal(t, p.Kept[1].EventID, second.EventID)
 	second.Payload[0] = '!'
-	require.Equal(t, byte('{'), p.events[1].Payload[0], "EventAt hands out a copy")
+	require.Equal(t, byte('{'), p.Kept[1].Payload[0], "EventAt hands out a copy")
 	_, ok = audittest.EventAt(t, c, 3)
 	require.False(t, ok)
 	_, ok = audittest.EventAt(t, c, -1)
@@ -223,28 +184,28 @@ func TestPersistentChain_KeepsNoEventsInMemory(t *testing.T) {
 	require.Len(t, audittest.Events(t, c), 3)
 	require.Equal(t, 1, p.loads, "Events, the export, reads it whole")
 
-	reopened, err := OpenPersistentChain(p, keysStore)
+	reopened, err := chain.OpenPersistentChain(p, keysStore)
 	require.NoError(t, err)
 	require.Equal(t, 3, reopened.Len())
 	require.Equal(t, c.Tip(), reopened.Tip())
 	require.Equal(t, 1, p.loads, "reopening walks, it does not load")
 
-	p.events[1].Payload = []byte(`{"note":"nothing happened"}`)
+	p.Kept[1].Payload = []byte(`{"note":"nothing happened"}`)
 	err = c.Verify(keysStore)
 	require.Error(t, err)
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryIntegrity), "got %v", err)
 
 	// A store that cannot be read is no empty log, nor one short of an
 	// index: its error is the answer.
-	p.unreadable = true
+	p.Unreadable = true
 	_, ok, err = c.EventAt(0)
 	require.False(t, ok)
-	require.ErrorIs(t, err, errUnreadable)
+	require.ErrorIs(t, err, chaintest.ErrUnreadable)
 	events, err := c.Events()
 	require.Nil(t, events)
-	require.ErrorIs(t, err, errUnreadable)
-	require.ErrorIs(t, c.Verify(keysStore), errUnreadable)
-	_, err = OpenPersistentChain(p, keysStore)
-	require.ErrorIs(t, err, errUnreadable)
+	require.ErrorIs(t, err, chaintest.ErrUnreadable)
+	require.ErrorIs(t, c.Verify(keysStore), chaintest.ErrUnreadable)
+	_, err = chain.OpenPersistentChain(p, keysStore)
+	require.ErrorIs(t, err, chaintest.ErrUnreadable)
 	require.False(t, shared_errors.Is(err, shared_errors.CategoryIntegrity), "a store that cannot be read is not a tampered log")
 }

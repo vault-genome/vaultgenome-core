@@ -14,9 +14,8 @@ import (
 )
 
 // Under the next policy what opens the generations of the chain before it
-// goes by the policy's count (stage 1, step 12; ADR 0042, decision 11;
-// the page of old shares after the move, what stays as it is). The primary
-// A and custodian 1 are lost at once; custodians 2 and 3 give the key to the
+// goes by the policy's count (ADR 0042, decisions 9 and 11). The primary A
+// and custodian 1 are lost at once; custodians 2 and 3 give the key to the
 // standby B, which restores generation 1 and goes on, its sentinel sealing
 // B's first generation; with no person the first machine of the reserve
 // comes into place 1, the generations the two hold — A's two and B's first

@@ -584,7 +584,7 @@ func TestJoin_ARestartFallsBetween(t *testing.T) {
 // accepted it, and whose share of one of its generations was destroyed
 // since — the generation in force by another re-dealing, or no longer
 // kept —, accepts that set no more, joins nothing more of it, and accepts
-// the sets after it: one set is no stop for the others (finding A3-10).
+// the sets after it: one set is no stop for the others.
 func TestJoin_ASetWhoseShareIsDestroyedKeepsNoOtherFromBeingAccepted(t *testing.T) {
 	x := newRig(t)
 	p := x.parties()
@@ -747,7 +747,7 @@ func TestJoin_NoGenerationToDeal(t *testing.T) {
 	// Custodian 3 says so too: its dealing of none and custodian 2's are
 	// accepted — by the two that deal first, and by the machine that comes
 	// in after them: it accepts the openings after every custodian that
-	// deals (internal/vault/redeal, finding A4-1).
+	// deals (internal/vault/redeal).
 	e3 := p[3].deal(p)
 	p[1].takes(e3)
 	p[2].takes(e3)

@@ -34,11 +34,11 @@ a separate commercial license is available on identical code — see
 
 THIRD-PARTY AND PRIOR ART
 
-This project stands on work by others. Borrowed ideas, cited standards and
-vendored dependencies — with what is ours and what is not — are recorded in
-[docs/prior-art-and-attribution.md](docs/prior-art-and-attribution.md) and
-[docs/dependencies/](docs/dependencies/). Vendored third-party source under
-`vendor/` remains under its own license; nothing in this NOTICE relicenses it.
+This project stands on work by others. Borrowed ideas and cited standards, with
+what is ours and what is not, are recorded in
+[docs/prior-art-and-attribution.md](docs/prior-art-and-attribution.md), the
+libraries in [docs/dependencies/](docs/dependencies/). A library is under its own
+license, and nothing in this NOTICE relicenses it.
 
 Trademarks referenced in documentation (AMD SEV-SNP, Intel SGX/TDX, AWS Nitro,
 NVIDIA, Azure, Google Cloud, Hugging Face, Qwen) belong to their respective
@@ -46,7 +46,7 @@ owners and are used descriptively to identify measured hardware and software.
 Their mention is not an endorsement, affiliation or certification.
 
 Three directories are licensed under the Apache License, Version 2.0,
-instead (ADR 0003, amendment of 2026-10-23): pkg/teeconformance (the
+instead (ADR 0003, decision 4): pkg/teeconformance (the
 public conformance package), test/corpus/sev-snp (the published
 conformance corpus) and tools/corpus-harness (the harness any verifier
 runs). Each carries the licence text, and every source file in them the

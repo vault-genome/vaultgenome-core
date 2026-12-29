@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # The source authority's half of the cross-cloud key release (ADR 0036,
-# part four, decision 6), on a GCP AMD SEV-SNP Confidential VM; run.sh
-# calls one phase at a time, as root:
+# decision 6), on a GCP AMD SEV-SNP Confidential VM. run.sh calls one phase
+# at a time, as root:
 #
 #   provision                      acp-keygen; sagvd attests with the chip and its key files
 #                                  are sealed to it; the operator's stop key; a genome sealed;

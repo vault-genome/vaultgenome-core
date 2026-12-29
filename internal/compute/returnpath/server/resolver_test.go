@@ -41,42 +41,6 @@ func TestPublicKeyResolver_SeededEntriesResolve(t *testing.T) {
 	require.NoError(t, err, "the resolver owns its own copy of the seed map")
 }
 
-// TestPublicKeyResolver_RegisterRefusals proves Register insists on a
-// key ID and a public key, and that a successful Register overwrites
-// an earlier entry under the same ID.
-func TestPublicKeyResolver_RegisterRefusals(t *testing.T) {
-	t.Parallel()
-	vk := workerKey(t, "worker-1", keys.PurposeSigningAuthority)
-	r := NewPublicKeyResolver(nil)
-
-	cases := []struct {
-		name string
-		kid  ids.KeyID
-		vk   keys.VerifyingKey
-		want string
-	}{
-		{"zero key id", "", vk, "zero KeyID"},
-		{"nil public key", "worker-1", keys.VerifyingKey{Purpose: keys.PurposeSigningAuthority}, "nil PublicKey"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			err := r.Register(tc.kid, tc.vk)
-			require.Error(t, err)
-			require.Equal(t, shared_errors.CategoryStructural, shared_errors.CategoryOf(err))
-			require.Equal(t, shared_errors.CodeRequiredFieldMissing, shared_errors.CodeOf(err))
-			require.Contains(t, err.Error(), tc.want)
-		})
-	}
-
-	require.NoError(t, r.Register("worker-1", vk))
-	replacement := workerKey(t, "worker-1", keys.PurposeSigningAuthority)
-	require.NoError(t, r.Register("worker-1", replacement))
-	got, err := r.Resolve("worker-1", keys.PurposeSigningAuthority)
-	require.NoError(t, err)
-	require.Equal(t, replacement.PublicKey, got.PublicKey, "a later Register replaces the entry")
-}
-
 // TestPublicKeyResolver_ResolveRefusals proves an unknown ID is an
 // authority refusal and a purpose mismatch an integrity one, matching
 // the in-memory keystore's classification.

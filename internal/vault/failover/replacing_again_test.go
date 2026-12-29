@@ -78,21 +78,20 @@ func (m meets) Lineage(ctx context.Context, to Custodian) ([]byte, error) {
 	return m.shows.Lineage(ctx, to)
 }
 
-// The plan's step 11, a second time: of the set the first replacement left,
-// a custodian is lost, and the two that remain — one of them the machine
-// that came in by the first — replace it with the next machine of the
-// reserve, each by its own rounds. The custodians that stay know their set
-// by their own logs. The machine that comes in was no part of the
-// re-dealing that made the set: asked for a key, it answers nothing until
-// it has asked the custodian that asks it how the set came to be, held the
-// lineage it is given to the operator's policy, and kept it. Each custodian
-// that stays says in its opening what it holds a share of, deals its share
-// of the sharing the first replacement made, and when the generations are
-// in force in the second, destroys what it kept of the first. Any two of
-// the three new shares give each key, the key the sentinel sealed; the
-// share of the custodian that was lost fits none; and each of the three
-// gives whoever asks the lineage of the set: two re-dealings, which hold to
-// the policy.
+// A second replacement: of the set the first replacement left, a custodian
+// is lost, and the two that remain — one of them the machine that came in
+// by the first — replace it with the next machine of the reserve, each by
+// its own rounds. The custodians that stay know their set by their own
+// logs. The machine that comes in was no part of the re-dealing that made
+// the set: asked for a key, it answers nothing until it has asked the
+// custodian that asks it how the set came to be, held the lineage it is
+// given to the operator's policy, and kept it. Each custodian that stays
+// says in its opening what it holds a share of, deals its share of the
+// sharing the first replacement made, and when the generations are in force
+// in the second, destroys what it kept of the first. Any two of the three
+// new shares give each key, the key the sentinel sealed; the share of the
+// custodian that was lost fits none; and each of the three gives whoever
+// asks the lineage of the set: two re-dealings, which hold to the policy.
 func TestReplacing_ASecondCustodianIsLostAndReplaced(t *testing.T) {
 	t.Parallel()
 	x := newReplacingRig(t, 2)
@@ -334,7 +333,7 @@ func TestReplacing_ASecondCustodianIsLostAndReplaced(t *testing.T) {
 	// made, and have destroyed what they kept of it: each names one sharing
 	// of a generation, the new one, and has no share of the one before.
 	for _, m := range []*replacer{two, in1} {
-		said, err := m.keeper.Holdings()
+		said, err := Keepers{m.keeper}.Holdings()
 		must(t, err)
 		if len(said) != len(gens) {
 			t.Fatalf("%s names %d sharings after the second replacement: %+v", m.c.kid, len(said), said)
@@ -459,9 +458,9 @@ func (x *replacingRig) inForceAt(r statement.Redealing) sentinel.Heartbeat {
 
 // sealedAnewFor waits for the sentinel to seal the state anew for the set a
 // re-dealing left, as it does once it deals to that set with the state
-// unchanged (ADR 0042, decision 8; finding A3-4): the newest generation of
-// its chain is the state of the one before it, dealt to that set, and its
-// heartbeat names it. It returns that generation.
+// unchanged (ADR 0042, decision 8): the newest generation of its chain is
+// the state of the one before it, dealt to that set, and its heartbeat
+// names it. It returns that generation.
 func (q *quorum) sealedAnewFor(r statement.Redealing) sentinel.SealRecord {
 	q.t.Helper()
 	return sealedAnewIn(q.t, q.outbox, q.sentinelKey.Public(), r)
@@ -833,20 +832,19 @@ func (x *replacingRig) holds(m *replacer, r statement.Redealing, keyIDs ...strin
 	return true
 }
 
-// The plan's step 11, ten times over, by the machines themselves: ten
-// custodians are lost one after another, and each is replaced by the two
-// that remain and the next machine of the reserve — whichever place it
-// held, the machines that came in before among them. Each machine that
-// comes in is shown how the set came to be by a machine that was shown the
-// beginning of it in its turn: after the third loss no custodian of the
-// policy is left to show it. Once each is lost when the replacement before
-// has put every generation in force for every member; and once as soon as
-// every member holds its share of the new sharing, whomever the certificate
-// has reached, the two that remain going on with the replacement before
-// while the next one runs. After the last, any two shares of the set in
-// force give every key the sentinel sealed, the lineage each machine gives
-// is the ten re-dealings and holds to the policy, and no machine has
-// recorded a fault.
+// Ten replacements in a row, by the machines themselves: ten custodians are
+// lost one after another, and each is replaced by the two that remain and
+// the next machine of the reserve — whichever place it held, the machines
+// that came in before among them. Each machine that comes in is shown how
+// the set came to be by a machine that was shown the beginning of it in its
+// turn: after the third loss no custodian of the policy is left to show it.
+// Once each is lost when the replacement before has put every generation in
+// force for every member; and once as soon as every member holds its share
+// of the new sharing, whomever the certificate has reached, the two that
+// remain going on with the replacement before while the next one runs.
+// After the last, any two shares of the set in force give every key the
+// sentinel sealed, the lineage each machine gives is the ten re-dealings
+// and holds to the policy, and no machine has recorded a fault.
 func TestReplacing_TenCustodiansAreLostOneAfterAnother(t *testing.T) {
 	t.Parallel()
 	for name, early := range map[string]bool{

@@ -4,21 +4,23 @@
 package kms
 
 // The KEM suites of ADR 0029. Every encapsulation the product writes is
-// RFC 9180 HPKE in base mode — a KEM, a KDF and an AEAD, named together
-// by a suite id — through crypto/hpke of the standard library. The suite
-// is what the two sides of a handshake settle on under a profile
+// RFC 9180 HPKE in base mode — a KEM, a KDF and an AEAD, named together by
+// a suite id — through crypto/hpke of the standard library. The suite is
+// what the two sides of a handshake settle on under a profile
 // (profile.go), what the handshake answer names, what the token carries
 // beside each wrapped key, and what the audit chain records as the
 // delivery mode.
 //
 // The ECIES of ADR 0009 (x25519-kem-v1: an ephemeral X25519 key,
 // HKDF-SHA256, AES-256-GCM; kem.go) is not a suite here. Nothing writes
-// it any more; the escrow package still reads what earlier releases
-// wrote under it.
+// it; the escrow package reads the documents of 0.1.0 to 0.6.1, which are
+// under it.
 //
-// Wire layout of a wrapped value: enc (Nenc bytes, the KEM's
-// encapsulated key) ‖ the AEAD ciphertext with its tag. HPKE derives the
-// AEAD nonce from the key schedule, so none travels.
+// Wire layout of a wrapped value: enc (Nenc bytes, the KEM's encapsulated
+// key) ‖ nonce ‖ the AEAD ciphertext with its tag. The key is exported
+// from HPKE, and the cryptographic module generates the nonce (ADR 0030).
+// A value of a v1 suite has no nonce of its own: HPKE derives it from the
+// key schedule.
 
 import (
 	"crypto/ecdh"
@@ -58,22 +60,20 @@ const (
 	// and AES-256-GCM.
 	SuiteHPKEXWing Suite = "hpke-xwing-v2"
 
-	// The v1 suites of 0.7.0 (ADR 0029): the same KEMs and KDFs, with
-	// the AEAD inside HPKE — AES-256-GCM under a nonce HPKE derives
-	// outside the cryptographic module, which the module's approved mode
-	// does not allow and fips140=only refuses (ADR 0030). Read-only since
-	// 0.8: what 0.7.0 wrapped still opens on a build without
-	// enforcement; nothing writes them.
+	// The v1 suites of 0.7.0 (ADR 0029): the same KEMs and KDFs, with the
+	// AEAD inside HPKE — AES-256-GCM under a nonce HPKE derives outside
+	// the cryptographic module, which the module's approved mode does not
+	// allow and fips140=only refuses (ADR 0030). They are read and never
+	// written: what 0.7.0 wrapped opens on a build without enforcement.
 	SuiteHPKEX25519V1        Suite = "hpke-x25519-v1"
 	SuiteHPKEP384V1          Suite = "hpke-p384-v1"
 	SuiteHPKEMLKEM768V1      Suite = "hpke-mlkem768-v1"
 	SuiteHPKEMLKEM1024P384V1 Suite = "hpke-mlkem1024-p384-v1"
 	SuiteHPKEXWingV1         Suite = "hpke-xwing-v1"
 
-	// SuiteLegacyX25519 names the ECIES of ADR 0009 where a record of an
-	// earlier release has to be read (the escrow documents of 0.1.0 to
-	// 0.6.1). It is not an HPKE suite: Known reports false for it, and
-	// nothing encapsulates under it.
+	// SuiteLegacyX25519 names the ECIES of ADR 0009, for the escrow
+	// documents of 0.1.0 to 0.6.1. It is not an HPKE suite: Known reports
+	// false for it, and nothing encapsulates under it.
 	SuiteLegacyX25519 Suite = "x25519-kem-v1"
 )
 
@@ -210,7 +210,7 @@ var currentSuites = []Suite{SuiteHPKEX25519, SuiteHPKEP384, SuiteHPKEMLKEM768, S
 func AllSuites() []Suite { return append([]Suite(nil), allSuites...) }
 
 // CurrentSuites returns the suites this build writes (the v2 suites of
-// ADR 0030), in the general profile's order.
+// ADR 0030), in the general profile's order. It is for tests.
 func CurrentSuites() []Suite { return append([]Suite(nil), currentSuites...) }
 
 // Family names the KEM and KDF a suite is built on, shared by a v1 and
@@ -350,7 +350,7 @@ func (s Suite) ValidateRecipientPublicKey(pub []byte) error {
 }
 
 // Wrap encapsulates plaintext to recipientPub under s for purpose; aad is
-// bound into the AEAD tag. The result is enc ‖ ciphertext.
+// bound into the AEAD tag. The result is enc ‖ nonce ‖ ciphertext ‖ tag.
 func (s Suite) Wrap(purpose string, plaintext, recipientPub, aad []byte) ([]byte, error) {
 	if len(plaintext) == 0 {
 		return nil, shared_errors.Structural(shared_errors.CodeRequiredFieldMissing, "kms.Wrap: plaintext required", nil)
@@ -479,17 +479,20 @@ func suiteInfo(s Suite, purpose string) []byte {
 	return out
 }
 
-// RecipientChallengeV2 is the attestation challenge a destination quotes
-// over when it answers a handshake carrying nonce with a key under suite
-// (ADR 0029):
+// RecipientChallengeV2 is the attestation challenge a destination quotes over
+// when it answers a handshake carrying nonce with a key under suite (ADR
+// 0029):
 //
 //	SHA-512(label ‖ len32(suite) ‖ suite ‖ len32(pk) ‖ pk ‖ len32(nonce) ‖ nonce)
 //
-// Like RecipientChallenge of ADR 0009 it turns every verifier's freshness
-// check into the key binding; it also commits to the suite, so a suite
-// label swapped in transit changes the challenge and genuine Evidence no
-// longer verifies. The label differs from the v1 label, so a quote under
-// one never satisfies the other.
+// Quoting over it instead of the bare nonce makes every tee.Verifier's
+// freshness check the key binding too, whatever the TEE family: Evidence that
+// verifies under the challenge proves a genuine TEE with the attested
+// measurement committed to recipientPub for this nonce. A key or a suite
+// label swapped in transit changes the challenge, and the Evidence does not
+// verify under it. The Return Path's challenges are 32-byte SHA-256
+// transcripts under their own labels; this one is a 64-byte SHA-512, so no
+// quote obtained through one protocol satisfies the other.
 func RecipientChallengeV2(suite Suite, recipientPub, nonce []byte) []byte {
 	h := sha512.New()
 	h.Write([]byte(kemBindLabelV2))

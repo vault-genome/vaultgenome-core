@@ -2,68 +2,63 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Reference design 01 — a Tier-1 bank's continuity of a fine-tuned model —
-# played end to end on real AMD SEV-SNP hardware, in one run, with the
-# design's figures table filled from this run (docs/reference-designs/
-# 01-tier1-bank-model-continuity.md, "A job, end to end" and "The figures").
+# Reference design 01, a bank that keeps a fine-tuned model alive across two
+# sites (docs/reference-designs/01-tier1-bank-model-continuity.md), played from
+# end to end on AMD SEV-SNP. Its report puts what the run measured beside the
+# figures on record.
 #
-#   A  the bank, region A (bank.sh, an n2d SEV-SNP guest): the release
-#      authority and its pinned worker; `acp-keygen` provisions, every key
-#      file sealed to the chip; the quant's fine-tune sealed as a genome;
-#      a thief with the sealed files and an unpinned worker both refused;
-#      the operator's gate job over the Return Path — the handshake with
-#      the chip's report, the material released for the session, EXACT,
-#      RELEASE_DECIDED; then the continuity: the genome's key released to
-#      the standby in region B only after the standby's chip attested,
-#      the restore confirmed from the standby's chip-signed receipt, a
-#      release to an unlisted guest and one under an operator stop refused.
-#   B  the standby, region B (standby.sh, an n2d SEV-SNP guest in another
-#      region): acp-bootstrap attests with its chip, receives the key,
-#      restores the genome by itself, and the restored model is gated on
-#      this chip against the sealed fixtures (`acpctl genome gate`).
-#   C  the third party — this machine, with the audit logs, the published
-#      audit key and acpctl alone: `acpctl audit verify`, `audit query
-#      --request`, `lineage` — the design's step 6.
+# The run:
+#   A  the bank (bank.sh, a machine in region A) seals its key files to its
+#      chip and seals a fine-tuned model. A thief with the sealed files and
+#      an unpinned worker are refused. The operator's job comes back EXACT.
+#      The model's key is released to the standby once its chip has attested;
+#      a release to an unlisted machine and one under the operator's stop are
+#      refused;
+#   B  the standby (standby.sh, a machine in region B) restores the model,
+#      signs a receipt with its chip and gates the model there;
+#   C  the third party is this machine: with the audit logs, the published
+#      key and acpctl alone it verifies the logs and asks for the job's
+#      events and its lineage.
+# The files pass through a private bucket. The one port opened is the
+# standby's 8443, to A's internal address. The record goes to
+# evidence/<stamp>/ with REPORT.md. The run ends with 0 when it prints PASS.
+# The machines, the rule and the bucket are deleted, also after a failure. The
+# run ends with 4 when a machine may still run.
 #
-# The hand-off between the three is the run's private bucket (deleted with
-# the run): the bundle for the standby goes out once, the standby's
-# identity comes back, the records come out at the end. A's Return Path
-# stays on loopback; the only port opened is the standby's 8443, to A's
-# internal address alone.
+# Needs gcloud, signed in to a project with the Compute and Storage APIs on,
+# Go, git and python3: one n2d-standard-4 and one n2d-standard-2 for about 10
+# minutes.
 #
 # Usage: run.sh <gcp-project> [zone-a] [zone-b[,zone-b2,...]] [profile]
-#        (defaults us-central1-c, us-east4-b,us-west1-b,europe-west4-b,
-#        general; zone-b is tried in order — not every zone offers SEV-SNP
-#        on n2d, and a zone that does not refuses the create at once;
-#        profile general, fips or cnsa — ADR 0029, written into every
-#        daemon's config)
-# Cost: one n2d-standard-4 and one n2d-standard-2 for about fifteen
-# minutes. Requires gcloud logged in to a project with the Compute and
-# Storage APIs, and Go for the binaries. VG_KEEP_ON_FAILURE leaves the
-# guests for a look.
+#        (us-central1-c; europe-west4-b,us-east4-b,us-west1-b, tried in
+#        order, because not every zone creates an n2d with SEV-SNP; general.
+#        The profile, general, fips or cnsa (ADR 0029), is written into
+#        every configuration)
+#   VG_SIGSUITE=<suite>   another signature suite that the profile accepts
+#   VG_FIPS=1             the certified module with enforcement on
+#   VG_KEEP_ON_FAILURE=1  a failed run's machines are left for a look
 set -euo pipefail
 PROJECT="${1:?usage: run.sh <gcp-project> [zone-a] [zone-b] [profile]}"
 ZONE_A="${2:-us-central1-c}"
-ZONE_B_LIST="${3:-us-east4-b,us-west1-b,europe-west4-b}"
+ZONE_B_LIST="${3:-europe-west4-b,us-east4-b,us-west1-b}"
 ZONE_B="${ZONE_B_LIST%%,*}"   # the one used is settled when B is created
 PROFILE="${4:-general}"
 case "$PROFILE" in general|fips|cnsa) ;; *) echo "profile must be general, fips or cnsa; got $PROFILE"; exit 2;; esac
-# VG_FIPS=1 (ADR 0030, part two): the binaries are built on the certified
-# Go Cryptographic Module (GOFIPS140=v1.0.0) and the guest's daemons run
-# under GODEBUG=fips140=only — the assessment mode, in which a call to a
-# non-approved service fails instead of succeeding — so a run that passes
-# shows the product invoked approved services only. general is refused up
-# front: its first suite is X25519, unavailable under enforcement.
+# VG_FIPS=1 (ADR 0030): the binaries are built on the certified Go
+# Cryptographic Module (GOFIPS140=v1.0.0), and the guest's daemons run under
+# GODEBUG=fips140=only, in which a call to a service that is not approved
+# fails. So a run that passes shows that the product called approved services
+# alone. general is refused at the start: its first suite is X25519, which
+# enforcement does not let through.
 VG_FIPS="${VG_FIPS:-}"
 if [ "$VG_FIPS" = 1 ]; then
   [ "$PROFILE" != general ] || { echo "VG_FIPS=1 needs the fips or cnsa profile: general's first suite is X25519, unavailable under enforcement"; exit 2; }
   export GOFIPS140=v1.0.0
 fi
-# The signature suite (ADR 0031, part three): the profile signs with its
-# own — ed25519 under general and fips, ecdsa-p384-sha384 under cnsa —
-# unless VG_SIGSUITE picks another the profile accepts (fips with
-# ecdsa-p384-sha384 is the deployment a bank held to X9 runs). Written
-# into acp-keygen, every key file and every config on the guest.
+# The signature suite (ADR 0031) is the profile's own: ed25519 under general
+# and fips, ecdsa-p384-sha384 under cnsa. VG_SIGSUITE names another that the
+# profile accepts, such as ecdsa-p384-sha384 under fips for a bank held to X9.
+# The guest makes every key under it and names it in every configuration.
 case "$PROFILE" in cnsa) SIGSUITE_DEFAULT=ecdsa-p384-sha384;; *) SIGSUITE_DEFAULT=ed25519;; esac
 SIGSUITE="${VG_SIGSUITE:-$SIGSUITE_DEFAULT}"
 case "$SIGSUITE" in ed25519|ecdsa-p384-sha384|ml-dsa-87) ;; *) echo "VG_SIGSUITE must be ed25519, ecdsa-p384-sha384 or ml-dsa-87; got $SIGSUITE"; exit 2;; esac
@@ -85,8 +80,15 @@ CREATED_A=0; CREATED_B=0; CREATED_RULE=0; OK=0
 mkdir -p "$EVIDENCE"
 TL="$EVIDENCE/runner-timeline.txt"
 mark() { echo "$1=$(date -u +%Y-%m-%dT%H:%M:%SZ)" | tee -a "$TL"; }
+# gone <instance> <zone>: deletes it, and says so when it may still be there.
+gone() {
+  gcloud compute instances delete "$1" --project "$PROJECT" --zone "$2" --quiet >/dev/null 2>"$BUILD/err" \
+    || grep -q 'was not found' "$BUILD/err" || { cat "$BUILD/err"; echo "WARNING: $1 may still run in $2; delete it by hand"; LEFT=1; }
+}
+# shellcheck source-path=SCRIPTDIR source=../drop.sh
+. "$HERE/../drop.sh"
 cleanup() {
-  set +e
+  cleaning "$HERE"
   if [ "$OK" = 0 ] && [ -n "${VG_KEEP_ON_FAILURE:-}" ]; then
     echo "cleanup: VG_KEEP_ON_FAILURE is set and the run failed — $A ($ZONE_A), $B ($ZONE_B), the rule $RULE and gs://$BUCKET are left for a look; delete them yourself"
     git -C "$ROOT" worktree prune >/dev/null 2>&1 || true; rm -rf "$BUILD"; return
@@ -96,12 +98,13 @@ cleanup() {
     [ "$CREATED_B" = 1 ] && gcloud compute instances get-serial-port-output "$B" --project "$PROJECT" --zone "$ZONE_B" 2>/dev/null | python3 "$REDACT" --stream > "$EVIDENCE/b-serial-console.txt"
   fi
   echo "cleanup: deleting $A, $B, the rule $RULE and gs://$BUCKET"
-  [ "$CREATED_A" = 1 ] && gcloud compute instances delete "$A" --project "$PROJECT" --zone "$ZONE_A" --quiet >/dev/null 2>&1
-  [ "$CREATED_B" = 1 ] && gcloud compute instances delete "$B" --project "$PROJECT" --zone "$ZONE_B" --quiet >/dev/null 2>&1
-  [ "$CREATED_RULE" = 1 ] && gcloud compute firewall-rules delete "$RULE" --project "$PROJECT" --quiet >/dev/null 2>&1
-  gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT" >/dev/null 2>&1 || true
+  [ "$CREATED_A" = 1 ] && gone "$A" "$ZONE_A"
+  [ "$CREATED_B" = 1 ] && gone "$B" "$ZONE_B"
+  [ "$CREATED_RULE" = 1 ] && drop "the rule $RULE" gcloud compute firewall-rules delete "$RULE" --project "$PROJECT" --quiet
+  drop "gs://$BUCKET" gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT"
   git -C "$ROOT" worktree prune >/dev/null 2>&1 || true
   rm -rf "$BUILD"
+  [ -z "${LEFT:-}" ] || exit 4
 }
 trap cleanup EXIT
 has() { gcloud storage ls "gs://$BUCKET/$1" --project "$PROJECT" >/dev/null 2>&1; }
@@ -125,12 +128,10 @@ collect() { # collect <a|b>
 exec > >(tee -a "$EVIDENCE/runner.log") 2>&1
 mark run_start
 echo "build sagvd, acp-compute, acp-bootstrap, acpctl, acp-keygen (linux/amd64), acpctl for this machine; pack workers/genome"
-# Build from a clean checkout of HEAD when the tracked tree is clean, so the
-# binaries' VCS stamp is the commit's even while other kits write their
-# records into the tree (untracked files mark a build modified; on
-# 2026-10-21 the binaries of a release record came out "-dirty" for that
-# reason); a tree with modified tracked files builds from the working tree,
-# stamped so.
+# The binaries are built from a clean checkout of HEAD when no tracked file is
+# changed. The records that other kits write into the tree are untracked files,
+# and Go would stamp the binaries as modified because of them. A tree with a
+# changed tracked file is built as it stands, and stamped so.
 SRC="$ROOT"
 if [ -z "$(git -C "$ROOT" status --porcelain --untracked-files=no)" ]; then
   SRC="$BUILD/src"; git -C "$ROOT" worktree add -q --detach "$SRC" HEAD
@@ -151,37 +152,40 @@ gcloud storage cp "$BUILD/sagvd" "$BUILD/acp-compute" "$BUILD/acp-bootstrap" "$B
 
 echo "boot A, the bank: $A (n2d-standard-4 SEV-SNP, $ZONE_A)"
 mark a_create_issued
+CREATED_A=1   # before the call: one that fails can leave a machine
 gcloud compute instances create "$A" --project "$PROJECT" --zone "$ZONE_A" \
   --machine-type n2d-standard-4 --min-cpu-platform "AMD Milan" \
   --confidential-compute-type SEV_SNP --maintenance-policy TERMINATE \
   --image-family ubuntu-2404-lts-amd64 --image-project ubuntu-os-cloud --boot-disk-size 20GB \
   --scopes storage-rw --metadata "vg-bucket=$BUCKET,vg-profile=$PROFILE,vg-fips=${VG_FIPS:-0},vg-sigsuite=$SIGSUITE" \
   --metadata-from-file "startup-script=$HERE/bank.sh" >/dev/null
-CREATED_A=1
 A_IP="$(gcloud compute instances describe "$A" --project "$PROJECT" --zone "$ZONE_A" --format='value(networkInterfaces[0].networkIP)')"
 mark a_created
 echo "A at $A_IP (internal)"
 
 echo "the standby's port 8443: open to $A_IP only (rule $RULE, tag $TAG_B)"
+CREATED_RULE=1
 gcloud compute firewall-rules create "$RULE" --project "$PROJECT" --network default --direction INGRESS --action allow \
   --rules tcp:8443 --source-ranges "$A_IP/32" --target-tags "$TAG_B" >/dev/null
-CREATED_RULE=1
 
 mark b_create_issued
+BOOTED_B=0
 for z in ${ZONE_B_LIST//,/ }; do
   [ "$z" = "$ZONE_A" ] && { echo "zone-b $z is zone-a; skipped"; continue; }
   echo "boot B, the standby: $B (n2d-standard-2 SEV-SNP, $z)"
+  ZONE_B="$z"; CREATED_B=1   # before the call: one that fails can leave a machine
   if gcloud compute instances create "$B" --project "$PROJECT" --zone "$z" \
       --machine-type n2d-standard-2 --min-cpu-platform "AMD Milan" \
       --confidential-compute-type SEV_SNP --maintenance-policy TERMINATE \
       --image-family ubuntu-2404-lts-amd64 --image-project ubuntu-os-cloud --boot-disk-size 20GB \
       --tags "$TAG_B" --scopes storage-rw --metadata "vg-bucket=$BUCKET,vg-profile=$PROFILE,vg-fips=${VG_FIPS:-0},vg-sigsuite=$SIGSUITE" \
       --metadata-from-file "startup-script=$HERE/standby.sh" > "$BUILD/b-create.log" 2>&1; then
-    ZONE_B="$z"; CREATED_B=1; break
+    BOOTED_B=1; break
   fi
   echo "  $z refused the configuration: $(grep -m1 -oE 'message: .*' "$BUILD/b-create.log" | cut -c1-140)"
+  gone "$B" "$z"
 done
-[ "$CREATED_B" = 1 ] || { echo "no zone in $ZONE_B_LIST would create an n2d SEV-SNP guest"; exit 1; }
+[ "$BOOTED_B" = 1 ] || { echo "no zone in $ZONE_B_LIST would create an n2d SEV-SNP guest"; exit 1; }
 B_IP="$(gcloud compute instances describe "$B" --project "$PROJECT" --zone "$ZONE_B" --format='value(networkInterfaces[0].networkIP)')"
 mark b_created
 echo "B at $B_IP (internal, $ZONE_B)"
@@ -190,10 +194,8 @@ echo "zone_b $ZONE_B" >> "$EVIDENCE/run.txt"
 
 echo "waiting for the bank and the standby (up to 30 min)"
 A_OK=0; B_OK=0
-wait_marker a 30 && A_OK=1
-mark a_finished
-wait_marker b 10 && B_OK=1
-mark b_finished
+wait_marker a 30 && { A_OK=1; mark a_finished; }
+wait_marker b 10 && { B_OK=1; mark b_finished; }
 collect a; collect b
 
 echo "the third party: this machine, the audit logs, the published audit key and acpctl alone (design 01, step 6)"
@@ -248,7 +250,7 @@ if [ "$VG_FIPS" = 1 ]; then
     && grep -q 'fips140=only module=v1.0.0 enforced=true' "$TP/tools.txt" || FIPS_OK=0
 fi
 if [ "$A_OK" = 1 ] && [ "$B_OK" = 1 ] && [ "$FIPS_OK" = 1 ] && [ "$SIG_OK" = 1 ] \
-   && grep -q 'gate_level=EXACT' "$EVIDENCE/a/steps.txt" && grep -q 'rogue refused after' "$EVIDENCE/a/steps.txt" && grep -q 'rogue with the sealed files exit=1' "$EVIDENCE/a/steps.txt" \
+   && grep -q 'gate_level=EXACT' "$EVIDENCE/a/steps.txt" && grep -q 'rogue refused after' "$EVIDENCE/a/steps.txt" && grep -q 'rogue with the sealed files exit=1 sealed to' "$EVIDENCE/a/steps.txt" \
    && grep -q 'release exit=0' "$EVIDENCE/a/steps.txt" && grep -q "release suite=$WANT" "$EVIDENCE/a/steps.txt" && grep -q 'confirm exit=0' "$EVIDENCE/a/steps.txt" \
    && grep -q 'unlisted exit=1 policy denied key release: destination measurement not in allow-list' "$EVIDENCE/a/steps.txt" && grep -q 'stopped exit=1 policy denied key release: operator stop in force' "$EVIDENCE/a/steps.txt" \
    && grep -q 'audit verify exit=0' "$EVIDENCE/a/steps.txt" && grep -q 'xcc audit verify exit=0' "$EVIDENCE/a/steps.txt" \

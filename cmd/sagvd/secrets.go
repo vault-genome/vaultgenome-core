@@ -51,9 +51,8 @@ func hostSealer(cfg TEEConfig) (tee.Sealer, io.Closer, tee.Provider, tee.SealerK
 	return s, closer, provider, kind, nil
 }
 
-// readSecret reads the key file named by field: bare bytes (exactly
-// wantLen of them when wantLen is set, any number otherwise) — exactly wantLen bare
-// bytes, or a sealed key file opened by this host's TEE.
+// readSecret reads the key file named by field: bare bytes, exactly wantLen of
+// them where wantLen is not 0, or a sealed key file opened by this host's TEE.
 func readSecret(cfg TEEConfig, path string, wantLen int, field string) ([]byte, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {

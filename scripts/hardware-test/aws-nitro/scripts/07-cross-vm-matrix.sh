@@ -2,26 +2,19 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# 07-cross-vm-matrix.sh — collate AWS Nitro Enclaves attestation evidence
-# from N instance directories into a single CROSS-VM-MATRIX.md report.
+# 07-cross-vm-matrix.sh: put the records of several instances side by side in
+# one table. Run it on your computer.
 #
-# Run on your laptop after the per-VM evidence has been captured into
-# directories named like 01-VM1-<az>/, 02-VM2-<az>/, ...
+# usage: 07-cross-vm-matrix.sh <folder of the records>
 #
-# Each VM directory must contain (produced by 02-capture-attestation.sh +
-# 02b-cryptographic-attestation.sh):
+# The folder holds one folder for each instance, named 01-VM1-<zone>,
+# 02-VM2-<zone> and so on. The script reads three files in each:
+#   00-vm-identity.txt          from 02e: instance, region, zone
+#   05-attestation-parsed.json  from 02e: module id, user_data
+#   06-chain-validation.json    from 08: each check and its result
 #
-#   00-vm-identity.txt          (instance_id, region, AZ — text grep)
-#   05-attestation-parsed.json  (module_id, pcr0, user_data, cabundle_count)
-#   06-chain-validation.json    (chain_valid, anchor_valid, cose_valid,
-#                                user_data_match, all_pass, cert_chain[])
-#
-# Usage:
-#   ./07-cross-vm-matrix.sh <evidence-root-dir>
-#
-# Output: <evidence-root-dir>/CROSS-VM-MATRIX.md
-#
-# Compatible with macOS bash 3.x (no mapfile, no printf "--"-leading args).
+# Writes CROSS-VM-MATRIX.md in the folder it was given. It runs with the bash
+# 3.2 of macOS.
 
 set -euo pipefail
 
@@ -32,7 +25,7 @@ ROOT="${1:-}"
 }
 cd "${ROOT}"
 
-OUT="${ROOT}/CROSS-VM-MATRIX.md"
+OUT="${PWD}/CROSS-VM-MATRIX.md"
 
 VM_DIRS=()
 while IFS= read -r line; do
@@ -52,8 +45,8 @@ extract_identity() {
   echo "# Cross-VM AWS Nitro Enclaves Attestation Matrix"
   echo ""
   echo "**Generated:** $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  echo "**Cohort size:** ${#VM_DIRS[@]} VMs across regions/AZs"
-  echo "**Test Kit:** \`core/scripts/hardware-test/aws-nitro/\`"
+  echo "**Instances:** ${#VM_DIRS[@]}"
+  echo "**Kit:** \`scripts/hardware-test/aws-nitro/\`"
   echo "**Anchor:** AWS Nitro Root CA G1 (\`CN=aws.nitro-enclaves, O=Amazon, C=US\`)"
   echo ""
   echo "---"
@@ -61,8 +54,8 @@ extract_identity() {
 
   echo "## 1. Hardware identity"
   echo ""
-  echo "Each Nitro Security Module has a unique \`module_id\` baked into the chip."
-  echo "Distinct \`module_id\` values prove distinct physical hardware instances."
+  echo "\`module_id\` names the instance and the enclave whose Nitro Security Module"
+  echo "signed the document."
   echo ""
   echo "| VM | Region | AZ | Instance ID | Module ID |"
   echo "|----|--------|-----|-------------|-----------|"
@@ -79,10 +72,9 @@ extract_identity() {
 
   echo "## 2. Workload binding (REPORT_DATA / user_data)"
   echo ""
-  echo "All enclaves were given the **same** \`report-data.bin\` (SHA-512 of the"
-  echo "Vault Genome workload manifest). The Nitro hypervisor signed each attestation"
-  echo "with that user_data embedded — proving the attestation describes *this*"
-  echo "specific workload, not some other binary."
+  echo "Each enclave asks for its document with the \`report-data.bin\` of its image, the"
+  echo "SHA-512 of the build manifest, and the Nitro hypervisor signs it in as"
+  echo "\`user_data\`. Which image asked is told by PCR0, below."
   echo ""
   echo "| VM | user_data (first 32 bytes) | Match expected |"
   echo "|----|-----------------------------|----------------|"
@@ -177,12 +169,10 @@ extract_identity() {
   printf "\n"
   echo ""
 
-  echo "## 4. Certificate chain (proof of common AWS PKI anchor)"
+  echo "## 4. Certificate chain"
   echo ""
-  echo "All attestations chain back to the SAME root certificate"
-  echo "(\`CN=aws.nitro-enclaves\`), but through **different intermediates**"
-  echo "(regional + zonal + per-instance), proving distinct hardware while"
-  echo "validating against one common AWS-signed PKI root."
+  echo "Every chain begins at one root, \`CN=aws.nitro-enclaves\`, and goes through the"
+  echo "certificates of its region, its zone and its instance."
   echo ""
   for vm_dir in "${VM_DIRS[@]}"; do
     short_id=$(basename "${vm_dir}" | sed 's/^[0-9]*-//' | cut -d- -f1)
@@ -194,43 +184,23 @@ extract_identity() {
     echo ""
   done
 
-  echo "## 5. Reproducibility"
+  echo "## 5. Attestation timestamps"
   echo ""
-  echo "This entire matrix can be reproduced by any third party with an AWS account:"
-  echo ""
-  echo "\`\`\`bash"
-  echo "git clone https://github.com/<org>/<repo>.git && cd repo"
-  echo "cd vaultgenome-core/scripts/hardware-test/aws-nitro/"
-  echo "for az in us-east-2a us-east-2b us-east-2c eu-west-1a; do"
-  echo "  TF_VAR_availability_zone=\$az TF_VAR_instance_name=vault-genome-nitro-\$az \\"
-  echo "    ./examples/full-test-run.sh"
-  echo "done"
-  echo "./scripts/07-cross-vm-matrix.sh ./evidence-root/"
-  echo "\`\`\`"
-  echo ""
-  echo "Total cost on AWS: about \$0.50 (4× m5.xlarge × ~30 min wall time)."
-  echo ""
-
-  echo "## 6. Attestation timestamps (Nitro hypervisor clocks)"
-  echo ""
-  echo "Each timestamp is set by the AWS Nitro hypervisor at the moment of"
-  echo "attestation request. Spread across multiple regions in the same hour"
-  echo "shows independent hypervisors, not a replay of one document."
+  echo "Each is the time of the Nitro hypervisor that signed the document."
   echo ""
   echo "| VM | Timestamp (UTC) | Unix ms |"
   echo "|----|-----------------|---------|"
   for vm_dir in "${VM_DIRS[@]}"; do
     short_id=$(basename "${vm_dir}" | sed 's/^[0-9]*-//' | cut -d- -f1)
     ms=$(jq -r '.timestamp_ms' "${vm_dir}/06-chain-validation.json")
-    iso=$(date -u -r "$((ms / 1000))" +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || echo "—")
+    # GNU date takes the seconds with -d @, that of macOS with -r.
+    iso=$(date -u -d "@$((ms / 1000))" +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null \
+       || date -u -r "$((ms / 1000))" +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || echo "—")
     echo "| ${short_id} | ${iso} | ${ms} |"
   done
   echo ""
 
-  echo "---"
-  echo ""
-  echo "_**The Capital Index LLC** — AWS Nitro Enclaves hardware validation cohort_"
-  echo "_AGPL-3.0-or-later (kit + tools) · NDA-scoped artifacts_"
+  echo "The kit's \`README.md\` says how to make each record and this table."
 } > "${OUT}"
 
 echo "=== ✓ matrix written to ${OUT} ==="

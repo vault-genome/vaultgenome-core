@@ -31,7 +31,7 @@ func TestIssuer_Issue_SignerRefusalStoresNothing(t *testing.T) {
 	kid := ids.KeyID("audit-not-authority")
 	_, err := store.GenerateSigning(kid, keys.PurposeSigningAudit)
 	require.NoError(t, err)
-	iss, err := NewIssuer(fc, store, store, kid, ids.PolicyVersion("policy-v1"), Options{})
+	iss, err := NewIssuer(fc, store, kid, ids.PolicyVersion("policy-v1"), Options{})
 	require.NoError(t, err, "the key is checked at signing time, not at construction")
 
 	s, err := iss.Issue(params())
@@ -52,7 +52,7 @@ func TestIssuer_Issue_ZeroClockFailsPostCondition(t *testing.T) {
 	kid := ids.KeyID("vault-auth-1")
 	_, err := store.GenerateSigning(kid, keys.PurposeSigningAuthority)
 	require.NoError(t, err)
-	iss, err := NewIssuer(fc, store, store, kid, ids.PolicyVersion("policy-v1"), Options{})
+	iss, err := NewIssuer(fc, store, kid, ids.PolicyVersion("policy-v1"), Options{})
 	require.NoError(t, err)
 
 	s, err := iss.Issue(params())
@@ -89,7 +89,7 @@ func TestIssuer_Invalidate_ReSignRefusalLeavesSessionActive(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	signer := &withdrawnSigner{Signer: h.store, left: 1}
-	iss, err := NewIssuer(h.clock, signer, h.store, h.kid, h.policy, Options{})
+	iss, err := NewIssuer(h.clock, signer, h.kid, h.policy, Options{})
 	require.NoError(t, err)
 	issued, err := iss.Issue(params())
 	require.NoError(t, err)
@@ -102,37 +102,5 @@ func TestIssuer_Invalidate_ReSignRefusalLeavesSessionActive(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, session_object.StateActive, stored.State)
 	require.Equal(t, issued, stored)
-	require.NoError(t, iss.Verify(stored))
-}
-
-// TestIssuer_Verify_RefusesMalformedSessions proves Verify runs the static
-// validator first: a session missing required fields is a structural
-// refusal before any signature or state check.
-func TestIssuer_Verify_RefusesMalformedSessions(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t)
-	issued, err := h.iss.Issue(params())
-	require.NoError(t, err)
-
-	cases := map[string]struct {
-		mutate func(s *session_object.SessionObject)
-		code   string
-	}{
-		"zero value":        {func(s *session_object.SessionObject) { *s = session_object.SessionObject{} }, shared_errors.CodeSchemaVersionUnsupported},
-		"no request id":     {func(s *session_object.SessionObject) { s.RequestID = "" }, shared_errors.CodeRequiredFieldMissing},
-		"expires at issue":  {func(s *session_object.SessionObject) { s.ExpiresAt = s.IssuedAt }, shared_errors.CodeCrossFieldInconsistent},
-		"unknown state":     {func(s *session_object.SessionObject) { s.State = "frozen" }, shared_errors.CodeFieldValueInvalid},
-		"missing signature": {func(s *session_object.SessionObject) { s.Signature = nil }, shared_errors.CodeRequiredFieldMissing},
-	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			s := issued
-			tc.mutate(&s)
-			err := h.iss.Verify(s)
-			require.Error(t, err)
-			require.Equal(t, shared_errors.CategoryStructural, shared_errors.CategoryOf(err))
-			require.Equal(t, tc.code, shared_errors.CodeOf(err))
-		})
-	}
+	require.NoError(t, stored.VerifySignature(h.store))
 }

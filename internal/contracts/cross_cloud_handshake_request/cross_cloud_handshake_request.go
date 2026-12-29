@@ -2,36 +2,29 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // Package cross_cloud_handshake_request defines the
-// CrossCloudHandshakeRequest canonical contract — the signed authority
-// message dispatched by a release-side authority to a destination
-// environment to initiate cross-cloud KMS-mediated restore.
+// CrossCloudHandshakeRequest canonical contract: the signed message
+// with which a release authority opens a restore on a host in another
+// cloud (ADR 0006).
 //
-// # Doctrinal role
+// It is the first of the two messages the authority sends to the
+// destination; the KeyReleaseToken is the second. It carries:
 //
-// A CrossCloudHandshakeRequest is the entry artifact of the Phase 4
-// optional cross-cloud orchestration mode. It is dispatched between
-// StateRelease and StateAuditChainClosed when the operator-supplied
-// recovery request opts into cross-cloud delivery. The request carries:
+//   - The DecisionID of the release it is sent under.
+//   - The TEE family the destination is expected to run, and its
+//     endpoint.
+//   - A fresh nonce (at least 16 bytes), which the destination MUST put
+//     into the Evidence it answers with.
+//   - The KEM suites the authority accepts an answer under (ADR 0029).
 //
-//   - The DecisionID of the source-side ReleaseDecision being shipped.
-//   - The destination's expected TEE family and endpoint hint.
-//   - A fresh handshake nonce (≥ 16 bytes) that the destination MUST
-//     include in its attestation Evidence response.
-//   - Optionally, the source authority's own attestation Evidence so
-//     the destination can perform mutual attestation.
+// The authority signs it with its signing key, under
+// keys.PurposeSigningAuthority. The destination verifies the signature
+// against the authority's public key, which its operator put there
+// before (ADR 0006, "Migration path").
 //
-// The contract is signed under keys.PurposeSigningAuthority by the
-// source authority's signing key. The destination verifies the
-// signature against the source authority's pre-loaded public key
-// (exchanged out-of-band per ADR 0006 §"Migration Path").
-//
-// AuditEventID points at the KindCrossCloudHandshakeInitiated audit
-// record, asserted before the request is dispatched. An un-evidenced
-// handshake request is structurally invalid (audit-first-class
-// invariant — Doctrinal Invariant #8).
-//
-// Canonical term: "Cross-Cloud Handshake Request" — Phase 4. See
-// ADR 0006 §"New Wire Contracts".
+// AuditEventID names the KindCrossCloudHandshakeInitiated event that is
+// on the log before the request is sent. A request without one is
+// invalid: the audit log is a part of the decision (invariant 8, ADR
+// 0004).
 package cross_cloud_handshake_request
 
 import (
@@ -43,17 +36,18 @@ import (
 )
 
 const (
-	// SchemaVersionMin stays 1; Current is 2 since ADR 0029: a schema-2
-	// request names the KEM suites the source accepts (KEMSuites), a
-	// schema-1 request names none. Safe additions bump Max (not Min);
-	// reordering or reinterpretation bumps Min and Current together.
+	// SchemaVersionCurrent is the schema a request without a lineage is
+	// written under. A schema-2 request names the KEM suites the source
+	// accepts (KEMSuites, ADR 0029), and a schema-1 request names none. A
+	// new field raises Max and not Min, so that what an older writer sends
+	// is still read. A field with another meaning raises Min and Current
+	// together.
 	//
-	// Max is 3 since ADR 0042, decision 9: a schema-3 request is one that
-	// carries the lineage of its custodian's set in force
-	// (SchemaVersionLineage). A request that carries none is still written
-	// as schema 2, to the byte, so a destination that has not moved reads
-	// what a single release authority, or a custodian of the policy's own
-	// set, sends as it did.
+	// A schema-3 request carries the lineage of its custodian's set in
+	// force (SchemaVersionLineage; ADR 0042, decision 9), and nothing else
+	// is written under schema 3. So a destination that reads schemas 1 and
+	// 2 alone reads what a single release authority, or a custodian of the
+	// policy's own set, sends.
 	SchemaVersionMin     uint16 = 1
 	SchemaVersionMax     uint16 = 3
 	SchemaVersionCurrent uint16 = 2
@@ -79,9 +73,8 @@ const (
 type CrossCloudHandshakeRequest struct {
 	SchemaVersion uint16 `json:"schema_version"`
 
-	// RequestID correlates the handshake exchange across all four
-	// cross-cloud audit kinds. Independent of any release-side
-	// RecoveryRequest.RequestID.
+	// RequestID names this handshake on every audit event of the restore.
+	// It is not the RecoveryRequest.RequestID of a release on this side.
 	RequestID ids.RequestID `json:"request_id"`
 
 	// DecisionID binds this handshake to a specific source-side
@@ -89,12 +82,11 @@ type CrossCloudHandshakeRequest struct {
 	// later KeyReleaseToken whose DecisionID does not match.
 	DecisionID ids.DecisionID `json:"decision_id"`
 
-	// DestinationTEEKind is the TEE family the destination is
-	// expected to be running. The source authority resolves the
-	// matching Verifier from its tee.Registry under this key when the
-	// destination's Evidence arrives. A mismatch between this field
-	// and the destination's actual measurement vendor is an Integrity
-	// failure.
+	// DestinationTEEKind is the TEE family the destination is expected to
+	// run. The authority verifies the destination's Evidence with the
+	// verifier its tee.Registry has for this family, so Evidence of
+	// another family does not verify. A destination that runs another
+	// family refuses the request.
 	DestinationTEEKind tee.Provider `json:"destination_tee_kind"`
 
 	// DestinationEndpoint is the operator-supplied transport hint
@@ -117,18 +109,15 @@ type CrossCloudHandshakeRequest struct {
 	// opaque strings to this contract; the kms package knows them.
 	KEMSuites []string `json:"kem_suites,omitempty"`
 
-	// SourceEvidence is the optional attestation Evidence from the
-	// source authority's own TEE. When non-empty the destination
-	// SHOULD verify it before responding (mutual attestation).
-	// Encoded as raw bytes; the destination treats it as an opaque
-	// blob to be passed to the appropriate Verifier.
+	// SourceEvidence is attestation Evidence of the source authority's own
+	// TEE, as raw bytes. It is optional. No program of this repository
+	// sets it, and the destination does not read it.
 	SourceEvidence []byte `json:"source_evidence,omitempty"`
 
-	// SourceMeasurement is the source authority's claimed
-	// measurement, included for canonicalization stability. The
-	// destination's verification of SourceEvidence yields a
-	// measurement that MUST equal this field byte-for-byte. Length:
-	// 32, 48 or 64 bytes, as tee.MeasurementFromBytes accepts.
+	// SourceMeasurement is the measurement SourceEvidence is for: 32, 48
+	// or 64 bytes, as tee.MeasurementFromBytes accepts. It is optional,
+	// and is set and read as SourceEvidence is: by no program of this
+	// repository.
 	SourceMeasurement []byte `json:"source_measurement,omitempty"`
 
 	// CustodyLineage, in a schema-3 request and in no other
@@ -157,8 +146,7 @@ type CrossCloudHandshakeRequest struct {
 	Alg       crypto.SignatureSuite `json:"alg,omitempty"`
 	Signature []byte                `json:"signature"`
 
-	// AuditEventID points at the KindCrossCloudHandshakeInitiated
-	// audit event that records this dispatch. An un-evidenced
-	// request is structurally invalid.
+	// AuditEventID names the KindCrossCloudHandshakeInitiated event that
+	// records this request. A request without one is invalid.
 	AuditEventID ids.AuditEventID `json:"audit_event_id"`
 }

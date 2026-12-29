@@ -118,7 +118,7 @@ func TestValidateTEE_FieldsBelongToTheirProvider(t *testing.T) {
 		"quote pcrs on tdx":        {func() TEEConfig { c := hardware("gcp-tdx"); c.VTPMQuotePCRs = "sha256:0"; return c }(), "the families whose vTPM quotes the boot"},
 		"intermediates elsewhere":  {func() TEEConfig { c := hardware("azure-sev-snp"); c.AKIntermediatesPath = "/inter.pem"; return c }(), "tee.ak_intermediates_path applies to gcp-sev-snp-vtpm only"},
 		// The Azure families quote and seal under the operator's selection
-		// (ADR 0037, amendment of 2026-10-28): the boot without IMA's PCR 10
+		// (ADR 0037, decision 6): the boot without IMA's PCR 10
 		// is what acpctl provision writes; a malformed one is refused by
 		// name; under auto the form is checked here and the fit by the
 		// family resolved.
@@ -278,7 +278,7 @@ func TestTEEConfig_Auto(t *testing.T) {
 	}
 }
 
-// tee.sealer (ADR 0025, step 1b): auto by default, tee or tpm2 by choice,
+// tee.sealer (ADR 0025): auto by default, tee or tpm2 by choice,
 // anything else refused.
 func TestTEEConfig_SealerMode(t *testing.T) {
 	c := DefaultConfig()

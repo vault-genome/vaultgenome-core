@@ -190,19 +190,16 @@ func parseDER(t *testing.T, der []byte) *x509.Certificate {
 }
 
 func TestGPUReportHelpersRefuseWhatTheReportLacks(t *testing.T) {
-	r := &GPUReport{Opaque: map[uint16][]byte{}, Blocks: map[int][]byte{}}
+	r := &GPUReport{Opaque: map[uint16]OpaqueField{}, Blocks: map[int][]byte{}}
 	_, err := r.VBIOSVersion()
 	require.ErrorContains(t, err, "names no VBIOS version")
-	require.Equal(t, 0, r.OpaqueDataVersion())
-	r.Opaque[opaqueDataVersion] = []byte{3, 0}
-	require.Equal(t, 3, r.OpaqueDataVersion())
 	_, err = r.VBIOSRIMID()
 	require.ErrorContains(t, err, "no project")
-	r.Opaque[opaqueProject], r.Opaque[opaqueProjectSKU], r.Opaque[opaqueChipSKU] = []byte("1010\x00"), []byte("0210"), []byte("886")
+	r.Opaque[opaqueProject], r.Opaque[opaqueProjectSKU], r.Opaque[opaqueChipSKU] = OpaqueField{Value: []byte("1010\x00")}, OpaqueField{Value: []byte("0210")}, OpaqueField{Value: []byte("886")}
 	_, err = r.VBIOSRIMID()
 	require.ErrorContains(t, err, "names no VBIOS version")
-	r.Opaque[opaqueVBIOSVersion] = []byte{0x04, 0x00, 0x9F, 0x00, 0x96, 0x00, 0x00, 0x00}
-	version, err := FormatVBIOSVersion(r.Opaque[opaqueVBIOSVersion])
+	r.Opaque[opaqueVBIOSVersion] = OpaqueField{Value: []byte{0x04, 0x00, 0x9F, 0x00, 0x96, 0x00, 0x00, 0x00}}
+	version, err := FormatVBIOSVersion(r.Opaque[opaqueVBIOSVersion].Value)
 	require.NoError(t, err)
 	id, err := r.VBIOSRIMID()
 	require.NoError(t, err)
@@ -547,14 +544,14 @@ func TestRIMParserRefusesEachMalformedManifest(t *testing.T) {
 	golden, err := GoldenMeasurements(driver, vbios)
 	require.NoError(t, err)
 	require.Len(t, golden, 3)
-	rep := &GPUReport{Blocks: map[int][]byte{2: {1}}, Opaque: map[uint16][]byte{}}
+	rep := &GPUReport{Blocks: map[int][]byte{2: {1}}, Opaque: map[uint16]OpaqueField{}}
 	_, err = CompareMeasurements(rep, golden)
 	require.ErrorContains(t, err, "carries 1 measurements")
 	rep.Blocks[4], rep.Blocks[36] = []byte{9}, []byte{9}
 	missed, err := CompareMeasurements(rep, golden)
 	require.NoError(t, err)
 	require.Equal(t, []int{3, 35}, missed)
-	rep.Opaque[opaqueNVDEC0Status] = []byte{nvdec0Disabled}
+	rep.Opaque[opaqueNVDEC0Status] = OpaqueField{Value: []byte{nvdec0Disabled}}
 	missed, err = CompareMeasurements(rep, golden)
 	require.NoError(t, err)
 	require.Equal(t, []int{3}, missed, "index 35 is not compared when NVDEC0 is disabled")

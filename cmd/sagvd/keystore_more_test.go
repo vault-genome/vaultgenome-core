@@ -82,16 +82,16 @@ func TestBuildPeerVerifier_PerProvider(t *testing.T) {
 		"azure chain not a chain": {PeerTEEConfig{Provider: "azure-cgpu", MeasurementPath: m48, AMDCertChainPath: chain}, "build verifier for tee.peer.provider=azure-cgpu"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, _, err := buildPeerVerifier(tc.cfg)
+			_, _, err := buildPeerVerifier(TEEConfig{Peer: tc.cfg})
 			require.ErrorContains(t, err, tc.want)
 		})
 	}
 
-	provider, v, err := buildPeerVerifier(PeerTEEConfig{Provider: "gcp-tdx", MeasurementPath: m48, PCSCacheDir: dir, AcceptableTCBStatuses: []string{tee.TCBUpToDate}})
+	provider, v, err := buildPeerVerifier(TEEConfig{Peer: PeerTEEConfig{Provider: "gcp-tdx", MeasurementPath: m48, PCSCacheDir: dir, AcceptableTCBStatuses: []string{tee.TCBUpToDate}}})
 	require.NoError(t, err)
 	require.Equal(t, tee.ProviderGCPTDX, provider)
 	require.IsType(t, &tee.GCPTDXVerifier{}, v)
-	provider, v, err = buildPeerVerifier(PeerTEEConfig{MeasurementPath: m32, PublicKeyPath: key})
+	provider, v, err = buildPeerVerifier(TEEConfig{Peer: PeerTEEConfig{MeasurementPath: m32, PublicKeyPath: key}})
 	require.NoError(t, err)
 	require.Equal(t, tee.ProviderSimulated, provider)
 	require.IsType(t, &tee.SimulatedVerifier{}, v)

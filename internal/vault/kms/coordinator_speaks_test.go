@@ -27,9 +27,9 @@ func (releasesToNone) AuthorizeKeyRelease(tee.Provider, []byte, ids.DecisionID, 
 func (releasesToNone) PolicyVersion() string { return "none" }
 
 // A custodian says nothing to a destination its policy does not release
-// to (finding A8-9): neither its share nor its refusal of the generation
-// — a refusal under its signature, with its reason, is a word of its
-// own — and it does not hold the generation to its checks for it.
+// to: neither its share nor its refusal of the generation — a refusal
+// under its signature, with its reason, is a word of its own — and it
+// does not hold the generation to its checks for it.
 func TestCoordinateRestore_ACustodianSaysNothingToADestinationItsPolicyDoesNotReleaseTo(t *testing.T) {
 	t.Parallel()
 	f := makeFixture(t)
@@ -48,9 +48,9 @@ func TestCoordinateRestore_ACustodianSaysNothingToADestinationItsPolicyDoesNotRe
 }
 
 // What a destination names as the key it is assembling is a genome key's
-// ID, or the handshake is refused before anything of it is recorded
-// (finding A8-9): a name of any length went onto the custodian's log with
-// the attestation verified.
+// ID, or the handshake is refused before anything of it is recorded: the
+// event of the attestation carries the name, and a name of any length has
+// no place on the custodian's log.
 func TestCoordinateRestore_TheKeyADestinationNamesIsAGenomeKeysID(t *testing.T) {
 	t.Parallel()
 	f := makeFixture(t)

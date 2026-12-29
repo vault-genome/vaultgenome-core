@@ -29,8 +29,8 @@ func writeConfigFile(t *testing.T, dir string, cfg Config) string {
 
 // The destination's secret files sealed in place to its TEE: the TLS
 // server key and the bearer token; the daemon then starts from the
-// sealed files and serves mTLS with the token as before; sealed once
-// only; another host does not open them.
+// sealed files and serves mTLS with the token; sealed once only;
+// another host does not open them.
 func TestSealKeys_SealsTheTLSKeyAndTheTokenAndTheDaemonOpensThem(t *testing.T) {
 	dst := newDestination(t)
 	pki := newPKI(t, dst.dir)

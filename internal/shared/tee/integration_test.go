@@ -1,28 +1,9 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package tee — end-to-end integration tests for all four real-hardware
-// adapters using the fake hardware harness from fake_hardware_test.go.
-//
-// These tests exercise every line of the adapter Quote / Verify / Seal
-// / Unseal path against an in-process synthetic backend. The AWS Nitro
-// backend signs genuine CBOR/COSE_Sign1 documents with a synthetic P-384
-// chain, so the production codec runs; the SGX and SEV-SNP backends
-// still swap the sgx_quote3_t / SEV-SNP-1184B formats for Ed25519-signed
-// JSON — see fake_hardware_test.go.
-//
-// Test groups per platform:
-//
-//   - FullCycle:          producer → verifier → sealer round-trip
-//   - ReplayRejected:     verify with a different nonce than producer used
-//   - TamperedEvidence:   flip a byte in evidence, expect Integrity error
-//   - WrongMeasurement:   produce on hardware A, verify against expected B
-//   - SealingAADBinding:  unseal with mismatched AAD must fail
-//   - ContractSuite:      run RunProducerVerifierContract + RunSealerContract
-//
-// Total: 6 sub-tests × 4 platforms = 24 integration cases. Combined with
-// the existing 84 unit tests this brings the package to 108 cases all
-// passing on the same fixed-cost CI minutes.
+// AWS Nitro and GCP SEV-SNP from end to end on the fake hardware of
+// fake_hardware_test.go: a producer's evidence through its verifier, what the
+// verifier refuses, and the sealer's round trip.
 
 package tee
 
@@ -37,7 +18,7 @@ import (
 )
 
 // =============================================================================
-// AWS Nitro — full cycle integration
+// AWS Nitro
 // =============================================================================
 
 func TestIntegration_AWSNitro(t *testing.T) {
@@ -160,163 +141,15 @@ func TestIntegration_AWSNitro(t *testing.T) {
 }
 
 // =============================================================================
-// Azure SGX (MAA mode) — full cycle integration
-// =============================================================================
-
-func TestIntegration_AzureSGX_MAA(t *testing.T) {
-	fh := newFakeHardware(t, "azure-sgx-maa-int")
-	installSGXFake(t, fh, "maa")
-
-	mkProducer := func(t *testing.T) *AzureSGXProducer {
-		t.Helper()
-		p, err := NewAzureSGXProducer(AzureSGXProducerConfig{
-			EnclaveSOPath: "/fake/enclave.signed.so",
-			AttestKeyType: "ecdsa",
-		})
-		require.NoError(t, err)
-		return p
-	}
-	mkVerifier := func(t *testing.T, expected Measurement) *AzureSGXVerifier {
-		t.Helper()
-		v, err := NewAzureSGXVerifier(nil, expected, AzureSGXVerifierConfig{
-			Mode:                AzureSGXModeMAA,
-			MAAEndpoint:         "https://fake.attest.azure.net",
-			MAAJWKSURL:          "https://fake.attest.azure.net/certs",
-			AcceptableMRSIGNERS: [][32]byte{fh.mrSigner},
-			MinISVSVN:           1,
-		})
-		require.NoError(t, err)
-		return v
-	}
-
-	t.Run("FullCycle", func(t *testing.T) {
-		p := mkProducer(t)
-		defer p.Close()
-		require.Equal(t, fh.measure, p.Measurement())
-
-		v := mkVerifier(t, fh.measure)
-		nonce := bytes.Repeat([]byte{0x21}, NonceMinBytes)
-		ev, err := p.Quote(nonce)
-		require.NoError(t, err)
-		require.GreaterOrEqual(t, len(ev), 432)
-
-		got, err := v.Verify(ev, nonce)
-		require.NoError(t, err)
-		require.Equal(t, fh.measure, got)
-	})
-
-	t.Run("ReplayRejected", func(t *testing.T) {
-		p := mkProducer(t)
-		defer p.Close()
-		v := mkVerifier(t, fh.measure)
-
-		ev, err := p.Quote(bytes.Repeat([]byte{0x22}, NonceMinBytes))
-		require.NoError(t, err)
-		_, err = v.Verify(ev, bytes.Repeat([]byte{0x99}, NonceMinBytes))
-		require.Error(t, err)
-		require.Contains(t, err.Error(), "REPORT_DATA")
-	})
-
-	t.Run("ISVSVNFloor", func(t *testing.T) {
-		p := mkProducer(t)
-		defer p.Close()
-		// Verifier requires ISVSVN ≥ 999 — the fake hardware reports SVN=5.
-		v, err := NewAzureSGXVerifier(nil, fh.measure, AzureSGXVerifierConfig{
-			Mode:                AzureSGXModeMAA,
-			MAAEndpoint:         "https://fake.attest.azure.net",
-			MAAJWKSURL:          "https://fake.attest.azure.net/certs",
-			AcceptableMRSIGNERS: [][32]byte{fh.mrSigner},
-			MinISVSVN:           999,
-		})
-		require.NoError(t, err)
-		ev, err := p.Quote(bytes.Repeat([]byte{0x23}, NonceMinBytes))
-		require.NoError(t, err)
-		_, err = v.Verify(ev, bytes.Repeat([]byte{0x23}, NonceMinBytes))
-		require.Error(t, err)
-		require.Contains(t, err.Error(), "ISVSVN")
-	})
-
-	t.Run("MRSignerEnforced", func(t *testing.T) {
-		p := mkProducer(t)
-		defer p.Close()
-		// Acceptable MRSIGNER set is non-matching → reject.
-		other := [32]byte{0xAA, 0xBB}
-		v, err := NewAzureSGXVerifier(nil, fh.measure, AzureSGXVerifierConfig{
-			Mode:                AzureSGXModeMAA,
-			MAAEndpoint:         "https://fake.attest.azure.net",
-			MAAJWKSURL:          "https://fake.attest.azure.net/certs",
-			AcceptableMRSIGNERS: [][32]byte{other},
-		})
-		require.NoError(t, err)
-		ev, err := p.Quote(bytes.Repeat([]byte{0x24}, NonceMinBytes))
-		require.NoError(t, err)
-		_, err = v.Verify(ev, bytes.Repeat([]byte{0x24}, NonceMinBytes))
-		require.Error(t, err)
-		require.Contains(t, err.Error(), "MRSIGNER")
-	})
-
-	t.Run("SealingRoundTrip", func(t *testing.T) {
-		p := mkProducer(t)
-		defer p.Close()
-		s, err := NewAzureSGXSealer(p.enclaveID, SGXSealMRENCLAVE, "test-kid")
-		require.NoError(t, err)
-		pt := []byte("sgx-payload")
-		aad := []byte("session=sgx;manifest=M")
-		sealed, err := s.Seal(pt, aad)
-		require.NoError(t, err)
-		got, err := s.Unseal(sealed, aad)
-		require.NoError(t, err)
-		require.Equal(t, pt, got)
-
-		// AAD binding.
-		_, err = s.Unseal(sealed, []byte("aad-other"))
-		require.Error(t, err)
-		require.Equal(t, shared_errors.CategoryIntegrity, shared_errors.CategoryOf(err))
-	})
-}
-
-// =============================================================================
-// Azure SGX (DCAP mode) — same enclave, offline verification
-// =============================================================================
-
-func TestIntegration_AzureSGX_DCAP(t *testing.T) {
-	fh := newFakeHardware(t, "azure-sgx-dcap-int")
-	installSGXFake(t, fh, "dcap")
-
-	t.Run("FullCycle", func(t *testing.T) {
-		p, err := NewAzureSGXProducer(AzureSGXProducerConfig{
-			EnclaveSOPath: "/fake/enclave.signed.so",
-		})
-		require.NoError(t, err)
-		defer p.Close()
-
-		v, err := NewAzureSGXVerifier(nil, fh.measure, AzureSGXVerifierConfig{
-			Mode:                AzureSGXModeDCAP,
-			PCCSURL:             "https://localhost:8081/sgx/v4",
-			AcceptableMRSIGNERS: [][32]byte{fh.mrSigner},
-		})
-		require.NoError(t, err)
-
-		nonce := bytes.Repeat([]byte{0x31}, NonceMinBytes)
-		ev, err := p.Quote(nonce)
-		require.NoError(t, err)
-		got, err := v.Verify(ev, nonce)
-		require.NoError(t, err)
-		require.Equal(t, fh.measure, got)
-	})
-}
-
-// =============================================================================
-// GCP SEV-SNP — full cycle integration
+// GCP SEV-SNP
 // =============================================================================
 
 func TestIntegration_GCPSEVSNP(t *testing.T) {
 	fh := newFakeHardware(t, "gcp-sev-snp-int")
 	installSEVSNPFake(t, fh)
 
-	// SEV-SNP MEASUREMENT is 48 bytes (SHA-384). The fake fills the first 32
-	// with fh.measure and zero-pads the rest; the adapter carries the full 48
-	// bytes without truncation (ADR-0007), so tests expect all 48.
+	// MEASUREMENT is 48 bytes of SHA-384, carried whole (ADR 0007). The fake
+	// fills the first 32 with fh.measure and leaves the rest zero.
 	wantMeas := make(Measurement, 48)
 	copy(wantMeas, fh.measure)
 
@@ -444,93 +277,5 @@ func TestIntegration_GCPSEVSNP(t *testing.T) {
 		_, err = s.Unseal(sealed, []byte("aad-mismatch"))
 		require.Error(t, err)
 		require.Equal(t, shared_errors.CategoryIntegrity, shared_errors.CategoryOf(err))
-	})
-}
-
-// =============================================================================
-// Intel SGX (bare metal, DCAP-only) — full cycle integration
-// =============================================================================
-
-func TestIntegration_IntelSGX(t *testing.T) {
-	fh := newFakeHardware(t, "intel-sgx-int")
-	installSGXFake(t, fh, "dcap")
-
-	mkProducer := func(t *testing.T) *IntelSGXProducer {
-		t.Helper()
-		p, err := NewIntelSGXProducer(IntelSGXProducerConfig{
-			EnclaveSOPath: "/fake/intel-enclave.signed.so",
-		})
-		require.NoError(t, err)
-		return p
-	}
-	mkVerifier := func(t *testing.T, expected Measurement) *IntelSGXVerifier {
-		t.Helper()
-		v, err := NewIntelSGXVerifier(nil, expected, IntelSGXVerifierConfig{
-			PCCSURL:             "https://localhost:8081/sgx/v4",
-			AcceptableMRSIGNERS: [][32]byte{fh.mrSigner},
-			MinISVSVN:           1,
-		})
-		require.NoError(t, err)
-		return v
-	}
-
-	t.Run("FullCycle", func(t *testing.T) {
-		p := mkProducer(t)
-		defer p.Close()
-		require.Equal(t, fh.measure, p.Measurement())
-
-		v := mkVerifier(t, fh.measure)
-		nonce := bytes.Repeat([]byte{0x51}, NonceMinBytes)
-		ev, err := p.Quote(nonce)
-		require.NoError(t, err)
-		got, err := v.Verify(ev, nonce)
-		require.NoError(t, err)
-		require.Equal(t, fh.measure, got)
-	})
-
-	t.Run("SealingNoHSM", func(t *testing.T) {
-		p := mkProducer(t)
-		defer p.Close()
-		s, err := NewIntelSGXSealer(p.enclaveID, SGXSealMRENCLAVE, "")
-		require.NoError(t, err)
-		pt := []byte("intel-sgx-payload")
-		aad := []byte("session=intel")
-		sealed, err := s.Seal(pt, aad)
-		require.NoError(t, err)
-		got, err := s.Unseal(sealed, aad)
-		require.NoError(t, err)
-		require.Equal(t, pt, got)
-	})
-
-	t.Run("SealingWithHSMWrap", func(t *testing.T) {
-		p := mkProducer(t)
-		defer p.Close()
-		// HSM-wrapped sealing: an extra defense-in-depth layer (Thales /
-		// Entrust / SoftHSM) wraps the SGX sealed blob. Both layers must
-		// round-trip cleanly.
-		s, err := NewIntelSGXSealer(p.enclaveID, SGXSealMRENCLAVE, "softhsm-slot-1")
-		require.NoError(t, err)
-		pt := []byte("hsm-wrapped-payload")
-		aad := []byte("session=hsm")
-		sealed, err := s.Seal(pt, aad)
-		require.NoError(t, err)
-		got, err := s.Unseal(sealed, aad)
-		require.NoError(t, err)
-		require.Equal(t, pt, got)
-	})
-
-	t.Run("MRSignerRequired", func(t *testing.T) {
-		p := mkProducer(t)
-		defer p.Close()
-		v, err := NewIntelSGXVerifier(nil, fh.measure, IntelSGXVerifierConfig{
-			PCCSURL:             "https://localhost:8081/sgx/v4",
-			AcceptableMRSIGNERS: [][32]byte{{0xFE}},
-		})
-		require.NoError(t, err)
-		ev, err := p.Quote(bytes.Repeat([]byte{0x52}, NonceMinBytes))
-		require.NoError(t, err)
-		_, err = v.Verify(ev, bytes.Repeat([]byte{0x52}, NonceMinBytes))
-		require.Error(t, err)
-		require.Contains(t, err.Error(), "MRSIGNER")
 	})
 }

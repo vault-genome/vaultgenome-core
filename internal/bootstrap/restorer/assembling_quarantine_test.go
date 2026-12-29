@@ -64,7 +64,7 @@ func TestAssembling_UnderAQuarantineByTheCutoff(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, ids.KeyID(chain[0].KeyID), got, "the newest sealed by the cutoff of the report")
 
-	// No word of the sentinel's: the newest held whole, as before.
+	// No word of the sentinel's: the newest held whole.
 	require.NoError(t, os.Remove(filepath.Join(f.bundles, sentinel.CompromiseFile)))
 	got, err = f.r.Assembling(p.key.Public(), nil)
 	require.NoError(t, err)
@@ -82,8 +82,7 @@ func TestAssembling_UnderAQuarantineByTheCutoff(t *testing.T) {
 // segment of time, both by the cutoff, the first of their run — not the
 // newer, which is neither the first of a run, nor of the newest, nor of
 // the destination's window. A machine a re-dealing brought in holds the
-// first of every run and may not hold the newer. As first built the
-// destination named the newer.
+// first of every run and may not hold the newer.
 func TestAssembling_UnderAQuarantineTheFirstOfTheRun(t *testing.T) {
 	f := newFixture(t)
 	p := newPrimary(t, f.bundles)

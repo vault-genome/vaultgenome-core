@@ -115,9 +115,6 @@ type AuthorityOptions struct {
 	// it.
 	StopHold func() (done func())
 
-	// Zeroizer is what a Critical incident wipes. Required.
-	Zeroizer incident.Zeroizer
-
 	// Intake tunes what intake remembers.
 	Intake intake.Options
 
@@ -177,8 +174,6 @@ func NewAuthority(opts AuthorityOptions) (*Authority, error) {
 		return nil, missing("audit_key_id")
 	case opts.PolicyVersion.IsZero():
 		return nil, missing("policy_version")
-	case opts.Zeroizer == nil:
-		return nil, missing("zeroizer")
 	case (opts.StopList == nil) != (opts.StopHold == nil):
 		return nil, missing("a stop list with its hold, or neither,")
 	}
@@ -208,7 +203,7 @@ func NewAuthority(opts AuthorityOptions) (*Authority, error) {
 	}); err != nil {
 		return nil, err
 	}
-	if a.sessions, err = session.NewIssuer(opts.Clock, opts.Signer, opts.Resolver, opts.AuthorityKeyID, opts.PolicyVersion,
+	if a.sessions, err = session.NewIssuer(opts.Clock, opts.Signer, opts.AuthorityKeyID, opts.PolicyVersion,
 		session.Options{IDPrefix: "ses-" + nonce + "-"}); err != nil {
 		return nil, err
 	}
@@ -221,7 +216,6 @@ func NewAuthority(opts AuthorityOptions) (*Authority, error) {
 	if a.incidents, err = incident.NewService(incident.ServiceOptions{
 		AuditChain: opts.Audit, AuditSigner: opts.AuditSigner, AuditKeyID: opts.AuditKeyID, Clock: opts.Clock,
 		SessionInvalidator: incident.SessionInvalidatorFunc(a.invalidateSession),
-		Zeroizer:           opts.Zeroizer,
 		AuditIDPrefix:      "rp-inc-" + nonce + "-",
 	}); err != nil {
 		return nil, err
@@ -402,7 +396,7 @@ type Flow struct {
 	mu          sync.Mutex
 	request     recovery_request.RecoveryRequest
 	peer        trust.Peer
-	trust       *trust.Decision // the one that stands (stillTrusted)
+	trust       *trust.Decision // the one that stands (Trust)
 	session     *session_object.SessionObject
 	disclosures []disclosure_message.DisclosureMessage
 	disclosureE []ids.AuditEventID
@@ -775,11 +769,11 @@ func (f *Flow) CandidateReceived(c CandidateRecord) error {
 	return nil
 }
 
-// ValidateParams is what the caller evaluated about the candidate: the
-// semantic and behavioral verdicts of the gate that ran the model, and
-// whether the wire signalled tamper.
+// ValidateParams is what the caller found out about the candidate: the gate's
+// semantic and behavioral verdicts, both required, and whether the wire
+// signalled tamper.
 type ValidateParams struct {
-	Evaluated       map[validation_result.Dimension]valservice.EvaluatedDimension
+	Verdicts        map[validation_result.Dimension]valservice.EvaluatedDimension
 	TamperSignalled bool
 }
 
@@ -787,7 +781,8 @@ type ValidateParams struct {
 // sub-checks over the flow's own artifacts, records the gate's semantic
 // and behavioral verdicts, aggregates, and puts every event on the record
 // before the result is surfaced. The machine moves to release whatever
-// the verdict.
+// the verdict. Without both of the gate's verdicts nothing is on the record
+// and the flow stays where it is.
 func (f *Flow) Validate(p ValidateParams) (validation_result.ValidationResult, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -806,7 +801,7 @@ func (f *Flow) Validate(p ValidateParams) (validation_result.ValidationResult, e
 			Now:             f.a.clock.Now().UTC(),
 			Resolver:        f.a.resolver,
 		},
-		Evaluated: p.Evaluated,
+		Verdicts: p.Verdicts,
 	})
 	if err != nil {
 		return validation_result.ValidationResult{}, err
@@ -1066,7 +1061,7 @@ func (f *Flow) Snapshot() View {
 		v.Decision = &d
 	}
 	if f.incident != nil {
-		v.Incident = &IncidentView{Scenario: f.incident.Scenario.String(), Severity: f.incident.Severity.String(),
+		v.Incident = &IncidentView{Scenario: incident.ScenarioValidationHardFail, Severity: incident.SeverityError,
 			SessionInvalidated: f.incident.SessionInvalidated, DetectedEventID: f.incident.DetectedEventID, TerminatedEventID: f.incident.TerminatedEventID}
 	}
 	if f.abort != nil {

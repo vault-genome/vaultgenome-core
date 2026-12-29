@@ -3,25 +3,20 @@
 
 // Package teeconformance is the public conformance test harness for any
 // Trusted Execution Environment (TEE) backend that wants to claim
-// compatibility with the Vault Genome [Producer / Verifier / Sealer]
-// interface contract.
+// compatibility with the Vault Genome [Producer / Verifier / Sealer] interface
+// contract (ADR 0001).
 //
 // # Why this exists
 //
-// Vault Genome ships five reference TEE backends (AWS Nitro Enclaves,
-// Azure Confidential Computing, GCP Confidential VMs, Intel SGX bare
-// metal, and a software-only simulator) — see ADR-0001 and ADR-0002 in
-// the docs/adr directory. The interface they satisfy is patentable IP;
-// the conformance test suite is the executable definition of that
-// interface.
+// Vault Genome has adapters of its own (ADR 0002): AWS Nitro Enclaves, AMD
+// SEV-SNP on AWS, Azure and Google Cloud, Intel TDX on Google Cloud, Azure's
+// confidential GPU machines, and a simulator in software. This suite is the
+// executable definition of the interface they satisfy.
 //
-// Third parties — security researchers, niche-TEE hardware vendors,
-// application teams running Vault Genome on a future CPU generation
-// (Intel TDX, AMD SEV-NP, ARM Realms, NVIDIA H100 confidential
-// compute) — can drop their own adapter against the interfaces in
-// this package, run the conformance suite, and surface a known answer
-// to the question "is my adapter behaviourally equivalent to Vault
-// Genome's reference backends?". Passing the suite is the only
+// Whoever has other hardware (a security researcher, its vendor, a team that
+// runs Vault Genome on a processor without an adapter here) can write an
+// adapter against the interfaces in this package, run the suite, and know
+// whether it behaves as the contract asks. Passing the suite is the only
 // concrete claim of compatibility this project endorses.
 //
 // # How to use
@@ -32,11 +27,11 @@
 //	import "github.com/vault-genome/vaultgenome-core/pkg/teeconformance"
 //
 //	func TestMyAdapter_Conformance(t *testing.T) {
-//	    teeconformance.RunProducerVerifierContract(t, func(t *testing.T) (teeconformance.Producer, teeconformance.Verifier) {
+//	    teeconformance.RunProducerVerifierContract(t, func(t teeconformance.Tester) (teeconformance.Producer, teeconformance.Verifier) {
 //	        // ... build a fresh producer + verifier pair for each subtest
 //	        return myProducer, myVerifier
 //	    })
-//	    teeconformance.RunSealerContract(t, func(t *testing.T) (teeconformance.Sealer, func(t *testing.T) teeconformance.Sealer) {
+//	    teeconformance.RunSealerContract(t, func(t teeconformance.Tester) (teeconformance.Sealer, func(t teeconformance.Tester) teeconformance.Sealer) {
 //	        // ... build a fresh sealer + a "rebuild" closure that returns
 //	        //     a sealer with the *same* identity (sealing key) so
 //	        //     cross-instance unsealing can be exercised
@@ -49,8 +44,7 @@
 //
 // # What the contract guarantees
 //
-// Passing the suite proves your adapter satisfies, for the V1 frozen
-// contract:
+// Passing the suite proves that your adapter satisfies the frozen contract:
 //
 //   - Round-trip: every Quote can be Verified back to the producer's
 //     Measurement, carried whole (32, 48 or 64 bytes).
@@ -78,13 +72,8 @@
 //
 // # Versioning
 //
-// This package follows the V1 frozen contract — the test surface is
-// deliberately stable across versions of the parent module. One
-// amendment landed before the first tagged release: Measurement
-// became a variable-length byte slice (ADR 0007), because a fixed
-// 32-byte array could not carry the 48-byte measurements SEV-SNP and
-// Nitro report. A future
-// V2 contract amendment (only via ADR amendment) would land as
-// teeconformance/v2 alongside this package; the V1 surface here will
-// keep accepting V1-conformant adapters indefinitely.
+// The interfaces are frozen (ADR 0001), and so is the test surface: it does
+// not change from one release of the module to the next, and an adapter that
+// conforms goes on conforming. A Measurement is a byte slice of 32, 48 or 64
+// bytes, as long as the hardware reports it (ADR 0007).
 package teeconformance

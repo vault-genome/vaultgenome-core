@@ -1,52 +1,51 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package tee — Google Cloud Confidential VMs (AMD SEV-SNP) adapter.
+// SEV-SNP on a Google Cloud Confidential VM: the producer, the verifier and
+// the sealer.
 //
-// GCP Confidential VMs (N2D-confidential, C3D-confidential) run on AMD
-// EPYC processors with SEV-SNP (Secure Encrypted Virtualization with
-// Secure Nested Paging) enabled. The producer requests attestation
-// reports (1184 bytes) through the kernel's configfs-tsm interface
-// (tsm_configfs.go; Linux ≥ 6.7), which fronts the sev-guest driver
-// with plain file I/O. The sealer asks the firmware for a derived key
-// through /dev/sev-guest (SNP_GET_DERIVED_KEY; gcp_sev_snp_seal.go).
+// The guest asks the chip's secure processor for an attestation report through
+// the kernel's configfs-tsm interface (tsm_configfs.go; Linux 6.7 or later),
+// and for a sealing key through /dev/sev-guest (SNP_GET_DERIVED_KEY,
+// gcp_sev_snp_seal.go).
 //
-// The attestation report contains:
+// A report has 1184 bytes. The verifier here decides on these fields; their
+// offsets are in gcp_sev_snp_verify.go, and what the attack record asks of the
+// others is in sev_snp_policy.go (ADR 0033):
 //
-//   - VERSION (1B)
-//   - GUEST_SVN, POLICY (8B): firmware version + guest policy bits
-//   - FAMILY_ID, IMAGE_ID (32B): caller-defined VM identity
-//   - VMPL (4B): Virtual Machine Privilege Level (0 = full)
-//   - SIGNATURE_ALGO (4B): typically 1 = ECDSA-P384-SHA384
-//   - PLATFORM_INFO (8B), PLATFORM_VERSION (8B)
-//   - REPORT_DATA (64B): caller-supplied — we put SHA-256(nonce) here
-//   - MEASUREMENT (48B): the launch measurement (SHA-384 of guest
-//     pages at launch — carried whole as our Measurement, ADR 0007)
-//   - HOST_DATA (32B), ID_KEY_DIGEST (48B), AUTHOR_KEY_DIGEST (48B)
-//   - REPORT_ID (32B), REPORT_ID_MA (32B)
-//   - REPORTED_TCB (8B), CPUID (24B)
-//   - CHIP_ID (64B), COMMITTED_TCB / CURRENT_TCB
-//   - SIGNATURE (512B): ECDSA-P384 by VCEK (Versioned Chip Endorsement Key)
+//   - POLICY (8 bytes): the guest policy; bit 19 allows DEBUG
+//   - VMPL (4): the privilege level the report was requested at, 0 the highest
+//   - SIGNATURE_ALGO (4): 1 is ECDSA P-384 with SHA-384
+//   - SIGNING_KEY (3 bits): 0 the VCEK, 1 the VLEK
+//   - REPORT_DATA (64): SHA-256 of the challenger's nonce, then zeros
+//   - MEASUREMENT (48): SHA-384 over the pages the guest was launched with;
+//     our Measurement, whole (ADR 0007)
+//   - HOST_DATA (32): what the host set at launch
+//   - REPORTED_TCB (8): the firmware versions the signing key is derived for
+//   - CHIP_ID (64)
+//   - SIGNATURE (512)
 //
-// The VCEK is unique per CPU; AMD signs it with their AMD SEV-SNP
-// signing key, which chains to the AMD Root CA. Verification:
+// The VCEK (Versioned Chip Endorsement Key) is the chip's own key for one TCB.
+// AMD certifies it with the product line's ASK, and the ASK with its root, the
+// ARK. The verifier:
 //
-//   1. Fetch VCEK certificate from AMD KDS using CHIP_ID + reported TCB
-//      (URL: https://kdsintf.amd.com/vcek/v1/Milan/<CHIP_ID>?...)
-//   2. Validate VCEK chain: VCEK ← ASK (Milan/Genoa) ← ARK (AMD Root)
-//   3. Verify ECDSA-P384 signature over the report (excluding signature)
-//   4. Check freshness via REPORT_DATA nonce binding
-//   5. Check launch MEASUREMENT against expected
+//  1. takes the VCEK's certificate, by CHIP_ID and REPORTED_TCB, from its cache
+//     or from AMD KDS, and holds it to the ASK and the ARK, which must be one
+//     of the roots in the binary (ADR 0024)
+//  2. verifies the ECDSA P-384 signature over the report under the VCEK
+//  3. refuses another signing key or algorithm, a guest that allows DEBUG,
+//     another VMPL, a REPORTED_TCB below the minimum, and what the attack
+//     record refuses
+//  4. holds REPORT_DATA to the challenger's nonce
+//  5. holds HOST_DATA, where values are configured, and MEASUREMENT to the
+//     acceptable ones
 //
-// Sealing on SEV-SNP uses derived keys from the platform sealing root.
-// Unlike SGX, SEV-SNP sealing is not transparent — the guest must
-// derive its own AES key from the SEV_SNP_GUEST_MSG_DERIVED_KEY
-// response, then use it for AEAD. The derivation is bound to the guest
-// policy and the launch measurement, so a guest launched with other first
-// pages cannot reproduce the key; on Compute Engine those pages are
-// Google's UEFI, and the operating system on the disk is not among them —
-// tee.sealer both nests this key inside the vTPM's, sealed to the boot
-// (sev_snp_vtpm_sealer.go, ADR 0037).
+// The firmware derives the sealing key from the chip, the launch measurement
+// and the guest policy, and the sealer encrypts under it with AES-256-GCM. A
+// guest launched with other first pages does not get the same key. On Compute
+// Engine those pages are Google's UEFI, and the operating system on the disk
+// is not among them: tee.sealer both nests this key inside the vTPM's, sealed
+// to the boot (sev_snp_vtpm_sealer.go, ADR 0037).
 
 package tee
 
@@ -76,10 +75,8 @@ type GCPSEVProducerConfig struct {
 
 // GCPSEVVerifierConfig configures the SEV-SNP verifier.
 type GCPSEVVerifierConfig struct {
-	// AMDKDSURL overrides the default https://kdsintf.amd.com base URL.
-	// Useful for air-gapped / mirrored deployments that cache VCEK
-	// responses locally (Google publishes a mirror at
-	// https://confidentialcomputing.googleapis.com/v1/...).
+	// AMDKDSURL replaces https://kdsintf.amd.com, for a site that has a
+	// mirror of AMD KDS.
 	AMDKDSURL string
 
 	// AMDRootPEM is the ASK+ARK chain (PEM) the worker's VCEK must chain
@@ -94,9 +91,8 @@ type GCPSEVVerifierConfig struct {
 	// will accept. When empty, falls back to VerifierSpec.ExpectedMeasurement.
 	AcceptableMeasurements []Measurement
 
-	// MinReportedTCB enforces minimum AMD secure firmware version. Set
-	// to the current TCB at deployment time and bump on AMD security
-	// advisories.
+	// MinReportedTCB is the least REPORTED_TCB accepted, compared as one
+	// 64-bit number; 0 sets none. SEVSNP has a floor for each component.
 	MinReportedTCB uint64
 
 	// SEVSNP holds the report to the attack record (ADR 0033): the TCB
@@ -104,10 +100,6 @@ type GCPSEVVerifierConfig struct {
 	// mitigation vector and the chip. The zero value is the default policy:
 	// the floors AMD's bulletins printed when they were read.
 	SEVSNP SEVSNPPolicy
-
-	// MaxClockSkew bounds REPORT freshness using either REPORT_ID or
-	// an external timestamp service. Default 5 minutes.
-	MaxClockSkew time.Duration
 
 	// VMPL is the privilege level the attested workload runs at; a
 	// report requested from any other level is refused. Default 0.
@@ -125,10 +117,9 @@ type GCPSEVVerifierConfig struct {
 	// Operators may pre-fill it for verifiers that cannot reach KDS.
 	VCEKCacheDir string
 
-	// AcceptableHostData, if non-empty, restricts which host
-	// configurations (HOST_DATA field, set by the hypervisor) are
-	// acceptable. GCP populates HOST_DATA with deployment-specific
-	// metadata — operators can pin specific values.
+	// AcceptableHostData, if not empty, lists the values of HOST_DATA that
+	// are accepted: 32 bytes the hypervisor sets when it launches the
+	// guest. No daemon's configuration sets it.
 	AcceptableHostData [][32]byte
 }
 
@@ -149,7 +140,6 @@ type GCPSEVVerifier struct {
 	expected       Measurement
 	acceptable     []Measurement
 	minReportedTCB uint64
-	maxClockSkew   time.Duration
 
 	chips *chipCertificates
 }
@@ -206,8 +196,7 @@ func newGCPSEVProducer(cfg GCPSEVProducerConfig, tsm tsmReporter) (*GCPSEVProduc
 	if err != nil {
 		return nil, fmt.Errorf("gcp-sev: initial report: %w", err)
 	}
-	// SEV-SNP MEASUREMENT is a fixed 48-byte SHA-384 field; carry it at full
-	// length (no truncation to 32 — ADR-0007).
+	// MEASUREMENT is 48 bytes of SHA-384, carried whole (ADR 0007).
 	p.measurement = append(Measurement(nil), report.Measurement[:]...)
 	p.policy = report.Policy
 	p.chipID = report.ChipID
@@ -226,9 +215,6 @@ func NewGCPSEVVerifier(_ crypto.PublicKey, expected Measurement, cfg GCPSEVVerif
 	if cfg.AMDKDSURL == "" {
 		cfg.AMDKDSURL = "https://kdsintf.amd.com"
 	}
-	if cfg.MaxClockSkew == 0 {
-		cfg.MaxClockSkew = 5 * time.Minute
-	}
 	acc := cfg.AcceptableMeasurements
 	if len(acc) == 0 {
 		acc = []Measurement{expected}
@@ -238,7 +224,6 @@ func NewGCPSEVVerifier(_ crypto.PublicKey, expected Measurement, cfg GCPSEVVerif
 		expected:       expected,
 		acceptable:     acc,
 		minReportedTCB: cfg.MinReportedTCB,
-		maxClockSkew:   cfg.MaxClockSkew,
 		chips:          &chipCertificates{chainPEM: cfg.AMDRootPEM, kdsURL: cfg.AMDKDSURL, now: cfg.Now, cache: vcekCache{dir: cfg.VCEKCacheDir}},
 	}, nil
 }
@@ -335,9 +320,9 @@ func (p *GCPSEVProducer) Close() error {
 	return nil
 }
 
-// Verify implements Verifier. Parses the SEV-SNP report, fetches and
-// validates the VCEK + AMD chain, verifies the ECDSA signature, and
-// checks REPORT_DATA + MEASUREMENT against expected values.
+// verify parses the report, holds it to its chip's certificate and AMD's
+// root, checks its signature, and holds the rest to the policy
+// (afterSignature).
 func (v *GCPSEVVerifier) verify(ev Evidence, nonce Nonce) (Measurement, *SEVSNPReportDetail, error) {
 	var zero Measurement
 	if len(nonce) < NonceMinBytes {
@@ -425,7 +410,7 @@ func (v *GCPSEVVerifier) afterSignature(report *sevSNPReport, nonce Nonce, famil
 	}
 
 	// Bind nonce.
-	if !nonceMatchesReportDataSEV(report.ReportData, nonce) {
+	if !nonceMatchesReportData(report.ReportData, nonce) {
 		return zero, nil, shared_errors.Integrity(
 			shared_errors.CodeSignatureInvalid,
 			family+": REPORT_DATA does not bind challenger nonce (replay?)",
@@ -451,8 +436,8 @@ func (v *GCPSEVVerifier) afterSignature(report *sevSNPReport, nonce Nonce, famil
 		}
 	}
 
-	// Launch MEASUREMENT must match an acceptable value, compared at full
-	// length (48-byte SHA-384) — no truncation (ADR-0007).
+	// The launch MEASUREMENT must be an acceptable one, compared whole (ADR
+	// 0007).
 	reported, mErr := MeasurementFromBytes(report.Measurement[:])
 	if mErr != nil {
 		return zero, nil, shared_errors.Integrity(
@@ -484,7 +469,7 @@ func (v *GCPSEVVerifier) afterSignature(report *sevSNPReport, nonce Nonce, famil
 // REPORT_DATA binds; its signature, its chip's key and its TCB are not
 // checked. family prefixes every refusal.
 func claimedSEV(report *sevSNPReport, nonce Nonce, family string) (Measurement, error) {
-	if !nonceMatchesReportDataSEV(report.ReportData, nonce) {
+	if !nonceMatchesReportData(report.ReportData, nonce) {
 		return nil, shared_errors.Integrity(shared_errors.CodeSignatureInvalid, family+": REPORT_DATA does not bind challenger nonce (replay?)", nil)
 	}
 	return append(Measurement(nil), report.Measurement[:]...), nil
@@ -574,18 +559,7 @@ func (s *GCPSEVSealer) Unseal(sealed, aad []byte) ([]byte, error) {
 }
 
 // ----------------------------------------------------------------------------
-// Capability
-// ----------------------------------------------------------------------------
-
-func gcpSEVCapability() (bool, string) {
-	if st, err := os.Stat(DefaultTSMReportDir); err == nil && st.IsDir() {
-		return true, "GCP SEV-SNP: configfs-tsm reports available at " + DefaultTSMReportDir
-	}
-	return false, "GCP SEV-SNP: no configfs-tsm reports at " + DefaultTSMReportDir + " (not a Confidential VM, or kernel < 6.7)"
-}
-
-// ----------------------------------------------------------------------------
-// Stubs (Phase 2 wiring)
+// The report
 // ----------------------------------------------------------------------------
 
 type sevSNPReport struct {
@@ -617,7 +591,7 @@ const sevPolicyDebug = 1 << 19
 // parses it. A report that does not echo the requested REPORT_DATA is
 // refused: it does not answer this challenge.
 //
-// Stored as a var so integration tests can substitute a fake SEV guest.
+// It is a variable so that a test can put a fake guest in its place.
 var sevSNPGuestReport = func(tsm tsmReporter, nonce []byte, vmpl uint32) (*sevSNPReport, error) {
 	var reportData [64]byte
 	prefix := computeReportDataPrefix(nonce)
@@ -642,36 +616,6 @@ var sevSNPGuestReportWithData = func(tsm tsmReporter, reportData [64]byte, vmpl 
 	}
 	report.AuxBlob = aux
 	return report, nil
-}
-
-var parseSEVSNPReport = func(_ []byte) (*sevSNPReport, error) {
-	return nil, errors.New("parseSEVSNPReport: not yet wired (Phase 2 — fixed-offset binary parse)")
-}
-
-var verifyAMDChain = func(_ []byte, _ []byte) error {
-	return errors.New("verifyAMDChain: not yet wired (Phase 2 — crypto/x509 chain validate against AMD ARK)")
-}
-
-var verifySEVReportSignature = func(_ *sevSNPReport, _ []byte) error {
-	return errors.New("verifySEVReportSignature: not yet wired (Phase 2 — ECDSA-P384 over report excluding signature)")
-}
-
-// The sealer's primitives, wired to gcp_sev_snp_seal.go by its init;
-// vars so tests can substitute them.
-var (
-	sevSNPDerivedKey func(device *os.File, measure Measurement, policy uint64) ([]byte, error)
-	sevAEADSeal      func(key, plaintext, aad []byte) ([]byte, error)
-	sevAEADOpen      func(key, sealed, aad []byte) ([]byte, error)
-)
-
-func nonceMatchesReportDataSEV(reportData [64]byte, nonce []byte) bool {
-	expected := computeReportDataPrefix(nonce)
-	for i := 0; i < 32; i++ {
-		if reportData[i] != expected[i] {
-			return false
-		}
-	}
-	return true
 }
 
 func zeroize(b []byte) {

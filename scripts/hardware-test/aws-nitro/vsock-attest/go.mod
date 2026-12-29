@@ -1,6 +1,6 @@
 module vault-genome/vsock-attest
 
-go 1.27.2
+go 1.27.5
 
 require (
 	github.com/hf/nsm v0.0.0-20220930140112-cd181bd646b9

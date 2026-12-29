@@ -305,7 +305,6 @@ func TestRestore_OllamaModel(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 3, res.Files)
 	require.Equal(t, readTree(t, home), readTree(t, target))
-	require.NoError(t, ollama.VerifyComponents(snap, target))
 	_, err = Verify(h, target)
 	require.NoError(t, err)
 

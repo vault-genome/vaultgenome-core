@@ -75,10 +75,6 @@ func TestResolveAuto_FallsBackToTheVTPMWithoutConfigfs(t *testing.T) {
 	if err != nil || family != ProviderAzureSEVSNP || from != AutoResolvedFromAzureHCL {
 		t.Fatalf("auto under the paravisor: %q %q %v", family, from, err)
 	}
-	available, reason := Capability(ProviderAuto)
-	if !available || !strings.Contains(reason, "HCL report") || !strings.Contains(reason, "azure-sev-snp") {
-		t.Fatalf("Capability(auto) = %v %q", available, reason)
-	}
 
 	// The vTPM has a report of another type: that answer, alone.
 	withAzureHCL(t, hclBlob(4), nil)

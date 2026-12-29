@@ -17,6 +17,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath"
 	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath/transport"
 	"github.com/vault-genome/vaultgenome-core/internal/compute/worker"
+	"github.com/vault-genome/vaultgenome-core/internal/compute/worker/workertest"
 	rjm "github.com/vault-genome/vaultgenome-core/internal/contracts/reconstruction_job_manifest"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
@@ -134,7 +135,7 @@ func vault(p *peers, serverConn net.Conn, script func(c *transport.Conn) error) 
 
 func clientConfig(t *testing.T, p *peers, conn net.Conn) SessionConfig {
 	t.Helper()
-	recon, err := worker.NewDeterministicReconstructor(p.clock)
+	recon, err := workertest.New(p.clock)
 	require.NoError(t, err)
 	return SessionConfig{
 		LocalProvider: tee.ProviderSimulated, PeerProvider: tee.ProviderSimulated,
@@ -172,7 +173,7 @@ func jobRequest(t *testing.T, p *peers, plaintexts ...[]byte) transport.JobReque
 // session identifies them.
 func referenceOutput(t *testing.T, p *peers, req transport.JobRequest, plaintexts ...[]byte) returnpath.CandidateOutput {
 	t.Helper()
-	recon, err := worker.NewDeterministicReconstructor(p.clock)
+	recon, err := workertest.New(p.clock)
 	require.NoError(t, err)
 	comps := make([]worker.ComponentMaterial, 0, len(plaintexts))
 	for i, pt := range plaintexts {
@@ -215,11 +216,11 @@ func TestSessionConfig_Defaults(t *testing.T) {
 	require.Equal(t, keys.PurposeSigningAuthority, c.SigningPurpose)
 
 	clock := shared_time.NewFakeClock(time.Unix(0, 0))
-	set := SessionConfig{Clock: clock, HandshakeTimeout: time.Minute, SigningPurpose: keys.PurposeSigningWitness}
+	set := SessionConfig{Clock: clock, HandshakeTimeout: time.Minute, SigningPurpose: keys.PurposeSigningAudit}
 	set.defaults()
 	require.Same(t, clock, set.Clock)
 	require.Equal(t, time.Minute, set.HandshakeTimeout)
-	require.Equal(t, keys.PurposeSigningWitness, set.SigningPurpose)
+	require.Equal(t, keys.PurposeSigningAudit, set.SigningPurpose)
 }
 
 // TestDial_RefusesIncompleteConfig proves every mandatory field is
@@ -640,6 +641,7 @@ func TestServeOneJob_AwaitingAJob_TranslatesWhatTheVaultSends(t *testing.T) {
 			err: func(t *testing.T, err error) {
 				requireClassified(t, err, shared_errors.CategoryOperational, transport.CodeHandshakeFailure)
 				require.ErrorContains(t, err, "Shutdown before any JobRequest")
+				require.ErrorIs(t, err, ErrNoJob)
 			},
 		},
 		"a frame of the wrong type": {
@@ -664,8 +666,115 @@ func TestServeOneJob_AwaitingAJob_TranslatesWhatTheVaultSends(t *testing.T) {
 			defer func() { _ = sess.Close() }()
 			ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
 			defer cancel()
-			tc.err(t, sess.ServeOneJob(ctx))
+			err = sess.ServeOneJob(ctx)
+			tc.err(t, err)
+			require.Equal(t, name == "a shutdown before any job", errors.Is(err, ErrNoJob), "only that is a session without a job")
 			require.NoError(t, <-done)
+		})
+	}
+}
+
+// A vault that is silent for IdleTimeout has no job, and the worker leaves.
+func TestServeOneJob_ASilentVaultHasNoJob(t *testing.T) {
+	t.Parallel()
+	p := newPeers(t)
+	clientConn, serverConn := loopbackPair(t)
+	done := vault(p, serverConn, func(*transport.Conn) error { return nil })
+	cfg := clientConfig(t, p, clientConn)
+	cfg.IdleTimeout = 20 * time.Millisecond
+	sess, err := Dial(cfg)
+	require.NoError(t, err)
+	defer func() { _ = sess.Close() }()
+	require.NoError(t, <-done)
+
+	err = sess.ServeOneJob(context.Background())
+	requireClassified(t, err, shared_errors.CategoryOperational, transport.CodeDeadlineExceeded)
+	require.ErrorIs(t, err, ErrNoJob)
+}
+
+// deadlineConn keeps how far away each deadline was that it was given; a
+// deadline that was lifted is 0.
+type deadlineConn struct {
+	net.Conn
+	given []time.Duration
+}
+
+func (c *deadlineConn) SetDeadline(at time.Time) error {
+	far := time.Duration(0)
+	if !at.IsZero() {
+		far = time.Until(at).Round(time.Minute)
+	}
+	c.given = append(c.given, far)
+	return c.Conn.SetDeadline(at)
+}
+
+// deadlineReconstructor keeps how long it was given for its job.
+type deadlineReconstructor struct {
+	worker.Reconstructor
+	given time.Duration
+}
+
+func (r *deadlineReconstructor) Reconstruct(ctx context.Context, m rjm.ReconstructionJobManifest, c []worker.ComponentMaterial) (returnpath.CandidateOutput, error) {
+	if at, ok := ctx.Deadline(); ok {
+		r.given = time.Until(at).Round(time.Minute)
+	}
+	return r.Reconstructor.Reconstruct(ctx, m, c)
+}
+
+// The wait for a job and the job have each a time of their own: a job that
+// comes late has its time whole, a Heartbeat begins the wait anew, and a
+// frame that has begun is not cut off by the end of the wait. The context
+// bounds both.
+func TestServeOneJob_TheWaitAndTheJobEachHaveTheirTime(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		idle, job, context time.Duration
+		conn               []time.Duration // the wait, the frame that ends it: a Heartbeat, the job; and the job
+		reconstructor      time.Duration
+	}{
+		"each its own":                {time.Hour, 3 * time.Hour, 0, []time.Duration{time.Hour, 3 * time.Hour, time.Hour, 3 * time.Hour, 3 * time.Hour}, 3 * time.Hour},
+		"none, and no context's end":  {0, 0, 0, []time.Duration{0, 0, 0, 0, 0}, 0},
+		"none, and the context's end": {0, 0, 2 * time.Hour, []time.Duration{2 * time.Hour, 2 * time.Hour, 2 * time.Hour, 2 * time.Hour, 2 * time.Hour}, 2 * time.Hour},
+		"the context ends the job":    {time.Hour, 3 * time.Hour, 2 * time.Hour, []time.Duration{time.Hour, 2 * time.Hour, time.Hour, 2 * time.Hour, 2 * time.Hour}, 2 * time.Hour},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := newPeers(t)
+			req := jobRequest(t, p, []byte("alpha"))
+			clientConn, serverConn := loopbackPair(t)
+			done := vault(p, serverConn, func(c *transport.Conn) error {
+				if err := c.Write(transport.NewHeartbeat(time.Now())); err != nil {
+					return err
+				}
+				if err := c.Write(req); err != nil {
+					return err
+				}
+				for range 2 { // JobAccept, CandidateOutput
+					if _, _, err := c.Read(); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+			conn := &deadlineConn{Conn: clientConn}
+			cfg := clientConfig(t, p, conn)
+			recon := &deadlineReconstructor{Reconstructor: cfg.Reconstructor}
+			cfg.Reconstructor, cfg.IdleTimeout, cfg.JobTimeout = recon, tc.idle, tc.job
+			sess, err := Dial(cfg)
+			require.NoError(t, err)
+			defer func() { _ = sess.Close() }()
+			conn.given = nil // the handshake's
+
+			ctx := context.Background()
+			if tc.context > 0 {
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, tc.context)
+				defer cancel()
+			}
+			require.NoError(t, sess.ServeOneJob(ctx))
+			require.NoError(t, <-done)
+			require.Equal(t, tc.conn, conn.given)
+			require.Equal(t, tc.reconstructor, recon.given)
 		})
 	}
 }

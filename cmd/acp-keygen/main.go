@@ -420,7 +420,7 @@ func newPKI(now time.Time) (pkiMaterial, error) {
 	}
 	caTmpl := &x509.Certificate{
 		SerialNumber:          caSerial,
-		Subject:               pkix.Name{CommonName: "acp-local-deployment-ca", Organization: []string{"AI Continuity Platform"}},
+		Subject:               pkix.Name{CommonName: "acp-local-deployment-ca", Organization: []string{"Vault Genome"}},
 		NotBefore:             now.Add(-clockSkew),
 		NotAfter:              now.Add(caValidity),
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,

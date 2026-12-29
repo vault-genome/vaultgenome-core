@@ -2,22 +2,18 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# 01-bootstrap-vm.sh — install Nitro Enclaves CLI, Docker, Go, and
-# configure the Nitro Enclaves allocator on a fresh Amazon Linux 2023
-# parent EC2 instance. Run this first after SSH'ing into a new VM
-# created by ../terraform/.
+# 01-bootstrap-vm.sh: install what the other scripts need on a new Amazon
+# Linux 2023 instance.
 #
-# What this installs:
-#   1. nitro-enclaves-cli + nitro-enclaves-cli-devel (AWS official)
-#   2. Docker (for building enclave images)
-#   3. Go 1.27.2 (the toolchain core/go.mod names), the tarball checked
-#      against its go.dev sha256 before it is unpacked
-#   4. Configures /etc/nitro_enclaves/allocator.yaml: 4 GB RAM + 2 vCPU
-#      reserved for the enclave (enough for Vault Genome workload)
-#   5. Adds the user to ne and docker groups
+#   - nitro-cli and Docker, from Amazon's repositories
+#   - Go 1.27.5, its archive checked against the hash that go.dev publishes. A
+#     module that names a later Go makes the go command fetch and check that
+#     one.
+#   - cbor2 for Python, by hash (requirements-host.txt)
 #
-# After this script, the user MUST log out + back in (so group
-# membership takes effect), or run `newgrp ne` and `newgrp docker`.
+# It also sets 4 GB of memory and 2 vCPUs aside for enclaves and adds the user
+# to the groups ne and docker. They count from the next login on, or after
+# `newgrp ne` and `newgrp docker`.
 
 set -euo pipefail
 
@@ -26,8 +22,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 echo "=== verifying instance has Nitro Enclaves support ==="
-# This file is created by AWS only on Nitro Enclaves capable instances
-# that have enclave_options.enabled = true. Absence = not Nitro-capable.
+# The file is there only on an instance that may hold an enclave
+# (enclave_options.enabled = true).
 if ! [ -e /sys/devices/virtual/misc/nitro_enclaves ] && \
    ! lscpu | grep -q "Hypervisor vendor:.*KVM"; then
   echo "WARNING: this instance may not support Nitro Enclaves. Check terraform enclave_options.enabled = true."
@@ -72,8 +68,8 @@ sudo usermod -aG ne "$USER"
 sudo usermod -aG docker "$USER"
 
 echo
-GO_VERSION="1.27.2"
-GO_SHA256="ecbadb99091a3f46e31f5f934b068b1864eafa7995211b39eaddf76996045fe5"  # go.dev/dl, go1.27.2.linux-amd64.tar.gz
+GO_VERSION="1.27.5"
+GO_SHA256="174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91"  # go.dev/dl, go1.27.5.linux-amd64.tar.gz
 echo "=== installing Go ${GO_VERSION} ==="
 if ! command -v go >/dev/null 2>&1 || ! go version | grep -q "go${GO_VERSION} "; then
   cd /tmp
@@ -89,8 +85,7 @@ fi
 
 echo
 echo "=== installing the host's Python packages (hash-pinned) ==="
-# cbor2 parses the attestation document in 02e; every wheel is checked
-# against its sha256 (scripts/requirements-host.txt).
+# 02e reads the attestation document with cbor2.
 pip3 install --user --quiet --require-hashes -r "$SCRIPT_DIR/requirements-host.txt"
 python3 -c 'import cbor2, importlib.metadata as m; print("cbor2", m.version("cbor2"))'
 

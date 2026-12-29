@@ -114,17 +114,17 @@ func TestBuildPeerVerifier_Delegated(t *testing.T) {
 		}
 		return v
 	}
-	provider, v, err := buildPeerVerifier(PeerTEEConfig{Provider: "gcp-sev-snp", MeasurementPath: m48, Verifier: rats(nil)})
+	provider, v, err := buildPeerVerifier(TEEConfig{Peer: PeerTEEConfig{Provider: "gcp-sev-snp", MeasurementPath: m48, Verifier: rats(nil)}})
 	require.NoError(t, err)
 	require.Equal(t, tee.ProviderGCPSEVSNP, provider)
 	require.IsType(t, &tee.RATSVerifier{}, v)
 	require.NotNil(t, tee.RecordVerifierOf(v))
 	require.Equal(t, "rats https://verifier.bank.example", tee.DescribeVerifier(v))
-	provider, v, err = buildPeerVerifier(PeerTEEConfig{MeasurementPath: m32, Verifier: rats(nil)})
+	provider, v, err = buildPeerVerifier(TEEConfig{Peer: PeerTEEConfig{MeasurementPath: m32, Verifier: rats(nil)}})
 	require.NoError(t, err)
 	require.Equal(t, tee.ProviderSimulated, provider)
 	require.IsType(t, &tee.RATSVerifier{}, v)
-	_, _, err = buildPeerVerifier(PeerTEEConfig{Provider: "gcp-tdx", MeasurementPath: m48, Verifier: rats(func(v *PeerVerifierConfig) { v.CAPath = ca })})
+	_, _, err = buildPeerVerifier(TEEConfig{Peer: PeerTEEConfig{Provider: "gcp-tdx", MeasurementPath: m48, Verifier: rats(func(v *PeerVerifierConfig) { v.CAPath = ca })}})
 	require.ErrorContains(t, err, "no certificate", "a CA file that is not one is refused at build time")
 	for name, tc := range map[string]struct {
 		cfg  PeerTEEConfig
@@ -140,12 +140,12 @@ func TestBuildPeerVerifier_Delegated(t *testing.T) {
 		"client pair broken":  {PeerTEEConfig{MeasurementPath: m32, Verifier: rats(func(v *PeerVerifierConfig) { v.ClientCertPath, v.ClientKeyPath = ca, m32 })}, "do not make a pair"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, _, err := buildPeerVerifier(tc.cfg)
+			_, _, err := buildPeerVerifier(TEEConfig{Peer: tc.cfg})
 			require.ErrorContains(t, err, tc.want)
 		})
 	}
 	// The builtin path is untouched.
-	provider, v, err = buildPeerVerifier(PeerTEEConfig{MeasurementPath: m32, PublicKeyPath: write("peer.pub", bytes.Repeat([]byte{3}, 32))})
+	provider, v, err = buildPeerVerifier(TEEConfig{Peer: PeerTEEConfig{MeasurementPath: m32, PublicKeyPath: write("peer.pub", bytes.Repeat([]byte{3}, 32))}})
 	require.NoError(t, err)
 	require.Equal(t, tee.ProviderSimulated, provider)
 	require.IsType(t, &tee.SimulatedVerifier{}, v)

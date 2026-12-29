@@ -2,22 +2,27 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# A 7B model through the genome path on one GPU: Qwen2.5-7B-Instruct
-# fine-tuned by vg_genome on an NVIDIA L4 in bfloat16 (the recipe records
-# the device and the dtype), its genome sealed by acpctl, restored from the
-# bundle, gated through the door on the same GPU (the pinned runtime),
-# measured, its recipe replayed; then the same genome gated and measured on
-# the VM's CPU — the cross-device number at 7B.
+# A 7B model through the genome path on one GPU.
 #
-# One VM: g2-standard-8 (1 x L4, 24 GB; 8 vCPU, 32 GB) from the Deep
-# Learning VM image with the NVIDIA driver, in us-central1 (where the L4
-# quota is). Deleted at the end, on success or failure; the bucket too.
-# What comes back: genome.json and fixtures.json (public: hyper-parameters,
-# losses, prompts and reference logits), the gate verdicts, measurements
-# and the replay, nvidia-smi and pip freeze. The adapter — the secret part
-# — never leaves the VM.
+# The run:
+#   1. builds acpctl for linux/amd64, packs workers/genome and puts both in
+#      a new private bucket;
+#   2. boots one g2-standard-8 (an NVIDIA L4 with 24 GB, 8 vCPU) from the
+#      Deep Learning VM image, in the first of fifteen zones that has one;
+#   3. on it (l4-7b.sh) fine-tunes Qwen2.5-7B-Instruct in bfloat16, seals
+#      the genome and restores it from the bundle. The genome is gated,
+#      measured and its recipe replayed on the GPU that made it, then gated
+#      and measured on the machine's CPU;
+#   4. brings the results back to evidence/<stamp>/. The adapter, the secret
+#      part of the genome, never leaves the VM;
+#   5. deletes the VM and the bucket, also after a failure;
+#   6. judges the record (check.sh). It ends with 0 when it prints PASS, and
+#      with 4 when a machine may still run.
 #
-# Usage: run.sh <gcp-project>        (about 40 minutes, roughly a dollar)
+# Needs gcloud, signed in to a project with a quota of one L4, Go and
+# python3: about 35 minutes, under a dollar.
+#
+# Usage: run.sh <gcp-project>
 set -euo pipefail
 PROJECT="${1:?usage: run.sh <project>}"
 ZONES=(us-central1-a us-central1-b us-central1-c us-east1-b us-east1-c us-east1-d us-east4-a us-east4-b us-east4-c us-west1-a us-west1-b us-west1-c europe-west4-a europe-west4-b europe-west4-c)
@@ -31,13 +36,20 @@ BUILD="$(mktemp -d)"
 EVIDENCE="$HERE/evidence/$STAMP"
 GPU_ZONE=""
 
+# gone <zone>: deletes the VM there, and says so when it may still be there.
+gone() {
+  gcloud compute instances delete "$GPU" --project "$PROJECT" --zone "$1" --quiet >/dev/null 2>"$BUILD/err" \
+    || grep -q 'was not found' "$BUILD/err" || { cat "$BUILD/err"; echo "WARNING: $GPU may still run in $1; delete it by hand"; LEFT=1; }
+}
 cleanup() {
   echo "cleanup: deleting $GPU and gs://$BUCKET"
-  [ -z "$GPU_ZONE" ] || gcloud compute instances delete "$GPU" --project "$PROJECT" --zone "$GPU_ZONE" --quiet >/dev/null 2>&1 || true
-  gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT" >/dev/null 2>&1 || true
+  [ -z "$GPU_ZONE" ] || gone "$GPU_ZONE"
+  drop "gs://$BUCKET" gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT"
   rm -rf "$BUILD"
 }
-trap cleanup EXIT
+# shellcheck source-path=SCRIPTDIR source=../end.sh
+. "$HERE/../end.sh"
+trap end EXIT
 
 wait_for() { # wait_for <minutes>
   local deadline=$(( $(date +%s) + $1 * 60 ))
@@ -59,33 +71,33 @@ gcloud storage buckets create "gs://$BUCKET" --project "$PROJECT" --location us-
 gcloud storage cp "$BUILD/acpctl" "$BUILD/worker.tgz" "gs://$BUCKET/in/" --project "$PROJECT" >/dev/null
 
 # L4 capacity comes and goes by the minute: try the zones in rounds, a
-# minute apart, for up to half an hour (the integer-door kit's list; two
-# of its runs found an L4 outside us-central1 only).
+# minute apart, for up to half an hour.
+BOOTED=0
 for round in $(seq 1 30); do
   for z in "${ZONES[@]}"; do
     echo "boot $GPU (g2-standard-8, L4, $z, round $round)"
+    GPU_ZONE="$z"   # before the call: one that is cut off can leave a machine
     if gcloud compute instances create "$GPU" --project "$PROJECT" --zone "$z" \
         --machine-type g2-standard-8 --maintenance-policy TERMINATE \
         --image-family common-cu129-ubuntu-2404-nvidia-580 --image-project deeplearning-platform-release \
         --boot-disk-size 150GB --scopes storage-rw \
         --metadata "vg-bucket=$BUCKET,install-nvidia-driver=True" \
         --metadata-from-file "vg-common=$HERE/common.sh,startup-script=$HERE/l4-7b.sh" >/dev/null 2>"$BUILD/gpu-create.err"; then
-      GPU_ZONE="$z"; break 2
+      BOOTED=1; break 2
     fi
     grep -oE "ZONE_RESOURCE_POOL_EXHAUSTED[A-Z_]*|QUOTA_EXCEEDED|currently unavailable|[A-Z_]*quota[a-z ]*" "$BUILD/gpu-create.err" | head -1 || true
     grep -q "QUOTA_EXCEEDED\|quota" "$BUILD/gpu-create.err" && { echo "quota, not capacity:"; cat "$BUILD/gpu-create.err"; exit 1; }
-    gcloud compute instances delete "$GPU" --project "$PROJECT" --zone "$z" --quiet >/dev/null 2>&1 || true
+    gone "$z"
   done
   sleep 60
 done
-[ -n "$GPU_ZONE" ] || { echo "no L4 capacity in any zone after 30 rounds"; cat "$BUILD/gpu-create.err"; exit 1; }
+[ "$BOOTED" = 1 ] || { echo "no L4 capacity in any zone after 30 rounds"; cat "$BUILD/gpu-create.err"; exit 1; }
 
 echo "waiting for the run (up to 75 min)"
 RESULT=$(wait_for 75)
 echo "gpu: $RESULT"
-mkdir -p "$EVIDENCE"
+mkdir -p "$EVIDENCE"; RECORD="$EVIDENCE"
 gcloud storage cp "gs://$BUCKET/out/gpu/*" "$EVIDENCE/" --project "$PROJECT" >/dev/null 2>&1 || true
 rm -f "$EVIDENCE/DONE" "$EVIDENCE/FAILED"
 ls "$EVIDENCE"
 [ "$RESULT" = DONE ] || { echo "the run did not finish cleanly"; exit 1; }
-echo "evidence: $EVIDENCE"

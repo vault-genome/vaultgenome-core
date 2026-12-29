@@ -16,11 +16,11 @@ import (
 	"strings"
 )
 
-// Errors of Store, for a caller that answers over a protocol.
+// Errors of Stage and Commit, for a caller that answers over a protocol.
 var (
 	ErrStoreTooLarge  = errors.New("bundle: larger than the bound")
 	ErrStoreEmpty     = errors.New("bundle: empty")
-	ErrStoreNotBundle = errors.New("bundle: not a v3 genome bundle")
+	ErrStoreNotBundle = errors.New("bundle: not a v3 or v4 genome bundle")
 	ErrStoreKeyTaken  = errors.New("bundle: another bundle for the same key is already stored")
 	// ErrStoreCut is of who sends the bundle, and no fault of where it was to go.
 	ErrStoreCut = errors.New("bundle: it did not arrive whole")
@@ -55,7 +55,7 @@ func (e *KeyTakenError) Error() string {
 // Is makes errors.Is(err, ErrStoreKeyTaken) hold.
 func (e *KeyTakenError) Is(target error) bool { return target == ErrStoreKeyTaken }
 
-// Stored is what Store did with a sealed bundle.
+// Stored is what Commit did with a sealed bundle.
 type Stored struct {
 	Path        string
 	KeyID       string
@@ -64,27 +64,8 @@ type Stored struct {
 	AlreadyHere bool // the same bytes were stored before; nothing new written
 }
 
-// Store takes a sealed bundle from r into dir (ADR 0036): the way a bundle
-// reaches a destination that has no disk anyone else can write, such as a
-// Nitro enclave. A sealed bundle is ciphertext without its key; storing it
-// exports nothing. At most max bytes are read; they are staged beside the
-// other bundles under a name a scan for *.genome ignores, refused unless
-// the header is a v3 bundle's, and stored as <sha256>.genome by a rename,
-// so no reader ever sees a half-written bundle. A second bundle for a key
-// that already has one is refused: one key, one bundle, so a receipt's
-// digest names the only candidate. The same bytes again are AlreadyHere.
-// Store is Stage and then Commit; callers serialise the Commits of one
-// directory, and Stage needs no such order.
-func Store(dir string, r io.Reader, max int64) (Stored, error) {
-	staged, err := Stage(dir, r, max)
-	if err != nil {
-		return Stored{}, err
-	}
-	return staged.Commit()
-}
-
 // Staged is a bundle read and staged beside the bundles of a directory,
-// its header a v3 bundle's: what Commit stores, or removes.
+// its header a v3 or v4 bundle's: what Commit stores, or removes.
 type Staged struct {
 	dir, path string
 	out       Stored
@@ -92,10 +73,13 @@ type Staged struct {
 
 // Stage reads a sealed bundle from r, at most max bytes, into a file
 // beside the bundles of dir that a scan for *.genome ignores, and holds
-// its header to a v3 bundle's. Reading it takes as long as r takes; it
+// its header to a v3 or v4 bundle's. Reading it takes as long as r takes; it
 // orders nothing and needs no lock, so one upload that comes slowly keeps
-// no other from being stored (finding A8-6). What fails leaves nothing
-// staged.
+// no other from being stored. What fails leaves nothing staged.
+//
+// Stage and Commit are the way a bundle reaches a destination that has no
+// disk anyone else can write, such as a Nitro enclave (ADR 0036). A sealed
+// bundle is ciphertext without its key; storing it exports nothing.
 func Stage(dir string, r io.Reader, max int64) (Staged, error) {
 	if max <= 0 {
 		return Staged{}, fmt.Errorf("bundle: store bound %d must be positive", max)
@@ -141,12 +125,13 @@ func Stage(dir string, r io.Reader, max int64) (Staged, error) {
 	return Staged{dir: dir, path: staged, out: out}, nil
 }
 
-// Commit stores what was staged as <sha256>.genome: once for its bytes —
-// the same bytes again are AlreadyHere —, and refused while another bundle
-// of its key is stored, or one that cannot be read, which may be of its key.
-// Callers serialise the Commits of one directory:
-// the look for another bundle of the key and the rename are one step. The
-// staged file is gone after Commit, stored or not.
+// Commit stores what was staged as <sha256>.genome, by a rename: no reader
+// ever sees a half-written bundle. The same bytes again are AlreadyHere. It
+// refuses while another bundle of the same key is stored, or one that cannot
+// be read, which may be of that key: one key, one bundle, so a receipt's
+// digest names the only candidate. Callers serialise the Commits of one
+// directory: the look for another bundle of the key and the rename are one
+// step. The staged file is gone after Commit, stored or not.
 func (s Staged) Commit() (Stored, error) {
 	stored := false
 	defer func() {
@@ -204,7 +189,7 @@ func ofTheKey(dir string, kept []os.DirEntry, keyID string) (string, error) {
 	return "", nil
 }
 
-// storedKeyID is the key ID a v3 bundle's header names, or "" for what is no
+// storedKeyID is the key ID a v3 or v4 bundle's header names, or "" for what is no
 // such bundle. Of what cannot be read nobody knows what it is: that is an
 // error.
 func storedKeyID(path string) (string, error) {

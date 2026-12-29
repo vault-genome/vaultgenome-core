@@ -168,9 +168,9 @@ provision() {
   if [ "$VG_INDEX" = 1 ]; then
     if real; then
       # The recipe's, with as many threads as the machine has vCPUs: eight
-      # on the stage's servers, as the recipe has it, four on the
-      # rehearsal's. The genome carries them: every server that trains it
-      # on, and every gate that runs it, runs it with the same.
+      # in three-clouds, as the recipe has it, and four in one-cloud. The
+      # genome carries them: every server that trains it on, and every gate
+      # that runs it, runs it with the same.
       local recipe=("${RECIPE[@]}") i
       for i in "${!recipe[@]}"; do [ "${recipe[$i]}" != --threads ] || recipe[i+1]="$(nproc)"; done
       rm -rf "$H/model"

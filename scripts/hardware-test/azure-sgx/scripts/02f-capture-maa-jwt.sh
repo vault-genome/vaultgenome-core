@@ -2,14 +2,18 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# 02f-capture-maa-jwt.sh — capture a Microsoft Azure Attestation (MAA)
-# JWT proving Azure-attested SGX execution. This is the
-# **Azure-specific second chain** — independent of the Intel SGX chain
-# captured by 02b-cryptographic-attestation.sh.
+# 02f-capture-maa-jwt.sh: have Microsoft Azure Attestation (MAA) verify the
+# quote of 02b, and verify the token it gives.
 #
-# The MAA JWT is signed by Microsoft's Azure Attestation PKI and contains
-# claims sourced from the SGX quote. Combined with the Intel chain (02b),
-# this produces dual-PKI verification: either chain failing = hard reject.
+# The service walks the quote's chain on Microsoft's side and signs a JSON Web
+# Token with the claims it read. The script checks that the claims are those of
+# the quote, that the enclave is not debuggable, and that a key of the service
+# signed the token. It ends with 1 when any of that is not so.
+#
+# Needs 02b-cryptographic-attestation.sh to have run, and a managed identity on
+# the VM, or AZURE_ACCESS_TOKEN. MAA_ENDPOINT names another endpoint than the
+# shared one of the VM's region. Writes the files 13 to 20 beside those of 02b,
+# and ~/<VM_ID>-azure-sgx-evidence.tar.gz.
 
 set -euo pipefail
 
@@ -50,14 +54,13 @@ if [ ! -f 04-sgx-quote.bin ] || [ ! -f 01-vaultgenome-payload-manifest.json ]; t
   exit 1
 fi
 
-echo "=== MAA endpoint: ${MAA_ENDPOINT} (region: ${MAA_REGION}) ==="
+echo "=== MAA endpoint: ${MAA_ENDPOINT} (region: ${MAA_REGION:-as given}) ==="
 
 # ---- Step A: build MAA SGX attestation request ----
-# MAA validates SGX quotes by computing SHA-256(runtimeData.data) and
-# comparing to the lower 32 bytes of REPORT_DATA inside the quote.
-# Our 02b puts SHA-256(manifest) into report_data[0..31] (with zeros
-# in 32..63), so we send the manifest contents as runtimeData.data —
-# MAA's hash-and-compare is then exactly the workload-binding check.
+# MAA hashes runtimeData.data with SHA-256 and compares the hash with bytes 0
+# to 31 of the quote's REPORT_DATA. 02b put SHA-256(manifest) there, so the
+# manifest goes in as runtimeData.data, and the service itself checks that the
+# quote is for this manifest.
 echo
 echo "=== Step A: build MAA SGX attestation request ==="
 QUOTE_B64=$(base64 -w0 < 04-sgx-quote.bin)
@@ -81,14 +84,14 @@ echo "  binding:      MAA will SHA-256 runtimeData and compare to quote.report_d
 # ---- Step B: get an Azure access token for MAA API ----
 echo
 echo "=== Step B: get Azure access token for MAA API ==="
-# The token comes from the VM's managed identity (assigned by the kit's
-# Terraform) through the instance metadata service; no CLI and no login
-# on the VM. AZURE_ACCESS_TOKEN overrides it.
+# The token comes from the VM's managed identity, which the kit's Terraform
+# assigns, through the instance metadata service. No CLI and no login on the
+# VM. AZURE_ACCESS_TOKEN overrides it.
 ACCESS_TOKEN="${AZURE_ACCESS_TOKEN:-}"
 if [ -z "${ACCESS_TOKEN}" ]; then
   ACCESS_TOKEN=$(curl -fs -H "Metadata: true" \
     "http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https://attest.azure.net" \
-    2>/dev/null | jq -r '.access_token // empty')
+    2>/dev/null | jq -r '.access_token // empty' || true)
 fi
 if [ -z "${ACCESS_TOKEN}" ]; then
   echo "ERROR: no access token for the attestation service from the instance metadata service."
@@ -122,10 +125,8 @@ ls -l 15-maa-jwt.txt
 # ---- Step D: decode JWT for inspection ----
 echo
 echo "=== Step D: decode JWT ==="
-# base64url without padding: base64 -d rejects an unpadded segment, and
-# under pipefail the old pipeline then appended "{}" to a decoded document
-# (seen 2026-10-15: "Extra data" when the payload was read back). Python
-# pads and decodes; a segment that does not decode stops the run.
+# The segments are base64url without padding, which base64 -d rejects. Python
+# pads and decodes them. A segment that does not decode stops the run.
 b64url_decode() { python3 -c 'import base64, sys; s = sys.stdin.read().strip(); sys.stdout.write(base64.urlsafe_b64decode(s + "=" * (-len(s) % 4)).decode())'; }
 JWT_HEADER=$(printf '%s' "${JWT}" | cut -d. -f1 | b64url_decode | jq .)
 JWT_PAYLOAD=$(printf '%s' "${JWT}" | cut -d. -f2 | b64url_decode | jq .)
@@ -182,29 +183,30 @@ echo "Fetched signing certs: $(jq '.keys | length' < 18-maa-signing-certs.json) 
 # (python3-jwt, python3-cryptography, installed by 01-bootstrap-vm.sh) are
 # used when present; otherwise the versions pinned by hash in
 # requirements-maa.txt are installed, and nothing else.
-# PyJWKClient is used rather than a hand-rolled x5c → PEM conversion: it
-# holds across pyjwt + cryptography version drift.
 if ! python3 -c "import jwt; from jwt import PyJWKClient" 2>/dev/null; then
   SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   python3 -m pip --version >/dev/null 2>&1 || sudo apt-get install -y -qq python3-pip
   python3 -m pip install --user --quiet --require-hashes -r "${SCRIPT_DIR}/requirements-maa.txt"
 fi
 
-python3 - <<'PYEOF' | tee 19-maa-jwt-verify.txt
-import json, sys
+MAA_ENDPOINT="${MAA_ENDPOINT}" python3 - <<'PYEOF' | tee 19-maa-jwt-verify.txt
+import json, os, sys
 import jwt
 from jwt import PyJWKClient
 
 with open("15-maa-jwt.txt") as f:
     token = f.read().strip()
 
-# Use PyJWKClient — auto-fetches JWKS, handles RSA n/e or x5c, robust
-# across pyjwt + cryptography version drift.
 header = jwt.get_unverified_header(token)
 issuer = jwt.decode(token, options={"verify_signature": False}).get("iss")
 kid = header.get("kid")
 print(f"JWT header.kid: {kid}")
 print(f"JWT issuer:     {issuer}")
+# The keys below are the issuer's, so it has to be the endpoint that was asked.
+endpoint = os.environ["MAA_ENDPOINT"].rstrip("/")
+if issuer != endpoint:
+    print(f"✗ The token's issuer is not the endpoint that was asked, {endpoint}")
+    sys.exit(1)
 
 jwks_url = f"{issuer}/certs"
 try:
@@ -270,4 +272,4 @@ ls -lh "${TARBALL}"
 echo
 echo "=== ✓ MAA CHAIN DONE — both chains validated ==="
 echo "Combined evidence: ${TARBALL}"
-echo "Next: ./scripts/03-demo1-single-bundle.sh"
+echo "Next: ./scripts/04-demo2-chain.sh"

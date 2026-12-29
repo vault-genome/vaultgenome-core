@@ -1,4 +1,4 @@
-# AI Continuity Platform — vault-gate CI workflow
+# Vault Genome — vault-gate CI workflow
 #
 # This is the authoritative merge gate. Every sub-check corresponds to a
 # requirement in docs/doctrine/ci-security-policy.md. A PR that does not pass all
@@ -24,7 +24,7 @@
 #
 # Checks 16 and 17 enforce docs/doctrine/ci-security-policy.md §3 (dependency policy)
 # against go.mod and the transitive graph returned by `go mod graph`.
-# Check 18 enforces byte-identical builds (SLSA L3 artifact reproducibility).
+# Check 18 enforces byte-identical builds (§9).
 
 name: vault-gate
 
@@ -76,18 +76,16 @@ jobs:
       # (build-cross: acpctl, acp-keygen and vgconsole for Linux, macOS
       # and Windows): a binary that does not build on the certified
       # module, or a tool that does not build for a platform the release
-      # names, fails here and not at the release (finding N8: a change
-      # that did not build acpctl for Windows passed the gate).
+      # names, fails here and not at the release.
       - name: build
         run: make build build-fips build-cross
 
       # 08 lint
       - name: golangci-lint
-        # The linter must be built with the Go that built the tree, or it
-        # cannot read the standard library's export data: v1.x failed Go
-        # 1.25 with "unsupported version: 2", v2.13.2 fails Go 1.27 with
-        # "export data version 5 is greater than maximum supported
-        # version 4" — spurious typecheck errors on every package. v2.14.0
+        # The linter must be built with the Go that built the tree. Built
+        # with an older one it cannot read the standard library's export
+        # data ("export data version 5 is greater than maximum supported
+        # version 4") and reports typecheck errors on every package. v2.14.0
         # is built with go1.27.0. Config: .golangci.yml (pinned).
         uses: golangci/golangci-lint-action@7ea8a6a1a5d2fe712d3dd4b2c555144a110eb5b6 # v10.0.0
         with:
@@ -125,8 +123,7 @@ jobs:
           # setup-go's GOTOOLCHAIN=local; its failure is a general
           # error (exit 127) even when nothing is reported. An advisory
           # ignored by id stands in the osv-scanner.toml beside its list,
-          # with the reason and a last day: today one does, in
-          # workers/genome.
+          # with the reason and a last day.
           scan-args: |-
             --lockfile
             go.mod
@@ -155,11 +152,9 @@ jobs:
             --no-resolve
             --no-call-analysis=go
 
-      # 12 gitleaks — secret scanning via the open-source gitleaks binary.
-      # The gitleaks-action wrapper now requires a paid GITLEAKS_LICENSE
-      # secret for organization repos; a public reference gate should not
-      # depend on a commercial licence, so we install and run the MIT-licensed
-      # gitleaks tool directly (pinned) with our .gitleaks.toml config. The
+      # 12 gitleaks — secret scanning with the gitleaks program itself (MIT),
+      # pinned, under .gitleaks.toml. The gitleaks-action wrapper asks an
+      # organization's repository for a paid GITLEAKS_LICENSE secret. The
       # checkout uses fetch-depth: 0, so this scans the full git history.
       - name: gitleaks
         run: |
@@ -205,9 +200,8 @@ jobs:
 
       # 14b deploy templates — each button's template is what its
       # make-template.sh writes from the guest it embeds: Deploy to Azure and
-      # Launch Stack run the template, not the guest.sh beside it, and from
-      # 2026-11-05 to the release notes of 0.15.0 both ran the guest of before
-      # that day's change (`make deploy-templates`).
+      # Launch Stack run the template, not the guest.sh beside it, so a change
+      # of the guest alone would not reach them (`make deploy-templates`).
       - name: deploy templates
         run: make deploy-templates
 

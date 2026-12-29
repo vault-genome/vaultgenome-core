@@ -1,22 +1,23 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-package chain
+package chain_test
 
 // Benchmarks for the audit chain's hot path: Append (which signs +
 // hash-links an event) and Verify (which replays the chain).
 //
 // Used by the Performance Regression CI workflow to surface when an
 // audit-side change measurably slows down the daemon's per-decision
-// path. Audit Append runs once per release decision; if it grows
-// from O(microseconds) to O(milliseconds) we want to know before
-// shipping.
+// path. Every stage of a job appends an event, so an append that takes
+// milliseconds instead of microseconds slows every job.
 
 import (
 	"bytes"
 	"testing"
 	"time"
 
+	"github.com/vault-genome/vaultgenome-core/internal/audit/chain"
+	"github.com/vault-genome/vaultgenome-core/internal/audit/chain/chaintest"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
@@ -24,7 +25,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 )
 
-func benchmarkAuditFixture(b *testing.B) (*InMemoryChain, keys.Signer, ids.KeyID) {
+func benchmarkAuditFixture(b *testing.B) (*chain.PersistentChain, keys.Signer, ids.KeyID) {
 	b.Helper()
 	store := keys.NewInMemoryStore(shared_time.NewSystemClock())
 	kid := ids.KeyID("bench-audit-signing")
@@ -32,7 +33,7 @@ func benchmarkAuditFixture(b *testing.B) (*InMemoryChain, keys.Signer, ids.KeyID
 	if _, err := store.RegisterSigningFromSeed(kid, keys.PurposeSigningAudit, seed); err != nil {
 		b.Fatal(err)
 	}
-	return NewInMemoryChain(), store, kid
+	return chaintest.New(), store, kid
 }
 
 func benchmarkAuditEvent(i int, kid ids.KeyID) audit_event.AuditEvent {
@@ -62,9 +63,8 @@ func BenchmarkChain_Append(b *testing.B) {
 }
 
 // BenchmarkChain_Verify_100 — measures Verify cost over a 100-event
-// chain. Operators run this on every restart (Phase 2) and on every
-// `acpctl audit verify` invocation; latency matters when the chain
-// grows.
+// chain. A daemon walks its log at every start, and `acpctl audit
+// verify` at every call; latency matters when the chain grows.
 func BenchmarkChain_Verify_100(b *testing.B) {
 	c, signer, kid := benchmarkAuditFixture(b)
 	for i := 0; i < 100; i++ {

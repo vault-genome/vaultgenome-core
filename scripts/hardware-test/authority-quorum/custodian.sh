@@ -45,11 +45,11 @@
 # with what it is in its environment, and its store is a directory of its
 # own that the postman keeps in step with the bucket.
 #
-# vg-mode=quorum, the acceptance: the policy names the standby's own
-# sentinel too, and a custodian's run does not end with the restore (ADR
-# 0042, decision 11). It records the chain the standby continues, takes
-# its share of what the standby's sentinel seals — from its copy of the
-# standby's outbox — and is stopped when the run is over.
+# vg-mode=quorum: the policy names the standby's own sentinel too, and a
+# custodian's run does not end with the restore (ADR 0042, decision 11). It
+# records the chain the standby continues, takes its share of what the
+# standby's sentinel seals — from its copy of the standby's outbox — and is
+# stopped when the run is over.
 #
 # vg-mode=behind, custodian 2: once told (handoff/trim), its copy of the
 # outbox loses the record of generation 0 and does not get it back — what
@@ -67,7 +67,7 @@
 # nothing meanwhile, come again, and release its share of generation 2
 # once it has read the word.
 #
-# vg-mode=follows (ADR 0042, decision 11, step 9e): no custodian is lost
+# vg-mode=follows (ADR 0042, decision 11): no custodian is lost
 # with the primary. Custodian KEYLESS (lib.sh) loses the key its share of
 # generation 2 was dealt to once it is told (handoff/before-the-loss): its
 # sagvd failover is stopped and the key's file is moved out of its keys —
@@ -96,7 +96,7 @@
 # sentinel's: at the failover this custodian finds no fault by it, takes
 # the file the record names from the standby, and gives its share.
 #
-# vg-mode=rearmed (ADR 0043; ADR 0042, step 9g): the primary's sentinel is
+# vg-mode=rearmed (ADR 0043; ADR 0042, decision 5): the primary's sentinel is
 # stopped, armed again with no policy, and speaks on. A custodian that is
 # left is then killed, as a host dies, and started again (handoff/start-again)
 # — once what stands in its copy of the outbox is the sentinel's heartbeat
@@ -108,26 +108,25 @@
 # In every mode, what this custodian kept of the sentinels it watched — the
 # last heartbeat of each that it counted — leaves with its record.
 #
-# vg-mode=replace (ADR 0042, decision 8; part two of the kit): the run of
-# the acceptance, under a policy that names a reserve of one machine —
-# machine SPARE (lib.sh), which runs this script as the custodians do: its
-# keys made on its own chip, handed to the operator, `sagvd failover` under
-# the policy. Every machine keeps the re-dealings of its set. Custodian 1 is
-# lost with the primary; once the two that stay hold it lost, the
-# replacement they open by themselves brings machine SPARE into its place.
-# Machine SPARE answers for no word until a re-dealing stands for it: it
-# says that it is armed as a machine of the reserve, and then that it came
-# in. Each machine of the set the replacement leaves says when the
-# re-dealing stood for it, and when it holds a share of what the standby's
-# sentinel dealt to that set. Machine SPARE comes in while the primary is
-# silent and no chain is continued — training on the standby waits for it
-# (standby.sh) —, and decides by itself under the first policy (ADR 0042,
-# decision 5): its share, of the sharing the re-dealing made, is refused by
-# the standby, which assembled the key before, and named in the receipt; it
-# says when it saw the restore confirmed by that receipt
-# (progress/custodian-4-confirmed).
+# vg-mode=replace (ADR 0042, decision 8): the run of the mode quorum, under
+# a policy that names a reserve of one machine — machine SPARE (lib.sh),
+# which runs this script as the custodians do: its keys made on its own
+# chip, handed to the operator, `sagvd failover` under the policy. Every
+# machine keeps the re-dealings of its set. Custodian 1 is lost with the
+# primary; once the two that stay hold it lost, the replacement they open by
+# themselves brings machine SPARE into its place. Machine SPARE answers for
+# no word until a re-dealing stands for it: it says that it is armed as a
+# machine of the reserve, and then that it came in. Each machine of the set
+# the replacement leaves says when the re-dealing stood for it, and when it
+# holds a share of what the standby's sentinel dealt to that set. Machine
+# SPARE comes in while the primary is silent and no chain is continued —
+# training on the standby waits for it (standby.sh) —, and decides by itself
+# under the first policy (ADR 0042, decision 5): its share, of the sharing
+# the re-dealing made, is refused by the standby, which assembled the key
+# before, and named in the receipt; it says when it saw the restore
+# confirmed by that receipt (progress/custodian-4-confirmed).
 #
-# Then (acts 6 and 7) the operator signs the next policy: the standby that
+# Then the operator signs the next policy: the standby that
 # went on is its primary, a new standby C its standby, and the set in force
 # its custodians (handoff/operator/failover-2.json). This machine stops its
 # sagvd failover and starts it again under that policy — what it may release
@@ -136,7 +135,7 @@
 # named in handoff/lost-with-b are then lost at once (handoff/lose-now-2):
 # the two others each decide on B's silence and release their shares to C.
 #
-# vg-mode=replace-alone (ADR 0042, decision 8; part two of the kit): the
+# vg-mode=replace-alone (ADR 0042, decision 8): the
 # policy of that run, with machine SPARE in its reserve, and the primary
 # and custodians 1 and 3 lost at once. Custodian 2 — ALONE (lib.sh) — is
 # left alone. It decides on the silence and releases its share, which is no
@@ -150,23 +149,23 @@
 # reserve, and nothing brings it in. Each machine leaves, with its record,
 # the re-dealings it keeps: none.
 #
-# vg-mode=replace-stranger (ADR 0042, decision 8; part two of the kit):
-# the acceptance's first acts, with machine X (stranger.sh) — a machine no
-# policy names, with keys and a chip of its own — where the policy says
-# machine SPARE answers. Machine SPARE answers its word behind the run's
-# path (relay.py): its sagvd failover listens on the loopback, at a port of
-# its own, and the path, where the policy says it answers, leads to X once
-# X has said where it is (handoff/stranger-endpoint), and to this machine
-# again when the run says so (handoff/path-to-the-reserve). On servers this
-# machine leaves where X can take it the key of the certificate it answers
-# its word under — what whoever took the files off its disk holds; not its
-# signing key, sealed to its chip, nor its chip. The two that stay hold the
-# custodian lost with the primary lost and open its replacement to the
-# reserve: each refuses what X answers, says so in its log, and says that
-# the generations it holds have not come in force by the re-dealing for the
-# agreement of the reserve that has not come
-# (progress/custodian-N-refused-stranger, progress/custodian-N-held-back).
-# Once the path leads to machine SPARE again, the replacement brings it in.
+# vg-mode=replace-stranger (ADR 0042, decision 8): the first acts of the
+# mode quorum, with machine X (stranger.sh) — a machine no policy names,
+# with keys and a chip of its own — where the policy says machine SPARE
+# answers. Machine SPARE answers its word behind the run's path (relay.py):
+# its sagvd failover listens on the loopback, at a port of its own, and the
+# path, where the policy says it answers, leads to X once X has said where
+# it is (handoff/stranger-endpoint), and to this machine again when the run
+# says so (handoff/path-to-the-reserve). On servers this machine leaves
+# where X can take it the key of the certificate it answers its word under —
+# what whoever took the files off its disk holds; not its signing key,
+# sealed to its chip, nor its chip. The two that stay hold the custodian
+# lost with the primary lost and open its replacement to the reserve: each
+# refuses what X answers, says so in its log, and says that the generations
+# it holds have not come in force by the re-dealing for the agreement of the
+# reserve that has not come (progress/custodian-N-refused-stranger,
+# progress/custodian-N-held-back). Once the path leads to machine SPARE
+# again, the replacement brings it in.
 #
 # vg-mode=alone (ADR 0042, decision 5): custodian 1 is lost with the
 # primary. Custodian 2 is away — its sagvd failover is stopped before the
@@ -289,7 +288,7 @@ else:
         # log — as files are first read, so a quote or a seal over it
         # names one moment, and the boot the anchors pin for this
         # custodian, taken now, would not be the one its next word quotes
-        # (ADR 0037, amendment of 2026-10-28).
+        # (ADR 0037).
         tee["vtpm_quote_pcrs"] = tee["vtpm_seal_pcrs"] = "sha256:0,1,2,3,4,5,6,7,8,9,11,12,13,14"
 c = {"vault": {"listen_address": "127.0.0.1:" + os.environ["VAULT_PORT"],
                "tls": {"enabled": True, "server_cert": S + "/sagvd/tls/server.crt", "server_key": S + "/sagvd/tls/server.key", "client_cas": S + "/shared/tls/ca.crt"}},
@@ -703,8 +702,7 @@ for _ in $(seq 1 36000); do
     # re-dealing gave it, and answers for its word. Its word is taken once
     # it names the re-dealing in force: between the re-dealing standing
     # for it and its generations coming in force by it, its word names its
-    # place alone, and a word taken there says less than the record is to
-    # (on 2026-11-28 one dry run in eight took it there).
+    # place alone, and a word taken there says less than the record is to.
     if curl -sf ${WORD_CA[@]+"${WORD_CA[@]}"} -o "$VG_H/word.json" "$WORD_URL/v1/custody/word" \
         && [ -n "$(json "$VG_H/word.json" 'd.get("in_force") or ""')" ]; then
       CAME_IN=yes

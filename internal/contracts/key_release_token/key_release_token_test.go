@@ -139,7 +139,7 @@ func TestKeyReleaseToken_WrappedKeyKeyIDRequired(t *testing.T) {
 func TestKeyReleaseToken_WrappedKeyWrongPurposeRejected(t *testing.T) {
 	t.Parallel()
 	tok := validFixture()
-	tok.Wrapped[0].Purpose = 1 // PurposeSigningAuthority — not allowed in Phase 4 wrap
+	tok.Wrapped[0].Purpose = 1 // PurposeSigningAuthority — not the purpose of a wrapped key
 	err := tok.Validate()
 	require.Error(t, err)
 	require.Equal(t, shared_errors.CodeFieldValueInvalid, shared_errors.CodeOf(err))

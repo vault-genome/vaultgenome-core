@@ -3,11 +3,7 @@
 
 package exposure
 
-import (
-	"os"
-	"path/filepath"
-	"testing"
-)
+import "testing"
 
 func TestIsLoopback(t *testing.T) {
 	cases := map[string]bool{
@@ -39,27 +35,5 @@ func TestIsLoopbackHost(t *testing.T) {
 		if got := IsLoopbackHost(host); got != want {
 			t.Errorf("IsLoopbackHost(%q) = %v, want %v", host, got, want)
 		}
-	}
-}
-
-func TestReadTokenFile(t *testing.T) {
-	dir := t.TempDir()
-	write := func(name, content string) string {
-		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		return p
-	}
-
-	got, err := ReadTokenFile(write("token", "  s3cret-token\n"))
-	if err != nil || got != "s3cret-token" {
-		t.Fatalf("ReadTokenFile = %q, %v; want the trimmed token", got, err)
-	}
-	if _, err := ReadTokenFile(write("blank", " \n\t")); err == nil {
-		t.Fatal("a whitespace-only token file was accepted")
-	}
-	if _, err := ReadTokenFile(filepath.Join(dir, "missing")); err == nil {
-		t.Fatal("a missing token file was accepted")
 	}
 }

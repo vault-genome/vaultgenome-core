@@ -277,9 +277,9 @@ func TestCheckSharesBytes_AnEnvelopeTheSentinelDidNotMake(t *testing.T) {
 }
 
 // A shares file is held to what a shares document can be, not to what a
-// record can be (finding A1-7): one over a record's bound is taken into a
-// copy and read from it, one over its own bound is not; a record over a
-// record's bound is not either.
+// record can be: one over a record's bound is taken into a copy and read
+// from it, one over its own bound is not; a record over a record's bound
+// is not either.
 func TestPublicFiles_AreHeldToTheBoundOfWhatTheyAre(t *testing.T) {
 	dir := t.TempDir()
 	long := bytes.Repeat([]byte{'s'}, maxRecordBytes+1)

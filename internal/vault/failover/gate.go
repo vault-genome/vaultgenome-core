@@ -16,9 +16,9 @@ import (
 // Gate narrows a release policy to the policy's standby: a failover
 // release goes to the destination the operator named, or nowhere, even
 // when the allow-list would admit others. Compose it inside the operator
-// stop list (revocation.NewGate(failover.NewGate(allowList, p), stop)), so
-// a stop still refuses first and the stop serial stays last in the
-// recorded policy version.
+// stop list (revocation.NewLiveGate around failover.NewGate), so a stop
+// still refuses first and the stop serial stays last in the recorded
+// policy version.
 type Gate struct {
 	inner kms.KeyReleasePolicy
 	p     Policy

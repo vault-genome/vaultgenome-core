@@ -2,25 +2,28 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# The cross-cloud key release into a Nitro enclave (ADR 0036, part four,
-# decision 6). From the operator's machine, under the kit's role
-# (vaultgenome-nitro-kit, the stack in ../iam/): the source authority on a
-# GCP SEV-SNP Confidential VM — sagvd attesting with the chip, its key
-# files sealed to it — releases a genome key over the Internet to
-# acp-bootstrap in a production-mode enclave on an m5.xlarge, only after
-# the enclave's document verified against the registry's policy (PCR0,
-# with PCR1 and PCR2 pinned); the enclave restores the genome in its
-# memory and the restore is confirmed from its NSM-signed receipt. The
-# enclave's own key files are sealed here for the image and opened inside
-# through KMS (sealer-e2e proved that leg). Refused, each on the record:
-# an image the allow-list does not name, a PCR the registry pins to another
-# value, the operator stop, and the same image in debug mode given its key
-# files in the clear. The audit log is verified by acpctl and by the
-# auditor's own verifier; CloudTrail names the enclave that opened its
-# files. Everything the run makes in both clouds is torn down at the end,
-# whatever happened; the key is scheduled for deletion. The evidence holds
-# no credential, no address, and nothing that names the account (redact.py);
-# the verdict (verdict.py) is taken on it before that, and kept with it.
+# A genome's key released across clouds into a Nitro enclave (ADR 0036,
+# decision 6): sagvd on a GCP Confidential VM (AMD SEV-SNP) releases it to
+# acp-bootstrap in a production-mode enclave on AWS, only after the enclave's
+# attestation document has met the policy. Four releases must be refused.
+# README.md beside this file says how.
+#
+#   VG_GCP_PROJECT=<project> run.sh
+#
+# Needs the aws CLI signed in as the user that the stack of ../iam names,
+# gcloud signed in, Go, git, python3, curl, ssh and scp. VG_GCP_ZONE (default
+# us-central1-c) is the authority's zone, VG_REGION (default us-east-2) the
+# region that the stack allows, VG_INSTANCE_TYPE (default m5.xlarge) the
+# enclave's parent instance, and VG_WORK the working folder (default
+# ~/vg-nitro-runs/<UTC time>).
+#
+# It makes, under the role vaultgenome-nitro-kit, a KMS key, a security group,
+# a key pair and the parent instance, and an n2d-standard-2 at GCP. All of it
+# goes at the end, after a failure too; the key is scheduled for deletion.
+#
+# It writes evidence/<UTC time>/. The exit code is that of verdict.py, which
+# holds the record to each point of the page. redact.py then takes out what
+# names the account; a record that still has that or a credential is deleted.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -52,7 +55,7 @@ export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
 unset J
 export AWS_DEFAULT_REGION="$REGION"
 
-KEY_ARN=""; SG_ID=""; IID=""; PARENT_IP=""; MY_IP=""; GIP=""; GVM_UP=""
+KEY_ARN=""; SG_ID=""; ASKED=""; IID=""; PARENT_IP=""; MY_IP=""; GIP=""; GVM_UP=""
 SSH_KEY="$WORK/ssh-key"
 SSH=(ssh -i "$SSH_KEY" -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$WORK/known_hosts" -o ConnectTimeout=10)
 on_parent() { "${SSH[@]}" "ec2-user@$PARENT_IP" "bash ~/vg/parent-steps.sh $REGION $1" </dev/null; }
@@ -74,35 +77,45 @@ aphase() {
   fi
 }
 
+# shellcheck source-path=SCRIPTDIR source=../../drop.sh
+. "$HERE/../../drop.sh"
 teardown() {
-  set +e
+  cleaning "$HERE"
   step "teardown"
+  local sg="none was made" pair="NOT deleted" key="none was made" authority
+  [ -z "$ASKED" ] || [ -n "$IID" ] || IID="$(ec2_named "$REGION" "$RUN")"
   if [ -n "$IID" ]; then
     aws ec2 terminate-instances --instance-ids "$IID" --query 'TerminatingInstances[0].CurrentState.Name' --output text
     aws ec2 wait instance-terminated --instance-ids "$IID" && echo "instance $IID terminated"
   fi
   if [ -n "$SG_ID" ]; then
-    for _ in 1 2 3 4 5 6; do aws ec2 delete-security-group --group-id "$SG_ID" && { echo "security group deleted"; break; }; sleep 10; done
+    sg="NOT deleted"
+    for _ in 1 2 3 4 5 6; do aws ec2 delete-security-group --group-id "$SG_ID" && { sg="deleted"; echo "security group deleted"; break; }; sleep 10; done
   fi
-  aws ec2 delete-key-pair --key-name "$RUN" >/dev/null && echo "key pair deleted"
-  [ -n "$KEY_ARN" ] && aws kms schedule-key-deletion --key-id "$KEY_ARN" --pending-window-in-days 7 --query DeletionDate --output text && echo "key scheduled for deletion"
+  aws ec2 delete-key-pair --key-name "$RUN" >/dev/null && { pair="deleted"; echo "key pair deleted"; }
+  if [ -n "$KEY_ARN" ]; then
+    key="NOT scheduled"
+    aws kms schedule-key-deletion --key-id "$KEY_ARN" --pending-window-in-days 7 --query DeletionDate --output text && { key="scheduled for deletion in 7 days"; echo "key scheduled for deletion"; }
+  fi
   if [ -n "$GVM_UP" ]; then
     "${GCLOUD[@]}" compute instances delete "$GVM" --zone "$GZ" >/dev/null 2>&1 && echo "authority VM $GVM deleted"
   fi
-  aws ec2 describe-instances --filters "Name=tag:vaultgenome-run,Values=$TS" --query 'Reservations[].Instances[].State.Name' --output text > "$WORK/teardown-instances.txt"
-  GLEFT="$("${GCLOUD[@]}" compute instances list --filter="name=$GVM" --format='value(status)' 2>/dev/null)"
-  { echo "instances of the run: $(cat "$WORK/teardown-instances.txt")"; echo "security group, key pair: deleted"; echo "KMS key: scheduled for deletion in 7 days"; echo "authority VM: ${GLEFT:-deleted}"; } > "$EV/teardown.txt"
+  aws ec2 describe-instances --filters "Name=tag:vaultgenome-run,Values=$TS" --query 'Reservations[].Instances[].State.Name' --output text > "$WORK/teardown-instances.txt" || echo "not known" > "$WORK/teardown-instances.txt"
+  authority="$("${GCLOUD[@]}" compute instances list --filter="name=$GVM" --format='value(status)' 2>/dev/null)" || authority="not known"
+  { echo "instances of the run: $(cat "$WORK/teardown-instances.txt")"; echo "security group: $sg"; echo "key pair: $pair"; echo "KMS key: $key"; echo "authority VM: ${authority:-deleted}"; } > "$EV/teardown.txt"
 }
 trap teardown EXIT
 
 # ---- the programs ----------------------------------------------------------
 step "build the programs from the tree ($TREE)"
-# The shipping daemons for both hosts; acp-bootstrap for the image built
-# without a build id, so that the image, and PCR0, follow the source.
+# The product's programs for both hosts, without a build id, so that the image
+# and its PCR0 follow the source. ../../trial/run.sh gives the release's link
+# flags in GOFLAGS, without a build id as well: those stand.
+LINK='-ldflags=-buildid= -s -w'; case "${GOFLAGS:-}" in *-ldflags=*) LINK="";; esac
 for b in sagvd acp-bootstrap acpctl; do
-  (cd "$ROOT" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags='-buildid= -s -w' -o "$WORK/$b" "./cmd/$b") || die "build $b"
+  (cd "$ROOT" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath ${LINK:+"$LINK"} -o "$WORK/$b" "./cmd/$b") || die "build $b"
 done
-(cd "$ROOT" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags='-buildid= -s -w' -o "$WORK/keygen" ./cmd/acp-keygen) || die "build acp-keygen"
+(cd "$ROOT" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath ${LINK:+"$LINK"} -o "$WORK/keygen" ./cmd/acp-keygen) || die "build acp-keygen"
 (cd "$ROOT" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags='-buildid= -s -w' -o "$WORK/parent" ./scripts/hardware-test/aws-nitro/crosscloud-e2e/parent) || die "build parent"
 # acp-bootstrap for this machine: seal-keys -pcr0 seals the enclave's key files here.
 (cd "$ROOT" && go build -trimpath -o "$WORK/acp-bootstrap-here" ./cmd/acp-bootstrap) || die "build acp-bootstrap for this machine"
@@ -150,6 +163,7 @@ aws ec2 create-key-pair --key-name "$RUN" --key-type ed25519 \
   --query KeyMaterial --output text > "$SSH_KEY" || die "key pair"
 chmod 600 "$SSH_KEY"
 AMI="$(aws ssm get-parameter --name /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64 --query Parameter.Value --output text)" || die "AMI"
+ASKED=1 # before the call: one that is cut off can leave the instance
 IID="$(aws ec2 run-instances --image-id "$AMI" --instance-type "$INSTANCE_TYPE" --enclave-options Enabled=true \
   --key-name "$RUN" --security-group-ids "$SG_ID" --iam-instance-profile Name=vaultgenome-nitro-parent \
   --metadata-options HttpTokens=required,HttpPutResponseHopLimit=1,HttpEndpoint=enabled \
@@ -167,10 +181,10 @@ step "bootstrap the parent"; phase bootstrap 5 fatal
 
 # ---- the source authority: a SEV-SNP Confidential VM on GCP ----------------
 step "the source authority: $GVM, n2d-standard-2 SEV-SNP in $GZ"
+GVM_UP=1 # before the create: a create that fails can leave the machine
 "${GCLOUD[@]}" compute instances create "$GVM" --zone "$GZ" --machine-type n2d-standard-2 --min-cpu-platform "AMD Milan" \
   --confidential-compute-type SEV_SNP --maintenance-policy TERMINATE --image-family ubuntu-2404-lts-amd64 --image-project ubuntu-os-cloud \
   --labels "vaultgenome-kit=nitro-xcc" >/dev/null || die "the authority VM"
-GVM_UP=1
 GIP="$("${GCLOUD[@]}" compute instances describe "$GVM" --zone "$GZ" --format='value(networkInterfaces[0].accessConfigs[0].natIP)')"
 for i in $(seq 1 40); do "${GCLOUD[@]}" compute ssh "$GVM" --zone "$GZ" --command true </dev/null >/dev/null 2>&1 && break; sleep 6; done
 "${GCLOUD[@]}" compute ssh "$GVM" --zone "$GZ" --command 'mkdir -p $HOME/xcc-in' </dev/null || die "no ssh to the authority"
@@ -247,7 +261,7 @@ aphase finish 6 soft
 scp -q -i "$SSH_KEY" -o UserKnownHostsFile="$WORK/known_hosts" -r "ec2-user@$PARENT_IP:vg/out" "$WORK/parent-out" || echo "download incomplete"
 
 # ---- AWS's own record --------------------------------------------------------
-teardown; trap - EXIT
+teardown; trap - EXIT INT TERM HUP PIPE
 step "CloudTrail: the Decrypt calls on the run's key (it can take up to 15 minutes)"
 START_ISO="$(python3 -c 'import datetime,sys; print(datetime.datetime.strptime(sys.argv[1], "%Y%m%dT%H%M%SZ").strftime("%Y-%m-%dT%H:%M:%SZ"))' "$TS")"
 for i in $(seq 1 20); do
@@ -269,10 +283,9 @@ for f in enclave-log-production.jsonl enclave-log-debug.jsonl describe-enclaves-
 done
 mkdir -p "$WORK/authority-out" && tar xzf "$WORK/authority-out.tgz" -C "$WORK/authority-out" 2>/dev/null
 for f in "$WORK/authority-out/out"/*; do [ -f "$f" ] && cp "$f" "$EV/authority-$(basename "$f")"; done
-# A signed receipt carries the enclave's attestation document whole, and
-# the document carries PCR3, which names the account: the document is
-# withheld from the evidence and its SHA-256 kept in its place. The
-# audit records carry the document's hash only.
+# A signed receipt carries the enclave's attestation document whole, and the
+# document carries PCR3, which names the account. The record keeps the
+# document's SHA-256 in its place. The audit records carry only its hash.
 python3 - "$EV" <<'PY'
 import hashlib, json, os, sys
 ev = sys.argv[1]

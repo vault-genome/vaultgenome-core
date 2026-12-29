@@ -292,9 +292,9 @@ func TestProvision_AzurePinsEachSidesBoot(t *testing.T) {
 		peer := teeCfg["peer"].(map[string]any)
 		require.Equal(t, "azure-sev-snp", peer["provider"], name)
 		require.Equal(t, []any{boot}, peer["pcr_digests"], name)
-		// The boot without IMA's PCR 10, quoted and sealed under (ADR 0037,
-		// amendment of 2026-10-28): a pin or a seal over PCR 10 does not
-		// hold across a restart on the images Azure ships.
+		// The boot without IMA's PCR 10, quoted and sealed under (ADR 0037): a pin
+		// or a seal over PCR 10 does not hold across a restart on the images Azure
+		// ships.
 		require.Equal(t, tee.TPMBootPCRsWithoutIMA, teeCfg["vtpm_quote_pcrs"], name)
 		require.Equal(t, tee.TPMBootPCRsWithoutIMA, teeCfg["vtpm_seal_pcrs"], name)
 	}

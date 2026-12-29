@@ -96,7 +96,6 @@ func TestGPUReport_ParsesTheCapturedH100Report(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, capturedVBIOSRIM, id)
 	require.Len(t, rep.FWID(), 48)
-	require.Equal(t, 1, rep.OpaqueDataVersion())
 	require.True(t, rep.NVDEC0Disabled(), "an H100 in confidential-computing mode runs with NVDEC0 disabled (opaque field 11 = 0x55)")
 	require.Len(t, chain, 5)
 	require.Equal(t, "GH100 A01 GSP FMC LF", chain[0].Subject.CommonName)
@@ -261,7 +260,7 @@ func TestRIM_GoldenMeasurementsMatchTheCapturedReport(t *testing.T) {
 		missed, err = CompareMeasurements(rep2, golden)
 		require.NoError(t, err)
 		require.Empty(t, missed)
-		rep2.Opaque[opaqueNVDEC0Status] = []byte{0xAA}
+		rep2.Opaque[opaqueNVDEC0Status] = OpaqueField{Value: []byte{0xAA}}
 		missed, err = CompareMeasurements(rep2, golden)
 		require.NoError(t, err)
 		require.Equal(t, []int{35}, missed)
@@ -340,7 +339,7 @@ func TestGPUEvaluator_EvaluatesTheCapturedH100(t *testing.T) {
 	e := ev.Evaluate(context.Background(), report, chain, nonce)
 	require.Empty(t, e.Errors)
 	require.True(t, e.Complete(), "%+v", e)
-	require.True(t, e.RIMSignaturesVerified(), "both manifests' XML signatures verified under their certificates chained to NVIDIA's CoRIM root")
+	require.True(t, e.DriverRIM.SignatureVerified && e.VBIOSRIM.SignatureVerified, "both manifests' XML signatures verified under their certificates chained to NVIDIA's CoRIM root")
 	require.Equal(t, "595.71.05", e.DriverVersion)
 	require.Equal(t, "96.00.9F.00.04", e.VBIOSVersion)
 	require.Equal(t, "GH100", e.HWModel, "the model NVIDIA's per-model identity CA names, as NVIDIA's tokens do")

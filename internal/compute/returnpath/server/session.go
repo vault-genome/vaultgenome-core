@@ -5,7 +5,10 @@ package server
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net"
+	"os"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath"
@@ -27,9 +30,8 @@ import (
 const CodeWorkerRejected = "worker_rejected_job"
 
 // CodeWorkerSignatureInvalid is emitted when the CandidateOutputFrame's
-// WorkerSignature fails verification, under the key's suite, via
-// WorkerKeyResolver. Category is Integrity; callers on cmd/sagvd wire
-// this into IncidentEvent emission.
+// WorkerSignature does not verify, under the key's suite, with the key
+// WorkerKeyResolver gives. Category is Integrity.
 const CodeWorkerSignatureInvalid = "worker_signature_invalid"
 
 // CodeManifestMismatch is emitted when the CandidateOutputFrame's
@@ -71,10 +73,10 @@ type SessionConfig struct {
 	// SystemClock.
 	Clock shared_time.Clock
 
-	// WorkerKeyResolver is consulted to verify the Ed25519 signature on
-	// every received CandidateOutputFrame. The KeyID used is the
-	// frame's WorkerSigningKeyID. Required — without it the server
-	// cannot prove non-repudiation on the worker emission.
+	// WorkerKeyResolver gives the key that the signature of every received
+	// CandidateOutputFrame is verified with, by the frame's
+	// WorkerSigningKeyID. Required: without it the worker's output is
+	// nobody's.
 	WorkerKeyResolver keys.Resolver
 
 	// WorkerKeyPurpose is the Purpose the resolver will be asked to
@@ -102,9 +104,9 @@ type SessionConfig struct {
 	OnIntegrityFailure func(err error)
 
 	// OnWorkerSignatureFailure fires when a CandidateOutputFrame's
-	// Ed25519 signature fails verification. The frame is passed so the
-	// caller can record it into an IncidentEvent; the error is already
-	// classified (CategoryIntegrity).
+	// signature does not verify. The frame is passed so that the caller
+	// can put it on record; the error is already classified
+	// (CategoryIntegrity).
 	OnWorkerSignatureFailure func(frame transport.CandidateOutputFrame, err error)
 
 	// OnSessionOpened fires after a successful handshake but before any
@@ -172,6 +174,7 @@ type Session struct {
 	conn       *transport.Conn
 	state      *transport.SessionState
 	raw        net.Conn
+	look       time.Duration // lastLook
 	closed     bool
 	shutReason string // last WriteShutdown reason, empty if none
 }
@@ -227,6 +230,7 @@ func Accept(cfg SessionConfig) (*Session, error) {
 		conn:  conn,
 		state: state,
 		raw:   cfg.Conn,
+		look:  lastLook,
 	}
 	if cfg.OnSessionOpened != nil {
 		cfg.OnSessionOpened(state)
@@ -234,23 +238,98 @@ func Accept(cfg SessionConfig) (*Session, error) {
 	return s, nil
 }
 
-// State returns the underlying transport.SessionState. Callers treat
-// it as read-only; see transport.Conn.State for the contract.
+// lastLook is how long WhileIdle looks at the wire once more after its wait,
+// for what has come there and was not read yet. Every job waits so long.
+const lastLook = 5 * time.Millisecond
+
+// WhileIdle runs wait, in which the session waits for its job, and watches
+// the wire meanwhile. A worker that has no job yet sends Heartbeats or
+// nothing. Anything else, the end of the connection above all, is the end of
+// the session, and ends the context wait was given. WhileIdle returns nil if
+// the worker is there when wait returns, and the session can serve a job; if
+// not, it returns what the worker left with.
+func (s *Session) WhileIdle(ctx context.Context, wait func(context.Context)) error {
+	waiting, end := context.WithCancel(ctx)
+	defer end()
+	watched := make(chan error, 1)
+	go func() {
+		var err error
+		for err == nil {
+			err = s.readIdle()
+		}
+		end()
+		watched <- err
+	}()
+	wait(waiting)
+
+	_ = s.raw.SetReadDeadline(time.Unix(1, 0)) // the watch ends where it stands
+	left := <-watched
+	if errors.Is(left, os.ErrDeadlineExceeded) {
+		left = s.lookOnceMore()
+	}
+	_ = s.raw.SetReadDeadline(time.Time{})
+	return left
+}
+
+// lookOnceMore reads what the watch had not come to: every frame that has
+// begun when s.look is over, to its end. HandshakeTimeout bounds the end of a
+// frame. It returns nil if the worker is there; the wire is between two frames
+// then.
+func (s *Session) lookOnceMore() error {
+	over := time.Now().Add(s.look) // nosemgrep: vg-direct-time-now -- a connection's deadline is by the system's clock
+	for {
+		_ = s.raw.SetReadDeadline(over)
+		if err := s.conn.Await(); errors.Is(err, os.ErrDeadlineExceeded) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		_ = s.raw.SetReadDeadline(time.Now().Add(s.cfg.HandshakeTimeout)) // nosemgrep: vg-direct-time-now -- as above
+		if err := s.readIdle(); err != nil {
+			return err
+		}
+	}
+}
+
+// readIdle reads one frame of a worker that has no job: nil is a Heartbeat,
+// anything else what the worker leaves with.
+func (s *Session) readIdle() error {
+	typ, _, err := s.conn.Read()
+	switch {
+	case err != nil:
+		return fmt.Errorf("returnpath/server: reading from a worker that has no job: %w", err)
+	case typ == transport.FrameTypeHeartbeat:
+		return nil
+	case typ == transport.FrameTypeShutdown:
+		return shared_errors.Operational(
+			transport.CodeShutdownNormal,
+			"returnpath/server: peer sent Shutdown before it had a job", nil)
+	default:
+		return shared_errors.Structural(
+			transport.CodeProtocolViolation,
+			"returnpath/server: unexpected frame type from a worker that has no job", nil)
+	}
+}
+
+// State returns the underlying transport.SessionState. Callers MUST
+// treat it as read-only — mutating TxKey or RxKey at runtime breaks MAC
+// continuity and is a programmer error.
 func (s *Session) State() *transport.SessionState { return s.state }
 
 // VerifiedCandidate is a CandidateOutput together with the worker
 // signing key ID under which its CandidateOutputFrame signature was
 // verified. The key ID is authenticated, not merely reported: it is
-// returned only after the frame's Ed25519 signature has checked out
-// against the key the WorkerKeyResolver holds for that ID, so callers
-// may record it as the provenance of the result (job view, audit chain).
+// returned only after the frame's signature has checked out against the
+// key the WorkerKeyResolver holds for that ID, so callers may record it
+// as the provenance of the result (job view, audit chain).
 type VerifiedCandidate struct {
 	Output             returnpath.CandidateOutput
 	WorkerSigningKeyID ids.KeyID
 }
 
 // ServeOneJob runs ServeOneJobVerified and returns only the candidate
-// output, for callers that do not need the signing-key provenance.
+// output. It is for tests: sagvd records the key that signed the output
+// and calls ServeOneJobVerified.
 func (s *Session) ServeOneJob(ctx context.Context, req transport.JobRequest) (returnpath.CandidateOutput, error) {
 	v, err := s.ServeOneJobVerified(ctx, req)
 	return v.Output, err
@@ -351,7 +430,7 @@ func (s *Session) ServeOneJobVerified(ctx context.Context, req transport.JobRequ
 			"returnpath/server: CandidateOutputFrame.Bytes exceeds JobRequest.ExpectedOutputMaxBytes", nil)
 	}
 
-	// Step 6: Ed25519-verify the worker signature.
+	// Step 6: verify the worker's signature.
 	if err := s.verifyWorkerSignature(frame); err != nil {
 		if s.cfg.OnWorkerSignatureFailure != nil {
 			s.cfg.OnWorkerSignatureFailure(frame, err)

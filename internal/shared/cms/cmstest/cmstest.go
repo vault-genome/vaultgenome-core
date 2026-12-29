@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Package cmstest writes CMS EnvelopedData in the profile KMS answers an
-// attested request with, for the fakes of KMS in tests (ADR 0036, part
-// three). The product reads that profile (internal/shared/cms) and never
-// writes it; only tests import this package.
+// attested request with, for the fakes of KMS in tests (ADR 0036,
+// decision 4). The product reads that profile (internal/shared/cms) and
+// never writes it; only tests import this package.
 package cmstest
 
 import (

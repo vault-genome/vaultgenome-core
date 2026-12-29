@@ -124,8 +124,8 @@ SENTINEL_CODE=0; wait "$SENTINEL" || SENTINEL_CODE=$?
 echo "sentinel exit=$SENTINEL_CODE" >> "$OUT/steps.txt"
 touch /root/sentinel.done
 wait "$PUSH" 2>/dev/null || true
-# The push loop already replicated the compromise report; this last push is
-# belt and suspenders and must never fail the run on a transient GCS blip.
+# The loop has already copied the compromise report. This last push must not
+# fail the run when the bucket does not answer for a moment.
 push_outbox "$OUTBOX" || true
 # The one hard check: a fired tripwire is exit 3 (compromised).
 [ "$SENTINEL_CODE" = 3 ] || { echo "sentinel exited $SENTINEL_CODE, want 3 (compromised)"; false; }

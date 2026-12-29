@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""An auditor's own verifier of the audit log (ADR 0034, part three).
+"""An auditor's own verifier of the audit log (ADR 0034, decision 6).
 
 It reads the daemon's audit file as bytes — bbolt pages, no library — and
 replays the chain the way the product's `acpctl audit verify` does, with
@@ -371,7 +371,7 @@ def verify(audit_path, pubkey_pem, kid):
         if evt.get("signing_key_id") != kid:
             result["errors"].append("event #%d: signed under %r, not %r" % (i, evt.get("signing_key_id"), kid))
             return result
-        alg = evt.get("alg") or "ed25519"   # absent on records before ADR 0031: Ed25519
+        alg = evt.get("alg") or "ed25519"   # absent on a record signed with Ed25519 (ADR 0031)
         if alg != suite:
             result["errors"].append("event #%d: alg %s but the public key is %s" % (i, alg, suite))
             return result

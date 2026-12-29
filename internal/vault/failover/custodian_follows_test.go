@@ -372,9 +372,9 @@ func TestCustodians_OneThatReleasedNothingFollowsTheOthers(t *testing.T) {
 	}
 	// The chip's maker answers for the parent's report no more: the record
 	// continues nothing — unless the reader took its share of the
-	// generation by that very record, which its log names (finding N10):
-	// then the parent is held to that log and to what its report claims, as
-	// at a failover, and the record is held to what is left.
+	// generation by that very record, which its log names: then the parent
+	// is held to that log and to what its report claims, as at a failover,
+	// and the record is held to what is left.
 	gone := stale{side.verifier}
 	if f, rejected, err := FindFollowing(attested, side.outbox, pinned, OwnSet(pinned, q.verifiers), nil, gone, side.verifier); err != nil || f != nil || rejected == nil ||
 		!strings.Contains(rejected.Reason, "not under the chip the policy pins as the primary") {

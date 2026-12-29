@@ -30,6 +30,12 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/validation/equivalence"
 )
 
+// fixtureClock stands still at one instant.
+func fixtureClock(t *testing.T) shared_time.Clock {
+	t.Helper()
+	return shared_time.NewFakeClock(time.Date(2026, 4, 20, 12, 0, 0, 0, time.UTC))
+}
+
 // The test door. When the test binary starts with VG_TEST_DOOR set it is
 // the door the GenomeReconstructor under test runs: it reads the request
 // on stdin and answers as that mode says, then exits. A door is a

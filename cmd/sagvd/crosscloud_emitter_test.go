@@ -9,12 +9,16 @@ import (
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/audit/chain"
+	"github.com/vault-genome/vaultgenome-core/internal/audit/chain/chaintest"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 	"github.com/vault-genome/vaultgenome-core/test/audittest"
 )
+
+// emitterTestKID is the kid that the emitter signs under in these tests.
+const emitterTestKID ids.KeyID = "xcc-audit-1"
 
 // makeEmitterFixture wires a fresh in-memory chain + audit-purpose
 // signing key + emitter. Returned values are independently usable
@@ -23,11 +27,11 @@ func makeEmitterFixture(t *testing.T) (*chainAuditEmitter, chain.Chain, *keys.In
 	t.Helper()
 	clock := shared_time.NewFakeClock(time.Date(2026, 5, 9, 13, 0, 0, 0, time.UTC))
 	store := keys.NewInMemoryStore(clock)
-	if _, err := store.GenerateSigning(CrossCloudAuditSigningKeyID, keys.PurposeSigningAudit); err != nil {
+	if _, err := store.GenerateSigning(emitterTestKID, keys.PurposeSigningAudit); err != nil {
 		t.Fatalf("generate audit key: %v", err)
 	}
-	c := chain.NewInMemoryChain()
-	emitter, err := newChainAuditEmitter(c, store, CrossCloudAuditSigningKeyID, clock, "xcc-evt-")
+	c := chaintest.New()
+	emitter, err := newChainAuditEmitter(c, store, emitterTestKID, clock, "xcc-evt-")
 	if err != nil {
 		t.Fatalf("newChainAuditEmitter: %v", err)
 	}
@@ -39,10 +43,10 @@ func makeEmitterFixture(t *testing.T) (*chainAuditEmitter, chain.Chain, *keys.In
 func TestNewChainAuditEmitter_RequiresAllFields(t *testing.T) {
 	clock := shared_time.NewFakeClock(time.Now())
 	store := keys.NewInMemoryStore(clock)
-	if _, err := store.GenerateSigning(CrossCloudAuditSigningKeyID, keys.PurposeSigningAudit); err != nil {
+	if _, err := store.GenerateSigning(emitterTestKID, keys.PurposeSigningAudit); err != nil {
 		t.Fatalf("generate: %v", err)
 	}
-	c := chain.NewInMemoryChain()
+	c := chaintest.New()
 
 	cases := []struct {
 		name      string
@@ -52,10 +56,10 @@ func TestNewChainAuditEmitter_RequiresAllFields(t *testing.T) {
 		clock     shared_time.Clock
 		wantErr   string
 	}{
-		{"chain nil", nil, store, CrossCloudAuditSigningKeyID, clock, "chain required"},
-		{"signer nil", c, nil, CrossCloudAuditSigningKeyID, clock, "signer required"},
+		{"chain nil", nil, store, emitterTestKID, clock, "chain required"},
+		{"signer nil", c, nil, emitterTestKID, clock, "signer required"},
 		{"kid empty", c, store, "", clock, "signerKID required"},
-		{"clock nil", c, store, CrossCloudAuditSigningKeyID, nil, "clock required"},
+		{"clock nil", c, store, emitterTestKID, nil, "clock required"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -70,9 +74,9 @@ func TestNewChainAuditEmitter_RequiresAllFields(t *testing.T) {
 func TestNewChainAuditEmitter_EmptyPrefixDefaults(t *testing.T) {
 	clock := shared_time.NewFakeClock(time.Now())
 	store := keys.NewInMemoryStore(clock)
-	store.GenerateSigning(CrossCloudAuditSigningKeyID, keys.PurposeSigningAudit)
-	c := chain.NewInMemoryChain()
-	emitter, err := newChainAuditEmitter(c, store, CrossCloudAuditSigningKeyID, clock, "")
+	store.GenerateSigning(emitterTestKID, keys.PurposeSigningAudit)
+	c := chaintest.New()
+	emitter, err := newChainAuditEmitter(c, store, emitterTestKID, clock, "")
 	if err != nil {
 		t.Fatalf("newChainAuditEmitter(empty prefix): %v", err)
 	}
@@ -118,8 +122,8 @@ func TestChainAuditEmitter_Emit_HappyPath(t *testing.T) {
 	if string(evt.Payload) != `{"decision_id":"dec-1"}` {
 		t.Errorf("payload = %s; want JSON literal", evt.Payload)
 	}
-	if evt.SigningKeyID != CrossCloudAuditSigningKeyID {
-		t.Errorf("SigningKeyID = %s; want %s", evt.SigningKeyID, CrossCloudAuditSigningKeyID)
+	if evt.SigningKeyID != emitterTestKID {
+		t.Errorf("SigningKeyID = %s; want %s", evt.SigningKeyID, emitterTestKID)
 	}
 	if len(evt.Hash) != audit_event.HashSize {
 		t.Errorf("Hash size = %d; want %d", len(evt.Hash), audit_event.HashSize)
@@ -306,8 +310,8 @@ func TestLoadCrossCloudMaterials_PopulatesAuditAndIDGen(t *testing.T) {
 		t.Fatal("LoadCrossCloudMaterials returned nil")
 	}
 	defer func() { _ = materials.Close() }()
-	// Phase 4 expansion: AuditChain, AuditEmitter, IDGenerator,
-	// NonceSource MUST all be wired.
+	// AuditChain, AuditEmitter, IDGenerator and NonceSource must all be
+	// wired.
 	if materials.AuditChain == nil {
 		t.Error("AuditChain not populated")
 	}

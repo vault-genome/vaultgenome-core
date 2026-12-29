@@ -3,18 +3,12 @@
 
 package tee
 
-// Benchmarks for the simulated TEE backend's hot paths. Used by the
-// Performance Regression CI workflow (.github/workflows/bench.yml) to
-// detect when a refactor silently makes attestation, sealing, or
-// unsealing measurably slower.
+// Benchmarks of the simulated TEE: Quote, Verify, Seal and Unseal. On a pull
+// request the bench workflow (.github/workflows/bench.yml) runs them on the
+// change and on main and compares the two.
 //
-// The simulated backend is the only backend we can benchmark on a
-// hosted CI runner — real-hardware backends require physical SGX /
-// SEV / Nitro that we don't have until Phase 2 budget. The simulated
-// backend is the upper-bound performance ceiling: real hardware
-// adds 10-100× overhead from device ioctls and crypto-coprocessor
-// round-trips, so a regression in simulated performance is likely a
-// regression in production performance.
+// A TEE in hardware is not measured here, because a hosted runner has none. Its
+// device and its firmware add their own time to what these benchmarks show.
 
 import (
 	"bytes"
@@ -35,8 +29,8 @@ func benchmarkSimulator(b *testing.B) (*Simulated, *SimulatedVerifier, []byte) {
 	return sim, verifier, nonce
 }
 
-// BenchmarkSimulated_Quote — Producer.Quote hot path. Measures
-// Ed25519 sign + framing of an attestation envelope.
+// BenchmarkSimulated_Quote measures Quote: an Ed25519 signature and the
+// evidence around it.
 func BenchmarkSimulated_Quote(b *testing.B) {
 	sim, _, nonce := benchmarkSimulator(b)
 	b.ResetTimer()
@@ -48,8 +42,8 @@ func BenchmarkSimulated_Quote(b *testing.B) {
 	}
 }
 
-// BenchmarkSimulated_Verify — Verifier.Verify hot path. Measures
-// Ed25519 verify + framing decode.
+// BenchmarkSimulated_Verify measures Verify: the evidence parsed and its
+// Ed25519 signature checked.
 func BenchmarkSimulated_Verify(b *testing.B) {
 	sim, verifier, nonce := benchmarkSimulator(b)
 	ev, err := sim.Quote(nonce)
@@ -65,8 +59,7 @@ func BenchmarkSimulated_Verify(b *testing.B) {
 	}
 }
 
-// BenchmarkSimulated_Seal — Sealer.Seal hot path with realistic
-// 1 KB payload. AES-256-GCM throughput.
+// BenchmarkSimulated_Seal_1KB measures Seal of 1 KB, under AES-256-GCM.
 func BenchmarkSimulated_Seal_1KB(b *testing.B) {
 	sim, _, _ := benchmarkSimulator(b)
 	pt := bytes.Repeat([]byte{0x77}, 1024)
@@ -81,7 +74,7 @@ func BenchmarkSimulated_Seal_1KB(b *testing.B) {
 	}
 }
 
-// BenchmarkSimulated_Unseal_1KB — Sealer.Unseal hot path.
+// BenchmarkSimulated_Unseal_1KB measures Unseal of 1 KB.
 func BenchmarkSimulated_Unseal_1KB(b *testing.B) {
 	sim, _, _ := benchmarkSimulator(b)
 	pt := bytes.Repeat([]byte{0x77}, 1024)
@@ -100,8 +93,7 @@ func BenchmarkSimulated_Unseal_1KB(b *testing.B) {
 	}
 }
 
-// BenchmarkSimulated_Seal_64KB — sealing throughput at the larger
-// payload size that sessions exchange.
+// BenchmarkSimulated_Seal_64KB measures Seal of 64 KB.
 func BenchmarkSimulated_Seal_64KB(b *testing.B) {
 	sim, _, _ := benchmarkSimulator(b)
 	pt := bytes.Repeat([]byte{0x55}, 64*1024)

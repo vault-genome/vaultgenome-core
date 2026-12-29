@@ -17,8 +17,8 @@ import (
 )
 
 // A source believes a restore failed on the destination's TEE's word on
-// it, and on nothing else (finding A8-5): a failure that verifies under
-// the destination's TEE family, signed by the measurement the key was
+// it, and on nothing else: a failure that verifies under the
+// destination's TEE family, signed by the measurement the key was
 // released to and naming the key asked of, is final; one signed by
 // another TEE, of another key, or not as signed, is no word, and the
 // source asks again.

@@ -32,8 +32,7 @@ func (m *ReconstructionJobManifest) UnmarshalJSON(data []byte) error {
 }
 
 // CanonicalBytes returns the bytes covered by Signature. Signature is
-// excluded from its own cover-bytes. The SHA-256 of these bytes is what
-// op.manifest_integrity re-verifies. Encoding is crypto.CanonicalJSON.
+// excluded from its own cover-bytes. Encoding is crypto.CanonicalJSON.
 func (m *ReconstructionJobManifest) CanonicalBytes() ([]byte, error) {
 	if err := m.Validate(); err != nil {
 		return nil, err

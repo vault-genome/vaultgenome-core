@@ -179,8 +179,8 @@ func TestCustodians_TheNextPolicyInheritsAReplacement(t *testing.T) {
 // from the two, restores the generation and gates it; each confirms its
 // own release. Under the next policy and given nothing it inherits, a
 // custodian knows no set the replacement left, and holds the record that
-// names it in its own place (finding N7): custodian two releases its share
-// of generation 2 all the same.
+// names it in its own place: custodian two releases its share of
+// generation 2 all the same.
 func TestCustodians_FailOverUnderTheNextPolicyAfterAReplacement(t *testing.T) {
 	t.Parallel()
 	x := newReplacingRig(t, 1)
@@ -293,11 +293,11 @@ func TestCustodians_FailOverUnderTheNextPolicyAfterAReplacement(t *testing.T) {
 // the measurement before (decision 8). The sentinel seals nothing anew for
 // that — the next policy names the machines its newest record names (ADR
 // 0042, decision 9) —, and no custodian of the next policy knows the set the
-// replacement left: each holds the newest record in its own place (finding
-// N7). Custodian two and the machine that came in release their shares of
-// generation 2, which the sentinel dealt them, and the standby assembles
-// the key from the two, restores the generation and gates it. Were the
-// record no word to them, the failover would wait on it for good.
+// replacement left: each holds the newest record in its own place. Custodian
+// two and the machine that came in release their shares of generation 2,
+// which the sentinel dealt them, and the standby assembles the key from the
+// two, restores the generation and gates it. Were the record no word to
+// them, the failover would wait on it for good.
 func TestCustodians_UnderANextPolicyThatPinsAnotherMeasurementTheNewestGenerationIsReleased(t *testing.T) {
 	t.Parallel()
 	x := newReplacingRig(t, 1)

@@ -14,14 +14,14 @@ import (
 
 // A key assembled from custodians' shares is kept while one of the
 // decisions they were released under is open, and erased when the last of
-// them closes, with what was assembled of it (finding A8-10): the standby
-// restores it, and tries again a restore that failed, while one of them
-// can still take the receipt; a later release, under decisions open then,
-// assembles the key anew. Custodian one releases under a decision open for
-// two minutes, custodian two under one open for ten: the key is assembled
-// and registered. At two minutes it is held still; at ten it is erased —
-// the keystore holds it no more, and the destination holds no assembly of
-// it and no delivery —; under new decisions the two release again, and the
+// them closes, with what was assembled of it: the standby restores it, and
+// tries again a restore that failed, while one of them can still take the
+// receipt; a later release, under decisions open then, assembles the key
+// anew. Custodian one releases under a decision open for two minutes,
+// custodian two under one open for ten: the key is assembled and
+// registered. At two minutes it is held still; at ten it is erased — the
+// keystore holds it no more, and the destination holds no assembly of it
+// and no delivery —; under new decisions the two release again, and the
 // key is assembled and registered anew.
 func TestCustody_AnAssembledKeyGoesWithTheLastOfItsDecisions(t *testing.T) {
 	t.Parallel()

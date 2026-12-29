@@ -40,9 +40,9 @@ type AttestationDetail struct {
 	// Evaluations are the verifier's own evaluations of the GPUs'
 	// reports, one per report, when the policy asked for them.
 	Evaluations []GPUEvaluation `json:"evaluations,omitempty"`
-	// Verifier is the delegated Verifier's result (ADR 0025, step 2b)
-	// when appraisal was delegated: the EAR itself, re-verifiable
-	// offline under the Verifier's key, and what this side read from it.
+	// Verifier is the delegated Verifier's result (ADR 0025) when
+	// appraisal was delegated: the EAR itself, re-verifiable offline
+	// under the Verifier's key, and what this side read from it.
 	Verifier *VerifierResult `json:"verifier,omitempty"`
 }
 

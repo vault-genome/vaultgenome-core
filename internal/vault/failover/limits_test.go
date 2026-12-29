@@ -112,8 +112,9 @@ func TestPolicyPinsThePrimary(t *testing.T) {
 	}
 }
 
-// Under a pinning policy the drill runs as before — the records carry the
-// chip's word — and the decision names the primary's measurement.
+// Under a pinning policy the drill runs as under any other — the records
+// carry the chip's word — and the decision names the primary's
+// measurement.
 func TestFailoverOnCompromiseWithAPinnedPrimary(t *testing.T) {
 	d := newDrill(t, 1.5, -2)
 	primary, verifier := primaryTEE(t)

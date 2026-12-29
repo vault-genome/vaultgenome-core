@@ -415,12 +415,12 @@ func TestOffer_NoMoreKeysThanADealerDealsBy(t *testing.T) {
 }
 
 // A member offers a dealer a key for each generation the dealer deals it,
-// and one for the dealer's opening (finding A1-5): one key for one
-// envelope. Each is made when it is first asked for and is the same until
-// it is destroyed; the key of one generation opens nothing as another's;
-// the keys held are listed by what they are for; a destruction names the
-// generation and touches no other key; and a key is offered for a genome
-// key's generation or for an opening, nothing else.
+// and one for the dealer's opening: one key for one envelope. Each is
+// made when it is first asked for and is the same until it is destroyed;
+// the key of one generation opens nothing as another's; the keys held are
+// listed by what they are for; a destruction names the generation and
+// touches no other key; and a key is offered for a genome key's
+// generation or for an opening, nothing else.
 func TestOffer_AKeyForEachGeneration(t *testing.T) {
 	h := newHost(t)
 	k := h.of(replaces(1))
@@ -510,8 +510,8 @@ func TestOffer_ADestructionInterruptedIsFinished(t *testing.T) {
 	require.NoError(t, k.Spend(2, tag, WhyJoined, at))
 	// The record is written, and the file is still there: the key opens
 	// nothing and is no live offer — a record written is a destruction, as
-	// in sharekeys (finding A1-4) —; spending it again finishes the wipe,
-	// and its record says what it said.
+	// in sharekeys —; spending it again finishes the wipe, and its record
+	// says what it said.
 	require.NoError(t, os.WriteFile(live, sealed, 0o600))
 	_, err = k.Offered(2, "", tag)
 	require.ErrorIs(t, err, ErrSpent)
@@ -1021,9 +1021,9 @@ func TestShare_IsKeptCheckedAndDestroyedOnce(t *testing.T) {
 	require.Equal(t, []Held{{KeyID: g4.kid, Sharing: g4.old.ID(), Index: 2, DestroyedAt: at}, {KeyID: g5.kid, Sharing: g5.old.ID(), Index: 2}}, held)
 
 	// The record is written, and the file is still there: the share opens
-	// nothing — a record written is a destruction, as in sharekeys (finding
-	// A1-4) —, it is listed once, as destroyed, and destroying it again
-	// finishes the wipe and leaves its record as it was.
+	// nothing — a record written is a destruction, as in sharekeys —, it is
+	// listed once, as destroyed, and destroying it again finishes the wipe
+	// and leaves its record as it was.
 	require.NoError(t, os.WriteFile(filepath.Join(k.dir, name4+".json"), body4, 0o600))
 	_, _, err = k.Share(g4.kid)
 	require.ErrorIs(t, err, ErrShareDestroyed)

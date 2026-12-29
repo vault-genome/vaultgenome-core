@@ -5,13 +5,13 @@
 # check_dep_depth.sh — fails if the transitive dependency graph exceeds the
 # depth cap set by docs/doctrine/ci-security-policy.md §3.2.
 #
-# Doctrinal role
+# Why
 #
-#   Every transitive hop multiplies the supply-chain blast radius. Policy §3.2
-#   therefore fixes a hard cap of three: no direct dependency may pull in a
-#   chain longer than 3 edges (direct = depth 1, its dep = depth 2, etc.).
-#   Exceptions are permissible only when documented in
-#   docs/dependencies/exceptions.md with both founders' sign-off.
+#   Every transitive hop widens what the product has to trust. Policy §3.2
+#   therefore fixes a hard cap of three: no path from the module may be longer
+#   than 3 edges (a direct dependency is at depth 1, its dependency at depth 2,
+#   etc.). An exception stands by name in scripts/dep_depth_exceptions.txt.
+#   While there is no exception there is no such file.
 #
 # Algorithm
 #
@@ -22,10 +22,8 @@
 #      @version suffix.
 #   3. BFS from the main module. Depth of main = 0. Depth of a direct
 #      dependency = 1. Fail if any reachable node has depth > MAX_DEPTH.
-#   4. Explicitly allow entries listed in scripts/dep_depth_exceptions.txt
-#      (one module-path prefix per line, `#` comments ignored). This mirrors
-#      the exceptions mechanism in docs/doctrine/ci-security-policy.md §3.2 without
-#      requiring the script to parse the prose markdown.
+#   4. Explicitly allow entries listed in scripts/dep_depth_exceptions.txt (one
+#      module-path prefix per line, `#` comments ignored).
 #
 # The script does not modify files and is safe to run locally.
 

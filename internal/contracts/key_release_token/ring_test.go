@@ -24,11 +24,11 @@ func ringFixture() KeyReleaseToken {
 	return tok
 }
 
-// A token of shares released under a policy that names no fleet is what
-// it was before a release could name a turn: schema 3, and the same bytes
-// under the signature and on the wire. The two digests are those the tree
-// before the change (1bac2a43) gives for shareFixture.
-func TestKeyReleaseToken_ATokenOfSharesIsWhatItWas(t *testing.T) {
+// A token of shares released under a policy that names no fleet is of
+// schema 3, and its bytes, under the signature and on the wire, are those
+// a reader that knows no turns expects. The two digests hold shareFixture
+// to them.
+func TestKeyReleaseToken_ATokenOfSharesKeepsItsBytes(t *testing.T) {
 	t.Parallel()
 	require.EqualValues(t, 3, SchemaVersionShares)
 	tok := shareFixture()

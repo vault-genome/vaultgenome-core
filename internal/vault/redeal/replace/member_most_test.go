@@ -20,9 +20,9 @@ import (
 // re-dealing, and of no more: what comes past that is not kept, nothing of
 // it is on the log, and whoever brought it is told which bound it met.
 // What the machine took of that dealer stays, and another dealer's
-// dealings are taken as before. Before this was built the machine kept
-// every one, each of up to four mebibytes, with a fault for each, for as
-// long as the dealer went on.
+// dealings are taken all the same. Without the bound the machine would
+// keep every one, each of up to four mebibytes, with a fault for each, for
+// as long as the dealer goes on.
 func TestMember_KeepsOfADealerNoMoreThanADealerMakes(t *testing.T) {
 	x := newRig(t)
 	m := x.member()

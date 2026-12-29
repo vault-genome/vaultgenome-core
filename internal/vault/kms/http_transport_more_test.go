@@ -44,9 +44,8 @@ func TestNewHTTPTransport_KeepsWhatItIsGiven(t *testing.T) {
 	require.Equal(t, 3*stdtime.Second, tx.timeout)
 }
 
-// An answer past the most the transport reads is no answer (finding
-// A8-5): it is not read on, and the custodian asks again. As first built
-// the transport read whatever came, without bound.
+// An answer past the most the transport reads is no answer: it is not read
+// on, and the custodian asks again.
 func TestHTTPTransport_AnAnswerPastItsBoundIsNone(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -60,10 +59,9 @@ func TestHTTPTransport_AnAnswerPastItsBoundIsNone(t *testing.T) {
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational), "%v", err)
 }
 
-// The transport follows no redirect (finding A8-5, with A4-7): the
-// destination is the endpoint the policy names, and an answer that sends
-// the custodian elsewhere is an answer — not a 2xx, so no answer it can
-// use — and not a place it goes.
+// The transport follows no redirect: the destination is the endpoint the
+// policy names, and an answer that sends the custodian elsewhere is an answer
+// — not a 2xx, so no answer it can use — and not a place it goes.
 func TestHTTPTransport_FollowsNoRedirect(t *testing.T) {
 	t.Parallel()
 	var elsewhere atomic.Int32

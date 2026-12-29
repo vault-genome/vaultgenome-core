@@ -122,25 +122,20 @@ func (m Custodian) escrowTag() string {
 	return escrow.KeyTag(pub)
 }
 
-// custodyMatches holds a generation's custody, as its seal record states
-// it and its shares document carries it, to the policy's: the same
-// threshold, and every share encapsulated to a key of the custodian the
-// policy gives that index — its escrow key in the policy, or the key a
-// word of that custodian offers. The word is beside the share (decision
-// 4), and is held to the custodian this policy names: its signature, its
-// chip's report at a measurement this policy pins, and that sentinel. The
-// sentinel took it under the policy then in force, which may be one
-// before this: what was dealt under one policy of the operator's is still
-// its custodians' to release under the next, for as long as the next
-// names the same machine in that place (formal/README.md, part five).
-func (p Policy) custodyMatches(c *sentinel.Custody, doc escrow.Shares, sentinelID string, verifiers CustodianVerifiers) error {
-	return p.dealtTo(p.Custody.Custodians, c, doc, sentinelID, verifiers)
-}
-
-// dealtTo is custodyMatches for a set of custodians: the policy's own, or
-// a set a re-dealing left in force (InForce), each machine in its place
-// and verifiers by those places. A machine of the reserve that took a
-// place is held to what the policy names for it, as a custodian is.
+// dealtTo holds a generation's custody, as its seal record states it and
+// its shares document carries it, to a set of custodians: the policy's own,
+// or a set a re-dealing left in force (InForce), each machine in its place
+// and verifiers by those places. The threshold is the policy's, and every
+// share is encapsulated to a key of the custodian in that place: its escrow
+// key in the policy, or the key a word of that custodian offers. The word is
+// beside the share (decision 4), and is held to the custodian this policy
+// names: its signature, its chip's report at a measurement this policy
+// pins, and that sentinel. The sentinel took it under the policy then in
+// force, which may be one before this: what was dealt under one policy of
+// the operator's is still its custodians' to release under the next, for as
+// long as the next names the same machine in that place (formal/README.md,
+// part five). A machine of the reserve that took a place is held to what
+// the policy names for it, as a custodian is.
 func (p Policy) dealtTo(set []Custodian, c *sentinel.Custody, doc escrow.Shares, sentinelID string, verifiers CustodianVerifiers) error {
 	return p.dealtToBut(set, nil, c, doc, sentinelID, verifiers)
 }
@@ -173,8 +168,8 @@ func (p Policy) dealtToBut(set []Custodian, but []int, c *sentinel.Custody, doc 
 // is encapsulated to that machine's escrow key, or to the key the word
 // beside it offers, under that machine's signature and its chip's report.
 // The word is read long after the sentinel took it, and its report is held
-// to what it claims, not to its chip maker again (sentinel.WordCheck.Later;
-// finding N9).
+// to what it claims, not to its chip maker again
+// (sentinel.WordCheck.Later).
 func (p Policy) dealtToPlace(set []Custodian, i int, c *sentinel.Custody, doc escrow.Shares, sentinelID string, verifiers CustodianVerifiers) error {
 	m := set[i]
 	switch {
@@ -321,9 +316,9 @@ func (e *Executor) custodianFailover(ctx context.Context, t Trigger) (Report, er
 		return rep.fail(err), err
 	case e.ring != nil && pr.Spent() && e.cfg.Clock.Now().Before(e.closes(*pr.Open)):
 		// The restore of this turn's move is confirmed, and its decision is
-		// open: what is left is for the server it went to to go on (Continue),
-		// and nothing is decided beside it — unless the operator's stop
-		// closes the decision (stoppedAfterConfirm).
+		// open: what is left is for the server it went to to go on
+		// (ContinueOnce), and nothing is decided beside it — unless the
+		// operator's stop closes the decision (stoppedAfterConfirm).
 		if next, closed, err := e.stoppedAfterConfirm(rep, *pr.Open); closed || err != nil {
 			return next, err
 		}
@@ -609,8 +604,8 @@ func (e *Executor) takeUp(ctx context.Context, observe func() *Trigger, gone boo
 		return Report{}, false, nil
 	case e.ring != nil && pr.Released != nil:
 		// Its restore is confirmed: what is left is for the server it went to
-		// to go on (Resume, Continue) — unless the operator's stop closes the
-		// decision while its life is open (stoppedAfterConfirm), or the
+		// to go on (Resume, ContinueOnce) — unless the operator's stop closes
+		// the decision while its life is open (stoppedAfterConfirm), or the
 		// restore is gone.
 		if e.cfg.Clock.Now().Before(e.closes(*pr.Open)) {
 			if next, closed, err := e.stoppedAfterConfirm(e.takenUp(rep, *pr.Open), *pr.Open); closed || err != nil {
@@ -1759,7 +1754,7 @@ func (e *Executor) hold(ctx context.Context, t Trigger, named kms.Named) (vouche
 		// chip's maker again: a generation sealed long before its failover is
 		// not lost to a certificate that has run out, a TCB raised since, or
 		// a maker that does not answer (ADR 0042, "What a later reader cannot
-		// check"; finding N10).
+		// check").
 		read := rec.Attested
 		took, err := e.tookOnTheLog()
 		if err != nil {
@@ -1788,8 +1783,7 @@ func (e *Executor) hold(ctx context.Context, t Trigger, named kms.Named) (vouche
 		// to it then. A link that is not the sentinel's says nothing of the
 		// generation following this custodian's chain, and the custodian
 		// vouches only for a generation its copy holds — the one it reads
-		// again when it is started again (onRecord). It comes again
-		// (finding A6-7).
+		// again when it is started again (onRecord). It comes again.
 		return vouched{}, fmt.Errorf("generation %d passes its checks, and its record, as the standby gave it, did not go into this custodian's copy of the outbox: it, or one before it on the way, is not under the primary's chip as the policy pins it, or could not be held to it", generation)
 	}
 	doc, err := sentinel.CheckShares(e.cfg.Outbox, rec)
@@ -1823,13 +1817,13 @@ func (e *Executor) hold(ctx context.Context, t Trigger, named kms.Named) (vouche
 // custodian would say none of a generation whose record names a set no
 // re-dealing left — a sentinel that put one there, by the hand of whoever
 // holds its key —, or one of a policy before that this policy does not
-// inherit (decision 8), and the standby would have nothing to step back by
-// (finding N7). An envelope that does not open is a fault, put on the record
-// (fault), and refuses the generation when nothing else of it is held; an
-// envelope whose key went as a re-dealing's shares came in force is none:
-// what the custodian holds of the generation is what re-dealings made. A
-// share it holds by a re-dealing and could not open now is no word either:
-// the others are released, and with none it comes again.
+// inherit (decision 8), and the standby would have nothing to step back by.
+// An envelope that does not open is a fault, put on the record (fault), and
+// refuses the generation when nothing else of it is held; an envelope whose
+// key went as a re-dealing's shares came in force is none: what the
+// custodian holds of the generation is what re-dealings made. A share it
+// holds by a re-dealing and could not open now is no word either: the others
+// are released, and with none it comes again.
 //
 // A record of a policy before this one that dealt the generation to that
 // policy's own set is held to this policy's set all the same: what was
@@ -1965,7 +1959,7 @@ func (e *Executor) shares(rec sentinel.SealRecord, doc escrow.Shares) ([]kms.Key
 		out = append(out, shareMaterial(rec.KeyID, made.Shares[i], made.Of[i]))
 	}
 	if n := len(out) - kms.MaxSharesOfAKey; n > 0 {
-		// The newest it holds go, as its opening names them (Keeper.Holdings):
+		// The newest it holds go, as its opening names them (Keepers.Holdings):
 		// a destination takes no more from one custodian. The sentinel's
 		// sharing is the oldest, and each re-dealing's newer than the one
 		// before it.
@@ -2132,10 +2126,10 @@ func (e *Executor) faultOnRecord(fault custodyFaultPayload) (bool, error) {
 // the copy is one chain at every moment; the shares go in with their
 // record. A record under the sentinel's key alone — whoever holds the key
 // outside the primary can make one — does not stand in the copy in the
-// place of the sentinel's (finding A6-7). One that does not go in is held
-// to the checks of the handshake as any record is: the generation's own,
-// not under the chip, is refused as it was. inCopy says whether the
-// generation's record is in the copy; vouch vouches only for one that is.
+// place of the sentinel's. One that does not go in is held to the checks
+// of the handshake as any record is: the generation's own, not under the
+// chip, is refused as it was. inCopy says whether the generation's record
+// is in the copy; vouch vouches only for one that is.
 //
 // One thing here is a finding (found): a record that is the sentinel's,
 // of the generation asked for, and not of the chain this custodian holds.
@@ -2360,8 +2354,8 @@ func (e *Executor) adopt(name string, raw []byte, valid func(have []byte) bool) 
 //
 // A later heartbeat that says the sentinel was stopped by its operator is
 // a word that there is no failover, and stands the custodian down as its
-// own watch would (standsDown; finding A6-6) — unless a report of a
-// compromise is the last word beside it.
+// own watch would (standsDown) — unless a report of a compromise is the
+// last word beside it.
 func (e *Executor) lastWord(ctx context.Context, t Trigger, named []kms.OutboxWord) (*sentinel.Link, time.Time, error) {
 	pub := e.from.Key
 	last, at := t.reportedLast(), t.At
@@ -2446,19 +2440,18 @@ func (e *Executor) lastWord(ctx context.Context, t Trigger, named []kms.OutboxWo
 // standsDown says whether a later heartbeat the standby names, h, stands
 // this custodian down: one that says the sentinel was stopped by its
 // operator is a word that there is no failover, and the custodian stands
-// down on it as its own watch would (Watcher: finding A6-6). Under a
-// policy whose stopped_grace_seconds is 0, for as long as the standby
-// names it; under a grace, until the grace has passed since this executor
-// first learned of the stop — one run of stopped words, which a later
-// word that is not stopped ends —, and then the stop is overdue and the
-// word is the last. A custodian whose own trigger is the stop overdue has
-// counted the grace already. A sentinel of a ring that halted by itself —
-// its custodians not heard, or the ring moved on — stands nothing down
-// (ADR 0045, decision 5), and neither does one halted under the
-// operator's stop list, which speaks on (decision 3): only the operator's
-// stop of the sentinel's process does (sentinel.Heartbeat.ProcessStopped).
-// Standing down is an error and no finding: nothing is refused, and the
-// custodian comes again.
+// down on it as its own watch would (Watcher). Under a policy whose
+// stopped_grace_seconds is 0, for as long as the standby names it; under a
+// grace, until the grace has passed since this executor first learned of
+// the stop — one run of stopped words, which a later word that is not
+// stopped ends —, and then the stop is overdue and the word is the last. A
+// custodian whose own trigger is the stop overdue has counted the grace
+// already. A sentinel of a ring that halted by itself — its custodians not
+// heard, or the ring moved on — stands nothing down (ADR 0045, decision
+// 5), and neither does one halted under the operator's stop list, which
+// speaks on (decision 3): only the operator's stop of the sentinel's
+// process does (sentinel.Heartbeat.ProcessStopped). Standing down is an
+// error and no finding: nothing is refused, and the custodian comes again.
 func (e *Executor) standsDown(t Trigger, h sentinel.Heartbeat) error {
 	if !h.ProcessStopped() {
 		e.stoppedFrom = time.Time{}

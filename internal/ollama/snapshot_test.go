@@ -4,7 +4,6 @@
 package ollama
 
 import (
-	"archive/tar"
 	"bytes"
 	"encoding/json"
 	"os"
@@ -12,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/vault-genome/vaultgenome-core/internal/shared/safetar"
 )
 
 // fakeStore lays out an Ollama model store for ref under a new home:
@@ -66,13 +67,26 @@ func writeManifest(t *testing.T, home, ref string, mf ManifestRef) {
 	}
 }
 
+// CapturePayload is Capture into memory: it returns the snapshot and the
+// payload's bytes.
+func CapturePayload(modelRef, ollamaHome string) (Snapshot, []byte, error) {
+	var buf bytes.Buffer
+	snap, _, err := Capture(modelRef, ollamaHome, &buf)
+	if err != nil {
+		return Snapshot{}, nil, err
+	}
+	return snap, buf.Bytes(), nil
+}
+
 var (
 	weights  = bytes.Repeat([]byte("GGUF\x00\x01weights-"), 4096)
 	template = []byte("{{ .Prompt }}")
 	config   = []byte(`{"model_format":"gguf","model_family":"llama"}`)
 )
 
-func TestCaptureRestoreVerify_RoundTripIsByteExact(t *testing.T) {
+// The payload is the store as it is on disk: extracted as a restore
+// extracts it, it holds the manifest and every blob byte for byte.
+func TestCapture_ThePayloadIsTheStoreByteForByte(t *testing.T) {
 	home, mf := fakeStore(t, "llama3.2:3b", config, weights, template)
 	snap, payload, err := CapturePayload("llama3.2:3b", home)
 	if err != nil {
@@ -88,11 +102,11 @@ func TestCaptureRestoreVerify_RoundTripIsByteExact(t *testing.T) {
 	}
 
 	restored := filepath.Join(t.TempDir(), "restored-home")
-	if _, err := Restore(payload, restored); err != nil {
-		t.Fatalf("Restore: %v", err)
+	if _, err := safetar.ExtractReader(bytes.NewReader(payload), restored); err != nil {
+		t.Fatalf("extract: %v", err)
 	}
-	if err := VerifyComponents(snap, restored); err != nil {
-		t.Fatalf("VerifyComponents: %v", err)
+	if got, err := os.ReadFile(filepath.Join(restored, "models", snap.ManifestPath)); err != nil || !bytes.Equal(got, manifestBytes) {
+		t.Fatalf("manifest not restored byte-exact (%v)", err)
 	}
 	for _, l := range append([]Layer{mf.Config}, mf.Layers...) {
 		src, _ := os.ReadFile(filepath.Join(home, "models", "blobs", blobFilename(l.Digest)))
@@ -141,7 +155,7 @@ func TestCapture_RefusesBlobThatDoesNotMatchItsDigest(t *testing.T) {
 
 // A manifest whose digests are not plain sha256 hex is refused before any
 // blob path is built from them. The /dev/zero case would otherwise read
-// forever; the test fails rather than hangs if validation ever regresses.
+// forever; a time limit on the test turns that into a failure.
 func TestCapture_RefusesMaliciousManifestDigests(t *testing.T) {
 	for name, digest := range map[string]string{
 		"traversal to /etc/passwd": "sha256:../../../../../../etc/passwd",
@@ -192,94 +206,6 @@ func TestManifestPathFor(t *testing.T) {
 		if got, err := manifestPathFor(ref); err == nil {
 			t.Errorf("manifestPathFor(%q) = %q, want refusal", ref, got)
 		}
-	}
-}
-
-func TestVerifyComponents_DetectsTamperedRestore(t *testing.T) {
-	home, mf := fakeStore(t, "llama3.2:3b", config, weights)
-	snap, payload, err := CapturePayload("llama3.2:3b", home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	restored := t.TempDir()
-	if _, err := Restore(payload, restored); err != nil {
-		t.Fatal(err)
-	}
-	blob := filepath.Join(restored, "models", "blobs", blobFilename(mf.Layers[0].Digest))
-	if err := os.WriteFile(blob, []byte("flipped"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := VerifyComponents(snap, restored); err == nil {
-		t.Fatal("VerifyComponents accepted a tampered blob")
-	}
-
-	if _, err := Restore(payload, restored); err != nil {
-		t.Fatal(err)
-	}
-	manifest := filepath.Join(restored, "models", snap.ManifestPath)
-	if err := os.WriteFile(manifest, []byte(`{"schemaVersion":2}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := VerifyComponents(snap, restored); err == nil || !strings.Contains(err.Error(), "manifest digest mismatch") {
-		t.Fatalf("VerifyComponents with a tampered manifest: err = %v", err)
-	}
-}
-
-// The snapshot is decoded from a bundle, so VerifyComponents treats it as
-// untrusted: malformed input is an error, never a panic or a read outside
-// the restored home.
-func TestVerifyComponents_RejectsMalformedSnapshots(t *testing.T) {
-	home, _ := fakeStore(t, "llama3.2:3b", config, weights)
-	good, payload, err := CapturePayload("llama3.2:3b", home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	restored := t.TempDir()
-	if _, err := Restore(payload, restored); err != nil {
-		t.Fatal(err)
-	}
-	noManifest := good
-	noManifest.Components = nil
-	for _, c := range good.Components {
-		if c.Role != "manifest" {
-			noManifest.Components = append(noManifest.Components, c)
-		}
-	}
-	badDigest := good
-	badDigest.Components = append([]Component{{Role: "layer", Digest: "sha256:../../../../etc/passwd"}}, good.Components...)
-	badPath := good
-	badPath.ManifestPath = "../../../../etc/passwd"
-
-	for name, snap := range map[string]Snapshot{
-		"empty snapshot":     {},
-		"no manifest":        noManifest,
-		"traversal digest":   badDigest,
-		"traversal manifest": badPath,
-		"absolute manifest":  func() Snapshot { s := good; s.ManifestPath = "/etc/passwd"; return s }(),
-	} {
-		t.Run(name, func(t *testing.T) {
-			if err := VerifyComponents(snap, restored); err == nil {
-				t.Fatal("VerifyComponents accepted a malformed snapshot")
-			}
-		})
-	}
-}
-
-func TestRestore_IsConfinedToTargetHome(t *testing.T) {
-	var buf bytes.Buffer
-	tw := tar.NewWriter(&buf)
-	if err := writeTarEntry(tw, "../escape", []byte("x")); err != nil {
-		t.Fatal(err)
-	}
-	if err := tw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	parent := t.TempDir()
-	if _, err := Restore(buf.Bytes(), filepath.Join(parent, "home")); err == nil {
-		t.Fatal("Restore accepted an entry outside the target home")
-	}
-	if _, err := os.Stat(filepath.Join(parent, "escape")); err == nil {
-		t.Fatal("a file was written outside the target home")
 	}
 }
 

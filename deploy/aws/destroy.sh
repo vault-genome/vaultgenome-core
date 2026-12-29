@@ -5,8 +5,8 @@
 # Removes what deploy.sh (or the Launch Stack button) created, and nothing
 # else: the CloudFormation stack — the instance with its disk, the launch
 # template, the security group, the key pair. The key files on the disk go
-# with it; on EC2 they were sealed with the fleet's derived key (KNOWN_ISSUES
-# 19), so they would have opened on another EC2 SEV-SNP guest of the same
+# with it; on EC2 they were sealed with the fleet's derived key
+# (ADR 0038), so they would have opened on another EC2 SEV-SNP guest of the same
 # measurement and policy — the disk is what carries them, and it is deleted.
 # The records under records/ stay.
 #

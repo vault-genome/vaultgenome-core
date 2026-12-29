@@ -129,11 +129,15 @@ const esc=s=>String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;"
 // The application's window reads it in the title, which is the same in every language, and
 // runs the program again.
 let failing=0,closed=false;
+// An engine may lose what a page asks, or its answer, and never say so. What has no
+// answer within that time is lost, and nobody waits for it any more: the program
+// answers within a second, or, where it waits for a server that long, in 90.
+const LONG=["/api/join","/api/invite","/api/remove"],within=path=>LONG.includes(path)?95000:5000;
 function shut(yes){if(yes===closed)return;closed=yes;document.title=(yes?"Closed · ":"")+"Vault Genome";if(yes&&dlg.open)dlg.close();render();}
 async function api(path,opts,of=server){
   const said=lang,url=path+(path.includes("?")?"&":"?")+"lang="+said+(of?"&server="+of:"");
   let r,j,away=false;
-  try{r=await fetch(url,Object.assign({headers:{"X-VG-Token":token}},opts||{}));away=r.status===403;j=await r.json();}catch(e){}
+  try{r=await fetch(url,Object.assign({headers:{"X-VG-Token":token},signal:AbortSignal.timeout(within(path))},opts||{}));away=r.status===403;j=await r.json();}catch(e){}
   if(away||!j){failing=failing||Date.now();if(away||Date.now()-failing>3000)shut(true);throw Object.assign(new Error(t("lost")),{lost:true});}
   failing=0;shut(false);
   if(!r.ok)throw new Error(j.error||"error");

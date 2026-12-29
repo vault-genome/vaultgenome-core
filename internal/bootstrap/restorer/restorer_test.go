@@ -296,8 +296,8 @@ func TestRestorer_FailsClosed(t *testing.T) {
 	require.NotNil(t, why.Restore)
 	require.Equal(t, StateFailed, why.Restore.State)
 	// And beside it the TEE's word that the restore failed, which is what a
-	// source believes it on (finding A8-5): it verifies under this
-	// destination's TEE, and names the key and the reason.
+	// source believes it on: it verifies under this destination's TEE, and
+	// names the key and the reason.
 	require.NotNil(t, why.Failure, "no word of the TEE's on the failure")
 	failed, m, err := receipt.VerifyFailure(*why.Failure, tee.NewSimulatedVerifier(f.tee.PublicKey(), f.tee.Measurement()))
 	require.NoError(t, err)

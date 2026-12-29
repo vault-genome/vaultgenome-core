@@ -7,6 +7,8 @@ import (
 	"crypto/ecdh"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/hex"
+	"encoding/json"
 	"encoding/pem"
 	"os"
 	"path/filepath"
@@ -37,6 +39,48 @@ func mustKey(t *testing.T, suite kms.Suite) *PrivateKey {
 	t.Helper()
 	k, err := GenerateKey(suite)
 	require.NoError(t, err)
+	return k
+}
+
+// legacyDocuments are the documents that release 0.6.1 wrote, under the
+// ECIES of ADR 0009, with the keys that open them. This build opens such
+// documents and writes none.
+type legacyDocuments struct {
+	DEKHex         string          `json:"dek_hex"`
+	EscrowKeyHex   string          `json:"escrow_private_hex"`
+	RecoveryKeyHex string          `json:"recovery_private_hex"`
+	Envelope       json.RawMessage `json:"envelope"`
+	SealedKey      json.RawMessage `json:"sealed_key"`
+	Recovery       json.RawMessage `json:"recovery"`
+	TEEDescriptor  string          `json:"tee_descriptor"`
+	TEESeedHex     string          `json:"tee_seed_hex"`
+}
+
+func readLegacyDocuments(t *testing.T) legacyDocuments {
+	t.Helper()
+	raw, err := os.ReadFile("testdata/escrow-x25519-kem-v1-documents.json")
+	require.NoError(t, err)
+	var d legacyDocuments
+	require.NoError(t, json.Unmarshal(raw, &d))
+	for _, doc := range []json.RawMessage{d.Envelope, d.SealedKey, d.Recovery} {
+		require.NotContains(t, string(doc), `suite"`, "a v1 document names no suite")
+	}
+	return d
+}
+
+func unhex(t *testing.T, s string) []byte {
+	t.Helper()
+	b, err := hex.DecodeString(s)
+	require.NoError(t, err)
+	return b
+}
+
+// legacyKey reads a private key in the form 0.6.1 kept it: 32 raw bytes.
+func legacyKey(t *testing.T, rawHex string) *PrivateKey {
+	t.Helper()
+	k, err := ParsePrivate(unhex(t, rawHex))
+	require.NoError(t, err)
+	require.Equal(t, LegacySuite, k.Suite())
 	return k
 }
 
@@ -77,40 +121,31 @@ func TestOpen_LegacyEnvelope(t *testing.T) {
 	if !kms.SuiteHPKEX25519.Available() {
 		t.Skip("X25519 is unavailable under fips140=only (ADR 0030)")
 	}
-	kid, dek := sealed(t)
-	authority := mustKey(t, LegacySuite)
-	ct, err := kms.X25519KeyWrapper{}.Wrap(dek, authority.PublicKey().Bytes(), aad(kid))
+	docs := readLegacyDocuments(t)
+	authority := legacyKey(t, docs.EscrowKeyHex)
+	env, err := Parse(docs.Envelope)
 	require.NoError(t, err)
-	legacy := Envelope{Schema: Schema, KeyID: kid, EscrowKey: KeyTag(authority.PublicKey()), Ciphertext: ct}
-	raw, err := legacy.Marshal()
+	require.Equal(t, Schema, env.Schema)
+	got, err := Open(env, authority)
 	require.NoError(t, err)
-	require.NotContains(t, string(raw), `"suite"`, "a v1 envelope names no suite")
-	back, err := Parse(raw)
-	require.NoError(t, err)
-	got, err := Open(back, authority)
-	require.NoError(t, err)
-	require.Equal(t, dek, got)
+	require.Equal(t, unhex(t, docs.DEKHex), got)
 
-	labelled := back
+	_, err = Open(env, mustKey(t, LegacySuite))
+	require.ErrorContains(t, err, "this authority holds")
+	labelled := env
 	labelled.Suite = string(LegacySuite)
 	_, err = Open(labelled, authority)
 	require.ErrorContains(t, err, "names no suite")
-
-	// The same 32 bytes as a raw key file of an earlier release read as the same key.
-	again, err := ParsePrivate(authority.Bytes())
-	require.NoError(t, err)
-	require.True(t, again.Equal(authority))
-	got, err = Open(back, again)
-	require.NoError(t, err)
-	require.Equal(t, dek, got)
+	changed := env
+	changed.Ciphertext = append([]byte(nil), env.Ciphertext...)
+	changed.Ciphertext[len(changed.Ciphertext)-1] ^= 1
+	_, err = Open(changed, authority)
+	require.ErrorContains(t, err, "tag verification failed")
 }
 
 // A v2 envelope opens only under its suite with a key of that suite; a
 // v1 envelope only with an X25519 key.
 func TestOpen_SuiteMustMatch(t *testing.T) {
-	if !kms.SuiteHPKEX25519.Available() {
-		t.Skip("the legacy X25519 key cannot be made under fips140=only (ADR 0030)")
-	}
 	kid, dek := sealed(t)
 	p384 := mustKey(t, kms.SuiteHPKEP384)
 	env, err := Seal(dek, kid, p384.PublicKey())
@@ -121,10 +156,7 @@ func TestOpen_SuiteMustMatch(t *testing.T) {
 	_, err = Open(relabelled, p384)
 	require.ErrorContains(t, err, "is under KEM suite")
 
-	x := mustKey(t, LegacySuite)
-	ct, err := kms.X25519KeyWrapper{}.Wrap(dek, x.PublicKey().Bytes(), aad(kid))
-	require.NoError(t, err)
-	legacy := Envelope{Schema: Schema, KeyID: kid, EscrowKey: KeyTag(p384.PublicKey()), Ciphertext: ct}
+	legacy := Envelope{Schema: Schema, KeyID: kid, EscrowKey: KeyTag(p384.PublicKey()), Ciphertext: env.Ciphertext}
 	_, err = Open(legacy, p384)
 	require.ErrorContains(t, err, "v1 envelope")
 	_, err = Open(Envelope{Schema: "vault-genome/key-escrow/v3", KeyID: kid, EscrowKey: KeyTag(p384.PublicKey())}, p384)

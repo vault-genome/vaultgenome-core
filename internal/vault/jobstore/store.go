@@ -90,8 +90,7 @@ func (r Record) Terminal() bool {
 
 // Store is an open job store.
 type Store struct {
-	db   *bbolt.DB
-	path string
+	db *bbolt.DB
 }
 
 // Open opens or creates the store at path (mode 0600; the parent
@@ -134,11 +133,8 @@ func Open(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, shared_errors.Operational(shared_errors.CodeResourceExhausted, "jobstore: bucket initialisation failed", err)
 	}
-	return &Store{db: db, path: path}, nil
+	return &Store{db: db}, nil
 }
-
-// Path is the file the store holds.
-func (s *Store) Path() string { return s.path }
 
 // Close releases the file. Safe on a nil receiver.
 func (s *Store) Close() error {

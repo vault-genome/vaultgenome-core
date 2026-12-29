@@ -33,14 +33,11 @@ const (
 	RoleServer Role = 2
 )
 
-// Transcript captures the four wire-visible byte fields that both
-// peers see during the handshake. The same four bytes feed into the
-// session-key HKDF and into the TEE challenge construction, so both
-// sides must agree byte-for-byte on every field.
+// Transcript is the four byte fields of the handshake that both peers
+// see. The TEE challenges and the session keys are made from them, so
+// both sides must agree on every byte of every field.
 //
-// All four fields are the *decoded* byte values (not the canonical-JSON
-// encoded form). The canonical-JSON round-trip is a pure pass-through
-// for []byte (base64 in, raw out) and is therefore deterministic.
+// The fields hold the decoded bytes, not their base64 on the wire.
 type Transcript struct {
 	ClientNonce       []byte
 	ServerNonce       []byte
@@ -57,8 +54,8 @@ type HandshakeConfig struct {
 
 	// Conn is the underlying io.ReadWriter (usually a *net.TCPConn). The
 	// handshake issues four ReadFrame/WriteFrame calls against this
-	// ReadWriter in the order specified by §3.3. Deadlines are set by
-	// the caller on the underlying net.Conn; the handshake does not
+	// ReadWriter in the order the package comment gives. Deadlines are set
+	// by the caller on the underlying net.Conn; the handshake does not
 	// adjust them.
 	Conn io.ReadWriter
 
@@ -98,16 +95,14 @@ type HandshakeConfig struct {
 	ProposedChallenge []byte
 
 	// DerivationContext is emitted by the *server* in HelloServer and
-	// feeds into the HKDF session-key derivation on both sides. Ignored
-	// on the client. If empty on the server side, a random 16-byte
-	// context is generated — this is the safe default and is what the
-	// Phase-1 daemons will use.
+	// feeds into the HKDF session-key derivation on both sides. Ignored on
+	// the client. If empty on the server side, 16 random bytes are
+	// generated; the daemons leave it empty.
 	DerivationContext []byte
 }
 
-// SessionState is what DoHandshake returns on success. All four fields
-// are populated; the MAC keys are private to the session layer and do
-// not appear in any audit output.
+// SessionState is what DoHandshake returns on success. The MAC keys are
+// private to the session layer and appear in no log and no audit record.
 type SessionState struct {
 	Role            Role
 	Transcript      Transcript
@@ -126,11 +121,10 @@ type SessionState struct {
 	ReadyAt           time.Time
 }
 
-// handshake-level domain-separation labels. These are concatenated into
-// the SHA-256 pre-image that forms each side's TEE challenge. A change
-// in any of them requires a wire-version bump (MAGIC change) per §3.1.
-// Wire 1.1 changed the form of the evidence fields, not the challenge
-// derivation, so the labels keep the derivation's name.
+// The labels that separate the handshake's derivations from any other
+// use of the same bytes: two go into the TEE challenges, two into the
+// keys. A change of any takes a new version of the wire. They carry the
+// version the derivation was defined in, which wire 1.1 keeps.
 var (
 	labelServerAtt = []byte("rp-wire-v1.0 SERVER-ATT")
 	labelClientAtt = []byte("rp-wire-v1.0 CLIENT-ATT")
@@ -223,7 +217,7 @@ func writeBody(w io.Writer, v any) error {
 // On type mismatch, the caller may also receive an ErrorFrame (this
 // function surfaces it through the error return so the caller can
 // unwrap and forward the envelope). A wire-level decode error is a
-// Structural / CodeProtocolViolation per the frame doctrine.
+// Structural / CodeProtocolViolation.
 func readBodyAs(r io.Reader, expected FrameType, dst any) ([]byte, error) {
 	f, err := ReadFrame(r)
 	if err != nil {
@@ -319,15 +313,13 @@ func sendErrorAndReturn(w io.Writer, err error) error {
 	return err
 }
 
-// DoHandshake runs the appropriate handshake state machine for
-// cfg.Role and returns the derived SessionState. On any protocol-level
-// failure, a classified error is returned and, where feasible, an
-// ErrorFrame is also written to the peer so they can close cleanly.
+// DoHandshake runs the appropriate handshake state machine for cfg.Role
+// and returns the derived SessionState. On any protocol-level failure, a
+// classified error is returned and, where feasible, an ErrorFrame is
+// also written to the peer so they can close cleanly.
 //
-// The function does NOT close cfg.Conn on error — that is the caller's
-// job (for example, wire_integration_test.go tears down the listener;
-// the sagvd server closes the net.Conn; the acp-compute client
-// reconnects).
+// The function does NOT close cfg.Conn on error: that is the caller's
+// job.
 func DoHandshake(cfg HandshakeConfig) (*SessionState, error) {
 	if err := validateConfig(cfg); err != nil {
 		return nil, err
@@ -338,7 +330,7 @@ func DoHandshake(cfg HandshakeConfig) (*SessionState, error) {
 	case RoleServer:
 		return doServerHandshake(cfg)
 	default:
-		// Already rejected by validateConfig, but belt-and-suspenders.
+		// Not reached: validateConfig has refused it.
 		return nil, shared_errors.Structural(
 			CodeProtocolViolation,
 			"returnpath/transport: unspecified Role in HandshakeConfig",
@@ -451,10 +443,9 @@ func doClientHandshake(cfg HandshakeConfig) (*SessionState, error) {
 	}
 
 	// Verify the server's TEE evidence over the transcript-derived
-	// challenge. The verifier extracts the peer's measurement; the
-	// caller's Verifier construction (SimulatedVerifier in Phase 1)
-	// pre-binds the expected measurement so an attacker cannot
-	// substitute a valid quote from a different enclave.
+	// challenge. The verifier extracts the peer's measurement. The
+	// caller's Verifier is bound to the measurements it accepts, so a
+	// valid quote of another enclave is refused.
 	serverChallenge := transcriptServerChallenge(clientNonce, cfg.ProposedChallenge)
 	peerM, peerDetail, err := verifyPeerRecord(cfg, hs.ServerEvidence, serverChallenge,
 		"returnpath/transport: server evidence is not what this client's verifier reads",

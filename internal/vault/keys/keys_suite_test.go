@@ -56,7 +56,6 @@ func TestInMemoryStore_SignsUnderEverySuite(t *testing.T) {
 			require.Len(t, sig, suite.SignatureSize())
 			rvk, err := st.Resolve(kid, PurposeSigningAuthority)
 			require.NoError(t, err)
-			require.NoError(t, rvk.Verify(msg, sig))
 			require.NoError(t, rvk.VerifyRecord(alg, msg, sig))
 
 			// The record's alg must be the key's suite: a record cannot
@@ -109,7 +108,6 @@ func TestInMemoryStore_RegisterSigningKey_Refusals(t *testing.T) {
 
 	// A verifying key without a suite verifies nothing.
 	bare := VerifyingKey{KeyID: "k", Purpose: PurposeSigningAuthority, PublicKey: key.PublicKeyBytes()}
-	require.Error(t, bare.Verify([]byte("m"), make([]byte, 96)))
 	require.Error(t, bare.VerifyRecord("", []byte("m"), make([]byte, 64)))
 }
 
@@ -126,40 +124,4 @@ func TestInMemoryStore_FromSeedIsEd25519(t *testing.T) {
 	alg, err := RecordAlg(st, ids.KeyID("seeded"))
 	require.NoError(t, err)
 	require.Empty(t, alg)
-}
-
-func TestTenantSigning_FollowsTheMastersSuite(t *testing.T) {
-	t.Parallel()
-	for _, suite := range []crypto.SignatureSuite{crypto.SuiteEd25519, crypto.SuiteMLDSA87} {
-		suite := suite
-		t.Run(string(suite), func(t *testing.T) {
-			t.Parallel()
-			if suite.Available() != nil {
-				t.Skipf("%s unavailable on this build: %v", suite, suite.Available())
-			}
-			st := NewInMemoryStore(nil)
-			master := ids.KeyID("master-" + string(suite))
-			_, err := st.GenerateSigningSuite(master, PurposeSigningAuthority, suite)
-			require.NoError(t, err)
-			vk, err := st.DeriveTenantSigning(master, TenantID("acme"), PurposeSigningAuthority)
-			require.NoError(t, err)
-			require.Equal(t, suite, vk.Suite)
-			sig, err := st.Sign(vk.KeyID, PurposeSigningAuthority, []byte("m"))
-			require.NoError(t, err)
-			require.NoError(t, vk.Verify([]byte("m"), sig))
-			// Idempotent.
-			again, err := st.EnsureTenantSigning(master, TenantID("acme"), PurposeSigningAuthority)
-			require.NoError(t, err)
-			require.Equal(t, vk.PublicKey, again.PublicKey)
-		})
-	}
-	t.Run("ecdsa master has no seed form", func(t *testing.T) {
-		t.Parallel()
-		st := NewInMemoryStore(nil)
-		_, err := st.GenerateSigningSuite(ids.KeyID("master-ec"), PurposeSigningAuthority, crypto.SuiteECDSAP384SHA384)
-		require.NoError(t, err)
-		_, err = st.DeriveTenantSigning(ids.KeyID("master-ec"), TenantID("acme"), PurposeSigningAuthority)
-		require.Error(t, err)
-		require.Equal(t, shared_errors.CategoryStructural, shared_errors.CategoryOf(err))
-	})
 }

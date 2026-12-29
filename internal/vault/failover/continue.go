@@ -4,7 +4,6 @@
 package failover
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -30,7 +29,7 @@ import (
 // nothing for it: the record says what the authority saw and checked.
 // Under a policy that names custodians as well, each custodian that
 // carried the failover out does the same, by itself and on its own log
-// (ADR 0042, step 9a).
+// (ADR 0042, decision 11).
 
 // ContinuesChain reports whether the policy names the standby's own
 // sentinel, and so has a chain for the authority to record after a
@@ -132,16 +131,16 @@ func OwnSet(p Policy, verifiers CustodianVerifiers) SetResolver {
 }
 
 // FindCustodianContinuation is FindContinuation as a custodian reads its
-// copy of the standby's outbox (ADR 0042, step 9a). The record is held to
-// the same: the standby sentinel's key, the released bundle as its parent,
-// the report of the standby's TEE at a measurement the policy pins. And in
-// place of one authority's escrow envelope, the generation's key must be
-// held in shares dealt to the set of custodians the record names — the
-// policy's own, or the set a re-dealing left in force, as this machine's
-// lineage holds it (sets) —: each to that machine's escrow key in the
-// policy or to the key a word of its own offers, the word beside the share
-// and addressed to the standby's sentinel, as the primary's records are
-// held when a failover releases from them. A record dealt to a set this
+// copy of the standby's outbox (ADR 0042, decision 11). The record is held
+// to the same: the standby sentinel's key, the released bundle as its
+// parent, the report of the standby's TEE at a measurement the policy pins.
+// And in place of one authority's escrow envelope, the generation's key
+// must be held in shares dealt to the set of custodians the record names —
+// the policy's own, or the set a re-dealing left in force, as this
+// machine's lineage holds it (sets) —: each to that machine's escrow key in
+// the policy or to the key a word of its own offers, the word beside the
+// share and addressed to the standby's sentinel, as the primary's records
+// are held when a failover releases from them. A record dealt to a set this
 // machine does not know yet is waited for: nothing it holds says whether
 // that dealing is right.
 //
@@ -228,8 +227,8 @@ func (e *Executor) turnAfter() *sentinel.RingTurn {
 	return &sentinel.RingTurn{PolicySerial: e.cfg.Policy.Serial, PolicySHA256: hex.EncodeToString(e.cfg.Policy.Digest()), Turn: e.ring.Turn + 1}
 }
 
-// ErrDidNotGoOn is what Continue returns under a policy that names a fleet
-// when the server a move went to did not go on within the life of the
+// ErrDidNotGoOn is what ContinueOnce returns under a policy that names a
+// fleet when the server a move went to did not go on within the life of the
 // decision: the decision is closed on this custodian's record, the move of
 // the turn is not done, and the turn is still to be moved (ADR 0044,
 // decision 2).
@@ -443,47 +442,14 @@ func (e *Executor) RecordContinuation(c Continuation, released Released) (Contin
 	return payload.report(auditID, pr.Released.RestoredAt), nil
 }
 
-// Continue waits for the standby to seal the generation after the one
-// released, and records it. It returns the record made — or, when ctx ends
-// first, ctx's error. A record of that generation that fails a check is
-// noted once, in the log and in the report, and waited past: a file still
-// being copied checks out when it is whole. It looks as ContinueOnce does,
-// once each poll.
-func (e *Executor) Continue(ctx context.Context, released Released) (ContinuationReport, error) {
-	var setAside []sentinel.Rejected
-	seen := map[string]bool{}
-	for {
-		cr, done, rejected, err := e.ContinueOnce(released)
-		switch {
-		case errors.Is(err, ErrDidNotGoOn):
-			return ContinuationReport{SetAside: setAside}, err
-		case err != nil:
-			return ContinuationReport{}, err
-		case done:
-			cr.SetAside = setAside
-			return cr, nil
-		}
-		if rejected != nil && !seen[rejected.Reason] {
-			seen[rejected.Reason] = true
-			setAside = append(setAside, *rejected)
-			e.log.Warn("a record in the standby's outbox does not continue the chain", slog.String("file", rejected.File), slog.String("reason", rejected.Reason))
-		}
-		select {
-		case <-ctx.Done():
-			return ContinuationReport{}, ctx.Err()
-		case <-time.After(e.cfg.Poll):
-		}
-	}
-}
-
-// ContinueOnce is one look of Continue: done says the generation after
-// the one released is on the log as continuing the chain — recorded now
-// from the standby's outbox, or as it was recorded before —; otherwise
-// nothing continues the chain yet, and aside is a record there that does
-// not, with why. Under a policy that names a fleet the move is waited for
-// as long as its decision lives, and no longer: a decision whose life has
-// run out with the server not gone on is closed on the record, and the
-// error is ErrDidNotGoOn.
+// ContinueOnce looks once for the generation the standby seals after the
+// one released, and records it: done says that generation is on the log as
+// continuing the chain — recorded now from the standby's outbox, or as it
+// was recorded before —; otherwise nothing continues the chain yet, and
+// aside is a record there that does not, with why. Under a policy that
+// names a fleet the move is waited for as long as its decision lives, and
+// no longer: a decision whose life has run out with the server not gone on
+// is closed on the record, and the error is ErrDidNotGoOn.
 //
 // A custodian's host that holds its log open for nothing while it waits —
 // the words that let the server go on are acts on that log (KeeperConfig.

@@ -1,12 +1,12 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Command probe seals a fixed text with the sealers a GCP SEV-SNP guest
-// has — the chip's derived key (gcp_sev_snp_seal.go), and the guest's vTPM
-// (vtpm_sealer.go) under each PCR selection named on the command line —
-// and, on a later boot, opens each, printing one line per sealer. The
-// boot-chain kit seals on one boot and opens on the next boots: the same
-// kernel again, then another kernel.
+// Command probe seals a fixed text with each sealer that a GCP SEV-SNP guest
+// has: the chip's derived key (gcp_sev_snp_seal.go), and the guest's vTPM
+// (vtpm_sealer.go) under each PCR selection named on the command line. On a
+// later boot it opens each one. It prints one line per sealer. The boot-chain
+// kit seals on one boot and opens on the next two: the same kernel again,
+// then another kernel.
 //
 //	probe seal <dir> [sha256:<pcrs> ...]
 //	probe open <dir> [sha256:<pcrs> ...]

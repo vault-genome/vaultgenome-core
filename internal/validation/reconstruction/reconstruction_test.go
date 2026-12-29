@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/vault-genome/vaultgenome-core/internal/canonical"
-	"github.com/vault-genome/vaultgenome-core/internal/contracts/reconstitution_decision"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/validation_result"
 	"github.com/vault-genome/vaultgenome-core/internal/validation/equivalence"
 )
@@ -65,7 +64,7 @@ func sealGenome(seed int64, nFixtures int) genome {
 		g.fixtures = append(g.fixtures, equivalence.Fixture{
 			ID:       id,
 			Expected: f64Tensor([]int{genomeL, genomeD}, out),
-			Critical: i == 0, // first fixture is a critical identity probe
+			Critical: i == 0, // the first fixture is critical
 		})
 	}
 	return g
@@ -157,8 +156,7 @@ func TestRegenerate_FallsThroughToWorkingDoor(t *testing.T) {
 
 // TestRegenerate_CorruptedGenomeFailsClosed: a wrong/corrupted genome fails EVERY
 // door — the descent tries them all and blocks (Opened=false), which maps to
-// ReasonValidationFailed. This is the anti-corruption / anti-worm guarantee: a
-// wrong model is never brought up automatically.
+// ReasonValidationFailed. A wrong model is never brought up.
 func TestRegenerate_CorruptedGenomeFailsClosed(t *testing.T) {
 	g := sealGenome(3, 4)    // sealed reference from the REAL genome
 	corrupt := mkParams(999) // a completely different ("corrupted") genome
@@ -176,7 +174,7 @@ func TestRegenerate_CorruptedGenomeFailsClosed(t *testing.T) {
 	if len(res.Attempts) != 2 {
 		t.Fatalf("all doors must be tried before failing closed, got %d attempts", len(res.Attempts))
 	}
-	if Reason(res.Verdict) != reconstitution_decision.ReasonValidationFailed {
+	if Reason(res.Verdict) != ReasonValidationFailed {
 		t.Fatalf("blocked regeneration must map to validation_failed, got %s", Reason(res.Verdict))
 	}
 }

@@ -265,9 +265,9 @@ func TestQuestion_ItsForm(t *testing.T) {
 		"of the custodian that is lost":     {func(q *Question) { q.To = "custodian-1" }, "custodian-1 is no other member of the set that re-dealing deals to"},
 		"of itself":                         {func(q *Question) { q.To = q.From }, "custodian-2 is no other member"},
 		"there, and in a re-dealing":        {func(q *Question) { q.About = AboutHere }, "is about no custodian, no re-dealing and no generation"},
-		// A key is asked for one generation's envelope (finding A1-5): a
-		// question names it by its genome key ID, and a question whether a
-		// machine is there, or a custodian lost, names none.
+		// A key is asked for one generation's envelope: a question names it
+		// by its genome key ID, and a question whether a machine is there, or
+		// a custodian lost, names none.
 		"for what is no genome key": {func(q *Question) { q.KeyID = "a key" }, `a key is offered for the generation of a genome key, and "a key" is none`},
 		"there, and of a generation": {func(q *Question) {
 			q.About, q.Redealing, q.KeyID = AboutHere, nil, "genome-aaaaaaaaaaaa-g4-bbbbbbbbbbbb"

@@ -10,13 +10,15 @@
 #     identity — the kids, the signing keys, the certificate — and the same
 #     worker identity), and seals every key file to THIS chip
 #     (sagvd seal-keys, acp-compute seal-keys);
-#   - takes the last replica of A's state — the audit log and the genomes —
-#     verifies the audit chain as replicated, and continues it;
+#   - takes the last copy of A's state — the audit log, the genomes and the
+#     job store —, verifies the audit chain as copied, and continues it;
 #   - re-provisions the escrow key through the recovery ceremony
 #     (acpctl escrow recover | sagvd escrow-provision -stdin, ADR 0016),
 #     sealed to this chip;
-#   - starts both daemons, finds which job A lost, submits it again, and
-#     records when the first verdict after the loss was signed — the RTO.
+#   - starts both daemons. sagvd takes up the job A lost from the job store
+#     by itself (ADR 0026). If it does not, this script submits the job again,
+#     so that the times are measured all the same, and check.sh says so. It
+#     records when the first verdict after the loss was signed: the RTO.
 #
 # Everything B needs it reads from the bucket: nothing of A survives but
 # the replica and the safe.
@@ -143,7 +145,7 @@ kill -TERM "$(cat /root/worker.pid)" 2>/dev/null || true; kill -TERM "$(cat /roo
 # subshell), so wait by polling: sagvd holds the audit file's lock until it
 # has exited, and acpctl's open times out on a held lock.
 n=0; while { kill -0 "$(cat /root/sagvd.pid)" || kill -0 "$(cat /root/worker.pid)"; } 2>/dev/null && [ $n -lt 60 ]; do sleep 1; n=$((n+1)); done
-echo "daemons stopped after ${n}s; still running by name: $(pgrep -x sagvd | wc -l) sagvd, $(pgrep -x acp-compute | wc -l) acp-compute" >> "$OUT/steps.txt"
+echo "waited ${n}s for the daemons to end; still running by name: $(pgrep -x sagvd | wc -l) sagvd, $(pgrep -x acp-compute | wc -l) acp-compute" >> "$OUT/steps.txt"
 acpctl audit verify --audit "$W/audit/returnpath-audit.db" --audit-pubkey "$W/audit.pem" --audit-kid sagvd-audit-drill --json > "$OUT/audit-verify.json" 2> "$OUT/audit-verify.err" || true
 acpctl audit query --audit "$W/audit/returnpath-audit.db" --limit 0 --json > "$OUT/audit-events.jsonl" 2> "$OUT/audit-query.err" || true
 echo "final audit verify: $(head -c 300 "$OUT/audit-verify.json")" >> "$OUT/steps.txt"

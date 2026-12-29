@@ -14,16 +14,16 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/redeal/statement"
 )
 
-// A dealer that tells two members different things is shown wrong by both
-// (finding A3-7). Custodian 2 gives custodian 3 another dealing than the
-// one it gives the machine that comes in — another opening, or another
-// dealing of the generations it deals —: its own, of another moment, under
-// its own signature. Each member takes the one it was given, and neither
-// is given both by the dealer: their acceptances say different things, and
-// the re-dealing does not stand. Every machine's parcel carries the
-// dealings of the others it keeps, so each member comes to hold both, and
-// by the two under custodian 2's signature names custodian 2 at fault as a
-// dealer — a custodian opens a re-dealing once, and deals its share of a
+// A dealer that tells two members different things is shown wrong by both.
+// Custodian 2 gives custodian 3 another dealing than the one it gives the
+// machine that comes in — another opening, or another dealing of the
+// generations it deals —: its own, of another moment, under its own
+// signature. Each member takes the one it was given, and neither is given
+// both by the dealer: their acceptances say different things, and the
+// re-dealing does not stand. Every machine's parcel carries the dealings
+// of the others it keeps, so each member comes to hold both, and by the
+// two under custodian 2's signature names custodian 2 at fault as a dealer
+// — a custodian opens a re-dealing once, and deals its share of a
 // generation once. Nothing of the re-dealing stands for either.
 func TestTurn_ADealerThatTellsTwoMembersDifferentThingsIsShownWrong(t *testing.T) {
 	for name, opening := range map[string]bool{"another opening": true, "another dealing of the generations": false} {

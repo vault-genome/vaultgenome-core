@@ -494,13 +494,20 @@ func TestRunAsksTheCustodiansBesideItsTicks(t *testing.T) {
 	cfg.Custody.AskEvery = 0
 	s2, err := New(cfg)
 	must(t, err)
-	ctx2, cancel2 := context.WithTimeout(context.Background(), 60*time.Millisecond)
+	ctx2, cancel2 := context.WithCancel(context.Background())
 	defer cancel2()
-	_, err = s2.Run(ctx2)
-	must(t, err)
-	if r.book().rounds() <= asked {
-		t.Fatal("a sentinel with AskEvery left at zero asked no one")
+	ended := make(chan error, 1)
+	go func() {
+		_, err := s2.Run(ctx2)
+		ended <- err
+	}()
+	for deadline := time.Now().Add(10 * time.Second); r.book().rounds() < asked+3*len(pubs); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("a sentinel with AskEvery left at zero asked %d times in 10 s", r.book().rounds()-asked)
+		}
 	}
+	cancel2()
+	must(t, <-ended)
 	plain := r.sentinelOnAnotherOutbox()
 	asked = r.book().rounds()
 	ctx3, cancel3 := context.WithTimeout(context.Background(), 60*time.Millisecond)

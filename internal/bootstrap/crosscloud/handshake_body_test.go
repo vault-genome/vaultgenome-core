@@ -25,8 +25,8 @@ import (
 // A handshake whose body is past 4 MiB — one that carries a long lineage
 // — is read with one of two places (ADR 0042, decision 9): with both
 // taken it is refused, before more of it is read, as one to come again; a
-// handshake of a smaller body takes none and is read as before; and the
-// place is given back once the handshake is answered. The destination
+// handshake of a smaller body takes none and is read all the same; and
+// the place is given back once the handshake is answered. The destination
 // holds no more than two such bodies at once.
 func TestHTTPHandler_AHandshakeOfALongBodyIsReadWithOneOfTwoPlaces(t *testing.T) {
 	t.Parallel()

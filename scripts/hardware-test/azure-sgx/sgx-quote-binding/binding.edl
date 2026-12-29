@@ -1,21 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// binding.edl — Open Enclave EDL interface for Vault Genome SGX
-// quote-to-payload binding.
+// binding.edl: the interface of the quote-binding enclave.
 //
-// Single ECALL: pass a 64-byte report_data buffer (caller-computed
-// SHA-512 of vaultgenome-payload-manifest.json) into the enclave;
-// the enclave invokes oe_get_report(REMOTE_ATTESTATION) so the SGX
-// hardware signs over those exact 64 bytes. Result is an OE-wrapped
-// remote attestation report containing an SGX_ECDSA quote v3 with
-// REPORT_DATA = SHA-512(manifest).
+// One ECALL. The host passes 64 bytes of report data in, and the enclave calls
+// oe_get_report(REMOTE_ATTESTATION) with them, so the chip signs those very
+// bytes. What comes back is Open Enclave's remote attestation report, which
+// holds an SGX ECDSA quote, version 3, with REPORT_DATA equal to the 64 bytes.
+// The kit passes SHA-256(manifest) and 32 zero bytes.
 //
-// Why oe_get_report (legacy) and not oe_get_evidence:
-//   oe_get_evidence with SGX_ECDSA format auto-fills report_data
-//   with SHA-256(custom_claims_buffer) over its lower 32 bytes —
-//   the upper 32 bytes are zeroed by the OE runtime and cannot be
-//   user-set. oe_get_report gives full 64-byte control, matching
-//   the Vault Genome attestation spec (REPORT_DATA = SHA-512).
+// The enclave uses oe_get_report and not oe_get_evidence, because
+// oe_get_evidence fills REPORT_DATA by itself: SHA-256 of its custom claims in
+// the lower 32 bytes, zeros in the upper ones. oe_get_report leaves all 64
+// bytes to the caller.
 
 enclave {
     from "openenclave/edl/sgx/platform.edl" import *;

@@ -209,17 +209,18 @@ type KeeperConfig struct {
 	// custodian's log says of each chain which turn's it is.
 	Earlier func() []string
 	// Continued makes this the keeper of the chain the standby continues
-	// after this policy's failover (ADR 0041; ADR 0042, step 9a). Outbox is
-	// then this custodian's copy of the standby's own outbox, the sentinel
-	// whose shares are tended is the standby's own, as the policy names it,
-	// and Primary verifies the reports of the standby's TEE on that
-	// sentinel's records: they count only at a measurement the policy pins
-	// for it. Such a keeper destroys no key on the policy's count — until a
-	// new policy names a standby there is none to say it holds a later
-	// generation whole —, and needs neither Standby nor StandbyVerifier. The
-	// key of a share that a re-dealing replaced it destroys as every keeper
-	// does (replaced): that rests on no standby's word. Its first word to
-	// the standby's sentinel offers a key no word offered before.
+	// after this policy's failover (ADR 0041; ADR 0042, decision 11). Outbox
+	// is then this custodian's copy of the standby's own outbox, the
+	// sentinel whose shares are tended is the standby's own, as the policy
+	// names it, and Primary verifies the reports of the standby's TEE on
+	// that sentinel's records: they count only at a measurement the policy
+	// pins for it. Such a keeper destroys no key on the policy's count —
+	// until a new policy names a standby there is none to say it holds a
+	// later generation whole —, and needs neither Standby nor
+	// StandbyVerifier. The key of a share that a re-dealing replaced it
+	// destroys as every keeper does (replaced): that rests on no standby's
+	// word. Its first word to the standby's sentinel offers a key no word
+	// offered before.
 	Continued bool
 	// Restored is, for the keeper of the chain the standby continues, the
 	// generation of the primary's chain that chain goes on from, as this
@@ -293,7 +294,7 @@ type KeeperConfig struct {
 	// the standby's word, and the key of a share a re-dealing replaced, whose
 	// run is over since the chain is closed — of a chain before the policy in
 	// force (Under), the last alone. Its generations are dealt when the
-	// custodian's set is dealt anew (Held, Holdings, ShareOf, Sealed).
+	// custodian's set is dealt anew (Held, Sharings, ShareOf, Sealed).
 	Closed bool
 	// Under, when not 0, is the serial of the policy in force, after the one
 	// this chain was dealt under (Policy): the keeper tends a chain before
@@ -2677,10 +2678,10 @@ func (k *Keeper) retention() sentinel.Retention { return k.cfg.Policy.Retention(
 // (sentinel.Retention.Named), counted from the sentinel's records and its
 // last word as the last pass read them, and the standby's last answer. Nil
 // when it holds no more than that, or has made no pass yet: then it names
-// what it holds. A word that named the newest of them alone, as it did,
-// left out the generation a failover under a quarantine restores; and a
-// re-dealing that dealt all it held left the next an opening of more than
-// a reader takes.
+// what it holds. A word that named the newest of them alone would leave
+// out the generation a failover under a quarantine restores; and a
+// re-dealing that dealt all it holds would leave the next an opening of
+// more than a reader takes.
 func (k *Keeper) named(held int) map[uint64]bool {
 	if held <= sentinel.MaxWordHeld || len(k.sc.trusted) == 0 {
 		return nil
@@ -3493,8 +3494,7 @@ func (k *Keeper) destroy(tag string, keyIDs []ids.KeyID, at time.Time) error {
 	err := k.cfg.Keys.Destroy(tag, at)
 	// A key is destroyed once its record is written, whatever becomes of
 	// its file (sharekeys.Store.Destroy): the shares of its envelopes are
-	// held no more from then on, and this custodian's word says so (finding
-	// A1-4).
+	// held no more from then on, and this custodian's word says so.
 	if key, ok := k.cfg.Keys.Lookup(tag); ok && !key.Held() {
 		for _, id := range keyIDs {
 			delete(k.held, string(id))
@@ -3537,8 +3537,7 @@ func (k *Keeper) say(trusted []sentinel.SealRecord, from uint64) error {
 	keys := k.cfg.Keys.Keys()
 	next := keys[len(keys)-1]
 	// A key no longer held — destroyed, its record written (sharekeys) — is
-	// offered to nobody: a share dealt to it would open nowhere (finding
-	// A5-6).
+	// offered to nobody: a share dealt to it would open nowhere.
 	used := next.Seq == 0 || !next.Held()
 	if k.turn != nil {
 		// Under a fleet the custodian's keys are offered by the keepers of
@@ -3858,36 +3857,6 @@ func (k *Keeper) holds(keyID string) (string, bool) {
 	return h.sharing, true
 }
 
-// Share gives this custodian's share of a generation in the sharing in
-// force for it, with the commitments of that sharing: the share a
-// re-dealing made, where one put the generation in force; the share the
-// sentinel dealt, opened from its envelope and held to the seal record,
-// otherwise. It is the share its word names. A share its word would not
-// name, Share does not give: of a generation it holds nothing of, one
-// whose envelope's key is destroyed, or one whose share is not where the
-// re-dealing is kept. The record the sentinel's share is held to is one
-// the last pass trusted. What it deals when its set is dealt anew is its
-// share of the sharing dealt anew, in force for it or not (ShareOf).
-//
-// Share, Held and Sealed read what a pass writes: the caller does not have
-// them run while a pass does.
-func (k *Keeper) Share(keyID string) (keyshare.Share, keyshare.Commitments, error) {
-	if r, ok := k.redealt[keyID]; ok {
-		if k.cfg.Redealt == nil {
-			return keyshare.Share{}, nil, fmt.Errorf("failover: %s is in force by a re-dealing, and this custodian's keeper has no way to what it keeps of re-dealings", keyID)
-		}
-		sh, kept, err := k.cfg.Redealt.Share(r.redealing, keyID)
-		if err != nil {
-			return keyshare.Share{}, nil, err
-		}
-		if kept.ID() != r.sharing {
-			return keyshare.Share{}, nil, fmt.Errorf("failover: what is kept of %s in the re-dealing %.12s is of the sharing %.12s; the one in force is %.12s", keyID, r.redealing, kept.ID(), r.sharing)
-		}
-		return sh, kept, nil
-	}
-	return k.dealt(keyID)
-}
-
 // dealt gives the share the sentinel dealt this custodian of a generation,
 // opened from its envelope and held to the seal record, with the
 // commitments of that sharing: of a generation it took a share of, whose
@@ -4026,8 +3995,8 @@ func (k *Keeper) listed() ([]KeptShare, error) {
 // dealt anew from an older sharing than the newest the dealers hold, or
 // not at all.
 //
-// Sharings, Holdings, ShareOf, Share, Held and Sealed read what a pass
-// writes: the caller does not have them run while a pass does.
+// Sharings, ShareOf, Held and Sealed read what a pass writes: the caller
+// does not have them run while a pass does.
 func (k *Keeper) Sharings() ([]HeldGeneration, error) {
 	kept, err := k.listed()
 	if err != nil {
@@ -4057,24 +4026,6 @@ func (k *Keeper) Sharings() ([]HeldGeneration, error) {
 		out = slices.DeleteFunc(out, func(g HeldGeneration) bool { return !named[g.Generation] })
 	}
 	return out, nil
-}
-
-// Holdings gives the sharings this custodian holds a checked share of, for
-// every generation of which it holds a share of a sharing that a re-dealing
-// made, by the rule of OpeningOf: what its opening says when its set is
-// dealt anew and this keeper is the only one of its machine
-// (replace.Member.Holds). A machine with more keepers names what they hold
-// together (Keepers.Holdings).
-func (k *Keeper) Holdings() ([]statement.Holding, error) {
-	held, err := k.Sharings()
-	if err != nil {
-		return nil, err
-	}
-	merged, err := MergeHeld(held)
-	if err != nil {
-		return nil, err
-	}
-	return OpeningOf(merged), nil
 }
 
 // ShareOf gives this custodian's share of a generation in one of the

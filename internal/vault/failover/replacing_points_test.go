@@ -315,17 +315,17 @@ func (p *pointed) check(t *testing.T) {
 	}
 }
 
-// Every point of failure of a machine of three, in a replacement (the
-// plan's step 11): the first of a set of three, from the policy's own set,
-// and the second, from the set the first left, whose machine that comes in
-// asks how that set came to be. The machines carry it out each by its own
-// rounds, taken one machine at a time. At every point of it — before the
-// first round, and after each until the last as it goes with no failure —
-// one of the three fails: it is started again from what it keeps (its
-// store of re-dealings, its audit log, its keys), or it is cut off for two
-// rounds of each of the others and comes back. Whatever the replacement,
-// the machine, the point and the failure, the replacement comes to stand
-// for all three as it does with no failure (check).
+// Every point of failure of a machine of three, in a replacement: the
+// first of a set of three, from the policy's own set, and the second, from
+// the set the first left, whose machine that comes in asks how that set
+// came to be. The machines carry it out each by its own rounds, taken one
+// machine at a time. At every point of it — before the first round, and
+// after each until the last as it goes with no failure — one of the three
+// fails: it is started again from what it keeps (its store of re-dealings,
+// its audit log, its keys), or it is cut off for two rounds of each of the
+// others and comes back. Whatever the replacement, the machine, the point
+// and the failure, the replacement comes to stand for all three as it does
+// with no failure (check).
 func TestReplacing_EveryPointOfFailureOfAMachineOfThree(t *testing.T) {
 	for n := 1; n <= 2; n++ {
 		p := newPointed(t, n)

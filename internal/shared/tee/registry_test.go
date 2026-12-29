@@ -11,10 +11,8 @@ import (
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 )
 
-// makeSimulatedSpec builds a RegistrySpec for the simulator suitable
-// for round-trip tests. The simulator is the only TEE backend that
-// constructs without hardware; all other backends are exercised in
-// integration tests gated by build tags.
+// makeSimulatedSpec builds a RegistrySpec of a simulated TEE, with a key of its
+// own and the measurement of descriptor.
 func makeSimulatedSpec(t *testing.T, descriptor string) RegistrySpec {
 	t.Helper()
 	pub, _, err := ed25519.GenerateKey(nil)

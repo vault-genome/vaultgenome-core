@@ -3,17 +3,17 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # Startup script of the release-deploy-images guest (GCP SEV-SNP, Ubuntu
-# 24.04): the Return Path with sagvd and acp-compute running FROM THE
-# RELEASE IMAGES, loaded from the tarballs the runner verified and put in
-# the bucket. The flow is gcp-sev-snp/returnpath-e2e/cvm-returnpath.sh's —
-# provisioning, identities from the chip, the key files sealed to it, a
-# real fine-tune sealed by the released acpctl, the thief and the unpinned
-# worker refused, the gate job EXACT, the audit log verified — with every
-# daemon invocation a `docker run` of the image, the chip reachable as
+# 24.04): the Return Path with sagvd and acp-compute running from the release
+# images, loaded from the tarballs the runner verified and put in the bucket.
+# The flow is that of gcp-sev-snp/returnpath-e2e/cvm-returnpath.sh:
+# provisioning, identities from the chip, the key files sealed to it, a real
+# fine-tune sealed by the released acpctl, the thief and the unpinned worker
+# refused, the gate job EXACT, the audit log verified. Every call of a daemon
+# is a `docker run` of its image, with the chip reachable as
 # deploy/compose/README.md states: the whole configfs bound read-write,
-# Docker's default AppArmor profile set aside, /dev/sev-guest and
-# /dev/tpmrm0 passed, root inside (configfs creates a request's attribute
-# files owned by root). The worker's door is the image's own Python.
+# Docker's default AppArmor profile set aside, /dev/sev-guest and /dev/tpmrm0
+# passed, root inside (configfs creates a request's attribute files owned by
+# root). The worker's door is the image's own Python.
 exec > >(tee /root/e2e.log) 2>&1
 set -u
 md() { curl -sf -H 'Metadata-Flavor: Google' "http://metadata.google.internal/computeMetadata/v1/instance/$1"; }
@@ -25,6 +25,14 @@ uname -a > "$OUT/kernel.txt"
 T0=$(date +%s.%N)
 mark() { echo "$1=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" >> "$OUT/timeline.txt"; }
 step() { echo "== $*"; echo "== $*" >> "$OUT/steps.txt"; }
+came() { # came SECONDS WHAT COMMAND…: waits for it, and the record says whether it came
+  local n=0 limit="$1" what="$2"; shift 2
+  until "$@" > /dev/null 2>&1; do
+    [ "$n" -lt "$limit" ] || { echo "after ${n}s still not: $what" >> "$OUT/steps.txt"; return 1; }
+    sleep 1; n=$((n+1))
+  done
+  echo "$what after ${n}s" >> "$OUT/steps.txt"
+}
 
 step "inputs from gs://$BUCKET/e2e: the two image tarballs the runner verified, the released acpctl, acp-keygen and worker package"
 GTOKEN=$(md service-accounts/default/token | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
@@ -183,8 +191,7 @@ echo "seal exit=$?" >> "$OUT/steps.txt"
 
 step "sagvd from its image, on SEV-SNP"
 "${DKD[@]}" --name sagvd "$SAGVD_IMG" -config sagvd.json > "$OUT/sagvd-container.txt" 2>&1
-n=0; until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 90 ]; do sleep 1; n=$((n+1)); done
-echo "sagvd ready after ${n}s" >> "$OUT/steps.txt"
+came 90 "sagvd ready" curl -sf http://127.0.0.1:9081/readyz
 
 step "a thief with the sealed key files, off the chip: they do not open (ADR 0023)"
 head -c 32 /dev/urandom > rogue.seed; chmod 600 rogue.seed
@@ -214,8 +221,8 @@ docker logs rogue > "$OUT/rogue-worker.log" 2>&1; docker rm -f rogue >/dev/null 
 step "acp-compute from its image, on SEV-SNP, the door inside the image"
 "${DKD[@]}" --name worker "$WORKER_IMG" -config worker.json > "$OUT/worker-container.txt" 2>&1
 n=0; until curl -sf http://127.0.0.1:9082/healthz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-n=0; until docker logs sagvd 2>&1 | grep -q "sagvd session opened" || [ $n -ge 90 ]; do sleep 1; n=$((n+1)); done
-echo "session opened after ${n}s" >> "$OUT/steps.txt"
+opened() { docker logs sagvd 2>&1 | grep -q "sagvd session opened"; }
+came 90 "session opened" opened
 
 step "the gate job over the Return Path"
 TOKEN=$(cat "$WORK/api_token.operator")
@@ -229,9 +236,8 @@ for i in $(seq 1 300); do
   sleep 1
   curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9080/v1/jobs/$JOB" > "$OUT/job.json"
   ST=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$OUT/job.json" 2>/dev/null)
-  [ "$ST" = succeeded ] || [ "$ST" = failed ] && break
+  [ "$ST" = succeeded ] || [ "$ST" = failed ] && { mark job_done; break; }
 done
-mark job_done
 echo "job status=$ST after ${i}s" >> "$OUT/steps.txt"
 python3 - "$OUT/job.json" "$OUT/steps.txt" <<'PY'
 import json, sys

@@ -2,23 +2,23 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# The worker's host of the two-host provisioning drill (ADR 0028), on an
-# Azure SEV-SNP Confidential VM, run by the orchestrator over ssh as root
-# in three phases:
+# The worker's half of the provision-two-hosts kit (run.sh, ADR 0028), on an
+# AMD SEV-SNP Confidential VM of Azure. run.sh runs it over ssh as root in
+# three phases:
 #
-#   join     the binaries, the worker package, the base model and the
-#            bundle from <admin-home>/in; tpm2-tools (the azure-sev-snp
-#            provider reads the HCL report through tpm2_nvread); the
-#            worker runtime; `acpctl
-#            provision join` — the bundle's files into /root/deploy, the
-#            worker's configuration for the authority the bundle names,
-#            its identity from the vTPM's HCL report (`--provider auto`
-#            resolves azure-sev-snp there), its key files sealed to the vTPM; the identity to
-#            <admin-home>/out for the orchestrator to carry back; the
-#            bundle deleted.
-#   start    acp-compute on what join wrote, dialing the authority across
-#            the Internet (it waits for the authority with its backoff).
-#   collect  metrics, the log, the daemon stopped; <admin-home>/out/worker.tgz.
+#   join     takes the binaries, the worker package, the base model and the
+#            bundle from <admin-home>/in, and installs the worker's runtime
+#            and tpm2-tools, because the azure-sev-snp provider reads the HCL
+#            report through tpm2_nvread. `acpctl provision join` puts the
+#            bundle's files into /root/deploy, writes the worker's
+#            configuration for the authority that the bundle names, reads its
+#            identity from the vTPM's HCL report and seals its key files to
+#            the vTPM. The identity goes to <admin-home>/out, and the bundle
+#            is deleted.
+#   start    starts acp-compute on what join wrote. It dials the authority
+#            across the Internet and tries again until the authority answers.
+#   collect  takes the metrics and the log, stops the daemon and packs
+#            <admin-home>/out/worker.tgz.
 #
 # Usage: worker.sh join|start|collect <admin-home>
 set -u
@@ -27,6 +27,14 @@ IN="$HOME_DIR/in"; WORK=/root/p2; OUT=$WORK/out; DEPLOY=/root/deploy
 mkdir -p "$OUT" "$HOME_DIR/out"; cd "$WORK"
 exec > >(tee -a /root/worker.log) 2>&1
 step() { echo "== $*"; echo "== $*" >> "$OUT/steps.txt"; }
+came() { # came SECONDS WHAT COMMAND…: waits for it, and the record says whether it came
+  local n=0 limit="$1" what="$2"; shift 2
+  until "$@" > /dev/null 2>&1; do
+    [ "$n" -lt "$limit" ] || { echo "after ${n}s still not: $what" >> "$OUT/steps.txt"; return 1; }
+    sleep 1; n=$((n+1))
+  done
+  echo "$what after ${n}s" >> "$OUT/steps.txt"
+}
 mark() { echo "$1=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" >> "$OUT/timeline.txt"; }
 ADMIN="$(stat -c %U "$HOME_DIR")"
 
@@ -98,8 +106,8 @@ start)
   . venv/bin/activate 2>/dev/null || true
   nohup ./acp-compute -config "$DEPLOY/acp-compute.json" > "$OUT/acp-compute.log" 2>&1 &
   echo $! > "$WORK/acp-compute.pid"
-  n=0; until curl -sf http://127.0.0.1:9082/healthz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-  echo "acp-compute ready after ${n}s pid=$(cat "$WORK/acp-compute.pid")" >> "$OUT/steps.txt"
+  came 60 "acp-compute ready" curl -sf http://127.0.0.1:9082/healthz
+  echo "acp-compute pid=$(cat "$WORK/acp-compute.pid")" >> "$OUT/steps.txt"
   echo "STARTED"
   ;;
 collect)

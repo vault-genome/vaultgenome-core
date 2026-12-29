@@ -536,8 +536,8 @@ func TestKeeper_FailuresLeaveNothingHalfDone(t *testing.T) {
 	// A key that is due cannot be destroyed: its file will not be
 	// overwritten. The destruction is on the log, and the key — the record
 	// of its destruction written — gives nothing from then on: the shares
-	// of its envelopes are held no more, and the custodian's word says so
-	// (finding A1-4). The next pass records nothing again.
+	// of its envelopes are held no more, and the custodian's word says so.
+	// The next pass records nothing again.
 	store := q.store(c1)
 	due, ok := store.Lookup(gen0.Custody.Custodians[0].EscrowKey)
 	if !ok || !due.Held() {
@@ -553,8 +553,7 @@ func TestKeeper_FailuresLeaveNothingHalfDone(t *testing.T) {
 	k.nextAsk = time.Time{} // the standby may be asked in this pass
 	err = k.Tend(context.Background())
 	// Every file writable again: a key's file that could not be overwritten
-	// was moved out of its name before (finding A9-6), and is chmodded where
-	// it is.
+	// was moved out of its name before, and is chmodded where it is.
 	entries, rerr := os.ReadDir(dir)
 	must(t, rerr)
 	for _, e := range entries {
@@ -604,6 +603,11 @@ func (silentChip) Quote(tee.Nonce) (tee.Evidence, error) {
 	return nil, errors.New("the chip does not answer")
 }
 func (silentChip) Measurement() tee.Measurement { return nil }
+
+// custodyMatches is dealtTo for the policy's own custodians.
+func (p Policy) custodyMatches(c *sentinel.Custody, doc escrow.Shares, sentinelID string, verifiers CustodianVerifiers) error {
+	return p.dealtTo(p.Custody.Custodians, c, doc, sentinelID, verifiers)
+}
 
 // A share's key is held to the policy: the custodian's escrow key, or the
 // key a word of that custodian offers, the word beside the share. The

@@ -21,7 +21,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"github.com/vault-genome/vaultgenome-core/internal/compute/worker"
+	"github.com/vault-genome/vaultgenome-core/internal/compute/worker/workertest"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 )
 
@@ -115,7 +115,7 @@ func tlsDaemon(t *testing.T, f *testFixture) *Daemon {
 	t.Helper()
 	mat, err := LoadMaterials(f.cfg, f.clock)
 	require.NoError(t, err)
-	recon, err := worker.NewDeterministicReconstructor(f.clock)
+	recon, err := workertest.New(f.clock)
 	require.NoError(t, err)
 	d, err := NewDaemon(f.cfg, mat, f.clock, silentLogger(), recon, NewRegistry())
 	require.NoError(t, err)
@@ -123,8 +123,8 @@ func tlsDaemon(t *testing.T, f *testFixture) *Daemon {
 }
 
 // With TLS on, the daemon loads the operator's client material, pins the
-// CA bundle and speaks TLS 1.3 only; the dialer and health state it
-// exposes are the ones the daemon runs with.
+// CA bundle and speaks TLS 1.3 only; the health state it exposes is the
+// one the daemon runs with.
 func TestNewDaemon_TLSEnabled_LoadsTheClientMaterial(t *testing.T) {
 	t.Parallel()
 	f := newTestFixture(t)
@@ -137,9 +137,6 @@ func TestNewDaemon_TLSEnabled_LoadsTheClientMaterial(t *testing.T) {
 	require.Equal(t, "127.0.0.1", d.tlsConfig.ServerName)
 	require.Len(t, d.tlsConfig.Certificates, 1)
 	require.NotNil(t, d.Health())
-	before := d.dialer
-	require.Same(t, d, d.WithDialer(nil))
-	require.Equal(t, before, d.dialer, "a nil dialer changes nothing")
 }
 
 // The worker dials a vault it can verify — and refuses one it cannot: a

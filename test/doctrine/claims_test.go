@@ -19,10 +19,8 @@ import (
 // A claim of VERIFIABLE-CLAIMS.md is reached by its anchor, the
 // `<a id="cN"></a>` above its heading: the README, STATUS, KNOWN_ISSUES,
 // the operator's documents and the register itself link a claim so, and
-// so does the project's site. Until 2026-11-30 the custodians' record on
-// hardware, C63, had none, and the seven links to it opened the register
-// at its top: nothing held the register to its anchors, nor a link to
-// what it names.
+// so does the project's site. A link to an anchor that is not there opens
+// the register at its top and says nothing.
 
 const claimsRegister = "VERIFIABLE-CLAIMS.md"
 

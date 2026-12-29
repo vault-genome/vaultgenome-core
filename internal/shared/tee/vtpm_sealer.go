@@ -3,10 +3,9 @@
 
 package tee
 
-// The vTPM sealer. A TDX Trust Domain and an Azure confidential GPU VM
-// give the guest no sealing key of their own (SEV-SNP's derived key has no
-// counterpart there), but both give it a virtual TPM, and the TPM's
-// business is exactly this: to hold a secret that only a machine in a
+// The vTPM sealer. A TDX Trust Domain and an Azure confidential VM give the
+// guest no sealing key of their own, but both give it a virtual TPM, and the
+// TPM's business is exactly this: to hold a secret that only a machine in a
 // known state can have back.
 //
 // Seal makes a fresh AES-256 key, hands it to the vTPM as a sealed object
@@ -24,11 +23,20 @@ package tee
 // The tools are tpm2-tools (tpm2_createprimary, tpm2_createpolicy,
 // tpm2_create, tpm2_load, tpm2_unseal), run as processes like the
 // azure-cgpu producer's quote; no TPM library enters the build. The
-// primary key is deterministic for the hierarchy's seed, so the same
-// object loads after a reboot as long as the owner hierarchy is not
-// cleared. The PCR selection is the operator's: by default the fifteen
-// PCRs the azure-cgpu registry pin covers (0 to 14), so the escrow key
-// opens only on the boot the operator pinned.
+// primary key is deterministic for the hierarchy's seed and its own
+// attributes, so the same object loads after a reboot as long as the owner
+// hierarchy is not cleared.
+//
+// A TPM guards authorizations against guessing (its dictionary-attack
+// protection). A hard reset or a power cut counts as a wrong guess, and a few
+// of them lock every guarded key for a time: on Compute Engine and on Azure
+// three, and one is forgotten in 1000 seconds. There is nothing to guess here,
+// a PCR policy has no password, so neither the sealed object nor the primary
+// key is under that guard (noda).
+//
+// The PCR selection is the operator's: by default the fifteen PCRs the
+// azure-cgpu registry pin covers (0 to 14), so the escrow key opens only on
+// the boot the operator pinned.
 
 import (
 	"bytes"
@@ -48,8 +56,17 @@ import (
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 )
 
-// VTPMSealedSchema names the sealed blob's shape.
-const VTPMSealedSchema = "vault-genome/vtpm-sealed/v1"
+// VTPMSealedSchema names the sealed blob's shape, and with it the primary key
+// its object is loaded under. A v1 blob's has the attributes that
+// tpm2_createprimary gives by default, and so stands under the TPM's guard
+// against guessing. It opens as before, but not while the TPM is locked.
+const (
+	VTPMSealedSchema   = "vault-genome/vtpm-sealed/v2"
+	vtpmSealedSchemaV1 = "vault-genome/vtpm-sealed/v1"
+)
+
+// vtpmPrimaryAttributes are the default ones of tpm2_createprimary and noda.
+const vtpmPrimaryAttributes = "fixedtpm|fixedparent|sensitivedataorigin|userwithauth|noda|restricted|decrypt"
 
 // DefaultVTPMSealPCRs is the PCR selection a sealed key is bound to when
 // the operator names none: the same PCRs the azure-cgpu quote covers.
@@ -57,9 +74,17 @@ const DefaultVTPMSealPCRs = DefaultTPMQuotePCRs
 
 // vtpmSealedObjectAttributes leaves the sealed object usable under its
 // policy only (no userwithauth: a password never opens it), pinned to
-// this TPM and parent, and outside the dictionary-attack lockout so a
-// failed policy on another boot cannot lock the object.
+// this TPM and parent, and outside the TPM's guard against guessing.
 const vtpmSealedObjectAttributes = "fixedtpm|fixedparent|noda"
+
+// ifLocked adds to a tool's failure what it means where the TPM's guard
+// against guessing is the reason (TPM_RC_LOCKOUT) and nobody has guessed.
+func ifLocked(err error) error {
+	if err == nil || !strings.Contains(err.Error(), "(0x921)") {
+		return err
+	}
+	return fmt.Errorf("the TPM is locked: it counts each hard reset as a wrong guess, and forgets them one by one with time (tpm2_getcap properties-variable): %w", err)
+}
 
 // runCommandInput runs a tool with stdin, as runCommand does without.
 var runCommandInput = func(timeout time.Duration, stdin []byte, argv ...string) ([]byte, error) {
@@ -146,11 +171,16 @@ type vtpmSealedBlob struct {
 	Box     []byte `json:"box"`
 }
 
-// primary makes the owner hierarchy's primary key in dir and returns its
-// context file. Deterministic for the hierarchy's seed and this template.
-func (s *VTPMSealer) primary(dir string) (string, error) {
+// primary makes the owner hierarchy's primary key for blobs of a schema in
+// dir and returns its context file. Deterministic for the hierarchy's seed and
+// this template.
+func (s *VTPMSealer) primary(dir, schema string) (string, error) {
 	ctx := filepath.Join(dir, "primary.ctx")
-	if _, err := runCommand(s.cfg.Timeout, s.tool("tpm2_createprimary"), "-C", "o", "-g", "sha256", "-G", "ecc", "-c", ctx, "-Q"); err != nil {
+	argv := []string{s.tool("tpm2_createprimary"), "-C", "o", "-g", "sha256", "-G", "ecc", "-c", ctx, "-Q"}
+	if schema != vtpmSealedSchemaV1 {
+		argv = append(argv, "-a", vtpmPrimaryAttributes)
+	}
+	if _, err := runCommand(s.cfg.Timeout, argv...); err != nil {
 		return "", fmt.Errorf("vtpm-sealer: primary key: %w", err)
 	}
 	return ctx, nil
@@ -165,7 +195,7 @@ func (s *VTPMSealer) Seal(plaintext, aad []byte) (sealed []byte, err error) {
 		return nil, err
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	primary, err := s.primary(dir)
+	primary, err := s.primary(dir, VTPMSealedSchema)
 	if err != nil {
 		return nil, err
 	}
@@ -212,7 +242,7 @@ func (s *VTPMSealer) Unseal(sealed, aad []byte) (plaintext []byte, err error) {
 		return nil, shared_errors.Structural(shared_errors.CodeFieldValueInvalid, "vtpm-sealer: not a sealed blob", err)
 	}
 	switch {
-	case b.Schema != VTPMSealedSchema:
+	case b.Schema != VTPMSealedSchema && b.Schema != vtpmSealedSchemaV1:
 		return nil, shared_errors.Structural(shared_errors.CodeSchemaVersionUnsupported, fmt.Sprintf("vtpm-sealer: blob schema %q, want %q", b.Schema, VTPMSealedSchema), nil)
 	case b.PCRs != s.cfg.PCRs:
 		return nil, shared_errors.Structural(shared_errors.CodeFieldValueInvalid, fmt.Sprintf("vtpm-sealer: the blob is bound to PCRs %q, this sealer binds %q", b.PCRs, s.cfg.PCRs), nil)
@@ -224,7 +254,7 @@ func (s *VTPMSealer) Unseal(sealed, aad []byte) (plaintext []byte, err error) {
 		return nil, err
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	primary, err := s.primary(dir)
+	primary, err := s.primary(dir, b.Schema)
 	if err != nil {
 		return nil, err
 	}
@@ -236,6 +266,9 @@ func (s *VTPMSealer) Unseal(sealed, aad []byte) (plaintext []byte, err error) {
 		return nil, err
 	}
 	if _, err := runCommand(s.cfg.Timeout, s.tool("tpm2_load"), "-C", primary, "-u", pub, "-r", priv, "-c", ctx, "-Q"); err != nil {
+		if why := ifLocked(err); why != err {
+			return nil, fmt.Errorf("vtpm-sealer: %w", why)
+		}
 		return nil, shared_errors.Integrity(shared_errors.CodeSignatureInvalid,
 			"vtpm-sealer: the vTPM did not load the sealed object (another TPM, or a cleared owner hierarchy?)", err)
 	}

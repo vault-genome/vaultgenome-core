@@ -1,22 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// host.c — Vault Genome SGX quote-binding host.
+// host.c: the host program of the quote-binding enclave.
 //
-// 1. Read 64 bytes of report_data (SHA-512 of the workload manifest)
-//    from disk.
-// 2. Create the quote-binding enclave.
-// 3. Pass the bytes to the ECALL; receive the OE-wrapped remote
-//    attestation report.
-// 4. Persist two artifacts:
-//      <out>.oe        — full OE-wrapped report (used by oeutil verify-evidence)
-//      <out>           — raw SGX quote v3 (header stripped, used by Intel DCAP tooling)
+// It reads 64 bytes of report data from a file, creates the enclave, passes
+// the bytes to its one ECALL, and writes what comes back in two forms:
+//   <out>.oe   the report as Open Enclave wraps it, for oeverify
+//   <out>      the raw SGX quote, version 3, for Intel's library
 //
-// The OE remote attestation report layout is:
-//   bytes 0..3   — version       (uint32_t little-endian)
-//   bytes 4..7   — report_type   (uint32_t)
-//   bytes 8..15  — report_size   (uint64_t)
-//   bytes 16..   — actual SGX quote v3
-// We strip the 16-byte header to get the raw quote.
+// The report begins with a header of 16 bytes, which the raw form leaves out:
+//   bytes 0..3    version, uint32_t little-endian
+//   bytes 4..7    report type, uint32_t
+//   bytes 8..15   report size, uint64_t
+//   bytes 16..    the SGX quote
 
 #include <openenclave/host.h>
 #include <stdint.h>
@@ -62,7 +57,7 @@ int main(int argc, const char* argv[])
             "Vault Genome SGX quote-binding host\n"
             "Usage: %s <enclave.signed> <report-data.bin> <out-quote.bin>\n"
             "  <enclave.signed>   Signed enclave (output of oesign).\n"
-            "  <report-data.bin>  Exactly 64 bytes — SHA-512(manifest).\n"
+            "  <report-data.bin>  Exactly 64 bytes: SHA-256(manifest), then 32 zero bytes.\n"
             "  <out-quote.bin>    Raw SGX quote v3 written here;\n"
             "                     OE-wrapped report written to <out-quote.bin>.oe\n",
             argv[0]);
@@ -89,10 +84,9 @@ int main(int argc, const char* argv[])
     }
 
     oe_enclave_t* enclave = NULL;
-    // A release enclave (enc.conf: Debug=0): no OE_ENCLAVE_FLAG_DEBUG, so
-    // the quote carries no DEBUG attribute and the attestation services say
-    // so. The SGX platform refuses a debug launch of a non-debug enclave,
-    // and the other way round.
+    // A release enclave (enc.conf: Debug=0), so no OE_ENCLAVE_FLAG_DEBUG: the
+    // quote then carries no DEBUG attribute. The chip refuses to launch a
+    // release enclave as a debug one, and the other way round.
     oe_result_t result = oe_create_binding_enclave(
         enclave_path,
         OE_ENCLAVE_TYPE_AUTO,
@@ -152,7 +146,7 @@ int main(int argc, const char* argv[])
         return 1;
     }
 
-    // Persist OE-wrapped form (oeutil verify-evidence consumes this).
+    // The wrapped form, for oeverify.
     if (write_file(oe_report_path, report_buffer, report_buffer_size) != 0)
     {
         fprintf(stderr, "ERROR: cannot write %s\n", oe_report_path);
@@ -162,7 +156,7 @@ int main(int argc, const char* argv[])
         return 1;
     }
 
-    // Persist raw SGX quote v3 (header stripped) — Intel DCAP tooling consumes this.
+    // The raw quote, for Intel's library.
     size_t quote_size = report_buffer_size - OE_REPORT_HEADER_SIZE;
     if (write_file(quote_out_path, report_buffer + OE_REPORT_HEADER_SIZE, quote_size) != 0)
     {

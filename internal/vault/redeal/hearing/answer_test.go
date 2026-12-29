@@ -315,12 +315,12 @@ func TestDecide_WhatIsNotDecided(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 }
 
-// A question is answered once, and in its round (finding A4-6): one the
-// custodian answered already — whoever recorded it presents it again — is
-// not taken, and one dated more than a round from the custodian's clock,
-// either way, is not taken; neither is charged to the asker's pace, so that
-// a question recorded once does not keep the asker's own unanswered, and
-// the custodian asked silent to it.
+// A question is answered once, and in its round: one the custodian answered
+// already — whoever recorded it presents it again — is not taken, and one
+// dated more than a round from the custodian's clock, either way, is not
+// taken; neither is charged to the asker's pace, so that a question
+// recorded once does not keep the asker's own unanswered, and the custodian
+// asked silent to it.
 func TestAnswer_AQuestionIsTakenOnceAndInItsRound(t *testing.T) {
 	s := newSet(t, 4, 3).startAll()
 	one := s.machines[1].h

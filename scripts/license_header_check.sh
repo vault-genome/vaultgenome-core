@@ -9,14 +9,15 @@ set -euo pipefail
 
 REQUIRED_LICENSE="SPDX-License-Identifier: AGPL-3.0-or-later"
 # The published conformance corpus, its harness and the public conformance
-# package are Apache-2.0 (ADR 0003, amendment of 2026-10-23): those three
-# directories carry that identifier and no other.
+# package are Apache-2.0 (ADR 0003): those three directories carry that
+# identifier and no other.
 APACHE_LICENSE="SPDX-License-Identifier: Apache-2.0"
 APACHE_DIRS='^\./(pkg/teeconformance|tools/corpus-harness|test/corpus/sev-snp)/'
 REQUIRED_COPYRIGHT="Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin"
 FAILED=0
 CHECKED=0
-# A list that could not be made fails the check: nothing was checked.
+# A list that could not be made, or that names no file, fails the check:
+# nothing was checked.
 LIST="$(mktemp)"
 trap 'rm -f "$LIST"' EXIT
 if ! find . -type f \( -name '*.go' -o -name '*.py' -o -name '*.sh' \) \
@@ -29,6 +30,10 @@ if ! find . -type f \( -name '*.go' -o -name '*.py' -o -name '*.sh' \) \
        -print0 > "$LIST"
 then
   echo "license_header_check: FAIL — the files to check could not be listed"
+  exit 1
+fi
+if [ ! -s "$LIST" ]; then
+  echo "license_header_check: FAIL — there is no file here to check"
   exit 1
 fi
 while IFS= read -r -d '' f; do

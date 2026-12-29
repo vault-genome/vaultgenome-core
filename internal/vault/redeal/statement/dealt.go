@@ -278,9 +278,8 @@ type GenerationDealing struct {
 	// Offers are the offers this generation's sub-shares are sealed to,
 	// each as it came: one of each other member of the new set in the
 	// order of their places, made in this re-dealing to this dealer for
-	// this generation's key ID. A key is offered for one envelope (finding
-	// A1-5): an accusation, which gives a key up, opens that envelope and
-	// no other.
+	// this generation's key ID. A key is offered for one envelope: an
+	// accusation, which gives a key up, opens that envelope and no other.
 	Offers [][]byte `json:"offers"`
 	// SubShares are the envelopes, one for each other member of the new
 	// set in the order of their places, each to the key of that member's
@@ -721,6 +720,9 @@ func Opened(opening, d Dealing) error {
 // deals its share of a generation once. The same statement twice shows
 // nothing. An error that wraps ErrDealerFault says that one of them, or
 // the two together, show the dealer wrong.
+//
+// It is for tests: a program holds two dealings it has read to the rule
+// with Twice.
 func (c DealingCheck) Twice(a, b []byte) error {
 	first, err := ParseDealing(a, c)
 	if err != nil {

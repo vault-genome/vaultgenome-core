@@ -12,12 +12,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vault-genome/vaultgenome-core/internal/audit/chain"
+	"github.com/vault-genome/vaultgenome-core/internal/audit/chain/chaintest"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/recovery_request"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
-	"github.com/vault-genome/vaultgenome-core/internal/vault/incident"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/orchestration"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/trust"
@@ -56,13 +56,12 @@ func newTestAuthority(t *testing.T, audit *returnPathAudit) *testAuthority {
 		auditKID = "audit-mem-1"
 		_, err := ks.GenerateSigning(auditKID, keys.PurposeSigningAudit)
 		require.NoError(t, err)
-		ta.chain, auditSigner, ta.auditKeys = chain.NewInMemoryChain(), ks, ks
+		ta.chain, auditSigner, ta.auditKeys = chaintest.New(), ks, ks
 	}
 	ta.authority, err = orchestration.NewAuthority(orchestration.AuthorityOptions{
 		Clock: clock, Signer: store, Sealer: store, Resolver: store, AuthorityKeyID: authKID, RecipientKeyID: sealKID,
 		Audit: ta.chain, AuditSigner: auditSigner, AuditKeyID: auditKID,
 		PolicyVersion: ids.PolicyVersion(DefaultConfig().PolicyVersion()), Profiles: []string{PolicyProfileGate},
-		Zeroizer: incident.ZeroizerFunc(func() {}),
 	})
 	require.NoError(t, err)
 	return ta

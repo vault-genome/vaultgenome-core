@@ -77,9 +77,9 @@ func TestConfig_Validate_HardwareProviderFields(t *testing.T) {
 			hardwareLocal(c, "gcp-tdx")
 			c.TEE.AKHandle = "0x81000001"
 		}, []string{"apply to azure-cgpu and azure-sev-snp only"}},
-		// The quote selection is the vTPM families' (ADR 0037, amendment of
-		// 2026-10-28): the boot without IMA's PCR 10 on an Azure host, the
-		// form checked under auto too; the intermediates stay gcp-sev-snp-vtpm's.
+		// The quote selection is the vTPM families' (ADR 0037): the boot without
+		// IMA's PCR 10 on an Azure host, the form checked under auto too; the
+		// intermediates stay gcp-sev-snp-vtpm's.
 		"azure-sev-snp with the boot pcrs": {func(c *Config) {
 			hardwareLocal(c, "azure-sev-snp")
 			c.TEE.VTPMQuotePCRs, c.TEE.VTPMSealPCRs = tee.TPMBootPCRsWithoutIMA, tee.TPMBootPCRsWithoutIMA

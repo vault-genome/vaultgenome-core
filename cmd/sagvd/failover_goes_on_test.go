@@ -290,12 +290,12 @@ func (w wordsAt) Lineage(ctx context.Context, endpoint string) ([]byte, error) {
 	return sentinel.HTTPLineage{Client: http.DefaultClient}.Lineage(ctx, w.url)
 }
 
-// A custodian goes on after the failover (ADR 0041 with ADR 0042, step
-// 9a). Started again after it — its own log holds the decision and the
-// confirmed restore — sagvd failover answers the standby's sentinel for
-// its word, records the chain the standby continues, once, takes its
-// share of the standby's generation, and destroys nothing. It watches the
-// standby, and a trigger there is declined on its record with exit code 3.
+// A custodian goes on after the failover (ADR 0041, ADR 0042). Started
+// again after it — its own log holds the decision and the confirmed
+// restore — sagvd failover answers the standby's sentinel for its word,
+// records the chain the standby continues, once, takes its share of the
+// standby's generation, and destroys nothing. It watches the standby, and
+// a trigger there is declined on its record with exit code 3.
 func TestFailoverCmd_ACustodianGoesOnAfterTheFailover(t *testing.T) {
 	f := newFailoverFixture(t)
 	addr := f.asCustodianHost(t)

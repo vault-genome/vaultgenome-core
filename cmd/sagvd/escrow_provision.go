@@ -108,7 +108,7 @@ func runEscrowProvisionCmd(args []string, stdin io.Reader, stdout, stderr io.Wri
 	}
 
 	// The TEE first: a host that cannot seal writes nothing.
-	mat, err := LoadMaterials(cfg, shared_time.NewSystemClock())
+	mat, err := LoadMaterials(cfg.withoutEscrowKey(), shared_time.NewSystemClock())
 	if err != nil {
 		return err
 	}

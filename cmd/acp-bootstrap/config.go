@@ -31,9 +31,7 @@ type Config struct {
 	// endpoints). At least ListenAddress is required.
 	HTTP HTTPConfig `json:"http"`
 
-	// TEE configures the destination's local TEE producer. This build
-	// runs tee.ProviderSimulated with a configured seed file; the
-	// hardware producers slot into the same section.
+	// TEE names the TEE this destination attests with.
 	TEE TEEConfig `json:"tee"`
 
 	// SourceAuthority points at the source authority's signing
@@ -70,7 +68,8 @@ type Config struct {
 }
 
 // CryptoConfig is the deployment's cryptographic profile (ADR 0029): the
-// KEM suite this daemon encapsulates under and the suites it accepts.
+// KEM suites this destination generates a handshake key under, and the
+// suites it accepts the source authority's signatures under (ADR 0031).
 type CryptoConfig struct {
 	// Profile is "general" (the default: X25519 written, every suite of
 	// the build accepted), "fips" (P-384 written; P-384, ML-KEM-768 and
@@ -111,11 +110,11 @@ type HTTPConfig struct {
 	// non-loopback address: TLS and client authentication are required.
 	ListenVsockPort uint32 `json:"listen_vsock_port,omitempty"`
 
-	// BearerToken, if non-empty, is enforced on every incoming
-	// request via constant-time compare. Defence-in-depth alongside
-	// the source authority's signatures on every payload. On a
-	// non-loopback listener without mTLS it is required and must be at
-	// least exposure.MinBearerTokenLen characters.
+	// BearerToken, if non-empty, is enforced on every incoming request by a
+	// constant-time compare. It comes beside the source authority's
+	// signatures on every payload, not in their place. On a non-loopback
+	// listener without mTLS it is required and must be at least
+	// exposure.MinBearerTokenLen characters.
 	BearerToken string `json:"bearer_token,omitempty"`
 
 	// BearerTokenFile is the path to a file holding the bearer token
@@ -149,30 +148,33 @@ type TLSServerConfig struct {
 	ClientCAs  string `json:"client_cas"`
 }
 
-// TEEConfig holds the destination's local TEE producer
-// configuration.
+// TEEConfig names the TEE this destination attests with.
 type TEEConfig struct {
-	// Provider names the TEE backend: "auto" (the family the kernel's
-	// configfs-tsm serves on this host, resolved when the file is loaded,
-	// ADR 0025), "gcp-sev-snp" (AMD SEV-SNP
-	// reports through the kernel's configfs-tsm, on any SEV-SNP
-	// Confidential VM running Linux 6.7 or later) or "simulated" (a
-	// seed-derived stand-in for development and tests). The provider is
-	// also the destination_tee_kind every handshake must declare.
+	// Provider is the TEE this host attests with: "gcp-sev-snp" (AMD SEV-SNP
+	// through configfs-tsm, on any SEV-SNP guest with Linux 6.7 or later:
+	// the chip signs), "gcp-sev-snp-vtpm", "aws-sev-snp", "gcp-tdx",
+	// "azure-sev-snp", "azure-cgpu", "aws-nitro", "auto" or "simulated". The
+	// family names "sev-snp" and "tdx" stand for gcp-sev-snp and gcp-tdx.
+	// "auto" takes the family from the host when the file is loaded (ADR
+	// 0025): the one the kernel's configfs-tsm serves or, under Azure's
+	// paravisor, the one the vTPM's HCL report names. "simulated" signs with
+	// a key read from SeedPath: it has no hardware isolation and is for
+	// development and tests only. The provider is also the
+	// destination_tee_kind every handshake must declare.
 	Provider string `json:"provider"`
 
-	// WorkloadDescriptor is hashed into the local measurement for
-	// the simulated backend. For real backends, this is
-	// informational; the measurement comes from the chip.
+	// WorkloadDescriptor names this workload. The simulated provider hashes
+	// it into its measurement; a hardware provider attests with the
+	// measurement the hardware reports.
 	WorkloadDescriptor string `json:"workload_descriptor"`
 
-	// SeedPath is a 32-byte file holding the Ed25519 seed used to
-	// derive this destination's attestation key. Simulated backend
-	// only. Sensitive — chmod 0600.
+	// SeedPath is a 32-byte file holding the Ed25519 seed the simulated
+	// provider signs Evidence with. Sensitive — chmod 0600. Simulated only.
 	SeedPath string `json:"seed_path,omitempty"`
 
-	// TSMReportDir overrides the configfs-tsm report directory
-	// (default /sys/kernel/config/tsm/report). gcp-sev-snp only.
+	// TSMReportDir overrides the configfs-tsm report directory (default
+	// /sys/kernel/config/tsm/report). Not for the azure families, whose
+	// report comes from the vTPM, nor for aws-nitro.
 	TSMReportDir string `json:"tsm_report_dir,omitempty"`
 
 	// InsecureSimulation must be true to run the simulated provider,
@@ -181,14 +183,14 @@ type TEEConfig struct {
 	// by a key read from a file — and is for development and tests.
 	InsecureSimulation bool `json:"insecure_simulation,omitempty"`
 
-	// Sealer is how the daemon seals its key files to this host (ADR 0025,
-	// step 1b): "auto" (the TEE's own key where it has one — SEV-SNP's
-	// derived key — else the host's TPM 2.0, else the simulated key),
-	// "tee" (the TEE's own key only; refused on TDX and Azure, which have
-	// none), "tpm2" (the host's TPM 2.0 through tpm2-tools, whatever
-	// the TEE), or "both" (SEV-SNP's derived key nested inside the TPM's
-	// sealed object, ADR 0037: this chip and the boot the PCR policy names).
-	// Every sealed file names the sealer it was made with.
+	// Sealer is how the daemon seals its key files to this host (ADR 0025):
+	// "auto" (the TEE's own key where it has one — SEV-SNP's derived key —
+	// else the host's TPM 2.0, else the simulated key), "tee" (the TEE's own
+	// key only; refused on TDX and Azure, which have none), "tpm2" (the
+	// host's TPM 2.0 through tpm2-tools, whatever the TEE), or "both"
+	// (SEV-SNP's derived key nested inside the TPM's sealed object, ADR
+	// 0037: this chip and the boot the PCR policy names). Every sealed file
+	// names the sealer it was made with.
 	Sealer string `json:"sealer,omitempty"`
 
 	// AutoResolvedFrom is set by ResolveAuto when Provider was "auto": the
@@ -196,23 +198,24 @@ type TEEConfig struct {
 	// Not read from the file.
 	AutoResolvedFrom string `json:"-"`
 
-	// GPUAttestCommand, TPM2ToolsDir and AKHandle configure the
-	// azure-cgpu producer: the command that obtains NVIDIA's signed
-	// attestation tokens for a nonce (the nonce is appended; required),
-	// where tpm2-tools live (default PATH), and the vTPM handle of the
-	// HCL attestation key (default: found by its public key). azure-cgpu
-	// only.
+	// GPUAttestCommand is the command that obtains NVIDIA's signed
+	// attestation tokens for a nonce, which is appended to it; azure-cgpu
+	// requires it and no other family takes it. TPM2ToolsDir is where
+	// tpm2-tools live (default PATH), for the families with a vTPM. AKHandle
+	// is the vTPM handle of the HCL attestation key (default: found by its
+	// public key), for azure-cgpu and azure-sev-snp.
 	GPUAttestCommand []string `json:"gpu_attest_command,omitempty"`
 	TPM2ToolsDir     string   `json:"tpm2_tools_dir,omitempty"`
 	AKHandle         string   `json:"ak_handle,omitempty"`
 
 	// SEVGuestDevice is the sev-guest device this host's sealing key is
 	// derived through (`acp-bootstrap seal-keys`, ADR 0023; default
-	// /dev/sev-guest). gcp-sev-snp only.
+	// /dev/sev-guest). gcp-sev-snp, gcp-sev-snp-vtpm and aws-sev-snp only.
 	SEVGuestDevice string `json:"sev_guest_device,omitempty"`
-	// VTPMSealPCRs is the PCR selection the secret files are sealed to on
-	// a gcp-tdx or azure-cgpu host (ADR 0022; default PCRs 0 to 14, the
-	// boot the operator pins). Those providers only.
+	// VTPMSealPCRs is the PCR selection the secret files are sealed to where
+	// a vTPM seals them (ADR 0022; default PCRs 0 to 14, the boot the
+	// operator pins): gcp-tdx, azure-cgpu, azure-sev-snp, gcp-sev-snp-vtpm,
+	// and gcp-sev-snp under the sealer "both" or "tpm2".
 	VTPMSealPCRs string `json:"vtpm_seal_pcrs,omitempty"`
 
 	// VTPMQuotePCRs is the PCR selection the destination's vTPM quotes where
@@ -279,9 +282,9 @@ func (t TEEConfig) SEVDevice() string {
 // supportedProviders are the TEE backends this build can run.
 var supportedProviders = []tee.Provider{tee.ProviderGCPSEVSNP, tee.ProviderGCPSEVSNPVTPM, tee.ProviderGCPTDX, tee.ProviderAzureCGPU, tee.ProviderAzureSEVSNP, tee.ProviderAWSSEVSNP, tee.ProviderAWSNitro, tee.ProviderSimulated, tee.ProviderAuto}
 
-// SourceAuthorityConfig points at the source-authority signing
-// public key file. Used by the receiver to verify every handshake +
-// token signature.
+// SourceAuthorityConfig points at the source authority's public key file.
+// The receiver verifies the signature of every handshake and token under
+// it.
 type SourceAuthorityConfig struct {
 	// KeyID is the kid the source authority uses when signing.
 	// Embedded in every CrossCloudHandshakeRequest and
@@ -289,11 +292,9 @@ type SourceAuthorityConfig struct {
 	// kid.
 	KeyID string `json:"kid"`
 
-	// PublicKeyPath holds the source authority's Ed25519 public key.
-	// Accepts either:
-	//   * a raw 32-byte file, or
-	//   * a PEM-encoded SubjectPublicKeyInfo.
-	// The format is auto-detected from the leading bytes.
+	// PublicKeyPath holds the source authority's public key: a PEM-encoded
+	// SubjectPublicKeyInfo, whose algorithm names its signature suite (ADR
+	// 0031), or the raw 32 bytes of an Ed25519 key.
 	PublicKeyPath string `json:"public_key_path"`
 }
 
@@ -619,8 +620,6 @@ func (h HTTPConfig) WriteTimeout() time.Duration {
 	return time.Duration(h.WriteTimeoutSeconds) * time.Second
 }
 
-// DefaultConfig returns sensible defaults that operators can
-// override field-by-field via JSON.
 // SealerMode is tee.sealer with the default applied.
 func (t TEEConfig) SealerMode() tee.SealerMode {
 	m, err := tee.ParseSealerMode(t.Sealer)
@@ -630,11 +629,12 @@ func (t TEEConfig) SealerMode() tee.SealerMode {
 	return m
 }
 
-// ResolveAuto replaces tee.provider "auto" with the family the kernel's
-// configfs-tsm serves on this host (ADR 0025), keeping the kernel's name
-// in AutoResolvedFrom; any other provider is left as it is. It runs when
-// the file is loaded, before validation, so that the family's own rules
-// apply to the rest of the section.
+// ResolveAuto replaces tee.provider "auto" with the family this host
+// attests with (ADR 0025) and keeps where the answer came from in
+// AutoResolvedFrom: what the kernel's configfs-tsm serves, or, under
+// Azure's paravisor, what the vTPM's HCL report names. Any other provider
+// is left as it is. It runs when the file is loaded, before validation,
+// so that the family's own rules apply to the rest of the section.
 func (t *TEEConfig) ResolveAuto() error {
 	p, err := tee.ParseProvider(t.Provider)
 	if err != nil || p != tee.ProviderAuto {
@@ -648,6 +648,7 @@ func (t *TEEConfig) ResolveAuto() error {
 	return nil
 }
 
+// DefaultConfig returns the defaults a configuration file is read over.
 func DefaultConfig() Config {
 	return Config{
 		HTTP: HTTPConfig{
@@ -666,9 +667,9 @@ func DefaultConfig() Config {
 	}
 }
 
-// LoadConfigFile reads and decodes a JSON file on top of
-// DefaultConfig(). Unknown fields are rejected to catch operator
-// typos at startup.
+// LoadConfigFile reads and decodes a JSON file on top of DefaultConfig,
+// and resolves tee.provider "auto". A field it does not know is refused,
+// so that a typo is caught at startup.
 func LoadConfigFile(path string) (Config, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -718,9 +719,8 @@ func DecodeConfig(r io.Reader) (Config, error) {
 	return c, nil
 }
 
-// ResolveSecrets loads secret values that the config references by
-// path rather than inline — today the bearer token
-// (http.bearer_token_file). Call it after Validate().
+// ResolveSecrets loads the bearer token from the file the config names by
+// path (http.bearer_token_file). Call it after Validate().
 func (c *Config) ResolveSecrets() error {
 	if c.HTTP.BearerTokenFile == "" {
 		return nil
@@ -814,8 +814,6 @@ func (c Config) Validate() error {
 		errs = append(errs, errors.New("tee.provider required"))
 	case err != nil:
 		errs = append(errs, fmt.Errorf("tee.provider invalid: %w", err))
-	case !slices.Contains(supportedProviders, provider):
-		errs = append(errs, fmt.Errorf("tee.provider %q is not available in this build (supported: %v)", provider, supportedProviders))
 	case provider == tee.ProviderSimulated:
 		if !c.TEE.InsecureSimulation {
 			errs = append(errs, errors.New("tee.provider=simulated has no hardware isolation: set tee.insecure_simulation=true to run it, for development and tests only"))

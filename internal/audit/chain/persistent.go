@@ -52,12 +52,11 @@ var ErrUnrecorded = errors.New("audit/chain: the closing of the previous segment
 // compare Tip() against a value recorded elsewhere (the crosscloud-restore
 // report prints it) to catch that.
 //
-// The chain holds its tip and its length, not its events: those live in
-// the store, and only there. An authority that serves a job every few
-// seconds for a month has a log of tens of millions of events, and
-// neither opening it nor running beside it may cost that much memory
-// (KNOWN_ISSUES #18). Opening and Verify walk the store one event at a
-// time; EventAt and Events read it.
+// The chain holds its tip and its length, not its events: those are in the
+// store, and only there. An authority that serves a job every few seconds
+// for a month has a log of tens of millions of events, and neither opening
+// it nor running beside it may cost that much memory. Opening and Verify
+// walk the store one event at a time; EventAt and Events read it.
 //
 // The store may be one segment of the log (Segmented, ADR 0027): the
 // chain's count and tip are the log's, and Rotate moves the chain on to
@@ -116,10 +115,10 @@ func (e *linkError) Error() string { return e.err.Error() }
 func (e *linkError) Unwrap() error { return e.err }
 
 // walkVerify walks the store once, in order, checking every link and
-// signature as verifyEvents does but holding one event at a time: the
-// store's events are the log's events base, base+1, ..., and the first
-// links to prev. It returns the log's count after the store's last
-// event and that event's hash (prev when the store is empty).
+// signature (verifyLink), and holds one event at a time: the store's
+// events are the log's events base, base+1, ..., and the first links to
+// prev. It returns the log's count after the store's last event and that
+// event's hash (prev when the store is empty), or the error that ended the walk.
 func walkVerify(store Persister, resolver keys.Resolver, base int, prev []byte) (int, []byte, error) {
 	expectedPrev := append([]byte(nil), prev...)
 	n := base
@@ -131,10 +130,7 @@ func walkVerify(store Persister, resolver keys.Resolver, base int, prev []byte) 
 		n++
 		return nil
 	})
-	if err != nil {
-		return 0, nil, err
-	}
-	return n, expectedPrev, nil
+	return n, expectedPrev, err
 }
 
 // Append seals evt against the current tip and persists it; only then
@@ -228,10 +224,6 @@ func (c *PersistentChain) Verify(resolver keys.Resolver) error {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	_, _, err := walkVerify(c.store, resolver, c.base, c.prev)
-	var broken *linkError
-	if errors.As(err, &broken) {
-		return broken.err
-	}
 	return err
 }
 

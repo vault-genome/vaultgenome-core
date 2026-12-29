@@ -16,10 +16,13 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"maps"
+	"math"
 	"math/big"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -34,7 +37,10 @@ import (
 // driver version, one per VBIOS build, each a signed SWID tag (ISO 19770-2
 // XML, TCG RIM information model) served by NVIDIA's RIM service. The
 // evaluation compares the report's runtime measurements with the active
-// golden measurements of both manifests, index by index.
+// golden measurements of both manifests, index by index. A manifest may also
+// name the lowest security version it takes of a field of the report's opaque
+// data (NVIDIA, Opaque Data RIM Attributes); the field has to state one that
+// is not lower.
 
 // DefaultRIMServiceURL is NVIDIA's RIM service.
 const DefaultRIMServiceURL = "https://rim.attestation.nvidia.com/v1/rim/"
@@ -44,7 +50,14 @@ const (
 	sha384Namespace = "http://www.w3.org/2001/04/xmlenc#sha384"
 	rimIMNamespace  = "https://trustedcomputinggroup.org/resource/tcg-reference-integrity-manifest-rim-information-model/"
 	xmldsigNS       = "http://www.w3.org/2000/09/xmldsig#"
+	// opaqueNamespace is the name of NVIDIA's attributes for opaque data, not a
+	// page that is asked for.
+	opaqueNamespace = "https://docs.nvidia.com/attestation/specs/latest/opaque-data.html"
 )
+
+// rimOpaqueIndex is where a manifest's indices of opaque data begin: the field
+// of id n stands at rimOpaqueIndex+n.
+const rimOpaqueIndex = 0x1000
 
 // RIMMeasurement is one golden measurement of a manifest: the values
 // allowed at an index (alternatives), whether the index is bound (active),
@@ -57,6 +70,13 @@ type RIMMeasurement struct {
 	Values [][]byte
 }
 
+// MinSVN is the lowest security version that a manifest takes of a part of the
+// GPU, such as the microcode of its FSP.
+type MinSVN struct {
+	Name string
+	Min  uint64
+}
+
 // RIM is a parsed reference integrity manifest.
 type RIM struct {
 	ID                string // the RIM service id it was fetched under, when known
@@ -66,6 +86,9 @@ type RIM struct {
 	ColloquialVersion string // the driver or VBIOS version the manifest is for
 	ManufacturerID    string
 	Measurements      map[int]RIMMeasurement
+	// MinSVNs are the lowest security versions it takes, by the id of the field
+	// in the report's opaque data that states the runtime one.
+	MinSVNs map[uint16]MinSVN
 	// Certs are the certificates the manifest's signature carries, the
 	// signing certificate first.
 	Certs []*x509.Certificate
@@ -163,7 +186,7 @@ func ParseRIM(raw []byte) (*RIM, error) {
 	if root.XMLName.Local != "SoftwareIdentity" || root.XMLName.Space != swidNamespace {
 		return nil, fmt.Errorf("nvidia: RIM root is %s, want a SoftwareIdentity tag", root.XMLName.Local)
 	}
-	rim := &RIM{Raw: append([]byte(nil), raw...), Measurements: map[int]RIMMeasurement{}}
+	rim := &RIM{Raw: append([]byte(nil), raw...), Measurements: map[int]RIMMeasurement{}, MinSVNs: map[uint16]MinSVN{}}
 	rim.TagID, _ = root.attr("", "tagId")
 	rim.Product, _ = root.attr("", "name")
 	meta := root.child(swidNamespace, "Meta")
@@ -184,7 +207,17 @@ func ParseRIM(raw []byte) (*RIM, error) {
 		if t, _ := res.attr("", "type"); t != "Measurement" {
 			continue
 		}
-		m, err := parseRIMMeasurement(res)
+		index, err := rimIndex(res)
+		if err != nil {
+			return nil, err
+		}
+		if index >= rimOpaqueIndex {
+			if err := rim.addMinSVN(res, index); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		m, err := parseRIMMeasurement(res, index)
 		if err != nil {
 			return nil, err
 		}
@@ -233,20 +266,55 @@ func ParseRIM(raw []byte) (*RIM, error) {
 	return rim, nil
 }
 
-func parseRIMMeasurement(res *rimNode) (RIMMeasurement, error) {
-	var m RIMMeasurement
-	m.Name, _ = res.attr("", "name")
-	idx, ok := res.attr("", "index")
+// rimIndex is the index that a record of a manifest is for.
+func rimIndex(res *rimNode) (int, error) {
+	said, ok := res.attr("", "index")
 	if !ok {
-		return m, errors.New("nvidia: RIM measurement without index")
+		return 0, errors.New("nvidia: RIM measurement without index")
 	}
-	var err error
-	if m.Index, err = strconv.Atoi(idx); err != nil || m.Index < 0 {
-		return m, fmt.Errorf("nvidia: RIM measurement index %q", idx)
+	index, err := strconv.Atoi(said)
+	if err != nil || index < 0 || index > rimOpaqueIndex+math.MaxUint16 {
+		return 0, fmt.Errorf("nvidia: RIM measurement index %q", said)
 	}
+	return index, nil
+}
+
+// rimActive says whether a record of a manifest binds: each does that does not
+// say it is off.
+func rimActive(res *rimNode) bool {
 	active, _ := res.attr("", "active")
-	m.Active = !strings.EqualFold(active, "False")
+	return !strings.EqualFold(active, "False")
+}
+
+// addMinSVN reads a record for a field of the opaque data. The lowest security
+// version is the one kind of reference that NVIDIA has given a meaning; a
+// record that binds and has none is of a manifest that cannot be held to.
+func (rim *RIM) addMinSVN(res *rimNode, index int) error {
+	if !rimActive(res) {
+		return nil
+	}
+	name, _ := res.attr("", "name")
+	said, ok := res.attr(opaqueNamespace, "minSvn")
+	if name == "" || !ok {
+		return fmt.Errorf("nvidia: RIM record %d (%q) gives no lowest security version", index, name)
+	}
+	lowest, err := strconv.ParseUint(said, 10, 64)
+	if err != nil {
+		return fmt.Errorf("nvidia: RIM record %d (%q): lowest security version %q", index, name, said)
+	}
+	id := uint16(index - rimOpaqueIndex) //nolint:gosec // rimIndex holds it to 16 bits
+	if _, dup := rim.MinSVNs[id]; dup {
+		return fmt.Errorf("nvidia: RIM binds index %d twice", index)
+	}
+	rim.MinSVNs[id] = MinSVN{Name: name, Min: lowest}
+	return nil
+}
+
+func parseRIMMeasurement(res *rimNode, index int) (RIMMeasurement, error) {
+	m := RIMMeasurement{Index: index, Active: rimActive(res)}
+	m.Name, _ = res.attr("", "name")
 	size, _ := res.attr("", "size")
+	var err error
 	if m.Size, err = strconv.Atoi(size); err != nil || m.Size <= 0 {
 		return m, fmt.Errorf("nvidia: RIM measurement %d: size %q", m.Index, size)
 	}
@@ -460,6 +528,44 @@ func CompareMeasurements(rep *GPUReport, golden map[int]RIMMeasurement) ([]int, 
 	return missed, nil
 }
 
+// LowestSVNs combines the lowest security versions of the driver and VBIOS
+// manifests by field; a field or a name that both bind is a conflict.
+func LowestSVNs(driver, vbios *RIM) (map[uint16]MinSVN, error) {
+	out := map[uint16]MinSVN{}
+	names := map[string]bool{}
+	for id, m := range driver.MinSVNs {
+		out[id], names[m.Name] = m, true
+	}
+	for id, m := range vbios.MinSVNs {
+		if _, dup := out[id]; dup || names[m.Name] {
+			return nil, fmt.Errorf("nvidia: the driver and VBIOS manifests both bind the security version %q (opaque field %d)", m.Name, id)
+		}
+		out[id] = m
+	}
+	return out, nil
+}
+
+// CompareSVNs holds the security versions that the report states to the lowest
+// that the manifests take. A field that is not there, or does not say that it
+// is a security version, misses as one that is too low does. It returns the
+// manifests' indices that miss, sorted, and why each does.
+func CompareSVNs(rep *GPUReport, lowest map[uint16]MinSVN) (missed []int, why []error) {
+	for _, id := range slices.Sorted(maps.Keys(lowest)) {
+		want := lowest[id]
+		got, ok := rep.SVN(id)
+		switch {
+		case !ok:
+			why = append(why, fmt.Errorf("nvidia: the report states no security version for %q (opaque field %d), the manifest takes %d or later", want.Name, id, want.Min))
+		case uint64(got) < want.Min:
+			why = append(why, fmt.Errorf("nvidia: the security version of %q is %d in the report, the manifest takes %d or later", want.Name, got, want.Min))
+		default:
+			continue
+		}
+		missed = append(missed, rimOpaqueIndex+int(id))
+	}
+	return missed, why
+}
+
 // RIMStatus is what the evaluation found about one manifest.
 type RIMStatus struct {
 	ID                string `json:"id"`
@@ -486,7 +592,9 @@ type GPUEvaluation struct {
 	DriverRIM         RIMStatus `json:"driver_rim"`
 	VBIOSRIM          RIMStatus `json:"vbios_rim"`
 	MeasurementsMatch bool      `json:"measurements_match"`
-	Mismatched        []int     `json:"mismatched,omitempty"`
+	// Mismatched are the manifests' indices that the report misses; one from
+	// 4096 on is a security version of its opaque data (rimOpaqueIndex).
+	Mismatched []int `json:"mismatched,omitempty"`
 	// RevocationChecked says the policy asked NVIDIA's responder about the
 	// chain; Revocation is what it said, certificate by certificate;
 	// RevocationGood that every answer was good.
@@ -506,12 +614,6 @@ func (e GPUEvaluation) Complete() bool {
 		e.DriverRIM.Fetched && e.DriverRIM.VersionMatch && e.DriverRIM.ChainVerified && e.DriverRIM.SignatureVerified &&
 		e.VBIOSRIM.Fetched && e.VBIOSRIM.VersionMatch && e.VBIOSRIM.ChainVerified && e.VBIOSRIM.SignatureVerified &&
 		e.MeasurementsMatch
-}
-
-// RIMSignaturesVerified reports whether both manifests' XML signatures
-// verified under the certificates chained to NVIDIA's CoRIM signing root.
-func (e GPUEvaluation) RIMSignaturesVerified() bool {
-	return e.DriverRIM.SignatureVerified && e.VBIOSRIM.SignatureVerified
 }
 
 // GPUEvaluator holds what the evaluation needs besides the report: the
@@ -622,10 +724,19 @@ func (ev *GPUEvaluator) Evaluate(ctx context.Context, reportRaw, chainPEM, nonce
 			fail(err)
 			return e
 		}
-		e.Mismatched = missed
-		e.MeasurementsMatch = len(missed) == 0
-		if !e.MeasurementsMatch {
+		lowest, err := LowestSVNs(driver, vbios)
+		if err != nil {
+			fail(err)
+			return e
+		}
+		low, why := CompareSVNs(rep, lowest)
+		e.Mismatched = append(missed, low...)
+		e.MeasurementsMatch = len(e.Mismatched) == 0
+		if len(missed) > 0 {
 			fail(fmt.Errorf("nvidia: runtime measurements miss the golden ones at %v", missed))
+		}
+		for _, err := range why {
+			fail(err)
 		}
 	}
 	return e

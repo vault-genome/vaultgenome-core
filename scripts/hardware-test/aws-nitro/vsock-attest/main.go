@@ -1,37 +1,21 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//
-// vsock-attest — runs inside an AWS Nitro Enclave in production-mode.
-//
-// Production-mode enclaves do not expose console output to the parent
-// (--debug-mode is off), so they cannot dump base64 attestation to a
-// captured console buffer. Instead, this binary:
-//
-//   1. Reads /etc/vault-genome/report-data.bin (64 bytes, baked into the
-//      .eif at build time) — this is SHA-512 of the workload manifest.
-//   2. Opens an NSM session against /dev/nsm and requests an attestation
-//      with that report-data set as the user_data field.
-//   3. Opens a vsock connection back to the parent EC2 (CID 3, port
-//      VSOCK_PORT — default 5005).
-//   4. Sends: 4-byte big-endian length + raw COSE_Sign1 attestation bytes.
-//   5. Closes cleanly and exits.
-//
-// The parent runs the companion Python listener (vsock-receive.py) which
-// accepts the connection, reads length + payload, and saves the
-// attestation document to disk as a binary file.
-//
-// PCR0/PCR1/PCR2 in the resulting attestation will be NON-ZERO (because
-// this enclave was launched without --debug-mode), and PCR0 must equal
-// the value reported by `nitro-cli describe-eif --eif-path <eif>` —
-// proving the running enclave content matches the built .eif image.
-//
-// Build:
-//   GOOS=linux GOARCH=amd64 CGO_ENABLED=0 \
-//     go build -trimpath -ldflags="-s -w" -o vsock-attest .
-//
-// Embed the resulting binary into the .eif via Docker COPY in the
-// production-mode Dockerfile.enclave.
 
+// Command vsock-attest runs in an AWS Nitro enclave and sends the enclave's
+// attestation document to the instance that holds it. An enclave in
+// production mode has no console to print the document on.
+//
+// It reads /etc/vault-genome/report-data.bin, the 64-byte SHA-512 of the
+// build manifest, which the image carries. It asks the NSM (/dev/nsm) for a
+// document with those bytes as user_data. Then it connects to the instance
+// (vsock CID 3, port VSOCK_PORT or 5005), sends a 4-byte big-endian length
+// and the document, and exits. scripts/vsock-receive.py is the other end.
+//
+// Without --debug-mode the document's PCR0, PCR1 and PCR2 are not zero, and
+// PCR0 is the one that nitro-cli describe-eif reads from the image.
+//
+// scripts/02d-build-enclave-image-prod.sh builds it and puts it into the
+// image.
 package main
 
 import (
@@ -60,8 +44,7 @@ func main() {
 	log.SetFlags(0)
 	log.SetPrefix("[vsock-attest] ")
 
-	// VSOCK_PORT can override the default at runtime if needed (kept for
-	// future flexibility; production launchers will leave it at default).
+	// VSOCK_PORT names another port.
 	port := defaultPort
 	if v := os.Getenv("VSOCK_PORT"); v != "" {
 		if p, err := strconv.ParseUint(v, 10, 32); err == nil {
@@ -107,7 +90,7 @@ func main() {
 	}
 	defer conn.Close()
 
-	// Length-prefix framing: 4-byte big-endian length, then payload.
+	// The length first, 4 bytes big-endian, then the document.
 	var lenbuf [4]byte
 	binary.BigEndian.PutUint32(lenbuf[:], uint32(len(doc)))
 	if _, err := conn.Write(lenbuf[:]); err != nil {
@@ -121,16 +104,15 @@ func main() {
 		log.Printf("close (non-fatal): %v", err)
 	}
 
-	// Tiny grace period so the parent can drain its buffer before the
-	// enclave terminates, in case TCP-style FIN flushing is finicky.
+	// The enclave ends with this program. The instance gets time to read the
+	// last bytes before that.
 	time.Sleep(500 * time.Millisecond)
 	log.Println("done")
 }
 
-// dialWithRetry tries to open a vsock connection multiple times before giving up.
-// In production the parent listener is started before the enclave launches, so
-// the very first dial usually succeeds. The retry loop is defensive in case
-// nitro-cli scheduling causes the enclave to come up a moment too soon.
+// dialWithRetry opens a vsock connection and tries again if nobody listens
+// yet. The instance starts its listener before the enclave, so the first
+// attempt usually succeeds.
 func dialWithRetry(cid, port uint32, attempts int, interval time.Duration) (*vsock.Conn, error) {
 	var lastErr error
 	for i := 1; i <= attempts; i++ {

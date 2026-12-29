@@ -10,16 +10,13 @@ import (
 )
 
 // SignWith computes the canonical cover-bytes of this SessionObject (with
-// Signature zeroed) and asks signer to produce an Ed25519 signature under
-// the key identified by s.SigningKeyID and bound to
-// keys.PurposeSigningAuthority. On success the resulting signature is
-// assigned to s.Signature.
+// Signature zeroed) and asks signer for a signature under the key
+// identified by s.SigningKeyID and bound to keys.PurposeSigningAuthority.
+// On success the resulting signature is assigned to s.Signature.
 //
-// SignWith intentionally does NOT call the full Validate(): Signature is
-// what the method is about to produce, so requiring it present up front
-// would be a chicken-and-egg. All non-signature fields are the caller's
-// responsibility — a subsequent Validate() after SignWith is the standard
-// sanity-check pattern.
+// SignWith does NOT call the full Validate(): that requires the signature
+// SignWith is about to make. The other fields are the caller's to check,
+// with Validate() after SignWith.
 func (s *SessionObject) SignWith(signer keys.Signer) error {
 	if s == nil {
 		return shared_errors.Structural(
@@ -60,7 +57,7 @@ func (s *SessionObject) SignWith(signer keys.Signer) error {
 
 // VerifySignature resolves s.SigningKeyID under
 // keys.PurposeSigningAuthority through the given resolver and checks the
-// stored Ed25519 signature against the canonical cover-bytes. A failed
+// stored signature against the canonical cover-bytes. A failed
 // verification returns an Integrity-classified error; an unknown or
 // purpose-mismatched key returns the error classification of the resolver.
 func (s *SessionObject) VerifySignature(resolver keys.Resolver) error {

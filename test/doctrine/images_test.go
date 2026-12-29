@@ -18,9 +18,8 @@ import (
 )
 
 // The images are made from what others publish, by its digest, and a digest
-// does not move by itself: from 2026-10-13 to 2026-12-27 the worker's image
-// stood on the Python image of October, without the fixes that Debian and
-// Python had made since, and nothing said so. Each folder with a Dockerfile
+// does not move by itself: an image would go on without the fixes made to
+// what it stands on, and nothing would say so. Each folder with a Dockerfile
 // is one that Dependabot looks into every week, and what it asks for is built
 // and used before it is merged (.github/workflows/images.yml).
 

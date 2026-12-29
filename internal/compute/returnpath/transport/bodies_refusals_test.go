@@ -240,36 +240,23 @@ func TestCandidateOutputFrame_CoverBytesExcludesTheSignature(t *testing.T) {
 	require.Equal(t, cover, cover2, "the signature does not change what is signed")
 }
 
-func TestErrorFrame_Validate(t *testing.T) {
+// An error frame that names no category and no code is an error all the
+// same: a structural one, under the code of a protocol violation.
+func TestErrorFrame_WithoutCategoryAndCode(t *testing.T) {
 	t.Parallel()
-	env := NewErrorEnvelope(shared_errors.Structural(CodeProtocolViolation, "x", nil), "manifest-1")
-	valid := NewErrorFrame(env)
-	require.NoError(t, valid.Validate())
-	bad := valid
-	bad.Type = FrameTypeHeartbeat
-	requireStructural(t, bad.Validate(), CodeProtocolViolation)
-	bad = valid
-	bad.Envelope.Code = ""
-	requireStructural(t, bad.Validate(), CodeProtocolViolation)
-	bad = valid
-	bad.Envelope.Category = ""
-	requireStructural(t, bad.Validate(), CodeProtocolViolation)
+	body, err := EncodeBody(NewErrorFrame(ErrorEnvelope{HumanMessage: "x"}))
+	require.NoError(t, err)
+	var read ErrorFrame
+	require.NoError(t, DecodeBody(body, &read))
+	requireStructural(t, read.Envelope.AsClassifiedError(), CodeProtocolViolation)
 }
 
-func TestHeartbeatAndShutdown_Validate(t *testing.T) {
+func TestNewShutdown_AnEmptyReasonIsTheNormalClose(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 10, 14, 18, 0, 0, 0, time.UTC)
-	hb := NewHeartbeat(now)
-	require.NoError(t, hb.Validate())
-	requireStructural(t, Heartbeat{Type: FrameTypeShutdown, SentAt: now}.Validate(), CodeProtocolViolation)
-	requireStructural(t, Heartbeat{Type: FrameTypeHeartbeat}.Validate(), CodeProtocolViolation)
-
-	sd := NewShutdown(now, "", "bye")
-	require.Equal(t, CodeShutdownNormal, sd.Reason, "an empty reason is the normal close")
-	require.NoError(t, sd.Validate())
-	requireStructural(t, Shutdown{Type: FrameTypeHeartbeat, SentAt: now, Reason: "x"}.Validate(), CodeProtocolViolation)
-	requireStructural(t, Shutdown{Type: FrameTypeShutdown, Reason: "x"}.Validate(), CodeProtocolViolation)
-	requireStructural(t, Shutdown{Type: FrameTypeShutdown, SentAt: now}.Validate(), CodeProtocolViolation)
+	require.Equal(t, Shutdown{Type: FrameTypeShutdown, SentAt: now, Reason: CodeShutdownNormal, HumanMessage: "bye"},
+		NewShutdown(now, "", "bye"))
+	require.Equal(t, "worker_busy", NewShutdown(now, "worker_busy", "bye").Reason)
 }
 
 func TestItoa(t *testing.T) {

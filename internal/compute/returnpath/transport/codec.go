@@ -14,16 +14,12 @@ import (
 // exact byte sequence that will become a frame payload (before any MAC
 // is appended by the session layer).
 //
-// EncodeBody is a thin wrapper over /internal/shared/crypto.CanonicalJSON
-// so that every wire encode path goes through the same canonical
-// encoder the rest of the codebase uses for contract signatures and
-// audit-event hashes. A direct call to encoding/json.Marshal is a bug
-// on the wire side and a reviewer-enforced invariant here.
+// It is crypto.CanonicalJSON, the encoder of the contracts' signatures
+// and the audit events' hashes: a frame, a signature and a hash are over
+// the same bytes. No frame is encoded otherwise.
 //
-// EncodeBody does NOT attach the FrameType discriminator — that is
-// the body struct's own job (each body type embeds a `Type string`
-// field with a `json:"type"` tag). This keeps the codec trivial and
-// the discriminator self-contained in bodies.go.
+// EncodeBody does not attach the FrameType discriminator: each body
+// struct has a Type field of its own (`json:"type"`).
 func EncodeBody(v any) ([]byte, error) {
 	b, err := crypto.CanonicalJSON(v)
 	if err != nil {
@@ -50,9 +46,8 @@ type typeProbe struct {
 // CodeProtocolViolation if the payload is not a JSON object, or if
 // the `type` field is missing or empty.
 //
-// PeekType is used by the frame dispatcher (in conn.go and the
-// server/client halves) to pick the right concrete body struct
-// before calling DecodeBody.
+// Conn.Read and the handshake call it to know which body struct
+// DecodeBody has to fill.
 func PeekType(payload []byte) (string, error) {
 	var t typeProbe
 	if err := json.Unmarshal(payload, &t); err != nil {
@@ -77,18 +72,12 @@ func PeekType(payload []byte) (string, error) {
 // expected value is known to the caller (typically because PeekType
 // has already been called).
 //
-// DecodeBody does NOT cross-check dst's Type field against the payload
-// — callers are expected to have already dispatched on the type
-// discriminator. This keeps the codec single-purpose and avoids a
-// hidden second parse of the payload.
+// DecodeBody does not compare dst's Type with the payload's: callers
+// have dispatched on the type already. Nor does it check that a field
+// is there; each body's Validate does.
 //
-// Any structural error (malformed JSON, wrong shape, missing required
-// field on a schema-versioned body) is surfaced as Structural /
-// CodeProtocolViolation. The inner error is attached for diagnostics
-// but MUST NOT be included in any ErrorEnvelope put on the wire —
-// callers wrap DecodeBody's error with NewErrorEnvelope, which trims
-// the message to 1024 bytes and does not leak nested encoding/json
-// error text verbatim.
+// Malformed JSON and a value of the wrong shape are Structural /
+// CodeProtocolViolation, with the decoder's own error as the cause.
 func DecodeBody(payload []byte, dst any) error {
 	if dst == nil {
 		return shared_errors.Structural(

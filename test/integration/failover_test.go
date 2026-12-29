@@ -566,12 +566,12 @@ func TestLiveFailover_AttestedPrimary(t *testing.T) {
 	rogueWatch := []string{"sentinel", "watch", "--content-dir", r.state, "--outbox", rogueOutbox,
 		"--escrow-to", r.escrowPEM, "--key", r.seed, "--interval", "200ms", "--settle", "0s",
 		"--tee", "simulated", "--tee-seed", rogueTEE, "--workload-descriptor", "the-thief's-machine"}
-	// The sentinel as shipped does not start there. Its own last heartbeat
-	// says that a tripwire fired, and that closes the outbox with the
-	// report or without it; and the outbox holds what the primary's
-	// tripwires were armed with, which a start does not change (ADR 0043).
-	// The thief has the seed, and writes under it a heartbeat that says
-	// `watching` and an arming of no tripwires — that much the seed gives.
+	// The sentinel does not start there. Its own last heartbeat says that a
+	// tripwire fired, and that closes the outbox with the report or without
+	// it; and the outbox holds what the primary's tripwires were armed
+	// with, which a start does not change (ADR 0043). The thief has the
+	// seed, and writes under it a heartbeat that says `watching` and an
+	// arming of no tripwires — that much the seed gives.
 	if out, err := exec.Command(bins.acpctl, rogueWatch...).CombinedOutput(); err == nil || !strings.Contains(string(out), "its last heartbeat says that a tripwire fired") {
 		t.Fatalf("a sentinel started in a copy of the primary's outbox, whose last heartbeat closed it: %v\n%s", err, out)
 	}

@@ -2,39 +2,42 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# The acceptance trial's runner (docs/TRIAL-v0.10.0.md). It runs one
-# hardware kit as the release ships it, from a checkout of the signed tag,
-# so that the product binaries the kit builds are the release's own bytes,
-# and it checks that they are:
+# Runs one hardware kit from a checkout of a signed release tag, and shows
+# that the programs the kit puts on its machines are the release's own files,
+# byte for byte (README.md beside this script):
 #
-#   1. the lane — a worktree detached at the tag — must be the tag: HEAD at
-#      the tag's commit, the tag's signature good under the lane's
-#      .github/allowed_signers, no tracked file changed;
-#   2. the release's link flags reach the kit's `go build` through GOFLAGS,
-#      taken from the tag's own Makefile as release.yml invokes it (VERSION
-#      the tag, COMMIT the full commit); git's status.showUntrackedFiles=no
-#      goes through the environment, because Go stamps a build
-#      vcs.modified when `git status` lists anything, untracked files
-#      included, and a kit's own evidence directory is untracked while it
-#      runs — the tracked tree is what step 1 checked, and a change to it
-#      still marks the build modified;
-#   3. before the kit, the lane builds the five release binaries and their
-#      -fips variants the way the kits build (CGO_ENABLED=0 GOOS=linux
-#      GOARCH=amd64 go build -trimpath), and every one must equal its
-#      signed asset — the environment is the release's, or nothing runs;
-#   4. the kit runs unmodified, with its arguments and the caller's VG_*;
-#   5. after it, every inputs.sha256 the kit wrote is held to the asset
-#      list: each product binary it uploaded is named with the asset it
-#      equals, or DIFFER; the kit's new evidence directories are copied into
-#      this tree and compared byte for byte.
+#   1. The lane, a worktree detached at the tag, must be the tag: HEAD at its
+#      commit, its signature good under the lane's .github/allowed_signers,
+#      no tracked file changed.
+#   2. The release's link flags reach the kit's `go build` through GOFLAGS.
+#      They come from the tag's own Makefile, called as release.yml calls it
+#      (VERSION the tag, COMMIT the full commit). Go stamps a build
+#      vcs.modified when `git status` lists anything, and a kit's evidence
+#      directory is untracked while the kit runs, so
+#      status.showUntrackedFiles=no goes through the environment. A change to
+#      a tracked file still marks the build modified.
+#   3. The lane builds the five release binaries and their -fips variants the
+#      way the kits build (CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build
+#      -trimpath). Each must equal its signed asset, or nothing runs.
+#   4. The kit runs as the tag has it, with its arguments and the caller's
+#      VG_*.
+#   5. Every inputs.sha256 the kit wrote is held to the asset list: each
+#      product binary it uploaded is named with the asset it equals, or
+#      DIFFER. The kit's new evidence directories are copied into this tree
+#      and compared byte for byte.
 #
 # Usage:
+#   VG_TRIAL_TAG=<tag> \
 #   VG_TRIAL_ASSETS=<the release assets' sha256 list, as the release-deploy kit verified them> \
 #   scripts/hardware-test/trial/run.sh <lane> <row> <kit> [kit arguments...]
 #
-#   <lane>  a worktree detached at the tag (VG_TRIAL_TAG, v0.10.0 by default)
-#   <row>   the trial's row (T1, T2, ...)
+#   <lane>  a worktree detached at the tag
+#   <row>   a name for the run (T1, T2, ...)
 #   <kit>   the kit's directory under scripts/hardware-test
+#
+# It ends with the kit's own exit code. When the kit ended well but a program
+# is not the release's file, or a record did not copy whole, it ends with 1.
+# It ends with 2 when it refuses to start the kit.
 #
 # The record is evidence/<stamp>-<row>/ beside this script: run.txt,
 # lane-build.txt, release-bytes.txt, versions.txt. The kit's console goes to
@@ -44,8 +47,8 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TREE="$(cd "$HERE/../../.." && pwd)"
-TAG="${VG_TRIAL_TAG:-v0.10.0}"
 LANE="${1:?usage: run.sh <lane> <row> <kit> [kit arguments...]}"; ROW="${2:?row}"; KIT="${3:?kit}"; shift 3
+TAG="${VG_TRIAL_TAG:?set it to the tag of the release the lane stands at, for example v0.16.0}"
 ASSETS="${VG_TRIAL_ASSETS:?VG_TRIAL_ASSETS: the sha256 list of the release assets, as the release-deploy kit verified them}"
 LANE="$(cd "$LANE" && pwd)"; ASSETS="$(cd "$(dirname "$ASSETS")" && pwd)/$(basename "$ASSETS")"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -109,6 +112,7 @@ note "evidence $(echo $NEW)"
 
 # 5. What the kit uploaded, against the signed list; the evidence into this tree.
 : > "$REC/release-bytes.txt"; : > "$REC/versions.txt"
+COPIED=1
 for d in $NEW; do
   find "$EVD/$d" -type f -name '*inputs*.sha256' | sort | while read -r f; do
     rel="${f#$EVD/}"
@@ -122,7 +126,15 @@ for d in $NEW; do
   find "$EVD/$d" -type f -name 'versions.txt' | sort | while read -r f; do sed "s|^|${f#$EVD/}: |" "$f"; done >> "$REC/versions.txt"
   mkdir -p "$TREE/scripts/hardware-test/$KIT/evidence"
   if [ -e "$TREE/scripts/hardware-test/$KIT/evidence/$d" ]; then note "copy $d: already in the tree, left as it is"
-  else cp -Rp "$EVD/$d" "$TREE/scripts/hardware-test/$KIT/evidence/$d" && diff -r "$EVD/$d" "$TREE/scripts/hardware-test/$KIT/evidence/$d" >/dev/null && note "copy $d: into the tree, identical" || note "copy $d: FAILED"; fi
+  else cp -Rp "$EVD/$d" "$TREE/scripts/hardware-test/$KIT/evidence/$d" && diff -r "$EVD/$d" "$TREE/scripts/hardware-test/$KIT/evidence/$d" >/dev/null && note "copy $d: into the tree, identical" || { note "copy $d: FAILED"; COPIED=0; }; fi
 done
-note "release bytes: $(grep -c '^EQUAL' "$REC/release-bytes.txt") equal, $(grep -c '^DIFFER' "$REC/release-bytes.txt") differ (release-bytes.txt)"
+DIFFER="$(grep -c '^DIFFER' "$REC/release-bytes.txt")"
+note "release bytes: $(grep -c '^EQUAL' "$REC/release-bytes.txt") equal, $DIFFER differ (release-bytes.txt)"
+
+# The kit's exit code counts first. A kit that ended well has not shown the
+# release when one of its programs is not the release's.
+if [ "$RC" = 0 ]; then
+  [ "$DIFFER" = 0 ] || { note "trial: $DIFFER of the kit's programs are not the release's files"; RC=1; }
+  [ "$COPIED" = 1 ] || { note "trial: a record did not copy whole"; RC=1; }
+fi
 exit "$RC"

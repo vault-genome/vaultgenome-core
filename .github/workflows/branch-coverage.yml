@@ -1,7 +1,6 @@
 # Branch coverage of the wire contracts (internal/contracts/...), measured by
-# gobco and reported — in the job summary and as an artifact. No threshold
-# yet: the number is made visible so it can be ratcheted later the way the
-# statement floors were (docs/doctrine/ci-security-policy.md §8; #68).
+# gobco and reported in the job summary and as an artifact. It is a reading:
+# no threshold is enforced (docs/doctrine/ci-security-policy.md §8).
 #
 # gobco is installed at a commit, not a floating tag: 4c9ea04 is v1.3.4.
 name: branch-coverage

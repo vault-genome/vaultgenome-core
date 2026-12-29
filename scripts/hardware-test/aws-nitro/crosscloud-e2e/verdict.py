@@ -150,7 +150,7 @@ def main():
     # Teardown.
     td = text("teardown.txt")
     check("teardown: the parent terminated, the authority VM deleted, the key scheduled for deletion",
-          "instances of the run: terminated" in td and "authority VM: deleted" in td and "scheduled for deletion" in td)
+          "instances of the run: terminated" in td and "authority VM: deleted" in td and "KMS key: scheduled for deletion" in td)
     print("VERDICT", "PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)
 

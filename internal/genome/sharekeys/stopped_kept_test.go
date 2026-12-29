@@ -170,10 +170,10 @@ func left(t *testing.T, dir string, secret []byte) []string {
 // opening or for a generation, the sub-shares it dealt itself, a share of
 // a new sharing — and was stopped at any step of destroying: started
 // again, it opens the re-dealing, and what was destroyed is destroyed —
-// none of it opens, none of it is left in any file (finding A2-6: a
-// destruction stopped between the overwrite and the unlink left a file of
-// zeros under the key's name, and the re-dealing did not open at any start
-// after). The steps are those a destruction that is not stopped takes.
+// none of it opens, none of it is left in any file. (A destruction
+// stopped between the overwrite and the unlink must leave no file of
+// zeros under the key's name: the re-dealing would not open at any start
+// after.) The steps are those a destruction that is not stopped takes.
 func TestKept_ADestructionStoppedAtAnyStepIsFinished(t *testing.T) {
 	at := time.Date(2026, 11, 20, 18, 0, 0, 0, time.UTC)
 	suite := kms.PolicyForThisProcess().Writes()
@@ -202,8 +202,7 @@ func TestKept_ADestructionStoppedAtAnyStepIsFinished(t *testing.T) {
 					return nil
 				}}
 		},
-		// A key for each envelope (finding A1-5): a generation's key has a
-		// file of its own.
+		// A key for each envelope: a generation's key has a file of its own.
 		"a key offered a dealer for a generation": func(m *machine, k *kept.Redealing) destruction {
 			g := newGeneration(t, 6)
 			pub, err := k.Offer(2, g.kid, suite)

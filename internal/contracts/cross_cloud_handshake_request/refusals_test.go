@@ -143,15 +143,14 @@ func TestCrossCloudHandshakeRequest_CarriesTheLineageUnderItsSignature(t *testin
 	require.NoError(t, full.Validate())
 }
 
-// signedBeforeTheLineage is what the fixture request signs, as the code
-// before custody_lineage was added has it sign.
+// signedBeforeTheLineage is what the fixture request signs: the bytes of
+// a schema-2 request, which knows no custody_lineage.
 const signedBeforeTheLineage = `{"audit_event_id":"evt-xcc-0001","decision_id":"dec-0001","destination_endpoint":"https://acp-bootstrap.example.com:8443","destination_tee_kind":"aws-nitro","handshake_nonce":"AAECAwQFBgcICQoLDA0ODw==","initiated_at":"2026-05-09T12:00:00Z","kem_suites":["hpke-x25519-v2","hpke-p384-v2"],"request_id":"xcc-req-0001","schema_version":2,"signature":null,"signing_key_id":"vault-key-1","source_measurement":"QkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkI="}`
 
-// A request that carries no lineage is written as it was before the
-// lineage came to be (ADR 0042, decision 9): of schema 2, with the same
-// bytes under its signature. A destination that has not moved reads what
-// a single authority, or a custodian of the policy's own set, sends as it
-// did.
+// A request that carries no lineage is of schema 2, with the bytes under
+// its signature that a reader which knows no lineage expects (ADR 0042,
+// decision 9). So a destination that reads no later schema reads what a
+// single authority, or a custodian of the policy's own set, sends.
 func TestCrossCloudHandshakeRequest_WithoutALineageIsOfSchemaTwoToTheByte(t *testing.T) {
 	t.Parallel()
 	require.Equal(t, uint16(2), SchemaVersionCurrent)

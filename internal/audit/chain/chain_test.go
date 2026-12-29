@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-package chain
+package chain_test
 
 import (
 	"bytes"
@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/vault-genome/vaultgenome-core/internal/audit/chain"
+	"github.com/vault-genome/vaultgenome-core/internal/audit/chain/chaintest"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
@@ -42,18 +44,18 @@ func skeleton(eventID string, kid ids.KeyID) audit_event.AuditEvent {
 	}
 }
 
-func TestInMemoryChain_Genesis(t *testing.T) {
+func TestPersistentChain_Genesis(t *testing.T) {
 	t.Parallel()
-	c := NewInMemoryChain()
+	c := chaintest.New()
 	require.Equal(t, 0, c.Len())
 	require.Equal(t, bytes.Repeat([]byte{0x00}, audit_event.HashSize), c.Tip())
 }
 
-func TestInMemoryChain_AppendAndVerify(t *testing.T) {
+func TestPersistentChain_AppendAndVerify(t *testing.T) {
 	t.Parallel()
 	kid := ids.KeyID("audit-key-1")
 	store := newAuditStore(t, kid)
-	c := NewInMemoryChain()
+	c := chaintest.New()
 
 	first, err := c.Append(skeleton("evt-1", kid), store)
 	require.NoError(t, err)
@@ -93,53 +95,55 @@ func TestInMemoryChain_AppendAndVerify(t *testing.T) {
 	require.Len(t, all, 3)
 }
 
-func TestInMemoryChain_Verify_TamperedEventRejected(t *testing.T) {
+func TestPersistentChain_Verify_TamperedEventRejected(t *testing.T) {
 	t.Parallel()
 	kid := ids.KeyID("audit-key-1")
 	store := newAuditStore(t, kid)
-	c := NewInMemoryChain()
+	kept := &chaintest.Store{}
+	c, err := chain.OpenPersistentChain(kept, store)
+	require.NoError(t, err)
 
-	_, err := c.Append(skeleton("evt-1", kid), store)
+	_, err = c.Append(skeleton("evt-1", kid), store)
 	require.NoError(t, err)
 	_, err = c.Append(skeleton("evt-2", kid), store)
 	require.NoError(t, err)
 
-	// Reach into the chain and mutate the first event's payload.
-	c.events[0].Payload = []byte(`{"note":"forged"}`)
+	// Whoever may write the file edits the first event.
+	kept.Kept[0].Payload = []byte(`{"note":"forged"}`)
 
 	err = c.Verify(store)
 	require.Error(t, err)
 	require.Equal(t, shared_errors.CategoryIntegrity, shared_errors.CategoryOf(err))
 }
 
-func TestInMemoryChain_Verify_BrokenLinkRejected(t *testing.T) {
+func TestPersistentChain_Verify_BrokenLinkRejected(t *testing.T) {
 	t.Parallel()
 	kid := ids.KeyID("audit-key-1")
 	store := newAuditStore(t, kid)
-	c := NewInMemoryChain()
+	kept := &chaintest.Store{}
+	c, err := chain.OpenPersistentChain(kept, store)
+	require.NoError(t, err)
 
-	_, err := c.Append(skeleton("evt-1", kid), store)
+	_, err = c.Append(skeleton("evt-1", kid), store)
 	require.NoError(t, err)
 	_, err = c.Append(skeleton("evt-2", kid), store)
 	require.NoError(t, err)
 
-	// Replace the second event's PrevHash with random bytes — the chain
-	// no longer links, even if the signature over that (wrong) pre-image
-	// would be internally consistent.
-	c.events[1].PrevHash = bytes.Repeat([]byte{0xEE}, audit_event.HashSize)
+	// The second event names another before it.
+	kept.Kept[1].PrevHash = bytes.Repeat([]byte{0xEE}, audit_event.HashSize)
 
 	err = c.Verify(store)
 	require.Error(t, err)
 	require.Equal(t, shared_errors.CategoryIntegrity, shared_errors.CategoryOf(err))
 }
 
-func TestInMemoryChain_Verify_WrongPurposeKeyRejected(t *testing.T) {
+func TestPersistentChain_Verify_WrongPurposeKeyRejected(t *testing.T) {
 	t.Parallel()
 	// Chain is built against the audit-purpose store. Verification against
 	// a store that registers the same KID under authority purpose must fail.
 	kid := ids.KeyID("audit-key-1")
 	auditStore := newAuditStore(t, kid)
-	c := NewInMemoryChain()
+	c := chaintest.New()
 	_, err := c.Append(skeleton("evt-1", kid), auditStore)
 	require.NoError(t, err)
 
@@ -153,39 +157,11 @@ func TestInMemoryChain_Verify_WrongPurposeKeyRejected(t *testing.T) {
 	require.Equal(t, shared_errors.CategoryIntegrity, shared_errors.CategoryOf(err))
 }
 
-func TestInMemoryChain_Events_AreDefensiveCopies(t *testing.T) {
+func TestPersistentChain_Append_NilSigner(t *testing.T) {
 	t.Parallel()
-	kid := ids.KeyID("audit-key-1")
-	store := newAuditStore(t, kid)
-	c := NewInMemoryChain()
-
-	_, err := c.Append(skeleton("evt-1", kid), store)
-	require.NoError(t, err)
-
-	snap := audittest.Events(t, c)
-	require.Len(t, snap, 1)
-
-	// Mutate the copy — the chain must not be affected.
-	snap[0].Payload[0] = 'X'
-	snap[0].Hash[0] ^= 0xFF
-
-	// Chain still verifies because internal state wasn't touched.
-	require.NoError(t, c.Verify(store))
-}
-
-func TestInMemoryChain_Append_NilSigner(t *testing.T) {
-	t.Parallel()
-	c := NewInMemoryChain()
+	c := chaintest.New()
 	kid := ids.KeyID("audit-key-1")
 	_, err := c.Append(skeleton("evt-1", kid), nil)
-	require.Error(t, err)
-	require.Equal(t, shared_errors.CategoryStructural, shared_errors.CategoryOf(err))
-}
-
-func TestInMemoryChain_Verify_NilResolver(t *testing.T) {
-	t.Parallel()
-	c := NewInMemoryChain()
-	err := c.Verify(nil)
 	require.Error(t, err)
 	require.Equal(t, shared_errors.CategoryStructural, shared_errors.CategoryOf(err))
 }

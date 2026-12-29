@@ -12,4 +12,4 @@ tree starts it. The worker's own listener (`answer`) takes a prompt and \
 loads nothing by a caller's word; the worker reads local files only \
 (local_files_only=True, no trust_remote_code). The version is the one the \
 recorded measurements of the model stand on, and it is raised with them \
-(KNOWN_ISSUES #14)."""
+(KNOWN_ISSUES, Models)."""

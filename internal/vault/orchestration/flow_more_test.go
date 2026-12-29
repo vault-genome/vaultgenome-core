@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vault-genome/vaultgenome-core/internal/audit/chain"
+	"github.com/vault-genome/vaultgenome-core/internal/audit/chain/chaintest"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	rjm "github.com/vault-genome/vaultgenome-core/internal/contracts/reconstruction_job_manifest"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/recovery_request"
@@ -22,7 +23,6 @@ import (
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	valservice "github.com/vault-genome/vaultgenome-core/internal/validation/service"
-	"github.com/vault-genome/vaultgenome-core/internal/vault/incident"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/intake"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
@@ -37,7 +37,6 @@ func TestNewAuthority_NamesEachMissingDependency(t *testing.T) {
 	base := AuthorityOptions{
 		Clock: h.clock, Signer: h.store, Sealer: h.store, Resolver: h.store, AuthorityKeyID: hAuthKID, RecipientKeyID: hSealKID,
 		Audit: h.chain, AuditSigner: h.audit, AuditKeyID: hAuditKID, PolicyVersion: hPolicy, Profiles: []string{"gate"},
-		Zeroizer: incident.ZeroizerFunc(func() {}),
 	}
 	cases := []struct {
 		name    string
@@ -233,7 +232,7 @@ func TestFlow_DiscloseRefusesASessionThatCannotContinue(t *testing.T) {
 // takes records again.
 func TestFlow_AuditFailureStopsEachStage(t *testing.T) {
 	t.Parallel()
-	fc := &flakyChain{Chain: chain.NewInMemoryChain()}
+	fc := &flakyChain{Chain: chaintest.New()}
 	h := newHarness(t, fc)
 	f, err := h.authority.Intake(h.request("req-af", "gate"), nil)
 	require.NoError(t, err)
@@ -268,7 +267,7 @@ func TestFlow_AuditFailureStopsEachStage(t *testing.T) {
 				Evaluator: "equivalence-ladder",
 				Verdict:   validation_result.DimensionVerdict{Verdict: validation_result.VerdictFail, Score: 0, Threshold: 1},
 			}
-			_, err := f.Validate(ValidateParams{Evaluated: dims})
+			_, err := f.Validate(ValidateParams{Verdicts: dims})
 			return err
 		}},
 		{"decision", StateRelease, CodeAuditUnavailable, func() error { _, err := f.Decide(); return err }},
@@ -318,7 +317,7 @@ func (c *codedChain) Append(evt audit_event.AuditEvent, signer keys.Signer) (aud
 // chain is back.
 func TestFlow_DiscloseSurfacesAClassifiedChainError(t *testing.T) {
 	t.Parallel()
-	cc := &codedChain{Chain: chain.NewInMemoryChain()}
+	cc := &codedChain{Chain: chaintest.New()}
 	h := newHarness(t, cc)
 	f, err := h.authority.Intake(h.request("req-cc", "gate"), nil)
 	require.NoError(t, err)
@@ -364,7 +363,7 @@ func newSignerHarness(t *testing.T) (*harness, *flakySigner) {
 	a, err := NewAuthority(AuthorityOptions{
 		Clock: h.clock, Signer: fs, Sealer: h.store, Resolver: h.store, AuthorityKeyID: hAuthKID, RecipientKeyID: hSealKID,
 		Audit: h.chain, AuditSigner: h.audit, AuditKeyID: hAuditKID, PolicyVersion: hPolicy, Profiles: []string{"gate"},
-		Zeroizer: incident.ZeroizerFunc(func() { h.zeroized++ }), IDNonce: "s1",
+		IDNonce: "s1",
 	})
 	require.NoError(t, err)
 	h.authority = a
@@ -397,7 +396,7 @@ func TestFlow_SignerFailureStopsTheStage(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NoError(t, f.CandidateReceived(CandidateRecord{OutputKind: "bytes/fixed-length", Bytes: 16, SHA256: strings.Repeat("e", 64), ProducedAt: h.clock.Now(), WorkerSigningKeyID: "w"}))
-	_, err = f.Validate(ValidateParams{Evaluated: passDims()})
+	_, err = f.Validate(ValidateParams{Verdicts: passDims()})
 	require.NoError(t, err)
 
 	fs.fail = true
@@ -462,7 +461,7 @@ func TestFlow_AbortSurfacesTheFirstAuditFailure(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			fc := &flakyChain{Chain: chain.NewInMemoryChain()}
+			fc := &flakyChain{Chain: chaintest.New()}
 			h := newHarness(t, fc)
 			f := h.driveToValidation(t, tc.id)
 			n := fc.Len()
@@ -498,7 +497,7 @@ func TestFlow_ConditionalFailIsRefusedForReview(t *testing.T) {
 		Evaluator: "equivalence-ladder",
 		Verdict:   validation_result.DimensionVerdict{Verdict: validation_result.VerdictConditionalFail, Score: 0.5, Threshold: 1},
 	}
-	vr, err := f.Validate(ValidateParams{Evaluated: dims})
+	vr, err := f.Validate(ValidateParams{Verdicts: dims})
 	require.NoError(t, err)
 	require.Equal(t, validation_result.VerdictConditionalFail, vr.OverallVerdict)
 	for _, dv := range vr.Dimensions {

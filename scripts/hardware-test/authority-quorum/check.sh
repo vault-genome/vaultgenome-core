@@ -60,33 +60,31 @@
 #           names it; the path to the standby does not carry the
 #           sentinel's later word for a time: neither refuses meanwhile,
 #           and once it is carried generation 2 comes back
-#   replace part two of the kit: the acceptance under a policy that names
-#           a reserve of one machine. The two custodians that stay hold the
-#           one lost with the primary lost, and the replacement they open
-#           by themselves brings the machine of the reserve into its place:
-#           the shares of every generation they hold dealt anew and put in
-#           force by all three, the keys of the old shares destroyed, no
-#           key assembled anywhere; the standby's sentinel deals to the set
-#           the re-dealing left. Then the operator's next policy — the
-#           standby that went on its primary, a new standby C, the set in
-#           force its custodians —; that primary and one custodian lost at
-#           once, and the machine that came in gives the key to C with the
-#           one that stayed
-#   replace-alone  what part two refuses: under that policy the primary
-#           and custodians 1 and 3 lost at once. Custodian 2 releases its
-#           share, which is no key, and the standby restores nothing; its
-#           decision runs out its life and it decides again, a custodian
-#           still. It holds 1 and 3 lost, finds neither decided lost — no
-#           other custodian holds them so —, and opens no replacement; the
-#           machine of the reserve has nothing of a re-dealing
-#   replace-stranger  what part two refuses: a machine no policy names is
-#           not heard. Machine X, with keys and a chip of its own, stands
-#           where the policy says the machine of the reserve answers while
-#           the two that stay open the replacement: each refuses what it
-#           answers, saying why, and gives it nothing of the re-dealing.
-#           The path then leads to the machine of the reserve, which was
-#           reached by nobody before, and the replacement brings it in as
-#           in replace
+#   replace as quorum, under a policy that names a reserve of one
+#           machine. The two custodians that stay hold the one lost with
+#           the primary lost, and the replacement they open by themselves
+#           brings the machine of the reserve into its place: the shares of
+#           every generation they hold dealt anew and put in force by all
+#           three, the keys of the old shares destroyed, no key assembled
+#           anywhere; the standby's sentinel deals to the set the re-dealing
+#           left. Then the operator's next policy — the standby that went on
+#           its primary, a new standby C, the set in force its custodians —;
+#           that primary and one custodian lost at once, and the machine
+#           that came in gives the key to C with the one that stayed
+#   replace-alone  under that policy the primary and custodians 1 and 3 lost
+#           at once. Custodian 2 releases its share, which is no key, and
+#           the standby restores nothing; its decision runs out its life and
+#           it decides again, a custodian still. It holds 1 and 3 lost, finds
+#           neither decided lost — no other custodian holds them so —, and
+#           opens no replacement; the machine of the reserve has nothing of
+#           a re-dealing
+#   replace-stranger  under that policy a machine no policy names is not
+#           heard. Machine X, with keys and a chip of its own, stands where
+#           the policy says the machine of the reserve answers while the two
+#           that stay open the replacement: each refuses what it answers,
+#           saying why, and gives it nothing of the re-dealing. The path then
+#           leads to the machine of the reserve, which was reached by nobody
+#           before, and the replacement brings it in as in replace
 #   preflight  the layout of three clouds before anything else of a run
 #           stands: the three custodians alone, each as far as its keys on
 #           its own chip — the two outside the cloud of the run's store
@@ -94,7 +92,7 @@
 #
 # In every mode each custodian that was left kept, beside its audit log,
 # the last heartbeat of the sentinel that it counted: the one its trigger
-# stands on (ADR 0042, step 9g).
+# stands on (ADR 0042, decision 5).
 #
 # In every mode the tripwire was armed before the policy was signed, and
 # the policy names what it was armed with (ADR 0043); and the operator
@@ -144,16 +142,16 @@ e = [x for x in e if x["kind"] not in ("CUSTODIAN_LOST", "CUSTODIAN_HEARD")]
 k = [x["kind"] for x in e]
 gone = [x["payload"] for x in e if x["kind"] == "KEY_SHARE_DESTROYED"]
 # Where the set was made whole again (vg-mode=replace) the record of what
-# part one of the kit shows is the log before the first record of a
-# re-dealing — this machine opening one, dealing, accepting, or one standing
-# for it —, and the keys it destroyed that no re-dealing replaced; what the
+# comes before that is the log before the first record of a re-dealing —
+# this machine opening one, dealing, accepting, or one standing for it —,
+# and the keys it destroyed that no re-dealing replaced; what the
 # replacement did is looked at by itself, further down. With no re-dealing
 # it is the whole log. A re-dealing may stand before the standby goes on —
-# on servers the standby trains for minutes —: part one then goes on to the
-# share this machine holds of the first generation the standby sealed
-# (argv 3, NEXT) and the chain it records as continued by it, in whichever
-# order the two came, with what the re-dealing recorded in between taken
-# out.
+# on servers the standby trains for minutes —: the record of what comes
+# before it then goes on to the share this machine holds of the first
+# generation the standby sealed (argv 3, NEXT) and the chain it records as
+# continued by it, in whichever order the two came, with what the
+# re-dealing recorded in between taken out.
 redeal = lambda x: x["kind"] in ("KEY_SHARES_REDEALT", "CUSTODY_SET_CHANGED") or (x["kind"] == "KEY_SHARE_DESTROYED" and bool(x["payload"].get("replaced") or x["payload"].get("redealing")))
 cut = next((n for n, x in enumerate(e) if x["kind"] in ("KEY_SHARES_REDEALT", "CUSTODY_SET_CHANGED")), len(e))
 nxt = int(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3].isdigit() else -1
@@ -187,12 +185,12 @@ GATE="$(j "$O/failover.json" 'd.get("require_gate") or "none"')"
 KIND="$(j "$O/failover.json" 'd["standby"]["kind"]')"
 BMEAS="$(j "$B/destination-identity.json" 'd["measurement_hex"]')"
 LAST=2; [ "$MODE" != behind ] || LAST=0; [ "$MODE" != quarantine ] || LAST=1
-# In the acceptance the standby goes on by itself: the policy names its
+# In the mode quorum the standby goes on by itself: the policy names its
 # sentinel, and the custodians that are left hold one share more each.
 GOES=False; case "$MODE" in quorum|follows|replace|replace-stranger) GOES=True ;; esac
-# Under a policy that names a reserve of one machine (part two of the kit):
-# that machine, and whether the run ends with a restore — every run but the
-# one with one custodian left alone under the reserve does.
+# Under a policy that names a reserve of one machine: that machine, and
+# whether the run ends with a restore — every run but the one with one
+# custodian left alone under the reserve does.
 SPARES=""; case "$MODE" in replace|replace-alone|replace-stranger) SPARES=4 ;; esac
 RESTORES=yes; [ "$MODE" != replace-alone ] || RESTORES=no
 NEXT=$((LAST + 1))
@@ -983,7 +981,7 @@ if [ "$MODE" = rearmed ]; then
   stepped_back 3 2 "the last the sentinel names"
 fi
 # What each custodian that was left kept of the sentinel beside its audit
-# log (ADR 0042, step 9g): the last heartbeat it counted, as the sentinel
+# log (ADR 0042, decision 5): the last heartbeat it counted, as the sentinel
 # signed it — the one its trigger stands on. And where a custodian was
 # started again, that it went on from that heartbeat. No apostrophe in the
 # program below: it is read inside a command substitution, and bash 3.2
@@ -1233,7 +1231,7 @@ if [ "$GOES" = True ]; then
     && ok "its parent is the bundle of generation $LAST, which the custodians released their shares of" || bad "the parent of generation $NEXT is not the bundle the failover restored"
   DEALT=yes
   for i in $GAVE; do [ "$(j "$G" "d['custody']['custodians'][$((i - 1))]['escrow_key']")" != "$(j "$(C "$i")/identity.json" 'd["key_escrow_tag"]')" ] || DEALT=no; done
-  # Of part two, a re-dealing may stand before the standby seals its first
+  # A re-dealing may stand before the standby seals its first
   # generation — on servers the standby trains for minutes —: its sentinel
   # deals that one to the set in force, the place of the custodian lost to
   # the machine of the reserve that came into it (ADR 0042, decision 8).
@@ -1258,9 +1256,9 @@ for l in open(sys.argv[1]):
   else
     for i in $LOST $FOLLOWER; do [ "$(j "$G" "d['custody']['custodians'][$((i - 1))]['escrow_key']")" = "$(j "$(C "$i")/identity.json" 'd["key_escrow_tag"]')" ] || DEALT=no; done
   fi
-  # Which order a run of part two shows, its mode pins (standby.sh): in
-  # replace training is let go once machine SPARE has seen the restore of its
-  # own decision confirmed and the standby's sentinel deals to the set the
+  # Which order the run shows, its mode pins (standby.sh): in replace
+  # training is let go once machine SPARE has seen the restore of its own
+  # decision confirmed and the standby's sentinel deals to the set the
   # re-dealing brought in force; in replace-stranger the path leads to the
   # reserve only once the standby has gone on.
   if [ "$MODE" = replace ]; then
@@ -1596,15 +1594,14 @@ PY
 }
 
 if [ "$MODE" = replace ] || [ "$MODE" = replace-stranger ]; then
-  # Part two of the kit, its first act (ADR 0042, decision 8): the two
-  # custodians that stay hold the one lost with the primary lost, and the
-  # replacement they open by themselves brings the machine of the policy's
-  # reserve into its place; the shares of every generation they hold are
-  # dealt anew and put in force by all three, the keys of the old shares
-  # destroyed, and no key is assembled anywhere; the standby's sentinel then
-  # deals to the set the re-dealing left. No apostrophe in the program
-  # below: it is read inside a command substitution, and bash 3.2 counts
-  # them there.
+  # The set made whole again (ADR 0042, decision 8): the two custodians that
+  # stay hold the one lost with the primary lost, and the replacement they
+  # open by themselves brings the machine of the policy's reserve into its
+  # place; the shares of every generation they hold are dealt anew and put in
+  # force by all three, the keys of the old shares destroyed, and no key is
+  # assembled anywhere; the standby's sentinel then deals to the set the
+  # re-dealing left. No apostrophe in the program below: it is read inside a
+  # command substitution, and bash 3.2 counts them there.
   log "== part two: the set made whole again, with no person"
   VERDICTS="$(python3 - "$EVIDENCE" "$LEFT" "$LOST" "$LAST" "$NEXT" "$MODE" <<'PY'
 import calendar, json, os, re, sys, time
@@ -1719,16 +1716,16 @@ def first_kinds(i):
     ev = said_of[i]["events"]
     cut2 = next((n for n, x in enumerate(ev) if (x.get("payload") or {}).get("policy_serial") == 2), len(ev))
     return [x.get("kind") for x in ev[:cut2]]
-# Which order a run of part two shows, its mode pins (standby.sh). In
-# replace machine 4 comes in while the primary is silent and no chain is
-# continued — training on the standby waits for it —, and decides on that
-# by itself (ADR 0042, decision 5: what spends the policy for a custodian is
-# a restore it confirmed). Its share is of the new sharing and gives the
-# standby nothing: the standby names it among the refused (finding A6-9),
-# and machine 4 confirms the restore by its own token there, its share not
-# used, every decision it took under the first policy so. In
-# replace-stranger the path leads to the reserve only once the standby has
-# gone on: machine 4 comes in to the chain continued, and decides nothing.
+# Which order the run shows, its mode pins (standby.sh). In replace machine
+# 4 comes in while the primary is silent and no chain is continued — training
+# on the standby waits for it —, and decides on that by itself (ADR 0042,
+# decision 5: what spends the policy for a custodian is a restore it
+# confirmed). Its share is of the new sharing and gives the standby nothing:
+# the standby names it among the refused, and machine 4 confirms the restore
+# by its own token there, its share not used, every decision it took under
+# the first policy so. In replace-stranger the path leads to the reserve only
+# once the standby has gone on: machine 4 comes in to the chain continued,
+# and decides nothing.
 def first_events(i):
     ev = said_of[i]["events"]
     cut2 = next((n for n, x in enumerate(ev) if (x.get("payload") or {}).get("policy_serial") == 2), len(ev))
@@ -1823,11 +1820,12 @@ PY
 
 fi
 if [ "$MODE" = replace ]; then
-  # Acts 6 and 7: the operator signs the next policy — B, which went on, its
-  # primary; C its standby; the set in force its custodians —, B seals under
-  # it, and B and custodian 2 are lost at once; custodian 3 and the machine
-  # that came in each decide on B’s silence and give the key to C, which
-  # restores it, EXACT. No apostrophe in the program below.
+  # The next policy and the second loss: the operator signs the next policy —
+  # B, which went on, its primary; C its standby; the set in force its
+  # custodians —, B seals under it, and B and custodian 2 are lost at once;
+  # custodian 3 and the machine that came in each decide on B’s silence and
+  # give the key to C, which restores it, EXACT. No apostrophe in the program
+  # below.
   log "== part two: the next policy, and the second loss"
   VERDICTS="$(python3 - "$EVIDENCE" "$LEFT" "$LOST" "$KIND" <<'PY'
 import calendar, json, os, re, sys, time
@@ -1945,11 +1943,11 @@ PY
 fi
 
 if [ "$MODE" = replace-stranger ]; then
-  # What part two refuses (ADR 0042, decision 8): a machine no policy names
-  # is not heard. Machine X stood where the policy says the machine of the
-  # reserve answers, the run's path leading there to it, while the two that
-  # stay opened the replacement. No apostrophe in the program below: it is
-  # read inside a command substitution, and bash 3.2 counts them there.
+  # A machine no policy names is not heard (ADR 0042, decision 8). Machine X
+  # stood where the policy says the machine of the reserve answers, the run's
+  # path leading there to it, while the two that stay opened the replacement.
+  # No apostrophe in the program below: it is read inside a command
+  # substitution, and bash 3.2 counts them there.
   log "== part two: a machine no policy names is not heard"
   [ "$(leg stranger)" = DONE ] && ok "machine X finished, and its record left" || bad "machine X did not finish ($(leg stranger))"
   # What whoever takes the files off the disk of machine 4 holds of the key
@@ -2019,9 +2017,9 @@ want = {"custodian-%d" % i for i in left}
 say(bool(answered) and want <= by and {l.get("redealing") for l in answered} == {in_force} and all(l.get("place") == lp for l in answered),
     "machine X was asked for a key by custodians %s in the re-dealing %s, the one that stood after it was gone, for place %d, the one that re-dealing seats the reserve in; it offered one each time (%d offers)" % (", ".join(str(i) for i in left), in_force[:12], lp, len(answered)),
     "machine X was not asked for a key by each custodian left in the re-dealing that stood, for the place of the reserve (asked by %s)" % (", ".join(sorted(x for x in by if x)) or "none"))
-# A key for each envelope (finding A1-5): each custodian left asked for one
-# for its opening, which names no key ID, and for each generation it deals,
-# by the key ID of its genome key; the two deal the same generations.
+# A key for each envelope: each custodian left asked for one for its opening,
+# which names no key ID, and for each generation it deals, by the key ID of
+# its genome key; the two deal the same generations.
 envelopes = {c: {l.get("key_id") or "" for l in answered if l.get("from") == c} for c in want}
 generations = {c: sorted((k for k in e if re.match(r"^genome-[0-9a-f]{12}-g[0-9]+-[0-9a-f]{12}$", k)), key=lambda k: (int(k.split("-")[2][1:]), k)) for c, e in envelopes.items()}
 each = list(generations.values())

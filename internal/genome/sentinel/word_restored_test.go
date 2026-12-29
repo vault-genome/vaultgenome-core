@@ -14,7 +14,8 @@ import (
 // custodian's signature. That sentinel takes a word that names its own,
 // and no word that names another or none; a reader that holds the word to
 // no restore — the primary's sentinel, whoever looks for the key a share
-// went to — takes it as before. A digest that is no SHA-256 is no word.
+// went to — takes it all the same. A digest that is no SHA-256 is no
+// word.
 func TestWordNamesTheGenerationRestored(t *testing.T) {
 	r := newWordRig(t)
 	restored := RestoredGeneration{Generation: 4, BundleSHA256: strings.Repeat("e4", 32)}

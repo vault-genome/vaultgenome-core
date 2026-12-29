@@ -149,9 +149,8 @@ type Config struct {
 	// came of reached this destination and were not needed, up to
 	// now: the receipt names them (receipt.Custody.Late), so that a
 	// custodian whose share was not needed holds the restore to its own
-	// release (finding A6-9). A late release that comes after the receipt
-	// is signed has it signed again (LateCame). acp-bootstrap hands it
-	// the Receiver's.
+	// release. A late release that comes after the receipt is signed has it
+	// signed again (LateCame). acp-bootstrap hands it the Receiver's.
 	LateReleases func(kid ids.KeyID) []receipt.Release
 
 	// WentOn, at a server of a fleet, says whether the server went on from
@@ -289,7 +288,7 @@ type entry struct {
 type indexed struct {
 	size  int64
 	mtime time.Time
-	kid   string // "" when the file is no v3 bundle
+	kid   string // "" when the file is no v3 or v4 bundle
 	// sum is the file's SHA-256 (hex), read once for a file of this size
 	// and time; summed says that it was.
 	sum    string
@@ -950,7 +949,7 @@ func (r *Restorer) look(entries []os.DirEntry, err error) map[string]string {
 			c = indexed{size: info.Size(), mtime: info.ModTime()}
 			if c.kid, err = headerKeyID(name); err == nil {
 				if c.kid == "" {
-					r.log.Warn("not a v3 genome bundle; ignored", slog.String("file", name))
+					r.log.Warn("not a v3 or v4 genome bundle; ignored", slog.String("file", name))
 				}
 				r.index[name] = c
 			}
@@ -1075,7 +1074,7 @@ func (r *Restorer) whole(sentinelKey crypto.SuitePublicKey, setAside func(ids.Ke
 // heartbeat and its report of a compromise, each under the sentinel's key —,
 // less the quarantine. False with no quarantine, or no word of the
 // sentinel's here: what it holds whole is then named as it is, and a
-// custodian refuses what is within the quarantine as before.
+// custodian refuses what is within the quarantine.
 func (r *Restorer) cutoff(sentinelKey crypto.SuitePublicKey) (time.Time, bool) {
 	quarantine := r.retention().Quarantine
 	if quarantine <= 0 {
@@ -1245,7 +1244,7 @@ func (r *Restorer) digest(path string, size int64) (sum string, first bool, err 
 }
 
 // headerKeyID is the key ID that a bundle file's header names, "" where the
-// file is no v3 bundle. The error is that of a file that cannot be read:
+// file is no v3 or v4 bundle. The error is that of a file that cannot be read:
 // what it is, is not known then.
 func headerKeyID(path string) (string, error) {
 	f, err := os.Open(path)
@@ -1370,8 +1369,8 @@ func (r *Restorer) fail(kid, why string, at time.Time) {
 // byRole is an error as the destination says it on the wire — in a
 // restore's record and in the failure the TEE signs, which every source
 // believes —: its directories named by what they are, not where they are
-// on this machine (finding A8-6), and no other file by where it is
-// (errors.ForPeer). Its log keeps the error as it was.
+// on this machine, and no other file by where it is (errors.ForPeer). Its log
+// keeps the error as it was.
 func (r *Restorer) byRole(err error) string {
 	return shared_errors.ForPeer(shared_errors.Calling(err, map[string]string{r.cfg.BundleDir: "the bundle directory", r.cfg.RestoreDir: "the restore directory"}))
 }
@@ -1534,10 +1533,10 @@ func (r *Restorer) sign(kid string, h bundle.Header, res restore.Result, bundleS
 	e := r.entries[kid]
 	rec := e.rec
 	r.mu.Unlock()
-	// One release is signed for as v1, as before; a key assembled from
-	// shares as v2, which names every release that gave it and the shares
-	// refused for it up to this moment — or as v3, when the shares were
-	// released in a turn of a fleet's ring, which names that turn too.
+	// One release is signed for as v1; a key assembled from shares as v2,
+	// which names every release that gave it and the shares refused for it
+	// up to this moment — or as v3, when the shares were released in a turn
+	// of a fleet's ring, which names that turn too.
 	schema, custody := receipt.SchemaOf(rec.Custody), rec.Custody
 	if custody != nil {
 		c := *custody

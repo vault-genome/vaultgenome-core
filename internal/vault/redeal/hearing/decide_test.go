@@ -13,9 +13,9 @@ import (
 
 // A decision does not wait for a round of questions under way past its own
 // end: when what it was taken for ends — the custodian's tending, on a
-// trigger —, it returns, and the round goes on to its end as before
-// (finding A9-4). The round is held by the wire: its questions are
-// answered when the test lets them.
+// trigger —, it returns, and the round goes on to its end as before. The
+// round is held by the wire: its questions are answered when the test lets
+// them.
 func TestDecide_GoesWhenItsContextEndsNotWhenTheRoundUnderWayDoes(t *testing.T) {
 	s := newSet(t, 3, 2).startAll()
 	h := s.machines[1].h

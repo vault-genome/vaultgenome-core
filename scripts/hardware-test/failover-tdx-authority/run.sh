@@ -2,33 +2,42 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# The continuity drill with an Intel TDX Trust Domain as the RELEASE
-# AUTHORITY: the escrow key made in sagvd's process and sealed to the
-# guest's vTPM under a policy only this boot's PCRs satisfy (ADR 0022),
-# the primary an AMD SEV-SNP VM, the standby another Trust Domain. A TDX
-# host holds the key that moves the model.
+# The release authority on Intel TDX: the drill of ../failover-tdx with the
+# authority in a Trust Domain too. TDX gives a guest no sealing key of its
+# own, so the escrow key is made in sagvd's process and sealed to the guest's
+# vTPM under a policy that only this boot's PCRs satisfy (ADR 0022).
 #
-#   PRIMARY    GCP n2d SEV-SNP (scripts/hardware-test/gcp-failover/primary.sh):
-#              fine-tunes Qwen2.5-0.5B, the sentinel seals each generation
-#              with its key escrowed to the authority and attests every
-#              record with the chip; then it is attacked and reports.
-#   AUTHORITY  GCP c3 TDX (authority-tdx.sh): sagvd failover attesting as
-#              gcp-tdx, its escrow key sealed to the guest's vTPM (a PCR
-#              policy of this boot), re-provisioned once through the
-#              operator's recovery ceremony; a policy pinning the primary's
-#              chip and the TDX standby; releases the last trustworthy
-#              genome's key to the standby over mTLS across the VPC.
-#   STANDBY    GCP c3 TDX (destination-tdx.sh): acp-bootstrap as gcp-tdx —
-#              a TDX quote per challenge, verified by the authority to
-#              Intel's root with Intel's TCB word — restores the genome and
-#              gates it through the door on its CPUs; its receipt is
-#              signed with that evidence.
+#   the primary    an n2d SEV-SNP guest (../gcp-failover/primary.sh). It
+#                  fine-tunes Qwen2.5-0.5B, and the sentinel seals each
+#                  generation with its key escrowed to the authority and
+#                  attests every record with the chip. Then it is attacked and
+#                  reports.
+#   the authority  a c3 Trust Domain (authority-tdx.sh): `sagvd failover` as
+#                  gcp-tdx. Its escrow key is sealed again once through the
+#                  operator's recovery ceremony. Under a policy that pins the
+#                  primary's chip and the standby it releases the key of the
+#                  last trustworthy genome to the standby inside the VPC over
+#                  mutual TLS.
+#   the standby    another c3 Trust Domain
+#                  (../failover-tdx/destination-tdx.sh): acp-bootstrap as
+#                  gcp-tdx, with a TDX quote for each challenge, which the
+#                  authority verifies to Intel's root with Intel's TCB info.
+#                  It restores the genome, gates it through the door on its
+#                  CPUs and signs its receipt with that evidence.
 #
-# Every hand-off goes through the run's private bucket: the authority's
-# escrow key to the primary, its TLS material and token to the standby, the
-# standby's identity back, the primary's outbox to both. This script
-# builds, uploads, boots the three machines, waits, collects every side's
-# results and deletes everything. Usage: run.sh <gcp-project> [n2d-zone] [tdx-zone]
+# What the machines hand each other goes through the run's private bucket: the
+# authority's escrow key to the primary, its TLS files and token to the
+# standby, the standby's identity back, the primary's outbox to both. This
+# script builds, uploads, boots the three machines and writes every side's
+# results to evidence/<stamp>/. It deletes the machines and the bucket, also
+# after a failure, and judges the record (check.sh): it ends with 0 when it
+# prints PASS, and with 4 when a machine may still run.
+#
+# Needs gcloud, signed in, Go and python3: an n2d-standard-8 and two
+# c3-standard-4 for about 15 minutes.
+#
+# Usage: run.sh <gcp-project> [n2d-zone] [tdx-zone]
+#        (europe-west4-a, us-central1-a)
 set -euo pipefail
 PROJECT="${1:?usage: run.sh <gcp-project> [n2d-zone] [tdx-zone]}"
 ZONE="${2:-europe-west4-a}"
@@ -52,12 +61,18 @@ cleanup() {
   set +e
   if [ "$CREATED" = 1 ]; then
     echo "cleanup: deleting $PRIMARY, $AUTHORITY, $STANDBY and gs://$BUCKET"
-    for n in "$PRIMARY" "$AUTHORITY" "$STANDBY"; do z="$(cat "$BUILD/zone.$n" 2>/dev/null)"; [ -n "$z" ] && gcloud compute instances delete "$n" --project "$PROJECT" --zone "$z" --quiet >/dev/null 2>&1 || true; done
-    gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT" >/dev/null 2>&1 || true
+    for n in "$PRIMARY" "$AUTHORITY" "$STANDBY"; do
+      z="$(cat "$BUILD/zone.$n" 2>/dev/null)"; [ -n "$z" ] || continue
+      gcloud compute instances delete "$n" --project "$PROJECT" --zone "$z" --quiet >/dev/null 2>"$BUILD/err" \
+        || grep -q 'was not found' "$BUILD/err" || { cat "$BUILD/err"; echo "WARNING: $n may still run in $z; delete it by hand"; LEFT=1; }
+    done
+    drop "gs://$BUCKET" gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT"
   fi
   rm -rf "$BUILD"
 }
-trap cleanup EXIT
+# shellcheck source-path=SCRIPTDIR source=../end.sh
+. "$HERE/../end.sh"
+trap end EXIT
 wait_marker() { # wait_marker <leg> <minutes>
   local deadline=$(( $(date +%s) + $2 * 60 ))
   while [ "$(date +%s)" -lt "$deadline" ]; do
@@ -73,6 +88,7 @@ echo "build sagvd, acp-bootstrap, acpctl, keygen (linux/amd64); pack workers/gen
 COPYFILE_DISABLE=1 tar --no-xattrs -czf "$BUILD/worker.tgz" -C "$ROOT/workers/genome" --exclude __pycache__ --exclude .pytest_cache vg_genome requirements.txt requirements-ci.lock requirements-cuda.lock requirements-torch-cpu.lock requirements-torch-cu126.lock examples
 
 echo "bucket gs://$BUCKET"
+CREATED=1
 gcloud storage buckets create "gs://$BUCKET" --project "$PROJECT" --location us-central1 --uniform-bucket-level-access >/dev/null
 gcloud storage cp "$BUILD/sagvd" "$BUILD/acp-bootstrap" "$BUILD/acpctl" "$BUILD/keygen" "$BUILD/worker.tgz" "gs://$BUCKET/in/" --project "$PROJECT" >/dev/null
 gcloud storage cp "$ROOT/test/corpus/sev-snp/chains/Milan.pem" "gs://$BUCKET/in/amd-milan-cert_chain.pem" --project "$PROJECT" >/dev/null
@@ -86,10 +102,11 @@ boot() { # boot <name> <machine-type> <confidential type> <min cpu platform> <st
   local z round
   for round in $(seq 1 20); do
     for z in "$@"; do
+      echo "$z" > "$BUILD/zone.$name"   # before the call: one that fails can leave a machine
       if gcloud compute instances create "$name" --project "$PROJECT" --zone "$z" --machine-type "$mt" ${cpu:+--min-cpu-platform "$cpu"} \
           --confidential-compute-type "$cc" --maintenance-policy TERMINATE --image-family ubuntu-2404-lts-amd64 --image-project ubuntu-os-cloud \
           --boot-disk-size 40GB --scopes storage-rw --metadata "vg-bucket=$BUCKET" --metadata-from-file "vg-common=$FAILOVER/common.sh,startup-script=$script" >/dev/null 2>"$BUILD/boot.err"; then
-        echo "$z" > "$BUILD/zone.$name"; echo "$name in $z (round $round)"; return 0
+        echo "$name in $z (round $round)"; return 0
       fi
       grep -q 'ZONE_RESOURCE_POOL_EXHAUSTED\|currently unavailable\|does not have enough resources' "$BUILD/boot.err" || { cat "$BUILD/boot.err"; return 1; }
       gcloud compute instances delete "$name" --project "$PROJECT" --zone "$z" --quiet >/dev/null 2>&1 || true
@@ -99,7 +116,7 @@ boot() { # boot <name> <machine-type> <confidential type> <min cpu platform> <st
   echo "no capacity for $name after 20 rounds"; return 1
 }
 echo "boot the AUTHORITY $AUTHORITY (TDX, escrow key in its vTPM), the PRIMARY $PRIMARY (SEV-SNP) and the STANDBY $STANDBY (TDX)"
-boot "$AUTHORITY" c3-standard-4 TDX "" "$HERE/authority-tdx.sh" "${TDX_ZONES[@]}"; CREATED=1
+boot "$AUTHORITY" c3-standard-4 TDX "" "$HERE/authority-tdx.sh" "${TDX_ZONES[@]}"
 boot "$PRIMARY" n2d-standard-8 SEV_SNP "AMD Milan" "$FAILOVER/primary.sh" "${N2D_ZONES[@]}"
 boot "$STANDBY" c3-standard-4 TDX "" "$TDX/destination-tdx.sh" "${TDX_ZONES[@]}"
 
@@ -109,7 +126,7 @@ AUTHORITY_RESULT=$(wait_marker authority 30); echo "authority: $AUTHORITY_RESULT
 DEST_RESULT=$(wait_marker destination 10); echo "destination: $DEST_RESULT"
 
 echo "collect"
-mkdir -p "$EVIDENCE/primary" "$EVIDENCE/authority" "$EVIDENCE/destination"
+mkdir -p "$EVIDENCE/primary" "$EVIDENCE/authority" "$EVIDENCE/destination"; RECORD="$EVIDENCE"
 for leg in primary authority destination; do
   gcloud storage cp "gs://$BUCKET/out/$leg.tgz" "$BUILD/$leg.tgz" --project "$PROJECT" >/dev/null 2>&1 && tar -C "$EVIDENCE/$leg" -xzf "$BUILD/$leg.tgz" || echo "no $leg.tgz"
 done
@@ -117,4 +134,3 @@ ls "$EVIDENCE"/*
 [ "$PRIMARY_RESULT" = DONE ] || { echo "the primary did not finish cleanly"; exit 1; }
 [ "$AUTHORITY_RESULT" = DONE ] || { echo "the authority did not finish the failover"; exit 1; }
 [ "$DEST_RESULT" = DONE ] || { echo "the destination did not finish its collection"; exit 1; }
-echo "evidence: $EVIDENCE"

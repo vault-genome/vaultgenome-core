@@ -1,31 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// verify-quote.c — Vault Genome Intel DCAP chain verifier.
+// verify-quote.c: verify a raw SGX quote, version 3, with Intel's library
+// libsgx-dcap-quote-verify.
 //
-// Validates a raw SGX_ECDSA quote v3 against the Intel SGX Root CA via
-// libsgx-dcap-quote-verify (Intel's local verifier), with the installed
-// quote provider — Intel's QPL configured for Azure by 01-bootstrap-vm.sh:
-// the PCK certificate from Azure THIM, the rest of the collateral from
-// Intel PCS — fetching the collateral.
+// usage: verify_quote <quote.bin> [<expected-report-data.bin>]
 //
-// Reports:
-//   * MRENCLAVE, MRSIGNER, ISV_PROD_ID, ISV_SVN
-//   * The 64-byte REPORT_DATA actually present in the quote
-//   * Whether REPORT_DATA matches a caller-provided expected value
-//     (Vault Genome convention: SHA-256(manifest) || 32 zero bytes
-//      for SGX/MAA; SHA-512(manifest) for SEV-SNP — file just needs
-//      to be 64 bytes, semantics are documented in 02b script).
-//   * Cryptographic chain Quote → PCK certificate → Intel SGX Root CA
-//     via sgx_qv_verify_quote(), with the TCB status the collateral
-//     gives the platform (OK, or an advisory such as SW_HARDENING_NEEDED
-//     with the chain valid). Through the Azure DCAP client this call
-//     returned SGX_QL_TCBINFO_CHAIN_ERROR (0xE03A) until 2026-10-15;
-//     01-bootstrap-vm.sh records what was measured. Microsoft Azure
-//     Attestation (02f) walks the same chain on Microsoft's side,
-//     independently.
+// It prints
+//   * MRENCLAVE, MRSIGNER, the product and its security version;
+//   * the 64 bytes of REPORT_DATA in the quote, and whether they are the
+//     expected ones;
+//   * what sgx_qv_verify_quote() says of the chain Quote, PCK certificate,
+//     Intel SGX Root CA, with the TCB status of the platform: OK, or an
+//     advisory such as SW_HARDENING_NEEDED, with which the chain is valid too.
 //
-// Usage:
-//   ./verify-quote <quote.bin> <expected-report-data.bin>
+// The collateral comes through the quote provider of the VM. The kit's
+// 01-bootstrap-vm.sh sets it up: the PCK certificate from Azure's THIM, the
+// rest from Intel PCS.
+//
+// Exit status: 0 the chain is valid and REPORT_DATA is the expected one, 1 the
+// arguments or the files are wrong, 2 the chain is not valid, 3 REPORT_DATA is
+// not the expected one.
 
 #include <sgx_dcap_quoteverify.h>
 #include <sgx_quote_3.h>
@@ -138,12 +132,11 @@ int main(int argc, char** argv)
     uint32_t collateral_expiration_status = 1;
     sgx_ql_qv_result_t qv_result = SGX_QL_QV_RESULT_UNSPECIFIED;
 
-    // Two ways to the collateral. First the one Open Enclave's verifier
-    // uses: collateral = NULL, so the QVL asks the installed quote provider
-    // for the collateral of this quote's FMSPC itself. If that returns an
-    // error, the buffer from an explicit tee_qv_get_collateral is passed
-    // instead, and both results are printed — the record of which path
-    // answered what (through the Azure DCAP client both answered 0xE03A).
+    // There are two ways to the collateral. The first is that of Open
+    // Enclave's verifier: collateral = NULL, and the library asks the quote
+    // provider for the collateral of this quote's FMSPC. If that fails, the
+    // buffer of an explicit tee_qv_get_collateral is passed instead. Both
+    // results are printed, so the record says which way answered what.
     quote3_error_t r = sgx_qv_verify_quote(
         quote, (uint32_t)quote_size,
         NULL,                          // collateral: the QVL fetches it via the QPL
@@ -242,6 +235,6 @@ int main(int argc, char** argv)
 
     int exit_code = chain_ok ? 0 : 2;
     if (argc == 3 && report_data_match == 0)
-        exit_code = 3;  // chain valid but binding broken — distinct exit code
+        exit_code = 3;  // the binding is broken, whatever the chain says
     return exit_code;
 }

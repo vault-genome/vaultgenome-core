@@ -3,12 +3,12 @@
 
 package cms
 
-// A reader of BER — the Basic Encoding Rules of ITU-T X.690 (02/2021),
-// library 6ac799a2d1eb… — enough for CMS as KMS sends it: definite and
-// indefinite lengths (§8.1.3), constructed strings (§8.7.3), the
-// low-tag-number form only (§8.1.2.2; CMS needs no tag above 30), and
-// nothing parsed deeper than maxDepth. encoding/asn1 reads DER and refuses
-// an indefinite length, which KMS uses.
+// A reader of BER — the Basic Encoding Rules of ITU-T X.690 (02/2021) —
+// enough for CMS as KMS sends it: definite and indefinite lengths
+// (§8.1.3), constructed strings (§8.7.3), the low-tag-number form only
+// (§8.1.2.2; CMS needs no tag above 30), and nothing parsed deeper than
+// maxDepth. encoding/asn1 reads DER and refuses an indefinite length,
+// which KMS uses.
 
 import (
 	"encoding/asn1"

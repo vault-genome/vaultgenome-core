@@ -7,8 +7,7 @@
 #
 # Builder: golang:1.27.5-alpine — the same patched toolchain CI and
 # release.yml pin (see docs/doctrine/ci-security-policy.md §2). Both base
-# images are pinned by digest: what each tag named on 2026-12-27. The next
-# ones are asked for by .github/dependabot.yml.
+# images are pinned by digest; .github/dependabot.yml asks for the next ones.
 # Runtime: distroless/static-debian12:nonroot — no shell, no package
 # manager, no root, no network tools; one static binary reading JSON
 # config and key material from read-only bind mounts.

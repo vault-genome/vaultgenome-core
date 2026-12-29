@@ -64,9 +64,8 @@ type Question struct {
 	// KeyID is, of a question for an offer, the genome key ID of the
 	// generation the key is asked for: a key is offered for one
 	// generation's envelope, so that an accusation, which gives a key up,
-	// opens that envelope and no other (finding A1-5). The question for
-	// the key of a dealer's opening, which nothing is sealed to, names
-	// none.
+	// opens that envelope and no other. The question for the key of a
+	// dealer's opening, which nothing is sealed to, names none.
 	KeyID string `json:"key_id,omitempty"`
 	// Number is the asker's, new for every question.
 	Number []byte                `json:"number"`

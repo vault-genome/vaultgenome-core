@@ -22,8 +22,7 @@ import (
 // its share in the earlier goes, and so do the keys it offered the
 // earlier's dealers — each on its log first, once. With them go the
 // sub-shares sealed to them in the dealings it keeps, from which the
-// share destroyed was to be made again. As first built the keys stayed for
-// good (finding A4-2).
+// share destroyed was to be made again.
 func TestStand_AReDealingWhoseSharesAllWentSpendsTheKeysOffered(t *testing.T) {
 	x := newRig(t)
 	p := x.parties()
@@ -88,15 +87,14 @@ func TestStand_AReDealingWhoseSharesAllWentSpendsTheKeysOffered(t *testing.T) {
 	require.Len(t, q[2].log, before)
 }
 
-// The keys of a generation go with its share (finding A1-5; ADR 0042, "What
-// it assumes"): the later re-dealing of the set puts generation 0 in force
-// for custodian 2, and its share of it in the earlier goes — and so do the
-// keys it offered dealer 3 there for generation 0, each on its log first,
-// as joined. The earlier, whose share of generation 1 custodian 2 keeps,
-// is not over for it: the keys of generation 1 and of the opening stay. As
-// first built, with one key a dealer, the key stayed until the whole
-// re-dealing was over, and with it the dealings kept could make the share
-// destroyed again.
+// The keys of a generation go with its share (ADR 0042, "What it assumes"):
+// the later re-dealing of the set puts generation 0 in force for custodian
+// 2, and its share of it in the earlier goes — and so do the keys it
+// offered dealer 3 there for generation 0, each on its log first, as
+// joined. The earlier, whose share of generation 1 custodian 2 keeps, is
+// not over for it: the keys of generation 1 and of the opening stay. With
+// one key a dealer the key would have to stay until the whole re-dealing is
+// over, and with it the dealings kept could make the share destroyed again.
 func TestStand_TheKeysOfAGenerationGoWithItsShare(t *testing.T) {
 	x := newRig(t)
 	p := x.parties()
@@ -300,14 +298,13 @@ func TestStand_AReDealingOfTheSetItMadeNoShareInIsOverOnceAnotherStands(t *testi
 	}
 }
 
-// Each key goes for the reason of its own envelope (finding A1-5):
-// custodian 2 accepted the openings of the earlier re-dealing and joined
-// no generation there before the later one stood for it — custodian 3's
-// dealing of generation 0 never came to it. The key it offered dealer 3
-// for its opening goes as joined, the openings being joined; the key it
-// offered dealer 3 for generation 0 goes as over: nothing dealt to it is
-// joined into a share of its own. As first built the reason was the
-// dealer's, and both went as joined.
+// Each key goes for the reason of its own envelope: custodian 2 accepted
+// the openings of the earlier re-dealing and joined no generation there
+// before the later one stood for it — custodian 3's dealing of generation
+// 0 never came to it. The key it offered dealer 3 for its opening goes as
+// joined, the openings being joined; the key it offered dealer 3 for
+// generation 0 goes as over: nothing dealt to it is joined into a share of
+// its own.
 func TestStand_EachKeyGoesForTheReasonOfItsOwnEnvelope(t *testing.T) {
 	x := newRig(t)
 	p := x.parties()

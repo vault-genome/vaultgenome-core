@@ -2,17 +2,16 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# 02c-fetch-nitro-root-ca.sh — fetch the AWS Nitro Enclaves Root CA G1 into
-# the evidence directory and check it against two published values:
-#   * the archive's SHA-256, from
+# 02c-fetch-nitro-root-ca.sh: fetch the root certificate of AWS Nitro Enclaves
+# into the record and hold it to two values that AWS publishes:
+#   - the archive's SHA-256, from
 #     https://docs.aws.amazon.com/enclaves/latest/user/verify-root.html
-#   * the root certificate's SHA-256 fingerprint
-# Either mismatch is fatal. The PEM is what 08-normalize-attestation-
-# output.py anchors the captured document's certificate chain to, so the
-# anchor travels with the evidence and the check is on record
-# (06-certificates/root-ca-check.json).
+#   - the certificate's SHA-256 fingerprint
+# It ends with 1 if either differs. 08-normalize-attestation-output.py checks
+# the document's chain up to this certificate. The check is recorded in
+# 06-certificates/root-ca-check.json.
 #
-# Run after 02e-capture-attestation-prod.sh, from the parent host.
+# Run it on the instance after 02e-capture-attestation-prod.sh.
 
 set -euo pipefail
 

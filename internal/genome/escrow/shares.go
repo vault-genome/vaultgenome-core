@@ -155,7 +155,7 @@ func SealSharesTo(dek []byte, keyID string, threshold int, to []Recipient, rnd i
 		return Shares{}, fmt.Errorf("escrow: seal shares: %w", err)
 	}
 	// Each share is in its envelope once this returns, and nowhere else in
-	// this process (finding A1-3).
+	// this process.
 	defer func() {
 		for i := range shares {
 			shares[i].Wipe()
@@ -301,15 +301,15 @@ func (d Shares) compact() ([]byte, error) {
 }
 
 // MaxSharesBytes is the most bytes a shares document of n shares is, as
-// Marshal writes it and with the newline the sentinel ends its file with
-// (finding A1-7): every field at the most it can be under the bounds the
-// operator's policy is held to — n shares, at most keyshare.MaxShares, and
-// as many commitments; the longest key ID a genome key has; each share's
-// envelope under the longest encapsulation of every suite there is,
-// read-only ones too, for an older file is read as well; the longest suite
-// name, and an index of three digits; each word at MaxWordBytes. The
-// writer writes no longer a file (Marshal), and every reader and route of
-// a shares file takes one as long.
+// Marshal writes it and with the newline the sentinel ends its file with:
+// every field at the most it can be under the bounds the operator's policy
+// is held to — n shares, at most keyshare.MaxShares, and as many
+// commitments; the longest key ID a genome key has; each share's envelope
+// under the longest encapsulation of every suite there is, read-only ones
+// too, for an older file is read as well; the longest suite name, and an
+// index of three digits; each word at MaxWordBytes. The writer writes no
+// longer a file (Marshal), and every reader and route of a shares file
+// takes one as long.
 func MaxSharesBytes(n int) int {
 	n = max(1, min(n, keyshare.MaxShares))
 	return bounds.headOf(n) + n*bounds.entryOf() + (n - 1) + 1

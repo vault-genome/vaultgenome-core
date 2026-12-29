@@ -2,33 +2,29 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# 02-capture-attestation.sh — generate an Intel SGX quote on this Azure
-# DCsv3 VM. Uses Open Enclave SDK's oeutil to launch a tiny test enclave
-# and produce an evidence (quote) buffer. Writes the raw quote to
-# ~/vg/evidence/sgx-quote.bin.
+# 02-capture-attestation.sh: make a first SGX quote on this VM.
 #
-# This is the RAW capture — for the full Intel SGX Quote → PCK → SGX
-# Root CA chain validation plus REPORT_DATA workload binding, run
-# 02b-cryptographic-attestation.sh. For the Microsoft MAA JWT
-# (Azure-specific 2nd verifier), run 02f-capture-maa-jwt.sh.
+# oeutil, a tool of the Open Enclave SDK, starts a small enclave of its own and
+# writes its quote and claims to ~/vg/evidence/sgx-quote.bin. This shows that
+# the VM can quote. It says nothing of the workload:
+# 02b-cryptographic-attestation.sh makes a quote over the workload's manifest
+# and verifies its chain, and 02f-capture-maa-jwt.sh has Microsoft's service
+# verify the same quote.
+#
+# It ends with 1 when no quote was made.
 
 set -euo pipefail
 
 cd ~/vg
 mkdir -p evidence
 
-# Locate oeutil (Open Enclave's evidence/quote tool)
 OEUTIL=""
 for cand in /opt/openenclave/bin/oeutil /usr/local/bin/oeutil "$(command -v oeutil 2>/dev/null)"; do
   if [ -x "${cand}" ]; then OEUTIL="${cand}"; break; fi
 done
 
 if [ -z "${OEUTIL}" ]; then
-  echo "WARNING: oeutil not found. Falling back to a minimal quote-via-aesmd path."
-  echo "         If this VM was bootstrapped without Open Enclave, install with:"
-  echo "         sudo apt-get install open-enclave"
-  echo
-  echo "Attempting quote via /dev/sgx_enclave smoke test instead..."
+  echo "ERROR: oeutil not found, so no quote can be made. 01-bootstrap-vm.sh installs it with Open Enclave."
   if [ -c /dev/sgx_enclave ] && [ -c /dev/sgx_provision ]; then
     {
       echo "=== SGX device smoke test ==="
@@ -36,12 +32,9 @@ if [ -z "${OEUTIL}" ]; then
       echo "/dev/sgx_provision:  $(stat -c '%A %u:%g %s bytes' /dev/sgx_provision)"
       echo "captured_at:         $(date -u +%Y-%m-%dT%H:%M:%SZ)"
     } | tee evidence/sgx-device-smoke.txt
-    echo
-    echo "Quote generation requires oeutil. See 02b-cryptographic-attestation.sh"
-    echo "which will retry with a full enclave path."
-    exit 0
+  else
+    echo "ERROR: Cannot find SGX devices either. Aborting."
   fi
-  echo "ERROR: Cannot find SGX devices either. Aborting."
   exit 1
 fi
 
@@ -50,12 +43,10 @@ echo "=== using oeutil at ${OEUTIL} ==="
 
 echo
 echo "=== generate SGX evidence (quote + claims) via oeutil ==="
-# `oeutil generate-evidence` produces a binary evidence buffer containing
-# the quote + custom claims: "-f sgx_ecdsa" asks for a DCAP/ECDSA quote,
-# "-p out" quotes through aesmd (the login session is not yet in the
-# sgx_prv group, see 02b), "-o" names the evidence file and "-e" the
-# endorsements (Open Enclave 0.19's flags; the kit once passed --out-file,
-# which 0.19 rejects — the May 2026 captures carry that error).
+# The flags are those of Open Enclave 0.19. -f sgx_ecdsa asks for a DCAP
+# (ECDSA) quote. -p out quotes through aesmd, because this login session is not
+# in the group sgx_prv yet (see 02b). -o names the evidence file, -e the
+# endorsements.
 if "${OEUTIL}" generate-evidence -f sgx_ecdsa -p out -o evidence/sgx-quote.bin -e evidence/sgx-endorsements.bin 2>&1 | tee evidence/sgx-quote-generation.txt; then
   echo "✓ quote generated"
 else
@@ -84,6 +75,6 @@ cat evidence/kernel-sgx.txt
 echo
 echo "=== done. raw quote captured ==="
 echo "Next:"
+echo "  ./scripts/03-demo1-single-bundle.sh         # Demo 1 workload"
 echo "  ./scripts/02b-cryptographic-attestation.sh  # Intel chain validation"
 echo "  ./scripts/02f-capture-maa-jwt.sh            # Microsoft MAA JWT"
-echo "  ./scripts/03-demo1-single-bundle.sh         # Demo 1 workload"

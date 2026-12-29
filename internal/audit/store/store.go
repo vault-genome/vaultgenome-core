@@ -18,24 +18,21 @@ import (
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 )
 
-// Doctrinal role (implementation layer)
+// The audit Store is what the vault appends to after every decision. It MUST
+// survive crash and re-open without losing events or rearranging their order:
+// the audit chain in internal/audit/chain walks them in the order in which
+// they were appended.
 //
-// The audit Store is the evidence substrate the vault appends to after
-// every decision. It MUST survive crash and re-open without losing
-// events or rearranging their order — the audit chain in
-// /internal/audit/chain relies on insertion order to reconstruct the
-// hash-link graph offline.
+// The one implementation is on bbolt (https://github.com/etcd-io/bbolt). One
+// bucket "audit_events"; keys are 8-byte big-endian uint64 sequence numbers;
+// values are JSON-encoded AuditEvent bytes. Sequence numbers are allocated
+// from bbolt's bucket-level sequence counter so concurrent appends never
+// collide, and so that the native `Bucket.ForEach` iteration order
+// (lexicographic over the 8-byte fixed-width keys) matches insertion order
+// exactly.
 //
-// MVP implementation: bbolt (https://github.com/etcd-io/bbolt). One
-// bucket "audit_events"; keys are 8-byte big-endian uint64 sequence
-// numbers; values are JSON-encoded AuditEvent bytes. Sequence numbers
-// are allocated from bbolt's bucket-level sequence counter so
-// concurrent appends never collide, and so that the native
-// `Bucket.ForEach` iteration order (lexicographic over the 8-byte
-// fixed-width keys) matches insertion order exactly.
-//
-// Dependency on bbolt: governed by docs/doctrine/ci-security-policy.md §3.1/§3.3
-// (allowlist) and docs/dependencies/bbolt.md (justification).
+// Why bbolt may be depended on is in docs/dependencies/bbolt.md, and the list
+// of what may be is in docs/doctrine/ci-security-policy.md §3.1.
 
 // Store is the append-only persistence interface for audit events.
 //

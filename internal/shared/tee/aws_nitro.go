@@ -1,23 +1,21 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package tee — AWS Nitro Enclaves adapter.
+// AWS Nitro Enclaves: the producer and the verifier.
 //
-// AWS Nitro Enclaves expose a per-enclave Nitro Secure Module (NSM) at
-// /dev/nsm. The enclave calls NSM_GET_ATTESTATION_DOC with a user-supplied
-// nonce + optional public key, and NSM returns a CBOR-encoded COSE_Sign1
-// attestation document signed by the AWS PCA root. The document includes:
+// An enclave has a Nitro Secure Module (NSM) at /dev/nsm. Given a nonce, and
+// user data or a public key where the caller has them, it returns an
+// attestation document: COSE_Sign1 in CBOR, signed under a certificate that
+// names the enclave and chains to AWS's root. The document holds:
 //
-//   - PCRs (Platform Configuration Registers) — the enclave's measurement
-//     equivalent: PCR0 = enclave image (used as Measurement here), PCR1 =
-//     kernel + bootstrap, PCR2 = application, PCR3-15 = various optional
-//     bindings.
-//   - Module ID — opaque enclave identifier
-//   - Timestamp — RFC 8949 absolute time
-//   - User data + nonce + public key — challenger-bound fields
-//   - Signature — COSE_Sign1 over the protected header + payload
-//   - Certificate chain — leaf cert (root of trust for this attestation)
-//     + intermediate(s) + AWS PCA root
+//   - the PCRs (Platform Configuration Registers): PCR0 is the enclave's image
+//     and the Measurement here, PCR1 the kernel and boot ramfs, PCR2 the
+//     application, PCR3 the parent's IAM role, PCR4 the parent instance, PCR8
+//     the image's signing certificate
+//   - the enclave's module id
+//   - a timestamp, in milliseconds since the epoch, UTC
+//   - the nonce, the user data and the public key of the request
+//   - the signing certificate and the chain above it
 //
 // Verification (aws_nitro_cose.go holds the codec, written from AWS's
 // specification of the document and RFC 9052 for the envelope):
@@ -30,25 +28,21 @@
 //   6. Compare the nonce with the challenger's; a document without one is refused
 //   7. Refuse a debug-mode enclave (PCR0 all zeroes)
 //   8. Compare PCR0 (or the configured PCR) with the acceptable set
+//   9. Compare the other PCRs the configuration pins
 //
 // The producer speaks the NSM from its interface (aws_nitro_nsm.go, ADR
 // 0036): NSM_IOCTL_RAW with the request AWS's NSM API sends, and it
 // attests itself at start — a document over a random nonce, verified
 // whole against the pinned root — before it serves.
 //
-// Sealing on Nitro is NOT a built-in NSM operation. ADR 0036 releases an
-// enclave's secrets through AWS KMS: Decrypt with the attestation document
-// as the recipient, under a key policy that requires the image
-// (kms:RecipientAttestation:ImageSha384); KMS answers with a ciphertext
-// only the enclave's key opens (aws_nitro_sealer.go).
+// The NSM does not seal. An enclave's secrets are released through AWS KMS
+// (ADR 0036): Decrypt with the attestation document as the recipient, under a
+// key policy that requires the image (kms:RecipientAttestation:ImageSha384);
+// KMS answers with a ciphertext only the enclave's key opens
+// (aws_nitro_sealer.go).
 //
-// Production caveats this adapter wires for:
-//   - NSM device may be absent (running outside enclave) — Capability()
-//     reports it
-//   - PCR0 changes whenever the enclave image is rebuilt — measurement
-//     stability requires reproducible builds
-//   - AWS root certificate rotation — the pinned root (aws_nitro_roots.go)
-//     can be overridden through AWSNitroVerifierConfig.PinnedRoots
+// PCR0 is the digest of the image, so a rebuilt image has another PCR0 unless
+// its build is reproducible.
 
 package tee
 
@@ -60,7 +54,6 @@ import (
 	"crypto/subtle"
 	"crypto/x509"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -120,8 +113,8 @@ type AWSNitroVerifierConfig struct {
 	// Default 5 minutes. Tighter values reject delayed quotes.
 	MaxClockSkew time.Duration
 
-	// PinnedRoots overrides the built-in AWS root certificate set (DER).
-	// Use only for region-specific or government-cloud deployments.
+	// PinnedRoots replaces the built-in AWS root (DER), for a partition
+	// that has a root of its own. No daemon's configuration sets it.
 	PinnedRoots [][]byte
 
 	// Now is the clock the verifier reads for the certificate chain's
@@ -175,14 +168,12 @@ type NitroDocumentDetail struct {
 // Constructors
 // ----------------------------------------------------------------------------
 
-// NewAWSNitroProducer opens the NSM device and reads PCR0 to cache as the
-// measurement. Returns Structural error if the device is absent (host is
-// not running inside an enclave) or if the daemon lacks permission.
+// NewAWSNitroProducer opens the NSM device, attests this enclave to itself and
+// keeps PCR0 as the measurement. Where the device is absent, as it is outside
+// an enclave, or may not be opened, it refuses with a Structural error.
 //
-// In production the NSM device requires the enclave to be configured with
-// `--debug-mode false` for genuine attestation; debug-mode enclaves still
-// produce attestation docs but mark them as debug, which the verifier
-// will reject by default.
+// An enclave launched in debug mode gets documents too, and their PCR0 is all
+// zeroes. The producer starts there, and the verifier refuses what it sends.
 func NewAWSNitroProducer(cfg AWSNitroProducerConfig) (*AWSNitroProducer, error) {
 	if cfg.NSMDevicePath == "" {
 		cfg.NSMDevicePath = "/dev/nsm"
@@ -197,9 +188,7 @@ func NewAWSNitroProducer(cfg AWSNitroProducerConfig) (*AWSNitroProducer, error) 
 
 	p := &AWSNitroProducer{cfg: cfg}
 
-	// Open NSM device. On a host without the device we fail fast at
-	// startup with a clear diagnostic; the daemon should fall back or
-	// refuse to boot rather than running with a silent dummy backend.
+	// Without the device there is no producer: nothing stands in for it.
 	nsm, err := openNSMDevice(cfg.NSMDevicePath)
 	if err != nil {
 		return nil, shared_errors.Structural(
@@ -322,10 +311,8 @@ func NewAWSNitroVerifier(_ crypto.PublicKey, expected Measurement, cfg AWSNitroV
 // Producer / Verifier / Sealer implementations
 // ----------------------------------------------------------------------------
 
-// Quote implements Producer. It calls NSM_GET_ATTESTATION_DOC with the
-// challenger nonce and returns the raw CBOR attestation document as
-// Evidence. The document is signed by the per-enclave attestation key
-// chained to the AWS PCA root.
+// Quote implements Producer: the attestation document over the challenger's
+// nonce, as the NSM returned it.
 func (p *AWSNitroProducer) Quote(nonce Nonce) (Evidence, error) {
 	if len(nonce) < NonceMinBytes {
 		return nil, shared_errors.Structural(
@@ -444,8 +431,7 @@ func (v *AWSNitroVerifier) verify(ev Evidence, nonce Nonce) (Measurement, *nitro
 		)
 	}
 
-	// 7. Reject debug-mode attestations (PCR0 in debug mode is all-zeroes
-	//    or a sentinel value depending on enclave config).
+	// 7. Refuse a debug-mode enclave: its PCR0 is all zeroes.
 	if isDebugAttestation(doc) {
 		return zero, nil, shared_errors.Integrity(
 			shared_errors.CodeSignatureInvalid,
@@ -502,29 +488,11 @@ func (v *AWSNitroVerifier) verify(ev Evidence, nonce Nonce) (Measurement, *nitro
 }
 
 // ----------------------------------------------------------------------------
-// Capability — startup-time check whether we can actually use this backend
-// ----------------------------------------------------------------------------
-
-func awsNitroCapability() (bool, string) {
-	if _, err := os.Stat("/dev/nsm"); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return false, "AWS Nitro: /dev/nsm device not present (binary must run inside a Nitro Enclave)"
-		}
-		return false, fmt.Sprintf("AWS Nitro: /dev/nsm stat failed: %v", err)
-	}
-	return true, "AWS Nitro: NSM device present"
-}
-
-// ----------------------------------------------------------------------------
 // The NSM device
 // ----------------------------------------------------------------------------
 
-// openNSMDevice opens /dev/nsm. In production this is a simple os.Open —
-// the NSM device is exposed inside Nitro Enclaves with character-device
-// semantics. The kernel side is at github.com/aws/aws-nitro-enclaves-sdk-c.
-//
-// Exposed as a var so integration tests can substitute a fake that
-// constructs an in-memory file pointer without touching the host.
+// openNSMDevice opens the NSM device for reading and writing. It is a variable
+// so that a test can open another file in its place.
 var openNSMDevice = func(path string) (*os.File, error) {
 	return os.OpenFile(path, os.O_RDWR, 0)
 }
@@ -537,8 +505,8 @@ func nonceMatches(docNonce, challengerNonce []byte) bool {
 }
 
 func isDebugAttestation(doc *nitroAttestationDoc) bool {
-	// Debug-mode enclaves report PCR0 = all zeros. Production-mode PCR0
-	// is the enclave image SHA-384.
+	// PCR0 is the SHA-384 of the enclave's image, and all zeroes in debug
+	// mode. A document without PCR0 is refused with the debug ones.
 	if doc == nil {
 		return true
 	}

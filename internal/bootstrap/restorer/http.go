@@ -178,9 +178,8 @@ func (r *Restorer) receiveBundle(w http.ResponseWriter, req *http.Request) {
 	// The body is read before anything is ordered, within the time the
 	// server gives its answer — an upload past it gets none —, so an upload
 	// that comes slowly holds no other: only the look for another bundle of
-	// the key and the rename are taken one at a time (finding A8-6). The
-	// deadline is by the system's clock, as the runtime holds a connection
-	// to it.
+	// the key and the rename are taken one at a time. The deadline is by
+	// the system's clock, as the runtime holds a connection to it.
 	if err := http.NewResponseController(w).SetReadDeadline(shared_time.NewSystemClock().Now().Add(r.cfg.BodyReadTimeout)); err != nil && !errors.Is(err, http.ErrNotSupported) {
 		r.fault("genome bundle: cannot bound the time it may take to come", err)
 		writeError(w, http.StatusInternalServerError, "cannot bound the time the bundle may take")
@@ -208,7 +207,7 @@ func (r *Restorer) receiveBundle(w http.ResponseWriter, req *http.Request) {
 		writeError(w, http.StatusBadRequest, "empty body: a sealed .genome bundle is expected")
 		return
 	case errors.Is(err, bundle.ErrStoreNotBundle):
-		writeError(w, http.StatusBadRequest, "not a v3 genome bundle")
+		writeError(w, http.StatusBadRequest, "not a v3 or v4 genome bundle")
 		return
 	case errors.As(err, &taken):
 		writeError(w, http.StatusConflict, fmt.Sprintf("another bundle for key %s is already here (%s)", taken.KeyID, taken.Existing))

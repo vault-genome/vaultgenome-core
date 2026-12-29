@@ -79,6 +79,6 @@ has its reason recorded, and every SUGGESTED is answered.
 | - | - | - |
 | static_analysis, static_analysis_common_vulnerabilities (SUGGESTED), static_analysis_often (SUGGESTED) | Met | CodeQL (`security-and-quality`) and Semgrep on every pull request (`.github/workflows/codeql.yml`, `semgrep.yml`) |
 | static_analysis_fixed | Met | CodeQL alerts land in the repository's Security tab and are fixed before the next release (the nine `go/log-injection` findings of October 2026 are fixed in this tree); what our own Semgrep rules find stops a change, and what the registry's rules find is triaged there |
-| dynamic_analysis, dynamic_analysis_enable_assertions (SUGGESTED) | Met | 22 fuzz targets (`Fuzz*`) on the in-house parsers and encodings run with their seeds under `go test` in the gate, and `make fuzz` runs each of them for twenty seconds; the race detector (`make test-race`) in the gate; tests with assertions enabled |
+| dynamic_analysis, dynamic_analysis_enable_assertions (SUGGESTED) | Met | 21 fuzz targets (`Fuzz*`) on the in-house parsers and encodings run with their seeds under `go test` in the gate, and `make fuzz` runs each of them for twenty seconds; the race detector (`make test-race`) in the gate; tests with assertions enabled |
 | dynamic_analysis_unsafe (SUGGESTED) | N/A | Go and Python only; no memory-unsafe language in the product |
 | dynamic_analysis_fixed | Met | A fuzz or race finding fails the gate and is fixed before merge |

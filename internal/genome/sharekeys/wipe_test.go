@@ -76,8 +76,7 @@ func holding(t *testing.T, secret []byte, dirs ...string) []string {
 // any file, and the standing key's place holds its record. The steps are
 // those a destruction that is not stopped takes. And a file moved out of
 // its name to be destroyed, whatever it holds, is finished at the next
-// open — in the keys' directory, and beside the standing key (finding
-// A9-6).
+// open — in the keys' directory, and beside the standing key.
 func TestADestructionStoppedAtAnyStepIsFinished(t *testing.T) {
 	at := time.Date(2026, 11, 18, 19, 0, 0, 0, time.UTC)
 	for _, which := range []string{"key 1", "the standing key"} {
@@ -158,8 +157,8 @@ func TestADestructionStoppedAtAnyStepIsFinished(t *testing.T) {
 // While the directory cannot be synced — the record of a destruction may
 // then not outlive a crash —, a destruction overwrites none of the key's
 // bytes: they would be gone with their record, and the next start would
-// meet what it cannot read. The key gives nothing from the record on
-// (finding A1-4); the next start finishes the destruction (finding A9-6).
+// meet what it cannot read. The key gives nothing from the record on; the
+// next start finishes the destruction.
 func TestNothingOfAKeyIsOverwrittenBeforeItsRecordIsOnTheDisk(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root opens a directory the mode says no one may")
@@ -207,7 +206,7 @@ func TestNothingOfAKeyIsOverwrittenBeforeItsRecordIsOnTheDisk(t *testing.T) {
 // Another name of the file finds zeros: the standing key's record is not
 // renamed over its file, and a file moved onto a file of the same name
 // that was moved to be destroyed before would leave that one's bytes the
-// same way (finding A9-6).
+// same way.
 func TestADestructionOverwritesTheKeysBytes(t *testing.T) {
 	at := time.Date(2026, 11, 18, 19, 0, 0, 0, time.UTC)
 	zeros := func(path string) bool {

@@ -1,20 +1,22 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Package keys manages the vault's cryptographic key material: the
-// Ed25519 signing keys that cover every authority artifact and the
-// AES-256-GCM symmetric keys that seal genome components and disclosure
-// payloads.
+// Package keys holds the keys of a process in its memory: the signing
+// keys under which the authority's records and the audit events stand,
+// each of its own suite (ADR 0031), and the AES-256-GCM keys that seal
+// what is disclosed.
 //
-// # Doctrinal role
+// What it guarantees:
 //
-// Keys never leave the vault process unsealed. Key rotation is audit-
-// bound. On a detected tamper event the keys subsystem performs
-// Zeroization per patent P1 §[0020] and docs/doctrine/terminology.md §2.
+//   - A key serves the Purpose it was registered for and no other. The
+//     store refuses another use with an Integrity error.
+//   - No method gives out a private key or a sealing key: a caller gets
+//     the signature, the ciphertext or the public half.
+//   - A KeyID that is taken is refused; no key is replaced in silence.
+//   - Zeroize wipes every key.
 //
-// MVP: keys are generated at first boot and persisted sealed under a
-// software root key held in emulated TEE storage. Production: sealed
-// under the real TEE sealing key (TPM SRK / TDX key manager / SEV key).
-//
-// Stage B: empty package, doctrinal purpose only.
+// The store keeps nothing on disk. Its owner registers what it has read
+// or received: cmd/sagvd and cmd/acp-compute read key files, plain or
+// sealed to the host (ADR 0023), and cmd/acp-bootstrap registers the
+// keys that are released to it (ADR 0006).
 package keys

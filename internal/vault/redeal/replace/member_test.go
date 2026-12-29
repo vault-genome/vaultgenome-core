@@ -455,9 +455,9 @@ func (x *rig) faults() []FaultPayload {
 // A member is asked for a key by each dealer, and takes what each deals it:
 // the envelope of each generation opens with the key it offered that
 // dealer for that generation, and every sub-share checks. A key is for
-// one dealer and one generation (finding A1-5), the same until what was
-// dealt by it is joined, a restart or not; and nothing of a dealing that is
-// right is on the log.
+// one dealer and one generation, the same until what was dealt by it is
+// joined, a restart or not; and nothing of a dealing that is right is on
+// the log.
 func TestMember_TakesWhatItIsDealt(t *testing.T) {
 	x := newRig(t)
 	m := x.member()
@@ -539,10 +539,10 @@ func TestMember_TakesWhatItIsDealt(t *testing.T) {
 
 // A sub-share that does not open, or does not check: the member accuses
 // its dealer and gives up the key it offered it for that generation —
-// that key alone (finding A1-5). The dealing and the accusation are kept,
-// the fault is on the log, the key is destroyed — and whoever reads the
-// two finds the dealer wrong. The dealer's other generation, dealt by the
-// key offered for it, is taken.
+// that key alone. The dealing and the accusation are kept, the fault is
+// on the log, the key is destroyed — and whoever reads the two finds the
+// dealer wrong. The dealer's other generation, dealt by the key offered
+// for it, is taken.
 func TestMember_AccusesTheDealerOfWhatDoesNotCheck(t *testing.T) {
 	for name, c := range map[string]struct {
 		spoil  func(x *rig, to escrow.PublicKey) func([]statement.GenerationDealing, func(int, keyshare.Dealing) escrow.SubShareContext)
@@ -670,8 +670,7 @@ func TestMember_AccusesTheDealerOfWhatDoesNotCheck(t *testing.T) {
 
 // A restart between the accusation and the destruction of the key: the
 // accusation is kept, and what follows it is finished when the machine
-// starts again — the fault as it was found, when it was found (finding
-// A2-5).
+// starts again — the fault as it was found, when it was found.
 func TestMember_FinishesAnAccusationARestartInterrupted(t *testing.T) {
 	x := newRig(t)
 	m := x.member()
@@ -716,10 +715,10 @@ func TestMember_FinishesAnAccusationARestartInterrupted(t *testing.T) {
 
 // A fault the log did not take is put there at the machine's next turn.
 // What the machine found of a dealing is kept before anything else of it,
-// and the dealing, kept as refused, is not fetched again: before, nothing
-// put the fault on the log ever after (finding A2-5). It is put there as
-// it was found, when it was found, and once — whether the next turn comes
-// first or the dealing comes again first.
+// and the dealing, kept as refused, is not fetched again: nothing else
+// would put the fault on the log. It is put there as it was found, when
+// it was found, and once — whether the next turn comes first or the
+// dealing comes again first.
 func TestMember_PutsOnTheLogAFaultTheLogDidNotTake(t *testing.T) {
 	for name, next := range map[string]func(t *testing.T, m Member, dealing []byte){
 		"the next turn first": func(t *testing.T, m Member, _ []byte) {
@@ -784,9 +783,7 @@ func TestMember_PutsOnTheLogAFaultTheLogDidNotTake(t *testing.T) {
 // accusation is: the machine keeps the accusation it made, puts the fault
 // on the log as it was found, destroys the key the accusation gives up and
 // sends the accusation — at its next turn, or when the dealing comes again
-// first, which comes to that accusation. Before, the accusation was never
-// kept nor sent, the key never given up, and the fault never on the log
-// (finding A2-5).
+// first, which comes to that accusation.
 func TestMember_FinishesAnAccusationStoppedBeforeItWasKept(t *testing.T) {
 	// What accuse leaves when the stop falls there: what it found, with the
 	// accusation it made, and then the dealing.
@@ -885,8 +882,7 @@ func TestMember_FinishesAnAccusationStoppedBeforeItWasKept(t *testing.T) {
 // record. A machine that kept its accusation with the dealing, stopped,
 // and judged another member's accusation of that dealing before its next
 // turn, the verdict naming that member wrong, puts its own record beside
-// the verdict: its log names the dealer its finding shows wrong (finding
-// A2-5).
+// the verdict: its log names the dealer its finding shows wrong.
 func TestMember_PutsItsOwnFindingBesideAVerdictOnTheSameDealing(t *testing.T) {
 	x := newRig(t)
 	m := x.member()
@@ -934,7 +930,7 @@ func TestMember_PutsItsOwnFindingBesideAVerdictOnTheSameDealing(t *testing.T) {
 // is: nothing else of it was kept, and nothing of it left the machine. The
 // next turn takes it off and puts nothing on the log, and the dealing,
 // when it comes again, is checked anew — as it is when it comes before
-// that turn: what follows is what is found then (finding A2-5).
+// that turn: what follows is what is found then.
 func TestMember_TakesOffAFaultWhoseDealingIsNotKept(t *testing.T) {
 	for name, first := range map[string]bool{"the next turn first": true, "the dealing first": false} {
 		t.Run(name, func(t *testing.T) {
@@ -975,7 +971,7 @@ func TestMember_TakesOffAFaultWhoseDealingIsNotKept(t *testing.T) {
 // Nothing that shows a fault is kept without what was found of it: a
 // machine that cannot keep that keeps nothing of the dealing, accuses
 // nobody, and puts nothing on the log; the dealing is checked anew when it
-// comes again (finding A2-5).
+// comes again.
 func TestMember_KeepsNothingOfADealingBeforeWhatWasFound(t *testing.T) {
 	for name, c := range map[string]struct {
 		spoil     func(gens []statement.GenerationDealing, _ func(int, keyshare.Dealing) escrow.SubShareContext)

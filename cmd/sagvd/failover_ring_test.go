@@ -397,8 +397,7 @@ func TestCustodianHost_ReadsItsLogBesideTheActs(t *testing.T) {
 }
 
 // A failover that ends does not close the log under what reads it beside: who
-// is at the log then reads to its end. As first built it was closed at once, and
-// a board or a copier that was about to read it found it gone.
+// is at the log then, a board or a copier, reads to its end.
 func TestFailoverRun_ItsLogIsNotClosedUnderAReader(t *testing.T) {
 	f := newFailoverFixture(t)
 	f.asCustodianHost(t)
@@ -440,9 +439,6 @@ func TestFailoverRun_ItsLogIsNotClosedUnderAReader(t *testing.T) {
 // by an act that has the log not open, for longer than the moment they
 // wait, the log is read again at the next poll and the wait is said once:
 // the custodian neither stops nor fails, and stopped meanwhile it says so.
-// (The rehearsal of the fleet-ring kit on machines of Compute Engine of
-// 2026-12-21 ended there: a custodian's run, on a log an act held over
-// that moment.)
 func TestFailoverRun_ACustodianOfTheRingWaitsOutAnActOnItsLog(t *testing.T) {
 	f := newFailoverFixture(t)
 	f.asCustodianHost(t)

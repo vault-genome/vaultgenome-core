@@ -69,11 +69,24 @@ func TestSealKeys_StopsBeforeSealing(t *testing.T) {
 	sealedElsewhere := sealedToSimulatedHost(t, elsewhere, token, "http.bearer_token_file")
 	writeFile(t, foreign.HTTP.BearerTokenFile, sealedElsewhere)
 	err := runSealKeys([]string{"-config", writeConfigFile(t, dst.dir, foreign)}, &stdout, &stderr, awskms.StaticCredentials{})
-	if err == nil || !strings.Contains(err.Error(), "http.bearer_token_file is sealed, and this host cannot open it") {
+	if err == nil || !strings.Contains(err.Error(), "is sealed already, and does not serve here") {
 		t.Fatalf("token sealed elsewhere: %v", err)
 	}
 	if raw, err := os.ReadFile(foreign.HTTP.BearerTokenFile); err != nil || !bytes.Equal(raw, sealedElsewhere) {
 		t.Fatalf("the foreign file was touched: %v", err)
+	}
+
+	// One file for two settings would open for one of them alone.
+	shared := cfg
+	shared.HTTP.TLS = TLSServerConfig{Enabled: true, ServerCert: filepath.Join(dst.dir, "server.crt"), ServerKey: filepath.Join(dst.dir, "shared")}
+	shared.HTTP.BearerTokenFile = shared.HTTP.TLS.ServerKey
+	writeFile(t, shared.HTTP.BearerTokenFile, token)
+	err = runSealKeys([]string{"-config", writeConfigFile(t, dst.dir, shared)}, &stdout, &stderr, awskms.StaticCredentials{})
+	if err == nil || !strings.Contains(err.Error(), "http.tls.server_key and http.bearer_token_file name one file") {
+		t.Fatalf("one file for two settings: %v", err)
+	}
+	if raw, err := os.ReadFile(shared.HTTP.BearerTokenFile); err != nil || !bytes.Equal(raw, token) {
+		t.Fatalf("the shared file was touched: %v", err)
 	}
 
 	if os.Geteuid() != 0 {

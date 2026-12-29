@@ -16,8 +16,8 @@ import (
 //
 //   - SchemaVersion is in the supported range.
 //   - All required IDs (RequestID, DecisionID, SigningKeyID,
-//     AuditEventID) are non-zero — un-evidenced handshakes are
-//     structurally invalid (audit-first-class).
+//     AuditEventID) are non-zero. A request that names no audit event is
+//     invalid (audit-first-class).
 //   - DestinationTEEKind is one of the registered Provider constants
 //     (factory.go AllProviders set).
 //   - DestinationEndpoint is non-empty.
@@ -66,9 +66,9 @@ func (r CrossCloudHandshakeRequest) Validate() error {
 			nil,
 		)
 	}
-	// destination_tee_kind must be a known Provider — enforce against
-	// the factory.go Provider set so a typo doesn't slip past structural
-	// validation only to fail at Registry resolution time.
+	// destination_tee_kind must be one of the Providers this build knows:
+	// a misspelled one is refused here, and not first when the registry is
+	// asked for its verifier.
 	if !isKnownProvider(r.DestinationTEEKind) {
 		return shared_errors.Structural(
 			shared_errors.CodeFieldValueInvalid,
@@ -186,7 +186,7 @@ func (r CrossCloudHandshakeRequest) Validate() error {
 	}
 	// What names the handshake and what it is of comes off the wire: each
 	// is held to what an ID is before anything of it is kept or logged — a
-	// destination keeps a handshake by its request ID (finding A8-6).
+	// destination keeps a handshake by its request ID.
 	for _, id := range []struct{ name, v string }{
 		{"request_id", string(r.RequestID)}, {"decision_id", string(r.DecisionID)},
 		{"signing_key_id", string(r.SigningKeyID)}, {"audit_event_id", string(r.AuditEventID)},

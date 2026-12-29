@@ -52,16 +52,15 @@ import (
 // connects; GET /v1/jobs/{id} shows every stage and every signed
 // artifact.
 //
-// All other paths / methods are 404 / 405. Responses are JSON-only
-// (Content-Type: application/json) so SDKs do not have to handle two
-// response shapes. Errors carry a classified payload
-// {"error":{"category","code","message"}} so the Python SDK can map
-// them back onto the same taxonomy the Return Path wire uses.
+// All other paths and methods are 404 and 405. Every response is JSON
+// (Content-Type: application/json), errors too:
+// {"error":{"category","code","message"}}, in the taxonomy the Return
+// Path wire uses.
 //
 // Authentication: if HTTPAPIConfig.BearerToken is non-empty, every
-// request must carry "Authorization: Bearer <token>" with a
-// constant-time-matching token. Empty token = no auth — only safe
-// for loopback demos.
+// request must carry "Authorization: Bearer <token>", compared in
+// constant time. An empty token means no authentication, which Validate
+// accepts on loopback only.
 type HTTPAPIServer struct {
 	cfg       HTTPAPIConfig
 	runtime   RuntimeConfig
@@ -153,10 +152,9 @@ func NewHTTPAPIServer(
 	return s, nil
 }
 
-// Start binds the listener (if a ListenAddress is configured) and
-// launches the serving goroutine. Empty ListenAddress is a no-op:
-// the REST API is disabled and in-process callers must drive the
-// JobQueue directly (tests, loopback demos).
+// Start binds the listener and launches the serving goroutine. With an
+// empty ListenAddress it does nothing: the REST API is disabled, and
+// only code in this process can submit to the JobQueue.
 func (s *HTTPAPIServer) Start() error {
 	if s.cfg.ListenAddress == "" {
 		return nil
@@ -209,10 +207,8 @@ func (s *HTTPAPIServer) Close(ctx context.Context) error {
 
 // ---- handlers ------------------------------------------------------------
 
-// handleJobsCollection accepts POST /v1/jobs. GET on the collection
-// is not currently supported — listing queued jobs is a later feature
-// (pagination, filtering, ownership). The operator knows the job IDs
-// they submitted.
+// handleJobsCollection accepts POST /v1/jobs. There is no listing of the
+// jobs: any other method is answered 405.
 func (s *HTTPAPIServer) handleJobsCollection(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeMethodNotAllowed(w, http.MethodPost)
@@ -655,8 +651,8 @@ func printableField(s string) bool {
 
 // ---- middleware ----------------------------------------------------------
 
-// withAuth enforces the optional Bearer token on every write
-// endpoint. If the configured token is empty, auth is a no-op.
+// withAuth enforces the optional Bearer token on every endpoint. If the
+// configured token is empty, auth is a no-op.
 func (s *HTTPAPIServer) withAuth(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if s.cfg.BearerToken == "" {
@@ -683,10 +679,8 @@ func (s *HTTPAPIServer) withAuth(h http.HandlerFunc) http.HandlerFunc {
 }
 
 // withInstrumentation records one http_requests_total{route,status}
-// sample per handled request. Status is captured via a thin
-// ResponseWriter wrapper; we do not use httptest.ResponseRecorder in
-// production because it buffers the whole body — we only need the
-// final status code.
+// sample for each request. statusRecorder keeps the status code of the
+// response.
 func (s *HTTPAPIServer) withInstrumentation(route string, h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		rec := &statusRecorder{ResponseWriter: w}
@@ -735,9 +729,6 @@ func (s *statusRecorder) Status() int {
 
 // ---- helpers -------------------------------------------------------------
 
-// writeJSON marshals v and writes it with status + Content-Type.
-// Marshalling errors are rare (only map-key or circular cases) and
-// are surfaced as a 500 so operators see the cause.
 // writeRawJSON writes an already-encoded JSON body.
 func writeRawJSON(w http.ResponseWriter, status int, body []byte) {
 	w.Header().Set("Content-Type", "application/json")
@@ -745,6 +736,8 @@ func writeRawJSON(w http.ResponseWriter, status int, body []byte) {
 	_, _ = w.Write(body)
 }
 
+// writeJSON marshals v and writes it with status and Content-Type. What
+// cannot be marshalled is answered 500 with the cause.
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	body, err := json.Marshal(v)
 	if err != nil {

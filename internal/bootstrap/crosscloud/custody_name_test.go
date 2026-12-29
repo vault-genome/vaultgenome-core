@@ -13,14 +13,13 @@ import (
 )
 
 // A key assembled while the destination reads its chain for the name
-// keeps the name (finding A8-3): the name stays with a key assembled, and
-// nothing of it is dropped for a newer generation the chain shows held
-// whole meanwhile. Custodian one gives its share of generation 5, and
-// custodian two's token waits; generation 6 comes to be held whole; while
-// custodian three's handshake reads the chain, custodian two's token
-// comes and the key of generation 5 is assembled. The handshake names
-// generation 5 still, and nothing of generation 6 is taken: one key, one
-// restore.
+// keeps the name: the name stays with a key assembled, and nothing of it
+// is dropped for a newer generation the chain shows held whole meanwhile.
+// Custodian one gives its share of generation 5, and custodian two's
+// token waits; generation 6 comes to be held whole; while custodian
+// three's handshake reads the chain, custodian two's token comes and the
+// key of generation 5 is assembled. The handshake names generation 5
+// still, and nothing of generation 6 is taken: one key, one restore.
 func TestCustody_AKeyAssembledWhileTheChainIsReadKeepsTheName(t *testing.T) {
 	t.Parallel()
 	g5, g6 := dealGenomeKey(t, 5), dealGenomeKey(t, 6)

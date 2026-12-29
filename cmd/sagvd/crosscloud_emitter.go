@@ -18,26 +18,18 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
 
-// chainAuditEmitter implements kms.AuditEmitter by appending each
-// emit to a chain.Chain, signed under an audit-purpose Ed25519 key.
+// chainAuditEmitter implements kms.AuditEmitter by appending each event
+// to a chain.Chain, signed under an audit-purpose key. Callers see that
+// interface alone; newChainAuditEmitter takes the chain, the keystore
+// and the kid.
 //
-// # Construction
+// chain.Append fills PrevHash, Hash and Signature in one transaction,
+// and the sealed event is durable before Emit returns: the record
+// exists before the action it records becomes visible.
 //
-// Use newChainAuditEmitter; it bundles the chain handle, the
-// audit-signing keystore, and the audit-signing kid. Callers do not
-// see these internals — the emitter only exposes the kms.AuditEmitter
-// surface.
-//
-// # Audit-first-class discipline
-//
-// chain.Append fills PrevHash, Hash, and Signature in one transaction;
-// the sealed event is durable on disk (or in memory for MVP) before
-// Emit returns. This satisfies Doctrinal Invariant #8: the audit
-// record exists BEFORE the caller's outward action becomes visible.
-//
-// EventID is generated as <prefix><monotonic counter, hex>; the prefix
-// makes cross-chain correlation easy when an operator merges the
-// release-side and receive-side chains in evidence bundles.
+// EventID is <prefix><monotonic counter, hex>. The prefix says which log of
+// the daemon an event is from, when an operator reads the cross-cloud log
+// and the Return Path's together.
 type chainAuditEmitter struct {
 	chain     chain.Chain
 	signer    keys.Signer
@@ -84,9 +76,9 @@ func newChainAuditEmitter(
 // correlators), appends to the chain (which fills PrevHash/Hash/
 // Signature), and returns the sealed event's ID.
 //
-// Returns an Operational error if the chain refuses the append (chain
-// hash mismatch, signature failure, etc); callers MUST treat that as
-// audit-first-class violation and abort their decision flow.
+// Returns an Operational error if the chain refuses the append (a hash
+// that does not match, a signature that fails). The caller must then
+// not take the action the event records.
 func (e *chainAuditEmitter) Emit(
 	kind audit_event.Kind,
 	payload []byte,
@@ -179,7 +171,6 @@ func freshHex(n int) (string, error) {
 }
 
 // freshNonceSource returns a NonceSource backed by crypto/rand.
-// Suitable for production handshake nonces.
 func freshNonceSource() kms.NonceSource {
 	return func(n int) ([]byte, error) {
 		b := make([]byte, n)

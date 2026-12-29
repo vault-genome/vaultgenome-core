@@ -13,10 +13,8 @@ import (
 )
 
 // UnmarshalJSON rejects unknown fields and gates SchemaVersion against
-// the supported [Min, Max] range. A wire-format reader that sees a
-// schema version above its compiled-in Max MUST refuse, because the
-// new fields it would gain at the higher version are not understood
-// here.
+// the supported [Min, Max] range. A reader MUST refuse a schema version
+// above its Max: it does not understand the fields that came with it.
 func (r *CrossCloudHandshakeRequest) UnmarshalJSON(data []byte) error {
 	type alias CrossCloudHandshakeRequest
 	tmp := (*alias)(r)

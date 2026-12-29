@@ -4,11 +4,11 @@
 package tee
 
 // RecordVerifier is a Verifier that reads the peer's Evidence record as
-// it travelled — the media type and the message under it — rather than
-// the family's bare Evidence. The delegated Verifier (ADR 0025, step 2b)
-// is one: it hands the whole record, the TSM report with the certificate
-// table inside, to the RATS Verifier it delegates to. The builtin
-// verifiers read bare Evidence and never see the record.
+// it traveled — the media type and the message under it — rather than
+// the family's bare Evidence. The delegated Verifier (ADR 0025) is one: it
+// hands the whole record, the TSM report with the certificate table inside,
+// to the RATS Verifier it delegates to. The builtin verifiers read bare
+// Evidence and never see the record.
 type RecordVerifier interface {
 	Verifier
 	// VerifyRecord verifies the record over nonce and returns the

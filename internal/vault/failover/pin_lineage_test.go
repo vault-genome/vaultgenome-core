@@ -97,17 +97,17 @@ func TestPolicy_TheSentinelHoldsALineageToThePolicy(t *testing.T) {
 // names for the set it shows (sentinel.CustodyConfig.SetTaken), and asks no
 // chip's maker. Nor does it when it is given a lineage (SetOf): a lineage
 // is a record, and its statements are held to their makers' signatures and
-// not to their reports again (ADR 0042, "What a later reader cannot check";
-// finding A4-5). With the maker of every machine's chip silent the lineage
-// given is held all the same, and read again it shows the set it showed
-// when it was held: each machine as the policy names it in its place, and
-// the re-dealings in their order. Its
-// statements are held to nothing then, so one whose acceptances and records
-// are gone shows that set too: it is the sentinel's own record of the
-// lineage that says it held them. What shows no set by its re-dealings —
-// what does not decode, what is longer than a lineage or holds more
-// re-dealings than one may, a lineage under another policy, and one of a
-// machine no verifier is given for — shows none read again either.
+// not to their reports again (ADR 0042, "What a later reader cannot
+// check"). With the maker of every machine's chip silent the lineage given
+// is held all the same, and read again it shows the set it showed when it
+// was held: each machine as the policy names it in its place, and the
+// re-dealings in their order. Its statements are held to nothing then, so
+// one whose acceptances and records are gone shows that set too: it is the
+// sentinel's own record of the lineage that says it held them. What shows
+// no set by its re-dealings — what does not decode, what is longer than a
+// lineage or holds more re-dealings than one may, a lineage under another
+// policy, and one of a machine no verifier is given for — shows none read
+// again either.
 func TestPolicy_TheSentinelReadsAgainTheLineageItHeld(t *testing.T) {
 	t.Parallel()
 	x := newReplacingRig(t, 2)

@@ -11,7 +11,7 @@ import (
 )
 
 // What the destination says on the wire names its directories by what
-// they are, the one inside the other too (finding A8-6).
+// they are, the one inside the other too.
 func TestByRole_NamesTheDirectoriesByWhatTheyAre(t *testing.T) {
 	for _, tc := range []struct{ bundles, restores, said, want string }{
 		{"/srv/acp/bundles", "/srv/acp/restores", "open /srv/acp/bundles/x.genome: no such file or directory", "open the bundle directory/x.genome: no such file or directory"},

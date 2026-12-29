@@ -2,20 +2,19 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# 01-bootstrap-vm.sh — install Go, Ollama, snpguest, tpm2-tools and the
-# Vault Genome acpctl binary on a fresh Azure Confidential VM
-# (DCasv5/DCadsv5). Idempotent — safe to re-run.
+# 01-bootstrap-vm.sh: prepare a fresh Azure Confidential VM (DCasv5 or DCadsv5)
+# for the SEV-SNP kit.
 #
-# Prereq: this script runs ON THE VM (after SSH'ing in), not on your
-# laptop. Run as a non-root user with sudo access (the Azure default
-# 'azureuser' has it).
+# It installs the TPM tools, Go, Ollama and VirTEE's snpguest. What does not
+# come from Ubuntu's packages is checked against a hash or a commit. Run it on
+# the VM as a user who may use sudo, such as azureuser. It can run again on
+# the same VM.
 
 set -euo pipefail
 
-# Go 1.27.2 is the toolchain the module names; the tarball is checked
-# against its go.dev sha256 before it is unpacked.
-GO_VERSION="1.27.2"
-GO_SHA256="ecbadb99091a3f46e31f5f934b068b1864eafa7995211b39eaddf76996045fe5"  # go.dev/dl, go1.27.2.linux-amd64.tar.gz
+# Go, checked against the sha256 of go.dev before it is unpacked.
+GO_VERSION="1.27.5"
+GO_SHA256="174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91"  # go.dev/dl, go1.27.5.linux-amd64.tar.gz
 
 echo "=== install build dependencies ==="
 sudo apt-get update -qq
@@ -23,17 +22,16 @@ sudo apt-get install -y -qq build-essential pkg-config libssl-dev curl git jq ta
 
 echo
 echo "=== verify this is an Azure Confidential VM (SEV-SNP behind the paravisor, report in the vTPM) ==="
-# On Azure the guest has no /dev/sev-guest: the paravisor mediates SEV-SNP
-# and places the AMD-signed report in the vTPM's HCL report, NV index
-# 0x1400001 (02-capture-attestation.sh reads it). The kernel log needs
-# root to read and is informational.
+# On Azure the guest has no /dev/sev-guest. The paravisor puts the report that
+# AMD's chip signed into the vTPM, at NV index 0x1400001, where
+# 02-capture-attestation.sh reads it. The kernel log is shown for information.
 sudo journalctl -k --no-pager 2>/dev/null | grep -iE "sev|memory encryption" | head -5 || true
 if [ ! -c /dev/tpmrm0 ]; then
   echo "ERROR: no vTPM (/dev/tpmrm0). Use a Standard_DC*as_v5 / DC*ads_v5 size with security type ConfidentialVM."
   exit 1
 fi
 # Captured first, not piped into grep -q: the writer would die of SIGPIPE on the
-# early exit and pipefail would read that as "absent" (seen 2026-10-14 23:03Z).
+# early exit and pipefail would read that as "absent".
 NV_PUBLIC="$(sudo tpm2_nvreadpublic 2>/dev/null || true)"
 if ! grep -q '^0x1400001:' <<<"${NV_PUBLIC}"; then
   echo "ERROR: NV index 0x1400001 (HCL report) absent: not an Azure Confidential VM with the SEV-SNP paravisor."
@@ -57,20 +55,20 @@ fi
 echo
 echo "=== install Ollama (CPU-only — Confidential VMs don't expose GPUs) ==="
 if ! command -v ollama >/dev/null 2>&1; then
-  # Pinned, not piped: the installer is checked before it runs, like the Go
-  # tarball above. Recorded 2026-10-14 with:
-  #   curl -fsSL https://ollama.com/install.sh -o install.sh && sha256sum install.sh
-  # When ollama.com updates the script, review it and re-record hash and date.
-  OLLAMA_INSTALL_SHA256="25f64b810b947145095956533e1bdf56eacea2673c55a7e586be4515fc882c9f"  # ollama.com/install.sh, 2026-10-14
+  # The installer is that of the release it installs, and is checked before it
+  # runs, as the Go archive above is. The script that ollama.com gives changes
+  # with each release.
+  OLLAMA_VERSION="0.40.4"
+  OLLAMA_INSTALL_SHA256="25f64b810b947145095956533e1bdf56eacea2673c55a7e586be4515fc882c9f"
   OLLAMA_INSTALLER="$(mktemp)"
   trap 'rm -f "$OLLAMA_INSTALLER"' EXIT
-  curl -fsSL https://ollama.com/install.sh -o "$OLLAMA_INSTALLER"
+  curl -fsSL "https://github.com/ollama/ollama/releases/download/v${OLLAMA_VERSION}/install.sh" -o "$OLLAMA_INSTALLER"
   if ! echo "${OLLAMA_INSTALL_SHA256}  ${OLLAMA_INSTALLER}" | sha256sum -c -; then
     echo "ERROR: ollama install.sh sha256 mismatch; not running it" >&2
     rm -f "$OLLAMA_INSTALLER"
     exit 1
   fi
-  sh "$OLLAMA_INSTALLER"
+  OLLAMA_VERSION="$OLLAMA_VERSION" sh "$OLLAMA_INSTALLER"
   rm -f "$OLLAMA_INSTALLER"
 fi
 
@@ -78,10 +76,9 @@ echo
 echo "=== install snpguest (VirTEE) for Cryptographic Attestation Chain Validation ==="
 if ! [ -x "${HOME}/snpguest-src/target/release/snpguest" ]; then
   if ! command -v cargo >/dev/null 2>&1; then
-    # rustup-init 1.29.1 from Rust's archive, checked against its published
-    # sha256; the toolchain is the stable release of 2026-09-28. Recorded
-    # 2026-10-14 from https://static.rust-lang.org/rustup/release-stable.toml
-    # and .../rustup/archive/1.29.1/x86_64-unknown-linux-gnu/rustup-init.sha256
+    # rustup-init from Rust's archive, checked against the sha256 that
+    # .../rustup/archive/1.29.1/x86_64-unknown-linux-gnu/rustup-init.sha256
+    # gives. The toolchain is the stable release of 2026-09-28.
     RUSTUP_INIT_VERSION="1.29.1"
     RUSTUP_INIT_SHA256="dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71"
     RUST_TOOLCHAIN="1.99.0"
@@ -93,8 +90,8 @@ if ! [ -x "${HOME}/snpguest-src/target/release/snpguest" ]; then
     # shellcheck disable=SC1091
     . "${HOME}/.cargo/env"
   fi
-  # snpguest v0.10.0 (2025-11-13), the release's commit checked after the
-  # clone; cargo builds from the repository's own Cargo.lock.
+  # snpguest, a release whose commit is checked after the clone. cargo builds
+  # from the repository's own Cargo.lock.
   SNPGUEST_TAG="v0.10.0"
   SNPGUEST_COMMIT="7705fafb3f6b86cf38ef413aad0e23e52a8db629"
   if [ ! -d "${HOME}/snpguest-src" ]; then
@@ -111,11 +108,13 @@ mkdir -p ~/vg ~/vg/evidence
 
 echo
 echo "=== capture VM identity from Azure IMDS ==="
+# The comment of an SSH public key is most often the mail of whoever runs the
+# kit: the record keeps the key alone.
 {
   echo "=== Azure IMDS metadata ==="
   curl -fs -H "Metadata: true" \
     "http://169.254.169.254/metadata/instance?api-version=2021-12-13" 2>/dev/null \
-    | jq . || echo "IMDS unavailable"
+    | jq '(.compute.publicKeys[]?.keyData | strings) |= (split(" ")[:2] | join(" "))' || echo "IMDS unavailable"
 } | tee ~/vg/evidence/azure-imds.json
 
 echo

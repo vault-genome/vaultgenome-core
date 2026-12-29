@@ -113,10 +113,9 @@ func TestSignatureSuite_SignVerifyRoundTrip(t *testing.T) {
 			pemBytes, err := PublicKeyPEMSuite(suite, pub)
 			require.NoError(t, err)
 			require.True(t, strings.HasPrefix(string(pemBytes), "-----BEGIN PUBLIC KEY-----"))
-			gotSuite, gotPub, err = ParsePublicKeyPEM(pemBytes)
+			gotKey, err := ParsePublicKeyFile(pemBytes)
 			require.NoError(t, err)
-			require.Equal(t, suite, gotSuite)
-			require.Equal(t, pub, gotPub)
+			require.Equal(t, SuitePublicKey{Suite: suite, Bytes: pub}, gotKey)
 
 			// PKCS#8 round-trips the private key with its suite.
 			p8, err := k.PKCS8()
@@ -163,7 +162,7 @@ func TestSignatureSuite_RefusesForeignAlgorithms(t *testing.T) {
 	_, err = ParseSigningKeyPKCS8(mustPKCS8P256(t))
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "P-384")
-	_, _, err = ParsePublicKeyPEM([]byte("not pem"))
+	_, err = ParsePublicKeyFile([]byte("not pem"))
 	require.Error(t, err)
 	require.Error(t, VerifySuite("rsa-pss", nil, nil, nil))
 	require.Error(t, VerifySuite(SuiteEd25519, make([]byte, 31), nil, make([]byte, 64)))
@@ -173,8 +172,8 @@ func TestSignatureSuite_RefusesForeignAlgorithms(t *testing.T) {
 
 func TestSignatureSuite_Ed25519MatchesTheLegacyHelpers(t *testing.T) {
 	t.Parallel()
-	// The suite's ed25519 is byte-for-byte what Sign/Verify made before
-	// ADR 0031: records signed by earlier releases verify unchanged.
+	// The suite's ed25519 is byte for byte what Sign makes and Verify
+	// accepts: a record of a release that names no suite verifies under it.
 	seed := make([]byte, Ed25519SeedSize)
 	for i := range seed {
 		seed[i] = byte(i)

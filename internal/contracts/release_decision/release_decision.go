@@ -1,31 +1,24 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Package release_decision defines the ReleaseDecision canonical contract —
-// the explicit, governed authority decision artifact that ends the flow.
+// Package release_decision defines the ReleaseDecision canonical contract: the
+// authority's signed decision that ends a flow.
 //
-// # Doctrinal role
-//
-// A ReleaseDecision is NOT a consequence of a passing validation alone. It
-// is a separate authority decision made by the vault that consumes the
-// ValidationResult and applies the coupling table in
-// docs/doctrine/validation-thresholds.md §6:
+// A validation that passes is not a release. The release is a decision of its
+// own, which the vault makes on the ValidationResult (invariant 5, ADR 0004):
 //
 //	pass             → Release=true,  Reason="validation_pass"
-//	conditional_fail → Release=false (MVP), "conditional_fail_requires_review"
+//	conditional_fail → Release=false, Reason="conditional_fail_requires_review"
 //	fail             → Release=false, Reason="validation_fail"
 //
-// and, since schema v2 (ADR 0015), the decision Trust Admission's deny
-// short-circuits to — a release decision without a session, or, where the
-// operator's stop list came to deny the peer after it was admitted (ADR 0010),
-// apart from it:
+// A request that Trust Admission denied ends in one too (schema v2, ADR 0015).
+// It has no session, or, where the operator's stop list came to deny the peer
+// after it was admitted (ADR 0010), stands apart from it:
 //
 //	trust deny       → Release=false, Reason="trust_denied", AttestationID set
 //
-// The ReleaseDecision is signed, audit-bound, and immutable once issued. It
-// is the terminal artifact of the nine-stage flow.
-//
-// Canonical term: "Release Decision" — docs/doctrine/terminology.md §2, §3.
+// A decision is signed, names its audit event, and does not change once it is
+// issued.
 package release_decision
 
 import (
@@ -39,9 +32,9 @@ const (
 	// SchemaVersionMin stays at 1: a v1 decision (the three validation
 	// reasons, every id set) is a valid v2 decision.
 	SchemaVersionMin uint16 = 1
-	// v1 → v2 (ADR 0015): ReasonTrustDenied, and the AttestationID it
-	// cites; session_id, manifest_id and validation_result_id are then
-	// empty, because the flow never reached them.
+	// v2 (ADR 0015) adds ReasonTrustDenied and the AttestationID it cites.
+	// session_id, manifest_id and validation_result_id are then empty,
+	// because the flow never reached them.
 	SchemaVersionMax     uint16 = 2
 	SchemaVersionCurrent uint16 = 2
 )
@@ -81,7 +74,7 @@ type ReleaseDecision struct {
 	// Reason is the machine-readable reason code, drawn from the closed set.
 	Reason Reason `json:"reason"`
 
-	// DecidedAt is the vault-side monotonic moment projected to wall-clock.
+	// DecidedAt is when the vault decided, by its own clock.
 	DecidedAt time.Time `json:"decided_at"`
 
 	SigningKeyID ids.KeyID `json:"signing_key_id"`
@@ -90,8 +83,7 @@ type ReleaseDecision struct {
 	Alg       crypto.SignatureSuite `json:"alg,omitempty"`
 	Signature []byte                `json:"signature"`
 
-	// AuditEventID points at the RELEASE_DECIDED audit event that
-	// immutably records this decision. An un-evidenced decision is
-	// structurally invalid.
+	// AuditEventID points at the RELEASE_DECIDED audit event that records
+	// this decision. A decision without one is invalid.
 	AuditEventID ids.AuditEventID `json:"audit_event_id"`
 }

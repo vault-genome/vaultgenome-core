@@ -152,11 +152,9 @@ func TestOfItsOwn(t *testing.T) {
 // dealers give the list of their chains and then answer no question for a
 // file: each is asked for one, and nothing more once its time ran out; the
 // fourth dealer's chain is taken meanwhile, whole, and the taking ends soon
-// after the time for an answer — not three times it. A fifth is not there at all.
-// As first built the
-// dealers were asked one after another, with no deadline, on the goroutine
-// that has the custodian's keeper pass: a dealer that answered no question
-// held every pass up for good (finding A9-3).
+// after the time for an answer — not three times it. A fifth is not there at
+// all. The goroutine that takes them has the custodian's keeper pass as well:
+// a dealer waited for with no deadline would hold every pass up for good.
 func TestChainCopy_TakesFromEveryDealerAtOnceWithinTheTimeForAnAnswer(t *testing.T) {
 	q, _, copies, sid, gens := givenChain(t)
 	silent := make([]askedFor, 3)

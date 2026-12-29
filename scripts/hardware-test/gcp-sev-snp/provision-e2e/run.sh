@@ -2,26 +2,27 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# A deployment stood up by one command on real AMD SEV-SNP: acpctl
-# provision on a fresh GCP Confidential VM — the release's acp-keygen,
-# both daemons' configurations for the family the chip says, the AMD
-# chain from KDS, each daemon's identity pinned on the other side, every
-# key file sealed to the chip — and then the proof the Return Path kit
-# makes: a fine-tune sealed into the genome directory it made, both
-# daemons started on what it wrote, a gate job EXACT, the audit log
-# verified under the key it kept. On a fresh GCP Confidential VM:
+# A deployment stood up by one command on an AMD SEV-SNP Confidential VM of
+# Google Cloud. `acpctl provision` makes the keys with acp-keygen, writes both
+# daemons' configurations for the family of the chip, fetches AMD's chain,
+# pins each daemon's identity on the other side and seals every key file to
+# the chip. Both daemons then start on what it wrote and answer one gate job.
 #
-#   1. builds sagvd, acp-compute, acpctl and acp-keygen for linux/amd64 from this tree;
-#   2. uploads them and the worker package (workers/genome) to a new private bucket;
+# The run:
+#   1. builds sagvd, acp-compute, acpctl and acp-keygen for linux/amd64;
+#   2. puts them and the worker package (workers/genome) in a new private
+#      bucket;
 #   3. boots an n2d SEV-SNP VM whose startup script is cvm-provision.sh;
-#   4. waits for the results on the serial console, decodes and checks them;
-#   5. deletes the VM and the bucket — always, also on failure.
+#   4. waits for the results on the serial console and writes them to
+#      evidence/<stamp>/;
+#   5. deletes the VM and the bucket, also after a failure;
+#   6. judges the record (check.sh). It ends with 0 when it prints PASS, and
+#      with 4 when a machine may still run.
 #
-# Cost: one n2d-standard-4 for about fifteen minutes (the guest installs
-# the pinned CPU torch). Requires gcloud logged in to a project with the
-# Compute and Storage APIs enabled.
+# Needs gcloud, signed in to a project with the Compute and Storage APIs on, Go
+# and python3: one n2d-standard-4 for about 15 minutes.
 #
-# Usage: run.sh <project> [zone]   (default zone us-central1-c)
+# Usage: run.sh <project> [zone]     (us-central1-c unless given)
 set -euo pipefail
 
 PROJECT="${1:?usage: run.sh <project> [zone]}"
@@ -38,11 +39,14 @@ BUILD="$(mktemp -d)"
 
 cleanup() {
   echo "cleanup: deleting $NAME and gs://$BUCKET"
-  gcloud compute instances delete "$NAME" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>&1 || true
-  gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT" >/dev/null 2>&1 || true
+  gcloud compute instances delete "$NAME" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>"$BUILD/err" \
+    || grep -q 'was not found' "$BUILD/err" || { cat "$BUILD/err"; echo "WARNING: $NAME may still run; delete it by hand"; LEFT=1; }
+  drop "gs://$BUCKET" gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT"
   rm -rf "$BUILD"
 }
-trap cleanup EXIT
+# shellcheck source-path=SCRIPTDIR source=../../end.sh
+. "$HERE/../../end.sh"
+trap end EXIT
 
 echo "build (linux/amd64)"
 ( cd "$ROOT" && for b in sagvd acp-compute acpctl; do
@@ -67,7 +71,7 @@ echo "waiting for results on the serial console (up to 25 min)"
 RAW_DIR="${VG_E2E_RAW_DIR:-$HOME/.cache/vaultgenome/provision-e2e}"
 mkdir -p "$RAW_DIR"
 SERIAL="$RAW_DIR/serial-$STAMP.txt"
-for i in $(seq 1 150); do
+for _ in $(seq 1 150); do
   sleep 10
   gcloud compute instances get-serial-port-output "$NAME" --project "$PROJECT" --zone "$ZONE" 2>/dev/null | python3 "$REDACT" --stream > "$SERIAL" || true
   grep -q "===E2E-END===" "$SERIAL" && break
@@ -75,4 +79,5 @@ done
 grep -q "===E2E-END===" "$SERIAL" || { echo "no results after 25 minutes"; tail -40 "$SERIAL"; exit 1; }
 echo "serial capture: $SERIAL ($(shasum -a 256 "$SERIAL" | cut -d' ' -f1))"
 
-"$HERE/../returnpath-e2e/decode-results.sh" "$SERIAL" "$HERE/evidence"
+DECODED="$("$HERE/../returnpath-e2e/decode-results.sh" "$SERIAL" "$HERE/evidence")"; echo "$DECODED"
+RECORD="${DECODED##* -> }"

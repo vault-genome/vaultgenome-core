@@ -238,7 +238,7 @@ func TestSealKeys_Nitro(t *testing.T) {
 
 	// For another image: refused, by what the file names.
 	err := runSealKeys([]string{"-config", cfgPath, "-pcr0", strings.Repeat("9b", 48), "-root", root}, &stdout, &stderr, creds)
-	require.ErrorContains(t, err, "is already sealed, but on aws-nitro for 9a9a9a9a9a9a9a9a…")
+	require.ErrorContains(t, err, "is sealed already, and does not serve here: it is of aws-nitro for 9a9a9a9a9a9a9a9a…")
 
 	if os.Geteuid() != 0 {
 		// Into a directory that takes no file: refused, with the bare file as

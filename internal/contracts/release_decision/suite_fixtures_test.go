@@ -91,22 +91,22 @@ func TestSuiteFixtures_VerifyFromTheFile(t *testing.T) {
 				require.Contains(t, string(raw), `"alg": "`+string(suite)+`"`)
 			}
 
-			gotSuite, pub, err := crypto.ParsePublicKeyPEM([]byte(fx.PublicKeyPEM))
+			key, err := crypto.ParsePublicKeyFile([]byte(fx.PublicKeyPEM))
 			if avail := suite.Available(); avail != nil {
 				require.True(t, fips140.Enabled())
 				require.Contains(t, avail.Error(), "unavailable in FIPS 140-3 Go Cryptographic Module")
 				if err != nil {
 					return
 				}
-				vk := keys.VerifyingKey{KeyID: ids.KeyID(fx.KeyID), Purpose: keys.PurposeSigningAuthority, Suite: gotSuite, PublicKey: pub}
+				vk := keys.VerifyingKey{KeyID: ids.KeyID(fx.KeyID), Purpose: keys.PurposeSigningAuthority, Suite: key.Suite, PublicKey: key.Bytes}
 				err = fx.Decision.VerifySignature(fixtureResolver{vk: vk})
 				require.Error(t, err)
 				require.Contains(t, err.Error(), "unavailable in FIPS 140-3 Go Cryptographic Module")
 				return
 			}
 			require.NoError(t, err)
-			require.Equal(t, suite, gotSuite)
-			r := fixtureResolver{vk: keys.VerifyingKey{KeyID: ids.KeyID(fx.KeyID), Purpose: keys.PurposeSigningAuthority, Suite: suite, PublicKey: pub}}
+			require.Equal(t, suite, key.Suite)
+			r := fixtureResolver{vk: keys.VerifyingKey{KeyID: ids.KeyID(fx.KeyID), Purpose: keys.PurposeSigningAuthority, Suite: suite, PublicKey: key.Bytes}}
 			require.NoError(t, fx.Decision.Validate())
 			require.NoError(t, fx.Decision.VerifySignature(r))
 			require.Equal(t, crypto.RecordAlg(suite), fx.Decision.Alg)

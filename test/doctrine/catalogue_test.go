@@ -23,11 +23,7 @@ import (
 
 // The control catalogue, the maps drawn from it, the assurance case and the
 // threat model say for each control where it is done and what shows it: a
-// file, a test, a setting, a claim, a trial row, a decision. Until
-// 2026-12-26 nothing held them to the tree. The catalogue counted
-// twenty-five kinds of event where there were thirty-six and named no
-// decision after ADR 0037; the threat model relied on a test, on a hook of
-// the logger and on settings of systemd's units that were not in the tree.
+// file, a test, a setting, a claim, a decision. Each is held to the tree here.
 
 // heldPages are the pages held to the tree. A review is a record of its day
 // (docs/security/review-*.md) and is not held.
@@ -475,11 +471,11 @@ func TestCatalogue_EveryDecisionHasItsPlace(t *testing.T) {
 }
 
 // Every family of TEEs the code knows is one the pages place: shipped, a
-// destination for keys, a kit for measurement, or for tests.
+// destination for keys, or for tests.
 func TestCatalogue_EveryFamilyIsPlaced(t *testing.T) {
 	t.Parallel()
 	root := locateModuleRoot(t)
-	placed := map[tee.Provider]string{tee.ProviderAWSNitro: "AWS Nitro Enclaves", tee.ProviderAzureSGX: "Azure SGX", tee.ProviderIntelSGXDCAP: "Intel SGX", tee.ProviderSimulated: ""}
+	placed := map[tee.Provider]string{tee.ProviderAWSNitro: "AWS Nitro Enclaves", tee.ProviderSimulated: ""}
 	for page, begins := range map[string]string{cataloguePage: "| VG-001 |", "docs/security/threat_model.md": "| Shipped backends |"} {
 		raw, err := os.ReadFile(filepath.Join(root, page))
 		if err != nil {

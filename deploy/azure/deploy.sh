@@ -15,9 +15,10 @@
 #      the keys pinned on main);
 #   2. the template is deployed into a resource group: one Confidential VM
 #      (secure boot, vTPM, the OS disk encrypted with the VM guest state),
-#      its network, port 22 open to this machine's address only, guest.sh
-#      as the VM's cloud-init script and the list's SHA-256 in its tags —
-#      the guest verifies the list itself and refuses any other;
+#      its network, port 22 open to this machine's address only
+#      (deploy/lib/ssh-from.sh, or --ssh-from), guest.sh as the VM's
+#      cloud-init script and the list's SHA-256 in its tags — the guest
+#      verifies the list itself and refuses any other;
 #   3. the guest installs, reboots once so the key files are sealed on a
 #      settled boot, provisions with `acpctl provision`, starts both
 #      daemons as services, gates a first genome over the Return Path and
@@ -28,16 +29,17 @@
 #      the summary says what was proven. The VM stays.
 #
 # Usage: deploy.sh [--resource-group RG] [--location LOC] [--name NAME]
-#                  [--size SIZE] [--tag TAG] [--ssh-key PUBKEY] [--admin USER]
-#                  [--accept-without BULLETINS] [--yes]
+#                  [--size SIZE] [--tag TAG] [--ssh-key PUBKEY] [--ssh-from PREFIX]
+#                  [--admin USER] [--accept-without BULLETINS] [--yes]
 #        deploy.sh --attach [--resource-group RG] [--name NAME] [--ssh-key PUBKEY]
 #                  (a session that dropped while the guest was at work)
 # Defaults: resource group "vaultgenome" (created when missing), West
 # Europe, the name "vaultgenome", Standard_DC4as_v5, the release this
 # checkout is tagged as or else the latest, ~/.ssh/id_ed25519.pub or
 # ~/.ssh/id_rsa.pub (else a key is made at ~/.ssh/vaultgenome_ed25519),
-# the user "vgadmin", and, for the AMD bulletins the host's chip is accepted
-# without (separated by commas; '' for none), those the template names.
+# port 22 from this machine's address, the user "vgadmin", and, for the AMD
+# bulletins the host's chip is accepted without (separated by commas; ''
+# for none), those the template names.
 # Needs az (signed in: az login), curl, git, python3, ssh, scp; cosign and
 # slsa-verifier on PATH, or on Linux x86-64 they are fetched at pinned hashes.
 set -euo pipefail
@@ -45,9 +47,13 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 # shellcheck disable=SC1091
 . "$ROOT/deploy/lib/verify-release.sh"
+# shellcheck disable=SC1091
+. "$ROOT/deploy/lib/ssh-from.sh"
+# shellcheck disable=SC1091
+. "$ROOT/deploy/lib/console.sh"
 REPO="$VG_REPO"
 
-RG="vaultgenome"; LOC="westeurope"; NAME="vaultgenome"; SIZE="Standard_DC4as_v5"; TAG=""; PUB=""; ADMIN="vgadmin"; ACCEPT=(); YES=0; ATTACH=0
+RG="vaultgenome"; LOC="westeurope"; NAME="vaultgenome"; SIZE="Standard_DC4as_v5"; TAG=""; PUB=""; FROM=""; ADMIN="vgadmin"; ACCEPT=(); YES=0; ATTACH=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --resource-group|-g) RG="${2:?}"; shift 2;;
@@ -56,11 +62,12 @@ while [ $# -gt 0 ]; do
     --size) SIZE="${2:?}"; shift 2;;
     --tag) TAG="${2:?}"; shift 2;;
     --ssh-key) PUB="${2:?}"; shift 2;;
+    --ssh-from) FROM="${2:?}"; shift 2;;
     --admin) ADMIN="${2:?}"; shift 2;;
     --accept-without) ACCEPT=(acceptWithout="${2?}"); shift 2;;
     --yes|-y) YES=1; shift;;
     --attach) ATTACH=1; shift;;
-    -h|--help) sed -n '5,42p' "$0" | sed 's/^# \{0,1\}//'; exit 0;;
+    -h|--help) sed -n '5,44p' "$0" | sed 's/^# \{0,1\}//'; exit 0;;
     *) echo "unknown argument: $1 (see --help)" >&2; exit 2;;
   esac
 done
@@ -113,6 +120,7 @@ if [ "$ATTACH" = 1 ]; then
   { echo "resource_group=$RG"; echo "instance=$NAME"; echo "location=$LOC"; echo "machine=$SIZE"; echo "platform=azure-sev-snp"; echo "release=$TAG"; echo "attached=$STAMP"; echo "guest_stamp=$GSTAMP"; } > "$REC/deployment.txt"
 else
 GSTAMP="$STAMP"
+[ -n "$FROM" ] || FROM="$(vg_ssh_from https://api.ipify.org)" || exit 1
 say "Vault Genome $TAG → Azure, resource group $RG in $LOC, as $SUB; the record goes to $REC"
 
 say "== 1. the verification tools"
@@ -126,11 +134,7 @@ DL="$WORK/assets"; LIST="checksums-$TAG.txt"
 vg_verify_release "$TAG" "$DL" "$REC/verify"
 LIST_SHA="$($VG_SHA256 "$DL/$LIST" | cut -d' ' -f1)"
 
-say "== 3. the resource group, the template, the address"
-if ! az group show -n "$RG" -o none 2>/dev/null; then
-  say "  creating the resource group $RG in $LOC"
-  az group create -n "$RG" -l "$LOC" --tags app=vaultgenome -o none || die "could not create the resource group $RG"
-fi
+say "== 3. the template"
 if az vm show -g "$RG" -n "$NAME" -o none 2>/dev/null; then
   die "a VM named $NAME exists in $RG already: pass --name <other>, or remove it with destroy.sh"
 fi
@@ -138,24 +142,26 @@ fi
 # one is what the button uses and the kit checks it is the same.
 "$HERE/make-template.sh" "$WORK/azuredeploy.json" >/dev/null
 cmp -s "$WORK/azuredeploy.json" "$HERE/azuredeploy.json" || say "  note: azuredeploy.json beside this script is not what guest.sh makes now; the one made now is deployed"
-MYIP="$(curl -fsS --max-time 10 https://api.ipify.org 2>/dev/null || true)"
-case "$MYIP" in *.*.*.*) PREFIX="$MYIP/32";; *) PREFIX="*"; say "  this machine's address could not be read; port 22 is open to anyone with the key";; esac
 PRICE="about USD 0.21 an hour in West Europe, 0.17 in East US (Azure's DC4as v5 price)"
-say "  one $SIZE Confidential VM, AMD SEV-SNP, Ubuntu 24.04 CVM image, secure boot and vTPM, 32 GB disk, ssh from $PREFIX: $PRICE while it runs; destroy.sh removes it"
+say "  one $SIZE Confidential VM, AMD SEV-SNP, Ubuntu 24.04 CVM image, secure boot and vTPM, 32 GB disk, ssh from $FROM: $PRICE while it runs; destroy.sh removes it"
 if [ "$YES" != 1 ]; then
   printf 'Deploy Vault Genome %s into resource group %s (%s) as %s? [y/N] ' "$TAG" "$RG" "$LOC" "$NAME"
   read -r answer; case "$answer" in y|Y|yes) ;; *) say "not deployed"; exit 0;; esac
 fi
 
-say "== 4. the Confidential VM"
+say "== 4. the resource group and the Confidential VM"
+if ! az group show -n "$RG" -o none 2>/dev/null; then
+  say "  creating the resource group $RG in $LOC"
+  az group create -n "$RG" -l "$LOC" --tags app=vaultgenome -o none || die "could not create the resource group $RG"
+fi
 az deployment group create -g "$RG" -n "$NAME-$STAMP" --template-file "$WORK/azuredeploy.json" \
   --parameters vmName="$NAME" location="$LOC" vmSize="$SIZE" adminUsername="$ADMIN" sshPublicKey="$(cat "$PUB")" \
-               release="$TAG" sshSourcePrefix="$PREFIX" checksumsSha256="$LIST_SHA" stamp="$STAMP" ${ACCEPT[@]+"${ACCEPT[@]}"} \
+               release="$TAG" sshSourcePrefix="$FROM" checksumsSha256="$LIST_SHA" stamp="$STAMP" ${ACCEPT[@]+"${ACCEPT[@]}"} \
   --query 'properties.outputs' -o json > "$WORK/outputs.json" 2> "$WORK/deploy.err" \
   || { cat "$WORK/deploy.err" | head -40; die "the deployment of $NAME into $RG failed (see above); what it created stays for a look: destroy.sh --resource-group $RG --name $NAME"; }
 IP="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["publicIp"]["value"])' "$WORK/outputs.json")"
 say "  $NAME is up at $IP ($LOC); the guest is installing, then reboots once so the key files are sealed on a settled boot, then provisions and proves — about six minutes"
-{ echo "resource_group=$RG"; echo "instance=$NAME"; echo "location=$LOC"; echo "machine=$SIZE"; echo "platform=azure-sev-snp"; echo "release=$TAG"; echo "admin=$ADMIN"; echo "ip=$IP"; echo "ssh_from=$PREFIX"; echo "started=$STAMP"; echo "guest_stamp=$STAMP"; } > "$REC/deployment.txt"
+{ echo "resource_group=$RG"; echo "instance=$NAME"; echo "location=$LOC"; echo "machine=$SIZE"; echo "platform=azure-sev-snp"; echo "release=$TAG"; echo "admin=$ADMIN"; echo "ip=$IP"; echo "ssh_from=$FROM"; echo "started=$STAMP"; echo "guest_stamp=$STAMP"; } > "$REC/deployment.txt"
 cp "$WORK/outputs.json" "$REC/deployment-outputs.json"
 fi
 
@@ -164,8 +170,7 @@ IP="${IP:-$(az vm list-ip-addresses -g "$RG" -n "$NAME" --query '[0].virtualMach
 # The serial log is the blob boot diagnostics keeps: fetched as bytes by
 # the address az gives, and decoded with what does not decode replaced.
 # az's get-boot-log decodes the log whole and stops on a character the
-# console split between two writers — on 0.15.0's first run on Azure a
-# byte 0xe2 at 166271, and no record was read for thirty minutes.
+# console split between two writers.
 bootlog() {
   local uri
   uri="$(az vm boot-diagnostics get-boot-log-uris -g "$RG" -n "$NAME" --query serialConsoleLogBlobUri -o tsv 2>/dev/null || true)"
@@ -178,8 +183,7 @@ for _ in $(seq 1 120); do
   bootlog > "$SERIAL"
   if grep -q '===VG-DEPLOY-END===' "$SERIAL"; then RESULT="recorded"; break; fi
   if grep -q '===VG-DEPLOY-FAILED===' "$SERIAL"; then RESULT="failed"; break; fi
-  last="$(grep -o '== [^\r]*' "$SERIAL" | tail -1 | sed 's/^== //' || true)"
-  [ -z "$last" ] || printf '\r  %.*s\033[K' "$(( ${COLUMNS:-$(tput cols 2>/dev/null || echo 80)} - 4 ))" "$last"
+  vg_show_step "$SERIAL"
 done
 printf '\r\033[K'
 cp "$SERIAL" "$REC/serial-console.txt"

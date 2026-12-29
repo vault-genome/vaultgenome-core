@@ -3,12 +3,11 @@
 
 package tee
 
-// The verifier against the hypervisor's own documents. One production-mode
-// attestation document of the May 2026 cohort is in the repository
-// (testdata/aws-nitro, VM1 in us-east-2a, published 2026-09-22); the
-// other three stay under NDA, and the test runs on them too when
-// VG_NITRO_CAPTURE_DIR names a directory of cohort directories, each
-// holding 04-attestation-document.bin, 02d-expected-pcrs.json and
+// The verifier against the hypervisor's own documents. The attestation
+// document of one enclave in production mode is in the repository
+// (testdata/aws-nitro). Others are not public, and the test runs on them too
+// when VG_NITRO_CAPTURE_DIR names a directory with a folder for each, which
+// holds 04-attestation-document.bin, 02d-expected-pcrs.json and
 // 01-vaultgenome-enclave-build-manifest.json.
 
 import (
@@ -48,8 +47,8 @@ var publishedNitroCapture = nitroCapture{
 	pcr2:     "a841e2a12857318dfabc1b2f610a812016052adad6f9b42aabf7bf332472cf07dfd7582d9664bc35f0a0cd010290fd73",
 }
 
-// ndaNitroCaptures lists the cohort directories under VG_NITRO_CAPTURE_DIR,
-// or nothing when the variable is unset.
+// ndaNitroCaptures lists the captures under VG_NITRO_CAPTURE_DIR, none when
+// the variable is unset.
 func ndaNitroCaptures(t *testing.T) []nitroCapture {
 	t.Helper()
 	dir := os.Getenv("VG_NITRO_CAPTURE_DIR")
@@ -113,10 +112,11 @@ func TestAWSNitro_GenuineProductionCaptures(t *testing.T) {
 			require.NoError(t, err)
 			sum := sha512.Sum512(manifest)
 			require.True(t, bytes.Equal(sum[:], report.UserData), "user_data is not the manifest's SHA-512")
-			// That binds the manifest's bytes, not the image: the May kit wrote
-			// the manifest in its debug build and reused it for the production
-			// one, so the PCR0 it names is not the one the hypervisor measured
-			// (testdata/aws-nitro/README.md). The image is the PCRs above.
+			// That binds the manifest's bytes, not the image. The kit that made
+			// the capture wrote the manifest with its debug build and used it for
+			// the production build too, so the PCR0 it names is not the one the
+			// hypervisor measured (testdata/aws-nitro/README.md). The image is
+			// the PCRs above.
 			var m struct {
 				PCR0 string `json:"enclave_image_sha384_pcr0"`
 			}

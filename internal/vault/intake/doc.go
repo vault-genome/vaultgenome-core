@@ -6,11 +6,9 @@
 // identity checks and hands admitted requests to /internal/vault/trust for
 // authority evaluation.
 //
-// # Doctrinal role
-//
-// Intake is not authority. It decides only whether a request is well-
-// formed enough to present to trust. It may reject on structural grounds
-// (malformed, duplicate) but never on continuity-policy grounds — that is
-// trust's job. The vault daemon records REQUEST_RECEIVED for every request
-// intake admits, before the request is queued (ADR 0015).
+// Intake is not authority. It decides only whether a request is
+// well-formed enough to present to trust. It rejects on structural grounds
+// (malformed, duplicate) and never on continuity-policy grounds, which are
+// trust's. internal/vault/orchestration records REQUEST_RECEIVED for every
+// request intake admits, before the request goes on to trust (ADR 0015).
 package intake

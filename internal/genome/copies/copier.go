@@ -232,7 +232,7 @@ func (ch Chain) name() string {
 }
 
 // Pass takes, once, what the holder lacks of every chain it keeps a copy
-// of.
+// of. It is for tests: a program keeps its copies with Run.
 func (c *Copier) Pass(ctx context.Context) Report {
 	var rep Report
 	for _, ch := range c.cfg.Chains() {

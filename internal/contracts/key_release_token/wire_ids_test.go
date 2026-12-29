@@ -12,7 +12,7 @@ import (
 
 // What names a token comes off the wire, and is held to what an ID is
 // before anything of it is kept or logged: one of MaxWireLen bytes is
-// taken, one longer or with a control character is refused (finding A8-6).
+// taken, one longer or with a control character is refused.
 func TestKeyReleaseToken_AnIDOffTheWireIsHeldToItsForm(t *testing.T) {
 	for v, says := range map[string]string{
 		strings.Repeat("a", ids.MaxWireLen):   "",

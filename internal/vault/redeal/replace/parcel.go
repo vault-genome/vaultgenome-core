@@ -22,12 +22,11 @@ import (
 // that it keeps, taken or kept apart: a dealer that gives one member one
 // dealing and another a second — two openings, or two dealings of one
 // generation — is shown wrong by whoever holds both (statement.Twice), and
-// so every member comes to hold both (finding A3-7). Every statement is
-// under its maker's signature and its TEE's report, so a parcel is held to
-// nothing by itself: what it carries is taken one by one, as its maker's
-// or not at all. The order in
-// which parcels come, how often one comes and whether one is lost change
-// nothing but the time it takes.
+// so every member comes to hold both. Every statement is under its maker's
+// signature and its TEE's report, so a parcel is held to nothing by
+// itself: what it carries is taken one by one, as its maker's or not at
+// all. The order in which parcels come, how often one comes and whether
+// one is lost change nothing but the time it takes.
 //
 // A turn is everything a machine does in the re-dealing without being
 // asked: it finishes what a restart interrupted, opens and deals when it

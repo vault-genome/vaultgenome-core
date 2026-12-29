@@ -2,33 +2,35 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# The Return Path on real AMD SEV-SNP with the appraisal delegated to a RATS
-# Verifier on another VM — the bank's topology (ADR 0025, step 2b). Two
-# machines in one GCP project:
+# The Return Path on an AMD SEV-SNP Confidential VM of Google Cloud with the
+# appraisal delegated to a RATS Verifier on another machine (ADR 0025):
 #
-#   the Verifier host  — a plain VM building and running Veraison natively
-#                        from the tree the bench validated (verifier-vm.sh),
-#                        its services under the kit's root CA, the
-#                        verification API taking only callers with a
-#                        certificate of that CA;
-#   the attester       — an n2d SEV-SNP Confidential VM running sagvd and
-#                        acp-compute (cvm-returnpath-rats.sh): first with the
-#                        builtin verifiers, then with both delegating to the
-#                        Verifier by name over mutual TLS.
+#   the Verifier's host  a plain VM that builds Veraison from source and runs it
+#                        (verifier-vm.sh). Its certificates are under the kit's
+#                        root CA, and its verification API takes only callers with
+#                        a certificate of that CA;
+#   the attester         an n2d SEV-SNP VM with sagvd and acp-compute
+#                        (cvm-returnpath-rats.sh): one session with the verifiers
+#                        built in, then one in which both daemons ask the Verifier
+#                        by name over mutual TLS.
 #
-# The runner (this script) plays the operator: builds the binaries, makes
-# the PKI, boots both VMs, takes the attester's chip report from its serial
-# console, turns it into the CoRIM of approved launches (the bench's
-# mkcorim: AMD's Milan root as the trust anchor, this launch as a reference
-# value) and provisions the Verifier with it, hands the attester the
-# Verifier's EAR key and the client certificates, releases it (vg-go=1),
-# collects the results of both machines from their serial consoles, checks
-# them, and deletes everything — always, also on failure.
+# This script plays the operator. It builds the binaries, makes the PKI and
+# boots both VMs. It takes the attester's report from the serial console,
+# makes a CoRIM of it with mkcorim (AMD's Milan root as the trust anchor, this
+# launch as a reference value) and gives it to the Verifier. It hands the
+# attester the key the Verifier signs its results with and the client
+# certificates, and lets it go on (vg-go=1). It writes both machines' records
+# to evidence/<stamp>/ and deletes the VMs, the firewall rule and the bucket,
+# also after a failure. Then it judges the record (check.sh): it ends with 0
+# when it prints PASS, and with 4 when a machine may still run.
 #
-# Usage: run.sh <project> [zone]     (zone default us-central1-c; ~20 minutes;
-#        one n2d-standard-4 and one e2-standard-4 for that time)
-# Needs: gcloud logged in; the bench checkout for Veraison's sources and
-#        mkcorim (BENCH_REPO, default ~/dev/attestation-bench); openssl.
+# Needs gcloud, signed in to a project with the Compute and Storage APIs on,
+# Go, openssl, curl and python3, and a checkout of attestation-bench for
+# Veraison's sources and mkcorim: one n2d-standard-4 and one e2-standard-4 for
+# about 20 minutes.
+#
+# Usage: run.sh <project> [zone]     (us-central1-c unless given)
+#   BENCH_REPO=<folder>  the checkout, ~/dev/attestation-bench unless set
 set -euo pipefail
 PROJECT="${1:?usage: run.sh <project> [zone]}"
 ZONE="${2:-us-central1-c}"
@@ -49,12 +51,17 @@ tl() { echo "$1=$(date -u +%Y-%m-%dT%H:%M:%SZ)" | tee -a "$RUNNER/runner-timelin
 cleanup() {
   set +e
   echo "cleanup: deleting $ATT, $VER, firewall rule $RULE and gs://$BUCKET"
-  gcloud compute instances delete "$ATT" "$VER" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>&1 || true
-  gcloud compute firewall-rules delete "$RULE" --project "$PROJECT" --quiet >/dev/null 2>&1 || true
-  gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT" >/dev/null 2>&1 || true
+  for n in "$ATT" "$VER"; do
+    gcloud compute instances delete "$n" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>"$BUILD/err" \
+      || grep -q 'was not found' "$BUILD/err" || { cat "$BUILD/err"; echo "WARNING: $n may still run; delete it by hand"; LEFT=1; }
+  done
+  drop "the rule $RULE" gcloud compute firewall-rules delete "$RULE" --project "$PROJECT" --quiet
+  drop "gs://$BUCKET" gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT"
   rm -rf "$BUILD"
 }
-trap cleanup EXIT
+# shellcheck source-path=SCRIPTDIR source=../../end.sh
+. "$HERE/../../end.sh"
+trap end EXIT
 tl start
 echo "build (linux/amd64; acpctl and mkcorim for this host)"
 ( cd "$ROOT" && for b in sagvd acp-compute acpctl; do
@@ -145,7 +152,7 @@ PY
 }
 echo "waiting for the Verifier to build, deploy and listen (up to 25 min), and for the attester's chip report"
 VREADY=""; AREPORT=""
-for i in $(seq 1 150); do
+for _ in $(seq 1 150); do
   sleep 10
   [ -z "$VREADY" ] && { serial "$VER" "$VSERIAL"; grep -q "===VERIFIER-READY===" "$VSERIAL" && VREADY=1 && tl verifier_ready && grep "===VERIFIER-READY===" "$VSERIAL" | tail -1 | tee "$RUNNER/verifier-ready.txt"; }
   [ -z "$AREPORT" ] && { serial "$ATT" "$ASERIAL"; grep -q "===RATS-REPORT-END===" "$ASERIAL" && decode_block "$ASERIAL" RATS-REPORT "$RUNNER" >/dev/null && AREPORT=1 && tl attester_report; }
@@ -171,7 +178,7 @@ PY
 MEAS="$(python3 -c 'import sys; print(open(sys.argv[1],"rb").read()[0x90:0xC0].hex())' "$RUNNER/launch-report.bin")"
 echo "launch_measurement=$MEAS" >> "$RUNNER/metadata.txt"
 CURLV=(curl -sS --max-time 30 --resolve "$VER:8443:$VER_IP" --resolve "$VER:9443:$VER_IP" --cacert "$P/rootCA.crt" --cert "$P/runner-client.crt" --key "$P/runner-client.key")
-for i in $(seq 1 10); do
+for _ in $(seq 1 10); do
   "${CURLV[@]}" -X POST -H 'Content-Type: application/rim+cbor; profile="tag:amd.com,2024:snp-corim-profile"' \
     --data-binary @"$RUNNER/corim.cbor" "https://$VER:9443/endorsement-provisioning/v1/submit" > "$RUNNER/corim-submit.json" 2>&1 || true
   grep -q success "$RUNNER/corim-submit.json" && break
@@ -187,7 +194,7 @@ gcloud storage cp "$P/verifier-ear.jwk" "gs://$BUCKET/pki/" --project "$PROJECT"
 gcloud compute instances add-metadata "$ATT" --project "$PROJECT" --zone "$ZONE" --metadata vg-go=1 >/dev/null
 tl attester_released
 echo "waiting for the attester's results (up to 30 min)"
-for i in $(seq 1 180); do
+for _ in $(seq 1 180); do
   sleep 10
   serial "$ATT" "$ASERIAL"
   grep -q "===E2E-END===" "$ASERIAL" && break
@@ -195,11 +202,12 @@ done
 grep -q "===E2E-END===" "$ASERIAL" || { echo "no results after 30 minutes"; tail -40 "$ASERIAL"; exit 1; }
 tl attester_done
 echo "serial capture: $ASERIAL ($(shasum -a 256 "$ASERIAL" | cut -d' ' -f1))"
-"$HERE/../returnpath-e2e/decode-results.sh" "$ASERIAL" "$HERE/evidence"
-GUEST="$(ls -d "$HERE"/evidence/*/ | grep -v "$STAMP" | sort | tail -1)"   # the guest's stamp names its dir
+DECODED="$("$HERE/../returnpath-e2e/decode-results.sh" "$ASERIAL" "$HERE/evidence")"; echo "$DECODED"
+GUEST="$HERE/evidence/$(printf '%s\n' "$DECODED" | sed -n 's/^decoded \([^:]*\):.*/\1/p' | tail -1)"   # the guest's stamp names its folder
+RECORD="$GUEST"
 echo "the Verifier's record: its logs and stores (vg-done=1)"
 gcloud compute instances add-metadata "$VER" --project "$PROJECT" --zone "$ZONE" --metadata vg-done=1 >/dev/null
-for i in $(seq 1 30); do
+for _ in $(seq 1 30); do
   sleep 10
   serial "$VER" "$VSERIAL"
   grep -q "===VERIFIER-END===" "$VSERIAL" && break
@@ -208,11 +216,10 @@ grep -q "===VERIFIER-END===" "$VSERIAL" && decode_block "$VSERIAL" VERIFIER "$GU
 tl verifier_done
 mv "$RUNNER" "$GUEST/runner"; rmdir "$EVID" 2>/dev/null || true
 { echo "run=$STAMP"; echo "tree=$(git -C "$ROOT" rev-parse HEAD)"; echo "project=$PROJECT zone=$ZONE"; echo "attester=$ATT verifier=$VER"; echo "runner_ip=$RUNNER_IP"; cat "$GUEST/runner/metadata.txt"; } > "$GUEST/runner/metadata.txt.new" && mv "$GUEST/runner/metadata.txt.new" "$GUEST/runner/metadata.txt"
-# Nor the address: its own metadata and the Verifier's log have it. Before the sums.
+# Nor does the address of this computer stay: the metadata and the Verifier's
+# log have it. This comes before the sums.
 python3 "$REDACT" "$GUEST" 2> /dev/null
 # In the list: what is in the record. What was sent and is not ours is summed beside it.
 cp "$BUILD/amd-milan-cert_chain.pem" "$GUEST/runner/"
 shasum -a 256 "$BUILD/veraison-src.tgz" | sed "s|$BUILD/||" > "$GUEST/runner/inputs.sha256"
 shasum -a 256 "$GUEST/runner/amd-milan-cert_chain.pem" "$GUEST/runner/corim.cbor" "$GUEST/runner/launch-report.bin" "$GUEST/runner/well-known.json" | sed "s|$BUILD/||; s|$GUEST/runner/||" > "$GUEST/runner/sha256sums.txt"
-echo "evidence: $GUEST"
-grep -E "session opened|handshake_ms|job_status|gate_|rogue|policy refusal|verifier-down|trust_decisions|audit (verify|query)|elapsed" "$GUEST/steps.txt" | cut -c1-200

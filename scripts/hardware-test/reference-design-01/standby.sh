@@ -37,13 +37,21 @@ MY_IP=$(md network-interfaces/0/ip)
 uname -a > "$OUT/kernel.txt"
 echo "profile=$PROFILE" >> "$OUT/steps.txt"
 FIPS=$(md attributes/vg-fips 2>/dev/null || true); [ "$FIPS" = 1 ] || FIPS=0
-# VG_FIPS=1 on the runner (ADR 0030, part two): every Go process on this
-# guest runs under enforcement; a non-approved service fails instead of
-# succeeding. The binaries came built on the certified module.
+# VG_FIPS=1 on the runner (ADR 0030): the binaries came built on the certified
+# module, and every Go process on this guest runs under enforcement, in which a
+# service that is not approved fails.
 if [ "$FIPS" = 1 ]; then export GODEBUG=fips140=only; echo "fips=1 GODEBUG=fips140=only" >> "$OUT/steps.txt"; fi
 T0=$(date +%s.%N)
 mark() { echo "$1=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" >> "$OUT/timeline.txt"; }
 step() { echo "== $*"; echo "== $*" >> "$OUT/steps.txt"; }
+came() { # came SECONDS WHAT COMMAND…: waits for it, and the record says whether it came
+  local n=0 limit="$1" what="$2"; shift 2
+  until "$@" > /dev/null 2>&1; do
+    [ "$n" -lt "$limit" ] || { echo "after ${n}s still not: $what" >> "$OUT/steps.txt"; return 1; }
+    sleep 1; n=$((n+1))
+  done
+  echo "$what after ${n}s" >> "$OUT/steps.txt"
+}
 emit() { # emit <DONE|FAILED>
   cp /root/standby.log "$OUT/console.log" 2>/dev/null
   python3 -c 'import sys,time; t0=float(sys.argv[1]); print("elapsed_seconds=%.1f" % (time.time()-t0))' "$T0" >> "$OUT/steps.txt"
@@ -105,8 +113,7 @@ echo "measurement=$MEAS" >> "$OUT/steps.txt"
 [ -n "$MEAS" ] || fail "no measurement from the chip: $(cat "$OUT/destination-identity.err")"
 ./acp-bootstrap -config dest.json > "$OUT/acp-bootstrap.log" 2>&1 &
 DEST=$!
-n=0; until curl -sf http://127.0.0.1:8444/readyz >/dev/null || [ $n -ge 30 ]; do sleep 1; n=$((n+1)); done
-echo "acp-bootstrap ready after ${n}s" >> "$OUT/steps.txt"
+came 30 "acp-bootstrap ready" curl -sf http://127.0.0.1:8444/readyz
 python3 - "$OUT/destination-identity.json" "$MY_IP" > standby.json <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))

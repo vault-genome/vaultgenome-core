@@ -73,8 +73,8 @@ const MaxTakenBytes = statement.MaxDealingBytes
 // what the largest item may be — an accusation with the dealing it
 // accuses. A round holds what it fetches of every member until all have
 // answered, and only then checks a signature: so it holds no more than one
-// item's worth of each (finding A4-10). What is left comes at the fetches
-// after, and every fetch brings at least the first.
+// item's worth of each. What is left comes at the fetches after, and every
+// fetch brings at least the first.
 const MaxFetchBytes = statement.MaxBytes + statement.MaxDealingBytes
 
 // KindTaken is the kind, in a parcel's contents, of a dealing of another

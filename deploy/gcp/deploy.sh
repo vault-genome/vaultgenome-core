@@ -26,16 +26,18 @@
 #      of step 1; the summary says what was proven. The VM stays.
 #
 # Usage: deploy.sh [--project ID] [--zone ZONE] [--name NAME] [--tag TAG]
-#                  [--platform sev-snp|tdx] [--sealer auto|tee|tpm2] [--yes]
+#                  [--platform sev-snp|tdx] [--sealer auto|tee|tpm2]
+#                  [--subnet SUBNET] [--yes]
 #        deploy.sh --attach [--project ID] [--name NAME] [--zone ZONE]
 #                  (a session that dropped while the guest was at work:
 #                  wait for the record of the VM that exists, nothing else)
 # Defaults: the gcloud project; us-central1-c (then -b, -a, -f when the
-# zone has no capacity); the name "vaultgenome"; the release this checkout
+# zone has no capacity); the name "vaultgenome"; the project's network
+# "default", or the subnet named; the release this checkout
 # is tagged as, or the latest release when it is not at a tag; sev-snp;
 # tee.sealer auto — on SEV-SNP the chip's own key (the key files open on
 # this chip only), on TDX the guest's vTPM under this boot's PCRs (ADR
-# 0023, 0025 step 1b).
+# 0023, ADR 0025).
 # Needs gcloud (signed in), curl, git, python3; cosign and slsa-verifier
 # on PATH, or on Linux x86-64 they are fetched at pinned hashes.
 set -euo pipefail
@@ -44,10 +46,12 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 # The release verified before anything runs: the part the buttons share.
 # shellcheck disable=SC1091
 . "$ROOT/deploy/lib/verify-release.sh"
+# shellcheck disable=SC1091
+. "$ROOT/deploy/lib/console.sh"
 REPO="$VG_REPO"
 ZONES_DEFAULT="us-central1-c us-central1-b us-central1-a us-central1-f"
 
-PROJECT=""; ZONE=""; NAME="vaultgenome"; TAG=""; PLATFORM="sev-snp"; SEALER="auto"; YES=0; ATTACH=0
+PROJECT=""; ZONE=""; NAME="vaultgenome"; TAG=""; PLATFORM="sev-snp"; SEALER="auto"; SUBNET=""; YES=0; ATTACH=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --project) PROJECT="${2:?}"; shift 2;;
@@ -56,15 +60,16 @@ while [ $# -gt 0 ]; do
     --tag) TAG="${2:?}"; shift 2;;
     --platform) PLATFORM="${2:?}"; shift 2;;
     --sealer) SEALER="${2:?}"; shift 2;;
+    --subnet) SUBNET="${2:?}"; shift 2;;
     --yes|-y) YES=1; shift;;
     --attach) ATTACH=1; shift;;
-    -h|--help) sed -n '5,40p' "$0" | sed 's/^# \{0,1\}//'; exit 0;;
+    -h|--help) sed -n '5,42p' "$0" | sed 's/^# \{0,1\}//'; exit 0;;
     *) echo "unknown argument: $1 (see --help)" >&2; exit 2;;
   esac
 done
 case "$SEALER" in auto|tee|tpm2) ;; *) echo "--sealer must be auto, tee or tpm2" >&2; exit 2;; esac
 # The machine and its TEE, by platform (the kits' shapes: gcp-sev-snp and
-# gcp-tdx); the vTPM is on for both, the boot-chain family's later use.
+# gcp-tdx). The vTPM is on for both: tee.sealer tpm2 seals to it.
 case "$PLATFORM" in
   sev-snp) MACHINE="n2d-standard-4"; HW="AMD Milan, SEV-SNP"; TEE_FLAGS=(--min-cpu-platform "AMD Milan" --confidential-compute-type SEV_SNP); PRICE="about USD 0.20 an hour (Google's N2D price plus its SEV-SNP premium)";;
   tdx)     MACHINE="c3-standard-4"; HW="Intel TDX"; TEE_FLAGS=(--confidential-compute-type TDX); PRICE="about USD 0.25 an hour (Google's C3 price plus its TDX premium)";;
@@ -143,6 +148,7 @@ if gcloud compute instances list --project "$PROJECT" --filter="name=$NAME" --fo
   die "an instance named $NAME exists in $PROJECT already: pass --name <other>, or remove it with destroy.sh"
 fi
 say "  one $MACHINE Confidential VM, $HW, Ubuntu 24.04, 20 GB disk: $PRICE while it runs; destroy.sh removes it"
+say "  in the project's $([ -n "$SUBNET" ] && echo "subnet $SUBNET" || echo "network default"), whose firewall rules say who reaches its port 22"
 if [ "$YES" != 1 ]; then
   printf 'Deploy Vault Genome %s on %s into project %s as %s? [y/N] ' "$TAG" "$HW" "$PROJECT" "$NAME"
   read -r answer; case "$answer" in y|Y|yes) ;; *) say "not deployed"; exit 0;; esac
@@ -153,7 +159,7 @@ CREATED=""
 for z in ${ZONE:-$ZONES_DEFAULT}; do
   if out=$(gcloud compute instances create "$NAME" --project "$PROJECT" --zone "$z" \
       --machine-type "$MACHINE" "${TEE_FLAGS[@]}" --maintenance-policy TERMINATE \
-      --shielded-vtpm --shielded-integrity-monitoring \
+      --shielded-vtpm --shielded-integrity-monitoring ${SUBNET:+--subnet "$SUBNET"} \
       --image-family ubuntu-2404-lts-amd64 --image-project ubuntu-os-cloud \
       --boot-disk-size 20GB --labels "app=vaultgenome,platform=$PLATFORM" \
       --metadata "vg-tag=$TAG,vg-platform=$PLATFORM,vg-sealer=$SEALER,vg-stamp=$STAMP,vg-checksums=$(b64 "$DL/$LIST")" \
@@ -182,15 +188,12 @@ for _ in $(seq 1 150); do
   gcloud compute instances get-serial-port-output "$NAME" --project "$PROJECT" --zone "$ZONE" > "$SERIAL" 2>/dev/null || true
   if grep -q '===VG-DEPLOY-END===' "$SERIAL"; then RESULT="recorded"; break; fi
   if grep -q '===VG-DEPLOY-FAILED===' "$SERIAL"; then RESULT="failed"; break; fi
-  last="$(grep -o 'startup-script: == .*' "$SERIAL" | tail -1 | sed 's/startup-script: == //' || true)"
-  # one line, rewritten in place and cut to the terminal's width: a wrapped
-  # line would not be erased by the carriage return
-  [ -z "$last" ] || printf '\r  %.*s\033[K' "$(( ${COLUMNS:-$(tput cols 2>/dev/null || echo 80)} - 4 ))" "$last"
+  vg_show_step "$SERIAL"
 done
 printf '\r\033[K'
 cp "$SERIAL" "$REC/serial-console.txt"
 if [ "$RESULT" = failed ]; then
-  sed -n '/===VG-DEPLOY-FAILED===/,/===VG-DEPLOY-FAILED-END===/p' "$SERIAL" | sed 's/^.*startup-script: //' | head -60
+  sed -n '/===VG-DEPLOY-FAILED===/,/===VG-DEPLOY-FAILED-END===/p' "$SERIAL" | head -60
   die "the guest stopped. The VM $NAME stays for a look: gcloud compute ssh $NAME --zone $ZONE --project $PROJECT -- sudo tail -100 /var/log/vaultgenome-deploy.log — then destroy.sh --name $NAME --zone $ZONE"
 fi
 [ "$RESULT" = "recorded" ] || die "no record after 25 minutes; the serial console is at $REC/serial-console.txt and the VM $NAME stays in $ZONE"

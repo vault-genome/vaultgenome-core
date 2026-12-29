@@ -1,114 +1,70 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Package main (cmd/acp-compute) is the entry point for the external
-// compute worker of the AI Continuity Platform.
+// Package main (cmd/acp-compute) is the worker daemon: the external compute
+// that restores a sealed genome's model and answers the genome's prompts, for
+// the authority to judge.
 //
-// # Doctrinal role
+// The worker decides nothing. Its only product is a CandidateOutput, signed
+// under its own key: it admits nobody, discloses nothing and releases nothing.
+// It imports no package under internal/vault but keys, the store of its own
+// signing and session-sealing keys. docs/doctrine/terminology.md defines the
+// terms.
 //
-// acp-compute executes delegated reconstruction jobs described by a
-// signed ReconstructionJobManifest. It is explicitly NOT an authority.
-// It cannot issue a ReleaseDecision, it cannot authorize staged
-// disclosure, and it must never import any package under
-// /internal/vault beyond the read-only keystore it uses to hold its
-// own signing identity and a pre-shared session-sealing key.
+// # A job
 //
-// The worker receives work only over the Return Path inbound side,
-// produces a CandidateOutput only (never a validated or released
-// artifact), and emits its result back into the vault-side Return Path
-// handler, which performs operational checks before Validation runs.
+// The daemon dials sagvd at vault.address, over TCP or over mTLS 1.3, and the
+// two attest to each other in the Return Path handshake
+// (internal/compute/returnpath/transport). It then waits for one JobRequest: a
+// signed manifest and the sealed components of a genome, which are its
+// description, its LoRA adapter and the prompts of its fixtures. It opens them
+// with the session-sealing key and hands them to the door, the command of
+// genome.door.command:
 //
-// See docs/doctrine/terminology.md §2 for the canonical definitions of
-// "Delegated External Compute," "Return Path," and "Candidate Output."
+//	python3 -m vg_genome door --stdin-genome --base BASE_DIR
 //
-// # Phase 1 status
+// The door restores the model in memory over the public base model on this
+// host and answers the prompts (internal/compute/worker.GenomeReconstructor,
+// ADR 0013). The answers are the candidate. Nothing of the genome is written
+// to this host's disk. sagvd holds the candidate to the sealed references.
 //
-// Production-shape daemon. Dials sagvd over TCP (optionally wrapped
-// in mTLS v1.3), runs the 4-frame Return Path handshake with its TEE —
-// AMD SEV-SNP through configfs-tsm, or the simulated one (ADR 0014) —
-// serves exactly one gate job per session, signs the
-// resulting CandidateOutputFrame under an operator-provisioned Ed25519
-// key, then closes and reconnects. Reconstruction is
-// worker.GenomeReconstructor (/internal/compute/worker, ADR 0013): the
-// job's components — a sealed genome's description, its LoRA adapter and
-// the prompts of its fixtures — go to the door genome.door.command names
-// (python3 -m vg_genome door --stdin-genome --base BASE_DIR), which
-// restores the model in memory over the public base model on this host
-// and answers the prompts; the outputs are the candidate, and sagvd
-// judges them against the sealed references. Nothing of the genome is
-// written to this host's disk.
+// A session serves one job. The daemon runs one session at a time: after a job
+// it waits runtime.idle_between_jobs_ms and dials again, and after a failure
+// it waits a time that doubles up to runtime.dial_backoff_max_ms. Several
+// workers serve one authority side by side (sagvd's runtime.max_sessions).
 //
 // # Configuration
 //
-// The daemon is configured via a single JSON file (see
-// cmd/acp-compute/config.go for the full schema). Top-level keys:
+// One JSON file, named by -config. cmd/acp-compute/config.go describes every
+// field, and a field it does not know is refused. The sections:
 //
-//   - vault.address          host:port of sagvd's Return Path listener
-//   - vault.tls              mTLS material when TLS is enabled
-//   - tee.provider           "gcp-sev-snp" (the chip signs), "gcp-tdx" (a
-//     TDX quote; the measurement is SHA-384 of MRTD and RTMR0..3),
-//     "azure-sev-snp" (an Azure SEV-SNP Confidential VM: the chip's report
-//     from the vTPM's HCL report, bound to the nonce by a TPM quote),
-//     "azure-cgpu" (an Azure confidential GPU VM: the SEV-SNP report from
-//     the vTPM, a TPM quote binding the challenge, NVIDIA's tokens for
-//     the H100; gpu_attest_command required) or "simulated"
-//     (+insecure_simulation; development and tests)
-//   - tee.workload_descriptor names the workload; the simulator hashes it
-//   - tee.seed_path          32-byte Ed25519 seed (simulated only)
-//   - tee.peer.*             the vault's TEE pin: provider, measurement (48
-//     bytes for SEV-SNP and TDX), amd_cert_chain_path for a
-//     SEV-SNP vault, pcs_cache_dir (pcs_url,
-//     acceptable_tcb_statuses) for a TDX vault, the AMD
-//     fields plus nras_cache_dir (nras_jwks_url, gpu_policy)
-//     for an azure-cgpu vault, or public_key_path for a
-//     simulated one
-//   - keys.worker_signing    kid + 32-byte Ed25519 seed for frame signing
-//   - keys.session_sealing   kid + 32-byte AES-256 key for unsealing
-//   - genome.door.command    the door: argv of the program that restores a
-//     genome from stdin and answers its prompts (required)
-//   - genome.door.env        extra KEY=VALUE for the door (PYTHONPATH, ...)
-//   - genome.door.timeout_seconds  bound on one door run (0: the job's deadline)
-//   - runtime.*              dial / handshake / job timeouts and backoff
-//   - health.listen_address  HTTP listener for /healthz /readyz /metrics
-//   - log.level, log.format  debug|info|warn|error, json|text
+//   - vault: the address of sagvd's Return Path listener, and the mTLS client
+//     material; sagvd takes plain TCP on a loopback listener only
+//   - tee: the TEE this host attests with and what seals its key files (ADR
+//     0023, 0025); in tee.peer the vault's TEE: its family, its measurement
+//     and what its Evidence is held to (ADR 0018, 0019, 0033, 0037, 0038)
+//   - keys: worker_signing signs the candidate, under the suite it names (ADR
+//     0031); session_sealing, which sagvd has too, opens what is disclosed
+//   - genome: the door, its environment and the bound on one run of it
+//   - runtime: the timeouts of a handshake and of a session, the waits between
+//     dials
+//   - health: the listener of /healthz, /readyz and /metrics
+//   - log: level and format
 //
-// # HTTP surface
+// # HTTP
 //
-// Exposes three read-only endpoints on the configured health listener:
+// /healthz answers 200 while the process is alive, and /readyz once the first
+// job has succeeded. /metrics is in the Prometheus text format;
+// docs/operator/04_observability.md lists what is counted.
 //
-//   - GET /healthz → 200 "ok\n" while the process is alive
-//   - GET /readyz  → 200 "ready\n" after the first successful job
-//   - GET /metrics → Prometheus text-format exposition
+// # Stopping
 //
-// Metrics family (all `acp_compute_*`):
+// SIGINT and SIGTERM end the session: its connection is closed, and a job in
+// flight is given up. Then /healthz and /readyz answer 503, the HTTP server
+// closes, and the keys in memory are zeroized.
 //
-//   - jobs_total{outcome=success|reject|fail}
-//   - handshake_failures_total{phase=...}
-//   - dial_failures_total
-//   - sessions_opened_total
-//   - last_success_unix
-//   - session_active (gauge 0/1)
-//   - start_unix
+// # Commands
 //
-// # Operational notes
-//
-// The daemon is intentionally single-threaded in the dial loop: Phase 1
-// processes one job at a time with exponential backoff on failure. A
-// bounded pool lands in Phase 2 when multi-tenant parallelism is on
-// the critical path.
-//
-// SIGINT and SIGTERM trigger a graceful shutdown: health flips to 503,
-// the in-flight session is allowed to finish (bounded by JobTimeout),
-// the HTTP server drains, and the in-memory keystore is zeroized.
-//
-// # Binaries
-//
-// Three binaries ship together:
-//
-//   - acp-compute : THIS daemon (worker side).
-//   - sagvd       : the vault / authority side.
-//   - acpctl      : operator control-plane CLI.
-//
-// See docs/internal/phase1-v2-plan.md for how these three compose into the
-// investor-demo round-trip.
+// identity prints what sagvd pins for this worker. seal-keys seals this host's
+// key files to its TEE. `acp-compute help` describes them.
 package main

@@ -117,16 +117,16 @@ func (x *replacingRig) restoredBy(reports []Report, errs []error, rec sentinel.S
 	}
 }
 
-// The plan's step 11 to its end: a failover after a replacement. Custodian
-// three is lost, and the first machine of the reserve takes its place by
-// the machines' own rounds; the sentinel seals the state anew for the set
-// they left and deals the next generation to it. Then the primary is lost
-// to an intruder, and custodian one with it. Custodian two and the machine
-// that came in each decide by themselves and release their shares — the
-// machine that came in, in the place it took —; the standby, which hears
-// the set the lineage in its copy of the outbox shows, assembles the key
-// from the two, restores the generation and gates it; each confirms its
-// own release. Nothing is a fault, and no machine of the set held the key.
+// A failover after a replacement. Custodian three is lost, and the first
+// machine of the reserve takes its place by the machines' own rounds; the
+// sentinel seals the state anew for the set they left and deals the next
+// generation to it. Then the primary is lost to an intruder, and custodian
+// one with it. Custodian two and the machine that came in each decide by
+// themselves and release their shares — the machine that came in, in the
+// place it took —; the standby, which hears the set the lineage in its
+// copy of the outbox shows, assembles the key from the two, restores the
+// generation and gates it; each confirms its own release. Nothing is a
+// fault, and no machine of the set held the key.
 func TestCustodians_FailOverAfterAReplacement(t *testing.T) {
 	t.Parallel()
 	x := newReplacingRig(t, 1)
@@ -162,8 +162,8 @@ func TestCustodians_FailOverAfterAReplacement(t *testing.T) {
 
 	// Under a policy that names no reserve — the same serial under another
 	// digest —, a custodian knows no set but the policy's own: the record of
-	// a set a replacement left it holds in its own place (finding N7), and
-	// the word beside its share there is of the other policy: it refuses.
+	// a set a replacement left it holds in its own place, and the word
+	// beside its share there is of the other policy: it refuses.
 	plain := x.pol
 	plain.Schema, plain.Signature = "", nil
 	custody := *plain.Custody

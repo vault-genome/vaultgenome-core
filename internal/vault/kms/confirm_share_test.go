@@ -39,7 +39,7 @@ func releasedShare(t *testing.T, f *fixture, d dealt, index int) AuthorizedRelea
 	return rel
 }
 
-// own is this authority's release as an honest destination names it.
+// own is this authority's release as a destination names it.
 func own(f *fixture, rel AuthorizedRelease, index uint32) receipt.Release {
 	return receipt.Release{Index: index, Custodian: string(f.coord.signingKID), DecisionID: string(rel.DecisionID), RequestID: string(rel.RequestID), TokenID: string(rel.TokenID)}
 }
@@ -50,8 +50,8 @@ func another(index uint32) receipt.Release {
 	return receipt.Release{Index: index, Custodian: "custodian-" + n, DecisionID: "dec-other-" + n, RequestID: "req-other-" + n, TokenID: "tok-other-" + n}
 }
 
-// receiptOfShares is the receipt an honest destination signs after it
-// assembled the key of d from the releases given and restored its genome.
+// receiptOfShares is the receipt a destination signs after it assembled
+// the key of d from the releases given and restored its genome.
 func receiptOfShares(rel AuthorizedRelease, d dealt, releases ...receipt.Release) receipt.Receipt {
 	r := receiptFor(rel, d.keyID)
 	r.Schema, r.DecisionID, r.RequestID, r.TokenID = receipt.SchemaV2, "", "", ""
@@ -174,7 +174,7 @@ func TestConfirmRestore_OfADestinationThatSteppedBack(t *testing.T) {
 // its share was not needed. A receipt that names none of its releases —
 // an earlier restore of the same key on the same chip is one —, or names
 // as late a release of its of another alarm, is no word on its alarm, and
-// nothing is recorded (finding A6-9).
+// nothing is recorded.
 func TestConfirmRestore_OfAShareThatWasNotNeeded(t *testing.T) {
 	t.Parallel()
 	f := makeFixture(t)
@@ -409,37 +409,6 @@ func TestConfirmRestore_ARecordOfAKeysReleaseNamesNoShare(t *testing.T) {
 	require.NotContains(t, payload, `"share_used"`)
 }
 
-// A custodian may release its shares of more than one key under one
-// decision; the release it confirms against is the one of the key that
-// was assembled.
-func TestFindAuthorizedReleaseOf(t *testing.T) {
-	t.Parallel()
-	f := makeFixture(t)
-	older, newer := deal(t, "genome-cccccccccccc-g2-dddddddddddd"), deal(t, "genome-aaaaaaaaaaaa-g3-bbbbbbbbbbbb")
-	first := releasedShare(t, f, older, 2)
-	second := releasedShare(t, f, newer, 2)
-	require.Equal(t, first.DecisionID, second.DecisionID)
-	require.NotEqual(t, first.TokenID, second.TokenID)
-	events := auditEvents(f)
-
-	got, err := FindAuthorizedReleaseOf(events, first.DecisionID, older.keyID)
-	require.NoError(t, err)
-	require.Equal(t, first.TokenID, got.TokenID, "the release of the older key, though a later release stands under the decision")
-	got, err = FindAuthorizedReleaseOf(events, first.DecisionID, newer.keyID)
-	require.NoError(t, err)
-	require.Equal(t, second.TokenID, got.TokenID)
-	require.Equal(t, f.coord.SigningKeyID(), f.coord.signingKID)
-
-	_, err = FindAuthorizedReleaseOf(events, first.DecisionID, "genome-eeeeeeeeeeee-g1-ffffffffffff")
-	require.ErrorContains(t, err, "records no authorized release of key")
-	require.True(t, shared_errors.Is(err, shared_errors.CategoryAuthority))
-	_, err = FindAuthorizedReleaseOf(events, "dec-never", older.keyID)
-	require.True(t, shared_errors.Is(err, shared_errors.CategoryAuthority), "a key released under another decision")
-	bad := append(events, audit_event.AuditEvent{EventID: "e-bad", Kind: audit_event.KindKeyReleaseAuthorized, Payload: []byte("{")})
-	_, err = FindAuthorizedReleaseOf(bad, first.DecisionID, older.keyID)
-	require.True(t, shared_errors.Is(err, shared_errors.CategoryIntegrity), "a release on the log that does not decode: %v", err)
-}
-
 // One who holds the sentinel's record and not the bundle expects the
 // bundle and the payload the record names, and no tree; an expectation
 // that names no bundle is none.
@@ -605,9 +574,8 @@ func TestHTTPTransport_ReadsTheStandby(t *testing.T) {
 // released no share of took none of its shares: confirmed, and not needed,
 // when the receipt names its share among those refused, by its token; no
 // word yet when the receipt names other custodians' releases only, or its
-// share refused under the token of another of its releases (finding
-// A6-9); refused when the receipt names a release of its own of that
-// sharing.
+// share refused under the token of another of its releases; refused when
+// the receipt names a release of its own of that sharing.
 func TestConfirmRestore_OfOneOfTheSharingsACustodianReleased(t *testing.T) {
 	t.Parallel()
 	f := makeFixture(t)
@@ -657,8 +625,7 @@ func TestConfirmRestore_OfOneOfTheSharingsACustodianReleased(t *testing.T) {
 // the sharing it released, naming its release as late, or of a sharing it
 // released none of, naming its share among the refused — that names a
 // step back is refused when nothing was given to hold that to, and when
-// what it says does not hold; it is recorded only when it does (finding
-// A6-9).
+// what it says does not hold; it is recorded only when it does.
 func TestConfirmRestore_AStepBackIsHeldWhenTheShareWasNotNeeded(t *testing.T) {
 	t.Parallel()
 	f := makeFixture(t)
@@ -702,7 +669,7 @@ func TestConfirmRestore_AStepBackIsHeldWhenTheShareWasNotNeeded(t *testing.T) {
 
 // A genome key's ID names its generation: a receipt that says it restored
 // another generation for that key is not the key's restore, and is
-// refused (finding A6-9).
+// refused.
 func TestConfirmRestore_TheGenerationIsTheKeys(t *testing.T) {
 	t.Parallel()
 	f := makeFixture(t)

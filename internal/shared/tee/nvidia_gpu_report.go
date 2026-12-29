@@ -4,6 +4,7 @@
 package tee
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/sha512"
 	"crypto/x509"
@@ -43,15 +44,27 @@ const (
 
 // NVIDIA's opaque data field ids (the ones this verifier reads).
 const (
-	opaqueDriverVersion    = 3
-	opaqueVBIOSVersion     = 6
-	opaqueNVDEC0Status     = 11
-	opaqueMeasurementCount = 12
-	opaqueChipSKU          = 15
-	opaqueProject          = 17
-	opaqueProjectSKU       = 18
-	opaqueFWID             = 20
-	opaqueDataVersion      = 34
+	opaqueDriverVersion = 3
+	opaqueVBIOSVersion  = 6
+	opaqueNVDEC0Status  = 11
+	opaqueChipSKU       = 15
+	opaqueProject       = 17
+	opaqueProjectSKU    = 18
+	opaqueFWID          = 20
+	opaqueDataVersion   = 34
+)
+
+// NVIDIA packs its opaque data in one of two ways. In the older each field is
+// an id, a size and a value, and the version of it all is a field too. The
+// newer, which driver 595.112.13 writes, begins with a header that has the
+// version, and each field says as well what kind of value it holds (NVIDIA
+// Opaque Data Format,
+// docs.nvidia.com/attestation/specs/latest/opaque-data-format.html).
+const (
+	opaqueMagic      = "NVDAOD"
+	opaqueHeaderLen  = 12   // the magic, the profile (2 bytes), major, minor, patch, padding
+	opaqueMaxVersion = 2    // the latest major version that is read here
+	opaqueKindSVN    = 0x87 // a security version: the value itself, not its digest
 )
 
 const nvdec0Disabled = 0x55 // NVIDIA's NVDEC0 status enum: enabled 0xAA, disabled 0x55
@@ -67,11 +80,18 @@ type GPUReport struct {
 	// (Measurement gives a value by the manifest's index).
 	Blocks map[int][]byte
 	// Opaque holds NVIDIA's opaque data by field id.
-	Opaque map[uint16][]byte
+	Opaque map[uint16]OpaqueField
 	// Signature is the P-384 signature (r || s) over everything before it:
 	// the request and the response up to the signature.
 	Signature []byte
 	signed    []byte
+}
+
+// OpaqueField is a field of NVIDIA's opaque data. Kind is the kind of value it
+// holds, 0 where the packing does not say.
+type OpaqueField struct {
+	Kind  uint16
+	Value []byte
 }
 
 // ParseGPUReport parses an attestation report as the NVIDIA driver hands
@@ -88,7 +108,7 @@ func ParseGPUReport(raw []byte) (*GPUReport, error) {
 	if resp[0] != spdmVersion11 || resp[1] != spdmMeasurements {
 		return nil, fmt.Errorf("nvidia: report carries no SPDM 1.1 MEASUREMENTS response (%02x %02x)", resp[0], resp[1])
 	}
-	r := &GPUReport{RequestNonce: append([]byte(nil), req[4:4+gpuReportNonceLen]...), Blocks: map[int][]byte{}, Opaque: map[uint16][]byte{}}
+	r := &GPUReport{RequestNonce: append([]byte(nil), req[4:4+gpuReportNonceLen]...), Blocks: map[int][]byte{}, Opaque: map[uint16]OpaqueField{}}
 	blocks := int(resp[4])
 	recLen := int(resp[5]) | int(resp[6])<<8 | int(resp[7])<<16
 	off := 8
@@ -134,19 +154,8 @@ func ParseGPUReport(raw []byte) (*GPUReport, error) {
 	if len(resp) < off+opaqueLen+gpuReportSignatureLen {
 		return nil, errors.New("nvidia: opaque data runs past the report")
 	}
-	opaque := resp[off : off+opaqueLen]
-	for p := 0; p < len(opaque); {
-		if p+4 > len(opaque) {
-			return nil, errors.New("nvidia: opaque field header runs past the data")
-		}
-		id := binary.LittleEndian.Uint16(opaque[p:])
-		size := int(binary.LittleEndian.Uint16(opaque[p+2:]))
-		p += 4
-		if p+size > len(opaque) {
-			return nil, fmt.Errorf("nvidia: opaque field %d runs past the data", id)
-		}
-		r.Opaque[id] = append([]byte(nil), opaque[p:p+size]...)
-		p += size
+	if err := r.readOpaque(resp[off : off+opaqueLen]); err != nil {
+		return nil, err
 	}
 	off += opaqueLen
 	if len(resp)-off != gpuReportSignatureLen {
@@ -155,6 +164,62 @@ func ParseGPUReport(raw []byte) (*GPUReport, error) {
 	r.Signature = append([]byte(nil), resp[off:]...)
 	r.signed = append([]byte(nil), raw[:len(raw)-gpuReportSignatureLen]...)
 	return r, nil
+}
+
+// readOpaque reads NVIDIA's opaque data in either of its packings. A field of
+// an id that is not known here is kept as it is: a manifest may ask for it.
+func (r *GPUReport) readOpaque(data []byte) error {
+	headed := bytes.HasPrefix(data, []byte(opaqueMagic))
+	head := 4 // of a field: its id and size
+	if headed {
+		if len(data) < opaqueHeaderLen {
+			return errors.New("nvidia: the header of the opaque data runs past it")
+		}
+		if profile := binary.LittleEndian.Uint16(data[6:]); profile != 0 {
+			return fmt.Errorf("nvidia: the opaque data is of profile %d, not 0", profile)
+		}
+		// Before its fields: a later version may lay them out in another way.
+		if err := opaqueIsRead(uint64(data[8])); err != nil {
+			return err
+		}
+		data = data[opaqueHeaderLen:]
+		head = 6 // the kind of value stands between the two
+	}
+	for len(data) > 0 {
+		if len(data) < head {
+			return errors.New("nvidia: opaque field header runs past the data")
+		}
+		var f OpaqueField
+		id, size := binary.LittleEndian.Uint16(data), int(binary.LittleEndian.Uint16(data[head-2:]))
+		if headed {
+			f.Kind = binary.LittleEndian.Uint16(data[2:])
+		}
+		if data = data[head:]; size > len(data) {
+			return fmt.Errorf("nvidia: opaque field %d runs past the data", id)
+		}
+		f.Value, data = append([]byte(nil), data[:size]...), data[size:]
+		r.Opaque[id] = f
+	}
+	if headed {
+		return nil
+	}
+	said := r.Opaque[opaqueDataVersion].Value // absent in the first reports
+	if len(said) > 8 {
+		return fmt.Errorf("nvidia: the version of the opaque data is %d bytes long", len(said))
+	}
+	var version uint64
+	for i, b := range said {
+		version |= uint64(b) << (8 * i)
+	}
+	return opaqueIsRead(version)
+}
+
+// opaqueIsRead refuses the opaque data of a version that is not read here.
+func opaqueIsRead(version uint64) error {
+	if version > opaqueMaxVersion {
+		return fmt.Errorf("nvidia: the opaque data is of version %d, and this build reads up to version %d", version, opaqueMaxVersion)
+	}
+	return nil
 }
 
 // Measurement returns the runtime measurement at a reference manifest's
@@ -167,7 +232,7 @@ func (r *GPUReport) Measurement(rimIndex int) ([]byte, bool) {
 // OpaqueString returns an opaque field as ASCII, trimmed of NULs and
 // spaces; empty when absent.
 func (r *GPUReport) OpaqueString(id uint16) string {
-	return strings.Trim(string(r.Opaque[id]), "\x00 \t\r\n")
+	return strings.Trim(string(r.Opaque[id].Value), "\x00 \t\r\n")
 }
 
 // DriverVersion is the driver version the report names.
@@ -176,31 +241,31 @@ func (r *GPUReport) DriverVersion() string { return r.OpaqueString(opaqueDriverV
 // VBIOSVersion is the VBIOS version the report names, formatted as NVIDIA
 // prints it (96.00.9F.00.04).
 func (r *GPUReport) VBIOSVersion() (string, error) {
-	raw, ok := r.Opaque[opaqueVBIOSVersion]
+	f, ok := r.Opaque[opaqueVBIOSVersion]
 	if !ok {
 		return "", errors.New("nvidia: the report names no VBIOS version")
 	}
-	return FormatVBIOSVersion(raw)
+	return FormatVBIOSVersion(f.Value)
+}
+
+// SVN is the security version that the field of that id states, where it is
+// there and says that it is one.
+func (r *GPUReport) SVN(id uint16) (uint16, bool) {
+	f := r.Opaque[id]
+	if f.Kind != opaqueKindSVN || len(f.Value) != 2 {
+		return 0, false
+	}
+	return binary.LittleEndian.Uint16(f.Value), true
 }
 
 // FWID is the firmware id the report names (48 bytes), nil when absent.
-func (r *GPUReport) FWID() []byte { return r.Opaque[opaqueFWID] }
+func (r *GPUReport) FWID() []byte { return r.Opaque[opaqueFWID].Value }
 
 // NVDEC0Disabled reports whether the GPU's NVDEC0 engine is disabled, in
 // which case NVIDIA's reference manifests do not bind measurement 35.
 func (r *GPUReport) NVDEC0Disabled() bool {
-	v := r.Opaque[opaqueNVDEC0Status]
+	v := r.Opaque[opaqueNVDEC0Status].Value
 	return len(v) == 1 && v[0] == nvdec0Disabled
-}
-
-// OpaqueDataVersion is the version of the opaque data layout (0 when the
-// field is absent).
-func (r *GPUReport) OpaqueDataVersion() int {
-	v := r.Opaque[opaqueDataVersion]
-	if len(v) < 2 {
-		return 0
-	}
-	return int(binary.LittleEndian.Uint16(v))
 }
 
 // DriverRIMID names the driver's reference integrity manifest at NVIDIA's

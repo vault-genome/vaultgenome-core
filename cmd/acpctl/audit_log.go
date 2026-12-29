@@ -20,9 +20,9 @@ import (
 
 // An audit log in segments (ADR 0027), as acpctl reads it: the closed
 // segments in the archive directory, oldest first, then the live file.
-// Every file is opened read-only — an archive's bytes are what the chain
-// records, and a read-write open would move them — and a daemon holding
-// the live file open is refused as before (one holder at a time).
+// Every file is opened read-only: an archive's bytes are what the chain
+// records, and a read-write open would move them. While a daemon has the
+// live file open it cannot be opened here: a log has one holder at a time.
 
 // auditLog names a log's files.
 type auditLog struct {

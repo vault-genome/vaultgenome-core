@@ -16,22 +16,18 @@ import (
 //   - SchemaVersion outside that closed range → rejected with a
 //     Structural error under CodeSchemaVersionUnsupported.
 //
-// This gate is doctrinally load-bearing: it is the explicit forward
-// /backward-compatibility boundary (see the SchemaVersionMin doctrine
-// comment — a v1 reader MUST refuse a v2 event because the new Kind
-// values are uninterpretable). The fuzz driver sweeps every uint16
-// value the range can take and asserts the gate behaves as a total
-// function.
+// The range is the boundary of compatibility: a reader refuses an event
+// of a later version than its own, because it does not know the kinds
+// that came with it. The fuzz driver sweeps every uint16 value.
 //
-// Note on test placement: this file lives in `package audit_event`
-// (not the _test shim) so it can import the unexported `validFixture`
-// helper defined in audit_event_test.go.
+// The file is in package audit_event, not in its _test package, for
+// validFixture of audit_event_test.go.
 func FuzzAuditEvent_SchemaVersionRangeGate(f *testing.F) {
 	// Seed the corners the fuzz engine should explore first: the two
 	// boundary values, one below the floor, one above the ceiling, and
 	// the unsigned-integer extremes.
 	f.Add(uint16(0))            // below floor (rejected)
-	f.Add(SchemaVersionMin - 1) // == 0 today; same as above
+	f.Add(SchemaVersionMin - 1) // == 0, as above
 	f.Add(SchemaVersionMin)     // floor (accepted)
 	f.Add(SchemaVersionCurrent) // current (accepted)
 	f.Add(SchemaVersionMax)     // ceiling (accepted)
@@ -54,11 +50,9 @@ func FuzzAuditEvent_SchemaVersionRangeGate(f *testing.F) {
 			return
 		}
 
-		// Out-of-range: MUST be rejected with the specific classified
-		// code the range gate surfaces. A rejection with a different
-		// code would suggest a later validation step is catching the
-		// problem and would indicate the gate itself is bypassable
-		// in some code path.
+		// Out of range: it MUST be rejected with the code of the range gate.
+		// Another code would mean that a later check caught it, and that
+		// something gets past the gate.
 		if err == nil {
 			t.Fatalf("out-of-range SchemaVersion %d (min=%d max=%d) was accepted",
 				sv, SchemaVersionMin, SchemaVersionMax)
@@ -74,11 +68,9 @@ func FuzzAuditEvent_SchemaVersionRangeGate(f *testing.F) {
 	})
 }
 
-// FuzzAuditEvent_SchemaVersionRangeGate_ExplicitTable is a table-driven
-// companion that runs the exact boundary values as explicit unit tests.
-// The fuzz test above drives random coverage; this test documents the
-// doctrinal boundary points as named cases auditors can read without
-// invoking the fuzz corpus.
+// TestAuditEvent_SchemaVersionRangeGate_ExplicitBoundaries runs the
+// boundary values as named cases, which can be read without the fuzz
+// corpus.
 func TestAuditEvent_SchemaVersionRangeGate_ExplicitBoundaries(t *testing.T) {
 	t.Parallel()
 

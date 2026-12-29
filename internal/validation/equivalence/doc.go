@@ -13,42 +13,24 @@
 //     |a-e| <= Atol + Rtol*|e|) but not all byte-identical — the attested
 //     functional-equivalence mode used when byte-exactness is not guaranteed
 //     across CPU architecture, BLAS build, or dtype-promotion path.
-//   - FAIL       any reference output is outside tolerance — fail-closed: the
+//   - FAIL any reference output is outside tolerance — fail-closed: the
 //     reconstruction is blocked (tampering, a wrong genome, or a broken
-//     runtime). Business never goes live on a model it cannot prove is right.
+//     runtime). No model comes up that the gate did not pass.
 //
 // The verdict is bound to the exact fixture set (SHA-256 FixturesHash,
-// order-independent) and is Ed25519-signable, so the release authority records a
-// non-repudiable proof that the recovered model is exact or provably equivalent.
+// order-independent), and the release authority signs it under its own
+// signature suite (ADR 0031).
 //
-// # Why this exists alongside probe_battery
+// # Why values and not hashes
 //
-// This gate is deliberately NOT the same instrument as
-// /internal/contracts/probe_battery, and the boundary matters:
-//
-//   - probe_battery answers behavioral SUCCESSION between DIFFERENT genomes
-//     (parent -> child under a DerivationMethod). It compares 32-byte
-//     RESPONSE HASHES — a probe either round-trips bit-identically or it does
-//     not — and aggregates the result as a per-method drift FRACTION (e.g.
-//     MaxDriftReconstruct = 8% of capability probes may change hash).
-//
-//   - equivalence answers numerical RECONSTRUCTION FIDELITY of the SAME genome
-//     recomputed on possibly different hardware. It compares raw tensor VALUES
-//     under an allclose tolerance.
-//
-// A hash test cannot express "numerically within 1e-6": a single last-bit
-// difference in one float changes the whole response hash, so a numerically
-// faithful cross-hardware reconstruction would register as ~100% hash drift and
-// blow through probe_battery's 8% DerivationReconstruct budget — even though the
-// model is, to any measurable tolerance, the same model. The cross-hardware
-// determinism experiments confirmed this: byte-identical output holds only under
-// a pinned+attested runtime, and breaks under BLAS build/version drift and
-// mixed-dtype promotion. This package is the numerical layer that lets such a
-// reconstruction be judged EQUIVALENT (safe) rather than falsely flagged as a
-// swap — the "funnel" that guarantees a correct-but-not-bit-identical failover
-// still comes up, while a genuinely wrong one is blocked.
-//
-// The two layers compose: probe_battery's identity probes map onto EXACT/critical
-// fixtures here; its capability drift budget is the coarse, hash-level cousin of
-// this package's value-level tolerance. See docs/adr/0008-equivalence-gate.md.
+// The gate answers one question: is this the same genome, recomputed on
+// hardware that may differ? A comparison of response hashes cannot answer it.
+// One different last bit in one float changes the whole hash, so a faithful
+// reconstruction on other hardware would look like a different model. The
+// cross-hardware determinism experiments show this: byte-identical output
+// holds only under a pinned and attested runtime, and breaks under BLAS
+// build/version drift and mixed-dtype promotion. The gate therefore compares the
+// tensor values under a tolerance: a correct failover that is not bit-identical
+// still comes up, and a wrong one is blocked. See
+// docs/adr/0008-equivalence-gate.md.
 package equivalence

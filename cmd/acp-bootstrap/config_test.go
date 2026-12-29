@@ -232,10 +232,11 @@ func TestValidate_TEEProvider(t *testing.T) {
 	c.TEE.InsecureSimulation = true
 	requireInvalid(t, c, "tee.insecure_simulation applies to the simulated provider only")
 
-	// Families whose producer this build does not run are refused up front.
+	// A family this build does not have is refused as any unknown name is.
 	c = minimalValidConfig()
 	c.TEE.Provider = "azure-sgx"
-	requireInvalid(t, c, `tee.provider "azure-sgx" is not available in this build`)
+	requireInvalid(t, c, "tee.provider invalid")
+	requireInvalid(t, c, `unknown provider "azure-sgx"`)
 }
 
 // TestDecodeConfig_EnclaveDefaultsYield: the listen addresses' defaults
@@ -504,7 +505,7 @@ func TestTEEConfig_Auto(t *testing.T) {
 	}
 }
 
-// tee.sealer (ADR 0025, step 1b): auto by default, tee or tpm2 by choice,
+// tee.sealer (ADR 0025): auto by default, tee or tpm2 by choice,
 // anything else refused.
 func TestTEEConfig_SealerMode(t *testing.T) {
 	c := DefaultConfig()

@@ -21,7 +21,9 @@
 #      tpm2-tools: an Azure guest has no /dev/sev-guest and no configfs-tsm
 #      — the paravisor issues the chip's SEV-SNP report at boot and keeps
 #      it in the vTPM (the HCL report at NV index 0x1400001), the daemons
-#      read it through tpm2-tools, and the key files are sealed to the vTPM;
+#      read it through tpm2-tools, and the key files are sealed to the vTPM.
+#      Its guard against guessing is widened, so that power cuts in a row do
+#      not lock the system disk;
 #   3. the VM reboots once, so that the key files are sealed on a settled
 #      boot: the vTPM sealer binds them to this boot's PCRs, and the
 #      image's first boot grows its root partition and moves a PCR (the
@@ -77,7 +79,9 @@ WORK=/root/vg-deploy; OUT=$VAR/record/$STAMP; INSTALLED=$VAR/.installed
 mkdir -p "$WORK" "$OUT" "$BIN" "$VAR"; cd "$WORK" || exit 1
 T0=$(date +%s.%N)
 mark() { echo "$1=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" >> "$OUT/timeline.txt"; }
-step() { echo "== $*"; echo "== $*" >> "$OUT/steps.txt"; }
+# step says what comes next: in the log, in the record, and on the serial
+# console, where deploy.sh reads it, whoever runs this script.
+step() { echo "== $*"; echo "== $*" >> "$OUT/steps.txt"; echo "== $*" > /dev/ttyS0 2>/dev/null || true; }
 note() { echo "$*" >> "$OUT/steps.txt"; }
 fail() {
   echo "FAILED: $*"; note "FAILED: $*"
@@ -85,10 +89,27 @@ fail() {
   exit 1
 }
 retry() { local n; for n in 1 2 3; do "$@" && return 0; [ "$n" = 3 ] && return 1; echo "  (attempt $n failed; retrying in $((n * 5)) s)"; sleep $((n * 5)); done; }
-apt_install() { # the image's own unattended upgrade holds the lock early in the first boot
+apt_free() { # the image's own unattended upgrade holds the lock early in the first boot
   local n=0; while fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1 && [ $n -lt 150 ]; do sleep 2; n=$((n+1)); done
-  DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -qq "$@" >/dev/null 2>&1
 }
+apt_install() { apt_free; DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=300 install -y -qq "$@" >/dev/null 2>&1; }
+# hold_boot leaves what the boot is made of as it is: the image's own upgrades pass the kernel, its loader and the lists
+# of Secure Boot over, and go on with the rest of the system. The key files open under the boot they are sealed in alone:
+# a kernel that came by itself would lock them at the next reboot.
+hold_boot() {
+  local parts
+  read -r -a parts <<< "$(dpkg-query -W -f='${db:Status-Status} ${Package}\n' 'linux-*' 'grub*' 'shim*' 'nullboot*' 'secureboot-db*' 2>/dev/null \
+    | sed -n 's/^installed //p' | tr '\n' ' ')"
+  [ "${#parts[@]}" -gt 0 ] || return 1
+  printf '%s\n' "${parts[@]}" > "$OUT/held.txt"
+  apt_free
+  retry apt-mark hold "${parts[@]}" > /dev/null
+}
+# widen_guard keeps power cuts in a row from stopping the machine. A TPM takes each for a wrong guess at a password, and
+# Azure's locks every key it guards at the third in a row. The key of the system disk is one: the machine does not start.
+# That key and ours are under the boot's PCRs, not under a password. Windows sets the same: 32 tries, one forgotten in ten
+# minutes. The vTPM keeps it.
+widen_guard() { retry tpm2_dictionarylockout --setup-parameters --max-tries=32 --recovery-time=600 --lockout-recovery-time=1000; }
 
 [ -n "$TAG" ] || fail "no vg-tag tag on this VM"
 
@@ -103,6 +124,9 @@ if [ ! -f "$INSTALLED" ]; then
   apt-get update -qq >/dev/null 2>&1 || true
   apt_install python3-venv python3-pip curl ca-certificates || fail "apt-get install python3-venv python3-pip"
   retry apt_install tpm2-tools || fail "apt-get install tpm2-tools"
+
+  step "the vTPM's guard against guessing, widened: it takes a power cut for a wrong guess"
+  widen_guard || fail "the vTPM's guard against guessing could not be widened (tpm2_dictionarylockout)"
 
   step "the vTPM and the chip's report in it (the HCL report); the chip's product from the report"
   { ls -la /dev/tpm0 /dev/tpmrm0 2>&1; tpm2_nvreadpublic 2>&1 | grep -A3 0x1400001; ls /dev/sev-guest /sys/kernel/config/tsm 2>&1; grep -m1 'model name' /proc/cpuinfo; } > "$OUT/vtpm.txt" 2>&1
@@ -190,7 +214,9 @@ PY
 conftest.make_base(sys.argv[1])
 open(sys.argv[2], "w").write("".join(json.dumps(e) + "\n" for e in conftest.EXAMPLES))' "$VAR/base" "$VAR/train.jsonl" ) || fail "making the base model"
 
-  step "installed; rebooting once so the key files are sealed on a settled boot (the vTPM's PCRs) — this script runs again from vaultgenome-deploy.service"
+  step "installed; the kernel and its loader are held as they are, and the VM reboots once so the key files are sealed on a settled boot (the vTPM's PCRs) — this script runs again from vaultgenome-deploy.service"
+  hold_boot || fail "the kernel and its loader could not be held as they are (apt-mark hold)"
+  note "held=$(wc -l < "$OUT/held.txt") packages of the boot"
   install -m 0755 "$0" "$SELF"
   # After the network and after systemd's PCR phase barrier: systemd
   # extends PCR 11 with the boot's phases (sysinit, then "ready" from
@@ -228,6 +254,7 @@ note "settled boot: $(journalctl --list-boots --no-pager 2>/dev/null | wc -l | t
 # that has not run yet extends PCR 11 to "ready" now.
 systemctl start systemd-pcrphase.service 2>/dev/null || true
 note "pcrphase=$(systemctl is-active systemd-pcrphase.service 2>/dev/null || echo absent)"
+note "vtpm_guard=$(tpm2_getcap properties-variable 2>/dev/null | sed -nE 's/^ *TPM2_PT_(MAX_AUTH_FAIL|LOCKOUT_INTERVAL|LOCKOUT_RECOVERY): */\1=/p' | tr '\n' ' ')"
 # The vTPM's PCRs and its event log as they are when the key files are
 # sealed: what a later boot must reproduce for them to open (the record
 # compares them with the boot after a restart).

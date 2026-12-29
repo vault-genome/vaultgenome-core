@@ -3,21 +3,23 @@
 
 package tee
 
-// What a family's Evidence is called on the wire, and the shape it
-// travels in (ADR 0025, step 2). The Return Path carries Evidence in a
-// RATS CMW record (RFC 9999) whose type is the media type here. For the
-// families whose reports come through the kernel's configfs-tsm — SEV-SNP,
-// TDX, and CCA when it comes — the message is the TSM report as ratsd
-// defines it and Veraison accepts it: the kernel's `outblob` (the report
-// or quote), the `auxblob` beside it (on SEV-SNP the certificate table
-// the host wrote, the VCEK among them) and the kernel's provider name;
-// `application/vnd.veraison.tsm-report+json` is its JSON form, the one
-// our JSON frames use. The other families keep the bytes their producers
-// make, under a provisional type of ours until each has a registered one.
-// Wrap and Unwrap are the two ends of the wire: the local producer's
-// Evidence into the message, the peer's message back into the Evidence
-// its builtin verifier reads — refusing, by name, a type that is not the
-// peer's family's.
+// What a family's Evidence is called on the wire, and the shape it travels in
+// (ADR 0025). The Return Path carries Evidence in a RATS CMW record (RFC 9999)
+// whose type is the media type here.
+//
+// The reports of gcp-sev-snp and gcp-tdx come through the kernel's
+// configfs-tsm, and the message is the TSM report as ratsd defines it and
+// Veraison accepts it: the kernel's `outblob` (the report or quote), the
+// `auxblob` beside it (on SEV-SNP the certificate table the host wrote, the
+// VCEK among them) and the kernel's provider name. Its JSON form,
+// `application/vnd.veraison.tsm-report+json`, is the one our JSON frames use.
+// The other families send the bytes their producers make, under types of our
+// own that are not registered (`application/vnd.vault-genome.*`).
+//
+// WrapEvidence and UnwrapEvidence are the two ends of the wire: the local
+// producer's Evidence into the message, and the peer's message back into the
+// Evidence its builtin verifier reads. A type that is not of the peer's
+// family is refused by name.
 
 import (
 	"encoding/base64"
@@ -32,31 +34,26 @@ const (
 	// MediaTypeTSMReportJSON is ratsd's TSM report in JSON (Veraison's
 	// sevsnp scheme accepts it as Evidence); the configfs-tsm families.
 	MediaTypeTSMReportJSON = "application/vnd.veraison.tsm-report+json"
-	// MediaTypeTSMReportCBOR is the same report in CBOR; not produced
-	// here yet, named so a Verifier's answer can be matched.
+	// MediaTypeTSMReportCBOR is the same report in CBOR. No message here
+	// uses it.
 	MediaTypeTSMReportCBOR = "application/vnd.veraison.tsm-report+cbor"
 	// MediaTypeSimulatedEvidence is the simulated TEE's signed statement.
 	MediaTypeSimulatedEvidence = "application/vnd.vault-genome.simulated-evidence"
-	// MediaTypeAzureCGPUEvidence is the Azure confidential-GPU composite
-	// (the chip's report, the vTPM quote, NVIDIA's tokens), provisional
-	// until it travels as a CMW collection.
+	// MediaTypeAzureCGPUEvidence is the Azure confidential-GPU envelope
+	// (azure_cgpu.go): the HCL report, the TPM quote and NVIDIA's tokens.
 	MediaTypeAzureCGPUEvidence = "application/vnd.vault-genome.azure-cgpu-evidence"
 	// MediaTypeAzureSEVSNPEvidence is the Azure SEV-SNP chip-and-vTPM
 	// envelope (azure_sev_snp.go): the HCL report and the TPM quote.
 	MediaTypeAzureSEVSNPEvidence = "application/vnd.vault-genome.azure-sev-snp-evidence"
 	// MediaTypeGCPSEVVTPMEvidence is the Compute Engine chip-and-vTPM
 	// envelope (gcp_sev_snp_vtpm.go): the chip's report, the AK's
-	// certificate chain and the TPM quote, provisional.
+	// certificate chain and the TPM quote.
 	MediaTypeGCPSEVVTPMEvidence = "application/vnd.vault-genome.gcp-sev-snp-vtpm-evidence"
 	// MediaTypeAWSSEVSNPEvidence is the EC2 SEV-SNP envelope
 	// (aws_sev_snp.go): the chip's report and the VLEK the host showed
-	// beside it, provisional.
+	// beside it.
 	MediaTypeAWSSEVSNPEvidence = "application/vnd.vault-genome.aws-sev-snp-evidence"
-	// MediaTypeSGXQuote is a DCAP quote (azure-sgx, intel-sgx-dcap),
-	// provisional.
-	MediaTypeSGXQuote = "application/vnd.vault-genome.sgx-quote"
-	// MediaTypeNitroAttestationDocument is the Nitro COSE_Sign1 document,
-	// provisional.
+	// MediaTypeNitroAttestationDocument is the Nitro COSE_Sign1 document.
 	MediaTypeNitroAttestationDocument = "application/vnd.vault-genome.nitro-attestation-document"
 )
 
@@ -76,8 +73,6 @@ func EvidenceMediaType(p Provider) (string, error) {
 		return MediaTypeGCPSEVVTPMEvidence, nil
 	case ProviderAWSSEVSNP:
 		return MediaTypeAWSSEVSNPEvidence, nil
-	case ProviderAzureSGX, ProviderIntelSGXDCAP:
-		return MediaTypeSGXQuote, nil
 	case ProviderAWSNitro:
 		return MediaTypeNitroAttestationDocument, nil
 	default:
@@ -85,8 +80,8 @@ func EvidenceMediaType(p Provider) (string, error) {
 	}
 }
 
-// TSMProviderName is the kernel's name for a configfs-tsm family — the
-// `provider` attribute, which the TSM report repeats.
+// TSMProviderName is the kernel's name for a family whose Evidence travels as
+// a TSM report: the `provider` attribute, which the report repeats.
 func TSMProviderName(p Provider) (string, error) {
 	switch p {
 	case ProviderGCPSEVSNP:

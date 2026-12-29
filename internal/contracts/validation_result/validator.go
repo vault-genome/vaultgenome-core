@@ -25,11 +25,10 @@ var validDimensions = map[Dimension]struct{}{
 	DimensionOperational: {},
 }
 
-// Validate runs static consistency checks. The aggregation-rule enforcement
-// itself (operational-first short-circuit, conditional_fail propagation) is
-// a test obligation of /internal/validation/service and of the doctrine
-// suite; here we only enforce the structural invariants of the verdict
-// object itself.
+// Validate runs static consistency checks: the structure of the verdict
+// object alone. That the overall verdict follows from the dimensions is the
+// rule of internal/validation/service, held by its tests and by
+// test/doctrine.
 func (v ValidationResult) Validate() error {
 	if v.SchemaVersion < SchemaVersionMin || v.SchemaVersion > SchemaVersionMax {
 		return shared_errors.Structural(shared_errors.CodeSchemaVersionUnsupported, "validation_result: schema_version out of supported range", nil)
@@ -76,7 +75,7 @@ func (v ValidationResult) Validate() error {
 		return shared_errors.Structural(shared_errors.CodeFieldValueInvalid, "validation_result: unknown overall_verdict", nil)
 	}
 	// Cross-check: if operational is fail, overall must be fail
-	// (operational is a veto per docs/doctrine/validation-thresholds.md §5).
+	// (operational is a veto: invariant 6, ADR 0004).
 	if op, ok := v.Dimensions[DimensionOperational]; ok {
 		if op.Verdict == VerdictFail && v.OverallVerdict != VerdictFail {
 			return shared_errors.Structural(shared_errors.CodeCrossFieldInconsistent, "validation_result: operational fail must propagate to overall fail", nil)

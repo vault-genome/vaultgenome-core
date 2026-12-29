@@ -15,10 +15,9 @@ import (
 )
 
 // A deployment that a button made has one command for its operator, vg, and
-// that is the same on every cloud. Until 2026-12-27 it printed the first
-// events of the audit log where a page promised the last, and each time it
-// read the log it started both services, those too that somebody had stopped:
-// in the middle of an incident, for example.
+// that is the same on every cloud. It prints the last events of the audit log,
+// and reading the log starts no service that somebody has stopped: in the
+// middle of an incident, for example.
 
 // hostCommand is vg as the script of that cloud writes it.
 func hostCommand(t *testing.T, cloud string) string {

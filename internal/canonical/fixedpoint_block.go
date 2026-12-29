@@ -5,11 +5,11 @@ package canonical
 
 import "math"
 
-// This file completes determinism-ladder rung 3: a FULLY INTEGER transformer
+// This file is determinism-ladder rung 3: a FULLY INTEGER transformer
 // block. Unlike the float64 kernel (rung 2, byte-identical only within a pinned
 // toolchain), every operation here is integer, so the output is byte-identical
-// on any CPU architecture, under any BLAS, at any thread count — BY CONSTRUCTION.
-// This is the guaranteed-availability path for cross-hardware regeneration.
+// on any CPU architecture, under any BLAS, at any thread count — BY
+// CONSTRUCTION. It is what a genome can be recomputed with on any hardware.
 //
 // # Representation
 //
@@ -52,8 +52,8 @@ func satInt32(x int64) int32 {
 	return int32(x)
 }
 
-// qRound converts a wide fixed-point-scaled accumulator scaled by 2^shift back
-// to Qf, rounding to nearest (half away from zero) and saturating.
+// qShiftRound converts a wide accumulator scaled by 2^shift back to Qf,
+// rounding to nearest (half away from zero) and saturating.
 func qShiftRound(acc int64, shift uint) int32 {
 	if shift == 0 {
 		return satInt32(acc)

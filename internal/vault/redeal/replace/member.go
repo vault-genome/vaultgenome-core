@@ -24,10 +24,9 @@
 //     machine joins: it opens its envelopes again then.
 //   - It accuses: an envelope does not open, or a sub-share does not
 //     check. It gives up the key it offered that dealer for that
-//     generation — one key, which opens that envelope and no other
-//     (finding A1-5) —, and whoever reads the dealing and the accusation
-//     finds who is wrong (statement.Dispute). The dealing is kept apart
-//     from those it took.
+//     generation — one key, which opens that envelope and no other —, and
+//     whoever reads the dealing and the accusation finds who is wrong
+//     (statement.Dispute). The dealing is kept apart from those it took.
 //   - It records that the dealing shows its dealer wrong: by itself
 //     (statement.ErrDealerFault); together with another dealing of that
 //     dealer which this machine keeps — a custodian deals its share of a
@@ -613,10 +612,9 @@ func (m Member) accuse(out Outcome, raw []byte, keyID string, key *escrow.Privat
 // the fault on the log, the key given up destroyed —, and one whose dealing
 // is not kept is taken off: the stop fell before anything else of it was
 // kept, nothing of it left the machine, and the dealing is checked anew
-// when it comes again (finding A2-5). What it keeps as its own accusation
-// and is none stops it. The accusations of the other members are not read
-// here: what a restart interrupted of those is finished by Judge
-// (judge.go).
+// when it comes again. What it keeps as its own accusation and is none
+// stops it. The accusations of the other members are not read here: what a
+// restart interrupted of those is finished by Judge (judge.go).
 func (m Member) Resume() ([][]byte, error) {
 	faults, err := m.Kept.Faults()
 	if err != nil {

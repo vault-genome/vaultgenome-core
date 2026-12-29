@@ -3,12 +3,13 @@
 
 package main
 
-// probe product <dir> <boot>: the code that ships, on this guest. The
-// gcp-sev-snp-vtpm producer quotes for a fresh nonce; the verifier, pinned to
-// the boot the first call recorded (<dir>/pinned-pcr-digest), checks the
-// evidence; the chip-and-vTPM sealer seals once and opens on every later
-// boot. The evidence, its nonce and the VCEK the verifier fetched are kept
-// under <dir>/<boot>/ for the offline tests.
+// probe product <dir> <boot> runs the product's own code on this guest. The
+// gcp-sev-snp-vtpm producer quotes for a fresh nonce. The verifier, pinned to
+// the boot that the first call recorded (<dir>/pinned-pcr-digest), checks the
+// evidence. The chip-and-vTPM sealer seals once and opens on every later
+// boot. The evidence and its nonce are kept under <dir>/product-<boot>/, and
+// the VCEK that the verifier fetched under <dir>/vcek-cache/, for the offline
+// tests.
 
 import (
 	"crypto/rand"

@@ -52,8 +52,7 @@ func newPeers(t *testing.T) *peers {
 	kid := ids.KeyID("worker-output-signer")
 	vk, err := workerStore.GenerateSigning(kid, keys.PurposeSigningAuthority)
 	require.NoError(t, err)
-	resolver := NewPublicKeyResolver(nil)
-	require.NoError(t, resolver.Register(kid, vk))
+	resolver := NewPublicKeyResolver(map[ids.KeyID]keys.VerifyingKey{kid: vk})
 	return &peers{
 		clientProducer: cp,
 		serverProducer: sp,
@@ -203,11 +202,11 @@ func TestSessionConfig_Defaults(t *testing.T) {
 	require.Equal(t, keys.PurposeSigningAuthority, c.WorkerKeyPurpose)
 
 	clock := shared_time.NewFakeClock(time.Unix(0, 0))
-	set := SessionConfig{Clock: clock, HandshakeTimeout: time.Minute, WorkerKeyPurpose: keys.PurposeSigningWitness}
+	set := SessionConfig{Clock: clock, HandshakeTimeout: time.Minute, WorkerKeyPurpose: keys.PurposeSigningAudit}
 	set.defaults()
 	require.Same(t, clock, set.Clock)
 	require.Equal(t, time.Minute, set.HandshakeTimeout)
-	require.Equal(t, keys.PurposeSigningWitness, set.WorkerKeyPurpose)
+	require.Equal(t, keys.PurposeSigningAudit, set.WorkerKeyPurpose)
 }
 
 // TestAccept_RefusesIncompleteConfig proves every mandatory field is

@@ -40,9 +40,9 @@ func (c *testCustodian) saidAsItIs(w Word) []byte {
 // such a key ends in is of low order, and every encapsulation to it is
 // refused. A sentinel that took that word could seal nothing from then on —
 // every generation's key is dealt to every custodian —, and one custodian,
-// with a word, would have stopped the primary sealing. The word is not
-// taken; the custodian's share goes where its last word has it, and the
-// state is sealed as before.
+// with a word, would stop the primary sealing. The word is not taken; the
+// custodian's share goes where its last word has it, and the state is
+// sealed as before.
 func TestAWordThatOffersAKeyNothingCanBeDealtToIsNotTaken(t *testing.T) {
 	if !kms.SuiteHPKEXWing.Available() {
 		t.Skip("the hybrid of ML-KEM-768 and X25519 is unavailable in this build's mode (ADR 0030)")

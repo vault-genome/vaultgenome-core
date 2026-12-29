@@ -552,6 +552,43 @@ func TestLiveDaemons_ShutdownIsPromptWhileSessionIdle(t *testing.T) {
 	}
 }
 
+// An authority that hangs, its host still taking connections, does not take
+// its worker with it: the worker calls again after each call that nobody
+// answered. Once the authority goes on it gives its next job to a session
+// whose worker is there, not to one that was left while it hung.
+func TestLiveDaemons_AWorkerOutlivesAnAuthorityThatHangs(t *testing.T) {
+	secrets := keygen(t)
+	v := startVault(t, secrets)
+	w, health := v.startWorkerWith(t, "acp-compute", workerIdentity{tlsFrom: secrets, teeFrom: secrets}, func(cfg map[string]any) {
+		cfg["runtime"].(map[string]any)["job_timeout_seconds"] = 5
+	})
+	waitReady(t, w, health+"/healthz")
+	sealed := v.sealGenome(t, "gen-0", true)
+	id, _ := v.submitGenome(t, sealed)
+	v.waitJob(t, id, "succeeded", jobTimeout)
+
+	goOn := v.proc.hold(t)
+	waitFor(t, time.Minute, "two calls of the worker that nobody answered", func() bool {
+		select {
+		case <-w.exited:
+			t.Fatalf("the worker ended while the authority hung, with %v", w.err)
+		default:
+		}
+		unanswered := 0
+		for _, line := range strings.Split(w.log.String(), "\n") {
+			if strings.Contains(line, "return-path cycle failed") && strings.Contains(line, "acp-compute: dial ") {
+				unanswered++
+			}
+		}
+		return unanswered >= 2
+	})
+	goOn()
+	id, _ = v.submitGenome(t, sealed)
+	if job := v.waitJob(t, id, "succeeded", jobTimeout); job.Gate == nil || job.Gate.Level != "EXACT" {
+		t.Fatalf("gate verdict: %+v", job.Gate)
+	}
+}
+
 // sagvd refuses to start when a listener reachable from the network
 // would be unauthenticated. The check runs before any socket is bound.
 func TestSagvd_RefusesUnauthenticatedNetworkExposure(t *testing.T) {

@@ -3,7 +3,7 @@
 """The destination side: load a restored genome and recompute its fixtures.
 
 `serve` speaks the equivalence gate's external-backend protocol
-(internal/validation/reconstruction/external.go) over a genome restored on
+(internal/validation/reconstruction/batched.go) over a genome restored on
 disk: one JSON request on stdin, one JSON response on stdout.
 
     {"fixture_id": "fx-000"}            -> {"dtype":"f32","shape":[k],"raw_b64":"..."}

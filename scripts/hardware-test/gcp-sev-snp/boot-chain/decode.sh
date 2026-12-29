@@ -16,8 +16,8 @@ SERIAL="${1:?usage: decode.sh <serial> <evidence dir>}"
 EVID="${2:?usage: decode.sh <serial> <evidence dir>}"
 mkdir -p "$EVID"
 python3 - "$SERIAL" "$EVID" <<'PY'
-# Each boot's tarball, from the first of its three copies whose SHA-256
-# matches the header; lines are "@@NNNN <76 base64 chars>".
+# Each boot's tarball, from its two copies on the console: the header's SHA-256
+# says when it is whole. A line is "@@NNNN <76 base64 chars>".
 import base64, hashlib, io, pathlib, re, sys, tarfile
 serial = pathlib.Path(sys.argv[1]).read_text(errors="replace").splitlines()
 evid = pathlib.Path(sys.argv[2])
@@ -37,8 +37,9 @@ for line in serial:
             cur["last"] = int(m.group(1))
             cur["lines"][cur["last"]] = m.group(2)
         elif cur.get("last") is not None and re.fullmatch(r"[A-Za-z0-9+/=]+", line):
-            # the rest of a line a capture piece broke off, no longer than
-            # the line can be: 76, or what the header's size leaves the last
+            # The rest of a line that a piece broke off, no longer than the
+            # line can be: 76, or for the last one what the header's size
+            # leaves.
             last = cur["last"]
             want = 76 if last < cur["n"] - 1 else cur["size"] - 76 * (cur["n"] - 1)
             have = cur["lines"][last]
@@ -89,9 +90,9 @@ if missing:
 PY
 
 python3 - "$EVID" > "$EVID/run.txt" <<'PY'
-# The run's record: per boot the kernel, the chip's measurement, whether the
-# AK is the certified one and the quote checks, the probe's lines; across
-# boots, which PCRs moved.
+# The run's record. Per boot: the kernel, the chip's measurement, whether the
+# AK is the certified one, whether its quote verifies, the probe's lines.
+# Across boots: which PCRs moved. At the end the verdict.
 import pathlib, re, sys
 evid = pathlib.Path(sys.argv[1])
 def read(p):
@@ -134,7 +135,8 @@ print("PCRs that moved B->C (the same kernel, a plain reboot): " + moved("B", "C
 print("PCRs that moved C->D (another kernel): " + moved("C", "D"))
 print("chip measurement the same on all four boots: " + str(len(set(meas.values())) == 1 and all(meas.values())))
 
-# The verdict, against what ADR 0037 says the family does.
+# The verdict: what ADR 0037 says of the family, check by check. What a boot
+# did not send fails its checks.
 def has(ph, f, text):
     return text in read(f"{ph}/{f}")
 kernels = {ph: read(f"{ph}/kernel.txt").strip() for ph in "ABCD"}
@@ -146,15 +148,12 @@ checks = [
     ("the chip-sealed text opens under another kernel (the gap the chip leaves)", has("D", "probe.txt", "chip open ok")),
     ("the vTPM seal under sha256:0-9 opens after a reboot", has("C", "probe.txt", "vtpm[sha256:0,1,2,3,4,5,6,7,8,9] open ok")),
     ("the vTPM seal under sha256:0-9 is refused under another kernel", has("D", "probe.txt", "vtpm[sha256:0,1,2,3,4,5,6,7,8,9] open REFUSED")),
+    ("the shipping verifier accepts the pinned boot (B)", has("B", "product.txt", "verify ok")),
+    ("the shipping verifier accepts it after a reboot (C)", has("C", "product.txt", "verify ok")),
+    ("the shipping verifier refuses another kernel (D)", has("D", "product.txt", "verify REFUSED") and has("D", "product.txt", "is not in the acceptable set")),
+    ("the chip-and-vTPM file opens after a reboot (C)", has("C", "product.txt", "both open ok")),
+    ("the chip-and-vTPM file does not open under another kernel (D)", has("D", "product.txt", "both open REFUSED")),
 ]
-if read("B/product.txt"):
-    checks += [
-        ("the shipping verifier accepts the pinned boot (B)", has("B", "product.txt", "verify ok")),
-        ("the shipping verifier accepts it after a reboot (C)", has("C", "product.txt", "verify ok")),
-        ("the shipping verifier refuses another kernel (D)", has("D", "product.txt", "verify REFUSED") and has("D", "product.txt", "is not in the acceptable set")),
-        ("the chip-and-vTPM file opens after a reboot (C)", has("C", "product.txt", "both open ok")),
-        ("the chip-and-vTPM file does not open under another kernel (D)", has("D", "product.txt", "both open REFUSED")),
-    ]
 for name, ok in checks:
     print(("PASS: " if ok else "FAIL: ") + name)
 print("RESULT: " + ("PASS" if all(ok for _, ok in checks) else "FAIL"))

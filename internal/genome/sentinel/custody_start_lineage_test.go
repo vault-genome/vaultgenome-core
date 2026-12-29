@@ -17,10 +17,10 @@ import (
 // say. It starts all the same, and deals to that set. The lineage is in its outbox,
 // and its own last heartbeat, under its own signature, names it by its
 // digest: the sentinel held it to the policy when it took it, and reads it
-// now for the set it shows. Before this was built it did not start in its
-// own outbox: its heartbeat stopped, and the custodians took the silence
-// for the loss of the primary. A lineage in the outbox that its heartbeat
-// does not name is held to the policy as one a custodian gives.
+// now for the set it shows. A sentinel that did not start here would have no
+// heartbeat, and the custodians would take the silence for the loss of the
+// primary. A lineage in the outbox that its heartbeat does not name is held to
+// the policy as one a custodian gives.
 func TestStartedAgainTheSentinelDealsToTheSetOfTheLineageItTook(t *testing.T) {
 	r := newRig(t)
 	_, pubs := custodianKeys(t, 4)
@@ -93,7 +93,7 @@ func TestStartedAgainTheSentinelDealsToTheSetOfTheLineageItTook(t *testing.T) {
 			t.Fatalf("the lineage %q, which the heartbeat does not name, with no verifier to hold it to: %v", other, err)
 		}
 	}
-	// Held to the policy, it is taken as before.
+	// Held to the policy, it is taken.
 	held, err := New(cfg)
 	must(t, err)
 	if by := held.custody.by(); by != secondRedealing {

@@ -614,7 +614,7 @@ VARIANTS_FO = {
 
 
 # ---------------------------------------------------------------------------------------------
-# Part four: custody (ADR 0042; internal/genome/keyshare, internal/vault/custody, sagvd failover
+# Part four: custody (ADR 0042; internal/genome/keyshare, internal/vault/failover, sagvd failover
 # as a custodian, acp-bootstrap). The authority is three custodians, each with a signing key and
 # an escrow key of its own. The sentinel splits the genome key into three shares of which any two
 # give the key, puts a commitment to the sharing in the seal record, and encapsulates each share
@@ -644,8 +644,7 @@ VARIANTS_FO = {
 #   L    the release runs to its end: an opening is reachable (the tool answers "false" to its
 #        unreachability; a model in which nothing can be opened would satisfy the rest emptily)
 # The ten are one query declaration: the tool then saturates once for a model, not once for each
-# query. Declared one by one they get the same verdicts (compared for the eight models on
-# 2026-11-18) and take several times as long.
+# query. Declared one by one they get the same verdicts and take several times as long.
 # The variants give the attacker one custodian or two, escrow the whole key to each custodian
 # (the alternative ADR 0042 refuses), let the stop reach fewer custodians, leak the chips' key,
 # or hand over the primary.
@@ -1522,18 +1521,17 @@ VARIANTS_CB = {
 }
 
 
-# Part four, continued: the sentinel's last word, as the standby names it (ADR 0042, decision 6;
-# step 9d of its implementation). A custodian does not vouch for a generation sealed after the
-# sentinel's last word: whatever stands after that word may be another hand's. Which word is the
-# last, a custodian knows from its own copy of the outbox, and that copy may be behind. So the
-# standby names, in every handshake and under its chip's quote, the latest word of the sentinel's
-# that its own copy holds: the digest of the file, word and signatures together. The custodian
-# takes that file and no other and holds the word in it to the sentinel's key and the primary's
-# chip, as it holds its own; a word that passes is the sentinel's, and the custodian goes by the
-# later of the two, and one that does not pass does not count. A custodian that is not given the
-# named file neither releases nor refuses: what it could not check is no finding. Whoever stands
-# between the custodians and the standby can then delay a failover, and cannot turn it back to an
-# older generation.
+# Part four, continued: the sentinel's last word, as the standby names it (ADR 0042, decision 6).
+# A custodian does not vouch for a generation sealed after the sentinel's last word: whatever
+# stands after that word may be another hand's. Which word is the last, a custodian knows from its
+# own copy of the outbox, and that copy may be behind. So the standby names, in every handshake
+# and under its chip's quote, the latest word of the sentinel's that its own copy holds: the
+# digest of the file, word and signatures together. The custodian takes that file and no other and
+# holds the word in it to the sentinel's key and the primary's chip, as it holds its own; a word
+# that passes is the sentinel's, and the custodian goes by the later of the two, and one that does
+# not pass does not count. A custodian that is not given the named file neither releases nor
+# refuses: what it could not check is no finding. Whoever stands between the custodians and the
+# standby can then delay a failover, and cannot turn it back to an older generation.
 #
 # Two generations, g1 and g2 after it, and one span. The sentinel's first word names g1 and a
 # later one g2; which of them reached a custodian's own copy is the attacker's to choose. What
@@ -1895,7 +1893,7 @@ VARIANTS_LW = {
 
 # ---------------------------------------------------------------------------------------------
 # Part five: the word of a custodian (ADR 0042, decisions 4 and 9; internal/genome/sentinel,
-# internal/genome/custodykeys, sagvd failover as a custodian, acpctl sentinel watch). A custodian
+# internal/genome/sharekeys, sagvd failover as a custodian, acpctl sentinel watch). A custodian
 # that holds its share of a generation says so to the sentinel in a word it signs and its chip
 # quotes, and names in the word the key the next share is to be encapsulated to: a key made on
 # that machine for that share. The sentinel deals a share to the key of the newest word it holds
@@ -2666,11 +2664,11 @@ VARIANTS_CN = {
 
 
 # Part seven, continued: a custodian that released nothing of the generation restored follows the
-# others (ADR 0042, decision 11; step 9e of its implementation). A custodian goes on with the
-# standby's chain from a restore it confirmed itself, and only one that released a share
-# confirms: its confirmation is the standby's receipt held to its own release. A custodian whose
-# share did not open, or that refused the generation the two others released, confirmed nothing,
-# and stayed with a primary that is gone: the chain that went on had two custodians of three.
+# others (ADR 0042, decision 11). A custodian goes on with the standby's chain from a restore it
+# confirmed itself, and only one that released a share confirms: its confirmation is the standby's
+# receipt held to its own release. A custodian whose share did not open, or that refused the
+# generation the two others released, confirmed nothing, and stayed with a primary that is gone:
+# the chain that went on had two custodians of three.
 #
 # What it goes by is in the standby's chain already. The standby's sentinel seals nothing until
 # it holds the words of as many custodians as the threshold, and a custodian addresses a word to
@@ -3006,11 +3004,10 @@ VARIANTS_FL = {
 }
 
 
-# Part eight: a lost custodian is replaced by the rest (ADR 0042, decision 8; steps 10 to 13 of
-# its implementation). Four families, in the order of the act: a custodian hears another, or does
-# not (`heard-`); who decides that one is lost, and which machine comes in (`replace-`); the
-# shares, made anew (`redeal-`); and a sub-share that does not check (`accuse-`). All four were
-# written before the code.
+# Part eight: a lost custodian is replaced by the rest (ADR 0042, decision 8). Four families, in
+# the order of the act: a custodian hears another, or does not (`heard-`); who decides that one is
+# lost, and which machine comes in (`replace-`); the shares, made anew (`redeal-`); and a
+# sub-share that does not check (`accuse-`).
 #
 # Part eight, first: a custodian hears another. Each custodian asks every other, at the endpoint
 # the policy gives, with a number of its own. The answer names the policy, who answers, who asked
@@ -4359,10 +4356,10 @@ VARIANTS_RN = {
 
 
 # ---------------------------------------------------------------------------------------------
-# Part nine: the ring (ADR 0044, ADR 0045; stage 4 of the plan). The operator's policy names a
-# fleet — here three servers, A the primary of the turn, B and C — each by its chip and its own
-# sentinel key, and three custodians hold the genome key in shares, two of which give it (part
-# four). Six families, each with a template of its own, as the parts before it.
+# Part nine: the ring (ADR 0044, ADR 0045). The operator's policy names a fleet — here three
+# servers, A the primary of the turn, B and C — each by its chip and its own sentinel key, and
+# three custodians hold the genome key in shares, two of which give it (part four). Six families,
+# each with a template of its own, as the parts before it.
 #
 # First: choosing and going on, in one turn. On the primary's report each custodian decides by
 # itself, as in part four, and then chooses a fleet server: it asks the server, which answers
@@ -5975,13 +5972,13 @@ VARIANTS_RG6 = {
 
 # ---------------------------------------------------------------------------------------------
 # Part nine, seventh: a replacement the ring goes on with (ADR 0042, decisions 8 and 9; ADR 0044,
-# decisions 2 and 7; step 11a of the plan). A custodian of the ring was lost, and the machine
-# next in the policy's reserve came into its place: custodians two and three dealt their shares
-# of the generation anew, and the new set — the machine that came in, two and three — accepted
-# the new sharing and put it in force (part eight). Then the ring moved: B is the primary of the
-# next turn. It takes the shares of the generation from the custodians that come to it, each in
-# a token under its custodian's signing key, goes on, and its sentinel seals the next generation
-# and deals its key, in shares, to the escrow keys of the set it holds.
+# decisions 2 and 7). A custodian of the ring was lost, and the machine next in the policy's
+# reserve came into its place: custodians two and three dealt their shares of the generation anew,
+# and the new set — the machine that came in, two and three — accepted the new sharing and put it
+# in force (part eight). Then the ring moved: B is the primary of the next turn. It takes the
+# shares of the generation from the custodians that come to it, each in a token under its
+# custodian's signing key, goes on, and its sentinel seals the next generation and deals its key,
+# in shares, to the escrow keys of the set it holds.
 #
 # Which set that is, is what this family is about. The policy names the set before the
 # replacement: no policy is signed for a replacement (ADR 0042, decision 9), and the ring moves

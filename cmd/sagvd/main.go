@@ -24,7 +24,6 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
-	"github.com/vault-genome/vaultgenome-core/internal/vault/incident"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/jobstore"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/orchestration"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/trust"
@@ -40,9 +39,8 @@ var (
 
 func main() {
 	version, commit = buildinfo.Resolve(version, commit)
-	// Sub-command dispatch (version / help) — these short-circuit
-	// before any daemon wiring so the binary remains cheap to probe
-	// in CI.
+	// The subcommands. version and help answer before anything of the
+	// daemon is built.
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "version", "--version", "-v":
@@ -58,12 +56,9 @@ func main() {
 			}
 			return
 		case "crosscloud-restore":
-			// Phase 4 Cross-Cloud KMS-Mediated Restore CLI entry
-			// point. Loads cross-cloud materials from the same
-			// config file the daemon uses, instantiates a
-			// kms.Coordinator, and runs CoordinateRestore once.
-			// Output is JSON: CoordinationResult on success;
-			// classified-error envelope on failure.
+			// Releases genome keys to an attested destination in another cloud,
+			// once (ADR 0006), under the configuration file the daemon uses. It
+			// prints JSON: the CoordinationResult, or the classified error.
 			if failed("sagvd crosscloud-restore", runCrossCloudRestoreCmd(os.Args[2:])) {
 				os.Exit(1)
 			}
@@ -281,7 +276,6 @@ func runDaemon(args []string) error {
 			Profiles:       []string{PolicyProfileGate},
 			StopList:       stopList,
 			StopHold:       stopHold,
-			Zeroizer:       incident.ZeroizerFunc(mat.Store.Zeroize),
 		})
 		if err != nil {
 			return fmt.Errorf("sagvd: build the orchestration authority: %w", err)

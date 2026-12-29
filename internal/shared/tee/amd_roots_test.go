@@ -51,7 +51,7 @@ func TestPinnedAMDRoots_MatchRecordedFingerprints(t *testing.T) {
 }
 
 // TestVerifyAMDCertChains_KDSChains: the chains AMD KDS serves for each
-// product line verify and are recognised as that product's, and a file holds
+// product line verify and are recognized as that product's, and a file holds
 // them together: each is named, in the order of the file.
 func TestVerifyAMDCertChains_KDSChains(t *testing.T) {
 	t.Parallel()
@@ -250,10 +250,9 @@ func foreignAMDChain(t *testing.T) (chainPEM, vcekDER []byte) {
 }
 
 // TestAMDChain_ForeignRootRefused: a chain whose signatures all check but
-// whose root is not AMD's is refused — at load (VerifyAMDCertChains), at
-// verification (realVerifyAMDChain) and at construction of both verifiers —,
-// and so is a file that holds one beside a genuine chain. Before ADR 0024 the
-// first two accepted it.
+// whose root is not AMD's is refused at load (VerifyAMDCertChains), at
+// verification (realVerifyAMDChain) and at construction of both verifiers, and
+// so is a file that holds one beside a genuine chain.
 func TestAMDChain_ForeignRootRefused(t *testing.T) {
 	t.Parallel()
 	chain, vcek := foreignAMDChain(t)

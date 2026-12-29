@@ -28,8 +28,8 @@ import (
 // well-known document over the same TLS), is verified and judged, and
 // the measurement read from the report is what the Verifier affirmed.
 // Runs only with VG_VERAISON_URL set (scripts/hardware-test/veraison-live);
-// VG_VERAISON_CA, VG_VERAISON_CLIENT_CERT and VG_VERAISON_CLIENT_KEY are
-// the bench's TLS files; VG_VERAISON_EVIDENCE_DIR keeps the record.
+// VG_VERAISON_CA, VG_VERAISON_CLIENT_CERT and VG_VERAISON_CLIENT_KEY name
+// the files of its TLS, and VG_VERAISON_EVIDENCE_DIR where the record is kept.
 func TestRATSVerifier_LiveVeraison_GCPSEVSNPReport(t *testing.T) {
 	url := os.Getenv("VG_VERAISON_URL")
 	if url == "" {

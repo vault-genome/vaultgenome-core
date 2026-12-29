@@ -179,8 +179,8 @@ func TestConfirmRestore_WhoseDoingItsErrorIs(t *testing.T) {
 }
 
 // A destination's answer in place of a receipt says that it has the key
-// whole, or had it, by the code it carries, however deep: it restores it
-// now, or its restore failed. Nothing else says so.
+// whole, or had it, by the code it carries, however deep: it is restoring
+// the genome, or its restore failed. Nothing else says so.
 func TestHasKey(t *testing.T) {
 	t.Parallel()
 	said := func(code string) error { return shared_errors.Operational(code, "said", nil) }

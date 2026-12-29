@@ -11,20 +11,28 @@
 # token from the run's private bucket, publishes its own identity there
 # (endpoint, TDX measurement), pulls the primary's outbox replica itself,
 # and when the authority is done packs its receipts and logs into
-# out/destination.tgz. No sealer on a TDX host: it receives, it does not
-# escrow.
+# out/destination.tgz. Its TLS key and token are sealed to this guest's vTPM
+# (ADR 0022, 0023).
 set -u
 exec > >(tee -a /root/destination.log) 2>&1
 BUCKET=$(curl -s -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/attributes/vg-bucket")
 OUT=/root/out; REPLICA=/root/replica; mkdir -p "$OUT" "$REPLICA" /root/restored /opt/worker /root/dest; cd /root
 step() { echo "== $(date -u +%H:%M:%S) $*"; echo "== $(date -u +%H:%M:%S) $*" >> "$OUT/steps.txt"; }
+came() { # came SECONDS WHAT COMMAND…: waits for it, and the record says whether it came
+  local n=0 limit="$1" what="$2"; shift 2
+  until "$@" > /dev/null 2>&1; do
+    [ "$n" -lt "$limit" ] || { echo "after ${n}s still not: $what" >> "$OUT/steps.txt"; return 1; }
+    sleep 1; n=$((n+1))
+  done
+  echo "$what after ${n}s" >> "$OUT/steps.txt"
+}
 finish() {
   [ -f /root/acp-bootstrap.pid ] && kill -TERM "$(cat /root/acp-bootstrap.pid)" 2>/dev/null; sleep 2
   cp /root/destination.log "$OUT/console.log" 2>/dev/null || true
   cp /root/acp-bootstrap.log "$OUT/acp-bootstrap.log" 2>/dev/null || true
   ls -la /root/restored > "$OUT/restored-ls.txt" 2>/dev/null || true
   for r in /root/restored/*.receipt.json; do [ -f "$r" ] && cp "$r" "$OUT/"; done
-  for d in /root/restored/*/; do [ -d "$d" ] && { echo "$(basename "$d")"; ls "$d"; head -c 200 "$d/adapter/adapter_model.safetensors" 2>/dev/null | sha256sum; } >> "$OUT/restored-tree.txt"; done
+  for d in /root/restored/*/; do [ -d "$d" ] && { echo "$(basename "$d")"; ls "$d"; ( cd "$d" && sha256sum adapter/adapter_model.safetensors ) || true; } >> "$OUT/restored-tree.txt"; done
   ls "$REPLICA" > "$OUT/replica-ls.txt" 2>/dev/null || true
   curl -s http://127.0.0.1:8444/metrics > "$OUT/acp-bootstrap-metrics.txt" 2>/dev/null || true
   tar -C "$OUT" -czf /root/out.tgz . 2>/dev/null && gcs_put /root/out.tgz out/destination.tgz 2>/dev/null || true
@@ -90,8 +98,7 @@ acp-bootstrap identity -config /root/dest.json > "$OUT/destination-identity.json
 echo "acp-bootstrap identity exit=$?" >> "$OUT/steps.txt"
 nohup acp-bootstrap -config /root/dest.json > /root/acp-bootstrap.log 2>&1 &
 echo $! > /root/acp-bootstrap.pid
-n=0; until curl -sf http://127.0.0.1:8444/readyz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-echo "acp-bootstrap ready after ${n}s" >> "$OUT/steps.txt"
+came 60 "acp-bootstrap ready" curl -sf http://127.0.0.1:8444/readyz
 
 step "publish this destination's identity: endpoint on the VPC, TDX measurement"
 python3 - "$INTERNAL_IP" <<'PY'

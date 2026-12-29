@@ -5,7 +5,7 @@
 
 package chain_test
 
-// ADR 0034, part three: the auditor's own verifier of the audit log
+// ADR 0034, decision 6: the auditor's own verifier of the audit log
 // (tools/auditor/verify_audit.py — the standard library of Python, the
 // bbolt file read as bytes, the curves written out) against the product's
 // `acpctl audit verify`, on the same files: every genuine log on record,
@@ -33,7 +33,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/vault-genome/vaultgenome-core/internal/audit/chain"
+	"github.com/vault-genome/vaultgenome-core/internal/audit/chain/chaintest"
 	"github.com/vault-genome/vaultgenome-core/internal/audit/store"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
@@ -112,7 +112,7 @@ func writeLog(t *testing.T, dir string, suite crypto.SignatureSuite, n int) (db,
 	require.NoError(t, os.WriteFile(pem, pubPEM, 0o644))
 	bs, err := store.Open(db)
 	require.NoError(t, err)
-	c := chain.NewInMemoryChain()
+	c := chaintest.New()
 	t0 := time.Date(2026, 10, 22, 23, 0, 0, 123456789, time.UTC)
 	for i := 0; i < n; i++ {
 		payload := fmt.Sprintf(`{"suite":%q,"n":%d,"note":"<tag> & \"quotes\"   — кириллица, 日本語","nested":{"z":[1,2,{"a":null,"b":true}],"empty":"","zero":0},"when":"%s"}`,
@@ -135,17 +135,14 @@ func writeLog(t *testing.T, dir string, suite crypto.SignatureSuite, n int) (db,
 	return db, pem, kid
 }
 
-// mutate copies src to dst and flips one byte at offset from the nth
-// occurrence of needle — inside an event's stored JSON, so that the file
-// stays a bbolt file and the event stays JSON.
 // mutate writes into dst the log of src with one byte flipped, offset
 // bytes into an occurrence of needle: the nth, or the first after it whose
-// flip changes what the log holds. A bbolt file that a daemon wrote for a
-// while keeps copies of values on its free pages, which no reader reads: a
-// flip that lands on one leaves the log as it was, and makes no mutant (on
-// 2026-11-28 a custodian's log of the authority-quorum kit held 9
-// occurrences of "prev_hash" for 5 events, and the third was such a copy).
-// A needle no occurrence of which changes the log fails the test.
+// flip changes what the log holds. The byte is inside an event's stored
+// JSON, so that the file stays a bbolt file and the event stays JSON. A
+// bbolt file that a daemon wrote for a while keeps copies of values on its
+// free pages, which no reader reads: a flip that lands on one leaves the
+// log as it was, and makes no mutant. A needle no occurrence of which
+// changes the log fails the test.
 func mutate(t *testing.T, src, dst string, needle []byte, nth, offset int) {
 	t.Helper()
 	b, err := os.ReadFile(src)
@@ -266,9 +263,9 @@ func TestDifferential_Auditor(t *testing.T) {
 			// with no tip.
 			raw, err := os.ReadFile(kept[i])
 			require.NoError(t, err)
-			suite, _, err := crypto.ParsePublicKeyPEM(raw)
+			key, err := crypto.ParsePublicKeyFile(raw)
 			require.NoError(t, err)
-			cases = append(cases, tc{name: "genuine, no event:" + rel, db: db, pem: kept[i], kid: noEventKID, suite: suite, wantOK: true})
+			cases = append(cases, tc{name: "genuine, no event:" + rel, db: db, pem: kept[i], kid: noEventKID, suite: key.Suite, wantOK: true})
 			continue
 		}
 		if withEvents < 0 {

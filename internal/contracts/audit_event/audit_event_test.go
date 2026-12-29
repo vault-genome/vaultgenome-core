@@ -115,12 +115,11 @@ func TestAuditEvent_AllKindsAreValidated(t *testing.T) {
 		KindCandidateReceived, KindValidationStarted, KindValidationDimension,
 		KindValidationFinding, KindValidationCompleted, KindReleaseDecided,
 		KindIncidentDetected, KindIncidentTerminated,
-		// Receive-side envelope/decision (SchemaVersion 2).
+		// Receive-side (SchemaVersion 2).
 		KindDisclosureReceived, KindReconstitutionDecided,
-		// Receive-side validator (SchemaVersion 3). Stage G.
+		// Receive-side validation (SchemaVersion 3).
 		KindRecvValidationStarted, KindRecvValidationCompleted,
-		// Cross-cloud KMS-mediated restore (SchemaVersion 4). Phase 4.
-		// See ADR 0006.
+		// Cross-cloud KMS-mediated restore (SchemaVersion 4). See ADR 0006.
 		KindCrossCloudHandshakeInitiated, KindCrossCloudAttestationVerified,
 		KindKeyReleaseAuthorized, KindCrossCloudRestoreCompleted,
 		// Recorded refusals (SchemaVersion 5). See ADR 0010.
@@ -147,9 +146,9 @@ func TestAuditEvent_AllKindsAreValidated(t *testing.T) {
 	}
 }
 
-// TestAuditEvent_SchemaVersion_MinBackwardCompatible asserts that a v1
-// writer is still readable by a v4 reader — the whole point of holding
-// SchemaVersionMin at 1 when bumping SchemaVersionMax over time.
+// TestAuditEvent_SchemaVersion_MinBackwardCompatible asserts that this
+// build reads a v1 record: SchemaVersionMin stays 1 as SchemaVersionMax
+// rises.
 func TestAuditEvent_SchemaVersion_MinBackwardCompatible(t *testing.T) {
 	t.Parallel()
 	e := validFixture()
@@ -157,10 +156,8 @@ func TestAuditEvent_SchemaVersion_MinBackwardCompatible(t *testing.T) {
 	require.NoError(t, e.Validate())
 }
 
-// TestAuditEvent_SchemaVersion_V2BackwardCompatible asserts that a v2
-// writer is still readable by a v4 reader. v2 is the schema that Stage
-// F.2 froze for receive-side envelope/decision kinds; subsequent Kind
-// additions do not break v2 records.
+// TestAuditEvent_SchemaVersion_V2BackwardCompatible asserts that this build
+// reads a v2 record, of the version with the first two receive-side kinds.
 func TestAuditEvent_SchemaVersion_V2BackwardCompatible(t *testing.T) {
 	t.Parallel()
 	e := validFixture()
@@ -168,10 +165,9 @@ func TestAuditEvent_SchemaVersion_V2BackwardCompatible(t *testing.T) {
 	require.NoError(t, e.Validate())
 }
 
-// TestAuditEvent_SchemaVersion_V3BackwardCompatible asserts that a v3
-// writer is still readable by a v4 reader. v3 is the schema that Stage G
-// froze for receive-side validator kinds; Phase 4's cross-cloud Kind
-// additions do not break v3 records.
+// TestAuditEvent_SchemaVersion_V3BackwardCompatible asserts that this build
+// reads a v3 record, of the version with the two receive-side validation
+// kinds.
 func TestAuditEvent_SchemaVersion_V3BackwardCompatible(t *testing.T) {
 	t.Parallel()
 	e := validFixture()
@@ -179,9 +175,8 @@ func TestAuditEvent_SchemaVersion_V3BackwardCompatible(t *testing.T) {
 	require.NoError(t, e.Validate())
 }
 
-// TestAuditEvent_SchemaVersion_V4BackwardCompatible asserts that a v4
-// record (the four cross-cloud kinds of ADR 0006) is still readable by a
-// v6 reader.
+// TestAuditEvent_SchemaVersion_V4BackwardCompatible asserts that this build
+// reads a v4 record (the four cross-cloud kinds of ADR 0006).
 func TestAuditEvent_SchemaVersion_V4BackwardCompatible(t *testing.T) {
 	t.Parallel()
 	e := validFixture()
@@ -189,8 +184,8 @@ func TestAuditEvent_SchemaVersion_V4BackwardCompatible(t *testing.T) {
 	require.NoError(t, e.Validate())
 }
 
-// TestAuditEvent_SchemaVersion_V5BackwardCompatible asserts that a v5
-// record (KindKeyReleaseDenied, ADR 0010) is still readable by a v6 reader.
+// TestAuditEvent_SchemaVersion_V5BackwardCompatible asserts that this build
+// reads a v5 record (KindKeyReleaseDenied, ADR 0010).
 func TestAuditEvent_SchemaVersion_V5BackwardCompatible(t *testing.T) {
 	t.Parallel()
 	e := validFixture()
@@ -198,8 +193,8 @@ func TestAuditEvent_SchemaVersion_V5BackwardCompatible(t *testing.T) {
 	require.NoError(t, e.Validate())
 }
 
-// TestAuditEvent_SchemaVersion_V10BackwardCompatible asserts that a v10
-// record (KindChainContinued, ADR 0041) is still readable by a v11 reader.
+// TestAuditEvent_SchemaVersion_V10BackwardCompatible asserts that this
+// build reads a v10 record (KindChainContinued, ADR 0041).
 func TestAuditEvent_SchemaVersion_V10BackwardCompatible(t *testing.T) {
 	t.Parallel()
 	e := validFixture()
@@ -208,10 +203,8 @@ func TestAuditEvent_SchemaVersion_V10BackwardCompatible(t *testing.T) {
 	require.NoError(t, e.Validate())
 }
 
-// TestAuditEvent_SchemaVersion_V11CurrentAccepted asserts the current
-// write-side schema version is accepted. ADR 0042 bumps
-// SchemaVersionCurrent from 10 → 11 with the six kinds of a custodian's
-// log.
+// TestAuditEvent_SchemaVersion_V11CurrentAccepted asserts that the version
+// this build writes is accepted: 11, with the kinds of ADR 0042.
 func TestAuditEvent_SchemaVersion_V11CurrentAccepted(t *testing.T) {
 	t.Parallel()
 	e := validFixture()

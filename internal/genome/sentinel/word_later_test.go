@@ -27,12 +27,12 @@ func (s silenced) Unwrap() tee.Verifier { return s.Verifier }
 // (WordCheck.Later), is held to its custodian's signature and to what its
 // report claims — the measurement it names, over the word, is one the
 // policy pins —, and not to its chip's maker again (ADR 0042, "What a later
-// reader cannot check"; finding N9): with the maker silent it is taken all
-// the same, where a word as it comes from its custodian is not. What the
-// report claims is held all the same: a measurement the policy does not
-// pin, the report of another word of the custodian under its signature,
-// and a report of another attestor than the policy pins are refused; a
-// verifier that reads no claims has not checked the word (tee.ErrUnreachable).
+// reader cannot check"): with the maker silent it is taken all the same, where
+// a word as it comes from its custodian is not. What the report claims is held
+// all the same: a measurement the policy does not pin, the report of another
+// word of the custodian under its signature, and a report of another attestor
+// than the policy pins are refused; a verifier that reads no claims has not
+// checked the word (tee.ErrUnreachable).
 func TestWordReadLaterIsHeldToWhatItsReportClaims(t *testing.T) {
 	r := newWordRig(t)
 	given := r.said(r.word())

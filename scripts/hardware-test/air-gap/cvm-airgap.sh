@@ -2,35 +2,31 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Startup script for a GCP Confidential VM (Ubuntu 24.04) — AMD SEV-SNP,
-# or Intel TDX with vg-tee=tdx: the Return Path on a host that loses its
-# route to the world.
+# The guest's half of the air-gap kit (run.sh): the startup script of a
+# Confidential VM on Ubuntu 24.04, AMD SEV-SNP or, with vg-tee=tdx, Intel
+# TDX. The host loses its route to the world in the middle of the script.
 #
-# Two phases. Connected: the binaries, the worker's runtime, the AMD chain
-# from KDS (verified against the pinned roots), the key material, the
-# identities and pins — and `acpctl tee prefetch` for each daemon's
-# configuration, which fills the peer verifier's cache with what this
-# host's own evidence needs: on SEV-SNP this chip's VCEK from AMD KDS, on
-# TDX the TCB info of this platform and the QE identity from Intel PCS;
-# `acpctl tee cache-status` says what is there and until when. The guest then prints ===AIRGAP-READY=== and waits
-# for the runner to put it behind a firewall rule that denies all egress
-# (a network tag). Air-gapped: egress is shown dead (AMD KDS and the bucket
-# unreachable, the metadata server reachable), the key files are sealed,
-# a genome fine-tuned and sealed with the runtime offline, both daemons
-# started, the Return Path handshake verified from the cache alone, a gate
-# job gated EXACT, the audit log verified. Then the negative: the caches
-# wiped, both daemons restarted — the handshake must be refused, naming
-# KDS (fail closed, nothing admitted on a cache that is not there); the
-# caches restored from the copy taken while connected, both restarted, a
-# job gated EXACT again.
+# Connected, it takes the binaries, the worker's runtime and AMD's chain,
+# makes the keys and pins the identities. `acpctl tee prefetch` fills each
+# daemon's cache with what this host's own evidence needs: on SEV-SNP the
+# chip's VCEK from AMD KDS, on TDX the platform's TCB info and the QE
+# identity from Intel PCS. It prints ===AIRGAP-READY=== and waits for the
+# runner to cut it off.
 #
-# Inputs (instance metadata): vg-bucket — the run's bucket holding
-# e2e/{sagvd,acp-compute,acpctl,keygen,genome-worker.tgz}; vg-tag — the
-# network tag the runner adds to cut egress. Output: a base64 tarball of
-# the results on the serial console between ===E2E-BEGIN=== and
-# ===E2E-END=== (three copies), decoded by the Return Path kit's
-# decode-results.sh. No key, seed, token, config or cached certificate's
-# bytes leave the VM; the VM and the bucket die with the run.
+# With no route, it records which routes are dead, seals the key files,
+# makes a genome and starts both daemons. The handshake is verified from the
+# caches alone and a gate job runs. Then the caches are wiped and both
+# daemons started again: the handshake must be refused, with the vendor
+# named. The caches come back from the copy, and a job is gated again.
+#
+# Inputs (instance metadata): vg-bucket, the bucket that holds e2e/{sagvd,
+# acp-compute,acpctl,keygen,genome-worker.tgz}; vg-tag, the network tag that
+# cuts egress; vg-tee; vg-release, the release to verify, if any.
+# Output: a base64 tarball of the results on the serial console between
+# ===E2E-BEGIN=== and ===E2E-END===, three copies, which
+# ../gcp-sev-snp/returnpath-e2e/decode-results.sh reads. Keys, seeds, tokens
+# and configurations stay on the VM and go with it. Of the caches, only
+# Intel's public documents leave it.
 set -u
 exec > >(tee -a /root/e2e.log) 2>&1
 md() { curl -s -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/$1"; }
@@ -50,6 +46,14 @@ uname -a > "$OUT/kernel.txt"
 T0=$(date +%s.%N)
 mark() { echo "$1=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" >> "$OUT/timeline.txt"; }
 step() { echo "== $(date -u +%H:%M:%S) $*"; echo "== $(date -u +%H:%M:%S) $*" >> "$OUT/steps.txt"; }
+came() { # came SECONDS WHAT COMMAND…: waits for it, and the record says whether it came
+  local n=0 limit="$1" what="$2"; shift 2
+  until "$@" > /dev/null 2>&1; do
+    [ "$n" -lt "$limit" ] || { echo "after ${n}s still not: $what" >> "$OUT/steps.txt"; return 1; }
+    sleep 1; n=$((n+1))
+  done
+  echo "$what after ${n}s" >> "$OUT/steps.txt"
+}
 
 # ---------------------------------------------------------------- connected
 step "binaries from gs://$BUCKET/e2e"
@@ -85,13 +89,11 @@ if [ -n "$RELEASE" ]; then
   WANT=$(grep ' cosign-linux-amd64$' cosign_checksums.txt | cut -d' ' -f1); GOT=$(sha256sum cosign | cut -d' ' -f1)
   echo "cosign sha256 published=$WANT downloaded=$GOT match=$([ "$WANT" = "$GOT" ] && echo yes || echo NO)" >> "$OUT/steps.txt"
   chmod +x cosign; ./cosign version > "$OUT/cosign-version.txt" 2>&1 || true
-  # The Sigstore trust root, through TUF, once while connected; the
-  # trusted_root.json it fetched is the file --trusted-root reads with no
-  # route at all — carried beside the assets. (--offline is not that:
-  # cosign 2.6.5 still reaches for the TUF mirror with it; measured.)
-  # TUF_ROOT names the cache directory outright: a startup script's HOME
-  # is not /root, and a run that looked for the file under /root/.sigstore
-  # found nothing (not kept).
+  # The Sigstore trust root comes through TUF, once, while connected. The
+  # trusted_root.json it brings is the file that --trusted-root reads with
+  # no route at all. --offline does not do that: cosign 2.6.5 still asks the
+  # TUF mirror with it. TUF_ROOT names the cache directory, because a
+  # startup script's HOME is not /root.
   export TUF_ROOT=$WORK/tuf-cache
   ./cosign initialize > "$OUT/cosign-initialize.txt" 2>&1; echo "cosign initialize exit=$? (TUF_ROOT=$TUF_ROOT, HOME=${HOME:-unset})" >> "$OUT/steps.txt"
   TR=$(find "$TUF_ROOT" -name trusted_root.json 2>/dev/null | head -1)
@@ -109,7 +111,7 @@ step "configfs-tsm ($TEE)"
 if [ "$TEE" = tdx ]; then
   # A Trust Domain has no derived key of its own: tee.sealer's default
   # seals the key files with the guest's vTPM through tpm2-tools
-  # (ADR 0025, step 1b), installed while the route is still there.
+  # (ADR 0025), installed while the route is still there.
   export DEBIAN_FRONTEND=noninteractive
   for i in $(seq 1 12); do apt-get install -y -qq tpm2-tools >/dev/null 2>&1 && break; apt-get update -qq >/dev/null 2>&1 || true; sleep 10; done
   command -v tpm2_createprimary >/dev/null || echo "tpm2-tools did not install" >> "$OUT/steps.txt"
@@ -227,13 +229,14 @@ if [ "$TEE" = tdx ]; then for f in cache-sagvd/*; do [ -f "$f" ] && cp "$f" "$OU
 step "ready to be cut off: waiting for the network tag $TAG (the runner's firewall rule denies all egress to it)"
 mark airgap_ready
 echo "===AIRGAP-READY=== $STAMP" > /dev/ttyS0 2>/dev/null || true
-n=0; until md tags | grep -q "\"$TAG\"" || [ $n -ge 600 ]; do sleep 2; n=$((n+2)); done
-echo "tag seen after ${n}s: $(md tags | tr -d '\n')" >> "$OUT/steps.txt"
-mark tag_seen
+tagged() { md tags | grep -q "\"$TAG\""; }
+came 600 "tag seen" tagged && mark tag_seen
+echo "tags: $(md tags | tr -d '\n')" >> "$OUT/steps.txt"
 # The rule takes a few seconds to apply to existing flows; wait until the
 # vendor stops answering, then record the state of the three routes.
-n=0; until ! curl -sS -m 6 -o /dev/null "$VENDOR_URL" 2>/dev/null || [ $n -ge 120 ]; do sleep 3; n=$((n+3)); done
-echo "egress dead after ${n}s more" >> "$OUT/steps.txt"
+dead() { ! curl -sS -m 6 -o /dev/null "$VENDOR_URL" 2>/dev/null; }
+n=0; until dead || [ $n -ge 120 ]; do sleep 3; n=$((n+3)); done
+if dead; then echo "egress dead after ${n}s more"; else echo "after ${n}s more still not: egress dead"; fi >> "$OUT/steps.txt"
 
 # ---------------------------------------------------------------- air-gapped
 step "the routes: $VENDOR, the bucket, the metadata server"
@@ -292,18 +295,17 @@ KID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["key_id"])
 
 start_daemons() { # $1 = label for the logs
   ( exec ./sagvd -config sagvd.json > "$OUT/sagvd-$1.log" 2>&1 ) & echo $! > /root/sagvd.pid
-  local n=0; until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 90 ]; do sleep 1; n=$((n+1)); done
-  echo "sagvd ready after ${n}s" >> "$OUT/steps.txt"
+  came 90 "sagvd ready" curl -sf http://127.0.0.1:9081/readyz
   ( exec ./acp-compute -config worker.json > "$OUT/acp-compute-$1.log" 2>&1 ) & echo $! > /root/worker.pid
-  n=0; until grep -q -E "sagvd session opened|sagvd return-path handshake failed" "$OUT/sagvd-$1.log" || [ $n -ge 90 ]; do sleep 1; n=$((n+1)); done
+  local n=0; until grep -q -E "sagvd session opened|sagvd return-path handshake failed" "$OUT/sagvd-$1.log" || [ $n -ge 90 ]; do sleep 1; n=$((n+1)); done
   if grep -q "sagvd session opened" "$OUT/sagvd-$1.log"; then echo "session opened after ${n}s" >> "$OUT/steps.txt"; else echo "no session after ${n}s: $(grep -m1 'handshake failed' "$OUT/sagvd-$1.log" | cut -c1-400)" >> "$OUT/steps.txt"; fi
 }
 stop_daemons() {
   kill -TERM "$(cat /root/worker.pid)" 2>/dev/null || true; kill -TERM "$(cat /root/sagvd.pid)" 2>/dev/null || true
   local n=0; while { kill -0 "$(cat /root/sagvd.pid)" || kill -0 "$(cat /root/worker.pid)"; } 2>/dev/null && [ $n -lt 60 ]; do sleep 1; n=$((n+1)); done
-  echo "daemons stopped after ${n}s; still running by name: $(pgrep -x sagvd | wc -l) sagvd, $(pgrep -x acp-compute | wc -l) acp-compute" >> "$OUT/steps.txt"
+  echo "waited ${n}s for the daemons to end; still running by name: $(pgrep -x sagvd | wc -l) sagvd, $(pgrep -x acp-compute | wc -l) acp-compute" >> "$OUT/steps.txt"
 }
-gate_job() { # $1 = label
+gate_job() { # gate_job LABEL MARK
   local TOKEN JOB ST i
   TOKEN=$(cat "$WORK/api_token.operator")
   curl -s -o "$OUT/job-$1-submit.json" -w '%{http_code}\n' -X POST -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
@@ -314,7 +316,7 @@ gate_job() { # $1 = label
     sleep 1
     curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9080/v1/jobs/$JOB" > "$OUT/job-$1.json"
     ST=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$OUT/job-$1.json" 2>/dev/null || echo "")
-    [ "$ST" = succeeded ] || [ "$ST" = failed ] && break
+    [ "$ST" = succeeded ] || [ "$ST" = failed ] && { mark "$2"; break; }
   done
   unset TOKEN
   python3 - "$OUT/job-$1.json" "$1" "$i" >> "$OUT/steps.txt" <<'PY'
@@ -328,8 +330,7 @@ step "both daemons air-gapped: the Return Path handshake verified from the cache
 mark daemons_start
 start_daemons airgap
 mark job_submit
-gate_job airgap
-mark job_done
+gate_job airgap job_done
 curl -s http://127.0.0.1:9081/metrics | grep -E "^(sagvd|rp|vg_tee)_" > "$OUT/sagvd-metrics-airgap.txt"
 stop_daemons
 
@@ -348,8 +349,7 @@ cp -r cache-backup/cache-sagvd/. cache-sagvd/ && cp -r cache-backup/cache-worker
 ./acpctl tee cache-status --config sagvd.json > "$OUT/cache-status-restored.txt" 2>&1; echo "cache-status after the restore exit=$?" >> "$OUT/steps.txt"
 mark restored_start
 start_daemons restored
-gate_job restored
-mark restored_job_done
+gate_job restored restored_job_done
 curl -s http://127.0.0.1:9081/metrics | grep -E "^(sagvd|rp|vg_tee)_" > "$OUT/sagvd-metrics-restored.txt"
 stop_daemons
 

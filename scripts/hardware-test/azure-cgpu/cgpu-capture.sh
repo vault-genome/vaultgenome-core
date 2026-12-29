@@ -2,14 +2,14 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# On the confidential GPU VM (after Microsoft's onboarding steps 0–2):
+# On the confidential GPU VM (after Microsoft's onboarding steps 0 and 1):
 # record what the guest sees, take the SEV-SNP report out of the vTPM's
 # HCL report, fetch this chip's VCEK from Azure's IMDS, quote the PCRs
-# with the HCL attestation key under two nonces, attest the H100 locally
-# (NVIDIA's verifier) and remotely (NRAS) under a nonce, then run the 7B
-# genome path on the H100. Results: out/<stamp>.tgz. Nothing secret is
-# kept: the genome key is shredded, and every file in the tarball is a
-# report, a certificate, a token, a measurement or a log.
+# with the HCL attestation key under two nonces, ask NVIDIA of the H100
+# under one of them, then run the 7B genome path on the H100. It ends
+# where NVIDIA does not confirm the GPU. Results: out/<stamp>.tgz. Nothing
+# secret is kept: the genome key is shredded, and every file in the tarball
+# is a report, a certificate, a token, a measurement or a log.
 set -u
 STAMP="${VG_STAMP:-$(date -u +%Y%m%dT%H%M%SZ)}"
 HOME_DIR="$(pwd)"
@@ -18,7 +18,11 @@ exec > >(tee -a "$OUT/console.log") 2>&1
 step() { echo "== $(date -u +%H:%M:%S) $*"; echo "== $(date -u +%H:%M:%S) $*" >> "$OUT/steps.txt"; }
 mark() { echo "$1=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" >> "$OUT/timeline.txt"; }
 T0=$(date +%s)
-VENV=/usr/local/lib/local_gpu_verifier/.venv/bin/python
+pack() {
+  ( cd "$OUT" && sha256sum $(ls | grep -v '^sha256sums.txt$') > sha256sums.txt )
+  ( cd "$HOME_DIR/out" && tar czf "$STAMP.tgz" "$STAMP" )
+  chown "$(stat -c %U "$HOME_DIR")" "$HOME_DIR/out/$STAMP.tgz" 2>/dev/null || true
+}
 # VG_FIPS=1 (ADR 0030): acpctl, the one Go process of the capture, runs
 # under the module's enforcement; its version line goes on the record.
 FIPS="${VG_FIPS:-0}"; [ "$FIPS" = 1 ] || FIPS=0
@@ -106,18 +110,13 @@ for i in 1 2; do
 done
 [ -n "$AK" ] && openssl dgst -sha256 -verify "$OUT/ak-pub.pem" -signature "$OUT/quote1.sig" "$OUT/quote1.msg" > "$OUT/quote1.openssl-verify.txt" 2>&1; cat "$OUT/quote1.openssl-verify.txt" 2>/dev/null || true
 
-step "the H100: NVIDIA's local verifier under our nonce (GPU nonce = nonce 1)"
-GPU_NONCE=$(sed -n 's/^nonce_1=//p' "$OUT/nonces.txt")
-( cd /usr/local/lib/local_gpu_verifier && timeout 600 $VENV -m verifier.cc_admin --user_mode --nonce "$GPU_NONCE" > "$OUT/local-verifier.txt" 2>&1; echo "local verifier exit=$?" >> "$OUT/steps.txt" )
-grep -E 'GPU Attestation|Attestation .*(Successful|Failed)|nonce|Driver|VBIOS|measurement' "$OUT/local-verifier.txt" | head -20
+step "the H100: its report over nonce 1, and NVIDIA's word on it"
 mark nras_start
-timeout 300 $VENV "$HOME_DIR/nras_attest.py" "$GPU_NONCE" "$OUT" > "$OUT/nras.txt" 2>&1; echo "nras exit=$?" >> "$OUT/steps.txt"
+timeout 300 python3 "$HOME_DIR/nras_attest.py" "$(sed -n 's/^nonce_1=//p' "$OUT/nonces.txt")" "$OUT" > "$OUT/nras.txt" 2>&1; NRAS=$?
 mark nras_end
+echo "nras exit=$NRAS" >> "$OUT/steps.txt"
 cat "$OUT/nras.txt"
-
-step "Microsoft's own tools, for the record: cpu-attestation (MAA), gpu-attestation"
-timeout 300 cpu-attestation > "$OUT/cpu-attestation-maa.txt" 2>&1; echo "cpu-attestation exit=$?" >> "$OUT/steps.txt"
-tail -3 "$OUT/cpu-attestation-maa.txt"
+[ "$NRAS" = 0 ] || { step "NVIDIA does not confirm the GPU: the capture ends here"; pack; exit 1; }
 
 step "the 7B genome path on the confidential GPU"
 mark runtime_start
@@ -166,7 +165,5 @@ mark replay_gpu_end
 nvidia-smi conf-compute -q >> "$OUT/conf-compute.txt" 2>&1
 echo "elapsed_seconds=$(( $(date +%s) - T0 ))" >> "$OUT/steps.txt"
 echo "== CAPTURE DONE" >> "$OUT/steps.txt"
-( cd "$OUT" && sha256sum $(ls | grep -v '^sha256sums.txt$') > sha256sums.txt )
-( cd "$HOME_DIR/out" && tar czf "$STAMP.tgz" "$STAMP" )
-chown "$(stat -c %U "$HOME_DIR")" "$HOME_DIR/out/$STAMP.tgz" 2>/dev/null || true
+pack
 echo "CAPTURE DONE $STAMP"

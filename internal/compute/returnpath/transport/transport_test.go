@@ -19,8 +19,8 @@ import (
 
 // ---- wire framing ---------------------------------------------------------
 
-// The wire is 1.1 since Evidence became a CMW record (RFC 9999); a 1.0
-// peer sends bytes where 1.1 reads a record, and is refused by version.
+// The wire is 1.1: Evidence travels as a CMW record (RFC 9999). A 1.0 peer,
+// which sends bare bytes there, is refused at its first frame by its MAGIC.
 func TestWireMagic_V11(t *testing.T) {
 	t.Parallel()
 	m := WireMagic()

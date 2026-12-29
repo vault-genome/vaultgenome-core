@@ -11,35 +11,30 @@ import (
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 )
 
-// Simulated is a software emulation of a TEE. It is EXPLICITLY NOT a
-// real TEE: the root of trust is an in-process Ed25519 key pair, not a
-// hardware-protected key. It is suitable for doctrine demonstration, CI,
-// and unit tests. It MUST NOT be used in production deployments — the
-// production build plugs in a real TDX / SEV / SGX backend that implements
-// the Producer / Verifier / Sealer interfaces.
-//
-// The `interface surface` is what persists across the MVP → production
-// boundary.
+// Simulated is a TEE in software, for development and tests. It isolates
+// nothing: its attestation key is an Ed25519 key in this process's memory, and
+// its sealing key follows from the measurement, which is no secret. A daemon
+// runs it only with tee.insecure_simulation set.
 type Simulated struct {
 	measurement Measurement
 	pub         crypto.PublicKey
 	priv        crypto.PrivateKey
-	sealingKey  []byte // 32 bytes, derived from measurement in MVP
+	sealingKey  []byte // 32 bytes, derived from the measurement
 }
 
-// simulatedEvidence is the on-the-wire shape of simulated Evidence.
+// simulatedEvidenceMagic is what the Evidence of a simulated TEE begins with.
+// The whole is, in this order:
 //
-//	[0:32]                  measurement bytes
-//	[32:32+len(nonce)]      nonce
-//	[32+len(nonce):...]     Ed25519 signature over (measurement || nonce)
-//
-// Laid out explicitly so the verifier reads the same bytes the producer
-// signs. The nonce length is encoded so framing is unambiguous.
+//	magic          15 bytes
+//	nonce length   4 bytes, big-endian
+//	nonce
+//	measurement    32 bytes
+//	signature      64 bytes, Ed25519 over measurement || nonce
 const simulatedEvidenceMagic = "SAGV-TEE-SIM-V1"
 
-// NewSimulated constructs a Simulated TEE with a deterministic
-// measurement derived from workloadDescriptor. If seed is non-nil, the
-// attestation signing key is deterministic — useful in tests.
+// NewSimulated makes a Simulated TEE whose measurement is
+// MeasurementOf(workloadDescriptor). A seed of 32 bytes gives its attestation
+// key; with a nil seed the key is random.
 func NewSimulated(workloadDescriptor []byte, seed []byte) (*Simulated, error) {
 	m := MeasurementOf(workloadDescriptor)
 
@@ -62,11 +57,8 @@ func NewSimulated(workloadDescriptor []byte, seed []byte) (*Simulated, error) {
 		return nil, err
 	}
 
-	// Derive a sealing key deterministically from the measurement. In the
-	// real TEE this would be the hardware-unique sealing key; here we use
-	// SHA-256(measurement || "sealing-key") which is explicitly weak (the
-	// key is recoverable given the measurement) but preserves the shape
-	// of the API.
+	// The sealing key is SHA-256(measurement || "sealing-key"): whoever knows
+	// the measurement has it.
 	sealing := crypto.SHA256Slice(append(append([]byte(nil), m[:]...), []byte("sealing-key")...))
 
 	return &Simulated{
@@ -77,10 +69,8 @@ func NewSimulated(workloadDescriptor []byte, seed []byte) (*Simulated, error) {
 	}, nil
 }
 
-// PublicKey returns the Ed25519 public key that verifies this simulator's
-// Evidence. A real verifier in production would get this through an
-// out-of-band trust anchor (root of trust); the simulator exposes it
-// directly.
+// PublicKey returns the Ed25519 public key that verifies this TEE's Evidence.
+// A peer's configuration pins it.
 func (s *Simulated) PublicKey() crypto.PublicKey {
 	return s.pub
 }
@@ -90,12 +80,8 @@ func (s *Simulated) Measurement() Measurement {
 	return s.measurement
 }
 
-// Quote implements Producer. The evidence is a simple framed structure:
-// magic || nonce-length (4 bytes BE) || nonce || measurement || signature.
-//
-// Contract: nonce must carry at least NonceMinBytes of entropy. A shorter
-// nonce is rejected Structurally so callers who wire a truncated
-// challenge cannot accidentally weaken the replay bound.
+// Quote implements Producer. The Evidence is laid out as
+// simulatedEvidenceMagic says. A nonce shorter than NonceMinBytes is refused.
 func (s *Simulated) Quote(nonce Nonce) (Evidence, error) {
 	if len(nonce) < NonceMinBytes {
 		return nil, shared_errors.Structural(
@@ -162,13 +148,8 @@ func NewSimulatedVerifier(attestorPub crypto.PublicKey, expected Measurement) *S
 	return &SimulatedVerifier{attestorPub: attestorPub, expected: expected}
 }
 
-// Verify implements Verifier.
-//
-// Contract: the challenger-supplied nonce must itself meet NonceMinBytes.
-// This is a defense-in-depth check: the Quote path already enforces the
-// floor on the producer side, so a Verify-side violation means the
-// challenger is re-using a degenerate nonce and must be stopped here.
-// The bound is the same constant, so Producer and Verifier never drift.
+// Verify implements Verifier. A nonce shorter than NonceMinBytes is refused
+// here too, whatever the producer took.
 func (v *SimulatedVerifier) Verify(ev Evidence, nonce Nonce) (Measurement, error) {
 	var zero Measurement
 	if len(nonce) < NonceMinBytes {
@@ -236,11 +217,9 @@ func parseSimulated(ev Evidence) (nonce, measurement, sig []byte, err error) {
 	off := len(magic)
 	nlen := binary.BigEndian.Uint32(ev[off : off+4])
 	off += 4
-	// Bounds check uses uint64 to defeat the uint32-overflow attack
-	// that fuzzing surfaced (`nlen + HashSize + SigSize` wrapping
-	// around uint32 to a small number when nlen is near 2^32-1, which
-	// would let a crafted blob bypass the truncation check and crash
-	// at the slice expression below).
+	// The sum is a uint64. In a uint32 a nonce length near 2^32-1 would wrap
+	// it around to a small number, the check would pass, and the slice below
+	// would reach past the evidence.
 	totalNeeded := uint64(nlen) + uint64(crypto.HashSize) + uint64(crypto.Ed25519SignatureSize)
 	if nlen == 0 || uint64(len(ev)-off) < totalNeeded {
 		return nil, nil, nil, shared_errors.Integrity(
@@ -258,11 +237,11 @@ func parseSimulated(ev Evidence) (nonce, measurement, sig []byte, err error) {
 }
 
 // Claimed implements Claimer: the measurement the evidence names, over this
-// nonce, under the signature of this verifier's attestor — a simulated TEE
-// has no chip maker, and its attestor's key, which a policy pins with the
-// machine (failover.PinnedVerifier), turns on no moment —; the measurement
-// this verifier expects is not checked: whoever reads the claim holds it
-// to the measurements it pins.
+// nonce, under the signature of this verifier's attestor. A simulated TEE has
+// no chip maker; its attestor's key, which a policy pins with the machine
+// (failover.PinnedVerifier), stands in for one and does not depend on when it
+// is read. The measurement is not held to the one this verifier expects:
+// whoever reads the claim holds it to the measurements it pins.
 func (v *SimulatedVerifier) Claimed(ev Evidence, nonce Nonce) (Measurement, error) {
 	nonceBytes, mBytes, sig, err := parseSimulated(ev)
 	if err != nil {

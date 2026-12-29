@@ -1,8 +1,8 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package tee — Azure Confidential VMs on AMD SEV-SNP (DCasv5, ECasv5 and
-// their kin) adapter: the chip and the vTPM, without a GPU.
+// Azure Confidential VMs on AMD SEV-SNP (DCasv5, ECasv5 and their kin): the
+// producer and the verifier. The chip and the vTPM attest, without a GPU.
 //
 // The evidence is the HCL report Azure keeps in the vTPM — the SNP report
 // issued at boot, whose REPORT_DATA names the vTPM's attestation key — and
@@ -12,14 +12,13 @@
 // measurement; the quote's PCR digest is what the vTPM measured of the
 // boot, which a peer may pin. The sealer is the vTPM (tpm2, ADR 0022):
 // the paravisor gives the guest no derived key of its own.
+
 package tee
 
 import (
 	"crypto"
 	"encoding/hex"
 	"encoding/json"
-	"os"
-	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -237,18 +236,6 @@ func (v *AzureSEVSNPVerifier) Claimed(ev Evidence, nonce Nonce) (Measurement, er
 		return nil, err
 	}
 	return append(Measurement(nil), h.SNP.Measurement[:]...), nil
-}
-
-// azureSEVSNPCapability: the vTPM and tpm2-tools. The HCL report itself is
-// read when the producer opens.
-func azureSEVSNPCapability() (bool, string) {
-	if _, err := os.Stat("/dev/tpmrm0"); err != nil {
-		return false, "Azure SEV-SNP: no /dev/tpmrm0 (not a Confidential VM with a vTPM)"
-	}
-	if _, err := exec.LookPath("tpm2_quote"); err != nil {
-		return false, "Azure SEV-SNP: tpm2-tools not installed"
-	}
-	return true, "Azure SEV-SNP: vTPM and tpm2-tools present"
 }
 
 // Compile-time interface conformance.

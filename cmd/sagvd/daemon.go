@@ -57,7 +57,7 @@ import (
 //	...
 //	go d.Run(ctx)   // blocks until ctx is cancelled
 //	<-ctx.Done()
-//	d.Shutdown()    // flips health flags, closes listener
+//	d.Shutdown()    // flips the health flags
 //	d.Zeroize()     // wipes the in-memory keystore (terminal)
 //
 // Concurrency model: runtime.max_sessions sessions at once (one by
@@ -84,7 +84,7 @@ type Daemon struct {
 
 	// listener is the TCP (or TLS-wrapped TCP) listener the
 	// dispatcher accepts on. nil until Run has bound it; guarded by
-	// listenerMu because Addr may be read while Run binds.
+	// listenerMu because a test reads its address while Run binds.
 	listenerMu sync.Mutex
 	listener   net.Listener
 	// slots bounds the sessions served at once (runtime.max_sessions);
@@ -108,7 +108,6 @@ type daemonMetrics struct {
 	sessionsLimit    *metrics.Gauge   // runtime.max_sessions as configured
 	sessionsRefused  *metrics.Counter // labels: reason={busy}
 	handshakeFailure *metrics.Counter // labels: phase
-	queueDepth       *metrics.Gauge   // set on every dispatcher tick
 	lastSuccessUnix  *metrics.Gauge
 	startUnix        *metrics.Gauge
 }
@@ -188,31 +187,13 @@ func NewDaemon(
 		log:       logger,
 		tlsConfig: tlsConfig,
 		health:    health.NewState(),
-		metrics:   registerDaemonMetrics(registry, clock),
+		metrics:   registerDaemonMetrics(registry, clock, queue),
 	}, nil
 }
 
 // Health returns the underlying health.State so the caller can pass
 // it to health.NewServer.
 func (d *Daemon) Health() *health.State { return d.health }
-
-// Metrics exposes the daemon's metric bundle so the HTTP API can
-// bump jobs_submitted_total without importing metric names twice.
-// The returned pointer is aliased; callers must not construct new
-// metrics through it.
-func (d *Daemon) Metrics() *daemonMetrics { return d.metrics }
-
-// Addr returns the bound listener address (useful in tests where
-// cfg.Vault.ListenAddress ends in :0). Returns the configured
-// address verbatim before Run binds it.
-func (d *Daemon) Addr() string {
-	d.listenerMu.Lock()
-	defer d.listenerMu.Unlock()
-	if d.listener == nil {
-		return d.cfg.Vault.ListenAddress
-	}
-	return d.listener.Addr().String()
-}
 
 // Run binds the Return Path listener and enters the accept /
 // dispatch loop. Blocks until ctx is cancelled; on cancellation the
@@ -290,7 +271,7 @@ func (d *Daemon) serveInSlot(ctx context.Context, conn net.Conn) {
 	}
 	// The gauge is kept by its own atomic Add, not Set from the counter:
 	// two sessions' Add-then-Set could apply the Sets out of order and
-	// leave the gauge one below the truth (seen under the race detector).
+	// leave the gauge one below the truth.
 	d.active.Add(1)
 	d.metrics.sessionsActive.Add(1)
 	defer func() {
@@ -321,7 +302,8 @@ func (d *Daemon) Zeroize() {
 // serveOne runs exactly one Return Path session end-to-end:
 //  1. TLS-wrap the raw conn (if TLS is enabled)
 //  2. server.Accept the 4-frame handshake
-//  3. queue.Next — block until a job is available or ctx is done
+//  3. sess.WhileIdle around queue.Next — wait for a job, no longer than
+//     JobTimeout, and only while the worker is there
 //  4. the flow's stages 2–9 around sess.ServeOneJobVerified
 //  5. queue.CompleteGated / CompleteFailure, the outcome counted first
 //  6. sess.WriteShutdown + sess.Close
@@ -330,9 +312,9 @@ func (d *Daemon) Zeroize() {
 // always closed before return so fd-leak is impossible.
 func (d *Daemon) serveOne(parent context.Context, raw net.Conn) {
 	// Close the connection when the daemon shuts down. net.Conn I/O does
-	// not observe context cancellation, and Run serves connections
-	// inline, so a session blocked on its worker would otherwise hold
-	// shutdown until the job deadline.
+	// not observe context cancellation, and Run waits for its sessions:
+	// one that is blocked on its worker would otherwise hold shutdown
+	// until the job deadline.
 	stopOnShutdown := context.AfterFunc(parent, func() { _ = raw.Close() })
 	defer stopOnShutdown()
 
@@ -440,18 +422,27 @@ func (d *Daemon) serveOne(parent context.Context, raw net.Conn) {
 		evidenceAt = state.ReadyAt
 	}
 
-	// Bound the whole job cycle (Next + the flow) by JobTimeout.
-	sessCtx, cancel := context.WithTimeout(parent, d.cfg.Runtime.JobTimeout())
-	defer cancel()
-
-	// Wait for the next queued job. If the context is cancelled
-	// while we wait, close the session cleanly.
-	job, err := d.queue.Next(sessCtx)
+	// Wait for the next queued job, no longer than JobTimeout, and only while
+	// the worker is there: a job is not handed to a connection that has
+	// ended, and keeps its place in the queue if it was taken as it did.
+	waitCtx, waited := context.WithTimeout(parent, d.cfg.Runtime.JobTimeout())
+	defer waited()
+	var job Job
+	left := sess.WhileIdle(waitCtx, func(ctx context.Context) { job, err = d.queue.Next(ctx) })
+	if left != nil {
+		if err == nil {
+			d.queue.Requeue(job.ID)
+		}
+		d.log.Debug("sagvd session ended before a job", "remote_addr", remote, "err", left)
+		return
+	}
 	if err != nil {
 		_ = sess.WriteShutdown(transport.CodeShutdownNormal, "sagvd: no work pending")
 		return
 	}
-	d.metrics.queueDepth.Set(float64(d.queue.Depth()))
+	// The job has JobTimeout for itself, from here.
+	jobCtx, cancel := context.WithTimeout(parent, d.cfg.Runtime.JobTimeout())
+	defer cancel()
 
 	// A worker that attested long ago attests again before it is handed
 	// a job: the session is closed, the job keeps its place.
@@ -531,7 +522,7 @@ func (d *Daemon) serveOne(parent context.Context, raw net.Conn) {
 		"deadline", deadline.Format(time.RFC3339),
 	)
 
-	verified, err := sess.ServeOneJobVerified(sessCtx, req)
+	verified, err := sess.ServeOneJobVerified(jobCtx, req)
 	if err != nil {
 		d.abortJob(job, "serve", err, sess, log)
 		return
@@ -567,7 +558,7 @@ func (d *Daemon) serveOne(parent context.Context, raw net.Conn) {
 	// Stage 7 — validation: six operational sub-checks over the flow's own
 	// artifacts, and the gate's two verdicts, on the record.
 	vr, err := flow.Validate(orchestration.ValidateParams{
-		Evaluated: map[validation_result.Dimension]valservice.EvaluatedDimension{
+		Verdicts: map[validation_result.Dimension]valservice.EvaluatedDimension{
 			validation_result.DimensionSemantic:   j.Semantic,
 			validation_result.DimensionBehavioral: j.Behavioral,
 		},
@@ -825,10 +816,15 @@ func loadServerTLS(teeCfg TEEConfig, cfg TLSConfig) (*tls.Config, error) {
 
 // ---- metrics registration -----------------------------------------------
 
-// registerDaemonMetrics registers the sagvd_* family on registry
+// registerDaemonMetrics registers the sagvd_* family on r
 // and returns the bundle. The start_unix gauge is set immediately
 // so operators can compute uptime from a single /metrics scrape.
-func registerDaemonMetrics(r *metrics.Registry, clock shared_time.Clock) *daemonMetrics {
+func registerDaemonMetrics(r *metrics.Registry, clock shared_time.Clock, queue *JobQueue) *daemonMetrics {
+	r.NewGaugeFunc(
+		"sagvd_queue_depth",
+		"Pending jobs waiting for a worker to pick them up.",
+		func() float64 { return float64(queue.Depth()) },
+	)
 	m := &daemonMetrics{
 		jobsCompleted: r.NewCounter(
 			"sagvd_jobs_completed_total",
@@ -862,10 +858,6 @@ func registerDaemonMetrics(r *metrics.Registry, clock shared_time.Clock) *daemon
 			"sagvd_handshake_failures_total",
 			"Total Return Path handshake failures, labelled by phase (tls|handshake).",
 		),
-		queueDepth: r.NewGauge(
-			"sagvd_queue_depth",
-			"Pending jobs waiting for a worker to pick them up.",
-		),
 		lastSuccessUnix: r.NewGauge(
 			"sagvd_last_success_unix",
 			"Unix-seconds of the vault's last successful job (0 if none).",
@@ -882,9 +874,8 @@ func registerDaemonMetrics(r *metrics.Registry, clock shared_time.Clock) *daemon
 // ---- helpers -------------------------------------------------------------
 
 // outcomeFromError maps a classified error to the
-// jobs_completed_total{outcome} label. The taxonomy matches
-// cmd/acp-compute/jobOutcomeFromError so a Grafana dashboard can
-// cross-reference the two sides.
+// jobs_completed_total{outcome} label: the labels acp-compute gives its
+// own (jobOutcomeFromError), so that a dashboard compares the two sides.
 func outcomeFromError(err error) string {
 	switch shared_errors.CategoryOf(err) {
 	case shared_errors.CategoryOperational, shared_errors.CategoryStructural:

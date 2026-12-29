@@ -13,7 +13,7 @@ import (
 // what a store names some of its files by comes from elsewhere — a key ID,
 // a tag, a digest, the name the configuration gives a file —, and none of
 // these may take a write or a wipe out of the store's folder, or onto the
-// folder itself (CodeQL's path injection, PR #235, 2026-11-28).
+// folder itself.
 var notNames = []string{"", ".", "..", "../outside", "../../outside", "a/b", "a\\b", "x/../outside", "/outside"}
 
 // plainNames are the plain names of files, ".." in them or not: each is a
@@ -23,7 +23,7 @@ var plainNames = []string{"plain.json", "..hidden", "a..b"}
 // WriteFile and WipeIn refuse each name that is not one, and touch
 // nothing: the file beside the store's folder stays as it was, and no file
 // is made beside it or in it. A plain name is written and wiped in the
-// folder as before.
+// folder.
 func TestWriteFileAndWipeIn_RefuseWhatIsNotAName(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "store")

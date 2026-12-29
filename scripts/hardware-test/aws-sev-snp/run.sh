@@ -2,28 +2,30 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# The aws-sev-snp family on real hardware (ADR 0038): a deployment stood up
-# by one command on an EC2 instance with AMD SEV-SNP and proven the way
-# provision-e2e proves one on Compute Engine — the worker's report signed
-# by the provider's VLEK, admitted by sagvd's aws-sev-snp verifier, a gate
-# job EXACT, the audit log verified. On a fresh instance:
+# A deployment of the family aws-sev-snp (ADR 0038), stood up by one command
+# on an EC2 instance with AMD SEV-SNP. The worker's report is signed by the
+# provider's VLEK, a gate job comes back EXACT and the audit log is verified.
 #
-#   1. builds sagvd, acp-compute, acpctl and acp-keygen for linux/amd64 from this tree;
-#   2. launches one m6a.xlarge (AMD Milan, 4 vCPUs) with AmdSevSnp enabled from
-#      Canonical's current Ubuntu 24.04 AMI, with a key pair and a security
-#      group made for this run (ssh from this machine's address only);
-#   3. copies the binaries, the worker package and guest.sh over ssh and runs guest.sh;
-#   4. brings the results back, checks them, and holds the launch measurement
-#      against AWS's published UEFI: the release's binary measured here with
-#      sev-snp-measure for the instance's vCPU count (the pin a reader can compute);
-#   5. terminates the instance and removes the key pair and the security
-#      group — always, also on failure.
+# The run:
+#   1. builds sagvd, acp-compute, acpctl and acp-keygen for linux/amd64;
+#   2. launches one m6a.xlarge (AMD Milan, 4 vCPUs) with AmdSevSnp enabled
+#      from Canonical's current Ubuntu 24.04 image, with a key pair and a
+#      security group of its own (ssh from this machine's address only);
+#   3. copies the programs, the worker package and guest.sh over ssh and runs
+#      guest.sh as root;
+#   4. brings the results back to evidence/<stamp>/ and checks them. It
+#      measures AWS's published UEFI here with sev-snp-measure for the
+#      instance's vCPUs, and the chip must have reported the same. The run
+#      ends with 0 when it prints RESULT: PASS;
+#   5. deletes the instance, the key pair and the security group, also after a
+#      failure. The run ends with 4 when a machine may still run.
 #
-# Cost: one m6a.xlarge for about fifteen minutes (the guest installs the
-# pinned CPU torch), about a dime. Needs the AWS CLI signed in to an account
-# that may run EC2 in the region, ssh, scp, python3, go.
+# Needs aws, signed in to an account that may run EC2 in the region, Go, git,
+# ssh, curl and python3 with pip: one m6a.xlarge for about 4 minutes.
 #
-# Usage: run.sh [region] [instance-type]   (default us-east-2, m6a.xlarge; SEV-SNP: m6a, c6a, r6a in us-east-2 and eu-west-1)
+# Usage: run.sh [region] [instance-type]
+#        (us-east-2 and m6a.xlarge unless given; SEV-SNP is on m6a, c6a and
+#        r6a, in us-east-2 and eu-west-1)
 set -euo pipefail
 
 REGION="${1:-us-east-2}"
@@ -32,8 +34,8 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 NAME="vg-awssnp-$(echo "$STAMP" | tr 'A-Z' 'a-z')"
+EVIDENCE="$HERE/evidence/$STAMP"; mkdir -p "$HERE/evidence"; mkdir "$EVIDENCE"   # of two runs begun in one second, the second ends here
 BUILD="$(mktemp -d)"
-EVIDENCE="$HERE/evidence/$STAMP"; mkdir -p "$EVIDENCE"
 RUNLOG="$EVIDENCE/runner.log"
 # AWS's published EC2 SEV-SNP UEFI (github.com/aws/uefi), the release the
 # captured instances ran: its measurement for the vCPU count is the launch
@@ -43,7 +45,7 @@ UEFI_SHA256=67aaae01a6f4245cc071e008859b00ea2b5c05824362c41d165c3b4751372bc9
 MEASURE="sev-snp-measure==0.0.13"
 log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$RUNLOG"; }
 
-ID=""; SG=""; KEY="$NAME"
+ASKED=""; ID=""; SG=""; KEY="$NAME"
 # The record is closed last: nothing is written to it after its digests,
 # and a digest list a guest wrote is one of its files.
 close_record() {
@@ -51,19 +53,24 @@ close_record() {
   ( cd "$EVIDENCE" && find . -type f ! -path ./sha256sums.txt -exec shasum -a 256 {} + | sort -k2 > sha256sums.txt )
   echo "record closed: ${EVIDENCE#"$ROOT"/} ($(wc -l < "$EVIDENCE/sha256sums.txt" | tr -d ' ') files, sha256sums.txt)"
 }
+# shellcheck source-path=SCRIPTDIR source=../drop.sh
+. "$HERE/../drop.sh"
 cleanup() {
-  set +e
+  cleaning "$HERE"
+  [ -z "$ASKED" ] || [ -n "$ID" ] || ID="$(ec2_named "$REGION" "$NAME")" || LEFT=1
   log "cleanup: terminating $NAME ($ID), removing the key pair and the security group"
   if [ -n "$ID" ]; then
     aws ec2 terminate-instances --region "$REGION" --instance-ids "$ID" >/dev/null 2>&1
     aws ec2 wait instance-terminated --region "$REGION" --instance-ids "$ID" >/dev/null 2>&1
-    left="$(aws ec2 describe-instances --region "$REGION" --instance-ids "$ID" --query 'Reservations[].Instances[].State.Name' --output text 2>/dev/null)"
+    left="$(aws ec2 describe-instances --region "$REGION" --instance-ids "$ID" --query 'Reservations[].Instances[].State.Name' --output text 2>/dev/null)" || left="not known"
     echo "instance $ID state after cleanup: ${left:-gone} at $(date -u +%Y-%m-%dT%H:%M:%SZ)" | tee "$EVIDENCE/vm-deleted.txt"
+    case "$left" in ''|terminated) ;; *) echo "WARNING: $ID in $REGION may still run; terminate it by hand"; LEFT=1;; esac
   fi
-  aws ec2 delete-key-pair --region "$REGION" --key-name "$KEY" >/dev/null 2>&1
-  for _ in $(seq 1 12); do aws ec2 delete-security-group --region "$REGION" --group-id "$SG" >/dev/null 2>&1 && break; sleep 10; done
+  drop "the key pair $KEY" aws ec2 delete-key-pair --region "$REGION" --key-name "$KEY"
+  [ -z "$SG" ] || DROP_TRIES=12 drop "the security group $SG" aws ec2 delete-security-group --region "$REGION" --group-id "$SG"
   rm -rf "$BUILD"
   close_record
+  [ -z "${LEFT:-}" ] || exit 4
 }
 trap cleanup EXIT
 
@@ -84,6 +91,7 @@ VPC="$(aws ec2 describe-vpcs --region "$REGION" --filters Name=isDefault,Values=
 MYIP="$(curl -sS https://checkip.amazonaws.com | tr -d '[:space:]')"
 SG="$(aws ec2 create-security-group --region "$REGION" --group-name "$NAME" --description "ssh for the aws-sev-snp kit, one address, one run" --vpc-id "$VPC" --query GroupId --output text)"
 aws ec2 authorize-security-group-ingress --region "$REGION" --group-id "$SG" --protocol tcp --port 22 --cidr "$MYIP/32" >/dev/null
+ASKED=1 # before the call: one that is cut off can leave the instance
 ID="$(aws ec2 run-instances --region "$REGION" --image-id "$AMI" --instance-type "$TYPE" --cpu-options AmdSevSnp=enabled \
   --key-name "$KEY" --security-group-ids "$SG" --associate-public-ip-address \
   --block-device-mappings '[{"DeviceName":"/dev/sda1","Ebs":{"VolumeSize":24,"VolumeType":"gp3","DeleteOnTermination":true}}]' \

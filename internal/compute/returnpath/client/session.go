@@ -6,8 +6,10 @@ package client
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
+	"os"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath/transport"
@@ -45,23 +47,20 @@ const CodeSignFailure = "sign_failure"
 // ServeOneJob phase. Category is Operational.
 const CodeContextCancelled = "context_cancelled"
 
+// ErrNoJob is the cause ServeOneJob gives when the session ended before a
+// job came and nothing is wrong with it: the authority had none to hand out
+// and said so, or none came in IdleTimeout.
+var ErrNoJob = errors.New("no job came in this session")
+
 // ---- Opener ---------------------------------------------------------------
 
-// Opener is the sealing-key capability the client uses to unwrap
-// SealedMaterialRef entries. The worker supplies an Opener backed by
-// its own keystore (typically /internal/vault/keys.InMemoryStore with
-// the recipient sealing key pre-registered for the worker; in Phase 3
-// this becomes a TEE hardware sealing key).
+// Opener opens the sealed components of a job. The daemon's is its keystore,
+// which holds the session sealing key (KeyStoreOpener); another may keep the
+// key in a TEE or an HSM, for the package asks for it by its id alone.
 //
-// The client package defines its own Opener interface rather than
-// taking a keys.Sealer directly so that callers can plug in alternate
-// sealing backends (TEE-bound, HSM-bound) without the vault/keys
-// dependency leaking into every worker build.
-//
-// Open takes the string form of the recipient key ID (which is the
-// form carried on the wire in SealedMaterialRef.RecipientKeyID) and
-// returns the plaintext. Any failure is wrapped by the caller as
-// Integrity / CodeUnsealFailure before surfacing.
+// Open takes the id of the recipient key as the wire carries it
+// (SealedMaterialRef.RecipientKeyID) and returns the plaintext. The session
+// returns any failure as Integrity / CodeUnsealFailure.
 type Opener interface {
 	Open(recipientKeyID string, nonce, ciphertext, aad []byte) ([]byte, error)
 }
@@ -111,8 +110,8 @@ type SessionConfig struct {
 	// Shutdown frames. Optional; defaults to SystemClock.
 	Clock shared_time.Clock
 
-	// Reconstructor is the R-11-frozen worker backend: given a manifest
-	// and the unsealed components, produces a CandidateOutput. Required.
+	// Reconstructor computes the CandidateOutput from the manifest and the
+	// unsealed components. Required.
 	Reconstructor worker.Reconstructor
 
 	// Signer is the worker's signing keystore. Required. The Signer MUST
@@ -138,6 +137,12 @@ type SessionConfig struct {
 	// HandshakeTimeout bounds the 4-frame handshake. Defaults to 10
 	// seconds.
 	HandshakeTimeout time.Duration
+
+	// IdleTimeout is how long the authority may be silent before a job
+	// comes, and JobTimeout how long the job may take from there on, its
+	// JobRequest on the wire included. 0 leaves either to the context.
+	IdleTimeout time.Duration
+	JobTimeout  time.Duration
 
 	// --- optional callbacks; nil = no-op ---
 
@@ -273,16 +278,16 @@ func Dial(cfg SessionConfig) (*Session, error) {
 	return s, nil
 }
 
-// State returns the underlying transport.SessionState. Read-only.
+// State returns the underlying transport.SessionState, for tests.
+// Read-only.
 func (s *Session) State() *transport.SessionState { return s.state }
 
 // ServeOneJob drives the client-side job cycle end-to-end:
 //
 //  1. Await a JobRequest (Heartbeats are skipped).
 //  2. Unseal each SealedMaterialRef into a ComponentMaterial.
-//  3. Construct a rjm.ReconstructionJobManifest from the wire-visible
-//     fields (GenomeID / PolicyVersion / DisclosureIDs / RecipientKeyID
-//     are NOT on the wire in v1.0 and are left zero).
+//  3. Make a rjm.ReconstructionJobManifest of the fields the wire carries;
+//     the others are left zero (manifestFromJobRequest).
 //  4. Send a JobAccept with an EstimatedDuration derived from the
 //     manifest deadline.
 //  5. Call the Reconstructor.
@@ -306,15 +311,18 @@ func (s *Session) ServeOneJob(ctx context.Context) error {
 			CodeContextCancelled,
 			"returnpath/client: context already done at ServeOneJob entry", err)
 	}
-	if deadline, ok := ctx.Deadline(); ok {
-		_ = s.raw.SetDeadline(deadline)
-	}
 
-	// Step 1: read JobRequest.
+	// Step 1: read JobRequest. What follows has a time of its own.
 	req, err := s.awaitJobRequest(ctx)
 	if err != nil {
 		return err
 	}
+	if s.cfg.JobTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, s.cfg.JobTimeout)
+		defer cancel()
+	}
+	s.bound(ctx, 0)
 
 	// Step 2: unseal materials. Unseal failures are pre-Accept, so we
 	// send a JobReject rather than a Shutdown.
@@ -407,9 +415,23 @@ func (s *Session) ServeOneJob(ctx context.Context) error {
 	return nil
 }
 
+// bound gives the connection until the end of ctx, and no longer than d from
+// now where d is given: reads and writes on the wire do not look at a context.
+func (s *Session) bound(ctx context.Context, d time.Duration) {
+	deadline, _ := ctx.Deadline() // the zero time, which is no bound, if ctx has none
+	if d > 0 {
+		own := time.Now().Add(d) // nosemgrep: vg-direct-time-now -- a connection's deadline is by the system's clock
+		if deadline.IsZero() || own.Before(deadline) {
+			deadline = own
+		}
+	}
+	_ = s.raw.SetDeadline(deadline)
+}
+
 // awaitJobRequest reads frames, skipping Heartbeats, until it sees a
-// JobRequest. An ErrorFrame is classified-error-translated; a Shutdown
-// before any job arrives is Operational (server closed early).
+// JobRequest. An ErrorFrame is classified-error-translated. A Shutdown
+// before any job arrives, and a silence that has lasted its time, are
+// Operational, with the cause ErrNoJob.
 func (s *Session) awaitJobRequest(ctx context.Context) (transport.JobRequest, error) {
 	for {
 		if err := ctx.Err(); err != nil {
@@ -417,6 +439,16 @@ func (s *Session) awaitJobRequest(ctx context.Context) (transport.JobRequest, er
 				CodeContextCancelled,
 				"returnpath/client: context done while awaiting JobRequest", err)
 		}
+		s.bound(ctx, s.cfg.IdleTimeout)
+		if err := s.conn.Await(); err != nil {
+			if errors.Is(err, os.ErrDeadlineExceeded) {
+				return transport.JobRequest{}, shared_errors.Operational(
+					transport.CodeDeadlineExceeded,
+					"returnpath/client: the peer sent no JobRequest in time", ErrNoJob)
+			}
+			return transport.JobRequest{}, err
+		}
+		s.bound(ctx, s.cfg.JobTimeout) // a frame that has begun is read to its end
 		typ, body, err := s.conn.Read()
 		if err != nil {
 			return transport.JobRequest{}, err
@@ -442,7 +474,7 @@ func (s *Session) awaitJobRequest(ctx context.Context) (transport.JobRequest, er
 		case transport.FrameTypeShutdown:
 			return transport.JobRequest{}, shared_errors.Operational(
 				transport.CodeHandshakeFailure,
-				"returnpath/client: peer sent Shutdown before any JobRequest", nil)
+				"returnpath/client: peer sent Shutdown before any JobRequest", ErrNoJob)
 		default:
 			return transport.JobRequest{}, shared_errors.Structural(
 				transport.CodeProtocolViolation,
@@ -511,12 +543,10 @@ func (s *Session) Close() error {
 
 // ---- helpers --------------------------------------------------------------
 
-// manifestFromJobRequest projects the wire-visible subset of a
-// JobRequest onto an rjm.ReconstructionJobManifest. Fields not carried
-// on the wire (GenomeID, PolicyVersion, DisclosureIDs, RecipientKeyID,
-// SigningKeyID, Signature) are left zero. This is the documented
-// Phase-1 behaviour; when a future wire schema carries these fields,
-// this function becomes the single-point migration target.
+// manifestFromJobRequest makes the manifest the Reconstructor is given from
+// the fields a JobRequest carries. The others (GenomeID, PolicyVersion,
+// DisclosureIDs, RecipientKeyID, SigningKeyID, Signature) are not on the wire
+// and are left zero.
 func manifestFromJobRequest(req transport.JobRequest) rjm.ReconstructionJobManifest {
 	return rjm.ReconstructionJobManifest{
 		SchemaVersion:          rjm.SchemaVersionCurrent,
@@ -529,17 +559,10 @@ func manifestFromJobRequest(req transport.JobRequest) rjm.ReconstructionJobManif
 	}
 }
 
-// materialComponentID synthesizes a ComponentID for a given job+index.
-// The synthesis is deterministic: SHA-256("rp-wire-v1.0 component" ||
-// lp(manifestID) || uint32be(index)) → 32 bytes → hex. Any change to
-// this construction is a wire-adjacent break.
-//
-// Rationale. The DeterministicReconstructor hashes components'
-// ComponentIDs into its output digest; for the worker and server to
-// agree on that digest (which becomes the CandidateOutput.Bytes), both
-// sides must synthesize identical IDs. This function is the single
-// point of truth; the server side re-derives the same IDs when it
-// reconstructs a reference CandidateOutput for integration tests.
+// materialComponentID derives the ComponentID of the component at index of a
+// job: SHA-256("rp-wire-v1.0 component" || lp(manifestID) ||
+// uint32be(index)), in hex. The wire carries none. This one is unique within
+// the job, and the same each time for the same job and place.
 func materialComponentID(manifestID string, index int) ids.ComponentID {
 	var buf []byte
 	buf = append(buf, []byte("rp-wire-v1.0 component")...)

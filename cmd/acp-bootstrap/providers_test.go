@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -34,6 +35,17 @@ func TestBuildTEEProducer_Refusals(t *testing.T) {
 	} {
 		if _, err := buildTEEProducer(tc.cfg); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Fatalf("%s: err=%v, want an error mentioning %q", name, err, tc.want)
+		}
+	}
+}
+
+// A destination runs every family the tee package has, and auto, so Validate
+// asks only whether the package knows the name. A family added there and not
+// here fails this test.
+func TestSupportedProviders_AreEveryFamilyOfThePackage(t *testing.T) {
+	for _, p := range append(tee.AllProviders(), tee.ProviderAuto) {
+		if !slices.Contains(supportedProviders, p) {
+			t.Errorf("the tee package has %s, and this program does not run it", p)
 		}
 	}
 }

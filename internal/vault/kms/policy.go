@@ -43,10 +43,9 @@ type KeyReleasePolicy interface {
 		keyIDs []ids.KeyID,
 	) (PolicyVerdict, error)
 
-	// PolicyVersion returns a stable identifier for the policy
-	// state at evaluation time. Operators bump this when ruleset
-	// changes ship; auditors use it to correlate audit records to
-	// historical policy snapshots.
+	// PolicyVersion returns a stable identifier of the policy as it is
+	// now. The operator gives changed rules another version; an auditor
+	// finds by it the rules that a decision was made under.
 	PolicyVersion() string
 }
 
@@ -89,16 +88,11 @@ func under(p KeyReleasePolicy) (version string, list PolicyList) {
 	return p.PolicyVersion(), PolicyList{}
 }
 
-// AllowListPolicy is the MVP KeyReleasePolicy implementation: a
-// simple (Provider, Measurement) allow-list loaded from operator
+// AllowListPolicy is the KeyReleasePolicy of the product: a
+// (Provider, Measurement) allow-list loaded from operator
 // configuration. Authorisation is granted iff the destination
 // measurement appears in the allow-list under its declared TEE kind.
-//
-// Production deployments will replace this with attribute-based
-// policy (e.g., "any AWS Nitro measurement signed by a customer's
-// Vault Genome operator key after 2026-06-01"), but Phase 4 ships
-// with allow-list semantics because they are the simplest
-// auditable policy.
+// An allow-list is the simplest policy to audit.
 type AllowListPolicy struct {
 	version string
 	allowed map[tee.Provider][][]byte // Provider → list of measurements (32, 48 or 64 bytes)

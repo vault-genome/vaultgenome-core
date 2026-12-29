@@ -11,7 +11,7 @@ import (
 func TestParseProvider_FamilyNamesAndAuto(t *testing.T) {
 	for in, want := range map[string]Provider{
 		"sev-snp": ProviderGCPSEVSNP, "SEV-SNP": ProviderGCPSEVSNP, "tdx": ProviderGCPTDX, "nitro": ProviderAWSNitro,
-		"sgx-dcap": ProviderIntelSGXDCAP, "auto": ProviderAuto, " Auto ": ProviderAuto,
+		"auto": ProviderAuto, " Auto ": ProviderAuto,
 		"gcp-sev-snp": ProviderGCPSEVSNP, "simulated": ProviderSimulated,
 	} {
 		got, err := ParseProvider(in)
@@ -28,7 +28,7 @@ func TestParseProvider_FamilyNamesAndAuto(t *testing.T) {
 			t.Fatal("auto is not a provider of the wire or a registry; it must not be listed")
 		}
 	}
-	if got := ProviderAliases(); strings.Join(got, ",") != "nitro,sev-snp,sgx-dcap,tdx" {
+	if got := ProviderAliases(); strings.Join(got, ",") != "nitro,sev-snp,tdx" {
 		t.Fatalf("ProviderAliases = %v", got)
 	}
 }
@@ -82,9 +82,5 @@ func TestResolveAuto_OnThisHost(t *testing.T) {
 	}
 	if err != nil && !strings.Contains(err.Error(), "configfs-tsm") {
 		t.Fatalf("ResolveAuto failed without naming configfs-tsm: %v", err)
-	}
-	available, reason := Capability(ProviderAuto)
-	if available != (err == nil) || !strings.HasPrefix(reason, "auto: ") {
-		t.Fatalf("Capability(auto) = %v %q", available, reason)
 	}
 }

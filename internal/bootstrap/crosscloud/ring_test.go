@@ -192,7 +192,7 @@ func TestSameTurn(t *testing.T) {
 // sharings give the same key: the shares that give it are those of the
 // latest turn that has as many as the threshold, of whichever sharing —
 // and, where two sharings have that many in one turn, or no share is of a
-// turn, of the first sharing by name, as it was.
+// turn, of the first sharing by name.
 func TestRing_TheLatestTurnAmongTheSharingsOfAKey(t *testing.T) {
 	t.Parallel()
 	held := func(shares ...*heldShare) *assembly {

@@ -21,14 +21,18 @@ import (
 )
 
 // fakeVTPM stands in for tpm2-tools over a vTPM: a primary key that is
-// the same every time, a policy digest that is a function of the boot's
-// PCR state and the selection, sealed objects it hands back only under
-// that same policy. It also records every call and every argument the
-// sealer passes, which is the contract this file pins.
+// the same every time for the same attributes, a policy digest that is a
+// function of the boot's PCR state and the selection, sealed objects it hands
+// back only under that same primary and policy, and a guard against guessing
+// that, once locked, refuses every key without noda. It also records every
+// call and every argument the sealer passes, which is the contract this file
+// pins.
 type fakeVTPM struct {
 	t       *testing.T
 	boot    string // what the PCRs measure this boot
+	locked  bool   // by hard resets in a row
 	secrets map[string][]byte
+	under   map[string]string // the primary each object was made under
 	calls   []string
 	args    map[string][]string
 	fail    map[string]error
@@ -37,7 +41,7 @@ type fakeVTPM struct {
 
 func newFakeVTPM(t *testing.T) *fakeVTPM {
 	t.Helper()
-	f := &fakeVTPM{t: t, boot: "boot-1", secrets: map[string][]byte{}, args: map[string][]string{}, fail: map[string]error{}, stdin: map[string][]byte{}}
+	f := &fakeVTPM{t: t, boot: "boot-1", secrets: map[string][]byte{}, under: map[string]string{}, args: map[string][]string{}, fail: map[string]error{}, stdin: map[string][]byte{}}
 	oldRun, oldIn := runCommand, runCommandInput
 	t.Cleanup(func() { runCommand, runCommandInput = oldRun, oldIn })
 	runCommand = func(timeout time.Duration, argv ...string) ([]byte, error) { return f.run(timeout, nil, argv...) }
@@ -76,17 +80,30 @@ func (f *fakeVTPM) run(_ time.Duration, stdin []byte, argv ...string) ([]byte, e
 		}
 		return false
 	}
+	// parent is the primary key a tool is given; a locked TPM lets nobody use
+	// one that its guard covers.
+	parent := func() (string, error) {
+		p, _ := os.ReadFile(arg("-C"))
+		switch {
+		case !strings.HasPrefix(string(p), "primary:owner:ecc:sha256:"):
+			return "", errors.New("no primary")
+		case f.locked && !strings.Contains(string(p), "|noda|"):
+			return "", errors.New(name + ": exit status 1: ERROR: Esys_Load(0x921) - tpm:warn(2.0): authorizations for objects subject to DA protection are not allowed at this time because the TPM is in DA lockout mode")
+		}
+		return string(p), nil
+	}
 	switch name {
 	case "tpm2_createprimary":
-		return nil, os.WriteFile(arg("-c"), []byte("primary:owner:ecc:sha256"), 0o600)
+		return nil, os.WriteFile(arg("-c"), []byte("primary:owner:ecc:sha256:"+arg("-a")), 0o600)
 	case "tpm2_createpolicy":
 		if !has("--policy-pcr") {
 			return nil, errors.New("not a PCR policy")
 		}
 		return nil, os.WriteFile(arg("-L"), f.policy(arg("-l")), 0o600)
 	case "tpm2_create":
-		if p, _ := os.ReadFile(arg("-C")); string(p) != "primary:owner:ecc:sha256" {
-			return nil, errors.New("no primary")
+		under, err := parent()
+		if err != nil {
+			return nil, err
 		}
 		if arg("-i") != "-" {
 			return nil, errors.New("the secret must come on stdin")
@@ -95,15 +112,17 @@ func (f *fakeVTPM) run(_ time.Duration, stdin []byte, argv ...string) ([]byte, e
 		if err != nil {
 			return nil, err
 		}
-		id := sha256.Sum256(append([]byte("priv|"), stdin...))
+		id := sha256.Sum256(append([]byte("priv|"+under+"|"), stdin...))
+		f.under[hex.EncodeToString(id[:])] = under
 		f.secrets[hex.EncodeToString(id[:])] = append([]byte(nil), stdin...)
 		if err := os.WriteFile(arg("-u"), policy, 0o600); err != nil {
 			return nil, err
 		}
 		return nil, os.WriteFile(arg("-r"), id[:], 0o600)
 	case "tpm2_load":
-		if p, _ := os.ReadFile(arg("-C")); string(p) != "primary:owner:ecc:sha256" {
-			return nil, errors.New("no primary")
+		under, err := parent()
+		if err != nil {
+			return nil, err
 		}
 		pub, err := os.ReadFile(arg("-u"))
 		if err != nil {
@@ -113,7 +132,7 @@ func (f *fakeVTPM) run(_ time.Duration, stdin []byte, argv ...string) ([]byte, e
 		if err != nil {
 			return nil, err
 		}
-		if _, ok := f.secrets[hex.EncodeToString(priv)]; !ok {
+		if of, ok := f.under[hex.EncodeToString(priv)]; !ok || of != under {
 			return nil, errors.New("integrity check failed: not an object of this TPM")
 		}
 		return nil, os.WriteFile(arg("-c"), append(append([]byte(nil), pub...), priv...), 0o600)
@@ -156,9 +175,10 @@ func TestVTPMSealerRoundTripsAndBindsTheBoot(t *testing.T) {
 	require.NotContains(t, string(sealed), hex.EncodeToString(f.stdin["tpm2_create"]), "the key is not in the blob")
 	// The exact tool contract.
 	require.Equal(t, []string{"-C", "o", "-g", "sha256", "-G", "ecc"}, f.args["tpm2_createprimary"][:6], "the owner hierarchy's primary, ECC, sha256")
+	require.Contains(t, strings.Join(f.args["tpm2_createprimary"], " "), "-a fixedtpm|fixedparent|sensitivedataorigin|userwithauth|noda|restricted|decrypt")
 	require.Equal(t, []string{"--policy-pcr", "-l", DefaultVTPMSealPCRs}, f.args["tpm2_createpolicy"][:3])
 	create := strings.Join(f.args["tpm2_create"], " ")
-	require.Contains(t, create, "-a "+vtpmSealedObjectAttributes, "policy-only: no userwithauth")
+	require.Contains(t, create, "-a fixedtpm|fixedparent|noda -i", "policy-only: no userwithauth; not under the guard against guessing")
 	require.Contains(t, create, "-i -", "the secret on stdin, never a file")
 
 	f.calls = nil
@@ -243,6 +263,64 @@ func TestVTPMSealerRefusesWhatItCannotOpen(t *testing.T) {
 	require.ErrorContains(t, err, "seal the key")
 }
 
+// A TPM counts a hard reset as a wrong guess and locks after a few. Nothing of a
+// sealed key file is to be guessed, and it opens there all the same. One sealed as
+// v1 stands under the guard: it opens before and after, and the refusal between
+// says what it is, not that the file is another TPM's. So does a quote.
+func TestVTPM_HardResetsInARowDoNotLockTheKeyFiles(t *testing.T) {
+	f := newFakeVTPM(t)
+	s, err := NewVTPMSealer(VTPMSealerConfig{})
+	require.NoError(t, err)
+	key, aad := []byte("a key"), []byte("its name")
+	sealed, err := s.Seal(key, aad)
+	require.NoError(t, err)
+
+	// What an earlier version wrote: the same, under the default primary.
+	old := runCommand
+	runCommand = func(timeout time.Duration, argv ...string) ([]byte, error) {
+		if filepath.Base(argv[0]) == "tpm2_createprimary" {
+			argv = argv[:len(argv)-2]
+			require.NotContains(t, strings.Join(argv, " "), "noda")
+		}
+		return old(timeout, argv...)
+	}
+	v1, err := s.Seal(key, aad)
+	require.NoError(t, err)
+	runCommand = old
+	mislabelled := v1
+	require.Equal(t, 1, bytes.Count(v1, []byte("vtpm-sealed/v2")))
+	v1 = bytes.Replace(v1, []byte("vtpm-sealed/v2"), []byte("vtpm-sealed/v1"), 1)
+
+	for _, f.locked = range []bool{false, true, false} {
+		got, err := s.Unseal(sealed, aad)
+		require.NoError(t, err)
+		require.Equal(t, key, got)
+		_, err = s.Seal(key, aad)
+		require.NoError(t, err)
+		got, err = s.Unseal(v1, aad)
+		if !f.locked {
+			require.NoError(t, err)
+			require.Equal(t, key, got)
+			continue
+		}
+		require.ErrorContains(t, err, "the TPM is locked: it counts each hard reset as a wrong guess")
+		require.ErrorContains(t, err, "DA lockout mode", "the tool's own words stay")
+		require.NotContains(t, err.Error(), "another TPM")
+	}
+	_, err = s.Unseal(mislabelled, aad)
+	require.ErrorContains(t, err, "another TPM", "each form is loaded under its own primary")
+
+	tool := func(name string) string { return name }
+	f.fail["tpm2_quote"] = errors.New("tpm2_quote: exit status 1: ERROR: Esys_Quote(0x921) - tpm:warn(2.0): … the TPM is in DA lockout mode")
+	_, _, err = (&azureVTPM{tool: tool}).quote([32]byte{})
+	require.ErrorContains(t, err, "TPM quote: the TPM is locked")
+	_, _, err = (&gceVTPM{tool: tool}).quoteOnce([32]byte{})
+	require.ErrorContains(t, err, "TPM quote: the TPM is locked")
+	f.fail["tpm2_quote"] = errors.New("tpm2_quote: exit status 1: ERROR: Esys_Quote(0x98B) - tpm:handle(1): the handle is not correct for the use")
+	_, _, err = (&gceVTPM{tool: tool}).quoteOnce([32]byte{})
+	require.NotContains(t, err.Error(), "locked")
+}
+
 // Each try of the vTPM's tools has a directory of its own. What stands in its way
 // reads the same at every try, whoever says so: the system, or a tool.
 func TestVTPM_AFaultReadsTheSameAtEachTry(t *testing.T) {
@@ -291,7 +369,7 @@ func TestNewVTPMSealerValidatesTheSelection(t *testing.T) {
 
 // The boot without IMA's PCR 10 is the default quote selection less that
 // one PCR, well formed, and the families whose vTPM quotes the boot are
-// the ones that take it (ADR 0037, amendment of 2026-10-28).
+// the ones that take it (ADR 0037).
 func TestTPMBootPCRsWithoutIMA(t *testing.T) {
 	t.Parallel()
 	require.NoError(t, ValidatePCRSelection(TPMBootPCRsWithoutIMA))

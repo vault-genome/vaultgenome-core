@@ -154,7 +154,7 @@ func (m *memAudit) kinds() []audit_event.Kind {
 
 // acts are the events of the log but the host's starts under a policy
 // (KindPolicyInForce): what the host did. A log on which an executor was
-// built holds that start before anything else (inForce, finding A6-8);
+// built holds that start before anything else (inForce);
 // TestAStartUnderAPolicyIsOnTheRecord holds it to that.
 func (m *memAudit) acts() []audit_event.AuditEvent {
 	var out []audit_event.AuditEvent
@@ -335,6 +335,37 @@ func (d *drill) policy(edit ...func(*Policy)) Policy {
 // for that many seconds.
 func silentAfter(seconds int64) func(*Policy) {
 	return func(p *Policy) { p.Triggers.HeartbeatTimeoutSeconds = seconds }
+}
+
+// Run watches until a trigger fires, then acts on it. It returns when the
+// failover completed, was declined or failed — or, with ctx's error, when
+// ctx ends first. A custodian with a decision open on its log goes on with
+// that decision first (TakeUp), and watches when it has come to nothing; a
+// decision of its own that then runs out is its report, as it is
+// Failover's. A release authority that should not hold its audit log open
+// while it waits watches with a Watcher and calls Failover itself.
+func (e *Executor) Run(ctx context.Context) (Report, error) {
+	w := NewWatcher(e.cfg.Policy, e.cfg.Outbox, e.cfg.Clock.Now, e.cfg.Primary)
+	if e.ring != nil {
+		// The watch of a turn, on its primary (NewRingWatcher).
+		var err error
+		if w, err = NewRingWatcher(e.cfg.Policy, *e.ring, e.cfg.Outbox, e.cfg.Clock.Now, e.cfg.Anchors); err != nil {
+			return Report{}, err
+		}
+	}
+	if e.cfg.LastWord != "" {
+		if err := w.Keep(e.cfg.LastWord, e.log); err != nil {
+			return Report{}, err
+		}
+	}
+	if rep, open, err := e.TakeUp(ctx, w.Observe); open && (err != nil || rep.Status != StatusNotCompleted) {
+		return rep, err
+	}
+	t, err := w.Watch(ctx, e.cfg.Poll, e.log)
+	if err != nil {
+		return Report{}, err
+	}
+	return e.Failover(ctx, *t)
 }
 
 // executor is the drill's release authority under p, its wiring as edit

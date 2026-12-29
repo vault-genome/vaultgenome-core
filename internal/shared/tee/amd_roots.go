@@ -9,9 +9,9 @@ package tee
 // chain a verifier is given (the operator's amd_cert_chain_path) must end
 // in one of them: a chain whose root is self-signed but not AMD's is
 // refused, however well its signatures check (ADR 0024). The same bytes
-// are the fixtures under testdata/amd/, whose README records how the three
-// fingerprints were read from three independent sources on 2026-10-15. An
-// intermediate that AMD has revoked is refused under any of them.
+// are the fixtures under testdata/amd/, whose README says where each
+// fingerprint can be read. An intermediate that AMD has revoked is refused
+// under any of them.
 
 import (
 	"bytes"
@@ -243,9 +243,6 @@ const (
 	AMDSignerVCEK = "vcek"
 	AMDSignerVLEK = "vlek"
 )
-
-// AMDSigners lists the signer kinds, for messages and flags.
-var AMDSigners = []string{AMDSignerVCEK, AMDSignerVLEK}
 
 // amdIntermediateSigner says which kind of leaf an intermediate vouches
 // for, by its common name; "" for a certificate that is neither.

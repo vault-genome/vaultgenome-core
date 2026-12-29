@@ -54,8 +54,8 @@ func auditEvents(f *fixture) []audit_event.AuditEvent {
 	return out
 }
 
-// receiptFor is the receipt an honest destination signs after restoring
-// the genome keyed kid under rel.
+// receiptFor is the receipt a destination signs after restoring the genome
+// keyed kid under rel.
 func receiptFor(rel AuthorizedRelease, kid ids.KeyID) receipt.Receipt {
 	at := stdtime.Date(2026, 9, 15, 3, 0, 0, 0, stdtime.UTC)
 	return receipt.Receipt{
@@ -274,8 +274,8 @@ func TestHTTPTransport_FetchRestoreReceipt(t *testing.T) {
 	require.Equal(t, receipt.CodeRestoreInProgress, shared_errors.CodeOf(err))
 
 	// A restore that failed, said with nothing the destination's TEE
-	// signed, is no word on the restore (finding A8-5): retried, and
-	// reported as what the destination said — its own code and reason.
+	// signed, is no word on the restore: retried, and reported as what the
+	// destination said — its own code and reason.
 	_, err = tr.FetchRestoreReceipt(context.Background(), srv.URL, "failed")
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational), "an unsigned word ends the run: %v", err)
 	require.Contains(t, err.Error(), "integrity[restore_failed]")
@@ -291,8 +291,8 @@ func TestHTTPTransport_FetchRestoreReceipt(t *testing.T) {
 	require.Equal(t, failure, failed.Signed)
 	require.Contains(t, failed.Error(), "integrity[restore_failed]")
 
-	// A destination of an earlier release answers without the envelope:
-	// it is classified by its status alone, as before.
+	// A destination that answers without the envelope is classified by its
+	// status alone.
 	_, err = tr.FetchRestoreReceipt(context.Background(), srv.URL, "busy-as-earlier-releases-said-it")
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryOperational), "%v", err)
 	_, err = tr.FetchRestoreReceipt(context.Background(), srv.URL, "failed-as-earlier-releases-said-it")

@@ -1,17 +1,14 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package awskms is a client of AWS KMS for the three operations the
-// Nitro sealer uses (ADR 0036, part three) — GenerateDataKey, Decrypt and
-// GenerateRandom, the last two with a Recipient: the enclave's attestation
-// document — written from the KMS API Reference (library: Decrypt
-// 5ed19c1a739c…, RecipientInfo 4a45ca57400f…, GenerateDataKey bcb16c3e1177…,
-// GenerateRandom 4b19bdb59224…, common parameters 0331794914fb…, common
-// errors af3b4fa90d2a…) with the standard library: JSON over HTTPS, signed
-// with Signature Version 4 (internal/shared/awssigv4), TLS 1.3 to the
-// endpoint verified against Amazon's four roots and no other, no proxy
-// from the environment. In an enclave the connection is a vsock to the
-// parent's proxy (Dial), and TLS runs end to end through it.
+// Package awskms is a client of AWS KMS for the two operations the Nitro
+// sealer uses (ADR 0036, decision 4): GenerateDataKey, and Decrypt with a
+// Recipient, the enclave's attestation document. It is written from the AWS
+// KMS API Reference with the standard library: JSON over HTTPS, signed with
+// Signature Version 4 (internal/shared/awssigv4), TLS 1.3 to the endpoint
+// verified against Amazon's four roots and no other, no proxy from the
+// environment. In an enclave the connection is a vsock to the parent's proxy
+// (Dial), and TLS runs end to end through it.
 package awskms
 
 import (
@@ -364,44 +361,6 @@ func (c *Client) Decrypt(ctx context.Context, in DecryptInput) (*DecryptOutput, 
 		return nil, fmt.Errorf("awskms: Decrypt: %w", err)
 	}
 	return &DecryptOutput{Plaintext: out.Plaintext, CiphertextForRecipient: out.CiphertextForRecipient, KeyID: out.KeyID}, nil
-}
-
-// GenerateRandomOutput is GenerateRandom's answer: the bytes, or — for a
-// Recipient — CiphertextForRecipient.
-type GenerateRandomOutput struct {
-	Plaintext              []byte
-	CiphertextForRecipient []byte
-}
-
-// GenerateRandom asks for n random bytes (1 to 1024). It needs no key, so
-// it is how the client and the signature are checked against the service
-// without one.
-func (c *Client) GenerateRandom(ctx context.Context, n int, recipient *Recipient) (*GenerateRandomOutput, error) {
-	if n < 1 || n > 1024 {
-		return nil, fmt.Errorf("awskms: GenerateRandom: %d bytes (1 to 1024)", n)
-	}
-	rcp, err := recipient.wire()
-	if err != nil {
-		return nil, err
-	}
-	in := struct {
-		NumberOfBytes int            `json:"NumberOfBytes"`
-		Recipient     *recipientJSON `json:"Recipient,omitempty"`
-	}{n, rcp}
-	var out struct {
-		CiphertextForRecipient []byte `json:"CiphertextForRecipient"`
-		Plaintext              []byte `json:"Plaintext"`
-	}
-	if err := c.call(ctx, "GenerateRandom", in, &out); err != nil {
-		return nil, err
-	}
-	if err := checkAnswer("GenerateRandom", recipient != nil, out.Plaintext, out.CiphertextForRecipient); err != nil {
-		return nil, err
-	}
-	if recipient == nil && len(out.Plaintext) != n {
-		return nil, fmt.Errorf("awskms: GenerateRandom: %d bytes for %d asked", len(out.Plaintext), n)
-	}
-	return &GenerateRandomOutput{Plaintext: out.Plaintext, CiphertextForRecipient: out.CiphertextForRecipient}, nil
 }
 
 // checkAnswer holds an answer to its form: for a Recipient, a

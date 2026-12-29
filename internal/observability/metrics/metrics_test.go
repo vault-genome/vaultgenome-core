@@ -5,6 +5,7 @@ package metrics
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -23,6 +24,21 @@ func TestRegistry_CounterRendersZeroUnlabeled(t *testing.T) {
 	require.Contains(t, buf.String(), "# HELP rp_test_unused Unused counter")
 	require.Contains(t, buf.String(), "# TYPE rp_test_unused counter")
 	require.NotContains(t, buf.String(), "\nrp_test_unused ")
+}
+
+// A gauge that is read when it is asked for is never behind: it gives what
+// its source says each time the metrics are written.
+func TestRegistry_GaugeFuncIsReadEachTime(t *testing.T) {
+	t.Parallel()
+	r := NewRegistry()
+	waiting := 0
+	r.NewGaugeFunc("rp_test_waiting", "what waits", func() float64 { return float64(waiting) })
+	for _, waiting = range []int{0, 3, 1} {
+		var buf bytes.Buffer
+		require.NoError(t, r.WriteMetricsTo(&buf))
+		require.Equal(t, fmt.Sprintf("# HELP rp_test_waiting what waits\n# TYPE rp_test_waiting gauge\nrp_test_waiting %d\n", waiting), buf.String())
+	}
+	require.Panics(t, func() { r.NewGauge("rp_test_waiting", "twice") })
 }
 
 func TestRegistry_CounterInc_Unlabeled(t *testing.T) {
@@ -193,10 +209,10 @@ func TestHistogram_PerLabelCells(t *testing.T) {
 
 	h.Observe(0.005, Label{Name: "provider", Value: "aws-nitro"})
 	h.Observe(0.05, Label{Name: "provider", Value: "aws-nitro"})
-	h.Observe(0.005, Label{Name: "provider", Value: "azure-sgx"})
+	h.Observe(0.005, Label{Name: "provider", Value: "gcp-tdx"})
 
 	require.Equal(t, uint64(2), h.Count(Label{Name: "provider", Value: "aws-nitro"}))
-	require.Equal(t, uint64(1), h.Count(Label{Name: "provider", Value: "azure-sgx"}))
+	require.Equal(t, uint64(1), h.Count(Label{Name: "provider", Value: "gcp-tdx"}))
 
 	var buf bytes.Buffer
 	require.NoError(t, r.WriteMetricsTo(&buf))
@@ -205,7 +221,7 @@ func TestHistogram_PerLabelCells(t *testing.T) {
 	require.Contains(t, out, `rp_per_label_bucket{le="0.01",provider="aws-nitro"} 1`)
 	require.Contains(t, out, `rp_per_label_bucket{le="0.1",provider="aws-nitro"} 2`)
 	require.Contains(t, out, `rp_per_label_bucket{le="+Inf",provider="aws-nitro"} 2`)
-	require.Contains(t, out, `rp_per_label_bucket{le="0.01",provider="azure-sgx"} 1`)
+	require.Contains(t, out, `rp_per_label_bucket{le="0.01",provider="gcp-tdx"} 1`)
 	require.Contains(t, out, `rp_per_label_count{provider="aws-nitro"} 2`)
 }
 

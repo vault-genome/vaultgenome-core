@@ -180,8 +180,7 @@ type Custody struct {
 	// and tries again a restore that failed, while one of them can still
 	// take the receipt —; when the last of them closes it is erased, and so
 	// is what was assembled of it: a later release, under decisions open
-	// then, assembles it anew (finding A8-10). Zero selects
-	// DefaultShareLife.
+	// then, assembles it anew. Zero selects DefaultShareLife.
 	ShareLife time.Duration
 
 	// Lineage and SetOf say which set of custodians is in force (ADR 0042,
@@ -694,7 +693,7 @@ func (r *Receiver) name() (ids.KeyID, error) {
 	defer r.mu.Unlock()
 	// The chain was read with the lock let go: a key assembled meanwhile
 	// keeps the name, as a key assembled does, and nothing of it is dropped
-	// for another generation the chain showed (finding A8-3).
+	// for another generation the chain showed.
 	for _, other := range r.assembling {
 		if r.assemblies[other].done != nil {
 			return other, nil
@@ -1355,8 +1354,7 @@ func (r *Receiver) takeShares(token krt.KeyReleaseToken, pk *pendingKey, custodi
 			// The key is assembled already: the share is checked, and not
 			// needed. Its release is named as late, the latest of its
 			// custodian, unless that custodian's share gave the key: the
-			// receipt binds the restore to this custodian's alarm by it
-			// (finding A6-9).
+			// receipt binds the restore to this custodian's alarm by it.
 			if !slices.ContainsFunc(a.done.Releases, func(rel receipt.Release) bool { return rel.Index == custodian }) {
 				a.cameLate(custodian, release)
 				late = append(late, e.keyID)
@@ -1617,9 +1615,9 @@ func (r *Receiver) refuse(kid ids.KeyID, custodian uint32, token krt.KeyReleaseT
 	// After the key was assembled its receipt is signed already: it is
 	// signed again, naming the refusal, as for a late release. A custodian
 	// whose share of another sharing comes after the key was assembled
-	// confirms the restore by its own token among the refused (finding
-	// A6-9); unnamed there it would have no word, and come again until its
-	// decision closed.
+	// confirms the restore by its own token among the refused; unnamed
+	// there it would have no word, and come again until its decision
+	// closed.
 	if assembled && r.onLate != nil {
 		r.onLate(kid)
 	}
@@ -1657,7 +1655,7 @@ func (r *Receiver) assemble(kid ids.KeyID) bool {
 		// What is expired goes before the shares are chosen: a share whose
 		// custodian's decision is closed is no share to combine, and one
 		// erased after it was chosen would put its sharing on record as
-		// failed, and the honest shares of it refused (finding A8-4).
+		// failed, and the honest shares of it refused.
 		r.expireLocked(r.clock.Now().UTC())
 		sharing, used := a.ready(r.custody.Threshold)
 		if used == nil {
@@ -1688,8 +1686,8 @@ func (r *Receiver) assemble(kid ids.KeyID) bool {
 		// The shares are combined, and the key registered, under the lock:
 		// there is no moment at which the key is being assembled and a
 		// handshake names another, a refusal steps back from it, or a share
-		// it is assembled from is erased (finding A8-3). Combining is a few
-		// operations of a field; registering, the keystore's own.
+		// it is assembled from is erased. Combining is a few operations of a
+		// field; registering, the keystore's own.
 		cm := used[0].cm
 		raws := make([][]byte, len(used))
 		for i, h := range used {
@@ -1827,7 +1825,7 @@ func (a *assembly) ready(threshold int) (string, []*heldShare) {
 	// custodian may hold a share of more than one sharing of a key (ADR
 	// 0042, decision 8), and the sharings give the same key. Among sharings
 	// whose shares are of one turn — and where no share is of a turn — the
-	// first by name, as it was.
+	// first by name.
 	var (
 		sharing string
 		best    []*heldShare
@@ -1876,7 +1874,7 @@ func ofOneTurn(shares []*heldShare, threshold int) []*heldShare {
 func combine(kid ids.KeyID, raws [][]byte, cm keyshare.Commitments) ([]byte, error) {
 	shares := make([]keyshare.Share, len(raws))
 	// The shares' values are erased once the key is given back (or not):
-	// they are held no longer than the combining (finding A8-10).
+	// they are held no longer than the combining.
 	defer func() {
 		for i := range shares {
 			shares[i].Wipe()

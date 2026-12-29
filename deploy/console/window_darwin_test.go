@@ -58,7 +58,9 @@ func saves(t *testing.T, window int, folder, before, name string) {
 	person.keystroke(before)
 	person.keyCode(124, {using: "command down"}) // and to its end
 	delay(1)
-	const stands = person.processes.whose({unixId: Number(window)})[0].windows[0].sheets[0].textFields[0].value()
+	// The name's field is the dialog's first, on macOS 27 within a group.
+	const dialog = person.processes.whose({unixId: Number(window)})[0].windows[0].sheets[0]
+	const stands = [dialog, ...dialog.splitterGroups()].flatMap(part => part.textFields())[0].value()
 	for (let i = before.length + name.length; i < stands.length; i++) person.keyCode(51)
 	do {
 		delay(1)

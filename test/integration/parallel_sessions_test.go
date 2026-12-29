@@ -7,6 +7,7 @@ package integration
 
 import (
 	"bufio"
+	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
@@ -85,5 +86,22 @@ func TestLiveDaemons_TwoWorkersServedInParallel(t *testing.T) {
 	}
 	if decided != 2 {
 		t.Fatalf("release decisions on the one chain: %d, want 2 (%s)", decided, strings.Join(kinds, ","))
+	}
+
+	// The two jobs were served at the same time, and each one's record is
+	// found whole, and alone, by its request.
+	want := strings.Join(append(append([]string{}, flowKinds...), "VALIDATION_COMPLETED", "RELEASE_DECIDED"), ",")
+	for _, j := range []jobView{jobA, jobB} {
+		var got []string
+		for line := range strings.Lines(acpctl(t, "audit", "query", "--audit", v.auditLog, "--request", j.RequestID, "--json")) {
+			var e auditEvent
+			if err := json.Unmarshal([]byte(line), &e); err != nil {
+				t.Fatalf("audit query --request line %q: %v", line, err)
+			}
+			got = append(got, e.Kind)
+		}
+		if strings.Join(got, ",") != want {
+			t.Fatalf("audit query --request %s: %v, want %s", j.RequestID, got, want)
+		}
 	}
 }

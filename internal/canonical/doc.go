@@ -1,52 +1,48 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package canonical holds the platform's deterministic, portable reference
-// compute kernels — the "converter" half of the cross-hardware regeneration
-// story, paired with the equivalence gate's "funnel" (internal/validation/
-// equivalence, ADR 0008).
+// Package canonical is one transformer block in two deterministic kernels, in
+// Go and with no BLAS beneath them: one in float64, one in integers. acp-demo
+// and the tests of the determinism ladder run them
+// (internal/validation/reconstruction, ADR 0008). A job's own integer door is
+// the worker's (workers/genome, ADR 0020).
 //
 // # The problem it solves
 //
-// The cross-hardware determinism experiments (docs/testing/
-// cross-hardware-determinism.md) established that a genome recomputed with a
-// stock BLAS is byte-identical across CPU architectures ONLY under a pinned
-// runtime version; a different BLAS build (e.g. a newer numpy pip wheel) makes
-// the output diverge across both version and architecture. The equivalence gate
-// can *detect* that drift, but detection alone would mean an emergency failover
-// onto mismatched hardware fails the gate and the business does not come back
-// up. The converter removes the dependence on a fragile external BLAS.
+// A genome recomputed with a stock BLAS is byte-identical across CPUs only
+// under a pinned version of it. Another build, such as a newer numpy wheel,
+// changes the bytes (docs/testing/cross-hardware-determinism.md). The
+// equivalence gate detects that drift, but detecting it does not bring the
+// model up. A kernel that stands on no external BLAS does not drift with one.
 //
 // # Determinism ladder
 //
 // The package implements two rungs of increasing portability guarantee:
 //
 //   - Rung 2 — float64 reference kernel (kernel.go). Pure Go, single-threaded,
-//     fixed ascending-index reduction order, no BLAS, no cross-statement FMA
-//     contraction. Bit-identical run to run and across CPU architectures WITHIN A
-//     PINNED GO TOOLCHAIN. It is NOT cross-runtime/cross-accelerator byte-
-//     identical: its transcendentals are Go's software math.Exp/math.Sqrt, which
-//     differ from a CPU libm or a CUDA runtime (exp measured at ~1 ULP on ~6% of
-//     values CPU vs GPU — see docs/testing/cross-hardware-determinism.md). So this
-//     is a self-contained deterministic REFERENCE, not the production cross-
-//     accelerator float path: for byte-identical float across heterogeneous CPUs
-//     and GPUs, the reproducible-float rung integrates an external RepDL/ReproBLAS
-//     backend (correct-rounded ops + fixed order) — borrowed, not ours; see
-//     docs/prior-art-and-attribution.md.
+//     fixed ascending-index reduction order, no BLAS. Bit-identical run to run
+//     on one CPU architecture within a pinned Go toolchain. It is NOT
+//     byte-identical across architectures: the compiler fuses x*y + z into one
+//     rounding where the machine has the instruction for it, and math.Exp has
+//     its own assembly on several of them. So this is a self-contained
+//     deterministic REFERENCE, not the production cross-accelerator float
+//     path. Byte-identical float across heterogeneous CPUs and GPUs needs
+//     correctly rounded operations and a fixed reduction order, which is what
+//     RepDL and ReproBLAS are for; see docs/prior-art-and-attribution.md.
 //
 //   - Rung 3 — fixed-point path. Integer arithmetic is byte-portable BY
 //     CONSTRUCTION: the same integer program yields the same bytes on any
 //     platform, under any BLAS, at any thread count. The only portability risk
-//     is overflow, which the primitives detect and reject. fixedpoint.go holds
-//     the primitives (DotI8, DotQuant); fixedpoint_block.go holds a FULLY
-//     INTEGER transformer block — integer GEMM, i-BERT-style integer exp/softmax,
-//     and integer isqrt/LayerNorm, with no float arithmetic in the hot path. It
-//     is only approximately equal to the original float64 model (quantization
-//     error, measured at ~3.6e-3 abs / ~1.2% rel), which is precisely what the
-//     gate's EQUIVALENT verdict certifies.
+//     is overflow: products accumulate in int64 and saturate to int32.
+//     fixedpoint_block.go holds a FULLY INTEGER transformer block — integer
+//     GEMM, i-BERT-style integer exp/softmax, and integer isqrt/LayerNorm,
+//     with no float arithmetic in the hot path. It is only approximately equal
+//     to the original float64 model (quantization error, measured at ~3.6e-3
+//     abs / ~1.2% rel), which is precisely what the gate's EQUIVALENT verdict
+//     certifies.
 //
-// The two rungs compose with the gate: rung 2 targets EXACT (byte-identical) on
-// a pinned+attested+verified runtime; rung 3 guarantees the reconstruction
-// agrees with itself across hardware (availability) and relies on the gate to
-// certify EQUIVALENT against the original.
+// The two rungs compose with the gate: rung 2 targets EXACT (byte-identical)
+// on a pinned and attested runtime; rung 3 guarantees that the reconstruction
+// agrees with itself across hardware, and relies on the gate to certify
+// EQUIVALENT against the original.
 package canonical

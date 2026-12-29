@@ -234,8 +234,7 @@ func TestBBoltStore_AppendMonotonicKeysAfterReopen(t *testing.T) {
 // TestBBoltStore_OpsOnClosedStoreFail asserts the Close contract: every
 // op on a closed store returns a classified Operational error wrapping
 // ErrStoreClosed. Callers MUST be able to distinguish "handle is dead"
-// from other failure modes, so this contract is load-bearing for
-// higher layers (e.g. the chain's Append failure handler).
+// from other failure modes.
 func TestBBoltStore_OpsOnClosedStoreFail(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "audit.db")

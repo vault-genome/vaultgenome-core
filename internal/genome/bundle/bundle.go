@@ -10,7 +10,7 @@
 // platform hands that DEK only to a destination the operator's policy
 // admits (cross-cloud key release, ADR 0009 and 0010) or to an operator
 // holding the key file. The v2 format stored the key that sealed it
-// inside the bundle (KNOWN_ISSUES #7); v3 replaces it.
+// inside the bundle; no format since does.
 //
 // Layout (v4):
 //
@@ -181,7 +181,8 @@ func CheckKey(kid string, dek []byte) error {
 	return nil
 }
 
-// PayloadDigest returns the "sha256:<hex>" digest of payload.
+// PayloadDigest returns the "sha256:<hex>" digest of payload. It is for
+// SealBytes and for tests.
 func PayloadDigest(payload []byte) string {
 	sum := sha256.Sum256(payload)
 	return "sha256:" + hex.EncodeToString(sum[:])
@@ -352,7 +353,8 @@ func Seal(w io.Writer, h Header, payload io.Reader) (Header, []byte, error) {
 	return h, dek, nil
 }
 
-// SealBytes seals an in-memory payload, filling in its description.
+// SealBytes seals an in-memory payload, filling in its description. It is
+// for tests: the programs seal a stream.
 func SealBytes(h Header, payload []byte) (blob, dek []byte, err error) {
 	h.PayloadSHA256 = PayloadDigest(payload)
 	h.PayloadBytes = int64(len(payload))
@@ -363,7 +365,6 @@ func SealBytes(h Header, payload []byte) (blob, dek []byte, err error) {
 	return buf.Bytes(), dek, nil
 }
 
-// IsV3 reports whether blob starts like a v3 bundle.
 // IsV3 reports whether blob starts with the v3 magic.
 func IsV3(blob []byte) bool {
 	return len(blob) >= len(MagicV3) && string(blob[:len(MagicV3)]) == MagicV3
@@ -589,7 +590,8 @@ func (p *payloadReader) advance() error {
 }
 
 // OpenBytes opens an in-memory bundle with its DEK and returns the
-// payload and header.
+// payload and header. It is for tests: the programs read the payload as a
+// stream.
 func OpenBytes(blob, dek []byte) ([]byte, Header, error) {
 	r, err := NewReader(bytes.NewReader(blob))
 	if err != nil {

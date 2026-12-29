@@ -1,79 +1,50 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Package kms (Key Management System) implements the release-side
-// orchestrator for Phase 4 cross-cloud KMS-mediated restore.
+// Package kms releases genome keys to a machine in another cloud (ADR
+// 0006). Its Coordinator attests the destination, asks the operator's
+// policy, encapsulates each key to a key that only the destination's TEE
+// holds, and sends it. Under a policy with custodians each of them runs a
+// Coordinator and releases its share of a key, never the key (ADR 0042).
 //
-// # Doctrinal role
+// # A release on the record
 //
-// The Coordinator runs the cross-cloud attestation handshake, applies
-// a KeyReleasePolicy to authorise key release, encapsulates each DEK
-// under the KEM suite the two sides settled on (ADR 0029) to the key
-// the destination TEE attested for this handshake (ADR 0009), and
-// dispatches the resulting KeyReleaseToken to
-// the destination's CrossCloudReceiver. Every
-// authority decision the Coordinator makes is recorded in the audit
-// chain BEFORE the decision becomes visible to its caller —
-// audit-first-class invariant (Doctrinal Invariant #8) extended into
-// cross-cloud authority decisions.
+// The Coordinator appends the event of a step before it takes the step
+// (invariant #8):
 //
-// The Coordinator emits four audit kinds, in strict order:
+//  1. KindCrossCloudHandshakeInitiated: before the handshake request is
+//     sent.
+//  2. KindCrossCloudAttestationVerified: once the destination's Evidence
+//     has verified, and before the policy is asked.
+//  3. KindKeyReleaseAuthorized: once the policy has approved, and before
+//     the KeyReleaseToken is sent.
+//  4. KindCrossCloudRestoreCompleted: later, by ConfirmRestore, once the
+//     destination's receipt for the restore verifies: Evidence from the
+//     TEE the key was released to, over a receipt that names the same
+//     release (ADR 0011).
 //
-//  1. KindCrossCloudHandshakeInitiated — before the handshake request
-//     is dispatched to the destination.
-//  2. KindCrossCloudAttestationVerified — after local verification of
-//     the destination's Evidence and BEFORE policy is consulted.
-//  3. KindKeyReleaseAuthorized — after policy approval and BEFORE the
-//     KeyReleaseToken is dispatched.
-//  4. KindCrossCloudRestoreCompleted — recorded by ConfirmRestore, later,
-//     once the destination's receipt for the restore verifies: Evidence
-//     from the TEE the key was released to, over a receipt that names
-//     the same release (ADR 0011). A refusal (KindKeyReleaseDenied)
-//     ends a flow at step 2 or 3 instead.
+// A refusal (KindKeyReleaseDenied, ADR 0010) stands in the place of event
+// 2 or of event 3, and the flow ends with it.
 //
-// # Frozen boundaries respected
+// # How a key travels
 //
-// The R-10 TEE interfaces (Producer / Verifier / Sealer in
-// /internal/shared/tee/tee.go) are NOT modified. The Coordinator uses
-// the new tee.Registry layer (Phase 4 Step 2) to resolve a verifier
-// for the destination's declared TEE family.
+// A key is encapsulated to the public key that the destination's TEE made
+// for this handshake and attested (ADR 0009), under a KEM suite that both
+// sides accept (ADR 0029). There is no other way to deliver one, and no
+// setting that would choose another: a configuration names a profile, and
+// may narrow the profile's list of suites (profile.go).
 //
-// The R-14 frozen wire contracts are NOT modified. The Coordinator
-// produces and consumes the two new Phase 4 contracts
-// (cross_cloud_handshake_request and key_release_token) introduced
-// fresh at SchemaVersion 1.
+// # What the Coordinator is given
 //
-// The R-11 Reconstructor interface is NOT modified. Cross-cloud restore
-// does not change reconstruction; it changes only how DEKs reach the
-// destination's keystore prior to the existing reassembly flow.
-//
-// # Extension points
-//
-// The Coordinator depends on four replaceable abstractions, each
-// behind an interface:
-//
-//   - Transport — wire delivery of handshake + token (mTLS HTTP/2 in
-//     production; mock in tests).
-//   - KeyReleasePolicy — gate function: given destination measurement
-//     and key set, return Authorized true/false (allow-list policy in
-//     MVP; attribute-based policy in future).
-//   - AuditEmitter — append a Kind+payload to the release-side audit
-//     chain, returning the new AuditEventID. The Coordinator never
-//     touches the chain's hash-link directly — that is the chain
-//     package's concern.
-//   - Clock + NonceSource — small replaceable utilities for
-//     deterministic tests.
-//
-// Key wrapping is deliberately not an extension point: a KEM to the
-// attested per-handshake key is the only delivery mode. What a
-// configuration chooses is the suite, from the lists of a profile
-// (profile.go, ADR 0029) — never a mode: no configuration can
-// reintroduce the measurement-derived symmetric wrap that ADR 0009
-// removed.
-//
-// # See also
-//
-//   - ADR 0006 — Cross-Cloud KMS-Mediated Restore (overall design)
-//   - ADR 0009 — the per-handshake attested key; ADR 0029 — the suites
-//   - test/doctrine (Invariant 09) — contract freezing
+//   - Transport carries the handshake, the token and the refusal;
+//     HTTPTransport does it over HTTPS.
+//   - KeyReleasePolicy says whether a destination may have the keys.
+//     AllowListPolicy is the operator's list of measurements;
+//     internal/vault/revocation puts the operator's stop list over it.
+//   - AuditEmitter appends an event to the release side's audit log and
+//     returns its ID.
+//   - tee.Registry resolves the verifier for the destination's kind of
+//     TEE. A request may name the verifier of one machine instead
+//     (CoordinationRequest.Verifier).
+//   - A Clock, a NonceSource and an IDGenerator, which tests replace.
 package kms

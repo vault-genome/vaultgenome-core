@@ -22,9 +22,8 @@ EXAMPLES = [
 
 
 # The tiny model's rotary base: Qwen2.5's, not transformers' default of
-# 10 000, so a door that assumed the default instead of reading the model's
-# would compute the wrong tables here, as it did on the raised runtime
-# (scripts/hardware-test/integer-door, run 20261014T012445Z).
+# 10 000, so that a door that assumed the default instead of reading the
+# model's would compute the wrong tables here.
 ROPE_THETA = 1_000_000.0
 
 

@@ -46,10 +46,10 @@ type AuditEmitter interface {
 	) (ids.AuditEventID, error)
 }
 
-// IDGenerator produces fresh, unique identifiers for cross-cloud
-// flows. The Coordinator generates one RequestID per CoordinateRestore
-// invocation and one TokenID per KeyReleaseToken dispatched. Tests
-// substitute deterministic generators; production uses crypto/rand.
+// IDGenerator produces fresh, unique identifiers for cross-cloud flows.
+// The Coordinator generates one RequestID per CoordinateRestore invocation
+// and one TokenID per KeyReleaseToken dispatched. Tests substitute
+// deterministic generators; cmd/sagvd draws them from crypto/rand.
 type IDGenerator interface {
 	NewRequestID() (ids.RequestID, error)
 	NewDecisionID() (ids.DecisionID, error)
@@ -79,15 +79,13 @@ type Coordinator struct {
 	suites      SuitePolicy
 }
 
-// Config bundles the Coordinator's dependencies. Every field is
-// required (no implicit defaults) — operators construct the
-// Coordinator explicitly so missing wiring fails at startup, not
-// mid-flight.
+// Config bundles the Coordinator's dependencies. Every field is required
+// but Receipts and Suites, so that what is missing is found when the
+// Coordinator is made and not during a release.
 //
-// There is no key-wrapping option: every DEK is encapsulated, under a
-// KEM suite the profile accepts (ADR 0029), to the key the destination
-// TEE attested in this handshake (ADR 0009). The measurement-derived
-// symmetric wrap (defect b) no longer exists.
+// There is no key-wrapping option: every DEK is encapsulated, under a KEM
+// suite the profile accepts (ADR 0029), to the key the destination TEE
+// attested in this handshake (ADR 0009).
 type Config struct {
 	AuditChain  AuditEmitter
 	Signer      keys.Signer
@@ -168,9 +166,6 @@ func NewCoordinator(cfg Config) (*Coordinator, error) {
 // SigningKeyID is the ID of the key this authority signs its handshakes
 // and tokens under: what a destination and a failover policy know it by.
 func (c *Coordinator) SigningKeyID() ids.KeyID { return c.signingKID }
-
-// Suites returns the policy the Coordinator offers and accepts suites under.
-func (c *Coordinator) Suites() SuitePolicy { return c.suites }
 
 // KeyMaterial is the plaintext-DEK input the operator supplies to the
 // Coordinator. The Coordinator encapsulates each entry to the key the
@@ -261,19 +256,15 @@ type CoordinationRequest struct {
 	// keys.
 	Ring *krt.Ring
 
-	// SessionID and ManifestID are propagated into audit events as
-	// correlators. Both may be zero if the cross-cloud operation
-	// is not bound to a specific Session / Manifest (rare in
-	// practice — the source-side ReleaseDecision typically supplies
-	// both).
+	// SessionID and ManifestID go into the audit events as correlators.
+	// Both may be zero: a release across clouds need not belong to a
+	// session of the return path.
 	SessionID  ids.SessionID
 	ManifestID ids.ManifestID
 
-	// SourceEvidence + SourceMeasurement are optional mutual-
-	// attestation fields. When empty, the destination cannot
-	// authenticate the source TEE; only the source authority's
-	// signing key authenticates the handshake. Production
-	// deployments SHOULD supply both for defence-in-depth.
+	// SourceEvidence and SourceMeasurement are the handshake's optional
+	// fields of mutual attestation. No program sets them, and a destination
+	// reads neither: it knows this authority by its signing key.
 	SourceEvidence    []byte
 	SourceMeasurement []byte
 }
@@ -535,8 +526,8 @@ func (c *Coordinator) CoordinateRestore(
 	}
 
 	// 3. Build + sign + dispatch CrossCloudHandshakeRequest: of schema 3
-	// with the lineage of a custodian's set, and as it was written before
-	// without one (cchr.SchemaVersionLineage).
+	//    with the lineage of a custodian's set, and of schema 2 without one
+	//    (cchr.SchemaVersionLineage).
 	hsSchema := cchr.SchemaVersionCurrent
 	if len(req.Lineage) != 0 {
 		hsSchema = cchr.SchemaVersionLineage
@@ -632,7 +623,7 @@ func (c *Coordinator) CoordinateRestore(
 	switch err := checkOutboxWords(hsResp.Words); {
 	case !hsResp.Assembling.IsZero() && !bundle.IsKeyID(string(hsResp.Assembling)):
 		// What it names goes onto this authority's log with the attestation
-		// verified, and is held to its form first (finding A8-9).
+		// verified, and is held to its form first.
 		return early, c.deny(req, requestID, denialAttestation, nil, shared_errors.Integrity(shared_errors.CodeAttestationDenied,
 			fmt.Sprintf("kms.CoordinateRestore: what the destination names as the key it is assembling (%d bytes) is no genome key's ID", len(hsResp.Assembling)), nil))
 	case err != nil:
@@ -697,8 +688,8 @@ func (c *Coordinator) CoordinateRestore(
 		// A custodian says nothing to a destination its policy does not
 		// release to — neither its share nor its refusal, which is a word
 		// of its own under its signature — and holds no generation to its
-		// checks for it (finding A8-9). The policy is asked of the key the
-		// destination names; what the share is of is asked again below.
+		// checks for it. The policy is asked of the key the destination
+		// names; what the share is of is asked again below.
 		if !hsResp.Assembling.IsZero() {
 			verdict, err := c.policy.AuthorizeKeyRelease(req.DestinationKind, measurementBytes, req.DecisionID, []ids.KeyID{hsResp.Assembling})
 			switch {

@@ -288,8 +288,6 @@ func TestHandleHandshakeRequest_EvidenceBindsThePresentedKey(t *testing.T) {
 	}
 	_, err = verifier.Verify(resp.Evidence, kms.RecipientChallengeV2(otherLabel, resp.RecipientPublicKey, nonce))
 	require.Error(t, err, "Evidence must not vouch for the key under another suite's label")
-	_, err = verifier.Verify(resp.Evidence, kms.RecipientChallenge(resp.RecipientPublicKey, nonce))
-	require.Error(t, err, "Evidence must not be over the v1 challenge")
 	_, err = verifier.Verify(resp.Evidence, nonce)
 	require.Error(t, err, "Evidence must not be over the bare nonce")
 }
@@ -409,8 +407,8 @@ func TestHandleHandshakeRequest_RejectsStructuralInvalid(t *testing.T) {
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryStructural))
 }
 
-// A source that thinks it is talking to a Nitro enclave would verify our
-// Evidence with a Nitro verifier; refuse instead of answering.
+// A source that thinks it is talking to a Nitro enclave would verify this
+// destination's Evidence with a Nitro verifier: it is refused.
 func TestHandleHandshakeRequest_RejectsWrongKind(t *testing.T) {
 	t.Parallel()
 	f := makeReceiverFixture(t)

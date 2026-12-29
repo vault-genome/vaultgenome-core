@@ -285,7 +285,7 @@ func (p Pin) Verifier(cacheDir string) (tee.Provider, tee.Verifier, error) {
 	case tee.ProviderAzureSEVSNP:
 		spec.AzureSEVSNP = tee.AzureSEVSNPVerifierConfig{AMDRootPEM: chain, AMDKDSURL: p.AMDKDSURL, VCEKCacheDir: cacheDir, MinReportedTCB: p.MinReportedTCB, SEVSNP: snp, AcceptablePCRDigests: digests}
 	default:
-		return "", nil, fmt.Errorf("console: this console does not verify provider %q yet", provider)
+		return "", nil, fmt.Errorf("console: this console does not verify provider %q", provider)
 	}
 	if err := tee.ReadBy(provider, p.settings()); err != nil {
 		return "", nil, fmt.Errorf("console: the pin's %w", err)

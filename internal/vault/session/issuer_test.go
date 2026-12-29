@@ -35,7 +35,7 @@ func newHarness(t *testing.T) *harness {
 	require.NoError(t, err)
 
 	policy := ids.PolicyVersion("policy-v1")
-	iss, err := NewIssuer(fc, store, store, kid, policy, Options{})
+	iss, err := NewIssuer(fc, store, kid, policy, Options{})
 	require.NoError(t, err)
 
 	return &harness{clock: fc, store: store, kid: kid, policy: policy, iss: iss}
@@ -53,23 +53,19 @@ func TestNewIssuer_RejectsMissingDeps(t *testing.T) {
 	require.NoError(t, err)
 	policy := ids.PolicyVersion("policy-v1")
 
-	_, err = NewIssuer(nil, store, store, kid, policy, Options{})
+	_, err = NewIssuer(nil, store, kid, policy, Options{})
 	require.Error(t, err)
 	require.Equal(t, shared_errors.CategoryStructural, shared_errors.CategoryOf(err))
 
-	_, err = NewIssuer(fc, nil, store, kid, policy, Options{})
+	_, err = NewIssuer(fc, nil, kid, policy, Options{})
 	require.Error(t, err)
 	require.Equal(t, shared_errors.CategoryStructural, shared_errors.CategoryOf(err))
 
-	_, err = NewIssuer(fc, store, nil, kid, policy, Options{})
+	_, err = NewIssuer(fc, store, ids.KeyID(""), policy, Options{})
 	require.Error(t, err)
 	require.Equal(t, shared_errors.CategoryStructural, shared_errors.CategoryOf(err))
 
-	_, err = NewIssuer(fc, store, store, ids.KeyID(""), policy, Options{})
-	require.Error(t, err)
-	require.Equal(t, shared_errors.CategoryStructural, shared_errors.CategoryOf(err))
-
-	_, err = NewIssuer(fc, store, store, kid, ids.PolicyVersion(""), Options{})
+	_, err = NewIssuer(fc, store, kid, ids.PolicyVersion(""), Options{})
 	require.Error(t, err)
 	require.Equal(t, shared_errors.CategoryStructural, shared_errors.CategoryOf(err))
 }
@@ -83,7 +79,7 @@ func TestNewIssuer_RejectsNegativeDefaultTTL(t *testing.T) {
 	_, err := store.GenerateSigning(kid, keys.PurposeSigningAuthority)
 	require.NoError(t, err)
 
-	_, err = NewIssuer(fc, store, store, kid, ids.PolicyVersion("policy-v1"), Options{DefaultTTL: -1 * time.Second})
+	_, err = NewIssuer(fc, store, kid, ids.PolicyVersion("policy-v1"), Options{DefaultTTL: -1 * time.Second})
 	require.Error(t, err)
 	require.Equal(t, shared_errors.CategoryStructural, shared_errors.CategoryOf(err))
 }
@@ -110,11 +106,9 @@ func TestIssuer_Issue_Succeeds(t *testing.T) {
 	require.NoError(t, s.VerifySignature(h.store))
 	// Static validation must pass.
 	require.NoError(t, s.Validate())
-	// And Verify — which layers state + TTL — must pass.
-	require.NoError(t, h.iss.Verify(s))
 
 	// Stored in the Issuer's map.
-	require.Equal(t, 1, h.iss.Count())
+	require.Equal(t, 1, h.iss.Len())
 	stored, ok := h.iss.Lookup(s.SessionID)
 	require.True(t, ok)
 	require.Equal(t, s.SessionID, stored.SessionID)
@@ -168,43 +162,6 @@ func TestIssuer_Issue_RejectsMissingInputs(t *testing.T) {
 	require.Equal(t, shared_errors.CategoryStructural, shared_errors.CategoryOf(err))
 }
 
-// -------- Verify --------
-
-func TestIssuer_Verify_RejectsExpired(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t)
-	s, err := h.iss.Issue(IssueParams{
-		RequestID: ids.RequestID("req-0001"),
-		GenomeID:  ids.GenomeID("genome-alpha"),
-		TTL:       1 * time.Minute,
-	})
-	require.NoError(t, err)
-
-	h.clock.Step(2 * time.Minute) // past ExpiresAt
-
-	err = h.iss.Verify(s)
-	require.Error(t, err)
-	require.Equal(t, shared_errors.CategoryAuthority, shared_errors.CategoryOf(err))
-	require.Equal(t, shared_errors.CodeSessionExpired, shared_errors.CodeOf(err))
-}
-
-func TestIssuer_Verify_RejectsTamperedSignature(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t)
-	s, err := h.iss.Issue(IssueParams{
-		RequestID: ids.RequestID("req-0001"),
-		GenomeID:  ids.GenomeID("genome-alpha"),
-	})
-	require.NoError(t, err)
-
-	// Mutate a field after signing — signature must no longer verify.
-	s.GenomeID = ids.GenomeID("genome-beta")
-
-	err = h.iss.Verify(s)
-	require.Error(t, err)
-	require.Equal(t, shared_errors.CategoryIntegrity, shared_errors.CategoryOf(err))
-}
-
 // -------- Invalidate --------
 
 func TestIssuer_Invalidate_TransitionsAndReSigns(t *testing.T) {
@@ -225,12 +182,6 @@ func TestIssuer_Invalidate_TransitionsAndReSigns(t *testing.T) {
 	// New state is a well-formed, verifiable, static-valid session.
 	require.NoError(t, inv.Validate())
 	require.NoError(t, inv.VerifySignature(h.store))
-
-	// But Verify rejects it because State != active.
-	err = h.iss.Verify(inv)
-	require.Error(t, err)
-	require.Equal(t, shared_errors.CategoryAuthority, shared_errors.CategoryOf(err))
-	require.Equal(t, shared_errors.CodeSessionInvalidated, shared_errors.CodeOf(err))
 
 	// Stored record reflects the new state.
 	stored, ok := h.iss.Lookup(s.SessionID)
@@ -266,48 +217,11 @@ func TestIssuer_Invalidate_UnknownSession(t *testing.T) {
 	require.Equal(t, shared_errors.CategoryAuthority, shared_errors.CategoryOf(err))
 }
 
-// -------- RotatePolicy --------
-
-func TestIssuer_RotatePolicy_AppliesToFutureIssues(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t)
-
-	before, err := h.iss.Issue(IssueParams{
-		RequestID: ids.RequestID("req-0001"),
-		GenomeID:  ids.GenomeID("genome-alpha"),
-	})
-	require.NoError(t, err)
-	require.Equal(t, h.policy, before.PolicyVersion)
-
-	nextPolicy := ids.PolicyVersion("policy-v2")
-	require.NoError(t, h.iss.RotatePolicy(nextPolicy))
-	require.Equal(t, nextPolicy, h.iss.ActivePolicy())
-
-	after, err := h.iss.Issue(IssueParams{
-		RequestID: ids.RequestID("req-0002"),
-		GenomeID:  ids.GenomeID("genome-alpha"),
-	})
-	require.NoError(t, err)
-	require.Equal(t, nextPolicy, after.PolicyVersion)
-
-	// The already-issued 'before' session continues to verify
-	// cryptographically — it's just pinned to an older policy.
-	require.NoError(t, before.VerifySignature(h.store))
-}
-
-func TestIssuer_RotatePolicy_RejectsEmpty(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t)
-	err := h.iss.RotatePolicy(ids.PolicyVersion(""))
-	require.Error(t, err)
-	require.Equal(t, shared_errors.CategoryStructural, shared_errors.CategoryOf(err))
-}
-
 // The issuer forgets a session once it has been expired for as long as it
-// lived (KNOWN_ISSUES #18): a session issued for a minute is still known
-// — expired, invalidatable — ninety seconds later, and gone after two
-// minutes, so the issuer holds the sessions in flight and the recently
-// expired, however many it has issued.
+// lived: a session issued for a minute is still known — expired,
+// invalidatable — ninety seconds later, and gone after two minutes, so
+// the issuer holds the sessions in flight and the recently expired,
+// however many it has issued.
 func TestIssuer_Issue_ForgetsSessionsExpiredForALifetime(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)

@@ -1,28 +1,27 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Command acp-demo runs the cross-hardware AI-regeneration flagship end to end,
-// in simulation mode (no TEE hardware required), so anyone can see it work with
-// one command:
+// Command acp-demo shows how a sealed genome is restored on other hardware and
+// judged. It runs in simulation and needs no TEE hardware:
 //
-//	go run ./cmd/acp-demo          # or: docker run vaultgenome demo
+//	go run ./cmd/acp-demo          # or: docker run --rm vaultgenome
 //
-// It uses the real platform code — the simulated TEE Sealer, the canonical
-// deterministic/integer kernels, the numerical equivalence gate, and the
-// determinism-ladder reconstruction — to show:
+// It runs the product's own code: the simulated TEE's Sealer, the canonical
+// float and integer kernels, the numerical equivalence gate and the
+// determinism ladder. In order:
 //
-//	① an AI genome sealed at the origin,
-//	② byte-exact integrity on receipt (tamper is caught here),
-//	③ regeneration on a "pinned" runtime → EXACT, with an Ed25519-signed verdict,
-//	④ regeneration after simulated cross-hardware float drift → the ladder falls
-//	   through to the byte-portable integer path → EQUIVALENT (the model still
-//	   comes up), and
-//	⑤ a corrupted genome → no door opens → reconstitution is blocked (fail-closed).
+//	① a genome is sealed at the origin
+//	② the destination opens it and holds every byte to the sealed address;
+//	   a changed genome is refused here
+//	③ on the same runtime the model gives its sealed answers byte for byte:
+//	   EXACT, in a verdict signed with Ed25519
+//	④ with one float changed in its last place, as other hardware may give
+//	   it, the exact door fails, the integer door opens, and the model comes
+//	   up: EQUIVALENT
+//	⑤ a genome with other weights opens no door, and no model is brought up
 //
-// What is real here: attested byte-exact continuity and the cross-hardware
-// equivalence gate. What is NOT claimed: rebuilding a model from a compact
-// recipe alone — the platform restores a sealed delta and proves it, it does
-// not invent weights (see README, VERIFIABLE-CLAIMS).
+// The genome holds the model's weights. Nothing is rebuilt from a description
+// of them. With -model, a file is sealed and restored byte for byte too.
 package main
 
 import (
@@ -55,8 +54,8 @@ type Genome struct {
 	Fixtures []equivalence.Fixture
 }
 
-// outcome is what a run demonstrated, for tests and for any caller that wants
-// the results rather than the narration.
+// outcome is what a run showed, for tests and for any caller that wants the
+// results rather than the narration.
 type outcome struct {
 	Same, Drift, Corrupt reconstruction.LadderResult
 	// SignaturesVerified reports that every opened door's Ed25519-signed
@@ -156,8 +155,8 @@ func main() {
 	}
 }
 
-// run narrates the demonstration to w and returns what it showed. modelPath,
-// if non-empty, is a file to seal and restore byte-exact at the end.
+// run narrates the steps to w and returns what they showed. modelPath, if
+// non-empty, is a file to seal and restore byte-exact at the end.
 func run(w io.Writer, modelPath string) (outcome, error) {
 	var out outcome
 	p := printer{w}
@@ -267,7 +266,7 @@ func (p printer) report(res reconstruction.LadderResult, key *crypto.SigningKey)
 
 // sealRealFile seals path at the origin, unseals it at the destination and
 // reports whether the round trip was byte-exact. Problems are narrated as
-// warnings: the file is an optional extra, not part of the demonstration.
+// warnings: the file is an optional extra.
 func (p printer) sealRealFile(origin, dest *tee.Simulated, path string) bool {
 	p.section("＋ YOUR FILE — byte-exact sealed continuity")
 	data, err := os.ReadFile(path)
@@ -296,8 +295,8 @@ func (p printer) sealRealFile(origin, dest *tee.Simulated, path string) bool {
 
 const banner = `
 ┌──────────────────────────────────────────────────────────────────────┐
-│  VaultGenome · AI Continuity Platform — cross-hardware regeneration    │
-│  demonstration (simulation mode, no TEE hardware required)             │
+│  Vault Genome — cross-hardware regeneration                          │
+│  demonstration (simulation mode, no TEE hardware required)           │
 └──────────────────────────────────────────────────────────────────────┘
 `
 

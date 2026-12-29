@@ -10,9 +10,8 @@ import (
 )
 
 // SignWith signs the canonical cover-bytes of this manifest under
-// m.SigningKeyID, bound to keys.PurposeSigningAuthority. The SHA-256 of
-// these cover-bytes is what op.manifest_integrity re-verifies on the
-// external-compute side.
+// m.SigningKeyID, bound to keys.PurposeSigningAuthority. The
+// operational check op.manifest_integrity verifies this signature.
 func (m *ReconstructionJobManifest) SignWith(signer keys.Signer) error {
 	if m == nil {
 		return shared_errors.Structural(

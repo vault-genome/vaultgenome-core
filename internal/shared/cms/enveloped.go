@@ -2,16 +2,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Package cms opens the CMS EnvelopedData that AWS KMS answers an attested
-// request with (CiphertextForRecipient; ADR 0036, part three): one
-// recipient, named by its subject key identifier, whose content key is
-// wrapped with RSAES-OAEP — SHA-256, MGF1 with SHA-256, no label — and
-// content encrypted with AES-256-CBC. That is the whole profile, read from
-// the AWS Nitro Enclaves SDK's own parser (aws-nitro-enclaves-sdk-c at
-// cd61b61, source/cms.c, library 4a1eb8e896d2…) and the standards it
-// follows — RFC 5652 (CMS), RFC 3560 and RFC 4055 (RSAES-OAEP in CMS and
-// its parameters), RFC 3565 (AES in CMS) — and held to vectors OpenSSL 3
-// made (testdata). Anything else is refused by name: another algorithm,
-// another recipient form, a second recipient, an attribute, trailing bytes.
+// request with (CiphertextForRecipient; ADR 0036): one recipient, named by
+// its subject key identifier, whose content key is wrapped with RSAES-OAEP
+// — SHA-256, MGF1 with SHA-256, no label — and content encrypted with
+// AES-256-CBC. That is the whole profile, read from the AWS Nitro Enclaves
+// SDK's own parser (aws-nitro-enclaves-sdk-c at cd61b61, source/cms.c) and
+// the standards it follows — RFC 5652 (CMS), RFC 3560 and RFC 4055
+// (RSAES-OAEP in CMS and its parameters), RFC 3565 (AES in CMS) — and held
+// to vectors OpenSSL 3 made (testdata). Anything else is refused by name:
+// another algorithm, another recipient form, a second recipient, an
+// attribute, trailing bytes.
 //
 // CBC carries no authentication. What KMS puts in it is a key, and what
 // that key opens is authenticated (AES-256-GCM, ADR 0036 decision 4); the

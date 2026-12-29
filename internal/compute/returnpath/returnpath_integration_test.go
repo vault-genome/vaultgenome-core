@@ -30,6 +30,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath/server"
 	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath/transport"
 	"github.com/vault-genome/vaultgenome-core/internal/compute/worker"
+	"github.com/vault-genome/vaultgenome-core/internal/compute/worker/workertest"
 	rjm "github.com/vault-genome/vaultgenome-core/internal/contracts/reconstruction_job_manifest"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
@@ -67,13 +68,9 @@ type integrationPeers struct {
 	// Server-side resolver (holds worker's public key, for Verify).
 	resolver *server.PublicKeyResolver
 
-	// Shared sealing keystore: the vault seals disclosures to this key
-	// and the worker opens with the same key. In production the
-	// delivery of this key is bound to TEE attestation; for the
-	// integration test we simulate by pre-registering the same key in
-	// both vault and worker stores. We keep one physical InMemoryStore
-	// that both sides reference so neither test has to re-implement a
-	// seal/unseal helper.
+	// The session sealing key: the vault seals the components to it and
+	// the worker opens them with it. Each daemon reads it from a key file
+	// of its own; here one InMemoryStore serves both sides.
 	sealingStore   *keys.InMemoryStore
 	recipientKeyID ids.KeyID
 
@@ -107,8 +104,7 @@ func newIntegrationPeers(t *testing.T) *integrationPeers {
 	require.NoError(t, err)
 
 	// Hand the worker's public key to the server's resolver.
-	resolver := server.NewPublicKeyResolver(nil)
-	require.NoError(t, resolver.Register(workerSigningKid, workerVK))
+	resolver := server.NewPublicKeyResolver(map[ids.KeyID]keys.VerifyingKey{workerSigningKid: workerVK})
 
 	// Shared sealing key.
 	recipientKid := ids.KeyID("session-recipient-sealing")
@@ -185,14 +181,13 @@ func buildJobRequest(t *testing.T, peers *integrationPeers, plaintexts [][]byte)
 	return req, manifest
 }
 
-// referenceReconstruct runs the SAME deterministic reconstructor the
-// worker runs, against the projected-from-wire manifest and the
-// worker's synthesized ComponentIDs. If the round-trip preserves
-// byte-identity, this reference output equals the server-received
-// CandidateOutput.Bytes.
+// referenceReconstruct is the answer computed here: the reconstructor the
+// worker's side runs, given the manifest as the wire carries it and the
+// components under the names the client gives them. The bytes the server
+// receives are these.
 func referenceReconstruct(t *testing.T, peers *integrationPeers, req transport.JobRequest, plaintexts [][]byte) returnpath.CandidateOutput {
 	t.Helper()
-	r, err := worker.NewDeterministicReconstructor(peers.clock)
+	r, err := workertest.New(peers.clock)
 	require.NoError(t, err)
 
 	// Project the request onto the manifest shape the client would use.
@@ -275,7 +270,7 @@ func TestIntegration_HappyPath_EndToEnd(t *testing.T) {
 	t.Cleanup(func() { _ = lis.Close() })
 
 	// Client-side: dialed connection + worker machinery.
-	reconstructor, err := worker.NewDeterministicReconstructor(peers.clock)
+	reconstructor, err := workertest.New(peers.clock)
 	require.NoError(t, err)
 
 	// Instrumentation atomics.
@@ -331,9 +326,8 @@ func TestIntegration_HappyPath_EndToEnd(t *testing.T) {
 		defer cancel()
 		out, serr := sess.ServeOneJob(ctx, req)
 		if serr == nil {
-			// Clean shutdown so the client's awaitJobRequest doesn't
-			// hang — not strictly required in this test but models
-			// production where sagvd finishes with a graceful close.
+			// Clean shutdown so the client's awaitJobRequest doesn't hang: sagvd
+			// ends a session with one too.
 			_ = sess.WriteShutdown(transport.CodeShutdownNormal, "integration test done")
 		}
 		serverCh <- serverOutcome{out: out, err: serr}
@@ -523,18 +517,10 @@ func TestIntegration_TamperedSignature_RejectedByServer(t *testing.T) {
 
 // ---- Subtest: synthesis helper lockstep -----------------------------------
 
-// TestIntegration_ComponentIDSynthesis_Matches pins the lockstep
-// between client.materialComponentID (internal to the client package)
-// and workerEquivalentComponentID (in this test). If either drifts,
-// the end-to-end happy path above would still pass by coincidence if
-// the reconstructor happened to not use ComponentID — but the
-// DeterministicReconstructor DOES use it (see reconstruction.go
-// digestInputs), so a drift would manifest as "Bytes mismatch" in the
-// happy-path test. This extra probe is an early-warning signal: it
-// round-trips one job end-to-end using the client-side helper, then
-// re-computes the reference with the test-local helper, and asserts
-// bytes match. Any future divergence surfaces here with a pointed
-// failure message.
+// The client names the components of a job, for the wire carries no name
+// (materialComponentID), and workerEquivalentComponentID here names them the
+// same way. The names go into the answer (workertest), so an answer to one job
+// computed both ways has the same bytes only while the two agree.
 func TestIntegration_ComponentIDSynthesis_Matches(t *testing.T) {
 	t.Parallel()
 	peers := newIntegrationPeers(t)
@@ -590,7 +576,7 @@ func TestIntegration_ComponentIDSynthesis_Matches(t *testing.T) {
 	require.NoError(t, err)
 	defer dialed.Close()
 
-	r, err := worker.NewDeterministicReconstructor(peers.clock)
+	r, err := workertest.New(peers.clock)
 	require.NoError(t, err)
 	clientSess, err := client.Dial(client.SessionConfig{
 		LocalProvider: tee.ProviderSimulated, PeerProvider: tee.ProviderSimulated,
@@ -657,7 +643,7 @@ func TestIntegration_ContextCancellation(t *testing.T) {
 	require.NoError(t, err)
 	defer dialed.Close()
 
-	r, err := worker.NewDeterministicReconstructor(peers.clock)
+	r, err := workertest.New(peers.clock)
 	require.NoError(t, err)
 	clientSess, err := client.Dial(client.SessionConfig{
 		LocalProvider: tee.ProviderSimulated, PeerProvider: tee.ProviderSimulated,

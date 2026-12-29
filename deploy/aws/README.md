@@ -123,8 +123,8 @@ prints a value a report shows
 host that lacks a fix is refused at the handshake, and the guest's record
 names the bulletins it lacks — `REFUSED by the verifier, not by this
 deployment: … the report shows no fix for AMD-SB-… …`. The host is AWS's
-choice, not the template's: stop and start the instance (it moves to
-another host) or deploy again. The three hosts captured on 2026-10-29 in
+choice, not the template's: run `destroy.sh` and deploy again, and AWS
+places the instance on another. The three hosts captured on 2026-10-29 in
 Ohio and the kit's hosts ran SNP firmware 0x1F and microcode 0xE1, with
 the mitigation vector 0xfef: every fix the table names.
 

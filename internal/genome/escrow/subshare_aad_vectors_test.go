@@ -17,7 +17,7 @@ import (
 // The AAD a sub-share's envelope is bound under (SubShareContext.aad), for
 // contexts written down: what the second reader of key shares
 // (tools/keyshare/reader.py, in keyshare's differential test) computes
-// again from the same fields (finding A1-9).
+// again from the same fields.
 //
 // VG_ESCROW_WRITE_VECTORS=1 writes the file again; a change in it is a
 // change of the format.

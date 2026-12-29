@@ -7,12 +7,12 @@
 # gives it back and `cosign verify-blob` checks it against the release's
 # bundle). Build context: dist/image-context/sagvd, staged by release.yml
 # from bin/ — the repository's .dockerignore excludes bin/, so the root
-# cannot be the context (the rehearsal v0.6.1-rc1 found it).
+# cannot be the context.
 #
 # Runtime: distroless/static-debian12:nonroot — no shell, no package
 # manager, no root; one static binary reading JSON config and key material
-# from read-only bind mounts. Pinned by digest: what its tag named on
-# 2026-12-27. The next one is asked for by .github/dependabot.yml.
+# from read-only bind mounts. Pinned by digest; .github/dependabot.yml asks
+# for the next one.
 #
 # The lab image that compiles from source is deploy/compose/sagvd/Dockerfile.
 

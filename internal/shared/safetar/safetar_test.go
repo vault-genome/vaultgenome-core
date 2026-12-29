@@ -44,6 +44,11 @@ func build(t *testing.T, entries ...entry) []byte {
 	return buf.Bytes()
 }
 
+// Extract is ExtractReader over a payload in memory.
+func Extract(payload []byte, targetDir string) (int64, error) {
+	return ExtractReader(bytes.NewReader(payload), targetDir)
+}
+
 func TestExtract_WritesNestedRegularFiles(t *testing.T) {
 	dst := filepath.Join(t.TempDir(), "new", "target") // created by Extract
 	payload := build(t,

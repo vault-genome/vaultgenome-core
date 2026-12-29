@@ -37,20 +37,20 @@ func (s stale) Claimed(ev tee.Evidence, nonce tee.Nonce) (tee.Measurement, error
 }
 
 // The record of a generation a custodian took its share by is held, at a
-// failover, to the custodian's own log (finding N10; ADR 0042, "What a later
-// reader cannot check"). Custodians 1 and 3 take their shares of
-// generations 0 and 1 between failovers, each holding the records' reports
-// to the primary's chip as it reads them; custodian 2 takes none. The
-// primary is compromised, and by then the maker of its chip answers for
-// none of the reports of before. Custodian 1 vouches for generation 1: its
-// log names the record it took its share by, and the record is held to that
-// log and to what its report claims. Custodian 2, which took nothing, holds
-// the record to its report as the failover finds it, and refuses it — the
-// limit. Under a policy that no longer pins the measurement the report
-// claims, custodian 1 refuses it too: what the report claims is held to the
-// pin of the policy it vouches under. And the log names that record, in
-// those bytes: the same generation in any other byte, or a log record made
-// before records were named, names none.
+// failover, to the custodian's own log (ADR 0042, "What a later reader
+// cannot check"). Custodians 1 and 3 take their shares of generations 0 and
+// 1 between failovers, each holding the records' reports to the primary's
+// chip as it reads them; custodian 2 takes none. The primary is compromised,
+// and by then the maker of its chip answers for none of the reports of
+// before. Custodian 1 vouches for generation 1: its log names the record it
+// took its share by, and the record is held to that log and to what its
+// report claims. Custodian 2, which took nothing, holds the record to its
+// report as the failover finds it, and refuses it — the limit. Under a
+// policy that no longer pins the measurement the report claims, custodian 1
+// refuses it too: what the report claims is held to the pin of the policy it
+// vouches under. And the log names that record, in those bytes: the same
+// generation in any other byte, or a log record made before records were
+// named, names none.
 func TestCustodians_TheRecordATakenShareCameByIsHeldToTheLog(t *testing.T) {
 	q := newQuorum(t, 1.5, -2)
 	var err error

@@ -6,14 +6,12 @@ package transport
 // The Evidence on the Return Path wire is a RATS Conceptual Message
 // Wrapper record (RFC 9999 §3.1), in its JSON form: an array of the
 // message's media type, its bytes as base64url without padding, and the
-// indicator saying it is Evidence (§3.1.1). Until this record, the two
-// evidence fields of the handshake carried bytes that named nothing;
-// the family was whatever the peer's configuration assumed. With it,
-// every piece of Evidence says what it is, a verifier of another family
-// refuses it before reading a byte, and a delegated Verifier (ADR 0025,
-// step 2) receives the type it must be given. The record is not signed
-// here: the handshake transcript and the TEE's own signature over its
-// report cover it (RFC 9999 §8.1 leaves protection to the protocol).
+// indicator saying it is Evidence (§3.1.1). So every piece of Evidence
+// says what it is: a verifier of another family refuses it before
+// reading a byte, and a delegated Verifier (ADR 0025) receives the type
+// it must be given. The record is not signed here: the handshake
+// transcript and the TEE's own signature over its report cover it (RFC
+// 9999 §8.1 leaves protection to the protocol).
 
 import (
 	"encoding/base64"
@@ -29,7 +27,7 @@ import (
 // record the handshake puts on the wire: the family's message under its
 // media type — for the configfs-tsm families the TSM report, the auxblob
 // the kernel showed beside the report inside it — marked as Evidence.
-// side names the role in the failure, as the handshake always has.
+// side names the role in the failure.
 func produceRecord(p tee.Provider, producer tee.Producer, challenge tee.Nonce, side string) (CMWRecord, error) {
 	ev, aux, err := tee.QuoteWithAux(producer, challenge)
 	if err != nil {
@@ -58,12 +56,12 @@ func unwrapRecord(p tee.Provider, r CMWRecord) (tee.Evidence, error) {
 
 // verifyPeerRecord verifies the peer's record with the configured
 // verifier over the challenge. A verifier that reads records (the
-// delegated Verifier, ADR 0025 step 2b) is handed the record as it
-// travelled — once its type is the configured peer family's, because
-// the family a peer must be is a policy of this side whoever appraises;
-// every other verifier is handed the family's bare Evidence. notRead is
-// the refusal for a record the verifier cannot be given; failed the one
-// for a verdict against it.
+// delegated Verifier, ADR 0025) is handed the record as it travelled —
+// once its type is the configured peer family's, because the family a
+// peer must be is a policy of this side whoever appraises; every other
+// verifier is handed the family's bare Evidence. notRead is the refusal
+// for a record the verifier cannot be given; failed the one for a
+// verdict against it.
 func verifyPeerRecord(cfg HandshakeConfig, r CMWRecord, challenge []byte, notRead, failed string) (tee.Measurement, *tee.AttestationDetail, error) {
 	if rv := tee.RecordVerifierOf(cfg.Verifier); rv != nil {
 		if !r.IsEvidence() {

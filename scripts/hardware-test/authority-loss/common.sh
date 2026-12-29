@@ -38,9 +38,9 @@ python_runtime() {
   export DEBIAN_FRONTEND=noninteractive
   systemctl stop unattended-upgrades apt-daily.service apt-daily-upgrade.service 2>/dev/null || true
   for i in $(seq 1 60); do fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1 || break; sleep 5; done
-  # A mirror that answers but trickles (one run saw 10 KB/s for a quarter
-  # of an hour) would stall the drill: apt gives up on a silent connection
-  # after 30 s and retries, and pip the same.
+  # A mirror that answers but trickles, at 10 KB/s say, would stall the
+  # drill. So apt and pip give up on a silent connection, after 30 s and
+  # 60 s, and try again.
   local APT="apt-get -o DPkg::Lock::Timeout=300 -o Acquire::http::Timeout=30 -o Acquire::Retries=3"
   $APT update -qq > /dev/null && $APT install -y -qq python3-venv python3-pip > /dev/null
   python3 -m venv /opt/vg
@@ -126,14 +126,21 @@ identities() {
 # the daemon's pid — a `cd && daemon &` list would record the list's
 # subshell, and a signal to it would leave the daemon running with the
 # audit file's lock.
+came() { # came SECONDS WHAT COMMAND…: waits for it, and the record says whether it came
+  local n=0 limit="$1" what="$2"; shift 2
+  until "$@" > /dev/null 2>&1; do
+    [ "$n" -lt "$limit" ] || { echo "after ${n}s still not: $what" >> "$OUT/steps.txt"; return 1; }
+    sleep 1; n=$((n+1))
+  done
+  echo "$what after ${n}s" >> "$OUT/steps.txt"
+}
+
 start_daemons() {
   local W=$1 n
   ( cd "$W" && exec sagvd -config sagvd.json > "$OUT/sagvd.log" 2>&1 ) & echo $! > /root/sagvd.pid
-  n=0; until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 90 ]; do sleep 1; n=$((n+1)); done
-  echo "sagvd ready after ${n}s" >> "$OUT/steps.txt"
+  came 90 "sagvd ready" curl -sf http://127.0.0.1:9081/readyz
   ( cd "$W" && exec acp-compute -config worker.json > "$OUT/acp-compute.log" 2>&1 ) & echo $! > /root/worker.pid
-  n=0; until grep -q "sagvd session opened" "$OUT/sagvd.log" || [ $n -ge 120 ]; do sleep 1; n=$((n+1)); done
-  echo "session opened after ${n}s" >> "$OUT/steps.txt"
+  came 120 "session opened" grep -q "sagvd session opened" "$OUT/sagvd.log"
 }
 
 # gate_job <work dir> <label>: submit a gate job for gen-0 and wait for its

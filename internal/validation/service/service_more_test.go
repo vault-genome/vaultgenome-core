@@ -49,13 +49,9 @@ func (f *serviceFixtures) withChain(t *testing.T, c chain.Chain) *ValidationServ
 // exactly the records that preceded the refusal.
 func TestValidate_ChainRefusalStopsAtThatRecord(t *testing.T) {
 	t.Parallel()
-	semanticFail := func(f *serviceFixtures) {
-		bad := append([]byte(nil), f.candidateOK...)
-		bad[2] ^= 0xff
-		f.inputs.Semantic.Candidate = bad
-	}
-	behavioralFail := func(f *serviceFixtures) { f.inputs.Behavioral.Probes[1].Evaluate = alwaysFail }
-	operationalFail := func(f *serviceFixtures) {
+	semanticFails := func(f *serviceFixtures) { f.supply(validation_result.DimensionSemantic, semanticFail()) }
+	behavioralFails := func(f *serviceFixtures) { f.supply(validation_result.DimensionBehavioral, behavioralFail()) }
+	operationalFails := func(f *serviceFixtures) {
 		f.inputs.Operational.Now = f.inputs.Operational.Session.ExpiresAt.Add(time.Second)
 	}
 	cases := []struct {
@@ -69,9 +65,9 @@ func TestValidate_ChainRefusalStopsAtThatRecord(t *testing.T) {
 		{"semantic dimension", nil, 3, []audit_event.Kind{audit_event.KindValidationStarted, audit_event.KindValidationDimension}},
 		{"behavioral dimension", nil, 4, []audit_event.Kind{audit_event.KindValidationStarted, audit_event.KindValidationDimension, audit_event.KindValidationDimension}},
 		{"completion", nil, 5, []audit_event.Kind{audit_event.KindValidationStarted, audit_event.KindValidationDimension, audit_event.KindValidationDimension, audit_event.KindValidationDimension}},
-		{"operational finding", operationalFail, 3, []audit_event.Kind{audit_event.KindValidationStarted, audit_event.KindValidationDimension}},
-		{"semantic finding", semanticFail, 5, []audit_event.Kind{audit_event.KindValidationStarted, audit_event.KindValidationDimension, audit_event.KindValidationDimension, audit_event.KindValidationDimension}},
-		{"behavioral finding", behavioralFail, 5, []audit_event.Kind{audit_event.KindValidationStarted, audit_event.KindValidationDimension, audit_event.KindValidationDimension, audit_event.KindValidationDimension}},
+		{"operational finding", operationalFails, 3, []audit_event.Kind{audit_event.KindValidationStarted, audit_event.KindValidationDimension}},
+		{"semantic finding", semanticFails, 5, []audit_event.Kind{audit_event.KindValidationStarted, audit_event.KindValidationDimension, audit_event.KindValidationDimension, audit_event.KindValidationDimension}},
+		{"behavioral finding", behavioralFails, 5, []audit_event.Kind{audit_event.KindValidationStarted, audit_event.KindValidationDimension, audit_event.KindValidationDimension, audit_event.KindValidationDimension}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -141,10 +137,10 @@ func TestValidate_CompletionNeverPredatesTheStart(t *testing.T) {
 	require.NoError(t, f.chain.Verify(f.store))
 }
 
-// An outside evaluator's verdict is recorded as given, and a verdict the
-// result contract refuses — a score outside [0,1], a finding without a
-// code — is refused at the post-condition: no result is surfaced.
-func TestValidate_RefusesAnEvaluatedVerdictTheContractRefuses(t *testing.T) {
+// The gate's verdict is recorded as given, and a verdict the result contract
+// refuses — a verdict it does not know, a score outside [0,1], a finding
+// without a code — is refused at the post-condition: no result is surfaced.
+func TestValidate_RefusesASuppliedVerdictTheContractRefuses(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name    string
@@ -152,6 +148,7 @@ func TestValidate_RefusesAnEvaluatedVerdictTheContractRefuses(t *testing.T) {
 		code    string
 		want    string
 	}{
+		{"unknown verdict", validation_result.DimensionVerdict{Verdict: "perhaps", Score: 1, Threshold: 1}, shared_errors.CodeFieldValueInvalid, "unknown per-dimension verdict"},
 		{"score above one", validation_result.DimensionVerdict{Verdict: validation_result.VerdictPass, Score: 1.5, Threshold: 1}, shared_errors.CodeFieldValueInvalid, "score out of [0,1]"},
 		{"negative threshold", validation_result.DimensionVerdict{Verdict: validation_result.VerdictPass, Score: 1, Threshold: -0.1}, shared_errors.CodeFieldValueInvalid, "threshold out of [0,1]"},
 		{"finding without a code", validation_result.DimensionVerdict{Verdict: validation_result.VerdictFail, Score: 0, Threshold: 1,
@@ -163,10 +160,7 @@ func TestValidate_RefusesAnEvaluatedVerdictTheContractRefuses(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newServiceFixtures(t)
-			f.inputs.Evaluated = map[validation_result.Dimension]EvaluatedDimension{
-				validation_result.DimensionSemantic:   {Evaluator: "top1-agreement", Verdict: tc.verdict},
-				validation_result.DimensionBehavioral: {Evaluator: "equivalence-ladder", Verdict: validation_result.DimensionVerdict{Verdict: validation_result.VerdictPass, Score: 1, Threshold: 1}},
-			}
+			f.supply(validation_result.DimensionSemantic, tc.verdict)
 			vr, err := f.service.Validate(f.inputs)
 			require.Nil(t, vr)
 			require.Equal(t, shared_errors.CategoryStructural, shared_errors.CategoryOf(err))

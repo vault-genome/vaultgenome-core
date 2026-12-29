@@ -16,7 +16,7 @@ import (
 )
 
 // The destination pins only a source authority whose suite its profile
-// accepts (ADR 0031, part three).
+// accepts (ADR 0031, decision 2).
 func TestSourceAuthority_TheProfileDecidesWhatIsPinned(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

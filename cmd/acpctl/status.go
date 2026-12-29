@@ -15,18 +15,10 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 )
 
-// statusCmd implements `acpctl status` — a local read-only summary of
-// the daemon's persisted audit log. Designed to be safe to run on a
-// production host: takes no daemon-side action, opens bbolt read-only
-// behind the scenes (bbolt doesn't have a strict RO mode but our
-// access is Load-only), exits non-zero only if the file itself is
-// unreachable.
-//
-// Use cases:
-//   - On-call sanity check ("what's the most recent event?")
-//   - Pre-recovery verification ("how many events am I about to walk
-//     during chain verify?")
-//   - Operator monitoring scripts (--json mode pipes into jq)
+// statusCmd implements `acpctl status`: a summary of an audit log read
+// from its files. It opens them read-only and changes nothing, so it is
+// safe on the authority's own host. It exits non-zero when the log
+// cannot be read.
 func statusCmd(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
 	fs.SetOutput(stderr)

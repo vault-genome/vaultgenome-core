@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""The run's report: reference design 01's "A job, end to end" and "The
-figures" filled from this run's records (a/, b/, third-party/) — written
-by run.sh to REPORT.md beside them. Every number names the file it came
-from; a figure the run did not produce is shown as "—", never guessed."""
+"""The run's report: the steps of reference design 01, what was refused, and
+the figures, from this run's records (a/, b/, third-party/). run.sh writes it
+to REPORT.md beside them. Every number names the file it came from, and a
+figure the run did not produce is shown as "—". Beside each stands the figure
+of the run on record that claim C41 rests on
+(runs/reference-design-01/20261021T183244Z of vault-genome/evidence)."""
 import datetime, json, os, re, sys
 
 E = sys.argv[1]
@@ -91,32 +93,32 @@ cont = [
     ("The restored model gated on the standby's chip against the sealed fixtures (`acpctl genome gate`)", ok(sg.get("level") == "EXACT"), "`b/standby-gate.json`: %s, %s fixtures, backend %s s" % (sg.get("level", "—"), sg.get("fixtures", "—"), sg.get("backend_seconds", "—"))),
     ("A release to a guest not on the allow-list refused", ok(a_steps.get("unlisted exit", "").startswith("1 policy denied")), "`a/steps.txt`: %s" % a_steps.get("unlisted exit", "—")),
     ("A release under the operator's stop refused", ok(a_steps.get("stopped exit", "").startswith("1 policy denied")), "`a/steps.txt`: %s" % a_steps.get("stopped exit", "—")),
-    ("A thief with the sealed key files, off the chip: they do not open", ok(grep(a_raw, r"rogue with the sealed files exit=1")), "`a/rogue-sealed-worker.log`"),
+    ("A thief with the sealed key files, off the chip: they do not open", ok(grep(a_raw, r"rogue with the sealed files exit=1 sealed to")), "`a/rogue-sealed-worker.log`"),
     ("A worker that is not the pinned identity refused at the handshake", ok(grep(a_raw, r"rogue refused after")), "`a/rogue-worker.log`, `a/sagvd.log`"),
     ("Both audit logs verified under the published key", ok(av.get("ok") and xv.get("ok")), "`a/audit-verify.json` %s events, `a/xcc-audit-verify.json` %s events" % (av.get("event_count", "—"), xcc_events if xcc_events is not None else "—")),
 ]
 fig = [
-    ("Handshake, SEV-SNP, the first report of a boot", first_hs, "about 10 s (C32; T6)", "`a/sagvd.handshake_ms.txt`"),
-    ("Handshake, subsequent sessions", later_hs, "21–50 ms (T6)", "`a/sagvd.handshake_ms.txt`"),
-    ("A gate job on a CPU worker (small model, %s fixtures)" % gate.get("fixtures", "—"), secs(at, "job_submit", "job_done"), "4–5 s (T1, T2, T7)", "`a/timeline.txt`"),
-    ("The key released to the attested standby and its restore confirmed", secs(at, "release_start", "confirm_end"), "— (new in this kit)", "`a/timeline.txt`"),
-    ("  of which the release itself (handshake, report verified, key wrapped)", secs(at, "release_start", "release_end"), "", "`a/timeline.txt`"),
-    ("  the standby: key received to genome restored", ("%.3f s" % conf["key_to_restored_seconds"]) if conf.get("key_to_restored_seconds") is not None else "—", "", "`a/confirm.json`"),
-    ("The restored model gated on the standby's chip", secs(bt, "gate_start", "gate_end"), "— (new in this kit)", "`b/timeline.txt`, `b/standby-gate.json`"),
-    ("The worker runtime from the hash-pinned locks (the bank; pip alone)", secs(at, "pip_start", "pip_end"), "72–83 s (release records)", "`a/timeline.txt`"),
-    ("  and the guest's apt before it (the image's own updates hold the lock)", secs(at, "apt_start", "apt_end"), "", "`a/timeline.txt`"),
-    ("The standby's runtime from the locks (pip alone)", secs(bt, "pip_start", "pip_end"), "", "`b/timeline.txt`"),
-    ("The fine-tune (tiny model, 20 steps)", secs(at, "finetune_start", "finetune_end"), "8–10 s (release records)", "`a/timeline.txt`"),
-    ("The bank's guest, start to record", a_steps.get("elapsed_seconds", "—") + (" s" if "elapsed_seconds" in a_steps else ""), "", "`a/steps.txt`"),
-    ("The standby's guest, start to record", b_steps.get("elapsed_seconds", "—") + (" s" if "elapsed_seconds" in b_steps else ""), "", "`b/steps.txt`"),
-    ("The whole run to the third party's verdict, this machine's clock (the guests' creation included)", secs(rt, "run_start", "third_party_done"), "", "`runner-timeline.txt`"),
+    ("Handshake, SEV-SNP, the first report of a boot", first_hs, "8187 ms", "`a/sagvd.handshake_ms.txt`"),
+    ("Handshake, subsequent sessions", later_hs, "27 ms", "`a/sagvd.handshake_ms.txt`"),
+    ("A gate job on a CPU worker (small model, %s fixtures)" % gate.get("fixtures", "—"), secs(at, "job_submit", "job_done"), "5.2 s", "`a/timeline.txt`"),
+    ("The key released to the attested standby and its restore confirmed", secs(at, "release_start", "confirm_end"), "15.5 s", "`a/timeline.txt`"),
+    ("  of which the release itself (handshake, report verified, key wrapped)", secs(at, "release_start", "release_end"), "4.9 s", "`a/timeline.txt`"),
+    ("  the standby: key received to genome restored", ("%.3f s" % conf["key_to_restored_seconds"]) if conf.get("key_to_restored_seconds") is not None else "—", "0.003 s", "`a/confirm.json`"),
+    ("The restored model gated on the standby's chip", secs(bt, "gate_start", "gate_end"), "4.1 s", "`b/timeline.txt`, `b/standby-gate.json`"),
+    ("The worker runtime from the hash-pinned locks (the bank; pip alone)", secs(at, "pip_start", "pip_end"), "49.3 s", "`a/timeline.txt`"),
+    ("  and the guest's apt before it (the image's own updates hold the lock)", secs(at, "apt_start", "apt_end"), "29.1 s", "`a/timeline.txt`"),
+    ("The standby's runtime from the locks (pip alone)", secs(bt, "pip_start", "pip_end"), "41.9 s", "`b/timeline.txt`"),
+    ("The fine-tune (tiny model, 20 steps)", secs(at, "finetune_start", "finetune_end"), "9.1 s", "`a/timeline.txt`"),
+    ("The bank's guest, start to record", a_steps.get("elapsed_seconds", "—") + (" s" if "elapsed_seconds" in a_steps else ""), "169.2 s", "`a/steps.txt`"),
+    ("The standby's guest, start to record", b_steps.get("elapsed_seconds", "—") + (" s" if "elapsed_seconds" in b_steps else ""), "189.7 s", "`b/steps.txt`"),
+    ("The whole run to the third party's verdict, this machine's clock (the guests' creation included)", secs(rt, "run_start", "third_party_done"), "317.0 s", "`runner-timeline.txt`"),
 ]
 print("# Reference design 01 on real SEV-SNP — the run of %s" % run.get("stamp", "—"))
 print()
 print("Profile `%s` (ADR 0029), the key encapsulated under `%s`. The bank: `%s`; the standby: `%s`. Tree `%s`." % (profile, suite, mach.get("a", "—"), mach.get("b", "—"), run.get("tree", "—")[:12]))
 print("The bank's chip: measurement `%s…`; the standby's: `%s…`." % (a_steps.get("vault_measurement", "—")[:16], a_steps.get("standby_measurement", b_steps.get("measurement", "—"))[:16]))
 if run.get("fips") == "1":
-    print("Under the certified Go Cryptographic Module (`GOFIPS140=%s`, CMVP #5247; ADR 0030, part two): the bank's two daemons, the standby's daemon and the third party's `acpctl` ran with enforcement on (`fips140=only`), in which a non-approved service fails instead of succeeding — `a/steps.txt`, `b/steps.txt`, `third-party/tools.txt`, `build.txt`." % run.get("gofips140", "v1.0.0"))
+    print("Under the certified Go Cryptographic Module (`GOFIPS140=%s`, CMVP #5247; ADR 0030): the bank's two daemons, the standby's daemon and the third party's `acpctl` ran with enforcement on (`fips140=only`), in which a non-approved service fails instead of succeeding — `a/steps.txt`, `b/steps.txt`, `third-party/tools.txt`, `build.txt`." % run.get("gofips140", "v1.0.0"))
 print()
 print("## A job, end to end (the design's six steps)")
 print()
@@ -134,9 +136,9 @@ for r in cont:
 print()
 print("## The figures, from this run")
 print()
-print("| Quantity | This run | The design's reference | Where |")
+print("| Quantity | This run | On record (C41) | Where |")
 print("| - | - | - | - |")
 for r in fig:
     print("| %s | %s | %s | %s |" % r)
 print()
-print("The design's reference figures are the test hardware's (docs/reference-designs/01-tier1-bank-model-continuity.md); the ones above are this run's, on the machines named. Neither is a service level.")
+print("On record: the run that claim C41 rests on, under the profile `general`, a bank on `n2d-standard-4` in us-central1 and a standby on `n2d-standard-2` in europe-west4. Neither column is a service level.")

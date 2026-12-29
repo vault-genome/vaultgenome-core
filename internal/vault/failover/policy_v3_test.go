@@ -262,7 +262,8 @@ func TestPolicyV3Validation(t *testing.T) {
 			m := &p.Custody.Custodians[0]
 			m.Kind, m.Measurements = string(tee.ProviderGCPSEVSNP), []string{strings.Repeat("ab", 48)}
 		}, "custodian 1 has no attestation key to pin"},
-		"a family that cannot seal": {func(p *Policy) { onHardware(&p.Custody.Custodians[2], tee.ProviderAzureSGX) }, "custodian 3 cannot keep its keys"},
+		"a family that cannot seal": {func(p *Policy) { onHardware(&p.Custody.Custodians[2], "azure-sgx") }, "custodian 3 kind"},
+		"auto, no one family":       {func(p *Policy) { onHardware(&p.Custody.Custodians[2], tee.ProviderAuto) }, "custodian 3 cannot keep its keys"},
 		"plain http":                {func(p *Policy) { p.Custody.Custodians[2].Endpoint = "http://c3.example" }, `custodian 3 endpoint "http://c3.example": https required`},
 		"an endpoint that is none":  {func(p *Policy) { p.Custody.Reserve[0].Endpoint = "/v1" }, "reserve machine 1 endpoint"},
 		"no place":                  {func(p *Policy) { p.Custody.Custodians[0].Place = "" }, `custodian 1: place "": a place is named in lower-case`},
@@ -361,21 +362,6 @@ func TestPolicyV3WhatTheRulesAllow(t *testing.T) {
 	p.Custody = custodyOf(t, 2, 2, 0)
 	if _, err := Sign(p, op); err != nil {
 		t.Errorf("two of two: %v", err)
-	}
-}
-
-// A policy that names custodians is not carried out by one release
-// authority with an escrow key, and says so (the release authority that
-// is none of them is refused when it is wired: custodian_test.go).
-func TestOneAuthorityIsNotACustodyPolicysAuthority(t *testing.T) {
-	pPub, _ := operatorKey(t)
-	p := testPolicy(pPub)
-	if err := p.OneAuthority(); err != nil {
-		t.Fatalf("a policy of one authority: %v", err)
-	}
-	p.Custody = custodyOf(t, 2, 3, 1)
-	if err := p.OneAuthority(); err == nil || !strings.Contains(err.Error(), "names custodians, 2 of 3 (ADR 0042): it is carried out by them") {
-		t.Fatalf("a custody policy: %v", err)
 	}
 }
 

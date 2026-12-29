@@ -11,6 +11,21 @@ given release can still open.
 
 ## [Unreleased]
 
+### Added
+
+- The gate makes the console's window for Ubuntu and for Windows, which is C and
+  C++, once more with the compiler's checkers of memory in it, and tries that
+  application like the others. Where the window reads or writes what is not its
+  own, the change does not pass.
+- `deploy/gcp/deploy.sh --subnet NAME` puts the machine into a network of the
+  person's own; without it the machine stands in the project's network
+  "default". The script says which before it asks, since that network's
+  firewall rules say who reaches port 22.
+- `crosscloud.transport_bearer_token_file` names a file that holds the token for
+  the destinations, so that it need not stand in `sagvd.json`. `sagvd seal-keys`
+  seals it, and in both daemons `seal-keys` seals the client key for an outside
+  Verifier too (`tee.peer.verifier.client_key_path`).
+
 ### Changed
 
 - **The records of the runs on hardware have a repository of their own,
@@ -19,6 +34,120 @@ given release can still open.
   the captures its tests read, in `test/captures`, and holds them to that
   repository. `make differential` reads it from `../evidence`, or from
   `RECORDS=<path>`.
+- The deployments on AWS and Azure open port 22 to the machine that deploys
+  them, or to the address given with `--ssh-from`, which the script for Azure
+  takes now too. Where that machine's address is not to be had they stop, and
+  open the port to nobody. The two buttons' templates ask who may reach it and
+  have no answer ready. Nothing is made in Azure before the person says yes.
+- Under `gpu_policy.evaluation: own` the daemons refuse the settings that only
+  NVIDIA's tokens are held to: `nras_jwks_url`, `nras_cache_dir`, and
+  `allow_secure_boot_off`, `allow_debug` and `allow_unsigned_rim` of
+  `gpu_policy`. No token is read there, and they were taken without a word.
+- The kits under `scripts/hardware-test` end with 0 only when the run has shown
+  what the kit is for and its machines are gone. 21 more of them judge their own
+  record and end with PASS or FAIL. The record says of each thing a kit waited for
+  whether it came or the time ran out. What could not be deleted is named, and
+  neither a second Ctrl-C nor a closed window ends the clean-up. A machine that is
+  left goes by the one command that the kit prints. On Azure the kits open port 22
+  to one address, as the deployments do.
+- The product has one name, Vault Genome: `acpctl help` says it, and so does the
+  certificate authority that `acp-keygen` makes.
+- The repository's own checks of words, licence headers and records fail where
+  they find nothing to read.
+
+### Fixed
+
+- The console's page of single servers puts a limit on each thing it asks the
+  program for: 5 seconds, or 95 where the program waits for a server. A question
+  that the web engine lost was waited for without end, and the page went on
+  showing what it had shown before.
+- Deployments begun at once from one computer verify their release side by
+  side: each gives cosign and slsa-verifier a home of its own, and a check
+  that fails is made three times before the deployment stops.
+- `deploy.sh` shows the step its guest is at, whole, while it waits for the
+  guest's record. On AWS and Azure the line ended at its first letter r, and at
+  Google nothing was shown any more.
+- `sagvd seal-keys` and `sagvd escrow-provision` run under a configuration that
+  names an escrow key which is not on the host yet, or no longer opens there:
+  the key can be brought back to a new host, and after a new kernel, without
+  changing `sagvd.json` first.
+- `seal-keys` of all three daemons looks at every key file before it seals the
+  first, and seals none where one is missing or is not what its setting wants.
+  It refuses a file that two settings name: sealed for the one it did not open
+  for the other, and the bare key was gone. Where a path is a link, the file it
+  leads to is sealed; the link was replaced, and the bare key stayed behind it.
+- The machines the deployments make on Azure, and at Google on Intel TDX or with
+  `--sealer tpm2`, keep the kernel and the boot loader they were set up with: the
+  image's own upgrades pass them over and go on with the rest. The key files are
+  sealed to that boot, and after a kernel that came by itself the next reboot
+  could not open them.
+- A machine that `deploy/azure` makes starts after power cuts in a row. A TPM
+  takes each for a wrong guess at a password, and at the third Azure's locked the
+  key of the encrypted system disk: the machine started itself anew for 23
+  minutes, until the TPM had forgotten one. The guest widens that guard before it
+  seals anything: 32 in a row, one forgotten in ten minutes.
+- Key files sealed to a TPM open after hard resets in a row. A TPM takes a hard
+  reset for a wrong guess at a password, and after a few of them, on Compute
+  Engine after the third, it locks for a time every key that it guards against
+  guessing. The key above the sealed files was one of those, and no daemon
+  started until the time was over. It is no longer: the sealed form is
+  `vault-genome/vtpm-sealed/v2`. A file sealed by an earlier release opens as it
+  did, and is free of the lock once it is sealed again from its copy; an earlier
+  release does not open the new form. A refusal by a locked TPM says that it is
+  locked. The kit `gcp-deploy` resets its machine four times in a row now.
+- A worker goes on when its vault does not answer. A call that nobody answered
+  in time, because the machine was off, the name was not resolved or the program
+  said nothing, could end `acp-compute` with status 0, as if it had been told to
+  stop, and systemd did not start it again. It calls again now, as after any
+  other failure.
+- `sagvd_queue_depth` says how many jobs wait at the moment it is read. It was
+  set when a worker took a job, so with no worker there it stood still, and the
+  alert on jobs that wait could stay silent.
+- A job is given only to a worker that is there. `sagvd` did not see that a
+  worker which waited for a job had hung up: the next job went to that connection
+  and failed. The wait for a job and the job have `job_timeout_seconds` each now,
+  on both sides; the job had what the wait had left of it. A session that ends
+  without a job is no failure of the worker any more: no warning, no job counted,
+  and no growing pause before the next call.
+- `acpctl audit query --request` prints the whole record of a request. The events
+  of disclosure, of validation and of an incident that a refused answer opens name
+  only the request's session, and were left out. What the log holds is as before.
+- An H100 with a newer driver, NVIDIA's 595.112.13, is accepted. That driver packs
+  its report in another form, and NVIDIA's service confirms it only to a request
+  for the claims of version 4.0. `gpu-token.py`, the command for
+  `gpu_attest_command`, makes that request now, for every driver, and needs
+  nothing but Python and the driver: put the new file on the machine before its
+  driver is updated. Under `gpu_policy.evaluation` `both` and `own` both forms
+  are read, and the report is held to the lowest security versions that NVIDIA's
+  manifests name. Where NVIDIA does not confirm a GPU the refusal says why.
+- After a refused host the deployment on AWS says what works: remove it and
+  deploy again. A stop and a start leaves it half made.
+- The base kits (`gcp-sev-snp`, `azure-sev-snp`, `azure-sgx`, `aws-nitro`)
+  install one release of Ollama, 0.40.4, with that release's own installer. They
+  took the installer that ollama.com gives, held it to a hash, and stopped when
+  the site changed it.
+- `azure-sgx` installs the one key for Intel's packages that it pins. The file at
+  Intel's address holds two now, and the kit installed both.
+- `aws-nitro/sealer-e2e` and `aws-nitro/crosscloud-e2e` run with Amazon's enclave
+  tool from 1.5.3 on, which keeps its log from users other than root. They called
+  it once without `sudo`, and ended there.
+- `authority-loss` loses its machine in the middle of a job every time: the job's
+  worker is held until the machine is gone. The machine could go between two jobs,
+  and the run then ended with FAIL.
+- `closed-turn` finds the second restore on the destination by the bundle's name.
+  It looked for the bundle's path, which the destination has not told since
+  0.15.0, and ended with FAIL.
+- The dashboard's "Time since last success" is empty until a job has succeeded,
+  and the alert beside it is about jobs that wait: it no longer rings on a day
+  without jobs.
+
+### Removed
+
+- The unfinished backends `azure-sgx` and `intel-sgx-dcap`. A configuration that
+  names one is refused at start like any other unknown family.
+- `acpctl recover`. It opened a kind of envelope that no released program writes.
+- Code that no program runs: packages and types that only their own tests called,
+  and scripts that nothing calls.
 
 ## [0.16.0] — 2026-12-29
 

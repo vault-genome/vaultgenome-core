@@ -349,7 +349,7 @@ func (x *replacingRig) wire(c *custodian, place uint32, was *replacer) *replacer
 		Policy: x.pol, Machines: x.machines, SigningKeyID: c.kid, SigningKey: crypto.SuitePublicKey{Suite: c.vk.Suite, Bytes: c.vk.PublicKey},
 		Sign: func(msg []byte) ([]byte, error) { return c.signer.Sign(c.kid, keys.PurposeSigningAuthority, msg) },
 		Chip: c.chip, ChipKind: tee.ProviderSimulated, Store: m.store,
-		Holds: m.keeper.Holdings, Share: m.keeper.ShareOf, Sealed: m.keeper.Sealed, Lineage: m.keeper.Lineage,
+		Holds: Keepers{m.keeper}.Holdings, Share: m.keeper.ShareOf, Sealed: m.keeper.Sealed, Lineage: m.keeper.Lineage,
 		Chain: m.keeper.ChainOf, Stop: cfg.Stop,
 		Journal: cfg.Journal, Clock: x.clock, Unserved: func(string, error) {},
 	})
@@ -391,6 +391,13 @@ func (x *replacingRig) round(m *replacer, r statement.Redealing) replace.Turned 
 	return turned
 }
 
+// Asked is what a machine answers a question for a key with: its offer, or
+// why it makes none (asked).
+func (rs *Replacements) Asked(question []byte) ([]byte, error) {
+	offer, _, err := rs.asked(question)
+	return offer, err
+}
+
 // stands says whether a re-dealing stands for a machine with every
 // generation named in force.
 func (x *replacingRig) stands(m *replacer, r statement.Redealing, keyIDs ...string) bool {
@@ -408,16 +415,16 @@ func (x *replacingRig) stands(m *replacer, r statement.Redealing, keyIDs ...stri
 	return true
 }
 
-// The plan's step 11, by the machines themselves. A custodian is lost; the
-// two that stay and the first machine of the reserve carry the replacement
-// out, each by its own rounds: they ask and offer keys, deal, take, accept,
-// have the re-dealing stand and put every generation in force — every
-// statement carried from hand to hand as its maker made it. Then each
-// keeper names the new sharing; any two of the three new shares give each
-// generation's key, the key the old shares gave; the share of the
-// custodian that was lost fits none of them; the keys of the envelopes that
-// held the shares replaced are destroyed; and whoever was no part of it is
-// shown the new set by the lineage any member gives.
+// A replacement, by the machines themselves (ADR 0042, decision 8). A
+// custodian is lost; the two that stay and the first machine of the reserve
+// carry the replacement out, each by its own rounds: they ask and offer
+// keys, deal, take, accept, have the re-dealing stand and put every
+// generation in force — every statement carried from hand to hand as its
+// maker made it. Then each keeper names the new sharing; any two of the
+// three new shares give each generation's key, the key the old shares gave;
+// the share of the custodian that was lost fits none of them; the keys of
+// the envelopes that held the shares replaced are destroyed; and whoever
+// was no part of it is shown the new set by the lineage any member gives.
 func TestReplacing_TheMachinesReplaceACustodianThatIsLost(t *testing.T) {
 	t.Parallel()
 	x := newReplacingRig(t, 1)
@@ -613,8 +620,8 @@ func TestReplacing_TheMachinesReplaceACustodianThatIsLost(t *testing.T) {
 	}
 	// Each custodian that deals asked each other member for a key once for
 	// each envelope, in all those rounds — for its opening, and for each
-	// generation it deals (finding A1-5): the machine that came in was
-	// asked by both, each custodian by the other, and it asked nobody.
+	// generation it deals: the machine that came in was asked by both, each
+	// custodian by the other, and it asked nobody.
 	count := func(m *replacer) int64 {
 		n, ok := asked.Load(m.rs)
 		if !ok {
@@ -1036,7 +1043,7 @@ func TestReplacing_ALateDealingOfAnotherReDealingOfTheSetIsNobodysFault(t *testi
 		t.Fatalf("custodian two keeps %d dealings of the first re-dealing (%v), over for it", len(said), err)
 	}
 	// The keys it offered custodian one there — for its opening, and for
-	// its dealing of generation 0 (finding A1-5) — went, each as over.
+	// its dealing of generation 0 — went, each as over.
 	spent, err := late.Kept.Spent(1)
 	envelopes := map[string]string{}
 	for _, s := range spent {
@@ -1325,8 +1332,8 @@ func second2(_ []byte, err error) error { return err }
 // generation named by what is no genome key's ID — goes on as a round goes
 // on with whatever it cannot do now: it says so, asks for no key, and
 // takes its turn, which gives its parcel. What it asks for it reads of
-// what it has dealt (replace.Member.Wants: a key for each envelope,
-// finding A1-5); what it cannot read there now ends no round.
+// what it has dealt (replace.Member.Wants: a key for each envelope); what
+// it cannot read there now ends no round.
 func TestReplacing_ARoundThatCannotTellTheKeysItWantsGoesOn(t *testing.T) {
 	x := newReplacingRig(t, 1)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)
@@ -1388,8 +1395,8 @@ func TestReplacing_AMemberThatDoesNotAnswerDelaysAndLosesNothing(t *testing.T) {
 	}
 	// A member that did not answer gave nothing: no offer and no parcel of
 	// it is looked at, and its silence is said once of each thing asked —
-	// a key for each envelope (finding A1-5), of the opening and of the
-	// generation, and its parcel.
+	// a key for each envelope, of the opening and of the generation, and its
+	// parcel.
 	if strings.Contains(said, "the offer of reserve-1") || strings.Contains(said, "the parcel of reserve-1") ||
 		strings.Count(said, "ask reserve-1 for a key: reserve-1 does not answer") != 2 || strings.Count(said, "reserve-1 does not answer") != 3 {
 		t.Fatalf("what did not come of a member that does not answer was looked at: %v", turned.Later)
@@ -1483,7 +1490,7 @@ func TestReplacing_WhatIsGivenForAParcelAndIsNobodysIsNotTaken(t *testing.T) {
 	// What is given for an offer and is none is not taken for the answer
 	// to the question, and is said: nothing is opened on it. Each of the
 	// two others is asked for a key of each envelope — of the opening and
-	// of the generation (finding A1-5) —, and each answer is said.
+	// of the generation —, and each answer is said.
 	one.out = offered{x.carrier, []byte("{")}
 	turned := x.round(one, r)
 	if said := fmt.Sprint(turned.Later); strings.Count(said, "the offer of ") != 4 || strings.Count(said, "the offer of custodian-2: ") != 2 || strings.Count(said, "the offer of reserve-1: ") != 2 || len(turned.Parcel.Dealings) != 0 {

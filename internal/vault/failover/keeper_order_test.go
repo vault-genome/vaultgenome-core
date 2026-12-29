@@ -41,7 +41,7 @@ func heldOf(t *testing.T, k *Keeper, keyID string) [][2]string {
 // and its ID, in order.
 func namedBy(t *testing.T, k *Keeper) [][2]string {
 	t.Helper()
-	said, err := k.Holdings()
+	said, err := Keepers{k}.Holdings()
 	must(t, err)
 	var out [][2]string
 	for _, h := range said {

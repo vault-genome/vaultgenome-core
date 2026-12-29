@@ -145,6 +145,9 @@ func azureCGPUVerifier(t *testing.T, f *azureCGPUFixture, mutate func(*AzureCGPU
 	if mutate != nil {
 		mutate(&cfg)
 	}
+	if cfg.GPUEvaluation == GPUEvaluationOwn {
+		cfg.NRASCacheDir = "" // no token is read there
+	}
 	v, err := NewAzureCGPUVerifier(nil, f.measurement, cfg)
 	require.NoError(t, err)
 	return v

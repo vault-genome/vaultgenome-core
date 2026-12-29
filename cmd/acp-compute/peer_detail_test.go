@@ -12,7 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/vault-genome/vaultgenome-core/internal/compute/worker"
+	"github.com/vault-genome/vaultgenome-core/internal/compute/worker/workertest"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
@@ -50,7 +50,7 @@ func TestDaemon_TheSessionLineSaysWhatTheVaultsChipShowed(t *testing.T) {
 	mat, err := LoadMaterials(f.cfg, f.clock)
 	require.NoError(t, err)
 	mat.Verifier = saysMore{mat.Verifier}
-	recon, err := worker.NewDeterministicReconstructor(f.clock)
+	recon, err := workertest.New(f.clock)
 	require.NoError(t, err)
 	said := make(lines, 1<<10)
 	daemon, err := NewDaemon(f.cfg, mat, f.clock, slog.New(slog.NewTextHandler(said, nil)), recon, NewRegistry())

@@ -14,14 +14,12 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 )
 
-// materials bundles every piece of key/identity material the daemon
-// loads from disk at startup. It is the single construction point for
-// the worker's cryptographic surface — main() passes this bundle into
-// Daemon, Daemon hands the relevant pieces into returnpath/client at
-// session time, and nothing in the hot path ever touches the filesystem.
+// materials bundles every piece of key and identity material the daemon loads
+// from disk at startup. runDaemon passes the bundle into Daemon, and Daemon
+// hands the relevant pieces to returnpath/client for each session.
 //
-// Lifecycle: produced by LoadMaterials; owned by Daemon until shutdown;
-// Zeroize() is called on shutdown to wipe the in-memory keystore.
+// Lifecycle: LoadMaterials makes it and Daemon owns it. At shutdown the daemon
+// zeroizes Store.
 type materials struct {
 	// Store is the InMemoryStore that holds the worker's signing private
 	// half and the session-sealing key. It is handed to client.SessionConfig
@@ -29,9 +27,9 @@ type materials struct {
 	Store *keys.InMemoryStore
 
 	// SigningKeyID is the kid under which the worker's signing key is
-	// registered. The vault side's PublicKeyResolver MUST have the
-	// matching VerifyingKey (same kid, same 32-byte pubkey) registered
-	// for CandidateOutputFrame signatures to verify.
+	// registered. sagvd's worker registry must have the same kid with the same
+	// public key, or the signature of a CandidateOutputFrame does not verify
+	// there.
 	SigningKeyID ids.KeyID
 
 	// SigningPublicKey is the raw public key corresponding to
@@ -46,8 +44,8 @@ type materials struct {
 	// wire MUST match this string form.
 	SealingKeyID ids.KeyID
 
-	// Producer is the worker's TEE: the chip (gcp-sev-snp) or the
-	// simulated one, per tee.provider. The daemon wiring is the same.
+	// Producer is the worker's TEE, per tee.provider: the host's hardware, or
+	// the simulated one.
 	Producer tee.Producer
 
 	// Provider names what Producer is.
@@ -62,22 +60,26 @@ type materials struct {
 	PeerProvider tee.Provider
 }
 
-// LoadMaterials reads all key material referenced by cfg from disk,
-// registers the signing and sealing keys in a fresh InMemoryStore, and
-// constructs the local TEE producer plus the peer verifier.
+// LoadMaterials reads all key material referenced by cfg from disk, registers
+// the signing and sealing keys in a fresh InMemoryStore, and constructs the
+// TEE of tee.provider and the verifier of tee.peer.
 //
-// File formats (all raw binary, no encoding):
-//   - TEE seed file:            32 bytes (Ed25519 seed; simulated provider only)
-//   - Worker signing key file:  the suite's file form (keys.worker_signing.suite): the 32-byte
-//     seed of an ed25519 or ml-dsa-87 key, the PKCS#8 PEM of an ecdsa-p384-sha384 key
-//   - Session sealing key file: 32 bytes (AES-256 key, pre-shared with sagvd)
-//   - Peer TEE pubkey file:     32 bytes (Ed25519 public key; simulated peer only)
-//   - Peer TEE measurement:     32 bytes (simulated) or 48 bytes (SEV-SNP launch measurement)
-//   - Peer AMD cert chain:      PEM, ASK and ARK of each product line accepted (SEV-SNP peer only)
+// The key files are bare, or sealed in place to this host by `acp-compute
+// seal-keys` (ADR 0023). What each holds:
 //
-// Every file is read with strict length checking; anything else is a
-// Structural configuration error. Modes are not inspected here — operator
-// hygiene is a deployment concern, not a runtime one.
+//   - Worker signing key: the suite's file form (keys.worker_signing.suite):
+//     the 32-byte seed of an ed25519 or ml-dsa-87 key, the PKCS#8 PEM of an
+//     ecdsa-p384-sha384 key
+//   - Session sealing key: 32 bytes (AES-256, shared with sagvd)
+//   - Peer (vault) measurement: 32 bytes for a simulated peer, 48 for a
+//     SEV-SNP or TDX one
+//   - Peer AMD chain: PEM, the ASK and ARK of each product line accepted, or
+//     the ASVK and ARK of an aws-sev-snp peer
+//   - Simulated only: the TEE seed (32 bytes, an Ed25519 seed) and the peer's
+//     TEE public key (32 bytes, Ed25519)
+//
+// A file of another length is a configuration error. File modes are not
+// inspected.
 func LoadMaterials(cfg Config, clock shared_time.Clock) (*materials, error) {
 	// 1. Local TEE producer per tee.provider.
 	provider, producer, err := buildTEEProducer(cfg.TEE)
@@ -86,7 +88,7 @@ func LoadMaterials(cfg Config, clock shared_time.Clock) (*materials, error) {
 	}
 
 	// 2. Peer verifier per tee.peer.provider, pinned to the peer's measurement.
-	peerProvider, verifier, err := buildPeerVerifier(cfg.TEE.Peer)
+	peerProvider, verifier, err := buildPeerVerifier(cfg.TEE)
 	if err != nil {
 		return nil, err
 	}
@@ -113,9 +115,8 @@ func LoadMaterials(cfg Config, clock shared_time.Clock) (*materials, error) {
 	if err := store.RegisterSealing(sealingKID, sealingMat); err != nil {
 		return nil, fmt.Errorf("acp-compute: register session sealing key: %w", err)
 	}
-	// Sealing material has been defensively copied inside the store;
-	// wipe our in-process copy so a post-mortem core dump does not leak
-	// it through this code path.
+	// The store has a copy of its own: wipe this one, so that a core dump does
+	// not hold the key by this path.
 	for i := range sealingMat {
 		sealingMat[i] = 0
 	}
@@ -133,8 +134,8 @@ func LoadMaterials(cfg Config, clock shared_time.Clock) (*materials, error) {
 	}, nil
 }
 
-// buildTEEProducer constructs the local TEE producer per cfg.Provider:
-// the chip through configfs-tsm, or the simulated one from its seed.
+// buildTEEProducer constructs the local TEE producer per cfg.Provider: the
+// host's hardware, or the simulated one from its seed.
 func buildTEEProducer(cfg TEEConfig) (tee.Provider, tee.Producer, error) {
 	provider, err := cfg.ProviderKind()
 	if err != nil {
@@ -142,8 +143,8 @@ func buildTEEProducer(cfg TEEConfig) (tee.Provider, tee.Producer, error) {
 	}
 	if provider == tee.ProviderAuto {
 		// The kernel names the family (ADR 0025): configfs-tsm's provider
-		// attribute, mapped to what this build runs for it. The daemon then
-		// is that family — in its identity, its logs and its audit records.
+		// attribute, mapped to what this build runs for it. The daemon is
+		// that family from then on, in its identity and in its logs.
 		family, _, err := tee.ResolveAuto(cfg.TSMReportDir)
 		if err != nil {
 			return "", nil, fmt.Errorf("acp-compute: tee.provider=auto: %w", err)
@@ -212,9 +213,12 @@ func buildTEEProducer(cfg TEEConfig) (tee.Provider, tee.Producer, error) {
 }
 
 // buildPeerVerifier constructs the verifier for the vault's TEE per
-// cfg.Provider, pinned to the measurement file: by attestation key for a
-// simulated peer, by the AMD certificate chain for a SEV-SNP peer.
-func buildPeerVerifier(cfg PeerTEEConfig) (tee.Provider, tee.Verifier, error) {
+// host.Peer.Provider, pinned to the measurement file: this daemon's own for the
+// family, with the anchors the configuration names for it, or the RATS Verifier
+// of tee.peer.verifier. The host's own TEE opens what is sealed to it
+// (`acp-compute seal-keys`).
+func buildPeerVerifier(host TEEConfig) (tee.Provider, tee.Verifier, error) {
+	cfg := host.Peer
 	snpPol, err := cfg.SEVSNP.Policy()
 	if err != nil {
 		return "", nil, fmt.Errorf("acp-compute: tee.peer.%w", err)
@@ -228,7 +232,7 @@ func buildPeerVerifier(cfg PeerTEEConfig) (tee.Provider, tee.Verifier, error) {
 		return "", nil, err
 	}
 	if cfg.Verifier.delegated() {
-		v, err := buildDelegatedVerifier(provider, measurement, cfg.Verifier)
+		v, err := buildDelegatedVerifier(host, provider, measurement)
 		if err != nil {
 			return "", nil, err
 		}
@@ -338,7 +342,8 @@ func buildPeerVerifier(cfg PeerTEEConfig) (tee.Provider, tee.Verifier, error) {
 // buildDelegatedVerifier builds the RATS verifier of tee.peer.verifier
 // (mode rats): the Verifier's EAR key and, when given, the CA its TLS
 // certificate must chain to, read here; the pin held by the verifier.
-func buildDelegatedVerifier(provider tee.Provider, measurement tee.Measurement, c *PeerVerifierConfig) (tee.Verifier, error) {
+func buildDelegatedVerifier(host TEEConfig, provider tee.Provider, measurement tee.Measurement) (tee.Verifier, error) {
+	c := host.Peer.Verifier
 	keyRaw, err := os.ReadFile(c.EARPublicKeyPath)
 	if err != nil {
 		return nil, fmt.Errorf("acp-compute: read tee.peer.verifier.ear_public_key_path (%q): %w", c.EARPublicKeyPath, err)
@@ -359,9 +364,10 @@ func buildDelegatedVerifier(provider tee.Provider, measurement tee.Measurement, 
 		if err != nil {
 			return nil, fmt.Errorf("acp-compute: read tee.peer.verifier.client_cert_path (%q): %w", c.ClientCertPath, err)
 		}
-		clientKey, err = os.ReadFile(c.ClientKeyPath)
+		// The key file may be sealed to this host (`acp-compute seal-keys`, ADR 0023).
+		clientKey, err = readSecret(host, c.ClientKeyPath, 0, "tee.peer.verifier.client_key_path")
 		if err != nil {
-			return nil, fmt.Errorf("acp-compute: read tee.peer.verifier.client_key_path (%q): %w", c.ClientKeyPath, err)
+			return nil, err
 		}
 	}
 	v, err := tee.NewRATSVerifier(provider, measurement, tee.RATSVerifierConfig{
@@ -374,11 +380,8 @@ func buildDelegatedVerifier(provider tee.Provider, measurement tee.Measurement, 
 	return v, nil
 }
 
-// readExactly reads path and returns its contents if and only if the
-// file is exactly wantLen bytes. Any other length is a Structural error
-// wrapped with the logical config field name for operator diagnosis.
-// Errors are plain errors (not shared_errors.*) because this is main-
-// package provisioning, not contract-surface logic.
+// readExactly reads path and returns its contents if the file is exactly
+// wantLen bytes. The error for any other length names the config field.
 func readExactly(path string, wantLen int, fieldName string) ([]byte, error) {
 	b, err := os.ReadFile(path)
 	if err != nil {

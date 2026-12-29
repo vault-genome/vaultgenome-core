@@ -13,7 +13,7 @@ import (
 // A key no longer held is offered to nobody: a custodian whose newest key
 // was destroyed — the record of its destruction written — offers a new key
 // in its next word, and not that one, for a share dealt to it would open
-// nowhere (finding A5-6).
+// nowhere.
 func TestKeeper_AKeyNoLongerHeldIsOfferedToNobody(t *testing.T) {
 	q := newQuorum(t)
 	ks := q.keepers(shared_time.NewSystemClock())

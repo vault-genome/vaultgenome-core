@@ -254,16 +254,21 @@ func TestLoadVerifierRegistry_Nitro(t *testing.T) {
 	}
 }
 
-// Fail closed: a family whose verifier this build cannot run end to end
-// is refused when the registry loads, not discovered at release time.
+// Fail closed: a family this build does not have, and auto, which names no
+// one family, are refused when the registry loads, not discovered at release
+// time.
 func TestLoadVerifierRegistry_RefusesFamiliesWithoutAWorkingVerifier(t *testing.T) {
 	dir := t.TempDir()
 	pubPath := writeFile(t, dir, "attestor.pem", generateEd25519PubPEM(t))
-	for _, provider := range []string{"azure-sgx", "intel-sgx-dcap"} {
+	for provider, want := range map[string]string{
+		"azure-sgx":      `unknown provider "azure-sgx"`,
+		"intel-sgx-dcap": `unknown provider "intel-sgx-dcap"`,
+		"auto":           "no verifier this build can run end to end",
+	} {
 		reg := `{"verifiers":[{"provider":"` + provider + `","attestor_pubkey_path":"` + pubPath + `","expected_measurement_hex":"` + makeMeasurementHex(0x42) + `"}]}`
 		_, err := loadVerifierRegistry(writeFile(t, dir, provider+".json", []byte(reg)), true)
-		if err == nil || !strings.Contains(err.Error(), "no verifier this build can run end to end") {
-			t.Errorf("%s: err = %v, want a fail-closed refusal", provider, err)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v, want a refusal that says %q", provider, err, want)
 		}
 	}
 }
@@ -369,7 +374,7 @@ func TestLoadAllowListPolicy_HappyPath(t *testing.T) {
 		"version": "xcc-test-v1",
 		"allowed": {
 			"aws-nitro": ["` + makeMeasurementHex(0x10) + `", "` + makeMeasurementHex(0x11) + `"],
-			"azure-sgx": ["` + makeMeasurementHex(0x20) + `"]
+			"gcp-tdx": ["` + makeMeasurementHex(0x20) + `"]
 		}
 	}`
 	path := writeFile(t, dir, "allow.json", []byte(allowJSON))

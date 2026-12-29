@@ -24,6 +24,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath/server"
 	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath/transport"
 	"github.com/vault-genome/vaultgenome-core/internal/compute/worker"
+	"github.com/vault-genome/vaultgenome-core/internal/compute/worker/workertest"
 	rjm "github.com/vault-genome/vaultgenome-core/internal/contracts/reconstruction_job_manifest"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
@@ -106,7 +107,7 @@ func requireClassified(t *testing.T, err error, cat shared_errors.Category, code
 func TestSessions_RefuseAnIncompleteConfig(t *testing.T) {
 	t.Parallel()
 	peers := newIntegrationPeers(t)
-	recon, err := worker.NewDeterministicReconstructor(peers.clock)
+	recon, err := workertest.New(peers.clock)
 	require.NoError(t, err)
 	clientConn, serverConn := loopbackPair(t)
 	opener := client.KeyStoreOpener{Sealer: peers.sealingStore}
@@ -169,7 +170,7 @@ func TestClient_AwaitingAJob_TranslatesWhatTheVaultSends(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			peers := newIntegrationPeers(t)
-			recon, err := worker.NewDeterministicReconstructor(peers.clock)
+			recon, err := workertest.New(peers.clock)
 			require.NoError(t, err)
 			clientConn, serverConn := loopbackPair(t)
 			vault := make(chan error, 1)
@@ -220,7 +221,7 @@ func TestClient_RejectsTheJobItCannotDo(t *testing.T) {
 				return client.KeyStoreOpener{Sealer: keys.NewInMemoryStore(p.clock)}
 			},
 			recon: func(p *integrationPeers) worker.Reconstructor {
-				r, _ := worker.NewDeterministicReconstructor(p.clock)
+				r, _ := workertest.New(p.clock)
 				return r
 			},
 			cat: shared_errors.CategoryIntegrity, code: client.CodeUnsealFailure,

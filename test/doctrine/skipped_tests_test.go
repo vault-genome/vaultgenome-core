@@ -19,10 +19,7 @@ import (
 // A test that passes itself over has checked nothing, and the run says «ok» all
 // the same. It may where what it needs is not the repository's to give: another
 // user, another build, another kernel, a service asked for by hand. For what the
-// repository holds it fails. Until 2026-12-27 seven tests of the genuine evidence
-// of a confidential GPU VM passed themselves over everywhere but on the computer
-// that evidence was captured from: a file they read was not in the repository
-// (TestRecords_HoldWhatTheirListsOfSumsName), and nobody was told.
+// repository holds it fails: a file that is not there is no reason.
 
 // mayPassOver are the reasons a test may give, as it words them.
 var mayPassOver = []struct {

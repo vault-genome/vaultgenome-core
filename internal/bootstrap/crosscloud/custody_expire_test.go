@@ -13,13 +13,13 @@ import (
 )
 
 // A share whose custodian's decision is closed is not among those a key
-// is assembled from (finding A8-4): what is expired goes before the shares
-// are chosen, not after. Custodian one's share is held, and its decision
-// closes; custodian two's comes, and the key is assembled once a third
-// share is there. As first built the closed share was chosen, then erased
-// as it was combined: the sharing was put on record as failed for the
-// life of the assembly, and the honest shares of it were refused — what a
-// custodian could bring about by its decision_open_ms.
+// is assembled from: what is expired goes before the shares are chosen,
+// not after. Custodian one's share is held, and its decision closes;
+// custodian two's comes, and the key is assembled once a third share is
+// there. Were the closed share chosen, it would be erased as it is
+// combined: the sharing would go on record as failed for the life of the
+// assembly, and the honest shares of it would be refused. A custodian
+// could bring that about by its decision_open_ms.
 func TestCustody_AShareWhoseDecisionClosedIsNotChosen(t *testing.T) {
 	t.Parallel()
 	f := makeCustodyFixture(t)

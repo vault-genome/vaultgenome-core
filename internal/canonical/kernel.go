@@ -8,23 +8,11 @@ import "math"
 // This file is determinism-ladder rung 2: a BLAS-free, single-threaded,
 // fixed-reduction-order float64 reference kernel. Every reduction sums in
 // ascending index order, so the result does not depend on thread count or a
-// library's tiling. Within a pinned Go toolchain it is bit-identical run to run
-// and — because gc does not contract a*b+c into an FMA across statements, uses a
-// correctly-rounded hardware SQRTSD, and a software (pure-Go) math.Exp — is
-// expected to be byte-identical across CPU architectures. That cross-arch claim
-// must still be confirmed on the arch matrix before a reconstruction that used
-// this kernel is asserted EXACT in production; see
-// docs/testing/cross-hardware-determinism.md.
-
-// Dot is a fixed-order (ascending-index) inner product. The summation order is
-// part of the contract and never varies with input, platform, or threads.
-func Dot(a, b []float64) float64 {
-	var s float64
-	for i := range a {
-		s += a[i] * b[i]
-	}
-	return s
-}
+// library's tiling. Within a pinned Go toolchain it is bit-identical run to
+// run on one CPU architecture. Two architectures may differ in the last bits:
+// the compiler fuses x*y + z into one rounding where the machine has the
+// instruction for it (arm64), and math.Exp has its own assembly on several of
+// them. Whether a reconstruction is EXACT is for the gate to say.
 
 // MatMul computes C = A·B where A is m×k and B is k×n, both row-major, and C is
 // m×n row-major. Each element is a fixed-order reduction over the shared k axis.
@@ -133,7 +121,7 @@ type Params struct {
 // TransformerBlock runs one pre-norm-free reference block on x (L×d row-major)
 // and returns the L×d result. It mirrors, operation for operation, the numpy
 // block used in the cross-hardware determinism experiments, but computes every
-// GEMM through the fixed-order Dot above instead of BLAS — so its output does
+// GEMM through the fixed-order MatMul above instead of BLAS — so its output does
 // not move when the host's BLAS build or thread count changes.
 //
 //	q,k,v = x·Wq, x·Wk, x·Wv

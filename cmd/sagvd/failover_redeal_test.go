@@ -254,7 +254,7 @@ func TestFailoverCmd_ACustodianAskedIntoAReplacementItDidNotDecideDealsNothing(t
 
 // Once the tending has ended — on a trigger, or because the watch was
 // stopped —, the rounds begin nothing: no stop list is read, no re-dealing
-// touched (finding A9-4). The host's re-dealings are none: a touch panics.
+// touched. The host's re-dealings are none: a touch panics.
 func TestCustodianHost_RoundsBeginNothingOnceTheTendingHasEnded(t *testing.T) {
 	read := false
 	h := &custodianHost{replacing: &failover.Replacements{}, said: map[string]string{}, logger: slog.New(slog.DiscardHandler),
@@ -275,7 +275,7 @@ func TestCustodianHost_RoundsBeginNothingOnceTheTendingHasEnded(t *testing.T) {
 
 // What a round records it records while the custodian tends: once it has
 // left the tending — on a trigger —, the re-dealings' journal records
-// nothing, and says why; a tending after it records again (finding A9-4).
+// nothing, and says why; a tending after it records again.
 func TestCustodianHost_ARoundRecordsNothingOnceTheTendingIsLeft(t *testing.T) {
 	h := &custodianHost{}
 	first := &tending{host: h}

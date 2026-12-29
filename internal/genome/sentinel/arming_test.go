@@ -260,7 +260,7 @@ func TestAProbeThatStoppedPassingWhileTheSentinelWasDownFires(t *testing.T) {
 	}
 
 	// In an outbox it has not run in, the same probe keeps it from being
-	// armed at all, as before.
+	// armed at all.
 	fresh := newRig(t)
 	if _, err := New(fresh.config(probe())); err == nil || !strings.Contains(err.Error(), "does not pass before the sentinel starts") {
 		t.Fatalf("armed on a probe that does not pass: %v", err)

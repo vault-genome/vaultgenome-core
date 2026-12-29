@@ -6,7 +6,6 @@ package canonical
 import (
 	"encoding/binary"
 	"math"
-	"math/big"
 	"math/rand"
 	"testing"
 
@@ -106,12 +105,10 @@ func TestTransformerBlock_Deterministic(t *testing.T) {
 	}
 }
 
-// TestTransformerBlock_GateEXACT proves the core failover value: two nodes
-// running the same deterministic canonical kernel on the same sealed genome
-// produce byte-identical output, so the equivalence gate returns EXACT. This is
-// what removes the BLAS-drift fragility that the cross-hardware experiments
-// exposed (within a pinned Go toolchain; cross-arch to be confirmed on the
-// matrix — see docs/testing/cross-hardware-determinism.md).
+// TestTransformerBlock_GateEXACT: the same deterministic kernel run twice on
+// the same sealed genome produces byte-identical output, so the equivalence
+// gate returns EXACT. No BLAS stands between the two runs to make them differ
+// (docs/testing/cross-hardware-determinism.md).
 func TestTransformerBlock_GateEXACT(t *testing.T) {
 	p, x, L := randParams(7, 16)
 	sealed := p.TransformerBlock(x, L) // "original" node
@@ -125,81 +122,6 @@ func TestTransformerBlock_GateEXACT(t *testing.T) {
 	}
 	if v.Level != equivalence.LevelExact {
 		t.Fatalf("canonical kernel must be gate-EXACT, got %s (maxAbs=%g)", v.Level, v.MaxAbsErr)
-	}
-}
-
-// ---- fixed point: byte-portable by construction (rung 3) ------------------
-
-func TestDotI8_ExactVsBigIntOracle(t *testing.T) {
-	r := rand.New(rand.NewSource(99))
-	for trial := 0; trial < 200; trial++ {
-		n := 1 + r.Intn(1024)
-		a := make([]int8, n)
-		b := make([]int8, n)
-		oracle := big.NewInt(0)
-		for i := 0; i < n; i++ {
-			a[i] = int8(r.Intn(256) - 128)
-			b[i] = int8(r.Intn(256) - 128)
-			oracle.Add(oracle, big.NewInt(int64(a[i])*int64(b[i])))
-		}
-		got, err := DotI8(a, b)
-		// n <= 1024, |term| <= 127*128 = 16256, |sum| <= ~16.6M < int32 max.
-		if err != nil {
-			t.Fatalf("unexpected overflow at n=%d: %v", n, err)
-		}
-		if oracle.Int64() != int64(got) {
-			t.Fatalf("DotI8=%d oracle=%d (n=%d)", got, oracle.Int64(), n)
-		}
-	}
-}
-
-func TestDotI8_OverflowDetected(t *testing.T) {
-	n := 200000 // 127*127*200000 >> int32 max
-	a := make([]int8, n)
-	b := make([]int8, n)
-	for i := range a {
-		a[i], b[i] = 127, 127
-	}
-	if _, err := DotI8(a, b); err == nil {
-		t.Fatal("expected int32 overflow error")
-	}
-}
-
-func TestDotQuant_DeterministicAndClose(t *testing.T) {
-	r := rand.New(rand.NewSource(123))
-	n := 512
-	a := make([]float64, n)
-	b := make([]float64, n)
-	for i := 0; i < n; i++ {
-		a[i] = r.NormFloat64() * 0.1
-		b[i] = r.NormFloat64() * 0.1
-	}
-	// Symmetric quantization (zero=0) with a scale covering ~[-4σ,4σ] over 127 steps.
-	qa := Quant{Scale: 0.4 / 127, Zero: 0}
-	qb := Quant{Scale: 0.4 / 127, Zero: 0}
-
-	q1, err := DotQuant(a, b, qa, qb)
-	if err != nil {
-		t.Fatalf("DotQuant: %v", err)
-	}
-	q2, _ := DotQuant(a, b, qa, qb)
-	if math.Float64bits(q1) != math.Float64bits(q2) {
-		t.Fatal("DotQuant must be byte-identical for identical inputs (portable by construction)")
-	}
-
-	exact := Dot(a, b)
-	// Quantization error bound is loose but must be well within an EQUIVALENT
-	// tolerance — the gate is what certifies this formally.
-	tol := equivalence.Tolerance{Atol: 1e-2, Rtol: 1e-2}
-	fx := []equivalence.Fixture{{ID: "dot", Expected: f64Tensor([]int{1}, []float64{exact})}}
-	act := map[string]equivalence.Tensor{"dot": f64Tensor([]int{1}, []float64{q1})}
-	v, err := equivalence.Evaluate("g", fx, act, tol, equivalence.StrictPolicy())
-	if err != nil {
-		t.Fatalf("gate: %v", err)
-	}
-	if v.Level == equivalence.LevelFail {
-		t.Fatalf("quantized dot should be EQUIVALENT within tol, got FAIL (exact=%g q=%g absErr=%g)",
-			exact, q1, math.Abs(exact-q1))
 	}
 }
 

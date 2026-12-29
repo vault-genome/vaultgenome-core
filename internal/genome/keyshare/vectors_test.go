@@ -28,7 +28,7 @@ const vectorsFile = "testdata/vectors.json"
 
 // vectorShare is a share, or a sub-share, by its index and its two
 // values, and as its bytes are written (Share.Bytes, SubShare.Bytes): what
-// the second reader encodes again and parses back (finding A1-9).
+// the second reader encodes again and parses back.
 type vectorShare struct {
 	Index uint32 `json:"index"`
 	S     string `json:"s"`

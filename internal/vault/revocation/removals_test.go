@@ -20,13 +20,13 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
-// recordedV1 is a list that removes no custodian, as the code before
-// removals signed it: the operator's key from the seed 1, 2, ... 32.
+// recordedV1 is a list of version 1 as its file holds it: it removes no
+// custodian. The operator's key is made from the seed 1, 2, ... 32.
 const recordedV1 = `{"schema":"vault-genome/revocation/v1","serial":7,"issued_at":"2026-11-22T16:00:00Z","stop_all":false,"revoked_measurements":{"gcp-sev-snp":["000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"]},"reason":"a host of the custodians","signing_key_id":"operator-1","signature":"vSZgouVRSZYi4bajm8GKxkgINA2QbXsewxYV93LD/sLLTppbdWV9Vhylczkh5wnfChXo4Qw3UQhgFNdVgxRjAg=="}`
 
-// A list that removes no custodian is of version 1, byte for byte as it
-// was before removals were: every reader of version 1 reads it.
-func TestSign_AListThatRemovesNoCustodianIsAsItWas(t *testing.T) {
+// A list that removes no custodian is of version 1, to the byte: every
+// reader of version 1 reads it.
+func TestSign_AListThatRemovesNoCustodianKeepsItsBytes(t *testing.T) {
 	t.Parallel()
 	seed := make([]byte, 32)
 	for i := range seed {
@@ -52,9 +52,9 @@ func TestSign_AListThatRemovesNoCustodianIsAsItWas(t *testing.T) {
 	}
 }
 
-// The lists on record were signed before removals were. Read by this
-// build, each is of version 1 and writes back to the very bytes the kit
-// wrote, so that the operator's signature over it verifies as it did.
+// The lists of the recorded runs are of version 1. Read by this build,
+// each writes back to the very bytes the kit wrote, so that the
+// operator's signature over it verifies.
 func TestRecordedListsAreReadAsTheyWere(t *testing.T) {
 	t.Parallel()
 	lists, err := filepath.Glob(filepath.Join("..", "..", "..", "test", "captures", "*", "*", "*", "stop-*.json"))
@@ -78,7 +78,7 @@ var (
 )
 
 // A list that removes custodians is of version 2, its removals in their
-// one order; a policy is named by its serial and its digest both.
+// one order.
 func TestSign_RemovalsMakeAListOfVersionTwo(t *testing.T) {
 	t.Parallel()
 	pub, priv := operatorKey(t)
@@ -102,14 +102,6 @@ func TestSign_RemovalsMakeAListOfVersionTwo(t *testing.T) {
 		{PolicySerial: 4, PolicySHA256: digestA, Place: 3, SigningKeyID: "custodian-3"},
 		{PolicySerial: 4, PolicySHA256: digestB, Place: 1, SigningKeyID: "custodian-1"},
 	}, l.RemovedCustodians)
-	require.Equal(t, []Removal{
-		{PolicySerial: 4, PolicySHA256: digestA, Place: 1, SigningKeyID: "custodian-1"},
-		{PolicySerial: 4, PolicySHA256: digestA, Place: 1, SigningKeyID: "reserve-1"},
-		{PolicySerial: 4, PolicySHA256: digestA, Place: 3, SigningKeyID: "custodian-3"},
-	}, l.Removes(4, digestA))
-	require.Equal(t, []Removal{{PolicySerial: 4, PolicySHA256: digestB, Place: 1, SigningKeyID: "custodian-1"}}, l.Removes(4, digestB))
-	require.Empty(t, l.Removes(3, digestB), "a policy of that serial and another digest")
-	require.Empty(t, l.Removes(5, digestA), "a policy of that digest and another serial")
 	denied, _ := l.Denies(tee.ProviderGCPSEVSNP, measured)
 	require.False(t, denied, "a removal stops no release")
 }

@@ -62,9 +62,6 @@ func TestPolicy_TheTwoEndsOfItsMove(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Fatalf("a word on the arming %q: %v", said, err)
 		}
-		if again := held.CountsArming(said); again == nil || again.Error() != err.Error() {
-			t.Fatalf("the policy and the pin say of the arming %q: %v and %v", said, again, err)
-		}
 	}
 
 	// A policy that names the standby's own sentinel.

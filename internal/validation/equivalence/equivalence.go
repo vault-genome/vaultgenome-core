@@ -304,7 +304,7 @@ func (v Verdict) CanonicalBytes() ([]byte, error) {
 
 func finite(x float64) bool { return !math.IsNaN(x) && !math.IsInf(x, 0) }
 
-// SignedVerdict binds a verdict to an Ed25519 signature by the release authority.
+// SignedVerdict binds a verdict to a signature by the release authority.
 type SignedVerdict struct {
 	Verdict   Verdict `json:"verdict"`
 	Signature []byte  `json:"signature"`

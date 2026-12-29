@@ -7,9 +7,11 @@ starts both daemons as systemd services, gates a first genome and
 verifies the audit log, and leaves the VM running. This kit runs it as a
 newcomer would and then does what tells a deployment from a demo:
 
-1. **a reset** — the VM reboots in place, on the same chip: both services
-   come back on their own, the key files sealed to the chip open again,
-   the worker's session opens again on the new boot;
+1. **four hard resets in a row** — each time the VM reboots in place, on the
+   same chip: both services come back on their own, the sealed key files open
+   again, the worker's session opens again on the new boot. The vTPM takes a
+   hard reset for a wrong guess at a password, and locks the keys it guards at
+   the third;
 2. **a second gate job** over ssh with `vg submit`, EXACT; `vg verify`
    replays the audit chain, which has grown across the reboot — one
    chain, every decision in order;

@@ -16,10 +16,10 @@ import (
 // what it said there last under its own signature: its newest heartbeat,
 // and its newest record. A file that is gone, or an older one in its
 // place, is not taken for the state — the sentinel does not start, and
-// says what it found. Before this was built it took what it found: a
-// closed outbox opened again, generations sealed a second time under
-// their numbers, the policy's own custodians dealt to after a replacement,
-// an arming the operator had replaced stood on again.
+// says what it found. A sentinel that took what it finds would open a
+// closed outbox again, seal generations a second time under their numbers,
+// deal to the policy's own custodians after a replacement, or stand on an
+// arming the operator has replaced.
 
 // An outbox whose last heartbeat says that a tripwire fired stays closed
 // when the compromise report is taken out of it.

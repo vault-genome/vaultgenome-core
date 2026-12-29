@@ -2,21 +2,17 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# 02c-deferred-vcek-fetch.sh — complete a deferred SEV-SNP cryptographic
-# chain validation when AMD KDS becomes reachable again. Runs from ANY
-# internet-connected machine (Mac, Linux laptop, CI runner) — no SEV-SNP
-# capable VM required.
+# 02c-deferred-vcek-fetch.sh: verify a report to AMD's root later, when 02b
+# could not reach AMD's key service.
 #
-# Why this works: the attestation report (04-attestation-report.bin) is
-# an immutable signed artifact. Chain validation is purely a matter of
-# downloading AMD's public certificates and running snpguest verify.
-# It can be done at any time, from anywhere with internet access.
+# usage: 02c-deferred-vcek-fetch.sh <folder>
 #
-# Usage:
-#   ./02c-deferred-vcek-fetch.sh <path-to-evidence-dir>
-#
-# Example (Mac):
-#   ./02c-deferred-vcek-fetch.sh ~/Desktop/GCP-SEV-SNP-Real-Hardware-Test/07-Cryptographic-Chain-Validation/04-VM4-us-central1-c-PARTIAL/
+# The folder is attestation-validation/<VM_ID>/ of the record. The report in
+# it is signed, so any machine with a network can verify it at any time:
+# Linux, or macOS with bash 3.2. The script fetches AMD's certificates and
+# writes 06 to 10 there, as 02b does, and 99-CHAIN-VALIDATION-COMPLETED.md. It
+# ends with 2 when the key service still cannot be reached. SNP_CHIP names the
+# AMD product line; unset, it is read from the report.
 
 set -euo pipefail
 
@@ -44,10 +40,7 @@ if [ -z "${SNPGUEST}" ]; then
       echo "Install rust first: brew install rustup-init && rustup-init -y"
       exit 1
     else
-      # rustup-init 1.29.1 from Rust's archive, checked against its published
-      # sha256; the toolchain is the stable release of 2026-09-28. Recorded
-      # 2026-10-14 from https://static.rust-lang.org/rustup/release-stable.toml
-      # and .../rustup/archive/1.29.1/x86_64-unknown-linux-gnu/rustup-init.sha256
+      # As in 02b: checked against the sha256 that Rust's archive gives.
       RUSTUP_INIT_VERSION="1.29.1"
       RUSTUP_INIT_SHA256="dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71"
       RUST_TOOLCHAIN="1.99.0"
@@ -60,8 +53,7 @@ if [ -z "${SNPGUEST}" ]; then
       . "${HOME}/.cargo/env"
     fi
   fi
-  # snpguest v0.10.0 (2025-11-13), the release's commit checked after the
-  # clone; cargo builds from the repository's own Cargo.lock.
+  # As in 02b: a release whose commit is checked after the clone.
   SNPGUEST_TAG="v0.10.0"
   SNPGUEST_COMMIT="7705fafb3f6b86cf38ef413aad0e23e52a8db629"
   if [ ! -d "${HOME}/snpguest-src" ]; then
@@ -75,10 +67,10 @@ fi
 echo "Using snpguest: ${SNPGUEST}"
 "${SNPGUEST}" --version
 
-# The AMD product line (Milan, Genoa, Turin) decides the KDS URL and the
-# root; it is read from the report's CPUID family and model (report version
-# 3 and later, offsets 0x188 and 0x189), with the table snpguest uses.
-# SNP_CHIP overrides it.
+# The AMD product line (Milan, Genoa, Turin) decides the address at the key
+# service and the root. It is read from the report's CPUID family and model
+# (report version 3 and later, offsets 0x188 and 0x189), with the table that
+# snpguest uses. SNP_CHIP overrides it.
 detect_snp_chip() {  # <report.bin>
   python3 - "$1" <<'PYEOF'
 import struct, sys
@@ -105,7 +97,7 @@ echo "${SNP_CHIP}" > 03-snp-chip.txt
 echo
 echo "=== Checking AMD KDS reachability ==="
 HTTP_CODE=$(curl -sS --max-time 30 -o /tmp/amd-kds-probe.bin -w "%{http_code}" \
-  "https://kdsintf.amd.com/vcek/v1/${SNP_CHIP^}/cert_chain" || echo "000")
+  "https://kdsintf.amd.com/vcek/v1/$(echo "${SNP_CHIP}" | awk '{print toupper(substr($0, 1, 1)) substr($0, 2)}')/cert_chain" || echo "000")
 echo "HTTP code: ${HTTP_CODE}"
 if [ "${HTTP_CODE}" != "200" ]; then
   echo "!!! AMD KDS still unreachable (HTTP ${HTTP_CODE}). !!!"
@@ -137,11 +129,14 @@ echo "=== Verify VCEK signed the attestation report ==="
 "${SNPGUEST}" verify attestation 06-certificates/ 04-attestation-report.bin -p "${SNP_CHIP}" | tee 09-verify-attestation.txt
 
 # ---- Verify REPORT_DATA binding (if 02-report-data.hex present) ----
-VERIFY_HELP="$("${SNPGUEST}" verify attestation --help 2>&1 || true)"
-if [ -f 02-report-data.hex ] && grep -q "report-data" <<<"${VERIFY_HELP}"; then
+if [ -f 02-report-data.hex ]; then
   echo
   echo "=== Verify REPORT_DATA binding to manifest ==="
   REPORT_DATA_HEX=$(tr -d '\n ' < 02-report-data.hex)
+  if [ "$(openssl dgst -sha512 -r 01-vaultgenome-payload-manifest.json | cut -c1-128)" != "${REPORT_DATA_HEX}" ]; then
+    echo "ERROR: 02-report-data.hex is not the SHA-512 of 01-vaultgenome-payload-manifest.json"
+    exit 1
+  fi
   echo "Expected REPORT_DATA: ${REPORT_DATA_HEX}" | tee 10-verify-report-data-binding.txt
   "${SNPGUEST}" verify attestation 06-certificates/ 04-attestation-report.bin -p "${SNP_CHIP}" -r "0x${REPORT_DATA_HEX}" \
     | tee -a 10-verify-report-data-binding.txt
@@ -170,11 +165,10 @@ EOF
 cat 99-CHAIN-VALIDATION-COMPLETED.md
 
 # ---- Remove the old PARTIAL marker if present ----
-if [ -f 99-VM4-STATUS.md ] || [ -f 99-VM-STATUS.md ]; then
+if [ -f 99-VM-STATUS.md ]; then
   echo
   echo "=== Archiving old PARTIAL status note ==="
-  mv -f 99-VM4-STATUS.md 99-VM4-STATUS.md.completed 2>/dev/null || true
-  mv -f 99-VM-STATUS.md 99-VM-STATUS.md.completed 2>/dev/null || true
+  mv -f 99-VM-STATUS.md 99-VM-STATUS.md.completed
 fi
 
 echo

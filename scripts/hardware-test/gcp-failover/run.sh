@@ -2,32 +2,35 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# The Continuity Drill's failover leg, on real hardware, across two AMD
-# SEV-SNP Confidential VMs:
+# A model leaves a machine under attack: two AMD SEV-SNP Confidential VMs of
+# Google Cloud, and a failover from one to the other under the operator's
+# signed policy.
 #
-#   1. builds sagvd, acp-bootstrap, acpctl and keygen for linux/amd64, and
-#      packs workers/genome;
-#   2. boots the STANDBY (standby.sh): the release authority and the
-#      destination, on loopback TLS. It publishes its escrow key, and under
-#      an operator-signed failover policy it waits, watching a replica of
-#      the primary's outbox;
-#   3. boots the PRIMARY (primary.sh): it fine-tunes a real model, the
-#      sentinel seals each state with its key escrowed to the authority, and
-#      the outbox is replicated to a bucket. Then the machine is attacked —
-#      a tripwire fires, the sentinel reports the compromise and exits;
-#   4. the authority fails the last trustworthy genome over to the standby,
-#      which restores it, proves the model works (its gate) and signs a
-#      receipt the authority confirms;
-#   5. brings the reports back to evidence/<stamp>/ and deletes both VMs and
-#      the bucket — always, also on failure.
+#   1. The binaries are built for linux/amd64 and the worker (workers/genome)
+#      packed.
+#   2. The standby boots (standby.sh): the release authority and the
+#      destination, on loopback TLS. It publishes its escrow key and watches a
+#      copy of the primary's outbox under the signed policy.
+#   3. The primary boots (primary.sh). It fine-tunes a model, the sentinel
+#      seals each state with its key escrowed to the authority, and the outbox
+#      is copied to a bucket. Then the machine is attacked: a tripwire fires,
+#      the sentinel reports the compromise and exits.
+#   4. The authority moves the last trustworthy genome to the standby, which
+#      restores it, proves with its gate that the model works and signs a
+#      receipt that the authority confirms.
+#   5. The reports come back to evidence/<stamp>/. Both VMs and the bucket are
+#      deleted, also after a failure.
+#   6. The record is judged (check.sh). The run ends with 0 when it prints
+#      PASS, and with 4 when a machine may still run.
 #
-# Both machines are confidential VMs and attest with their own chip; the
-# genome key crosses only as an escrow envelope opened by the authority and
-# re-wrapped to the standby's attested per-handshake key (ADR 0009, 0011,
-# 0012). Cost: an n2d-standard-8 and an n2d-standard-4 SEV-SNP VM for about
-# half an hour.
+# Both machines attest with their own chip. The genome's key crosses only in
+# an escrow envelope, which the authority opens and wraps again to the
+# standby's attested key of that handshake (ADR 0009, 0011, 0012).
 #
-# Usage: run.sh <project> [zone]
+# Needs gcloud, signed in, Go and python3: an n2d-standard-8 and an
+# n2d-standard-4 for about 15 minutes.
+#
+# Usage: run.sh <project> [zone]     (us-central1-c unless given)
 set -euo pipefail
 
 PROJECT="${1:?usage: run.sh <project> [zone]}"
@@ -45,12 +48,16 @@ CHAIN="$ROOT/test/corpus/sev-snp/chains/Milan.pem"
 
 cleanup() {
   echo "cleanup: deleting $PRIMARY, $STANDBY and gs://$BUCKET"
-  gcloud compute instances delete "$PRIMARY" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>&1 || true
-  gcloud compute instances delete "$STANDBY" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>&1 || true
-  gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT" >/dev/null 2>&1 || true
+  for n in "$PRIMARY" "$STANDBY"; do
+    gcloud compute instances delete "$n" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>"$BUILD/err" \
+      || grep -q 'was not found' "$BUILD/err" || { cat "$BUILD/err"; echo "WARNING: $n may still run; delete it by hand"; LEFT=1; }
+  done
+  drop "gs://$BUCKET" gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT"
   rm -rf "$BUILD"
 }
-trap cleanup EXIT
+# shellcheck source-path=SCRIPTDIR source=../end.sh
+. "$HERE/../end.sh"
+trap end EXIT
 
 # wait_for <leg> <minutes>: DONE, FAILED or TIMEOUT.
 wait_for() {
@@ -65,7 +72,7 @@ wait_for() {
 }
 
 collect() {
-  mkdir -p "$EVIDENCE/$1"
+  mkdir -p "$EVIDENCE/$1"; RECORD="$EVIDENCE"
   if gcloud storage cp "gs://$BUCKET/out/$1.tgz" "$BUILD/$1.tgz" --project "$PROJECT" >/dev/null 2>&1; then
     tar -C "$EVIDENCE/$1" -xzf "$BUILD/$1.tgz" || true
   fi
@@ -112,4 +119,3 @@ collect standby
 
 [ "$PRIMARY_RESULT" = DONE ] || { echo "the primary did not finish cleanly"; exit 1; }
 [ "$STANDBY_RESULT" = DONE ] || { echo "the standby did not finish the failover"; exit 1; }
-echo "evidence: $EVIDENCE"

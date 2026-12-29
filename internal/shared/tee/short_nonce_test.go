@@ -24,9 +24,7 @@ func TestEveryFamilyRefusesAShortNonce(t *testing.T) {
 	}{
 		ProviderSimulated:     {&Simulated{}, &SimulatedVerifier{}},
 		ProviderAWSNitro:      {&AWSNitroProducer{}, &AWSNitroVerifier{}},
-		ProviderAzureSGX:      {&AzureSGXProducer{}, &AzureSGXVerifier{}},
 		ProviderGCPSEVSNP:     {&GCPSEVProducer{}, &GCPSEVVerifier{}},
-		ProviderIntelSGXDCAP:  {&IntelSGXProducer{}, &IntelSGXVerifier{}},
 		ProviderGCPTDX:        {&GCPTDXProducer{}, &GCPTDXVerifier{}},
 		ProviderAzureCGPU:     {&AzureCGPUProducer{}, &AzureCGPUVerifier{}},
 		ProviderAzureSEVSNP:   {&AzureSEVSNPProducer{}, &AzureSEVSNPVerifier{}},

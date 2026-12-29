@@ -2,15 +2,14 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# The authority-quorum kit's MACHINE X (vg-mode=replace-stranger; part two
-# of the kit; ADR 0042, decision 8): a machine no policy names, with keys
-# and a chip of its own, on the custodians' image, which poses as the
-# policy's machine of the reserve while the custodians that stay replace
-# the one they hold lost. Whoever holds the path to the machine of the
-# reserve leads it to this one: the run's path there (relay.py, which
-# custodian.sh starts on that machine) carries what the custodians send
-# where the policy says the reserve answers, to this machine, until the
-# run says otherwise (handoff/path-to-the-reserve).
+# The authority-quorum kit's MACHINE X (vg-mode=replace-stranger; ADR 0042,
+# decision 8): a machine no policy names, with keys and a chip of its own, on
+# the custodians' image, which poses as the policy's machine of the reserve
+# while the custodians that stay replace the one they hold lost. Whoever
+# holds the path to the machine of the reserve leads it to this one: the
+# run's path there (relay.py, which custodian.sh starts on that machine)
+# carries what the custodians send where the policy says the reserve answers,
+# to this machine, until the run says otherwise (handoff/path-to-the-reserve).
 #
 # It runs the kit's program of machine X (stranger/): asked for a key in a
 # re-dealing, it offers one under its own signature and its chip's report;

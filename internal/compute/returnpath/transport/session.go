@@ -4,6 +4,7 @@
 package transport
 
 import (
+	"errors"
 	"io"
 	"sync"
 	"time"
@@ -12,19 +13,10 @@ import (
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 )
 
-// IntegrityHook is the callback a Conn invokes on MAC verification
-// failure. Callers in the server/client sibling packages wire this to
-// their audit emitter so the failure lands as an IncidentEvent of kind
-// HandshakeOrFrameMACFailed (see docs/internal/phase1-v2-plan.md §3.5).
-//
-// The transport package intentionally does NOT import any audit or
-// incident package — that would break the isolation rule stated in
-// doc.go. The hook keeps the dependency flowing the right way:
-// transport defines the interface, the caller supplies the sink.
-//
-// A nil hook is legal; it simply means "no auditing at the transport
-// layer." The MAC failure is still surfaced to the caller as a
-// classified error in that case.
+// IntegrityHook is what a Conn calls when a frame's MAC does not
+// verify. The transport imports no audit package: the caller puts the
+// failure on record. A nil hook is allowed; the failure is returned as
+// a classified error either way.
 type IntegrityHook func(err error)
 
 // Conn is a MAC-authenticated frame duplex built on top of a raw
@@ -43,6 +35,10 @@ type Conn struct {
 
 	writeMu sync.Mutex
 	readMu  sync.Mutex
+
+	// next is the frame that Read gives next, as far as Await, or a Read that
+	// a deadline ended, has taken it from the wire. Under readMu.
+	next partFrame
 
 	// integrityHook is called once per MAC failure observed on the
 	// read path. Called synchronously from Read(); callers that need
@@ -103,18 +99,12 @@ func WrapConn(rw io.ReadWriter, state *SessionState, opts ...ConnOption) (*Conn,
 	return c, nil
 }
 
-// State returns a pointer to the underlying SessionState. Callers MUST
-// treat the returned pointer as read-only — mutating TxKey or RxKey at
-// runtime breaks MAC continuity and is a programmer error.
-func (c *Conn) State() *SessionState { return c.state }
-
 // Write encodes v as a canonical-JSON body, appends the HMAC-SHA-256
 // tag computed with TxKey, and writes one frame to the wire.
 //
-// v MUST be a frame body type with a `type` discriminator (one of the
-// eleven body structs in bodies.go). Writing a non-body shape is a
-// programmer error and yields a Structural / CodeProtocolViolation on
-// the encode step.
+// v MUST be one of the eleven body structs of bodies.go. The encoder
+// does not check that: a value with another type, or none, is refused
+// by the peer.
 //
 // Write is safe for concurrent callers (serialized by an internal
 // mutex); this matches the net.Conn Write contract and lets one
@@ -127,8 +117,7 @@ func (c *Conn) Write(v any) error {
 	tag := crypto.HMACSHA256(c.state.TxKey, payload)
 
 	// Concatenate body + tag so a single frame carries both. The LEN
-	// header on the wire covers body+tag together, matching the §3.2
-	// invariant "PAYLOAD is LEN bytes."
+	// header on the wire covers body and tag together.
 	framed := make([]byte, 0, len(payload)+MACSize)
 	framed = append(framed, payload...)
 	framed = append(framed, tag...)
@@ -141,6 +130,23 @@ func (c *Conn) Write(v any) error {
 	return nil
 }
 
+// Await blocks until the peer's next frame has begun, and keeps what it took
+// of it for Read. A peer that has closed its side between two frames is
+// ErrWireClosed, as in ReadFrame.
+func (c *Conn) Await() error {
+	c.readMu.Lock()
+	defer c.readMu.Unlock()
+	if c.next.come > 0 {
+		return nil
+	}
+	n, err := io.ReadFull(c.rw, c.next.header[:1])
+	c.next.come = n
+	if errors.Is(err, io.EOF) {
+		return ErrWireClosed
+	}
+	return err
+}
+
 // Read reads one frame, verifies its MAC, and returns the frame type
 // discriminator alongside the body bytes (without the trailing tag).
 // Callers then DecodeBody the returned bytes into the concrete struct
@@ -148,10 +154,11 @@ func (c *Conn) Write(v any) error {
 //
 // On MAC verification failure, the integrity hook (if installed) is
 // invoked before Read returns an Integrity / CodeIntegrityFailure
-// error. The connection is NOT closed by Read — the caller decides
-// whether a MAC failure is recoverable (it is not, per §3.5, but
-// deferring the close to the caller keeps the transport layer
-// side-effect-free apart from the hook).
+// error. Read does not close the connection: the caller does, for a
+// session does not go on after such a failure.
+//
+// A deadline on the connection that ends Read in the middle of a frame
+// does not break the frame: the next Read goes on from there.
 //
 // Read is safe for one concurrent caller at a time; a second Read
 // while a first is in flight blocks on the read mutex.
@@ -159,11 +166,12 @@ func (c *Conn) Read() (FrameType, []byte, error) {
 	c.readMu.Lock()
 	defer c.readMu.Unlock()
 
-	f, err := ReadFrame(c.rw)
-	if err != nil {
+	if err := c.next.read(c.rw); err != nil {
 		return "", nil, err
 	}
-	if len(f.Payload) < MACSize {
+	payload := c.next.payload
+	c.next = partFrame{}
+	if len(payload) < MACSize {
 		// A post-SESSION_READY frame MUST carry at least MACSize bytes
 		// of tag. Anything shorter is a protocol violation (and may be
 		// an adversary trying to strip the MAC).
@@ -173,8 +181,8 @@ func (c *Conn) Read() (FrameType, []byte, error) {
 			nil,
 		)
 	}
-	body := f.Payload[:len(f.Payload)-MACSize]
-	tag := f.Payload[len(f.Payload)-MACSize:]
+	body := payload[:len(payload)-MACSize]
+	tag := payload[len(payload)-MACSize:]
 
 	if err := crypto.HMACSHA256Verify(c.state.RxKey, body, tag); err != nil {
 		// Wrap as Integrity / CodeIntegrityFailure so callers can
@@ -206,10 +214,8 @@ func (c *Conn) Read() (FrameType, []byte, error) {
 	return FrameType(t), body, nil
 }
 
-// WriteError is a convenience helper that wraps an error as an
-// ErrorFrame and writes it. Used by server/client sibling packages on
-// the "graceful close with a classified reason" path. manifestID may
-// be empty.
+// WriteError sends err to the peer as an ErrorFrame. manifestID may be
+// empty. It is for tests, which play a peer that ends a session so.
 func (c *Conn) WriteError(err error, manifestID string) error {
 	env := NewErrorEnvelope(err, manifestID)
 	return c.Write(NewErrorFrame(env))

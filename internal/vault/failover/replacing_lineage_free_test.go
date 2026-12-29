@@ -12,9 +12,8 @@ import (
 // A machine gives the lineage of its set to whoever asks (Lineage), and
 // reads it from the store with the lock of the rounds free: a round of a
 // re-dealing, or the keeper's pass, does not wait while somebody reads it —
-// anybody may ask, and as often as it likes (finding A4-8). What it gives
-// is the lineage all the same: held to the policy, it shows the set the
-// replacement left.
+// anybody may ask, and as often as it likes. What it gives is the lineage
+// all the same: held to the policy, it shows the set the replacement left.
 func TestReplacements_TheLineageIsReadWithTheRoundsFree(t *testing.T) {
 	x := newReplacingRig(t, 2)
 	one, two, three := x.wire(x.custodians[0], 0, nil), x.wire(x.custodians[1], 0, nil), x.wire(x.custodians[2], 0, nil)

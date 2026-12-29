@@ -1,4 +1,4 @@
-# AI Continuity Platform — release workflow
+# Vault Genome — release workflow
 #
 # Triggered by a signed semver tag matching v*. Produces:
 #   - five binaries (sagvd, acp-compute, acpctl, acp-bootstrap, acp-keygen), built
@@ -165,8 +165,7 @@ jobs:
       # examples) as one reproducible tarball — sorted names, the tagged
       # commit's time as every mtime, numeric owner 0, gzip without its
       # timestamp — packed twice and compared, then signed and attested
-      # with the binaries. Until 0.4.2 a deployment took it from the
-      # tag's source tree.
+      # with the binaries.
       - name: Pack the worker package (reproducible)
         env:
           VERSION: ${{ github.ref_name }}
@@ -252,16 +251,14 @@ jobs:
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           # cosign 3 signs a blob into one Sigstore bundle by default and ignores
-          # --output-signature / --output-certificate; the 0.3.0 run failed on it
-          # after the installer moved to v4. Pinned to 2.6.5: every asset gets
-          # the .sig + .cert pair the documents of earlier releases verify
+          # --output-signature / --output-certificate. Pinned to 2.6.5: every asset
+          # gets the .sig + .cert pair the documents of earlier releases verify
           # with, and beside it the Sigstore bundle (<asset>.sigstore.json,
           # the new bundle format: signature, certificate and the Rekor
           # entry in one file) that `cosign verify-blob --new-bundle-format
           # --bundle … --trusted-root trusted_root.json` checks with no route
-          # at all — what an air-gapped site needs (KNOWN_ISSUES #15).
-          # Measured on 2.6.5: `--offline` is not that; it still reaches for
-          # the TUF mirror and fails without a route.
+          # at all — what an air-gapped site needs. `--offline` is not that: on
+          # 2.6.5 it still reaches for the TUF mirror and fails without a route.
           cosign-release: 'v2.6.5'
 
       - name: Sign binaries and the worker package (keyless)
@@ -352,15 +349,12 @@ jobs:
           HASHES=$(sha256sum $RELEASE_BINARIES $RELEASE_BINARIES_FIPS $RELEASE_CROSS $RELEASE_APPS "genome-worker-${VERSION}.tar.gz" "$PY_WHEEL" "$PY_SDIST" "checksums-${VERSION}.txt" | base64 -w0)
           echo "hashes=$HASHES" >> "$GITHUB_OUTPUT"
 
-      # Uploaded one at a time, by gh, on purpose. The action that used to do
-      # this uploads all 25 assets concurrently and deletes any same-named asset
-      # first; against one release that races, and the step ends with a bare
-      # "Error saving asset" after an arbitrary subset has landed. It cost three
-      # failed release runs: v0.3.0 (no assets at all), v0.3.1 (21 of 25, fixed
-      # by a rerun) and v0.3.2 (13 of 25, and a rerun of the failed job did not
-      # fix it — the release had to be deleted and the whole run repeated).
-      # Serial uploads are slower by seconds and have no such failure mode; the
-      # retry covers a genuinely transient API error without hiding a real one.
+      # Uploaded one at a time, by gh, on purpose. An action that uploads all
+      # assets concurrently and deletes any same-named asset first races against
+      # itself on one release: its step ends with a bare "Error saving asset"
+      # after an arbitrary subset has landed. Serial uploads are slower by
+      # seconds and have no such failure mode; the retry covers a transient API
+      # error without hiding a real one.
       - name: Upload release assets
         env:
           GH_TOKEN: ${{ github.token }}
@@ -368,13 +362,12 @@ jobs:
         run: |
           set -euo pipefail
           # The assets, named from the lists the build used and never
-          # counted by hand — a count written here drifted when the
-          # Makefile's list grew (0.15.0-rc1): each artifact (the binaries
-          # of RELEASE_BINARIES, RELEASE_BINARIES_FIPS and RELEASE_CROSS,
+          # counted by hand: each artifact (the binaries of
+          # RELEASE_BINARIES, RELEASE_BINARIES_FIPS and RELEASE_CROSS,
           # the applications of RELEASE_APPS, the worker package, the
-          # wheel, the sdist) with its SBOM, and for
-          # each of the two a signature, a certificate and a Sigstore
-          # bundle; the checksums list with its three.
+          # wheel, the sdist) with its SBOM, and for each of the two a
+          # signature, a certificate and a Sigstore bundle; the checksums
+          # list with its three.
           assets=()
           artifact() {  # the artifact's file, the name its SBOM is under
             local name; name="$(basename "$1")"

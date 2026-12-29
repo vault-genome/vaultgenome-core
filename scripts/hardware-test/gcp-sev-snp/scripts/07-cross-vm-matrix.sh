@@ -2,21 +2,22 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# 07-cross-vm-matrix.sh — collate cryptographic attestation evidence from
-# N VM directories into a single CROSS-VM-MATRIX.md report. Run on your
-# laptop after downloading evidence tarballs from each VM.
+# 07-cross-vm-matrix.sh: put the results of several VMs side by side in one
+# table. Run it on your computer.
 #
-# Usage:
-#   ./07-cross-vm-matrix.sh <evidence-root-dir>
+# usage: 07-cross-vm-matrix.sh <folder>
 #
-# Where <evidence-root-dir> contains subdirectories like:
-#   01-VM1-<zone>/
-#   02-VM2-<zone>/
-#   ...
-#   each containing 04-attestation-report.bin, 05-attestation-report-decoded.txt,
-#   08-verify-certs.txt, 09-verify-attestation.txt, etc.
+# The folder holds one folder for each VM, named 01-VM1-<zone>, 02-VM2-<zone>
+# and so on, with the files of that VM's attestation-validation/<VM name>/.
+# The script reads:
+#   04-attestation-report.bin           the report
+#   05-attestation-report-decoded.txt   chip id and REPORT_DATA
+#   08-verify-certs.txt                 ARK, ASK, VCEK
+#   09-verify-attestation.txt           the report's signature
+#   10-verify-report-data-binding.txt   REPORT_DATA against the manifest's hash
 #
-# Output: <evidence-root-dir>/CROSS-VM-MATRIX.md
+# Writes CROSS-VM-MATRIX.md in the folder it was given. It runs with the bash
+# 3.2 of macOS.
 
 set -euo pipefail
 
@@ -24,34 +25,29 @@ ROOT="${1:-}"
 [ -n "${ROOT}" ] && [ -d "${ROOT}" ] || { echo "Usage: $0 <evidence-root-dir>"; exit 1; }
 cd "${ROOT}"
 
-OUT="${ROOT}/CROSS-VM-MATRIX.md"
+OUT="${PWD}/CROSS-VM-MATRIX.md"
 
-# Find VM directories (sorted)
-mapfile -t VM_DIRS < <(find . -maxdepth 1 -mindepth 1 -type d -name '0[0-9]-VM*' | sort)
+VM_DIRS=()
+while IFS= read -r line; do
+  VM_DIRS+=("$line")
+done < <(find . -maxdepth 1 -mindepth 1 -type d -name '0[0-9]-VM*' | sort)
 [ "${#VM_DIRS[@]}" -gt 0 ] || { echo "No VM directories found in ${ROOT}"; exit 1; }
 
+# extract_field <decoded report> <name>: the hex lines under a name, joined.
 extract_field() {
-  # extract a multi-line hex field from decoded report
-  awk -v label="^${2}:" '$0 ~ label {flag=1; next} flag && /^$/{flag=0; next} flag' "${1}" 2>/dev/null \
+  { awk -v label="^${2}:" '$0 ~ label {flag=1; next} flag && /^$/{flag=0; next} flag' "${1}" 2>/dev/null || true; } \
     | tr -d ' \n' | tr 'A-F' 'a-f'
 }
 
-verify_status() {
-  # check status of a verify file: ✓ if all expected pass strings present, ✗ otherwise
-  if [ ! -f "${1}" ] || [ ! -s "${1}" ]; then
-    echo "⏳"
-    return
-  fi
-  if grep -q "ARK was self-signed" "${1}" 2>/dev/null && \
-     grep -q "ASK was signed by the AMD ARK" "${1}" 2>/dev/null && \
-     grep -q "VCEK was signed by the AMD ASK" "${1}" 2>/dev/null; then
-    echo "✓"
-  elif grep -q "VEK signed the Attestation Report" "${1}" 2>/dev/null && \
-       grep -q "Chip ID from certificate matches" "${1}" 2>/dev/null; then
-    echo "✓"
-  else
-    echo "✗"
-  fi
+# status <file> <what a good one says>...
+status() {
+  local file="$1" want
+  shift
+  [ -s "$file" ] || { echo "⏳"; return; }
+  for want in "$@"; do
+    grep -q "$want" "$file" || { echo "✗"; return; }
+  done
+  echo "✓"
 }
 
 {
@@ -83,47 +79,40 @@ verify_status() {
   echo
   echo "## Cryptographic checks"
   echo
-  echo "| Check | $(printf '%s | ' "${VM_DIRS[@]##*/}" | sed 's/-VM[0-9]*-//; s/| $/|/' ) "
-  printf "|---"
-  for _ in "${VM_DIRS[@]}"; do printf "|---"; done
-  printf "|\n"
-
-  # Build header row of VM short names
   printf "| Check |"
   for vm_dir in "${VM_DIRS[@]}"; do
     short=$(basename "${vm_dir}" | sed 's/^[0-9]*-//')
     printf " %s |" "${short}"
   done
   printf "\n|---|"
-  for _ in "${VM_DIRS[@]}"; do printf "---|"; done
+  for _ in "${VM_DIRS[@]}"; do printf '%s' "---|"; done
   printf "\n"
 
-  # Row: report present
   printf "| Report captured (1184 bytes) |"
   for vm_dir in "${VM_DIRS[@]}"; do
-    if [ -f "${vm_dir}/04-attestation-report.bin" ]; then
-      sz=$(stat -f %z "${vm_dir}/04-attestation-report.bin" 2>/dev/null || stat -c %s "${vm_dir}/04-attestation-report.bin")
-      [ "${sz}" = "1184" ] && printf " ✓ |" || printf " ✗ |"
+    if [ -f "${vm_dir}/04-attestation-report.bin" ] && [ "$(wc -c < "${vm_dir}/04-attestation-report.bin" | tr -d ' ')" = "1184" ]; then
+      printf " ✓ |"
     else
       printf " ✗ |"
     fi
   done
   printf "\n"
 
-  # Row: cert chain verified
   printf "| Cert chain (ARK → ASK → VCEK) |"
   for vm_dir in "${VM_DIRS[@]}"; do
-    status=$(verify_status "${vm_dir}/08-verify-certs.txt")
-    [ "${status}" = "⏳" ] && [ -f "${vm_dir}/08-verify-certs-v2.txt" ] && status=$(verify_status "${vm_dir}/08-verify-certs-v2.txt")
-    printf " %s |" "${status}"
+    printf " %s |" "$(status "${vm_dir}/08-verify-certs.txt" "ARK was self-signed" "ASK was signed by the AMD ARK" "VCEK was signed by the AMD ASK")"
   done
   printf "\n"
 
-  # Row: report signature verified
   printf "| Report signature (VCEK → Report) |"
   for vm_dir in "${VM_DIRS[@]}"; do
-    status=$(verify_status "${vm_dir}/09-verify-attestation.txt")
-    printf " %s |" "${status}"
+    printf " %s |" "$(status "${vm_dir}/09-verify-attestation.txt" "VEK signed the Attestation Report")"
+  done
+  printf "\n"
+
+  printf "| REPORT_DATA is the manifest's hash |"
+  for vm_dir in "${VM_DIRS[@]}"; do
+    printf " %s |" "$(status "${vm_dir}/10-verify-report-data-binding.txt" "Report Data verified successfully")"
   done
   printf "\n"
 

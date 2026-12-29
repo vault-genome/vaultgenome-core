@@ -2,8 +2,8 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# On the Azure confidential GPU VM (after Microsoft's onboarding steps 0–2
-# and tpm2-tools): the DESTINATION of the failover drill — acp-bootstrap
+# On the Azure confidential GPU VM (after Microsoft's onboarding steps 0 and
+# 1 and tpm2-tools): the DESTINATION of the failover drill — acp-bootstrap
 # attesting as azure-cgpu (the chip's report from the vTPM, a TPM quote
 # binding each challenge, NVIDIA's tokens for the H100), listening for the
 # authority over mTLS on the Internet, restoring the genome whose key is
@@ -21,7 +21,14 @@ mkdir -p "$OUT" "$H/bundles" "$H/restored" /opt/worker
 chown "$(stat -c %U "$H")" "$H/bundles"   # the orchestrator replicates bundles here over scp as the login user; acp-bootstrap (root) reads them
 exec > >(tee -a "$OUT/console.log") 2>&1
 step() { echo "== $(date -u +%H:%M:%S) $*"; echo "== $(date -u +%H:%M:%S) $*" >> "$OUT/steps.txt"; }
-VENV=/usr/local/lib/local_gpu_verifier/.venv/bin/python
+came() { # came SECONDS WHAT COMMAND…: waits for it, and the record says whether it came
+  local n=0 limit="$1" what="$2"; shift 2
+  until "$@" > /dev/null 2>&1; do
+    [ "$n" -lt "$limit" ] || { echo "after ${n}s still not: $what" >> "$OUT/steps.txt"; return 1; }
+    sleep 1; n=$((n+1))
+  done
+  echo "$what after ${n}s" >> "$OUT/steps.txt"
+}
 BASE_REPO="Qwen/Qwen2.5-0.5B-Instruct"; BASE_REV="7ae557604adf67be50417f59c2c2f167def9a775"
 
 step "the guest"
@@ -47,13 +54,13 @@ $PIP --no-deps --index-url https://download.pytorch.org/whl/cu126 -r /opt/worker
 
 step "acp-bootstrap as azure-cgpu: the destination of a key release, the door on the H100"
 chmod 600 "$H/dest/server.key" "$H/dest/xcc_token"
-python3 - "$H" "$VENV" <<'PY'
+python3 - "$H" <<'PY'
 import json, sys
-H, py = sys.argv[1], sys.argv[2]
+H = sys.argv[1]
 c = {
  "http": {"listen_address": "0.0.0.0:8443", "bearer_token_file": H + "/dest/xcc_token",
           "tls": {"enabled": True, "server_cert": H + "/dest/server.crt", "server_key": H + "/dest/server.key", "client_cas": H + "/dest/ca.crt"}},
- "tee": {"provider": "azure-cgpu", "workload_descriptor": "acp-bootstrap-cgpu-standby-v1", "gpu_attest_command": [py, H + "/gpu-token.py"]},
+ "tee": {"provider": "azure-cgpu", "workload_descriptor": "acp-bootstrap-cgpu-standby-v1", "gpu_attest_command": ["/usr/bin/python3", H + "/gpu-token.py"]},
  "source_authority": {"kid": "sagvd-authority-demo", "public_key_path": H + "/dest/authority.pem"},
  "genome": {"bundle_dir": H + "/bundles", "restore_dir": H + "/restored", "rescan_seconds": 2,
             "gate": {"command": ["/opt/vg/bin/python", "-m", "vg_genome", "door", "--genome", "{genome}", "--base", "/opt/base", "--device", "cuda"],
@@ -67,7 +74,6 @@ acp-bootstrap identity -config "$H/dest.json" > "$OUT/destination-identity.json"
 echo "acp-bootstrap identity exit=$?" >> "$OUT/steps.txt"
 nohup acp-bootstrap -config "$H/dest.json" > "$H/acp-bootstrap.log" 2>&1 &
 echo $! > "$H/acp-bootstrap.pid"
-n=0; until curl -sf http://127.0.0.1:8444/readyz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-echo "acp-bootstrap ready after ${n}s" >> "$OUT/steps.txt"
+came 60 "acp-bootstrap ready" curl -sf http://127.0.0.1:8444/readyz
 cat "$OUT/destination-identity.json"
 echo "DESTINATION UP"

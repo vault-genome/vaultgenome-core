@@ -2,30 +2,37 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# The console on real servers (ADR 0039): two EC2 instances with AMD SEV-SNP, in
-# two regions, whose chips the console on THIS computer questions over the
-# internet, and a model moved from one to the other by the buttons a person has.
+# The console on this computer against two real servers (ADR 0039): EC2
+# instances with AMD SEV-SNP in two regions. It asks their chips over the
+# internet and moves a model from one to the other.
 #
-#   1. builds the daemons for linux/amd64 and vgconsole for this computer, from this tree;
-#   2. launches one m6a.xlarge with AmdSevSnp enabled in each region, a key pair and a
-#      security group made for this run: ssh and the console's port from this machine's
-#      address only, and the second server's console port from the first server too;
-#   3. guest.sh stands both deployments up with `acpctl provision --console-listen` and
-#      leaves the daemons running as services; only the first has a model;
-#   4. passes are made on the hosts and `vgconsole drill` plays every button from here
-#      against the real chips: the refusals, the check, the journal, the restore, the
-#      emergency stop and its lifting, the roles, and the move;
-#   5. sagvd restarts on the first server: the console's certificate opens from its sealed
-#      file, the stop list and the people are still there, the chip still answers;
-#   6. the daemons stop, both audit logs come here and are verified by acpctl and by the
-#      independent auditor (tools/auditor);
-#   7. the instances, key pairs and security groups go: always, also on failure.
+# The run:
+#   1. builds the daemons for linux/amd64 and vgconsole for this computer;
+#   2. launches one m6a.xlarge with AmdSevSnp enabled in each region, with a
+#      key pair and a security group of its own. ssh and the console's port
+#      are open to this machine's address, and the second server's console
+#      port to the first server too;
+#   3. guest.sh stands a deployment up on each with `acpctl provision
+#      --console-listen`. Only the first has a model;
+#   4. `vgconsole drill` plays every button from here, with an owner's pass
+#      for each server;
+#   5. sagvd restarts on the first server, and the same pass and the same
+#      chip must still prove it;
+#   6. the daemons stop, and both audit logs are verified here by acpctl and
+#      by the auditor's own verifier (tools/auditor). The record goes to
+#      evidence/<stamp>/. The run ends with 0 when it prints RESULT: PASS;
+#   7. deletes the instances, the key pairs and the security groups, also
+#      after a failure. The run ends with 4 when a machine may still run.
 #
-# With KEEP_DIR set there is no drill: both servers stay up, untouched, with a
-# fresh owner's pass each in that directory, for a person to press the buttons
-# themselves, and destroy.sh removes them later. About $0.35 an hour.
+# Needs aws, signed in to an account with EC2 in both regions, Go, git, ssh,
+# curl and python3: two m6a.xlarge for about 20 minutes.
 #
-# Usage: [KEEP_DIR=DIR KEEP_NAME=NAME] run.sh [first-region] [second-region] [instance-type]
+# Usage: run.sh [first-region] [second-region] [instance-type]
+#        (us-east-2, eu-west-1 and m6a.xlarge unless given)
+#   KEEP_DIR=<dir>    no drill: both servers stay up, with an owner's pass
+#                     for each in that folder, until destroy.sh removes them.
+#                     They cost about $0.35 an hour
+#   KEEP_NAME=<name>  the owner's name in those passes
 set -euo pipefail
 
 REGION_A="${1:-us-east-2}"
@@ -51,8 +58,10 @@ close_record() {
   ( cd "$EVIDENCE" && find . -type f ! -path ./sha256sums.txt -exec shasum -a 256 {} + | sort -k2 > sha256sums.txt )
   echo "record closed: ${EVIDENCE#"$ROOT"/} ($(wc -l < "$EVIDENCE/sha256sums.txt" | tr -d ' ') files, sha256sums.txt)"
 }
+# shellcheck source-path=SCRIPTDIR source=../drop.sh
+. "$HERE/../drop.sh"
 cleanup() {
-  set +e
+  cleaning "$HERE"
   if [ "$KEPT" = 1 ]; then
     log "both servers stay up: $NAME"
     rm -rf "$BUILD"
@@ -60,20 +69,24 @@ cleanup() {
     return
   fi
   log "cleanup: terminating $NAME, removing the key pairs and the security groups"
-  for s in "A $REGION_A $ID_A $SG_A" "B $REGION_B $ID_B $SG_B"; do
-    set -- $s
-    r=$2; i=${3:-}; g=${4:-}
+  for s in A B; do
+    if [ "$s" = A ]; then r="$REGION_A" f="$BUILD/a.env"; else r="$REGION_B" f="$BUILD/b.env"; fi
+    # From launch's own file: a server is in it even when launch failed later.
+    i="$(sed -n 's/^ID=//p' "$f" 2>/dev/null)"; g="$(sed -n 's/^SG=//p' "$f" 2>/dev/null)"
+    ! grep -q '^ASKED=1' "$f" 2>/dev/null || [ -n "$i" ] || i="$(ec2_named "$r" "$NAME")" || LEFT=1
     if [ -n "$i" ]; then
       aws ec2 terminate-instances --region "$r" --instance-ids "$i" >/dev/null 2>&1
       aws ec2 wait instance-terminated --region "$r" --instance-ids "$i" >/dev/null 2>&1
-      left="$(aws ec2 describe-instances --region "$r" --instance-ids "$i" --query 'Reservations[].Instances[].State.Name' --output text 2>/dev/null)"
-      echo "server $1 ($r) state after cleanup: ${left:-gone} at $(date -u +%Y-%m-%dT%H:%M:%SZ)" | tee -a "$EVIDENCE/vm-deleted.txt"
+      left="$(aws ec2 describe-instances --region "$r" --instance-ids "$i" --query 'Reservations[].Instances[].State.Name' --output text 2>/dev/null)" || left="not known"
+      echo "server $s ($r) state after cleanup: ${left:-gone} at $(date -u +%Y-%m-%dT%H:%M:%SZ)" | tee -a "$EVIDENCE/vm-deleted.txt"
+      case "$left" in ''|terminated) ;; *) echo "WARNING: $i in $r may still run; terminate it by hand"; LEFT=1;; esac
     fi
-    aws ec2 delete-key-pair --region "$r" --key-name "$NAME" >/dev/null 2>&1
-    [ -z "$g" ] || for _ in $(seq 1 12); do aws ec2 delete-security-group --region "$r" --group-id "$g" >/dev/null 2>&1 && break; sleep 10; done
+    drop "the key pair $NAME" aws ec2 delete-key-pair --region "$r" --key-name "$NAME"
+    [ -z "$g" ] || DROP_TRIES=12 drop "the security group $g" aws ec2 delete-security-group --region "$r" --group-id "$g"
   done
   rm -rf "$BUILD"
   close_record
+  [ -z "${LEFT:-}" ] || exit 4
 }
 trap cleanup EXIT
 
@@ -103,6 +116,7 @@ launch() {
   echo "SG=$sg" > "$out"
   aws ec2 authorize-security-group-ingress --region "$region" --group-id "$sg" --protocol tcp --port 22 --cidr "$MYIP/32" >/dev/null
   aws ec2 authorize-security-group-ingress --region "$region" --group-id "$sg" --protocol tcp --port 9444 --cidr "$MYIP/32" >/dev/null
+  echo "ASKED=1" >> "$out" # before the call: one that is cut off can leave the instance
   id="$(aws ec2 run-instances --region "$region" --image-id "$ami" --instance-type "$TYPE" --cpu-options AmdSevSnp=enabled \
     --key-name "$NAME" --security-group-ids "$sg" --associate-public-ip-address \
     --block-device-mappings '[{"DeviceName":"/dev/sda1","Ebs":{"VolumeSize":24,"VolumeType":"gp3","DeleteOnTermination":true}}]' \
@@ -181,7 +195,7 @@ set -e
 log "   drill exit $DRILL_RC"
 
 log "== 4. sagvd restarts on the first server: the listener's sealed key opens, the people and the stop list are still there"
-ssh_a 'sudo systemctl restart sagvd.service; n=0; until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done; echo "sagvd ready after ${n}s"' | tee -a "$RUNLOG"
+ssh_a 'sudo systemctl restart sagvd.service; for n in $(seq 0 60); do curl -sfo /dev/null http://127.0.0.1:9081/readyz && { echo "sagvd ready after ${n}s"; exit 0; }; sleep 1; done; echo "after ${n}s still not: sagvd ready"; exit 1' | tee -a "$RUNLOG"
 sleep 3
 set +e
 "$BUILD/vgconsole" check --data-dir "$BUILD/people/owner" --lang ru > "$EVIDENCE/after-restart.json" 2> "$EVIDENCE/after-restart.err"

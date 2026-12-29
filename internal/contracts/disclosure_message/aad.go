@@ -11,31 +11,22 @@ import (
 
 // RecipientAAD is the associated-data struct bound into every
 // DisclosureMessage's AES-256-GCM seal. Its canonical-JSON bytes are the
-// AAD argument to Seal on the release side and to Open on the receive
-// side.
+// AAD argument to Seal in /internal/vault/disclosure. The worker opens
+// the ciphertext with the same bytes, which the JobRequest carries beside
+// it.
 //
-// Why it lives in the contract package, not in /vault/disclosure/
-//
-// Doctrine invariant #1 ("Vault is authority") forbids non-vault
-// packages from importing release-side authority code. The receive-side
-// reassembler must, however, be able to reconstruct the exact bytes
-// that were fed to the sealer — so either the receiver has to reach
-// into /vault/disclosure/ (forbidden), or the AAD shape must live
-// somewhere both sides can import.
-//
-// The DisclosureMessage envelope is already the cross-boundary
-// contract. Extracting the AAD struct into the same package expresses
-// the doctrinal truth: the AAD shape is a wire-protocol fact, not a
-// release-authority decision.
+// It lives here and not in /internal/vault/disclosure because its shape
+// is a fact of the wire and not a decision of the authority. Whoever
+// holds a DisclosureMessage can rebuild it, and invariant 1 ("Vault is
+// authority") lets no package outside the vault import the authority's.
 //
 // # Wire stability
 //
-// The field set and JSON names are FIXED. Any change is a breaking
-// doctrinal bump — every sealed DisclosureMessage ever issued would
-// fail Open otherwise. This struct does NOT carry a SchemaVersion
-// because every byte of the envelope that feeds it also cross-binds
-// via the authority signature; a sealer-only adversary cannot break
-// this without also breaking Ed25519.
+// The fields and their JSON names do not change: with any others, no
+// DisclosureMessage sealed before would open. The struct carries no
+// SchemaVersion. Every field of it stands in the envelope as well, which
+// the authority's signature covers: whoever holds the sealing key alone
+// cannot change one without breaking that signature.
 type RecipientAAD struct {
 	SessionID      ids.SessionID     `json:"session_id"`
 	ComponentID    ids.ComponentID   `json:"component_id"`
@@ -46,14 +37,13 @@ type RecipientAAD struct {
 
 // BuildRecipientAAD returns the canonical-JSON bytes of a RecipientAAD
 // populated from the five AAD-bound envelope fields. The result is
-// passed as the AAD argument to keys.Sealer.Seal on the release side
-// and to keys.Sealer.Open on the receive side.
+// passed as the AAD argument to keys.Sealer.Seal and to
+// keys.Sealer.Open.
 //
-// The release side (/vault/disclosure/) and the receive side
-// (/reassembly/) MUST produce byte-identical outputs for the same
-// inputs. That invariant is the entire point of sharing this helper —
-// if the two sides drift, every Open call returns "decryption failed"
-// with no diagnostic hint as to why.
+// The bytes a component was sealed under and the bytes it is opened with
+// MUST be the same. This helper is the one place they come from: where
+// they differ, every Open call returns "decryption failed" with no
+// diagnostic hint as to why.
 func BuildRecipientAAD(
 	session ids.SessionID,
 	component ids.ComponentID,
@@ -79,10 +69,9 @@ func BuildRecipientAAD(
 	return out, nil
 }
 
-// BuildRecipientAADForMessage is the receive-side convenience form:
-// given a DisclosureMessage, it reconstructs the AAD bytes used to
-// seal the envelope's payload. This is the form callers in
-// /internal/reassembly/ will use.
+// BuildRecipientAADForMessage is the form for a DisclosureMessage that is
+// at hand: it reconstructs the AAD bytes used to seal the envelope's
+// payload. cmd/sagvd sends them to the worker beside the ciphertext.
 //
 // The caller is responsible for having verified the envelope's
 // authority signature before invoking Open; a forged envelope that

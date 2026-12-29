@@ -18,9 +18,9 @@ import (
 // fault is answered at once. Each one after that waits from the state last
 // sealed anew for it: a minute, then twice as long each time, a day at the
 // most; the heartbeat names the fault all the while, and the log says once
-// that it waits. Another custodian's fault is its own first. Before this
-// was built the state was sealed anew at every second asking, the whole of
-// it each time, until the outbox was full.
+// that it waits. Another custodian's fault is its own first. Were each
+// fault answered at once, the state would be sealed anew at every second
+// asking, the whole of it each time, until the outbox is full.
 func TestACustodianDoesNotKeepThePrimarySealing(t *testing.T) {
 	r := newRig(t)
 	_, pubs := custodianKeys(t, 3)

@@ -2,30 +2,21 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# terminology_check.sh — fails if any deprecated PROJECT-NAME token from
-# docs/doctrine/terminology.md §4 appears outside docs/patent_references/.
+# terminology_check.sh — fails if a name that docs/doctrine/terminology.md
+# §4 does not allow stands in the source or the pages. It is sub-check 09
+# of the vault-gate workflow.
 #
-# Scope of the gate: it enforces that the rename away from the project's
-# former names (NSV / NeuralSeedVault / neural_seed_vault / genome_vault)
-# is complete — those tokens must not reappear in source or docs. The
-# vocabulary preferences in terminology.md §5 (e.g. "rewind"/"regenerate"
-# over "restore") are ADVISORY house style, not a build gate; see §5 for
-# why they are documented rather than enforced.
-#
-# This script implements sub-check 09 of the vault-gate workflow.
+# The preferred words of terminology.md §5 ("rewind" or "regenerate" over
+# "restore") are advice, and nothing here reads them.
 
 set -euo pipefail
 
-# Deprecated project-name tokens, frozen by docs/doctrine/terminology.md §4.
-# These enforce that the rename to "VaultGenome" / "genome" is complete: the
-# former names must not reappear in source or docs. Matched as whole tokens
-# (so SessionFooNSV would not trip NSV) and case-sensitively.
+# The names of docs/doctrine/terminology.md §4, matched as whole words
+# (SessionFooNSV does not trip NSV), upper and lower case as written.
 #
-# The vocabulary preferences of terminology.md §5 are deliberately NOT listed
-# here. They are advisory house style, not a gate: the codebase uses words
-# like "restore" and "backup" in their ordinary English sense (e.g. "restore
-# a sealed genome to a target directory"), and gating them would fail on
-# hundreds of correct, readable usages without improving the product.
+# The preferred words of §5 are not listed. "restore" and "backup" stand in
+# many correct sentences in their ordinary sense, such as "restore a sealed
+# genome to a target directory".
 declare -a PATTERNS=(
   '\bNSV\b'
   '\bneural_seed\b'
@@ -35,43 +26,19 @@ declare -a PATTERNS=(
 )
 
 # Scope: all files under the repository root, EXCEPT:
-#   - docs/patent_references/*     (patent-traceability exception)
-#   - scripts/terminology_check.sh (this file, which names the terms)
-#   - docs/doctrine/terminology.md (the doctrine doc, which names the terms)
-#   - test/doctrine/*              (doctrine meta-tests: they deliberately
-#                                   embed the deprecated tokens as fixtures
-#                                   to prove this check catches them)
+#   - scripts/terminology_check.sh (this file, which has the names)
+#   - docs/doctrine/terminology.md (the page that lists them)
+#   - test/doctrine/*              (tests that hold the names to prove that
+#                                   this check finds them)
 #   - .git/*
 #   - vendor/*
 #   - dist/, bin/
-EXCLUDES=(
-  ':(exclude)docs/patent_references'
-  ':(exclude)scripts/terminology_check.sh'
-  ':(exclude)docs/doctrine/terminology.md'
-  ':(exclude)test/doctrine'
-  ':(exclude).git'
-  ':(exclude)vendor'
-  ':(exclude)dist'
-  ':(exclude)bin'
-)
 
 FAILED=0
 
-# Scope: files that carry doctrine. Operational config files (.gitignore,
-# Dockerfile, Terraform) may legitimately use words like "backup" in their
-# non-doctrinal senses (file-extension patterns, OS backups); those files
-# are intentionally out of scope.
-INCLUDE_GLOBS=(
-  '*.go'
-  '*.md'
-  '*.yml'
-  '*.yaml'
-  '*.proto'
-  '*.sh'
-)
-
-# Build the file list once. A list that could not be made, or a file that
-# could not be read, fails the check: it has not been checked.
+# Build the file list once. A list that could not be made or that names no
+# file, and a file that could not be read, fail the check: nothing, or not
+# everything, has been checked.
 LIST="$(mktemp)"
 trap 'rm -f "$LIST"' EXIT
 if ! find . -type f \( \
@@ -82,7 +49,6 @@ if ! find . -type f \( \
   -not -path './vendor/*' \
   -not -path './dist/*' \
   -not -path './bin/*' \
-  -not -path './docs/patent_references/*' \
   -not -path './test/doctrine/*' \
   -not -path './docs/doctrine/terminology.md' \
   -not -name 'terminology_check.sh' \
@@ -93,9 +59,8 @@ then
 fi
 
 if [ ! -s "$LIST" ]; then
-  echo "terminology_check: no in-scope files to check"
-  echo "terminology_check: PASS"
-  exit 0
+  echo "terminology_check: FAIL — there is no file here to check"
+  exit 1
 fi
 
 for pat in "${PATTERNS[@]}"; do
@@ -114,9 +79,7 @@ done
 
 if [ "$FAILED" -ne 0 ]; then
   echo "terminology_check: FAIL"
-  echo "See docs/doctrine/terminology.md §4 for the canonical names and the"
-  echo "frozen deprecation list. Deprecated project names are permitted only"
-  echo "under docs/patent_references/."
+  echo "docs/doctrine/terminology.md §4 lists the names to use and those not to."
   exit 1
 fi
 

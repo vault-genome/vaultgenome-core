@@ -2,43 +2,40 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Startup script for a GCP AMD SEV-SNP Confidential VM (Ubuntu 24.04): the
-# attester side of the delegated-verifier run (ADR 0025, step 2b). The
-# Return Path with the appraisal delegated: sagvd and acp-compute both
-# attest with the chip and each sends the other's Evidence record to a
-# RATS Verifier on another VM (tee.peer.verifier.mode rats, Veraison's
-# challenge-response API over mutual TLS), judges the EAR by the policy
-# here and holds the pin itself. First the same flow with the builtin
-# verifiers on the same chip, so the two handshakes are measured side by
-# side; then the delegated session and its job; then a thief off the chip,
-# a worker of another family refused before the Verifier is asked, a daemon
-# whose policy names another appraisal policy refusing an affirming
-# Verifier, a daemon whose Verifier is unreachable admitting nothing —
-# every decision on the signed audit log, the EARs inside the admissions.
-# Phase one prints this chip's report between ===RATS-REPORT-BEGIN=== and
-# ===RATS-REPORT-END===, so the runner can provision the launch as a
-# reference value; the rest waits for vg-go=1. Extra inputs: vg-verifier
-# (the Verifier VM's name) and, in the bucket, pki/{rootCA.crt,
-# verifier-ear.jwk,sagvd-client.crt,sagvd-client.key,worker-client.crt,
-# worker-client.key}. Otherwise as returnpath-e2e/cvm-returnpath.sh:
+# The attester's half of the returnpath-rats kit (run.sh): the startup script
+# of an AMD SEV-SNP Confidential VM on Ubuntu 24.04. The appraisal of the
+# Return Path is delegated (ADR 0025): sagvd and acp-compute both attest with
+# the chip, and each sends the other's Evidence to a RATS Verifier on another
+# VM (tee.peer.verifier.mode rats, Veraison's challenge-response API over
+# mutual TLS), judges the EAR that comes back by its own policy and holds the
+# pin itself.
 #
-# The Return Path on real hardware (ADR 0013, 0014): sagvd and acp-compute
-# both attest with the chip (tee.provider "gcp-sev-snp", reports through
-# the kernel's configfs-tsm) and each pins the other's launch measurement;
-# the real vg_genome worker fine-tunes a genome on this guest, acpctl seals
-# it, a gate job goes over the Return Path, acp-compute restores the model
-# in memory through the door and answers, sagvd judges the answer and puts
-# every decision on its signed audit log. A worker whose Evidence is not the
-# pinned identity must be refused, and the refusal recorded; a copy of the
-# sealed key files must be no key at all off this chip.
+# Up to the sealed genome it does what ../returnpath-e2e/cvm-returnpath.sh
+# does. It also prints this chip's report between ===RATS-REPORT-BEGIN=== and
+# ===RATS-REPORT-END===, from which the runner makes the Verifier's reference
+# value. Then:
 #
-# Inputs (instance metadata): vg-bucket — GCS bucket holding e2e/{sagvd,
-# acp-compute,acpctl,keygen,genome-worker.tgz}; the AMD Milan chain is fetched
-# here from AMD KDS by acpctl, which verifies it against the pinned roots.
-# Output: a base64 tarball of the results on the serial console between
-# ===E2E-BEGIN=== and ===E2E-END=== (three copies), decoded by
-# decode-results.sh. The tarball holds reports, job views, identities and
-# logs only; keys, seeds, tokens and configs stay on the VM and die with it.
+#   A  a session and a job with the verifiers built in, for the time of the
+#      handshake;
+#   B  after vg-go=1, the same with the appraisal delegated. Before it a thief
+#      with the sealed key files off the chip, and a worker of another family,
+#      which is refused before the Verifier is asked;
+#   C  a daemon whose policy names another appraisal policy: it refuses
+#      although the Verifier affirms;
+#   D  a daemon whose Verifier cannot be reached: it admits nothing.
+#
+# Every decision is on the signed audit log, with the EAR in the admissions.
+#
+# Inputs (instance metadata): vg-verifier, the Verifier's name; vg-go; and
+# vg-bucket, the bucket that holds e2e/{sagvd,acp-compute,acpctl,keygen,
+# genome-worker.tgz} and pki/{rootCA.crt,verifier-ear.jwk,sagvd-client.crt,
+# sagvd-client.key,worker-client.crt,worker-client.key}. acpctl fetches the
+# AMD Milan chain from AMD's key service here and verifies it against the
+# pinned roots. Output: a base64 tarball of the results on the serial console
+# between ===E2E-BEGIN=== and ===E2E-END===, three copies, which
+# ../returnpath-e2e/decode-results.sh reads. It holds reports, job views,
+# identities and logs. Keys, seeds, tokens and configurations stay on the VM
+# and go with it.
 set -u
 exec > >(tee -a /root/e2e.log) 2>&1
 md() { curl -s -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/$1"; }
@@ -53,6 +50,14 @@ T0=$(date +%s.%N)
 mark() { echo "$1=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" >> "$OUT/timeline.txt"; }
 
 step() { echo "== $*"; echo "== $*" >> "$OUT/steps.txt"; }
+came() { # came SECONDS WHAT COMMAND…: waits for it, and the record says whether it came
+  local n=0 limit="$1" what="$2"; shift 2
+  until "$@" > /dev/null 2>&1; do
+    [ "$n" -lt "$limit" ] || { echo "after ${n}s still not: $what" >> "$OUT/steps.txt"; return 1; }
+    sleep 1; n=$((n+1))
+  done
+  echo "$what after ${n}s" >> "$OUT/steps.txt"
+}
 
 step "binaries from gs://$BUCKET/e2e"
 GTOKEN=$(md service-accounts/default/token | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
@@ -200,7 +205,7 @@ python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["audit_public_ke
 write_configs "$VMEAS" "$WMEAS" builtin ""
 echo "launch_measurement_equals_identity=$([ "$VMEAS" = "$LAUNCH_MEAS" ] && echo yes || echo no)" >> "$OUT/steps.txt"
 
-step "the key files sealed to this host (ADR 0023; the sealer is tee.sealer=$SEALER, ADR 0025 step 1b)"
+step "the key files sealed to this host (ADR 0023; the sealer is tee.sealer=$SEALER, ADR 0025)"
 # seal-keys seals the API token file too: the operator's copy is taken first.
 cp "$S/sagvd/api_token" "$WORK/api_token.operator" && chmod 600 "$WORK/api_token.operator"
 # The second rogue below plays a thief who held the worker's plaintext key
@@ -250,9 +255,8 @@ submit_job() { # $1 = label; sets JOB and ST, records the verdict
     sleep 1
     curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9080/v1/jobs/$JOB" > "$OUT/job-$1.json"
     ST=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$OUT/job-$1.json" 2>/dev/null)
-    [ "$ST" = succeeded ] || [ "$ST" = failed ] && break
+    [ "$ST" = succeeded ] || [ "$ST" = failed ] && { mark "job_done_$1"; break; }
   done
-  mark "job_done_$1"
   echo "job_status_$1=$ST after ${i}s" >> "$OUT/steps.txt"
   python3 - "$OUT/job-$1.json" "$OUT/steps.txt" "$1" <<'PY'
 import json, sys
@@ -267,19 +271,17 @@ evidence_bytes() { grep -o '"peer_evidence_bytes":[0-9]*' "$1" | head -1 | cut -
 step "A. the builtin verifiers on this chip: sagvd, acp-compute, a session, a job — the handshake measured"
 ./sagvd -config sagvd.json > "$OUT/sagvd-builtin.log" 2>&1 &
 SAGVD=$!
-n=0; until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-echo "sagvd_builtin ready after ${n}s" >> "$OUT/steps.txt"
+came 60 "sagvd_builtin ready" curl -sf http://127.0.0.1:9081/readyz
 ./acp-compute -config worker.json > "$OUT/acp-compute-builtin.log" 2>&1 &
 WORKER=$!
-n=0; until grep -q "sagvd session opened" "$OUT/sagvd-builtin.log" || [ $n -ge 120 ]; do sleep 1; n=$((n+1)); done
-echo "builtin session opened after ${n}s sagvd_handshake_ms=$(handshake_ms "$OUT/sagvd-builtin.log") worker_handshake_ms=$(handshake_ms "$OUT/acp-compute-builtin.log") worker_record_bytes=$(evidence_bytes "$OUT/sagvd-builtin.log") vault_record_bytes=$(evidence_bytes "$OUT/acp-compute-builtin.log")" >> "$OUT/steps.txt"
+came 120 "builtin session opened" grep -q "sagvd session opened" "$OUT/sagvd-builtin.log"
+echo "builtin sagvd_handshake_ms=$(handshake_ms "$OUT/sagvd-builtin.log") worker_handshake_ms=$(handshake_ms "$OUT/acp-compute-builtin.log") worker_record_bytes=$(evidence_bytes "$OUT/sagvd-builtin.log") vault_record_bytes=$(evidence_bytes "$OUT/acp-compute-builtin.log")" >> "$OUT/steps.txt"
 submit_job builtin
 kill -TERM $WORKER; wait $WORKER 2>/dev/null
 kill -TERM $SAGVD; wait $SAGVD 2>/dev/null
 step "B. the Verifier holds this launch? (vg-go) — then the kit's PKI and the Verifier's EAR key"
-n=0; until [ "$(md attributes/vg-go 2>/dev/null)" = 1 ] || [ $n -ge 360 ]; do sleep 5; n=$((n+1)); done
-echo "vg-go after $((n*5))s" >> "$OUT/steps.txt"
-mark verifier_go
+may_go() { [ "$(md attributes/vg-go 2>/dev/null)" = 1 ]; }
+came 1800 "vg-go" may_go && mark verifier_go
 mkdir -p pki && chmod 700 pki
 GTOKEN=$(md service-accounts/default/token | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
 for f in rootCA.crt verifier-ear.jwk sagvd-client.crt sagvd-client.key worker-client.crt worker-client.key; do
@@ -299,8 +301,8 @@ write_configs "$VMEAS" "$WMEAS" rats-down "-down"
 step "sagvd on SEV-SNP, appraisal delegated to $VERIFIER"
 ./sagvd -config sagvd-rats.json > "$OUT/sagvd.log" 2>&1 &
 SAGVD=$!
-n=0; until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-echo "sagvd_rats ready after ${n}s $(grep -o '"peer_verifier":"[^"]*"' "$OUT/sagvd.log" | head -1)" >> "$OUT/steps.txt"
+came 60 "sagvd_rats ready" curl -sf http://127.0.0.1:9081/readyz
+echo "sagvd_rats $(grep -o '"peer_verifier":"[^"]*"' "$OUT/sagvd.log" | head -1)" >> "$OUT/steps.txt"
 step "a thief with the sealed key files, off the chip: they do not open (ADR 0023; tee.sealer=$SEALER)"
 # The worker's own key files, as they sit on disk after seal-keys, in the
 # hands of a process whose TEE is the simulated one: the seal names the
@@ -338,8 +340,8 @@ step "acp-compute on SEV-SNP, the real door, its appraisal of the vault delegate
 ./acp-compute -config worker-rats.json > "$OUT/acp-compute.log" 2>&1 &
 WORKER=$!
 n=0; until curl -sf http://127.0.0.1:9082/healthz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-n=0; until grep -q "sagvd session opened" "$OUT/sagvd.log" || [ $n -ge 120 ]; do sleep 1; n=$((n+1)); done
-echo "rats session opened after ${n}s sagvd_handshake_ms=$(handshake_ms "$OUT/sagvd.log") worker_handshake_ms=$(handshake_ms "$OUT/acp-compute.log") worker_record_bytes=$(evidence_bytes "$OUT/sagvd.log") vault_record_bytes=$(evidence_bytes "$OUT/acp-compute.log")" >> "$OUT/steps.txt"
+came 120 "rats session opened" grep -q "sagvd session opened" "$OUT/sagvd.log"
+echo "rats sagvd_handshake_ms=$(handshake_ms "$OUT/sagvd.log") worker_handshake_ms=$(handshake_ms "$OUT/acp-compute.log") worker_record_bytes=$(evidence_bytes "$OUT/sagvd.log") vault_record_bytes=$(evidence_bytes "$OUT/acp-compute.log")" >> "$OUT/steps.txt"
 step "the gate job over the delegated Return Path"
 submit_job rats
 step "metrics"
@@ -353,8 +355,8 @@ SAGVD=$!
 n=0; until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
 ./acp-compute -config worker-rats.json > "$OUT/acp-compute-policy.log" 2>&1 &
 WORKER=$!
-n=0; until grep -q "sagvd return-path handshake failed" "$OUT/sagvd-policy.log" || [ $n -ge 120 ]; do sleep 1; n=$((n+1)); done
-echo "policy refusal after ${n}s: $(grep -o 'appraised under policy [^"]*' "$OUT/sagvd-policy.log" | head -1)" >> "$OUT/steps.txt"
+came 120 "policy refusal" grep -q "sagvd return-path handshake failed" "$OUT/sagvd-policy.log"
+echo "policy refusal: $(grep -o 'appraised under policy [^"]*' "$OUT/sagvd-policy.log" | head -1)" >> "$OUT/steps.txt"
 kill -TERM $WORKER; wait $WORKER 2>/dev/null
 kill -TERM $SAGVD; wait $SAGVD 2>/dev/null
 step "D. a daemon whose Verifier is unreachable: nothing is admitted on a missing verdict"
@@ -363,8 +365,8 @@ SAGVD=$!
 n=0; until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
 ./acp-compute -config worker-rats.json > "$OUT/acp-compute-down.log" 2>&1 &
 WORKER=$!
-n=0; until grep -q "sagvd return-path handshake failed" "$OUT/sagvd-down.log" || [ $n -ge 120 ]; do sleep 1; n=$((n+1)); done
-echo "verifier-down refusal after ${n}s: $(grep -o 'verifier_unavailable[^"]*' "$OUT/sagvd-down.log" | head -1 | cut -c1-160)" >> "$OUT/steps.txt"
+came 120 "verifier-down refusal" grep -q "sagvd return-path handshake failed" "$OUT/sagvd-down.log"
+echo "verifier-down refusal: $(grep -o 'verifier_unavailable[^"]*' "$OUT/sagvd-down.log" | head -1 | cut -c1-160)" >> "$OUT/steps.txt"
 echo "sessions_opened_down=$(curl -s http://127.0.0.1:9081/metrics | grep '^sagvd_sessions_opened_total' | awk '{print $2}')" >> "$OUT/steps.txt"
 kill -TERM $WORKER; wait $WORKER 2>/dev/null
 kill -TERM $SAGVD; wait $SAGVD 2>/dev/null

@@ -20,11 +20,6 @@ func newSim(t *testing.T) *Simulated {
 	return s
 }
 
-// Every nonce in this file satisfies NonceMinBytes (16 B). That floor is
-// part of the frozen R-10 interface contract (00_Bootstrap_Contracts_Doctrine
-// §15), so the tests exercise the producer / verifier under the same
-// discipline that a real TDX / SGX / SEV backend will be held to in V2.
-
 func TestSimulated_Attest_RoundTrip(t *testing.T) {
 	t.Parallel()
 	s := newSim(t)
@@ -102,10 +97,8 @@ func TestSimulated_Attest_TamperedEvidenceRejected(t *testing.T) {
 	require.Equal(t, shared_errors.CategoryIntegrity, shared_errors.CategoryOf(err))
 }
 
-// TestSimulated_Attest_ShortNonceRejected pins the iteration-5 R-10
-// hardening: both the producer and the verifier reject nonces below
-// NonceMinBytes Structurally, so a caller can never accidentally weaken
-// replay protection by passing a truncated challenge.
+// TestSimulated_Attest_ShortNonceRejected checks that the producer and the
+// verifier each refuse a nonce below NonceMinBytes with a Structural error.
 func TestSimulated_Attest_ShortNonceRejected(t *testing.T) {
 	t.Parallel()
 	s := newSim(t)
@@ -117,9 +110,8 @@ func TestSimulated_Attest_ShortNonceRejected(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, shared_errors.CategoryStructural, shared_errors.CategoryOf(err))
 
-	// Build a legitimate quote first; then the verifier independently
-	// rejects a same-length-but-too-short challenger nonce — this is the
-	// defense-in-depth path.
+	// The evidence is over a nonce that is long enough; the verifier is
+	// given the short one and refuses it by itself.
 	okNonce := Nonce(bytes.Repeat([]byte{0x22}, NonceMinBytes))
 	ev, err := s.Quote(okNonce)
 	require.NoError(t, err)

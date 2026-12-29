@@ -14,10 +14,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The evidence a gcp-sev-snp-vtpm producer gave on a Compute Engine n2d
-// SEV-SNP instance (the boot-chain kit, run 20261024T160531Z, boot B, the
-// probe's product step), with the nonce it answered and the VCEK the
-// verifier on that guest fetched from AMD KDS for the chip.
+// gceBootFixture is the evidence a gcp-sev-snp-vtpm producer gave on a Compute
+// Engine n2d SEV-SNP instance (the boot-chain kit, run 20261024T160531Z, boot
+// B), with the nonce it answered and the VCEK the verifier on that guest
+// fetched from AMD KDS for the chip.
 type gceBootFixture struct {
 	evidence []byte
 	nonce    []byte
@@ -71,10 +71,9 @@ func (f gceBootFixture) verifier(t *testing.T, mutate func(*GCPSEVVTPMVerifierCo
 	return v
 }
 
-// The verifier that ships accepts what the producer that ships gave on the
-// hardware, offline: the chip to AMD's chain at the attack record's floors,
-// the AK to Google's pinned root for that instance, the quote to the nonce
-// and the pinned boot.
+// The verifier accepts, offline, what the producer gave on the hardware: the
+// chip by AMD's chain at the attack record's floors, the AK by Google's
+// pinned root for that instance, the quote by the nonce and the pinned boot.
 func TestGCPSEVVTPMVerifierAcceptsTheCapturedBoot(t *testing.T) {
 	f := loadGCEBootB(t)
 	verdict, err := f.verifier(t, func(c *GCPSEVVTPMVerifierConfig) { c.ProjectIDs = []string{"rats-probe"} }).VerifyEvidence(f.evidence, f.nonce)
@@ -127,8 +126,8 @@ func TestGCPSEVVTPMVerifierRefusesAnAlteredEnvelope(t *testing.T) {
 	_, err := v.VerifyEvidence(raw, f.nonce)
 	require.ErrorContains(t, err, "quote signature does not verify")
 
-	// Another instance's AK certificate (the first run's), which the chip's
-	// REPORT_DATA does not name.
+	// Another instance's AK certificate (run 20261024T153800Z), which the
+	// chip's REPORT_DATA does not name.
 	otherAK, err := os.ReadFile("testdata/gce-vtpm/ak-cert-rsa.der")
 	require.NoError(t, err)
 	swapped := env

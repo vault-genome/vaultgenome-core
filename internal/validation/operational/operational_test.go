@@ -19,7 +19,7 @@ import (
 
 // fixtures builds a fully-signed, mutually-consistent set of artifacts plus
 // the resolver that can verify them all. Each sub-check test starts from
-// this baseline and mutates exactly one field.
+// this set and mutates exactly one field.
 type fixtures struct {
 	inputs   Inputs
 	vaultKID ids.KeyID
@@ -117,8 +117,7 @@ func TestRun_AllPass(t *testing.T) {
 
 func TestRun_OneFailureFailsDimension(t *testing.T) {
 	t.Parallel()
-	// A single failed sub-check must fail the whole dimension — operational
-	// is binary by doctrine.
+	// A single failed sub-check must fail the whole dimension.
 	f := newFixtures(t)
 	f.inputs.TamperSignalled = true
 
@@ -195,10 +194,22 @@ func TestCheckAttestationTTL_ZeroTTLRejected(t *testing.T) {
 func TestCheckSessionValid_NotActive(t *testing.T) {
 	t.Parallel()
 	f := newFixtures(t)
-	f.inputs.Session.State = session_object.StateSuspended
+	for _, state := range []session_object.State{session_object.StateSuspended, session_object.StateInvalidated, session_object.StateExpired} {
+		f.inputs.Session.State = state
+		ok, reason := CheckSessionValid(f.inputs)
+		require.False(t, ok)
+		require.Contains(t, reason, "active")
+	}
+}
+
+func TestCheckSessionValid_BadSignature(t *testing.T) {
+	t.Parallel()
+	f := newFixtures(t)
+	// Tamper with the session after signing — signature must not verify.
+	f.inputs.Session.GenomeID = ids.GenomeID("genome-beta")
 	ok, reason := CheckSessionValid(f.inputs)
 	require.False(t, ok)
-	require.Contains(t, reason, "active")
+	require.Contains(t, reason, "signature")
 }
 
 func TestCheckSessionValid_Expired(t *testing.T) {

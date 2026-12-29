@@ -2,35 +2,37 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# The reference deployment: the Return Path on real AMD SEV-SNP from the
-# SIGNED RELEASE, not from this tree. What an operator who downloads a
-# release does, recorded end to end:
+# A signed release, verified and run on real AMD SEV-SNP: what an operator who
+# downloads a release does. No program of the product comes from this tree.
 #
-#   1. downloads the release's assets (binaries, signatures, certificates,
+#   1. Downloads the release's assets (binaries, signatures, certificates,
 #      SBOMs, SLSA provenance) and verifies every one: cosign keyless
 #      signatures against the release workflow's identity, SLSA provenance
-#      against the source tag, the tag's own signature against the keys
-#      pinned on main;
-#   2. rebuilds every released binary — the five, their -fips variants, the
-#      tools for the other platforms — the worker package and the Python
-#      distribution from the tag and requires every hash to equal the
-#      released file's; nothing is taken
-#      from this tree — the guest fetches the AMD chain from KDS with the
-#      released acpctl, which verifies it against the roots the binary
-#      pins (ADR 0024);
-#   3. runs the same guest script as gcp-sev-snp/returnpath-e2e on a fresh
-#      n2d SEV-SNP Confidential VM: both daemons attest with the chip, a
-#      rogue worker is refused, the pinned one is admitted, a gate job runs,
-#      the verdict and the audit log come back;
-#   4. decodes the results, keeps the verification records next to them,
-#      and deletes the VM and the bucket — always, also on failure.
+#      against the source tag, the tag's own signature against the keys in
+#      .github/allowed_signers.
+#   2. Rebuilds from the tag every released binary (the five, their -fips
+#      variants, the tools for the other platforms), the worker package and
+#      the Python distribution. Each hash must equal the released file's.
+#   3. Runs the guest script of gcp-sev-snp/returnpath-e2e with the released
+#      files on a fresh n2d SEV-SNP Confidential VM. Both daemons attest with
+#      the chip. A thief with the sealed key files and a worker that is not
+#      pinned are refused; the pinned worker is admitted, a gate job runs, and
+#      the verdict and the audit log come back. The guest fetches the AMD
+#      chain from KDS with the released acpctl, which verifies it against the
+#      roots the binary pins (ADR 0024).
+#   4. Decodes the results beside the verification records, says PASS or FAIL,
+#      and deletes the VM and the bucket, after a failure too. The run ends
+#      with 4 when a machine may still run.
 #
 # Usage: run.sh <project> <tag> [zone]        (an n2d-standard-4 for ~15 min)
-# Needs gh, cosign, slsa-verifier, go, gcloud, python3 (3.12, for the
-# Python distribution's rebuild), and for the package rebuilds GNU tar and
-# GNU gzip (tar and gzip on Linux; gtar and gzip from Homebrew on macOS —
-# Apple's gzip writes a different deflate stream for the same tar, so the
-# file would not match although its contents do).
+# Needs gh, cosign, slsa-verifier, go, git, make, gcloud, python3 (3.12, for the
+# Python distribution's rebuild), and for the package rebuilds GNU tar and GNU
+# gzip: tar and gzip on Linux, gtar and gzip from Homebrew on macOS. Apple's
+# gzip writes another deflate stream for the same tar, so the file would not
+# match although its contents do.
+#
+# The record is evidence/<stamp>/: verify/ (the checks of the release),
+# results/ (the guest's) and serial-console.txt.
 set -euo pipefail
 PROJECT="${1:?usage: run.sh <project> <tag> [zone]}"
 TAG="${2:?usage: run.sh <project> <tag> [zone]}"
@@ -54,19 +56,22 @@ RAW_DIR="${VG_E2E_RAW_DIR:-$HOME/.cache/vaultgenome/release-deploy}"; mkdir -p "
 # outside the tree (RAW_DIR/failed-<stamp>).
 EVIDENCE="$WORK/evidence"; PUBLISHED=0
 mkdir -p "$EVIDENCE/verify"
-# cosign's TUF cache is this run's own (TUF_ROOT): two kits in the same
-# minutes no longer race on one cache — on 2026-10-21 a verify-blob of this
-# kit failed on "failed to create TUF client" while another kit initialized
-# the shared cache beside it — and a fetch that stumbles on the mirror is
+# cosign's TUF cache is this run's own (TUF_ROOT), so that two kits in the
+# same minutes do not race on one, and a fetch that stumbles on the mirror is
 # retried.
 export TUF_ROOT="$WORK/tuf"
 retry() { local n; for n in 1 2 3; do "$@" && return 0; [ "$n" = 3 ] && return 1; echo "  (attempt $n failed; retrying in $((n * 5)) s)"; sleep $((n * 5)); done; }
+# shellcheck source-path=SCRIPTDIR source=../drop.sh
+. "$HERE/../drop.sh"
 cleanup() {
+  cleaning "$HERE"
   echo "cleanup: deleting $NAME and gs://$BUCKET"
-  gcloud compute instances delete "$NAME" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>&1 || true
-  gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT" >/dev/null 2>&1 || true
+  gcloud compute instances delete "$NAME" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>"$WORK/err" \
+    || grep -q 'was not found' "$WORK/err" || { cat "$WORK/err"; echo "WARNING: $NAME may still run; delete it by hand"; LEFT=1; }
+  drop "gs://$BUCKET" gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT"
   if [ "$PUBLISHED" = 0 ] && [ -d "$EVIDENCE" ]; then cp -R "$EVIDENCE" "$RAW_DIR/failed-$STAMP" && echo "the run's stage is kept at $RAW_DIR/failed-$STAMP (outside the tree)"; fi
   rm -rf "$WORK"
+  [ -z "${LEFT:-}" ] || exit 4
 }
 trap cleanup EXIT
 retry cosign initialize > "$EVIDENCE/verify/cosign-initialize.txt" 2>&1 || { echo "ERROR: cosign initialize failed three times (the TUF mirror)"; exit 1; }
@@ -82,19 +87,17 @@ echo "== 2. verify every asset"
 IDENTITY='^https://github\.com/vault-genome/vaultgenome-core/\.github/workflows/release\.yml@refs/tags/v'
 ISSUER='https://token.actions.githubusercontent.com'
 WORKER_PKG="genome-worker-$TAG.tar.gz"
-# The artifacts: five binaries, from 0.8.0 their -fips variants on the
-# certified module (ADR 0030), and the worker package; from 0.12.0 the
-# tools for the other platforms (<tool>-<os>-<arch>, .exe on Windows; the
-# Makefile's build-cross) and the Python distribution, the wheel and the
-# sdist. Each has a signature, a certificate and an SBOM signed the same
-# way. From 0.12.0 a signed list of every artifact's SHA-256,
-# checksums-<tag>.txt, is beside them: it is verified first, and the
-# artifacts are the ones it names. The kit keeps no list of its own — the
-# one it kept, acpctl and acp-keygen for five platforms, did not know
-# 0.15.0's console —, and 2b holds the list's tools for the other
-# platforms to those the tag's Makefile builds. From 0.16.0 the console's
-# applications are among them: a disk image for macOS, an installer for
-# Windows, a package for Debian and Ubuntu on each of two processors.
+# The artifacts: five binaries, their -fips variants on the certified module
+# (ADR 0030, from 0.8.0), the worker package, the tools for the other
+# platforms (<tool>-<os>-<arch>, .exe on Windows; the Makefile's build-cross)
+# and the Python distribution, the wheel and the sdist (both from 0.12.0),
+# and the console's applications (from 0.16.0): a disk image for macOS, an
+# installer for Windows, a package for Debian and Ubuntu on each of two
+# processors. Each has a signature, a certificate and an SBOM signed the same
+# way. A signed list of every artifact's SHA-256, checksums-<tag>.txt, is
+# beside them from 0.12.0: it is verified first, and the artifacts are the
+# ones it names. 2b holds the list's tools for the other platforms to those
+# the tag's Makefile builds.
 FIPS_BINARIES=""; CROSS_BINARIES=""; APPS=""; PY_DIST=""
 CHECKSUMS=""; [ -f "$DL/checksums-$TAG.txt" ] && CHECKSUMS="checksums-$TAG.txt"
 if [ -n "$CHECKSUMS" ]; then
@@ -149,18 +152,17 @@ done
 ( cd "$ROOT" && git fetch -q origin "refs/tags/$TAG:refs/tags/$TAG" 2>/dev/null || true
   git -c gpg.ssh.allowedSignersFile=.github/allowed_signers verify-tag "$TAG" ) 2>&1 | rec tag.txt | tail -2 | sed 's|^|  tag: |'
 { echo "release: $TAG"; echo "verified at: $(date -u +%Y-%m-%dT%H:%M:%SZ)"; echo "cosign: $(cosign version 2>&1 | grep GitVersion | awk '{print $2}')"; echo "slsa-verifier: $(slsa-verifier version 2>&1 | grep GitVersion | awk '{print $2}')"; } | rec tools.txt >/dev/null
-# A count of none is said, and the test below names it: grep -c finds none
-# with status 1, which in a pipeline under pipefail stopped the run unsaid.
+# grep -c ends with 1 when it counts none, which under pipefail would stop the
+# run without a word: the count is printed, and the test below names it.
 echo "  cosign Verified OK: $(grep -c 'Verified OK' "$EVIDENCE/verify/cosign.txt" || true)"
 echo "  slsa PASSED: $(grep -c 'PASSED: SLSA verification passed' "$EVIDENCE/verify/slsa.txt" || true)"
 test "$(grep -c 'Verified OK' "$EVIDENCE/verify/cosign.txt")" = "$N_SIG" || { echo "ERROR: a signature did not verify"; exit 1; }
-# From 0.4.3 the release carries a Sigstore bundle beside each pair: the
-# same twelve files verified from their bundles with the Sigstore trust
-# root as a file (cosign initialize fetches it) and no route — the check
-# an air-gapped site runs. On macOS the route is taken away from cosign
-# with sandbox-exec; elsewhere the check runs with the route and says so.
-# Twelve bundles from 0.4.3; from the release that carries its images there
-# is a thirteenth, images-<tag>.txt.sigstore.json, verified with the images.
+# A release from 0.4.3 on has a Sigstore bundle beside each pair, twelve or
+# more. The same files are verified from their bundles with the Sigstore trust
+# root as a file (cosign initialize fetches it) and no route: the check an
+# air-gapped site runs. On macOS sandbox-exec takes the route away from
+# cosign; elsewhere the check runs with the route and says so. The bundle of
+# images-<tag>.txt is verified with the images (release-deploy-images).
 if [ "$(ls "$DL"/*.sigstore.json 2>/dev/null | wc -l | tr -d ' ')" -ge 12 ]; then
   # the trust root is in this run's TUF cache (cosign initialize, above)
   TRUSTED_ROOT="$(find "${TUF_ROOT:-$HOME/.sigstore/root}" -name trusted_root.json 2>/dev/null | head -1)"
@@ -192,10 +194,10 @@ REBUILD="$WORK/rebuild"
 git clone -q --no-checkout "https://github.com/$REPO.git" "$REBUILD"
 # The same inputs release.yml uses: the tag as VERSION, the full commit as
 # COMMIT, the commit's time as SOURCE_DATE_EPOCH, CGO off, linux/amd64 (the
-# cross builds set their own GOOS/GOARCH in the Makefile's rules);
-# the package with the same tar flags (GNU tar: gtar on macOS) and GNU
-# gzip: the same tar compressed by Apple's gzip is a different file (the
-# rehearsal of 0.4.2 found it), so a gzip that is not GNU's stops the run.
+# cross builds set their own GOOS/GOARCH in the Makefile's rules); the
+# package with the same tar flags (GNU tar: gtar on macOS) and GNU gzip. The
+# same tar compressed by Apple's gzip is a different file, so a gzip that is
+# not GNU's stops the run.
 GTAR="$(command -v gtar || command -v tar)"
 GZIP_BIN=""
 for c in /opt/homebrew/bin/gzip /usr/local/bin/gzip "$(command -v gzip)"; do
@@ -213,8 +215,8 @@ done
 [ -z "$PY_DIST" ] || ( cd "$REBUILD" && scripts/build_python_dist.sh "$REBUILD/pydist" >/dev/null 2>&1 ) \
   || { echo "ERROR: the Python distribution did not rebuild from the tag (scripts/build_python_dist.sh)"; exit 1; }
 {
-  # the Go named is the one the tag's go.mod selects, which built it — not
-  # the one of the folder the kit is run from
+  # The Go named is the one the tag's go.mod selects: it built the files. The
+  # folder the kit is run from may select another.
   echo "rebuilt from tag $TAG at $(git -C "$REBUILD" rev-parse HEAD) with $(cd "$REBUILD" && go version | awk '{print $3}'), $("$GTAR" --version | head -1), $("$GZIP_BIN" --version | head -1)${PY_DIST:+ and $(python3 --version 2>&1)} on $(uname -sm)"
   # The tools for the other platforms the signed list names are the ones
   # the tag's Makefile builds: a tool or a platform the list left out would
@@ -255,7 +257,7 @@ grep -q MISMATCH "$EVIDENCE/verify/rebuild.txt" && { echo "ERROR: a rebuilt arti
 echo "== 3. what goes to the guest: the released binaries and package, nothing from this tree"
 BUILD="$WORK/build"; mkdir -p "$BUILD"
 for b in sagvd acp-compute acpctl; do cp "$DL/$b" "$BUILD/$b"; chmod +x "$BUILD/$b"; done
-# The guest script names the helper and the package by their old names.
+# The guest script calls the helper keygen and the package genome-worker.tgz.
 cp "$DL/acp-keygen" "$BUILD/keygen"; chmod +x "$BUILD/keygen"
 cp "$DL/$WORKER_PKG" "$BUILD/genome-worker.tgz"
 ( cd "$BUILD" && sha256sum -- * ) | rec uploaded.sha256 >/dev/null
@@ -290,6 +292,17 @@ DEC="$WORK/decoded"; mkdir -p "$DEC"
 mv "$DEC"/*/ "$EVIDENCE/results"
 # The record is complete: published into evidence/ by one move.
 FINAL="$HERE/evidence/$STAMP"; mkdir -p "$HERE/evidence"
+[ ! -e "$FINAL" ] || { echo "ERROR: $FINAL is there already: another run began in the same second"; exit 1; }
 mv "$EVIDENCE" "$FINAL"; EVIDENCE="$FINAL"; PUBLISHED=1
 echo "evidence: $EVIDENCE"
 ls "$EVIDENCE/results" | tr '\n' ' '; echo
+
+echo "== 7. the guest's result"
+STEPS="$EVIDENCE/results/steps.txt"
+grep -E 'exit=|refused|session opened|job status=|gate_level=|elapsed' "$STEPS" | sed 's|^|  |' || true
+MISSING=""
+for want in 'rogue with the sealed files exit=1 sealed to' 'rogue refused' 'gate_level=EXACT' 'audit verify exit=0'; do
+  grep -q "$want" "$STEPS" || MISSING="$MISSING [$want]"
+done
+[ -z "$MISSING" ] || { echo "FAIL: $STEPS does not say$MISSING"; exit 1; }
+echo "PASS: the Return Path from the release $TAG on SEV-SNP ($STAMP)"

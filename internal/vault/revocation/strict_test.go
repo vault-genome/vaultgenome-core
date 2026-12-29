@@ -13,9 +13,9 @@ import (
 )
 
 // The operator's signed stop list is read as written, and as every reader
-// reads it (finding A6-10): nothing after the document, no name given
-// twice in one object — nor twice but for its case —, and no name that
-// matches a field only by its letters folded.
+// reads it: nothing after the document, no name given twice in one object
+// — nor twice but for its case —, and no name that matches a field only
+// by its letters folded.
 func TestAStopListIsReadAsWrittenAndAsEveryReaderReadsIt(t *testing.T) {
 	t.Parallel()
 	pub, priv := operatorKey(t)

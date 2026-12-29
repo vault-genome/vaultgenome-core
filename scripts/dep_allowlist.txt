@@ -1,4 +1,4 @@
-# AI Continuity Platform — direct-dependency allowlist
+# Vault Genome — direct-dependency allowlist
 #
 # Authoritative source: docs/doctrine/ci-security-policy.md §3.1 and §3.3.
 # Enforced in CI by: scripts/check_dep_allowlist.sh.
@@ -19,22 +19,11 @@
 # --- Storage -----------------------------------------------------------
 go.etcd.io/bbolt
 
-# --- RPC & wire format -------------------------------------------------
-google.golang.org/grpc
-google.golang.org/protobuf
-
 # --- Crypto extensions beyond stdlib -----------------------------------
 golang.org/x/crypto
 
 # --- Testing -----------------------------------------------------------
 github.com/stretchr/testify
-
-# --- CLI framework (acpctl) --------------------------------------------
-github.com/spf13/cobra
-github.com/spf13/viper
-
-# --- Observability (Phase 9) -------------------------------------------
-go.opentelemetry.io/otel
 
 # XML digital signatures (Canonical XML 1.1, ECDSA-SHA384) for NVIDIA's
 # reference integrity manifests — docs/dependencies/goxmldsig.md

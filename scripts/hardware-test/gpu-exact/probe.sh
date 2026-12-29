@@ -2,10 +2,12 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Startup script of the EXACT probe VM (one NVIDIA GPU). It measures where
-# CPU↔GPU float divergence enters a real Qwen2.5-0.5B forward and whether an
-# integer projection is byte-identical across devices (exact_probe.py).
-# Reports go to out/.
+# The guest's half of the gpu-exact kit (run.sh): the startup script of a VM
+# with one NVIDIA GPU. It runs exact_probe.py, which finds the first layer at
+# which a forward pass of Qwen2.5-0.5B-Instruct differs between the CPU and
+# the GPU, and whether the last projection in integers gives the same bytes
+# on both. The report goes to the bucket as out.tgz, and out/DONE or
+# out/FAILED marks the end.
 set -u
 exec > >(tee -a /root/probe.log) 2>&1
 BUCKET=$(curl -s -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/attributes/vg-bucket")

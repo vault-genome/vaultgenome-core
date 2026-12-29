@@ -17,25 +17,23 @@ import (
 )
 
 // HandshakeResponse is the destination's reply to a
-// CrossCloudHandshakeRequest. The destination signs nothing here at
-// the wire level (the response is authenticated by the embedded
-// Evidence — only a TEE matching the declared kind can produce
-// verifiable Evidence under the source-supplied nonce).
+// CrossCloudHandshakeRequest. The destination signs nothing here: the
+// response is authenticated by the Evidence in it, which only a TEE of
+// the declared kind can produce over the challenge that the source's
+// nonce is part of.
 //
-// Carrying the destination's claimed Measurement here is purely
-// informational — the source authority's Verifier re-derives the
-// Measurement from Evidence and uses that derived value as ground
-// truth.
+// What the source takes for the destination's measurement is what its
+// verifier derives from the Evidence, not MeasurementHint.
 type HandshakeResponse struct {
-	// Evidence is the destination's TEE-signed attestation blob,
-	// produced under the source-supplied handshake nonce. Opaque
-	// at this layer; the source's Verifier (resolved from
-	// tee.Registry by DestinationTEEKind) parses it.
+	// Evidence is the destination's TEE-signed attestation, quoted over
+	// the recipient challenge for the handshake's nonce. Opaque at this
+	// layer; the source's Verifier (resolved from tee.Registry by
+	// DestinationTEEKind) parses it.
 	Evidence []byte
 
-	// MeasurementHint is the destination's claimed measurement
-	// (32 bytes when present). Never trusted; used only for
-	// diagnostic mismatch detection.
+	// MeasurementHint is the measurement the destination says it has (32,
+	// 48 or 64 bytes, by its TEE). It decides nothing, and the Coordinator
+	// does not read it.
 	MeasurementHint []byte
 
 	// RecipientPublicKey is the key the destination TEE generated for
@@ -106,13 +104,11 @@ func checkOutboxWords(words []OutboxWord) error {
 }
 
 // Transport is the wire-delivery abstraction the Coordinator uses to
-// reach a destination's CrossCloudReceiver. Production deployments
-// implement this with TLS-mutual-authenticated HTTP/2; tests use
-// in-memory mock implementations.
+// reach a destination. HTTPTransport implements it over HTTPS; tests use
+// in-memory implementations.
 //
-// Transport is intentionally minimal — the Coordinator handles all
-// signing, audit-chain interaction, and policy enforcement; the
-// transport only moves bytes.
+// Transport only moves bytes. The Coordinator does the signing, the audit
+// log and the policy.
 type Transport interface {
 	// SendHandshakeRequest dispatches a signed handshake request to
 	// the destination at the given endpoint, blocking until the
@@ -125,12 +121,10 @@ type Transport interface {
 		req cchr.CrossCloudHandshakeRequest,
 	) (HandshakeResponse, error)
 
-	// SendKeyReleaseToken dispatches a signed token to the
-	// destination at the given endpoint. The destination's response
-	// is fire-and-forget at this layer — completion signalling is a
-	// separate out-of-band channel. Production transports MAY return
-	// an HTTP-style ack to the caller but the Coordinator does not
-	// require it.
+	// SendKeyReleaseToken dispatches a signed token to the destination at
+	// the given endpoint. An error says the destination did not take it.
+	// That it took it does not say that it restored the genome:
+	// ConfirmRestore asks for that.
 	SendKeyReleaseToken(
 		ctx context.Context,
 		endpoint string,

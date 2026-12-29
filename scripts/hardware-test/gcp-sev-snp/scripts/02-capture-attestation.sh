@@ -2,16 +2,18 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# 02-capture-attestation.sh — capture an AMD SEV-SNP attestation report
-# directly from /dev/sev-guest via ioctl. Writes a 1184-byte raw report
-# to ~/vg/evidence/snp-attestation-report.bin and a hex-dump preview
-# to ~/vg/evidence/snp-attestation-report.txt.
+# 02-capture-attestation.sh: ask the chip for an attestation report.
+#
+# It builds snpreport.go, which asks /dev/sev-guest for a report over 64
+# random bytes. The 1184 bytes go to ~/vg/evidence/snp-attestation-report.bin,
+# the first 96 of them as text to snp-attestation-report.hex, and the kernel's
+# lines on SEV to kernel-sev.txt. 02b-cryptographic-attestation.sh takes a
+# report of its own and verifies it.
 
 set -euo pipefail
 
 cd ~/vg
 
-# Build snpreport.go (in this repo's scripts/ dir) into a small binary.
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 if [ ! -x ./snpreport ]; then
   cp "$SCRIPT_DIR/snpreport.go" ./snpreport.go
@@ -31,12 +33,12 @@ echo "size in bytes (should be 1184): $(stat -c %s evidence/snp-attestation-repo
 echo "sha256: $(sha256sum evidence/snp-attestation-report.bin | awk '{print $1}')"
 
 echo
-echo "=== first 96 bytes (response header + start of report) ==="
+echo "=== first 96 bytes ==="
 xxd -l 96 evidence/snp-attestation-report.bin | tee evidence/snp-attestation-report.hex
 
 echo
 echo "=== capture kernel SEV log too ==="
-# Needs root to read the kernel log on Ubuntu; an empty log is recorded, not fatal.
+# Ubuntu lets only root read the kernel log. An empty one is no failure.
 sudo journalctl -k --no-pager 2>/dev/null | grep -iE "sev|memory encryption" | head -10 \
   > evidence/kernel-sev.txt || true
 cat evidence/kernel-sev.txt

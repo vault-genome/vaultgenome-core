@@ -1,4 +1,4 @@
-# AI Continuity Platform — Core
+# Vault Genome
 # Makefile for local development. CI runs the same targets via vault-gate.yml.
 #
 # See docs/doctrine/ci-security-policy.md for the authoritative definition of every check.
@@ -15,7 +15,8 @@ VERSION  ?= 0.0.0-dev
 COMMIT   ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
 
 # Reproducible-build flags. Two builds from the same source on the same
-# Go version produce byte-identical output. SLSA L3-style guarantee.
+# Go version produce byte-identical output
+# (docs/doctrine/ci-security-policy.md §9).
 #
 #   -X main.version / main.commit   stamp version metadata into the binary
 #   -buildid=                       remove the random build ID Go links by default
@@ -83,7 +84,7 @@ bin/%-fips: cmd/% FORCE
 # .exe on Windows), with the same flags, so they rebuild byte for byte like
 # the others. The daemons stay linux/amd64: they attest with hardware no
 # other platform has, and a binary that has not run on that hardware is
-# not released (KNOWN_ISSUES #1 names what a release runs on).
+# not released.
 CROSS_TOOLS     := acpctl acp-keygen vgconsole
 CROSS_PLATFORMS := linux-arm64 darwin-amd64 darwin-arm64 windows-amd64 windows-arm64
 cross_name       = $(1)-$(2)$(if $(findstring windows,$(2)),.exe,)
@@ -166,13 +167,12 @@ lint:
 # A package of the unit tests runs under go test's own ten minutes when it
 # is given no other time, and the two largest take more: on a GitHub runner
 # (ubuntu-latest, four processors), beside the other packages, under the
-# race detector, internal/vault/redeal/replace took 1284 s and
-# internal/vault/failover 1246 s (20.12.2026, at bb9d0a14; 306 s and 390 s
-# without the detector). 45 min for a package: twice that, and under the
-# 90 min of the CI job that runs each of these targets (vault-gate.yml,
-# tests), so that a test that hangs ends with go test's stacks of every
-# goroutine, not with the job cut off; measure again when a package grows
-# past half of it.
+# race detector, internal/vault/redeal/replace takes 1284 s and
+# internal/vault/failover 1246 s (306 s and 390 s without the detector).
+# 45 min for a package: twice that, and under the 90 min of the CI job that
+# runs each of these targets (vault-gate.yml, tests), so that a test that
+# hangs ends with go test's stacks of every goroutine, not with the job cut
+# off. Measure again when a package grows past half of it.
 UNIT_TIMEOUT ?= 45m
 
 .PHONY: test
@@ -195,18 +195,11 @@ test-fips140-only:
 # The package of the release binaries runs as long as what it waits for —
 # heartbeats, a custodian held lost after 20 s, decisions and their lives,
 # rounds of re-dealings, policy after policy, the moves of a ring —, not as
-# long as its CPU. With seventeen scenarios of a ring of built programs,
-# 1920 s on an Apple M4 Pro (25.12.2026); with the first six, on four fleet
-# servers, 1558 s (21.12.2026, at 80a86462); on the same machine before the
-# ring, 1227 to 1237 s (13 and 19.12.2026). With ten losses in a row (step
-# 12 of the plan's stage 1), 866 s on four cores of an AMD EPYC 9R14
-# (taskset and GOMAXPROCS=4: the size of a GitHub runner, ubuntu-latest),
-# 853 s on an Apple M-series machine and 847 to 856 s on eight cores
-# (23.11.2026, at 492d2443 to 2d3d1059). 70 min: more than twice the
-# package, under the 90 min of the CI job that runs it (vault-gate.yml,
-# tests) — with what checks out, sets up and builds before it —, so that a
-# test that hangs ends with go test's stacks of every goroutine, not with
-# the job cut off; measure again when the package grows past half of it.
+# long as its CPU: 1920 s on an Apple M4 Pro. 70 min is more than twice that,
+# and under the 90 min of the CI job that runs it (vault-gate.yml, tests),
+# with what checks out, sets up and builds before it, so that a test that
+# hangs ends with go test's stacks of every goroutine, not with the job cut
+# off. Measure again when the package grows past half of it.
 INTEGRATION_TIMEOUT ?= 70m
 
 .PHONY: test-integration
@@ -236,10 +229,9 @@ coverage:
 
 # --- benchmarks ---------------------------------------------------------------
 
-# bench runs every Go benchmark across the module and writes results
-# to dist/bench.out. The CI workflow .github/workflows/bench.yml uses
-# this file as the "current PR" side of the benchstat comparison;
-# the "main branch" baseline is restored from a cached upstream run.
+# bench runs every Go benchmark across the module and writes the results
+# to dist/bench.out, for bench-compare. .github/workflows/bench.yml runs the
+# same benchmarks on a pull request and on its merge base, and compares them.
 .PHONY: bench
 bench:
 	@mkdir -p dist
@@ -333,8 +325,9 @@ formal:
 
 # The differential test (ADR 0034): the product's SEV-SNP verifier against Google's
 # go-sev-guest (tools/oracle, a module of its own) and VirTEE's snpguest (VG_SNPGUEST,
-# Linux x86-64) on every genuine report in test/corpus/sev-snp, and the auditor's verifier of
-# the audit log on every log on record. RECORDS is a checkout of
+# Linux x86-64) on every genuine report in test/corpus/sev-snp, the auditor's verifier of the
+# audit log on every log on record, and the judges of the hardware kits on a good run of each
+# and on copies of it with one fault. RECORDS is a checkout of
 # https://github.com/vault-genome/evidence. Not part of vault-gate.
 RECORDS ?= ../evidence
 .PHONY: differential
@@ -342,6 +335,7 @@ differential:
 	$(GO) test -tags differential ./internal/shared/tee/ -run TestDifferential -count=1 -v
 	VG_RECORDS="$(abspath $(RECORDS))" $(GO) test -tags differential ./internal/audit/chain/ -run TestDifferential_Auditor -count=1 -v
 	$(GO) test -tags differential ./internal/genome/keyshare/ -run TestDifferential_SecondReader -count=1 -v
+	VG_RECORDS="$(abspath $(RECORDS))" $(GO) test -tags differential ./test/differential/ -run TestDifferential -count=1 -v
 
 # bulletins-fresh holds the days AMD's security bulletins and revocation
 # lists were read for this build (docs/compliance/sev-snp-tcb-floors.md) to
@@ -402,26 +396,17 @@ dep-depth:
 
 # --- demo ---------------------------------------------------------------------
 
-# Narrated end-to-end walkthrough of the vertical slice. Useful for onboarding
-# a new operator or for a live pilot demo. The demo runs the existing
-# integration test as a guided flow and prints one-line commentary per stage.
-.PHONY: demo
-demo:
-	bash scripts/demo.sh
-
-# regen-demo runs the self-contained cross-hardware regeneration flagship
-# (cmd/acp-demo): no compose, no config, no TEE hardware. This is the
-# "one command" showcase — also the default entrypoint of the root Dockerfile
-# (docker run --rm vaultgenome).
+# regen-demo runs cmd/acp-demo: a genome sealed, restored and judged, with no
+# compose, no config and no TEE hardware. It is also the default entrypoint of
+# the root Dockerfile (docker run --rm vaultgenome).
 .PHONY: regen-demo
 regen-demo:
 	$(GO) run ./cmd/acp-demo
 
-# ---- Phase-1 Docker Compose demo --------------------------------------------
+# ---- Docker Compose demo ----------------------------------------------------
 #
-# Five targets that turn a fresh clone into a running sagvd + acp-compute pair
-# and back again. Authoritative layout + design notes live in
-# deploy/compose/README.md; this section only wires the Makefile surface. The
+# These targets turn a fresh clone into a running sagvd + acp-compute pair and
+# back again. The layout and its reasons are in deploy/compose/README.md; the
 # images workflow goes through that page's steps.
 
 DEMO_DIR            := $(CURDIR)/deploy/compose

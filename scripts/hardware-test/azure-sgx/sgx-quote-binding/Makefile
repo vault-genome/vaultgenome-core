@@ -1,29 +1,25 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Makefile — Vault Genome SGX quote-binding (Open Enclave 0.19+, gcc).
+# Makefile: builds the quote-binding enclave and its programs with gcc and
+# Open Enclave 0.19 or later, on a VM that ../scripts/01-bootstrap-vm.sh
+# prepared.
 #
-# Builds two artifacts:
-#   binding_host          — host program; reads report-data.bin (64 bytes),
-#                           creates the enclave, calls the ECALL, writes
-#                           out the OE-wrapped report and the raw SGX quote.
-#   binding_enc.signed    — signed enclave (oesign output).
+#   binding_enc.signed   the enclave, signed by oesign
+#   binding_host         the host program: 64 bytes in, a quote out
+#   verify_quote         the verifier, on Intel's library
 #
-# Usage on the SGX VM:
-#   sudo apt-get install -y -qq pkg-config build-essential
 #   make
 #   ./binding_host binding_enc.signed report-data.bin quote.bin
-#
-# OE 0.19 ships with /opt/openenclave/share/openenclave/config/openenclaverc
-# which adds /opt/openenclave/bin to PATH (oeedger8r, oesign).
+#   ./verify_quote quote.bin report-data.bin
 
 SHELL := /bin/bash
 
-# Source openenclaverc if it exists — adds OE bin dir to PATH.
+# oeedger8r and oesign are in the bin folder of Open Enclave.
 OE_ROOT     ?= /opt/openenclave
 OE_PKGCONFIG = $(OE_ROOT)/share/pkgconfig
 PATH        := $(OE_ROOT)/bin:$(PATH)
 
-# Pick gcc by default; OE samples support both gcc and clang.
+# gcc or clang: Open Enclave supports both.
 C_COMPILER ?= gcc
 
 ENCLAVE_OBJ      = binding_enc
@@ -39,17 +35,16 @@ ENCLAVE_GEN_H    = enc/binding_t.h
 HOST_GEN_C       = host/binding_u.c
 HOST_GEN_H       = host/binding_u.h
 
-# Use pkg-config to pick up correct flags from the OE install.
+# The flags come from Open Enclave's pkg-config files.
 PKG_CONFIG_PATH := $(OE_PKGCONFIG)
 export PKG_CONFIG_PATH
 
 ENCLAVE_CFLAGS  = $(shell pkg-config oeenclave-$(C_COMPILER) --cflags) -O2 -Wall
 
-# OE 0.19's oeenclave-gcc.pc returns only the bare-minimum libs
-# (-loeenclave -loelibc -loesyscall -loecore). oe_get_report() pulls
-# in cert/crypto/mbedtls internally, so we extend the link line with
-# the mbedtls flavor explicitly. The flavour suffix order matters:
-# -loeenclave first, then crypto+mbedtls, then libc/syscall/core last.
+# The libraries are named here, because oeenclave-gcc.pc of 0.19 gives only
+# -loeenclave -loelibc -loesyscall -loecore, and oe_get_report() needs the
+# crypto library and mbedtls too. The order matters: oeenclave first, then
+# crypto and mbedtls, then libc, syscall and core.
 OE_LIBDIR        = $(OE_ROOT)/lib/openenclave/enclave
 ENCLAVE_LDFLAGS  = -nostdlib -nodefaultlibs -nostartfiles \
                    -Wl,--no-undefined -Wl,-Bstatic -Wl,-Bsymbolic \

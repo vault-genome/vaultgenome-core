@@ -27,13 +27,13 @@ import (
 const maxRecordBytes = 1 << 20
 
 // MaxPublicFileBytes bounds one of the outbox's records or shares files, or
-// the lineage it keeps, by what it is (finding A1-7): a shares file by the
-// most a shares document can be under the bounds the operator's policy is
-// held to — of as many custodians as a policy may name
-// (escrow.MaxSharesBytes, keyshare.MaxShares) —, a lineage by what a lineage
-// may be (MaxLineageBytes), any other file by what a record may be. A
-// reader that holds the record of a shares file holds it to that record's
-// custodians (MaxSharesFileBytes).
+// the lineage it keeps, by what it is: a shares file by the most a shares
+// document can be under the bounds the operator's policy is held to — of as
+// many custodians as a policy may name (escrow.MaxSharesBytes,
+// keyshare.MaxShares) —, a lineage by what a lineage may be
+// (MaxLineageBytes), any other file by what a record may be. A reader that
+// holds the record of a shares file holds it to that record's custodians
+// (MaxSharesFileBytes).
 func MaxPublicFileBytes(name string) int64 {
 	switch {
 	case strings.HasSuffix(name, ".genome.shares"):
@@ -437,9 +437,9 @@ func WriteLineage(dir string, policySerial uint64, raw []byte) error {
 // hold the reader (openToRead) —, held on the file opened itself to what
 // such a file must be: a regular file, within its bound, read through that
 // bound and not grown past it. Nothing is looked at by its name and then
-// opened by it again, so nothing can be put in its place between the two
-// (finding A8-8); and a file its writer renamed into place as it was read
-// is read whole, the old or the new, as writeAtomic promises.
+// opened by it again, so nothing can be put in its place between the two;
+// and a file its writer renamed into place as it was read is read whole,
+// the old or the new, as writeAtomic promises.
 func readBounded(path string, limit int64) ([]byte, error) {
 	f, err := openToRead(path)
 	if err != nil {

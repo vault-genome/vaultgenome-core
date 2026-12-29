@@ -17,10 +17,9 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 CHECK=0; [ "${1:-}" = "--check" ] && { CHECK=1; shift; }
 OUT="${1:-$HERE/template.json}"
 # The user data is gzip's stream of the guest, and gzips differ in it:
-# Apple's writes another stream than GNU gzip for the same bytes (11041
-# bytes against 11000 for the guest of 2026-11-05). The template is GNU
-# gzip's, the gzip of the gate's runner, so that the gate's --check and a
-# workstation write the same file; another gzip is refused, not used.
+# Apple's writes another stream than GNU gzip for the same bytes. The template
+# is GNU gzip's, the gzip of the gate's runner, so that the gate's --check and
+# a workstation write the same file; another gzip is refused, not used.
 gzip --version 2>/dev/null | head -1 | grep -q '^gzip [0-9]' || { echo "make-template.sh needs GNU gzip, which the gate writes the template with (Apple's writes another stream for the same bytes): brew install gzip, and put it first on PATH" >&2; exit 1; }
 GZ_BYTES="$(gzip -9nc < "$HERE/guest.sh" | wc -c | tr -d ' ')"
 [ "$GZ_BYTES" -le 16384 ] || { echo "guest.sh is too large for user data (${GZ_BYTES} bytes gzipped; the limit is 16 KB)" >&2; exit 1; }
@@ -60,8 +59,8 @@ t = {
     "SubnetId": {"Type": "String", "Default": "", "Description": "Empty: a default subnet of the default VPC. Else a public subnet (the guest fetches the release from GitHub and the chain from AMD KDS, and is reached over ssh)."},
     "SshPublicKey": {"Type": "String", "MinLength": 1, "AllowedPattern": "^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp256) [A-Za-z0-9+/=]+( .*)?$",
                      "Description": "The ssh public key of the person deploying (one line, ssh-ed25519 or ssh-rsa). The user is ubuntu (sudo). The daemons run as root services; the record is readable by this user."},
-    "SshSourceCidr": {"Type": "String", "Default": "0.0.0.0/0", "AllowedPattern": "^([0-9]{1,3}\\.){3}[0-9]{1,3}/[0-9]{1,2}$",
-                      "Description": "Who may reach port 22: your address as a.b.c.d/32, or 0.0.0.0/0 for anyone with the key. The Vault Genome listeners bind loopback only."},
+    "SshSourceCidr": {"Type": "String", "AllowedPattern": "^([0-9]{1,3}\\.){3}[0-9]{1,3}/[0-9]{1,2}$",
+                      "Description": "Who may reach port 22: your address as a.b.c.d/32. 0.0.0.0/0 lets anyone with the key. The Vault Genome listeners bind loopback only."},
     "Release": {"Type": "String", "Default": "v0.16.0", "AllowedPattern": "^v[0-9]+\\.[0-9]+\\.[0-9]+(-rc[0-9]+)?$",
                 "Description": "The signed release to deploy (a tag). The guest verifies its checksums list under the release workflow's identity for this tag before it runs anything."},
     "ChecksumsSha256": {"Type": "String", "Default": "", "AllowedPattern": "^([0-9a-f]{64})?$",

@@ -14,10 +14,7 @@ const HashSize = sha256.Size
 
 // SHA256 returns the SHA-256 digest of data.
 //
-// This is a thin wrapper around crypto/sha256.Sum256 that centralizes the
-// choice of hash function. Every hash in this project MUST go through one
-// of the helpers in this package so that a future algorithm change is a
-// one-line refactor, not a grep-through-the-whole-tree exercise.
+// It is crypto/sha256.Sum256, for a caller that needs no other hash.
 func SHA256(data []byte) [HashSize]byte {
 	return sha256.Sum256(data)
 }

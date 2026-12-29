@@ -31,8 +31,7 @@ var (
 
 func main() {
 	version, commit = buildinfo.Resolve(version, commit)
-	// Sub-command dispatch (version / help) — these short-circuit before
-	// any daemon wiring so the binary remains cheap to probe in CI.
+	// The subcommands. None of them starts the daemon.
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "version", "--version", "-v":
@@ -70,8 +69,8 @@ func failed(command string, err error) bool {
 	return true
 }
 
-// runDaemon is the full daemon entry point extracted out of main() so
-// it is testable (no os.Exit, no global state).
+// runDaemon runs the daemon from its flags to its end. It neither exits
+// the process nor keeps global state, so tests call it.
 func runDaemon(args []string) error {
 	fs := flag.NewFlagSet("acp-compute", flag.ContinueOnError)
 	var configPath string
@@ -107,9 +106,9 @@ func runDaemon(args []string) error {
 		return err
 	}
 
-	// Log the worker's signing pubkey once; the operator copies this
-	// into sagvd's PublicKeyResolver config so the vault can verify
-	// every CandidateOutputFrame this worker produces.
+	// Log the worker's signing public key once. The operator copies it
+	// into sagvd's worker registry, by which the vault verifies every
+	// CandidateOutputFrame this worker makes.
 	logger.Info("worker signing identity",
 		"kid", string(mat.SigningKeyID),
 		"pubkey_hex", hex.EncodeToString(mat.SigningPublicKey),
@@ -128,12 +127,10 @@ func runDaemon(args []string) error {
 		logger.Warn("SIMULATED TEE: no hardware isolation — this worker's Return Path Evidence is signed by a key read from a file; development and tests only")
 	}
 
-	// R-11 swap point. The Reconstructor interface was frozen in
-	// iteration 5, so the backend is the only production line that
-	// changes: the daemon loop, the Return Path client and the
-	// validation surface consume the interface. The worker restores a
-	// genome's model through the door its config names and returns the
-	// model's outputs for the authority to gate.
+	// The worker restores a genome's model through the door its config
+	// names, and returns the model's answers for the authority to gate.
+	// The daemon loop and the Return Path client know the door only as a
+	// worker.Reconstructor.
 	recon, err := worker.NewGenomeReconstructor(worker.GenomeConfig{
 		Command: cfg.Genome.Door.Command,
 		Env:     cfg.Genome.Door.Env,
@@ -153,22 +150,21 @@ func runDaemon(args []string) error {
 		return err
 	}
 
-	// Wire the HTTP surface (optional: empty ListenAddress disables).
+	// The HTTP surface. An empty health.listen_address disables it.
 	hs := NewHealthServer(cfg.Health.ListenAddress, daemon.Health(), registry, logger)
 	if err := hs.Start(); err != nil {
 		return fmt.Errorf("acp-compute: health server: %w", err)
 	}
 
-	// Signal-driven shutdown: SIGINT / SIGTERM cancel the ctx handed
-	// to daemon.Run; on return we run graceful cleanup.
+	// SIGINT and SIGTERM cancel the context of daemon.Run, and the cleanup
+	// below runs when it has returned.
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	runErr := daemon.Run(ctx)
 
-	// Graceful shutdown: flip health flags first so any in-flight
-	// probe sees 503 before we tear down state; then close the HTTP
-	// server; finally zeroize keys.
+	// Mark the daemon down first, so that a probe sees 503 before anything
+	// is taken down; then close the HTTP server; then zeroize the keys.
 	daemon.Shutdown()
 	shutCtx, shutCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer shutCancel()

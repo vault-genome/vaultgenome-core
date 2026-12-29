@@ -62,7 +62,9 @@ WORK=/root/vg-deploy; OUT=$VAR/record/$STAMP; INSTALLED=$VAR/.installed
 mkdir -p "$WORK" "$OUT" "$BIN" "$VAR"; cd "$WORK" || exit 1
 T0=$(date +%s.%N)
 mark() { echo "$1=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" >> "$OUT/timeline.txt"; }
-step() { echo "== $*"; echo "== $*" >> "$OUT/steps.txt"; }
+# step says what comes next: in the log, in the record, and on the serial
+# console, where deploy.sh reads it, whoever runs this script.
+step() { echo "== $*"; echo "== $*" >> "$OUT/steps.txt"; echo "== $*" > /dev/ttyS0 2>/dev/null || true; }
 note() { echo "$*" >> "$OUT/steps.txt"; }
 # A failure is said once on the serial console, with the log's tail, and
 # the script stops: deploy.sh reads the marker and reports it.
@@ -72,9 +74,21 @@ fail() {
   exit 1
 }
 retry() { local n; for n in 1 2 3; do "$@" && return 0; [ "$n" = 3 ] && return 1; echo "  (attempt $n failed; retrying in $((n * 5)) s)"; sleep $((n * 5)); done; }
-apt_install() { # waits for the image's own unattended upgrade to let go of the lock
+apt_free() { # waits for the image's own unattended upgrade to let go of the lock
   local n=0; while fuser /var/lib/dpkg/lock-frontend >/dev/null 2>&1 && [ $n -lt 120 ]; do sleep 2; n=$((n+1)); done
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" >/dev/null 2>&1
+}
+apt_install() { apt_free; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@" >/dev/null 2>&1; }
+# hold_boot leaves what the boot is made of as it is: the image's own upgrades pass the kernel, its loader and the lists
+# of Secure Boot over, and go on with the rest of the system. The key files open under the boot they are sealed in alone:
+# a kernel that came by itself would lock them at the next reboot.
+hold_boot() {
+  local parts
+  read -r -a parts <<< "$(dpkg-query -W -f='${db:Status-Status} ${Package}\n' 'linux-*' 'grub*' 'shim*' 'nullboot*' 'secureboot-db*' 2>/dev/null \
+    | sed -n 's/^installed //p' | tr '\n' ' ')"
+  [ "${#parts[@]}" -gt 0 ] || return 1
+  printf '%s\n' "${parts[@]}" > "$OUT/held.txt"
+  apt_free
+  retry apt-mark hold "${parts[@]}" > /dev/null
 }
 
 [ -n "$TAG" ] || fail "no vg-tag in the instance metadata"
@@ -92,7 +106,7 @@ if [ ! -f "$INSTALLED" ]; then
   apt-get update -qq >/dev/null 2>&1 || true
   apt_install python3-venv python3-pip curl ca-certificates || fail "apt-get install python3-venv python3-pip"
   if [ "$SETTLE" = 1 ]; then
-    # the vTPM sealer runs tpm2-tools as processes (ADR 0025 step 1b)
+    # the vTPM sealer runs tpm2-tools as processes (ADR 0025)
     retry apt_install tpm2-tools || fail "apt-get install tpm2-tools"
   fi
 
@@ -146,7 +160,9 @@ open(sys.argv[2], "w").write("".join(json.dumps(e) + "\n" for e in conftest.EXAM
 
   touch "$INSTALLED"; sync
   if [ "$SETTLE" = 1 ]; then
-    step "installed; rebooting once so the key files are sealed on a settled boot (the vTPM's PCRs)"
+    step "installed; the kernel and its loader are held as they are, and the VM reboots once so the key files are sealed on a settled boot (the vTPM's PCRs)"
+    hold_boot || fail "the kernel and its loader could not be held as they are (apt-mark hold)"
+    note "held=$(wc -l < "$OUT/held.txt") packages of the boot"
     mark reboot
     sleep 3; reboot
     exit 0
@@ -358,7 +374,7 @@ step "metrics; then the audit log verified under the operator's key with both se
 curl -s http://127.0.0.1:9081/metrics | grep -E "^(sagvd|rp|vg_tee)_" > "$OUT/sagvd-metrics.txt"
 curl -s http://127.0.0.1:9082/metrics | grep -E "^(acp_compute|rp|vg_tee)_" > "$OUT/acp-compute-metrics.txt"
 # The live segment is the authority's while it runs (ADR 0027): a read
-# pauses both services, as the first-deployment guide's §4.5 does, and
+# pauses both services, as docs/operator/09_first_deployment.md does, and
 # starts them again — the key files sealed to this host open a second time.
 KID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["vault"]["audit_kid"])' "$OUT/provision.json" 2>/dev/null); KID=${KID:-sagvd-audit-demo}
 mark pause_start

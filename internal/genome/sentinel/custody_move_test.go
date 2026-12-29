@@ -79,14 +79,14 @@ func (m moved) sealedAnew(to escrow.PublicKey) SealRecord {
 }
 
 // Once the sentinel deals to the set a re-dealing left, the state it
-// holds is sealed anew for that set, though it has not changed (finding
-// A3-4). A generation dealt to the set before may be held by fewer
-// machines of one sharing than the threshold once the set changed — one
-// still being dealt anew when a dealer of it was lost —, and nothing but
-// the next seal would deal the newest state to the set in force. It waits
-// for one asking of that set: the machine that came in answers, and its
-// share goes to the key its word offers, not to its escrow key in the
-// policy. Once, and not again while the set and the state stay.
+// holds is sealed anew for that set, though it has not changed. A
+// generation dealt to the set before may be held by fewer machines of one
+// sharing than the threshold once the set changed — one still being dealt
+// anew when a dealer of it was lost —, and nothing but the next seal
+// would deal the newest state to the set in force. It waits for one
+// asking of that set: the machine that came in answers, and its share
+// goes to the key its word offers, not to its escrow key in the policy.
+// Once, and not again while the set and the state stay.
 func TestTheStateIsSealedAnewForTheSetARedealingLeft(t *testing.T) {
 	m := newMoved(t)
 	m.r.tickFor(m.s, 2*time.Second)

@@ -2,18 +2,19 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Startup script for the Verifier host (a plain GCP VM, Ubuntu 24.04): the
-# bank's RATS Verifier, on a machine of its own. Builds Veraison from the
-# source tree the bench validated (the sevsnp scheme, our patches), deploys
-# it natively, makes its service certificates under the kit's root CA with
-# the VM's name as a SAN, takes only callers with a certificate of that CA,
-# starts the four services and says READY on the serial console. The
-# runner then provisions it (AMD's root, the attester's launch) over the
-# provisioning API. At the end (metadata vg-done=1) it prints its logs as a
-# base64 tarball between ===VERIFIER-BEGIN=== and ===VERIFIER-END===.
+# The Verifier's half of the returnpath-rats kit (run.sh): the startup script
+# of a plain VM on Ubuntu 24.04. It builds Veraison from the sources that the
+# runner sent (they hold the sevsnp scheme with the patches it needs) and
+# deploys it without containers. It makes the services' certificates under the
+# kit's root CA with the VM's name as a SAN, takes only callers with a
+# certificate of that CA, starts the four services and says READY on the
+# serial console. The runner then gives it AMD's root and the attester's
+# launch over the provisioning API. At the end (metadata vg-done=1) it prints
+# its logs as a base64 tarball between ===VERIFIER-BEGIN=== and
+# ===VERIFIER-END===.
 #
-# Inputs (instance metadata): vg-bucket (GCS: verifier/veraison-src.tgz,
-# verifier/rootCA.crt, verifier/rootCA.key), vg-name (this VM's name).
+# Inputs (instance metadata): vg-bucket, the bucket that holds verifier/
+# {veraison-src.tgz,rootCA.crt,rootCA.key}, and vg-name, this VM's name.
 set -u
 exec > >(tee -a /root/verifier.log) 2>&1
 # a startup script runs with no HOME: Go needs its module cache and build cache named
@@ -29,8 +30,8 @@ mark boot
 step "packages"
 export DEBIAN_FRONTEND=noninteractive
 for i in $(seq 1 12); do apt-get update -qq >/dev/null 2>&1 && apt-get install -y -qq make gcc git sqlite3 openssl jq jose curl ca-certificates protobuf-compiler gettext-base python3 >/dev/null 2>&1 && break; sleep 10; done
-step "Go 1.27.2 (pinned, from go.dev, checksum verified)"
-GO_TGZ=go1.27.2.linux-amd64.tar.gz; GO_SHA=ecbadb99091a3f46e31f5f934b068b1864eafa7995211b39eaddf76996045fe5
+step "Go 1.27.5 (pinned, from go.dev, checksum verified)"
+GO_TGZ=go1.27.5.linux-amd64.tar.gz; GO_SHA=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
 curl -sSfL -o "$GO_TGZ" "https://go.dev/dl/$GO_TGZ" && echo "$GO_SHA  $GO_TGZ" | sha256sum -c - >> "$OUT/steps.txt" 2>&1 || { say "===VERIFIER-FAIL=== go download"; exit 1; }
 rm -rf /usr/local/go && tar -C /usr/local -xzf "$GO_TGZ"
 export PATH=/usr/local/go/bin:/root/go/bin:$PATH GOFLAGS=-buildvcs=false GOTOOLCHAIN=local
@@ -84,14 +85,15 @@ for s in vts provisioning verification management; do
   echo $! > "/opt/veraison/logs/$s.pid"
   if [ "$s" = vts ]; then n=0; until (echo > /dev/tcp/127.0.0.1/50051) 2>/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done; fi
 done
-n=0; until (echo > /dev/tcp/127.0.0.1/8443) 2>/dev/null && (echo > /dev/tcp/127.0.0.1/9443) 2>/dev/null || [ $n -ge 90 ]; do sleep 1; n=$((n+1)); done
+listening() { (echo > /dev/tcp/127.0.0.1/8443) 2>/dev/null && (echo > /dev/tcp/127.0.0.1/9443) 2>/dev/null; }
+n=0; until listening || [ $n -ge 90 ]; do sleep 1; n=$((n+1)); done
+listening || { say "===VERIFIER-FAIL=== not listening after ${n}s: $(tail -qn 1 /opt/veraison/logs/*.log | tr '\n' ' ' | cut -c1-300)"; exit 1; }
 echo "listening after ${n}s" >> "$OUT/steps.txt"
 mark ready
 VER=$(curl -s --cacert /opt/veraison/certs/rootCA.crt --cert /opt/veraison/certs/verification.crt --key /opt/veraison/certs/verification.key https://localhost:8443/.well-known/veraison/verification | python3 -c 'import json,sys; print(json.load(sys.stdin).get("version","?"))' 2>/dev/null || echo "?")
 say "===VERIFIER-READY=== $STAMP name=$NAME version=$VER listening_after=${n}s"
 step "waiting for vg-done"
-n=0; until [ "$(md attributes/vg-done 2>/dev/null)" = 1 ] || [ $n -ge 720 ]; do sleep 5; n=$((n+1)); done
-mark done_signal
+for _ in $(seq 1 720); do [ "$(md attributes/vg-done 2>/dev/null)" = 1 ] && { mark done_signal; break; }; sleep 5; done
 step "collect: the services' logs, the stores' contents, the certificates (public)"
 cp /opt/veraison/logs/*.log "$OUT/" 2>/dev/null
 for s in vts provisioning verification management; do kill -TERM "$(cat /opt/veraison/logs/$s.pid)" 2>/dev/null; done

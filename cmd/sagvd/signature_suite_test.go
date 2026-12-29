@@ -58,7 +58,8 @@ func TestLoadMaterials_SigningKeysUnderEverySuite(t *testing.T) {
 				return
 			}
 			// The general profile signs with ed25519 unless the config picks
-			// another suite it accepts (part three): the keys and the pick agree.
+			// another suite it accepts (ADR 0031, decision 2): the keys and the
+			// pick agree.
 			cfg.Crypto.SignatureSuite = string(suite)
 			authKey := writeSigningKeyFile(t, filepath.Join(f.dir, "authority.key"), suite)
 			cfg.Keys.AuthoritySigning = SigningKeyConfig{KeyID: "authority-1", SeedPath: filepath.Join(f.dir, "authority.key"), Suite: string(crypto.RecordAlg(suite))}

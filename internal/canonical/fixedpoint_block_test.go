@@ -75,8 +75,8 @@ func TestTransformerBlockQ_ByteIdenticalByConstruction(t *testing.T) {
 
 // TestTransformerBlockQ_GateEQUIVALENT: the integer block reproduces the float64
 // reference within tolerance, so the equivalence gate certifies it EQUIVALENT.
-// This is the honest claim: byte-portable by construction AND provably close to
-// the original model. The measured error is logged so the tolerance is grounded.
+// It is byte-portable by construction, and this test shows how close it is to
+// the original model: the measured error is logged beside the tolerance.
 func TestTransformerBlockQ_GateEQUIVALENT(t *testing.T) {
 	var maxAbs, maxRel float64
 	for _, seed := range []int64{1, 2, 3, 7, 11} {

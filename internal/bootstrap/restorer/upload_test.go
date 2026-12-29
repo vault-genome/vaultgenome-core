@@ -210,7 +210,7 @@ func TestUpload_Refusals(t *testing.T) {
 		{"no_token", blob, int64(len(blob)), "", http.MethodPost, http.StatusUnauthorized, "bearer token"},
 		{"wrong_token", blob, int64(len(blob)), strings.Repeat("x", 32), http.MethodPost, http.StatusUnauthorized, "bearer token"},
 		{"get", nil, -1, token, http.MethodGet, http.StatusMethodNotAllowed, "method not allowed"},
-		{"not_a_bundle", []byte("these bytes are not a sealed genome bundle"), -1, token, http.MethodPost, http.StatusBadRequest, "not a v3 genome bundle"},
+		{"not_a_bundle", []byte("these bytes are not a sealed genome bundle"), -1, token, http.MethodPost, http.StatusBadRequest, "not a v3 or v4 genome bundle"},
 		{"empty", []byte{}, 0, token, http.MethodPost, http.StatusBadRequest, "empty body"},
 		{"declared_too_large", blob, 1 << 20, token, http.MethodPost, http.StatusRequestEntityTooLarge, "exceeds"},
 		{"streamed_too_large", bytes.Repeat([]byte{1}, 65<<10), -1, token, http.MethodPost, http.StatusRequestEntityTooLarge, "exceeds"},
@@ -242,7 +242,7 @@ func TestUpload_Refusals(t *testing.T) {
 // An upload that comes slowly holds no other: its body is read before
 // anything is ordered, and only the look for another bundle of the key and
 // the rename are taken one at a time. And it is cut once the time the
-// server gives its answer has passed (finding A8-6).
+// server gives its answer has passed.
 func TestUpload_ASlowUploadHoldsNoOther(t *testing.T) {
 	f := newFixture(t)
 	f.r.cfg.BodyReadTimeout = 2 * time.Second

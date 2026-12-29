@@ -3,22 +3,23 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # The fleet-ring kit on machines of the clouds: where each machine stands,
-# how it is made and unmade, and the run's channel to it. Sourced by run.sh
+# how it is made and unmade, and the run's channel to it. run.sh sources it
 # after lib.sh: the channel's verbs here take the place of the dry run's.
 #
-# Every machine is reached the same way, whatever cloud it stands in: over
-# ssh, as the user vg, with the run's own key, its host key given it by the
-# run (cloud-config) so that nothing is trusted on first sight — on Compute
-# Engine the one its guest agent publishes too, should it make its own —;
-# port 22 open to the runner's address alone, and 8445, where a custodian
-# answers the operator's console. The run reads each machine
-# through a mirror of its public records on the runner's machine —
-# heartbeats, seal records, the arming, a custodian's report, the daemons'
-# logs, the list of the bundles it holds whole —, refreshed every two
-# seconds: what lib.sh and modes.sh read there, they read as on a
-# workstation, and what the record takes of a machine the run destroyed.
-# No bundle, share or key is mirrored: the ring copies its chains by
-# itself (stage 4, §3.5).
+# Every machine is reached over ssh, as the user vg, with the run's own key.
+# The run gives it its host key too (cloud-config), so that nothing is trusted
+# on first sight. On Compute Engine the key that the guest agent publishes is
+# known as well, should it make its own. Port 22 is open to the runner's
+# address alone, and so is 8445, where a custodian answers the operator's
+# console.
+#
+# The run reads each machine through a mirror of its public records on the
+# runner's computer, refreshed every two seconds: heartbeats, seal records,
+# the arming, a custodian's report, the daemons' logs, and the list of the
+# bundles it holds whole. lib.sh and modes.sh read the mirror as they read
+# the folders of a dry run, and the record takes from it what a machine the
+# run destroyed had said. No bundle, share or key is mirrored: the servers
+# copy the chains by themselves (ADR 0044, decision 7).
 #
 # The caller sets W, KIT, BUILD, EVIDENCE, LAYOUT (one-cloud or
 # three-clouds), LOW (the run's name, lower case), PROJECT (Compute Engine's),
@@ -33,10 +34,9 @@ AWS_REGION="${VG_AWS_REGION:-us-east-2}"
 AZ_LOCATION="${VG_AZURE_LOCATION:-westeurope}"
 # The zones a machine on Azure is asked for in, one after another. The host
 # is Azure's to choose, and some of its hosts run chip firmware below AMD's
-# floor, which the programs' verifier refuses (ADR 0033): in westeurope
-# those of zones 2 and 3 on 2026-11-28, by authority-quorum's record, and one
-# of zone 1 on 2026-12-24, by this kit's. The run asks until the verifier
-# takes the chip (run.sh, settle), AZ_ROUNDS times at most.
+# floor, which the programs' verifier refuses (ADR 0033), in any zone. The
+# run asks until the verifier takes the chip (run.sh, settle), AZ_ROUNDS
+# times at most.
 AZ_ZONES="${VG_AZURE_ZONES:-1 2 3}"
 AZ_ROUNDS="${VG_AZURE_ROUNDS:-18}"
 AZ_IMAGE="Canonical:ubuntu-24_04-lts:cvm:latest"
@@ -44,25 +44,21 @@ HOME_ON=/opt/fr/home   # every machine's home of the kit
 KIT_ON=/opt/fr/kit     # the kit, as the runner gave it
 BIN_ON=/opt/fr/bin     # the programs, as the runner built them
 
-# A server of the fleet on Compute Engine is an n2d-standard-8, the
-# training kits' machine for the recipe's eight threads; in the rehearsal,
-# where all five servers and three custodians stand on Compute Engine, an
-# n2d-standard-4: 26 vCPUs in all, as a project with a quota of 32 vCPUs
-# across regions and 16 N2D vCPUs in a region has room for. Training is
-# slower there, and the ring the same.
+# A server of the fleet on Compute Engine is an n2d-standard-8: eight vCPUs
+# for the recipe's eight threads, as in the training kits. In one-cloud, where
+# all five servers and three custodians stand on Compute Engine, it is an
+# n2d-standard-4. The eight machines have 26 vCPUs then, and a quota of 32
+# vCPUs across regions and 16 N2D vCPUs in a region has room for them.
+# Training is slower there, and the ring the same.
 GCP_SERVER=n2d-standard-8
 [ "$LAYOUT" != one-cloud ] || GCP_SERVER=n2d-standard-4
 
-# Compute Engine offers SEV-SNP on N2D in few regions — authority-quorum's
-# machines stood in europe-west4, us-central1, europe-west3 and
-# asia-southeast1 —, and us-east4 refuses it in every zone, as
-# authority-quorum's records of 2026-11-29 found and the rehearsal's first
-# run again. Five servers need places of their own, and
-# three custodians as well: in the rehearsal, where every machine stands on
-# Compute Engine, a machine's place is the zone it stands in, no two servers
-# in one zone and no two custodians (gcp_up). In three clouds a place is a
-# region. Each list of zones begins with a zone where authority-quorum's
-# machines stood.
+# Compute Engine offers SEV-SNP on N2D in few regions, and us-east4 refuses
+# it in every zone. Five servers need places of their own, and three
+# custodians as well. In three clouds a place is a region. In one-cloud it is
+# the zone a machine stands in: no two servers stand in one zone, and no two
+# custodians (gcp_up). Each list of zones begins with one that gave
+# authority-quorum such a machine.
 #
 # where <machine>: where the machine stands in the run's layout — its cloud,
 # its zones (Compute Engine) or region, its type, its chip's family.
@@ -89,7 +85,7 @@ where() {
   esac
 }
 # place_of <machine>: its place as the policy names it — its cloud and
-# region, or in the rehearsal the zone it stands in. This run's, in place of
+# region, or in one-cloud the zone it stands in. This run's, in place of
 # lib.sh's.
 place_of() {
   local cloud zones _
@@ -101,7 +97,7 @@ place_of() {
   fi
   echo "$cloud-$zones"
 }
-# taken <machine> <zone>: in the rehearsal, another machine of its kind — a
+# taken <machine> <zone>: in one-cloud, another machine of its kind — a
 # server; a custodian, or the machine of the reserve, which takes a
 # custodian's place — stands in the zone already.
 taken() {
@@ -151,18 +147,18 @@ keys() {
 # --- the machines ----------------------------------------------------------------------------------------------------
 
 # fits <machine>...: the machines the run makes on Compute Engine fit the
-# project's quotas as they stand — vCPUs across regions, N2D vCPUs and
-# external addresses in each region —, with room left for the public clock's
-# machine, which the same project makes twice a day in us-central1 (four
-# vCPUs, an N2D or a C3, and an address); the run makes nothing otherwise.
-# What EC2 allows is not read: the account's user may not read it.
+# project's quotas as they stand: vCPUs across regions, and N2D vCPUs and
+# external addresses in each region. The run makes nothing otherwise. Room is
+# left for one more machine, which a scheduled job may make in the same
+# project: four vCPUs, an N2D or a C3, and an address in us-central1. EC2's
+# quotas are not read.
 fits() {
   local m
   python3 - "$PROJECT" "$(for m in "$@"; do where "$m"; done)" <<'PY'
 import collections, json, subprocess, sys
 project, lines = sys.argv[1], sys.argv[2].splitlines()
 need_all, need = 4, collections.defaultdict(collections.Counter)
-need["us-central1"].update({"N2D_CPUS": 4, "IN_USE_ADDRESSES": 1})  # the public clock's machine
+need["us-central1"].update({"N2D_CPUS": 4, "IN_USE_ADDRESSES": 1})  # the room left
 for line in lines:
     cloud, zones, kind, _ = line.split()
     if cloud != "gcp":
@@ -197,12 +193,11 @@ PY
 #
 # Each machine is made to end by its cloud's own hand once it has run for
 # MAX_RUN minutes, whatever becomes of the runner: should the runner's own
-# machine go down before the run removes its machines, none runs on.
-# Compute Engine deletes it (--max-run-duration); on EC2 it powers itself
-# off (its cloud-config), and EC2 terminates a machine of the run that
-# powers off (its shutdown behaviour); Azure deallocates it (auto-shutdown),
-# its disk and address left in its resource group. A run of the ring takes
-# some two hours.
+# computer go down before the run removes its machines, none runs on.
+# Compute Engine deletes it (--max-run-duration). On EC2 it powers itself off
+# (its cloud-config), and EC2 terminates a machine of the run that powers off
+# (its shutdown behaviour). Azure deallocates it (auto-shutdown), and leaves
+# its disk and address in its resource group.
 up() {
   local m="$1" cloud zones type family
   read -r cloud zones type family <<< "$(where "$m")"
@@ -219,6 +214,7 @@ gcp_up() {
     again=0
     for z in ${2//,/ }; do
       if [ "$LAYOUT" = one-cloud ] && taken "$m" "$z"; then continue; fi
+      echo "$z" > "$W/zone.$m"   # before the call: one that is cut off can leave a machine
       if gcloud compute instances create "$name" --project "$PROJECT" --zone "$z" \
           --machine-type "$type" --min-cpu-platform "AMD Milan" \
           --confidential-compute-type SEV_SNP --maintenance-policy TERMINATE \
@@ -227,7 +223,6 @@ gcp_up() {
           --tags "$TAG" --no-service-account --no-scopes \
           --metadata "block-project-ssh-keys=TRUE,enable-oslogin=FALSE,enable-guest-attributes=TRUE" --metadata-from-file "user-data=$W/keys/user-data-$m" \
           ${vtpm[@]+"${vtpm[@]}"} > /dev/null 2> "$W/up-$m.err"; then
-        echo "$z" > "$W/zone.$m"
         gcloud compute instances describe "$name" --project "$PROJECT" --zone "$z" \
           --format 'value(networkInterfaces[0].accessConfigs[0].natIP)' > "$W/ip.$m"
         log "   $m: $type, $family, in $z, at $(cat "$W/ip.$m") (round $round)"
@@ -376,7 +371,7 @@ down() {
 remaining() {
   gcloud compute instances list --project "$PROJECT" --filter "name~^$TAG-" --format 'value(name)' 2> /dev/null || echo "Compute Engine's machines, which could not be listed"
   gcloud compute firewall-rules list --project "$PROJECT" --filter "name~^$TAG-" --format 'value(name)' 2> /dev/null || echo "Compute Engine's rules, which could not be listed"
-  if [ -s "$W/aws-sg" ]; then
+  if [ -e "$W/aws-sg" ]; then   # there, and empty, when the call that makes the group was cut off
     aws ec2 describe-instances --region "$AWS_REGION" --filters "Name=tag:Name,Values=$TAG-*" "Name=instance-state-name,Values=pending,running,stopping,stopped" \
       --query 'Reservations[].Instances[].InstanceId' --output text 2> /dev/null || echo "EC2's machines, which could not be listed"
     aws ec2 describe-security-groups --region "$AWS_REGION" --filters "Name=group-name,Values=$TAG" \

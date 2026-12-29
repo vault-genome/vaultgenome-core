@@ -151,7 +151,7 @@ func genuineReport(t *testing.T) []byte {
 	return raw
 }
 
-// withRealSEVParse serialises with the fake-hardware harness, which swaps
+// withRealSEVParse serializes with the fake-hardware harness, which swaps
 // the package's SEV function variables, and checks the real ones are in place.
 func withRealSEVParse(t *testing.T) {
 	t.Helper()
@@ -279,7 +279,7 @@ func TestGCPSEVProducer_QuotesThroughConfigfsTSM(t *testing.T) {
 	require.Equal(t, aux, generic)
 	report, err := realParseSEVSNPReport(ev)
 	require.NoError(t, err)
-	require.True(t, nonceMatchesReportDataSEV(report.ReportData, nonce), "REPORT_DATA must bind the challenge")
+	require.True(t, nonceMatchesReportData(report.ReportData, nonce), "REPORT_DATA must bind the challenge")
 	want := shared_crypto.SHA256(nonce)
 	require.Equal(t, want[:], report.ReportData[:32])
 	require.Equal(t, make([]byte, 32), report.ReportData[32:], "the upper half of REPORT_DATA is zero")

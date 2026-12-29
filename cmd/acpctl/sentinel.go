@@ -226,7 +226,7 @@ func sentinelKeygenCmd(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// readSeed reads an Ed25519 seed file, refusing one other users can read.
+// readSeedBytes reads an Ed25519 seed file, refusing one other users can read.
 func readSeedBytes(path string) ([]byte, error) {
 	seed, err := readPrivateFile(path)
 	if err != nil {

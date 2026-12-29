@@ -8,7 +8,7 @@ package disclosure_test
 // couples each successful emission to one DISCLOSURE_AUTHORIZED audit
 // event.
 //
-// The doctrinal invariants these tests pin down:
+// What these tests hold:
 //
 //  1. Happy-path: N components in → N signed messages out, in order,
 //     with monotonic SequenceIndex [0..N-1] and DisclosureIDs that
@@ -46,6 +46,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vault-genome/vaultgenome-core/internal/audit/chain"
+	"github.com/vault-genome/vaultgenome-core/internal/audit/chain/chaintest"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/disclosure_message"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
@@ -70,7 +71,7 @@ const kidAudit = ids.KeyID("vault-audit-1")
 type sequencerFixture struct {
 	staged   *stagedFixture
 	issuer   *disclosure.StagedIssuer
-	auditChn *chain.InMemoryChain
+	auditChn *chain.PersistentChain
 	clock    shared_time.Clock
 	store    *keys.InMemoryStore
 	auditKID ids.KeyID
@@ -83,7 +84,7 @@ func newSequencerFixture(t *testing.T) *sequencerFixture {
 	require.NoError(t, err)
 
 	iss := newStagedIssuer(t, fx)
-	chn := chain.NewInMemoryChain()
+	chn := chaintest.New()
 
 	return &sequencerFixture{
 		staged:   fx,
@@ -297,9 +298,9 @@ func TestStagedSequencer_Run_HappyPath_EmitsOneAuditEventPerMessage(t *testing.T
 
 func TestStagedSequencer_Run_AuditPayload_CommitsToSealedCiphertext(t *testing.T) {
 	t.Parallel()
-	// The doctrinal promise: an auditor reading the chain can
-	// cross-check a DisclosureMessage's SealedPayload against the
-	// audit event's PayloadHash, without ever opening the seal.
+	// An auditor reading the chain can cross-check a DisclosureMessage's
+	// SealedPayload against the audit event's PayloadHash, without ever
+	// opening the seal.
 	fx := newSequencerFixture(t)
 	seq := newSequencer(t, fx)
 
@@ -328,9 +329,8 @@ func TestStagedSequencer_Run_AuditPayload_CommitsToSealedCiphertext(t *testing.T
 
 func TestStagedSequencer_Run_NoAuditSink_StillEmitsMessages(t *testing.T) {
 	t.Parallel()
-	// With no audit sink, messages still flow through but
-	// AuditEventIDs is empty. This is the "dry-run" mode; not for
-	// production.
+	// With no audit sink, messages still flow through and AuditEventIDs is
+	// empty.
 	fx := newSequencerFixture(t)
 	seq := newSequencerNoAudit(t, fx)
 

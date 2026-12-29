@@ -328,7 +328,7 @@ func TestFailoverCmd_ACustodianAnswersUnderItsCertificate(t *testing.T) {
 func keyFileNames(cfg Config) []string {
 	var names []string
 	for _, k := range keyFiles(cfg) {
-		names = append(names, k.name)
+		names = append(names, k.Name)
 	}
 	return names
 }
@@ -427,7 +427,7 @@ func TestFailoverCmd_ACustodiansHostRefusals(t *testing.T) {
 // the copy LoadMaterials opened — the proof that the key opens on this
 // TEE — is cleared once the custodian's keys are open. So when the store
 // destroys the key, nothing of it is left in the process; the host keeps
-// the key's public half, which the policy names it by (finding A9-6).
+// the key's public half, which the policy names it by.
 func TestCustodianKeys_HoldNoCopyOfTheEscrowKey(t *testing.T) {
 	f := newFailoverFixture(t)
 	policyPath := f.custodyPolicyWith(t, "failover-custody-mine.json", f.mine(t, 2))
@@ -1217,10 +1217,7 @@ func TestCustodianHost_TheWatchReturnsOnceTheTendingIsOver(t *testing.T) {
 // read before their next pass (failoverRun.onTheHostsLog): the keeper of
 // the primary's chain closed by the failover learns from that log alone
 // that the chain ended, and only then destroys the key of a share a
-// re-dealing replaced. As first built they were not told: a custodian that
-// took its share of the standby's first generation before it recorded the
-// chain kept that key until something else came on its log — in the dry
-// run of part two of the authority-quorum kit, never.
+// re-dealing replaced.
 func TestCustodianHost_TheKeepersReadOnWhatTheRunRecords(t *testing.T) {
 	f := newFailoverFixture(t)
 	f.asCustodianHost(t)

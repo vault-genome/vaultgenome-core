@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -105,7 +106,7 @@ func TestKeeper_GivesItsShareOfTheSharingInForce(t *testing.T) {
 	}
 	holdings := func(k *Keeper) []statement.Holding {
 		t.Helper()
-		said, err := k.Holdings()
+		said, err := Keepers{k}.Holdings()
 		must(t, err)
 		return said
 	}
@@ -115,7 +116,7 @@ func TestKeeper_GivesItsShareOfTheSharingInForce(t *testing.T) {
 
 	// What it does not give, and does not name: an opening says of each
 	// sharing what the custodian has a share of to deal.
-	wantErr(t, "a generation it holds nothing of", second(k.Share("genome-000000000009-g9-000000000000")), "this custodian holds no share of")
+	wantErr(t, "a generation it holds nothing of", second(k.dealt("genome-000000000009-g9-000000000000")), "this custodian holds no share of")
 	delete(r.kept, [2]string{aRedealing, gen0.KeyID})
 	wantErr(t, "a share that is not where the re-dealing is kept", second(k.Share(gen0.KeyID)), "no share of that key in that re-dealing")
 	if said := holdings(k); len(said) != 0 {
@@ -125,7 +126,7 @@ func TestKeeper_GivesItsShareOfTheSharingInForce(t *testing.T) {
 		share       keyshare.Share
 		commitments keyshare.Commitments
 	}{kept.share, gen1.Custody.Commitments}
-	wantErr(t, "another sharing kept in its place", second(k.Share(gen0.KeyID)), "the one in force is "+in0.ID()[:12])
+	wantErr(t, "another sharing kept in its place", second(k.Share(gen0.KeyID)), "as its share of the sharing "+in0.ID()[:12])
 	if said := holdings(k); len(said) != 0 {
 		t.Fatalf("a generation with another sharing kept in the place of the one in force is named as held: %+v", said)
 	}
@@ -161,6 +162,23 @@ func TestKeeper_GivesItsShareOfTheSharingInForce(t *testing.T) {
 		t.Fatalf("what custodian two holds by re-dealings, with two generations: %+v", said)
 	}
 	_ = results
+}
+
+// Share is this custodian's share of a generation in the sharing in force
+// for it, with the commitments of that sharing: of those it holds a checked
+// share of (checked), opened as the one it deals is (ShareOf).
+func (k *Keeper) Share(keyID string) (keyshare.Share, keyshare.Commitments, error) {
+	kept, err := k.listed()
+	if err != nil {
+		return keyshare.Share{}, nil, err
+	}
+	in := k.redealt[keyID].redealing
+	for _, c := range k.checked(keyID, kept) {
+		if c.redealing == in {
+			return k.share(keyID, c)
+		}
+	}
+	return keyshare.Share{}, nil, fmt.Errorf("this custodian holds no share of %s in the sharing in force", keyID)
 }
 
 // second is the error of a call that returns a share and its commitments.

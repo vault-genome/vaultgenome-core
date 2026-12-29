@@ -190,8 +190,8 @@ func TestCapture_RefusesABrokenStore(t *testing.T) {
 }
 
 // A blob referenced twice by the manifest is written once: the payload
-// stays content-addressed, the total counts it once, and the restore
-// still verifies both references.
+// stays content-addressed, the total counts it once, and the snapshot
+// describes both references.
 func TestCapture_WritesASharedBlobOnce(t *testing.T) {
 	home, mf := fakeStore(t, "shared:1", config, weights, weights)
 	if mf.Layers[0].Digest != mf.Layers[1].Digest {
@@ -213,67 +213,5 @@ func TestCapture_WritesASharedBlobOnce(t *testing.T) {
 	}
 	if len(snap.Components) != 4 {
 		t.Fatalf("%d components, want 4 (both references are described)", len(snap.Components))
-	}
-	restored := t.TempDir()
-	if _, err := Restore(payload, restored); err != nil {
-		t.Fatal(err)
-	}
-	if err := VerifyComponents(snap, restored); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// A restore cannot begin where its directories cannot be made.
-func TestRestore_RefusesATargetItCannotCreate(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "a-file")
-	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	n, err := Restore([]byte{}, filepath.Join(file, "home"))
-	if err == nil || !strings.Contains(err.Error(), "ollama restore: mkdir") {
-		t.Fatalf("err = %v, want a mkdir refusal", err)
-	}
-	if n != 0 {
-		t.Fatalf("wrote %d bytes before refusing", n)
-	}
-}
-
-// Verification of a restore fails on a blob or a manifest that is not
-// there, naming the file.
-func TestVerifyComponents_ReportsWhatIsMissing(t *testing.T) {
-	home, mf := fakeStore(t, "llama3.2:3b", config, weights)
-	snap, payload, err := CapturePayload("llama3.2:3b", home)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, tc := range map[string]struct {
-		remove func(restored string) string
-		want   string
-	}{
-		"blob": {
-			remove: func(restored string) string {
-				return filepath.Join(restored, "models", "blobs", blobFilename(mf.Layers[0].Digest))
-			},
-			want: "verify: read ",
-		},
-		"manifest": {
-			remove: func(restored string) string { return filepath.Join(restored, "models", snap.ManifestPath) },
-			want:   "verify: read manifest",
-		},
-	} {
-		t.Run(name, func(t *testing.T) {
-			restored := t.TempDir()
-			if _, err := Restore(payload, restored); err != nil {
-				t.Fatal(err)
-			}
-			path := tc.remove(restored)
-			if err := os.Remove(path); err != nil {
-				t.Fatal(err)
-			}
-			err := VerifyComponents(snap, restored)
-			if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), path) {
-				t.Fatalf("err = %v, want %q naming %s", err, tc.want, path)
-			}
-		})
 	}
 }

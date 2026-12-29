@@ -2,32 +2,36 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# The Return Path on an air-gapped host: one SEV-SNP Confidential VM that
-# fills its verifiers' caches while connected (`acpctl tee prefetch`), is
-# then put behind a firewall rule that denies all egress, and runs the
-# Return Path — handshake, gate job, audit — from the caches alone; then
-# the negative (the caches wiped: the handshake refused, naming KDS) and
-# the recovery (the caches restored from a copy: a job gated again).
+# The Return Path on a host with no route to the world.
 #
-# The guest script (cvm-airgap.sh) prints ===AIRGAP-READY=== on its serial
-# console when the caches are filled; this runner then adds the network
-# tag the firewall rule targets, and the guest, seeing the tag in its
-# metadata, waits for KDS to stop answering before it goes on. Results
-# come back on the serial console and are decoded with the Return Path
-# kit's decode-results.sh into evidence/<stamp>/; the runner's own marks
-# (when the tag was added, what the firewall rule says) go beside them.
+# The run:
+#   1. creates a firewall rule that denies all egress to a network tag of
+#      its own, and boots one Confidential VM without the tag
+#      (cvm-airgap.sh is its startup script);
+#   2. connected, the guest fills its verifiers' caches (`acpctl tee
+#      prefetch`) and prints ===AIRGAP-READY=== on its serial console;
+#   3. adds the tag. The guest waits until the chip maker's service stops
+#      answering, then runs the handshake, a gate job and the audit log's
+#      check from the caches alone. With the caches wiped the handshake must
+#      be refused; with the caches back from a copy a job is gated again;
+#   4. writes the results to evidence/<stamp>/, with the runner's own marks
+#      (when the tag was added, what the firewall rule says) beside them;
+#   5. deletes the VM, the bucket and the rule, also after a failure;
+#   6. judges the record (check.sh). It ends with 0 when it prints PASS, and
+#      with 4 when a machine may still run.
 #
-# Usage: run.sh <project> [zone]   (default zone us-central1-c; us-central1-a for TDX)
-# VG_TEE=tdx runs it on an Intel TDX Trust Domain (c3-standard-4) instead:
-# the caches are then Intel's PCS documents (the TCB info of the platform
-# and the QE identity, each good until its nextUpdate), the dead route
-# Intel PCS.
-# VG_RELEASE_TAG=<tag> adds the release's own verification without a
-# route: the runner puts that release's assets in the run's bucket; the
-# guest takes them, cosign and the Sigstore trust root (`cosign
-# initialize`) while connected, and with egress dead verifies every
-# signed file from its Sigstore bundle with --offline — and shows the
-# .sig + .cert pair failing without Rekor, for contrast.
+# Needs gcloud, signed in to a project where you may create a firewall rule
+# on the default network, Go, git and python3: one n2d-standard-4 (SEV-SNP)
+# for about 6 minutes.
+#
+# Usage: run.sh <project> [zone]     (us-central1-c unless given)
+#   VG_TEE=tdx            an Intel TDX Trust Domain instead, a c3-standard-4
+#                         in us-central1-a unless given: the caches are then
+#                         documents of Intel's PCS
+#   VG_RELEASE_TAG=<tag>  that release is verified on the guest too, with no
+#                         route: every signed file from its Sigstore bundle
+#                         with --trusted-root. Two forms of the check that
+#                         need a route fail beside it. Needs gh
 set -euo pipefail
 
 PROJECT="${1:?usage: run.sh <project> [zone]}"
@@ -57,23 +61,22 @@ mark() { echo "$1=$(now)" | tee -a "$RUNNER"; }
 
 cleanup() {
   echo "cleanup: deleting $NAME, gs://$BUCKET and the firewall rule $RULE"
-  gcloud compute instances delete "$NAME" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>&1 || true
-  gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT" >/dev/null 2>&1 || true
+  gcloud compute instances delete "$NAME" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>"$BUILD/err" \
+    || grep -q 'was not found' "$BUILD/err" || { cat "$BUILD/err"; echo "WARNING: $NAME may still run; delete it by hand"; LEFT=1; }
+  drop "gs://$BUCKET" gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT"
   # The rule's deletion is refused while the tagged instance still exists
   # (its deletion takes some 30 s to land): wait for the instance to be
-  # gone, then delete the rule, with retries, and say so if it stays.
+  # gone, then delete the rule.
   for _ in $(seq 1 30); do
     gcloud compute instances describe "$NAME" --project "$PROJECT" --zone "$ZONE" >/dev/null 2>&1 || break
     sleep 5
   done
-  for _ in $(seq 1 6); do
-    gcloud compute firewall-rules delete "$RULE" --project "$PROJECT" --quiet >/dev/null 2>&1 && break
-    sleep 10
-  done
-  gcloud compute firewall-rules describe "$RULE" --project "$PROJECT" >/dev/null 2>&1 && echo "WARNING: the firewall rule $RULE still exists; delete it by hand"
+  DROP_TRIES=6 drop "the rule $RULE" gcloud compute firewall-rules delete "$RULE" --project "$PROJECT" --quiet
   rm -rf "$BUILD"
 }
-trap cleanup EXIT
+# shellcheck source-path=SCRIPTDIR source=../end.sh
+. "$HERE/../end.sh"
+trap end EXIT
 
 echo "build (linux/amd64)"
 ( cd "$ROOT" && for b in sagvd acp-compute acpctl; do
@@ -138,15 +141,10 @@ grep -q "===E2E-END===" "$SERIAL" || { echo "no results after 25 minutes"; tail 
 mark results_seen
 echo "serial capture: $SERIAL ($(shasum -a 256 "$SERIAL" | cut -d' ' -f1))"
 
-DECODED="$("$RP/decode-results.sh" "$SERIAL" "$HERE/evidence" | tee /dev/stderr)"
-EVIDENCE="$(printf '%s\n' "$DECODED" | sed -n 's/.* -> //p' | tail -1)"
-if [ -d "$EVIDENCE" ]; then
-  cp "$RUNNER" "$EVIDENCE/runner-timeline.txt"
-  cp "$BUILD/firewall-rule.json" "$EVIDENCE/firewall-rule.json"
-  cp "$BUILD/instance-tags.txt" "$EVIDENCE/instance-tags.txt"
-  cp "$BUILD/inputs.sha256" "$EVIDENCE/inputs.built.sha256"
-  [ -f "$BUILD/release.sha256" ] && cp "$BUILD/release.sha256" "$EVIDENCE/release-assets.sha256"
-  { echo "tree $(git -C "$ROOT" rev-parse --short HEAD)"; echo "stamp $STAMP"; echo "tee $TEE"; echo "zone $ZONE"; echo "firewall_rule $RULE"; echo "tag $TAG"; echo "release ${RELEASE:-none}"; } > "$EVIDENCE/run.txt"
-  echo "evidence: $EVIDENCE"
-  echo "--- steps.txt"; cat "$EVIDENCE/steps.txt"
-fi
+DECODED="$("$RP/decode-results.sh" "$SERIAL" "$HERE/evidence")"; echo "$DECODED"
+RECORD="${DECODED##* -> }"
+cp "$RUNNER" "$RECORD/runner-timeline.txt"
+cp "$BUILD/firewall-rule.json" "$BUILD/instance-tags.txt" "$RECORD/"
+cp "$BUILD/inputs.sha256" "$RECORD/inputs.built.sha256"
+[ -z "$RELEASE" ] || cp "$BUILD/release.sha256" "$RECORD/release-assets.sha256"
+{ echo "tree $(git -C "$ROOT" rev-parse --short HEAD)"; echo "stamp $STAMP"; echo "tee $TEE"; echo "zone $ZONE"; echo "firewall_rule $RULE"; echo "tag $TAG"; echo "release ${RELEASE:-none}"; } > "$RECORD/run.txt"

@@ -3,10 +3,10 @@
 
 package tee
 
-// The delegated Verifier (ADR 0025, step 2b): the peer's Evidence record
-// goes to a RATS Verifier over Veraison's challenge-response API and the
-// returned EAR is verified under the Verifier's pinned key and judged by
-// the operator's policy. Appraisal — the chip's signature, the vendor
+// The delegated Verifier (ADR 0025): the peer's Evidence record goes to a
+// RATS Verifier over Veraison's challenge-response API and the returned
+// EAR is verified under the Verifier's pinned key and judged by the
+// operator's policy. Appraisal — the chip's signature, the vendor
 // chain, the TCB, the guest policy — is the Verifier's; the pin stays
 // ours: the launch measurement is read from the message we posted, by
 // our own parser, because the bytes we post are the bytes the Verifier
@@ -15,7 +15,7 @@ package tee
 // the EAR's annotated evidence is the scheme's own shape (for SEV-SNP a
 // CoRIM with its CoMID in CBOR) that this side need not decode.
 //
-// The API, as Veraison serves it and the bench's double repeats it:
+// The API, as Veraison serves it and the double in ratstest repeats it:
 //
 //	POST {url}/challenge-response/v1/newSession?nonce=<base64url>  → 201, Location
 //	POST <session>  Content-Type: <evidence media type>            → 200 {"status":"complete","result":"<EAR JWS>"}

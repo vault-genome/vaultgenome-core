@@ -69,7 +69,7 @@ type genomeOptions struct {
 
 // sealTestGenome writes the genome the vg_genome worker would write —
 // genome.json, adapter/, fixtures.json, data/ — packs it as contentdir
-// does, seals it as a v3 bundle and drops bundle + key (or envelope) in
+// does, seals it as a bundle and drops bundle + key (or envelope) in
 // dir.
 func sealTestGenome(t *testing.T, dir string, opts genomeOptions) testGenome {
 	t.Helper()

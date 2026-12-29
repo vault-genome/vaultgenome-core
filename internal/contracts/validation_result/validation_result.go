@@ -1,20 +1,13 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Package validation_result defines the ValidationResult canonical contract —
-// the verdict produced by the three-dimension validation service before any
-// release decision may be constructed.
+// Package validation_result defines the ValidationResult canonical contract:
+// the verdict of the validation service on a candidate, in three dimensions.
 //
-// # Doctrinal role
-//
-// A ReleaseDecision cannot be constructed without a preceding
-// ValidationResult. The aggregation rule — operational short-circuits first,
-// then semantic/behavioral — is authoritative and defined in
-// docs/doctrine/validation-thresholds.md §5. Any implementation of that rule lives
-// in /internal/validation/service and is tested against the six negative
-// scenarios in §8 of that document.
-//
-// Canonical term: "Validation verdict" — docs/doctrine/terminology.md §2, §3.
+// No candidate is released without one (invariant 5, ADR 0004). The
+// operational dimension has a veto: when it fails, the verdict is fail,
+// whatever the other two say (invariant 6). internal/validation/service
+// computes the verdict (Aggregate) and puts it on the audit log.
 package validation_result
 
 import (
@@ -88,16 +81,17 @@ type ValidationResult struct {
 
 	// Dimensions carries one entry per validation axis. The operational
 	// entry is always present; semantic/behavioral may be absent if
-	// operational failed and short-circuited them (§5 aggregation rule).
+	// operational failed, since they are then skipped.
 	Dimensions map[Dimension]DimensionVerdict `json:"dimensions"`
 
-	// OverallVerdict is the aggregated outcome, computed by the aggregation
-	// rule in docs/doctrine/validation-thresholds.md §5.
+	// OverallVerdict is the outcome of the three, by the rule of
+	// service.Aggregate in internal/validation/service.
 	OverallVerdict Verdict `json:"overall_verdict"`
 
 	// Evidence lists pointers to audit events that back the verdict.
 	Evidence []EvidenceRef `json:"evidence,omitempty"`
 
-	// ValidatedAt is the vault-side monotonic timestamp of completion.
+	// ValidatedAt is when the validation was completed, by the vault's
+	// clock.
 	ValidatedAt time.Time `json:"validated_at"`
 }

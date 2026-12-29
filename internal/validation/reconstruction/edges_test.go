@@ -9,42 +9,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/vault-genome/vaultgenome-core/internal/contracts/reconstitution_decision"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/validation_result"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/validation/equivalence"
 )
-
-// replyWith returns an ExternalBackend whose process answers every request
-// with the given bytes (which must contain no single quote).
-func replyWith(resp string) ExternalBackend {
-	return ExternalBackend{Argv: []string{"sh", "-c", "cat >/dev/null; printf '%s' '" + resp + "'"}}
-}
-
-// TestExternalBackend_MalformedResponsesAreOperational proves that a
-// backend answer the adapter cannot turn into a tensor — not JSON, not
-// base64, an unknown dtype — is an Operational refusal naming the defect,
-// so the ladder records the door as errored instead of gating garbage.
-func TestExternalBackend_MalformedResponsesAreOperational(t *testing.T) {
-	cases := map[string]struct {
-		resp string
-		want string
-	}{
-		"not json":      {`{"dtype":"f64",`, "malformed JSON"},
-		"bad base64":    {`{"dtype":"f64","shape":[1],"raw_b64":"***"}`, "not valid base64"},
-		"unknown dtype": {`{"dtype":"int8","shape":[1],"raw_b64":"AA=="}`, "unknown dtype int8"},
-	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			got, err := replyWith(tc.resp).Recompute("a")
-			require.Error(t, err)
-			require.Equal(t, equivalence.Tensor{}, got)
-			require.Equal(t, shared_errors.CategoryOperational, shared_errors.CategoryOf(err))
-			require.Equal(t, shared_errors.CodeFieldValueInvalid, shared_errors.CodeOf(err))
-			require.Contains(t, err.Error(), tc.want)
-		})
-	}
-}
 
 // TestBatchedBackend_LongOutputIsTailed proves that a failing backend's
 // output is kept to its last words in the error, marked as cut, so a verbose
@@ -130,7 +98,7 @@ func TestToDimensionVerdict_NoteReplacesErrorFigures(t *testing.T) {
 // TestReason_MapsVerdictToDecision proves the reconstitution reason: a
 // passing gate reconstructs, a failing one is a validation failure.
 func TestReason_MapsVerdictToDecision(t *testing.T) {
-	require.Equal(t, reconstitution_decision.ReasonReconstructedOK, Reason(equivalence.Verdict{Level: equivalence.LevelExact}))
-	require.Equal(t, reconstitution_decision.ReasonReconstructedOK, Reason(equivalence.Verdict{Level: equivalence.LevelEquivalent}))
-	require.Equal(t, reconstitution_decision.ReasonValidationFailed, Reason(equivalence.Verdict{Level: equivalence.LevelFail}))
+	require.Equal(t, ReasonReconstructedOK, Reason(equivalence.Verdict{Level: equivalence.LevelExact}))
+	require.Equal(t, ReasonReconstructedOK, Reason(equivalence.Verdict{Level: equivalence.LevelEquivalent}))
+	require.Equal(t, ReasonValidationFailed, Reason(equivalence.Verdict{Level: equivalence.LevelFail}))
 }

@@ -21,6 +21,15 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// Store is Stage and then Commit.
+func Store(dir string, r io.Reader, max int64) (Stored, error) {
+	staged, err := Stage(dir, r, max)
+	if err != nil {
+		return Stored{}, err
+	}
+	return staged.Commit()
+}
+
 func TestStore(t *testing.T) {
 	dir := t.TempDir()
 	blob, _, err := SealBytes(Header{ContentKind: ContentDir, ContentRef: "store-test"}, []byte("a sealed payload"))
@@ -162,7 +171,7 @@ func TestOfTheKey_WhatIsListedAndNotThere(t *testing.T) {
 // Two bundles of one key staged at once — read as they come, one after
 // the other or together — are decided by their Commits, one at a time:
 // the first stores, the second is refused for the key, and nothing of
-// either is left staged (finding A8-6: the reading orders nothing).
+// either is left staged (the reading orders nothing).
 func TestStage_ReadsWithoutOrderAndCommitDecides(t *testing.T) {
 	dir := t.TempDir()
 	blob, _, err := SealBytes(Header{ContentKind: ContentDir, ContentRef: "stage-test"}, []byte("a sealed payload"))

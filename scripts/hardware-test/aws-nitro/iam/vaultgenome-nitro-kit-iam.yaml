@@ -1,15 +1,14 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
-  Vault Genome, AWS Nitro Enclaves kit (ADR 0036, part four): the role the
-  kit assumes to run in one Region, and the role of the enclave's parent
-  instance. The parent's role has no permissions of its own; each run's KMS
-  key grants it Decrypt only for an attested enclave of the pinned image.
-  No long-lived keys are created.
+  Vault Genome, AWS Nitro Enclaves kit (ADR 0036): the role the kit assumes
+  to run in one Region, and the role of the enclave's parent instance. The
+  parent's role has no permissions of its own; each run's KMS key grants it
+  Decrypt only for an attested enclave of the pinned image. No long-lived
+  keys are created.
 
 Parameters:
   OperatorUserName:
     Type: String
-    Default: rats-probe
     Description: The IAM user in this account that runs the kit and may assume its role.
   KitRegion:
     Type: String

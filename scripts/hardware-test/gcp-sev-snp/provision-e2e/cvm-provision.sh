@@ -2,30 +2,28 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Startup script for a GCP AMD SEV-SNP Confidential VM (Ubuntu 24.04): a
-# deployment stood up by one command, then proven the way returnpath-e2e
-# proves one.
+# The guest's half of the provision-e2e kit (run.sh): the startup script of an
+# AMD SEV-SNP Confidential VM on Ubuntu 24.04.
 #
-# `acpctl provision` runs the release's acp-keygen, writes both daemons'
-# configurations for the family configfs-tsm says (--provider auto, which
-# is sev-snp here), fetches the Milan chain from AMD KDS and verifies it
-# against the pinned roots, reads each daemon's identity from the chip and
-# pins it on the other side, keeps the operator's token and the audit
-# public key under operator/, and seals every key file to the chip's
-# derived key. Then both daemons start on what it wrote, the real vg_genome
-# worker fine-tunes a genome on this guest, acpctl seals it into the
-# genome directory provision made, a gate job goes over the Return Path,
-# acp-compute restores the model through the door and answers, sagvd
-# judges the answer EXACT, and the audit log verifies under the key
-# provision kept.
+# `acpctl provision` makes the keys with acp-keygen, writes both daemons'
+# configurations for the family that configfs-tsm names (--provider auto,
+# which is gcp-sev-snp here), fetches the Milan chain from AMD's key service
+# and verifies it against the pinned roots, reads each daemon's identity from
+# the chip and pins it on the other side, keeps the operator's token and the
+# audit public key under operator/, and seals every key file to the chip's
+# derived key. Both daemons then start on what it wrote. The vg_genome worker
+# fine-tunes a genome on this guest and acpctl seals it into the genome
+# directory of that deployment. A gate job goes over the Return Path:
+# acp-compute restores the model through the door and answers, sagvd judges
+# the answer, and the audit log is verified under the key that provision kept.
 #
-# Inputs (instance metadata): vg-bucket — GCS bucket holding e2e/{sagvd,
-# acp-compute,acpctl,keygen,genome-worker.tgz}. Output: a base64 tarball
-# of the results on the serial console between ===E2E-BEGIN=== and
-# ===E2E-END=== (three copies), decoded by ../returnpath-e2e/decode-results.sh:
-# provision.json, the identities, the configurations (paths, no secret),
-# the sealed files' shapes, the job view, the logs, the verified audit log.
-# Keys, seeds and the token stay on the VM and die with it.
+# Inputs (instance metadata): vg-bucket, the bucket that holds e2e/{sagvd,
+# acp-compute,acpctl,keygen,genome-worker.tgz}. Output: a base64 tarball of
+# the results on the serial console between ===E2E-BEGIN=== and ===E2E-END===,
+# three copies, which ../returnpath-e2e/decode-results.sh reads:
+# provision.json, the identities, the configurations (paths, no secret), the
+# sealed files' shapes, the job view, the logs, the verified audit log. Keys,
+# seeds and the token stay on the VM and go with it.
 set -u
 exec > >(tee -a /root/e2e.log) 2>&1
 md() { curl -s -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/$1"; }
@@ -38,6 +36,14 @@ T0=$(date +%s.%N)
 mark() { echo "$1=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" >> "$OUT/timeline.txt"; }
 
 step() { echo "== $*"; echo "== $*" >> "$OUT/steps.txt"; }
+came() { # came SECONDS WHAT COMMAND…: waits for it, and the record says whether it came
+  local n=0 limit="$1" what="$2"; shift 2
+  until "$@" > /dev/null 2>&1; do
+    [ "$n" -lt "$limit" ] || { echo "after ${n}s still not: $what" >> "$OUT/steps.txt"; return 1; }
+    sleep 1; n=$((n+1))
+  done
+  echo "$what after ${n}s" >> "$OUT/steps.txt"
+}
 
 step "binaries from gs://$BUCKET/e2e"
 GTOKEN=$(md service-accounts/default/token | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
@@ -124,15 +130,13 @@ KID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["key_id"])
 step "sagvd on what provision wrote"
 ./sagvd -config "$DEPLOY/sagvd.json" > "$OUT/sagvd.log" 2>&1 &
 SAGVD=$!
-n=0; until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-echo "sagvd ready after ${n}s" >> "$OUT/steps.txt"
+came 60 "sagvd ready" curl -sf http://127.0.0.1:9081/readyz
 
 step "acp-compute on what provision wrote, the real door"
 ./acp-compute -config "$DEPLOY/acp-compute.json" > "$OUT/acp-compute.log" 2>&1 &
 WORKER=$!
 n=0; until curl -sf http://127.0.0.1:9082/healthz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-n=0; until grep -q "sagvd session opened" "$OUT/sagvd.log" || [ $n -ge 90 ]; do sleep 1; n=$((n+1)); done
-echo "session opened after ${n}s" >> "$OUT/steps.txt"
+came 90 "session opened" grep -q "sagvd session opened" "$OUT/sagvd.log"
 
 step "the gate job over the Return Path"
 TOKEN=$(cat "$DEPLOY/operator/api_token")
@@ -145,9 +149,8 @@ for i in $(seq 1 300); do
   sleep 1
   curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9080/v1/jobs/$JOB" > "$OUT/job.json"
   ST=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$OUT/job.json" 2>/dev/null)
-  [ "$ST" = succeeded ] || [ "$ST" = failed ] && break
+  [ "$ST" = succeeded ] || [ "$ST" = failed ] && { mark job_done; break; }
 done
-mark job_done
 echo "job status=$ST after ${i}s" >> "$OUT/steps.txt"
 python3 - "$OUT/job.json" "$OUT/steps.txt" <<'PY'
 import json, sys

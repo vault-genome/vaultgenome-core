@@ -30,12 +30,12 @@ func (v *slowVerifier) Verify(e tee.Evidence, n tee.Nonce) (tee.Measurement, err
 }
 
 // While the sentinel holds a custodian's word to its chip — for as long as
-// the chip's maker takes to answer — it says its heartbeat and deals as
-// before: what every custodian watches for does not wait on the report of
-// one custodian's chip. Whoever holds one custodian's signing key can name
-// a chip whose certificates are slow to come; before this was built the
-// heartbeat stood still for that long, and the other custodians took the
-// silence for the loss of the primary.
+// the chip's maker takes to answer — it says its heartbeat and deals on:
+// what every custodian watches for does not wait on the report of one
+// custodian's chip. Whoever holds one custodian's signing key can name a
+// chip whose certificates are slow to come. If the heartbeat stood still
+// for that long, the other custodians would take the silence for the loss
+// of the primary.
 func TestAWordIsHeldToItsChipOutsideTheLockOfTheHeartbeat(t *testing.T) {
 	r := newRig(t)
 	_, pubs := custodianKeys(t, 3)

@@ -3,19 +3,16 @@
 
 package tee
 
-// Proof that the REAL SEV-SNP verify path works on a GENUINE AZURE hardware
-// report — the second cloud after GCP. The report under
-// test/captures/azure-sev-snp/live/ was extracted from a live
-// Azure Confidential VM (Standard_DC4as_v5, AMD SEV-SNP, production) via the
-// vTPM/HCL report at NV index 0x1400001. Azure mediates SNP through the
-// paravisor + vTPM, so the raw AMD-signed report is embedded in the HCL blob;
-// report.bin is the extracted 1184-byte SNP report (signing_key=VCEK,
-// mask_chip_key=0). The report's REPORT_DATA binds the Azure runtime data
-// (runtime-data.bin), not our own key — binding our key would run through the
-// vTPM AK, a follow-up. This test proves the report chains to AMD ARK-Milan.
+// The SEV-SNP verifier on a report made by a chip in Azure. The files under
+// test/captures/azure-sev-snp/live/ come from a Confidential VM
+// (Standard_DC4as_v5, production mode, signed by the VCEK, mask_chip_key 0).
+// Azure keeps the report in the vTPM, at NV index 0x1400001, inside the HCL
+// report; report.bin is AMD's 1184 bytes taken out of it. Its REPORT_DATA
+// binds Azure's runtime data (runtime-data.bin); a challenger's nonce is bound
+// by the vTPM's quote (azure_vtpm.go), which this test does not touch.
 //
-// VCEK + cert chain are fetched from AMD KDS on first run and cached next to the
-// report for offline CI thereafter.
+// The VCEK and AMD's certificate chain lie beside the report, so the test
+// needs no network.
 
 import (
 	"os"

@@ -16,9 +16,7 @@ import (
 
 // Every list of packages in the tree is read for known vulnerabilities by
 // the gate's osv-scanner, by its name (docs/doctrine/ci-security-policy.md
-// §5). Until 2026-12-26 the step named two Go modules and its comment said
-// that Scorecard reads the same ones: the worker's runtime, the oracle's
-// module and two kits' lists had advisories that the gate did not show.
+// §5): the product's modules, the worker's runtime, the tools' and the kits'.
 
 // packageList is a file that says which packages, in which versions, are
 // installed or built.

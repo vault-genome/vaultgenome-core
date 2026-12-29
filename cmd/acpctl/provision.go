@@ -146,7 +146,7 @@ func (o *provisionOptions) commonFlags(flags *flag.FlagSet) {
 	flags.StringVar(&o.binDir, "bin-dir", "", "where the release's acp-keygen, sagvd and acp-compute are (default: beside acpctl, then PATH)")
 	flags.StringVar(&o.provider, "provider", "", "the TEE family the daemon(s) on this host attest with: gcp-sev-snp, aws-sev-snp, gcp-tdx, azure-sev-snp, simulated, or auto (configfs-tsm says which — on EC2 the machine's vendor — or the vTPM's HCL report under Azure's paravisor)")
 	flags.StringVar(&o.acceptWithout, "accept-without", "", "the AMD bulletins, separated by commas (AMD-SB-3059,AMD-SB-3061), a SEV-SNP peer's chip is accepted without, on the record: tee.peer.sev_snp.accept_without of the daemon(s) on this host. The verifier's refusal names the ones a chip lacks (ADR 0033)")
-	flags.StringVar(&o.sealer, "sealer", "auto", "tee.sealer for the daemon(s) on this host: auto, tee or tpm2 (ADR 0025 step 1b)")
+	flags.StringVar(&o.sealer, "sealer", "auto", "tee.sealer for the daemon(s) on this host: auto, tee or tpm2 (ADR 0025)")
 	flags.BoolVar(&o.insecureSimulation, "insecure-simulation", false, "allow the simulated TEE (development only; the daemons refuse it otherwise)")
 	flags.StringVar(&o.logLevel, "log-level", "info", "the daemons' log level")
 	flags.BoolVar(&o.force, "force", false, "overwrite an existing deployment directory's files")
@@ -578,8 +578,8 @@ func bootPinned(family tee.Provider) bool {
 // Azure families the boot without PCR 10, IMA's runtime log, which the
 // images Azure ships extend as files are first read — a digest over it
 // names one moment of one boot, and a pin or a seal taken then does not
-// hold across a restart (ADR 0037, amendment of 2026-10-28). Empty where
-// the daemon's default serves.
+// hold across a restart (ADR 0037). Empty where the daemon's default
+// serves.
 func bootPCRsFor(family tee.Provider) string {
 	if family == tee.ProviderAzureSEVSNP || family == tee.ProviderAzureCGPU {
 		return tee.TPMBootPCRsWithoutIMA

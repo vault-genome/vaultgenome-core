@@ -2,19 +2,23 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Capture a genuine Intel TDX quote from a Google Cloud Confidential VM
-# (c3, Intel TDX) through the kernel's configfs-tsm interface, with a
-# caller nonce bound into REPORTDATA — the raw material the TDX producer
-# and verifier are built and tested against (step 6a of the production
-# program). Also captures what the guest sees of itself (kernel, dmesg,
-# /dev/tdx_guest, cpu flags) and the Intel PCS artifacts the verifier needs
-# offline (TCB info for the quote's FMSPC, QE identity, root CA and CRLs).
+# Two genuine quotes of an Intel TDX Trust Domain of Google Cloud, each over a
+# nonce of the kit's own, and the documents with which a verifier judges them
+# offline. The TDX verifier's tests read such a capture.
 #
-# Everything captured is public by construction: a quote is a signed
-# statement about the guest, the PCK chain and PCS documents are Intel's
-# published certificates. No key, seed or token is produced or kept.
+# The guest (cvm-tdx-capture.sh, its startup script) asks the kernel's
+# configfs-tsm for the quotes and records what it sees of itself: the kernel,
+# its messages, the device, the CPU flags. pcs_fetch.py then takes from
+# Intel's PCS the TCB info for the quote's FMSPC, the QE identity, the root CA
+# and the revocation lists. All of it goes to evidence/<stamp>/ and is public:
+# a quote is a signed statement about the guest, and the rest is what Intel
+# publishes. No key, seed or token is made. The VM and the bucket are deleted,
+# also after a failure. The run ends with 4 when a machine may still run.
 #
-# Usage: run.sh <project> [zone]   (c3-standard-4 for a few minutes)
+# Needs gcloud, signed in to a project with the Compute and Storage APIs on,
+# python3 and a way to Intel's PCS: one c3-standard-4 for about 5 minutes.
+#
+# Usage: run.sh <project> [zone]     (us-central1-a unless given)
 set -euo pipefail
 
 PROJECT="${1:?usage: run.sh <project> [zone]}"
@@ -27,11 +31,16 @@ BUCKET="$PROJECT-vg-tdx-$LOW"
 BUILD="$(mktemp -d)"
 EVIDENCE="$HERE/evidence/$STAMP"
 
+# shellcheck source-path=SCRIPTDIR source=../../drop.sh
+. "$HERE/../../drop.sh"
 cleanup() {
+  cleaning "$HERE"
   echo "cleanup: deleting $VM and gs://$BUCKET"
-  gcloud compute instances delete "$VM" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>&1 || true
-  gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT" >/dev/null 2>&1 || true
+  gcloud compute instances delete "$VM" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null 2>"$BUILD/err" \
+    || grep -q 'was not found' "$BUILD/err" || { cat "$BUILD/err"; echo "WARNING: $VM may still run; delete it by hand"; LEFT=1; }
+  drop "gs://$BUCKET" gcloud storage rm -r "gs://$BUCKET" --project "$PROJECT"
   rm -rf "$BUILD"
+  [ -z "${LEFT:-}" ] || exit 4
 }
 trap cleanup EXIT
 

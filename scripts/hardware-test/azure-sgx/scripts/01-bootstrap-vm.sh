@@ -2,41 +2,46 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# 01-bootstrap-vm.sh — install Intel SGX DCAP, Open Enclave SDK, Go,
-# Ollama, and the Vault Genome acpctl binary on a fresh Azure DCsv3
-# SGX VM. Idempotent — safe to re-run.
+# 01-bootstrap-vm.sh: prepare a fresh Azure DCsv3 VM for the SGX kit.
+#
+# It installs Intel's DCAP libraries, the Open Enclave SDK, Go and Ollama, and
+# sets Intel's quote provider up for Azure. Each download is checked against a
+# hash or against the fingerprint of its signing key. It can run again on the
+# same VM.
 
 set -euo pipefail
 
-# Go 1.27.2 is the toolchain the module names; the tarball is checked
-# against its go.dev sha256 before it is unpacked.
-GO_VERSION="1.27.2"
-GO_SHA256="ecbadb99091a3f46e31f5f934b068b1864eafa7995211b39eaddf76996045fe5"  # go.dev/dl, go1.27.2.linux-amd64.tar.gz
+# Go, checked against the sha256 of go.dev before it is unpacked.
+GO_VERSION="1.27.5"
+GO_SHA256="174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91"  # go.dev/dl, go1.27.5.linux-amd64.tar.gz
 
-# Repository signing keys, checked by fingerprint after download (recorded
-# 2026-10-14 with `gpg --show-keys --with-fingerprint`).
+# The key that signs Intel's packages, checked by its fingerprint after the
+# download. `gpg --show-keys --with-fingerprint` gave this one on 2026-10-14.
 INTEL_SGX_KEY_FPR="150434D1488BF80308B69398E5C7F0FA1C6C6C3C"   # CN=Intel(R) Software Development Products
 
-# Open Enclave 0.19.19 (2026-10-02) for Ubuntu 22.04, from the project's
-# GitHub release, checked against the package's sha256 recorded 2026-10-14.
+# Open Enclave for Ubuntu 22.04, from the project's GitHub release, checked
+# against this sha256.
 OE_VERSION="0.19.19"
 OE_DEB_SHA256="b9ed505b717e3e108c516fd837bad955d541886354832af7ea9377126d5fcc08"
 
-# import_apt_key <url> <fingerprint> <keyring>: a key whose fingerprint is
-# not the recorded one is not installed.
+# import_apt_key <url> <fingerprint> <keyring>: of the keys in the file at the
+# address, the one with this fingerprint is installed and no other.
 import_apt_key() {
-  local url="$1" fpr="$2" keyring="$3" tmp
-  tmp="$(mktemp)"
-  curl -fsSL "$url" -o "$tmp"
-  local keyinfo
-  keyinfo="$(gpg --batch --quiet --show-keys --with-colons "$tmp" 2>/dev/null || true)"
-  if ! grep -q "^fpr:::::::::${fpr}:" <<<"${keyinfo}"; then
-    echo "ERROR: key at $url does not have fingerprint $fpr; not installing it" >&2
-    rm -f "$tmp"
+  local url="$1" fpr="$2" keyring="$3" tmp got
+  tmp="$(mktemp -d)"
+  curl -fsSL "$url" -o "$tmp/file"
+  gpg --batch --quiet --homedir "$tmp" --import "$tmp/file" 2>/dev/null || true
+  gpg --batch --quiet --homedir "$tmp" --export "$fpr" >"$tmp/key" 2>/dev/null || true
+  # The fingerprints of what was taken out, its subkeys left aside.
+  got="$(gpg --batch --quiet --homedir "$tmp" --show-keys --with-colons "$tmp/key" 2>/dev/null \
+    | awk -F: '$1 == "pub" {own = 1} $1 == "fpr" && own {print $10; own = 0}' || true)"
+  if [ "$got" != "$fpr" ]; then
+    echo "ERROR: the file at $url does not hold the key $fpr; nothing is installed from it" >&2
+    rm -rf "$tmp"
     exit 1
   fi
-  sudo gpg --batch --yes --dearmor -o "$keyring" "$tmp"
-  rm -f "$tmp"
+  sudo install -m 0644 "$tmp/key" "$keyring"
+  rm -rf "$tmp"
 }
 
 echo "=== verify Intel SGX devices present on this Azure SGX VM ==="
@@ -67,21 +72,18 @@ if ! dpkg -l libsgx-enclave-common 2>/dev/null | grep -q '^ii'; then
     sgx-aesm-service
 fi
 
-# -dev packages for sgx-quote-binding/verify-quote.c (sgx_quote_3.h,
-# sgx_dcap_quoteverify.h). Idempotent — apt is a no-op if already
-# installed.
+# The headers that sgx-quote-binding/host/verify-quote.c includes
+# (sgx_quote_3.h, sgx_dcap_quoteverify.h).
 sudo apt-get install -y -qq \
   libsgx-dcap-ql-dev libsgx-dcap-quote-verify-dev 2>/dev/null || true
 sudo systemctl enable --now aesmd 2>/dev/null || true
 
 echo
 echo "=== install Open Enclave SDK (provides oeutil for quote generation + verification) ==="
-# History: Intel deprecated download.01.org/openenclave/ (returns 404), and
-# Microsoft's prod apt repository no longer carries open-enclave for jammy
-# (checked 2026-10-14), so the package comes from the project's GitHub
-# release, one version, checked against its sha256 before dpkg sees it.
-# Non-fatal: workload tests proceed even if the install fails (smoke-test
-# fallback in 02-capture-attestation.sh).
+# The package comes from the project's GitHub release: neither Intel's
+# download site nor Microsoft's apt repository has it for Ubuntu 22.04
+# (2026-10-14). It is checked against its sha256 before dpkg sees it. Without
+# it no quote can be made: 02-capture-attestation.sh then ends with 1.
 if ! dpkg -l open-enclave 2>/dev/null | grep -q '^ii'; then
   OE_URL="https://github.com/openenclave/openenclave/releases/download/v${OE_VERSION}/Ubuntu_2204_open-enclave_${OE_VERSION}_amd64.deb"
   # apt treats an argument as a local package only when its path ends in .deb
@@ -103,33 +105,32 @@ fi
 if command -v oeutil >/dev/null 2>&1; then
   echo "✓ oeutil at: $(command -v oeutil)"
 else
-  echo "WARNING: oeutil not available — 02b/02f will use smoke-test fallback."
-  echo "         Workload tests (Demo 1 + 2 + tamper + inference) will run normally."
+  echo "WARNING: oeutil not available: 02-capture-attestation.sh cannot make a quote and will end with 1."
 fi
 
-# The quote provider: Intel's QPL (libsgx-dcap-default-qpl, installed above)
-# configured for Azure. Azure registers DCsv3 hosts with Intel indirectly, so
-# a PCK certificate is only available from Azure's Trusted Hardware Identity
-# Management (THIM), never from Intel PCS directly; TCB info, QE identity and
-# the CRLs may come from THIM or from Intel PCS. This is the configuration
-# Microsoft documents for Intel QPL with THIM (learn.microsoft.com, "Trusted
-# Hardware Identity Management", 2026-03-26; it also says Ubuntu 24.04 must
-# use the Intel QPL), with collateral_service on Intel's current endpoint as
-# Intel's own sgx_default_qcnl.conf lists it.
+# The quote provider is Intel's QPL (libsgx-dcap-default-qpl, installed above),
+# set up for Azure. Azure registers DCsv3 hosts with Intel indirectly, so a PCK
+# certificate comes only from Azure's Trusted Hardware Identity Management
+# (THIM), never from Intel PCS. TCB info, QE identity and the CRLs may come
+# from either. This is the configuration that Microsoft documents for Intel's
+# QPL with THIM (learn.microsoft.com, "Trusted Hardware Identity Management",
+# 2026-03-26; it also says that Ubuntu 24.04 must use Intel's QPL).
+# collateral_service is the current endpoint of Intel, as Intel's own
+# sgx_default_qcnl.conf lists it.
 #
-# Until 2026-10-15 the kit used the Microsoft Azure DCAP client
-# (az-dcap-client 1.13.1) as the provider, at its default collateral
-# version; with it the kit's libsgx-dcap-quote-verify caller returned
-# SGX_QL_TCBINFO_CHAIN_ERROR (0xE03A). Measured that day on one quote
-# (the run's qpl-selection.txt): the Azure DCAP client at its default (v1)
-# and at v4 answers 0xE03A, at v2 0xE01B (no collateral), at v3 0x0000;
-# Intel's QPL on THIM v3 for everything answers 0x0000 with THIM's
-# collateral past its nextUpdate (expiration status 1), on THIM v4 0xE03A,
-# and on THIM v3 for the certificate with Intel PCS v4 for the rest
-# 0xA007 — the chain valid, within validity, with Intel's current TCB
-# status for the platform (SW_HARDENING_NEEDED). The kit takes the last:
-# the provider Microsoft documents, current collateral, Intel's own word on
-# the TCB.
+# The other provider is Microsoft's Azure DCAP client (az-dcap-client 1.13.1).
+# Both were measured on one VM, with the kit's caller of
+# libsgx-dcap-quote-verify (run 20261015T043607Z, qpl-selection.txt):
+#   Azure DCAP client, its default (v1) and v4   0xE03A, TCB info chain error
+#   Azure DCAP client, v2                        0xE01B, no collateral
+#   Azure DCAP client, v3                        0x0000
+#   Intel's QPL, THIM v3 for everything          0x0000, but THIM's collateral
+#                                                is past its nextUpdate
+#   Intel's QPL, THIM v4                         0xE03A
+#   Intel's QPL, THIM v3 for the certificate,    0xA007: the chain is valid and
+#   Intel PCS v4 for the rest                    current, SW_HARDENING_NEEDED
+# The kit takes the last one: the provider that Microsoft documents, current
+# collateral, and Intel's own word on the TCB.
 echo
 echo "=== the quote provider: Intel QPL, PCK certificates from Azure THIM, the rest of the collateral from Intel PCS ==="
 sudo tee /etc/sgx_default_qcnl.conf >/dev/null <<'QCNL'
@@ -151,25 +152,23 @@ sudo tee /etc/sgx_default_qcnl.conf >/dev/null <<'QCNL'
   }
 }
 QCNL
-# libdcap_quoteprov.so.1 is Intel's QPL; the unversioned name the verifiers
-# dlopen points at it too (an earlier bootstrap of the same VM may have
-# pointed it elsewhere).
+# libdcap_quoteprov.so.1 is Intel's QPL. The verifiers open the name without a
+# version, so that one points at it too.
 sudo ln -sf /usr/lib/x86_64-linux-gnu/libdcap_quoteprov.so.1 /usr/lib/x86_64-linux-gnu/libdcap_quoteprov.so
 ls -la /usr/lib/x86_64-linux-gnu/libdcap_quoteprov.so*
 cat /etc/sgx_default_qcnl.conf
 
-# aesmd loads the provider once; restart it so quote generation goes
-# through the configuration above.
+# aesmd loads the provider once, so it is restarted to take up the
+# configuration above.
 echo
 echo "=== restart aesmd so quote generation uses the configured provider ==="
 sudo systemctl restart aesmd
 sleep 2
 sudo systemctl is-active aesmd && echo "✓ aesmd reloaded"
 
-# AESM daemon must be running for oeutil generate-evidence to call into
-# the SGX DCAP quoting enclave. Bootstrap above already enabled it via
-# systemctl enable --now, but verify here and add azureuser to sgx group
-# (so non-root code can use /dev/sgx_provision).
+# oeutil generate-evidence reaches the quoting enclave through aesmd, so aesmd
+# must run. The user joins the group sgx_prv, which may open
+# /dev/sgx_provision; that holds from the next login on.
 if ! systemctl is-active aesmd >/dev/null 2>&1; then
   echo "(re-starting aesmd...)"
   sudo systemctl restart aesmd 2>/dev/null || true
@@ -192,20 +191,20 @@ fi
 echo
 echo "=== install Ollama (CPU-only) ==="
 if ! command -v ollama >/dev/null 2>&1; then
-  # Pinned, not piped: the installer is checked before it runs, like the Go
-  # tarball above. Recorded 2026-10-14 with:
-  #   curl -fsSL https://ollama.com/install.sh -o install.sh && sha256sum install.sh
-  # When ollama.com updates the script, review it and re-record hash and date.
-  OLLAMA_INSTALL_SHA256="25f64b810b947145095956533e1bdf56eacea2673c55a7e586be4515fc882c9f"  # ollama.com/install.sh, 2026-10-14
+  # The installer is that of the release it installs, and is checked before it
+  # runs, as the Go archive above is. The script that ollama.com gives changes
+  # with each release.
+  OLLAMA_VERSION="0.40.4"
+  OLLAMA_INSTALL_SHA256="25f64b810b947145095956533e1bdf56eacea2673c55a7e586be4515fc882c9f"
   OLLAMA_INSTALLER="$(mktemp)"
   trap 'rm -f "$OLLAMA_INSTALLER"' EXIT
-  curl -fsSL https://ollama.com/install.sh -o "$OLLAMA_INSTALLER"
+  curl -fsSL "https://github.com/ollama/ollama/releases/download/v${OLLAMA_VERSION}/install.sh" -o "$OLLAMA_INSTALLER"
   if ! echo "${OLLAMA_INSTALL_SHA256}  ${OLLAMA_INSTALLER}" | sha256sum -c -; then
     echo "ERROR: ollama install.sh sha256 mismatch; not running it" >&2
     rm -f "$OLLAMA_INSTALLER"
     exit 1
   fi
-  sh "$OLLAMA_INSTALLER"
+  OLLAMA_VERSION="$OLLAMA_VERSION" sh "$OLLAMA_INSTALLER"
   rm -f "$OLLAMA_INSTALLER"
 fi
 
@@ -215,11 +214,13 @@ mkdir -p ~/vg ~/vg/evidence
 
 echo
 echo "=== capture VM identity from Azure IMDS ==="
+# The comment of an SSH public key is most often the mail of whoever runs the
+# kit: the record keeps the key alone.
 {
   echo "=== Azure IMDS metadata ==="
   curl -fs -H "Metadata: true" \
     "http://169.254.169.254/metadata/instance?api-version=2021-12-13" 2>/dev/null \
-    | jq . || echo "IMDS unavailable"
+    | jq '(.compute.publicKeys[]?.keyData | strings) |= (split(" ")[:2] | join(" "))' || echo "IMDS unavailable"
 } | tee ~/vg/evidence/azure-imds.json
 
 echo

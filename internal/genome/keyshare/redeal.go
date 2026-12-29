@@ -297,30 +297,6 @@ func weighted(pts []point, ws []*big.Int) point {
 	return acc
 }
 
-// Redealt returns the commitments of the sharing that the dealings make
-// of the sharing whose commitments are old: the combination of the
-// dealers' commitments by the interpolation weights of their indices.
-// All of it is public, so whoever holds the dealings computes the same.
-// The first commitment of the result is the first of old: the new
-// sharing is of the same key.
-func Redealt(old Commitments, dealings []Dealing) (Commitments, error) {
-	oldPts, err := old.points()
-	if err != nil {
-		return nil, err
-	}
-	newPts, _, err := redealt(oldPts, dealings)
-	if err != nil {
-		return nil, err
-	}
-	out := make(Commitments, len(newPts))
-	for j, p := range newPts {
-		if out[j], err = p.encode(); err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
-}
-
 // redealt returns the commitments of the new sharing as points, and for
 // each dealing the commitments its sub-shares are held to.
 func redealt(old []point, dealings []Dealing) ([]point, [][]point, error) {

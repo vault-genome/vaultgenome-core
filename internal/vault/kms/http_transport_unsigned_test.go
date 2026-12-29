@@ -15,12 +15,11 @@ import (
 )
 
 // What a destination answers in place of a receipt, with nothing its TEE
-// signed, is no word on the restore (finding A8-5): an answer that its
-// restore failed, a refusal, a request it calls wrong — each Operational,
-// whatever status or category it names, so that a custodian asks again
-// and its run does not end on it. As first built such an answer was
-// taken at its word: one 422, 403 or 400, from whoever sent it, ended the
-// custodian's run and its process.
+// signed, is no word on the restore: an answer that its restore failed, a
+// refusal, a request it calls wrong — each Operational, whatever status
+// or category it names, so that a custodian asks again. Taken at its
+// word, one 422, 403 or 400 from whoever is on the way would end the
+// custodian's run.
 func TestHTTPTransport_AnAnswerNobodySignedIsNoWordOnTheRestore(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {

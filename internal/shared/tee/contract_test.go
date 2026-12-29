@@ -13,44 +13,26 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
-// Reusable Producer / Verifier / Sealer contract test suite.
+// The contract of a Producer with its Verifier, and of a Sealer: what holds of
+// every family that implements these interfaces (ADR 0001).
+// RunProducerVerifierContract and RunSealerContract check it of the family they
+// are given, which here is the simulated TEE. The tests are in package tee_test
+// and use the interfaces from outside, as the packages that call them do.
 //
-// Purpose (iteration 5 R-10 hardening — 00_Bootstrap_Contracts_Doctrine
-// §15). The interface surface in /internal/shared/tee is explicitly
-// frozen for the V1 MVP and for the V2 production backend. When the
-// Stage D simulated backend is replaced by a real TDX / SGX / SEV
-// implementation, the swap must be surgical: only the constructor
-// changes, all call sites keep working. This file encodes the full
-// contract so the V2 backend has a drop-in conformance harness: run
-// RunProducerVerifierContract + RunSealerContract against the new
-// backend and a passing build is the contract of the interface.
-//
-// The tests live in the _test package to exercise the interface from
-// outside — mirroring how trust / keys / disclosure call into /shared/tee.
-//
-// Each sub-contract takes a factory closure instead of a concrete
-// instance so that every case in the suite gets a FRESH backend; this
-// prevents cross-test state leakage (e.g., a sealing-key cache) from
-// masking a bug.
+// Each contract takes a function that builds what it tests, so that every case
+// has one of its own and no state passes from one case to the next.
 
-// producerFactory builds a Producer + the Verifier the challenger needs
-// to check its Evidence. Separate from the production constructor so the
-// factory can pre-wire whatever out-of-band trust the backend needs
-// (public key + measurement for the simulator; real root-of-trust
-// material for a TDX backend).
+// producerFactory builds a Producer, and the Verifier that is to accept it:
+// one that trusts its key or its root and expects its measurement.
 type producerFactory func(t *testing.T) (tee.Producer, tee.Verifier)
 
-// sealerFactory builds a Sealer. Ciphertext produced by one Sealer must
-// be openable by a second Sealer of the "same" backend identity — real
-// TEEs model this explicitly (the hardware sealing key survives a reset
-// if the measurement is unchanged). The factory therefore returns a
-// builder too, so cross-instance unsealing can be exercised.
+// sealerFactory builds a Sealer, and a function that builds the same host's
+// Sealer again: what the first sealed, the second has to open, as after a
+// restart.
 type sealerFactory func(t *testing.T) (tee.Sealer, func(t *testing.T) tee.Sealer)
 
-// RunProducerVerifierContract runs every test that any Producer /
-// Verifier pair must pass. Call this from the backend-specific _test.go.
-// It is factored into sub-tests so a failing backend reports the exact
-// case.
+// RunProducerVerifierContract runs the contract of a Producer and its
+// Verifier, each case as a test of its own.
 func RunProducerVerifierContract(t *testing.T, newPair producerFactory) {
 	t.Helper()
 	t.Run("RoundTrip", func(t *testing.T) {
@@ -129,8 +111,8 @@ func RunProducerVerifierContract(t *testing.T, newPair producerFactory) {
 	})
 }
 
-// RunSealerContract runs every test that any Sealer must pass. Callable
-// from the backend-specific test file exactly like RunProducerVerifierContract.
+// RunSealerContract runs the contract of a Sealer, each case as a test of its
+// own.
 func RunSealerContract(t *testing.T, newPair sealerFactory) {
 	t.Helper()
 	t.Run("RoundTrip", func(t *testing.T) {
@@ -197,14 +179,7 @@ func RunSealerContract(t *testing.T, newPair sealerFactory) {
 	})
 }
 
-// ---- Apply the contract to the Simulated backend ---------------------------
-
-// These two entry points anchor the iteration-5 doctrine: the simulated
-// backend is a first-class implementation of the frozen interface, and
-// the same suite must also run (unchanged) against the V2 real-hardware
-// backend the moment it lands. Adding a new backend means writing one
-// new test file that calls these two functions with its own factory —
-// nothing else changes.
+// ---- The simulated TEE under the contract ----------------------------------
 
 func TestContract_Simulated_ProducerVerifier(t *testing.T) {
 	t.Parallel()

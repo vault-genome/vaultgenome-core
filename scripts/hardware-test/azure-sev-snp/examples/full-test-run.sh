@@ -2,21 +2,26 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# full-test-run.sh — orchestrate the entire Azure SEV-SNP kit end-to-end
-# against a single Confidential VM. Run from your laptop. The runner:
+# full-test-run.sh: run the Azure SEV-SNP kit on one Confidential VM, from your
+# computer.
 #
-#   1. terraform apply       provisions a DCasv5 Confidential VM
-#   2. uploads scripts        pushes the kit's scripts/ dir to the VM
-#   3. ssh + bootstrap        installs Go + Ollama + acpctl + snpguest (every download checked)
-#   4. runs Demo 1            single-bundle round-trip + tamper test
-#   5. captures AMD chain     SEV-SNP report from the vTPM + ARK→ASK→VCEK + verify,
-#                             the manifest naming what Demo 1 sealed
-#   6. captures MAA chain     Microsoft Azure Attestation JWT + verify
-#   7. runs Demo 2            chain operations
-#   8. (optional) inference   empirical model output comparison
-#   9. packs evidence         single tar archive
-#  10. downloads it           scp to your laptop
-#  11. terraform destroy      tears VM down (no ongoing billing)
+# It makes the VM with Terraform (../terraform), copies the scripts of
+# ../scripts and acpctl to it, and runs them there: a model is sealed, opened
+# and asked, and the VM's attestation report and a vTPM quote over the
+# manifest of what was sealed are verified on the VM and by Microsoft Azure
+# Attestation. It downloads the record to ../terraform and destroys the VM. A
+# step that fails ends the run, and its exit code is the run's: what the VM
+# holds by then is downloaded, and the VM is destroyed all the same.
+#
+# Needs az, signed in, terraform, ssh, scp and curl. These variables are read:
+#   ACPCTL=<file>             acpctl for Linux; default bin/acpctl of the tree
+#   SSH_KEY=<file>            private key, with <file>.pub; default
+#                             ~/.ssh/id_ed25519
+#   SSH_FROM=<address>/32     who may reach port 22 of the VM; default this
+#                             computer, as api.ipify.org sees it
+#   TF_VAR_location=<region>  default eastus2
+#   ARM_SUBSCRIPTION_ID=<id>  default the subscription that az is signed in to
+#   VG_KEEP_ON_FAILURE=1      leaves the VM of a failed run for a look
 
 set -euo pipefail
 
@@ -37,41 +42,77 @@ if [ ! -f "${SSH_KEY}" ] || [ ! -f "${SSH_KEY}.pub" ]; then
   exit 1
 fi
 
-# Ensure az CLI is logged in
 if ! az account show >/dev/null 2>&1; then
   echo "ERROR: 'az' CLI is not logged in. Run 'az login' first."
   exit 1
 fi
+# Port 22 opens to one address. Without one the run does not begin.
+# shellcheck source-path=SCRIPTDIR source=../../../../deploy/lib/ssh-from.sh
+. "$KIT_DIR/../../../deploy/lib/ssh-from.sh"
+SSH_FROM="${SSH_FROM:-${TF_VAR_allowed_ssh_cidr:-$(vg_ssh_from https://api.ipify.org "set SSH_FROM=<address>/32")}}"
+export TF_VAR_allowed_ssh_cidr="$SSH_FROM"
 
 echo "=== 1. provision Azure Confidential VM ==="
 cd "$KIT_DIR/terraform"
 TF_VAR_admin_ssh_public_key="$(cat "${SSH_KEY}.pub")"
 export TF_VAR_admin_ssh_public_key
-# The azurerm provider needs the subscription named explicitly; take the
-# one the az login selected unless ARM_SUBSCRIPTION_ID is already set.
+# The azurerm provider wants the subscription by name.
 ARM_SUBSCRIPTION_ID="${ARM_SUBSCRIPTION_ID:-$(az account show --query id -o tsv)}"
 export ARM_SUBSCRIPTION_ID
+# What destroys the VM by hand. Terraform asks there for the values that the
+# run has set for itself alone.
+BY_HAND="cd '$KIT_DIR/terraform' && ARM_SUBSCRIPTION_ID=$ARM_SUBSCRIPTION_ID TF_VAR_allowed_ssh_cidr=127.0.0.1/32 TF_VAR_admin_ssh_public_key=\"\$(cat '${SSH_KEY}.pub')\" terraform destroy"
 terraform init -input=false
+
+VM_NAME=""
+PUBLIC_IP=""
+DOWNLOADED=0
+# shellcheck source=../../drop.sh
+. "$KIT_DIR/../drop.sh"
+# The VM goes however the run ends. After a failure the record is not
+# downloaded yet: what there is of it comes first.
+cleanup() {
+  rc=$?
+  cleaning "$KIT_DIR"
+  cd "$KIT_DIR/terraform"
+  if [ "$DOWNLOADED" = 0 ] && [ -n "$PUBLIC_IP" ]; then
+    echo
+    echo "=== the run failed (exit $rc): download what the VM holds ==="
+    ${SSH} 'cd ~/vg && tar czf ~/partial-evidence.tar.gz $(ls -d evidence attestation-validation 2>/dev/null)' \
+      && ${SCP} "azureuser@${PUBLIC_IP}:~/partial-evidence.tar.gz" "./${VM_NAME}-partial-evidence.tar.gz" \
+      && echo "partial evidence: $(pwd)/${VM_NAME}-partial-evidence.tar.gz"
+  fi
+  if [ "$rc" -ne 0 ] && [ -n "$PUBLIC_IP" ] && [ -n "${VG_KEEP_ON_FAILURE:-}" ]; then
+    echo "cleanup: VG_KEEP_ON_FAILURE is set and the run failed: ${VM_NAME} at ${PUBLIC_IP} is left for a look. Destroy it yourself: $BY_HAND"
+    exit "$rc"
+  fi
+  echo
+  echo "=== 11. teardown VM ==="
+  if ! terraform destroy -auto-approve; then
+    echo "TEARDOWN FAILED: the VM may still run. Destroy it yourself: $BY_HAND" >&2
+    [ "$rc" -ne 0 ] || rc=1
+  fi
+  exit "$rc"
+}
+trap cleanup EXIT
 terraform apply -auto-approve
 
 VM_NAME="$(terraform output -raw instance_name)"
 LOCATION="$(terraform output -raw location)"
 PUBLIC_IP="$(terraform output -raw public_ip)"
+SSH="ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i ${SSH_KEY} azureuser@${PUBLIC_IP}"
+SCP="scp -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i ${SSH_KEY}"
 RG="$(terraform output -raw resource_group)"
 echo "VM ${VM_NAME} at ${PUBLIC_IP} (${LOCATION}, resource group ${RG})"
 
 echo
 echo "=== 1a. wait for SSH (Azure CVMs take ~60-90s to be SSH-ready) ==="
 for _ in $(seq 1 30); do
-  if ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
-        -i "${SSH_KEY}" "azureuser@${PUBLIC_IP}" "echo ready" >/dev/null 2>&1; then
+  if ${SSH} "echo ready" >/dev/null 2>&1; then
     break
   fi
   sleep 5
 done
-
-SSH="ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i ${SSH_KEY} azureuser@${PUBLIC_IP}"
-SCP="scp -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -i ${SSH_KEY}"
 
 echo
 echo "=== 2. upload scripts + acpctl to VM ==="
@@ -90,29 +131,24 @@ ${SSH} '
 
   ~/scripts/01-bootstrap-vm.sh
   ~/scripts/02-capture-attestation.sh
-  # Demo 1 runs before the chain steps: the manifest 02b writes names what
-  # Demo 1 sealed, as acpctl measured it.
+  # Before 02b, whose manifest names what this one sealed.
   ~/scripts/03-demo1-single-bundle.sh
   ~/scripts/02b-cryptographic-attestation.sh
   ~/scripts/02f-capture-maa-jwt.sh
   ~/scripts/04-demo2-chain.sh
-  ~/scripts/05-inference-test.sh || echo "(inference skipped — non-fatal)"
+  ~/scripts/05-inference-test.sh
   ~/scripts/06-pack-evidence.sh
 '
 
 echo
 echo "=== 10. download evidence to laptop ==="
 ${SCP} "azureuser@${PUBLIC_IP}:~/${VM_NAME}-evidence.tar.gz" ./
+DOWNLOADED=1
 
 echo
 echo "evidence: $(pwd)/${VM_NAME}-evidence.tar.gz"
 ls -lh "${VM_NAME}-evidence.tar.gz"
 
 echo
-echo "=== 11. teardown VM ==="
-cd "$KIT_DIR/terraform"
-terraform destroy -auto-approve
-
-echo
-echo "=== ✓ all done — Azure SEV-SNP cohort step complete ==="
+echo "=== ✓ all phases done; the VM is destroyed now ==="
 echo "Both AMD chain (snpguest) and MAA chain (Microsoft JWT) captured + verified."

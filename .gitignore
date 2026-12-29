@@ -30,6 +30,7 @@ coverage.txt
 # https://github.com/vault-genome/evidence, not here
 /scripts/hardware-test/**/evidence/
 /scripts/hardware-test/**/*-evidence/
+/scripts/hardware-test/**/*-evidence.tar.gz
 /formal/results/
 
 # Local env and secrets (NEVER commit)
@@ -48,16 +49,16 @@ coverage.txt
 !test/captures/**/*.sig
 # The CMS vectors' throwaway RSA-3072 key and its self-signed certificate,
 # made by make-vectors.sh beside them for those vectors only (ADR 0036,
-# part three; the key is allowlisted for gitleaks by path).
+# decision 4; the key is allowlisted for gitleaks by path).
 !internal/shared/cms/testdata/*.pem
 # Amazon Trust Services' four public root certificates, which the KMS
-# client embeds to verify KMS (ADR 0036, part three): certificates, not keys.
+# client embeds to verify KMS (ADR 0036, decision 4): certificates, not keys.
 !internal/shared/awskms/roots/*.pem
 # AMD's certificate chains as its key service gives them, of the chips' own keys
 # and of a cloud provider's: certificates, not keys.
 !internal/shared/tee/testdata/amd/*.pem
 
-# Key material provisioned by deploy/compose/keygen (NEVER commit)
+# Key material that acp-keygen makes for deploy/compose (NEVER commit)
 /deploy/compose/secrets/
 
 # Local vault state (operational artifacts, not source)
@@ -80,16 +81,10 @@ Thumbs.db
 # Go module cache symlinks (per-developer)
 /vendor/
 
-# Terraform / infra state (if/when added)
-*.tfstate
-*.tfstate.backup
+# Terraform's working folders, its state and the backups of it
 .terraform/
-
-# --- honest-reference build snapshot ignores ---
-**/.terraform/
 *.tfstate
 *.tfstate.*
-**/main.tf.bak
 
 # Python worker caches
 __pycache__/

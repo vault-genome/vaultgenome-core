@@ -16,6 +16,7 @@ import (
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	"github.com/vault-genome/vaultgenome-core/internal/validation/equivalence"
+	"github.com/vault-genome/vaultgenome-core/internal/vault/orchestration"
 )
 
 // testClock is a controllable clock so tests can assert that
@@ -43,13 +44,17 @@ func (c *testClock) advance(d time.Duration) {
 	c.now = c.now.Add(d)
 }
 
-// assertClockSatisfiesInterface is a compile-time guard that the
-// testClock satisfies shared_time.Clock. Without this, a future
-// interface-method addition would fail silently at test runtime
-// rather than at compile time.
+// The compiler holds testClock to shared_time.Clock: where the interface
+// gains a method, the build fails and not a test.
 var _ shared_time.Clock = (*testClock)(nil)
 
 const testGenomeID = "genome-0123456789ab-g0-0123456789ab"
+
+// Submit is SubmitRecorded for a job the store keeps nothing of to admit it
+// again.
+func (q *JobQueue) Submit(id string, flow *orchestration.Flow, info genomeInfo, deadline time.Duration) (JobView, error) {
+	return q.SubmitRecorded(id, flow, info, deadline, JobRecord{})
+}
 
 // submit queues a fresh job under a minted id with a flow admitted for
 // it.

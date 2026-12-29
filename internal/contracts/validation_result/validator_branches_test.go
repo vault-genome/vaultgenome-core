@@ -44,23 +44,3 @@ func TestValidationResult_Validate_EveryRule(t *testing.T) {
 		})
 	}
 }
-
-// CanonicalBytes is deterministic for a valid result and refuses an
-// invalid one before encoding anything.
-func TestValidationResult_CanonicalBytes(t *testing.T) {
-	t.Parallel()
-	v := validPassFixture()
-	a, err := v.CanonicalBytes()
-	require.NoError(t, err)
-	w := validPassFixture()
-	b, err := w.CanonicalBytes()
-	require.NoError(t, err)
-	require.Equal(t, a, b, "the same result encodes to the same bytes")
-	require.Contains(t, string(a), `"overall_verdict"`)
-
-	bad := validPassFixture()
-	delete(bad.Dimensions, DimensionOperational)
-	_, err = bad.CanonicalBytes()
-	require.Error(t, err)
-	require.Equal(t, shared_errors.CodeCrossFieldInconsistent, shared_errors.CodeOf(err))
-}
