@@ -11,6 +11,15 @@ given release can still open.
 
 ## [Unreleased]
 
+### Fixed
+
+- A release becomes the latest one when its files and images have their
+  provenance. It was the latest as soon as it was made, and `deploy.sh` without
+  `--tag` stopped in the minutes before the provenance came: at 0.16.0, eight.
+- `scripts/check-records.sh` leaves out what git ignores. In a checkout from
+  which `deploy.sh` had been run it read the record of that deployment, and
+  failed.
+
 ## [0.17.0] — 2026-12-30
 
 The repository holds the product and its present state alone: the records of its
