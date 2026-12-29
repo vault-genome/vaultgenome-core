@@ -136,14 +136,31 @@ func (x *xcc) vaultCfg(t *testing.T) map[string]any {
 	return cfg
 }
 
+// runAcpctl runs the operator CLI. It is asked again, for a minute, while the
+// program that writes a log is at it for longer than acpctl waits: the disk of
+// a machine that many share stands still for seconds at times.
+func runAcpctl(t *testing.T, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
+	for until := time.Now().Add(time.Minute); ; {
+		var out, said strings.Builder
+		cmd := exec.Command(bins.acpctl, args...)
+		cmd.Stdout, cmd.Stderr = &out, &said
+		err := cmd.Run()
+		if err == nil || !strings.Contains(said.String(), "read-only failed: timeout") || time.Now().After(until) {
+			return out.String(), said.String(), err
+		}
+		t.Logf("acpctl %v is asked again: %s", args, said.String())
+	}
+}
+
 // acpctl runs the operator CLI and fails the test if it fails.
 func acpctl(t *testing.T, args ...string) string {
 	t.Helper()
-	out, err := exec.Command(bins.acpctl, args...).CombinedOutput()
+	out, said, err := runAcpctl(t, args...)
 	if err != nil {
-		t.Fatalf("acpctl %v: %v\n%s", args, err, out)
+		t.Fatalf("acpctl %v: %v\n%s%s", args, err, out, said)
 	}
-	return string(out)
+	return out + said
 }
 
 // issueStop has the operator sign a new stop list over the current one.
@@ -161,16 +178,16 @@ func (x *xcc) issueStop(t *testing.T, serial string, extra ...string) {
 // an auditor would, and returns its report.
 func (x *xcc) auditVerify(t *testing.T) (ok bool, events int, tip string) {
 	t.Helper()
-	out, err := exec.Command(bins.acpctl, "audit", "verify", "--audit", x.auditLog,
-		"--audit-pubkey", x.auditPEM, "--audit-kid", "sagvd-audit-demo", "--json").Output()
+	out, said, err := runAcpctl(t, "audit", "verify", "--audit", x.auditLog,
+		"--audit-pubkey", x.auditPEM, "--audit-kid", "sagvd-audit-demo", "--json")
 	var res struct {
 		OK         bool   `json:"ok"`
 		EventCount int    `json:"event_count"`
 		Tip        string `json:"tip"`
 		Error      string `json:"error"`
 	}
-	if jerr := json.Unmarshal(out, &res); jerr != nil {
-		t.Fatalf("acpctl audit verify: %v / %v\n%s", err, jerr, out)
+	if jerr := json.Unmarshal([]byte(out), &res); jerr != nil {
+		t.Fatalf("acpctl audit verify: %v / %v\n%s%s", err, jerr, out, said)
 	}
 	if res.Error != "" {
 		t.Logf("acpctl audit verify: %s", res.Error)

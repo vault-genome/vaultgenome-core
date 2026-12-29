@@ -1144,13 +1144,13 @@ func (c *custodianHost) record(t *testing.T) (held, destroyed int, after []strin
 
 func (c *custodianHost) auditVerify(t *testing.T) (bool, int) {
 	t.Helper()
-	out, err := exec.Command(bins.acpctl, "audit", "verify", "--audit", c.auditLog, "--audit-pubkey", c.auditPEM, "--audit-kid", c.kid+"-audit", "--json").Output()
+	out, said, err := runAcpctl(t, "audit", "verify", "--audit", c.auditLog, "--audit-pubkey", c.auditPEM, "--audit-kid", c.kid+"-audit", "--json")
 	var res struct {
 		OK         bool `json:"ok"`
 		EventCount int  `json:"event_count"`
 	}
-	if jerr := json.Unmarshal(out, &res); jerr != nil {
-		t.Fatalf("%s: acpctl audit verify: %v / %v\n%s", c.kid, err, jerr, out)
+	if jerr := json.Unmarshal([]byte(out), &res); jerr != nil {
+		t.Fatalf("%s: acpctl audit verify: %v / %v\n%s%s", c.kid, err, jerr, out, said)
 	}
 	return res.OK && err == nil, res.EventCount
 }
