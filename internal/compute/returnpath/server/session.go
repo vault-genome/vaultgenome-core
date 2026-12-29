@@ -5,7 +5,10 @@ package server
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net"
+	"os"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath"
@@ -171,6 +174,7 @@ type Session struct {
 	conn       *transport.Conn
 	state      *transport.SessionState
 	raw        net.Conn
+	look       time.Duration // lastLook
 	closed     bool
 	shutReason string // last WriteShutdown reason, empty if none
 }
@@ -226,11 +230,85 @@ func Accept(cfg SessionConfig) (*Session, error) {
 		conn:  conn,
 		state: state,
 		raw:   cfg.Conn,
+		look:  lastLook,
 	}
 	if cfg.OnSessionOpened != nil {
 		cfg.OnSessionOpened(state)
 	}
 	return s, nil
+}
+
+// lastLook is how long WhileIdle looks at the wire once more after its wait,
+// for what has come there and was not read yet. Every job waits so long.
+const lastLook = 5 * time.Millisecond
+
+// WhileIdle runs wait, in which the session waits for its job, and watches
+// the wire meanwhile. A worker that has no job yet sends Heartbeats or
+// nothing. Anything else, the end of the connection above all, is the end of
+// the session, and ends the context wait was given. WhileIdle returns nil if
+// the worker is there when wait returns, and the session can serve a job; if
+// not, it returns what the worker left with.
+func (s *Session) WhileIdle(ctx context.Context, wait func(context.Context)) error {
+	waiting, end := context.WithCancel(ctx)
+	defer end()
+	watched := make(chan error, 1)
+	go func() {
+		var err error
+		for err == nil {
+			err = s.readIdle()
+		}
+		end()
+		watched <- err
+	}()
+	wait(waiting)
+
+	_ = s.raw.SetReadDeadline(time.Unix(1, 0)) // the watch ends where it stands
+	left := <-watched
+	if errors.Is(left, os.ErrDeadlineExceeded) {
+		left = s.lookOnceMore()
+	}
+	_ = s.raw.SetReadDeadline(time.Time{})
+	return left
+}
+
+// lookOnceMore reads what the watch had not come to: every frame that has
+// begun when s.look is over, to its end. HandshakeTimeout bounds the end of a
+// frame. It returns nil if the worker is there; the wire is between two frames
+// then.
+func (s *Session) lookOnceMore() error {
+	over := time.Now().Add(s.look) // nosemgrep: vg-direct-time-now -- a connection's deadline is by the system's clock
+	for {
+		_ = s.raw.SetReadDeadline(over)
+		if err := s.conn.Await(); errors.Is(err, os.ErrDeadlineExceeded) {
+			return nil
+		} else if err != nil {
+			return err
+		}
+		_ = s.raw.SetReadDeadline(time.Now().Add(s.cfg.HandshakeTimeout)) // nosemgrep: vg-direct-time-now -- as above
+		if err := s.readIdle(); err != nil {
+			return err
+		}
+	}
+}
+
+// readIdle reads one frame of a worker that has no job: nil is a Heartbeat,
+// anything else what the worker leaves with.
+func (s *Session) readIdle() error {
+	typ, _, err := s.conn.Read()
+	switch {
+	case err != nil:
+		return fmt.Errorf("returnpath/server: reading from a worker that has no job: %w", err)
+	case typ == transport.FrameTypeHeartbeat:
+		return nil
+	case typ == transport.FrameTypeShutdown:
+		return shared_errors.Operational(
+			transport.CodeShutdownNormal,
+			"returnpath/server: peer sent Shutdown before it had a job", nil)
+	default:
+		return shared_errors.Structural(
+			transport.CodeProtocolViolation,
+			"returnpath/server: unexpected frame type from a worker that has no job", nil)
+	}
 }
 
 // State returns the underlying transport.SessionState. Callers MUST

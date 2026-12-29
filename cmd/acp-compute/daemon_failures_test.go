@@ -4,18 +4,27 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath"
+	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath/server"
+	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath/transport"
+	"github.com/vault-genome/vaultgenome-core/internal/compute/worker"
 	"github.com/vault-genome/vaultgenome-core/internal/compute/worker/workertest"
+	rjm "github.com/vault-genome/vaultgenome-core/internal/contracts/reconstruction_job_manifest"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
 // A job the worker cannot serve — here its sealed material names a key
@@ -332,4 +341,133 @@ func TestRunDaemon_StopsOnStartupFaults(t *testing.T) {
 			require.ErrorContains(t, runDaemon([]string{"-config", writeConfig(tc.cfg)}), tc.want)
 		})
 	}
+}
+
+// vaultSession takes the next worker that calls at lis and goes through the
+// handshake with it, as sagvd does.
+func (f *testFixture) vaultSession(lis net.Listener) (*server.Session, error) {
+	c, err := lis.Accept()
+	if err != nil {
+		return nil, err
+	}
+	sess, err := server.Accept(server.SessionConfig{
+		Conn: c, Producer: f.serverSim, LocalProvider: tee.ProviderSimulated, Verifier: f.serverVerifier, PeerProvider: tee.ProviderSimulated,
+		Clock: f.clock, WorkerKeyResolver: f.resolver, HandshakeTimeout: daemonTestTimeout,
+	})
+	if err != nil {
+		_ = c.Close()
+		return nil, err
+	}
+	return sess, nil
+}
+
+// A session in which no job came is not a failure: the worker calls again
+// after its short pause, without a warning, without a count of a job, and
+// without the wait after a failure, which is a minute here. The vault ends
+// the first session, as it does when it has no work. The second it leaves
+// silent, and the worker ends that one after twice its job_timeout_seconds.
+// The third has a job.
+func TestDaemon_ASessionWithoutAJobIsNoFailure(t *testing.T) {
+	t.Parallel()
+	f := newTestFixture(t)
+	f.cfg.Runtime.DialBackoffInitialMs = 60_000
+	f.cfg.Runtime.DialBackoffMaxMs = 60_000
+	f.cfg.Runtime.JobTimeoutSeconds = 1
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = lis.Close() })
+	require.NoError(t, lis.(*net.TCPListener).SetDeadline(time.Now().Add(30*time.Second)))
+	f.cfg.Vault.Address = lis.Addr().String()
+	req := f.buildJobRequest([][]byte{[]byte("alpha-bytes")})
+
+	mat, err := LoadMaterials(f.cfg, f.clock)
+	require.NoError(t, err)
+	recon, err := workertest.New(f.clock)
+	require.NoError(t, err)
+	var said bytes.Buffer
+	daemon, err := NewDaemon(f.cfg, mat, f.clock, slog.New(slog.NewTextHandler(&said, &slog.HandlerOptions{Level: slog.LevelDebug})), recon, NewRegistry())
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	runErrCh := make(chan error, 1)
+	go func() { runErrCh <- daemon.Run(ctx) }()
+
+	noWork, err := f.vaultSession(lis)
+	require.NoError(t, err)
+	require.NoError(t, noWork.WriteShutdown(transport.CodeShutdownNormal, "no work pending"))
+	require.NoError(t, noWork.Close())
+
+	silent, err := f.vaultSession(lis)
+	require.NoError(t, err, "the worker calls again at once")
+	from := time.Now()
+	require.ErrorIs(t, silent.WhileIdle(ctx, func(ctx context.Context) { <-ctx.Done() }), transport.ErrWireClosed, "the worker ends it")
+	require.GreaterOrEqual(t, time.Since(from), 1900*time.Millisecond, "and not before the vault would have")
+	require.NoError(t, silent.Close())
+
+	sr := <-f.stubServer(lis, req)
+	require.NoError(t, sr.err)
+	require.Eventually(t, daemon.health.IsReady, daemonTestTimeout, 10*time.Millisecond)
+	cancel()
+	require.NoError(t, <-runErrCh)
+	require.EqualValues(t, 3, daemon.metrics.sessionsOpened.Value())
+	for outcome, n := range map[string]int{"success": 1, "reject": 0, "fail": 0} {
+		require.EqualValues(t, n, daemon.metrics.jobsTotal.Value(Label{Name: "outcome", Value: outcome}), outcome)
+	}
+	require.Equal(t, 2, strings.Count(said.String(), "return-path session ended without a job"))
+	require.NotContains(t, said.String(), "level=WARN")
+}
+
+// slowReconstructor takes its time for a job, and ends with its context. It
+// keeps how long it was given.
+type slowReconstructor struct {
+	worker.Reconstructor
+	takes, given time.Duration
+}
+
+func (r *slowReconstructor) Reconstruct(ctx context.Context, m rjm.ReconstructionJobManifest, c []worker.ComponentMaterial) (returnpath.CandidateOutput, error) {
+	if at, ok := ctx.Deadline(); ok {
+		r.given = time.Until(at)
+	}
+	if !sleepContext(ctx, r.takes) {
+		return returnpath.CandidateOutput{}, ctx.Err()
+	}
+	return r.Reconstructor.Reconstruct(ctx, m, c)
+}
+
+// A job has the worker's job_timeout_seconds for itself, whenever in the
+// session it comes: with 2 s, one that comes after 1.2 s and takes 1.2 s is
+// done.
+func TestDaemon_AJobThatComesLateHasItsTimeWhole(t *testing.T) {
+	t.Parallel()
+	f := newTestFixture(t)
+	f.cfg.Runtime.JobTimeoutSeconds = 2
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = lis.Close() })
+	f.cfg.Vault.Address = lis.Addr().String()
+	req := f.buildJobRequest([][]byte{[]byte("alpha-bytes")})
+
+	mat, err := LoadMaterials(f.cfg, f.clock)
+	require.NoError(t, err)
+	recon, err := workertest.New(f.clock)
+	require.NoError(t, err)
+	slow := &slowReconstructor{Reconstructor: recon, takes: 1200 * time.Millisecond}
+	daemon, err := NewDaemon(f.cfg, mat, f.clock, silentLogger(), slow, NewRegistry())
+	require.NoError(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	runErrCh := make(chan error, 1)
+	go func() { runErrCh <- daemon.Run(ctx) }()
+
+	sess, err := f.vaultSession(lis)
+	require.NoError(t, err)
+	defer func() { _ = sess.Close() }()
+	require.NoError(t, sess.WhileIdle(ctx, func(context.Context) { time.Sleep(1200 * time.Millisecond) }))
+	out, err := sess.ServeOneJob(ctx, req)
+	require.NoError(t, err)
+	require.NotEmpty(t, out.Bytes)
+	require.Greater(t, slow.given, slow.takes)
+	require.LessOrEqual(t, slow.given, 2*time.Second, "and no more than its time")
+	cancel()
+	require.NoError(t, <-runErrCh)
 }

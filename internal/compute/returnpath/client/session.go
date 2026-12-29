@@ -6,8 +6,10 @@ package client
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
+	"os"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath/transport"
@@ -44,6 +46,11 @@ const CodeSignFailure = "sign_failure"
 // CodeContextCancelled is emitted when ctx.Done() fires during a
 // ServeOneJob phase. Category is Operational.
 const CodeContextCancelled = "context_cancelled"
+
+// ErrNoJob is the cause ServeOneJob gives when the session ended before a
+// job came and nothing is wrong with it: the authority had none to hand out
+// and said so, or none came in IdleTimeout.
+var ErrNoJob = errors.New("no job came in this session")
 
 // ---- Opener ---------------------------------------------------------------
 
@@ -130,6 +137,12 @@ type SessionConfig struct {
 	// HandshakeTimeout bounds the 4-frame handshake. Defaults to 10
 	// seconds.
 	HandshakeTimeout time.Duration
+
+	// IdleTimeout is how long the authority may be silent before a job
+	// comes, and JobTimeout how long the job may take from there on, its
+	// JobRequest on the wire included. 0 leaves either to the context.
+	IdleTimeout time.Duration
+	JobTimeout  time.Duration
 
 	// --- optional callbacks; nil = no-op ---
 
@@ -298,15 +311,18 @@ func (s *Session) ServeOneJob(ctx context.Context) error {
 			CodeContextCancelled,
 			"returnpath/client: context already done at ServeOneJob entry", err)
 	}
-	if deadline, ok := ctx.Deadline(); ok {
-		_ = s.raw.SetDeadline(deadline)
-	}
 
-	// Step 1: read JobRequest.
+	// Step 1: read JobRequest. What follows has a time of its own.
 	req, err := s.awaitJobRequest(ctx)
 	if err != nil {
 		return err
 	}
+	if s.cfg.JobTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, s.cfg.JobTimeout)
+		defer cancel()
+	}
+	s.bound(ctx, 0)
 
 	// Step 2: unseal materials. Unseal failures are pre-Accept, so we
 	// send a JobReject rather than a Shutdown.
@@ -399,9 +415,23 @@ func (s *Session) ServeOneJob(ctx context.Context) error {
 	return nil
 }
 
+// bound gives the connection until the end of ctx, and no longer than d from
+// now where d is given: reads and writes on the wire do not look at a context.
+func (s *Session) bound(ctx context.Context, d time.Duration) {
+	deadline, _ := ctx.Deadline() // the zero time, which is no bound, if ctx has none
+	if d > 0 {
+		own := time.Now().Add(d) // nosemgrep: vg-direct-time-now -- a connection's deadline is by the system's clock
+		if deadline.IsZero() || own.Before(deadline) {
+			deadline = own
+		}
+	}
+	_ = s.raw.SetDeadline(deadline)
+}
+
 // awaitJobRequest reads frames, skipping Heartbeats, until it sees a
-// JobRequest. An ErrorFrame is classified-error-translated; a Shutdown
-// before any job arrives is Operational (server closed early).
+// JobRequest. An ErrorFrame is classified-error-translated. A Shutdown
+// before any job arrives, and a silence that has lasted its time, are
+// Operational, with the cause ErrNoJob.
 func (s *Session) awaitJobRequest(ctx context.Context) (transport.JobRequest, error) {
 	for {
 		if err := ctx.Err(); err != nil {
@@ -409,6 +439,16 @@ func (s *Session) awaitJobRequest(ctx context.Context) (transport.JobRequest, er
 				CodeContextCancelled,
 				"returnpath/client: context done while awaiting JobRequest", err)
 		}
+		s.bound(ctx, s.cfg.IdleTimeout)
+		if err := s.conn.Await(); err != nil {
+			if errors.Is(err, os.ErrDeadlineExceeded) {
+				return transport.JobRequest{}, shared_errors.Operational(
+					transport.CodeDeadlineExceeded,
+					"returnpath/client: the peer sent no JobRequest in time", ErrNoJob)
+			}
+			return transport.JobRequest{}, err
+		}
+		s.bound(ctx, s.cfg.JobTimeout) // a frame that has begun is read to its end
 		typ, body, err := s.conn.Read()
 		if err != nil {
 			return transport.JobRequest{}, err
@@ -434,7 +474,7 @@ func (s *Session) awaitJobRequest(ctx context.Context) (transport.JobRequest, er
 		case transport.FrameTypeShutdown:
 			return transport.JobRequest{}, shared_errors.Operational(
 				transport.CodeHandshakeFailure,
-				"returnpath/client: peer sent Shutdown before any JobRequest", nil)
+				"returnpath/client: peer sent Shutdown before any JobRequest", ErrNoJob)
 		default:
 			return transport.JobRequest{}, shared_errors.Structural(
 				transport.CodeProtocolViolation,

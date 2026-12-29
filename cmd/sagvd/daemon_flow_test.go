@@ -620,6 +620,119 @@ func TestDaemon_StaleEvidenceIsToldToAttestAgain(t *testing.T) {
 	require.Equal(t, "release_authorized", view.State)
 }
 
+// A worker that goes while it waits for a job takes none with it: its session
+// ends then, not with job_timeout_seconds, its slot is free, and the job that
+// comes goes to the next worker.
+func TestDaemon_NoJobGoesToAWorkerThatHasLeft(t *testing.T) {
+	f := newDaemonFixture(t, func(c *Config) { c.Runtime.JobTimeoutSeconds = 600 })
+	short, over := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer over()
+	require.ErrorIs(t, f.worker(short, nil), client.ErrNoJob, "it waited, and left")
+	id := f.submit(PolicyProfileGate)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	require.NoError(t, f.worker(ctx, func(string) []byte { return f.sealed.rightOutput(t, nil) }))
+	view := f.waitJob(id, "succeeded")
+	require.Equal(t, "release_authorized", view.State)
+	require.Equal(t, 1, countKind(f.kinds(), "TRUST_EVALUATED"), "one worker was ever judged for it")
+}
+
+// lateConn is a connection whose reader, once the handshake is over, does not
+// come to what is on the wire before its read is ended, as on a busy machine:
+// it gives that to the reads after.
+type lateConn struct {
+	net.Conn
+	late  atomic.Bool
+	ended chan struct{}
+}
+
+func (c *lateConn) SetDeadline(t time.Time) error {
+	if t.IsZero() { // the handshake is over
+		c.late.Store(true)
+	}
+	return c.Conn.SetDeadline(t)
+}
+
+func (c *lateConn) SetReadDeadline(t time.Time) error {
+	if c.late.CompareAndSwap(true, false) {
+		close(c.ended)
+	}
+	if time.Now().Before(t) { // the last look, which ends here only with what is on the wire
+		t = t.Add(10 * time.Second)
+	}
+	return c.Conn.SetReadDeadline(t)
+}
+
+func (c *lateConn) Read(b []byte) (int, error) {
+	if c.late.Load() {
+		<-c.ended
+		return 0, os.ErrDeadlineExceeded
+	}
+	return c.Conn.Read(b)
+}
+
+// A job that was taken as its worker left goes back to its place, untouched,
+// and the next worker does it.
+func TestDaemon_AJobTakenAsItsWorkerLeavesKeepsItsPlace(t *testing.T) {
+	f := newDaemonFixture(t, nil)
+	first, second := f.submit(PolicyProfileGate), f.submit(PolicyProfileGate)
+
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer func() { _ = lis.Close() }()
+	left := make(chan struct{})
+	go func() {
+		defer close(left)
+		conn, err := net.Dial("tcp", lis.Addr().String())
+		if err != nil {
+			return
+		}
+		gone, cancel := context.WithCancel(context.Background())
+		cancel()
+		_ = f.workerConn(gone, conn, nil) // it attests, and leaves
+	}()
+	conn, err := lis.Accept()
+	require.NoError(t, err)
+	f.daemon.serveOne(context.Background(), &lateConn{Conn: conn, ended: make(chan struct{})})
+	<-left
+	for _, id := range []string{first, second} {
+		view, ok := f.queue.Get(id)
+		require.True(t, ok)
+		require.Equal(t, JobStatusQueued, view.Status)
+		require.Nil(t, view.StartedAt)
+	}
+	require.Equal(t, "sagvd_queue_depth 2", f.metric("sagvd_queue_depth"))
+	require.Equal(t, []string{"REQUEST_RECEIVED", "REQUEST_RECEIVED"}, f.kinds(), "nobody was judged for it")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	require.NoError(t, f.worker(ctx, func(string) []byte { return f.sealed.rightOutput(t, nil) }))
+	f.waitJob(first, "succeeded")
+	view, _ := f.queue.Get(second)
+	require.Equal(t, JobStatusQueued, view.Status, "the first is still the first")
+}
+
+// A job has job_timeout_seconds for itself, whenever in the session it comes:
+// with 2 s, one that comes after 1.2 s and takes 1.2 s is done.
+func TestDaemon_AJobThatComesLateHasItsTimeWhole(t *testing.T) {
+	f := newDaemonFixture(t, func(c *Config) { c.Runtime.JobTimeoutSeconds = 2 })
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	served := make(chan error, 1)
+	go func() {
+		served <- f.worker(ctx, func(string) []byte {
+			time.Sleep(1200 * time.Millisecond)
+			return f.sealed.rightOutput(t, nil)
+		})
+	}()
+	require.Eventually(t, func() bool { return f.metric("sagvd_sessions_opened_total") == "sagvd_sessions_opened_total 1" }, 5*time.Second, 5*time.Millisecond)
+	time.Sleep(1200 * time.Millisecond)
+	id := f.submit(PolicyProfileGate)
+	require.NoError(t, <-served)
+	require.Equal(t, "release_authorized", f.waitJob(id, "succeeded").State)
+}
+
 // The jobs that wait are counted while no worker takes them: that is when the
 // number is looked at.
 func TestDaemon_WaitingJobsAreCountedWithoutAWorker(t *testing.T) {

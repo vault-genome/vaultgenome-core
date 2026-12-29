@@ -93,6 +93,12 @@ given release can still open.
 - `sagvd_queue_depth` says how many jobs wait at the moment it is read. It was
   set when a worker took a job, so with no worker there it stood still, and the
   alert on jobs that wait could stay silent.
+- A job is given only to a worker that is there. `sagvd` did not see that a
+  worker which waited for a job had hung up: the next job went to that connection
+  and failed. The wait for a job and the job have `job_timeout_seconds` each now,
+  on both sides; the job had what the wait had left of it. A session that ends
+  without a job is no failure of the worker any more: no warning, no job counted,
+  and no growing pause before the next call.
 - After a refused host the deployment on AWS says what works: remove it and
   deploy again. A stop and a start leaves it half made.
 - The dashboard's "Time since last success" is empty until a job has succeeded,

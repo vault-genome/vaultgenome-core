@@ -167,60 +167,80 @@ func WriteFrame(w io.Writer, payload []byte) (int, error) {
 // A successful ReadFrame leaves the reader positioned exactly at the
 // next frame's MAGIC byte.
 func ReadFrame(r io.Reader) (Frame, error) {
-	var header [HeaderSize]byte
-	if _, err := io.ReadFull(r, header[:]); err != nil {
-		if errors.Is(err, io.EOF) {
-			// Clean close at a frame boundary — not a protocol
-			// violation. Distinguish from truncation (see below).
-			return Frame{}, ErrWireClosed
-		}
-		if errors.Is(err, io.ErrUnexpectedEOF) {
-			return Frame{}, shared_errors.Structural(
-				CodeTruncatedFrame,
-				"returnpath/transport: truncated frame at header",
-				err,
-			)
-		}
+	var f partFrame
+	if err := f.read(r); err != nil {
 		return Frame{}, err
 	}
+	return Frame{Payload: f.payload}, nil
+}
 
-	expected := WireMagic()
-	for i := 0; i < MagicSize; i++ {
-		if header[i] != expected[i] {
-			return Frame{}, shared_errors.Structural(
+// partFrame is a frame as far as it has come. A read that a deadline ends
+// leaves it so, and the next one goes on from there.
+type partFrame struct {
+	header  [HeaderSize]byte
+	payload []byte // made once the header has come and is right
+	come    int    // how much of the two has come
+}
+
+// read takes what is missing of the frame from r, with the errors of
+// ReadFrame.
+func (f *partFrame) read(r io.Reader) error {
+	if f.payload == nil {
+		n, err := io.ReadFull(r, f.header[f.come:])
+		f.come += n
+		if err != nil {
+			if f.come == 0 && errors.Is(err, io.EOF) {
+				// Clean close at a frame boundary — not a protocol
+				// violation. Distinguish from truncation (see below).
+				return ErrWireClosed
+			}
+			if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
+				return shared_errors.Structural(
+					CodeTruncatedFrame,
+					"returnpath/transport: truncated frame at header",
+					err,
+				)
+			}
+			return err
+		}
+
+		expected := WireMagic()
+		for i := 0; i < MagicSize; i++ {
+			if f.header[i] != expected[i] {
+				return shared_errors.Structural(
+					CodeProtocolViolation,
+					"returnpath/transport: frame MAGIC mismatch",
+					nil,
+				)
+			}
+		}
+
+		length := binary.BigEndian.Uint32(f.header[MagicSize:])
+		if length == 0 {
+			return shared_errors.Structural(
 				CodeProtocolViolation,
-				"returnpath/transport: frame MAGIC mismatch",
+				"returnpath/transport: zero-length frame",
 				nil,
 			)
 		}
-	}
-
-	length := binary.BigEndian.Uint32(header[MagicSize:])
-	if length == 0 {
-		return Frame{}, shared_errors.Structural(
-			CodeProtocolViolation,
-			"returnpath/transport: zero-length frame",
-			nil,
-		)
-	}
-	if length > MaxFrameSize {
-		return Frame{}, shared_errors.Integrity(
-			CodeFrameOverSize,
-			"returnpath/transport: frame payload exceeds MaxFrameSize",
-			nil,
-		)
-	}
-
-	payload := make([]byte, length)
-	if _, err := io.ReadFull(r, payload); err != nil {
-		if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
-			return Frame{}, shared_errors.Structural(
-				CodeTruncatedFrame,
-				"returnpath/transport: truncated frame at payload",
-				err,
+		if length > MaxFrameSize {
+			return shared_errors.Integrity(
+				CodeFrameOverSize,
+				"returnpath/transport: frame payload exceeds MaxFrameSize",
+				nil,
 			)
 		}
-		return Frame{}, err
+		f.payload = make([]byte, length)
 	}
-	return Frame{Payload: payload}, nil
+
+	n, err := io.ReadFull(r, f.payload[f.come-HeaderSize:])
+	f.come += n
+	if errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {
+		return shared_errors.Structural(
+			CodeTruncatedFrame,
+			"returnpath/transport: truncated frame at payload",
+			err,
+		)
+	}
+	return err
 }

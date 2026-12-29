@@ -700,7 +700,7 @@ func (q *JobQueue) Next(ctx context.Context) (Job, error) {
 }
 
 // Requeue puts a running job back at the head of the queue, untouched:
-// the worker it was about to go to must attest again first.
+// the worker it was about to go to must attest again first, or has left.
 func (q *JobQueue) Requeue(id string) {
 	q.mu.Lock()
 	j, ok := q.jobs[id]

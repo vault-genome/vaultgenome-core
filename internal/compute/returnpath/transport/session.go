@@ -4,6 +4,7 @@
 package transport
 
 import (
+	"errors"
 	"io"
 	"sync"
 	"time"
@@ -34,6 +35,10 @@ type Conn struct {
 
 	writeMu sync.Mutex
 	readMu  sync.Mutex
+
+	// next is the frame that Read gives next, as far as Await, or a Read that
+	// a deadline ended, has taken it from the wire. Under readMu.
+	next partFrame
 
 	// integrityHook is called once per MAC failure observed on the
 	// read path. Called synchronously from Read(); callers that need
@@ -125,6 +130,23 @@ func (c *Conn) Write(v any) error {
 	return nil
 }
 
+// Await blocks until the peer's next frame has begun, and keeps what it took
+// of it for Read. A peer that has closed its side between two frames is
+// ErrWireClosed, as in ReadFrame.
+func (c *Conn) Await() error {
+	c.readMu.Lock()
+	defer c.readMu.Unlock()
+	if c.next.come > 0 {
+		return nil
+	}
+	n, err := io.ReadFull(c.rw, c.next.header[:1])
+	c.next.come = n
+	if errors.Is(err, io.EOF) {
+		return ErrWireClosed
+	}
+	return err
+}
+
 // Read reads one frame, verifies its MAC, and returns the frame type
 // discriminator alongside the body bytes (without the trailing tag).
 // Callers then DecodeBody the returned bytes into the concrete struct
@@ -135,17 +157,21 @@ func (c *Conn) Write(v any) error {
 // error. Read does not close the connection: the caller does, for a
 // session does not go on after such a failure.
 //
+// A deadline on the connection that ends Read in the middle of a frame
+// does not break the frame: the next Read goes on from there.
+//
 // Read is safe for one concurrent caller at a time; a second Read
 // while a first is in flight blocks on the read mutex.
 func (c *Conn) Read() (FrameType, []byte, error) {
 	c.readMu.Lock()
 	defer c.readMu.Unlock()
 
-	f, err := ReadFrame(c.rw)
-	if err != nil {
+	if err := c.next.read(c.rw); err != nil {
 		return "", nil, err
 	}
-	if len(f.Payload) < MACSize {
+	payload := c.next.payload
+	c.next = partFrame{}
+	if len(payload) < MACSize {
 		// A post-SESSION_READY frame MUST carry at least MACSize bytes
 		// of tag. Anything shorter is a protocol violation (and may be
 		// an adversary trying to strip the MAC).
@@ -155,8 +181,8 @@ func (c *Conn) Read() (FrameType, []byte, error) {
 			nil,
 		)
 	}
-	body := f.Payload[:len(f.Payload)-MACSize]
-	tag := f.Payload[len(f.Payload)-MACSize:]
+	body := payload[:len(payload)-MACSize]
+	tag := payload[len(payload)-MACSize:]
 
 	if err := crypto.HMACSHA256Verify(c.state.RxKey, body, tag); err != nil {
 		// Wrap as Integrity / CodeIntegrityFailure so callers can

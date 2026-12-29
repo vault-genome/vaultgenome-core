@@ -1045,9 +1045,9 @@ func (q QueueConfig) Waiting() int {
 
 // RuntimeConfig bounds the accept / dispatch / HTTP timings.
 type RuntimeConfig struct {
-	// JobTimeoutSeconds bounds a Return Path session from the end of its
-	// handshake: the wait for a job and the job itself. It keeps a slow or
-	// wedged worker from holding its session slot.
+	// JobTimeoutSeconds bounds what a Return Path session does after its
+	// handshake: the wait for a job, and then the job, each by itself. It
+	// keeps a slow or wedged worker from holding its session slot.
 	JobTimeoutSeconds int `json:"job_timeout_seconds"`
 
 	// HandshakeTimeoutSeconds caps the 4-frame handshake phase.

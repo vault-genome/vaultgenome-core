@@ -127,10 +127,11 @@ func NewDaemon(
 func (d *Daemon) Health() *healthState { return d.health }
 
 // Run drives the dial, serve and close loop until ctx is cancelled. Every
-// iteration is one Return Path session: one handshake, one job. After an
-// error it logs, counts it, and waits for a time that doubles up to
-// DialBackoffMax; after a job it waits IdleBetweenJobs before it dials
-// again, so that a worker does not reconnect without a pause.
+// iteration is one Return Path session: one handshake, one job at most. After
+// an error it logs, counts it, and waits for a time that doubles up to
+// DialBackoffMax; after a job, and after a session the authority had no job
+// for, it waits IdleBetweenJobs before it dials again, so that a worker does
+// not reconnect without a pause.
 //
 // Run returns nil when ctx is cancelled. No failure of a session ends it:
 // each is logged, and the loop goes on.
@@ -198,23 +199,20 @@ func (d *Daemon) Zeroize() {
 // ---- one-shot cycle ------------------------------------------------------
 
 // runOnce performs one Return Path session and returns a classified error
-// on any failure. Run waits before the next one.
-func (d *Daemon) runOnce(parent context.Context) (retErr error) {
-	// Bound the whole session by JobTimeout so a slow peer cannot wedge
-	// the daemon forever. A separate bound covers the handshake phase
-	// inside client.Dial.
-	ctx, cancel := context.WithTimeout(parent, d.cfg.Runtime.JobTimeout())
-	defer cancel()
-
-	conn, err := d.dial(ctx)
+// on any failure. Run waits before the next one. The call, the handshake, the
+// wait for a job and the job have each a bound of their own, so that a slow
+// peer cannot wedge the daemon forever.
+func (d *Daemon) runOnce(ctx context.Context) error {
+	calling, called := context.WithTimeout(ctx, d.cfg.Runtime.JobTimeout())
+	conn, err := d.dial(calling)
+	called()
 	if err != nil {
 		d.metrics.dialFail.Inc()
 		return fmt.Errorf("acp-compute: dial %s: %w", d.cfg.Vault.Address, err)
 	}
 	// net.Conn I/O does not observe context cancellation. Close the
-	// connection as soon as ctx is done — on SIGTERM (parent cancelled)
-	// or when the job deadline passes — so a worker idling in a session
-	// that is waiting for work never outlives its shutdown signal.
+	// connection as soon as ctx is done, on SIGTERM, so a worker idling in
+	// a session that is waiting for work never outlives its shutdown signal.
 	stopOnDone := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stopOnDone()
 
@@ -231,6 +229,11 @@ func (d *Daemon) runOnce(parent context.Context) (retErr error) {
 		SigningKeyID:     d.mat.SigningKeyID,
 		Opener:           client.KeyStoreOpener{Sealer: d.mat.Store},
 		HandshakeTimeout: d.cfg.Runtime.HandshakeTimeout(),
+		// An authority under the same job_timeout_seconds waits half as long,
+		// and is the one to end a session without a job: no job is on its way
+		// then to a worker that has just hung up.
+		IdleTimeout: 2 * d.cfg.Runtime.JobTimeout(),
+		JobTimeout:  d.cfg.Runtime.JobTimeout(),
 		OnSessionOpened: func(state *transport.SessionState) {
 			d.metrics.sessionsOpened.Inc()
 			d.metrics.connectedGauge.Set(1)
@@ -270,6 +273,10 @@ func (d *Daemon) runOnce(parent context.Context) (retErr error) {
 	}()
 
 	if err := sess.ServeOneJob(ctx); err != nil {
+		if errors.Is(err, client.ErrNoJob) {
+			d.log.Debug("return-path session ended without a job", "err", err)
+			return nil
+		}
 		outcome := jobOutcomeFromError(err)
 		d.metrics.jobsTotal.Inc(Label{Name: "outcome", Value: outcome})
 		// Best-effort Shutdown frame with the classified reason.

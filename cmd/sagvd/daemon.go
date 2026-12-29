@@ -302,7 +302,8 @@ func (d *Daemon) Zeroize() {
 // serveOne runs exactly one Return Path session end-to-end:
 //  1. TLS-wrap the raw conn (if TLS is enabled)
 //  2. server.Accept the 4-frame handshake
-//  3. queue.Next — block until a job is available or ctx is done
+//  3. sess.WhileIdle around queue.Next — wait for a job, no longer than
+//     JobTimeout, and only while the worker is there
 //  4. the flow's stages 2–9 around sess.ServeOneJobVerified
 //  5. queue.CompleteGated / CompleteFailure, the outcome counted first
 //  6. sess.WriteShutdown + sess.Close
@@ -421,17 +422,27 @@ func (d *Daemon) serveOne(parent context.Context, raw net.Conn) {
 		evidenceAt = state.ReadyAt
 	}
 
-	// Bound the whole job cycle (Next + the flow) by JobTimeout.
-	sessCtx, cancel := context.WithTimeout(parent, d.cfg.Runtime.JobTimeout())
-	defer cancel()
-
-	// Wait for the next queued job. If the context is cancelled
-	// while we wait, close the session cleanly.
-	job, err := d.queue.Next(sessCtx)
+	// Wait for the next queued job, no longer than JobTimeout, and only while
+	// the worker is there: a job is not handed to a connection that has
+	// ended, and keeps its place in the queue if it was taken as it did.
+	waitCtx, waited := context.WithTimeout(parent, d.cfg.Runtime.JobTimeout())
+	defer waited()
+	var job Job
+	left := sess.WhileIdle(waitCtx, func(ctx context.Context) { job, err = d.queue.Next(ctx) })
+	if left != nil {
+		if err == nil {
+			d.queue.Requeue(job.ID)
+		}
+		d.log.Debug("sagvd session ended before a job", "remote_addr", remote, "err", left)
+		return
+	}
 	if err != nil {
 		_ = sess.WriteShutdown(transport.CodeShutdownNormal, "sagvd: no work pending")
 		return
 	}
+	// The job has JobTimeout for itself, from here.
+	jobCtx, cancel := context.WithTimeout(parent, d.cfg.Runtime.JobTimeout())
+	defer cancel()
 
 	// A worker that attested long ago attests again before it is handed
 	// a job: the session is closed, the job keeps its place.
@@ -511,7 +522,7 @@ func (d *Daemon) serveOne(parent context.Context, raw net.Conn) {
 		"deadline", deadline.Format(time.RFC3339),
 	)
 
-	verified, err := sess.ServeOneJobVerified(sessCtx, req)
+	verified, err := sess.ServeOneJobVerified(jobCtx, req)
 	if err != nil {
 		d.abortJob(job, "serve", err, sess, log)
 		return
