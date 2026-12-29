@@ -108,7 +108,6 @@ type daemonMetrics struct {
 	sessionsLimit    *metrics.Gauge   // runtime.max_sessions as configured
 	sessionsRefused  *metrics.Counter // labels: reason={busy}
 	handshakeFailure *metrics.Counter // labels: phase
-	queueDepth       *metrics.Gauge   // set on every dispatcher tick
 	lastSuccessUnix  *metrics.Gauge
 	startUnix        *metrics.Gauge
 }
@@ -188,7 +187,7 @@ func NewDaemon(
 		log:       logger,
 		tlsConfig: tlsConfig,
 		health:    health.NewState(),
-		metrics:   registerDaemonMetrics(registry, clock),
+		metrics:   registerDaemonMetrics(registry, clock, queue),
 	}, nil
 }
 
@@ -433,7 +432,6 @@ func (d *Daemon) serveOne(parent context.Context, raw net.Conn) {
 		_ = sess.WriteShutdown(transport.CodeShutdownNormal, "sagvd: no work pending")
 		return
 	}
-	d.metrics.queueDepth.Set(float64(d.queue.Depth()))
 
 	// A worker that attested long ago attests again before it is handed
 	// a job: the session is closed, the job keeps its place.
@@ -807,10 +805,15 @@ func loadServerTLS(teeCfg TEEConfig, cfg TLSConfig) (*tls.Config, error) {
 
 // ---- metrics registration -----------------------------------------------
 
-// registerDaemonMetrics registers the sagvd_* family on registry
+// registerDaemonMetrics registers the sagvd_* family on r
 // and returns the bundle. The start_unix gauge is set immediately
 // so operators can compute uptime from a single /metrics scrape.
-func registerDaemonMetrics(r *metrics.Registry, clock shared_time.Clock) *daemonMetrics {
+func registerDaemonMetrics(r *metrics.Registry, clock shared_time.Clock, queue *JobQueue) *daemonMetrics {
+	r.NewGaugeFunc(
+		"sagvd_queue_depth",
+		"Pending jobs waiting for a worker to pick them up.",
+		func() float64 { return float64(queue.Depth()) },
+	)
 	m := &daemonMetrics{
 		jobsCompleted: r.NewCounter(
 			"sagvd_jobs_completed_total",
@@ -843,10 +846,6 @@ func registerDaemonMetrics(r *metrics.Registry, clock shared_time.Clock) *daemon
 		handshakeFailure: r.NewCounter(
 			"sagvd_handshake_failures_total",
 			"Total Return Path handshake failures, labelled by phase (tls|handshake).",
-		),
-		queueDepth: r.NewGauge(
-			"sagvd_queue_depth",
-			"Pending jobs waiting for a worker to pick them up.",
 		),
 		lastSuccessUnix: r.NewGauge(
 			"sagvd_last_success_unix",

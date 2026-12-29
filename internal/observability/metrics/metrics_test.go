@@ -5,6 +5,7 @@ package metrics
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -23,6 +24,21 @@ func TestRegistry_CounterRendersZeroUnlabeled(t *testing.T) {
 	require.Contains(t, buf.String(), "# HELP rp_test_unused Unused counter")
 	require.Contains(t, buf.String(), "# TYPE rp_test_unused counter")
 	require.NotContains(t, buf.String(), "\nrp_test_unused ")
+}
+
+// A gauge that is read when it is asked for is never behind: it gives what
+// its source says each time the metrics are written.
+func TestRegistry_GaugeFuncIsReadEachTime(t *testing.T) {
+	t.Parallel()
+	r := NewRegistry()
+	waiting := 0
+	r.NewGaugeFunc("rp_test_waiting", "what waits", func() float64 { return float64(waiting) })
+	for _, waiting = range []int{0, 3, 1} {
+		var buf bytes.Buffer
+		require.NoError(t, r.WriteMetricsTo(&buf))
+		require.Equal(t, fmt.Sprintf("# HELP rp_test_waiting what waits\n# TYPE rp_test_waiting gauge\nrp_test_waiting %d\n", waiting), buf.String())
+	}
+	require.Panics(t, func() { r.NewGauge("rp_test_waiting", "twice") })
 }
 
 func TestRegistry_CounterInc_Unlabeled(t *testing.T) {

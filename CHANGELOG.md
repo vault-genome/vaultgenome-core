@@ -90,6 +90,9 @@ given release can still open.
   said nothing, could end `acp-compute` with status 0, as if it had been told to
   stop, and systemd did not start it again. It calls again now, as after any
   other failure.
+- `sagvd_queue_depth` says how many jobs wait at the moment it is read. It was
+  set when a worker took a job, so with no worker there it stood still, and the
+  alert on jobs that wait could stay silent.
 - After a refused host the deployment on AWS says what works: remove it and
   deploy again. A stop and a start leaves it half made.
 - The dashboard's "Time since last success" is empty until a job has succeeded,

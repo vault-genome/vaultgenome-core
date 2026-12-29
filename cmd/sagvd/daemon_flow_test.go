@@ -610,6 +610,7 @@ func TestDaemon_StaleEvidenceIsToldToAttestAgain(t *testing.T) {
 	view, ok := f.queue.Get(id)
 	require.True(t, ok)
 	require.Equal(t, JobStatusQueued, view.Status, "the job kept its place")
+	require.Equal(t, "sagvd_queue_depth 1", f.metric("sagvd_queue_depth"), "and waits")
 	require.Equal(t, []string{"REQUEST_RECEIVED", "TRUST_EVALUATED"}, f.kinds())
 	require.Contains(t, string(audittest.Events(t, f.audit.chain)[1].Payload), `"code":"evidence_stale"`)
 
@@ -617,6 +618,22 @@ func TestDaemon_StaleEvidenceIsToldToAttestAgain(t *testing.T) {
 	require.NoError(t, f.worker(ctx, func(string) []byte { return f.sealed.rightOutput(t, nil) }))
 	view = f.waitJob(id, "succeeded")
 	require.Equal(t, "release_authorized", view.State)
+}
+
+// The jobs that wait are counted while no worker takes them: that is when the
+// number is looked at.
+func TestDaemon_WaitingJobsAreCountedWithoutAWorker(t *testing.T) {
+	f := newDaemonFixture(t, nil)
+	require.Equal(t, "sagvd_queue_depth 0", f.metric("sagvd_queue_depth"))
+	first := f.submit(PolicyProfileGate)
+	f.submit(PolicyProfileGate)
+	require.Equal(t, "sagvd_queue_depth 2", f.metric("sagvd_queue_depth"))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	require.NoError(t, f.worker(ctx, func(string) []byte { return f.sealed.rightOutput(t, nil) }))
+	f.waitJob(first, "succeeded")
+	require.Equal(t, "sagvd_queue_depth 1", f.metric("sagvd_queue_depth"))
 }
 
 func mustHex(t *testing.T, s string) []byte {

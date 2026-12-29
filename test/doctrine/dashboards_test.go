@@ -30,16 +30,17 @@ import (
 type numbers map[string][]string
 
 // countedIn reads the numbers of one package: those it makes (NewCounter,
-// NewGauge and NewHistogram of internal/observability/metrics), and where it
-// counts them. idle are those that it makes, keeps and never counts; one that it
-// hands on is counted elsewhere.
+// NewGauge, NewGaugeFunc and NewHistogram of internal/observability/metrics),
+// and where it counts them. idle are those that it makes, keeps and never
+// counts; one that it hands on is counted elsewhere, and a NewGaugeFunc is read
+// from its function.
 func countedIn(files []*ast.File) (found numbers, idle []string) {
 	found = numbers{}
 	kept := map[string]string{} // the field or the variable a number is kept in
 	var histograms []string
 	made := func(e ast.Expr) string {
 		call, ok := e.(*ast.CallExpr)
-		if !ok || !slices.Contains([]string{"NewCounter", "NewGauge", "NewHistogram"}, lastName(call.Fun)) || len(call.Args) == 0 {
+		if !ok || !slices.Contains([]string{"NewCounter", "NewGauge", "NewGaugeFunc", "NewHistogram"}, lastName(call.Fun)) || len(call.Args) == 0 {
 			return ""
 		}
 		return literal(call.Args[0])
@@ -300,13 +301,14 @@ func f(r registry) {
 	m.took.Observe(1, metrics.Label{Name: "role", Value: "verify"})
 	m.depth.Set(3)
 	q.sweeps(r.NewCounter("p_swept_total", "Handed on."))
+	r.NewGaugeFunc("p_waiting", "Read when asked for.", func() float64 { return float64(q.depth()) })
 }`, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	found, idle := countedIn([]*ast.File{f})
 	want := numbers{
-		"p_jobs_total": {"outcome", "kind"}, "p_depth": nil, "p_idle": nil, "p_swept_total": nil, "p_took_seconds": {"role"},
+		"p_jobs_total": {"outcome", "kind"}, "p_depth": nil, "p_idle": nil, "p_swept_total": nil, "p_waiting": nil, "p_took_seconds": {"role"},
 		"p_took_seconds_bucket": {"role", "le"}, "p_took_seconds_sum": {"role"}, "p_took_seconds_count": {"role"},
 	}
 	if !maps.EqualFunc(found, want, slices.Equal) || !slices.Equal(idle, []string{"p_idle"}) {

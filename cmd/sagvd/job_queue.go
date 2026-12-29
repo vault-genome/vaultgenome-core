@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath"
@@ -252,8 +253,10 @@ type JobQueue struct {
 	jobs map[string]*Job
 	// pending is the FIFO order of queued job IDs. When a job
 	// transitions out of Queued, it is removed from pending but
-	// stays in jobs.
+	// stays in jobs. depth is how many they are, for Depth. Both are
+	// written by line alone.
 	pending []string
+	depth   atomic.Int64
 
 	clock shared_time.Clock
 	// maxWaiting bounds how many jobs may wait (SetMaxWaiting; 0: no
@@ -459,7 +462,7 @@ func (q *JobQueue) SubmitRecorded(id string, flow *orchestration.Flow, info geno
 		return JobView{}, shared_errors.Structural(shared_errors.CodeFieldValueInvalid, "sagvd: job id already queued", nil)
 	}
 	q.jobs[id] = j
-	q.pending = append(q.pending, id)
+	q.line(append(q.pending, id))
 	view := j.toView() // render under the lock; Next may flip j.Status concurrently
 	store := q.store
 	q.mu.Unlock()
@@ -641,14 +644,16 @@ func (q *JobQueue) Get(id string) (JobView, bool) {
 	return view, true
 }
 
-// Depth reports the count of pending (not-yet-dispatched) jobs. Used
-// by the queue_depth gauge.
-func (q *JobQueue) Depth() int {
-	q.mu.Lock()
-	n := len(q.pending)
-	q.mu.Unlock()
-	return n
+// line makes ids the jobs that wait, in their order. Under mu.
+func (q *JobQueue) line(ids []string) {
+	q.pending = ids
+	q.depth.Store(int64(len(ids)))
 }
+
+// Depth reports the count of pending (not-yet-dispatched) jobs. The
+// sagvd_queue_depth gauge reads it at every scrape, which does not wait for
+// the queue's lock.
+func (q *JobQueue) Depth() int { return int(q.depth.Load()) }
 
 // ErrQueueClosed is returned from Next when the context is cancelled.
 var ErrQueueClosed = errors.New("sagvd: job queue: context done")
@@ -668,7 +673,7 @@ func (q *JobQueue) Next(ctx context.Context) (Job, error) {
 		q.mu.Lock()
 		if len(q.pending) > 0 {
 			id := q.pending[0]
-			q.pending = q.pending[1:]
+			q.line(q.pending[1:])
 			j, ok := q.jobs[id]
 			if !ok {
 				// pending and jobs change together, under the lock; an id without
@@ -705,7 +710,7 @@ func (q *JobQueue) Requeue(id string) {
 	}
 	j.Status = JobStatusQueued
 	j.StartedAt = time.Time{}
-	q.pending = append([]string{id}, q.pending...)
+	q.line(append([]string{id}, q.pending...))
 	q.mu.Unlock()
 	q.transition(id, jobstore.StatusQueued, "")
 }

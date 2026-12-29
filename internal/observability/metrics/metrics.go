@@ -24,7 +24,8 @@ type Registry struct {
 }
 
 // metric is the internal interface every registered metric satisfies.
-// It is unexported; callers manipulate typed wrappers (*Counter, *Gauge).
+// It is unexported; callers manipulate typed wrappers (*Counter, *Gauge), or
+// give what is read (NewGaugeFunc).
 type metric interface {
 	help() string
 	kind() string
@@ -52,6 +53,14 @@ func (r *Registry) NewGauge(name, help string) *Gauge {
 	g := &Gauge{helpText: help}
 	r.register(name, g)
 	return g
+}
+
+// NewGaugeFunc registers a gauge with name + help whose value is what read
+// gives each time the metrics are written: for a number that something else
+// keeps already, such as the length of a queue. A Gauge set from it would be
+// as old as the last Set.
+func (r *Registry) NewGaugeFunc(name, help string, read func() float64) {
+	r.register(name, gaugeFunc{helpText: help, read: read})
 }
 
 // NewHistogram registers a histogram with name, help, and a strictly
@@ -222,6 +231,20 @@ func (g *Gauge) Add(delta float64) float64 {
 func (g *Gauge) write(w io.Writer, name string) error {
 	v := g.Value()
 	_, err := fmt.Fprintf(w, "%s %s\n", name, formatFloat(v))
+	return err
+}
+
+// gaugeFunc is a gauge that keeps no value of its own (NewGaugeFunc).
+type gaugeFunc struct {
+	helpText string
+	read     func() float64
+}
+
+func (g gaugeFunc) help() string { return g.helpText }
+func (g gaugeFunc) kind() string { return "gauge" }
+
+func (g gaugeFunc) write(w io.Writer, name string) error {
+	_, err := fmt.Fprintf(w, "%s %s\n", name, formatFloat(g.read()))
 	return err
 }
 
