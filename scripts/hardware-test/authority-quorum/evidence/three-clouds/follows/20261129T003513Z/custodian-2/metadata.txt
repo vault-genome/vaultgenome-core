@@ -1,4 +1,0 @@
-cloud=aws
-instance=i-01f47722b9938b80a
-zone=us-east-2c
-machine=m6a.large

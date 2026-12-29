@@ -70,7 +70,7 @@ Confidential VM (`n2d-standard-4`, Ubuntu 24.04) **without** the tag.
   Path kit's `decode-results.sh` into `evidence/<stamp>/`; the VM, the
   bucket and the firewall rule deleted on exit, on success or failure.
 
-## Result — run `20261015T212716Z` (evidence/20261015T212716Z): the route cut, the Return Path from the cache, the refusal without it
+## Result — run `20261015T212716Z` (runs/air-gap/20261015T212716Z): the route cut, the Return Path from the cache, the refusal without it
 
 us-central1-c, `n2d-standard-4`, Ubuntu 24.04, tree `5f3ebea` (the
 `prefetch` commit; it predates `tee.sealer`, so `seal-keys` prints no
@@ -100,10 +100,10 @@ without a route (done on the connected side here; KNOWN_ISSUES #15 —
 Sigstore bundles come with 0.4.3). The cut is a VPC firewall rule, not a
 physical gap: the metadata server stays reachable, and the guest used it
 for the tag and the serial console only — nothing of the Return Path
-touches it. Checksums: `cd evidence/20261015T212716Z && grep -v
+touches it. Checksums, in a checkout of the evidence repository: `cd runs/air-gap/20261015T212716Z && grep -v
 ' sha256sums.txt$' sha256sums.txt | shasum -a 256 -c` — 52 of 52 match.
 
-## Result — run `20261015T215511Z` (evidence/20261015T215511Z): the same on an Intel TDX Trust Domain — Intel's documents in the cache, a month at a time
+## Result — run `20261015T215511Z` (runs/air-gap/20261015T215511Z): the same on an Intel TDX Trust Domain — Intel's documents in the cache, a month at a time
 
 `VG_TEE=tdx`: us-central1-a, `c3-standard-4`, Ubuntu 24.04, tree
 `fb78833` (with `tee.sealer`). The guest script took **193.7 s**; from the
@@ -128,7 +128,7 @@ fail on both daemons: the guest had no `tpm2-tools`, and a Trust Domain
 seals with its vTPM — the kit now installs them while connected.
 Checksums: 56 of 56 match.
 
-## Result — run `20261015T215558Z` (evidence/20261015T215558Z): the release `v0.4.3-rc1` on the guest — `--offline` is not offline
+## Result — run `20261015T215558Z` (runs/air-gap/20261015T215558Z): the release `v0.4.3-rc1` on the guest — `--offline` is not offline
 
 `VG_RELEASE_TAG=v0.4.3-rc1`, SEV-SNP, tree `bedc604`. The rehearsal
 release `v0.4.3-rc1` carried its Sigstore bundles in cosign's old bundle
@@ -155,7 +155,7 @@ release workflow now signs with `--new-bundle-format`, and the kit copies
 `trusted_root.json` out of `cosign initialize`'s cache while connected and
 verifies with it (the run below).
 
-## Result — run `20261015T223003Z` (evidence/20261015T223003Z): the release `v0.4.3-rc2` verified on the guest with no route — the bundle and the trust root as files
+## Result — run `20261015T223003Z` (runs/air-gap/20261015T223003Z): the release `v0.4.3-rc2` verified on the guest with no route — the bundle and the trust root as files
 
 `VG_RELEASE_TAG=v0.4.3-rc2`, SEV-SNP, us-central1-c. The rehearsal
 `v0.4.3-rc2` signs with `--new-bundle-format`; the check is the bundle

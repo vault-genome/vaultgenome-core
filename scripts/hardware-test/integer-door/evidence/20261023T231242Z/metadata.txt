@@ -1,3 +1,0 @@
-instance=vg-int-l4-20261023t231242z
-zone=us-central1-a
-machine=g2-standard-8

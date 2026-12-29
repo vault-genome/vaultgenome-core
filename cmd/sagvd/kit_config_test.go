@@ -79,7 +79,7 @@ func TestFleetRingKit_TheRegistryOfThreeCloudsIsRead(t *testing.T) {
 				CSPID string `json:"csp_id"`
 			} `json:"aws_sev_snp"`
 		}
-		raw, err := os.ReadFile(filepath.Join(kit, "authority-quorum/evidence/three-clouds/20261128T183822Z", c.machine, "identity.json"))
+		raw, err := os.ReadFile(filepath.Join("../../test/captures/authority-quorum/three-clouds/20261128T183822Z", c.machine, "identity.json"))
 		require.NoError(t, err)
 		require.NoError(t, json.Unmarshal(raw, &printed))
 		measured[printed.Kind], boots[printed.Kind] = printed.Measurement, printed.VTPM.Digest
@@ -96,8 +96,8 @@ func TestFleetRingKit_TheRegistryOfThreeCloudsIsRead(t *testing.T) {
 	}
 	// The AMD chains the runner gives every machine (run.sh, step 1).
 	for name, from := range map[string]string{
-		"amd-milan-cert_chain.pem":      filepath.Join(kit, "gcp-sev-snp/keybind-evidence/20260913T222343Z/kds-vcek-cert_chain.pem"),
-		"amd-milan-vlek-cert_chain.pem": filepath.Join(kit, "aws-sev-snp/evidence/20261029T164825Z/guest/amd-milan-vlek-cert_chain.pem"),
+		"amd-milan-cert_chain.pem":      "../../test/corpus/sev-snp/chains/Milan.pem",
+		"amd-milan-vlek-cert_chain.pem": "../../test/corpus/sev-snp/chains/Milan-vlek.pem",
 		"amd-genoa-cert_chain.pem":      "../../internal/shared/tee/testdata/amd/kds-Genoa-cert_chain.pem",
 	} {
 		raw, err := os.ReadFile(from)

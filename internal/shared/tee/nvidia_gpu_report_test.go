@@ -24,7 +24,7 @@ import (
 // run 20260916T133506Z): the report the driver handed out for nonce 1,
 // the GPU's certificate chain, and the two manifests NVIDIA's RIM
 // service returned for that driver and VBIOS (testdata/nvidia).
-const capturedAzureCGPUDir = "../../../scripts/hardware-test/azure-cgpu/evidence/20260916T133506Z"
+const capturedAzureCGPUDir = "../../../test/captures/azure-cgpu/20260916T133506Z"
 
 const (
 	capturedDriverRIM = "NV_GPU_DRIVER_GH100_595.71.05"

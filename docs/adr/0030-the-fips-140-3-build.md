@@ -80,7 +80,7 @@ P-384 and ML-KEM suites, the integer door — none reached a non-approved
 algorithm.
 
 **The confidential-GPU measurement** (2026-10-22, tree `14822ea`,
-go1.27.3; `scripts/hardware-test/azure-cgpu/evidence/20261022T133850Z`
+go1.27.3; [`runs/azure-cgpu/20261022T133850Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20261022T133850Z)
 and `20261022T140119Z`, each with its `-returnpath` directory; C44). The
 `azure-cgpu` kit under `VG_FIPS=1` on an NCC H100 v5: the four binaries
 built on the module from a clean checkout (`build.txt`:
@@ -289,4 +289,4 @@ non-approved algorithm.
 - ADR 0009 (the X25519 KEM), ADR 0023 (sealed key files), ADR 0029 (suites
   and profiles); `docs/compliance/banking.md` §6 and §9 (F2).
 - The measurement: `0030-the-fips-140-3-build.measurement-20261021.log`.
-- The confidential-GPU measurement: `scripts/hardware-test/azure-cgpu/evidence/20261022T133850Z/` and `20261022T140119Z/`, each with its `-returnpath/` directory (C44); the kit's README.
+- The confidential-GPU measurement: [`runs/azure-cgpu/20261022T133850Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20261022T133850Z) and `20261022T140119Z/`, each with its `-returnpath/` directory (C44); the kit's README.

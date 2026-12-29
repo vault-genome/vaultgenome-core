@@ -92,7 +92,7 @@ func TestFleetVerifiers_ThePinReachesTheChipFamilies(t *testing.T) {
 		return b
 	}
 	milan := read("amd", "kds-Milan-cert_chain.pem")
-	vlek := read("aws-sev-snp", "20261029T155800Z", "host-a", "kds", "vlek-Milan-cert_chain.pem")
+	vlek := read("amd", "kds-vlek-Milan-cert_chain.pem")
 	evidence := read("gce-vtpm", "boot-b", "evidence.json")
 	nonce, err := hex.DecodeString(strings.TrimSpace(string(read("gce-vtpm", "boot-b", "nonce.hex"))))
 	must(t, err)

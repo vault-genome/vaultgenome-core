@@ -13,11 +13,11 @@ and the tag, rebuilds the binaries from the tag and requires the hashes to
 equal the released files, then runs the Return Path on a fresh SEV-SNP
 Confidential VM with the released daemons and records what the guest did.
 Its record of `v0.15.0` is
-[`evidence/20261129T222448Z/`](../../scripts/hardware-test/release-deploy/evidence/20261129T222448Z/)
+[`runs/release-deploy/20261129T222448Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy/20261129T222448Z)
 — nothing from the source tree: the key helper, the worker package and
 the AMD chain are the release's too; the numbers below are that record's
 (the record of `v0.7.0`, the first of this kind, is
-[`evidence/20261021T164732Z/`](../../scripts/hardware-test/release-deploy/evidence/20261021T164732Z/README.md)). A first deployment that reproduces them is on the
+[`runs/release-deploy/20261021T164732Z/README.md`](https://github.com/vault-genome/evidence/blob/main/runs/release-deploy/20261021T164732Z/README.md)). A first deployment that reproduces them is on the
 reference path; one that does not has found something worth stopping for.
 
 ---

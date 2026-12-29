@@ -66,7 +66,7 @@ key file and is not sealed.
 - **The shared session sealing key** is sealed under one name on both
   daemons; on one host (the Return Path e2e kits) both open it; on two
   hosts each seals its own copy.
-- **Proven on hardware** (`scripts/hardware-test/gcp-failover/evidence/20260916T212752Z`,
+- **Proven on hardware** ([`runs/gcp-failover/20260916T212752Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-failover/20260916T212752Z),
   VERIFIABLE-CLAIMS C24): the failover drill's authority on a SEV-SNP VM
   sealed its three key files in place and ran the whole drill from them —
   identity, escrow provisioning, the recovery ceremony, the failover
@@ -89,7 +89,7 @@ standby's negative as before, and adds a second negative: the sealed file
 taken to the standby's chip — a real SEV-SNP chip, the wrong one — does
 not open.
 
-Proven on hardware (`scripts/hardware-test/gcp-failover/evidence/20260916T231442Z`,
+Proven on hardware ([`runs/gcp-failover/20260916T231442Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-failover/20260916T231442Z),
 VERIFIABLE-CLAIMS C25): the primary sealed the seed, read the same key
 from the sealed file, ran the sentinel from it through the attack; the
 authority failed over on its word (RTO 18.53 s); on the standby's chip the

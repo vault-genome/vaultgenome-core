@@ -41,7 +41,7 @@ STANDBY="vg-failover-standby-$LOW"
 BUCKET="$PROJECT-vg-failover-$LOW"
 BUILD="$(mktemp -d)"
 EVIDENCE="$HERE/evidence/$STAMP"
-CHAIN="$ROOT/scripts/hardware-test/gcp-sev-snp/keybind-evidence/20260913T222343Z/kds-vcek-cert_chain.pem"
+CHAIN="$ROOT/test/corpus/sev-snp/chains/Milan.pem"
 
 cleanup() {
   echo "cleanup: deleting $PRIMARY, $STANDBY and gs://$BUCKET"

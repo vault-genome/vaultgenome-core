@@ -16,12 +16,12 @@ import (
 )
 
 // The capture from a live Azure NCC H100 v5 Confidential VM
-// (scripts/hardware-test/azure-cgpu/evidence/20260916T133506Z): the HCL
+// (test/captures/azure-cgpu/20260916T133506Z): the HCL
 // report from the vTPM, a TPM quote by the HCL attestation key with the
 // capture's challenge in extraData, NVIDIA's tokens for the same challenge,
 // the JWKS they verify under, and the VCEK and Genoa chain Azure served for
 // the chip. Everything the verifier needs, offline.
-const azureCGPUCapture = "../../../scripts/hardware-test/azure-cgpu/evidence/20260916T133506Z"
+const azureCGPUCapture = "../../../test/captures/azure-cgpu/20260916T133506Z"
 
 // azureCGPUCaptureNonce is what the capture hashed into the challenge:
 // extraData = SHA-256(nonce), the binding the producer and verifier use.
@@ -134,7 +134,7 @@ func TestAzureCGPUVerifierAcceptsTheCapturedConfidentialGPUVM(t *testing.T) {
 	})
 	_, err = later.Verify(ev, Nonce(azureCGPUCaptureNonce))
 	require.ErrorContains(t, err, "expired")
-	milan, err := os.ReadFile("../../../scripts/hardware-test/azure-sev-snp/live-evidence/cert_chain.pem")
+	milan, err := os.ReadFile("../../../test/captures/azure-sev-snp/live/cert_chain.pem")
 	if err == nil {
 		wrongRoot := azureCGPUCapturedVerifier(t, milan, nil)
 		_, err = wrongRoot.Verify(ev, Nonce(azureCGPUCaptureNonce))

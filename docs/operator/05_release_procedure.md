@@ -245,14 +245,14 @@ new packages, `sagvd-fips` and `acp-compute-fips`, were publicly
 readable at their first push (an anonymous manifest fetch answered 200),
 unlike the first two on 2026-10-21 — the organization's packages
 setting had been opened by then; a kit still checks. Verified like a release (§5) by the kits against the rehearsal: `release-deploy`
-(`scripts/hardware-test/release-deploy/evidence/20261021T223719Z/`) — the
+([`runs/release-deploy/20261021T223719Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy/20261021T223719Z)) — the
 twenty-two signature pairs and the twenty-two bundles (with
 `--trusted-root` and the network denied), the eleven provenances and the
 tag; the five binaries, their five `-fips` variants and the package
 rebuilt from the tag byte for byte on a Darwin arm64 host; the guest from
 release assets alone, the gate job EXACT, 17 events verified — and
 `release-deploy-images`
-(`scripts/hardware-test/release-deploy-images/evidence/20261021T224031Z/`) —
+([`runs/release-deploy-images/20261021T224031Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy-images/20261021T224031Z)) —
 the four images publicly readable, each signature, SBOM attestation and
 container provenance verified, the binary inside each image equal to its
 release asset (the `-fips` images to the `-fips` assets), the two default
@@ -289,7 +289,7 @@ the images job built, pushed, signed and attested the four images; the
 generic and the four container provenances followed — 197 assets; the
 `pypi` job was skipped, as a rehearsal's is. Verified like a release
 (§5) by the kits against the rehearsal: `release-deploy`
-(`scripts/hardware-test/release-deploy/evidence/20261028T020143Z/`) —
+([`runs/release-deploy/20261028T020143Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy/20261028T020143Z)) —
 the signed list against the 23 downloaded artifacts, the forty-seven
 signature pairs and the forty-seven bundles (with `--trusted-root` and
 the network denied), the twenty-four provenances and the tag; the
@@ -298,7 +298,7 @@ tag byte for byte on a Darwin arm64 host (each cross build for its own
 platform, the distribution by the tag's `scripts/build_python_dist.sh`);
 the guest from release assets alone, the gate job EXACT, 17 events
 verified — and `release-deploy-images`
-(`scripts/hardware-test/release-deploy-images/evidence/20261028T021319Z/`)
+([`runs/release-deploy-images/20261028T021319Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy-images/20261028T021319Z))
 — the four images publicly readable, each signature, SBOM attestation
 and container provenance verified, the binary inside each equal to its
 release asset, the two default images run on the guest, the gate job
@@ -320,7 +320,7 @@ four images; the generic and the four container provenances followed —
 197 assets; the `pypi` job was skipped, as a rehearsal's is; the notes
 carry the button with `cloudshell_git_branch=v0.13.0-rc1`. Verified like
 a release (§5) by the kits against the rehearsal: `release-deploy`
-(`scripts/hardware-test/release-deploy/evidence/20261028T205007Z/`) —
+([`runs/release-deploy/20261028T205007Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy/20261028T205007Z)) —
 the signed list against the 23 downloaded artifacts, the forty-seven
 signature pairs and the forty-seven bundles (with `--trusted-root` and
 the network denied), the twenty-four provenances and the tag; the twenty
@@ -329,7 +329,7 @@ for byte on a Darwin arm64 host; the guest from release assets alone, the
 released daemons reporting `v0.13.0-rc1` at `20a3ee63`, the gate job
 EXACT, 17 events verified, 128.7 s on the guest — and
 `release-deploy-images`
-(`scripts/hardware-test/release-deploy-images/evidence/20261028T210305Z/`)
+([`runs/release-deploy-images/20261028T210305Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy-images/20261028T210305Z))
 — the four images publicly readable, each signature, SBOM attestation
 and container provenance verified, the binary inside each equal to its
 release asset, the two default images run on the guest, the gate job
@@ -348,7 +348,7 @@ the images job built, pushed, signed and attested the four images; the
 generic and the four container provenances followed — 197 assets; the
 `pypi` job was skipped, as a rehearsal's is. Verified like a release (§5)
 by the kits against the rehearsal: `release-deploy`
-(`scripts/hardware-test/release-deploy/evidence/20261029T194751Z/`) —
+([`runs/release-deploy/20261029T194751Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy/20261029T194751Z)) —
 the signed list against the 23 downloaded artifacts, the forty-seven
 signature pairs and the forty-seven bundles (with `--trusted-root` and
 the network denied), the twenty-four provenances and the tag; the twenty
@@ -357,7 +357,7 @@ for byte on a Darwin arm64 host; the guest from release assets alone, the
 released daemons reporting `v0.14.0-rc1` at `e7749ed3`, the gate job
 EXACT, 17 events verified, 128.9 s on the guest — and
 `release-deploy-images`
-(`scripts/hardware-test/release-deploy-images/evidence/20261029T200434Z/`)
+([`runs/release-deploy-images/20261029T200434Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy-images/20261029T200434Z))
 — the four images publicly readable, each signature, SBOM attestation
 and container provenance verified, the binary inside each equal to its
 release asset, the two default images run on the guest, the gate job
@@ -392,7 +392,7 @@ assets; the `pypi` job was skipped, as a rehearsal's is; the release was
 a pre-release, and GitHub's latest stayed `v0.14.0` through the run, the
 upload of the generic provenance included. Verified like a release (§5)
 by the kits against the rehearsal: `release-deploy`
-(`scripts/hardware-test/release-deploy/evidence/20261129T205148Z/`) — the
+([`runs/release-deploy/20261129T205148Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy/20261129T205148Z)) — the
 signed list verified first and its 29 artifacts taken from it, the
 fifty-nine signature pairs and the fifty-nine bundles (with
 `--trusted-root` and the network denied), thirty provenances and the
@@ -401,7 +401,7 @@ host, the console's six builds among them; the guest from release assets
 alone, the released daemons reporting `v0.15.0-rc2` at `ec709364`, the
 gate job EXACT, 17 events verified, 105.2 s on the guest — and
 `release-deploy-images`
-(`scripts/hardware-test/release-deploy-images/evidence/20261129T200946Z/`)
+([`runs/release-deploy-images/20261129T200946Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy-images/20261129T200946Z))
 — the four images publicly readable, each signature, SBOM attestation
 and container provenance verified, the binary inside each equal to its
 release asset, the two default images run on the guest, the gate job

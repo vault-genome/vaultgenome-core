@@ -11,6 +11,15 @@ given release can still open.
 
 ## [Unreleased]
 
+### Changed
+
+- **The records of the runs on hardware have a repository of their own,
+  [`vault-genome/evidence`](https://github.com/vault-genome/evidence):** every
+  file with its SHA-256, and a command that checks them. The product keeps
+  the captures its tests read, in `test/captures`, and holds them to that
+  repository. `make differential` reads it from `../evidence`, or from
+  `RECORDS=<path>`.
+
 ## [0.16.0] — 2026-12-29
 
 The release in which a model moves by itself. The operator signs one
@@ -1482,7 +1491,7 @@ and answers a submission past it with 429 (`08_upgrading.md`).
   destroyed three times in a row, the model at work again on the server the
   custodians chose, EXACT each time, and the operator's stop in the middle
   of the third move. The kit's other eight modes ran in the same clouds
-  (`scripts/hardware-test/fleet-ring/evidence/three-clouds/`). ADR 0044,
+  ([`runs/fleet-ring/three-clouds`](https://github.com/vault-genome/evidence/tree/main/runs/fleet-ring/three-clouds)). ADR 0044,
   0045 and 0046 are accepted.
 
 ### Changed
@@ -4814,7 +4823,7 @@ sentinel of this build does not start in it: stop it, install this build,
   The five models of a custodian's hearing hold an answer to what the
   code holds it to — the machine and the number, whatever policy it
   names — and their verdicts are the ones they were
-  (`formal/results/proverif-20261120T150510Z.txt`: 109 models, 724
+  ([`proofs/proverif-20261120T150510Z.txt`](https://github.com/vault-genome/evidence/blob/main/proofs/proverif-20261120T150510Z.txt): 109 models, 724
   verdicts, each as recorded before). Sixty-four rules of the code have
   each a break that a test catches.
 - **A failover policy says how long a custodian goes unheard before the
@@ -4860,7 +4869,7 @@ sentinel of this build does not start in it: stop it, install this build,
   comes in accept first: nothing rests on that order. The models of the
   shares are written without it and give the verdicts they gave
   (`formal/README.md`, part eight): the recorded run
-  (`formal/results/proverif-20261120T133517Z.txt`) has the 724 verdicts
+  ([`proofs/proverif-20261120T133517Z.txt`](https://github.com/vault-genome/evidence/blob/main/proofs/proverif-20261120T133517Z.txt)) has the 724 verdicts
   of the run before it, line for line.
 - **A sharing of a genome key can be dealt anew by its holders**
   (ADR 0042, decision 8; step 11, the arithmetic;
@@ -4917,7 +4926,7 @@ sentinel of this build does not start in it: stop it, install this build,
   count how often a process that runs once takes a step, so that a
   custodian accepts one re-dealing of a sharing is told to it, and is
   the code's to show (step 11). The recorded run
-  (`formal/results/proverif-20261120T114847Z.txt`) is of 109 models and
+  ([`proofs/proverif-20261120T114847Z.txt`](https://github.com/vault-genome/evidence/blob/main/proofs/proverif-20261120T114847Z.txt)) is of 109 models and
   724 verdicts; the 546 of the eighty-one models before are in it line
   for line. The code is steps 11 to 13.
 - **A custodian that released nothing follows the others, modelled
@@ -4940,7 +4949,7 @@ sentinel of this build does not start in it: stop it, install this build,
   of the policy have each confirmed a restore. Each check has a model
   without it — no word asked, a word to any sentinel, the parent not
   held, one word in place of two — and each falls. The recorded run
-  (`formal/results/proverif-20261120T061122Z.txt`) is of eighty-one
+  ([`proofs/proverif-20261120T061122Z.txt`](https://github.com/vault-genome/evidence/blob/main/proofs/proverif-20261120T061122Z.txt)) is of eighty-one
   models and 546 verdicts; the 474 of the seventy-two models before are
   in it line for line. The code is the next change.
 - **The sentinel's last word, as the standby names it, modelled before
@@ -7211,7 +7220,7 @@ cloud is not asked to do anything (`08_upgrading.md`).
   computable from the binary. The first capture — three m6a instances in
   two zones, their reports, certificate tables, the VLEK, AMD's VLEK and
   VCEK chains, the derived keys across a reboot and two stop/starts — is
-  `internal/shared/tee/testdata/aws-sev-snp/20261029T155800Z/`; the
+  [`runs/aws-sev-snp/capture/20261029T155800Z`](https://github.com/vault-genome/evidence/tree/main/runs/aws-sev-snp/capture/20261029T155800Z); the
   verifier's real cryptography runs on it offline (`aws_sev_snp_test.go`),
   go-sev-guest verifies the same report under the same chain through the
   oracle and refuses it under the VCEK chain, and the corpus of ADR 0034
@@ -7251,7 +7260,7 @@ cloud is not asked to do anything (`08_upgrading.md`).
   move, holds the measurement against AWS's published UEFI measured for
   the vCPU count, checks that the record names no account, and deletes
   the stack. Rehearsed on `v0.14.0-rc1` (2026-10-29,
-  `scripts/hardware-test/aws-deploy/evidence/20261029T201000Z/`): `PROVEN`
+  [`runs/aws-deploy/20261029T201000Z`](https://github.com/vault-genome/evidence/tree/main/runs/aws-deploy/20261029T201000Z)): `PROVEN`
   290 s after the command, 160.1 s on the guest; stopped in 32 s, back on
   another host with the key files opened and the session on the new boot
   87 s after the stop; a second job EXACT 6/6; one chain of 32 events; a
@@ -7559,7 +7568,7 @@ refusal prints its cause once. The bundle format (v4), the audit schema
   outside AWS's specification, a debug-mode PCR0 or a chain that does not
   reach the pinned root is refused. Proven offline on the four
   production-mode documents of the May 2026 cohort at their capture time
-  (`scripts/hardware-test/aws-nitro/evidence/0N-*/07-go-verifier-audit.json`);
+  (`07-go-verifier-audit.json` of each machine in [`runs/aws-nitro`](https://github.com/vault-genome/evidence/tree/main/runs/aws-nitro));
   VM1's raw document is in the repository
   (`internal/shared/tee/testdata/aws-nitro/`) and verified in CI
   (VERIFIABLE-CLAIMS C49).
@@ -7736,7 +7745,7 @@ refusal prints its cause once. The bundle format (v4), the audit schema
   the authorization to the key the destination generated, one opening per
   release, no release after the operator's stop, one confirmation per
   chip-vouched restore, no release to an unlisted chip. The recorded run
-  (`formal/results/`) reproduces query by query under ProVerif 2.05
+  ([`proofs`](https://github.com/vault-genome/evidence/tree/main/proofs)) reproduces query by query under ProVerif 2.05
   (`make formal-check`; the `formal` workflow builds the tool from the
   official tarball by digest). Part two, the Return Path handshake (ADR
   0014, 0025): nine models — the handshake over mutual TLS as the daemons
@@ -8343,7 +8352,7 @@ sealed by 0.4.x open as before.
   the `sevsnp` scheme, the report's REPORT_DATA as the session nonce, the
   EAR `affirming` under Veraison's published key, the pin read from the
   report: run `20261016T024628Z`
-  (`scripts/hardware-test/veraison-live/evidence/`, kit `veraison-live`,
+  ([`runs/veraison-live`](https://github.com/vault-genome/evidence/tree/main/runs/veraison-live), kit `veraison-live`,
   claim C30). And on real SEV-SNP with the Verifier on another VM — the
   bank's topology: Veraison built and deployed natively on a VM of its
   own under the kit's root CA, its verification API on mutual TLS, the
@@ -8353,7 +8362,7 @@ sealed by 0.4.x open as before.
   EAR on the admission, re-verified offline; a worker of another family,
   a policy naming another appraisal and an unreachable Verifier refused
   on the record: run `20261016T033936Z`
-  (`scripts/hardware-test/gcp-sev-snp/returnpath-rats/evidence/`, kit
+  ([`runs/gcp-sev-snp/returnpath-rats`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/returnpath-rats), kit
   `returnpath-rats`, claim C31). Both daemons log `handshake_ms` on the
   session-opened line.
 
@@ -8444,8 +8453,8 @@ sealed by 0.4.x open as before.
   application/vnd.vault-genome.simulated-evidence, this peer verifier is
   gcp-sev-snp and reads application/vnd.veraison.tsm-report+json»), TDX
   run `20261016T011514Z` (c3, `tdx_guest`; a TSM report of 10704 bytes around the
-  8000-byte quote, no auxblob; same outcome) — `scripts/hardware-test/gcp-sev-snp/returnpath-e2e/evidence/20261016T011546Z`,
-  `scripts/hardware-test/gcp-tdx/returnpath-e2e/evidence/20261016T011514Z`.
+  8000-byte quote, no auxblob; same outcome) — [`runs/gcp-sev-snp/returnpath-e2e/20261016T011546Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/returnpath-e2e/20261016T011546Z),
+  [`runs/gcp-tdx/returnpath-e2e/20261016T011514Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-tdx/returnpath-e2e/20261016T011514Z).
 
 ### Fixed
 
@@ -8648,7 +8657,7 @@ phase the worker was in.
   2026-10-15). Closes #68; `docs/doctrine/ci-security-policy.md` §8.
 - `docs/operator/09_first_deployment.md`: the first deployment of a
   release, step by step against the reference deployment's record
-  (`scripts/hardware-test/release-deploy/evidence/20261015T014459Z`) —
+  ([`runs/release-deploy/20261015T014459Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy/20261015T014459Z)) —
   the release verified before it runs, the host chosen among the attested
   ones, the keys sealed in place, the pins from the chips, the refusal of
   an unpinned worker, the gate job and the verified audit log, each with
@@ -8692,7 +8701,7 @@ phase the worker was in.
   the runtime data in its REPORT_DATA) quotes PCRs 0–14 with SHA-256 of the
   manifest as the qualifying data, and the kit verifies the quote with that
   key; the TPM tools run with sudo and hand their files to the user. Run on
-  a DC4as_v5 (Genoa) on 2026-10-15 (`evidence/20261015T042715Z`): the key
+  a DC4as_v5 (Genoa) on 2026-10-15 ([`runs/azure-sev-snp/20261015T042715Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-sev-snp/20261015T042715Z)): the key
   found at `0x81000003`, the quote `VERIFIED`, both chains PASSED.
 - The ten hardware drills ran again on the tree of 0.4.1 (main after #81,
   #82 and #84; 2026-10-15 01:23Z–03:43Z), every one passing with its
@@ -8711,13 +8720,13 @@ phase the worker was in.
   MAA token's MRENCLAVE, MRSIGNER, REPORT_DATA and debug flag against the
   quote's own bytes; the kit's QVL caller tries the quote provider's
   collateral before fetching its own. Run on a DC4s_v3 on 2026-10-15
-  (`evidence/20261015T035830Z`): attributes `INIT | MODE64BIT`, MAA
+  ([`runs/azure-sgx/20261015T035830Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-sgx/20261015T035830Z)): attributes `INIT | MODE64BIT`, MAA
   `x-ms-sgx-is-debuggable: false`, five claims OK, `oeverify` two of two;
   the QVL caller still `0xE03A` with the Azure DCAP client. Then the kit's
   quote provider is Intel's QPL configured as Microsoft documents it for
   Azure (the PCK certificate from THIM, the rest of the collateral from
   Intel PCS) and the Azure DCAP client is not installed: in the run of
-  04:36Z (`evidence/20261015T043607Z`) the kit's QVL caller validates the
+  04:36Z ([`runs/azure-sgx/20261015T043607Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-sgx/20261015T043607Z)) the kit's QVL caller validates the
   chain (`SW_HARDENING_NEEDED`, within the collateral's validity) next to
   `oeverify` and MAA; `qpl-selection.txt` there measures five provider
   configurations on one quote.
@@ -8734,10 +8743,10 @@ phase the worker was in.
   inference tests and the demo script save Ollama's reply to a file and
   parse it; the AWS Nitro kit's unpinned Python fallback is an error
   (`acpctl` is the verifier). On hardware, 2026-10-15: `gcp-drill`
-  (`evidence/20261015T043402Z`: EXACT on the SEV-SNP source, EQUIVALENT on
+  ([`runs/gcp-drill/20261015T043402Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-drill/20261015T043402Z): EXACT on the SEV-SNP source, EQUIVALENT on
   the L4 and on its CPU), `gcp-sev-snp/returnpath-e2e`
-  (`evidence/20261015T043703Z`, `20261015T044521Z`: EXACT 6/6, the audit
-  log verified) and `azure-cgpu` (`evidence/20261015T043702Z` and
+  ([`runs/gcp-sev-snp/returnpath-e2e/20261015T043703Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/returnpath-e2e/20261015T043703Z), `20261015T044521Z`: EXACT 6/6, the audit
+  log verified) and `azure-cgpu` ([`runs/azure-cgpu/20261015T043702Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20261015T043702Z) and
   `-returnpath`: the 7B genome EXACT on the H100 in the capture and over
   the Return Path, the audit log verified). Closes F10 of the security
   review.
@@ -8881,7 +8890,7 @@ with the evidence committed; the AWS Nitro kit ran on the release toolchain.
   vsock with PCR0–PCR2 equal to the built image's, the five-certificate chain
   to AWS Nitro Root CA G1, the seal/open/verify round trip, the tamper
   refusal, the chain of six and byte-identical inference; the records are in
-  `scripts/hardware-test/aws-nitro/evidence/2026-10-14`. The kit was made to
+  [`runs/aws-nitro/2026-10-14`](https://github.com/vault-genome/evidence/tree/main/runs/aws-nitro/2026-10-14). The kit was made to
   run on this tree: the runner uploads the tree once and calls the scripts
   from it (their paths had resolved to the filesystem root), the instance
   role is optional, the standard Amazon Linux 2023 image is named, the root
@@ -9160,14 +9169,14 @@ over 16 MiB. The `go` directive is 1.26. Two dependencies were added
   ([C26](VERIFIABLE-CLAIMS.md#c26)) — the Azure kit takes the base model
   from `VG_BASE_REPO` / `VG_BASE_REV`; Qwen/Qwen2.5-32B-Instruct fine-tuned in bfloat16 on the
   H100 NVL, sealed, restored and gated EXACT over the Return Path on the
-  same confidential VM (`scripts/hardware-test/azure-cgpu/evidence/20260917T020218Z`).
+  same confidential VM ([`runs/azure-cgpu/20260917T020218Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20260917T020218Z)).
 - **The verifier's word on live records from the H100** — the cross-cloud
-  drill `scripts/hardware-test/failover-cgpu/evidence/20260916T233717Z/`
+  drill [`runs/failover-cgpu/20260916T233717Z`](https://github.com/vault-genome/evidence/tree/main/runs/failover-cgpu/20260916T233717Z)
   (GCP SEV-SNP → Azure H100; every secret file sealed on the three
   machines; generation 1 restored on the H100, gate EQUIVALENT, RTO
   25.74 s) carries `destination_detail` on the
   `CROSS_CLOUD_ATTESTATION_VERIFIED` record; the Return Path run
-  `scripts/hardware-test/azure-cgpu/evidence/20260917T012834Z-returnpath/`
+  [`runs/azure-cgpu/20260917T012834Z-returnpath`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20260917T012834Z-returnpath)
   carries `peer_detail` on the `TRUST_EVALUATED` record that admitted the
   worker, with the verifier's own evaluation and revocation asked of
   NVIDIA's responder in the handshake (the BROM certificate, the

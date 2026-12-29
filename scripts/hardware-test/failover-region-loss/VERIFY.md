@@ -3,9 +3,9 @@
 For a reporter, an editor or their technical reviewer. Part A needs only a
 text editor and a browser. Part B needs Go and this repository and checks
 the signatures offline. Part C runs the whole drill again in your own cloud
-accounts. `<run>` is the run's directory under [`evidence/`](evidence); the
+accounts. `<run>` is the run's directory under [`runs/failover-region-loss`](https://github.com/vault-genome/evidence/tree/main/runs/failover-region-loss); the
 run published so far is
-[`20260930T194321Z`](evidence/20260930T194321Z), and its results are in the
+[`20260930T194321Z`](https://github.com/vault-genome/evidence/tree/main/runs/failover-region-loss/20260930T194321Z), and its results are in the
 [README](README.md#results--run-20260930t194321z).
 
 ## A. Read the record (15 minutes)

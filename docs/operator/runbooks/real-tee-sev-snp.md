@@ -47,7 +47,7 @@ the AMD KDS. The clouds differ only in **how the raw report is obtained**.
    sudo cat $D/outblob > report.bin       # 1184-byte SNP report
    ```
 
-   (`scripts/hardware-test/gcp-sev-snp/keybind-evidence/probe-vaultgenome.sh`,
+   ([`runs/gcp-sev-snp/keybind/probe-vaultgenome.sh`](https://github.com/vault-genome/evidence/blob/main/runs/gcp-sev-snp/keybind/probe-vaultgenome.sh),
    run as the VM's startup script, automates the key-bind capture — through the
    `/dev/sev-guest` ioctl rather than configfs-tsm, with the nonce taken from
    the `vg-nonce` instance metadata attribute — and emits the capture over the
@@ -106,13 +106,13 @@ Two tests run the real verifier against committed captures; where each looks
 for its input differs:
 
 - **Azure** — `TestRealSEVSNP_VerifiesGenuineAzureReport` reads
-  `scripts/hardware-test/azure-sev-snp/live-evidence/report.bin`. It takes the
+  [`runs/azure-sev-snp/live/report.bin`](https://github.com/vault-genome/evidence/blob/main/runs/azure-sev-snp/live/report.bin). It takes the
   VCEK and cert chain from `vcek.bin` and `cert_chain.pem` next to the report,
   and if they are missing fetches them from AMD KDS and writes them there (with
   `-short` and no cache it skips).
 - **GCP** — `TestRealSEVSNP_VerifiesGenuineHardwareReport` reads the first
   directory, in lexical order, matching
-  `scripts/hardware-test/gcp-sev-snp/keybind-evidence/*/report-vaultgenome.bin`,
+  `report-vaultgenome.bin` of each run in [`runs/gcp-sev-snp/keybind`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keybind),
   and from the same directory `cert-VCEK.bin`, `kds-vcek-cert_chain.pem`,
   `x25519-pub.der` and `vg-nonce.hex` — the files the probe above produces. It
   runs offline and also checks `REPORT_DATA = SHA-512(pubkey ‖ nonce)`.
@@ -142,7 +142,7 @@ No seed is configured — the chip signs. `acp-bootstrap identity -config …` t
 prints the guest's 48-byte launch measurement. On the source, register the
 family in `sagvd`'s verifier registry with the AMD chain the VCEK must chain to
 (AMD KDS serves it at `/vcek/v1/Milan/cert_chain`; the committed capture in
-`scripts/hardware-test/gcp-sev-snp/keybind-evidence/` holds a copy):
+[`runs/gcp-sev-snp/keybind`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keybind) holds a copy):
 
 ```json
 { "verifiers": [ {

@@ -24,7 +24,7 @@ sealer and size), `steps.txt`, `timeline.txt`, `job.json`, the daemons'
 logs and metrics, `audit-verify.json`, `audit-events.jsonl`,
 `audit-public-key.pem`, `sha256sums.txt`.
 
-Run on record: `evidence/20261016T222951Z/` (claim C37) — an
+Run on record: [`runs/gcp-sev-snp/provision-e2e/20261016T222951Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/provision-e2e/20261016T222951Z) (claim C37) — an
 n2d-standard-4, Milan: `acpctl provision` in 10.6 s (the chain from KDS,
 both identities `7dc7c12e…5acc` from the chip, eight key files sealed to
 the chip's derived key), the handshake 232 ms, the gate job EXACT six

@@ -18,7 +18,7 @@ import (
 // saw the product verify 416 single-byte mutants of every genuine report
 // while go-sev-guest refused them all).
 func TestSEVSNPParse_RefusesANonZeroSignatureReserve(t *testing.T) {
-	matches, err := filepath.Glob("../../../scripts/hardware-test/gcp-sev-snp/keybind-evidence/*/report-vaultgenome.bin")
+	matches, err := filepath.Glob("../../../test/captures/gcp-sev-snp/keybind/*/report-vaultgenome.bin")
 	require.NoError(t, err)
 	require.NotEmpty(t, matches, "the genuine reports are in the repository")
 	raw, err := os.ReadFile(matches[len(matches)-1])

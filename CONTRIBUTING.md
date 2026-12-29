@@ -103,9 +103,9 @@ reviewer checks the meaning. A review covers, in this order:
    new dependency without its justification under `docs/dependencies/` and
    its allowlist entry.
 5. **The documentation.** Operator-visible behaviour has its line under
-   `CHANGELOG.md` Unreleased and its page under `docs/`; a kit run has its
-   dated evidence directory, the kit README, `KNOWN_ISSUES.md` and
-   `VERIFIABLE-CLAIMS.md` reconciled.
+   `CHANGELOG.md` Unreleased and its page under `docs/`; the record of a
+   kit's run goes to [`vault-genome/evidence`](https://github.com/vault-genome/evidence), and the
+   kit README, `KNOWN_ISSUES.md` and `VERIFIABLE-CLAIMS.md` agree with it.
 6. **Governed paths** (`.github/CODEOWNERS`) are read line by line.
 
 The verdict is **Approve** (worthwhile, no known issue that argues against

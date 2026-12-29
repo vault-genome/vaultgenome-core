@@ -10,18 +10,20 @@ useDefault = true
 description = """
 Hardware-attestation EVIDENCE, not secrets.
 
-scripts/hardware-test/*/evidence/ holds captured attestation results from real
-confidential-VM runs: Azure Attestation (MAA) JWTs, SEV-SNP reports, and the
-public AMD/Azure certificate chains that verify them. An MAA token is a signed,
-short-lived, already-expired assertion ABOUT an enclave (its measurements —
-sgx-mrenclave / sgx-mrsigner / report-data), issued by the attestation service.
-It grants no access and contains no key material; it is the proof the test
-produced, published on purpose. gitleaks' generic high-entropy rules (notably
-`jwt`) match these by shape, so they are allowlisted for the evidence paths
-ONLY. The product source, configuration, and all other tooling stay fully
-scanned for real credentials.
+test/captures/ holds files of runs on confidential machines that the tests
+verify: attestation reports and the tokens of attestation services, the public
+certificate chains that verify them, signed policies and receipts, public keys.
+A token of an attestation service is a signed, short-lived, already-expired
+assertion ABOUT a machine. It grants no access and contains no key material.
+gitleaks' generic high-entropy rules match these by shape, so they are
+allowlisted for the paths below ONLY. The product source, configuration, and
+all other tooling stay fully scanned for real credentials.
 """
 paths = [
+  '''test/captures/.*''',
+  # A kit's own record of a run, which git leaves out. The gate scans the
+  # whole history, which holds the records of the runs up to 0.16.0; they
+  # stand in github.com/vault-genome/evidence.
   '''scripts/hardware-test/.*/evidence/.*''',
   # internal/genome/escrow/testdata/escrow-v1-documents.json: escrow
   # documents written by 0.7.0's v1 suites, kept so the read-only path of

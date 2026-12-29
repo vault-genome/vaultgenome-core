@@ -43,7 +43,7 @@ with them; the bundle exists on the authority until it is handed off, on
 the orchestrator until it is carried, and on the worker until `join` has
 sealed its files.
 
-Run on record: `evidence/20261017T024319Z/` (claim C39) — provision
+Run on record: [`runs/provision-two-hosts/20261017T024319Z`](https://github.com/vault-genome/evidence/tree/main/runs/provision-two-hosts/20261017T024319Z) (claim C39) — provision
 authority 10.5 s on the Milan guest, the bundle 15,360 bytes (seven
 files under a manifest), provision join 0.58 s on the Genoa guest with
 the identity from the vTPM and three key files sealed to it, pin-worker
@@ -57,7 +57,7 @@ the worker: the provider reads the HCL report through `tpm2_nvread`);
 both are fixed here.
 
 Second run on record, the worker joining under `--provider auto`:
-`evidence/20261017T114030Z/` — `join` found no configfs-tsm, read the
+[`runs/provision-two-hosts/20261017T114030Z`](https://github.com/vault-genome/evidence/tree/main/runs/provision-two-hosts/20261017T114030Z) — `join` found no configfs-tsm, read the
 vTPM's HCL report and resolved `azure-sev-snp` (`worker/acp-compute.log`:
 `resolved_from=vtpm-hcl`; `worker/steps.txt`: `provider=auto …
 worker_provider=azure-sev-snp worker_sealer=tpm2`), the same Genoa
@@ -68,7 +68,7 @@ authority's `authority/sagvd-metrics.txt` carries
 verification counted under the worker's family.
 
 Third run on record, the worker's boot pinned (claim C54):
-`evidence/20261024T174939Z/` — the binaries of commit `e9a4d914`;
+[`runs/provision-two-hosts/20261024T174939Z`](https://github.com/vault-genome/evidence/tree/main/runs/provision-two-hosts/20261024T174939Z) — the binaries of commit `e9a4d914`;
 `pin-worker` pinned the Azure worker's measurement and its vTPM's boot
 digest in `sagvd.json` (`authority/steps.txt`: `worker_boot=65442b83…
 sagvd_pcr_digests=65442b83…`), the value the worker's identity printed;

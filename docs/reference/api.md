@@ -7,7 +7,7 @@
 | Routes | `POST /v1/jobs`, `GET /v1/jobs/{id}` — nothing else |
 | Health and metrics | `health.listen_address` (default `127.0.0.1:9091`): `GET /healthz`, `GET /readyz`, `GET /metrics` |
 | Source | `cmd/sagvd/http_api.go`, `job_queue.go`, `genome_job.go`; the shapes below are the Go types' JSON |
-| Last checked against the code | 2026-10-21 (v0.6.0 + #127–#135): `scripts/check-api-reference.py` compares this page's shapes with a run's `job-submit.json` and `job.json`; last run `scripts/hardware-test/gcp-sev-snp/returnpath-e2e/evidence/20261021T002717Z` on real SEV-SNP, every shape the run's |
+| Last checked against the code | 2026-10-21 (v0.6.0 + #127–#135): `scripts/check-api-reference.py` compares this page's shapes with a run's `job-submit.json` and `job.json`; last run [`runs/gcp-sev-snp/returnpath-e2e/20261021T002717Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/returnpath-e2e/20261021T002717Z) on real SEV-SNP, every shape the run's |
 
 This is the whole surface a business integrates with: one call to ask
 the authority to bring a sealed model back on an attested worker, and
@@ -75,7 +75,7 @@ Response, 202:
 }
 ```
 
-(`scripts/hardware-test/gcp-sev-snp/returnpath-e2e/evidence/20261017T122254Z/job-submit.json`,
+([`runs/gcp-sev-snp/returnpath-e2e/20261017T122254Z/job-submit.json`](https://github.com/vault-genome/evidence/blob/main/runs/gcp-sev-snp/returnpath-e2e/20261017T122254Z/job-submit.json),
 the acceptance trial's T1.) `state` is the flow's state at admission;
 `genome` is the bundle as the authority read it — its hashes, its base
 model and digest, what will be shipped to the worker, and how many
@@ -136,7 +136,7 @@ The gate:
 last audit event this job appended. A refused or failed job carries the
 reason in `error` (`category`, `code`, `message`) with `status: failed`.
 
-Example of a finished job's top: `scripts/hardware-test/gcp-sev-snp/returnpath-e2e/evidence/20261017T122254Z/job.json`
+Example of a finished job's top: [`runs/gcp-sev-snp/returnpath-e2e/20261017T122254Z/job.json`](https://github.com/vault-genome/evidence/blob/main/runs/gcp-sev-snp/returnpath-e2e/20261017T122254Z/job.json)
 — `status: succeeded`, `state: release_authorized`, `gate.level: EXACT`,
 `gate.door: pinned replay`, `gate.fixtures: 6`, `gate.signer_key_id:
 sagvd-authority-e2e`.

@@ -126,7 +126,7 @@ EXACT here (ADR 0020).
 
 **Cost.** About 15 minutes on the three machines, a few cents each.
 
-## The raised runtime — run `20261014T041150Z` (evidence/20261014T041150Z)
+## The raised runtime — run `20261014T041150Z` (runs/failover-tdx/20261014T041150Z)
 
 The same drill on the raised Python runtime (torch 2.14.1+cpu,
 transformers 5.19.0, numpy 2.5.4 on the primary and the standby;

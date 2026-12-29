@@ -24,7 +24,7 @@ statement about the guest, the PCK chain and PCS documents are Intel's
 published certificates and documents. No key, seed or token is produced or
 kept.
 
-## Capture `20260916T031937Z` (evidence/20260916T031937Z)
+## Capture `20260916T031937Z` (runs/gcp-tdx/capture/20260916T031937Z)
 
 `us-central1-a`, `c3-standard-4`, kernel `7.0.0-1011-gcp`; `dmesg`: `tdx:
 Guest detected`, `Attributes: SEPT_VE_DISABLE`, `Memory Encryption Features
@@ -64,7 +64,7 @@ over the QE report, the QE report's REPORTDATA = `SHA-256(attestation key ‖
 authentication data) ‖ zeros`, PCK leaf → Intel SGX PCK Platform CA →
 Intel SGX Root CA (`intel-sgx-root-ca.pem`, valid to 2049; the same
 certificate is pinned in the verifier). Checksums: `cd
-evidence/20260916T031937Z && grep -v ' sha256sums.txt$' sha256sums.txt |
+runs/gcp-tdx/capture/20260916T031937Z && grep -v ' sha256sums.txt$' sha256sums.txt |
 shasum -a 256 -c`.
 
 ## What the tests do with it

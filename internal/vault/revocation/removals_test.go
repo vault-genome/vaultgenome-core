@@ -57,7 +57,7 @@ func TestSign_AListThatRemovesNoCustodianIsAsItWas(t *testing.T) {
 // wrote, so that the operator's signature over it verifies as it did.
 func TestRecordedListsAreReadAsTheyWere(t *testing.T) {
 	t.Parallel()
-	lists, err := filepath.Glob(filepath.Join("..", "..", "..", "scripts", "hardware-test", "*", "evidence", "*", "*", "stop-*.json"))
+	lists, err := filepath.Glob(filepath.Join("..", "..", "..", "test", "captures", "*", "*", "*", "stop-*.json"))
 	require.NoError(t, err)
 	require.GreaterOrEqual(t, len(lists), 15, "the stop lists the kits recorded")
 	for _, path := range lists {

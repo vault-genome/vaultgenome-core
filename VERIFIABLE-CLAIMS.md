@@ -5,8 +5,9 @@ command that reproduces it. If a claim is not in this table, we are not making
 it. If an artifact does not support its claim, that is a bug — open an issue.
 
 The rule we hold ourselves to: **a claim is a measurement with a file behind
-it, or it is not a claim.** Numbers below are copied from committed evidence,
-not from memory. Every path is a file in this repository.
+it, or it is not a claim.** Numbers below are copied from the
+records of the runs, which are kept in [`vault-genome/evidence`](https://github.com/vault-genome/evidence);
+every other path is a file in this repository.
 
 Reading order for an evaluator in a hurry: [C1](#c1), [C6](#c6), [C8](#c8),
 [C11](#c11), [C12](#c12), [C13](#c13), [C14](#c14), [C15](#c15), [C16](#c16), [C17](#c17), [C18](#c18), [C19](#c19), [C20](#c20), [C21](#c21), [C22](#c22), [C23](#c23), [C24](#c24), [C25](#c25), [C26](#c26), [C27](#c27), [C28](#c28), [C29](#c29), [C30](#c30), [C31](#c31), [C32](#c32), [C33](#c33), [C34](#c34), [C35](#c35), [C36](#c36), [C37](#c37), [C38](#c38), [C39](#c39), [C40](#c40), [C41](#c41), [C42](#c42), [C43](#c43), [C44](#c44), [C45](#c45), [C46](#c46), [C47](#c47), [C48](#c48), [C49](#c49), [C50](#c50), [C51](#c51), [C52](#c52), [C53](#c53), [C54](#c54), [C55](#c55), [C56](#c56), [C57](#c57), [C58](#c58), [C59](#c59), [C60](#c60), [C61](#c61), [C62](#c62), [C63](#c63), then [What we do not claim](#what-we-do-not-claim) —
@@ -42,16 +43,16 @@ model's content digest, the sealed LoRA delta (540,672 adapter parameters) and
 the deterministic recipe.
 
 **Evidence.**
-[`scripts/hardware-test/gcp-drill/evidence/20260914T234359Z/source/seal.json`](scripts/hardware-test/gcp-drill/evidence/20260914T234359Z/source/seal.json)
+[`runs/gcp-drill/20260914T234359Z/source/seal.json`](https://github.com/vault-genome/evidence/blob/main/runs/gcp-drill/20260914T234359Z/source/seal.json)
 — `bundle_bytes: 2208446`, `payload_bytes: 2207232`, `component_count: 5`,
 `payload_sha256: sha256:fe5271f1…f9d5`.
-[`…/source/finetune.json`](scripts/hardware-test/gcp-drill/evidence/20260914T234359Z/source/finetune.json)
+[`…/source/finetune.json`](https://github.com/vault-genome/evidence/blob/main/runs/gcp-drill/20260914T234359Z/source/finetune.json)
 — `adapter_parameters: 540672`, `loss_first: 5.325` → `loss_last: 0.00090`,
 `train_seconds: 75.766`. The same drill on the raised runtime (torch
 2.14.1, transformers 5.19.0),
-[`…/20261014T032714Z/source/seal.json`](scripts/hardware-test/gcp-drill/evidence/20261014T032714Z/source/seal.json)
+[`…/20261014T032714Z/source/seal.json`](https://github.com/vault-genome/evidence/blob/main/runs/gcp-drill/20261014T032714Z/source/seal.json)
 — `bundle_bytes: 2216638` (1 : 446),
-[`…/source/finetune.json`](scripts/hardware-test/gcp-drill/evidence/20261014T032714Z/source/finetune.json)
+[`…/source/finetune.json`](https://github.com/vault-genome/evidence/blob/main/runs/gcp-drill/20261014T032714Z/source/finetune.json)
 — `loss_last: 0.00090`, `train_seconds: 72.219`.
 The base-weights figure is `model.safetensors` of `Qwen/Qwen2.5-0.5B-Instruct`
 @ `7ae5576`, recorded in
@@ -59,7 +60,7 @@ The base-weights figure is `model.safetensors` of `Qwen/Qwen2.5-0.5B-Instruct`
 is pinned by SHA-256 in the genome's manifest (`sha256:7504966b…e927`).
 
 
-The same kit on 2026-10-15, on the tree of 0.4.1 (main after #81, #82 and #84): [`scripts/hardware-test/gcp-drill/evidence/20261015T032836Z/`](scripts/hardware-test/gcp-drill/evidence/20261015T032836Z/) — `source/seal.json`: the genome of the fine-tune made inside the SEV-SNP guest sealed into a 2 216 638-byte bundle (2 215 424 bytes of payload) for the 0.5B base.
+The same kit on 2026-10-15, on the tree of 0.4.1 (main after #81, #82 and #84): [`runs/gcp-drill/20261015T032836Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-drill/20261015T032836Z) — `source/seal.json`: the genome of the fine-tune made inside the SEV-SNP guest sealed into a 2 216 638-byte bundle (2 215 424 bytes of payload) for the 0.5B base.
 **Reproduce.** `bash scripts/hardware-test/gcp-drill/run.sh <gcp-project>`
 (boots a SEV-SNP VM and a GPU VM, ~30 min, deletes both). See
 [the drill README](scripts/hardware-test/gcp-drill/README.md).
@@ -79,13 +80,13 @@ adapter **bit for bit**: `max_abs_diff = 0.0`, `max_rel_diff = 0.0`, and every
 training loss identical (`max_loss_diff = 0.0`).
 
 **Evidence.**
-[`…/source/replay-source-cpu.json`](scripts/hardware-test/gcp-drill/evidence/20260914T234359Z/source/replay-source-cpu.json)
+[`…/source/replay-source-cpu.json`](https://github.com/vault-genome/evidence/blob/main/runs/gcp-drill/20260914T234359Z/source/replay-source-cpu.json)
 — `exact: true`, `losses_equal: true`; and on the raised runtime,
-[`…/20261014T032714Z/source/replay-source-cpu.json`](scripts/hardware-test/gcp-drill/evidence/20261014T032714Z/source/replay-source-cpu.json)
+[`…/20261014T032714Z/source/replay-source-cpu.json`](https://github.com/vault-genome/evidence/blob/main/runs/gcp-drill/20261014T032714Z/source/replay-source-cpu.json)
 — `exact: true`, `max_abs_diff: 0`, `max_rel_l2: 0`, `losses_equal: true`.
 
 
-The same kit on 2026-10-15, on the tree of 0.4.1 (main after #81, #82 and #84): [`scripts/hardware-test/gcp-drill/evidence/20261015T032836Z/`](scripts/hardware-test/gcp-drill/evidence/20261015T032836Z/) — `source/replay-source-cpu.json` `exact: true` on the CPU that sealed; `gpu/replay-gpu.json` `exact: false` on the L4, as the ladder predicts.
+The same kit on 2026-10-15, on the tree of 0.4.1 (main after #81, #82 and #84): [`runs/gcp-drill/20261015T032836Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-drill/20261015T032836Z) — `source/replay-source-cpu.json` `exact: true` on the CPU that sealed; `gpu/replay-gpu.json` `exact: false` on the L4, as the ladder predicts.
 **Reproduce.** Same drill as C1; the replay step is `replay-source-cpu`.
 
 ---
@@ -99,19 +100,19 @@ segment is authenticated before any of it is used. An edited, truncated or
 wrong-key bundle leaves the target untouched.
 
 **Evidence.**
-[`…/gpu/open-gpu.json`](scripts/hardware-test/gcp-drill/evidence/20260914T234359Z/gpu/open-gpu.json)
+[`…/gpu/open-gpu.json`](https://github.com/vault-genome/evidence/blob/main/runs/gcp-drill/20260914T234359Z/gpu/open-gpu.json)
 and
-[`…/gpu/verify-gpu.json`](scripts/hardware-test/gcp-drill/evidence/20260914T234359Z/gpu/verify-gpu.json)
+[`…/gpu/verify-gpu.json`](https://github.com/vault-genome/evidence/blob/main/runs/gcp-drill/20260914T234359Z/gpu/verify-gpu.json)
 — `authenticated: true`, `restored_verify: "ok: every file matches its recorded
 digest"`; and on the raised runtime,
-[`…/20261014T032714Z/gpu/open-gpu.json`](scripts/hardware-test/gcp-drill/evidence/20261014T032714Z/gpu/open-gpu.json) and
-[`verify-gpu.json`](scripts/hardware-test/gcp-drill/evidence/20261014T032714Z/gpu/verify-gpu.json) — 5 files,
+[`…/20261014T032714Z/gpu/open-gpu.json`](https://github.com/vault-genome/evidence/blob/main/runs/gcp-drill/20261014T032714Z/gpu/open-gpu.json) and
+[`verify-gpu.json`](https://github.com/vault-genome/evidence/blob/main/runs/gcp-drill/20261014T032714Z/gpu/verify-gpu.json) — 5 files,
 2,210,904 bytes, `tree_sha256: efdb6aa5…1ab6`, the same verdict.
 Tamper behaviour is asserted in
 `internal/genome/bundle/*_test.go`.
 
 
-The same kit on 2026-10-15, on the tree of 0.4.1 (main after #81, #82 and #84): [`scripts/hardware-test/gcp-drill/evidence/20261015T032836Z/`](scripts/hardware-test/gcp-drill/evidence/20261015T032836Z/) — `gpu/open-gpu.json` and `gpu/verify-gpu.json`: 5 files restored on the GPU VM with the same tree sha256 (`ea9f5220…`) and the bundle verified at 2 216 638 bytes.
+The same kit on 2026-10-15, on the tree of 0.4.1 (main after #81, #82 and #84): [`runs/gcp-drill/20261015T032836Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-drill/20261015T032836Z) — `gpu/open-gpu.json` and `gpu/verify-gpu.json`: 5 files restored on the GPU VM with the same tree sha256 (`ea9f5220…`) and the bundle verified at 2 216 638 bytes.
 **Reproduce, with no cloud and no hardware:**
 
 ```bash
@@ -134,14 +135,14 @@ cryptography, not of *model inference across devices* — see [C5](#c5).
 16/16 fixtures bit-identical, `max_abs_err: 0`, `max_rel_err: 0`.
 
 **Evidence.**
-[`…/source/gate-source-cpu.json`](scripts/hardware-test/gcp-drill/evidence/20260914T234359Z/source/gate-source-cpu.json)
+[`…/source/gate-source-cpu.json`](https://github.com/vault-genome/evidence/blob/main/runs/gcp-drill/20260914T234359Z/source/gate-source-cpu.json)
 — `level: "EXACT"`, `n_exact: 16`, `n_mismatch: 0`,
 `fixtures_hash: 98d31611…486b`; and on the raised runtime,
-[`…/20261014T032714Z/source/gate-source-cpu.json`](scripts/hardware-test/gcp-drill/evidence/20261014T032714Z/source/gate-source-cpu.json)
+[`…/20261014T032714Z/source/gate-source-cpu.json`](https://github.com/vault-genome/evidence/blob/main/runs/gcp-drill/20261014T032714Z/source/gate-source-cpu.json)
 — `level: "EXACT"`, `n_exact: 16`, `fixtures_hash: 717daed9…c608`.
 
 
-The same kit on 2026-10-15, on the tree of 0.4.1 (main after #81, #82 and #84): [`scripts/hardware-test/gcp-drill/evidence/20261015T032836Z/`](scripts/hardware-test/gcp-drill/evidence/20261015T032836Z/) — `source/gate-source-cpu.json`: EXACT, `n_exact: 16` of 16, `max_abs_err: 0` on the sealing CPU.
+The same kit on 2026-10-15, on the tree of 0.4.1 (main after #81, #82 and #84): [`runs/gcp-drill/20261015T032836Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-drill/20261015T032836Z) — `source/gate-source-cpu.json`: EXACT, `n_exact: 16` of 16, `max_abs_err: 0` on the sealing CPU.
 ---
 
 <a id="c5"></a>
@@ -163,13 +164,13 @@ raised runtime (run `20261014T032714Z`, the L4 in us-central1-c) the same
 shape: door 0 **FAIL** and door 1 **EQUIVALENT** on both destinations,
 1.612e-04 on the L4 (11.36 s) and 1.459e-04 on the Intel CPU
 (16.41 s), `n_critical_mismatch: 0`
-([`…/20261014T032714Z/gpu/gate-gpu.json`](scripts/hardware-test/gcp-drill/evidence/20261014T032714Z/gpu/gate-gpu.json),
-[`gate-intel-cpu.json`](scripts/hardware-test/gcp-drill/evidence/20261014T032714Z/gpu/gate-intel-cpu.json)).
+([`…/20261014T032714Z/gpu/gate-gpu.json`](https://github.com/vault-genome/evidence/blob/main/runs/gcp-drill/20261014T032714Z/gpu/gate-gpu.json),
+[`gate-intel-cpu.json`](https://github.com/vault-genome/evidence/blob/main/runs/gcp-drill/20261014T032714Z/gpu/gate-intel-cpu.json)).
 
 **Evidence.**
-[`…/gpu/gate-gpu.json`](scripts/hardware-test/gcp-drill/evidence/20260914T234359Z/gpu/gate-gpu.json)
+[`…/gpu/gate-gpu.json`](https://github.com/vault-genome/evidence/blob/main/runs/gcp-drill/20260914T234359Z/gpu/gate-gpu.json)
 and
-[`…/gpu/gate-intel-cpu.json`](scripts/hardware-test/gcp-drill/evidence/20260914T234359Z/gpu/gate-intel-cpu.json)
+[`…/gpu/gate-intel-cpu.json`](https://github.com/vault-genome/evidence/blob/main/runs/gcp-drill/20260914T234359Z/gpu/gate-intel-cpu.json)
 — read the `attempts` array: `[{rung 0, pinned-replay, "FAIL"}, {rung 1,
 native-float, "EQUIVALENT"}]`.
 
@@ -179,7 +180,7 @@ gate is built so that it cannot: door 0 fails on foreign hardware, by
 construction, and the failure is written into the signed verdict.
 
 
-The same kit on 2026-10-15, on the tree of 0.4.1 (main after #81, #82 and #84): [`scripts/hardware-test/gcp-drill/evidence/20261015T032836Z/`](scripts/hardware-test/gcp-drill/evidence/20261015T032836Z/) — `gpu/gate-gpu.json`: on the L4 the gate refuses EXACT and says EQUIVALENT — `n_exact: 0`, `n_equivalent: 16`, `max_abs_err: 1.61e-4`, `max_rel_err: 1.57e-5`; `gpu/gate-intel-cpu.json`: EQUIVALENT on that VM's Intel CPU too, `max_abs_err: 1.46e-4`; the integer door's fidelity recorded in `source/genome.json`, `top1_same: 16`, `max_abs_err: 2.14`.
+The same kit on 2026-10-15, on the tree of 0.4.1 (main after #81, #82 and #84): [`runs/gcp-drill/20261015T032836Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-drill/20261015T032836Z) — `gpu/gate-gpu.json`: on the L4 the gate refuses EXACT and says EQUIVALENT — `n_exact: 0`, `n_equivalent: 16`, `max_abs_err: 1.61e-4`, `max_rel_err: 1.57e-5`; `gpu/gate-intel-cpu.json`: EQUIVALENT on that VM's Intel CPU too, `max_abs_err: 1.46e-4`; the integer door's fidelity recorded in `source/genome.json`, `top1_same: 16`, `max_abs_err: 2.14`.
 ---
 
 <a id="c6"></a>
@@ -202,16 +203,16 @@ arithmetic is associative, so a fixed-point path is device-portable by
 construction.
 
 **Evidence.**
-[`scripts/hardware-test/gpu-exact/evidence/20260915T025643Z/probe.json`](scripts/hardware-test/gpu-exact/evidence/20260915T025643Z/probe.json),
+[`runs/gpu-exact/20260915T025643Z/probe.json`](https://github.com/vault-genome/evidence/blob/main/runs/gpu-exact/20260915T025643Z/probe.json),
 narrated in [the probe README](scripts/hardware-test/gpu-exact/README.md);
 and, on the raised runtime (torch 2.14.1+cu126, transformers 5.19.0),
-[`scripts/hardware-test/gpu-exact/evidence/20261014T032040Z/probe.json`](scripts/hardware-test/gpu-exact/evidence/20261014T032040Z/probe.json)
+[`runs/gpu-exact/20261014T032040Z/probe.json`](https://github.com/vault-genome/evidence/blob/main/runs/gpu-exact/20261014T032040Z/probe.json)
 — the same table to the rounding (1.48e-4 and 9.99e-6, layer 1 on all
 16, top-1 and top-64 order 16/16, the integer projection `a03737b1f418`
 again).
 
 
-The same kit on 2026-10-15, on the tree of 0.4.1 (main after #81, #82 and #84): [`scripts/hardware-test/gpu-exact/evidence/20261015T012337Z/`](scripts/hardware-test/gpu-exact/evidence/20261015T012337Z/) — `probe.json`: CPU against the L4, float32 `max_abs_err` 1.48e-4 and float64 9.99e-6, top-1 the same on 16 of 16 both ways.
+The same kit on 2026-10-15, on the tree of 0.4.1 (main after #81, #82 and #84): [`runs/gpu-exact/20261015T012337Z`](https://github.com/vault-genome/evidence/tree/main/runs/gpu-exact/20261015T012337Z) — `probe.json`: CPU against the L4, float32 `max_abs_err` 1.48e-4 and float64 9.99e-6, top-1 the same on 16 of 16 both ways.
 **Reproduce.** `bash scripts/hardware-test/gpu-exact/run.sh <gcp-project>`
 (one L4, ~20 min, deletes the VM). The integer door this probe pointed at
 now exists for the whole model: [C19](#c19).
@@ -241,7 +242,7 @@ On Azure, where the chip's report carries the paravisor's binding of the
 vTPM's runtime data and not a caller's REPORT_DATA, the kit binds the
 workload manifest through the vTPM since 2026-10-15: a quote by the
 attestation key the runtime data names, over SHA-256(manifest), verified
-with that key (`scripts/hardware-test/azure-sev-snp/evidence/20261015T042715Z`,
+with that key ([`runs/azure-sev-snp/20261015T042715Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-sev-snp/20261015T042715Z),
 the `14-*` files).
 A concrete released-to measurement appears in the failover report below
 (`destination_measurement_hex: 7dc7c12e…125acc`, `destination_kind:
@@ -291,18 +292,18 @@ a required level of only `EQUIVALENT`; audit chain 5 events, verified;
 `policy_version: failover-policy-v1;failover=1;revocation=1`.
 
 **Evidence.**
-[`scripts/hardware-test/gcp-failover/evidence/20260915T021334Z/standby/report.json`](scripts/hardware-test/gcp-failover/evidence/20260915T021334Z/standby/report.json)
+[`runs/gcp-failover/20260915T021334Z/standby/report.json`](https://github.com/vault-genome/evidence/blob/main/runs/gcp-failover/20260915T021334Z/standby/report.json)
 (the full signed report),
-[`…/standby/audit-verify.json`](scripts/hardware-test/gcp-failover/evidence/20260915T021334Z/standby/audit-verify.json),
-[`…/primary/sentinel.json`](scripts/hardware-test/gcp-failover/evidence/20260915T021334Z/primary/sentinel.json).
+[`…/standby/audit-verify.json`](https://github.com/vault-genome/evidence/blob/main/runs/gcp-failover/20260915T021334Z/standby/audit-verify.json),
+[`…/primary/sentinel.json`](https://github.com/vault-genome/evidence/blob/main/runs/gcp-failover/20260915T021334Z/primary/sentinel.json).
 The same drill on the raised runtime (torch 2.14.1, transformers 5.19.0),
-[`…/20261014T034337Z/standby/report.json`](scripts/hardware-test/gcp-failover/evidence/20261014T034337Z/standby/report.json)
+[`…/20261014T034337Z/standby/report.json`](https://github.com/vault-genome/evidence/blob/main/runs/gcp-failover/20261014T034337Z/standby/report.json)
 — generation 1, gate EXACT, RTO 18.69 s, RPO 9.00 s, 5 events verified
-([`audit-verify.json`](scripts/hardware-test/gcp-failover/evidence/20261014T034337Z/standby/audit-verify.json)).
+([`audit-verify.json`](https://github.com/vault-genome/evidence/blob/main/runs/gcp-failover/20261014T034337Z/standby/audit-verify.json)).
 Design: [ADR 0012](docs/adr/0012-sentinel-and-policy-driven-failover.md).
 
 
-The same kit on 2026-10-15, on the tree of 0.4.1 (main after #81, #82 and #84): [`scripts/hardware-test/gcp-failover/evidence/20261015T022749Z/`](scripts/hardware-test/gcp-failover/evidence/20261015T022749Z/) — the standby restored the genome 14.26 s after the trigger (`standby/failover.log`: release 0.24 s, gate 12.68 s), the gate EXACT where the policy required EQUIVALENT; the stolen sentinel seed declined (`exit=3`) and the sealed seed refusing to open off the chip (`exit=2`) on the record.
+The same kit on 2026-10-15, on the tree of 0.4.1 (main after #81, #82 and #84): [`runs/gcp-failover/20261015T022749Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-failover/20261015T022749Z) — the standby restored the genome 14.26 s after the trigger (`standby/failover.log`: release 0.24 s, gate 12.68 s), the gate EXACT where the policy required EQUIVALENT; the stolen sentinel seed declined (`exit=3`) and the sealed seed refusing to open off the chip (`exit=2`) on the record.
 **Reproduce.** `bash scripts/hardware-test/gcp-failover/run.sh <gcp-project>`.
 
 **The anti-worm invariants, stated so they can be checked against the code.**
@@ -368,7 +369,7 @@ the decision takes effect, and the log verifies offline under the key
 `sagvd identity` publishes ([ADR 0014](docs/adr/0014-return-path-on-the-record-and-on-hardware.md)).
 
 **Evidence.**
-[`scripts/hardware-test/gcp-sev-snp/returnpath-e2e/evidence/20260915T230907Z/`](scripts/hardware-test/gcp-sev-snp/returnpath-e2e/evidence/20260915T230907Z/)
+[`runs/gcp-sev-snp/returnpath-e2e/20260915T230907Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/returnpath-e2e/20260915T230907Z)
 — `n2d-standard-4`, us-central1-c, kernel `7.0.0-1011-gcp`, `tsm.txt`
 showing SEV-SNP active at VMPL0.
 `sagvd-identity.json` and `acp-compute-identity.json`: `tee_provider:
@@ -429,7 +430,7 @@ AMD SEV-SNP guest with both daemons attesting with the chip, that flow ran
 end to end and released.
 
 **Evidence.**
-[`scripts/hardware-test/gcp-sev-snp/returnpath-e2e/evidence/20260916T003940Z/`](scripts/hardware-test/gcp-sev-snp/returnpath-e2e/evidence/20260916T003940Z/)
+[`runs/gcp-sev-snp/returnpath-e2e/20260916T003940Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/returnpath-e2e/20260916T003940Z)
 — `n2d-standard-4`, us-central1-c, both identities `tee_provider:
 gcp-sev-snp`, measurement `7dc7c12e…25acc`.
 `audit-verify.json`: `ok: true`, `event_count: 17`.
@@ -495,12 +496,12 @@ trigger's own record names is restored
 two SEV-SNP guests, with a rogue sentinel holding the stolen seed refused.
 
 **Evidence.**
-[`scripts/hardware-test/gcp-failover/evidence/20260916T021933Z/`](scripts/hardware-test/gcp-failover/evidence/20260916T021933Z/)
+[`runs/gcp-failover/20260916T021933Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-failover/20260916T021933Z)
 — primary `n2d-standard-8` (measurement `10f5ac22…4519`), standby
 `n2d-standard-4` (measurement `7dc7c12e…5acc`), us-central1-c, both
 `Memory Encryption Features active: AMD SEV SEV-ES SEV-SNP` with
 `/dev/sev-guest` (`tsm.txt`). On the raised runtime,
-[`…/20261014T034337Z/`](scripts/hardware-test/gcp-failover/evidence/20261014T034337Z/) — the same machines and measurements, the
+[`…/20261014T034337Z/`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-failover/20261014T034337Z) — the same machines and measurements, the
 escrow key sealed (`escrow-provision.json`: `tee: gcp-sev-snp`, `source:
 generated`), the primary's report on the trigger, generation 1 restored
 and gated EXACT, the rogue sentinel declined (`rogue-report.json`).
@@ -550,7 +551,7 @@ the sentinel's last word; `stopped` overdue),
 (`TestLiveFailover_AttestedPrimary`, `TestLiveFailover_StoppedOverdue`).
 
 
-The same kit on 2026-10-15, on the tree of 0.4.1 (main after #81, #82 and #84): [`scripts/hardware-test/gcp-failover/evidence/20261015T022749Z/`](scripts/hardware-test/gcp-failover/evidence/20261015T022749Z/) — failover complete in 14.26 s, gate EXACT; the negatives (stolen seed, sealed seed off the chip) refused as before.
+The same kit on 2026-10-15, on the tree of 0.4.1 (main after #81, #82 and #84): [`runs/gcp-failover/20261015T022749Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-failover/20261015T022749Z) — failover complete in 14.26 s, gate EXACT; the negatives (stolen seed, sealed seed off the chip) refused as before.
 **Reproduce:**
 
 ```bash
@@ -593,7 +594,7 @@ Trust Domain, a gate job went through the nine stages and released, and a
 worker whose Evidence was not a TDX quote was refused on the record.
 
 **Evidence.**
-[`scripts/hardware-test/gcp-tdx/capture/evidence/20260916T031937Z/`](scripts/hardware-test/gcp-tdx/capture/evidence/20260916T031937Z/)
+[`runs/gcp-tdx/capture/20260916T031937Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-tdx/capture/20260916T031937Z)
 — a genuine `c3-standard-4` quote (8 000 bytes, version 4, TEE type TDX,
 `TDATTRIBUTES` without DEBUG, MRTD `c1ee9c16…70a5`, RTMR3 zero) with the
 caller's nonce in REPORTDATA, its PCK chain (3 certificates, FMSPC
@@ -603,7 +604,7 @@ identity, root CA and CRLs; the verifier's tests run against it offline
 the genuine quote verifies; another root, a flipped DEBUG bit, a changed
 byte, a wrong nonce, an unpinned measurement, an edited TCB level, an
 expired document or a stale cache without network is refused).
-[`scripts/hardware-test/gcp-tdx/returnpath-e2e/evidence/20260916T040416Z/`](scripts/hardware-test/gcp-tdx/returnpath-e2e/evidence/20260916T040416Z/)
+[`runs/gcp-tdx/returnpath-e2e/20260916T040416Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-tdx/returnpath-e2e/20260916T040416Z)
 — us-central1-a, `c3-standard-4`, `tsm.txt`: `tdx: Guest detected`,
 `Memory Encryption Features active: Intel TDX`, `/dev/tdx_guest`.
 `sagvd-identity.json` and `acp-compute-identity.json`: `tee_provider:
@@ -659,7 +660,7 @@ continuation on every fixture, and its bfloat16 logits differ by up to 0.5
 closed.
 
 **Evidence.**
-[`scripts/hardware-test/gpu-7b/evidence/20260916T043622Z/`](scripts/hardware-test/gpu-7b/evidence/20260916T043622Z/)
+[`runs/gpu-7b/20260916T043622Z`](https://github.com/vault-genome/evidence/tree/main/runs/gpu-7b/20260916T043622Z)
 — `g2-standard-8` in us-central1-b, NVIDIA L4 (driver 580.173.02), torch
 2.7.1+cu126 (`nvidia-smi.txt`, `torch.txt`, `pip-freeze.txt`).
 `finetune.json`: `device: cuda`, `dtype: bfloat16`, `adapter_parameters:
@@ -676,7 +677,7 @@ replay`, 16/16, `max_abs_err: 0`; `measure-gpu.json`: `exact: 16`,
 between 0.125 and 0.5. Base-weights bytes: the four `model-*.safetensors`
 of `Qwen/Qwen2.5-7B-Instruct` @ `a09a354`. The same kit on the raised
 runtime, torch 2.14.1+cu126 and transformers 5.19.0:
-[`scripts/hardware-test/gpu-7b/evidence/20261014T022551Z/`](scripts/hardware-test/gpu-7b/evidence/20261014T022551Z/)
+[`runs/gpu-7b/20261014T022551Z`](https://github.com/vault-genome/evidence/tree/main/runs/gpu-7b/20261014T022551Z)
 — `replay-gpu.json`: `exact: true`, `max_abs_diff: 0`, `losses_equal:
 true`; `gate-gpu.json`: `level: EXACT`, rung 0, 16/16; `gate-cpu.json`:
 `level: EXACT` at rung 2 through the integer door, after both float
@@ -690,7 +691,7 @@ In process:
 dtype is refused; a genome that predates the field restores in float32).
 
 
-The same kit on 2026-10-15, on the tree of 0.4.1 (main after #81, #82 and #84): [`scripts/hardware-test/gpu-7b/evidence/20261015T015428Z/`](scripts/hardware-test/gpu-7b/evidence/20261015T015428Z/) — Qwen2.5-7B-Instruct: `measure-gpu.json` `exact: 16` of 16, `measure-cpu.json` `exact: 0`, `top1_same: 16`, `max_abs_err: 0.375`; `gate-gpu.json` and `gate-cpu.json` both EXACT (the integer door opens where the float door cannot); the integer fidelity recorded in `genome.json`, `max_abs_err: 0.79`, `top1_same: 16`.
+The same kit on 2026-10-15, on the tree of 0.4.1 (main after #81, #82 and #84): [`runs/gpu-7b/20261015T015428Z`](https://github.com/vault-genome/evidence/tree/main/runs/gpu-7b/20261015T015428Z) — Qwen2.5-7B-Instruct: `measure-gpu.json` `exact: 16` of 16, `measure-cpu.json` `exact: 0`, `top1_same: 16`, `max_abs_err: 0.375`; `gate-gpu.json` and `gate-cpu.json` both EXACT (the integer door opens where the float door cannot); the integer fidelity recorded in `genome.json`, `max_abs_err: 0.79`, `top1_same: 16`.
 **Reproduce:**
 
 ```bash
@@ -731,7 +732,7 @@ restored through the door on the H100 in confidential-computing mode, and
 a worker whose evidence was not that envelope was refused on the record.
 
 **Evidence.**
-[`scripts/hardware-test/azure-cgpu/evidence/20260916T133506Z/`](scripts/hardware-test/azure-cgpu/evidence/20260916T133506Z/)
+[`runs/azure-cgpu/20260916T133506Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20260916T133506Z)
 — `conf-compute.txt`: `CPU CC Capabilities: AMD SEV-SNP (vTOM Mode)`,
 `GPU CC Capabilities: CC Capable`, `CC GPUs Ready State: Ready`;
 `hcl-summary.json`: SNP report version 5, no DEBUG, VMPL 0, measurement
@@ -746,7 +747,7 @@ success`, `secboot true`, `dbgstat disabled`; `local-verifier.txt`:
 NVIDIA's local verifier's own pass; `gate-gpu.json`, `measure-gpu.json`,
 `replay-gpu.json`: the 7B genome (26.2 s of training on the H100, 10 142
 001 bytes) gated **EXACT** on the GPU and replayed bit for bit.
-[`…/evidence/20260916T133506Z-returnpath/`](scripts/hardware-test/azure-cgpu/evidence/20260916T133506Z-returnpath/)
+[`runs/azure-cgpu/20260916T133506Z-returnpath`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20260916T133506Z-returnpath)
 — `sagvd-identity.json`, `acp-compute-identity.json`: `tee_provider:
 azure-cgpu`, measurement `aa7c9da5…0eef`; `audit-events.jsonl` event 1:
 `TRUST_EVALUATED` deny (`evidence is not a vault-genome/azure-cgpu-evidence/v1
@@ -756,8 +757,8 @@ abs err 0), top-1 16/16; `audit-verify.json`: `ok: true`, **17 events**;
 `sagvd-metrics.txt`: `vg_tee_attestation_total{provider="azure-cgpu"}`
 produce 2, verify success 1, verify error 1. The same kit on the raised
 runtime (torch 2.14.1+cu126, transformers 5.19.0) and the day's driver,
-[`…/20261014T113334Z/`](scripts/hardware-test/azure-cgpu/evidence/20261014T113334Z/) and
-[`…/20261014T113334Z-returnpath/`](scripts/hardware-test/azure-cgpu/evidence/20261014T113334Z-returnpath/) — `conf-compute.txt`: `CC
+[`…/20261014T113334Z/`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20261014T113334Z) and
+[`…/20261014T113334Z-returnpath/`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20261014T113334Z-returnpath) — `conf-compute.txt`: `CC
 State: ON`, `CC GPUs Ready State: Ready`; `gpu.csv`: driver `595.91.07`,
 VBIOS `96.00.9F.00.04`; `steps.txt`: the local verifier, NRAS and MAA each
 exit 0; the Return Path's `job.json`: the 32B genome (that run's base)
@@ -776,7 +777,7 @@ expiry, under the Milan chain),
 [`nvidia_eat_test.go`](internal/shared/tee/nvidia_eat_test.go).
 
 
-The same kit on 2026-10-15, on the tree of 0.4.1 (main after #81, #82 and #84): [`scripts/hardware-test/azure-cgpu/evidence/20261015T012337Z/`](scripts/hardware-test/azure-cgpu/evidence/20261015T012337Z/) and the `-returnpath` directory beside it — the capture (`CAPTURE DONE`, `gate-gpu.json` EXACT) and the Return Path on the H100: the gate job EXACT, 16 of 16, `release_authorized`; the audit log verified, 17 events.
+The same kit on 2026-10-15, on the tree of 0.4.1 (main after #81, #82 and #84): [`runs/azure-cgpu/20261015T012337Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20261015T012337Z) and the `-returnpath` directory beside it — the capture (`CAPTURE DONE`, `gate-gpu.json` EXACT) and the Return Path on the H100: the gate job EXACT, 16 of 16, `release_authorized`; the audit log verified, 17 events.
 **Reproduce:**
 
 ```bash
@@ -819,7 +820,7 @@ door on the H100 in confidential-computing mode. Every step is on the
 audit record.
 
 **Evidence.**
-[`scripts/hardware-test/failover-cgpu/evidence/20260916T150456Z/`](scripts/hardware-test/failover-cgpu/evidence/20260916T150456Z/)
+[`runs/failover-cgpu/20260916T150456Z`](https://github.com/vault-genome/evidence/tree/main/runs/failover-cgpu/20260916T150456Z)
 — `authority/report.json`: `status: restored`; trigger `compromise-report`
 at 15:12:35.07Z with `primary_measurement_hex: 69da361d…c790`; `decision:
 failover … restore generation 1 on the standby`; `release.destination_kind:
@@ -849,7 +850,7 @@ VBIOS 96.00.9F.00.04. `destination/acp-bootstrap.log`: handshake
 answered, key released, restore, gate, key erased. `primary/sentinel.json`:
 `outcome: compromised`, `attestation.kind: gcp-sev-snp`, last generation 1.
 The same drill on the raised runtime (torch 2.14.1, transformers 5.19.0)
-and the day's driver, [`…/20261014T121030Z/`](scripts/hardware-test/failover-cgpu/evidence/20261014T121030Z/) — the standby on
+and the day's driver, [`…/20261014T121030Z/`](https://github.com/vault-genome/evidence/tree/main/runs/failover-cgpu/20261014T121030Z) — the standby on
 kernel `7.0.0-1016-azure-fde` with driver `595.91.07` (`destination/gpu.csv`,
 `conf-compute.txt`: `CC State: ON`), the vTPM digest of that boot pinned
 (`c1e0b0f8…ad85`); `authority/report.json`: `status: restored`, generation 1,
@@ -861,7 +862,7 @@ of the report, every check true; the destination's two key files sealed to
 its vTPM (`destination/dest-seal-keys.json`).
 
 
-The same kit on 2026-10-15, on the tree of 0.4.1 (main after #81, #82 and #84): [`scripts/hardware-test/failover-cgpu/evidence/20261015T014547Z/`](scripts/hardware-test/failover-cgpu/evidence/20261015T014547Z/) — the CPU TEE on GCP failed over to the attested H100 on Azure in 15.06 s (release 2.10 s, gate 6.85 s), gate EQUIVALENT as required; `destination-handoff.json` carries the H100 VM's measurement and PCR digest.
+The same kit on 2026-10-15, on the tree of 0.4.1 (main after #81, #82 and #84): [`runs/failover-cgpu/20261015T014547Z`](https://github.com/vault-genome/evidence/tree/main/runs/failover-cgpu/20261015T014547Z) — the CPU TEE on GCP failed over to the attested H100 on Azure in 15.06 s (release 2.10 s, gate 6.85 s), gate EQUIVALENT as required; `destination-handoff.json` carries the H100 VM's measurement and PCR digest.
 **Reproduce:**
 
 ```bash
@@ -898,7 +899,7 @@ fidelity is measured, not assumed: the same top-1 token on every fixture,
 a logit error the genome records.
 
 **Evidence.**
-[`scripts/hardware-test/integer-door/evidence/20260916T164511Z/`](scripts/hardware-test/integer-door/evidence/20260916T164511Z/)
+[`runs/integer-door/20260916T164511Z`](https://github.com/vault-genome/evidence/tree/main/runs/integer-door/20260916T164511Z)
 — `a-measure-integer-cpu.json` and `a-measure-integer-cuda.json` (the 0.5B
 genome, references recorded on the CPU): `exact: 16` of 16 on both
 devices, the same `results[].sha256` for all 16 fixtures, `top1_same: 16`,
@@ -916,7 +917,7 @@ genome, bfloat16, references recorded on the L4): `exact: 16` of 16,
 both devices divide int64 exactly. `a-genome.json`, `b-genome.json`:
 `fixtures.integer` (scheme `vg-integer-door/v1`, fidelity). The same kit
 on the raised runtime, torch 2.14.1+cu126 and transformers 5.19.0:
-[`scripts/hardware-test/integer-door/evidence/20261014T020420Z/`](scripts/hardware-test/integer-door/evidence/20261014T020420Z/)
+[`runs/integer-door/20261014T020420Z`](https://github.com/vault-genome/evidence/tree/main/runs/integer-door/20261014T020420Z)
 — `exact: 16` of 16 on both devices at 0.5B with the same `sha256` for
 every fixture, `max_abs_err: 2.70`, `top1_same: 16`; `exact: 16` of 16
 on the L4 and `3` of 3 on the Xeon at 7B, `max_abs_err: 0.79`; the gate
@@ -933,7 +934,7 @@ reach, a tampered adapter changing them, the door and the gate protocol),
 [`cmd/sagvd/genome_integer_test.go`](cmd/sagvd/genome_integer_test.go).
 
 
-The same kit on 2026-10-15, on the tree of 0.4.1 (main after #81, #82 and #84): [`scripts/hardware-test/integer-door/evidence/20261015T013610Z/`](scripts/hardware-test/integer-door/evidence/20261015T013610Z/) — the 0.5B genome `exact: 16` of 16 on both devices with `max_abs_err: 2.70` against the float references; the float door on the L4 `exact: 0`, `max_abs_err: 1.18e-4`; the gate at zero tolerance EXACT (`a-gate-cuda-tol0.json`), at the default tolerance EQUIVALENT, on the sealing CPU EXACT; the 7B genome `exact: 16` of 16 on the L4 and `3` of 3 on the Xeon, `max_abs_err: 0.79`.
+The same kit on 2026-10-15, on the tree of 0.4.1 (main after #81, #82 and #84): [`runs/integer-door/20261015T013610Z`](https://github.com/vault-genome/evidence/tree/main/runs/integer-door/20261015T013610Z) — the 0.5B genome `exact: 16` of 16 on both devices with `max_abs_err: 2.70` against the float references; the float door on the L4 `exact: 0`, `max_abs_err: 1.18e-4`; the gate at zero tolerance EXACT (`a-gate-cuda-tol0.json`), at the default tolerance EQUIVALENT, on the sealing CPU EXACT; the 7B genome `exact: 16` of 16 on the L4 and `3` of 3 on the Xeon, `max_abs_err: 0.79`.
 **Reproduce:**
 
 ```bash
@@ -951,7 +952,7 @@ a few units on fine-tunes that drove them to magnitudes of tens — is a
 property of these genomes; a genome records its own. The 7B check on the
 CPU covered three fixtures. The integer door is not a serving path: a 7B
 forward takes seconds per fixture. A third run
-([`20261014T012445Z`](scripts/hardware-test/integer-door/evidence/20261014T012445Z/))
+([`20261014T012445Z`](https://github.com/vault-genome/evidence/tree/main/runs/integer-door/20261014T012445Z))
 held byte identity while the door computed the wrong model: transformers
 5 had moved a config's rotary base into `rope_parameters`, the door's
 reader fell back to 10 000 where Qwen2.5 has 1 000 000, and every
@@ -990,7 +991,7 @@ each fail the check that should catch it. Under
 tokens *and* this evaluation pass, and the evidence must carry the report.
 
 **Evidence.**
-[`scripts/hardware-test/azure-cgpu/evidence/20260916T133506Z/`](scripts/hardware-test/azure-cgpu/evidence/20260916T133506Z/)
+[`runs/azure-cgpu/20260916T133506Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20260916T133506Z)
 — `gpu0-attestation-report.bin` (the report the driver handed out for
 `nonces.txt`'s nonce 1: request `11 e0 01 ff` + nonce, response `11 60`,
 64 blocks of 48 bytes, opaque data naming driver `595.71.05`, VBIOS
@@ -1050,7 +1051,7 @@ served by the responder (it answers `unauthorized` for it); its issuers'
 status stands for it. What this verifier does not check: under `own` the
 secure-boot and debug-mode claims only NVIDIA's tokens carry — `both`
 asserts them, `own` says so. A live handshake under
-`both` on hardware is on the record: run `scripts/hardware-test/azure-cgpu/evidence/20260916T204311Z-returnpath/` — the pinned worker's session opened on the H100 host with the evaluation complete (`vg_tee_attestation_total{provider="azure-cgpu",result="success",role="verify"} 1` in `sagvd-metrics.txt`; a complete evaluation includes both manifests' signatures), the manifests fetched from NVIDIA's service during the handshake (`cache-rim-NV_GPU_DRIVER_GH100_595.71.05.json`, `cache-rim-NV_GPU_VBIOS_1010_0210_886_96009F0004.json`), the 7B genome then restored on the H100 and gated EXACT (`job.json`), 17 audit events verified. On the raised runtime and the day's driver, `scripts/hardware-test/azure-cgpu/evidence/20261014T113334Z-returnpath/`: the pinned worker's session opened under `both` with the manifests for driver `595.91.07` fetched during the handshake (`cache-rim-NV_GPU_DRIVER_GH100_595.91.07.json`, `cache-rim-NV_GPU_VBIOS_1010_0210_886_96009F0004.json`), `vg_tee_attestation_total{provider="azure-cgpu",result="success",role="verify"} 1`, the 32B genome restored on the H100 and gated EXACT, 17 audit events verified.
+`both` on hardware is on the record: run [`runs/azure-cgpu/20260916T204311Z-returnpath`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20260916T204311Z-returnpath) — the pinned worker's session opened on the H100 host with the evaluation complete (`vg_tee_attestation_total{provider="azure-cgpu",result="success",role="verify"} 1` in `sagvd-metrics.txt`; a complete evaluation includes both manifests' signatures), the manifests fetched from NVIDIA's service during the handshake (`cache-rim-NV_GPU_DRIVER_GH100_595.71.05.json`, `cache-rim-NV_GPU_VBIOS_1010_0210_886_96009F0004.json`), the 7B genome then restored on the H100 and gated EXACT (`job.json`), 17 audit events verified. On the raised runtime and the day's driver, [`runs/azure-cgpu/20261014T113334Z-returnpath`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20261014T113334Z-returnpath): the pinned worker's session opened under `both` with the manifests for driver `595.91.07` fetched during the handshake (`cache-rim-NV_GPU_DRIVER_GH100_595.91.07.json`, `cache-rim-NV_GPU_VBIOS_1010_0210_886_96009F0004.json`), `vg_tee_attestation_total{provider="azure-cgpu",result="success",role="verify"} 1`, the 32B genome restored on the H100 and gated EXACT, 17 audit events verified.
 Since later that day the evaluation is *on* the record, not only behind
 it: a verifier that can say more than a measurement (`tee.DetailedVerifier`;
 the `azure-cgpu` verifier does) puts its detail — the chip's product and
@@ -1068,13 +1069,13 @@ GPU-0 as GH100, the evaluation complete),
 [`internal/vault/orchestration/flow_test.go`](internal/vault/orchestration/flow_test.go)
 (`TestFlow_TrustRecordCarriesThePeersDetail`),
 [`internal/vault/kms/coordinator_detail_test.go`](internal/vault/kms/coordinator_detail_test.go).
-On a live record: the cross-cloud drill `scripts/hardware-test/failover-cgpu/evidence/20260916T233717Z/`
+On a live record: the cross-cloud drill [`runs/failover-cgpu/20260916T233717Z`](https://github.com/vault-genome/evidence/tree/main/runs/failover-cgpu/20260916T233717Z)
 carries `destination_detail` on the authority's `CROSS_CLOUD_ATTESTATION_VERIFIED`
 event (`authority/audit-events.jsonl`: provider `azure-cgpu`, product
 `Genoa`, the quote's PCRs `sha256:0,1,2,3,4,5,6,7,8,9,10,11,12,13,14`, GPU-0 `GH100` driver `595.71.05` VBIOS
-`96.00.9F.00.04` vouched for by `https://nras.attestation.nvidia.com`; and again on the raised runtime, `scripts/hardware-test/failover-cgpu/evidence/20261014T121030Z/`, with driver `595.91.07` and the evaluation's every check true on the record). A live `peer_detail` from a
+`96.00.9F.00.04` vouched for by `https://nras.attestation.nvidia.com`; and again on the raised runtime, [`runs/failover-cgpu/20261014T121030Z`](https://github.com/vault-genome/evidence/tree/main/runs/failover-cgpu/20261014T121030Z), with driver `595.91.07` and the evaluation's every check true on the record). A live `peer_detail` from a
 Return Path handshake on the H100 host: the Return Path run
-`scripts/hardware-test/azure-cgpu/evidence/20260917T012834Z-returnpath/` — the
+[`runs/azure-cgpu/20260917T012834Z-returnpath`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20260917T012834Z-returnpath) — the
 `TRUST_EVALUATED` event that admitted the worker carries `peer_detail`
 with the verifier's own evaluation complete and revocation asked of
 NVIDIA's responder — live in the run's first handshake, from the cache in
@@ -1100,7 +1101,7 @@ through the door on the Trust Domain's CPUs. Every step is on the audit
 record.
 
 **Evidence.**
-[`scripts/hardware-test/failover-tdx/evidence/20260916T181528Z/`](scripts/hardware-test/failover-tdx/evidence/20260916T181528Z/)
+[`runs/failover-tdx/20260916T181528Z`](https://github.com/vault-genome/evidence/tree/main/runs/failover-tdx/20260916T181528Z)
 — `authority/report.json`: `status: restored`; trigger `compromise-report`
 at 18:27:18.85Z with `primary_measurement_hex: 69da361d…c790`; `decision:
 failover … restore generation 1 on the standby`; `release.destination_kind:
@@ -1132,7 +1133,7 @@ measurement `ed70198a…177b`, `tdx.mrtd_hex: c1ee9c16…70a5`, three RTMRs.
 released, restore, gate, key erased. `primary/sentinel.json`: `outcome:
 compromised`, `attestation.kind: gcp-sev-snp`, last generation 1. The
 same drill on the raised runtime (torch 2.14.1, transformers 5.19.0),
-[`…/20261014T041150Z/`](scripts/hardware-test/failover-tdx/evidence/20261014T041150Z/) — the standby on the current image (kernel
+[`…/20261014T041150Z/`](https://github.com/vault-genome/evidence/tree/main/runs/failover-tdx/20261014T041150Z) — the standby on the current image (kernel
 `7.0.0-1014-gcp`; MRTD `c1ee9c16…70a5` unchanged, RTMR0–2 new, measurement
 `dfe77c76…1a9a`, pinned by the policy and named in the release);
 `restore.gate`: EQUIVALENT, `max_abs_err: 1.46e-04`; `timing`: RTO
@@ -1140,7 +1141,7 @@ same drill on the raised runtime (torch 2.14.1, transformers 5.19.0),
 `58043177…c776`; `destination/dest-seal-keys.json`: `tee: gcp-tdx`.
 
 
-The same kit on 2026-10-15, on the tree of 0.4.1 (main after #81, #82 and #84): [`scripts/hardware-test/failover-tdx/evidence/20261015T030045Z/`](scripts/hardware-test/failover-tdx/evidence/20261015T030045Z/) — the SEV-SNP primary failed over to the Trust Domain in 11.76 s (release 0.98 s, gate 10.59 s), gate EQUIVALENT as the policy required.
+The same kit on 2026-10-15, on the tree of 0.4.1 (main after #81, #82 and #84): [`runs/failover-tdx/20261015T030045Z`](https://github.com/vault-genome/evidence/tree/main/runs/failover-tdx/20261015T030045Z) — the SEV-SNP primary failed over to the Trust Domain in 11.76 s (release 0.98 s, gate 10.59 s), gate EQUIVALENT as the policy required.
 **Reproduce:**
 
 ```bash
@@ -1182,7 +1183,7 @@ on the record, because generation 1's bytes in the replica no longer
 match the sentinel's signed record.
 
 **Evidence.**
-[`scripts/hardware-test/failover-negatives/evidence/20260916T191033Z/`](scripts/hardware-test/failover-negatives/evidence/20260916T191033Z/)
+[`runs/failover-negatives/20260916T191033Z`](https://github.com/vault-genome/evidence/tree/main/runs/failover-negatives/20260916T191033Z)
 — `standby/report-1.json`: `status: declined`, reason *failover: policy serial
 1 expired at 2026-09-16T19:14:30Z* (armed at 19:13:45Z, the report came at
 19:21:48.79Z); `report-2.json`: declined, *the newest trustworthy genome,
@@ -1217,7 +1218,7 @@ operator key*. `standby/tamper.txt`: `gen-000001.genome` `addaaf0c…be7d` →
 `640046c8…5671`, one byte. `primary/sentinel.json`: `outcome: compromised`,
 generation 1 the last word, `attestation.kind: gcp-sev-snp`. The same
 eight runs on the raised runtime (torch 2.14.1, transformers 5.19.0),
-[`…/20261014T035731Z/`](scripts/hardware-test/failover-negatives/evidence/20261014T035731Z/) — the same seven refusals for the same
+[`…/20261014T035731Z/`](https://github.com/vault-genome/evidence/tree/main/runs/failover-negatives/20261014T035731Z) — the same seven refusals for the same
 reasons (`report-1..3.json`: declined; `report-4.json`, `report-5.json`:
 `status: failed` after `CROSS_CLOUD_ATTESTATION_VERIFIED`; `failover-7.log`,
 `failover-8.log`: refused at the door), `report-6.json`: generation 0
@@ -1226,7 +1227,7 @@ restored with generation 1 set aside (`8b5f8661…ebe2` →
 `ok: true`, tip `094b5ec2…90af`.
 
 
-The same kit on 2026-10-15, on the tree of 0.4.1 (main after #81, #82 and #84): [`scripts/hardware-test/failover-negatives/evidence/20261015T024558Z/`](scripts/hardware-test/failover-negatives/evidence/20261015T024558Z/) — the eight runs as before: an expired policy declined (`exit=3`), a 1 s RPO declined (the newest genome 8.998 s old), a day-long quarantine declined, an operator stop denied after the chip verified, a policy pinning another machine denied, a corrupted newest bundle set aside and generation 0 restored (`exit=0`, gate EXACT), the spent policy and a stranger-signed policy refused at the door.
+The same kit on 2026-10-15, on the tree of 0.4.1 (main after #81, #82 and #84): [`runs/failover-negatives/20261015T024558Z`](https://github.com/vault-genome/evidence/tree/main/runs/failover-negatives/20261015T024558Z) — the eight runs as before: an expired policy declined (`exit=3`), a 1 s RPO declined (the newest genome 8.998 s old), a day-long quarantine declined, an operator stop denied after the chip verified, a policy pinning another machine denied, a corrupted newest bundle set aside and generation 0 restored (`exit=0`, gate EXACT), the spent policy and a stranger-signed policy refused at the door.
 **Reproduce:**
 
 ```bash
@@ -1259,7 +1260,7 @@ its end: the primary's attested compromise report, a TDX standby verified
 to Intel's root, the key released, the genome restored and gated.
 
 **Evidence.**
-[`scripts/hardware-test/failover-tdx-authority/evidence/20260916T200841Z/`](scripts/hardware-test/failover-tdx-authority/evidence/20260916T200841Z/)
+[`runs/failover-tdx-authority/20260916T200841Z`](https://github.com/vault-genome/evidence/tree/main/runs/failover-tdx-authority/20260916T200841Z)
 — `authority/escrow-provision.json`: `tee: gcp-tdx`, key `221addd3bffe3f79`,
 sealed at `ed70198a…177b`; `authority/escrow-sealed-shape.txt`: `{'tee': 'gcp-tdx', 'schema': 'vault-genome/vtpm-sealed/v1', 'pcrs': 'sha256:0,1,2,3,4,5,6,7,8,9,10,11,12,13,14', 'public_bytes': 80, 'private_bytes': 160, 'box_bytes': 60}`;
 `authority/authority-identity.json`: `key_escrow_storage: sealed:gcp-tdx`;
@@ -1272,7 +1273,7 @@ at 20:19:49.37Z, `release.destination_kind: gcp-tdx`, `restore.gate`:
 20.27 s; `authority/audit-verify.json`: `ok: true`, 5 events, tip
 `78551451…bb2f`; `authority/tsm.txt`: `/dev/tdx_guest`, `tdx: Guest detected`.
 The same drill on the raised runtime (torch 2.14.1, transformers 5.19.0),
-[`…/20261014T042457Z/`](scripts/hardware-test/failover-tdx-authority/evidence/20261014T042457Z/) — the authority a Trust Domain on the
+[`…/20261014T042457Z/`](https://github.com/vault-genome/evidence/tree/main/runs/failover-tdx-authority/20261014T042457Z) — the authority a Trust Domain on the
 current image (kernel `7.0.0-1014-gcp`, measurement `dfe77c76…1a9a`);
 `escrow-provision.json`: `tee: gcp-tdx`, key `f28d73ab63bfe6fe`, the same
 shape on disk, re-provisioned through the ceremony (`source: stdin`),
@@ -1281,7 +1282,7 @@ EQUIVALENT `1.46e-04`, RTO 20.42 s, RPO 12.00 s; `audit-verify.json`:
 `ok: true`, 5 events, tip `f301ece8…4846`.
 
 
-The same kit on 2026-10-15, on the tree of 0.4.1 (main after #81, #82 and #84): [`scripts/hardware-test/failover-tdx-authority/evidence/20261015T031442Z/`](scripts/hardware-test/failover-tdx-authority/evidence/20261015T031442Z/) — the authority on TDX moved the SEV-SNP primary's model to a Trust Domain in 13.51 s (release 1.50 s, gate 10.59 s), gate EQUIVALENT as required.
+The same kit on 2026-10-15, on the tree of 0.4.1 (main after #81, #82 and #84): [`runs/failover-tdx-authority/20261015T031442Z`](https://github.com/vault-genome/evidence/tree/main/runs/failover-tdx-authority/20261015T031442Z) — the authority on TDX moved the SEV-SNP primary's model to a Trust Domain in 13.51 s (release 1.50 s, gate 10.59 s), gate EQUIVALENT as required.
 **Reproduce:**
 
 ```bash
@@ -1294,7 +1295,7 @@ guest's vTPM — Google's device inside the Trust Domain — and a PCR policy
 of this boot, not the TEE's own key; the attestation is still Intel's. A
 kernel or firmware update changes the PCRs and the key is re-provisioned
 from the recovery envelope, not re-derived. The same sealer on an Azure
-confidential GPU host: proven the same day on an NCC H100 v5 (`scripts/hardware-test/azure-cgpu/evidence/20260916T204311Z-returnpath/`: `escrow-provision.json` `tee: azure-cgpu`, key `11e87307c4f33f8c`, `escrow-sealed-shape.txt` the same blob shape under the same fifteen PCRs, `escrow-reprovision.json` the same key re-sealed through the ceremony).
+confidential GPU host: proven the same day on an NCC H100 v5 ([`runs/azure-cgpu/20260916T204311Z-returnpath`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20260916T204311Z-returnpath): `escrow-provision.json` `tee: azure-cgpu`, key `11e87307c4f33f8c`, `escrow-sealed-shape.txt` the same blob shape under the same fifteen PCRs, `escrow-reprovision.json` the same key re-sealed through the ceremony).
 
 ---
 
@@ -1311,14 +1312,14 @@ attacked primary's model restored on the standby, the audit log verified,
 the stolen-seed negative declined.
 
 **Evidence.**
-[`scripts/hardware-test/gcp-failover/evidence/20260916T212752Z/`](scripts/hardware-test/gcp-failover/evidence/20260916T212752Z/)
+[`runs/gcp-failover/20260916T212752Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-failover/20260916T212752Z)
 — `standby/seal-keys.json`: `tee: gcp-sev-snp`, measurement `21199b36…9546`,
 `sealed`: `keys.authority_signing.seed_path`, `keys.session_sealing.material_path`, `keys.audit_signing.seed_path`; `standby/steps.txt`: `seal-keys exit=0`, then `sagvd
 identity exit=0`, `escrow-provision exit=0`, `sagvd failover exit=0`;
 `standby/report.json`: `status: restored`, generation 1, gate
 EXACT, RTO 22.10 s, RPO 9.00 s; `standby/audit-verify.json`: `ok:
 true`, 5 events, tip `bb9fa06c…fa62` (and on the raised runtime,
-[`…/20261014T034337Z/`](scripts/hardware-test/gcp-failover/evidence/20261014T034337Z/): the same five files sealed, then the
+[`…/20261014T034337Z/`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-failover/20261014T034337Z): the same five files sealed, then the
 cross-cloud client key after the failover config is written — `seal-keys
 (failover config) exit=0 sealed=crosscloud.transport_tls.client_key
 already=5` — and `sagvd failover exit=0`); `standby/rogue-report.json`: the
@@ -1362,11 +1363,11 @@ its own sealed TLS key and bearer token (`acp-bootstrap seal-keys`). The
 cross-cloud transport's client key was still bare in this run (sealed
 since by a second `seal-keys` after the failover config is written;
 proven in the cross-cloud run
-`scripts/hardware-test/failover-cgpu/evidence/20260916T233717Z/`, whose
+[`runs/failover-cgpu/20260916T233717Z`](https://github.com/vault-genome/evidence/tree/main/runs/failover-cgpu/20260916T233717Z), whose
 authority sealed it — `seal-keys (failover config) exit=0 sealed=crosscloud.transport_tls.client_key already=5` — before releasing the key).
 
 **Evidence.**
-[`scripts/hardware-test/gcp-failover/evidence/20260916T231442Z/`](scripts/hardware-test/gcp-failover/evidence/20260916T231442Z/)
+[`runs/gcp-failover/20260916T231442Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-failover/20260916T231442Z)
 — `primary/sentinel-seal-key.json`: `tee: gcp-sev-snp`, measurement
 `10f5ac22…4519`, `sealed: true`; `primary/sentinel-identity.json` and
 `primary/sentinel-identity-sealed.json`: the same key `sentinel-aa5c0c595b883fe0` before and
@@ -1374,7 +1375,7 @@ after; `primary/steps.txt`: `sentinel seal-key exit=0`, `sentinel exit=3`;
 `standby/report.json`: `status: restored`, generation 1, gate
 EXACT, RTO 18.53 s, RPO 9.00 s; `standby/audit-verify.json`: `ok:
 true`, 5 events, tip `17876233…1c5f` (and on the raised runtime,
-[`…/20261014T034337Z/`](scripts/hardware-test/gcp-failover/evidence/20261014T034337Z/): `sentinel seal-key exit=0 … sealed=True`,
+[`…/20261014T034337Z/`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-failover/20261014T034337Z): `sentinel seal-key exit=0 … sealed=True`,
 RTO 18.69 s, 5 events, tip `d6e0a658…2c4d`, the stolen sealed seed refused
 with `exit=2` as below); `standby/steps.txt`:
 `stolen sealed seed: acpctl sentinel identity exit=2 (want 2: does not open off the primary's chip): acpctl sentinel identity: --key: /root/stolen.sealed: integrity[signature_invalid]: sealed secret "sentinel.seed": this host does not open it (sealed at 10f5ac22cef1db0a… on gcp-sev-snp): integrity[signature_invalid]: `; `standby/stolen-sealed-identity.err`: `acpctl sentinel identity: --key: /root/stolen.sealed: integrity[signature_invalid]: sealed secret "sentinel.seed": this host does not open it (sealed at 10f5ac22cef1db0a… on gcp-sev-snp): integrity[si`;
@@ -1414,20 +1415,20 @@ runtime (16/16 fixtures exact), the verdict signed by the
 authority and every stage on the audit record.
 
 **Evidence.**
-[`scripts/hardware-test/azure-cgpu/evidence/20260917T020218Z/`](scripts/hardware-test/azure-cgpu/evidence/20260917T020218Z/)
+[`runs/azure-cgpu/20260917T020218Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20260917T020218Z)
 — `steps.txt` (`base_repo=Qwen/Qwen2.5-32B-Instruct base_rev=5ede1c97bbab…`, `finetune exit=0`),
 `finetune.json` (device `cuda`, dtype `bfloat16`, loss 5.804 →
 0.000, 57.5 s), `verify.json` (`ok`, 33.6 MB bundle),
 `torch.txt`;
-[`evidence/20260917T020218Z-returnpath/`](scripts/hardware-test/azure-cgpu/evidence/20260917T020218Z-returnpath/)
+[`runs/azure-cgpu/20260917T020218Z-returnpath`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20260917T020218Z-returnpath)
 — `job.json` (gate `EXACT`, `pinned replay`, 16/16 exact, max abs
 err 0, the signed verdict), `audit-verify.json` (`ok`, 17
 events), `steps.txt`. The same run on the raised runtime (torch
 2.14.1+cu126, transformers 5.19.0),
-[`…/20261014T113334Z/`](scripts/hardware-test/azure-cgpu/evidence/20261014T113334Z/) — `finetune.json`: loss 5.799 → 4.6e-05 in
+[`…/20261014T113334Z/`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20261014T113334Z) — `finetune.json`: loss 5.799 → 4.6e-05 in
 42.4 s, `verify.json`: ok, the 33,632,414-byte bundle, `gate-gpu.json`:
 EXACT, `replay-gpu.json`: bit for bit;
-[`…/20261014T113334Z-returnpath/`](scripts/hardware-test/azure-cgpu/evidence/20261014T113334Z-returnpath/) — `job.json`: EXACT, 16/16, max
+[`…/20261014T113334Z-returnpath/`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20261014T113334Z-returnpath) — `job.json`: EXACT, 16/16, max
 abs err 0, 238 s; `audit-verify.json`: `ok`, 17 events, tip `e2be1cfe…5f9e`.
 
 **Reproduce:**
@@ -1462,7 +1463,7 @@ deletion, with the host created on demand, 236 s, 237 s and 489 s, the
 third with a package mirror that took 330 s for the runtime.
 
 **Evidence.**
-[`scripts/hardware-test/authority-loss/evidence/20261015T174115Z/`](scripts/hardware-test/authority-loss/evidence/20261015T174115Z/)
+[`runs/authority-loss/20261015T174115Z`](https://github.com/vault-genome/evidence/tree/main/runs/authority-loss/20261015T174115Z)
 (the full record; `20261015T171848Z/` and `20261015T173009Z/` are the same
 drill, within two seconds on every number but the fresh host's package
 install — 78–80 s there, 330 s in the third run — and without the final
@@ -1536,7 +1537,7 @@ EXACT. `acpctl tee cache-status` says what the caches hold and until
 when (seven years for a VCEK), and exits 1 when they are empty.
 
 **Evidence.**
-[`scripts/hardware-test/air-gap/evidence/20261015T212716Z/`](scripts/hardware-test/air-gap/evidence/20261015T212716Z/)
+[`runs/air-gap/20261015T212716Z`](https://github.com/vault-genome/evidence/tree/main/runs/air-gap/20261015T212716Z)
 — `prefetch-sagvd.txt`, `prefetch-worker.txt`, `prefetch-sagvd.json`:
 `prefetched for a gcp-sev-snp peer on this host`, one VCEK each, CN
 `SEV-VCEK`, valid 2026-10-14 → 2033-10-14; `cache-files.txt` the two
@@ -1592,7 +1593,7 @@ test double with the simulated family, both directions, with the rogue
 contraindicated and the unreachable Verifier refused on the record.
 
 **Evidence.**
-[`scripts/hardware-test/veraison-live/evidence/20261016T024628Z/`](scripts/hardware-test/veraison-live/evidence/20261016T024628Z/)
+[`runs/veraison-live/20261016T024628Z`](https://github.com/vault-genome/evidence/tree/main/runs/veraison-live/20261016T024628Z)
 — `well-known.json` Veraison `+f997c52`, `ear-verification-key` (EC
 P-256), the media types including the JSON TSM report; `ear.jwt` the
 EAR as received; `summary.json` — `ear_status: affirming`,
@@ -1649,7 +1650,7 @@ two admissions, four refusals, one admission with an EAR. Both VMs, the
 firewall rule and the bucket were deleted at the end.
 
 **Evidence.**
-[`scripts/hardware-test/gcp-sev-snp/returnpath-rats/evidence/20261016T033936Z/`](scripts/hardware-test/gcp-sev-snp/returnpath-rats/evidence/20261016T033936Z/)
+[`runs/gcp-sev-snp/returnpath-rats/20261016T033936Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/returnpath-rats/20261016T033936Z)
 — `steps.txt` (every phase: `builtin session opened … sagvd_handshake_ms=219
 worker_handshake_ms=220 worker_record_bytes=7980 vault_record_bytes=7980`,
 `rats session opened after 0s sagvd_handshake_ms=145 worker_handshake_ms=146
@@ -1714,11 +1715,11 @@ at once at 90–165 ms, the authority's nine quotes 0.52 s together — no
 throttling.
 
 **Evidence.**
-[`scripts/hardware-test/gcp-tdx/returnpath-parallel/evidence/20261016T123114Z/`](scripts/hardware-test/gcp-tdx/returnpath-parallel/evidence/20261016T123114Z/)
+[`runs/gcp-tdx/returnpath-parallel/20261016T123114Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-tdx/returnpath-parallel/20261016T123114Z)
 — the TDX twin's `steps.txt` (`round_max1: … wall_s=23.7 … handshake_ms=[425,87,84,85,85,85,87]`,
 `round_max3: … wall_s=9.6 peak_sessions_active=3 … handshake_ms=[90,165,122,124,255,148,90,160,151]`),
 its logs, metrics, verdicts and verified audit log, as below for SEV-SNP.
-[`scripts/hardware-test/gcp-sev-snp/returnpath-parallel/evidence/20261016T122044Z/`](scripts/hardware-test/gcp-sev-snp/returnpath-parallel/evidence/20261016T122044Z/)
+[`runs/gcp-sev-snp/returnpath-parallel/20261016T122044Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/returnpath-parallel/20261016T122044Z)
 — `steps.txt` (`round_max1: … wall_s=28.7 per_job_s=4.8
 peak_sessions_active=1 max_queue_depth=4 refused_busy=0
 handshake_ms=[10436,28,28,22,23,25,24]`, `round_max3: … wall_s=17.2
@@ -1774,9 +1775,9 @@ keeps every finished job's flow and the persistent audit chain keeps
 every sealed event in memory (KNOWN_ISSUES #18).
 
 **Evidence.**
-[`scripts/hardware-test/gcp-tdx/returnpath-soak/evidence/20261016T130106Z/`](scripts/hardware-test/gcp-tdx/returnpath-soak/evidence/20261016T130106Z/)
+[`runs/gcp-tdx/returnpath-soak/20261016T130106Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-tdx/returnpath-soak/20261016T130106Z)
 and
-[`scripts/hardware-test/gcp-sev-snp/returnpath-soak/evidence/20261016T130128Z/`](scripts/hardware-test/gcp-sev-snp/returnpath-soak/evidence/20261016T130128Z/)
+[`runs/gcp-sev-snp/returnpath-soak/20261016T130128Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/returnpath-soak/20261016T130128Z)
 — `jobs.csv` (every job: its stamps from the job view, status, gate
 level, queue, run and total seconds), `snapshots.csv` (every minute:
 jobs done, in flight, `sagvd_sessions_active`, `sagvd_queue_depth`,
@@ -1844,9 +1845,9 @@ line still rose from 9 to 16 MB over 4883 jobs on TDX — about a kilobyte
 a job — which is what pointed at the session issuer.
 
 **Evidence.**
-[`scripts/hardware-test/gcp-tdx/returnpath-soak/evidence/20261016T174732Z/`](scripts/hardware-test/gcp-tdx/returnpath-soak/evidence/20261016T174732Z/)
+[`runs/gcp-tdx/returnpath-soak/20261016T174732Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-tdx/returnpath-soak/20261016T174732Z)
 and
-[`scripts/hardware-test/gcp-sev-snp/returnpath-soak/evidence/20261016T174802Z/`](scripts/hardware-test/gcp-sev-snp/returnpath-soak/evidence/20261016T174802Z/)
+[`runs/gcp-sev-snp/returnpath-soak/20261016T174802Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/returnpath-soak/20261016T174802Z)
 (the fixed code, `versions.txt` naming commit `77cb5a34`) — `snapshots.csv`
 (every minute: `sagvd_rss_kb`, `sagvd_rss_anon_kb`, `sagvd_rss_file_kb`,
 `sagvd_fds`, `workers_rss_kb`, the sessions, the queue, the failures),
@@ -1856,9 +1857,9 @@ files), `jobs.csv`, `steps.txt` (`soak: minutes=120 workers=3
 jobs_done=4901 ok=4901 exact=4901`; `jobs_done=3223 ok=3223 exact=3223`),
 `audit-verify.json`, `audit-kinds.txt`, `ps-end.txt`, the handshake and
 log files as in C33. The runs between the fixes:
-[`scripts/hardware-test/gcp-tdx/returnpath-soak/evidence/20261016T153617Z/`](scripts/hardware-test/gcp-tdx/returnpath-soak/evidence/20261016T153617Z/)
+[`runs/gcp-tdx/returnpath-soak/20261016T153617Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-tdx/returnpath-soak/20261016T153617Z)
 and
-[`scripts/hardware-test/gcp-sev-snp/returnpath-soak/evidence/20261016T153649Z/`](scripts/hardware-test/gcp-sev-snp/returnpath-soak/evidence/20261016T153649Z/)
+[`runs/gcp-sev-snp/returnpath-soak/20261016T153649Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/returnpath-soak/20261016T153649Z)
 (commit `f9442a35`, before the session issuer's fix). The fixes:
 `cmd/sagvd/job_queue.go`, `internal/audit/chain/persistent.go`,
 `internal/audit/store/store.go`, `internal/vault/session/issuer.go`, each
@@ -1907,7 +1908,7 @@ guest's termination (21:25:45.80Z); Google's API showed the machine
 on the standby before the power-off this time.
 
 **Evidence.** The second run:
-[`scripts/hardware-test/failover-region-loss/evidence/20261016T210544Z/`](scripts/hardware-test/failover-region-loss/evidence/20261016T210544Z/)
+[`runs/failover-region-loss/20261016T210544Z`](https://github.com/vault-genome/evidence/tree/main/runs/failover-region-loss/20261016T210544Z)
 — `authority/report.json` (`status: restored`; `trigger.at`
 21:25:11.136Z, `alive_observed_at` 21:25:14.168Z, `observed_at`
 21:25:29.178Z; `timing`: `detect_seconds` 15.01, `rpo_seconds` 21.00,
@@ -1923,7 +1924,7 @@ went: yes*), `operator/primary-destroyed-at.txt` (21:25:15.677Z),
 at 21:25:47.77Z, `TERMINATED` at 21:25:57.37Z, then deleted),
 `operator/gcp-audit-primary.json` (`guestTerminate` at 21:25:45.80Z),
 `destination/steps.txt`, `TIMELINE.txt`. The first run:
-[`scripts/hardware-test/failover-region-loss/evidence/20260930T194321Z/`](scripts/hardware-test/failover-region-loss/evidence/20260930T194321Z/)
+[`runs/failover-region-loss/20260930T194321Z`](https://github.com/vault-genome/evidence/tree/main/runs/failover-region-loss/20260930T194321Z)
 — `authority/report.json`: `status: restored`; trigger `heartbeat-timeout`,
 `at: 20:01:57.12Z` (the last heartbeat), `alive_observed_at: 20:02:02.62Z`,
 `observed_at: 20:02:17.64Z`; `decision: failover … restore generation 1 on
@@ -2001,7 +2002,7 @@ the pinned family's), on the record. Seventeen audit events on one chain,
 verified under the published key. The guest script took 137 s end to end.
 
 **Evidence.**
-[`scripts/hardware-test/azure-sev-snp/returnpath-e2e/evidence/20261016T215807Z/`](scripts/hardware-test/azure-sev-snp/returnpath-e2e/evidence/20261016T215807Z/)
+[`runs/azure-sev-snp/returnpath-e2e/20261016T215807Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-sev-snp/returnpath-e2e/20261016T215807Z)
 — `steps.txt` (`hcl nvread exit=0 bytes=2900`, `product=genoa`,
 `vault_measurement=11920f61…`, `sagvd seal-keys exit=0 sealer=tpm2 …`,
 `rogue with the sealed files exit=1 sealed to azure-sev-snp, this host is
@@ -2029,7 +2030,7 @@ the provider: `internal/shared/tee/azure_sev_snp.go` and
 `azure_vtpm.go`; the runbook:
 [`docs/operator/runbooks/real-tee-azure-sev-snp.md`](docs/operator/runbooks/real-tee-azure-sev-snp.md).
 A second run on 2026-10-17 with `tee.provider: "auto"` on both daemons,
-[`scripts/hardware-test/azure-sev-snp/returnpath-e2e/evidence/20261017T114254Z/`](scripts/hardware-test/azure-sev-snp/returnpath-e2e/evidence/20261017T114254Z/)
+[`runs/azure-sev-snp/returnpath-e2e/20261017T114254Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-sev-snp/returnpath-e2e/20261017T114254Z)
 (commit `55c549e7`): `auto` found no configfs-tsm under the paravisor,
 read the vTPM's HCL report and resolved `azure-sev-snp` (the daemons'
 logs: `resolved_from=vtpm-hcl`; both identities `tee_provider:
@@ -2084,7 +2085,7 @@ to end. The command printed no secret: `provision.out` and
 `provision.json` are on the record as printed.
 
 **Evidence.**
-[`scripts/hardware-test/gcp-sev-snp/provision-e2e/evidence/20261016T222951Z/`](scripts/hardware-test/gcp-sev-snp/provision-e2e/evidence/20261016T222951Z/)
+[`runs/gcp-sev-snp/provision-e2e/20261016T222951Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/provision-e2e/20261016T222951Z)
 — `provision.out` (what the command printed), `provision.json`
 (`provider: auto`, `peer_provider: gcp-sev-snp`, the measurements, the
 sealers, the sealed lists, `configs_sha256`, `amd_cert_chain`),
@@ -2184,7 +2185,7 @@ worker refused, a gate job judged EXACT and every decision on a verified
 audit log — in one command an operator can repeat.
 
 **Evidence.**
-[`scripts/hardware-test/release-deploy/evidence/20261015T012735Z/`](scripts/hardware-test/release-deploy/evidence/20261015T012735Z/)
+[`runs/release-deploy/20261015T012735Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy/20261015T012735Z)
 — `v0.4.0` on an `n2d-standard-4` (Milan) in `us-central1-c`:
 `verify/cosign.txt` eight "Verified OK" (four binaries, four SBOMs) against
 the release workflow's identity, `verify/slsa.txt` four "PASSED: SLSA
@@ -2199,7 +2200,7 @@ the verdict signed; `results/audit-verify.json` `ok: true`, 17 events; the
 guest script 99.1 s (`timeline.txt`). The rebuild step (§5.4 of the release
 procedure) joined the kit after that run. The same kit on `v0.4.1`, three
 minutes after the release was published:
-[`scripts/hardware-test/release-deploy/evidence/20261015T014459Z/`](scripts/hardware-test/release-deploy/evidence/20261015T014459Z/)
+[`runs/release-deploy/20261015T014459Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy/20261015T014459Z)
 — the same eight signatures, four provenances and tag verified;
 `verify/rebuild.txt`: the four binaries rebuilt from the tag on another
 machine (go1.27.2 on Darwin arm64, cross-compiled) with the same sha256 as
@@ -2208,7 +2209,7 @@ at the tag's commit; gate EXACT 6 of 6, `release_authorized`; the audit log
 verified, 17 events; 100.6 s on the guest. Those two runs still took the
 key helper, the worker package and the AMD chain from the source tree.
 The same kit on `v0.4.2`, three minutes after the release was published:
-[`scripts/hardware-test/release-deploy/evidence/20261015T170743Z/`](scripts/hardware-test/release-deploy/evidence/20261015T170743Z/)
+[`runs/release-deploy/20261015T170743Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy/20261015T170743Z)
 — the first record with **nothing from the source tree**. `verify/cosign.txt`
 twelve "Verified OK" (five binaries, the worker package, their six SBOMs),
 `verify/slsa.txt` six "PASSED", `verify/tag.txt` the tag's signature;
@@ -2229,7 +2230,7 @@ fine-tune 10 s, the job 5 s).
 
 The same kit on `v0.4.3`, two and a half minutes after the release was
 published (2026-10-16):
-[`scripts/hardware-test/release-deploy/evidence/20261016T001614Z/`](scripts/hardware-test/release-deploy/evidence/20261016T001614Z/)
+[`runs/release-deploy/20261016T001614Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy/20261016T001614Z)
 — the first release with a Sigstore bundle beside every signature, and the
 first record in which the bundles are verified **with the network denied**:
 `verify/assets.sha256` 49 assets; `verify/cosign.txt` twelve "Verified OK"
@@ -2256,7 +2257,7 @@ the job 5 s).
 
 The same kit on `v0.5.0`, two minutes after the release was published
 (2026-10-16, 23:19:39Z):
-[`scripts/hardware-test/release-deploy/evidence/20261016T232117Z/`](scripts/hardware-test/release-deploy/evidence/20261016T232117Z/)
+[`runs/release-deploy/20261016T232117Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy/20261016T232117Z)
 — `verify/assets.sha256` 49 assets; `verify/cosign.txt` twelve "Verified
 OK" (the pairs); `verify/cosign-bundle-nonet.txt` the same twelve files
 from their bundles with `--trusted-root trusted_root.json` under
@@ -2282,7 +2283,7 @@ the fine-tune 9 s, the job 5 s).
 
 The same kit on `v0.6.0`, two and a half minutes after the release was
 published (2026-10-17, 04:12:43Z):
-[`scripts/hardware-test/release-deploy/evidence/20261017T041506Z/`](scripts/hardware-test/release-deploy/evidence/20261017T041506Z/)
+[`runs/release-deploy/20261017T041506Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy/20261017T041506Z)
 — `verify/assets.sha256` 49 assets; `verify/cosign.txt` twelve "Verified
 OK" (the pairs); `verify/cosign-bundle-nonet.txt` the same twelve files
 from their bundles with `--trusted-root trusted_root.json` under
@@ -2309,7 +2310,7 @@ the job 4 s).
 
 The same kit on `v0.6.1`, six minutes after the release was published
 (2026-10-21, 13:21:28Z):
-[`scripts/hardware-test/release-deploy/evidence/20261021T132732Z/`](scripts/hardware-test/release-deploy/evidence/20261021T132732Z/)
+[`runs/release-deploy/20261021T132732Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy/20261021T132732Z)
 — `verify/assets.sha256` 55 assets (the six of the images job among
 them); `verify/cosign.txt` twelve "Verified OK" (the pairs);
 `verify/cosign-bundle-nonet.txt` the same twelve from their bundles with
@@ -2334,7 +2335,7 @@ true`, 17 events; 128.4 s on the guest (the runtime from the locks 76 s,
 the fine-tune 9 s, the job 5 s). The same release's two container
 images, deployed by `scripts/hardware-test/release-deploy-images` in the
 same minutes:
-[`scripts/hardware-test/release-deploy-images/evidence/20261021T132958Z/`](scripts/hardware-test/release-deploy-images/evidence/20261021T132958Z/)
+[`runs/release-deploy-images/20261021T132958Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy-images/20261021T132958Z)
 — each image verified by digest on the runner (signature, SBOM
 attestation, SLSA provenance, the binary inside equal to the release
 asset), loaded on the guest from tarballs whose hashes the guest
@@ -2344,7 +2345,7 @@ the rogue refused, gate level EXACT, the audit log verified; 178.3 s.
 
 The same kit on `v0.7.0`, ten minutes after the release was published
 (2026-10-21, 16:37:55Z):
-[`scripts/hardware-test/release-deploy/evidence/20261021T164732Z/`](scripts/hardware-test/release-deploy/evidence/20261021T164732Z/)
+[`runs/release-deploy/20261021T164732Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy/20261021T164732Z)
 — `verify/assets.sha256` 55 assets; `verify/cosign.txt` twelve "Verified
 OK" (the pairs); `verify/cosign-bundle-nonet.txt` the same twelve from
 their bundles with `--trusted-root trusted_root.json` under
@@ -2371,7 +2372,7 @@ stopped, on the record as a refusal; the record's README names it);
 10 s, the job 5 s). The same release's two container
 images, deployed by `scripts/hardware-test/release-deploy-images` in the
 same minutes:
-[`scripts/hardware-test/release-deploy-images/evidence/20261021T164959Z/`](scripts/hardware-test/release-deploy-images/evidence/20261021T164959Z/)
+[`runs/release-deploy-images/20261021T164959Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy-images/20261021T164959Z)
 — each image verified by digest on the runner (signature, SBOM
 attestation, SLSA provenance, the binary inside equal to the release
 asset), both publicly readable, loaded on the guest from tarballs whose
@@ -2381,13 +2382,13 @@ to the signed config's `diff_ids` (13 layers for `sagvd`, 9 for
 the rogue refused, gate level EXACT, the audit log verified (17 events);
 211.0 s. And the binaries of the tag's commit under the `fips` profile,
 by the key-release kit in the same minutes:
-[`scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261021T164918Z/`](scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261021T164918Z/)
+[`runs/gcp-sev-snp/keyrelease-e2e/20261021T164918Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261021T164918Z)
 — a key released across clouds under `hpke-p384-v1`, the restore
 confirmed by the chip receipt, the unlisted guest and the operator stop
 refused, the audit log verified (10 events) — C40 on the released
 commit. The same kit on `v0.8.0`, eight minutes after the release was published
 (2026-10-21, 23:24:52Z):
-[`scripts/hardware-test/release-deploy/evidence/20261021T233121Z/`](scripts/hardware-test/release-deploy/evidence/20261021T233121Z/)
+[`runs/release-deploy/20261021T233121Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy/20261021T233121Z)
 — `verify/assets.sha256` 97 assets (the five `-fips` variants' 40 and
 the images job's 8 among them); `verify/cosign.txt` twenty-two "Verified
 OK" (the pairs); `verify/cosign-bundle-nonet.txt` the same twenty-two
@@ -2410,7 +2411,7 @@ worker refused; `results/job.json` gate level EXACT, 6 of 6,
 project's quota in the same minutes). The same release's four container images, deployed by
 `scripts/hardware-test/release-deploy-images` twenty-nine minutes
 after it was published:
-[`scripts/hardware-test/release-deploy-images/evidence/20261021T235410Z/`](scripts/hardware-test/release-deploy-images/evidence/20261021T235410Z/)
+[`runs/release-deploy-images/20261021T235410Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy-images/20261021T235410Z)
 — each image verified by digest on the runner (signature, SBOM
 attestation, SLSA provenance, the binary inside equal to its release
 asset — the `-fips` images to the `-fips` assets), all four publicly
@@ -2424,7 +2425,7 @@ commit under `fips` with `VG_FIPS=1` — the binaries built from a clean
 checkout of the tag on the certified module, every Go process on the
 guest under `fips140=only` — by the key-release kit twenty minutes after
 the release was published:
-[`scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261021T234401Z/`](scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261021T234401Z/)
+[`runs/gcp-sev-snp/keyrelease-e2e/20261021T234401Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261021T234401Z)
 — `versions.txt`: `sagvd v0.8.0 (commit 20dc289f092c) fips140=only
 module=v1.0.0 enforced=true`; a key released across clouds under
 `hpke-p384-v2`, the restore confirmed by the chip receipt, the unlisted
@@ -2432,7 +2433,7 @@ guest and the operator stop refused, the audit log verified (10 events)
 — C42 on the released commit. The same three kits on `v0.9.0`
 (2026-10-22, published 15:38:17Z). The release itself, eight minutes
 after:
-[`scripts/hardware-test/release-deploy/evidence/20261022T154611Z/`](scripts/hardware-test/release-deploy/evidence/20261022T154611Z/)
+[`runs/release-deploy/20261022T154611Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy/20261022T154611Z)
 — `verify/assets.sha256` 97 assets; `verify/cosign.txt` twenty-two
 "Verified OK" (the pairs); `verify/cosign-bundle-nonet.txt` the same
 twenty-two from their bundles with `--trusted-root trusted_root.json`
@@ -2453,7 +2454,7 @@ thief with the sealed files and the unpinned worker refused;
 `release_authorized`; `results/audit-verify.json` `ok: true`, 17
 events; 287.8 s on the guest. The four container images, twelve
 minutes after:
-[`scripts/hardware-test/release-deploy-images/evidence/20261022T155049Z/`](scripts/hardware-test/release-deploy-images/evidence/20261022T155049Z/)
+[`runs/release-deploy-images/20261022T155049Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy-images/20261022T155049Z)
 — `sagvd@sha256:4222a3fb…`, `acp-compute@sha256:8e74b2b9…`,
 `sagvd-fips@sha256:01b45872…`, `acp-compute-fips@sha256:2a876975…`,
 all four publicly readable; each verified by digest on the runner
@@ -2467,7 +2468,7 @@ rogues refused, gate level EXACT, the audit log verified (17 events);
 `VG_SIGSUITE=ecdsa-p384-sha384` — the deployment a bank held to X9
 runs, on the released commit, on the certified module with enforcement
 on — by the key-release kit eighteen minutes after:
-[`scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261022T155613Z/`](scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261022T155613Z/)
+[`runs/gcp-sev-snp/keyrelease-e2e/20261022T155613Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261022T155613Z)
 — `versions.txt`: `sagvd v0.9.0 (commit 0428a5a634e4) fips140=only
 module=v1.0.0 enforced=true`, the same for `acp-bootstrap`; `build.txt`
 every binary `GOFIPS140=v1.0.0-c2097c7c` at that commit; the authority
@@ -2479,7 +2480,7 @@ operator stop refused, `acpctl audit verify` at exit 0 reporting
 `signature_suite` `ecdsa-p384-sha384` over 10 events — C42 and C43 on
 the released commit. The same three kits on `v0.10.0` (2026-10-23,
 published 20:10:58Z). The release itself, 8 minutes after:
-[`scripts/hardware-test/release-deploy/evidence/20261023T201852Z/`](scripts/hardware-test/release-deploy/evidence/20261023T201852Z/)
+[`runs/release-deploy/20261023T201852Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy/20261023T201852Z)
 — `verify/assets.sha256` 97 assets; `verify/cosign.txt` twenty-two
 "Verified OK" (the pairs); `verify/cosign-bundle-nonet.txt` the same
 twenty-two from their bundles with `--trusted-root trusted_root.json`
@@ -2500,7 +2501,7 @@ thief with the sealed files and the unpinned worker refused;
 `release_authorized`; `results/audit-verify.json` `ok: true`, 17
 events; 177.6 s on the guest. The four container images, 16
 minutes after:
-[`scripts/hardware-test/release-deploy-images/evidence/20261023T202952Z/`](scripts/hardware-test/release-deploy-images/evidence/20261023T202952Z/)
+[`runs/release-deploy-images/20261023T202952Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy-images/20261023T202952Z)
 — `sagvd@sha256:3b1be7a5…`, `acp-compute@sha256:26eb2c8c…`,
 `sagvd-fips@sha256:8ffc8005…`, `acp-compute-fips@sha256:a4eaccde…`,
 all four publicly readable; each verified by digest on the runner
@@ -2513,7 +2514,7 @@ rogues refused, gate level EXACT, the audit log verified (17 events);
 187.1 s. And the released commit under `fips` with `VG_FIPS=1` and
 `VG_SIGSUITE=ecdsa-p384-sha384`, on the certified module with
 enforcement on, by the key-release kit 17 minutes after:
-[`scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261023T202813Z/`](scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261023T202813Z/)
+[`runs/gcp-sev-snp/keyrelease-e2e/20261023T202813Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261023T202813Z)
 — `versions.txt`: `sagvd v0.10.0 (commit 84cc9b91e590) fips140=only
 module=v1.0.0 enforced=true`, the same for `acp-bootstrap`; `build.txt`
 every binary `GOFIPS140=v1.0.0-c2097c7c` at that commit; the authority
@@ -2526,7 +2527,7 @@ verify` at exit 0 reporting `signature_suite` `ecdsa-p384-sha384` over
 12 events — C42 and C43 on the released commit. The same three kits on
 `v0.11.0` (2026-10-24, published 18:50:28Z). The release itself, 6
 minutes after:
-[`scripts/hardware-test/release-deploy/evidence/20261024T185656Z/`](scripts/hardware-test/release-deploy/evidence/20261024T185656Z/)
+[`runs/release-deploy/20261024T185656Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy/20261024T185656Z)
 — `verify/assets.sha256` 97 assets; `verify/cosign.txt` twenty-two
 "Verified OK" (the pairs); `verify/cosign-bundle-nonet.txt` the same
 twenty-two from their bundles with `--trusted-root trusted_root.json`
@@ -2547,7 +2548,7 @@ thief with the sealed files and the unpinned worker refused;
 `release_authorized`; `results/audit-verify.json` `ok: true`, 17
 events; 124.2 s on the guest. The four container images, 10 minutes
 after:
-[`scripts/hardware-test/release-deploy-images/evidence/20261024T190054Z/`](scripts/hardware-test/release-deploy-images/evidence/20261024T190054Z/)
+[`runs/release-deploy-images/20261024T190054Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy-images/20261024T190054Z)
 — `sagvd@sha256:f7359123…`, `acp-compute@sha256:c7acc30b…`,
 `sagvd-fips@sha256:3feaf316…`, `acp-compute-fips@sha256:dbbedc2d…`, all
 four publicly readable; each verified by digest on the runner
@@ -2560,7 +2561,7 @@ rogues refused, gate level EXACT, the audit log verified (17 events);
 180.5 s. And the released commit under `fips` with `VG_FIPS=1` and
 `VG_SIGSUITE=ecdsa-p384-sha384`, on the certified module with
 enforcement on, by the key-release kit 7 minutes after:
-[`scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261024T185758Z/`](scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261024T185758Z/)
+[`runs/gcp-sev-snp/keyrelease-e2e/20261024T185758Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261024T185758Z)
 — `versions.txt`: `sagvd v0.11.0 (commit 162835d51bd3) fips140=only
 module=v1.0.0 enforced=true`, the same for `acp-bootstrap`; `build.txt`
 every binary `GOFIPS140=v1.0.0-c2097c7c` at that commit; the authority
@@ -2574,7 +2575,7 @@ verify` at exit 0 reporting `signature_suite` `ecdsa-p384-sha384` over
 `v0.12.0` (2026-10-28, published 02:39:57Z), the first release with the
 tools for the other platforms, the Python distribution and the signed
 checksums list. The release itself, 9 minutes after:
-[`scripts/hardware-test/release-deploy/evidence/20261028T024858Z/`](scripts/hardware-test/release-deploy/evidence/20261028T024858Z/)
+[`runs/release-deploy/20261028T024858Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy/20261028T024858Z)
 — `verify/assets.sha256` 197 assets; `verify/checksums.txt` the signed
 list, verified like any other asset, then `sha256sum -c` over the
 download: 23 of 23 artifacts; `verify/cosign.txt` forty-seven "Verified
@@ -2603,7 +2604,7 @@ files and the unpinned worker refused; `results/job.json` gate level
 EXACT, 6 of 6, `max_abs_err` 0, `release_authorized`;
 `results/audit-verify.json` `ok: true`, 17 events; 127.8 s on the
 guest. The four container images, 14 minutes after:
-[`scripts/hardware-test/release-deploy-images/evidence/20261028T025338Z/`](scripts/hardware-test/release-deploy-images/evidence/20261028T025338Z/)
+[`runs/release-deploy-images/20261028T025338Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy-images/20261028T025338Z)
 — `sagvd@sha256:72d74d0b…`, `acp-compute@sha256:03eff4c0…`,
 `sagvd-fips@sha256:bf33ef13…`, `acp-compute-fips@sha256:8d46b0b9…`, all
 four publicly readable; each verified by digest on the runner
@@ -2616,7 +2617,7 @@ rogues refused, gate level EXACT, the audit log verified (17 events);
 183.1 s. And the released commit under `fips` with `VG_FIPS=1` and
 `VG_SIGSUITE=ecdsa-p384-sha384`, on the certified module with
 enforcement on, by the key-release kit 26 minutes after:
-[`scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261028T030604Z/`](scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261028T030604Z/)
+[`runs/gcp-sev-snp/keyrelease-e2e/20261028T030604Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261028T030604Z)
 — `versions.txt`: `sagvd v0.12.0 (commit ed9f6d35fa23…) fips140=only
 module=v1.0.0 enforced=true`, the same for `acp-bootstrap`; `build.txt`
 every binary `GOFIPS140=v1.0.0-c2097c7c` at that commit; the authority
@@ -2631,7 +2632,7 @@ verify` at exit 0 reporting `signature_suite` `ecdsa-p384-sha384` over
 deployment and the Azure families' quote and seal selection without PCR
 10, rehearsed as `v0.13.0-rc1`, §4.1 of the release procedure). The release
 itself, 9 minutes after:
-[`scripts/hardware-test/release-deploy/evidence/20261028T214656Z/`](scripts/hardware-test/release-deploy/evidence/20261028T214656Z/)
+[`runs/release-deploy/20261028T214656Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy/20261028T214656Z)
 — `verify/assets.sha256` 197 assets; `verify/checksums.txt` the signed
 list verified, then `sha256sum -c` over the download: 23 of 23
 artifacts; `verify/cosign.txt` forty-seven "Verified OK";
@@ -2657,7 +2658,7 @@ the thief with the sealed files and the unpinned worker refused;
 `results/job.json` gate level EXACT, 6 of 6, `max_abs_err` 0;
 `results/audit-verify.json` `ok: true`, 17 events; 121.5 s on the
 guest. The four container images, 18 minutes after:
-[`scripts/hardware-test/release-deploy-images/evidence/20261028T215842Z/`](scripts/hardware-test/release-deploy-images/evidence/20261028T215842Z/)
+[`runs/release-deploy-images/20261028T215842Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy-images/20261028T215842Z)
 — `sagvd@sha256:d1096286…`, `acp-compute@sha256:a5836e2e…`,
 `sagvd-fips@sha256:6c1b4b64…`, `acp-compute-fips@sha256:5f969cf9…`, all
 four publicly readable; each verified by digest on the runner
@@ -2668,16 +2669,16 @@ config's `diff_ids` (13 layers for the `sagvd` images, 9 for the
 workers); both daemons from their images, the key files sealed, both
 rogues refused, gate level EXACT, the audit log verified (17 events);
 295.0 s. And the button on the release (§5.9 of the procedure), within the
-hour: `scripts/hardware-test/gcp-deploy/evidence/20261028T214656Z/`
+hour: [`runs/gcp-deploy/20261028T214656Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-deploy/20261028T214656Z)
 on SEV-SNP — 267 s from the command to `PROVEN`, the reset and the
 services back in 86 s, a second job EXACT, one chain of 32 events — and
-`scripts/hardware-test/gcp-deploy/evidence/20261028T215508Z/` on TDX —
+[`runs/gcp-deploy/20261028T215508Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-deploy/20261028T215508Z) on TDX —
 263 s to `PROVEN` with the settled-boot reboot, back in 58 s after the
 reset with the vTPM opening the key files again, a second job EXACT, 32
 events ([C55](#c55), [C56](#c56) on the release). And the released commit under `fips` with `VG_FIPS=1` and
 `VG_SIGSUITE=ecdsa-p384-sha384`, on the certified module with
 enforcement on, by the key-release kit 30 minutes after:
-[`scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261028T220713Z/`](scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261028T220713Z/)
+[`runs/gcp-sev-snp/keyrelease-e2e/20261028T220713Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261028T220713Z)
 — `versions.txt`: `sagvd v0.13.0 (commit 22e4439119d5) fips140=only
 module=v1.0.0 enforced=true`, the same for `acp-bootstrap`; `build.txt`
 every binary `GOFIPS140=v1.0.0-c2097c7c` at that commit; a key released
@@ -2688,7 +2689,7 @@ and C43 on the released commit. The release-deploy and images kits on
 `v0.14.0` (2026-10-29, published 21:08:27Z; the release with the fourth
 cloud's family and the fourth button, rehearsed as `v0.14.0-rc1`, §4.1 of
 the release procedure). The release itself, 9 minutes after:
-[`scripts/hardware-test/release-deploy/evidence/20261029T211713Z/`](scripts/hardware-test/release-deploy/evidence/20261029T211713Z/)
+[`runs/release-deploy/20261029T211713Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy/20261029T211713Z)
 — `verify/assets.sha256` 197 assets; `verify/checksums.txt` the signed
 list verified, then `sha256sum -c` over the download: 23 of 23
 artifacts; `verify/cosign.txt` forty-seven "Verified OK";
@@ -2714,7 +2715,7 @@ sealed their key files to it; the thief with the sealed files and the
 unpinned worker refused; `results/job.json` gate level EXACT, 6 of 6,
 `max_abs_err` 0; `results/audit-verify.json` `ok: true`, 17 events;
 129.7 s on the guest. The four container images, 19 minutes after:
-[`scripts/hardware-test/release-deploy-images/evidence/20261029T212702Z/`](scripts/hardware-test/release-deploy-images/evidence/20261029T212702Z/)
+[`runs/release-deploy-images/20261029T212702Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy-images/20261029T212702Z)
 — `sagvd@sha256:273faaf9…`, `acp-compute@sha256:e24375d4…`,
 `sagvd-fips@sha256:560dbdba…`, `acp-compute-fips@sha256:9a985634…`, all
 four publicly readable; each verified by digest on the runner
@@ -2725,25 +2726,25 @@ config's `diff_ids` (13 layers for the `sagvd` images, 9 for the
 workers); both daemons from their images, the key files sealed, both
 rogues refused, gate level EXACT, the audit log verified (17 events);
 548.8 s. And the buttons on the release (§5.9 of the procedure), within
-the hour: `scripts/hardware-test/gcp-deploy/evidence/20261029T213723Z/`
+the hour: [`runs/gcp-deploy/20261029T213723Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-deploy/20261029T213723Z)
 on SEV-SNP — 264 s from the command to `PROVEN`, the reset and the
 services back in 87 s, a second job EXACT, one chain of 32 events — and
-`scripts/hardware-test/gcp-deploy/evidence/20261029T214531Z/` on TDX —
+[`runs/gcp-deploy/20261029T214531Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-deploy/20261029T214531Z) on TDX —
 276 s to `PROVEN` with the settled-boot reboot, back in 57 s after the
 reset with the vTPM opening the key files again, a second job EXACT, 32
 events ([C55](#c55), [C56](#c56) on the release);
-`scripts/hardware-test/azure-deploy/evidence/20261029T211713Z/` on an
+[`runs/azure-deploy/20261029T211713Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-deploy/20261029T211713Z) on an
 Azure Confidential VM — a Genoa host, not refused, 310 s to `PROVEN`,
 back in 122 s after `az vm restart`, a second job EXACT, 32 events, only
 PCR 10 moved ([C57](#c57) on the release); and
-`scripts/hardware-test/aws-deploy/evidence/20261029T211714Z/` on an EC2
+[`runs/aws-deploy/20261029T211714Z`](https://github.com/vault-genome/evidence/tree/main/runs/aws-deploy/20261029T211714Z) on an EC2
 instance under the provider's VLEK — 328 s to `PROVEN`, stopped and
 started onto another host and back in 82 s with the fleet's sealed key
 files opened, a second job EXACT, 32 events, the same VLEK and
 measurement ([C59](#c59)). And the released commit under `fips` with
 `VG_FIPS=1` and `VG_SIGSUITE=ecdsa-p384-sha384`, on the certified module
 with enforcement on, by the key-release kit 49 minutes after:
-[`scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261029T215743Z/`](scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261029T215743Z/)
+[`runs/gcp-sev-snp/keyrelease-e2e/20261029T215743Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261029T215743Z)
 — `versions.txt`: `sagvd v0.14.0 (commit 3c5e632c4ea2) fips140=only
 module=v1.0.0 enforced=true`, the same for `acp-bootstrap`; `build.txt`
 every binary `GOFIPS140=v1.0.0-c2097c7c` at that commit; a key released
@@ -2757,7 +2758,7 @@ at exit 0 reporting `signature_suite` `ecdsa-p384-sha384` over 12 events
 custodians and the console, rehearsed as `v0.15.0-rc2` after `v0.15.0-rc1`
 stopped at its upload, §4.1 of the release procedure). The release itself,
 70 minutes after:
-[`scripts/hardware-test/release-deploy/evidence/20261129T222448Z/`](scripts/hardware-test/release-deploy/evidence/20261129T222448Z/)
+[`runs/release-deploy/20261129T222448Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy/20261129T222448Z)
 — `verify/assets.sha256` 245 assets; `verify/checksums.txt` the signed
 list verified first, its 29 artifacts taken from it, then `sha256sum -c`
 over the download: 29 of 29; `verify/cosign.txt` fifty-nine "Verified
@@ -2776,7 +2777,7 @@ sealed their key files to it; the thief with the sealed files and the
 unpinned worker refused; `results/job.json` gate level EXACT, 6 of 6,
 `max_abs_err` 0; `results/audit-verify.json` `ok: true`, 17 events;
 107.2 s on the guest. The four container images, 54 minutes after:
-[`scripts/hardware-test/release-deploy-images/evidence/20261129T220927Z/`](scripts/hardware-test/release-deploy-images/evidence/20261129T220927Z/)
+[`runs/release-deploy-images/20261129T220927Z`](https://github.com/vault-genome/evidence/tree/main/runs/release-deploy-images/20261129T220927Z)
 — `sagvd@sha256:18406234…`, `acp-compute@sha256:f33aa920…`,
 `sagvd-fips@sha256:07414944…`, `acp-compute-fips@sha256:d9aa7b50…`, all
 four publicly readable; each verified by digest on the runner
@@ -2787,17 +2788,17 @@ config's `diff_ids` (13 layers for the `sagvd` images, 9 for the
 workers); both daemons from their images, the key files sealed, both
 rogues refused, gate level EXACT, the audit log verified (17 events);
 167.1 s. And the buttons on the release (§5.9 of the procedure), within
-the hour: `scripts/hardware-test/gcp-deploy/evidence/20261129T212401Z/`
+the hour: [`runs/gcp-deploy/20261129T212401Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-deploy/20261129T212401Z)
 on SEV-SNP — 224 s from the command to `PROVEN`, the reset and the
 services back in 90 s, a second job EXACT, one chain of 32 events — and
-`scripts/hardware-test/gcp-deploy/evidence/20261129T212431Z/` on TDX —
+[`runs/gcp-deploy/20261129T212431Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-deploy/20261129T212431Z) on TDX —
 281 s to `PROVEN` with the settled-boot reboot, back in 62 s after the
 reset, a second job EXACT, 32 events ([C55](#c55), [C56](#c56) on the
-release); `scripts/hardware-test/aws-deploy/evidence/20261129T212531Z/` on
+release); [`runs/aws-deploy/20261129T212531Z`](https://github.com/vault-genome/evidence/tree/main/runs/aws-deploy/20261129T212531Z) on
 an EC2 instance under the provider's VLEK — 289 s to `PROVEN`, stopped
 and started onto another host and back in 93 s with the fleet's sealed
 key files opened, a second job EXACT, 32 events ([C59](#c59)); and, 92
-minutes after, `scripts/hardware-test/azure-deploy/evidence/20261129T224736Z/`
+minutes after, [`runs/azure-deploy/20261129T224736Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-deploy/20261129T224736Z)
 on an Azure Confidential VM — a Genoa host (SNP 0x1c, microcode 0x58),
 322 s to `PROVEN`, back in 75 s after `az vm restart`, a second job
 EXACT, 33 events ([C57](#c57) on the release), read by the reader of
@@ -2808,7 +2809,7 @@ was refused by the release's verifier on a host under AMD's floor. And
 the released commit under `fips` with `VG_FIPS=1` and
 `VG_SIGSUITE=ecdsa-p384-sha384`, on the certified module with enforcement
 on, by the key-release kit 110 minutes after:
-[`scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261129T230453Z/`](scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261129T230453Z/)
+[`runs/gcp-sev-snp/keyrelease-e2e/20261129T230453Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261129T230453Z)
 — `versions.txt`: `sagvd v0.15.0 (commit ec7093649209) fips140=only
 module=v1.0.0 enforced=true`, the same for `acp-bootstrap`; `build.txt`
 every binary `GOFIPS140=v1.0.0-c2097c7c` at that commit; a key released
@@ -2876,7 +2877,7 @@ warning and no error. At the end `sagvd_audit_segments_closed_total 5`,
 `sagvd_audit_segment_events 749`, `sagvd_jobs_swept_total 1071`.
 
 **Evidence.**
-[`scripts/hardware-test/gcp-sev-snp/returnpath-soak/evidence/20261017T002749Z/`](scripts/hardware-test/gcp-sev-snp/returnpath-soak/evidence/20261017T002749Z/)
+[`runs/gcp-sev-snp/returnpath-soak/20261017T002749Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/returnpath-soak/20261017T002749Z)
 (commit `6fbe2222`, `versions.txt`): `steps.txt` (`segment_events=5000`,
 `retain_seconds=1200`, `soak: minutes=60 workers=3 jobs_done=1609 ok=1609
 exact=1609`, `audit verify exit=0`, `audit_verify_seconds=2.5`, the three
@@ -2958,7 +2959,7 @@ orchestrator's first command to its last, with both machines created,
 both runtimes installed and both hand-offs carried, 7 minutes 20 seconds.
 
 **Evidence.**
-[`scripts/hardware-test/provision-two-hosts/evidence/20261017T024319Z/`](scripts/hardware-test/provision-two-hosts/evidence/20261017T024319Z/)
+[`runs/provision-two-hosts/20261017T024319Z`](https://github.com/vault-genome/evidence/tree/main/runs/provision-two-hosts/20261017T024319Z)
 (commit `749ebb1a`, both sides' `versions.txt`): `authority/steps.txt`
 (`provision authority exit=0`, `phase=awaiting-worker`, `bundle removed
 from the authority host after hand-off`, `provision pin-worker exit=0`,
@@ -2995,7 +2996,7 @@ configfs-tsm, which Azure's paravisor does not expose, so the worker
 named its family, and the azure-sev-snp provider reads the HCL report
 through `tpm2_nvread`, so the host needs tpm2-tools — both fixed in the
 kit; their partial evidence was not kept. A second run on 2026-10-17,
-[`scripts/hardware-test/provision-two-hosts/evidence/20261017T114030Z/`](scripts/hardware-test/provision-two-hosts/evidence/20261017T114030Z/)
+[`runs/provision-two-hosts/20261017T114030Z`](https://github.com/vault-genome/evidence/tree/main/runs/provision-two-hosts/20261017T114030Z)
 (commit `55c549e7`), joined the worker under `--provider auto` once
 `auto` reads the vTPM's HCL report where the kernel has nothing to say
 (`worker/acp-compute.log`: `resolved_from=vtpm-hcl`,
@@ -3038,39 +3039,39 @@ succeeded. The kits refuse a run that meets on another suite than the
 profile's, or on none.
 
 **Evidence.** Key release:
-[`scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261021T144756Z/`](scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261021T144756Z/)
-(general), [`…144804Z/`](scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261021T144804Z/)
-(fips), [`…144806Z/`](scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261021T144806Z/)
+[`runs/gcp-sev-snp/keyrelease-e2e/20261021T144756Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261021T144756Z)
+(general), [`…144804Z/`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261021T144804Z)
+(fips), [`…144806Z/`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261021T144806Z)
 (cnsa), commit `b98a34264140`: `steps.txt` names the profile, both daemons'
 `crypto_profile` and `kem_suites` as `identity` printed them, and the
 release's `recipient_key_suite` and `crypto_profile`; `release.json`
 carries the same; `audit-verify.json` `ok: true`, 10 events; the
 measurement `ccdc5cf0…` on all three. Escrow:
-[`scripts/hardware-test/authority-loss/evidence/20261021T152535Z/`](scripts/hardware-test/authority-loss/evidence/20261021T152535Z/)
+[`runs/authority-loss/20261021T152535Z`](https://github.com/vault-genome/evidence/tree/main/runs/authority-loss/20261021T152535Z)
 (general, RTO cold 514.3 s, warm 49.6 s) and
-[`…152543Z/`](scripts/hardware-test/authority-loss/evidence/20261021T152543Z/)
+[`…152543Z/`](https://github.com/vault-genome/evidence/tree/main/runs/authority-loss/20261021T152543Z)
 (fips, RTO cold 235.9 s, warm 48.5 s), commit `1637bf7`: `a/steps.txt`
 (`profile=`, `escrow-provision exit=0 … suite=`), `b/steps.txt` (`escrow
 re-provision exit=0 escrow_key=… suite=`, `resumed job is A's lost job:
 same_job_id=true`). Under the v2 suites of ADR 0030 (HPKE export-only,
 the module's AES-256-GCM):
-[`…203018Z/`](scripts/hardware-test/authority-loss/evidence/20261021T203018Z/)
+[`…203018Z/`](https://github.com/vault-genome/evidence/tree/main/runs/authority-loss/20261021T203018Z)
 (fips, `hpke-p384-v2`, escrow key `bf7dc257…`, RTO cold 234.7 s, warm
 51.1 s, `same_job_id=true same_request_id=true`). The same key-release kit under `fips` on the tag
 `v0.7.0` (commit `28fa01506f43`), ten minutes after the release was
 published:
-[`scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261021T164918Z/`](scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261021T164918Z/)
+[`runs/gcp-sev-snp/keyrelease-e2e/20261021T164918Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261021T164918Z)
 — both daemons `crypto_profile=fips`, the release under `hpke-p384-v1`
 (recipient key `f5eb716d…`), the restore confirmed, the unlisted guest
 and the operator stop refused, `audit-verify.json` `ok: true`, 10 events,
 the measurement `ccdc5cf0…`. Under the v2 suites of ADR 0030 (HPKE
 export-only, the module's AES-256-GCM), the same kit on the same guest
 image:
-[`…/evidence/20261021T202413Z/`](scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261021T202413Z/)
+[`runs/gcp-sev-snp/keyrelease-e2e/20261021T202413Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261021T202413Z)
 (general, `hpke-x25519-v2`),
-[`…/202422Z/`](scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261021T202422Z/)
+[`…/202422Z/`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261021T202422Z)
 (fips, `hpke-p384-v2`) and
-[`…/202423Z/`](scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261021T202423Z/)
+[`…/202423Z/`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261021T202423Z)
 (cnsa, `hpke-mlkem1024-p384-v2`) — `release suite=` the profile's first,
 the restore confirmed, the unlisted guest and the operator stop refused,
 10 events each. Unit and live tests: `internal/vault/kms/suite_test.go`
@@ -3115,7 +3116,7 @@ audit logs with the published key and acpctl alone, queries the
 request's events and the session's lineage. Nothing is simulated, and
 the figures are the run's.
 
-**Evidence.** [`scripts/hardware-test/reference-design-01/evidence/20261021T183244Z/`](scripts/hardware-test/reference-design-01/evidence/20261021T183244Z/)
+**Evidence.** [`runs/reference-design-01/20261021T183244Z`](https://github.com/vault-genome/evidence/tree/main/runs/reference-design-01/20261021T183244Z)
 (profile `general`, the key under `hpke-x25519-v1`; the bank
 `us-central1-c`, measurement `7dc7c12e…`; the standby `europe-west4-b`,
 `0e017d2f…`; tree `aafd49b` with the kit): `a/steps.txt` — `sagvd
@@ -3140,13 +3141,13 @@ verifications at exit 0 — the request's 6 events, the lineage of
 `runner-timeline.txt` 317 s from the run's first line to the third
 party's verdict, the guests' creation included. The same two zones under
 `fips` and `cnsa`, minutes apart:
-[`…/evidence/20261021T184052Z/`](scripts/hardware-test/reference-design-01/evidence/20261021T184052Z/)
+[`runs/reference-design-01/20261021T184052Z`](https://github.com/vault-genome/evidence/tree/main/runs/reference-design-01/20261021T184052Z)
 (`fips`, the key under `hpke-p384-v1`, recipient key `c9bfde06…`: the
 job EXACT in 5.2 s, the release 4.9 s, the restore confirmed at 15.5 s,
 the standby's gate EXACT with the backend at 4.39 s, the same four
 refusals with their reasons, 17 + 10 events, the third party's four
 verifications at exit 0, 308 s to its verdict) and
-[`…/evidence/20261021T184112Z/`](scripts/hardware-test/reference-design-01/evidence/20261021T184112Z/)
+[`runs/reference-design-01/20261021T184112Z`](https://github.com/vault-genome/evidence/tree/main/runs/reference-design-01/20261021T184112Z)
 (`cnsa`, `hpke-mlkem1024-p384-v1`, recipient key `57aa0729…`: the job
 EXACT in 5.2 s, the release 4.9 s, the restore confirmed at 15.7 s, the
 standby's gate EXACT with the backend at 3.99 s, the same refusals, 17 +
@@ -3155,7 +3156,7 @@ thing that changed between the three runs; the suite changed with it,
 and nothing else in the figures did. Under the v2 suites of ADR 0030 — HPKE export-only,
 the AEAD step the module's AES-256-GCM — the same two zones under
 `fips`:
-[`…/evidence/20261021T202252Z/`](scripts/hardware-test/reference-design-01/evidence/20261021T202252Z/)
+[`runs/reference-design-01/20261021T202252Z`](https://github.com/vault-genome/evidence/tree/main/runs/reference-design-01/20261021T202252Z)
 (`hpke-p384-v2`, recipient key `9d57e065…`: the job EXACT in 5.2 s, the
 release 4.9 s, the restore confirmed at 15.6 s, the standby's gate EXACT
 with the backend at 3.96 s, the same four refusals, 17 + 10 events, four
@@ -3200,21 +3201,21 @@ with the kits' changes), `VG_FIPS=1`: every binary
 `third-party/tools.txt`), every `identity` `fips140 enabled=true
 enforced=true version=v1.0.0` and every guest `fips=1
 GODEBUG=fips140=only` (`steps.txt`). Key release:
-[`scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261021T214501Z/`](scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261021T214501Z/)
+[`runs/gcp-sev-snp/keyrelease-e2e/20261021T214501Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261021T214501Z)
 (fips, `hpke-p384-v2`) and
-[`…/20261021T213940Z/`](scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261021T213940Z/)
+[`…/20261021T213940Z/`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261021T213940Z)
 (cnsa, `hpke-mlkem1024-p384-v2`): `release exit=0`, `confirm exit=0`,
 `verify exit=0`, the unlisted guest and the operator stop refused,
 `audit verify exit=0`, 10 events each. The Return Path:
-[`…/returnpath-e2e/evidence/20261021T213945Z/`](scripts/hardware-test/gcp-sev-snp/returnpath-e2e/evidence/20261021T213945Z/)
+[`runs/gcp-sev-snp/returnpath-e2e/20261021T213945Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/returnpath-e2e/20261021T213945Z)
 (fips) and
-[`…/20261021T212451Z/`](scripts/hardware-test/gcp-sev-snp/returnpath-e2e/evidence/20261021T212451Z/)
+[`…/20261021T212451Z/`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/returnpath-e2e/20261021T212451Z)
 (cnsa): both rogues refused, the session opened after 8 s, the job
 `succeeded` after 5 s with the gate EXACT 6 of 6, `audit verify exit=0`,
 17 events; 128.9 s and 131.3 s. Design 01:
-[`…/reference-design-01/evidence/20261021T212303Z/`](scripts/hardware-test/reference-design-01/evidence/20261021T212303Z/)
+[`runs/reference-design-01/20261021T212303Z`](https://github.com/vault-genome/evidence/tree/main/runs/reference-design-01/20261021T212303Z)
 (fips) and
-[`…/20261021T213017Z/`](scripts/hardware-test/reference-design-01/evidence/20261021T213017Z/)
+[`…/20261021T213017Z/`](https://github.com/vault-genome/evidence/tree/main/runs/reference-design-01/20261021T213017Z)
 (cnsa): the job EXACT in 5.2 s, the key to the attested standby and the
 restore confirmed in 15.5 s and 15.7 s, the standby's gate EXACT (the
 backend 4.34 s and 4.47 s), the four refusals with their reasons, 17 +
@@ -3226,28 +3227,28 @@ The kits' verdicts (`run.sh`) refuse a run whose record lacks any of the
 module's lines. The same key-release kit on the released commit of
 `v0.8.0` (`20dc289`), from a clean checkout of the tag twenty minutes
 after the release was published:
-[`…/keyrelease-e2e/evidence/20261021T234401Z/`](scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261021T234401Z/)
+[`runs/gcp-sev-snp/keyrelease-e2e/20261021T234401Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261021T234401Z)
 (fips, `hpke-p384-v2`; `versions.txt`: `sagvd v0.8.0 (commit
 20dc289f092c) fips140=only module=v1.0.0 enforced=true`, the same for
 `acp-bootstrap`; the release, the restore confirmed, both refusals,
 `audit verify exit=0`, 10 events), and on the released commit of
 `v0.9.0` (`0428a5a`), eighteen minutes after that release, under `fips`
 with `VG_SIGSUITE=ecdsa-p384-sha384`:
-[`…/keyrelease-e2e/evidence/20261022T155613Z/`](scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261022T155613Z/)
+[`runs/gcp-sev-snp/keyrelease-e2e/20261022T155613Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261022T155613Z)
 (`versions.txt`: `sagvd v0.9.0 (commit 0428a5a634e4) fips140=only
 module=v1.0.0 enforced=true`, the same for `acp-bootstrap`; `build.txt`
 `GOFIPS140=v1.0.0-c2097c7c` on every binary; the release under
 `hpke-p384-v2`, the restore confirmed, both refusals, `audit verify
 exit=0`, 10 events under `ecdsa-p384-sha384`), and on the released
 commit of `v0.10.0` (`84cc9b9`), 17 minutes after that release, the same
-way: [`…/keyrelease-e2e/evidence/20261023T202813Z/`](scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261023T202813Z/)
+way: [`runs/gcp-sev-snp/keyrelease-e2e/20261023T202813Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261023T202813Z)
 (`sagvd v0.10.0 (commit 84cc9b91e590) fips140=only module=v1.0.0
 enforced=true`, the same for `acp-bootstrap`; `GOFIPS140=v1.0.0-c2097c7c`
 on every binary; the release under `hpke-p384-v2`, the restore
 confirmed, the three refusals, `audit verify exit=0`, 12 events under
 `ecdsa-p384-sha384`), and on the released commit of `v0.11.0`
 (`162835d`), 7 minutes after that release, the same way:
-[`…/keyrelease-e2e/evidence/20261024T185758Z/`](scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261024T185758Z/)
+[`runs/gcp-sev-snp/keyrelease-e2e/20261024T185758Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261024T185758Z)
 (`sagvd v0.11.0 (commit 162835d51bd3) fips140=only module=v1.0.0
 enforced=true`, the same for `acp-bootstrap`; `GOFIPS140=v1.0.0-c2097c7c`
 on every binary; the release under `hpke-p384-v2`, the restore
@@ -3282,7 +3283,7 @@ it: the authority's verdicts, tokens and manifests, both audit logs, the
 worker's frames, the operator's lists and the pinned keys. Two kits,
 four runs on the tree `1a41568`, each built from a clean checkout:
 
-- [`…/keyrelease-e2e/evidence/20261022T120736Z/`](scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261022T120736Z/)
+- [`runs/gcp-sev-snp/keyrelease-e2e/20261022T120736Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261022T120736Z)
   — `cnsa`: the authority signs under `ecdsa-p384-sha384` and accepts
   `ecdsa-p384-sha384` and `ml-dsa-87` (`sagvd signature_suite=…
   signature_suites=…`, `authority_signature_suite`,
@@ -3293,7 +3294,7 @@ four runs on the tree `1a41568`, each built from a clean checkout:
   ok, the two refusals, and `acpctl audit verify` at exit 0 reporting
   `signature_suite` `ecdsa-p384-sha384` over 10 events
   (`audit-verify.json`).
-- [`…/keyrelease-e2e/evidence/20261022T120821Z/`](scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261022T120821Z/)
+- [`runs/gcp-sev-snp/keyrelease-e2e/20261022T120821Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261022T120821Z)
   — `fips` with `VG_SIGSUITE=ecdsa-p384-sha384` under `VG_FIPS=1`: the
   deployment a bank held to X9 SD-34 runs. The same record under
   `hpke-p384-v2`, the authority accepting `ed25519` and
@@ -3301,7 +3302,7 @@ four runs on the tree `1a41568`, each built from a clean checkout:
   enforced=true` (`versions.txt`), every binary
   `GOFIPS140=v1.0.0-c2097c7c` (`build.txt`): the ECDSA signatures are
   the certified module's.
-- [`…/reference-design-01/evidence/20261022T120741Z/`](scripts/hardware-test/reference-design-01/evidence/20261022T120741Z/)
+- [`runs/reference-design-01/20261022T120741Z`](https://github.com/vault-genome/evidence/tree/main/runs/reference-design-01/20261022T120741Z)
   — `cnsa`, two regions: the bank's job EXACT 6 of 6 in 5 s, the
   handshake 8200 ms then 24 ms, the key to the attested standby and
   the restore confirmed in 15.6 s (the release 4.8 s), the standby's
@@ -3313,7 +3314,7 @@ four runs on the tree `1a41568`, each built from a clean checkout:
   worker's frames signed under its ECDSA key
   (`acp-compute signing_signature_suite=…`), verified by the bank
   under the key's suite.
-- [`…/reference-design-01/evidence/20261022T120827Z/`](scripts/hardware-test/reference-design-01/evidence/20261022T120827Z/)
+- [`runs/reference-design-01/20261022T120827Z`](https://github.com/vault-genome/evidence/tree/main/runs/reference-design-01/20261022T120827Z)
   — `fips` picking `ecdsa-p384-sha384` under `VG_FIPS=1`, every party
   on the certified module with enforcement on: EXACT 6 of 6 in 5 s,
   8214 ms then 25 ms, 15.6 s (the release 4.9 s), the standby's gate
@@ -3337,7 +3338,7 @@ and nothing else in the figures moved. On the released commit of
 `v0.9.0` (`0428a5a`), eighteen minutes after the release was published,
 the key-release kit under `fips` with `VG_SIGSUITE=ecdsa-p384-sha384`
 and `VG_FIPS=1`, from a clean checkout of the tag:
-[`…/keyrelease-e2e/evidence/20261022T155613Z/`](scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261022T155613Z/)
+[`runs/gcp-sev-snp/keyrelease-e2e/20261022T155613Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261022T155613Z)
 — `sagvd v0.9.0 (commit 0428a5a634e4) fips140=only module=v1.0.0
 enforced=true` and the same for `acp-bootstrap` (`versions.txt`), the
 authority `signature_suite=ecdsa-p384-sha384` accepting
@@ -3407,8 +3408,8 @@ enabled=true enforced=true version=v1.0.0`, both stages' `steps.txt`
 `fips=1 GODEBUG=fips140=only`, `run.txt` `fips 1`, `gofips140 v1.0.0`,
 `profile fips`.
 
-- [`scripts/hardware-test/azure-cgpu/evidence/20261022T133850Z/`](scripts/hardware-test/azure-cgpu/evidence/20261022T133850Z/)
-  and [`…/20261022T133850Z-returnpath/`](scripts/hardware-test/azure-cgpu/evidence/20261022T133850Z-returnpath/)
+- [`runs/azure-cgpu/20261022T133850Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20261022T133850Z)
+  and [`…/20261022T133850Z-returnpath/`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20261022T133850Z-returnpath)
   — `fips`, Ed25519. The capture (480 s): the HCL report, the VCEK
   chain from THIM, two vTPM quotes under our nonces over the `sha256`
   bank (`quote1.txt`), NVIDIA's local verifier and NRAS under the same
@@ -3433,8 +3434,8 @@ enabled=true enforced=true version=v1.0.0`, both stages' `steps.txt`
   max abs err 0, `release_authorized`) in 56 s (`job.json`);
   `audit verify exit=0` under `ed25519`, 17 events, tip `0fd58f6e…9831`
   (`audit-verify.json`); 60 and 42 checksums.
-- [`…/20261022T140119Z/`](scripts/hardware-test/azure-cgpu/evidence/20261022T140119Z/)
-  and [`…/20261022T140119Z-returnpath/`](scripts/hardware-test/azure-cgpu/evidence/20261022T140119Z-returnpath/)
+- [`…/20261022T140119Z/`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20261022T140119Z)
+  and [`…/20261022T140119Z-returnpath/`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20261022T140119Z-returnpath)
   — `fips` with `VG_SIGSUITE=ecdsa-p384-sha384`: the deployment a bank
   held to X9 SD-34 runs, on the confidential GPU. The same capture
   (465 s; loss 6.053 → 2.2e-04 in 18.8 s, a 10,149,791-byte bundle,
@@ -3502,7 +3503,7 @@ query: `make formal-check`, and the `formal` workflow, which builds the
 tool from the official tarball by digest on every push.
 
 **Evidence.**
-[`formal/results/proverif-20261022T173929Z.txt`](formal/results/proverif-20261022T173929Z.txt)
+[`proofs/proverif-20261022T173929Z.txt`](https://github.com/vault-genome/evidence/blob/main/proofs/proverif-20261022T173929Z.txt)
 — ProVerif 2.05 on the twenty-three models as `gen.py` writes them, 185
 `RESULT` lines, unedited; [`formal/README.md`](formal/README.md) — the
 three tables of verdicts, the mapping of every line of each model to the
@@ -3515,7 +3516,7 @@ with the recorded run, model by model; the `formal` workflow's job
 
 ```bash
 make formal-check    # ProVerif 2.05 on PATH or PROVERIF=…; built from https://proverif.inria.fr/proverif2.05.tar.gz (sha256 4871f53c…ceabc4) with ./build -nointeract
-make formal          # a new recorded run in formal/results/
+make formal          # everything ProVerif prints is kept in formal/results/
 ```
 
 **Scope.** The symbolic model: the attacker is the network and composes
@@ -3562,7 +3563,7 @@ worker's `TRUST_EVALUATED` record carries its chip, another Milan host at
 the same levels, with both rogues refused and the gate job EXACT.
 
 **Evidence.**
-[`scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261022T193735Z/`](scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20261022T193735Z/)
+[`runs/gcp-sev-snp/keyrelease-e2e/20261022T193735Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261022T193735Z)
 — `steps.txt` (the `chip` line and the `floor` line),
 `attestation-verified.jsonl` (the record with `destination_detail.sev_snp`),
 `release-floor.err` and `release-floor.json` (the refusal),
@@ -3571,7 +3572,7 @@ at the stage `attestation` naming the floor), `audit-verify.json` (ok,
 12 events, `ecdsa-p384-sha384`), `versions.txt` (both daemons
 `commit be37c6f6b98a`, `fips140=only module=v1.0.0 enforced=true`),
 `sha256sums.txt`;
-[`scripts/hardware-test/gcp-sev-snp/returnpath-e2e/evidence/20261022T194156Z/`](scripts/hardware-test/gcp-sev-snp/returnpath-e2e/evidence/20261022T194156Z/)
+[`runs/gcp-sev-snp/returnpath-e2e/20261022T194156Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/returnpath-e2e/20261022T194156Z)
 — `steps.txt` (`sagvd sev_snp_policy …` and `peer chip …`),
 `sagvd-identity.json` (`sev_snp_policy`), `audit-events.jsonl` (the
 `TRUST_EVALUATED` record with `peer_detail.sev_snp`; the rogue's without
@@ -3606,9 +3607,9 @@ them.
 product's SEV-SNP parse, AMD-chain and signature checks and, on the same
 bytes, Google's `go-sev-guest` v0.15.0 (`tools/oracle`, a module of its
 own) and VirTEE's `snpguest` 0.10.0, on every genuine report on record
-(`test/corpus/sev-snp`: 79 reports on 2026-11-29 — 40 the kits kept, nine
-of them EC2 reports signed by a VLEK, 39 from the key-release receipts —
-29 distinct chips, Milan and Genoa, report versions 3 and 5, firmware from
+(`test/corpus/sev-snp`: 80 reports — 40 the kits kept, nine of them EC2
+reports signed by a VLEK, 40 from the key-release receipts — 30 distinct
+chips, Milan and Genoa, report versions 3 and 5, firmware from
 SNP 0x17 to 0x1f, each with the key it verifies under and AMD's chain). Each report verifies under all three; nineteen fields are
 equal between the product and go-sev-guest (version, guest SVN, policy,
 PLATFORM_INFO, VMPL, signature algorithm, the current, reported, committed
@@ -3623,70 +3624,30 @@ the signature block, not under the signature — and the parser now refuses
 them; the claim is made on the tree with that fix.
 
 **Evidence.**
-[`test/corpus/sev-snp/results/differential-ci-20261022T222534Z.json`](test/corpus/sev-snp/results/differential-ci-20261022T222534Z.json)
-— the `differential` workflow's first green run on the pull request (run
-39864468613, ubuntu-24.04 x86-64; `snpguest` built from crates.io in
-1 min 45 s): 41 rows, each with the three verdicts, the fields compared
-and the two refusal counts;
-[`test/corpus/sev-snp/results/differential-20261022T220839Z.json`](test/corpus/sev-snp/results/differential-20261022T220839Z.json)
-— the local run after the fix, the Google reading alone;
-[`test/corpus/sev-snp/results/differential-20261023T205052Z.json`](test/corpus/sev-snp/results/differential-20261023T205052Z.json)
-— the corpus at 42 (the receipt of the 0.10.0 record,
-`gcp-sev-snp-keyrelease-e2e-20261023T202813Z`, added), the Google reading
-alone: both verify every report, nineteen fields equal, the sweeps on the
-new report as on every other (product 416/768, go-sev-guest 557/627,
-none verified);
-[`test/corpus/sev-snp/results/differential-ci-20261023T205603Z.json`](test/corpus/sev-snp/results/differential-ci-20261023T205603Z.json)
-— the `differential` workflow on the corpus at 42 (run 40022715298,
-ubuntu-24.04 x86-64; `snpguest` built from crates.io in 1 min 31 s): 42
-rows, each with the three verdicts, the fields compared and the two
-refusal counts;
-[`test/corpus/sev-snp/results/harness-oracle-20261023T205108Z.json`](test/corpus/sev-snp/results/harness-oracle-20261023T205108Z.json)
-— the harness with the Google adapter on the 42: eleven fields each,
-eight of eight mutants refused on each;
-[`test/corpus/sev-snp/results/differential-20261024T014520Z.json`](test/corpus/sev-snp/results/differential-20261024T014520Z.json)
-— the corpus at 55, with the receipts and reports of the acceptance
-trial of v0.10.0 (two chips new), the Google reading alone: both verify
-every report, nineteen fields equal, the sweeps as on every other report;
-[`test/corpus/sev-snp/results/harness-oracle-20261024T014543Z.json`](test/corpus/sev-snp/results/harness-oracle-20261024T014543Z.json)
-— the harness with the Google adapter on the 55;
-[`test/corpus/sev-snp/results/differential-20261024T163710Z.json`](test/corpus/sev-snp/results/differential-20261024T163710Z.json)
-— the corpus at 65, with the ten reports of the boot-chain kit of
-[ADR 0037](docs/adr/0037-the-boot-chain-on-sev-snp-without-a-paravisor.md)
-(`scripts/hardware-test/gcp-sev-snp/boot-chain`, two chips already on
-record), the Google reading alone: both verify every report, nineteen
-fields equal, the sweeps as on every other report;
-[`test/corpus/sev-snp/results/harness-oracle-20261024T164532Z.json`](test/corpus/sev-snp/results/harness-oracle-20261024T164532Z.json)
-— the harness with the Google adapter on the 65;
-[`test/corpus/sev-snp/results/differential-20261024T190729Z.json`](test/corpus/sev-snp/results/differential-20261024T190729Z.json)
-— the corpus at 66, with the receipt of the 0.11.0 record
-(`gcp-sev-snp-keyrelease-e2e-20261024T185758Z`, a chip already on
-record), the Google reading alone: both verify every report, nineteen
-fields equal, the sweeps as on every other report;
-[`test/corpus/sev-snp/results/harness-oracle-20261024T190756Z.json`](test/corpus/sev-snp/results/harness-oracle-20261024T190756Z.json)
-— the harness with the Google adapter on the 66;
-[`test/corpus/sev-snp/results/differential-20261028T031120Z.json`](test/corpus/sev-snp/results/differential-20261028T031120Z.json)
-— the corpus at 67, with the receipt of the 0.12.0 record
-(`gcp-sev-snp-keyrelease-e2e-20261028T030604Z`, a chip already on
-record), the Google reading alone: both verify every report, nineteen
-fields equal, the sweeps as on every other report;
-[`test/corpus/sev-snp/results/harness-oracle-20261028T031120Z.json`](test/corpus/sev-snp/results/harness-oracle-20261028T031120Z.json)
-— the harness with the Google adapter on the 67: eleven fields each,
-eight of eight mutants refused on each, 29.1 s;
-[`test/corpus/sev-snp/manifest.tsv`](test/corpus/sev-snp/manifest.tsv) and
-[`test/corpus/sev-snp/SHA256SUMS`](test/corpus/sev-snp/SHA256SUMS) — the
-corpus; the `corpus` job of the `differential` workflow on every push.
+
+- [`readings/sev-snp/differential-20261229T043659Z.json`](https://github.com/vault-genome/evidence/blob/main/readings/sev-snp/differential-20261229T043659Z.json)
+  — the 80 reports under the product and go-sev-guest: both verdicts, the
+  fields compared and the refusals of every mutant.
+- [`readings/sev-snp/differential-ci-20261023T205603Z.json`](https://github.com/vault-genome/evidence/blob/main/readings/sev-snp/differential-ci-20261023T205603Z.json)
+  — `snpguest` beside them, on the 42 reports the corpus held then; the
+  `differential` workflow runs all three on the whole corpus on every push.
+- [`readings/sev-snp/harness-oracle-20261229T043845Z.json`](https://github.com/vault-genome/evidence/blob/main/readings/sev-snp/harness-oracle-20261229T043845Z.json)
+  — the harness with the Google adapter on the 80: eleven fields each,
+  eight of eight mutants refused on each.
+- [`test/corpus/sev-snp/manifest.tsv`](test/corpus/sev-snp/manifest.tsv) and
+  [`SHA256SUMS`](test/corpus/sev-snp/SHA256SUMS) — the corpus.
 
 **Reproduce:**
 
 ```bash
-python3 -I test/corpus/sev-snp/build.py --no-fetch && git diff --exit-code -- test/corpus/sev-snp   # the corpus is what build.py writes
+git clone https://github.com/vault-genome/evidence ../evidence
+python3 -I test/corpus/sev-snp/build.py ../evidence --no-fetch && git diff --exit-code -- test/corpus/sev-snp   # the corpus is what build.py writes
 make differential                                                        # the product and go-sev-guest; VG_SNPGUEST=… adds VirTEE's reading on Linux x86-64
 cargo install snpguest --version 0.10.0 --locked                         # VirTEE's reading (Linux x86-64)
 ```
 
 **Scope.** Two readings maintained by others, run on the same bytes: not a
-proof that any of the three is correct, but that they agree on 78 reports
+proof that any of the three is correct, but that they agree on 80 reports
 of two product lines and disagree on none, and that a byte out of place
 is refused by all. The stage of a refusal differs and may: go-sev-guest
 refuses reserved and must-be-one bits at the parse where the product
@@ -3705,35 +3666,29 @@ each signature under the audit public key `identity` printed — Ed25519
 (RFC 8032) and ECDSA P-384 (SEC 1) written out in the file, the standard
 library only ([ADR 0034](docs/adr/0034-the-differential-corpus.md), part
 three). One test (`internal/audit/chain/auditor_differential_test.go`,
-`make differential`) calls both on the same files: the six genuine
-authority logs on record (the region-loss drills of 2026-09-30,
-2026-10-16, 2026-10-17 and 2026-10-24, five events each; the closed-turn
-run of 2026-11-18, ten events, and that kit's run of refusals, four
-events; all Ed25519), logs written under each suite with payloads that
-exercise the encoding, and six mutants. On every log both say the same — the verdict, the count and the
+`make differential`) calls both on the same files: the 77 genuine
+logs on record of authorities and custodians, 1,008 events in all, one of
+them with no event yet; logs written under each suite with payloads that
+exercise the encoding; and six mutants. On every log both say the same — the verdict, the count and the
 tip — and every mutant is refused by both at the same event; the
 ML-DSA-87 log is verified by the product and declined by the tool, which
 says it does not implement the suite.
 
 **Evidence.**
-[`test/corpus/audit/results/auditor-20261118T160824Z.json`](test/corpus/audit/results/auditor-20261118T160824Z.json)
-— the run on record: fifteen cases, each with both verdicts (the first
-run, of 2026-10-22, on the three logs on record then:
-[`auditor-20261022T233609Z.json`](test/corpus/audit/results/auditor-20261022T233609Z.json),
-twelve cases); the genuine logs with their keys under
-`scripts/hardware-test/failover-region-loss/evidence/*/authority/`
-(`xcc-audit.db`, `audit.pem`) and under
-`scripts/hardware-test/closed-turn/evidence/` (`xcc-audit.db`,
-`audit-public-key.pem`), each with `audit-verify.json` — the product's
-verdict the kit recorded at the time;
-[`tools/auditor/verify_audit.py`](tools/auditor/verify_audit.py).
+
+- [`readings/audit/auditor-20261229T043807Z.json`](https://github.com/vault-genome/evidence/blob/main/readings/audit/auditor-20261229T043807Z.json)
+  — every log with both verdicts, both counts and both tips.
+- The logs (`xcc-audit.db`) and their public keys, in the record of each run
+  under [`runs`](https://github.com/vault-genome/evidence/tree/main/runs).
+- [`tools/auditor/verify_audit.py`](tools/auditor/verify_audit.py).
 
 **Reproduce:**
 
 ```bash
-python3 -I tools/auditor/verify_audit.py --audit scripts/hardware-test/failover-region-loss/evidence/20261017T140018Z/authority/xcc-audit.db \
-  --audit-pubkey scripts/hardware-test/failover-region-loss/evidence/20261017T140018Z/authority/audit.pem --audit-kid sagvd-audit-demo
-go test -tags differential ./internal/audit/chain/ -run TestDifferential_Auditor -v
+python3 -I tools/auditor/verify_audit.py --audit test/captures/failover-region-loss/20261017T140018Z/authority/xcc-audit.db \
+  --audit-pubkey test/captures/failover-region-loss/20261017T140018Z/authority/audit.pem --audit-kid sagvd-audit-demo
+git clone https://github.com/vault-genome/evidence ../evidence
+VG_RECORDS=$PWD/../evidence go test -tags differential ./internal/audit/chain/ -run TestDifferential_Auditor -v
 ```
 
 **Scope.** The audit chain of one file (a continued segment's start is
@@ -3766,7 +3721,7 @@ under NDA (ADR 0035).
 [`internal/shared/tee/testdata/aws-nitro/`](internal/shared/tee/testdata/aws-nitro/)
 — the raw document (4,523 bytes, SHA-256 `86a0e43d…8d3566`) and the
 manifest bound as `user_data`;
-[`scripts/hardware-test/aws-nitro/evidence/0N-*/07-go-verifier-audit.json`](scripts/hardware-test/aws-nitro/evidence/)
+[`runs/aws-nitro/0N-*/07-go-verifier-audit.json`](https://github.com/vault-genome/evidence/tree/main/runs/aws-nitro)
 — the shipping verifier's report on each of the four documents (`verified:
 true`, the chain, sixteen PCRs, `expected_pcr0_matches: true`).
 
@@ -3828,7 +3783,7 @@ KMS that behaves as the operator guide's key policy does.
 **Evidence.**
 [`internal/shared/awssigv4/testdata/aws-signing-test-suite/`](internal/shared/awssigv4/testdata/aws-signing-test-suite/)
 — AWS's vectors and their provenance (tarball SHA-256 `97f39b13…1de95`);
-[`scripts/hardware-test/aws-nitro/kms-live/evidence/20261023T035355Z/`](scripts/hardware-test/aws-nitro/kms-live/evidence/20261023T035355Z/)
+[`runs/aws-nitro/kms-live/20261023T035355Z`](https://github.com/vault-genome/evidence/tree/main/runs/aws-nitro/kms-live/20261023T035355Z)
 — the live run (its commit, a clean tree, go1.27.3, each answer with
 KMS's request ID; the access key shortened, the account number taken
 out); [`internal/shared/cms/testdata/`](internal/shared/cms/testdata/) —
@@ -3891,7 +3846,7 @@ pins only the parent admits a debug-mode enclave on it. This product pins
 the image (ADR 0036, decision 5).
 
 **Evidence.**
-[`scripts/hardware-test/aws-nitro/sealer-e2e/evidence/20261023T135129Z/`](scripts/hardware-test/aws-nitro/sealer-e2e/evidence/20261023T135129Z/)
+[`runs/aws-nitro/sealer-e2e/20261023T135129Z`](https://github.com/vault-genome/evidence/tree/main/runs/aws-nitro/sealer-e2e/20261023T135129Z)
 — the run: its commit, a clean tree, go1.27.3; the enclave's reports in
 production and debug mode; nitro-cli's measurements of the image and of
 each enclave; both key policies; the refusals without an enclave;
@@ -3950,7 +3905,7 @@ log verifies under the published audit key by `acpctl audit verify` and
 by the auditor's own verifier, to the same count.
 
 **Evidence.**
-[`scripts/hardware-test/aws-nitro/crosscloud-e2e/evidence/20261023T182103Z/`](scripts/hardware-test/aws-nitro/crosscloud-e2e/evidence/20261023T182103Z/)
+[`runs/aws-nitro/crosscloud-e2e/20261023T182103Z`](https://github.com/vault-genome/evidence/tree/main/runs/aws-nitro/crosscloud-e2e/20261023T182103Z)
 — the run on commit `b51d54bc`, a clean tree; the authority's steps,
 identity and records (`authority-*`), the enclave's logs in production
 and debug mode, nitro-cli's measurements of the image, the key policy,
@@ -3997,13 +3952,13 @@ through the intermediate its issuer URL served, and named the instance, its
 project and that it is production.
 
 **Evidence.**
-[`scripts/hardware-test/gcp-sev-snp/boot-chain/evidence/20261024T160531Z`](scripts/hardware-test/gcp-sev-snp/boot-chain/evidence/20261024T160531Z)
+[`runs/gcp-sev-snp/boot-chain/20261024T160531Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/boot-chain/20261024T160531Z)
 (`run.txt`: twelve checks, `RESULT: PASS`; the product step of boots B, C
 and D, the shipping producer, verifier and sealer on the guest);
-[`…/20261024T155106Z`](scripts/hardware-test/gcp-sev-snp/boot-chain/evidence/20261024T155106Z)
+[`…/20261024T155106Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/boot-chain/20261024T155106Z)
 (what moved between boots; the vTPM seal under sha256:0-7, 0-9 and 0-14:
 0-7 opened under the other kernel, 0-9 and 0-14 were refused);
-[`…/20261024T153800Z`](scripts/hardware-test/gcp-sev-snp/boot-chain/evidence/20261024T153800Z)
+[`…/20261024T153800Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/boot-chain/20261024T153800Z)
 (the first run, three boots, kept for what it recorded). Offline, the
 verifier on boot B's captured evidence accepts it, and refuses it under
 another boot's digest, another project, another PCR selection, another
@@ -4056,12 +4011,12 @@ the session opened over the Internet 3 s after `sagvd` was ready, the gate
 job EXACT 6/6, the audit log verified.
 
 **Evidence.**
-[`scripts/hardware-test/azure-sev-snp/returnpath-e2e/evidence/20261024T174525Z`](scripts/hardware-test/azure-sev-snp/returnpath-e2e/evidence/20261024T174525Z)
+[`runs/azure-sev-snp/returnpath-e2e/20261024T174525Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-sev-snp/returnpath-e2e/20261024T174525Z)
 (`steps.txt`: `vault_boot`, `worker_boot`, `other boot refused after 1s:
 PCR digest … is not in the acceptable set`, `gate_level=EXACT`, `audit
 verify exit=0`; `sagvd-otherboot.log`: the refusal with its code;
 `versions.txt`: the binaries of commit `e9a4d914`);
-[`scripts/hardware-test/provision-two-hosts/evidence/20261024T174939Z`](scripts/hardware-test/provision-two-hosts/evidence/20261024T174939Z)
+[`runs/provision-two-hosts/20261024T174939Z`](https://github.com/vault-genome/evidence/tree/main/runs/provision-two-hosts/20261024T174939Z)
 (`authority/steps.txt`: `provision pin-worker exit=0`,
 `worker_boot=65442b83… sagvd_pcr_digests=65442b83…`, `gate_level=EXACT`,
 `audit verify exit=0`; `authority/sagvd-metrics.txt`:
@@ -4148,7 +4103,7 @@ are on the record as printed; keys, seeds and the operator's token stayed
 on the VM and were deleted with it.
 
 **Evidence.**
-[`scripts/hardware-test/gcp-deploy/evidence/20261028T130334Z/`](scripts/hardware-test/gcp-deploy/evidence/20261028T130334Z/)
+[`runs/gcp-deploy/20261028T130334Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-deploy/20261028T130334Z)
 — `deploy.out` (what the person saw), `deploy/verify/` (`tag.txt`,
 `cosign.txt`, `checksums.txt`, `slsa.txt`, `assets.sha256`, `tools.txt`),
 `deploy/guest/` (`provision.out`, `provision.json`, both identities, both
@@ -4189,18 +4144,18 @@ zone, one run on the record; the kit's run before it that day stopped at
 the kit's own mistake (`vg` was not on `sudo`'s path after the reset),
 fixed here, and is not on the record. The same kit ran again on SEV-SNP
 after the guest learned Intel TDX ([C56](#c56)):
-[`evidence/20261028T162801Z/`](scripts/hardware-test/gcp-deploy/evidence/20261028T162801Z/)
+[`runs/gcp-deploy/20261028T162801Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-deploy/20261028T162801Z)
 — 271 s to `PROVEN`, the same chip and TCB, the gate EXACT 6 of 6 in
 5.2 s, sixteen events, the services back after the pause; after the
 reset, ssh and the session in 87 s, the second job EXACT, 32 events on
 one chain. And on `v0.14.0`, 29 minutes after it was published
-([`evidence/20261029T213723Z/`](scripts/hardware-test/gcp-deploy/evidence/20261029T213723Z/)):
+([`runs/gcp-deploy/20261029T213723Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-deploy/20261029T213723Z)):
 264 s to `PROVEN`, the same chip and TCB (Milan, snp 0x1f, microcode
 0xe1), provision 10.5 s, the gate EXACT 6 of 6 in 5.2 s, sixteen events,
 the services back after the pause; after the reset, ssh and the session
 in 87 s, the second job EXACT, 32 events on one chain. And on `v0.15.0`,
 nine minutes after it was published
-([`evidence/20261129T212401Z/`](scripts/hardware-test/gcp-deploy/evidence/20261129T212401Z/)):
+([`runs/gcp-deploy/20261129T212401Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-deploy/20261129T212401Z)):
 224 s to `PROVEN`, the same chip and TCB (Milan, snp 0x1f, microcode
 0xe1, firmware 1.58.3), provision 0.3 s, the gate EXACT 6 of 6 in 5.2 s,
 107.5 s on the guest to the sealed verdict, sixteen events; after the
@@ -4251,7 +4206,7 @@ services for about 3 s and brought them back. Keys, seeds and the
 operator's token stayed on the VM and were deleted with it.
 
 **Evidence.**
-[`scripts/hardware-test/gcp-deploy/evidence/20261028T162741Z/`](scripts/hardware-test/gcp-deploy/evidence/20261028T162741Z/)
+[`runs/gcp-deploy/20261028T162741Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-deploy/20261028T162741Z)
 — `deploy.out`, `deploy/verify/`, `deploy/guest/` (`metadata.txt`:
 `platform=tdx`; `steps.txt`: `settled_boot=1`, `provider=auto
 peer=gcp-tdx`, `vault_sealer=tpm2 worker_sealer=tpm2`, `gate_level=EXACT
@@ -4283,14 +4238,14 @@ means for the pin. The settled-boot rule costs one reboot (84 s on the
 record) and is applied whenever the sealer is the vTPM — `--platform tdx`,
 or `--sealer tpm2` on SEV-SNP. One instance type, one zone, one run on the
 record. And on `v0.14.0`, 37 minutes after it was published
-([`evidence/20261029T214531Z/`](scripts/hardware-test/gcp-deploy/evidence/20261029T214531Z/)):
+([`runs/gcp-deploy/20261029T214531Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-deploy/20261029T214531Z)):
 276 s to `PROVEN` with the settled-boot reboot (on the settled boot:
 provision 8.1 s, `sagvd` ready 3 s after its start, the session open 1 s
 after the worker's, the gate EXACT 6 of 6 in 4.2 s, 30.3 s from its first
 command to the sealed verdict), the reset and the services back in 57 s
 with the vTPM opening the key files again, a second job EXACT, one chain
 of 32 events. And on `v0.15.0`, ten minutes after it was published
-([`evidence/20261129T212431Z/`](scripts/hardware-test/gcp-deploy/evidence/20261129T212431Z/)):
+([`runs/gcp-deploy/20261129T212431Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-deploy/20261129T212431Z)):
 281 s to `PROVEN` with the settled-boot reboot (on the settled boot:
 provision 7.9 s, `sagvd` ready 3 s after its start, the session open 1 s
 after the worker's, the gate EXACT 6 of 6 in 4.2 s, 29.8 s from its first
@@ -4350,7 +4305,7 @@ neither the pin nor the seal. Keys, seeds and the operator's token stayed
 on the VM and were deleted with its resource group.
 
 **Evidence.**
-[`scripts/hardware-test/azure-deploy/evidence/20261028T215840Z/`](scripts/hardware-test/azure-deploy/evidence/20261028T215840Z/)
+[`runs/azure-deploy/20261028T215840Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-deploy/20261028T215840Z)
 — `refused-host-record/` (the first host: the verifier's refusal,
 `reported TCB snp 0x17 below 0x1b`, in
 `20261028T215840Z/serial-console.txt`), `runner.log` (the kit's own log of
@@ -4370,11 +4325,11 @@ selection; `sealed-files.txt`; `pcrs-at-seal.txt`; `eventlog-at-seal.yaml`;
 `deploy_seconds=293`, `events_after_first_job=16`,
 `events_after_restart_and_second_job=32`), `runner.log`, `sha256sums.txt`.
 The rehearsal `v0.13.0-rc1` ran the same the same day
-([`evidence/20261028T210406Z/`](scripts/hardware-test/azure-deploy/evidence/20261028T210406Z/):
+([`runs/azure-deploy/20261028T210406Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-deploy/20261028T210406Z):
 252 s to `PROVEN`, back in 67 s after the restart, 32 events, PCR 10 the
 only register that moved), and two hosts under the floor were refused that
-day ([`evidence/20261028T205033Z-refused-host/`](scripts/hardware-test/azure-deploy/evidence/20261028T205033Z-refused-host/),
-[`evidence/20261028T214657Z-refused-host/`](scripts/hardware-test/azure-deploy/evidence/20261028T214657Z-refused-host/)).
+day ([`runs/azure-deploy/20261028T205033Z-refused-host`](https://github.com/vault-genome/evidence/tree/main/runs/azure-deploy/20261028T205033Z-refused-host),
+[`runs/azure-deploy/20261028T214657Z-refused-host`](https://github.com/vault-genome/evidence/tree/main/runs/azure-deploy/20261028T214657Z-refused-host)).
 
 **Reproduce:**
 
@@ -4396,7 +4351,7 @@ three of six hosts in West Europe that day ran SNP firmware 0x1C, three
 instance type, one region, one run on the record on the release and one on
 its rehearsal. The same kit ran again on `v0.14.0`, nine minutes after it
 was published
-([`evidence/20261029T211713Z/`](scripts/hardware-test/azure-deploy/evidence/20261029T211713Z/)):
+([`runs/azure-deploy/20261029T211713Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-deploy/20261029T211713Z)):
 a Genoa host (SNP firmware 0x1C, microcode 0x58, above the floors), not
 refused — `PROVEN` 310 s after the command (provision 2.3 s, 22.0 s on the
 settled boot to the sealed verdict), both sides quoting and sealing under
@@ -4404,7 +4359,7 @@ settled boot to the sealed verdict), both sides quoting and sealing under
 `az vm restart` the services back in 122 s with the key files opened
 again, a second job EXACT 6/6, one chain of 32 events; only PCR 10 moved
 across the restart. And on `v0.15.0`, 92 minutes after it was published
-([`evidence/20261129T224736Z/`](scripts/hardware-test/azure-deploy/evidence/20261129T224736Z/)),
+([`runs/azure-deploy/20261129T224736Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-deploy/20261129T224736Z)),
 on the third run: a Genoa host (SNP 0x1c, microcode 0x58, firmware
 1.58.2, above the floors) — `PROVEN` 322 s after the command (provision
 2.6 s, the gate EXACT 6 of 6 in 5.3 s); after `az vm restart` the services
@@ -4485,7 +4440,7 @@ it; no IAM role was attached and no identifier that encodes the account is
 on the record.
 
 **Evidence.**
-[`scripts/hardware-test/aws-sev-snp/evidence/20261029T164825Z/`](scripts/hardware-test/aws-sev-snp/evidence/20261029T164825Z/)
+[`runs/aws-sev-snp/20261029T164825Z`](https://github.com/vault-genome/evidence/tree/main/runs/aws-sev-snp/20261029T164825Z)
 — `guest.out` (what the person saw), `binaries.sha256`, `code-rev.txt`,
 `instance.json`, `guest/` (`dmi.txt`, `kernel.txt`, `tsm.txt`,
 `probe-report.bin`, `probe-certs.bin`, `probe-nonce.bin`, `provision.out`,
@@ -4497,7 +4452,7 @@ configurations with paths and no secret, `sealed-files.txt`,
 `sha256sums.txt`), `measurement.txt`, `vm-deleted.txt`, `runner.log`,
 `sha256sums.txt`. The family's first capture, which the verifier's offline
 tests run on:
-[`internal/shared/tee/testdata/aws-sev-snp/20261029T155800Z/`](internal/shared/tee/testdata/aws-sev-snp/20261029T155800Z/CAPTURE.md)
+[`runs/aws-sev-snp/capture/20261029T155800Z`](https://github.com/vault-genome/evidence/blob/main/runs/aws-sev-snp/capture/20261029T155800Z/CAPTURE.md)
 — three instances' reports and certificate tables, the VLEK, AMD's VLEK
 and VCEK chains, snpguest's own verification, the derived keys across a
 reboot and two stop/starts. The decision record:
@@ -4621,7 +4576,7 @@ operator's token stayed on the instance and died with it; no IAM role was
 attached to the instance.
 
 **Evidence.**
-[`scripts/hardware-test/aws-deploy/evidence/20261029T211714Z/`](scripts/hardware-test/aws-deploy/evidence/20261029T211714Z/)
+[`runs/aws-deploy/20261029T211714Z`](https://github.com/vault-genome/evidence/tree/main/runs/aws-deploy/20261029T211714Z)
 — `deploy.out` (what the person saw), `deploy/verify/` (`tag.txt`,
 `cosign.txt`, `checksums.txt`, `slsa.txt`, `assets.sha256`, `tools.txt`),
 `deploy/deployment.txt`, `deploy/deployment-outputs.json`,
@@ -4640,10 +4595,10 @@ from `guest.sh` by `make-template.sh`), `deploy.sh`, `destroy.sh`,
 `publish-template.sh`, the two policies; the kit:
 [`scripts/hardware-test/aws-deploy/`](scripts/hardware-test/aws-deploy/README.md),
 whose README carries the rehearsal `v0.14.0-rc1` the same evening
-(`evidence/20261029T201000Z/`: `PROVEN` 290 s after the command, back
+([`runs/aws-deploy/20261029T201000Z`](https://github.com/vault-genome/evidence/tree/main/runs/aws-deploy/20261029T201000Z): `PROVEN` 290 s after the command, back
 after the move in 87 s, the same checks green). And on `v0.15.0`, ten
 minutes after it was published
-([`evidence/20261129T212531Z/`](scripts/hardware-test/aws-deploy/evidence/20261129T212531Z/)):
+([`runs/aws-deploy/20261129T212531Z`](https://github.com/vault-genome/evidence/tree/main/runs/aws-deploy/20261129T212531Z)):
 the published template equal to the committed one; `PROVEN` 289 s after
 the command, 153.7 s on the guest; Milan 0x1f/0xe1, firmware 1.58.3,
 REPORT_ID `f300b2bb…`, the VLEK `65d5b55b…` valid to 2027-10-01; the gate
@@ -4746,7 +4701,7 @@ been opened on macOS on Apple silicon only, and one person holds the stop
 (`KNOWN_ISSUES.md` 20).
 
 **Evidence.**
-[`scripts/hardware-test/console/evidence/20261030T200418Z/`](scripts/hardware-test/console/evidence/20261030T200418Z/)
+[`runs/console/20261030T200418Z`](https://github.com/vault-genome/evidence/tree/main/runs/console/20261030T200418Z)
 — `drill.out`, `drill/` (`drill.json`, `check-*`, `move.json`, `job-*.json`,
 `job-refused-*.json`, and what a person reads: `overview-ru.json`, `overview-en.json`,
 `second-overview-ru.json`, `journal-plain.json`, `second-journal-plain.json`),
@@ -4809,7 +4764,7 @@ rank 8 on `q_proj` and `v_proj`, 8 threads, float32. Thirteen checks of thirteen
   (`standby/gate-continued.json`).
 
 **Twice.** The first run, half an hour earlier, from commit `34a083cc` on two other
-guests (`evidence/20261111T132834Z/`): thirteen of thirteen, RTO 41.29 s, and every
+guests ([`runs/training-continuity/20261111T132834Z`](https://github.com/vault-genome/evidence/tree/main/runs/training-continuity/20261111T132834Z)): thirteen of thirteen, RTO 41.29 s, and every
 digest of generation 1 and of the continued genome the same as above, file for file.
 Four guests, one result.
 
@@ -4839,7 +4794,7 @@ same one, so what tells the primary apart is its sentinel's key. The EC2 run has
 sentinel, authority or failover in it; it answers for that machine's arithmetic.
 
 **Evidence.**
-[`scripts/hardware-test/training-continuity/evidence/20261111T135725Z/`](scripts/hardware-test/training-continuity/evidence/20261111T135725Z/)
+[`runs/training-continuity/20261111T135725Z`](https://github.com/vault-genome/evidence/tree/main/runs/training-continuity/20261111T135725Z)
 — `runner.log`, `code-rev.txt`, `code-dirty.txt`, `binaries.sha256`, `kit.sha256`,
 `operator-destroy.txt`, `standby-instance.txt`, `vms-deleted.txt`, `primary/`
 (`steps.txt`, `finetune-0.json`, `finetune-1.json`, `generation-1-training.json`,
@@ -4848,10 +4803,10 @@ sentinel, authority or failover in it; it answers for that machine's arithmetic.
 `restored-training.json`, `continue.json`, `continue.log`, `continued-training.json`,
 `continued.sha256`, `replay.json`, `whole.json`, `whole.sha256`, `compare.txt`,
 `gate-continued.json`, `audit-verify.json`, `verdict.txt`), `sha256sums.txt`;
-[`…/evidence/20261111T132834Z/`](scripts/hardware-test/training-continuity/evidence/20261111T132834Z/)
+[`runs/training-continuity/20261111T132834Z`](https://github.com/vault-genome/evidence/tree/main/runs/training-continuity/20261111T132834Z)
 — the first run, the same files (its `sha256sums.txt` was written before the runner's
 last lines; the kit's README says which);
-[`…/evidence/aws/20261111T143104Z/`](scripts/hardware-test/training-continuity/evidence/aws/20261111T143104Z/)
+[`runs/training-continuity/aws/20261111T143104Z`](https://github.com/vault-genome/evidence/tree/main/runs/training-continuity/aws/20261111T143104Z)
 — `runner.log`, `instance.json`, `guest.out`, `guest/` (`steps.txt`, `replay.json`,
 `compare.txt`, `generation-1.sha256`, `continued.sha256`, `whole.sha256`),
 `beside-compute-engine.txt`, `vm-deleted.txt`, `sha256sums.txt`. Digests only: no
@@ -4938,7 +4893,7 @@ twenty-eight (`runner.log`):
   there in one go gave the same seven files and 240 losses (`standby/replay.json`,
   `compare.txt`). They are also [C61](#c61)'s: generation 1's seven digests and the
   continued genome's seven are, file for file, those of
-  `scripts/hardware-test/training-continuity/evidence/20261111T135725Z/`.
+  [`runs/training-continuity/20261111T135725Z`](https://github.com/vault-genome/evidence/tree/main/runs/training-continuity/20261111T135725Z).
 - **The authority stayed.** Told to stop at 02:09Z, it was still watching the standby and
   left with 0. Ten audit events — the failover's five, `CHAIN_CONTINUED`, and the four of
   the second release — tip `4557d2db…27b5`, verified offline
@@ -4984,7 +4939,7 @@ off ([C35](#c35)); and on Compute Engine the chip's measurement is Google's firm
 ([C53](#c53)), the primary's and the standby's the same one. `KNOWN_ISSUES.md` 21.
 
 **Evidence.**
-[`scripts/hardware-test/closed-turn/evidence/20261118T014101Z/`](scripts/hardware-test/closed-turn/evidence/20261118T014101Z/)
+[`runs/closed-turn/20261118T014101Z`](https://github.com/vault-genome/evidence/tree/main/runs/closed-turn/20261118T014101Z)
 — `runner.log`, `mode.txt`, `legs.txt`, `machines.txt`, `code-rev.txt`, `code-dirty.txt`,
 `binaries.sha256`, `kit.sha256`, `operator-destroy.txt`, `primary/` (`steps.txt`,
 `finetune-0.json`, `finetune-1.json`, `generation-1-training.json`, `generation-1.sha256`,
@@ -4999,7 +4954,7 @@ off ([C35](#c35)); and on Compute Engine the chip's measurement is Google's firm
 `restore-records-after.json`, `reopened.sha256`, `answer-reopened.json`,
 `continued-training.json`, `continued.sha256`, `replay.json`, `whole.sha256`,
 `compare.txt`, `services.txt`, `verdict.txt`), `sha256sums.txt`;
-[`…/evidence/negative/20261118T012234Z/`](scripts/hardware-test/closed-turn/evidence/negative/20261118T012234Z/)
+[`runs/closed-turn/negative/20261118T012234Z`](https://github.com/vault-genome/evidence/tree/main/runs/closed-turn/negative/20261118T012234Z)
 — `runner.log`, `authority/` (`steps.txt`, `report.json`, `audit-kinds.txt`,
 `audit-verify.json`), `standby/` (`steps.txt`, `base-config-before.sha256`,
 `base-config-after.sha256`, `restore-record.json`, `nothing-started.txt`, `cut-short.txt`,
@@ -5112,7 +5067,7 @@ two custodians are lost one over the other while a replacement is half accepted,
 set goes on by its old shares, a restore still works, and the operator's next policy
 makes it whole (ADR 0042, the reserve's rank: an accepted limit).
 
-**Evidence.** `scripts/hardware-test/authority-quorum/evidence/three-clouds/replace/20261128T171901Z`
+**Evidence.** [`runs/authority-quorum/three-clouds/replace/20261128T171901Z`](https://github.com/vault-genome/evidence/tree/main/runs/authority-quorum/three-clouds/replace/20261128T171901Z)
 — `runner.log` (the 125 checks), the machines' records, the receipts, the custodians'
 audit logs, each verifying offline. At the same commit: the rehearsal in one cloud,
 `evidence/replace/20261129T023549Z` (111 checks); the refusals,
@@ -5120,7 +5075,7 @@ audit logs, each verifying offline. At the same commit: the rehearsal in one clo
 (63), `evidence/replace-stranger/20261129T015539Z` (112); part one in three clouds
 (`evidence/three-clouds/`: the preflight 32, quorum 99, behind 76, quarantine 83,
 restart 78, rearmed 99, word 98, follows 125); the thief, N6,
-`scripts/hardware-test/gcp-failover/evidence/20261128T181026Z`. How to read them: the
+[`runs/gcp-failover/20261128T181026Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-failover/20261128T181026Z). How to read them: the
 kit's README, and Drill X.
 
 **Reproduce.** `bash scripts/hardware-test/authority-quorum/run.sh <gcp-project> replace three-clouds`

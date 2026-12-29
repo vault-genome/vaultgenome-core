@@ -152,10 +152,10 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
    `destination_detail` on `CROSS_CLOUD_ATTESTATION_VERIFIED`: the chip,
    the quote's PCRs, each GPU and who vouched for it, the verifier's own
    evaluations check by check — proven in process and on a live record
-   from the H100 host (`scripts/hardware-test/azure-cgpu/evidence/20260917T012834Z-returnpath/`,
+   from the H100 host ([`runs/azure-cgpu/20260917T012834Z-returnpath`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20260917T012834Z-returnpath),
    the `TRUST_EVALUATED` event that admitted the worker; the cross-cloud
    drill's `CROSS_CLOUD_ATTESTATION_VERIFIED` record likewise,
-   `scripts/hardware-test/failover-cgpu/evidence/20260916T233717Z/`).
+   [`runs/failover-cgpu/20260916T233717Z`](https://github.com/vault-genome/evidence/tree/main/runs/failover-cgpu/20260916T233717Z)).
    **Amended 2026-09-22 (ADR 0035):** the AWS Nitro *verifier* is now real
    — a CBOR/COSE_Sign1 codec written from RFC 8949/9052 and AWS's document
    specification, the chain anchored at the pinned AWS Nitro Enclaves Root
@@ -163,7 +163,7 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
    four production-mode documents of the May 2026 cohort at their capture
    time (VERIFIABLE-CLAIMS C49; one raw document is in the repository at
    `internal/shared/tee/testdata/aws-nitro/`, the reports on all four at
-   `scripts/hardware-test/aws-nitro/evidence/0N-*/07-go-verifier-audit.json`,
+   `07-go-verifier-audit.json` of each machine in [`runs/aws-nitro`](https://github.com/vault-genome/evidence/tree/main/runs/aws-nitro),
    `acpctl attest nitro`). Its NSM producer, written from the device's
    interface, attests itself in a production-mode enclave, the KMS
    sealer (its signature accepted by KMS itself, C50) opens there a secret
@@ -277,12 +277,12 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
    (`x-ms-sgx-is-debuggable: true`); since 2026-10-15 the kit's binding
    enclave is signed as a release enclave (`Debug=0`; the quote's attributes
    `INIT | MODE64BIT`, no `DEBUG`) and the run of 03:58Z
-   (`scripts/hardware-test/azure-sgx/evidence/20261015T035830Z`) carries
+   ([`runs/azure-sgx/20261015T035830Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-sgx/20261015T035830Z)) carries
    MAA's `x-ms-sgx-is-debuggable: false` with the token's claims checked
    against the quote's own bytes. The kit's Intel QVL caller reported
    `0xE03A` (TCB-info chain) through the Azure DCAP client's collateral;
    since the run of 04:36Z the same day
-   (`scripts/hardware-test/azure-sgx/evidence/20261015T043607Z`) the kit
+   ([`runs/azure-sgx/20261015T043607Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-sgx/20261015T043607Z)) the kit
    uses Intel's quote provider as Microsoft documents it for Azure and both
    local verifiers validate the chain — the QVL with Intel's current TCB
    status for the platform (`SW_HARDENING_NEEDED`, an advisory), `oeverify`
@@ -458,7 +458,7 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
    `numpy==2.5.4`, against which OSV lists nothing (queried 2026-10-13).
    The worker's own suite passes on the new runtime (35 tests, CPU). C19
    (the integer door's identical bytes on a Xeon and an L4) is re-measured
-   on it: `scripts/hardware-test/integer-door/evidence/20261014T020420Z`
+   on it: [`runs/integer-door/20261014T020420Z`](https://github.com/vault-genome/evidence/tree/main/runs/integer-door/20261014T020420Z)
    — the same bytes at 0.5B and 7B, the fidelity where September had it.
    The first run on the new runtime (`20261014T012445Z`) held byte
    identity while the door computed the wrong model: transformers 5 keeps
@@ -466,35 +466,35 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
    defaulted it to 10 000; the fidelity record showed it, the reader now
    has no default and the door checks its tables against the model's. C16
    (bit-for-bit replay of the recipe on one GPU) is re-measured too:
-   `scripts/hardware-test/gpu-7b/evidence/20261014T022551Z` — the 7B recipe
+   [`runs/gpu-7b/20261014T022551Z`](https://github.com/vault-genome/evidence/tree/main/runs/gpu-7b/20261014T022551Z) — the 7B recipe
    replays bit for bit on the L4 under torch 2.14.1 (which warns that
    flash attention's backward may not be deterministic under `warn_only`;
    the replay measured that it was, at these shapes), the gate EXACT on
    the pinned runtime, and on the host CPU EXACT at rung 2 through the
    integer door. C6 (where CPU↔GPU float divergence enters a real model)
-   too: `scripts/hardware-test/gpu-exact/evidence/20261014T032040Z`, the
+   too: [`runs/gpu-exact/20261014T032040Z`](https://github.com/vault-genome/evidence/tree/main/runs/gpu-exact/20261014T032040Z), the
    same table to the rounding and the same integer bytes. C1–C5 (the
    measurement leg of the drill, SEV-SNP to GPU) too:
-   `scripts/hardware-test/gcp-drill/evidence/20261014T032714Z`, bit for bit
+   [`runs/gcp-drill/20261014T032714Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-drill/20261014T032714Z), bit for bit
    on the pinned runtime, equivalent on the L4 and the Intel CPU, the gate
    saying which. C8, C14 and C24–C25 (the failover drill on two SEV-SNP
-   guests) too: `scripts/hardware-test/gcp-failover/evidence/20261014T034337Z`,
+   guests) too: [`runs/gcp-failover/20261014T034337Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-failover/20261014T034337Z),
    generation 1 restored and gated EXACT in 18.69 s, both negatives
    refused; C11's record is the worker workflow on the pinned runtime,
    which runs green on the raised one. C22 (the negatives drill) too:
-   `scripts/hardware-test/failover-negatives/evidence/20261014T035731Z`, the
+   [`runs/failover-negatives/20261014T035731Z`](https://github.com/vault-genome/evidence/tree/main/runs/failover-negatives/20261014T035731Z), the
    same seven refusals and the one move. C21 (the failover to a TDX Trust
-   Domain) too: `scripts/hardware-test/failover-tdx/evidence/20261014T041150Z`,
+   Domain) too: [`runs/failover-tdx/20261014T041150Z`](https://github.com/vault-genome/evidence/tree/main/runs/failover-tdx/20261014T041150Z),
    EQUIVALENT on the Trust Domain, RTO 20.42 s. C23 (the authority itself a
    Trust Domain, its escrow key in the vTPM) too:
-   `scripts/hardware-test/failover-tdx-authority/evidence/20261014T042457Z`,
+   [`runs/failover-tdx-authority/20261014T042457Z`](https://github.com/vault-genome/evidence/tree/main/runs/failover-tdx-authority/20261014T042457Z),
    EQUIVALENT, RTO 20.42 s. C17, C20 and C26 (the confidential H100: the
    capture, the Return Path under `both`, the 32B genome) too:
-   `scripts/hardware-test/azure-cgpu/evidence/20261014T113334Z` and its
+   [`runs/azure-cgpu/20261014T113334Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20261014T113334Z) and its
    `-returnpath` — the day's driver 595.91.07, its manifests fetched during the
    handshake, the 32B genome EXACT on the H100 in 238 s. C18 (the
    cross-cloud failover to the H100) too:
-   `scripts/hardware-test/failover-cgpu/evidence/20261014T121030Z`, generation
+   [`runs/failover-cgpu/20261014T121030Z`](https://github.com/vault-genome/evidence/tree/main/runs/failover-cgpu/20261014T121030Z), generation
    1 restored on the H100 under driver 595.91.07 and gated EQUIVALENT, RTO
    19.86 s. No record names the previous runtime any more: every kit has run
    on the raised one, and each claim cites both records. CI and the acp-compute image install the runtime from the
@@ -509,7 +509,7 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
    on the drill's two legs, the Return Path guest and the confidential
    H100 that day. The AWS Nitro
    kit is the one kit the runtime raise does not reach: its records
-   (`scripts/hardware-test/aws-nitro/evidence`, May 2026) are attestation
+   ([`runs/aws-nitro`](https://github.com/vault-genome/evidence/tree/main/runs/aws-nitro), May 2026) are attestation
    documents and certificate chains, not the worker's arithmetic. Its own
    toolchain was brought to the release's on 2026-10-14 — Go 1.27.2 on the
    parent host and in the enclave builder, images pinned by digest,
@@ -518,7 +518,7 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
    advisories, none reachable from the helper's code by govulncheck) — and
    an enclave image built from this tree measures differently (PCR0–PCR2)
    from the May 2026 cohort's. The kit ran on this tree on 2026-10-14
-   (`scripts/hardware-test/aws-nitro/evidence/2026-10-14`, one m5.xlarge in
+   ([`runs/aws-nitro/2026-10-14`](https://github.com/vault-genome/evidence/tree/main/runs/aws-nitro/2026-10-14), one m5.xlarge in
    us-east-2a): a production-mode document over vsock with PCR0–PCR2 equal
    to the built image's, the chain to AWS Nitro Root CA G1, the seal/open/
    verify round trip, the tamper refusal, the chain of six and byte-identical

@@ -1,3 +1,0 @@
-gen-000003.genome.shares
-gen-000003.seal.json
-heartbeat.json

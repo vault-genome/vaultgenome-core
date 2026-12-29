@@ -11,6 +11,6 @@ guest requests are (KNOWN_ISSUES #17).
 VG_WORKERS=3 scripts/hardware-test/gcp-tdx/returnpath-parallel/run.sh <project> [zone]
 ```
 
-Run on record: `evidence/20261016T123114Z/` (claim C32) — 23.7 s at one
+Run on record: [`runs/gcp-tdx/returnpath-parallel/20261016T123114Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-tdx/returnpath-parallel/20261016T123114Z) (claim C32) — 23.7 s at one
 session at a time, 9.6 s at three, twelve jobs EXACT, no throttling:
 three sessions opening at once at 90–165 ms each.

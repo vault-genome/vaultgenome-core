@@ -43,17 +43,17 @@ cloud proven after GCP.
 
 ## The run of 2026-10-14
 
-`evidence/20261014T232742Z/` holds one end-to-end run of this kit on a fresh
+[`runs/azure-sev-snp/20261014T232742Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-sev-snp/20261014T232742Z) holds one end-to-end run of this kit on a fresh
 `Standard_DC4as_v5` (Genoa) in West Europe: the HCL report from the vTPM with
 the REPORT_DATA check, the AMD chain (AMD CHAIN VALIDATION PASSED, THIM's VCEK
 the same key as KDS's), the MAA token with its claims checked against the
 report (MAA CHAIN VALIDATION PASSED), Demo 1 with the tamper refusal, Demo 2,
 the byte-identical inference comparison and the runner's log. Its README
-reads the files and says where the runner stopped. `evidence/20261015T010417Z/`
+reads the files and says where the runner stopped. [`runs/azure-sev-snp/20261015T010417Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-sev-snp/20261015T010417Z)
 is the same run a day later with the workload manifest naming what Demo 1
 sealed, as acpctl measured it, recorded next to the report (#83).
 
-`evidence/20261015T042715Z/` is the run of 04:27Z with the workload manifest
+[`runs/azure-sev-snp/20261015T042715Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-sev-snp/20261015T042715Z) is the run of 04:27Z with the workload manifest
 **bound through the vTPM**: the runtime data the chip's report commits to
 names the vTPM's attestation key, the kit finds that key among the vTPM's
 persistent handles by its modulus (`0x81000003`), asks it for a quote over

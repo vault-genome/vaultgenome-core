@@ -315,7 +315,7 @@ check-records:
 	bash scripts/check-records.sh
 
 # The formal models (ADR 0032): the models are what formal/gen.py writes, the tables of
-# formal/README.md are the recorded run's, and ProVerif 2.05 gives the recorded verdicts.
+# formal/README.md are those of formal/verdicts.txt, and ProVerif 2.05 gives these verdicts.
 # ProVerif 2.05 on PATH or in PROVERIF (built from
 # https://proverif.inria.fr/proverif2.05.tar.gz with ./build -nointeract); not part of
 # vault-gate, so that the gate needs no ProVerif on a developer's machine.
@@ -326,16 +326,21 @@ formal-check:
 	python3 formal/check_readme.py
 	python3 formal/check_results.py --proverif $(PROVERIF)
 
+# The same with everything the tool prints kept in formal/results/, which git leaves out.
 formal:
+	mkdir -p formal/results
 	python3 formal/check_results.py --proverif $(PROVERIF) --out formal/results/proverif-$$(date -u +%Y%m%dT%H%M%SZ).txt
 
 # The differential test (ADR 0034): the product's SEV-SNP verifier against Google's
 # go-sev-guest (tools/oracle, a module of its own) and VirTEE's snpguest (VG_SNPGUEST,
-# Linux x86-64) on every genuine report in test/corpus/sev-snp. Not part of vault-gate.
+# Linux x86-64) on every genuine report in test/corpus/sev-snp, and the auditor's verifier of
+# the audit log on every log on record. RECORDS is a checkout of
+# https://github.com/vault-genome/evidence. Not part of vault-gate.
+RECORDS ?= ../evidence
 .PHONY: differential
 differential:
 	$(GO) test -tags differential ./internal/shared/tee/ -run TestDifferential -count=1 -v
-	$(GO) test -tags differential ./internal/audit/chain/ -run TestDifferential_Auditor -count=1 -v
+	VG_RECORDS="$(abspath $(RECORDS))" $(GO) test -tags differential ./internal/audit/chain/ -run TestDifferential_Auditor -count=1 -v
 	$(GO) test -tags differential ./internal/genome/keyshare/ -run TestDifferential_SecondReader -count=1 -v
 
 # bulletins-fresh holds the days AMD's security bulletins and revocation

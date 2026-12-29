@@ -106,9 +106,9 @@ step the module's AES-256-GCM.
 
 | Profile | Run | The escrow key | On A | On B (the recovery ceremony) | The lost job | RTO cold / from B's first line / warm |
 |---|---|---|---|---|---|---|
-| `general` | `evidence/20261021T152535Z` | `hpke-x25519-v1` | `sagvd escrow-provision` made it under the suite, sealed it to A's chip and wrapped it to the operator's recovery key | `acpctl escrow recover` (a PEM naming the suite) piped into `sagvd escrow-provision -stdin`: the same key, tag `e2be37ed…`, under the same suite, sealed to B's chip | resumed by B's `sagvd` from the replicated job store and **succeeded** (same job and request ids) | 514.3 s / 410.5 s / 49.6 s |
-| `fips` | `evidence/20261021T152543Z` | `hpke-p384-v1` | the same, under P-384 | the same, tag `8c9d9b12…`, under P-384 | **succeeded** (same job and request ids) | 235.9 s / 125.3 s / 48.5 s |
-| `fips`, the v2 suites of ADR 0030 | `evidence/20261021T203018Z` | `hpke-p384-v2` | the same, under P-384 with the module's AES-256-GCM | the same, tag `bf7dc257…`, under `hpke-p384-v2` | **succeeded** (same job and request ids) | 234.7 s / 127.9 s / 51.1 s |
+| `general` | [`runs/authority-loss/20261021T152535Z`](https://github.com/vault-genome/evidence/tree/main/runs/authority-loss/20261021T152535Z) | `hpke-x25519-v1` | `sagvd escrow-provision` made it under the suite, sealed it to A's chip and wrapped it to the operator's recovery key | `acpctl escrow recover` (a PEM naming the suite) piped into `sagvd escrow-provision -stdin`: the same key, tag `e2be37ed…`, under the same suite, sealed to B's chip | resumed by B's `sagvd` from the replicated job store and **succeeded** (same job and request ids) | 514.3 s / 410.5 s / 49.6 s |
+| `fips` | [`runs/authority-loss/20261021T152543Z`](https://github.com/vault-genome/evidence/tree/main/runs/authority-loss/20261021T152543Z) | `hpke-p384-v1` | the same, under P-384 | the same, tag `8c9d9b12…`, under P-384 | **succeeded** (same job and request ids) | 235.9 s / 125.3 s / 48.5 s |
+| `fips`, the v2 suites of ADR 0030 | [`runs/authority-loss/20261021T203018Z`](https://github.com/vault-genome/evidence/tree/main/runs/authority-loss/20261021T203018Z) | `hpke-p384-v2` | the same, under P-384 with the module's AES-256-GCM | the same, tag `bf7dc257…`, under `hpke-p384-v2` | **succeeded** (same job and request ids) | 234.7 s / 127.9 s / 51.1 s |
 
 Both records (`a/steps.txt`, `b/steps.txt`) name the profile and the suite,
 `escrow-provision.json` and `escrow-reprovision.json` carry the suite, and
@@ -131,7 +131,7 @@ and read back. The runner waits for A's mark that the replica holds the
 job in flight before it deletes A. B restores the replica and starts
 `sagvd` over it; nothing is resubmitted.
 
-| | [`20261015T204339Z`](evidence/20261015T204339Z/) |
+| | [`20261015T204339Z`](https://github.com/vault-genome/evidence/tree/main/runs/authority-loss/20261015T204339Z) |
 | - | - |
 | Jobs A completed; the job lost | 5; the 6th — submitted at 20:48:19Z and replicated the same second (`b/replica-manifest.json`: `after_job 6, when accepted`); A gone before it finished (the deletion, issued at 20:48:12.9Z, took 24.6 s to land) |
 | The replica | 81 events — the five jobs' 80 and the lost job's `REQUEST_RECEIVED` — verified before `sagvd` touched it (`b/audit-verify-replica.json`), and the job store with the job in it |
@@ -173,7 +173,7 @@ Two `n2d-standard-4` SEV-SNP Confidential VMs (AMD Milan) in
 [returnpath-e2e](../gcp-sev-snp/returnpath-e2e); on A a gate job every
 eight seconds or so, each 5.3 s, sixteen audit events each.
 
-| | [`20261015T171848Z`](evidence/20261015T171848Z/) | [`20261015T173009Z`](evidence/20261015T173009Z/) | [`20261015T174115Z`](evidence/20261015T174115Z/) |
+| | [`20261015T171848Z`](https://github.com/vault-genome/evidence/tree/main/runs/authority-loss/20261015T171848Z) | [`20261015T173009Z`](https://github.com/vault-genome/evidence/tree/main/runs/authority-loss/20261015T173009Z) | [`20261015T174115Z`](https://github.com/vault-genome/evidence/tree/main/runs/authority-loss/20261015T174115Z) |
 | - | - | - | - |
 | Jobs A completed; the job lost | 4; the 5th | 5; the 6th | 4; the 5th |
 | A's deletion: issued → gone | 25.6 s | 27.6 s | 24.2 s |

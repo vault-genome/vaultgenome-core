@@ -1,2 +1,0 @@
-cpu divides exactly: True
-cuda divides exactly: True

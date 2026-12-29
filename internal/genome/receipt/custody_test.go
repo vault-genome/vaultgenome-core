@@ -256,18 +256,13 @@ func TestReason(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// Every receipt a chip signed on the hardware runs kept in this
-// repository reads as the schema it names, and is written again to the
-// bytes the chip signed: what it is signed for has not changed. One
-// authority's release is a v1 receipt, with no custody; a key assembled
-// from shares a v2 one, with its custody — the receipts of the
-// authority-quorum kit's runs, which come into the tree with step 14 of
-// ADR 0042, and which a workstation holds there before they are
-// committed. As first written every receipt had to be a v1 one, and the
-// first record of part two on servers, in the tree uncommitted, failed
-// the test.
+// Every receipt a chip signed on the hardware runs kept in test/captures
+// reads as the schema it names, and is written again to the bytes the
+// chip signed: what it is signed for has not changed. One authority's
+// release is a v1 receipt, with no custody; a key assembled from shares a
+// v2 one, with its custody.
 func TestRecorded_ReceiptsReadAndWriteToTheByte(t *testing.T) {
-	root := "../../../scripts/hardware-test"
+	root := "../../../test/captures"
 	v1, v2 := 0, 0
 	require.NoError(t, filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasPrefix(d.Name(), "receipt") || !strings.HasSuffix(d.Name(), ".json") {

@@ -167,9 +167,9 @@ moments of a stopped genome and gets another adapter.
   that requires an EXACT gate; the standby went on from the restored
   genome's state to 240. `replay` there: `exact: true`,
   `max_abs_diff: 0.0`, 240 losses equal; the recipe run there in one go: the
-  same 7 files and 240 losses (`evidence/20261111T135725Z/`). The run before
+  same 7 files and 240 losses ([`runs/training-continuity/20261111T135725Z`](https://github.com/vault-genome/evidence/tree/main/runs/training-continuity/20261111T135725Z)). The run before
   it, on two other guests, gave the same digests
-  (`evidence/20261111T132834Z/`). One EC2 instance with SEV-SNP, an AMD EPYC
+  ([`runs/training-continuity/20261111T132834Z`](https://github.com/vault-genome/evidence/tree/main/runs/training-continuity/20261111T132834Z)). One EC2 instance with SEV-SNP, an AMD EPYC
   7R13, stopped at 80 and 160 and continued to 240, is the recipe in one go
   there, and its digests at steps 160 and 240 are Compute Engine's
   (`evidence/aws/20261111T143104Z/`). Decision 4's two instruments agreed on

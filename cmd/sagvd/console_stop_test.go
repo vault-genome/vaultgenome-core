@@ -811,7 +811,7 @@ func TestConsoleMove_ToAChipThatTheListRevokes(t *testing.T) {
 // answer is a report recorded on Google Cloud, and AMD's service is the test's.
 func TestConsoleMove_WhereTheChipsMakerDoesNotAnswer(t *testing.T) {
 	m := newMoveFixture(t)
-	report, err := os.ReadFile("../../scripts/hardware-test/gcp-sev-snp/boot-chain/evidence/20261024T153800Z/B/snp-report.bin")
+	report, err := os.ReadFile("../../test/captures/gcp-sev-snp/boot-chain/20261024T153800Z/B/snp-report.bin")
 	require.NoError(t, err)
 	chain, err := os.ReadFile("../../internal/shared/tee/testdata/amd/kds-Milan-cert_chain.pem")
 	require.NoError(t, err)

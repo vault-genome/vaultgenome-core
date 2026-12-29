@@ -1,6 +1,6 @@
 # ADR 0038 — EC2 on AMD SEV-SNP under a VLEK: the provider's key in place of the chip's, the certificate carried with the report, no machine identity and a fleet-wide sealing key
 
-- **Status:** Accepted (2026-10-29) — implemented: the `aws-sev-snp` family (producer, verifier, the three daemons, the registry, `acpctl provision` and `acpctl tee fetch-amd-chain --signer vlek`); the first capture under `internal/shared/tee/testdata/aws-sev-snp/20261029T155800Z`
+- **Status:** Accepted (2026-10-29) — implemented: the `aws-sev-snp` family (producer, verifier, the three daemons, the registry, `acpctl provision` and `acpctl tee fetch-amd-chain --signer vlek`); the first capture under [`runs/aws-sev-snp/capture/20261029T155800Z`](https://github.com/vault-genome/evidence/tree/main/runs/aws-sev-snp/capture/20261029T155800Z)
 - **Date:** 2026-10-29
 - **Deciders:** Serhii Nikolaichuk, Rodion Sorokin
 - **Extends:** ADR 0024 (the AMD roots this build pins), ADR 0025 (a family is named by the shape of its evidence; `auto`), ADR 0033 (the attack record: the TCB floors and the chip), ADR 0034 (the differential corpus), ADR 0037 (the launch measurement is the cloud's firmware)
@@ -151,7 +151,7 @@ for 2 and 4 vCPUs is exactly what the chips reported.
 
 ## Evidence
 
-- `internal/shared/tee/testdata/aws-sev-snp/20261029T155800Z/`: three hosts'
+- [`runs/aws-sev-snp/capture/20261029T155800Z`](https://github.com/vault-genome/evidence/tree/main/runs/aws-sev-snp/capture/20261029T155800Z): three hosts'
   reports (configfs-tsm, two nonces each, and snpguest's at VMPL 1), the
   certificate tables, the VLEK snpguest read, AMD's VLEK and VCEK chains from
   KDS, snpguest's own verification, the derived keys, the reboot and
@@ -159,7 +159,7 @@ for 2 and 4 vCPUs is exactly what the chips reported.
 - AWS's UEFI releases 20260814, 20240809 and 20240112 measured locally with
   sev-snp-measure 0.0.13: only 20260814 gives the reported measurements
   (2 vCPUs `7a89ccea…`, 4 vCPUs `1d8ee9ba…`).
-- `scripts/hardware-test/aws-sev-snp/evidence/20261029T164825Z/`: the kit's
+- [`runs/aws-sev-snp/20261029T164825Z`](https://github.com/vault-genome/evidence/tree/main/runs/aws-sev-snp/20261029T164825Z): the kit's
   run on an `m6a.xlarge` in us-east-2 from this tree — the family resolved
   from the host by `provision --provider auto`, the VLEK chain from KDS,
   eight key files sealed with the derived key, the handshake under the

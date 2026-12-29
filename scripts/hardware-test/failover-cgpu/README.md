@@ -179,7 +179,7 @@ running machine, not from an earlier capture.
 **Cost.** About 25 minutes on the three machines; the H100 VM at ~$8.9/h
 is the bulk of it.
 
-## Every secret file sealed, and the verifier's word on the record — run `20260916T233717Z` (evidence/20260916T233717Z)
+## Every secret file sealed, and the verifier's word on the record — run `20260916T233717Z` (runs/failover-cgpu/20260916T233717Z)
 
 The same cross-cloud drill with ADR 0023 amended twice and ADR 0021 amended
 on the record. On the primary the sentinel ran from its seed sealed to the
@@ -198,7 +198,7 @@ release's record: `authority/audit-events.jsonl`, the
 PCRs `sha256:0,1,2,3,4,5,6,7,8,9,10,11,12,13,14`, GPU-0 `GH100` driver `595.71.05` VBIOS `96.00.9F.00.04` vouched for by
 `https://nras.attestation.nvidia.com`.
 
-## The raised runtime — run `20261014T121030Z` (evidence/20261014T121030Z)
+## The raised runtime — run `20261014T121030Z` (runs/failover-cgpu/20261014T121030Z)
 
 The same cross-cloud drill on the raised Python runtime (torch 2.14.1 on
 every machine, transformers 5.19.0; `*/pip-freeze.txt`): primary

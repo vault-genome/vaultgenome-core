@@ -136,7 +136,7 @@ runs `deploy.sh` as a newcomer would, then stops and starts the instance
 files opened again under the fleet's key, a second job EXACT and the audit
 chain grown across the move, holds the measurement against AWS's
 published UEFI, and deletes the stack. On the rehearsal `v0.14.0-rc1`,
-2026-10-29 (`scripts/hardware-test/aws-deploy/evidence/20261029T201000Z/`):
+2026-10-29 ([`runs/aws-deploy/20261029T201000Z`](https://github.com/vault-genome/evidence/tree/main/runs/aws-deploy/20261029T201000Z)):
 the release verified here and on the guest, `PROVEN` 290 s after the
 command (160.1 s on the guest; provision 0.38 s; the gate EXACT 6/6 in
 8.6 s; sixteen events), stopped in 32 s, back on another host with the
@@ -145,7 +145,7 @@ stop, a second job EXACT 6/6, one chain of 32 events, a new REPORT_ID,
 the same VLEK and the same measurement — AWS's UEFI 20260814 for 4 vCPUs,
 measured locally. And on the release itself, claim
 [C59](../../VERIFIABLE-CLAIMS.md#c59): `v0.14.0`, nine minutes after it was
-published (`evidence/20261029T211714Z/`) — `PROVEN` 328 s after the
+published ([`runs/aws-deploy/20261029T211714Z`](https://github.com/vault-genome/evidence/tree/main/runs/aws-deploy/20261029T211714Z)) — `PROVEN` 328 s after the
 command (184.2 s on the guest; provision 0.51 s; the gate EXACT 6/6 in
 8.7 s; sixteen events), stopped in 33 s, back on another host with the
 key files opened and the session on the new boot 82 s after the stop, a

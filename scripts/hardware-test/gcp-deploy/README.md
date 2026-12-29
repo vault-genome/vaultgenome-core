@@ -36,7 +36,7 @@ both services and start them again: ADR 0027, `vg verify | audit | events`);
 `summary.txt`; `runner.log`; `sha256sums.txt`. Keys, seeds and the API
 token stay on the VM and die with it.
 
-Run on record: `evidence/20261028T130334Z/` (claim C55) — release
+Run on record: [`runs/gcp-deploy/20261028T130334Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-deploy/20261028T130334Z) (claim C55) — release
 `v0.12.0` on an n2d-standard-4, Milan, in `us-central1-c`. `deploy.sh`
 251 s from the command to the `PROVEN` summary: the tag's signature good,
 the checksums list verified under `release.yml@refs/tags/v0.12.0`, 5 of 5
@@ -56,7 +56,7 @@ The chip, as the authority's verifier read it: Milan, TCB snp 0x1f,
 microcode 0xe1, firmware 1.58.3, alias check complete, above the floors
 of AMD's bulletins (0x1b, 0xde).
 
-On Intel TDX: `evidence/20261028T162741Z/` (claim C56) — a c3-standard-4
+On Intel TDX: [`runs/gcp-deploy/20261028T162741Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-deploy/20261028T162741Z) (claim C56) — a c3-standard-4
 Trust Domain in `us-central1-c`. `deploy.sh --platform tdx` 287 s to
 `PROVEN`: the guest installed the runtime (44 s) and `tpm2-tools`, then
 rebooted once so the key files would be sealed on a settled boot; on
@@ -71,29 +71,29 @@ the reset, the third boot: ssh and the session back 59 s later, the
 second job EXACT 6 of 6, 32 events on one chain, `vg audit` and `vg
 events` each pausing the services for about 3 s. The same day the kit
 ran once more on SEV-SNP with the guest that knows both platforms
-(`evidence/20261028T162801Z/`): 271 s to `PROVEN`, the same figures as
+([`runs/gcp-deploy/20261028T162801Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-deploy/20261028T162801Z)): 271 s to `PROVEN`, the same figures as
 the first record, the second job EXACT, 32 events.
 On `v0.13.0`, the release whose notes carry the button for its tag
 (release procedure §5.9), both platforms again on 2026-10-28, within an
-hour of the release: `evidence/20261028T214656Z/` — SEV-SNP, `deploy.sh`
+hour of the release: [`runs/gcp-deploy/20261028T214656Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-deploy/20261028T214656Z) — SEV-SNP, `deploy.sh`
 267 s to `PROVEN` (the runtime 47.2 s, provision 10.5 s, `sagvd` ready
 17 s after its start, the session open 0 s after the worker's, the gate
 job EXACT in 5.2 s; 155.9 s on the guest), the reset and the services back
 in 86 s, a second job EXACT over ssh, one chain of 32 events; the chip
 Milan, TCB snp 0x1f, microcode 0xe1, above the floors.
-`evidence/20261028T215508Z/` — TDX, `deploy.sh --platform tdx` 263 s to
+[`runs/gcp-deploy/20261028T215508Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-deploy/20261028T215508Z) — TDX, `deploy.sh --platform tdx` 263 s to
 `PROVEN` with the settled-boot reboot (on the settled boot: provision 8.2 s,
 `sagvd` ready 3 s after its start, the session open 1 s after the
 worker's, EXACT in 4.2 s, 30.3 s from its first command to the sealed
 verdict), the reset and the services back in 58 s with the vTPM opening
 the key files again, a second job EXACT, one chain of 32 events.
 On `v0.14.0`, both platforms again on 2026-10-29, within the hour of the
-release: `evidence/20261029T213723Z/` — SEV-SNP, `deploy.sh` 264 s to
+release: [`runs/gcp-deploy/20261029T213723Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-deploy/20261029T213723Z) — SEV-SNP, `deploy.sh` 264 s to
 `PROVEN` (provision 10.5 s, `sagvd` ready 17 s after its start, the
 session open 0 s after the worker's, the gate job EXACT in 5.2 s; 155.7 s
 on the guest), the reset and the services back in 87 s, a second job
 EXACT over ssh, one chain of 32 events; the chip Milan, TCB snp 0x1f,
-microcode 0xe1, above the floors. `evidence/20261029T214531Z/` — TDX,
+microcode 0xe1, above the floors. [`runs/gcp-deploy/20261029T214531Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-deploy/20261029T214531Z) — TDX,
 `deploy.sh --platform tdx` 276 s to `PROVEN` with the settled-boot reboot
 (on the settled boot: provision 8.1 s, `sagvd` ready 3 s after its start,
 the session open 1 s after the worker's, EXACT in 4.2 s, 30.3 s from its
@@ -101,13 +101,13 @@ first command to the sealed verdict), the reset and the services back in
 57 s with the vTPM opening the key files again, a second job EXACT, one
 chain of 32 events.
 On `v0.15.0`, both platforms again on 2026-11-29, nine and ten minutes
-after the release was published: `evidence/20261129T212401Z/` — SEV-SNP,
+after the release was published: [`runs/gcp-deploy/20261129T212401Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-deploy/20261129T212401Z) — SEV-SNP,
 `deploy.sh` 224 s to `PROVEN` (provision 0.3 s, `sagvd` ready 1 s after
 its start, the session open 0 s after the worker's, the gate job EXACT in
 5.2 s; 107.5 s on the guest), the reset and the services back in 90 s, a
 second job EXACT over ssh, one chain of 32 events; the chip Milan, TCB snp
 0x1f, microcode 0xe1, firmware 1.58.3, above the floors.
-`evidence/20261129T212431Z/` — TDX, `deploy.sh --platform tdx` 281 s to
+[`runs/gcp-deploy/20261129T212431Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-deploy/20261129T212431Z) — TDX, `deploy.sh --platform tdx` 281 s to
 `PROVEN` with the settled-boot reboot (on the settled boot: provision
 7.9 s, `sagvd` ready 3 s after its start, the session open 1 s after the
 worker's, EXACT in 4.2 s, 29.8 s from its first command to the sealed

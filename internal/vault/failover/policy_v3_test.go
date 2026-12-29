@@ -383,7 +383,7 @@ func TestOneAuthorityIsNotACustodyPolicysAuthority(t *testing.T) {
 // v3 existed. Read by this build it is still the policy its failover was
 // recorded under: it hashes to the digest in the run's report (C62).
 func TestRecordedV2PolicyIsReadAsItWas(t *testing.T) {
-	dir := filepath.Join("..", "..", "..", "scripts", "hardware-test", "closed-turn", "evidence", "20261118T014101Z", "authority")
+	dir := filepath.Join("..", "..", "..", "test", "captures", "closed-turn", "20261118T014101Z", "authority")
 	raw, err := os.ReadFile(filepath.Join(dir, "failover-policy.json"))
 	must(t, err)
 	p, err := decode(raw)

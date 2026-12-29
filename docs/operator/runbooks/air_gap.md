@@ -137,7 +137,7 @@ on use, so the carrier is not trusted.
 
 The air-gap drill, `scripts/hardware-test/air-gap/run.sh`, run
 `20261015T212716Z` on an `n2d-standard-4` SEV-SNP Confidential VM
-(the record: [`scripts/hardware-test/air-gap/evidence/20261015T212716Z/`](../../../scripts/hardware-test/air-gap/evidence/20261015T212716Z/),
+(the record: [`runs/air-gap/20261015T212716Z`](https://github.com/vault-genome/evidence/tree/main/runs/air-gap/20261015T212716Z),
 the kit's [README](../../../scripts/hardware-test/air-gap/README.md)):
 
 - `prefetch` for both daemons' configurations took 10.5 s and put this

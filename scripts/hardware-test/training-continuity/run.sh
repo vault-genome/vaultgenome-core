@@ -49,7 +49,7 @@ BUCKET="$PROJECT-vg-tc-$LOW"
 BUILD="$(mktemp -d)"
 EVIDENCE="$HERE/evidence/$STAMP"; mkdir -p "$EVIDENCE"
 RUNLOG="$EVIDENCE/runner.log"
-CHAIN="$ROOT/scripts/hardware-test/gcp-sev-snp/keybind-evidence/20260913T222343Z/kds-vcek-cert_chain.pem"
+CHAIN="$ROOT/test/corpus/sev-snp/chains/Milan.pem"
 log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$RUNLOG"; }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 

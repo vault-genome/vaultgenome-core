@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Hold the verdict tables of README.md to the recorded run.
+"""Hold the verdict tables of README.md to the recorded verdicts.
 
     python3 formal/check_readme.py
-    python3 formal/check_readme.py --readme README.md --recorded results/proverif-<stamp>.txt
+    python3 formal/check_readme.py --readme README.md --recorded verdicts.txt
 
 Every row of the README that names a model —
 

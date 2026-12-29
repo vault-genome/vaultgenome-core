@@ -4,7 +4,7 @@
 package tee
 
 // Proof that the REAL SEV-SNP verify path works on a GENUINE hardware report.
-// The fixtures under scripts/hardware-test/gcp-sev-snp/keybind-evidence/ were
+// The fixtures under test/captures/gcp-sev-snp/keybind/ were
 // captured on a live Google Confidential VM (AMD Milan, production mode) that
 // generated an X25519 key inside the enclave and bound its public key into the
 // report via REPORT_DATA = SHA-512(pubkey || challenger-nonce). This test runs
@@ -23,7 +23,7 @@ import (
 
 func genuineEvidenceDir(t *testing.T) string {
 	t.Helper()
-	matches, err := filepath.Glob("../../../scripts/hardware-test/gcp-sev-snp/keybind-evidence/*/report-vaultgenome.bin")
+	matches, err := filepath.Glob("../../../test/captures/gcp-sev-snp/keybind/*/report-vaultgenome.bin")
 	require.NoError(t, err)
 	require.NotEmpty(t, matches, "the genuine reports are in the repository")
 	return filepath.Dir(matches[0])

@@ -968,19 +968,19 @@ in one cloud, to `evidence/<mode>/<stamp>/`.
 
 | Record | Mode, layout | Checks |
 |---|---|---|
-| `evidence/three-clouds/replace/20261128T171901Z` | `replace`, three clouds — the claim's (C63) | 125 ok |
-| `evidence/replace/20261129T023549Z` | `replace`, one cloud — the rehearsal | 111 ok |
-| `evidence/three-clouds/preflight/20261128T182721Z` | the preflight, three clouds | 32 ok |
-| `evidence/three-clouds/20261128T183822Z` | `quorum`, three clouds | 99 ok |
-| `evidence/three-clouds/alone/20261128T194935Z` | `alone`, three clouds | 79 ok |
-| `evidence/three-clouds/behind/20261128T203913Z` | `behind`, three clouds | 76 ok |
-| `evidence/three-clouds/quarantine/20261128T212349Z` | `quarantine`, three clouds | 83 ok |
-| `evidence/three-clouds/restart/20261128T221804Z` | `restart`, three clouds | 78 ok |
-| `evidence/three-clouds/rearmed/20261128T225019Z` | `rearmed`, three clouds | 99 ok |
-| `evidence/three-clouds/word/20261128T232600Z` | `word`, three clouds | 98 ok |
-| `evidence/three-clouds/follows/20261129T003513Z` | `follows`, three clouds | 125 ok |
-| `evidence/replace-alone/20261129T012108Z` | `replace-alone`, one cloud | 63 ok |
-| `evidence/replace-stranger/20261129T015539Z` | `replace-stranger`, one cloud | 112 ok |
+| [`runs/authority-quorum/three-clouds/replace/20261128T171901Z`](https://github.com/vault-genome/evidence/tree/main/runs/authority-quorum/three-clouds/replace/20261128T171901Z) | `replace`, three clouds — the claim's (C63) | 125 ok |
+| [`runs/authority-quorum/replace/20261129T023549Z`](https://github.com/vault-genome/evidence/tree/main/runs/authority-quorum/replace/20261129T023549Z) | `replace`, one cloud — the rehearsal | 111 ok |
+| [`runs/authority-quorum/three-clouds/preflight/20261128T182721Z`](https://github.com/vault-genome/evidence/tree/main/runs/authority-quorum/three-clouds/preflight/20261128T182721Z) | the preflight, three clouds | 32 ok |
+| [`runs/authority-quorum/three-clouds/20261128T183822Z`](https://github.com/vault-genome/evidence/tree/main/runs/authority-quorum/three-clouds/20261128T183822Z) | `quorum`, three clouds | 99 ok |
+| [`runs/authority-quorum/three-clouds/alone/20261128T194935Z`](https://github.com/vault-genome/evidence/tree/main/runs/authority-quorum/three-clouds/alone/20261128T194935Z) | `alone`, three clouds | 79 ok |
+| [`runs/authority-quorum/three-clouds/behind/20261128T203913Z`](https://github.com/vault-genome/evidence/tree/main/runs/authority-quorum/three-clouds/behind/20261128T203913Z) | `behind`, three clouds | 76 ok |
+| [`runs/authority-quorum/three-clouds/quarantine/20261128T212349Z`](https://github.com/vault-genome/evidence/tree/main/runs/authority-quorum/three-clouds/quarantine/20261128T212349Z) | `quarantine`, three clouds | 83 ok |
+| [`runs/authority-quorum/three-clouds/restart/20261128T221804Z`](https://github.com/vault-genome/evidence/tree/main/runs/authority-quorum/three-clouds/restart/20261128T221804Z) | `restart`, three clouds | 78 ok |
+| [`runs/authority-quorum/three-clouds/rearmed/20261128T225019Z`](https://github.com/vault-genome/evidence/tree/main/runs/authority-quorum/three-clouds/rearmed/20261128T225019Z) | `rearmed`, three clouds | 99 ok |
+| [`runs/authority-quorum/three-clouds/word/20261128T232600Z`](https://github.com/vault-genome/evidence/tree/main/runs/authority-quorum/three-clouds/word/20261128T232600Z) | `word`, three clouds | 98 ok |
+| [`runs/authority-quorum/three-clouds/follows/20261129T003513Z`](https://github.com/vault-genome/evidence/tree/main/runs/authority-quorum/three-clouds/follows/20261129T003513Z) | `follows`, three clouds | 125 ok |
+| [`runs/authority-quorum/replace-alone/20261129T012108Z`](https://github.com/vault-genome/evidence/tree/main/runs/authority-quorum/replace-alone/20261129T012108Z) | `replace-alone`, one cloud | 63 ok |
+| [`runs/authority-quorum/replace-stranger/20261129T015539Z`](https://github.com/vault-genome/evidence/tree/main/runs/authority-quorum/replace-stranger/20261129T015539Z) | `replace-stranger`, one cloud | 112 ok |
 
 No check failed in any of them. Ten more records, beside those of their
 modes, are of runs Azure placed on a host whose chip firmware was under
@@ -991,7 +991,7 @@ was placed anew — `alone` three times (`20261128T191933Z`, `…192926Z`,
 `restart` twice (`…215755Z`, `…220751Z`), `follows` three times
 (`20261129T000308Z`, `…001258Z`, `…002510Z`); each holds its runner's log
 and its sums list. The thief with the sentinel's seed (N6) is the failover
-kit's: `scripts/hardware-test/gcp-failover/evidence/20261128T181026Z`.
+kit's: [`runs/gcp-failover/20261128T181026Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-failover/20261128T181026Z).
 A record is held to the checks of the revision that made it
 (`code-rev.txt`, `kit.sha256`): one of the acceptance from before the
 standby went on names no sentinel of the standby's, one from before the

@@ -5,7 +5,7 @@ package tee
 
 // Proof that the REAL SEV-SNP verify path works on a GENUINE AZURE hardware
 // report — the second cloud after GCP. The report under
-// scripts/hardware-test/azure-sev-snp/live-evidence/ was extracted from a live
+// test/captures/azure-sev-snp/live/ was extracted from a live
 // Azure Confidential VM (Standard_DC4as_v5, AMD SEV-SNP, production) via the
 // vTPM/HCL report at NV index 0x1400001. Azure mediates SNP through the
 // paravisor + vTPM, so the raw AMD-signed report is embedded in the HCL blob;
@@ -26,7 +26,7 @@ import (
 )
 
 func TestRealSEVSNP_VerifiesGenuineAzureReport(t *testing.T) {
-	dir := "../../../scripts/hardware-test/azure-sev-snp/live-evidence"
+	dir := "../../../test/captures/azure-sev-snp/live"
 	raw, err := os.ReadFile(filepath.Join(dir, "report.bin"))
 	require.NoError(t, err)
 

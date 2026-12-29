@@ -136,12 +136,12 @@ func TestPolicyV2Validation(t *testing.T) {
 // build, each is still the policy its failover was recorded under: it
 // hashes to the digest in the run's report.
 func TestRecordedV1PoliciesAreReadAsTheyWere(t *testing.T) {
-	root := filepath.Join("..", "..", "..", "scripts", "hardware-test")
+	root := filepath.Join("..", "..", "..", "test", "captures")
 	for _, run := range []string{
-		"training-continuity/evidence/20261111T135725Z/standby", // the primary pinned, the gate EXACT (C61)
-		"failover-region-loss/evidence/20261024T000020Z/authority",
-		"failover-tdx/evidence/20261023T223033Z/authority",
-		"failover-cgpu/evidence/20261023T233916Z/authority",
+		"training-continuity/20261111T135725Z/standby", // the primary pinned, the gate EXACT (C61)
+		"failover-region-loss/20261024T000020Z/authority",
+		"failover-tdx/20261023T223033Z/authority",
+		"failover-cgpu/20261023T233916Z/authority",
 	} {
 		dir := filepath.Join(root, filepath.FromSlash(run))
 		raw, err := os.ReadFile(filepath.Join(dir, "failover-policy.json"))

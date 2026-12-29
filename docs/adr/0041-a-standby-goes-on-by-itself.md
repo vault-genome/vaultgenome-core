@@ -118,7 +118,7 @@ Four facts of the code decide what has to be built.
    say them about the primary. The TEE is the standby's own — one machine,
    one chip, so the section names no kind of its own — and the key is not
    the primary's. Machines of one image attest one measurement (the policy
-   of `scripts/hardware-test/training-continuity/evidence/20261111T135725Z`
+   of [`runs/training-continuity/20261111T135725Z`](https://github.com/vault-genome/evidence/tree/main/runs/training-continuity/20261111T135725Z)
    pins its primary and its standby at the same one), so the report says a
    record was made on such a machine, and the key, sealed to the standby's
    chip, says on which. The key is made and sealed there before the
@@ -333,7 +333,7 @@ Four facts of the code decide what has to be built.
   against 261 s), an answer 10.9 s. The continued genome is the
   recipe: `replay` exact, the recipe in one go the same 7 files and 240
   losses, and the same seven digests as the standby of C61
-  (`evidence/20261118T014101Z/`). A run with one byte more in the standby's
+  ([`runs/closed-turn/20261118T014101Z`](https://github.com/vault-genome/evidence/tree/main/runs/closed-turn/20261118T014101Z)). A run with one byte more in the standby's
   base model: the gate's backend refused it, the restore failed and left
   no tree, the command was not run and nothing started; the authority left
   4.6 s after the release with exit code 1 and

@@ -87,7 +87,7 @@ a machine in a known state can have back.
   escrow key was sealed to the vTPM (`{'tee': 'gcp-tdx', 'schema': 'vault-genome/vtpm-sealed/v1', 'pcrs': 'sha256:0,1,2,3,4,5,6,7,8,9,10,11,12,13,14', 'public_bytes': 80, 'private_bytes': 160, 'box_bytes': 60}`), opened once on the spot,
   re-sealed through the recovery ceremony, unsealed by `sagvd failover`
   at start, and the failover completed with RTO 20.27 s. The Azure
-  confidential GPU host: the same, on an NCC H100 v5 (`scripts/hardware-test/azure-cgpu/evidence/20260916T204311Z-returnpath/`, key `11e87307c4f33f8c` sealed under the same fifteen PCRs and re-sealed through the ceremony).
+  confidential GPU host: the same, on an NCC H100 v5 ([`runs/azure-cgpu/20260916T204311Z-returnpath`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20260916T204311Z-returnpath), key `11e87307c4f33f8c` sealed under the same fifteen PCRs and re-sealed through the ceremony).
 
 ## Amendment (2026-10-28): PCR 10 where IMA runs
 

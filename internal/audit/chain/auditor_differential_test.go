@@ -14,7 +14,7 @@ package chain_test
 // verdicts, the counts and the tips must agree, and a byte out of place
 // must be refused by both.
 //
-//	go test -tags differential ./internal/audit/chain/ -run TestDifferential_Auditor -v
+//	VG_RECORDS=/path/to/evidence go test -tags differential ./internal/audit/chain/ -run TestDifferential_Auditor -v
 //
 // VG_AUDITOR_RECORD=/path/to/file.json writes the record of the run.
 
@@ -191,30 +191,29 @@ func logEvents(path string) ([]audit_event.AuditEvent, error) {
 var auditKeyNames = []string{"audit.pem", "audit-public-key.pem"}
 
 // recordedLogs finds every audit log the hardware kits recorded — an
-// xcc-audit.db anywhere under a kit's evidence, whether the kit keeps a
-// run at evidence/<run>/ or a group of runs deeper — and the public key
-// kept beside each. A log with no key beside it, or with two, fails the
-// test: a record that cannot be verified by its own files is not one.
+// xcc-audit.db anywhere under runs/ of a checkout of
+// https://github.com/vault-genome/evidence, which VG_RECORDS names — and
+// the public key kept beside each. A log with no key beside it, or with
+// two, fails the test: a record that cannot be verified by its own files is
+// not one.
 func recordedLogs(t *testing.T) (dbs, pems []string) {
 	t.Helper()
-	kits, err := filepath.Glob(filepath.Join(auditorRoot, "scripts", "hardware-test", "*", "evidence"))
-	require.NoError(t, err)
-	for _, kit := range kits {
-		require.NoError(t, filepath.WalkDir(kit, func(path string, d fs.DirEntry, err error) error {
-			if err != nil || d.IsDir() || d.Name() != "xcc-audit.db" {
-				return err
+	records := os.Getenv("VG_RECORDS")
+	require.NotEmpty(t, records, "VG_RECORDS names a checkout of https://github.com/vault-genome/evidence")
+	require.NoError(t, filepath.WalkDir(filepath.Join(records, "runs"), func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || d.Name() != "xcc-audit.db" {
+			return err
+		}
+		var kept []string
+		for _, name := range auditKeyNames {
+			if _, err := os.Stat(filepath.Join(filepath.Dir(path), name)); err == nil {
+				kept = append(kept, name)
 			}
-			var kept []string
-			for _, name := range auditKeyNames {
-				if _, err := os.Stat(filepath.Join(filepath.Dir(path), name)); err == nil {
-					kept = append(kept, name)
-				}
-			}
-			require.Len(t, kept, 1, "%s: one audit public key kept beside a recorded log, under one of the names %v", path, auditKeyNames)
-			dbs, pems = append(dbs, path), append(pems, filepath.Join(filepath.Dir(path), kept[0]))
-			return nil
-		}))
-	}
+		}
+		require.Len(t, kept, 1, "%s: one audit public key kept beside a recorded log, under one of the names %v", path, auditKeyNames)
+		dbs, pems = append(dbs, path), append(pems, filepath.Join(filepath.Dir(path), kept[0]))
+		return nil
+	}))
 	return dbs, pems
 }
 
@@ -258,7 +257,8 @@ func TestDifferential_Auditor(t *testing.T) {
 		events, err := bs.Load()
 		require.NoError(t, err)
 		require.NoError(t, bs.Close())
-		rel, _ := filepath.Rel(auditorRoot, db)
+		rel, err := filepath.Rel(os.Getenv("VG_RECORDS"), db)
+		require.NoError(t, err)
 		if len(events) == 0 {
 			// A machine given nothing to do keeps a log of no event — the
 			// authority-quorum kit's reserve in a run where no re-dealing

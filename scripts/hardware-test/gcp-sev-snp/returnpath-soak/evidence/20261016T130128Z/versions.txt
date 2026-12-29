@@ -1,4 +1,0 @@
-sagvd 0.0.0-dev (commit edb650bff174)
-acp-compute 0.0.0-dev (commit edb650bff174)
-acpctl 0.0.0-dev (commit edb650bff174)
-acp-keygen 0.0.0-dev (commit edb650bff174)

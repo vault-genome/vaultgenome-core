@@ -106,7 +106,7 @@ done
 (cd "$ROOT" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags='-buildid= -s -w' -o "$WORK/parent" ./scripts/hardware-test/aws-nitro/crosscloud-e2e/parent) || die "build parent"
 # acp-bootstrap for this machine: seal-keys -pcr0 seals the enclave's key files here.
 (cd "$ROOT" && go build -trimpath -o "$WORK/acp-bootstrap-here" ./cmd/acp-bootstrap) || die "build acp-bootstrap for this machine"
-cp "$ROOT/scripts/hardware-test/gcp-sev-snp/keybind-evidence/20260913T222343Z/kds-vcek-cert_chain.pem" "$WORK/amd-milan-cert_chain.pem" || die "the AMD Milan chain"
+cp "$ROOT/test/corpus/sev-snp/chains/Milan.pem" "$WORK/amd-milan-cert_chain.pem" || die "the AMD Milan chain"
 cp "$ROOT/tools/auditor/verify_audit.py" "$WORK/verify_audit.py" || die "the auditor's verifier"
 
 # ---- the run's KMS keys ----------------------------------------------------

@@ -128,7 +128,7 @@ frozen interfaces (ADR 0001) are untouched: the adapter is one more
 `scripts/hardware-test/gcp-tdx/capture/` boots a `c3-standard-4` Confidential
 VM with Intel TDX, takes two quotes with caller nonces through configfs-tsm
 and fetches the Intel PCS documents for the quote; the capture
-`evidence/20260916T031937Z/` is what every verifier test runs against,
+[`runs/gcp-tdx/capture/20260916T031937Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-tdx/capture/20260916T031937Z) is what every verifier test runs against,
 offline — the genuine quote verifies, and the same quote with another root,
 a flipped DEBUG bit, a wrong nonce, an edited TCB level or a stale cache
 and no network does not. `scripts/hardware-test/gcp-tdx/returnpath-e2e/`

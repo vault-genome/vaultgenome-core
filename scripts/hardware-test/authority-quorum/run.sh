@@ -214,7 +214,7 @@ EVIDENCE="$HERE/evidence"
 EVIDENCE="$EVIDENCE/$STAMP"
 mkdir -p "$EVIDENCE"
 RUNLOG="$EVIDENCE/runner.log"
-CHAIN="$ROOT/scripts/hardware-test/gcp-sev-snp/keybind-evidence/20260913T222343Z/kds-vcek-cert_chain.pem"
+CHAIN="$ROOT/test/corpus/sev-snp/chains/Milan.pem"
 CREATED_RULE=0; RESULT=FAIL; LEFT_BEHIND=0
 LOST_WITH=1; LEFT="2 3"
 # In the run where a custodian follows the others no custodian is lost,
@@ -443,7 +443,7 @@ if [ "$LAYOUT" = three-clouds ]; then
   # may be of, as the tree holds them for the verifiers' tests. A verifier
   # takes none of them on trust: the root of each is one the binary pins
   # (ADR 0024).
-  cp "$ROOT/scripts/hardware-test/aws-sev-snp/evidence/20261029T164825Z/guest/amd-milan-vlek-cert_chain.pem" "$BUILD/amd-milan-vlek-cert_chain.pem"
+  cp "$ROOT/test/corpus/sev-snp/chains/Milan-vlek.pem" "$BUILD/amd-milan-vlek-cert_chain.pem"
   cp "$ROOT/internal/shared/tee/testdata/amd/kds-Genoa-cert_chain.pem" "$BUILD/amd-genoa-cert_chain.pem"
   cp "$ROOT/internal/shared/tee/testdata/amd/kds-Turin-cert_chain.pem" "$BUILD/amd-turin-cert_chain.pem"
   CHAINS+=(amd-milan-vlek-cert_chain.pem amd-genoa-cert_chain.pem amd-turin-cert_chain.pem)

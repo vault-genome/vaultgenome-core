@@ -21,7 +21,7 @@ written"; KNOWN_ISSUES #1 said "still scaffolding". The second was true.
 
 Four production-mode attestation documents were captured in May 2026 on
 real Nitro Enclaves (three Ohio zones and one Irish one,
-`scripts/hardware-test/aws-nitro/evidence`) and validated then by the
+[`runs/aws-nitro`](https://github.com/vault-genome/evidence/tree/main/runs/aws-nitro)) and validated then by the
 kit's Python script — never by this repository's code.
 
 On 2026-09-22 the program put AWS Nitro first in the engineering queue
@@ -120,7 +120,7 @@ is and is not claimed.
   `nitro-cli describe-eif` printed for the image, `user_data` equal to the
   SHA-512 of the build manifest, `nonce` absent, `debug` false; at
   2026-09-22: NOT VERIFIED, the signing certificate expired on
-  2026-05-08T03:52:52Z — `scripts/hardware-test/aws-nitro/evidence/0N-*/07-go-verifier-audit.json`,
+  2026-05-08T03:52:52Z — `07-go-verifier-audit.json` of each machine in [`runs/aws-nitro`](https://github.com/vault-genome/evidence/tree/main/runs/aws-nitro),
   written by `acpctl attest nitro --json`. VM1's raw document is in the
   repository (`internal/shared/tee/testdata/aws-nitro/`, published
   2026-09-22 by the founders' decision; it carries only what the

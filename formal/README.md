@@ -27,7 +27,7 @@ ADR 0044 and ADR 0045: choosing a server and going on in one turn (eight models)
 released twice (four), the copies (three), the ring under the operator's stop (four), a later
 turn and the operator's next policy (nine), the lease (six) and a replacement the ring goes on
 with (seven): one hundred and sixty models, 1035 recorded verdicts
-(`results/proverif-20261225T111010Z.txt`; the runs of
+([`proofs/proverif-20261225T111010Z.txt`](https://github.com/vault-genome/evidence/blob/main/proofs/proverif-20261225T111010Z.txt); the runs of
 2026-10-22 over the first three parts, which claim C45 names, of 2026-11-18 14:55Z, 17:55Z and
 19:39Z over the first four, five and six, of 2026-11-19 14:12Z over the seven, 15:17Z with the
 word under the next policy and 17:57Z with the life of a decision and the step back, of
@@ -1642,7 +1642,7 @@ about eleven minutes: the models of parts one to three under a minute, those of 
 six, those of parts five to eight seconds, and those of part nine about three):
 
     make formal-check        # the models are what gen.py writes; the tables are the run's; the verdicts are the recorded ones
-    make formal              # a new recorded run in formal/results/
+    make formal              # everything ProVerif prints is kept in formal/results/
 
 The `formal` workflow (`.github/workflows/formal.yml`) does the same on every push, with the tool
 built from the tarball by digest, whichever of the two hosts gave it.

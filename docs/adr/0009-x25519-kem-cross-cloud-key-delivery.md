@@ -67,7 +67,7 @@ for every TEE family at once, with no per-vendor binding code. The earlier SEV-S
 (`REPORT_DATA == SHA-512(pk ‖ N)`) was retired: the product's own producers hash
 their challenge into REPORT_DATA, so a raw-layout binder would have rejected the
 product's genuine reports. (The standalone hardware probe under
-`scripts/hardware-test/gcp-sev-snp/keybind-evidence/` demonstrates the raw layout
+[`runs/gcp-sev-snp/keybind`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keybind) demonstrates the raw layout
 on real silicon and is verified by its own script.)
 
 The label and the 64-byte length keep `C` apart from every other value the

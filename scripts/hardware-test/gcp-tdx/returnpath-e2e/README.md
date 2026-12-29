@@ -70,7 +70,7 @@ script took **97.5 s** (runtime from the locks 66.7 s, fine-tune
 | `acpctl audit verify` | **ok — 17 events**, tip `51694938…` |
 
 
-## Result — run `20261015T190232Z` (evidence/20261015T190232Z): `tee.provider: "auto"` — the kernel names the family
+## Result — run `20261015T190232Z` (runs/gcp-tdx/returnpath-e2e/20261015T190232Z): `tee.provider: "auto"` — the kernel names the family
 
 The same kit with neither daemon told what hardware it runs on: both
 configs say `tee.provider: "auto"` (the peer pin stays `gcp-tdx`), and
@@ -90,7 +90,7 @@ the same image as the October runs (measurement `dfe77c76…1a9a`, MRTD
 Nothing else differs from the run below: the family the kernel named is
 the family the daemons ran, attested and recorded as.
 
-## Result — run `20260916T040416Z` (evidence/20260916T040416Z)
+## Result — run `20260916T040416Z` (runs/gcp-tdx/returnpath-e2e/20260916T040416Z)
 
 us-central1-a, `c3-standard-4`, kernel `7.0.0-1011-gcp`; `tsm.txt`:
 `/dev/tdx_guest`, `tdx: Guest detected`, `Memory Encryption Features
@@ -103,7 +103,7 @@ measurement `ed70198a…177b` on both, MRTD `c1ee9c16…70a5`, RTMR3 zero —
 and `steps.txt` recomputes `sha384(mrtd ‖ rtmr0..3)` from each identity's
 `tdx` block: it is the measurement. MRTD and all four RTMRs are the ones
 the capture kit recorded 44 minutes earlier on another guest of the same
-image (`../capture/evidence/20260916T031937Z/q1.layout.txt`): same
+image ([`runs/gcp-tdx/capture/20260916T031937Z/q1.layout.txt`](https://github.com/vault-genome/evidence/blob/main/runs/gcp-tdx/capture/20260916T031937Z/q1.layout.txt)): same
 firmware, same kernel, same command line — the pin names the image, not
 the instance.
 
@@ -124,7 +124,7 @@ the instance.
 `job.json` carries the whole flow: the signed attestation, session,
 manifest, validation result and release decision, the disclosures' digests
 — verifiable offline under the keys in `sagvd-identity.json`. Checksums:
-`cd evidence/20260916T040416Z && grep -v ' sha256sums.txt$' sha256sums.txt
+`cd runs/gcp-tdx/returnpath-e2e/20260916T040416Z && grep -v ' sha256sums.txt$' sha256sums.txt
 | shasum -a 256 -c` — 37 of 37 match.
 
 What is on the guest and not in the results: every key and seed `keygen`

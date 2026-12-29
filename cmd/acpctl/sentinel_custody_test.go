@@ -472,7 +472,7 @@ func TestSentinel_WatchUnderAPolicyWithCustodiansInThreeClouds(t *testing.T) {
 		return path
 	}
 	milan := testdata("amd", "kds-Milan-cert_chain.pem")
-	vlek := testdata("aws-sev-snp", "20261029T155800Z", "host-a", "kds", "vlek-Milan-cert_chain.pem")
+	vlek := testdata("amd", "kds-vlek-Milan-cert_chain.pem")
 	expected := hex.EncodeToString(bytes.Repeat([]byte{0x11}, 48))
 	registry := filepath.Join(dir, "verifiers.json")
 	require.NoError(t, os.WriteFile(registry, []byte(`{"verifiers":[`+

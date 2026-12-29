@@ -6,10 +6,10 @@
 **/node_modules
 *.md
 docs/diagrams
-# large captured hardware evidence is not needed to build the binaries
-scripts/hardware-test/**/*.bin
-scripts/hardware-test/**/*.pem
-scripts/hardware-test/**/*.b64
+# what the tests verify and what a kit records are not needed to build the binaries
+test/captures
+test/corpus
+scripts/hardware-test/**/evidence
 bin
 dist
 # key material must never enter a build context

@@ -7,7 +7,7 @@ package tee
 // `--cpu-options AmdSevSnp=enabled`), whose reports the firmware signs with
 // a VLEK, the Versioned Loaded Endorsement Key AMD issues to the cloud
 // provider for a product line and a TCB, not with the chip's own VCEK
-// (ADR 0038; the first capture of 2026-10-29 under testdata/aws-sev-snp).
+// (ADR 0038; a capture of three hosts is in test/captures/aws-sev-snp).
 //
 // What is different from gcp-sev-snp, and why this is a family of its own
 // (ADR 0025: a family is named by the shape of its evidence):
