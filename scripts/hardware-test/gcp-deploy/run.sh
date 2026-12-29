@@ -3,14 +3,16 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # The one-button deployment on Google Cloud (deploy/gcp) as a newcomer runs
-# it, then a reset of its machine and a second job.
+# it, then hard resets of its machine in a row and a second job.
 #
 # The run:
 #   1. deploy.sh verifies a release here, creates the Confidential VM and
 #      stands the deployment up on it;
-#   2. the VM is reset, a reboot in place on the same chip. Both services
-#      must come back by themselves, the sealed key files open again, and
-#      the worker's session open on this boot;
+#   2. the VM is reset four times in a row, each a reboot in place on the same
+#      chip. After each both services must come back by themselves, the sealed
+#      key files open again, and the worker's session open on this boot. Four,
+#      because the vTPM takes a hard reset for a wrong guess at a password, and
+#      locks the keys it guards at the third;
 #   3. a second job goes over ssh with `vg submit` and must come back EXACT.
 #      `vg verify` must find one valid audit chain, longer than before;
 #   4. the record goes to evidence/<stamp>/, and the VM is deleted, also after
@@ -75,16 +77,21 @@ TAG="$(sed -n 's/^release=//p' "$EVIDENCE/deploy/deployment.txt")"
 EVENTS1="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["event_count"])' "$EVIDENCE/deploy/guest/audit-verify.json")"
 log "deployed $TAG on $NAME ($ZONE); $EVENTS1 audit events after the first job"
 
-log "== 2. a reset: the same chip, a fresh boot — the services come back on their own"
-T1=$(date +%s)
-gcloud compute instances reset "$NAME" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null
+log "== 2. four hard resets in a row: the same chip, a fresh boot, and the services come back by themselves after each"
+DEPLOYED=$(date +%s)
 mkdir -p "$EVIDENCE/after-reboot"
-# ssh is back when the guest's agent is; then the services, then the session.
-n=0; until ssh_vm "true" >/dev/null 2>>"$EVIDENCE/ssh.err" || [ $n -ge 36 ]; do sleep 5; n=$((n+1)); done
-ssh_vm "true" >/dev/null 2>>"$EVIDENCE/ssh.err" || { log "no ssh to $NAME within 3 minutes of the reset"; exit 1; }
-n=0; until ssh_vm "sudo journalctl -b -u sagvd --no-pager -o cat | grep -q 'sagvd session opened'" >/dev/null 2>>"$EVIDENCE/ssh.err" || [ $n -ge 36 ]; do sleep 5; n=$((n+1)); done
+for i in 1 2 3 4; do
+  T1=$(date +%s)
+  gcloud compute instances reset "$NAME" --project "$PROJECT" --zone "$ZONE" --quiet >/dev/null
+  # ssh is back when the guest's agent is; then the services, then the session.
+  n=0; until ssh_vm "true" >/dev/null 2>>"$EVIDENCE/ssh.err" || [ $n -ge 36 ]; do sleep 5; n=$((n+1)); done
+  ssh_vm "true" >/dev/null 2>>"$EVIDENCE/ssh.err" || { log "no ssh to $NAME within 3 minutes of reset $i"; exit 1; }
+  n=0; until ssh_vm "sudo journalctl -b -u sagvd --no-pager -o cat | grep -q 'sagvd session opened'" >/dev/null 2>>"$EVIDENCE/ssh.err" || [ $n -ge 36 ]; do sleep 5; n=$((n+1)); done
+  ssh_vm "sudo journalctl -b -u sagvd -u acp-compute --no-pager -o short-iso" > "$EVIDENCE/after-reboot/journal-this-boot.txt" 2>>"$EVIDENCE/ssh.err" || true
+  grep -q 'sagvd session opened' "$EVIDENCE/after-reboot/journal-this-boot.txt" || { log "after reset $i the worker did not open a session (after-reboot/journal-this-boot.txt)"; exit 1; }
+  log "back after reset $i in $(( $(date +%s) - T1 )) s: the session opened on this boot"
+done
 ssh_vm "sudo vg health" > "$EVIDENCE/after-reboot/health.txt" 2>>"$EVIDENCE/ssh.err" || true
-ssh_vm "sudo journalctl -b -u sagvd -u acp-compute --no-pager -o short-iso" > "$EVIDENCE/after-reboot/journal-this-boot.txt" 2>>"$EVIDENCE/ssh.err" || true
 ssh_vm "sudo journalctl --list-boots --no-pager" > "$EVIDENCE/after-reboot/boots.txt" 2>>"$EVIDENCE/ssh.err" || true
 ssh_vm "sudo tail -3 /var/log/vaultgenome-deploy.log" > "$EVIDENCE/after-reboot/startup-second-boot.txt" 2>>"$EVIDENCE/ssh.err" || true
 # The vTPM's PCRs on this boot, beside the record's at seal time (a vTPM host).
@@ -92,8 +99,7 @@ if [ -f "$EVIDENCE/deploy/guest/pcrs-at-seal.txt" ]; then
   ssh_vm "sudo tpm2_pcrread sha256:0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,23" > "$EVIDENCE/after-reboot/pcrs.txt" 2>>"$EVIDENCE/ssh.err" || true
   diff "$EVIDENCE/deploy/guest/pcrs-at-seal.txt" "$EVIDENCE/after-reboot/pcrs.txt" > "$EVIDENCE/after-reboot/pcrs-diff.txt" 2>&1 || true
 fi
-grep -q 'sagvd session opened' "$EVIDENCE/after-reboot/journal-this-boot.txt" || { log "after the reset the worker did not open a session (after-reboot/journal-this-boot.txt)"; exit 1; }
-log "back after the reset in $(( $(date +%s) - T1 )) s: $(grep -c 'Active: active' "$EVIDENCE/after-reboot/health.txt" || true) of 2 services active, the session opened on this boot"
+log "$(grep -c 'Active: active' "$EVIDENCE/after-reboot/health.txt" || true) of 2 services active"
 
 log "== 3. a second gate job over ssh, and the chain verified across the reboot"
 ssh_vm "sudo vg submit gen-0.genome gen-0.key" > "$EVIDENCE/after-reboot/submit.txt" 2>>"$EVIDENCE/ssh.err" || { cat "$EVIDENCE/after-reboot/submit.txt"; log "vg submit failed"; exit 1; }
@@ -108,7 +114,7 @@ EVENTS2="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["even
 OK2="$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1]))["ok"]).lower())' "$EVIDENCE/after-reboot/audit-verify.json")"
 [ "$OK2" = true ] && [ "$EVENTS2" -gt "$EVENTS1" ] || { log "the audit chain after the reboot: ok=$OK2 events=$EVENTS2 (was $EVENTS1)"; exit 1; }
 log "second job: $(cat "$EVIDENCE/after-reboot/submit.txt" | tail -1); the chain verifies, $EVENTS2 events (was $EVENTS1)"
-{ echo "release=$TAG"; echo "platform=$PLATFORM"; echo "instance=$NAME"; echo "zone=$ZONE"; echo "project=$PROJECT"; echo "stamp=$STAMP"; echo "events_after_first_job=$EVENTS1"; echo "events_after_reboot_and_second_job=$EVENTS2"; echo "deploy_seconds=$(( T1 - T0 ))"; } > "$EVIDENCE/summary.txt"
+{ echo "release=$TAG"; echo "platform=$PLATFORM"; echo "instance=$NAME"; echo "zone=$ZONE"; echo "project=$PROJECT"; echo "stamp=$STAMP"; echo "events_after_first_job=$EVENTS1"; echo "events_after_reboot_and_second_job=$EVENTS2"; echo "deploy_seconds=$(( DEPLOYED - T0 ))"; } > "$EVIDENCE/summary.txt"
 
 # This machine's path to the tree is taken out of what deploy.sh printed:
 # the record keeps what follows it.

@@ -509,7 +509,7 @@ func (v *gceVTPM) quoteOnce(challenge [32]byte) (msg, sig []byte, err error) {
 	msgPath, sigPath := filepath.Join(dir, "quote.msg"), filepath.Join(dir, "quote.sig")
 	if _, err := runCommand(v.timeout, v.tool("tpm2_quote"), "-c", filepath.Join(v.dir, "ak.ctx"), "-l", v.pcrs, "-q", hex.EncodeToString(challenge[:]),
 		"-g", "sha256", "-m", msgPath, "-s", sigPath, "-f", "plain"); err != nil {
-		return nil, nil, fmt.Errorf("TPM quote: %w", err)
+		return nil, nil, fmt.Errorf("TPM quote: %w", ifLocked(err))
 	}
 	if msg, err = os.ReadFile(msgPath); err != nil {
 		return nil, nil, err

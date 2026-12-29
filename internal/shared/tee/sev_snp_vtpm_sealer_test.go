@@ -44,7 +44,8 @@ func TestSEVSNPVTPMSealerOpensOnlyWhereChipAndBootAgree(t *testing.T) {
 	_, err = chipOnly.Unseal(inner, aad)
 	require.NoError(t, err, "the chip's key does not see the kernel")
 	_, err = s.Unseal(blob, aad)
-	require.ErrorContains(t, err, "the vTPM refuses this boot")
+	require.ErrorContains(t, err, "sev-snp+tpm2: the vTPM: ")
+	require.ErrorContains(t, err, "refused to unseal under this boot's PCRs")
 
 	// The same boot, another chip.
 	tpm.boot = "boot-1"

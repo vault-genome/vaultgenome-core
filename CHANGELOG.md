@@ -76,6 +76,15 @@ given release can still open.
   image's own upgrades pass them over and go on with the rest. The key files are
   sealed to that boot, and after a kernel that came by itself the next reboot
   could not open them.
+- Key files sealed to a TPM open after hard resets in a row. A TPM takes a hard
+  reset for a wrong guess at a password, and after a few of them, on Compute
+  Engine after the third, it locks for a time every key that it guards against
+  guessing. The key above the sealed files was one of those, and no daemon
+  started until the time was over. It is no longer: the sealed form is
+  `vault-genome/vtpm-sealed/v2`. A file sealed by an earlier release opens as it
+  did, and is free of the lock once it is sealed again from its copy; an earlier
+  release does not open the new form. A refusal by a locked TPM says that it is
+  locked. The kit `gcp-deploy` resets its machine four times in a row now.
 - After a refused host the deployment on AWS says what works: remove it and
   deploy again. A stop and a start leaves it half made.
 - The dashboard's "Time since last success" is empty until a job has succeeded,

@@ -59,7 +59,7 @@ func (s *SEVSNPVTPMSealer) Seal(plaintext, aad []byte) ([]byte, error) {
 func (s *SEVSNPVTPMSealer) Unseal(sealed, aad []byte) ([]byte, error) {
 	inner, err := s.vtpm.Unseal(sealed, aad)
 	if err != nil {
-		return nil, fmt.Errorf("sev-snp+tpm2: the vTPM refuses this boot: %w", err)
+		return nil, fmt.Errorf("sev-snp+tpm2: the vTPM: %w", err)
 	}
 	plain, err := s.chip.Unseal(inner, aad)
 	if err != nil {
