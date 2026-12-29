@@ -1,0 +1,3 @@
+identity=/var/folders/3y/gqzv7lqn2xz97x45cvn_p8900000gn/T/tmp.w2fhgE0dRv/operator/identity-custodian-1.json,endpoint=https://34.147.21.81:8444,place=gcp-europe-west4
+identity=/var/folders/3y/gqzv7lqn2xz97x45cvn_p8900000gn/T/tmp.w2fhgE0dRv/operator/identity-custodian-2.json,endpoint=https://18.222.144.11:8444,place=aws-us-east-2
+identity=/var/folders/3y/gqzv7lqn2xz97x45cvn_p8900000gn/T/tmp.w2fhgE0dRv/operator/identity-custodian-3.json,endpoint=https://108.143.186.21:8444,place=azure-westeurope

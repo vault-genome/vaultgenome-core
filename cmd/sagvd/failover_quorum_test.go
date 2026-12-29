@@ -297,7 +297,10 @@ func sentinelOf(t *testing.T, pol failover.Policy, f *failoverFixture, outbox st
 	require.NoError(t, err)
 	custody, err := pol.SentinelCustody(machines)
 	require.NoError(t, err)
-	custody.Ask, custody.AskEvery, custody.AskTimeout, custody.Lineage = sentinel.HTTPWords{}, 10*time.Millisecond, 500*time.Millisecond, sentinel.HTTPLineage{}
+	// Each asking has the time the product gives one: how its set came to be a
+	// custodian reads back from what it keeps, the longer the more often the
+	// set changed.
+	custody.Ask, custody.AskEvery, custody.Lineage = sentinel.HTTPWords{}, 10*time.Millisecond, sentinel.HTTPLineage{}
 	state = modelState(t, "weights v1")
 	gen0, canary = sealing(t, sentinel.Config{Source: stateDir{state}, Outbox: outbox, Key: f.sentinel, Custody: custody}, 0)
 	return state, gen0, canary

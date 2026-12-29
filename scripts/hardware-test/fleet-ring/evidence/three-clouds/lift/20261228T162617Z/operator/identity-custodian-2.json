@@ -1,0 +1,52 @@
+{
+  "authority_kid": "custodian-2",
+  "authority_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA2xX1zCvv6YtY4+uKKs5z7dav94tp8F8/BNZo3EQ5PLM=\n-----END PUBLIC KEY-----\n",
+  "authority_signature_suite": "ed25519",
+  "tee_provider": "aws-sev-snp",
+  "tee_measurement_hex": "7a89cceaaba0bbdddc4f775acca3ef15d1f9bf8abccdc6115cfad7fb8eae113df3ee0bb50efa34db9c53ae065b1dc766",
+  "sealer": "sev-snp-derived-key",
+  "aws_sev_snp": {
+    "csp_id": "CN=cc-us-east-2.amazonaws.com",
+    "product": "Milan",
+    "vlek_sha256": "65d5b55ba7bb976aa327d7d1203620d6d132d08f5407c37d694c2e073b7f0f4f",
+    "vlek_not_after": "2027-10-01T05:01:23Z"
+  },
+  "sev_snp_policy": {
+    "bulletins_read_on": "2026-12-25",
+    "floors": {
+      "Bergamo/Siena": "snp 0x1e microcode 0x1f, mitigation vector bits 0x3fb, alias check, ECC",
+      "Genoa": "snp 0x1e microcode 0x5b, mitigation vector bits 0x3fb, alias check, ECC",
+      "Genoa-X": "snp 0x1e microcode 0x5b, mitigation vector bits 0x3fb, alias check, ECC",
+      "Milan": "bootloader 0x3 snp 0x1f microcode 0xe1, mitigation vector bits 0xfea, alias check, ECC",
+      "Milan-X": "bootloader 0x3 snp 0x1f microcode 0x4e, mitigation vector bits 0xfea, alias check, ECC",
+      "Turin": "snp 0x8 microcode 0x76, mitigation vector bits 0x7fff, ECC",
+      "Turin Dense": "snp 0x8 microcode 0x67, mitigation vector bits 0x7fff, ECC"
+    }
+  },
+  "audit_kid": "custodian-2-audit",
+  "audit_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAYG0YsVmGgCY5bbljXo/oHt4HzuDIzQwanhIqjfgn2UA=\n-----END PUBLIC KEY-----\n",
+  "audit_signature_suite": "ed25519",
+  "key_escrow_tag": "0c73d5e5fde15198",
+  "key_escrow_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VuAyEAmeJ31nG5TRPqBw/8VGk4mRSH9LsiaoBgKuJFnw6SvVY=\n-----END PUBLIC KEY-----\n",
+  "key_escrow_storage": "sealed:aws-sev-snp",
+  "key_escrow_suite": "hpke-x25519-v2",
+  "crypto_profile": "general",
+  "kem_suites": [
+    "hpke-x25519-v2",
+    "hpke-p384-v2",
+    "hpke-mlkem768-v2",
+    "hpke-mlkem1024-p384-v2",
+    "hpke-xwing-v2"
+  ],
+  "signature_suite": "ed25519",
+  "signature_suites": [
+    "ed25519",
+    "ecdsa-p384-sha384",
+    "ml-dsa-87"
+  ],
+  "fips140": {
+    "enabled": false,
+    "enforced": false,
+    "version": "latest"
+  }
+}

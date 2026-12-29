@@ -1,0 +1,71 @@
+{
+  "http": {
+    "listen_address": "0.0.0.0:8443",
+    "bearer_token_file": "/opt/fr/home/api_token",
+    "tls": {
+      "enabled": true,
+      "server_cert": "/opt/fr/home/server.crt",
+      "server_key": "/opt/fr/home/server.key",
+      "client_cas": "/opt/fr/home/tree/shared/tls/ca.crt"
+    }
+  },
+  "tee": {
+    "provider": "gcp-sev-snp",
+    "workload_descriptor": "acp-bootstrap-destination-v1"
+  },
+  "source_authority": {},
+  "custody": {
+    "policy_path": "/opt/fr/home/policy.json",
+    "operator_kid": "operator-1",
+    "operator_public_key_path": "/opt/fr/home/operator.pem",
+    "custodian_verifiers": "/opt/fr/home/verifiers.json"
+  },
+  "genome": {
+    "restore_dir": "/opt/fr/home/restored",
+    "rescan_seconds": 1,
+    "gate": {
+      "command": [
+        "/opt/fr/home/door.sh",
+        "{genome}"
+      ],
+      "atol": 0.01,
+      "rtol": 0.001,
+      "required": true,
+      "timeout_seconds": 300
+    },
+    "ring": {
+      "server": 1,
+      "sentinel_key": "/opt/fr/home/sentinel.seed",
+      "chains_dir": "/opt/fr/home/chains",
+      "model_dir": "/opt/fr/home/model",
+      "train": {
+        "command": [
+          "/bin/bash",
+          "/opt/fr/home/train.sh"
+        ]
+      },
+      "transport": {
+        "tls": {
+          "enabled": true,
+          "client_cert": "/opt/fr/home/tree/acp-compute/tls/client.crt",
+          "client_key": "/opt/fr/home/tree/acp-compute/tls/client.key",
+          "ca_bundle": "/opt/fr/home/fleet-cas.pem"
+        }
+      },
+      "sentinel": {
+        "tripwires": [
+          "/opt/fr/home/canary"
+        ],
+        "arming": "/opt/fr/home/armed/arming.json",
+        "custodian_ca": "/opt/fr/home/word-cas.pem"
+      }
+    }
+  },
+  "health": {
+    "listen_address": "127.0.0.1:8080"
+  },
+  "log": {
+    "level": "debug",
+    "format": "json"
+  }
+}

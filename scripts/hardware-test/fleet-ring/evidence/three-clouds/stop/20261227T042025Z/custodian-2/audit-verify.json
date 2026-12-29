@@ -1,0 +1,1 @@
+{"ok":true,"audit_path":"/opt/fr/home/xcc-audit.db","archive_dir":"/opt/fr/home/archive","signature_suite":"ed25519","event_count":5,"tip":"f40ebc2f5d6ee2a1a309ab32dc4f3e91a97d4d7c1ef829d656e04517fce14c2f","segments":[{"path":"/opt/fr/home/xcc-audit.db","first_index":0,"events":5,"tip":"f40ebc2f5d6ee2a1a309ab32dc4f3e91a97d4d7c1ef829d656e04517fce14c2f","live":true}]}

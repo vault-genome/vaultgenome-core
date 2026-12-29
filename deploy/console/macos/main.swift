@@ -25,9 +25,10 @@ final class Console: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
     private var failed = false // it could not be loaded, or not be kept
     private var began = ContinuousClock.now
     private var title: NSKeyValueObservation?
-    /// Passes a person opened, from the menu or in the Finder, that the page has not been given yet.
+    /// Passes a person opened, from the menu or in the Finder, that no page has answered for yet.
     private var passes: [URL] = []
-    private var giving = false
+    private var giving = 0, given = 0 // the number of the giving that is not over yet, or 0, and of the last one
+    private var goes = false // the page is going to another with the last one, and is given no more
 
     override init() {
         let settings = WKWebViewConfiguration()
@@ -141,16 +142,23 @@ final class Console: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
     }
 
     /// Gives the page one pass after another. It opens them as it does a file chosen or dropped there, and says itself
-    /// what is wrong with one. Where it goes to another page with a pass, that page is given the next. While the page is
-    /// lost the passes wait.
+    /// what is wrong with one. Where it goes to another page with a pass, that page is given the next. Where it goes, or
+    /// dies, before it has answered for one, the page that comes is given that one again: a pass opened twice is open.
+    /// While the page is lost the passes wait.
     private func give() {
-        guard page != nil, !web.isLoading, !lost, !giving, !passes.isEmpty else { return }
-        giving = true
-        let raw = (try? String(contentsOf: passes.removeFirst(), encoding: .utf8)) ?? ""
+        guard page != nil, !web.isLoading, !lost, giving == 0, !goes, let pass = passes.first else { return }
+        given += 1
+        giving = given
+        let nth = given
+        let raw = (try? String(contentsOf: pass, encoding: .utf8)) ?? ""
         Task {
-            let went = try? await web.callAsyncJavaScript("return await openPass(new Blob([raw])) === true", arguments: ["raw": raw], contentWorld: .page)
-            giving = false
-            if went as? Bool != true { give() }
+            let said = try? await web.callAsyncJavaScript("return await openPass(new Blob([raw])) === true", arguments: ["raw": raw], contentWorld: .page)
+            guard nth == giving else { return } // another page has the pass by now
+            giving = 0
+            guard let went = said as? Bool, went || !web.isLoading else { return } // the next page is given it
+            passes.removeFirst()
+            goes = went
+            give()
         }
     }
 
@@ -163,12 +171,20 @@ final class Console: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUI
         decisionHandler(to?.scheme == "http" && to?.host() == page?.host() && to?.port == page?.port ? .allow : .cancel)
     }
 
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { give() }
+    /// Another page is in the place of the one that had the pass.
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { giving = 0 }
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { stands() }
+
+    /// The page goes nowhere: all of it is there, or its way elsewhere came to nothing.
+    private func stands() {
+        goes = false
+        give()
+    }
 
     /// Nobody answers where the page is. A load that gives way to another, or is refused because it was sent elsewhere,
     /// has not failed.
     private func fails(_ why: any Error) {
-        guard let why = why as? URLError, why.code != .cancelled else { return }
+        guard let why = why as? URLError, why.code != .cancelled else { return stands() }
         failed = true
         again()
     }

@@ -1,0 +1,91 @@
+{
+  "genome": {
+    "gate": {
+      "atol": 0.01,
+      "rtol": 0.001,
+      "max_non_critical_outliers": 0
+    }
+  },
+  "audit": {},
+  "vault": {
+    "listen_address": "127.0.0.1:9443",
+    "tls": {
+      "enabled": true,
+      "server_cert": "/opt/fr/home/tree/sagvd/tls/server.crt",
+      "server_key": "/opt/fr/home/tree/sagvd/tls/server.key",
+      "client_cas": "/opt/fr/home/tree/shared/tls/ca.crt"
+    }
+  },
+  "http_api": {
+    "listen_address": "127.0.0.1:9080",
+    "bearer_token_file": "/opt/fr/home/tree/sagvd/api_token"
+  },
+  "tee": {
+    "workload_descriptor": "sagvd-fleet-ring-custodian-v1",
+    "provider": "aws-sev-snp",
+    "peer": {
+      "provider": "aws-sev-snp",
+      "measurement_path": "/opt/fr/home/peer.meas",
+      "amd_cert_chain_path": "/opt/fr/home/amd-milan-vlek-cert_chain.pem"
+    }
+  },
+  "keys": {
+    "authority_signing": {
+      "kid": "custodian-2",
+      "seed_path": "/opt/fr/home/tree/sagvd/authority_signing_seed"
+    },
+    "audit_signing": {
+      "kid": "custodian-2-audit",
+      "seed_path": "/opt/fr/home/tree/sagvd/audit_signing_seed"
+    },
+    "session_sealing": {
+      "kid": "session-sealing",
+      "material_path": "/opt/fr/home/tree/shared/sealing.key"
+    }
+  },
+  "workers": {
+    "registry_path": "/opt/fr/home/tree/shared/workers.json"
+  },
+  "health": {
+    "listen_address": "127.0.0.1:9081"
+  },
+  "log": {
+    "level": "debug",
+    "format": "json"
+  },
+  "crosscloud": {
+    "enabled": true,
+    "audit_log_path": "/opt/fr/home/xcc-audit.db",
+    "operator_stop": {
+      "kid": "operator-1",
+      "public_key_path": "/opt/fr/home/operator.pem",
+      "list_path": "/opt/fr/home/stop.json"
+    },
+    "policy_version": "fleet-ring-v1",
+    "policy_allow_list_path": "/opt/fr/home/allow.json",
+    "verifier_registry_path": "/opt/fr/home/verifiers.json",
+    "transport_bearer_token": "858360b3bd7ee9da0a554ed2645801204a225b33cd4ca7f81d1448842587d900",
+    "request_timeout_seconds": 10,
+    "transport_tls": {
+      "enabled": true,
+      "client_cert": "/opt/fr/home/transport/client.crt",
+      "client_key": "/opt/fr/home/transport/client.key",
+      "ca_bundle": "/opt/fr/home/fleet-cas.pem"
+    },
+    "key_escrow_path": "/opt/fr/home/escrow.sealed",
+    "custody": {
+      "keys_dir": "/opt/fr/home/share-keys",
+      "listen_address": "0.0.0.0:8444",
+      "tls": {
+        "enabled": true,
+        "server_cert": "/opt/fr/home/word.crt",
+        "server_key": "/opt/fr/home/word.key"
+      },
+      "peer_ca": "/opt/fr/home/word-cas.pem",
+      "console": {
+        "listen_address": "0.0.0.0:8445",
+        "dir": "/opt/fr/home/console"
+      }
+    }
+  }
+}

@@ -39,7 +39,7 @@ satisfy AGPL's network-distribution clause.
 
 - Applies to every source file with the SPDX header
   `SPDX-License-Identifier: AGPL-3.0-or-later`. New files MUST carry
-  this header — `make check-license` enforces this in CI.
+  this header — `make license-headers` enforces this in CI.
 - Any user who runs Vault Genome over a network MUST make the modified
   source available to that network's users (AGPL §13). This includes:
   SaaS deployments, internal SaaS-style hosted instances, and

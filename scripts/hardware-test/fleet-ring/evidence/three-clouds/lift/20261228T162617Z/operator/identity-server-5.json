@@ -1,0 +1,8 @@
+{
+  "tee": "gcp-sev-snp",
+  "measurement_hex": "2c2d47126e0bc411d951728d272f3a7b8a4e65a080cb17309419529dad7321074b7481b6a27e303081673e21ad739cda",
+  "sentinel": "sentinel-6ad5e5bf9497cd39",
+  "sentinel_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAzhlYMFlTNnhvWyZT60lDjg3rwRIlSzP1rY1k2PfLqpA=\n-----END PUBLIC KEY-----\n",
+  "sentinel_signature_suite": "ed25519",
+  "chip_id_hex": "95ec85f055313a38c4315db13b9d212cc5ece887636946f9d8a6fc9587381c3f5e61b8d968f1d6785f5d14cf6b11bdcec8aef50be83f922470e3c1e8e2e57713"
+}

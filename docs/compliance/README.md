@@ -8,6 +8,7 @@ this software do, where is the proof, and what remains ours?*
 | - | - |
 | [`controls.md`](controls.md) | The control catalogue: every thing the software does by construction, with its decision record, its code home, its proof (a claim with evidence, a trial row, a test in the gate), its trust boundary and its limit. The sector maps refer to it by identifier (`VG-nnn`). |
 | [`banking.md`](banking.md) | The banking map: DORA and its RTS on ICT risk management, 23 NYCRR Part 500, PCI DSS v4.0.1 by requirement number, the FFIEC booklet, the X9 and NIST registries for the cryptography in use, and the short list of what the bank must do itself. |
+| [`sev-snp-tcb-floors.md`](sev-snp-tcb-floors.md) | The versions a chip of AMD's is held to: every SEV-SNP bulletin that prints a value a report shows, by product, with the day AMD's page was read (VG-039). |
 | [`openssf-best-practices.md`](openssf-best-practices.md) | The OpenSSF Best Practices badge criteria, each mapped to where it is met in the tree — the one assurance mark the project pursues directly. |
 
 Sector maps are written one at a time, each after the primary texts
@@ -56,7 +57,10 @@ nothing but the work.
 
 The catalogue is revised with every ADR that adds, changes or retires a
 control, and checked in full against the tree at each release that
-changes a trust boundary. A sector map is revised when its texts change
+changes a trust boundary. What these pages name — a file, a test, a
+setting, a claim, a trial row, a decision — and what they count is held
+to the tree on every push (`test/doctrine/catalogue_test.go`); so is a
+place in the catalogue for every decision. A sector map is revised when its texts change
 (a new RTS, an amendment, a new revision of a registry) or when a
 control it cites changes meaning. The threat model
 ([`../security/threat_model.md`](../security/threat_model.md)) cites

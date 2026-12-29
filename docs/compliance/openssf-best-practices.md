@@ -25,7 +25,7 @@ has its reason recorded, and every SUGGESTED is answered.
 | sites_https | Met | github.com, vaultgenome.com (HTTPS) |
 | discussion | Met | GitHub issues and pull requests, searchable, no login to read |
 | english (SHOULD) | Met | All documentation and code comments in English |
-| maintained | Met | Releases v0.1.0–v0.3.2 in September 2026; the Unreleased section of `CHANGELOG.md` |
+| maintained | Met | A release every few weeks since September 2026 (`CHANGELOG.md`), and its Unreleased section |
 
 ## Change control
 
@@ -35,7 +35,7 @@ has its reason recorded, and every SUGGESTED is answered.
 | repo_distributed (SUGGESTED) | Met | git |
 | version_unique, version_semver (SUGGESTED), version_tags (SUGGESTED) | Met | Semantic Versioning (`CHANGELOG.md` header); each release a signed tag (`vX.Y.Z`) |
 | release_notes | Met | `CHANGELOG.md` (Keep a Changelog), linked from every GitHub release |
-| release_notes_vulns | Met | The *Security* subsection of each release names the advisories fixed (the Unreleased entry lists GO-2026-6603 … 6617) |
+| release_notes_vulns | Met | The *Security* subsection of each release names the advisories fixed (`CHANGELOG.md`) |
 
 ## Reporting
 
@@ -53,7 +53,7 @@ has its reason recorded, and every SUGGESTED is answered.
 | - | - | - |
 | build, build_common_tools (SUGGESTED), build_floss_tools (SHOULD) | Met | `Makefile` (`make build`), Go toolchain only; reproducible (`make verify-reproducible`) |
 | test, test_invocation (SHOULD) | Met | `go test ./...` (`make test`); `python -m pytest` for the worker |
-| test_most (SUGGESTED) | Met | Coverage thresholds per package enforced by `make coverage-thresholds` in the gate; mutation testing (`.github/workflows/mutation.yml`) |
+| test_most (SUGGESTED) | Met | Coverage thresholds per package enforced by `make coverage-thresholds` in the gate; once a week mutation testing, with a floor for each package (`.github/workflows/mutation.yml`, `scripts/mutation_floors.txt`) |
 | test_continuous_integration (SUGGESTED) | Met | `.github/workflows/vault-gate.yml` on every pull request and push to `main` |
 | test_policy, tests_are_added, tests_documented_added (SUGGESTED) | Met | `CONTRIBUTING.md`: the pull-request checklist requires tests for new behaviour; recent changes carry theirs (see the merged pull requests) |
 | warnings, warnings_fixed, warnings_strict (SUGGESTED) | Met | `go vet` and `golangci-lint` (`.golangci.yml`) in the gate; the gate fails on any finding |
@@ -63,10 +63,10 @@ has its reason recorded, and every SUGGESTED is answered.
 | Criterion | Status | Where |
 | - | - | - |
 | know_secure_design, know_common_errors | Met | `docs/security/threat_model.md`, the ADRs, and the maintainers' own standards work on attestation protocols |
-| crypto_published, crypto_floss | Met | X.509, ECDSA (P-256 for in-house keys; P-384 where a platform's certificates use it), Ed25519, X25519 (`crypto/ecdh`), AES-256-GCM (`internal/shared/crypto/gcm.go`), SHA-256/512 — all from the Go standard library; `golang.org/x/crypto/ocsp` for OCSP parsing |
-| crypto_call (SHOULD) | Met | No in-house primitives; the in-house code is encoding (CBOR/COSE, OCSP request, SPDM report parsing), with the primitives called from the standard library |
+| crypto_published, crypto_floss | Met | X.509, ECDSA (P-256 for in-house keys; P-384 where a platform's certificates use it), Ed25519, X25519 (`crypto/ecdh`), AES-256-GCM (`internal/shared/crypto/gcm.go`), SHA-256/384/512, ML-KEM and ML-DSA (FIPS 203, 204) — all from the Go standard library; the sharing of a key among custodians is Shamir's with Pedersen's commitments, both published (ADR 0042); `golang.org/x/crypto/ocsp` for OCSP parsing |
+| crypto_call (SHOULD) | Met | The primitives are called from the standard library; the in-house code is encoding (CBOR/COSE, OCSP request, SPDM report parsing) and the arithmetic of a key's shares over the library's P-384 (`internal/genome/keyshare/`), which no library offers, held to the published vectors of RFC 9380 and RFC 9591 and to a second reader in another language |
 | crypto_keylength, crypto_working, crypto_weaknesses (SHOULD) | Met | P-256/P-384, Ed25519, X25519, AES-256-GCM, SHA-256; nothing weaker is accepted by default |
-| crypto_pfs (SHOULD) | Met | TLS 1.3 (Go `crypto/tls`) on the Return Path and the operator API |
+| crypto_pfs (SHOULD) | Met | TLS 1.3 (Go `crypto/tls`), its key agreed anew for each connection by the hybrid of ML-KEM-768 and X25519, on every connection between the daemons and with a person's console; the operator's REST API has no TLS of its own and stays on the loopback or behind the deployer's |
 | crypto_password_storage | N/A | The software stores no passwords of external users (mutual TLS and bearer tokens) |
 | crypto_random | Met | `crypto/rand` for every key and nonce |
 | delivery_mitm, delivery_unsigned | Met | HTTPS downloads; releases signed with cosign (keyless) and carrying SLSA Build Level 3 provenance; `README.md` § Verify a release |
@@ -79,6 +79,6 @@ has its reason recorded, and every SUGGESTED is answered.
 | - | - | - |
 | static_analysis, static_analysis_common_vulnerabilities (SUGGESTED), static_analysis_often (SUGGESTED) | Met | CodeQL (`security-and-quality`) and Semgrep on every pull request (`.github/workflows/codeql.yml`, `semgrep.yml`) |
 | static_analysis_fixed | Met | CodeQL alerts land in the repository's Security tab and are fixed before the next release (the nine `go/log-injection` findings of October 2026 are fixed in this tree); what our own Semgrep rules find stops a change, and what the registry's rules find is triaged there |
-| dynamic_analysis, dynamic_analysis_enable_assertions (SUGGESTED) | Met | Eight `Fuzz*` targets on the in-house parsers and encodings (two with committed seed corpora) run under `go test` in the gate; the race detector (`make test-race`) in the gate; tests with assertions enabled |
+| dynamic_analysis, dynamic_analysis_enable_assertions (SUGGESTED) | Met | 22 fuzz targets (`Fuzz*`) on the in-house parsers and encodings run with their seeds under `go test` in the gate, and `make fuzz` runs each of them for twenty seconds; the race detector (`make test-race`) in the gate; tests with assertions enabled |
 | dynamic_analysis_unsafe (SUGGESTED) | N/A | Go and Python only; no memory-unsafe language in the product |
 | dynamic_analysis_fixed | Met | A fuzz or race finding fails the gate and is fixed before merge |

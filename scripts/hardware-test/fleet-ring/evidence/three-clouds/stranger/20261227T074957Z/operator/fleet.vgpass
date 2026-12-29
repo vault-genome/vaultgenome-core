@@ -1,0 +1,181 @@
+{
+  "schema": "vault-genome/fleet-pass/v1",
+  "operator_key_id": "operator-1",
+  "operator_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA707vgQvbtC0+usS6ZZUhI+X5iOHiuiT5dXyWclx1/mk=\n-----END PUBLIC KEY-----\n",
+  "policy": {
+    "schema": "vault-genome/failover-policy/v5",
+    "serial": 1,
+    "issued_at": "2026-12-27T08:07:25Z",
+    "not_after": "2027-01-26T08:07:25Z",
+    "fleet": {
+      "servers": [
+        {
+          "index": 1,
+          "label": "server 1",
+          "place": "gcp-europe-west4",
+          "kind": "gcp-sev-snp",
+          "endpoint": "https://35.204.232.177:8443",
+          "measurements": [
+            "2c2d47126e0bc411d951728d272f3a7b8a4e65a080cb17309419529dad7321074b7481b6a27e303081673e21ad739cda"
+          ],
+          "pin": {
+            "chip_id": "6411d12c61760414cd626e77b53ac06aa796057f4c5089b8eb5760c6f5915ed67ce63781b06ed7da3bff179591c8b093d3fb3f91b7f71934014f001ce88b68ea"
+          },
+          "sentinel": {
+            "public_key": "Ol0SKZ9tj+O5wm2dVLgVhwkdST6EL2GuISpXmkyOsKc=",
+            "measurements": [
+              "2c2d47126e0bc411d951728d272f3a7b8a4e65a080cb17309419529dad7321074b7481b6a27e303081673e21ad739cda"
+            ],
+            "arming": "99e0db24c3e4a62b1bdc90b78ab274f5cafec7d9b052dad9904e11af2fca9b51"
+          }
+        },
+        {
+          "index": 2,
+          "label": "server 2",
+          "place": "aws-us-east-2",
+          "kind": "aws-sev-snp",
+          "endpoint": "https://18.216.217.203:8443",
+          "measurements": [
+            "c7b48b97c5fa830743ac09d1076097c1790d7818daedfd7f915e6c50b42f958a881539b22a5cdfbea2b301ef7259e91a"
+          ],
+          "pin": {
+            "csp_ids": [
+              "CN=cc-us-east-2.amazonaws.com"
+            ]
+          },
+          "sentinel": {
+            "public_key": "HW0vwAxbmxUJB0JRXoA3G3FXFj55/PiHkZhRyBZSdwM=",
+            "measurements": [
+              "c7b48b97c5fa830743ac09d1076097c1790d7818daedfd7f915e6c50b42f958a881539b22a5cdfbea2b301ef7259e91a"
+            ],
+            "arming": "45c33d22b5dec8fc384b2673724dd26728efee81bb9f60c7ad806b2fa8c6b7ee"
+          }
+        },
+        {
+          "index": 3,
+          "label": "server 3",
+          "place": "azure-westeurope",
+          "kind": "azure-sev-snp",
+          "endpoint": "https://98.71.235.43:8443",
+          "measurements": [
+            "6587d41e46995d71808f7d92d859e0ed093bea3c55a342c866a20cd1a213ae4e20241bdbc44d5255222da65cce1c7f48"
+          ],
+          "pin": {
+            "chip_id": "440a87a000d2cba817d519dad14d8309172bef0218900d55f9563d86ccfb38db92e2e5e75056016200f502cc04082d193b79c89b8654ff85b7edaed84289fc16"
+          },
+          "sentinel": {
+            "public_key": "8jowTATQkbMlLjFSYiJaaHfEQgEjjTsfTYMb4J+DGrE=",
+            "measurements": [
+              "6587d41e46995d71808f7d92d859e0ed093bea3c55a342c866a20cd1a213ae4e20241bdbc44d5255222da65cce1c7f48"
+            ],
+            "arming": "b210087804cfd314fdbd508de51db864df64bc2636915b1ff1b01df639747a1f"
+          }
+        },
+        {
+          "index": 4,
+          "label": "server 4",
+          "place": "gcp-us-central1",
+          "kind": "gcp-sev-snp",
+          "endpoint": "https://35.254.24.92:8443",
+          "measurements": [
+            "2c2d47126e0bc411d951728d272f3a7b8a4e65a080cb17309419529dad7321074b7481b6a27e303081673e21ad739cda"
+          ],
+          "pin": {
+            "chip_id": "f19d8c3beee9e4e8ee6ad12f198976a83db5a42bb83030d646eca52353a3b4aa1b5f9293b06aad8d78833d8b616b536a51473aa0c74bc2ef401f1bdd6edb8bff"
+          },
+          "sentinel": {
+            "public_key": "WVEjsNdxkY4uz8v5rRlBDPFkoZx0rErG+6DBxBfSCOI=",
+            "measurements": [
+              "2c2d47126e0bc411d951728d272f3a7b8a4e65a080cb17309419529dad7321074b7481b6a27e303081673e21ad739cda"
+            ],
+            "arming": "1960c4b8d0749636d0efee932b116adcb4f9acc11c5330f8b141dfb37904b802"
+          }
+        },
+        {
+          "index": 5,
+          "label": "server 5",
+          "place": "gcp-europe-west3",
+          "kind": "gcp-sev-snp",
+          "endpoint": "https://35.198.186.202:8443",
+          "measurements": [
+            "2c2d47126e0bc411d951728d272f3a7b8a4e65a080cb17309419529dad7321074b7481b6a27e303081673e21ad739cda"
+          ],
+          "pin": {
+            "chip_id": "3811a9295c375ae47f05d3e356ce49a9dbecd8242223396e25d5ffa8cf6e53c6a1cfd0d71608ccb6d782e4aa043b6e103c1c9be402f71a3adbf142d340eaef51"
+          },
+          "sentinel": {
+            "public_key": "ZExYZ29iquha83MZVa44KO8m+ISq83tHsPCcBH+SIMM=",
+            "measurements": [
+              "2c2d47126e0bc411d951728d272f3a7b8a4e65a080cb17309419529dad7321074b7481b6a27e303081673e21ad739cda"
+            ],
+            "arming": "a25a31f35c90bd4b5296f1ce27dce7a851973f140c3ff575763f91f28851e5e4"
+          }
+        }
+      ],
+      "primary": 1
+    },
+    "custody": {
+      "threshold": 2,
+      "custodians": [
+        {
+          "index": 1,
+          "signing_key_id": "custodian-1",
+          "signing_public_key": "L4aM7aLizFllhYRpdYdigr22uGF65s98A/bMGUnR6nM=",
+          "escrow_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VuAyEAhfoooGP+Jts3dfsljASDKwcUkXMHH24ZDY/SLyD9tH8=\n-----END PUBLIC KEY-----\n",
+          "kind": "gcp-sev-snp-vtpm",
+          "measurements": [
+            "b75f6e56a86f413908335199014c353d8351d223b0acae723433333caaa34b4b8b14aa232372d1ac0544e157dd057bf7"
+          ],
+          "endpoint": "https://34.6.69.53:8444",
+          "place": "gcp-europe-west4"
+        },
+        {
+          "index": 2,
+          "signing_key_id": "custodian-2",
+          "signing_public_key": "GJWvuGDpiUmdy0jQKJotVPEgG2lUUA19hFJ4nFuxMsE=",
+          "escrow_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VuAyEAPEvAPx9NKrZ7KuR0L+mBcIObZIBL1a/kXUrTFWgzrxM=\n-----END PUBLIC KEY-----\n",
+          "kind": "aws-sev-snp",
+          "measurements": [
+            "7a89cceaaba0bbdddc4f775acca3ef15d1f9bf8abccdc6115cfad7fb8eae113df3ee0bb50efa34db9c53ae065b1dc766"
+          ],
+          "endpoint": "https://3.16.37.47:8444",
+          "place": "aws-us-east-2"
+        },
+        {
+          "index": 3,
+          "signing_key_id": "custodian-3",
+          "signing_public_key": "FFQi8KvHnSwXFR2vRmF+nKgbfm5eZwuNhEBATZBBP/k=",
+          "escrow_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VuAyEAzAHmB65xd1FC61U6Jltl4258YIuHQzKFhNS6s8NnWi8=\n-----END PUBLIC KEY-----\n",
+          "kind": "azure-sev-snp",
+          "measurements": [
+            "6587d41e46995d71808f7d92d859e0ed093bea3c55a342c866a20cd1a213ae4e20241bdbc44d5255222da65cce1c7f48"
+          ],
+          "endpoint": "https://20.13.8.27:8444",
+          "place": "azure-westeurope"
+        }
+      ]
+    },
+    "triggers": {
+      "compromise_report": true,
+      "heartbeat_timeout_seconds": 30
+    },
+    "require_gate": "EQUIVALENT",
+    "reason": "the fleet-ring kit on machines: stranger, three-clouds",
+    "signing_key_id": "operator-1",
+    "signature": "EQ2M9Qmw4dq+563er7Uz4xTuVpuqWMPUEuBL5K9QMndy8w2KfF/4PYTpUZTXKEAWpf1RXSZK9n///Cs2m5xZCA=="
+  },
+  "machines": [
+    {
+      "signing_key_id": "custodian-1",
+      "address": "34.6.69.53:8445"
+    },
+    {
+      "signing_key_id": "custodian-2",
+      "address": "3.16.37.47:8445"
+    },
+    {
+      "signing_key_id": "custodian-3",
+      "address": "20.13.8.27:8445"
+    }
+  ]
+}

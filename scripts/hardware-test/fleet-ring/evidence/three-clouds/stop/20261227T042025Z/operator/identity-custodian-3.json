@@ -1,0 +1,52 @@
+{
+  "authority_kid": "custodian-3",
+  "authority_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAOIfW5ctuBdb1+dZi//JL5QmbQhxBSfDlgqN28dO8VHo=\n-----END PUBLIC KEY-----\n",
+  "authority_signature_suite": "ed25519",
+  "tee_provider": "azure-sev-snp",
+  "tee_measurement_hex": "6587d41e46995d71808f7d92d859e0ed093bea3c55a342c866a20cd1a213ae4e20241bdbc44d5255222da65cce1c7f48",
+  "sealer": "tpm2",
+  "vtpm": {
+    "pcrs": [
+      "sha256:0,1,2,3,4,5,6,7,8,9,11,12,13,14"
+    ],
+    "pcr_digest_hex": "4e4213ebf050d5c44c87d1788614a474b84bceeb377ecbf2bf7879ffa0d83db8"
+  },
+  "sev_snp_policy": {
+    "bulletins_read_on": "2026-12-25",
+    "floors": {
+      "Bergamo/Siena": "snp 0x1e microcode 0x1f, mitigation vector bits 0x3fb, alias check, ECC",
+      "Genoa": "snp 0x1e microcode 0x5b, mitigation vector bits 0x3fb, alias check, ECC",
+      "Genoa-X": "snp 0x1e microcode 0x5b, mitigation vector bits 0x3fb, alias check, ECC",
+      "Milan": "bootloader 0x3 snp 0x1f microcode 0xe1, mitigation vector bits 0xfea, alias check, ECC",
+      "Milan-X": "bootloader 0x3 snp 0x1f microcode 0x4e, mitigation vector bits 0xfea, alias check, ECC",
+      "Turin": "snp 0x8 microcode 0x76, mitigation vector bits 0x7fff, ECC",
+      "Turin Dense": "snp 0x8 microcode 0x67, mitigation vector bits 0x7fff, ECC"
+    }
+  },
+  "audit_kid": "custodian-3-audit",
+  "audit_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAqDHaB/7IcUo3YD5tCy5UKzFec2VNsO7/+jM2ADvtCUQ=\n-----END PUBLIC KEY-----\n",
+  "audit_signature_suite": "ed25519",
+  "key_escrow_tag": "b920d4cd95bd3049",
+  "key_escrow_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VuAyEAfYd1GCHqiRLI9+Bzw5wlXp/lJY/QrGqqcJRb1o2AHHc=\n-----END PUBLIC KEY-----\n",
+  "key_escrow_storage": "sealed:azure-sev-snp",
+  "key_escrow_suite": "hpke-x25519-v2",
+  "crypto_profile": "general",
+  "kem_suites": [
+    "hpke-x25519-v2",
+    "hpke-p384-v2",
+    "hpke-mlkem768-v2",
+    "hpke-mlkem1024-p384-v2",
+    "hpke-xwing-v2"
+  ],
+  "signature_suite": "ed25519",
+  "signature_suites": [
+    "ed25519",
+    "ecdsa-p384-sha384",
+    "ml-dsa-87"
+  ],
+  "fips140": {
+    "enabled": false,
+    "enforced": false,
+    "version": "latest"
+  }
+}

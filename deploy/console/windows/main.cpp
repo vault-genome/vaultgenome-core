@@ -8,11 +8,14 @@
 #include <windows.h>
 
 #include <dwmapi.h>
+#include <roapi.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shlwapi.h>
 #include <shobjidl.h>
+#include <windows.data.json.h>
 #include <wrl.h>
+#include <wrl/wrappers/corewrappers.h>
 
 #include <WebView2.h>
 #include <WebView2EnvironmentOptions.h>
@@ -29,6 +32,8 @@
 using Microsoft::WRL::Callback;
 using Microsoft::WRL::ComPtr;
 using Microsoft::WRL::Make;
+using Microsoft::WRL::Wrappers::HString;
+using Microsoft::WRL::Wrappers::HStringReference;
 
 namespace {
 
@@ -37,6 +42,7 @@ constexpr wchar_t kClass[] = L"VaultGenome";            // of the window: how a 
 constexpr wchar_t kKey[] = L"Software\\VaultGenome";    // where the window was, in the person's own registry
 constexpr UINT kSaid = WM_APP;                          // the program said its first line
 constexpr UINT kSave = WM_APP + 1;                      // the page gives a person a file
+constexpr UINT kStands = WM_APP + 2;                    // asked by a second start: whether the window is not leaving
 constexpr UINT_PTR kAgain = 1;                          // the timer: the pause is over
 constexpr ULONGLONG kPause = 10'000;                    // from one run of the program to the next, at least
 constexpr COLORREF kPaper[] = {RGB(0xfb, 0xfb, 0xfd), RGB(0x1c, 0x1c, 0x1e)};  // the page's, by day and by night
@@ -45,6 +51,25 @@ std::wstring wide(std::string_view s) {
   std::wstring w(MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0), L'\0');
   MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), static_cast<int>(w.size()));
   return w;
+}
+
+/// What the engine is about to ask of somebody: its own number for that, in quotes, and the address.
+struct Question {
+  std::wstring nth, uri;
+};
+
+/// Reads it as the engine says it. There is nothing in it where that cannot be read.
+Question question(const wchar_t* json) {
+  ComPtr<ABI::Windows::Data::Json::IJsonObjectStatics> reads;
+  ComPtr<ABI::Windows::Data::Json::IJsonObject> all, request;
+  ComPtr<ABI::Windows::Data::Json::IJsonValue> number;
+  HString nth, uri;
+  if (FAILED(RoGetActivationFactory(HStringReference(RuntimeClass_Windows_Data_Json_JsonObject).Get(), IID_PPV_ARGS(&reads))) ||
+      FAILED(reads->Parse(HStringReference(json, static_cast<UINT32>(lstrlenW(json))).Get(), &all)) ||
+      FAILED(all->GetNamedValue(HStringReference(L"requestId").Get(), &number)) || FAILED(number->Stringify(nth.GetAddressOf())) ||
+      FAILED(all->GetNamedObject(HStringReference(L"request").Get(), &request)) ||
+      FAILED(request->GetNamedString(HStringReference(L"url").Get(), uri.GetAddressOf()))) return {};
+  return {nth.GetRawBuffer(nullptr), uri.GetRawBuffer(nullptr)};
 }
 
 /// The file or folder of that name beside this program.
@@ -170,6 +195,8 @@ class Console {
         DeleteObject(paper);
         return 1;
       }
+      case kStands:
+        return !leaving_;
       case WM_COPYDATA: {  // a pass that a person opened while this window stands
         const auto& d = *reinterpret_cast<COPYDATASTRUCT*>(b);
         passes_.emplace_back(static_cast<const wchar_t*>(d.lpData), d.cbData / sizeof(wchar_t));
@@ -188,6 +215,7 @@ class Console {
         save();
         return 0;
       case WM_DESTROY: {
+        leaving_ = true;
         WINDOWPLACEMENT p{sizeof p};
         GetWindowPlacement(w, &p);
         RegSetKeyValueW(HKEY_CURRENT_USER, kKey, L"Window", REG_BINARY, &p, sizeof p);
@@ -256,18 +284,15 @@ class Console {
           ComPtr<ICoreWebView2Environment10> e;
           ComPtr<ICoreWebView2ControllerOptions> o;
           if (FAILED(made) || FAILED(env->QueryInterface(IID_PPV_ARGS(&e))) || FAILED(e->CreateCoreWebView2ControllerOptions(&o))) return inTheBrowser();
-          environment_ = env;
           o->put_IsInPrivateModeEnabled(TRUE);
           return e->CreateCoreWebView2ControllerWithOptions(window_, o.Get(),
               Callback<ICoreWebView2CreateCoreWebView2ControllerCompletedHandler>([this](HRESULT shown, ICoreWebView2Controller* control) -> HRESULT {
                 if (FAILED(shown)) return inTheBrowser();
                 control_ = control;
                 control_->get_CoreWebView2(&web_);
-                hold();
                 look();
                 fit();
-                start();
-                return S_OK;
+                return hold();
               }).Get());
         }).Get());
     if (FAILED(hr)) inTheBrowser();
@@ -282,8 +307,8 @@ class Console {
     return S_OK;
   }
 
-  /// The page is the program's, and nothing else is shown here.
-  void hold() {
+  /// The page is the program's, and nothing else is shown here. The program is run once the engine is held to that.
+  HRESULT hold() {
     EventRegistrationToken unused;  // nothing is taken back: it goes with the engine
     ComPtr<ICoreWebView2Settings> s;
     web_->get_Settings(&s);
@@ -300,23 +325,22 @@ class Console {
     }
     // The addresses that are opened and the files that are saved would be looked up at Microsoft. These are the program's.
     if (ComPtr<ICoreWebView2Settings8> s8; SUCCEEDED(s.As(&s8))) s8->put_IsReputationCheckingRequired(FALSE);
-    // The engine asks for a page while it still hears that it is not to be shown. So another address is not refused: this
-    // window answers in its place that there is nothing, which leaves the page as it is, and nobody else hears of it. What
-    // carries something there, as a form does, is not sent before the engine has heard: that is refused, at its start.
-    // (Whether it is would not be seen behind this answer. So the window's tests have a window without it: UNANSWERED.)
-#ifndef UNANSWERED
-    web_->AddWebResourceRequestedFilter(L"*", COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
-    web_->add_WebResourceRequested(Callback<ICoreWebView2WebResourceRequestedEventHandler>([this](ICoreWebView2*, ICoreWebView2WebResourceRequestedEventArgs* asked) -> HRESULT {
-      ComPtr<ICoreWebView2WebResourceRequest> what;
-      ComPtr<ICoreWebView2WebResourceResponse> nothing;
-      wchar_t* uri = nullptr;
-      asked->get_Request(&what);
-      what->get_Uri(&uri);
-      if (elsewhere(uri) && SUCCEEDED(environment_->CreateWebResourceResponse(nullptr, 204, L"No Content", L"", &nothing))) asked->put_Response(nothing.Get());
-      CoTaskMemFree(uri);
-      return S_OK;
+    // Where a page goes is asked for while this window still hears that it goes there. So the engine holds back whatever it
+    // would ask of anybody, until this window has said what becomes of that. The program is asked. For any other address the
+    // window answers that there is nothing, which leaves the page as it is, and nobody else hears of it. What this window
+    // cannot read is held for good. (WebResourceRequested, the engine's own event for this, holds no page back: it is not
+    // raised while the window is busy, and the address is asked.)
+    ComPtr<ICoreWebView2DevToolsProtocolEventReceiver> asked;
+    web_->GetDevToolsProtocolEventReceiver(L"Fetch.requestPaused", &asked);
+    asked->add_DevToolsProtocolEventReceived(Callback<ICoreWebView2DevToolsProtocolEventReceivedEventHandler>([this](ICoreWebView2* web, ICoreWebView2DevToolsProtocolEventReceivedEventArgs* what) -> HRESULT {
+      wchar_t* json = nullptr;
+      what->get_ParameterObjectAsJson(&json);
+      const auto [nth, uri] = question(json);
+      CoTaskMemFree(json);
+      if (nth.empty()) return S_OK;
+      if (ours(uri)) return web->CallDevToolsProtocolMethod(L"Fetch.continueRequest", (L"{\"requestId\": " + nth + L"}").c_str(), nullptr);
+      return web->CallDevToolsProtocolMethod(L"Fetch.fulfillRequest", (L"{\"requestId\": " + nth + L", \"responseCode\": 204}").c_str(), nullptr);
     }).Get(), &unused);
-#endif
     web_->add_NavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>([this](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* to) -> HRESULT {
       wchar_t* uri = nullptr;
       UINT64 which = 0;
@@ -325,11 +349,8 @@ class Console {
       if (ours(uri)) {
         ready_ = false;
         going_ = which;
-      } else if (which == going_) {  // an address of the program's sends it there: the page that stands stays
-        ready_ = true;
-        going_ = 0;
       }
-      if (refused(to, uri)) to->put_Cancel(TRUE);
+      if (!asks(uri)) to->put_Cancel(TRUE);
       CoTaskMemFree(uri);
       return S_OK;
     }).Get(), &unused);
@@ -337,9 +358,15 @@ class Console {
     web_->add_FrameNavigationStarting(Callback<ICoreWebView2NavigationStartingEventHandler>([this](ICoreWebView2*, ICoreWebView2NavigationStartingEventArgs* to) -> HRESULT {
       wchar_t* uri = nullptr;
       to->get_Uri(&uri);
-      if (refused(to, uri)) to->put_Cancel(TRUE);
+      if (!asks(uri)) to->put_Cancel(TRUE);
       CoTaskMemFree(uri);
       return S_OK;
+    }).Get(), &unused);
+    // Another page is in the place of the one that was, which answers for no pass any more. Where nobody answers it is one of
+    // the engine's own.
+    web_->add_ContentLoading(Callback<ICoreWebView2ContentLoadingEventHandler>([this](ICoreWebView2*, ICoreWebView2ContentLoadingEventArgs* what) -> HRESULT {
+      giving_ = 0;
+      return what->get_NavigationId(&came_);
     }).Get(), &unused);
     web_->add_NavigationCompleted(Callback<ICoreWebView2NavigationCompletedEventHandler>([this](ICoreWebView2*, ICoreWebView2NavigationCompletedEventArgs* how) -> HRESULT {
       BOOL there = FALSE;
@@ -347,7 +374,8 @@ class Console {
       how->get_NavigationId(&which);
       if (which != going_) return S_OK;  // it gave way to another, or there was nothing
       how->get_IsSuccess(&there);
-      (there ? ready_ : failed_) = true;  // nobody answers where the page is
+      // A way that brought no page leaves the one that is there: it was given up, or led elsewhere.
+      (there || (came_ && came_ != which) ? ready_ : failed_) = true;
       again();
       return S_OK;
     }).Get(), &unused);
@@ -366,14 +394,12 @@ class Console {
       what->get_ProcessFailedKind(&kind);
       if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED) {
         failed_ = true;
-        giving_ = false;
         again();
       }
       if (kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED) {
         web_.Reset();
         control_.Reset();
         page_.clear();
-        giving_ = false;
         soon();
       }
       return S_OK;
@@ -390,22 +416,22 @@ class Console {
         return S_OK;
       }).Get(), &unused);
     }
+    const HRESULT hr = web_->CallDevToolsProtocolMethod(L"Fetch.enable", LR"({"patterns": [{"urlPattern": "http://*"}, {"urlPattern": "https://*"}]})",
+        Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>([this, web = web_](HRESULT holds, const wchar_t*) -> HRESULT {
+          if (leaving_ || web != web_) return S_OK;  // nobody waits for that engine any more
+          if (FAILED(holds)) return inTheBrowser();
+          start();
+          return S_OK;
+        }).Get());
+    return FAILED(hr) ? inTheBrowser() : S_OK;
   }
 
   /// Whether an address is of the program's page.
   bool ours(std::wstring_view uri) const { return !origin_.empty() && uri.starts_with(origin_); }
 
-  /// Whether somebody else would be asked: an address like about:blank, or a picture within the page, has nobody.
-  bool elsewhere(std::wstring_view uri) const { return uri.starts_with(L"http") && !ours(uri); }
-
-  /// Whether nobody is to be asked for what the page, or a frame of it, goes to: it carries something to another address,
-  /// as a form does, or nobody has it.
-  bool refused(ICoreWebView2NavigationStartingEventArgs* to, std::wstring_view uri) const {
-    ComPtr<ICoreWebView2HttpRequestHeaders> with;
-    BOOL carries = FALSE;
-    if (SUCCEEDED(to->get_RequestHeaders(&with))) with->Contains(L"Content-Type", &carries);
-    return !ours(uri) && (carries || !elsewhere(uri));
-  }
+  /// Whether the engine asks somebody for that address, and so this window first. Elsewhere, as to about:blank, or to another
+  /// program by an address of its own kind, the page does not go at all.
+  static bool asks(std::wstring_view uri) { return uri.starts_with(L"http://") || uri.starts_with(L"https://"); }
 
   /// Asks where the file goes. It stays of its kind: Windows hides the kinds it knows, a name without one gets the file's
   /// own, and a pass that has lost its own opens on no double click.
@@ -524,31 +550,37 @@ class Console {
     page_ = line;
     origin_ = line.substr(0, path + 1);
     ready_ = failed_ = false;
+    came_ = 0;
     web_->Navigate(page_.c_str());
   }
 
   // Passes.
 
   /// Gives the page one pass after another. It opens them as it does a file chosen or dropped there, and says itself what
-  /// is wrong with one. Where it goes to another page with a pass, that page is given the next. While the page is lost
-  /// the passes wait.
+  /// is wrong with one. Where it goes to another page with a pass, that page is given the next. Where it goes, or dies,
+  /// before it has answered for one, the page that comes is given that one again: a pass opened twice is open. While the
+  /// page is lost the passes wait.
   void give() {
     if (page_.empty() || !ready_ || giving_ || passes_.empty() || lost()) return;
-    giving_ = true;
+    giving_ = ++given_;
     const std::wstring raw = wide(contents(passes_.front()));
-    passes_.pop_front();
     const std::wstring ask = L"openPass(new Blob([" + literal(raw) + L"])).then(went => went === true)";
     const std::wstring with = L"{\"expression\":" + literal(ask) + L",\"awaitPromise\":true,\"returnByValue\":true}";
     web_->CallDevToolsProtocolMethod(L"Runtime.evaluate", with.c_str(),
-        Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>([this](HRESULT, LPCWSTR answer) -> HRESULT {
-          giving_ = false;
-          if (!answer || std::wstring_view(answer).find(L"\"value\":true") == std::wstring_view::npos) give();
+        Callback<ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>([this, nth = giving_](HRESULT, LPCWSTR answer) -> HRESULT {
+          if (nth != giving_) return S_OK;  // another page has the pass by now
+          giving_ = 0;
+          const std::wstring_view said = answer ? answer : L"";
+          const bool goes = said.find(L"\"value\":true") != said.npos, stays = said.find(L"\"value\":false") != said.npos;
+          if (!goes && !(stays && ready_)) return S_OK;  // the next page is given it
+          passes_.pop_front();
+          ready_ = !goes;
+          give();
           return S_OK;
         }).Get());
   }
 
   HWND window_ = nullptr;
-  ComPtr<ICoreWebView2Environment> environment_;
   ComPtr<ICoreWebView2Controller> control_;
   ComPtr<ICoreWebView2> web_;
   ComPtr<ICoreWebView2DownloadStartingEventArgs> saving_;
@@ -562,10 +594,11 @@ class Console {
   ULONGLONG began_ = 0;
   std::wstring page_, origin_;
 
-  std::deque<std::wstring> passes_;
-  UINT64 going_ = 0;                     // the engine's number for the way to the page
+  std::deque<std::wstring> passes_;      // that a person opened, and no page has answered for yet
+  UINT64 going_ = 0, came_ = 0;          // the engine's numbers: of the last way to a page, and of the one that brought what is there
   bool ready_ = false, failed_ = false;  // the page is there; it could not be loaded, or not be kept
-  bool giving_ = false;
+  UINT64 giving_ = 0, given_ = 0;        // the number of the giving that is not over yet, or 0, and of the last one
+  bool leaving_ = false;  // the window is being closed
 };
 
 Given arguments() {
@@ -585,18 +618,27 @@ Given arguments() {
 int WINAPI wWinMain(HINSTANCE app, HINSTANCE, wchar_t*, int) {
   if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
   Given given = arguments();
-  // Opened again, it gives the passes to the window that stands, and shows it. Of two opened at once one makes the
-  // window, and the other waits for it.
+  // Opened again, it gives the passes to the window that stands, and shows it. One that is leaving has not taken them:
+  // then this one is the window, once the other is gone. Of two opened at once one makes the window, and the other waits
+  // for it.
   const HANDLE making = CreateMutexW(nullptr, FALSE, kClass);
   WaitForSingleObject(making, 10'000);
-  if (HWND first = FindWindowW(kClass, nullptr)) {
+  const ULONGLONG since = GetTickCount64();
+  while (HWND first = FindWindowW(kClass, nullptr)) {
     for (const auto& pass : given.passes) {
       COPYDATASTRUCT d{0, static_cast<DWORD>(pass.size() * sizeof(wchar_t)), const_cast<wchar_t*>(pass.data())};
       SendMessageW(first, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&d));
     }
-    if (IsIconic(first)) ShowWindow(first, SW_RESTORE);
-    SetForegroundWindow(first);
-    return 0;
+    DWORD_PTR stands = 0;
+    SetLastError(ERROR_SUCCESS);
+    const DWORD why = SendMessageTimeoutW(first, kStands, 0, 0, SMTO_NORMAL, 5'000, &stands) ? ERROR_SUCCESS : GetLastError();
+    if (stands || why == ERROR_TIMEOUT || why == ERROR_ACCESS_DENIED) {  // it hangs, or was run as an administrator
+      if (IsIconic(first)) ShowWindow(first, SW_RESTORE);
+      SetForegroundWindow(first);
+      return 0;
+    }
+    if (GetTickCount64() - since > kPause) break;  // it does not go
+    Sleep(50);
   }
   Console console(std::move(given));
   if (!console.open(app)) return 1;

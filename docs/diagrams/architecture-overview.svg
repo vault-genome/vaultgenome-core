@@ -1,166 +1,70 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<!--
-  Vault Genome — high-level architecture diagram (SVG, hand-rolled).
-
-  Layout v2 (2026-05-06): widened canvas to 1200×720, panels enlarged
-  so subtitles fit *inside* their panel rectangle (the v1 layout had
-  subtitles outside the panels which spilled into adjacent text on
-  narrow viewports — see screenshot in the 2026-05-06 deploy review).
-
-  Edit by hand; we deliberately avoid Mermaid / PlantUML / draw.io
-  because the rendered output drifts when those tools update.
--->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 720" width="1200" height="720" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="13">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 640" width="1200" height="640" role="img" aria-labelledby="t d" font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', 'Helvetica Neue', Helvetica, Arial, sans-serif">
+  <title id="t">How Vault Genome keeps a model running</title>
+  <desc id="d">A person has a console that checks, moves and stops the model. The model runs on one server of a fleet; the others are ready to take it. Three custodians, apart from each other, hold the key in shares. A server proves its chip to them, and two of the three give the key back to it. Every decision is written to a signed log before it takes effect.</desc>
   <defs>
-    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M0,0 L10,5 L0,10 Z" fill="#9aa0a6"/>
-    </marker>
-    <linearGradient id="teeGrad" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#0b3d2e"/>
-      <stop offset="1" stop-color="#072019"/>
-    </linearGradient>
-    <linearGradient id="vaultGrad" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#1a1f2e"/>
-      <stop offset="1" stop-color="#0f1419"/>
-    </linearGradient>
-    <linearGradient id="operatorGrad" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#1c2027"/>
-      <stop offset="1" stop-color="#13161c"/>
-    </linearGradient>
+    <marker id="to" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L8.5 5 L1 9" fill="none" stroke="#6e6e73" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></marker>
+    <marker id="blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 L8.5 5 L1 9" fill="none" stroke="#0071e3" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></marker>
+    <g id="server"><rect width="92" height="116" rx="14" fill="#ffffff" stroke="#d2d2d7"/><rect x="28" y="24" width="36" height="36" rx="8" fill="#1d1d1f"/><rect x="38" y="34" width="16" height="16" rx="4" fill="#6e6e73"/><path d="M34 18v6M46 18v6M58 18v6M34 60v6M46 60v6M58 60v6M22 30h6M22 42h6M22 54h6M64 30h6M64 42h6M64 54h6" stroke="#a1a1a6" stroke-width="2"/></g>
+    <g id="person"><circle cx="17" cy="11" r="9" fill="none" stroke="#1d1d1f" stroke-width="2.2"/><path d="M1 36c1-10 7-14 16-14s15 4 16 14" fill="none" stroke="#1d1d1f" stroke-width="2.2" stroke-linecap="round"/></g>
+    <g id="key"><circle cx="11" cy="11" r="8.5" fill="none" stroke="#1d1d1f" stroke-width="2.4"/><path d="M19.5 11H40M32 11v7M39 11v9" fill="none" stroke="#1d1d1f" stroke-width="2.4" stroke-linecap="round"/></g>
   </defs>
+  <rect width="1200" height="640" rx="28" fill="#fbfbfd"/>
+  <rect x=".5" y=".5" width="1199" height="639" rx="27.5" fill="none" stroke="#e8e8ed"/>
 
-  <rect width="1200" height="720" fill="#0a0e14"/>
-
-  <!-- ================================================================ -->
-  <!-- OPERATOR (left)                                                    -->
-  <!-- ================================================================ -->
-  <g>
-    <rect x="40" y="40" width="260" height="120" rx="10" fill="url(#operatorGrad)" stroke="#2c3038" stroke-width="1.5"/>
-    <text x="170" y="68" text-anchor="middle" fill="#7ad3ff" font-size="11" letter-spacing="2.2">OPERATOR</text>
-    <text x="170" y="92" text-anchor="middle" fill="#e8eaed" font-size="14.5" font-weight="600">acpctl + REST</text>
-    <text x="170" y="118" text-anchor="middle" fill="#9aa0a6" font-size="10.5">acpctl status / audit verify</text>
-    <text x="170" y="134" text-anchor="middle" fill="#9aa0a6" font-size="10.5">acpctl recover / lineage</text>
-    <text x="170" y="150" text-anchor="middle" fill="#a8b3bd" font-size="10.5">POST /v1/jobs</text>
-  </g>
-
-  <!-- ================================================================ -->
-  <!-- VAULT AUTHORITY (sagvd) — wider, more spacious inner panels        -->
-  <!-- Outer 620w; panels 270w with 20w gap; subtitle INSIDE panel        -->
-  <!-- ================================================================ -->
-  <g>
-    <rect x="360" y="20" width="620" height="220" rx="12" fill="url(#vaultGrad)" stroke="#3a82e6" stroke-width="2"/>
-    <text x="670" y="48" text-anchor="middle" fill="#7ad3ff" font-size="11.5" letter-spacing="2.2">VAULT AUTHORITY (sagvd)</text>
-
-    <!-- Panel 1: Validation pipeline (top-left) -->
-    <rect x="385" y="68" width="270" height="68" rx="6" fill="#23283a" stroke="#3a4054"/>
-    <text x="520" y="90" text-anchor="middle" fill="#e8eaed" font-size="12.5" font-weight="600">Validation pipeline</text>
-    <text x="520" y="113" text-anchor="middle" fill="#9aa0a6" font-size="10">operational · semantic · behavioural</text>
-    <text x="520" y="128" text-anchor="middle" fill="#7d8590" font-size="9.5">3-stage gate · any can veto</text>
-
-    <!-- Panel 2: Audit chain (top-right) -->
-    <rect x="685" y="68" width="270" height="68" rx="6" fill="#23283a" stroke="#3a4054"/>
-    <text x="820" y="90" text-anchor="middle" fill="#e8eaed" font-size="12.5" font-weight="600">Audit chain (bbolt)</text>
-    <text x="820" y="113" text-anchor="middle" fill="#9aa0a6" font-size="10">append-only · hash-linked · signed</text>
-    <text x="820" y="128" text-anchor="middle" fill="#7d8590" font-size="9.5">7-year retention · tamper-evident</text>
-
-    <!-- Panel 3: Keystore (bottom-left) -->
-    <rect x="385" y="148" width="270" height="68" rx="6" fill="#23283a" stroke="#3a4054"/>
-    <text x="520" y="170" text-anchor="middle" fill="#e8eaed" font-size="12.5" font-weight="600">Keystore</text>
-    <text x="520" y="193" text-anchor="middle" fill="#9aa0a6" font-size="10">multi-tenant · HKDF derivation</text>
-    <text x="520" y="208" text-anchor="middle" fill="#7d8590" font-size="9.5">in-memory · zeroize on shutdown</text>
-
-    <!-- Panel 4: Job queue (bottom-right) -->
-    <rect x="685" y="148" width="270" height="68" rx="6" fill="#23283a" stroke="#3a4054"/>
-    <text x="820" y="170" text-anchor="middle" fill="#e8eaed" font-size="12.5" font-weight="600">Job queue</text>
-    <text x="820" y="193" text-anchor="middle" fill="#9aa0a6" font-size="10">bounded · single-worker dispatch</text>
-    <text x="820" y="208" text-anchor="middle" fill="#7d8590" font-size="9.5">429 backpressure · ordered</text>
-
-    <!-- Authority footer -->
-    <text x="670" y="232" text-anchor="middle" fill="#a8b3bd" font-size="10">
-      Prometheus /metrics · Healthz · Readyz
-    </text>
-  </g>
-
-  <!-- Operator → Vault arrow -->
-  <line x1="300" y1="100" x2="358" y2="100" stroke="#9aa0a6" stroke-width="1.5" marker-end="url(#arrow)"/>
-  <text x="329" y="92" text-anchor="middle" fill="#9aa0a6" font-size="10">TLS</text>
-
-  <!-- ================================================================ -->
-  <!-- TEE BACKENDS — five evenly-spaced cards                            -->
-  <!-- 5 × 200w + 4 × 14 gap = 1056w; centered at viewport mid (600)      -->
-  <!-- starts at (1200-1056)/2 = 72                                       -->
-  <!--                                                                    -->
-  <!-- Section header sits ABOVE the dispatch arrow so they no longer     -->
-  <!-- overlap (v2.1 fix — earlier the arrow at x=670 ran through the     -->
-  <!-- centred header text "FIVE TEE BACKENDS..." at y=285).              -->
-  <!-- ================================================================ -->
-  <g>
-    <text x="600" y="265" text-anchor="middle" fill="#7ad3ff" font-size="11.5" letter-spacing="2.2">FIVE TEE BACKENDS · FROZEN PRODUCER/VERIFIER/SEALER INTERFACE</text>
-
-    <g>
-      <rect x="72" y="305" width="200" height="120" rx="8" fill="url(#teeGrad)" stroke="#1f8f5b" stroke-width="1.5"/>
-      <text x="172" y="330" text-anchor="middle" fill="#7ddba6" font-size="13.5" font-weight="600">simulated</text>
-      <text x="172" y="354" text-anchor="middle" fill="#9aa0a6" font-size="10.5">Ed25519 + AES-GCM</text>
-      <text x="172" y="372" text-anchor="middle" fill="#9aa0a6" font-size="10.5">software · CI / dev only</text>
-      <text x="172" y="404" text-anchor="middle" fill="#a8b3bd" font-size="10">cost: $0</text>
-    </g>
-
-    <g>
-      <rect x="286" y="305" width="200" height="120" rx="8" fill="url(#teeGrad)" stroke="#1f8f5b" stroke-width="1.5"/>
-      <text x="386" y="330" text-anchor="middle" fill="#7ddba6" font-size="13.5" font-weight="600">aws-nitro</text>
-      <text x="386" y="354" text-anchor="middle" fill="#9aa0a6" font-size="10.5">NSM · COSE_Sign1</text>
-      <text x="386" y="372" text-anchor="middle" fill="#9aa0a6" font-size="10.5">AWS PCA root + KMS</text>
-      <text x="386" y="404" text-anchor="middle" fill="#a8b3bd" font-size="10">tier 2 · banks &amp; healthcare</text>
-    </g>
-
-    <g>
-      <rect x="500" y="305" width="200" height="120" rx="8" fill="url(#teeGrad)" stroke="#1f8f5b" stroke-width="1.5"/>
-      <text x="600" y="330" text-anchor="middle" fill="#7ddba6" font-size="13.5" font-weight="600">azure-sgx</text>
-      <text x="600" y="354" text-anchor="middle" fill="#9aa0a6" font-size="10.5">SGX quote · MAA / DCAP</text>
-      <text x="600" y="372" text-anchor="middle" fill="#9aa0a6" font-size="10.5">MRENCLAVE · MRSIGNER</text>
-      <text x="600" y="404" text-anchor="middle" fill="#a8b3bd" font-size="10">tier 3 · regulated industries</text>
-    </g>
-
-    <g>
-      <rect x="714" y="305" width="200" height="120" rx="8" fill="url(#teeGrad)" stroke="#1f8f5b" stroke-width="1.5"/>
-      <text x="814" y="330" text-anchor="middle" fill="#7ddba6" font-size="13.5" font-weight="600">gcp-sev-snp</text>
-      <text x="814" y="354" text-anchor="middle" fill="#9aa0a6" font-size="10.5">SEV-SNP · VCEK chain</text>
-      <text x="814" y="372" text-anchor="middle" fill="#9aa0a6" font-size="10.5">launch MEASUREMENT</text>
-      <text x="814" y="404" text-anchor="middle" fill="#a8b3bd" font-size="10">tier 2 · AI training labs</text>
-    </g>
-
-    <g>
-      <rect x="928" y="305" width="200" height="120" rx="8" fill="url(#teeGrad)" stroke="#1f8f5b" stroke-width="1.5"/>
-      <text x="1028" y="330" text-anchor="middle" fill="#7ddba6" font-size="13.5" font-weight="600">intel-sgx-dcap</text>
-      <text x="1028" y="354" text-anchor="middle" fill="#9aa0a6" font-size="10.5">DCAP · local PCCS</text>
-      <text x="1028" y="372" text-anchor="middle" fill="#9aa0a6" font-size="10.5">HSM wrap · bare-metal</text>
-      <text x="1028" y="404" text-anchor="middle" fill="#a8b3bd" font-size="10">tier 4 · banks · defence</text>
+  <!-- the person -->
+  <g transform="translate(48 96)">
+    <rect width="244" height="300" rx="22" fill="#f5f5f7"/>
+    <use href="#person" x="105" y="28"/>
+    <text x="122" y="98" text-anchor="middle" font-size="21" font-weight="600" fill="#1d1d1f">You</text>
+    <text x="122" y="122" text-anchor="middle" font-size="14" fill="#6e6e73">one window, on your computer</text>
+    <g font-size="15" font-weight="600" text-anchor="middle">
+      <rect x="28" y="146" width="188" height="38" rx="19" fill="#ffffff" stroke="#d2d2d7"/><text x="122" y="170" fill="#1d1d1f">Check the chip</text>
+      <rect x="28" y="194" width="188" height="38" rx="19" fill="#ffffff" stroke="#d2d2d7"/><text x="122" y="218" fill="#1d1d1f">Move the model</text>
+      <rect x="28" y="242" width="188" height="38" rx="19" fill="#d70015"/><text x="122" y="266" fill="#ffffff">Stop everything</text>
     </g>
   </g>
 
-  <!-- Vault → TEEs arrow.  Starts below the section header (y=265) so the
-       header text and arrow do not overlap.  The "tee.Provider dispatch"
-       label is placed to the right of the arrow midpoint. -->
-  <line x1="600" y1="278" x2="600" y2="300" stroke="#3a82e6" stroke-width="1.8" marker-end="url(#arrow)"/>
-  <text x="615" y="293" fill="#7ad3ff" font-size="10">tee.Provider dispatch</text>
-
-  <!-- ================================================================ -->
-  <!-- WORKER POOL — full-width band at bottom                            -->
-  <!-- ================================================================ -->
-  <g>
-    <rect x="72" y="475" width="1056" height="125" rx="10" fill="#0f1419" stroke="#2c3038" stroke-width="1.5"/>
-    <text x="600" y="503" text-anchor="middle" fill="#7ad3ff" font-size="11.5" letter-spacing="2.2">acp-compute WORKER POOL</text>
-    <text x="600" y="528" text-anchor="middle" fill="#e8eaed" font-size="13.5" font-weight="500">4-frame Return Path · per-session attestation · TEE-bound signing</text>
-    <text x="600" y="552" text-anchor="middle" fill="#9aa0a6" font-size="11.5" font-family="ui-monospace, SF Mono, Menlo, monospace">Quote(nonce) → Verify → Seal(plaintext, aad) → Unseal</text>
-    <text x="600" y="578" text-anchor="middle" fill="#a8b3bd" font-size="10.5">conformance suite at pkg/teeconformance — 12 sub-tests every backend MUST pass</text>
+  <!-- the fleet -->
+  <g transform="translate(356 96)">
+    <rect width="488" height="300" rx="22" fill="#f5f5f7"/>
+    <text x="244" y="46" text-anchor="middle" font-size="21" font-weight="600" fill="#1d1d1f">Your servers, across clouds</text>
+    <text x="244" y="71" text-anchor="middle" font-size="14" fill="#6e6e73">the model works in memory that only its chip can open</text>
+    <use href="#server" x="30" y="100"/><use href="#server" x="142" y="100"/><use href="#server" x="254" y="100"/><use href="#server" x="366" y="100"/>
+    <rect x="30" y="100" width="92" height="116" rx="14" fill="none" stroke="#0071e3" stroke-width="2.5"/>
+    <rect x="68" y="134" width="16" height="16" rx="4" fill="#2997ff"/>
+    <g font-size="13.5" text-anchor="middle"><text x="76" y="198" font-weight="600" fill="#0071e3">works</text><text x="188" y="198" fill="#6e6e73">ready</text><text x="300" y="198" fill="#6e6e73">ready</text><text x="412" y="198" fill="#6e6e73">ready</text></g>
+    <path d="M76 224c0 30 112 30 112 4" fill="none" stroke="#0071e3" stroke-width="2" stroke-dasharray="1 6" stroke-linecap="round" marker-end="url(#blue)"/>
+    <text x="244" y="272" text-anchor="middle" font-size="14" fill="#1d1d1f">One is lost: the model goes on at the next, by itself.</text>
   </g>
 
-  <!-- TEEs → Workers arrow -->
-  <line x1="600" y1="427" x2="600" y2="473" stroke="#9aa0a6" stroke-width="1.5" marker-end="url(#arrow)"/>
+  <!-- the custodians -->
+  <g transform="translate(908 96)">
+    <rect width="244" height="300" rx="22" fill="#f5f5f7"/>
+    <text x="122" y="46" text-anchor="middle" font-size="21" font-weight="600" fill="#1d1d1f">Three custodians</text>
+    <text x="122" y="71" text-anchor="middle" font-size="14" fill="#6e6e73">apart, each with one share</text>
+    <g transform="translate(28 100)"><rect width="188" height="40" rx="12" fill="#ffffff" stroke="#d2d2d7"/><use href="#key" x="18" y="9"/><text x="78" y="25.5" font-size="14.5" fill="#1d1d1f">first share</text></g>
+    <g transform="translate(28 148)"><rect width="188" height="40" rx="12" fill="#ffffff" stroke="#d2d2d7"/><use href="#key" x="18" y="9"/><text x="78" y="25.5" font-size="14.5" fill="#1d1d1f">second share</text></g>
+    <g transform="translate(28 196)"><rect width="188" height="40" rx="12" fill="#ffffff" stroke="#d2d2d7"/><use href="#key" x="18" y="9"/><text x="78" y="25.5" font-size="14.5" fill="#1d1d1f">third share</text></g>
+    <text x="122" y="272" text-anchor="middle" font-size="14" fill="#1d1d1f">Two of three give it back.</text>
+  </g>
 
-  <!-- ================================================================ -->
-  <!-- Footer credits                                                     -->
-  <!-- ================================================================ -->
-  <text x="600" y="640" text-anchor="middle" fill="#5f6368" font-size="11">SLSA L3 reproducible builds · cosign keyless · 7-year audit retention · STRIDE per platform</text>
-  <text x="600" y="660" text-anchor="middle" fill="#5f6368" font-size="10.5">ADRs 0001–0005 · pkg/teeconformance · docs/security/threat_model.md · docs/compliance/crosswalk.md</text>
+  <!-- what goes between them -->
+  <g fill="none" stroke="#6e6e73" stroke-width="2" stroke-linecap="round"><path d="M296 246h54" marker-end="url(#to)"/><path d="M850 214h52" marker-end="url(#to)"/><path d="M902 278h-52" marker-end="url(#blue)" stroke="#0071e3"/></g>
+  <g font-size="13" text-anchor="middle"><text x="876" y="202" fill="#6e6e73">proof</text><text x="876" y="300" fill="#0071e3">key</text></g>
+
+  <!-- the log -->
+  <g transform="translate(48 452)">
+    <rect width="1104" height="136" rx="22" fill="#1d1d1f"/>
+    <text x="36" y="58" font-size="21" font-weight="600" fill="#f5f5f7">The signed log</text>
+    <text x="36" y="86" font-size="14.5" fill="#a1a1a6">Every decision is written here before it takes effect: which chip was</text>
+    <text x="36" y="107" font-size="14.5" fill="#a1a1a6">verified, who gave the key, who stopped it. It is checked offline.</text>
+    <g transform="translate(610 46)" font-family="ui-monospace, 'SF Mono', Menlo, Consolas, monospace" font-size="12.5"><path d="M0 22h452" stroke="#3a3a3d" stroke-width="2"/>
+      <g><rect x="0" y="2" width="98" height="40" rx="10" fill="#2a2a2d"/><text x="49" y="27" text-anchor="middle" fill="#f5f5f7">verified</text></g>
+      <g><rect x="118" y="2" width="98" height="40" rx="10" fill="#2a2a2d"/><text x="167" y="27" text-anchor="middle" fill="#f5f5f7">key given</text></g>
+      <g><rect x="236" y="2" width="98" height="40" rx="10" fill="#2a2a2d"/><text x="285" y="27" text-anchor="middle" fill="#f5f5f7">restored</text></g>
+      <g><rect x="354" y="2" width="98" height="40" rx="10" fill="#0b3d2e"/><text x="403" y="27" text-anchor="middle" fill="#30d158">works</text></g>
+    </g>
+  </g>
+  <g fill="none" stroke="#6e6e73" stroke-width="2" stroke-linecap="round"><path d="M170 400v46" marker-end="url(#to)"/><path d="M600 400v46" marker-end="url(#to)"/><path d="M1030 400v46" marker-end="url(#to)"/></g>
+  <text x="48" y="64" font-size="17" font-weight="600" fill="#1d1d1f">Vault Genome</text>
 </svg>

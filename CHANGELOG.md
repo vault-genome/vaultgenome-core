@@ -11,6 +11,59 @@ given release can still open.
 
 ## [Unreleased]
 
+## [0.16.0] — 2027-01-03
+
+The release in which a model moves by itself. The operator signs one
+policy that names a fleet of servers, in more than one cloud, and a rule
+for choosing among them. When the server the model runs on is lost, the
+custodians choose the next one, each by what it verified itself, give the
+key back there, and the model goes on; and again, as often as it is lost,
+with no person and no new signature (ADR 0044, ADR 0045). On machines in
+three clouds it was at work again 45.9 s and 50.3 s after a loss (C64).
+One stop halts all of it, wherever it is: no model works, no key is
+released, no copy of a key is destroyed, until the operator lifts it, and
+then it goes on from where it stood (ADR 0045). The operator's next
+policy goes on with the ring while the model works. The console shows the
+fleet on one screen and stops it, and comes as an application for macOS,
+Windows, Debian and Ubuntu (ADR 0046). Security: an operator's stop
+outlives the file it was written to, and holds in the middle of a model's
+move (ADR 0010, ADR 0039, amended); a SEV-SNP chip is held to AMD's
+bulletins one by one, those of 10 November 2026 among them, one accepted
+without a fix is accepted by the bulletin's name, on the record, and what
+a file says of how a peer is verified is in force, or the file is refused
+(ADR 0033, amended); AMD chips of several lines, each held to its own
+chain, certificate, firmware and dates, and the intermediate AMD revoked
+in 2022 refused; on Amazon EC2 each side pins the other's provider (ADR
+0038); Go 1.27.5, for four advisories of the standard library.
+
+Compatibility. The bundle format (v4) and the audit schema (v11) are
+unchanged. The failover policy is v5 at most: v5 names a fleet and a
+rule where the one standby stood; a policy that names one standby is
+the v1 to v4 it was, to the byte, and an earlier release refuses v5.
+What is signed in a turn of a fleet's ring has a schema of its own
+(`heartbeat/v4`, `compromise/v3`, `seal-record/v3`, `custody-word/v2`,
+`restore-receipt/v3`, key release token schema 4), and what is signed
+under a policy with one standby is in the schema it was in: the
+machines of such a deployment go over one after another, in any order,
+and back the same way (`make test-upgrade`). A server with a console
+goes over with its stop as it is; before it goes back, the holder
+signs the next stop list by hand, for 0.15.0 reads none under the
+server's own name (`08_upgrading.md`). A fleet is new, and every
+machine of it runs this release. **A chain through the Genoa
+intermediate AMD revoked on 2022-10-31 (serial 0x20001) is refused at
+start: `acpctl tee fetch-amd-chain` writes the one in its place. A
+deployment on Azure names the four bulletins whose fixes Azure's hosts
+do not show yet (`sev_snp.accept_without`), or its chips are refused.
+A setting that nobody held is refused at start: one beside an outside
+Verifier, one that the peer's kind of TEE does not read, a second
+entry of a kind, a floor that names no version, a name given twice in
+one object of a file, an empty file in the place of a root of one's
+own, a console under the `cnsa` profile.** A deployment that `acpctl
+provision` of 0.14.0 or 0.15.0 made on EC2 starts as it is, and takes
+the pin of the provider by hand (`tee.peer.csp_ids`). An authority
+lets 1000 jobs wait unless `queue.max_waiting` says another number,
+and answers a submission past it with 429 (`08_upgrading.md`).
+
 ### Security
 
 - Go 1.27.5 and, in the AWS Nitro kit's `vsock-attest` module,
@@ -248,6 +301,13 @@ given release can still open.
   one. Where a server has lost its list the window says that there is no
   decision, and signs the next at a person's press alone. So it was in
   v0.15.0.
+- **A page of the console runs its own script and no other**
+  (`cmd/vgconsole`). The policy sent with a page let any script in it run, and
+  names that page's one script by its hash now. A script that came in with a
+  text would not run, nor one in an attribute, nor would rules by which a
+  browser asks other addresses for pages ahead. No such way in is known: what
+  a server says is put there as text. An answer that is no page may do
+  nothing. v0.15.0 has the former policy.
 - **The window says when records are missing from a server's journal**
   (`cmd/vgconsole`, `internal/audit/chain`; ADR 0039, amended). An older copy
   of the journal put back on the server was read as whole. The window keeps on
@@ -262,6 +322,21 @@ given release can still open.
   went on saying so: it begins again at the live segment. The server names the
   number of records and the last one's hash at one moment. So it was in
   v0.15.0.
+- **An authority says when the primary's word comes late**
+  (`internal/vault/failover`; ADR 0012, amended). The silence of a primary is
+  counted from when its heartbeats come, by the authority's own clock, and not
+  from when they were written, so that no clock moves a failover. Whoever
+  carries the copy of its outbox could let it run late, little by little, and
+  have the loss of the primary, or its report of a compromise, seen later by
+  as much, with nobody told: with a copy that ran at half the primary's pace,
+  a primary lost after one hour was seen lost after two. The authority, and
+  each custodian, says now when a heartbeat comes further from the time it
+  gives than the policy lets the primary be silent, how far, and when that is
+  over. From there a copy that runs late and two clocks that are apart look
+  the same: it is said, and moves nothing. In a fleet the model does not work
+  on behind such a copy: the primary halts once too few custodians hear it
+  within the lease (ADR 0045). Every release with a failover counted so, and
+  said nothing.
 - **A daemon whose profile does not accept a person's key does not start with
   a console** (`cmd/sagvd`; ADR 0039, amended). A person's console signs with
   Ed25519, which `cnsa` does not accept, and the configuration took both. The
@@ -282,6 +357,22 @@ given release can still open.
   pressed at a custodian and a model that another server sent among them, and
   the list that the host went by, by its number and its digest (`stop_serial`,
   `stop_sha256`). Earlier readers pass the new fields over.
+- **The threat model, the assurance case, the control catalogue and the map
+  for banks say what the code does, and are held to it** (`docs/security`,
+  `docs/compliance`, `SECURITY.md`; `catalogue_test.go`, `listeners_test.go`
+  and `tls_test.go` in `test/doctrine`). The threat model named protections
+  that are not in the tree, among them two settings of the services' sandbox
+  and a type that keeps keys out of the logs, and had nothing of the
+  custodians, the fleet and the console; the others had fallen behind in the
+  same way. What these pages name and what they count is held to the tree now,
+  every decision has its place in the catalogue, and every port that a program
+  opens has its row in the threat model. The key of every TLS connection
+  between the daemons and with a person's console is agreed by ML-KEM-768
+  beside X25519, where the map for banks said X25519 alone. What was found
+  since October, and the review that the decisions of those weeks had to have,
+  is `docs/security/review-2026-12.md`. `SECURITY.md` no longer offers an
+  encryption key that had never been made: a report comes by GitHub's private
+  form.
 
 ### Added
 
@@ -1302,18 +1393,22 @@ given release can still open.
   the count, a key it took under the policy before, and the ring moved under
   serial 2.
 - **The console is an application on Windows and Linux too** (ADR 0046,
-  decision 7; `deploy/console`). For Windows 10 and 11 an installer, one
-  file for x64 and Arm, that asks for no administrator; for Debian and
-  Ubuntu a package for each of two processors; for macOS a disk image now.
-  Each is a window on the engine the system has, WebView2, WebKitGTK or
-  WebKit, around the same `vgconsole`, which does all of the work: a double
-  click on a pass opens it there. A page that lost its program, could not be
-  loaded, or that the engine died under comes back by itself, and a pass
-  waits for it. A file is saved where the person says; on Windows and macOS,
-  which hide a file's kind at first, a name without one gets it. On Windows
-  the engine's lookups at SmartScreen and its crash dumps, which would go to
-  Microsoft, are off. The same tests watch the three from outside
-  (`window_test.go`, `window_page_test.go`).
+  decision 7; `deploy/console`). For Windows 10 and 11 an installer, one file
+  for x64 and Arm, that asks for no administrator; for Debian and Ubuntu a
+  package for each of two processors; for macOS a disk image now. Each is a
+  window on the engine the system has, WebView2, WebKitGTK or WebKit, around
+  the same `vgconsole`, which does all of the work: a double click on a pass
+  opens it there. It shows the program's page and nothing else, and asks
+  nobody but the program for one. There is one window for a person: opened
+  again on Windows or Linux, the application gives the pass to the window
+  that stands, or is the window itself where that one is leaving. A page that
+  lost its program, could not be loaded, or that the engine died under comes
+  back by itself, and a pass waits until a page has answered for it. A file
+  is saved where the person says; on Windows and macOS, which hide a file's
+  kind at first, a name without one gets it. On Windows the engine's lookups
+  at SmartScreen and its crash dumps, which would go to Microsoft, are off.
+  The same tests watch the three from outside (`window_test.go`,
+  `window_page_test.go`).
 - **The console's applications are made on machines of their systems**
   (`.github/workflows/apps.yml`): built, installed as a person installs
   them, opened, watched and taken off, on every change as the gate's
@@ -1368,6 +1463,27 @@ given release can still open.
   to not falling: what passes shows what the policy asks, and nobody but the
   machine the verifier knows gets a session. `make fuzz` runs each for 20
   seconds.
+- **The operator's page of a fleet** (`docs/operator/11_fleet.md`): the
+  machines and their keys, whom each believes, the policy, the start, the
+  stop, the next policy, a server in or out, an intrusion, and what to look
+  at when the model does not move. The tests read what it has the operator
+  write and run, and give it to the programs
+  (`cmd/{acp-bootstrap,acpctl,sagvd}/fleet_page_test.go`); every command of
+  the operator's pages is held to the programs' own help
+  (`TestOperatorPages_NameWhatTheProgramsTake`).
+- **An upgrade, machine by machine** (`make test-upgrade`,
+  `scripts/upgrade_drill.sh`). The live tests of a standby and its
+  custodians run with the programs of the release before on some of the
+  machines, in five ways; from 0.15.0 the machines go over one after
+  another, in any order, and back
+  ([08](docs/operator/08_upgrading.md)).
+- **The genome moves by itself, on hardware (C64, Drill XI)**: five servers
+  and three custodians in three clouds under one policy, the primary
+  destroyed three times in a row, the model at work again on the server the
+  custodians chose, EXACT each time, and the operator's stop in the middle
+  of the third move. The kit's other eight modes ran in the same clouds
+  (`scripts/hardware-test/fleet-ring/evidence/three-clouds/`). ADR 0044,
+  0045 and 0046 are accepted.
 
 ### Changed
 
@@ -2278,7 +2394,7 @@ given release can still open.
   the packages that signatures, keys and the audit log rest on, asks their
   tests whether they notice, and does the same with the next place. Its tool
   refused an argument that the make target gave it, a pipe hid that, and every
-  run from 20 September to 20 December 2026 was green within a minute, over
+  run from 20 September to 27 December 2026 was green within a minute, over
   nothing. A package whose tests were asked nothing now fails the run, and so
   does one that notices less than its floor. The operator's stop is asked
   about too, and the four files that every verdict on an AMD chip goes
@@ -2468,6 +2584,29 @@ given release can still open.
   pull request template point at the allowlist and the DCO sign-off the
   gate checks; the dependency records of testify, bbolt and x/crypto say
   what the pinned versions pull in and where they are used.
+- **The README names no hour for the proof clock** (`README.md`). Its runs
+  are scheduled twice a day, and GitHub starts a scheduled run when it has
+  room, minutes or hours later: a record's stamp says when it ran. The entry
+  of 0.14.0 states the schedule as it stood at that release.
+- **The operator's pages say what the daemons do** (`docs/operator`, its
+  runbooks, `deploy/*/README.md`). Held line by line to the code and the
+  records by a reader who had not written them, 63 places were behind, eleven
+  of them grave for whoever goes by them in an accident: that the host has the
+  only copy of the authority's keys once they are sealed, and how to keep one;
+  that on EC2 a sealed key file opens on every guest of the same launch
+  measurement; that a daemon which runs goes on over an audit log that no
+  longer verifies; that an alarm on `ERROR` alone hears of no peer refused.
+  The runbooks of the day after on AWS and Azure are written anew.
+- **The front page shows the product as it is** (`README.md`,
+  `docs/diagrams`). Its drawing was of May: five TEE backends, one simulated
+  and two that the product refuses, and a page that is gone. It shows a
+  person's window, the servers of a fleet, the custodians and the log now, and
+  the words under it tell of the custodians and of a fleet.
+  `docs/doctrine/README.md` says where the rules stand that comments name by
+  two papers which were never in this repository. The pages on bbolt, on
+  determinism across machines and on setting up a workstation say what is so
+  today, and the three reference designs of May, of which no run was made, say
+  so at their top.
 
 ## [0.15.0] — 2026-11-29
 

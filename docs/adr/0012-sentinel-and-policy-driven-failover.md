@@ -132,6 +132,13 @@ signed with Ed25519 by the operator key, and has these fields:
      authority started again while its copy of the outbox held something that
      does not count waited for a first heartbeat without a term, and took an
      older heartbeat put back there for that first one (ADR 0042, step 9g).
+   - A heartbeat that comes further from the time it gives than the heartbeat
+     timeout (thirty seconds under a policy without one) is said in the
+     authority's log, once, with how far it is; when one comes within half of
+     that again, the log says so too (added 2026-12-28). Whoever carries the
+     copy of the outbox can let it run late, and a loss, or a report of a
+     compromise, is seen later by as much. From the authority this looks as two
+     clocks that are apart do, so it moves nothing.
    - A `stopped` heartbeat makes the executor stand down.
 3. **Chooses the genome.**
    - It reads the chain of verified seal records, oldest to newest. The chain

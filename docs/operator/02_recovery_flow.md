@@ -120,8 +120,8 @@ enforced at the transition-table level in `/internal/vault/orchestration`.
 **Code:** `session.Issuer.Issue` mints a SessionObject carrying SessionID,
 RequestID, GenomeID, PolicyVersion (the Issuer's active policy), IssuedAt,
 ExpiresAt (IssuedAt + TTL, default 5 minutes) and State `active`, signed under
-the `signing_authority` key purpose. The Issuer keeps sessions in memory. The
-tests append `SESSION_ISSUED`.
+the `signing_authority` key purpose. The Issuer keeps sessions in memory;
+`orchestration.Authority` appends `SESSION_ISSUED`.
 
 **State machine:** `StateSession → StateDisclosure` on `session.issued`.
 
@@ -174,15 +174,16 @@ plaintext zeroized on every path, including every short-circuit.
 
 **Code:** a signed ReconstructionJobManifest
 (`internal/contracts/reconstruction_job_manifest`) names the session, genome,
-policy version, disclosures, expected output and deadline; the tests append
-`MANIFEST_ISSUED`. The worker's Reconstructor (`internal/compute/worker`,
-`GenomeReconstructor`) runs the step: it checks every component against the
-job's descriptor, hands the genome's description, adapter and prompts to the
-`vg_genome` door on stdin, and returns the restored model's logits at the
-reference tokens (ADR 0013). The shipped `acp-compute` receives a JobRequest
-over the Return Path rather than DisclosureMessages, opens its sealed
-components with the session-sealing key, runs the Reconstructor and returns a
-CandidateOutputFrame signed with its worker key.
+policy version, disclosures, expected output and deadline;
+`orchestration.Authority` appends `MANIFEST_ISSUED` before it is dispatched.
+The worker's Reconstructor (`internal/compute/worker`, `GenomeReconstructor`)
+runs the step: it checks every component against the job's descriptor, hands
+the genome's description, adapter and prompts to the `vg_genome` door on
+stdin, and returns the restored model's logits at the reference tokens (ADR
+0013). The shipped `acp-compute` receives a JobRequest over the Return Path
+rather than DisclosureMessages, opens its sealed components with the
+session-sealing key, runs the Reconstructor and returns a CandidateOutputFrame
+signed with its worker key.
 
 **State machine:** `StateExternalCompute → StateReturn` on
 `candidate.received`.
@@ -205,9 +206,10 @@ manifest's scope, or forward plaintext outside the session.
 
 **Code:** the result comes back on the Vault-controlled Return Path
 (`internal/compute/returnpath`). In the shipped daemons sagvd verifies the
-CandidateOutputFrame signature against its worker registry and records the
-result on the job (`GET /v1/jobs/{id}` → `result`); it appends no audit event.
-The tests append `CANDIDATE_RECEIVED`.
+CandidateOutputFrame signature against its worker registry, appends
+`CANDIDATE_RECEIVED` to its Return Path audit log before it judges the answer,
+and once the answer is released shows it on the job (`GET /v1/jobs/{id}` →
+`result`).
 
 **State machine:** `StateReturn → StateValidation` on `return.accepted`.
 
@@ -241,9 +243,9 @@ Threshold: 1.0. No partial pass; every sub-check runs, and a single failure
 blocks release. The validation service (`/internal/validation/service`)
 appends `VALIDATION_STARTED`, `VALIDATION_DIMENSION_EVALUATED`,
 `VALIDATION_FINDING` and `VALIDATION_COMPLETED`; when operational validation
-passes it also runs the semantic (byte equality) and behavioral
-(byte-statistics probes that do not run a model, KNOWN_ISSUES #3) dimensions,
-and when it fails it skips them.
+passes it also runs the semantic dimension (the same top-1 answer at every
+reference position) and the behavioral one (the determinism ladder, ADR 0013,
+0015) over the worker's answer, and when it fails it skips them.
 
 **State machine:** `StateValidation → StateRelease` on `validation.completed`,
 whatever the verdict.
@@ -267,8 +269,8 @@ by a refusal at trust: from `StateTrust` (`deny`, `restrict`) and from
 **Code:** a ReleaseDecision (`/internal/contracts/release_decision`) carries
 DecisionID, SessionID, ManifestID, ValidationResultID, `release` (true or
 false), Reason, DecidedAt and the AuditEventID of its `RELEASE_DECIDED` event,
-signed under the `signing_authority` key purpose. The tests build and sign it
-and append `RELEASE_DECIDED`.
+signed under the `signing_authority` key purpose. `orchestration.Authority`
+appends `RELEASE_DECIDED`, then signs the decision.
 
 **State machine:** `StateRelease → StateAudit` on `decision.signed`. The table
 also has an optional cross-cloud sub-stage (`StateRelease →
@@ -290,7 +292,8 @@ the original RecoveryRequest.
   constants.
 
 **Package:** `/internal/contracts/release_decision` (contract);
-`/internal/vault/orchestration` holds only the transition table.
+`/internal/vault/orchestration` holds the transition table and the Authority
+that drives the flow.
 
 ---
 
@@ -360,10 +363,10 @@ that what arrived is what was released.
 
 The receive-side flow is implemented by `/internal/bootstrap/`
 (the Orchestrator), `/internal/reassembly/` (the Reassembler) and
-`/internal/recvvalidator/`. Like the release side, no shipped binary
+`/internal/recvvalidator/`. Unlike the release side, no shipped binary
 drives it: `make demo` Act II (`TestRoundtripSlice_*`) and
 `internal/bootstrap/driver_integration_test.go` do. (`acp-bootstrap`,
-the cross-cloud destination in 06, restores v3 genome bundles through a
+the cross-cloud destination in 06, restores genome bundles through a
 different path: `internal/genome/bundle` and `internal/bootstrap/restorer`.)
 Throughout this section, the stages are numbered **R.1–R.6** so
 they do not collide with the release-side 1–9.

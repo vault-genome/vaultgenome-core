@@ -641,6 +641,13 @@ func (r *ringRig) moved(t *testing.T, turn uint64, from uint32, within time.Dura
 	return to[1]
 }
 
+// followed are the moments custodian i found the move of turn made by the
+// others, having released nothing itself, and went on with them (ADR 0044,
+// decision 5).
+func (r *ringRig) followed(i int, turn uint64) []time.Time {
+	return r.saidAt(i, "this custodian released nothing of the generation restored, and follows the others: the standby continues the chain", field("turn", turn))
+}
+
 // destroyed has fleet server s gone as a machine that is destroyed is: its
 // daemon stands where it is (SIGSTOP), and says nothing more — its sentinel
 // falls silent, and its statement grows old on every board. Stopped with
@@ -1396,10 +1403,14 @@ func TestLiveRing_AServerWhoseCopyIsBehindIsNotChosen(t *testing.T) {
 	for i := 1; i <= len(r.custodians); i++ {
 		r.running[i].stop()
 	}
+	decided := 0
 	for i := 1; i <= len(r.custodians); i++ {
 		choices := r.choicesIn(t, i, 0)
-		if len(choices) == 0 {
-			t.Fatalf("custodian %d decided nothing in turn 0", i)
+		switch {
+		case len(choices) > 0:
+			decided++
+		case len(r.followed(i, 0)) == 0:
+			t.Fatalf("custodian %d decided nothing in turn 0, and follows nobody", i)
 		}
 		for _, c := range choices {
 			at := slices.IndexFunc(c.Chosen.Servers, func(s ringChoiceServer) bool { return s.Server == 2 })
@@ -1408,7 +1419,10 @@ func TestLiveRing_AServerWhoseCopyIsBehindIsNotChosen(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("fleet server 2's copy fell behind; every custodian left it out by its copy, and the move of turn 0 went to fleet server %d", to)
+	if decided < 2 {
+		t.Fatalf("%d custodians decided the move of turn 0; it takes two", decided)
+	}
+	t.Logf("fleet server 2's copy fell behind; each of the %d custodians that decided left it out by its copy, and the move of turn 0 went to fleet server %d", decided, to)
 }
 
 // An alarm with no server for the move to go to waits for one (ADR 0044,
@@ -1417,7 +1431,10 @@ func TestLiveRing_AServerWhoseCopyIsBehindIsNotChosen(t *testing.T) {
 // with the filter each server did not pass, and says no more of it while
 // nothing changes. Once one of the two answers again and passes the
 // filters, the alarm, which stands, is decided and the move goes there,
-// with no one between.
+// with no one between. That server may bring a custodian a later heartbeat
+// of the lost primary's than the one it holds: the custodian counts the
+// silence anew from then (decision 7), and follows the others where they
+// have made the move meanwhile.
 func TestLiveRing_AnAlarmWithNoServerToGoToWaitsForOne(t *testing.T) {
 	r := newRingRig(t, ringOptions{servers: 3})
 	r.waitHeld(t, 0, 1)
@@ -1445,17 +1462,27 @@ func TestLiveRing_AnAlarmWithNoServerToGoToWaitsForOne(t *testing.T) {
 	if to := r.moved(t, 0, 1, 3*time.Minute); to != 3 {
 		t.Fatalf("the move of turn 0 went to fleet server %d; fleet server 3 alone answers", to)
 	}
+	decided := map[int]bool{}
 	for i := 1; i <= len(r.custodians); i++ {
-		if at := r.saidAt(i, "failover decided", field("turn", 0)); len(at) == 0 || at[0].Sub(back) > 15*time.Second {
-			t.Errorf("fleet server 3 answered again at %s; custodian %d decided at %v", back, i, at)
-		} else {
+		at, follows := r.saidAt(i, "failover decided", field("turn", 0)), r.followed(i, 0)
+		anew := r.saidAt(i, "failover watch", func(line map[string]any) bool { return line["state"] == "watching" })
+		switch {
+		case len(at) > 0 && at[0].Sub(back) <= 15*time.Second:
+			decided[i] = true
 			t.Logf("custodian %d decided %s after fleet server 3 answered again", i, at[0].Sub(back).Round(time.Millisecond))
+		case len(at) == 0 && len(follows) == 1 && slices.ContainsFunc(anew, func(when time.Time) bool { return when.After(back) && when.Before(follows[0]) }):
+			t.Logf("custodian %d counted the silence anew once fleet server 3 answered again, and follows the others", i)
+		default:
+			t.Errorf("fleet server 3 answered again at %s; custodian %d decided at %v, watches the primary again from %v, and follows the others from %v", back, i, at, anew, follows)
 		}
 		r.running[i].stop()
 	}
+	if len(decided) < 2 {
+		t.Fatalf("%d custodians decided the move of turn 0; it takes two", len(decided))
+	}
 	for i := 1; i <= len(r.custodians); i++ {
 		choices := r.choicesIn(t, i, 0)
-		if len(choices) < 2 {
+		if len(choices) == 0 || decided[i] != (len(choices) > 1) {
 			t.Fatalf("custodian %d has %d decisions of turn 0 on its log: %+v", i, len(choices), choices)
 		}
 		for _, s := range choices[0].Chosen.Servers {
@@ -1463,7 +1490,7 @@ func TestLiveRing_AnAlarmWithNoServerToGoToWaitsForOne(t *testing.T) {
 				t.Errorf("custodian %d declined the alarm by %+v", i, choices[0].Chosen)
 			}
 		}
-		if last := choices[len(choices)-1].Chosen.Server; last != 3 {
+		if last := choices[len(choices)-1].Chosen.Server; decided[i] && last != 3 {
 			t.Errorf("custodian %d's last decision of turn 0 went to fleet server %d", i, last)
 		}
 	}

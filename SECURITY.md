@@ -21,9 +21,10 @@ mandatory; disclosure is always staged; validation must precede any
 release. A compromise that weakens any of those invariants is, by
 our own definition, critical.
 
-See `docs/internal/stage-a-summary.md` §2 (private repo) and the public
-[`docs/security/threat_model.md`](docs/security/threat_model.md) for
-the enumerated doctrinal invariants that security review must protect.
+See [`docs/security/threat_model.md`](docs/security/threat_model.md) for
+the threats and what answers each, and
+[`docs/adr/0004-doctrine-invariants-as-tests.md`](docs/adr/0004-doctrine-invariants-as-tests.md)
+for the invariants that every change is held to.
 
 The assurance case, the argument for why the security requirements are met
 with the trust boundaries, the design principles and the countered weakness
@@ -60,10 +61,10 @@ Use one of the following private channels in order of preference:
    and create a draft advisory. This is the most secure channel; only
    the project maintainers see the report.
 
-2. **Email** — `security@vaultgenome.com`. Encrypt with our PGP key
-   (fingerprint listed below); plain-text email is acceptable but
-   the GitHub channel above is preferred. The key file lives at
-   `docs/security/pgp_key.asc` once first generated.
+2. **Email** — `security@vaultgenome.com`, if you have no GitHub
+   account. Mail is not encrypted end to end: say that you have a
+   report and which part it is of, and leave the details for the
+   private channel we open with you.
 
 3. **Signal** — operationally for time-sensitive issues only;
    request the number through the email channel first.
@@ -164,8 +165,8 @@ e.g., a "MEDIUM by CVSS but breaks Invariant 7" is treated as HIGH.
   Genome (deployment / facility concern, not a code defect).
 - Theoretical cryptographic weaknesses in the underlying primitives
   (Ed25519, AES-256-GCM, SHA-256). We follow the NIST consensus on
-  these; if NIST deprecates a primitive, our migration plan is in
-  the relevant ADR.
+  these; the signatures and the key encapsulations that take the place
+  of today's are in ADR 0031 and ADR 0029.
 - Vulnerabilities in Go itself or its standard library (we track
   these via `govulncheck` and patch on the next release).
 - Denial-of-service caused by legitimate heavy load in non-production
@@ -173,21 +174,6 @@ e.g., a "MEDIUM by CVSS but breaks Invariant 7" is treated as HIGH.
 - Social-engineering attacks against individual contributors (please
   still tell us so we can warn the team, but treat as informational
   rather than a CVE).
-
-## PGP key
-
-```
------BEGIN PGP PUBLIC KEY BLOCK-----
-
-[Public key to be generated and published at
-docs/security/pgp_key.asc on first public release. Until then,
-please use the GitHub private security advisory channel — it
-provides equivalent confidentiality.]
-
------END PGP PUBLIC KEY BLOCK-----
-```
-
-Fingerprint: `[to be filled in once the key is generated]`
 
 ## Supply-chain assurance
 

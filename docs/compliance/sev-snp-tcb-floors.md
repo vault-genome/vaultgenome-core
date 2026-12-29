@@ -194,9 +194,9 @@ holds the code's table and this one to them.
 
 ## How to refresh
 
-1. Read the live bulletins (the site refuses non-browser fetches; the library's
-   `wayback_latest_fetch.py` takes the archive's byte-exact copy) and save what was read
-   to the library with its hashes.
+1. Read the live bulletins (the site answers a browser and refuses other programs; the
+   Internet Archive keeps each page as it was served) and keep what was read, with its
+   hashes.
 2. Change `sevBulletins` and `sevBulletinsReadOn` in
    `internal/shared/tee/sev_snp_bulletins.go` and both tables here in one commit; the
    test refuses a mismatch. A value a bulletin withdraws lowers no floor by itself: the

@@ -15,7 +15,7 @@ temporary and `gcloud auth login` comes first (`deploy.sh` says so and
 stops until then). From a laptop with `gcloud` signed in, the same:
 
 ```bash
-deploy/gcp/deploy.sh --project <id>                 # the latest release on AMD SEV-SNP; --tag v0.15.0 for one
+deploy/gcp/deploy.sh --project <id>                 # the latest release on AMD SEV-SNP; --tag v0.16.0 for one
 deploy/gcp/deploy.sh --project <id> --platform tdx  # the same on an Intel TDX Trust Domain
 deploy/gcp/destroy.sh --project <id>                # the VM, and nothing else
 ```
@@ -61,25 +61,26 @@ open in 15 s, the gate job 5 s, the audit read 4 s, the services back in
   worker on another, across clouds — is three commands of `acpctl
   provision` ([first deployment §3](../../docs/operator/09_first_deployment.md),
   ADR 0028, claim C39).
-- **Held to the hardware.** On SEV-SNP, with `tee.sealer auto`, the key
-  files are sealed to the chip's derived key: this chip, Google's
-  firmware, the guest policy (ADR 0023). A stop and start that lands the
-  VM on another host does not open them; `deploy.sh` again gives a fresh
-  deployment with fresh keys and a new audit chain, or `--sealer tpm2`
-  seals to the instance's vTPM instead (ADR 0025 step 1b). The boot chain
-  — kernel, initrd, command line — is held by the `gcp-sev-snp-vtpm`
-  family, set up by its
-  [runbook](../../docs/operator/runbooks/real-tee-gcp-sev-snp-vtpm.md)
-  once the image's first boot has settled (ADR 0037); the SEV-SNP
-  deployment is the chip-only `gcp-sev-snp` family, as the reference
-  deployment is. On TDX the boot chain is in the hardware's own
-  measurement (the RTMRs), and the key files are sealed to the vTPM under
-  this boot's PCRs: a reboot of the same image opens them, a new kernel
-  does not — the [TDX runbook](../../docs/operator/runbooks/real-tee-tdx.md)
-  says what a new image means for the pin. systemd extends PCR 11 with
-  the boot's phases, so the guest seals after `systemd-pcrphase.service`
-  and the daemons' units start after it: a file sealed in one phase opens
-  only in that phase.
+- **Held to the hardware.** On SEV-SNP, with `tee.sealer auto`, the key files
+  are sealed to the chip's derived key: this chip, Google's firmware, the
+  guest policy (ADR 0023). A stop and start that lands the VM on another host
+  does not open them; `destroy.sh`, then `deploy.sh` again, gives a fresh
+  deployment with fresh keys and a new audit chain, or `--sealer tpm2` seals
+  to the instance's vTPM instead (ADR 0025 step 1b). The boot chain — kernel,
+  initrd, command line — is held by the `gcp-sev-snp-vtpm` family, set up by
+  its [runbook](../../docs/operator/runbooks/real-tee-gcp-sev-snp-vtpm.md)
+  once the image's first boot has settled (ADR 0037); the SEV-SNP deployment
+  is the chip-only `gcp-sev-snp` family, as the reference deployment is. On
+  TDX the boot chain is in the hardware's own measurement (the RTMRs), and the
+  key files are sealed to the vTPM under this boot's PCRs: a reboot of the
+  same image opens them, a new kernel does not — the [TDX
+  runbook](../../docs/operator/runbooks/real-tee-tdx.md) says what a new image
+  means for the pin. The button keeps no other copy of them: after a new
+  kernel, or with the VM gone, `destroy.sh` and `deploy.sh` give a new
+  deployment, with fresh keys and a new audit chain. systemd extends PCR 11
+  with the boot's phases, so the guest seals after `systemd-pcrphase.service`
+  and the daemons' units start after it: a file sealed in one phase opens only
+  in that phase.
 - **The network.** The Return Path, the REST API and the health listeners
   bind loopback only; the operator reaches them over `gcloud compute ssh`.
   The VM has an external address for its own fetches (GitHub, PyPI, AMD

@@ -4,9 +4,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	_ "embed"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -70,13 +73,17 @@ func (w *web) handler() http.Handler {
 	return w.guard(mux)
 }
 
+// policy is what a browser may do with an answer of this program: nothing. A
+// page has what it needs beside that (sendPage).
+const policy = "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+
 func (w *web) guard(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if !w.hostAllowed(r.Host) {
 			http.Error(rw, "wrong host", http.StatusForbidden)
 			return
 		}
-		rw.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+		rw.Header().Set("Content-Security-Policy", policy)
 		rw.Header().Set("X-Content-Type-Options", "nosniff")
 		rw.Header().Set("Referrer-Policy", "no-referrer")
 		rw.Header().Set("Cache-Control", "no-store")
@@ -100,8 +107,15 @@ func (w *web) authorized(r *http.Request) bool {
 }
 
 // sendPage gives the same static page to anyone who asks; it can do nothing
-// without the token.
+// without the token. The one script a browser runs there is the page's own: none
+// that came in with what a server says, and no rules by which it would ask for
+// other pages ahead.
 func sendPage(rw http.ResponseWriter, html []byte) {
+	_, script, _ := bytes.Cut(html, []byte("<script>"))
+	script, _, _ = bytes.Cut(script, []byte("</script>"))
+	own := sha256.Sum256(script)
+	rw.Header().Set("Content-Security-Policy", fmt.Sprintf("%s; script-src 'sha256-%s'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:",
+		policy, base64.StdEncoding.EncodeToString(own[:])))
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_, _ = rw.Write(html)
 }

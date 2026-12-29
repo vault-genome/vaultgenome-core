@@ -69,8 +69,7 @@ BOTH across version (1.26.4 ≠ 2.1.0 on the same machine) AND across architectu
 **Platforms:** NVIDIA L4 (Ada, `g2-standard-4`) and Tesla T4 (Turing,
 `n1-standard-4`), GCP us-central1, PyTorch 2.9.1+cu129. The same seeded
 transformer block (torch, seed 42, d=256, L=64) is computed on each VM's CPU and
-GPU; separately, an exact int64 GEMM (seed 7) is computed on CPU and GPU. Probe:
-`geoar-verifier/gcp-cvm/probe-gpu3.sh`.
+GPU; separately, an exact int64 GEMM (seed 7) is computed on CPU and GPU.
 
 | tensor | L4 CPU | L4 GPU | T4 CPU | T4 GPU |
 |---|---|---|---|---|
@@ -127,20 +126,23 @@ GPU; separately, an exact int64 GEMM (seed 7) is computed on CPU and GPU. Probe:
 
 ## Reproduction
 
-Probe scripts: `geoar-verifier/gcp-cvm/probe-xarch{2,4,5,6}.sh` (launch a
-Confidential VM on each `--min-cpu-platform`, run the block, emit hashes to
-`/dev/ttyS0`). Serial console captured with `gcloud compute instances
-get-serial-port-output` and decoded/majority-voted with
-`tools/decode_console.py`. XARCH3 (a torch-based variant) is intentionally absent
-— the torch install failed and produced empty results, which is why the suite
-pivoted to a pure-numpy transformer that could be validated locally first.
+From this repository, on the real model:
+[`scripts/hardware-test/integer-door`](../../scripts/hardware-test/integer-door/README.md)
+takes a genome through the integer door on an Intel Xeon and an NVIDIA L4, and
+[`scripts/hardware-test/gpu-7b`](../../scripts/hardware-test/gpu-7b/README.md) the
+7B genome in bfloat16 below. Each README names the machines, the cost and the
+time of a run.
 
-The GPU rows come from `geoar-verifier/gcp-cvm/probe-gpu3.sh` run as the startup
-script on GCP DL images (`pytorch-2-9-cu129-ubuntu-2204-nvidia-580`, driver
-preinstalled): `g2-standard-4` for the L4, `n1-standard-4 --accelerator
-type=nvidia-tesla-t4` for the T4. Each VM was deleted immediately after its
-serial-console line was collected. Raw captures: `geoar-verifier/gcp-cvm/
-gpu-results.log`.
+The probes behind the tables above were run once, in September 2026, and their
+scripts are not in this repository. XARCH2, 4, 5 and 6 started a Confidential VM
+on each `--min-cpu-platform`, ran the block and wrote the hashes to its serial
+console three times, and the majority was taken. XARCH3, a variant in torch,
+is absent: its install failed and it gave no result, which is why the suite went
+over to a transformer in numpy alone that could be tried locally first. The GPU
+rows are of one script on Google's deep-learning image
+(`pytorch-2-9-cu129-ubuntu-2204-nvidia-580`, the driver in it): `g2-standard-4`
+for the L4, `n1-standard-4 --accelerator type=nvidia-tesla-t4` for the T4. Each
+VM was deleted once its line was collected.
 
 ## 7B in bfloat16: one or two quanta apart, the same words
 

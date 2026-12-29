@@ -2,7 +2,7 @@
 
 The authoritative maturity summary of this repository. Every statement
 below is backed by an evidence file and a reproduction command in
-[`VERIFIABLE-CLAIMS.md`](../VERIFIABLE-CLAIMS.md) (C1–C63); the open limits
+[`VERIFIABLE-CLAIMS.md`](../VERIFIABLE-CLAIMS.md) (C1–C64); the open limits
 are in [`KNOWN_ISSUES.md`](../KNOWN_ISSUES.md) and
 [what we do not claim](../VERIFIABLE-CLAIMS.md#what-we-do-not-claim); what
 is next is in [`ROADMAP.md`](../ROADMAP.md). Component-level design
@@ -36,8 +36,9 @@ Intel Xeon CPUs for the determinism measurements.
   [C60](../VERIFIABLE-CLAIMS.md#c60)). Of a fleet it shows one screen, put
   together on that computer from what each custodian signs: the state in one
   word, every server with its score, the move under way, and one button that
-  stops everything ([ADR 0046](adr/0046-a-persons-console-asks-the-fleets-custodians.md);
-  tested on simulated chips, and not on hardware yet).
+  stops everything ([ADR 0046](adr/0046-a-persons-console-asks-the-fleets-custodians.md)).
+  It was asked throughout the runs in three clouds
+  ([C64](../VERIFIABLE-CLAIMS.md#c64)).
 - **Training that goes on after the machine is lost** — a genome carries the
   state training stood in, and `vg-genome finetune --continue` goes on from a
   restored genome to where the recipe would be
@@ -61,8 +62,8 @@ Intel Xeon CPUs for the determinism measurements.
   everything in 5.1 s, answered with the tokens the primary gave, trained to
   the recipe's own bits and sealed generation 2; its answer was recomputed
   from the sealed generation, token for token. A standby whose gate cannot
-  be run starts nothing and keeps nothing. One hop: the next takes a new
-  policy.
+  be run starts nothing and keeps nothing. One hop: under a policy that
+  names one standby the next takes a new policy.
 - **The release authority is a set of custodians** — the key of each
   generation is dealt in shares to three custodians, two of which give it
   back to the standby the policy pins; a lost custodian is replaced by the
@@ -79,6 +80,21 @@ Intel Xeon CPUs for the determinism measurements.
   second loss in a row, the key given to the next standby by the machine that
   came in and a custodian that stayed, gated EXACT. One custodian alone gives
   nothing, and a machine no policy names is not heard.
+- **The genome moves by itself** — the operator signs a list of servers, three
+  at least, and a rule to choose by; when the primary is lost each custodian
+  chooses the best server left from what it asked and measured itself, the
+  model goes on there, and the next loss is met the same way, with no new
+  signature ([ADR 0044](adr/0044-a-fleet-and-a-rule-the-ring.md)). A primary
+  that does not hear the custodians halts itself, and the operator's stop
+  halts the model and every move
+  ([ADR 0045](adr/0045-the-stop-halts-the-ring.md)); a person watches the
+  fleet and stops it on one screen, in an application for macOS, Windows and
+  Linux ([ADR 0046](adr/0046-a-persons-console-asks-the-fleets-custodians.md)).
+  On hardware ([C64](../VERIFIABLE-CLAIMS.md#c64)), five servers and three
+  custodians in three clouds: the primary destroyed three times in a row, the
+  model at work again 45.9 s and 50.3 s after the loss, EXACT each
+  time, the third move held by the stop until it was lifted. What a fleet does
+  not do yet is [KNOWN_ISSUES](../KNOWN_ISSUES.md) 23.
 - **Byte-exact model continuity** — `acpctl genome seal / rewind / chain`:
   seal any model to a portable bundle whose key lives apart from it,
   restore it byte-exact on any server, and track versions with a validated
@@ -224,16 +240,20 @@ Intel Xeon CPUs for the determinism measurements.
   installed, opened and watched on a machine of each system on every change
   (`.github/workflows/apps.yml`). The buttons do not turn it on yet
   ([KNOWN_ISSUES](../KNOWN_ISSUES.md) 20).
-- A standby goes on by itself for one hop (C62): the next hop takes a new
-  policy and an operator's signature, and what it started does not come
-  back after the standby reboots unless the operator's command sees to it.
+- Under a policy that names one standby the model moves once (C62): the next
+  hop takes a new policy and an operator's signature, and what the standby
+  started does not come back after it reboots unless the operator's command
+  sees to it. A fleet's policy has no such end
+  ([KNOWN_ISSUES](../KNOWN_ISSUES.md) 23).
   That the continued genome is the recipe to the bit is on the record for
   AMD Milan CPUs in two clouds, at 0.5B; another CPU family and a GPU have
   not been measured ([KNOWN_ISSUES](../KNOWN_ISSUES.md) 21).
 - Custodians survive losses one after another, while the policy's reserve
   lasts, and two of three give a key back (C63): two lost at once leave one,
-  which gives none, and the next failover takes the operator's next policy
-  ([KNOWN_ISSUES](../KNOWN_ISSUES.md) 22).
+  which gives none ([KNOWN_ISSUES](../KNOWN_ISSUES.md) 22).
+- A fleet survives losses one after another. A new primary lost before another
+  server holds what it sealed first is waited for
+  ([KNOWN_ISSUES](../KNOWN_ISSUES.md) 23).
 - The largest model measured is 32B, on one confidential GPU, on the pinned
   runtime; cross-device equivalence is measured at 0.5B and 7B; every
   failover number is at 0.5B.

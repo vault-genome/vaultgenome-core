@@ -1,0 +1,8 @@
+{
+  "tee": "azure-sev-snp",
+  "measurement_hex": "6587d41e46995d71808f7d92d859e0ed093bea3c55a342c866a20cd1a213ae4e20241bdbc44d5255222da65cce1c7f48",
+  "sentinel": "sentinel-035ab2f66fae636a",
+  "sentinel_public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAbcmm3W7DVcH7ftJn1znqP0Tb9AU8CQ62fZcb99+fM/I=\n-----END PUBLIC KEY-----\n",
+  "sentinel_signature_suite": "ed25519",
+  "chip_id_hex": "21a0ceb5bcee480c9cb73ba0e15eaf2d113b8a732a638e6b32b9af26608e66e190b725ce4168f5496c566457daa7b9534e1fefe045062f317aea2a7936c2048e"
+}

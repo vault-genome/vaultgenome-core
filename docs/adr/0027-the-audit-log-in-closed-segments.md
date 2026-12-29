@@ -130,7 +130,8 @@ the authority's lifetime.
   one live segment, the archives not yet shipped, and the views of the
   last `queue.retain_finished_seconds`. At 40 jobs a minute and the
   provisioned values that is about 220 MB live, 2 GB of archives a day
-  until they are moved, and 600 MB of views for every day of the window
+  until they are moved, and 0.8–0.9 GB of views for every day of the window
+  (14–16 KB a job; put right on 2026-12-27, it had said 600 MB)
   (the file plateaus at the window's high-water mark; it does not
   shrink when the window passes, and an operator who needs the space
   back compacts it offline with `bbolt compact`).

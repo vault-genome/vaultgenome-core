@@ -61,6 +61,8 @@ func sealing(t *testing.T, cfg sentinel.Config, g uint64) (sentinel.SealRecord, 
 	require.NoError(t, os.WriteFile(canary, []byte("no process reads this"), 0o600))
 	require.NoError(t, os.MkdirAll(cfg.Outbox, 0o755))
 	cfg.Wires, cfg.Interval, cfg.Settle = []sentinel.Wire{&sentinel.PathWire{Path: canary}}, 10*time.Millisecond, 20*time.Millisecond
+	// What the sentinel says stands beside what the test does, where it fails.
+	cfg.Log = slog.New(slog.NewJSONHandler(t.Output(), nil))
 	sn, err := sentinel.New(cfg)
 	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())

@@ -1,0 +1,60 @@
+2026-12-27T07:49:57Z 1. the programs, built from d34174e7: linux/amd64 for the machines, and this machine's acpctl, keygen and vgconsole for the operator
+2026-12-27T07:50:01Z 2. the machines (three-clouds), each on its chip, reached by the run's key alone
+2026-12-27T07:50:05Z   the machines fit Compute Engine's quotas, with room left for the public clock's machine
+2026-12-27T07:50:56Z   within 4s: server-3 to answer over ssh by a host key the run knows
+2026-12-27T07:51:35Z   server-3: the host Azure chose in westeurope zone 1, round 1, is not taken: acpctl tee prefetch: this host's evidence did not verify with the vendors reachable: integrity[attestation_denied]: azure-sev-snp: TCB floor: reported TCB snp 0x17 below 0x1b (AMD bulletins read 2026-12-25 for Genoa: snp 0x1b AMD-SB-3016, AMD-SB-3020, AMD-SB-3023); the report shows no fix for AMD-SB-3014, AMD-SB-3016, AMD-SB-3020, AMD-SB-3023, AMD-SB-3027 (sev_snp.accept_without names the bulletins a chip is accepted without, on the record) 
+2026-12-27T07:52:28Z   within 3s: server-3 to answer over ssh by a host key the run knows
+2026-12-27T07:53:05Z   server-3: the verifier takes the chip of its host, in westeurope zone 2, round 2
+2026-12-27T07:53:59Z   within 4s: custodian-3 to answer over ssh by a host key the run knows
+2026-12-27T07:54:38Z   custodian-3: the host Azure chose in westeurope zone 1, round 1, is not taken: acpctl tee prefetch: this host's evidence did not verify with the vendors reachable: integrity[attestation_denied]: azure-sev-snp: TCB floor: reported TCB snp 0x17 below 0x1b (AMD bulletins read 2026-12-25 for Genoa: snp 0x1b AMD-SB-3016, AMD-SB-3020, AMD-SB-3023); the report shows no fix for AMD-SB-3014, AMD-SB-3016, AMD-SB-3020, AMD-SB-3023, AMD-SB-3027 (sev_snp.accept_without names the bulletins a chip is accepted without, on the record) 
+2026-12-27T07:55:27Z   within 3s: custodian-3 to answer over ssh by a host key the run knows
+2026-12-27T07:56:04Z   custodian-3: the verifier takes the chip of its host, in westeurope zone 2, round 2
+2026-12-27T07:58:17Z   within 2s: server-1 to answer over ssh by a host key the run knows
+2026-12-27T07:58:19Z   within 2s: server-2 to answer over ssh by a host key the run knows
+2026-12-27T07:58:20Z   within 1s: server-3 to answer over ssh by a host key the run knows
+2026-12-27T07:58:21Z   within 1s: server-4 to answer over ssh by a host key the run knows
+2026-12-27T07:58:27Z   within 6s: server-5 to answer over ssh by a host key the run knows
+2026-12-27T07:58:31Z   within 4s: custodian-1 to answer over ssh by a host key the run knows
+2026-12-27T07:58:33Z   within 2s: custodian-2 to answer over ssh by a host key the run knows
+2026-12-27T07:58:33Z   within 0s: custodian-3 to answer over ssh by a host key the run knows
+2026-12-27T07:59:02Z   within 29s: foreign to answer over ssh by a host key the run knows
+2026-12-27T07:59:02Z   within 0s: server-2 to have its power-off after 240 minutes scheduled
+2026-12-27T07:59:03Z   within 1s: custodian-2 to have its power-off after 240 minutes scheduled
+2026-12-27T07:59:03Z    the programs, the kit and the AMD chains on every machine; the model's runtime on every server
+2026-12-27T08:02:46Z   the model's runtime on every server
+2026-12-27T08:02:46Z 3. the operator's keys; each server's sentinel key, arming, sealed keys and identity — server 1's first generation
+2026-12-27T08:06:58Z    each custodian's keys, sealed, its escrow and its identity
+2026-12-27T08:07:23Z 4. the operator's policy: the fleet of five, each pinned to its chip — or on EC2 its provider —, the three custodians, the rule by default
+2026-12-27T08:07:37Z    every chip's certificate from AMD, ahead: each machine on Compute Engine and Azure fetches its own, and every machine holds them all
+2026-12-27T08:07:45Z   every machine of the ring holds the certificates of its chips on Compute Engine and Azure: 6
+2026-12-27T08:07:45Z 5. the servers start, and the custodians; the ring starts on server 1
+2026-12-27T08:07:48Z   within 1s: the mirror to hold server-1's records
+2026-12-27T08:07:49Z   within 1s: the mirror to hold server-2's records
+2026-12-27T08:07:49Z   within 0s: the mirror to hold server-3's records
+2026-12-27T08:07:50Z   within 1s: the mirror to hold server-4's records
+2026-12-27T08:07:51Z   within 1s: the mirror to hold server-5's records
+2026-12-27T08:07:52Z   within 1s: the mirror to hold custodian-1's records
+2026-12-27T08:07:52Z   within 0s: the mirror to hold custodian-2's records
+2026-12-27T08:07:53Z   within 1s: the mirror to hold custodian-3's records
+2026-12-27T08:07:54Z   within 1s: the mirror to hold foreign's records
+2026-12-27T08:07:55Z   within 1s: server 1 to say it is ready
+2026-12-27T08:07:56Z   within 1s: server 2 to say it is ready
+2026-12-27T08:07:58Z   within 1s: server 3 to say it is ready
+2026-12-27T08:07:58Z   server 4 is provisioned and named by the policy, and not started
+2026-12-27T08:07:59Z   within 1s: server 5 to say it is ready
+2026-12-27T08:08:01Z   within 1s: the operator's console to answer on this computer
+2026-12-27T08:08:16Z   within 15s: every custodian to hold its share of a generation server 1 sealed in turn 0
+2026-12-27T08:08:16Z   within 0s: the operator's screen to say that the model runs on server 1
+2026-12-27T08:08:16Z 6. a stranger at an address of the list: another chip refuses to be server 4; server 5's machine answers at server 4's address
+2026-12-27T08:08:22Z   within 6s: an acp-bootstrap on another chip, given server 4's home, to refuse to start as it
+2026-12-27T08:08:22Z   within 0s: server 5's machine to answer at server 4's address
+2026-12-27T08:08:48Z   within 26s: every custodian to turn away what answers at server 4's address
+2026-12-27T08:08:48Z   within 0s: server 2 to hold a generation of turn 0 whole
+2026-12-27T08:08:48Z   within 0s: server 3 to hold a generation of turn 0 whole
+2026-12-27T08:08:48Z   within 0s: server 5 to hold a generation of turn 0 whole
+2026-12-27T08:08:48Z   server-1 destroyed: its kernel crashed (sysrq c)
+2026-12-27T08:09:46Z   within 58s: every custodian to record the move of turn 0
+2026-12-27T08:09:47Z   within 0s: the operator's screen to say that the model runs on server 5
+2026-12-27T08:09:47Z 7. the record: the operator's, each machine's public records and logs; the custodians' logs once they are stopped
+2026-12-27T08:10:11Z 8. the machines removed, and every rule
+2026-12-27T08:13:25Z   nothing of the run is left in the clouds

@@ -324,6 +324,25 @@ func TestDaemon_MTLSRefusesTheUncertifiedAndServesTheCertified(t *testing.T) {
 	require.Equal(t, `sagvd_sessions_opened_total 1`, f.metric("sagvd_sessions_opened_total"))
 }
 
+// The key of a worker's connection is agreed by the hybrid of ML-KEM-768
+// and X25519: what is recorded on the wire today is not opened later by
+// breaking X25519. It is Go's own first choice, in the build on the
+// certified module too, and no configuration of the product changes it
+// (test/doctrine/tls_test.go).
+func TestDaemon_TheReturnPathsKeyIsAgreedByAHybrid(t *testing.T) {
+	f, pair := tlsFixture(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	raw, err := net.Dial("tcp", f.daemon.Addr())
+	require.NoError(t, err)
+	conn := tls.Client(raw, &tls.Config{Certificates: []tls.Certificate{pair}, InsecureSkipVerify: true, MinVersion: tls.VersionTLS13})
+	defer func() { _ = conn.Close() }()
+	require.NoError(t, conn.HandshakeContext(ctx))
+	state := conn.ConnectionState()
+	require.Equal(t, uint16(tls.VersionTLS13), state.Version)
+	require.Equal(t, tls.X25519MLKEM768, state.CurveID)
+}
+
 // A peer that hangs up before the TLS handshake is done, and one that
 // says nothing until the handshake has run out of its time, were refused
 // nothing. Each is on the record as what it was — by its code, and under

@@ -2,7 +2,7 @@
 
 What is next, what is out of reach today and why, and what will never be
 claimed. The record of what is done is [`VERIFIABLE-CLAIMS.md`](VERIFIABLE-CLAIMS.md)
-(C1–C63) and [`CHANGELOG.md`](CHANGELOG.md); the open limits are
+(C1–C64) and [`CHANGELOG.md`](CHANGELOG.md); the open limits are
 [`KNOWN_ISSUES.md`](KNOWN_ISSUES.md). Nothing here is a promise with a date.
 
 ## Next
@@ -13,6 +13,11 @@ claimed. The record of what is done is [`VERIFIABLE-CLAIMS.md`](VERIFIABLE-CLAIM
   from the button, the update as a signed order on the page, a second person's
   approval for a stop and a move, a login through the bank's identity provider,
   and the files signed for macOS and Windows.
+- **A fleet through worse days.** Two servers lost one right after the other,
+  two custodians lost at once, links cut between clouds, a server put into the
+  fleet while the ring runs, old states cleared from the disks by the servers
+  themselves, and a larger model on GPUs
+  ([KNOWN_ISSUES](KNOWN_ISSUES.md) 23).
 - **A TDX Trust Domain and a confidential GPU as the primary.** Every
   failover so far started on an AMD SEV-SNP primary; the sentinel attests
   with `gcp-sev-snp` or the simulator. The sentinel on a TDX guest and on

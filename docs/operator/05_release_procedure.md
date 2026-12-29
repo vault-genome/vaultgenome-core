@@ -63,7 +63,8 @@ workflow.
 | Deps within policy | `make dep-allowlist && make dep-depth` | Both exit 0 |
 | The Python distribution | `scripts/build_python_dist.sh dist` | "built twice … byte-identical"; the `version` in `pyproject.toml` is the tag without its `v` (the release job refuses otherwise; a rehearsal `vX.Y.Z-rcN` passes on `X.Y.Z`) |
 | Doctrine clean | `make test-doctrine` | Every `TestInvariant_NN` passes, including `TestInvariant_11_SupplyChainAttested` |
-| Runbook current | Review `docs/operator/` for drift from the code | Every command, flag and path named still exists |
+| Runbook current | Review `docs/operator/` for drift from the code; `make test-integration` holds the commands to the programs (`TestOperatorPages`) | Every command, flag and path named still exists |
+| The release before, beside this one | `make test-upgrade UPGRADE_FROM=<its tag>` | Exit 0: the live tests of a standby and its custodians pass with that release's programs on some of the machines ([08](08_upgrading.md#a-deployment-with-a-standby-one-machine-after-another)); an hour |
 | AMD's word is of these days | `make bulletins-fresh` | Exit 0: AMD's bulletins and its revocation lists were read for this build in the last fourteen days. [The table of the floors](../compliance/sev-snp-tcb-floors.md) says under "How to refresh" how they are read again |
 
 ---
@@ -446,7 +447,8 @@ Once the release workflow completes:
    binary's, the worker package's, the wheel's, the sdist's
    and the checksums list's SHA-256 (for example with `slsa-verifier`).
 4. Rebuild from the tag with the Go the release was built with (1.27.3
-   for 0.6.1 to 0.14.0, 1.27.4 for 0.15.0), from any host — the binaries are static
+   for 0.6.1 to 0.14.0, 1.27.4 for 0.15.0,
+   1.27.5 for 0.16.0), from any host — the binaries are static
    (`CGO_ENABLED=0`) and carry the tag's VCS stamp, so the rebuild must
    come from a git checkout of the tag, not from an archive:
    ```
@@ -561,6 +563,7 @@ it is an unattested binary and per invariant #11 is not shippable.
 [ ] vault-gate CI green on the commit; make vault-gate PASS locally
 [ ] make test-integration and make verify-reproducible pass
 [ ] Runbook reviewed for drift
+[ ] make test-upgrade UPGRADE_FROM=<the tag of the release before> passes
 [ ] make bulletins-fresh passes: AMD's bulletins and revocation lists read in the last fourteen days
 [ ] Release notes drafted
 [ ] pyproject.toml version = X.Y.Z; scripts/build_python_dist.sh dist: byte-identical

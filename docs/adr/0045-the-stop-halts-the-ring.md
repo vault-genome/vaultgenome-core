@@ -1,6 +1,6 @@
 # ADR 0045 — The operator's stop halts the ring, and a primary that cannot hear the custodians halts itself
 
-- **Status:** Proposed (2026-12-12)
+- **Status:** Accepted (2026-12-27) — implemented as "Implementation" lists it; the stop, its lift and a primary cut off from its custodians ran on machines in three clouds ([C64](../../VERIFIABLE-CLAIMS.md#c64))
 - **Date:** 2026-12-12
 - **Deciders:** Serhii Nikolaichuk, Rodion Sorokin
 - **Extends:** ADR 0010 (the operator's stop), ADR 0012 (the sentinel), ADR 0039 (the console's emergency stop), ADR 0041 (a standby goes on by itself), ADR 0042 (custodians), ADR 0044 (a fleet and a rule)

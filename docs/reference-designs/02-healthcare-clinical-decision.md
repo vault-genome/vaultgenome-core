@@ -1,5 +1,10 @@
 # Reference design 02 — Healthcare AI, clinical-decision support
 
+> Of 6 May 2026. Single lines were put right since; the design was not revised. It stands on AWS Nitro Enclaves as the primary, and no run of it was
+> made: an architecture to discuss, not a deployment to order. What runs, and what
+> was measured, is in [design 01](01-tier1-bank-model-continuity.md) and in
+> [`VERIFIABLE-CLAIMS.md`](../../VERIFIABLE-CLAIMS.md).
+
 | Profile        | Specialist clinical-AI vendor, US + EU markets                   |
 |----------------|-------------------------------------------------------------------|
 | Customers      | ~80 hospital-network customers, ~6M PHI records flowing per quarter |

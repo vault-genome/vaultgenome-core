@@ -1,0 +1,40 @@
+{
+  "status": "declined",
+  "policy_serial": 1,
+  "policy_sha256": "cb81f970e356aa91569e764b495d9ba819899ab2f8b2b5e9572587fa8958a1bb",
+  "sentinel": "sentinel-3302024dab87903b",
+  "trigger": {
+    "kind": "heartbeat-timeout",
+    "at": "2026-12-27T04:41:45.608706026Z",
+    "observed_at": "2026-12-27T04:42:17.036607396Z",
+    "alive_observed_at": "2026-12-27T04:41:46.99112932Z",
+    "evidence_sha256": "cfca66e8c98706ee5dff8b8a4020f5f805f70bb349201347275a1b3ec189c9dc",
+    "primary_measurement_hex": "2c2d47126e0bc411d951728d272f3a7b8a4e65a080cb17309419529dad7321074b7481b6a27e303081673e21ad739cda",
+    "reported_last": {
+      "generation": 0,
+      "bundle_sha256": "171f31e6c3253702f7666d56de83ce1e5867192272c994bbca746d88c0fc2568",
+      "sealed_at": "2026-12-27T04:41:24.619512413Z"
+    }
+  },
+  "decision": {
+    "decision": "declined",
+    "reason": "the operator's stop list serial 2 is in force (it stops everything): no move of turn 0 is decided while it is, and this trigger is not acted on",
+    "audit_id": "xcc-evt-0000000000000006",
+    "decided_at": "2026-12-27T04:42:17.070429996Z",
+    "stop_serial": 2
+  },
+  "custody": {
+    "index": 3,
+    "threshold": 2,
+    "custodians": 3
+  },
+  "audit_chain_length": 6,
+  "audit_tip": "5218f347d670a6e86f91f87e8ffa628b42f012142b4573a2cb2ce9a65df96d17",
+  "operator_stop_serial": 2,
+  "ring": {
+    "turn": 0,
+    "primary": 1,
+    "since": 0,
+    "moves": null
+  }
+}

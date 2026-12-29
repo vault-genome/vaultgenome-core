@@ -27,4 +27,4 @@ nothing outside `nvidia_rim.go` imports it.
 
 ## Review
 
-Sign-off: both founders on the PR that records it (policy §3.1).
+Sign-off: both founders on the PR that records it (policy §3.3).

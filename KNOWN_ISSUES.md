@@ -60,7 +60,10 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
 
 1. **Hardware TEE attestation is wired for AMD SEV-SNP, Intel TDX and the
    Azure confidential GPU VM only (2026-09-14; TDX and azure-cgpu
-   2026-09-16).**
+   2026-09-16).** By the names a configuration takes: `gcp-sev-snp`,
+   `gcp-sev-snp-vtpm` (the same chip with its boot held to the vTPM, ADR 0037,
+   C53), `aws-sev-snp` (ADR 0038, C58), `azure-sev-snp` (C36), `gcp-tdx`,
+   `azure-cgpu`, and in `acp-bootstrap` alone `aws-nitro` (ADR 0036, C52).
    The SEV-SNP producer requests reports through the kernel's configfs-tsm
    and `acp-bootstrap` can run on it (`tee.provider: "gcp-sev-snp"`); the
    verifier checks the ECDSA-P384 signature, the VCEK → ASK → ARK chain, the
@@ -218,8 +221,8 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
    with the real fine-tune, real torch, in the `genome-worker` workflow
    (`TestGenomeReconstructor_RealDoor`: EXACT on the runtime that sealed it).
    The deterministic V1 backend remains only as a test fixture behind the
-   frozen R-11 interface; no binary builds it. What is still not done: the
-   worker's TEE is the simulated one (#1), and a job carries at most one
+   frozen R-11 interface; no binary builds it. (The worker attests with the
+   chip since ADR 0014: #1.) What is still not done: a job carries at most one
    Return Path frame of adapter (~11 MiB; `runtime.max_payload_bytes`), so a
    full-weight fine-tune goes by key release (ADR 0011), not by job. The older
    "byte-identical restore" in `evidence/` is a seal→unseal round-trip, not
@@ -373,6 +376,16 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
     - The RPO covers only generations that reached the authority's replica of
       the outbox; whoever writes the replica can hide generations, never add
       one, and the trigger record's last word bounds what is restored.
+    - Whoever writes the replica can let it run late. The silence is counted
+      from when a heartbeat comes, and not from when it was written, so that no
+      clock moves a failover: the primary's loss, and its report of a
+      compromise, is seen later by as much as the replica is late. Once that is
+      longer than the heartbeat timeout the authority says so in its log, and
+      moves nothing: from there a late replica and two clocks that are apart
+      look the same, and one who can set the primary's clock as well is not
+      noticed. A replica cut off is silence, and a trigger. Under a policy that
+      names a fleet the model does not work on meanwhile: the primary halts
+      itself once too few custodians hear it within the lease (ADR 0045).
     - A verifier that cannot verify (the VCEK cache empty, AMD KDS
       unreachable) makes every heartbeat silence and fails over on a healthy
       primary; the runbook says to fill the cache at arm time.
@@ -382,8 +395,9 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
       15 s of silence to the attested H100, RTO 25.97 s and 26.24 s. Silence cannot tell
       a primary that died from one cut off from the replica: after such a
       failover the primary may still hold and run its copy, and fencing it is
-      the operator's (the policy moves the model at most once, and only to
-      the standby it names).
+      the operator's (that policy moves the model at most once, and only to
+      the standby it names). Under a policy that names a fleet the primary
+      halts itself when it does not hear the custodians (ADR 0045).
     - An attested GPU standby has run once
       (`scripts/hardware-test/failover-cgpu`, ADR 0019: the chip, the vTPM
       and the H100 in one evidence, in the release and in the receipt): RTO
@@ -707,13 +721,14 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
    cannot be taken back, at a daemon's console either: it ends by its own time,
    three days unless another was given.
 
-21. **A standby goes on by itself for one hop (ADR 0041), and training continues
-   to the bit only where the arithmetic is the same (ADR 0040).** With
+21. **Under a policy that names one standby the model moves once (ADR 0012, ADR 0041),
+   and training continues to the bit only where the arithmetic is the same (ADR
+   0040).** A policy that names a fleet has no such end (23). With
    `genome.after_restore` configured and its sentinel named in the policy, a
    standby trains on after a failover, seals what it trains under its own
    sentinel and answers, and the authority records the chain it continues
-   ([C62](VERIFIABLE-CLAIMS.md#c62)). It does not move again: one policy serial
-   still performs one failover (ADR 0012), so the standby that became the
+   ([C62](VERIFIABLE-CLAIMS.md#c62)). It does not move again under that policy:
+   one serial performs one failover (ADR 0012), so the standby that became the
    primary is watched, its loss is declined on the record, and a second hop
    needs a new policy and an operator's signature first — that refusal is held
    by the live test on the release binaries, not by a run on hardware. What
@@ -756,10 +771,11 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
    must work correctly. Two lost at once is beyond 2 of 3 — the one left gives no
    key —: a larger set (the same formats, stage 5 of the plan) or a new policy signed
    by the operator. When the policy's reserve is used up the operator signs a policy
-   with more. One policy serial still performs one failover (ADR 0012): the set is
-   made whole with no person, and the next failover takes the operator's next policy
-   — on the record ([C63](VERIFIABLE-CLAIMS.md#c63)) the operator signed it once,
-   between the two losses. A custodian the others cannot reach is held lost though
+   with more. Where the policy names one standby the set is made whole with no person,
+   and the next failover takes the operator's next policy (ADR 0012) — on the record
+   ([C63](VERIFIABLE-CLAIMS.md#c63)) the operator signed it once, between the two
+   losses; where it names a fleet the model moves on without one (23). A custodian
+   the others cannot reach is held lost though
    it lives, and a primary that k custodians cannot see is failed over though it
    lives (C35); if the decisions of those k run out before the standby has restored
    and the primary is then seen again, nobody confirms that restore, and moving on
@@ -776,3 +792,24 @@ addressed on the `honest-reference` branch (honesty pass → defect fixes
    decides first —, and no exercise builds a custodian's log as its host wires it
    when it follows the reserve after a restart. ADR 0042, "What it assumes, and its
    limits", has the whole list.
+23. **A fleet moves the model from server to server by itself, one loss after another
+   (ADR 0044, ADR 0045).** Under a policy that names a fleet each turn of the ring has
+   its move, and nobody signs between two of them. What it does not do yet:
+   - *Two losses in a row.* A new primary lost before another server holds whole what it
+     sealed first leaves no server to go to. The custodians decline the move and say
+     why; nothing is destroyed; the model stands until that server is back.
+   - *A state that restores on no server.* Each server the rule allows is tried once in a
+     decision's life; no custodian goes back to an older state by itself.
+   - *A fleet changed on the run.* Another server, custodian or rule is the operator's next
+     policy, and every daemon is started again under it, one after another, in the order
+     guide 11 gives; the ring goes on in its turn.
+   - *Old states are not cleared away.* A server keeps the sealed file of every state it
+     took. Nobody can open one once the custodians have destroyed its shares, and the
+     disk fills: guide 11 has the command that removes them, and a rule can ask for room.
+   - *The address people ask the model at.* The fleet moves the model, not the address.
+   - *What the model starts elsewhere.* The hand stops the processes it started and
+     theirs. A container of an engine's, or a unit of the service manager's, is not one.
+   On EC2 the chip's report names no machine: a server there is told from another by its
+   sentinel's key. A stop in the middle of a move, and a move that came to nothing after a
+   share was released, can hold the next one back for a decision's life (15 minutes unless
+   the policy says otherwise). The consoles show one fleet at a time.

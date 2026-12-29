@@ -38,6 +38,7 @@ page; the formats below make that a binary swap so far, not a migration.
 | 0.13.0 (2026-10-28) | unchanged (v4) | unchanged (v8) | unchanged | **Nothing changes for a running deployment on Google Cloud or on a host configured by hand.** On Azure (`azure-sev-snp`, `azure-cgpu`) `tee.vtpm_quote_pcrs` now applies — optional, the default, PCRs 0 to 14, unchanged, so a host configured by hand keeps its pins and its seals — and `acpctl provision` writes `tee.vtpm_quote_pcrs` and `tee.vtpm_seal_pcrs` as `sha256:0,1,2,3,4,5,6,7,8,9,11,12,13,14`, the boot without IMA's PCR 10, which the Ubuntu 24.04 Confidential VM image moves within a boot, so the pinned boot and the sealed key files hold across a restart (ADR 0037, amended). An Azure host provisioned by 0.11.0 or 0.12.0 did not survive a restart: re-provision it with this release's `acpctl` (or set both fields, run `seal-keys` again and re-pin the peer from `identity`), and seal and start after `systemd-pcrphase.service` (the Azure runbooks). `acpctl provision` and `pin-worker` refuse a daemon whose identity quoted another selection than its configuration names: the release's binaries go together. One button deploys this release on a Google Cloud Confidential VM (`deploy/gcp`; SEV-SNP, or TDX with `--platform tdx`), and the kit `scripts/hardware-test/gcp-deploy` keeps the record of that deployment on each release. |
 | 0.14.0 (2026-10-29) | unchanged (v4) | unchanged (v8; the optional `peer_detail` of `TRUST_EVALUATED` and `destination_detail` of `CROSS_CLOUD_ATTESTATION_VERIFIED` carry, in `sev_snp`, `signing_key` (`vcek` or `vlek`) and `report_id_hex`, and under `aws-sev-snp` a `vlek` object — the certificate's CSP_ID, product, TCB, validity and fingerprint; ADR 0038) | unchanged | **Nothing changes for a running deployment.** A new family, `aws-sev-snp` — an EC2 instance on AMD SEV-SNP, whose reports the provider's VLEK signs and which names no chip: `tee.provider: "auto"` resolves to it on EC2 by the machine's DMI vendor; its policy key is `tee.peer.csp_ids` (the VLEK's CSP_ID, one per region, `CN=cc-us-east-2.amazonaws.com` for Ohio), and `sev_snp.chip_ids`, `vcek_cache_dir`, `amd_kds_url`, a VCEK chain in `amd_cert_chain_path`, `tee.sealer tpm2`/`both` and a delegated `tee.peer.verifier` are refused for it at start; `acpctl tee fetch-amd-chain --signer vlek` fetches its ASVK+ARK chain and `acpctl provision --provider auto` sets a host up and pins each side's CSP_ID. Its sealer is the firmware's derived key, which on EC2 is the fleet's (KNOWN_ISSUES 19; the runbook `real-tee-aws-sev-snp.md`). The other families are as in 0.13.0. |
 | 0.15.0 (2026-11-29) | unchanged (v4; a genome may carry the state of training, `genome.json`'s `training` section, which an earlier release reads past) | **v11** — v9 (`CONSOLE_ACTION`, ADR 0039), v10 (`CHAIN_CONTINUED`, ADR 0041) and v11 (nine kinds of a custodian's log and a host's start under a policy, ADR 0042) add kinds and change no field: a v11 reader verifies every earlier event, a reader of an earlier release refuses the new kinds | **v4** — v2 (the standby's sentinel, ADR 0041), v3 (custodians, a threshold, a reserve, ADR 0042), v4 (the sentinel's arming, ADR 0043); a policy without those sections is the v1 it was, to the byte; an authority of an earlier release refuses v2 to v4 | **Upgrade the authority — and the custodians, where a policy names them — before the primary (ADR 0043):** a sentinel of this build names its arming in every heartbeat (`heartbeat/v3`) and compromise report (`compromise/v2`), which an earlier authority does not read. An outbox of an earlier release holds no arming record, and the sentinel of this build does not start in it: stop the sentinel, install this build, `acpctl sentinel rearm`, name the digest in the next policy (`acpctl failover issue --sentinel-arming`), start. Under custodians (ADR 0042) each custodian is a release host with `crosscloud.custody` configured (`07_failover.md`, "Under a policy that names custodians"); a token of shares is key release token schema 3, which a destination of an earlier release refuses, and the receipt of an assembled key is `restore-receipt/v2` — a single authority's tokens and receipts are the same bytes as before. New and optional: `genome.after_restore`, a destination that goes on by itself (ADR 0041); `vg-genome finetune --continue` and `vg-genome answer` (ADR 0040, 0041); the console, `vgconsole` (ADR 0039). Go 1.27.4. |
+| 0.16.0 (2027-01-03) | unchanged (v4) | unchanged (v11); under a policy that names a fleet the records of a move carry its `turn`, and `FAILOVER_DECIDED` the server, every server's score with the facts behind it, and `open_until`; a `CONSOLE_ACTION` of the stop holds the signed list whole and names the one it took the place of, each has the key it was done under (`by_key_hex`) and names the stop list then in force and who signed it (`stop_serial`, `stop_sha256`, `stop_key_id`, `stop_key_sha256`; so do the records of releases and jobs), and `AUDIT_SEGMENT_CLOSED` carries the newest stop list: 0.15.0 reads such a log and passes these over | **v5** — a policy that names a fleet and a rule in place of the one standby (ADR 0044, ADR 0045) and goes on with the ring of the policy before it; a policy of one standby is the v1 to v4 it was, to the byte; an earlier release refuses v5 | **A deployment with one standby changes nothing, but may have to fetch AMD's chain for Genoa anew:** a chain through the intermediate AMD revoked on 2022-10-31 (serial 0x20001) is refused at start, and `acpctl tee fetch-amd-chain` writes the one in its place; `amd_cert_chain_path` may hold the chains of several product lines in one file. Its machines may go over one after another, in any order, and back the same way ([below](#a-deployment-with-a-standby-one-machine-after-another)). **A SEV-SNP chip is held to AMD's bulletins as they stood on 2026-12-25 (ADR 0033, amended):** the hosts of Google Cloud and Amazon EC2 on our record show every fix that is asked for; a deployment on Azure names the four its hosts do not show, or its chips are refused ([below](#a-deployment-on-azure-four-bulletins-named)); one that `acpctl provision` made on Amazon EC2 has the provider's name to add ([below](#a-deployment-on-ec2-the-provider-pinned)); a `tcb_floor` below the new floors needs `accept_below_bulletin: true`, and speaks for the components it names alone; one for the chips of one line stands in `tcb_floor_by_variant`. **A setting of a chip's policy that nobody held is refused at start** ([below](#settings-that-nobody-held)). **So many jobs wait and no more:** 1000, and the next submission is answered 429; an authority where more wait at once sets `queue.max_waiting` (ADR 0026), which 0.15.0 does not know. **A stop outlives its file** (ADR 0010, amended): a host goes by the newest list on its signed log, and an older one put in its place by hand, or none, is refused, and nothing is released; sign the next one with a higher serial. **A new key of the stop takes a new key ID**, on every host: a list that another key signed under the name on the log is refused ([06](06_cross_cloud_restore.md#rotating-what-you-trust)). **The lists of a server with a console have a name of their own**, and are taken from the holder of the stop alone: one that was put in its place by hand under the plain key ID, and is newer than the newest on the log, is refused until its holder brings it at the console, or signs the next one there ([10](10_console.md#when-something-is-wrong)); 0.15.0 does not read a list under that name, so going back takes a step of its own ([below](#a-server-with-a-console-and-its-stop)). **No console under `cnsa`:** a configuration with both is refused at start, for that profile accepts no Ed25519 key, and a person's console has no other. **New and optional: a fleet** ([11](11_fleet.md)) — its servers run `acp-bootstrap` with `genome.ring`, its custodians `sagvd failover`, and all of them this release. The console shows a fleet on one screen and stops it, and comes as an application for macOS, Windows, Debian and Ubuntu ([10](10_console.md)). Go 1.27.5. |
 
 No release has changed the bundle format or the policy schema: a genome
 sealed by 0.1.0 is a valid 0.8.0 genome, a policy file from 0.1.0 loads.
@@ -87,6 +88,135 @@ Going back is the same procedure with the previous release's verified
 binaries; the formats being unchanged, nothing written by the newer
 release is unreadable by the older one except where the ledger says
 otherwise.
+
+### A deployment on Azure: four bulletins named
+
+From 0.16.0 a SEV-SNP chip has to show the fixes of AMD's bulletins as
+they stood on 2026-12-25, and no host of Azure's on our record shows those
+of four ([the table](../compliance/sev-snp-tcb-floors.md)). Name the four in
+every configuration that verifies a chip on Azure — `tee.peer` of `sagvd`
+and of `acp-compute`, and each `azure-sev-snp` and `azure-cgpu` entry of a
+verifier registry:
+
+```json
+"sev_snp": { "accept_without": ["AMD-SB-3037", "AMD-SB-3038", "AMD-SB-3059", "AMD-SB-3061"] }
+```
+
+A daemon of 0.15.0 does not know the field and refuses the file that has
+it, so write it between the old program's end and the new one's start, and
+take it out again to go back. The list as it stands now is in
+`deploy/azure/accept-without.txt`, and a deployment made by this release's
+template has it already.
+
+### A deployment on EC2: the provider pinned
+
+On EC2 a chip's report is signed with the key that AMD issues to the
+provider, and a peer is admitted under any provider's key that AMD's root
+answers for, unless `csp_ids` names whose it has to be (ADR 0038). `acpctl
+provision` of 0.14.0 and 0.15.0 writes that name into `provision.json`
+(`vlek_csp_id`) and into neither configuration, and `pin-worker` leaves it
+out; only a worker that joined from a bundle has the authority's. From 0.16.0
+on the command pins it on both sides. In a deployment made before, put it into
+`tee.peer` of `sagvd.json` and of `acp-compute.json`, each side the other's,
+and start the daemons again:
+
+```json
+"csp_ids": ["CN=cc-us-east-2.amazonaws.com"]
+```
+
+0.14.0 and 0.15.0 know the field and hold a peer to it, so this need not wait
+for the new release.
+
+### Settings that nobody held
+
+0.15.0 takes these settings and holds nothing to them. 0.16.0 refuses each
+at start and names the field:
+
+- `sev_snp`, `min_reported_tcb` or `acceptable_tcb_statuses` of `tee.peer`
+  beside `verifier.mode: rats`. The outside Verifier appraises the chip
+  under a policy of its own
+  ([delegated-verifier](runbooks/delegated-verifier.md)): put the floors
+  there, and take the fields out here.
+- In a verifier registry, a field that its entry's kind of TEE does not
+  read, such as `sev_snp` on `gcp-tdx`, and a second entry for one kind: of
+  two, the later one counted. Keep one entry for each kind.
+- A `tcb_floor` that names no version. In 0.15.0 it takes the floors of
+  AMD's bulletins away and puts none in their place.
+- A name given twice in one object, also where the two differ in case, and
+  anything after the last brace, in the configuration of `sagvd`,
+  `acp-compute` and `acp-bootstrap`, a verifier registry, the list of
+  measurements a key may go to and the registry of workers. 0.15.0 goes by
+  the last of the two and says nothing of the first. Keep the one that is
+  meant.
+- In `gpu_policy`, `rim_service_url`, `rim_cache_dir`,
+  `nvidia_device_root_path` and `nvidia_rim_root_path` where `evaluation` is
+  `nras` or is not set, and `ocsp_url` beside `revocation: off`.
+- An empty file named by `nvidia_device_root_path` or
+  `nvidia_rim_root_path`. 0.15.0 takes it for none, and goes by NVIDIA's own
+  root, which is in the binary.
+
+`acpctl provision` refuses in the same way a flag that would come to
+nothing: the AMD chain of a chip that is not AMD's, `--pcs-cache-dir` for one
+that is not Intel's, a chain both named and fetched, `--kds-url` where
+nothing is fetched. Take it out of the script that has it.
+
+Two kinds of chip that 0.15.0 admits under any `tcb_floor` are refused as
+well: one whose report is older than version 3, and so does not say which
+chip it is of, and one that is not in
+[the table](../compliance/sev-snp-tcb-floors.md), unless `tcb_floor` names
+both its `snp` and its `microcode`.
+
+### A server with a console, and its stop
+
+Going over asks nothing where the list in force was made at the console. A
+stop stays in force, and its holder lifts it or presses it as before, from a
+computer that still has the application of 0.15.0 too. A list that somebody
+put by hand in the place of one made there, with nothing pressed at the
+console since, is neither under this server's name nor on its record: 0.16.0
+refuses it, and releases nothing until the holder presses **Emergency stop**
+or **Lift the stop**.
+
+Going back takes a step, once the stop was pressed or lifted under 0.16.0.
+That list carries the server's own name, which 0.15.0 does not read: it
+releases nothing, and its console takes no order. So before `sagvd` of 0.15.0
+is started, the holder signs the next list by hand, under the plain key ID of
+the configuration:
+
+```bash
+acpctl stop issue --key identity.seed --kid console-operator-stop --serial 9 --out stop_list.json
+```
+
+`--key` is `identity.seed` from the directory of the holder's console. The
+number is above the one in force (`serial` in the file at
+`operator_stop.list_path`). `--all` keeps a stop that stands, and what the
+list in force revokes is named again. Put the file in that place: 0.15.0 goes
+by it, and its console works again. Going over later is as the first time.
+
+### A deployment with a standby: one machine after another
+
+The custodians, the standby and the primary's sentinel of
+[07](07_failover.md) need no window: each of them works with the release
+before on the others. Put the new programs on one machine, end its program
+(SIGTERM) and start it as it was started, and go on to the next once its
+log says `failover armed` (a custodian), `acp-bootstrap ready` (the
+standby) or `sentinel started` (the primary). One at a time: a failover
+needs the standby and the policy's threshold of custodians at work. Going
+back is the same.
+
+A new image is not that. It is measured, and a custodian whose measurement
+changes is a lost custodian, replaced by a machine with keys of its own
+([07](07_failover.md)).
+
+`make test-upgrade` holds it: the live tests of a standby and its
+custodians, with the programs of the release before on the custodians
+alone, on the other machines alone, on every second one, and on each
+machine until it is started again, or from then on. From 0.15.0 to 0.16.0
+they pass (2026-12-25), but for one test, which asks of a custodian of
+0.15.0 what 0.16.0 mended: a machine of the reserve that came into its
+place under a later policy keeps, in 0.15.0, the shares it was dealt of the
+chains before. It takes a server with a console over, back and over again as
+well, as the part before this one has it, and has the application of 0.15.0
+work with servers of 0.16.0 (2026-12-26).
 
 ## When a format changes
 

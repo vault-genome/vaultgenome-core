@@ -11,7 +11,7 @@ a laptop with `aws` signed in, the same template with the record brought
 back to you:
 
 ```bash
-deploy/aws/deploy.sh                                      # the latest release; --tag v0.15.0 for one
+deploy/aws/deploy.sh                                      # the latest release; --tag v0.16.0 for one
 deploy/aws/deploy.sh --region eu-west-1 --type c6a.xlarge
 deploy/aws/destroy.sh --region eu-west-1                  # the stack: the instance, its disk, the key pair, the security group
 ```
@@ -66,23 +66,24 @@ the bucket and its `template*.json` objects, nothing else.
   under `/opt/vaultgenome/bin` with `vg`, the operator's hand on the
   host: `vg health | status | logs | submit | job` live, and `vg verify |
   audit | events` for the audit log, which pause both services for about
-  fifteen seconds (ADR 0027).
-- **The provider's key, not a chip's.** On EC2 the report is signed by
-  the VLEK AMD issues to AWS for the product line and TCB, the same
-  certificate across a region's fleet, and CHIP_ID is zero: the policy
-  pins the provider's CSP_ID (`CN=cc-us-east-2.amazonaws.com` for Ohio),
-  not a machine; the launch measurement is AWS's published UEFI measured
-  for the vCPU count, which the
-  [runbook](../../docs/operator/runbooks/real-tee-aws-sev-snp.md) shows
-  how to compute (ADR 0038).
-- **The fleet's sealing key.** The key files are sealed with the
-  firmware's derived key, which on EC2 is the same for every SEV-SNP guest
-  of the same launch measurement and guest policy: they open again after a
-  stop/start that moves the instance to another host — and they would open
-  on any such guest (KNOWN_ISSUES 19). No vTPM is combined with the family
-  in this build, so the boot after AWS's UEFI is not pinned; a customer
-  who needs a machine or a boot pinned has the Google Cloud and Azure
-  buttons for that.
+  fifteen seconds and start again what ran (ADR 0027).
+- **The provider's key, not a chip's.** On EC2 the report is signed by the
+  VLEK AMD issues to AWS for the product line and TCB, the same certificate
+  across a region's fleet, and CHIP_ID is zero: the policy pins the provider's
+  CSP_ID (`CN=cc-us-east-2.amazonaws.com` for Ohio), not a machine (the button
+  writes that pin from 0.16.0 on; into a deployment made before it goes [by
+  hand](../../docs/operator/08_upgrading.md#a-deployment-on-ec2-the-provider-pinned));
+  the launch measurement is AWS's published UEFI measured for the vCPU count,
+  which the [runbook](../../docs/operator/runbooks/real-tee-aws-sev-snp.md)
+  shows how to compute (ADR 0038).
+- **The fleet's sealing key.** The key files are sealed with the firmware's
+  derived key, which on EC2 is the same for every SEV-SNP guest of the same
+  launch measurement and guest policy: they open again after a stop/start that
+  moves the instance to another host — and they would open on any such guest
+  (KNOWN_ISSUES 19). No vTPM is combined with the family in this build, so the
+  boot after AWS's UEFI is not pinned; a customer who needs the boot pinned
+  has the Azure button, or Google Cloud's on TDX, for that; a machine is
+  pinned by hand (`sev_snp.chip_ids`), on Google Cloud or Azure.
 - **One host.** Both daemons on one instance; the two-host form is three
   commands of `acpctl provision` (ADR 0028, C39).
 - **The network.** Every Vault Genome listener binds loopback; the

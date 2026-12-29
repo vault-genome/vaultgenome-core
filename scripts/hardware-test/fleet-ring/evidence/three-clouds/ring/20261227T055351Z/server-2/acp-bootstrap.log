@@ -1,0 +1,463 @@
+{"time":"2026-12-27T06:23:45.173186572Z","level":"INFO","msg":"this fleet server takes the move of a turn","turn":0,"primary":1,"restores":"/opt/fr/home/restored/turn-0"}
+{"time":"2026-12-27T06:23:45.196897385Z","level":"INFO","msg":"acp-bootstrap ready: a server of a fleet","version":"0.0.0-dev","commit":"d34174e7bb90","http_listen":"[::]:8443","tls":true,"tee_provider":"aws-sev-snp","measurement_hex":"c7b48b97c5fa830743ac09d1076097c1790d7818daedfd7f915e6c50b42f958a881539b22a5cdfbea2b301ef7259e91a","custody":"2 of 3 custodians, failover policy serial 1","fleet_server":2,"turn_taken":0,"its_primary":1,"chains_dir":"/opt/fr/home/chains","restore_dir":"/opt/fr/home/restored"}
+{"time":"2026-12-27T06:23:45.199189324Z","level":"INFO","msg":"this fleet server takes the move of the turn its view of the ring shows","looks_every":2000000000}
+{"time":"2026-12-27T06:23:45.274138626Z","level":"WARN","msg":"a fleet server gave this server no statement it takes","server":4,"reason":"failover: fleet server 4 gave no statement: operational[resource_exhausted]: kms.HTTPTransport: POST https://136.80.113.21:8443/v1/crosscloud/statement failed: dial tcp 136.80.113.21:8443: connect: connection refused"}
+{"time":"2026-12-27T06:23:45.34113901Z","level":"WARN","msg":"a fleet server gave this server no statement it takes","server":5,"reason":"failover: fleet server 5 gave no statement: operational[resource_exhausted]: kms.HTTPTransport: POST https://35.198.186.202:8443/v1/crosscloud/statement failed: dial tcp 35.198.186.202:8443: connect: connection refused"}
+{"time":"2026-12-27T06:23:45.345866288Z","level":"WARN","msg":"a fleet server gave this server no statement it takes","server":3,"reason":"failover: fleet server 3 gave no statement: operational[resource_exhausted]: kms.HTTPTransport: POST https://108.143.208.245:8443/v1/crosscloud/statement failed: dial tcp 108.143.208.245:8443: connect: connection refused"}
+{"time":"2026-12-27T06:23:45.459053739Z","level":"WARN","msg":"a file of a copy was given by no server","file":"sentinel-b1cd6536254801f1-p1-t0/heartbeat.json: operational[resource_exhausted]: kms.HTTPTransport: POST https://35.198.186.202:8443/v1/fleet/copy failed: dial tcp 35.198.186.202:8443: connect: connection refused","files":1}
+{"time":"2026-12-27T06:23:47.77689348Z","level":"INFO","msg":"a fleet server gives this server its statement again","server":3}
+{"time":"2026-12-27T06:23:48.012096419Z","level":"INFO","msg":"what stood in the way of a copy is over","chain":"sentinel-b1cd6536254801f1-p1-t0","was":"a file of a copy was given by no server"}
+{"time":"2026-12-27T06:23:49.495611695Z","level":"INFO","msg":"a fleet server gives this server its statement again","server":4}
+{"time":"2026-12-27T06:23:49.855230454Z","level":"INFO","msg":"a fleet server gives this server its statement again","server":5}
+{"time":"2026-12-27T06:28:48.832483897Z","level":"WARN","msg":"a file of a copy was given by no server","file":"sentinel-b1cd6536254801f1-p1-t0/heartbeat.json: copies: fleet server 1 did not begin to answer within 20s","files":1}
+{"time":"2026-12-27T06:28:57.024020516Z","level":"WARN","msg":"a fleet server gave this server no statement it takes","server":1,"reason":"failover: fleet server 1 gave no statement: operational[resource_exhausted]: kms.HTTPTransport: POST https://34.6.69.53:8443/v1/crosscloud/statement failed: context deadline exceeded"}
+{"time":"2026-12-27T06:29:15.916726374Z","level":"INFO","msg":"the ring is shown in a turn, with its primary","turn":1,"primary":5,"by":"fleet server 5's statement"}
+{"time":"2026-12-27T06:29:16.288062283Z","level":"WARN","msg":"a file of a copy was given by no server","file":"sentinel-a4c899aa799795b6-p1-t1/heartbeat.json: copies: fleet server 1 did not begin to answer within 20s","files":1}
+{"time":"2026-12-27T06:29:17.20093475Z","level":"INFO","msg":"this fleet server takes the move of a turn","turn":1,"primary":5,"restores":"/opt/fr/home/restored/turn-1"}
+{"time":"2026-12-27T06:29:18.289768349Z","level":"INFO","msg":"what stood in the way of a copy is over","chain":"sentinel-a4c899aa799795b6-p1-t1","was":"a file of a copy was given by no server"}
+{"time":"2026-12-27T06:30:03.160145348Z","level":"WARN","msg":"a fleet server gave this server no statement it takes","server":1,"reason":"failover: fleet server 1 gave no statement: operational[resource_exhausted]: kms.HTTPTransport: POST https://34.6.69.53:8443/v1/crosscloud/statement failed: dial tcp 34.6.69.53:8443: connect: connection refused"}
+{"time":"2026-12-27T06:31:38.539181696Z","level":"WARN","msg":"a file of a copy was given by no server","file":"sentinel-a4c899aa799795b6-p1-t1/heartbeat.json: copies: fleet server 5 did not begin to answer within 20s","files":1}
+{"time":"2026-12-27T06:31:48.478986101Z","level":"INFO","msg":"crosscloud handshake answered","request_id":"xcc-req-d0be9deec108bbc856416a6a76291da6","decision_id":"xcc-dec-17420116726f54975dfa62acc4ab6a24","recipient_key_sha256":"ae713c157b61e22aa35d01002af84b7601af17101541e4b92c8c95ad1401abba","recipient_key_suite":"hpke-x25519-v2"}
+{"time":"2026-12-27T06:31:48.762967689Z","level":"INFO","msg":"crosscloud token accepted","token_id":"xcc-dec-b359654d11ac854347808324ee6d314a","request_id":"xcc-req-d0be9deec108bbc856416a6a76291da6","decision_id":"xcc-dec-17420116726f54975dfa62acc4ab6a24","registered_keys":0}
+{"time":"2026-12-27T06:31:48.821821176Z","level":"INFO","msg":"crosscloud handshake answered","request_id":"xcc-req-1019f86e06e7e7b18d40176a49aa0233","decision_id":"xcc-dec-b204b90dead4bff18c755d7dedeb3d0b","recipient_key_sha256":"8142112502e51ed125e28dc765b4698c9cc72dcf2db65a012979aebd6a5c5809","recipient_key_suite":"hpke-x25519-v2"}
+{"time":"2026-12-27T06:31:49.284822419Z","level":"WARN","msg":"a fleet server gave this server no statement it takes","server":5,"reason":"failover: fleet server 5 gave no statement: operational[resource_exhausted]: kms.HTTPTransport: POST https://35.198.186.202:8443/v1/crosscloud/statement failed: context deadline exceeded"}
+{"time":"2026-12-27T06:31:49.434464087Z","level":"INFO","msg":"genome key assembled here from custodians' shares; restore queued","key_id":"genome-f623e00b0436-g2-65353a4ae3bc","sharing":"ed93fdb64ca6f2a2dd34154a218b63fe3478f58982d106e4be451afc810845df","releases":2,"refused":0}
+{"time":"2026-12-27T06:31:49.434842683Z","level":"INFO","msg":"genome restore started","key_id":"genome-f623e00b0436-g2-65353a4ae3bc","bundle":"/opt/fr/home/chains/sentinel-a4c899aa799795b6-p1-t1/gen-000002.genome"}
+{"time":"2026-12-27T06:31:49.434898867Z","level":"INFO","msg":"crosscloud token accepted","token_id":"xcc-dec-669830c33a7dd48b0f56360e02d3cf75","request_id":"xcc-req-1019f86e06e7e7b18d40176a49aa0233","decision_id":"xcc-dec-b204b90dead4bff18c755d7dedeb3d0b","registered_keys":1}
+{"time":"2026-12-27T06:31:49.483880524Z","level":"INFO","msg":"crosscloud handshake answered","request_id":"xcc-req-cf25fa88546c18af6b92e7f52ce805ab","decision_id":"xcc-dec-7cda56cfd90d4a0bbb621b992ba3e73c","recipient_key_sha256":"5583458fbf3d97d727f61a2e2e4cb051662453556d526726806b372d2d5b9613","recipient_key_suite":"hpke-x25519-v2"}
+{"time":"2026-12-27T06:31:49.522978716Z","level":"INFO","msg":"genome gate started","key_id":"genome-f623e00b0436-g2-65353a4ae3bc"}
+{"time":"2026-12-27T06:31:49.538104141Z","level":"INFO","msg":"crosscloud token accepted","token_id":"xcc-dec-9e9113e44fdca8166edde7ab066d39ad","request_id":"xcc-req-cf25fa88546c18af6b92e7f52ce805ab","decision_id":"xcc-dec-7cda56cfd90d4a0bbb621b992ba3e73c","registered_keys":0}
+{"time":"2026-12-27T06:32:04.529847168Z","level":"INFO","msg":"genome gated","key_id":"genome-f623e00b0436-g2-65353a4ae3bc","level":"EXACT","door":"pinned replay","fixtures":16,"max_abs_err":0,"backend_seconds":15.005728503}
+{"time":"2026-12-27T06:32:04.548536819Z","level":"INFO","msg":"genome key erased after restore","key_id":"genome-f623e00b0436-g2-65353a4ae3bc"}
+{"time":"2026-12-27T06:32:04.548557481Z","level":"INFO","msg":"genome restored","key_id":"genome-f623e00b0436-g2-65353a4ae3bc","target":"/opt/fr/home/restored/turn-1/genome-f623e00b0436-g2-65353a4ae3bc","files":8,"bytes":6594672,"payload_sha256":"sha256:f623e00b0436b648b1238d0ceb9ed402ffeaf83e8668db080ba5a042d3caefed","tree_sha256":"5128bc4f48385ac1f967fb6f8ec0d1209e9a8f7be04a80179ceec11c6cae9262","bundle_sha256":"935da1f0caddc1d83570ff178fbdfb0d8e7d8fa6b21694828499b3cfe3194169","restore_seconds":0.088140663}
+{"time":"2026-12-27T06:32:05.245953391Z","level":"INFO","msg":"the genome restored is the model","turn":1,"generation":2,"model":"/opt/fr/home/model"}
+{"time":"2026-12-27T06:32:05.271752794Z","level":"INFO","msg":"the ring's hand runs the turn","turn":2,"outbox":"/opt/fr/home/chains/sentinel-e4606815db2a01ce-p1-t2","goes_on_from_a_restore":true}
+{"time":"2026-12-27T06:32:05.271803598Z","level":"INFO","msg":"sentinel started","sentinel":"sentinel-e4606815db2a01ce","outbox":"/opt/fr/home/chains/sentinel-e4606815db2a01ce-p1-t2","wires":1,"arming":"7857bf7e4fc9d6ac212c91d0a39a15db0b2696a133b4bdd569732f265a76be7e"}
+{"time":"2026-12-27T06:32:05.28673898Z","level":"WARN","msg":"the operator's stop list taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"serial":1,"stop_all":false}
+{"time":"2026-12-27T06:32:05.303034976Z","level":"INFO","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":137,"next_key":"b4bd691144407831"}
+{"time":"2026-12-27T06:32:05.561257044Z","level":"WARN","msg":"a custodian's word was not taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"err":"sentinel: the word is of turn 1; this sentinel is the primary's of turn 2"}
+{"time":"2026-12-27T06:32:05.567066615Z","level":"WARN","msg":"a custodian's word was not taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"err":"sentinel: https://35.204.232.177:8444/v1/custody/word answered HTTP 404"}
+{"time":"2026-12-27T06:32:07.286739519Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":138,"next_key":"b4bd691144407831"}
+{"time":"2026-12-27T06:32:07.481203409Z","level":"INFO","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":140,"next_key":"dd13f9bcd1b0d774"}
+{"time":"2026-12-27T06:32:07.524802322Z","level":"INFO","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":144,"next_key":"cb0d60dc83b46f95"}
+{"time":"2026-12-27T06:32:08.272117572Z","level":"INFO","msg":"the model starts: the sentinel holds the custodians' words","words_held":3,"words_needed":2}
+{"time":"2026-12-27T06:32:08.272771717Z","level":"INFO","msg":"the custodians hear the sentinel: it goes on under the lease","sentinel":"sentinel-e4606815db2a01ce","lease":20000000000}
+{"time":"2026-12-27T06:32:08.298830239Z","level":"INFO","msg":"a process of the model starts","process":"train","pid":6279}
+{"time":"2026-12-27T06:32:09.291677509Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":139,"next_key":"b4bd691144407831"}
+{"time":"2026-12-27T06:32:09.379844243Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":145,"next_key":"cb0d60dc83b46f95"}
+{"time":"2026-12-27T06:32:11.389264673Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":141,"next_key":"dd13f9bcd1b0d774"}
+{"time":"2026-12-27T06:32:11.392138801Z","level":"INFO","msg":"genome sealed","sentinel":"sentinel-e4606815db2a01ce","generation":3,"key_id":"genome-f623e00b0436-g3-b425ef805186","bundle_sha256":"231aafb51aee0e03791b33b7e0b73598b9c584dc0d262aa8eb4f8952f343995f","bundle_bytes":6603678,"payload_sha256":"sha256:f623e00b0436b648b1238d0ceb9ed402ffeaf83e8668db080ba5a042d3caefed"}
+{"time":"2026-12-27T06:32:11.424010764Z","level":"INFO","msg":"the ring is shown in a turn, with its primary","turn":2,"primary":2,"by":"this server's sentinel"}
+{"time":"2026-12-27T06:32:13.201242107Z","level":"INFO","msg":"this fleet server takes the move of a turn","turn":2,"primary":2,"restores":"/opt/fr/home/restored/turn-2"}
+{"time":"2026-12-27T06:32:13.286264843Z","level":"INFO","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":141,"next_key":"6ca5e29071331a3f"}
+{"time":"2026-12-27T06:32:13.380630545Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":146,"next_key":"cb0d60dc83b46f95"}
+{"time":"2026-12-27T06:32:13.388967861Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":142,"next_key":"dd13f9bcd1b0d774"}
+{"time":"2026-12-27T06:32:15.29271974Z","level":"INFO","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":142,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:32:15.378964164Z","level":"INFO","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":148,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:32:15.386835859Z","level":"INFO","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":143,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:32:17.301723075Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":143,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:32:17.393720558Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":144,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:32:19.291735017Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":144,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:32:19.380941297Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":149,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:32:19.390778237Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":145,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:32:21.378687113Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":150,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:32:23.306676196Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":145,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:32:23.409707071Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":146,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:32:25.297690127Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":146,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:32:25.384709595Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":151,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:32:25.393738629Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":147,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:32:27.380667128Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":152,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:32:29.308692833Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":147,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:32:29.387902671Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":148,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:32:31.296705436Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":148,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:32:31.391954874Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":153,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:32:31.399973348Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":149,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:32:35.294697932Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":149,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:32:35.386136513Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":154,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:32:35.393819236Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":150,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:32:37.291960751Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":150,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:32:37.38798491Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":155,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:32:37.395995705Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":151,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:32:39.292147462Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":151,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:32:41.382756275Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":156,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:32:41.393776818Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":152,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:32:43.306713348Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":152,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:32:43.385676446Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":157,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:32:43.399727408Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":153,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:32:45.296108092Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":153,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:32:45.384977976Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":154,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:32:47.38765541Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":158,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:32:49.292745413Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":154,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:32:49.377803883Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":159,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:32:49.387670065Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":155,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:32:51.4017377Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":156,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:32:53.295829561Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":155,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:32:53.382685265Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":160,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:32:55.290957248Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":156,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:32:55.383962176Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":161,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:32:55.391000123Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":157,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:32:55.445969783Z","level":"WARN","msg":"a fleet server gave this server no statement it takes","server":5,"reason":"failover: fleet server 5 gave no statement: operational[resource_exhausted]: kms.HTTPTransport: POST https://35.198.186.202:8443/v1/crosscloud/statement failed: dial tcp 35.198.186.202:8443: connect: connection refused"}
+{"time":"2026-12-27T06:32:59.290757679Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":157,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:32:59.392708016Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":162,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:32:59.4047641Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":158,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:33:01.289749222Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":158,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:33:01.384676474Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":163,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:33:01.39473921Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":159,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:33:03.39180455Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":160,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:33:05.300642316Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":159,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:33:05.392789225Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":164,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:33:07.294055201Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":160,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:33:07.38663665Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":165,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:33:07.396700724Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":161,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:33:09.389698241Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":162,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:33:11.309698711Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":161,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:33:11.394764211Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":166,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:33:13.287761057Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":162,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:33:13.391670008Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":167,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:33:13.400714981Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":163,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:33:15.299922476Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":163,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:33:15.385981855Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":164,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:33:17.382060524Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":168,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:33:19.292888951Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":164,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:33:19.389790568Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":169,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:33:21.2957028Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":165,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:33:21.38580059Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":165,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:33:23.394695893Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":170,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:33:23.406715084Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":166,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:33:25.296685033Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":166,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:33:25.389142887Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":171,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:33:25.404777838Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":167,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:33:27.31374313Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":167,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:33:27.386894789Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":172,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:33:29.384679603Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":168,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:33:31.290686321Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":168,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:33:31.391745299Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":173,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:33:31.406756087Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":169,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:33:33.29070277Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":169,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:33:33.388852746Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":174,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:33:35.392020663Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":170,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:33:37.294684303Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":170,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:33:37.381690352Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":175,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:33:37.388661015Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":171,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:33:39.291691625Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":171,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:33:41.386735339Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":176,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:33:41.394895944Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":172,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:33:43.307041935Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":172,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:33:43.383734961Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":177,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:33:43.396733Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":173,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:33:47.310763001Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":173,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:33:47.386733306Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":178,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:33:47.397791101Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":174,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:33:49.298746828Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":174,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:33:49.391669837Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":179,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:33:49.409708855Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":175,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:33:51.386710582Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":180,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:33:53.304935105Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":175,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:33:53.3867294Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":176,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:33:55.308122091Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":176,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:33:55.379804697Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":181,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:33:55.389727843Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":177,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:33:57.288972064Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":177,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:33:57.390759881Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":182,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:33:59.391725314Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":178,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:34:01.294710543Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":178,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:34:01.382709297Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":183,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:34:01.398715853Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":179,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:34:03.303711331Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":179,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:34:03.381068249Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":184,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:34:05.389723694Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":180,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:34:07.296866861Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":180,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:34:07.39116933Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":181,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:34:07.405741748Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":185,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:34:09.402643684Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":186,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:34:11.291697098Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":181,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:34:11.408677047Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":182,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:34:13.305655579Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":182,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:34:13.385671282Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":183,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:34:13.394776971Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":187,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:34:15.292928654Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":183,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:34:15.386910883Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":188,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:34:17.387681012Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":184,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:34:19.305797505Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":184,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:34:19.395759266Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":189,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:34:19.406744815Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":185,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:34:21.384679955Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":190,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:34:21.392729362Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":186,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:34:23.300655041Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":185,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:34:25.287856031Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":186,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:34:25.382025472Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":191,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:34:25.390030556Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":187,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:34:29.309676243Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":187,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:34:29.381026126Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":192,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:34:29.392670156Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":188,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:34:31.293033831Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":188,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:34:31.381951855Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":193,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:34:31.388814723Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":189,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:34:33.379683473Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":194,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:34:33.386039085Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":190,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:34:35.297676824Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":189,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:34:37.292012595Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":190,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:34:37.38913288Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":195,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:34:37.409060816Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":191,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:34:39.301089459Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":191,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:34:39.400044641Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":192,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:34:41.386701869Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":196,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:34:43.293670044Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":192,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:34:43.386694183Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":197,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:34:45.30402923Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":193,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:34:45.402714884Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":193,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:34:47.388108726Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":198,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:34:47.393840296Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":194,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:34:49.293668268Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":194,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:34:49.381826654Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":199,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:34:49.387718671Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":195,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:34:51.302679596Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":195,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:34:53.392819555Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":200,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:34:53.399805999Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":196,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:34:55.31268399Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":196,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:34:55.38672902Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":201,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:34:55.407829099Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":197,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:34:57.292691143Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":197,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:34:57.391689769Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":198,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:34:59.384639884Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":202,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:35:01.322640953Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":198,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:35:01.381750666Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":203,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:35:01.386932137Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":199,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:35:03.298672748Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":199,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:35:05.379738643Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":204,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:35:05.384787014Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":200,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:35:07.307670932Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":200,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:35:07.385659939Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":205,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:35:07.394678996Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":201,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:35:11.314816814Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":201,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:35:11.386684968Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":206,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:35:11.407711103Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":202,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:35:13.297685612Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":202,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:35:13.386685941Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":207,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:35:13.398686862Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":203,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:35:15.386686808Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":208,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:35:17.288682395Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":203,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:35:17.392676862Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":204,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:35:19.299667046Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":204,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:35:19.38576959Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":209,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:35:19.393675169Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":205,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:35:21.295633383Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":205,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:35:21.388802338Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":210,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:35:23.396626629Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":206,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:35:25.301867851Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":206,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:35:25.386818856Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":211,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:35:25.402636853Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":207,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:35:27.297686059Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":207,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:35:27.383802664Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":212,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:35:27.397649065Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":208,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:35:31.304034552Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":208,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:35:31.385677253Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":213,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:35:31.394685799Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":209,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:35:33.292677745Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":209,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:35:35.379917839Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":214,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:35:35.386687379Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":210,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:35:37.297661228Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":210,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:35:37.381815684Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":215,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:35:37.389030445Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":211,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:35:39.384941254Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":212,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:35:41.297880479Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":211,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:35:41.381794708Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":216,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:35:43.29410776Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":212,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:35:43.389902535Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":217,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:35:43.39890229Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":213,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:35:45.392703423Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":218,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:35:45.405227253Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":214,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:35:47.30768534Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":213,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:35:49.293723133Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":214,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:35:49.383968762Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":219,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:35:51.382702477Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":220,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:35:51.398673766Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":215,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:35:53.296093964Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":215,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:35:53.389681295Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":216,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:35:55.301157378Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":216,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:35:55.37905976Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":221,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:35:55.390024082Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":217,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:35:59.307683138Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":217,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:35:59.397674469Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":222,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:35:59.407667123Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":218,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:36:01.296908856Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":218,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:36:01.383875531Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":223,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:36:01.390866066Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":219,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:36:03.28994438Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":219,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:36:03.40867451Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":220,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:36:05.383028426Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":224,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:36:07.307662721Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":220,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:36:07.382882461Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":225,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:36:07.392680691Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":221,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:36:09.295689075Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":221,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:36:11.377718194Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":226,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:36:11.383063255Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":222,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:36:13.30481103Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":222,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:36:13.380915501Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":227,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:36:13.393635474Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":223,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:36:15.288920312Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":223,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:36:15.381198766Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":228,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:36:17.398673275Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":224,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:36:19.296106727Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":224,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:36:19.390914729Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":229,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:36:19.396801317Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":225,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:36:21.291832634Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":225,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:36:21.385767075Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":230,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:36:21.398047576Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":226,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:36:25.292790545Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":226,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:36:25.378053025Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":231,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:36:25.386676942Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":227,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:36:27.287669802Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":227,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:36:27.383940495Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":232,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:36:29.394708324Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":228,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:36:31.293869646Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":228,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:36:31.391670925Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":233,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:36:31.400666879Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":229,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:36:33.303680518Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":229,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:36:33.397695965Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":230,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:36:35.389694165Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":234,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:36:37.291621019Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":230,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:36:37.382034523Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":235,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:36:37.387909351Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":231,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:36:39.398929005Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":232,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:36:41.288742458Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":231,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:36:41.382009381Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":236,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:36:43.299683278Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":232,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:36:43.383928154Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":237,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:36:45.389671652Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":238,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:36:45.398665616Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":233,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:36:47.293084799Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":233,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:36:47.392743035Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":234,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:36:49.313692039Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":234,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:36:49.39671426Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":239,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:36:49.407711484Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":235,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:36:51.290633929Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":235,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:36:51.380690774Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":236,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:36:53.397660406Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":240,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:36:55.303653141Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":236,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:36:55.38568433Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":241,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:36:55.394697935Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":237,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:36:57.402178958Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":238,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:36:59.301719446Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":237,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:36:59.386675587Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":242,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:37:01.296790408Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":238,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:37:01.381695066Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":243,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:37:01.392682239Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":239,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:37:05.294687111Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":239,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:37:05.390712321Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":240,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:37:05.40367267Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":244,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:37:07.292712499Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":240,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:37:07.384665726Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":245,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:37:07.393683181Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":241,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:37:09.292876448Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":241,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:37:11.38567145Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":246,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:37:11.396639991Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":242,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:37:13.296671826Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":242,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:37:13.386686208Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":247,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:37:13.398755085Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":243,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:37:17.313634717Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":243,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:37:17.386875736Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":248,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:37:17.396198613Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":244,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:37:19.312685659Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":244,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:37:19.397708125Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":249,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:37:19.410693466Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":245,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:37:21.303763578Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":245,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:37:23.386663124Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":250,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:37:23.403738358Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":246,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:37:25.298637223Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":246,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:37:25.387692876Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":251,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:37:25.406676672Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":247,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:37:27.30168287Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":247,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:37:27.400588437Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":252,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:37:27.409605802Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":248,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:37:31.289704464Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":248,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:37:31.384711991Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":253,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:37:31.389723008Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":249,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:37:33.305760314Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":249,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:37:33.377776137Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":254,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:37:35.388995341Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":250,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:37:37.313913443Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":250,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:37:37.394913708Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":255,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:37:37.40071295Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":251,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:37:39.297712507Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":251,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:37:39.381025203Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":256,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:37:39.38689795Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":252,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:37:43.293667883Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":252,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:37:43.383677786Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":257,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:37:43.394679479Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":253,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:37:45.294056541Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":253,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:37:45.39367809Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":254,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:37:47.380989261Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":258,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:37:49.290694769Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":254,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:37:49.392782669Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":259,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:37:49.402982947Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":255,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:37:51.30569673Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":255,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:37:51.388880809Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":256,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:37:53.380690061Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":260,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:37:55.297713277Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":256,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:37:55.383663708Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":261,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:37:57.293859087Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":257,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:37:57.402106243Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":257,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:37:59.381758162Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":262,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:37:59.386926461Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":258,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:38:01.295086983Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":258,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:38:01.383102316Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":263,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:38:01.388810282Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":259,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:38:05.298679132Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":259,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:38:05.381721861Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":264,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:38:05.387071872Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":260,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:38:07.303985721Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":260,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:38:07.38588156Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":265,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:38:07.393127143Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":261,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:38:09.289673099Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":261,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:38:11.390676173Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":266,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:38:11.400687988Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":262,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:38:13.300682352Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":262,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:38:13.397618286Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":267,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:38:13.402898672Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":263,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:38:15.30367515Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":263,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:38:17.378703904Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":268,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:38:17.386770894Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":264,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:38:19.289885554Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":264,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:38:19.384901825Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":269,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:38:19.400158273Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":265,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:38:23.294028302Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":265,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:38:23.381877085Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":270,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:38:23.389839777Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":266,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:38:25.296681876Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":266,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:38:25.389861349Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":271,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:38:25.40168944Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":267,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:38:27.402666408Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":268,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:38:29.289121586Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":267,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:38:29.384943348Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":272,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:38:31.288995242Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":268,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:38:31.375854123Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":273,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:38:31.392682599Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":269,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:38:35.298709074Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":269,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:38:35.376853151Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":274,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:38:35.386739187Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":270,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:38:37.292689452Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":270,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:38:37.389686666Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":275,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:38:37.405685665Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":271,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:38:39.287937187Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":271,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:38:41.389917721Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":276,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:38:41.399677587Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":272,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:38:43.28972702Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":272,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:38:43.383080642Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":277,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:38:43.391661867Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":273,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:38:45.286660633Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":273,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:38:45.378617402Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":278,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:38:45.387723938Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":274,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:38:49.287185164Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":274,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:38:49.378095371Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":279,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:38:49.385887977Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":275,"next_key":"fa18fdfba43eefd6"}
+{"time":"2026-12-27T06:38:50.403014717Z","level":"INFO","msg":"genome sealed","sentinel":"sentinel-e4606815db2a01ce","generation":4,"key_id":"genome-fd60780920e2-g4-148cd2838c3c","bundle_sha256":"684b12790269e2d891f245850435f167ca22e3aa2fd54051370c333efa468330","bundle_bytes":6606753,"payload_sha256":"sha256:fd60780920e2d355040e108d9d5b3c817016d59f28ce325a2c5f6a9a9afdb1ee"}
+{"time":"2026-12-27T06:38:51.30273749Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":275,"next_key":"263e510725650c60"}
+{"time":"2026-12-27T06:38:51.394700459Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":280,"next_key":"d3fc0e9826892e88"}
+{"time":"2026-12-27T06:38:53.295674142Z","level":"INFO","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":276,"next_key":"8e95ab43615e37e4"}
+{"time":"2026-12-27T06:38:53.387685915Z","level":"INFO","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":281,"next_key":"2ec8cb5aabe21769"}
+{"time":"2026-12-27T06:38:53.406769436Z","level":"INFO","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":277,"next_key":"627f558974f1576a"}
+{"time":"2026-12-27T06:38:55.29371392Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":277,"next_key":"8e95ab43615e37e4"}
+{"time":"2026-12-27T06:38:55.382665288Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":3,"seq":282,"next_key":"2ec8cb5aabe21769"}
+{"time":"2026-12-27T06:38:55.39465808Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":1,"seq":279,"next_key":"627f558974f1576a"}
+{"time":"2026-12-27T06:38:57.290971782Z","level":"DEBUG","msg":"a custodian's word taken","sentinel":"sentinel-e4606815db2a01ce","custodian":2,"seq":278,"next_key":"8e95ab43615e37e4"}

@@ -5128,6 +5128,92 @@ kit's README, and Drill X.
 beside `gcloud`, an EC2 region that offers SEV-SNP and DCasv5 quota on Azure; the
 machines and their cost are in the kit's README ("Cost").
 
+<a id="c64"></a>
+### C64 — The genome moves by itself: a primary destroyed three times in a row, each time the custodians choose the next server of five and the model goes on there, in three clouds, with nobody acting; and one press stops everything
+
+**Claim.** On 2026-12-27 `scripts/hardware-test/fleet-ring/run.sh ring three-clouds`,
+from commit `d34174e7`, ran ADR 0044's and ADR 0045's acceptance on real machines and
+passed all its 107 checks:
+
+- **Five servers, three custodians, three clouds, one signature.** Servers in
+  europe-west4, us-central1 and europe-west3 on Compute Engine (`n2d-standard-8`), on
+  EC2 (`m6a.2xlarge`, us-east-2) and on Azure (`Standard_DC8as_v5`, westeurope);
+  custodians on Compute Engine, EC2 and Azure, two of three enough. The operator signed
+  one policy (schema v5): the five servers, each at the measurement, the sentinel's key
+  and the arming it printed of itself, the custodians, and the rule to choose by.
+  Nothing was signed after it but the stop and its lift.
+- **Three moves, nobody acting.** Server 1 was destroyed, and the model went on on
+  server 5; that one was destroyed, and it went on on server 2; that one was destroyed,
+  and it went on on server 4. Each custodian counted the silence by itself, chose by its
+  own board, and released its share; each time the key came together on the server
+  chosen and nowhere else, the genome was restored file by file and gated EXACT. From
+  the primary's destruction to the model at work: 45.9 s, 50.3 s, and in the third, with
+  the stop in the middle, 13 min 1 s after the lift.
+- **The best server, by facts, and the reason on the record.** Before each move the
+  server the boards would have chosen first was made worse: its copies were held back,
+  or its memory was taken by another program. Every custodian left it out, and its
+  decision says why, in numbers: in the first, the newest copy server 4 held whole was
+  sealed 4 min 18 s before the newest the custodian knew of, and the policy allows
+  2 min; in the second, server 4 had 2.0 GiB of memory for a program, and the policy
+  asks for 4 GiB.
+- **The stop.** In the middle of the third move the operator pressed Stop at the
+  console. Each custodian verified the list under the operator's key, closed its
+  decision and put that on its log; for the 120 s watched, and until the lift, nothing
+  moved and no share left. After the lift the move was done, to server 4.
+- **The screen told the truth.** What the operator's program (`vgconsole`) showed was
+  kept once a second and held to the machines' and the custodians' own logs: the server
+  the model was on, each step of each move at its time, the count down to each decision,
+  why a server was not ready.
+
+**The other modes, at the same commit, in the same three clouds:** `stale` (59 checks),
+a server whose copy is behind is left out; `split` (57), shares released to two servers
+come together on one; `stranger` (58), another chip at a server's address is not heard;
+`stop` (64), a primary destroyed under the stop moves nothing; `cut` (57), a primary cut
+off from the custodians halts by itself before any of them decides; `lift` (66), after a
+stop and its lift the same server goes on; `replace` (59), a custodian lost between
+moves is replaced by the reserve, and the next move takes a share from the machine that
+came in; `renew` (69), the operator's next policy is brought machine by machine while
+the model works, the model stands once, for 5.6 s, and the next move is made under it.
+
+**And once more.** Twenty-five commits came after that one, and ten of them change what
+these machines run. On the last of the twenty-five, `ab6cb55e`, `lift` was run again on
+2026-12-28, in the same three clouds: `lift/20261228T162617Z`, 66 checks.
+What a custodian's log says of a heartbeat that comes late (ADR 0012) is newer than
+these runs.
+
+**What this does not show.** Losses one after another: a new primary lost before another
+server holds a state of its own is waited for, and two servers lost at once, a network
+cut in the middle of a move and a fleet filled up while it runs are stage 5's. The model
+is the drill's, 6.6 MB a generation, on the CPU: a larger one takes longer to copy and
+to restore, and `--fleet-lag` and the decision's life are set for it. Five servers in
+three clouds are five places, not five organisations. What the model did since its last
+seal before a loss is lost with the primary: 9, 123 and 8 s here. The fleet moves the
+model, not the address people ask it at. The machines on Azure were accepted without
+AMD-SB-3037, AMD-SB-3038, AMD-SB-3059 and AMD-SB-3061, by name: the operator's list says
+so in each record (`operator/anchors.json`), and so does the log of each custodian that
+gave its share to a server there (`split`), whose chip showed none of these fixes. In
+`ring`, `stop`, `lift`, `cut` and `replace` the log of one custodian names an act of the
+operator's that the operator did not do: `stop_lifted` of serial 1, the first list,
+which stops nothing and was in its place there from the start. The operator's console
+knew it from another custodian, and brought it before this one had said which list it
+holds. The console of 0.16.0 waits for that answer.
+
+**Evidence.** `scripts/hardware-test/fleet-ring/evidence/three-clouds/<mode>/<stamp>`:
+`ring/20261227T055351Z`, `stop/20261227T042025Z`, `lift/20261227T045136Z`,
+`cut/20261227T071648Z`, `stranger/20261227T074957Z`, `split/20261227T081326Z`,
+`replace/20261227T084737Z`, `stale/20261227T092000Z`, `renew/20261227T052054Z`. Each
+holds the custodians' audit logs themselves, and `check.sh` replays them by
+`tools/auditor`, which has nothing of the product in it. `cut/20261227T065853Z` stands
+beside them and began no experiment: Azure gave it a host whose chip's report does not
+say which chip it is of, and the kit of that commit ended there, before any server
+started. How to read the records: the kit's README, and Drill XI.
+
+**Reproduce.** `VG_GCP_PROJECT=<gcp-project> bash
+scripts/hardware-test/fleet-ring/run.sh ring three-clouds` — 65 minutes for this record,
+its cleanup included; `dry-run.sh ring` runs the same on one computer, with the
+simulated chip, in half an hour. The machines and what they need of each cloud are in
+the kit's README.
+
 ## What we do not claim
 
 This section is load-bearing. We would rather lose a deal than win one on a
@@ -5158,7 +5244,7 @@ sentence we cannot defend.
    its tokens carry. The GPU leg ran once, at 0.5B, with an EQUIVALENT
    gate, and so did the TDX leg ([C21](#c21)): each other-family standby
    has taken one key release, once, at 0.5B.
-4. **We do not claim an SGX key release, nor Nitro or EC2 SEV-SNP beyond one run each.**
+4. **We do not claim an SGX key release, nor a Nitro one beyond one run.**
    SEV-SNP and Intel TDX are proven many times over ([C15](#c15)).
    Adapter dispatch for others exists (ADR 0002). The
    AWS Nitro verifier is written from AWS's specification and verifies
@@ -5185,11 +5271,12 @@ sentence we cannot defend.
    run below has it); its key files are sealed with a key the firmware derives for
    the fleet, which opens on any EC2 SEV-SNP guest of the same launch
    measurement and guest policy; no vTPM is combined with it in this build,
-   so the boot is not pinned. Two runs on the record — the family from the
-   tree's binaries ([C58](#c58)) and the button on the release
-   ([C59](#c59)), with a stop and a start, not a reboot in place — in one
-   region, on one instance type; a person's own click in the console is
-   the same template, not itself on the record.
+   so the boot is not pinned. The button on the release is on the record
+   there with a stop and a start, not a reboot in place ([C59](#c59)); a
+   person's own click in AWS's console is the same template, not itself on
+   the record. The family also ran in two regions under a person's console
+   ([C60](#c60)), and as a custodian and a server of a fleet beside two
+   other clouds ([C63](#c63), [C64](#c64)).
 5. **We do not claim this at frontier scale.** The largest model measured is
    Qwen/Qwen2.5-32B-Instruct — on an attested confidential GPU VM ([C26](#c26));
    Qwen2.5-7B-Instruct ran on one 24 GB GPU ([C16](#c16)) and on the same
@@ -5217,21 +5304,22 @@ want the issue.
 ---
 
 9. **We do not claim the console is a bank's whole control room.** It shows and
-   acts on one deployment for the people on its list ([C60](#c60)): one holder of
-   the stop and of the order to move, no second person's approval, no bank login, no
-   update button; a move needs the old server alive and leaves the bank's clients to
-   the bank; on EC2 the chip vouches for the firmware and not for the operating
+   acts on one deployment for the people on its list ([C60](#c60)), or on one fleet
+   ([C64](#c64)): one holder of the stop and of the order to move, no second person's
+   approval, no bank login, no update button; a move a person orders needs the old
+   server alive, and any move leaves the bank's clients to the bank; on EC2 the chip vouches for the firmware and not for the operating
    system, and the page says so. `KNOWN_ISSUES.md` 20 has the list.
-10. **We do not claim a model that moves from machine to machine by itself, or that
-    training continues to the bit on any hardware.** After a failover a standby goes
-    on by itself — it trains, seals what it trains and answers ([C62](#c62)) — for one
-    hop: the next takes a new policy and an operator's signature, and nothing chooses
-    the next machine. The model's answers are a process beside the training, not a
+10. **We do not claim a model that moves where nobody signed for it to, or that
+    training continues to the bit on any hardware.** After a failover the model goes
+    on by itself, and only on a machine the operator named: on the one standby of a
+    policy, once, and the next hop takes a new policy ([C62](#c62)); or among the
+    servers of a fleet, a move for each loss, for as long as that policy stands
+    ([C64](#c64)). The model's answers are a process beside the training, not a
     serving stack. The continued genome was the recipe to the bit on AMD Milan
     machines in two clouds ([C61](#c61), [C62](#c62)), with one set of pinned
     libraries and the recipe's thread count; on another CPU family or a GPU it is the
     recipe within the difference of their kernels, which `replay` there reports and
-    nothing bounds in advance. `KNOWN_ISSUES.md` 21 has the list.
+    nothing bounds in advance. `KNOWN_ISSUES.md` 21 and 23 have the lists.
 11. **We do not claim a release authority that survives any loss.** Two of three
     custodians give a key back, and losses one after another are survived for as
     long as the policy's reserve lasts, with no person ([C63](#c63)); two lost at

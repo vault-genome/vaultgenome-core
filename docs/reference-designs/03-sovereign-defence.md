@@ -1,5 +1,10 @@
 # Reference design 03 — Sovereign government, defence research
 
+> Of 6 May 2026, and not revised since. It stands on Intel SGX, which the product does not take, and no run of it was
+> made: an architecture to discuss, not a deployment to order. What runs, and what
+> was measured, is in [design 01](01-tier1-bank-model-continuity.md) and in
+> [`VERIFIABLE-CLAIMS.md`](../../VERIFIABLE-CLAIMS.md).
+
 | Profile        | Sovereign defence-research agency (NATO-equivalent member state)  |
 |----------------|--------------------------------------------------------------------|
 | Scope          | Single research programme; ~12 cleared researchers; ~8 classified models |

@@ -1,0 +1,26 @@
+{"time":"2026-12-27T05:15:57.819211627Z","level":"INFO","msg":"failover escrow key","escrow_key":"a0bbf27a46f4c524","storage":"sealed:aws-sev-snp"}
+{"time":"2026-12-27T05:15:57.876837448Z","level":"INFO","msg":"sagvd console listener","address":"[::]:8445","people":0}
+{"time":"2026-12-27T05:15:58.006988829Z","level":"WARN","msg":"a custodian gave this custodian no board it takes","custodian":1,"reason":"failover: custodian 1 gave no board: failover: ask https://34.6.69.53:8444/v1/custody/board: Post \"https://34.6.69.53:8444/v1/custody/board\": dial tcp 34.6.69.53:8444: connect: connection refused"}
+{"time":"2026-12-27T05:15:58.009756594Z","level":"WARN","msg":"a custodian gave this custodian no board it takes","custodian":3,"reason":"failover: custodian 3 gave no board: failover: ask https://40.67.192.55:8444/v1/custody/board: Post \"https://40.67.192.55:8444/v1/custody/board\": dial tcp 40.67.192.55:8444: connect: connection refused"}
+{"time":"2026-12-27T05:15:58.035864246Z","level":"INFO","msg":"the custodian of the ring answers for its word and gives its board","address":"[::]:8444","word":"/v1/custody/word","board":"/v1/custody/board"}
+{"time":"2026-12-27T05:15:58.079163121Z","level":"INFO","msg":"this authority has kept no heartbeat of the sentinel yet","watching":"the primary","place":"/opt/fr/home/xcc-audit.db.last-word/sentinel-ebaf5e942560b473"}
+{"time":"2026-12-27T05:15:58.079228703Z","level":"INFO","msg":"failover watch","state":"waiting for the primary's first heartbeat"}
+{"time":"2026-12-27T05:15:58.115772099Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":2,"seq":1,"held":0,"faults":0,"next_key":"cf905f832847e1ea"}
+{"time":"2026-12-27T05:15:58.143057679Z","level":"WARN","msg":"a custodian did not answer; it is held lost when it has not answered for longer than the policy says","policy_serial":1,"custodian":2,"of":1,"lost_after":"5m0s","reason":"hearing: ask https://34.6.69.53:8444/v1/custody/question: Post \"https://34.6.69.53:8444/v1/custody/question\": dial tcp 34.6.69.53:8444: connect: connection refused"}
+{"time":"2026-12-27T05:15:58.14308574Z","level":"WARN","msg":"a custodian did not answer; it is held lost when it has not answered for longer than the policy says","policy_serial":1,"custodian":2,"of":3,"lost_after":"5m0s","reason":"hearing: ask https://40.67.192.55:8444/v1/custody/question: Post \"https://40.67.192.55:8444/v1/custody/question\": dial tcp 40.67.192.55:8444: connect: connection refused"}
+{"time":"2026-12-27T05:16:18.217948283Z","level":"INFO","msg":"a custodian gives this custodian its board again","custodian":1}
+{"time":"2026-12-27T05:16:18.223939383Z","level":"INFO","msg":"a custodian gives this custodian its board again","custodian":3}
+{"time":"2026-12-27T05:16:19.107612359Z","level":"INFO","msg":"failover watch","state":"watching"}
+{"time":"2026-12-27T05:16:19.173182164Z","level":"WARN","msg":"this custodian's own copy of the chain does not hold all of it yet; it is tried again at the next pass","policy_serial":1,"custodian":2,"reason":"failover: the copy of generation 0 of the chain of sentinel-ebaf5e942560b473-p1-t0: sentinel: no such record"}
+{"time":"2026-12-27T05:16:19.203910213Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":2,"seq":3,"held":0,"faults":0,"next_key":"3c3a9101e1ec6854"}
+{"time":"2026-12-27T05:16:20.244137617Z","level":"INFO","msg":"this custodian holds its share","policy_serial":1,"custodian":2,"generation":0,"key_id":"genome-92ec0e945881-g0-e8c0b2850d64"}
+{"time":"2026-12-27T05:16:20.295781536Z","level":"INFO","msg":"this custodian destroyed a key","policy_serial":1,"custodian":2,"escrow_key":"a0bbf27a46f4c524","generations":[]}
+{"time":"2026-12-27T05:16:20.313131803Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":2,"seq":4,"held":1,"faults":0,"next_key":"3c3a9101e1ec6854"}
+{"time":"2026-12-27T05:16:30.635750318Z","level":"INFO","msg":"sagvd console: the stop list changed","person":"operator-1","serial":2,"stop_all":true}
+{"time":"2026-12-27T05:16:31.258832269Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":2,"seq":9,"held":1,"faults":0,"next_key":"3c3a9101e1ec6854"}
+{"time":"2026-12-27T05:16:33.17073445Z","level":"INFO","msg":"failover watch","state":"the primary's sentinel is halted under the operator's stop list serial 2: it speaks on, and its silence is counted"}
+{"time":"2026-12-27T05:16:39.539620391Z","level":"INFO","msg":"sagvd console: the stop list changed","person":"operator-1","serial":3,"stop_all":false}
+{"time":"2026-12-27T05:16:39.566966531Z","level":"INFO","msg":"this custodian's word","policy_serial":1,"custodian":2,"seq":13,"held":1,"faults":0,"next_key":"3c3a9101e1ec6854"}
+{"time":"2026-12-27T05:16:40.210671126Z","level":"INFO","msg":"failover watch","state":"watching"}
+{"time":"2026-12-27T05:16:48.600925588Z","level":"INFO","msg":"this custodian hears a custodian","policy_serial":1,"custodian":2,"of":1}
+{"time":"2026-12-27T05:16:48.600966898Z","level":"INFO","msg":"this custodian hears a custodian","policy_serial":1,"custodian":2,"of":3}

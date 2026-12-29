@@ -60,14 +60,6 @@ runs:
         [ "$RUNNER_OS" != Linux ] || run=(xvfb-run -a -s '-screen 0 1280x1024x24 -noreset' dbus-run-session --)
         "${run[@]}" go test -count=1 -timeout 10m -tags window ${WITHOUT:+-skip "^$WITHOUT\$"} ./deploy/console
 
-    # On Windows a form to another address is refused before it is sent. That is not
-    # seen behind the answer which the window gives in the other's place, so it is asked
-    # of a window without that answer. It is there where the installer was made.
-    - name: Send forms through a window that does not answer (Windows)
-      if: runner.os == 'Windows' && hashFiles('dist/unanswered/*.exe') != ''
-      shell: bash
-      run: VG_APP="$PWD/dist/unanswered/Vault Genome.exe" go test -count=1 -timeout 5m -tags window -run '^TestWindowSendsNoFormElsewhere$' ./deploy/console
-
     # The person's key and servers are not the application's: they stay.
     - name: Take it off
       shell: bash

@@ -1,0 +1,8 @@
+server-1 gcp europe-west4-a,europe-west4-b,europe-west4-c n2d-standard-8 gcp-sev-snp
+server-2 aws us-east-2 m6a.2xlarge aws-sev-snp
+server-3 azure westeurope Standard_DC8as_v5 azure-sev-snp
+server-4 gcp us-central1-c,us-central1-a,us-central1-b,us-central1-f n2d-standard-8 gcp-sev-snp
+server-5 gcp europe-west3-a,europe-west3-b,europe-west3-c n2d-standard-8 gcp-sev-snp
+custodian-1 gcp europe-west4-a,europe-west4-b,europe-west4-c n2d-standard-2 gcp-sev-snp-vtpm
+custodian-2 aws us-east-2 m6a.large aws-sev-snp
+custodian-3 azure westeurope Standard_DC4as_v5 azure-sev-snp

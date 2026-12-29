@@ -22,7 +22,7 @@ SPDX-License-Identifier: AGPL-3.0-or-later
 SCOPE
 
 Every source file in this repository carries the SPDX header
-`AGPL-3.0-or-later`; `make check-license` enforces it in CI. There is no
+`AGPL-3.0-or-later`; `make license-headers` enforces it in CI. There is no
 feature gating: the AGPL build and any commercially licensed build are the
 same code. See [ADR-0003](docs/adr/0003-agpl-commercial-dual-licensing.md).
 

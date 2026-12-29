@@ -13,10 +13,10 @@ the shipped binaries run today.*
 
 | Binary | What it does | Built by `make build` |
 | - | - | - |
-| `sagvd` (daemon) | Return Path listener for `acp-compute` workers (mTLS required off loopback); operator REST API (`POST /v1/jobs` names a sealed genome in `genome.bundle_dir`, `GET /v1/jobs/{id}` shows the gate's signed verdict); health listener (`/healthz`, `/readyz`, `/metrics`). Attests with AMD SEV-SNP (`tee.provider: "gcp-sev-snp"`) or the simulated TEE. Writes every decision about a job to its signed audit log (`audit.log_path`, ADR 0014) and keeps its accepted jobs on disk (`queue.path`, ADR 0026), so a restart admits again what was queued or in flight. | yes |
-| `sagvd identity`, `sagvd crosscloud-restore`, `sagvd crosscloud-confirm`, `sagvd failover` | Print the keys other hosts pin; release genome keys to an attested destination and confirm its restore ([06](06_cross_cloud_restore.md)); carry out the operator's failover policy when the primary is compromised or dies ([07](07_failover.md)). The cross-cloud subcommands write their own audit log (`crosscloud.audit_log_path`), beside the daemon's (`audit.log_path`). | same binary |
-| `acp-compute` | Worker: dials sagvd's Return Path and runs one gate job per session — restores the sealed genome's model in memory through the `vg_genome` door named by `genome.door.command` and answers the genome's prompts (ADR 0013). Needs Python, the pinned torch and the public base model on its host. Attests with AMD SEV-SNP (`tee.provider: "gcp-sev-snp"`) or the simulated TEE (ADR 0014). | yes |
-| `acp-bootstrap` | Cross-cloud destination: attests with AMD SEV-SNP (or the simulator), receives genome keys, restores genomes, signs receipts. | yes |
+| `sagvd` (daemon) | Return Path listener for `acp-compute` workers (mTLS required off loopback); operator REST API (`POST /v1/jobs` names a sealed genome in `genome.bundle_dir`, `GET /v1/jobs/{id}` shows the gate's signed verdict); health listener (`/healthz`, `/readyz`, `/metrics`). Attests with the TEE it runs on — AMD SEV-SNP on Compute Engine (`gcp-sev-snp`, `gcp-sev-snp-vtpm`), EC2 (`aws-sev-snp`) and Azure (`azure-sev-snp`), Intel TDX (`gcp-tdx`), the Azure confidential GPU VM (`azure-cgpu`), or what `auto` finds — or, for development, with the simulated TEE. Writes every decision about a job to its signed audit log (`audit.log_path`, ADR 0014) and keeps its accepted jobs on disk (`queue.path`, ADR 0026), so a restart admits again what was queued or in flight. | yes |
+| `sagvd identity`, `sagvd crosscloud-restore`, `sagvd crosscloud-confirm`, `sagvd failover` | Print the keys other hosts pin; release genome keys to an attested destination and confirm its restore ([06](06_cross_cloud_restore.md)); carry out the operator's failover policy when the primary is compromised or dies ([07](07_failover.md)); keep a fleet, whose model moves from server to server by itself ([11](11_fleet.md)). The cross-cloud subcommands write their own audit log (`crosscloud.audit_log_path`), beside the daemon's (`audit.log_path`). | same binary |
+| `acp-compute` | Worker: dials sagvd's Return Path and runs one gate job per session — restores the sealed genome's model in memory through the `vg_genome` door named by `genome.door.command` and answers the genome's prompts (ADR 0013). Needs Python, the pinned torch and the public base model on its host. Attests as `sagvd` does (ADR 0014). | yes |
+| `acp-bootstrap` | Cross-cloud destination: attests with the same TEEs, in an AWS Nitro enclave (`aws-nitro`), or with the simulator; receives genome keys, restores genomes, signs receipts. On a server of a fleet it also runs the model and seals it ([11](11_fleet.md)). | yes |
 | `acpctl` | Administrative CLI (§1.3). | yes |
 | `acp-keygen` | Writes the key material a deployment starts from: the signing seeds, the session sealing key, the Return Path's private mTLS PKI, the REST API token and the worker registry ([09](09_first_deployment.md)). | yes |
 | `vgconsole` | The application a person without a terminal opens on their own computer: what was checked, what was done, a restore check, the emergency stop ([10_console.md](10_console.md)). | yes |
@@ -56,11 +56,11 @@ signed stop list (06). The same stop list, named by `operator_stop`, denies
 gate jobs at Trust Admission.
 
 **Must have:** the key files its config names — `keys.authority_signing`
-(Ed25519 seed; signs cross-cloud handshakes and key-release tokens),
-`keys.session_sealing` (AES-256 key shared with the workers) and, for
-cross-cloud releases, `keys.audit_signing`; custody of the cross-cloud audit
-log; the allow-list and verifier registry; the operator's public key for the
-stop list.
+(signs every authority artifact of a gate job, cross-cloud handshakes and
+key-release tokens), `keys.session_sealing` (AES-256 key shared with the
+workers) and `keys.audit_signing` (signs both audit logs; gate jobs and
+cross-cloud releases need it); custody of both audit logs; the allow-list and
+verifier registry; the operator's public key for the stop list.
 
 **Must NOT:** run generative reconstruction workloads. The Vault is
 intentionally compute-light; heavy work is delegated outward by design.
@@ -84,7 +84,9 @@ issue a ReleaseDecision; sagvd judges what it returns.
 
 **Must have:** a TEE to attest with — `tee.provider: "gcp-sev-snp"` on an
 AMD SEV-SNP guest (the chip signs; see
-[runbooks/real-tee-sev-snp.md](runbooks/real-tee-sev-snp.md)), `"aws-sev-snp"`
+[runbooks/real-tee-sev-snp.md](runbooks/real-tee-sev-snp.md)), `"gcp-sev-snp-vtpm"`
+on the same guest with its boot held to the vTPM (see
+[runbooks/real-tee-gcp-sev-snp-vtpm.md](runbooks/real-tee-gcp-sev-snp-vtpm.md)), `"aws-sev-snp"`
 on an EC2 instance with AMD SEV-SNP (the provider's VLEK signs, carried
 with the report; see
 [runbooks/real-tee-aws-sev-snp.md](runbooks/real-tee-aws-sev-snp.md)), `"gcp-tdx"`
@@ -104,7 +106,9 @@ worker signing key whose kid and public key are listed in sagvd's
 `workers.registry_path`; a `genome.door.command` that runs the `vg_genome`
 door (`workers/genome`: Python 3.12, the pinned torch and transformers) and a
 local copy of the public base model whose files hash to the genome's
-manifest. No Intel TDX, AWS Nitro or SGX adapter attests in this repository.
+manifest. An AWS Nitro enclave attests as a cross-cloud destination only
+(`acp-bootstrap`, `"aws-nitro"`), and no SGX adapter attests in this
+repository.
 
 **Must NOT:** log, persist, or forward plaintext disclosed material outside
 the bounds of the session. A worker that caches plaintext past session
@@ -119,19 +123,24 @@ The commands that exist:
 
 | Command | Purpose |
 | - | - |
+| `acpctl provision [authority \| join \| pin-worker] --out DIR …` | Stand up a deployment on one host or two: the key material, both configurations, the identities and pins, the key files sealed (09, ADR 0028) |
 | `acpctl status --audit PATH [--json]` | Summary of an audit log: event count, time range, kinds, latest event |
 | `acpctl audit query --audit PATH [--kind K] [--session S] [--manifest M] [--since T] [--until T] [--limit N] [--json]` | List events |
-| `acpctl audit verify --audit PATH --audit-pubkey FILE --audit-kid KID [--json]` | Replay the chain from its first event, check every hash and signature, print the tip |
+| `acpctl audit verify --audit PATH --audit-pubkey FILE --audit-kid KID [--archive-dir DIR] [--from-tip HASH] [--json]` | Replay the chain from its first event, check every hash and signature, print the tip |
 | `acpctl lineage --audit PATH (--session-id ID \| --manifest-id ID) [--json]` | Events tied to one session or manifest |
 | `acpctl genome seal \| open (alias rewind) \| verify \| inspect \| chain \| lineage \| gate` | Seal, restore and check genome bundles |
 | `acpctl stop keygen \| issue \| verify` | Create and check the operator's signed stop list (06) |
 | `acpctl escrow keygen \| recovery-keygen \| recover` | The operator's side of escrow custody: a plaintext escrow key for the simulated TEE only; the recovery key a sealed escrow key is wrapped to; opening a recovery envelope for `sagvd escrow-provision -stdin` (06, ADR 0016) |
-| `acpctl sentinel keygen \| identity \| watch` | On the primary: keep a running model's state sealed, generation by generation, every record attested by the primary's TEE (`--tee`), and report when a tripwire fires; `identity` prints what the operator pins (07) |
-| `acpctl failover issue \| verify` | Sign and check the operator's failover policy: the sentinel, the primary's TEE, the standby, the triggers and the `stopped` grace (07); with `--fleet-server`, a policy that names a fleet in place of the standby (schema v5, ADR 0044), which this release signs and checks and does not yet carry out |
+| `acpctl sentinel keygen \| identity \| seal-key \| arm \| rearm \| watch` | On the primary: keep a running model's state sealed, generation by generation, every record attested by the primary's TEE (`--tee`), and report when a tripwire fires; `identity` prints what the operator pins (07) |
+| `acpctl failover issue \| verify` | Sign and check the operator's failover policy: the sentinel, the primary's TEE, the standby, the triggers and the `stopped` grace (07); with `--fleet-server`, a policy that names a fleet in place of the standby (schema v5, ADR 0044; [11](11_fleet.md)) |
+| `acpctl tee fetch-amd-chain \| prefetch \| cache-status` | AMD's chain for `amd_cert_chain_path`; the verifiers' caches filled before a host is cut off, and what they hold ([air gap](runbooks/air_gap.md)) |
+| `acpctl attest nitro --doc FILE` | Check a captured AWS Nitro attestation document offline |
+| `acpctl console invite \| fleet-pass` | The pass a person opens in their console ([10](10_console.md)) |
 | `acpctl recover --vault PATH …` | Unseal a `VG-VAULT-01` envelope with the TEE backend it names; no shipped binary writes that format yet |
 
-The audit commands read any audit log file; in practice the one
-`sagvd crosscloud-restore` writes. No command issues a ReleaseDecision and
+The audit commands read any audit log file: the daemon's (`audit.log_path`,
+with its closed segments) and the one the cross-cloud subcommands write
+(`crosscloud.audit_log_path`). No command issues a ReleaseDecision and
 none appends audit events — release authority lives only in the Vault's
 disclosure-and-release pipeline and is driven by validated work products, not
 by CLI invocation.
@@ -189,8 +198,9 @@ avoided:
 ## 4. Reading this runbook
 
 - `01_preflight.md` — what to check before relying on a deployment.
-- `02_recovery_flow.md` — the nine-stage flow and the receive-side round trip,
-  as implemented in the library and exercised by the tests.
+- `02_recovery_flow.md` — the nine-stage flow, which `sagvd` runs for every
+  gate job, and the receive-side round trip, which the library has and the
+  tests exercise.
 - `03_incident_response.md` — the incident module's three MVP scenarios, the
   two it defers, and what an operator does.
 - `04_observability.md` — how to prove, after the fact, what happened.
@@ -200,9 +210,16 @@ avoided:
 - `07_failover.md` — the sentinel on the primary, the operator's failover
   policy, and the executor that moves a genome to the standby.
 - `triage_table.md` — from an observed signal to the first action.
+- `limits.md` — what was measured, on which machine, and what was not.
 - `08_upgrading.md` — which releases are supported, the compatibility ledger
   release by release, how to move a deployment and how to go back.
-- `runbooks/` — disaster recovery, AWS and Azure notes, real AMD SEV-SNP.
+- `09_first_deployment.md` — from a release that is verified to the first model
+  that is gated.
+- `10_console.md` — a person's hands on a deployment, from their own computer.
+- `11_fleet.md` — a fleet, whose model moves from server to server by itself.
+- `runbooks/` — disaster recovery, a host with no route out, the delegated
+  verifier, day 2 on AWS and on Azure, and each real TEE: AMD SEV-SNP (Google
+  Cloud, EC2, Azure), Intel TDX, the confidential GPU.
 
 If you find yourself wanting to take an action this runbook does not cover,
 stop and open a design discussion — the runbook intentionally covers only

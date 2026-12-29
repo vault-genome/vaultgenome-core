@@ -101,12 +101,12 @@ a throwaway guest) a daemon's container reaches the chip only like this:
 With those four, a container requested and received a 1184-byte SEV-SNP
 report through `configfs-tsm` as root; without the AppArmor change the
 `mkdir` is refused even for root. The hardware kit for the images
-(`scripts/hardware-test/release-deploy-images/`, the next pull request)
-runs the Return Path this way from the released images and keeps the
-record. The families that seal to a vTPM (`gcp-tdx`, `azure-sev-snp`,
-`azure-cgpu`) call `tpm2-tools`, which these images do not carry: the
-release images serve `gcp-sev-snp` today, and the other families run
-from the released binaries on the host as the operator pages describe.
+(`scripts/hardware-test/release-deploy-images/`) runs the Return Path this
+way from the released images and keeps the record. The families that use a
+vTPM (`gcp-sev-snp-vtpm`, `gcp-tdx`, `azure-sev-snp`, `azure-cgpu`) call
+`tpm2-tools`, which these images do not carry: the release images are proven
+for `gcp-sev-snp`, and those families run from the released binaries on the
+host as the operator pages describe.
 
 ## What acp-keygen provisions
 
@@ -122,6 +122,7 @@ secrets/
   sagvd/
     tee_seed                  32 B Ed25519 seed (vault simulated TEE)
     authority_signing_seed    authority signing key file (Ed25519 seed; another suite with -signature-suite, ADR 0031)
+    audit_signing_seed        audit signing key file (Ed25519 seed; another suite with -signature-suite)
     peer_worker_pubkey        pinned worker TEE public key
     peer_worker_measurement   pinned worker workload measurement
     api_token                 REST API bearer token (64 hex chars)
@@ -200,7 +201,7 @@ files and `cmd/acp-keygen/main.go`: peer measurements are SHA-256 of those strin
    ```bash
    docker compose -f deploy/compose/docker-compose.yml exec sagvd sagvd identity -config /etc/acp/config/sagvd.json | jq -r .audit_public_key_pem > audit.pem
    ./bin/acpctl audit verify --audit deploy/compose/audit/returnpath-audit.db --audit-pubkey audit.pem --audit-kid sagvd-audit-demo
-   ./bin/acpctl audit query  --audit deploy/compose/audit/returnpath-audit.db --json | jq .
+   ./bin/acpctl audit query  --audit deploy/compose/audit/returnpath-audit.db --limit 0 --json | jq .
    ```
 
 On the same runtime the genome was sealed on (the worker image's pinned

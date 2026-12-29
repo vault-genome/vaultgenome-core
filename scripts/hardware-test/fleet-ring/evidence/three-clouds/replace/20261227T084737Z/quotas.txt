@@ -1,0 +1,7 @@
+all regions, CPUS_ALL_REGIONS: 32 needed, 32 of 32 free
+europe-west3, IN_USE_ADDRESSES: 2 needed, 8 of 8 free
+europe-west3, N2D_CPUS: 10 needed, 16 of 16 free
+europe-west4, IN_USE_ADDRESSES: 2 needed, 8 of 8 free
+europe-west4, N2D_CPUS: 10 needed, 16 of 16 free
+us-central1, IN_USE_ADDRESSES: 2 needed, 8 of 8 free
+us-central1, N2D_CPUS: 12 needed, 16 of 16 free
