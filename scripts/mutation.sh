@@ -4,11 +4,12 @@
 #
 # mutation.sh [--list | PACKAGE|FILE...]: has go-mutesting change the code of a
 # package, or of one file of it, in one small place at a time, and asks the
-# package's own tests whether they notice. docs/testing/mutation_testing.md
-# says how to read what comes of it. Without a name it asks about everything
-# that is in scripts/mutation_floors.txt, and has the share of the changes
-# noticed that stands there. With --list it only says what those names are, as
-# the weekly run takes them, which makes a job of each.
+# package's own tests whether they notice. What stands under a package is not
+# asked about: a package made for tests has no tests of its own.
+# docs/testing/mutation_testing.md says how to read what comes of it. Without a
+# name it asks about everything that is in scripts/mutation_floors.txt, and has
+# the share of the changes noticed that stands there. With --list it only says
+# what those names are, as the weekly run takes them, which makes a job of each.
 #
 # Where the tests were asked nothing the run fails, whatever the reason.
 # Before there was this script the tool was given an argument that it refuses,
@@ -39,7 +40,7 @@ log=dist/mutation.out table=dist/mutation.txt said=dist/mutation.last
 wrong=0
 for what in "$@"; do
   echo "== $what"
-  case "$what" in *.go) tests="./$(dirname "$what")/" code="$what" ;; *) tests="./$what/" code="./$what/..." ;; esac
+  case "$what" in *.go) tests="./$(dirname "$what")/" code="$what" ;; *) tests="./$what/" code="$tests" ;; esac
   # Tests that fail before anything is changed, or that take so long that the
   # tool would break them off, would have every change counted as noticed. That
   # they pass, and how long they take, is what they say themselves.

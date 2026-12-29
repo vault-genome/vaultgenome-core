@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -34,7 +35,6 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
-	"github.com/vault-genome/vaultgenome-core/internal/vault/incident"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/orchestration"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
@@ -67,6 +67,17 @@ type daemonFixture struct {
 	stop context.CancelFunc
 	// logs is what the daemon logged.
 	logs *syncBuffer
+}
+
+// Addr is the address the daemon listens on: the configured one until Run
+// binds it.
+func (d *Daemon) Addr() string {
+	d.listenerMu.Lock()
+	defer d.listenerMu.Unlock()
+	if d.listener == nil {
+		return d.cfg.Vault.ListenAddress
+	}
+	return d.listener.Addr().String()
 }
 
 func newDaemonFixture(t *testing.T, mutate func(*Config), with ...func(*orchestration.AuthorityOptions)) *daemonFixture {
@@ -128,7 +139,6 @@ func newDaemonFixtureWith(t *testing.T, mutate func(*Config), verifier func(tee.
 		Clock: clock, Signer: store, Sealer: store, Resolver: store, AuthorityKeyID: authKID, RecipientKeyID: sealKID,
 		Audit: f.audit.Chain(), AuditSigner: f.audit.Signer(), AuditKeyID: f.audit.KeyID(),
 		PolicyVersion: ids.PolicyVersion(f.cfg.PolicyVersion()), Profiles: []string{PolicyProfileGate},
-		Zeroizer: incident.ZeroizerFunc(func() {}),
 	}
 	for _, w := range with {
 		w(&opts)
@@ -440,6 +450,118 @@ func TestDaemon_RefusesAndAbortsOnTheRecord(t *testing.T) {
 	require.Equal(t, "invalidated", string(view.Flow.Session.State))
 	require.Equal(t, []string{"REQUEST_RECEIVED", "TRUST_EVALUATED", "SESSION_ISSUED", "SESSION_INVALIDATED"}, f.kinds()[before:])
 	require.NoError(t, f.audit.chain.Verify(f.audit.keys))
+}
+
+// movedClock is the system's clock, moved forward by moved.
+type movedClock struct{ moved atomic.Int64 }
+
+func (c *movedClock) Now() time.Time { return time.Now().Add(time.Duration(c.moved.Load())) }
+
+func (c *movedClock) Since(t time.Time) time.Duration { return c.Now().Sub(t) }
+
+// onRecordAt is a time as an event or a finding writes it.
+var onRecordAt = regexp.MustCompile(`[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z`)
+
+// validation is what validation wrote about the job of view: the payload of
+// each of its events, in order, and the result as JSON. MANIFEST and TIME stand
+// for what differs from run to run.
+func (f *daemonFixture) validation(view JobView) []string {
+	f.t.Helper()
+	fixed := func(raw []byte) string {
+		return onRecordAt.ReplaceAllString(strings.ReplaceAll(string(raw), view.ManifestID, "MANIFEST"), "TIME")
+	}
+	var out []string
+	for _, e := range audittest.Events(f.t, f.audit.chain) {
+		if strings.HasPrefix(string(e.Kind), "VALIDATION_") {
+			require.Equal(f.t, view.ManifestID, e.ManifestID.String())
+			require.Equal(f.t, view.SessionID, e.SessionID.String())
+			out = append(out, string(e.Kind)+" "+fixed(e.Payload))
+		}
+	}
+	raw, err := json.Marshal(view.Flow.Validation)
+	require.NoError(f.t, err)
+	return append(out, fixed(raw))
+}
+
+// What validation writes about a job, byte for byte, for each way it can end:
+// the answer passes; the gate refuses it; the gate passes it, and one of its
+// answers is another than the reference's; an operational check fails, and the
+// other two dimensions are left off the record.
+func TestDaemon_WhatValidationWritesAboutAJob(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		mutate  func(*Config)
+		perturb map[[2]int]float32
+		ahead   time.Duration // the authority's clock moves while the worker computes
+		status  string
+		want    []string
+	}{
+		{
+			name: "the answer passes", status: "succeeded",
+			want: []string{
+				`VALIDATION_STARTED {"manifest_id":"MANIFEST","session_id":"ses-t1-0000000000000001"}`,
+				`VALIDATION_DIMENSION_EVALUATED {"dimension":"operational","findings":0,"manifest_id":"MANIFEST","score":1,"session_id":"ses-t1-0000000000000001","threshold":1,"verdict":"pass"}`,
+				`VALIDATION_DIMENSION_EVALUATED {"detail":{"agreed":3,"critical_disagreed":0,"results":[{"actual_index":0,"agree":true,"critical":true,"expected_index":0,"id":"fx-000"},{"actual_index":1,"agree":true,"critical":true,"expected_index":1,"id":"fx-001"},{"actual_index":1,"agree":true,"critical":false,"expected_index":1,"id":"fx-002"}],"total":3},"dimension":"semantic","evaluator":"top1-agreement","findings":0,"manifest_id":"MANIFEST","score":1,"session_id":"ses-t1-0000000000000001","threshold":1,"verdict":"pass"}`,
+				`VALIDATION_DIMENSION_EVALUATED {"detail":{"atol":0.01,"attempts":[{"kind":"pinned-replay","level":"EXACT","max_abs_err":0,"name":"pinned replay","rung":0}],"door":"pinned replay","fixtures":3,"level":"EXACT","rtol":0.001,"rung":0},"dimension":"behavioral","evaluator":"equivalence-ladder","findings":0,"manifest_id":"MANIFEST","score":1,"session_id":"ses-t1-0000000000000001","threshold":1,"verdict":"pass"}`,
+				`VALIDATION_COMPLETED {"behavioral_evaluated":true,"behavioral_verdict":"pass","manifest_id":"MANIFEST","operational_verdict":"pass","overall_verdict":"pass","semantic_evaluated":true,"semantic_verdict":"pass","session_id":"ses-t1-0000000000000001","total_findings":0,"validation_result_id":"vr-t1-ses-t1-0000000000000001-0000000000000005"}`,
+				`{"schema_version":1,"validation_result_id":"vr-t1-ses-t1-0000000000000001-0000000000000005","session_id":"ses-t1-0000000000000001","manifest_id":"MANIFEST","dimensions":{"behavioral":{"verdict":"pass","score":1,"threshold":1},"operational":{"verdict":"pass","score":1,"threshold":1},"semantic":{"verdict":"pass","score":1,"threshold":1}},"overall_verdict":"pass","evidence":[{"audit_event_id":"rp-val-t1-start-0000000000000001","kind":"VALIDATION_STARTED"},{"audit_event_id":"rp-val-t1-dim-0000000000000002","kind":"VALIDATION_DIMENSION_EVALUATED"},{"audit_event_id":"rp-val-t1-dim-0000000000000003","kind":"VALIDATION_DIMENSION_EVALUATED"},{"audit_event_id":"rp-val-t1-dim-0000000000000004","kind":"VALIDATION_DIMENSION_EVALUATED"},{"audit_event_id":"rp-val-t1-done-0000000000000006","kind":"VALIDATION_COMPLETED"}],"validated_at":"TIME"}`,
+			},
+		},
+		{
+			name: "the gate refuses it", perturb: map[[2]int]float32{{1, 0}: 10}, status: "failed",
+			want: []string{
+				`VALIDATION_STARTED {"manifest_id":"MANIFEST","session_id":"ses-t1-0000000000000001"}`,
+				`VALIDATION_DIMENSION_EVALUATED {"dimension":"operational","findings":0,"manifest_id":"MANIFEST","score":1,"session_id":"ses-t1-0000000000000001","threshold":1,"verdict":"pass"}`,
+				`VALIDATION_DIMENSION_EVALUATED {"detail":{"agreed":2,"critical_disagreed":1,"results":[{"actual_index":0,"agree":true,"critical":true,"expected_index":0,"id":"fx-000"},{"actual_index":0,"agree":false,"critical":true,"expected_index":1,"id":"fx-001"},{"actual_index":1,"agree":true,"critical":false,"expected_index":1,"id":"fx-002"}],"total":3},"dimension":"semantic","evaluator":"top1-agreement","findings":1,"manifest_id":"MANIFEST","score":0.6666666666666666,"session_id":"ses-t1-0000000000000001","threshold":1,"verdict":"fail"}`,
+				`VALIDATION_DIMENSION_EVALUATED {"detail":{"atol":0.01,"attempts":[{"kind":"pinned-replay","level":"FAIL","max_abs_err":10,"name":"pinned replay","rung":0},{"kind":"native-float","level":"FAIL","max_abs_err":10,"name":"native float","rung":1}],"fixtures":3,"level":"FAIL","rtol":0.001,"rung":0},"dimension":"behavioral","evaluator":"equivalence-ladder","findings":3,"manifest_id":"MANIFEST","score":0,"session_id":"ses-t1-0000000000000001","threshold":1,"verdict":"fail"}`,
+				`VALIDATION_FINDING {"code":"sem.top1_disagreement","dimension":"semantic","manifest_id":"MANIFEST","message":"fixture fx-001: top-1 index 0, reference 1","session_id":"ses-t1-0000000000000001","severity":"error"}`,
+				`VALIDATION_FINDING {"code":"reconstruction_door_failed","dimension":"behavioral","manifest_id":"MANIFEST","message":"door \"pinned replay\" (rung 0) failed the gate: FAIL (maxAbs=10)","session_id":"ses-t1-0000000000000001","severity":"error"}`,
+				`VALIDATION_FINDING {"code":"reconstruction_door_failed","dimension":"behavioral","manifest_id":"MANIFEST","message":"door \"native float\" (rung 1) failed the gate: FAIL (maxAbs=10)","session_id":"ses-t1-0000000000000001","severity":"error"}`,
+				`VALIDATION_FINDING {"code":"reconstruction_no_door_opened","dimension":"behavioral","manifest_id":"MANIFEST","message":"no determinism-ladder door reproduced the sealed reference; reconstitution blocked (fail-closed)","session_id":"ses-t1-0000000000000001","severity":"error"}`,
+				`VALIDATION_COMPLETED {"behavioral_evaluated":true,"behavioral_verdict":"fail","manifest_id":"MANIFEST","operational_verdict":"pass","overall_verdict":"fail","semantic_evaluated":true,"semantic_verdict":"fail","session_id":"ses-t1-0000000000000001","total_findings":4,"validation_result_id":"vr-t1-ses-t1-0000000000000001-0000000000000009"}`,
+				`{"schema_version":1,"validation_result_id":"vr-t1-ses-t1-0000000000000001-0000000000000009","session_id":"ses-t1-0000000000000001","manifest_id":"MANIFEST","dimensions":{"behavioral":{"verdict":"fail","score":0,"threshold":1,"details":[{"code":"reconstruction_door_failed","severity":"error","message":"door \"pinned replay\" (rung 0) failed the gate: FAIL (maxAbs=10)"},{"code":"reconstruction_door_failed","severity":"error","message":"door \"native float\" (rung 1) failed the gate: FAIL (maxAbs=10)"},{"code":"reconstruction_no_door_opened","severity":"error","message":"no determinism-ladder door reproduced the sealed reference; reconstitution blocked (fail-closed)"}]},"operational":{"verdict":"pass","score":1,"threshold":1},"semantic":{"verdict":"fail","score":0.6666666666666666,"threshold":1,"details":[{"code":"sem.top1_disagreement","severity":"error","message":"fixture fx-001: top-1 index 0, reference 1"}]}},"overall_verdict":"fail","evidence":[{"audit_event_id":"rp-val-t1-start-0000000000000001","kind":"VALIDATION_STARTED"},{"audit_event_id":"rp-val-t1-dim-0000000000000002","kind":"VALIDATION_DIMENSION_EVALUATED"},{"audit_event_id":"rp-val-t1-dim-0000000000000003","kind":"VALIDATION_DIMENSION_EVALUATED"},{"audit_event_id":"rp-val-t1-dim-0000000000000004","kind":"VALIDATION_DIMENSION_EVALUATED"},{"audit_event_id":"rp-val-t1-find-0000000000000005","kind":"VALIDATION_FINDING"},{"audit_event_id":"rp-val-t1-find-0000000000000006","kind":"VALIDATION_FINDING"},{"audit_event_id":"rp-val-t1-find-0000000000000007","kind":"VALIDATION_FINDING"},{"audit_event_id":"rp-val-t1-find-0000000000000008","kind":"VALIDATION_FINDING"},{"audit_event_id":"rp-val-t1-done-000000000000000a","kind":"VALIDATION_COMPLETED"}],"validated_at":"TIME"}`,
+			},
+		},
+		{
+			name:    "the gate passes it, one answer is another",
+			mutate:  func(c *Config) { c.Genome.Gate.MaxNonCriticalOutliers = 1 },
+			perturb: map[[2]int]float32{{2, 2}: 5}, status: "failed",
+			want: []string{
+				`VALIDATION_STARTED {"manifest_id":"MANIFEST","session_id":"ses-t1-0000000000000001"}`,
+				`VALIDATION_DIMENSION_EVALUATED {"dimension":"operational","findings":0,"manifest_id":"MANIFEST","score":1,"session_id":"ses-t1-0000000000000001","threshold":1,"verdict":"pass"}`,
+				`VALIDATION_DIMENSION_EVALUATED {"detail":{"agreed":2,"critical_disagreed":0,"results":[{"actual_index":0,"agree":true,"critical":true,"expected_index":0,"id":"fx-000"},{"actual_index":1,"agree":true,"critical":true,"expected_index":1,"id":"fx-001"},{"actual_index":2,"agree":false,"critical":false,"expected_index":1,"id":"fx-002"}],"total":3},"dimension":"semantic","evaluator":"top1-agreement","findings":1,"manifest_id":"MANIFEST","score":0.6666666666666666,"session_id":"ses-t1-0000000000000001","threshold":1,"verdict":"fail"}`,
+				`VALIDATION_DIMENSION_EVALUATED {"detail":{"atol":0.01,"attempts":[{"kind":"pinned-replay","level":"FAIL","max_abs_err":5,"name":"pinned replay","rung":0},{"kind":"native-float","level":"EQUIVALENT","max_abs_err":5,"name":"native float","rung":1}],"door":"native float","fixtures":3,"level":"EQUIVALENT","rtol":0.001,"rung":1},"dimension":"behavioral","evaluator":"equivalence-ladder","findings":1,"manifest_id":"MANIFEST","score":0.6666666666666666,"session_id":"ses-t1-0000000000000001","threshold":1,"verdict":"pass"}`,
+				`VALIDATION_FINDING {"code":"sem.top1_disagreement","dimension":"semantic","manifest_id":"MANIFEST","message":"fixture fx-002: top-1 index 2, reference 1","session_id":"ses-t1-0000000000000001","severity":"warning"}`,
+				`VALIDATION_FINDING {"code":"equivalence_outlier","dimension":"behavioral","manifest_id":"MANIFEST","message":"fixture \"fx-002\" outside tolerance (maxAbs=5 maxRel=0.4)","session_id":"ses-t1-0000000000000001","severity":"error"}`,
+				`VALIDATION_COMPLETED {"behavioral_evaluated":true,"behavioral_verdict":"pass","manifest_id":"MANIFEST","operational_verdict":"pass","overall_verdict":"fail","semantic_evaluated":true,"semantic_verdict":"fail","session_id":"ses-t1-0000000000000001","total_findings":2,"validation_result_id":"vr-t1-ses-t1-0000000000000001-0000000000000007"}`,
+				`{"schema_version":1,"validation_result_id":"vr-t1-ses-t1-0000000000000001-0000000000000007","session_id":"ses-t1-0000000000000001","manifest_id":"MANIFEST","dimensions":{"behavioral":{"verdict":"pass","score":0.6666666666666666,"threshold":1,"details":[{"code":"equivalence_outlier","severity":"error","message":"fixture \"fx-002\" outside tolerance (maxAbs=5 maxRel=0.4)"}]},"operational":{"verdict":"pass","score":1,"threshold":1},"semantic":{"verdict":"fail","score":0.6666666666666666,"threshold":1,"details":[{"code":"sem.top1_disagreement","severity":"warning","message":"fixture fx-002: top-1 index 2, reference 1"}]}},"overall_verdict":"fail","evidence":[{"audit_event_id":"rp-val-t1-start-0000000000000001","kind":"VALIDATION_STARTED"},{"audit_event_id":"rp-val-t1-dim-0000000000000002","kind":"VALIDATION_DIMENSION_EVALUATED"},{"audit_event_id":"rp-val-t1-dim-0000000000000003","kind":"VALIDATION_DIMENSION_EVALUATED"},{"audit_event_id":"rp-val-t1-dim-0000000000000004","kind":"VALIDATION_DIMENSION_EVALUATED"},{"audit_event_id":"rp-val-t1-find-0000000000000005","kind":"VALIDATION_FINDING"},{"audit_event_id":"rp-val-t1-find-0000000000000006","kind":"VALIDATION_FINDING"},{"audit_event_id":"rp-val-t1-done-0000000000000008","kind":"VALIDATION_COMPLETED"}],"validated_at":"TIME"}`,
+			},
+		},
+		{
+			name: "an operational check fails", ahead: 2 * time.Hour, status: "failed",
+			want: []string{
+				`VALIDATION_STARTED {"manifest_id":"MANIFEST","session_id":"ses-t1-0000000000000001"}`,
+				`VALIDATION_DIMENSION_EVALUATED {"dimension":"operational","findings":2,"manifest_id":"MANIFEST","score":0.6666666666666666,"session_id":"ses-t1-0000000000000001","threshold":1,"verdict":"fail"}`,
+				`VALIDATION_FINDING {"code":"op.attestation_ttl","dimension":"operational","manifest_id":"MANIFEST","message":"attestation expired at TIME; now is TIME","session_id":"ses-t1-0000000000000001","severity":"error"}`,
+				`VALIDATION_FINDING {"code":"op.session_valid","dimension":"operational","manifest_id":"MANIFEST","message":"session expired","session_id":"ses-t1-0000000000000001","severity":"error"}`,
+				`VALIDATION_COMPLETED {"behavioral_evaluated":false,"manifest_id":"MANIFEST","operational_verdict":"fail","overall_verdict":"fail","semantic_evaluated":false,"session_id":"ses-t1-0000000000000001","total_findings":2,"validation_result_id":"vr-t1-ses-t1-0000000000000001-0000000000000005"}`,
+				`{"schema_version":1,"validation_result_id":"vr-t1-ses-t1-0000000000000001-0000000000000005","session_id":"ses-t1-0000000000000001","manifest_id":"MANIFEST","dimensions":{"operational":{"verdict":"fail","score":0.6666666666666666,"threshold":1,"details":[{"code":"op.attestation_ttl","severity":"error","message":"attestation expired at TIME; now is TIME"},{"code":"op.session_valid","severity":"error","message":"session expired"}]}},"overall_verdict":"fail","evidence":[{"audit_event_id":"rp-val-t1-start-0000000000000001","kind":"VALIDATION_STARTED"},{"audit_event_id":"rp-val-t1-dim-0000000000000002","kind":"VALIDATION_DIMENSION_EVALUATED"},{"audit_event_id":"rp-val-t1-find-0000000000000003","kind":"VALIDATION_FINDING"},{"audit_event_id":"rp-val-t1-find-0000000000000004","kind":"VALIDATION_FINDING"},{"audit_event_id":"rp-val-t1-done-0000000000000006","kind":"VALIDATION_COMPLETED"}],"validated_at":"TIME"}`,
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clock := &movedClock{}
+			f := newDaemonFixture(t, tc.mutate, func(o *orchestration.AuthorityOptions) { o.Clock, o.IDNonce = clock, "t1" })
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			id := f.submit(PolicyProfileGate)
+			require.NoError(t, f.worker(ctx, func(string) []byte {
+				clock.moved.Store(int64(tc.ahead))
+				return f.sealed.rightOutput(t, tc.perturb)
+			}))
+			require.Equal(t, tc.want, f.validation(f.waitJob(id, tc.status)))
+		})
+	}
 }
 
 // Whoever reads a job that failed on a file of this host is told what was wrong

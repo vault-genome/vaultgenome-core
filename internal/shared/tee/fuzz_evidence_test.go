@@ -214,7 +214,6 @@ func FuzzGPUReport(f *testing.F) {
 		require.Equal(t, raw, append(slices.Clone(r.signed), r.Signature...))
 		require.NotContains(t, r.Blocks, 0)
 		_, _ = r.VBIOSRIMID()
-		_, _ = r.DriverRIMID(), r.FWID()
-		_, _ = r.NVDEC0Disabled(), r.OpaqueDataVersion()
+		_, _, _ = r.DriverRIMID(), r.FWID(), r.NVDEC0Disabled()
 	})
 }

@@ -89,7 +89,6 @@ Commands:
   version       Print the build version and exit
   help          Print this message
   provision     Stand up a deployment: key material, both daemons' configurations, identities and pins, the key files sealed to the host
-  recover       Restore a sealed vault inside a fresh TEE
   status        Print a read-only summary of the audit log
   audit query   List events filtered by kind / session / time
   audit verify  Replay the audit chain and verify hashes + signatures
@@ -128,7 +127,7 @@ Run `acpctl <command> --help` for per-subcommand flags.
 ## acp-bootstrap
 
 ```text
-acp-bootstrap 0.0.0-dev — destination daemon for Phase 4 cross-cloud restore
+acp-bootstrap 0.0.0-dev — the destination of a genome's key, and a server of a fleet
 
 USAGE
     acp-bootstrap -config /path/to/config.json
@@ -155,7 +154,7 @@ CONFIG FORMAT
 
 ENDPOINTS
     POST /v1/crosscloud/handshake — answer a signed handshake with a fresh
-                                    X25519 key and Evidence that binds it
+                                    key and Evidence that binds it
     POST /v1/crosscloud/token     — accept a signed key-release token whose
                                     DEKs are encapsulated to that key
     GET  /v1/genome/restores      — (genome section) every released

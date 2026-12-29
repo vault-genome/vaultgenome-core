@@ -15,7 +15,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/vault-genome/vaultgenome-core/internal/audit/chain"
+	"github.com/vault-genome/vaultgenome-core/internal/audit/chain/chaintest"
 	"github.com/vault-genome/vaultgenome-core/internal/audit/store"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
@@ -43,7 +43,7 @@ func buildAuditFixture(t *testing.T, count int) (string, []byte, ids.KeyID, []au
 	bs, err := store.Open(auditPath)
 	require.NoError(t, err)
 
-	c := chain.NewInMemoryChain()
+	c := chaintest.New()
 	t0 := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
 	written := make([]audit_event.AuditEvent, 0, count)
 	for i := 0; i < count; i++ {

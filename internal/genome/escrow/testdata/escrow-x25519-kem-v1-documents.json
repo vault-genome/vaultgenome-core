@@ -1,0 +1,29 @@
+{
+ "key_id": "genome-789abcdef012-g0-18777a43a270",
+ "dek_hex": "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20",
+ "escrow_private_hex": "2121212121212121212121212121212121212121212121212121212121212121",
+ "recovery_private_hex": "4242424242424242424242424242424242424242424242424242424242424242",
+ "envelope": {
+  "schema": "vault-genome/key-escrow/v1",
+  "key_id": "genome-789abcdef012-g0-18777a43a270",
+  "escrow_key": "f05fcd1fe8d7be51",
+  "ciphertext": "+A1ctucI2ETXt0SlzkAknpvA6bD84GBSLV3Y+zTs2hT+WOZkZW25+pVekSruA8Ge2/G7iFRAGmKIw9pXWPaXMT4IAZmm+MnfDfQFG0u4qfBBCn2FaCuDsgTnIiY="
+ },
+ "sealed_key": {
+  "schema": "vault-genome/sealed-escrow-key/v1",
+  "tee": "simulated",
+  "measurement_hex": "3132712775d169df5b1b91073cb2d7e63f89011048a8ba15e9f79bbdae401af0",
+  "escrow_key": "f05fcd1fe8d7be51",
+  "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VuAyEAfTSkgV+muYJTXmCvO9m0lVaBYIDxZB/4HSt8iugmikQ=\n-----END PUBLIC KEY-----\n",
+  "sealed": "LETovKt5lGkGOsG1IZVJmG2xGyfIEF5yLzzNyTf30ap1kE02gZN4ik8n6/bKYyczPNU+Erp8cjifdwgh"
+ },
+ "recovery": {
+  "schema": "vault-genome/escrow-recovery/v1",
+  "escrow_key": "f05fcd1fe8d7be51",
+  "recovery_key": "82dab32a9aedffb4",
+  "public_key_pem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VuAyEAfTSkgV+muYJTXmCvO9m0lVaBYIDxZB/4HSt8iugmikQ=\n-----END PUBLIC KEY-----\n",
+  "ciphertext": "IioRPhHPBDvClkNswZbzFUOesVPoTcqK8MUb2uLrEH6D9JP6+LIQikL7zMrEx9g/3ksWjnD7m55r7pRL2QMSvwEgET8A/yPM57c4fyimViiQPdE3amKvLef8tZY="
+ },
+ "tee_descriptor": "release-host-v1",
+ "tee_seed_hex": "0303030303030303030303030303030303030303030303030303030303030303"
+}

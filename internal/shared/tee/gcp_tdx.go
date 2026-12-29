@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package tee — Google Cloud Confidential VMs with Intel TDX adapter.
+// Intel TDX on a Google Cloud Confidential VM: the producer and the verifier.
 //
 // A c3 or a3 Confidential VM with Intel TDX runs as a Trust Domain: its
 // memory is encrypted with a key the host never holds, and the TDX module
@@ -18,9 +18,9 @@
 // quote's signatures to the pinned Intel root, evaluates the platform's
 // TCB against Intel PCS (gcp_tdx_pcs.go), refuses a debuggable TD and a
 // TCB below the accepted statuses, binds the nonce, and compares the
-// measurement. There is no sealer: TDX gives a guest no sealing key
-// (the vTPM is the way, not wired yet), so an escrow key cannot be sealed
-// to a TDX host.
+// measurement. TDX gives a guest no sealing key; the host's vTPM seals
+// (vtpm_sealer.go, ADR 0022).
+
 package tee
 
 import (
@@ -93,7 +93,8 @@ func tdxMeasurement(mrtd [48]byte, rtmr [4][48]byte) Measurement {
 }
 
 // tdxGuestQuote requests a quote whose REPORTDATA is SHA-256(nonce) ||
-// zeros(32) and parses it. A var so tests can substitute a fake guest.
+// zeros(32) and parses it. It is a variable so that a test can put a fake
+// guest in its place.
 var tdxGuestQuote = func(tsm tsmReporter, nonce []byte) (*tdxQuote, error) {
 	var reportData [64]byte
 	prefix := computeReportDataPrefix(nonce)
@@ -151,10 +152,9 @@ func (p *GCPTDXProducer) Quote(nonce Nonce) (Evidence, error) {
 }
 
 // QuoteWithAux implements AuxblobProducer: the quote, with whatever
-// configfs-tsm showed beside it (nothing on tdx_guest today). A quote
-// whose MRTD or RTMRs differ from the ones read at construction is
-// refused: the workload this producer speaks for cannot change
-// underneath it.
+// configfs-tsm showed beside it (tdx_guest shows nothing). A quote whose MRTD
+// or RTMRs differ from the ones read at construction is refused: the workload
+// this producer speaks for cannot change underneath it.
 func (p *GCPTDXProducer) QuoteWithAux(nonce Nonce) (Evidence, []byte, error) {
 	if len(nonce) < NonceMinBytes {
 		return nil, nil, shared_errors.Structural(shared_errors.CodeFieldValueInvalid, "gcp-tdx: nonce must be at least NonceMinBytes", nil)
@@ -303,7 +303,7 @@ func (v *GCPTDXVerifier) VerifyQuote(ev Evidence, nonce Nonce) (*TDXVerdict, err
 	if q.TDAttrs&tdxAttrDebug != 0 {
 		return nil, integrity(shared_errors.CodeAttestationDenied, "TD attributes allow DEBUG — the host can read this guest's memory", nil)
 	}
-	if !nonceMatchesReportDataSEV(q.ReportData, nonce) {
+	if !nonceMatchesReportData(q.ReportData, nonce) {
 		return nil, integrity(shared_errors.CodeSignatureInvalid, "REPORTDATA does not bind challenger nonce (replay?)", nil)
 	}
 	m := tdxMeasurement(q.MRTD, q.RTMR)
@@ -326,13 +326,6 @@ func acceptedList(m map[string]bool) []string {
 		out = append(out, s)
 	}
 	return out
-}
-
-func gcpTDXCapability() (bool, string) {
-	if st, err := os.Stat(DefaultTSMReportDir); err == nil && st.IsDir() {
-		return true, "GCP TDX: configfs-tsm reports available at " + DefaultTSMReportDir
-	}
-	return false, "GCP TDX: no configfs-tsm reports at " + DefaultTSMReportDir + " (not a Confidential VM, or kernel < 6.7)"
 }
 
 // Compile-time interface conformance.

@@ -19,7 +19,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/validation_result"
-	"github.com/vault-genome/vaultgenome-core/internal/recvvalidator"
 	"github.com/vault-genome/vaultgenome-core/internal/validation/service"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/orchestration"
 )
@@ -36,15 +35,13 @@ import (
 //   - AUTHORITY-DECISION packages — they construct signed artifacts that
 //     are authority records. These are forbidden from being imported
 //     outside /internal/vault/: disclosure, session, trust, incident,
-//     intake, orchestration, policy, storage.
+//     intake, orchestration.
 //
 //   - SHARED KEY-MANAGEMENT surface — /internal/vault/keys is the
 //     interface layer for Signer / Verifier / Sealer / Resolver types
 //     that the contracts' Sign/VerifySignature methods depend on. It
-//     does not itself construct authority decisions. It is explicitly
-//     permitted to be imported outside vault; moving it out of
-//     /internal/vault/ is a V2 refactor, not a doctrine violation
-//     today.
+//     constructs no authority decision, and packages outside vault may
+//     import it.
 //
 // Strategy — AST-level import scan of every non-test .go file:
 //
@@ -53,10 +50,8 @@ import (
 //  2. Parse each file's import block; flag any import path that begins
 //     with a forbidden vault-subpackage prefix.
 //
-// Allowlist: /internal/integration/ is permitted to import any vault
-// package because it is the end-to-end wiring layer. Adding any other
-// allowlisted path requires pointing at a specific doctrinal paragraph
-// that justifies the crossing.
+// No package under /internal/ is exempt: cmd/sagvd, the authority's own
+// program, wires the flow.
 func TestInvariant_01_VaultIsAuthority(t *testing.T) {
 	t.Parallel()
 	root := locateModuleRoot(t)
@@ -72,13 +67,6 @@ func TestInvariant_01_VaultIsAuthority(t *testing.T) {
 		vaultMod + "incident",
 		vaultMod + "intake",
 		vaultMod + "orchestration",
-		vaultMod + "policy",
-		vaultMod + "storage",
-	}
-	// vaultCrossingAllowedPrefixes are paths permitted to cross even the
-	// authority-decision boundary. Today only /internal/integration/.
-	vaultCrossingAllowedPrefixes := []string{
-		"internal/integration/",
 	}
 
 	var violations []string
@@ -100,12 +88,6 @@ func TestInvariant_01_VaultIsAuthority(t *testing.T) {
 		// Skip files inside /internal/vault/ — they ARE the authority layer.
 		if strings.HasPrefix(relSlash, "internal/vault/") {
 			return nil
-		}
-		// Skip the explicit allowlist.
-		for _, pfx := range vaultCrossingAllowedPrefixes {
-			if strings.HasPrefix(relSlash, pfx) {
-				return nil
-			}
 		}
 
 		fset := token.NewFileSet()
@@ -138,16 +120,16 @@ func TestInvariant_01_VaultIsAuthority(t *testing.T) {
 			t.Errorf("  %s", v)
 		}
 		t.Errorf("non-vault packages must consume authority artifacts via /internal/contracts/; " +
-			"crossing into a vault authority-decision package requires amending the " +
-			"allowlist with a doctrine-paragraph rationale")
+			"no package under /internal/ is exempt")
 	}
 }
 
-// TestInvariant_02_TrustIsGateNotLog asserts that a deny or restrict
-// AttestationResult blocks the pipeline at StateTrust — not merely that
-// the deny is recorded in audit. Specifically: from StateTrust, a deny
-// or restrict trigger must NOT be capable of reaching StateSession (nor
-// any state downstream of StateSession) within a single transition.
+// TestInvariant_02_TrustIsGateNotLog asserts that an AttestationResult that
+// denies blocks the pipeline at StateTrust — not merely that the deny is
+// recorded in audit. Specifically: from StateTrust, a deny trigger must NOT
+// be capable of reaching StateSession (nor any state downstream of
+// StateSession) within a single transition, and nothing but an allow reaches
+// StateSession at all.
 //
 // The test reads orchestration.TransitionTable — the single source of
 // truth for legal progression in the nine-stage flow — and asserts the
@@ -167,8 +149,8 @@ func TestInvariant_02_TrustIsGateNotLog(t *testing.T) {
 		byTrigger[tr.Trigger] = append(byTrigger[tr.Trigger], tr.To)
 	}
 
-	// Must have the three canonical trust triggers present.
-	for _, trigger := range []string{"attestation.allow", "attestation.deny", "attestation.restrict"} {
+	// Must have both trust triggers present.
+	for _, trigger := range []string{"attestation.allow", "attestation.deny"} {
 		require.Containsf(t, byTrigger, trigger,
 			"transition table must define StateTrust+%q (trust is a governed gate, not silent)", trigger)
 	}
@@ -178,9 +160,9 @@ func TestInvariant_02_TrustIsGateNotLog(t *testing.T) {
 	require.Equalf(t, []orchestration.State{orchestration.StateSession}, byTrigger["attestation.allow"],
 		"attestation.allow must route ONLY to StateSession; saw %v", byTrigger["attestation.allow"])
 
-	// Deny and restrict must NEVER route to StateSession or to any state
-	// downstream of session — every such target would let a non-admitted
-	// flow reach genome access.
+	// Deny must NEVER route to StateSession or to any state downstream of
+	// session — every such target would let a non-admitted flow reach genome
+	// access.
 	gatedTargets := map[orchestration.State]struct{}{
 		orchestration.StateSession:           {},
 		orchestration.StateDisclosure:        {},
@@ -191,21 +173,24 @@ func TestInvariant_02_TrustIsGateNotLog(t *testing.T) {
 		orchestration.StateReleaseAuthorized: {},
 	}
 	for _, tr := range orchestration.TransitionTable {
-		if tr.Trigger != "attestation.deny" && tr.Trigger != "attestation.restrict" {
+		if tr.Trigger != "attestation.deny" {
 			continue
 		}
 		_, gated := gatedTargets[tr.To]
 		require.Falsef(t, gated,
-			"trigger %q must not reach %s from %s — trust is a gate, deny/restrict short-circuits the pipeline",
+			"trigger %q must not reach %s from %s — trust is a gate, a deny short-circuits the pipeline",
 			tr.Trigger, tr.To, tr.From)
 	}
 
 	// There must be no transition table entry that reaches StateSession from
-	// anywhere OTHER than StateTrust. Otherwise the gate has a side door.
+	// anywhere OTHER than StateTrust, or by anything OTHER than an allow.
+	// Otherwise the gate has a side door.
 	for _, tr := range orchestration.TransitionTable {
 		if tr.To == orchestration.StateSession {
 			require.Equalf(t, orchestration.StateTrust, tr.From,
 				"StateSession must be reachable only from StateTrust; saw transition from %s", tr.From)
+			require.Equalf(t, "attestation.allow", tr.Trigger,
+				"StateSession must be reachable only on an allow; saw trigger %q", tr.Trigger)
 		}
 	}
 }
@@ -219,9 +204,9 @@ func TestInvariant_02_TrustIsGateNotLog(t *testing.T) {
 //     StateSession. Enforced against orchestration.TransitionTable.
 //
 //  2. Contract layer — every artifact that rides the release-side flow
-//     (DisclosureMessage, ReconstructionJobManifest, ContinuityProof,
-//     ReleaseDecision) carries a required SessionID field. Without this,
-//     a post-hoc artifact could be presented without a binding session.
+//     (DisclosureMessage, ReconstructionJobManifest, ReleaseDecision)
+//     carries a required SessionID field. Without this, a post-hoc
+//     artifact could be presented without a binding session.
 //     Enforced via AST scan of /internal/contracts/.
 func TestInvariant_03_SessionsMandatory(t *testing.T) {
 	t.Parallel()
@@ -268,7 +253,7 @@ func TestInvariant_03_SessionsMandatory(t *testing.T) {
 //     would let a single message authorize a bulk disclosure, violating
 //     the staged rule.
 //  3. StagedIssuer.Emit returns exactly one DisclosureMessage (not a
-//     slice). Checked as part of the AST scan of issuer.go.
+//     slice). Checked as part of the AST scan of staged.go.
 func TestInvariant_04_DisclosureIsStaged(t *testing.T) {
 	t.Parallel()
 	root := locateModuleRoot(t)
@@ -294,9 +279,8 @@ func TestInvariant_04_DisclosureIsStaged(t *testing.T) {
 	}
 
 	// 3 — StagedIssuer.Emit signature check.
-	// StagedIssuer and its Emit method live in staged.go (issuer.go holds
-	// the unrelated ContinuityProof Issuer). We parse the file and locate
-	// the Emit method, then assert it returns a
+	// StagedIssuer and its Emit method live in staged.go. We parse the file
+	// and locate the Emit method, then assert it returns a
 	// disclosure_message.DisclosureMessage value (not a slice). The return
 	// form is *disclosure_message.DisclosureMessage (pointer) — the
 	// per-emission promise is satisfied as long as it is NOT a slice.
@@ -336,7 +320,7 @@ func TestInvariant_05_ValidationPrecedesRelease(t *testing.T) {
 	// Layer 1 — predecessors of StateRelease.
 	allowedPredecessors := map[orchestration.State][]string{
 		orchestration.StateValidation: {"validation.completed"},
-		orchestration.StateTrust:      {"attestation.deny", "attestation.restrict"},
+		orchestration.StateTrust:      {"attestation.deny"},
 		orchestration.StateDisclosure: {"attestation.deny"},
 	}
 	sawValidation := false
@@ -377,21 +361,16 @@ func TestInvariant_05_ValidationPrecedesRelease(t *testing.T) {
 //     Threshold=1.0, any failing sub-check → VerdictFail. Tested in
 //     that package's own tests.
 //
-//  2. Aggregation layer: /internal/validation/service.Aggregate must
-//     short-circuit on operational-fail per
-//     docs/doctrine/validation-thresholds.md §5. Iteration 2 lands that
-//     function; this test now pins it DIRECTLY against the production
-//     aggregator, so a regression there trips CI immediately.
+//  2. Aggregation layer: /internal/validation/service.Aggregate fails the
+//     result where the operational dimension failed, whatever the other
+//     two say. This test holds it to that.
 //
-// The referenceAggregate function below remains as an independent
-// specification of the §5 rule. TestInvariant_06c cross-checks that
-// the production aggregator agrees with the reference across a
-// multi-dimensional truth table — drift between the two is a doctrine
-// break regardless of which side is "wrong".
+// referenceAggregate below states the whole rule a second time, apart from
+// the product's code, and TestInvariant_06c compares the two over every
+// combination of verdicts.
 //
 // The inverse case (operational-pass does NOT imply OverallVerdict=pass
-// — the other two dimensions must also pass) is asserted at the end as
-// a sanity guard against aggregator regressions.
+// — the other two dimensions must also pass) is asserted at the end.
 func TestInvariant_06_OperationalVetoes(t *testing.T) {
 	t.Parallel()
 	op := func(v validation_result.Verdict, score float64) validation_result.DimensionVerdict {
@@ -442,61 +421,67 @@ func TestInvariant_06_OperationalVetoes(t *testing.T) {
 }
 
 // TestInvariant_06c_AggregatorMatchesReference cross-checks the
-// production service.Aggregate against the referenceAggregate rule
-// encoded below. Any divergence is a doctrine regression: either the
-// reference drifted from §5, or the production code drifted from the
-// reference. Both are bugs we want CI to catch.
+// product's service.Aggregate against referenceAggregate below. Where the
+// two differ, one of them is wrong.
 //
 // The truth table exercises every (op, sem, beh) ∈ {pass, fail,
-// conditional_fail}³ combination — 27 cases in total. ConditionalFail
-// on operational is included to pin the defensive mapping that both
-// implementations apply.
+// conditional_fail, a verdict that does not exist, no verdict}³
+// combination — 125 cases in total. ConditionalFail on operational is
+// included to pin the defensive mapping that both implementations apply;
+// the last two, that a dimension nobody evaluated and a verdict nobody
+// knows are never a pass.
 func TestInvariant_06c_AggregatorMatchesReference(t *testing.T) {
 	t.Parallel()
 	dv := func(v validation_result.Verdict) validation_result.DimensionVerdict {
 		return validation_result.DimensionVerdict{Verdict: v, Score: 1.0, Threshold: 1.0}
 	}
+	const absent validation_result.Verdict = "" // the dimension is not in the map
 	verdicts := []validation_result.Verdict{
 		validation_result.VerdictPass,
 		validation_result.VerdictFail,
 		validation_result.VerdictConditionalFail,
+		"no_such_verdict",
+		absent,
 	}
 	for _, o := range verdicts {
 		for _, s := range verdicts {
 			for _, b := range verdicts {
-				dims := map[validation_result.Dimension]validation_result.DimensionVerdict{
-					validation_result.DimensionOperational: dv(o),
-					validation_result.DimensionSemantic:    dv(s),
-					validation_result.DimensionBehavioral:  dv(b),
+				dims := map[validation_result.Dimension]validation_result.DimensionVerdict{}
+				for dim, v := range map[validation_result.Dimension]validation_result.Verdict{
+					validation_result.DimensionOperational: o,
+					validation_result.DimensionSemantic:    s,
+					validation_result.DimensionBehavioral:  b,
+				} {
+					if v != absent {
+						dims[dim] = dv(v)
+					}
 				}
 				ref := referenceAggregate(dims)
 				prod := service.Aggregate(dims)
 				require.Equalf(t, ref, prod,
-					"production aggregator disagrees with reference on op=%s sem=%s beh=%s",
+					"production aggregator disagrees with reference on op=%q sem=%q beh=%q",
 					o, s, b)
+				if o != validation_result.VerdictPass || s != validation_result.VerdictPass || b != validation_result.VerdictPass {
+					require.NotEqualf(t, validation_result.VerdictPass, prod,
+						"only three passes are a pass; saw one on op=%q sem=%q beh=%q", o, s, b)
+				}
 			}
 		}
 	}
 }
 
-// referenceAggregate encodes the aggregation rule from
-// docs/doctrine/validation-thresholds.md §5 plus the doctrine-consistent
-// defensive mappings that §2.3, §4.3, and §9(4) require. It is the
-// contract that /internal/validation/service.Aggregate must satisfy and
-// is stored in the doctrine test so the rule is executable and
-// versioned alongside the invariant that depends on it.
+// referenceAggregate is the rule by which three verdicts make one, and
+// /internal/validation/service.Aggregate has to agree with it:
 //
-//   - Operational Fail → OverallVerdict Fail (short-circuit, §5).
-//   - Operational ConditionalFail → Fail (defensive; operational is
-//     binary by §4.3, a producer emitting conditional is buggy).
-//   - Operational Pass + Sem Pass + Beh Pass → Pass (§5).
-//   - Operational Pass + any other-dim Fail → Fail (§5).
-//   - Operational Pass + Sem ConditionalFail → Fail (defensive; semantic
-//     has no conditional band in MVP per §2.3).
-//   - Operational Pass + Sem Pass + Beh ConditionalFail → ConditionalFail (§5).
-//   - Missing operational dimension → Fail (§9(4): un-evidenced
-//     decisions are not governed decisions; the veto anchor MUST be
-//     present).
+//   - Operational Fail → Fail, whatever the other two say.
+//   - Operational ConditionalFail → Fail: the operational dimension passes
+//     or fails, and has nothing between.
+//   - Operational Pass + Sem Pass + Beh Pass → Pass.
+//   - Operational Pass + any other dimension Fail → Fail.
+//   - Operational Pass + Sem ConditionalFail → Fail: the semantic
+//     dimension has nothing between either.
+//   - Operational Pass + Sem Pass + Beh ConditionalFail → ConditionalFail.
+//   - A dimension that is missing, or a verdict that does not exist → Fail.
 func referenceAggregate(dims map[validation_result.Dimension]validation_result.DimensionVerdict) validation_result.Verdict {
 	op, hasOp := dims[validation_result.DimensionOperational]
 	if !hasOp {
@@ -532,125 +517,6 @@ func referenceAggregate(dims map[validation_result.Dimension]validation_result.D
 	}
 }
 
-// TestInvariant_06b_OperationalVetoes_ReceiveMirror is the receive-side
-// mirror of Invariant #6. The release-side invariant pins the §5 rule
-// via referenceAggregate; this one pins the receive-side rule against
-// the PRODUCTION aggregator — /internal/recvvalidator.Aggregate — so
-// regressions there trip CI immediately.
-//
-// Receive-side doctrine (operational-only today, forward-compatible):
-//
-//  1. Operational missing → Fail (there is no veto dimension to anchor
-//     on, so the aggregator must refuse).
-//  2. Operational = Fail or ConditionalFail → Fail (veto; ConditionalFail
-//     is defensively mapped since operational is binary by contract).
-//  3. Operational = Pass + no other dim → Pass (Stage G today).
-//  4. Operational = Pass + any other-dim Fail → Fail (forward-compat
-//     with future semantic / behavioral sub-dimensions).
-//  5. Operational = Pass + any other-dim ConditionalFail and no Fail
-//     → ConditionalFail (never silently promotes to Pass).
-//  6. Operational = Pass + all other dims Pass → Pass.
-//  7. Unknown verdict on a non-operational dimension → Fail (defensive).
-//
-// Rules (4)–(7) are asserted even though Stage G emits only operational
-// today, so that the day a release of semantic/behavioral lands on the
-// receive side (Iteration 2+), the aggregator is already constrained.
-func TestInvariant_06b_OperationalVetoes_ReceiveMirror(t *testing.T) {
-	t.Parallel()
-	dv := func(v validation_result.Verdict) validation_result.DimensionVerdict {
-		return validation_result.DimensionVerdict{Verdict: v, Score: 1.0, Threshold: 1.0}
-	}
-
-	// (1) Operational missing.
-	require.Equal(t, validation_result.VerdictFail,
-		recvvalidator.Aggregate(map[validation_result.Dimension]validation_result.DimensionVerdict{}),
-		"operational-missing must fail: no veto dim to anchor on")
-	require.Equal(t, validation_result.VerdictFail,
-		recvvalidator.Aggregate(map[validation_result.Dimension]validation_result.DimensionVerdict{
-			validation_result.DimensionSemantic: dv(validation_result.VerdictPass),
-		}),
-		"semantic-only (no operational) must still fail")
-
-	// (2) Operational Fail / ConditionalFail — veto with any other combo.
-	vetoTable := []struct {
-		name string
-		op   validation_result.Verdict
-		semV validation_result.Verdict
-		behV validation_result.Verdict
-	}{
-		{"op_fail/sem_pass/beh_pass", validation_result.VerdictFail, validation_result.VerdictPass, validation_result.VerdictPass},
-		{"op_fail/sem_fail/beh_pass", validation_result.VerdictFail, validation_result.VerdictFail, validation_result.VerdictPass},
-		{"op_fail/sem_cond/beh_pass", validation_result.VerdictFail, validation_result.VerdictConditionalFail, validation_result.VerdictPass},
-		{"op_cond/sem_pass/beh_pass", validation_result.VerdictConditionalFail, validation_result.VerdictPass, validation_result.VerdictPass},
-	}
-	for _, tc := range vetoTable {
-		t.Run("veto/"+tc.name, func(t *testing.T) {
-			got := recvvalidator.Aggregate(map[validation_result.Dimension]validation_result.DimensionVerdict{
-				validation_result.DimensionOperational: dv(tc.op),
-				validation_result.DimensionSemantic:    dv(tc.semV),
-				validation_result.DimensionBehavioral:  dv(tc.behV),
-			})
-			require.Equalf(t, validation_result.VerdictFail, got,
-				"operational=%s must force Fail regardless of sem=%s, beh=%s",
-				tc.op, tc.semV, tc.behV)
-		})
-	}
-
-	// (3) Operational Pass alone.
-	require.Equal(t, validation_result.VerdictPass,
-		recvvalidator.Aggregate(map[validation_result.Dimension]validation_result.DimensionVerdict{
-			validation_result.DimensionOperational: dv(validation_result.VerdictPass),
-		}),
-		"operational=Pass with no other dims must yield Pass (Stage G today)")
-
-	// (4) Operational Pass + non-op Fail.
-	require.Equal(t, validation_result.VerdictFail,
-		recvvalidator.Aggregate(map[validation_result.Dimension]validation_result.DimensionVerdict{
-			validation_result.DimensionOperational: dv(validation_result.VerdictPass),
-			validation_result.DimensionSemantic:    dv(validation_result.VerdictFail),
-		}),
-		"future sem=Fail must propagate even with operational=Pass")
-
-	// (5) Operational Pass + non-op ConditionalFail → ConditionalFail.
-	require.Equal(t, validation_result.VerdictConditionalFail,
-		recvvalidator.Aggregate(map[validation_result.Dimension]validation_result.DimensionVerdict{
-			validation_result.DimensionOperational: dv(validation_result.VerdictPass),
-			validation_result.DimensionBehavioral:  dv(validation_result.VerdictConditionalFail),
-		}),
-		"non-op conditional must lift overall to ConditionalFail, never to Pass")
-
-	// (6) All dims Pass → Pass.
-	require.Equal(t, validation_result.VerdictPass,
-		recvvalidator.Aggregate(map[validation_result.Dimension]validation_result.DimensionVerdict{
-			validation_result.DimensionOperational: dv(validation_result.VerdictPass),
-			validation_result.DimensionSemantic:    dv(validation_result.VerdictPass),
-			validation_result.DimensionBehavioral:  dv(validation_result.VerdictPass),
-		}),
-		"all-Pass aggregation must yield Pass")
-
-	// (7) Unknown verdict on a non-operational dim — defensive Fail.
-	require.Equal(t, validation_result.VerdictFail,
-		recvvalidator.Aggregate(map[validation_result.Dimension]validation_result.DimensionVerdict{
-			validation_result.DimensionOperational: dv(validation_result.VerdictPass),
-			validation_result.DimensionSemantic: {
-				Verdict:   validation_result.Verdict("UnknownFutureState"),
-				Score:     1.0,
-				Threshold: 1.0,
-			},
-		}),
-		"unrecognised producer must be treated as Fail; no silent promotion")
-
-	// Fail-dominates-conditional: ordering must not cause the weaker
-	// signal to win over a Fail elsewhere.
-	require.Equal(t, validation_result.VerdictFail,
-		recvvalidator.Aggregate(map[validation_result.Dimension]validation_result.DimensionVerdict{
-			validation_result.DimensionOperational: dv(validation_result.VerdictPass),
-			validation_result.DimensionSemantic:    dv(validation_result.VerdictFail),
-			validation_result.DimensionBehavioral:  dv(validation_result.VerdictConditionalFail),
-		}),
-		"hardest-signal-wins — Fail dominates ConditionalFail even when ordering varies")
-}
-
 // forbiddenWriteSelectors lists standard-library write sinks that, if
 // invoked from a file outside allowedWriteSinkPrefixes, constitute a
 // potential raw-export violation.
@@ -659,9 +525,6 @@ func TestInvariant_06b_OperationalVetoes_ReceiveMirror(t *testing.T) {
 // import's default name. Renamed imports and dot-imports are out of
 // scope for this test — they are a review concern, and reviewers have a
 // low bar to reject them in packages that touch genome plaintext.
-//
-// Inspired by Freeze #6 in docs/doctrine/open-decisions-resolved.md:
-// "No direct raw AI Genome export path. None."
 var forbiddenWriteSelectors = map[string]struct{}{
 	"os.WriteFile":     {},
 	"os.Create":        {},
@@ -676,30 +539,22 @@ var forbiddenWriteSelectors = map[string]struct{}{
 // invoke any selector in forbiddenWriteSelectors. They justify it on
 // the grounds that what they write is either:
 //
-//   - sealed ciphertext (vault/storage — the persistence layer for
-//     vault-owned state, including sealed genome components), or
 //   - audit records that are not genome material (audit/store), or
 //   - hardware character-device handles and the kernel's configfs-tsm
 //     report entries for the TEE producer (shared/tee — /dev/nsm,
 //     /dev/sev-guest, /dev/sgx_enclave, /sys/kernel/config/tsm/report;
 //     these never carry plaintext genome material in either direction,
-//     they exchange attestation challenges and quotes only — see
-//     00_TEE_Adapter_Doctrine.md §2 "device-file boundary"), and the
+//     they exchange attestation challenges and quotes only), and the
 //     SEV-SNP verifier's on-disk cache of AMD VCEK certificates (public,
 //     and re-verified against the pinned AMD chain on every use), or
-//   - client-side restore materialisation consumed by `cmd/acpctl`
-//     on the operator's machine (`contentdir` for arbitrary directory
-//     trees — LoRA adapters, fine-tune checkpoints, RAG corpora;
-//     `ollama` for the OLLAMA_MODELS on-disk layout). At restore
-//     time the bundle has already been unsealed by the sealer; what
-//     these packages do is materialise the plaintext bytes back into
-//     a target directory the operator owns. Both packages are
-//     consumed only by acpctl (verified in cmd/acpctl/genome.go) and
-//     are kept out of the sagvd authority binary and the acp-compute
-//     worker binary by Invariants #01 and #02 (vault/worker import
-//     graph). The unsealing itself remains the sealer's responsibility;
-//     the materialisation step is a client-side concern.
-//   - the tar extraction step shared by those restore packages
+//   - the capture of a genome (`contentdir` for a directory tree — a LoRA
+//     adapter, a fine-tune checkpoint, a RAG corpus; `ollama` for a model
+//     in the OLLAMA_MODELS on-disk layout). Their io.Copy calls feed the
+//     payload that a bundle seals, and hash functions. contentdir also has
+//     Copy: it puts the tree a restore made where a fleet server's own
+//     model stands, through shared/safetar, inside the TEE the genome's
+//     key was released to.
+//   - the tar extraction step of a restore and of contentdir.Copy
 //     (shared/safetar). It is not a new export surface: they delegate
 //     their extraction to it so the confinement logic (os.Root; no "..",
 //     absolute or symlink escape) exists once.
@@ -750,12 +605,11 @@ var forbiddenWriteSelectors = map[string]struct{}{
 // in /internal/vault/disclosure or through one of the allowlisted
 // packages above. Expanding this list is a review-visible decision.
 var allowedWriteSinkPrefixes = []string{
-	"internal/vault/storage/",
 	"internal/audit/store/",
 	"internal/shared/tee/",
-	"internal/contentdir/",       // client-side restore: directory-tree materialisation
-	"internal/ollama/",           // client-side restore: OLLAMA_MODELS materialisation
-	"internal/shared/safetar/",   // extraction step of the restore packages
+	"internal/contentdir/",       // capture of a directory; a fleet server's copy of its model
+	"internal/ollama/",           // capture of an Ollama model
+	"internal/shared/safetar/",   // extraction step; its importers are pinned
 	"internal/shared/durable/",   // the programs' own small files; its importers are pinned
 	"internal/genome/bundle/",    // sealed ciphertext only
 	"internal/genome/restore/",   // materialisation of an authenticated, opened genome
@@ -791,7 +645,6 @@ var durableImporters = []string{
 // internal/shared/safetar; see allowedWriteSinkPrefixes.
 var safetarImporters = []string{
 	"internal/contentdir/",
-	"internal/ollama/",
 	"internal/genome/restore/",
 }
 
@@ -893,9 +746,10 @@ func TestInvariant_07_NoRawExport(t *testing.T) {
 
 // TestInvariant_07_SafetarOnlyServesRestore keeps the write-sink allowance
 // granted to internal/shared/safetar from becoming a general-purpose raw
-// export path: across the whole module, only the two client-side restore
-// packages may import it. An import from anywhere else — the sagvd
-// authority, the acp-compute worker, any vault package — fails here.
+// export path: across the whole module, only the restore and the copy of a
+// restored tree (contentdir) may import it. An import from anywhere else —
+// the sagvd authority, the acp-compute worker, any vault package — fails
+// here.
 func TestInvariant_07_SafetarOnlyServesRestore(t *testing.T) {
 	t.Parallel()
 	importedOnlyBy(t, "internal/shared/safetar", safetarImporters)
@@ -971,17 +825,27 @@ func importedOnlyBy(t *testing.T, pkg string, places []string) {
 	}
 }
 
-// TestInvariant_07_ProductCodeImportsNoTestPackage keeps the packages
-// under test/ out of the product. They are the tests' own — what one of
-// them writes, as test/porttest writes its lock files, is no write of the
-// product's, and invariant 07 does not read them —, so no file outside
-// test/ but a test file imports one of them: a binary that linked one would
-// write where nothing holds it to the doctrine.
+// forTests says whether a package is made for tests: Go's own (testing,
+// net/http/httptest and the like), ours under test/ or of the same ending
+// (chaintest, workertest), and the suite an adapter's tests run.
+func forTests(importPath string) bool {
+	const module = "github.com/vault-genome/vaultgenome-core/"
+	return importPath == "testing" || strings.HasPrefix(importPath, "testing/") ||
+		strings.HasPrefix(importPath, module+"test/") || strings.HasSuffix(importPath, "test") ||
+		importPath == module+"pkg/teeconformance"
+}
+
+// TestInvariant_07_ProductCodeImportsNoTestPackage keeps the packages made
+// for tests out of the programs. Some write where invariant 07 does not
+// look, as test/porttest does its lock files; others stand in for what the
+// product must not be without: an audit log on disk (chaintest), a model
+// (workertest), an outside Verifier (ratstest). So only a test file, or a
+// file of such a package, imports one of them.
 func TestInvariant_07_ProductCodeImportsNoTestPackage(t *testing.T) {
 	t.Parallel()
 	root := locateModuleRoot(t)
-	const testPrefix = "github.com/vault-genome/vaultgenome-core/test/"
 
+	read := 0
 	var offenders []string
 	walkErr := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -993,21 +857,23 @@ func TestInvariant_07_ProductCodeImportsNoTestPackage(t *testing.T) {
 		}
 		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
-			switch {
-			case d.Name() == "vendor", d.Name() == ".git", d.Name() == "node_modules", rel == "test":
+			switch d.Name() {
+			case "vendor", ".git", "node_modules":
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") ||
+			forTests("github.com/vault-genome/vaultgenome-core/"+filepath.ToSlash(filepath.Dir(rel))) {
 			return nil
 		}
 		f, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
 		if err != nil {
 			return err
 		}
+		read++
 		for _, imp := range f.Imports {
-			if p, err := strconv.Unquote(imp.Path.Value); err == nil && strings.HasPrefix(p, testPrefix) {
+			if p, err := strconv.Unquote(imp.Path.Value); err == nil && forTests(p) {
 				offenders = append(offenders, rel+" imports "+p)
 			}
 		}
@@ -1016,8 +882,11 @@ func TestInvariant_07_ProductCodeImportsNoTestPackage(t *testing.T) {
 	if walkErr != nil {
 		t.Fatalf("walking module: %v", walkErr)
 	}
+	if read == 0 {
+		t.Fatal("no file of the product was read")
+	}
 	if len(offenders) > 0 {
-		t.Errorf("a package of the tests imported by the product: %v", offenders)
+		t.Errorf("a package made for tests, imported by the product: %v", offenders)
 	}
 }
 
@@ -1259,55 +1128,36 @@ func TestInvariant_08_AuditFirstClass(t *testing.T) {
 }
 
 // TestInvariant_09_ContractsFrozen asserts that every subdirectory of
-// /internal/contracts/ defines the canonical artifact shape required by
-// docs/doctrine/terminology.md §3 and docs/doctrine/open-decisions-resolved.md R-13:
+// /internal/contracts/ defines a contract in the one shape (R-13,
+// docs/doctrine/README.md):
 //
 //  1. At least one exported struct in the package declares a field
 //     named SchemaVersion of type uint16 as its FIRST field.
 //  2. The package declares the three schema-version constants
 //     SchemaVersionMin, SchemaVersionMax, SchemaVersionCurrent.
 //  3. No package OUTSIDE /internal/contracts/ declares a local copy of
-//     the canonical struct type names (RecoveryRequest, SessionObject,
-//     AttestationResult, DisclosureMessage, ReleaseDecision,
-//     ValidationResult, ReconstructionJobManifest, AuditEvent,
-//     ContinuityProof, GenomeDescriptor, ProbeBattery,
-//     BootstrapManifest, ReceivedDisclosure, ReconstitutionDecision).
+//     the canonical struct type names (requiredStructs below).
 //     A redefinition would fragment the contract and silently create
 //     parallel wire formats.
-//
-// The witness package is a composite (LogEntry, SignedTreeHead,
-// WitnessReceipt) rather than a single named contract type; the
-// per-struct checks still apply individually and are exercised here as
-// a structural survey.
-//
-// Bootstrap family. The receive-side mirror trio
-// (BootstrapManifest, ReceivedDisclosure, ReconstitutionDecision) is
-// covered here on the same footing as the release-side contracts. The
-// two families are deliberately distinct types — the doctrine forbids
-// silent collapse — and the redefinition check defends both.
 func TestInvariant_09_ContractsFrozen(t *testing.T) {
 	t.Parallel()
 	root := locateModuleRoot(t)
 	contractsRoot := filepath.Join(root, "internal/contracts")
 
-	// Map: package dir → at least one struct name expected in it. The
-	// canonical struct name is derived from the package-dir snake_case.
-	// Packages listed here have a single headline contract type.
+	// Map: package dir → the contract type it defines. The canonical
+	// struct name is derived from the package-dir snake_case.
 	requiredStructs := map[string]string{
-		"attestation_result":          "AttestationResult",
-		"audit_event":                 "AuditEvent",
-		"bootstrap_manifest":          "BootstrapManifest",
-		"continuity_proof":            "ContinuityProof",
-		"disclosure_message":          "DisclosureMessage",
-		"genome_descriptor":           "GenomeDescriptor",
-		"probe_battery":               "ProbeBattery",
-		"received_disclosure":         "ReceivedDisclosure",
-		"reconstitution_decision":     "ReconstitutionDecision",
-		"reconstruction_job_manifest": "ReconstructionJobManifest",
-		"recovery_request":            "RecoveryRequest",
-		"release_decision":            "ReleaseDecision",
-		"session_object":              "SessionObject",
-		"validation_result":           "ValidationResult",
+		"attestation_result":            "AttestationResult",
+		"audit_event":                   "AuditEvent",
+		"cross_cloud_handshake_request": "CrossCloudHandshakeRequest",
+		"disclosure_message":            "DisclosureMessage",
+		"key_release_token":             "KeyReleaseToken",
+		"reconstruction_job_manifest":   "ReconstructionJobManifest",
+		"recovery_request":              "RecoveryRequest",
+		"release_decision":              "ReleaseDecision",
+		"release_refusal":               "ReleaseRefusal",
+		"session_object":                "SessionObject",
+		"validation_result":             "ValidationResult",
 	}
 
 	entries, err := os.ReadDir(contractsRoot)
@@ -1319,29 +1169,22 @@ func TestInvariant_09_ContractsFrozen(t *testing.T) {
 		}
 		pkgDir := filepath.Join(contractsRoot, e.Name())
 
-		// (2) Required constants — once per package, regardless of headline struct.
+		// (2) Required constants — once per package.
 		consts := collectConstNames(t, pkgDir)
 		for _, want := range []string{"SchemaVersionMin", "SchemaVersionMax", "SchemaVersionCurrent"} {
 			require.Containsf(t, consts, want,
 				"contract package %s must declare constant %s", e.Name(), want)
 		}
 
-		// (1) First-field check on the headline struct if one is expected;
-		//     otherwise ensure at least one exported struct in the package
-		//     has SchemaVersion uint16 as first field (covers witness).
-		typeName, hasHeadline := requiredStructs[e.Name()]
-		if hasHeadline {
-			first, ftype := structFirstField(t, pkgDir, typeName)
-			require.Equalf(t, "SchemaVersion", first,
-				"%s.%s must have SchemaVersion as FIRST field; saw %q", e.Name(), typeName, first)
-			require.Equalf(t, "uint16", ftype,
-				"%s.%s.SchemaVersion must be uint16; saw %q", e.Name(), typeName, ftype)
-		} else {
-			found := packageHasStructWithFirstSchemaVersion(t, pkgDir)
-			require.Truef(t, found,
-				"contract package %s must define at least one exported struct with SchemaVersion uint16 as first field",
-				e.Name())
-		}
+		// (1) First-field check on the contract type.
+		typeName, listed := requiredStructs[e.Name()]
+		require.Truef(t, listed,
+			"contract package %s is not in requiredStructs: name the contract type it defines", e.Name())
+		first, ftype := structFirstField(t, pkgDir, typeName)
+		require.Equalf(t, "SchemaVersion", first,
+			"%s.%s must have SchemaVersion as FIRST field; saw %q", e.Name(), typeName, first)
+		require.Equalf(t, "uint16", ftype,
+			"%s.%s.SchemaVersion must be uint16; saw %q", e.Name(), typeName, ftype)
 	}
 
 	// (3) Forbidden redefinition outside /internal/contracts/.
@@ -1717,41 +1560,6 @@ func structFirstField(t *testing.T, pkgDir, typeName string) (string, string) {
 	return fields[0].Name, fields[0].Type
 }
 
-// packageHasStructWithFirstSchemaVersion reports whether any exported
-// struct in pkgDir has a field named "SchemaVersion" of type uint16 as
-// its FIRST declared field. Used for packages that do not have a single
-// headline contract type (notably witness).
-func packageHasStructWithFirstSchemaVersion(t *testing.T, pkgDir string) bool {
-	t.Helper()
-	_, files := parsePackageFiles(t, pkgDir)
-	for _, f := range files {
-		for _, decl := range f.Decls {
-			gd, ok := decl.(*ast.GenDecl)
-			if !ok || gd.Tok != token.TYPE {
-				continue
-			}
-			for _, spec := range gd.Specs {
-				ts, ok := spec.(*ast.TypeSpec)
-				if !ok || !ts.Name.IsExported() {
-					continue
-				}
-				st, ok := ts.Type.(*ast.StructType)
-				if !ok {
-					continue
-				}
-				fields := structFields(st)
-				if len(fields) == 0 {
-					continue
-				}
-				if fields[0].Name == "SchemaVersion" && fields[0].Type == "uint16" {
-					return true
-				}
-			}
-		}
-	}
-	return false
-}
-
 // collectConstNames returns the sorted set of package-level constant
 // identifiers declared in pkgDir.
 func collectConstNames(t *testing.T, pkgDir string) []string {
@@ -1951,6 +1759,6 @@ func TestInvariant_09b_SignedContractsCarryAlg(t *testing.T) {
 			})
 		}
 	}
-	require.GreaterOrEqual(t, signed, 17,
+	require.GreaterOrEqual(t, signed, 9,
 		"the signed contracts are counted, so a contract that lost its signature is noticed")
 }

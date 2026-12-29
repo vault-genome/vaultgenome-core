@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
-	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 )
 
 // A store built without a clock stamps keys from the system clock.
@@ -105,66 +104,4 @@ func TestInMemoryStore_Zeroize_WipesSealingKeys(t *testing.T) {
 	require.NoError(t, s.GenerateSealing("seal"))
 	_, err = s.Open("seal", nonce, ct, nil)
 	require.Error(t, err, "a fresh key under the old kid does not open the old ciphertext")
-}
-
-// A kid with the tenant layout but an unusable part is not a tenant kid.
-func TestParseTenantKeyID_RefusesMalformedParts(t *testing.T) {
-	t.Parallel()
-	cases := []struct {
-		name string
-		kid  ids.KeyID
-	}{
-		{"empty master", "/tenant/acme/sealing"},
-		{"tenant with a space", "master/tenant/acme corp/sealing"},
-		{"empty tenant", "master/tenant//sealing"},
-		{"unknown purpose", "master/tenant/acme/encrypting"},
-		{"empty purpose", "master/tenant/acme/"},
-		{"wrong marker", "master/customer/acme/sealing"},
-		{"too many parts", "master/tenant/acme/sealing/extra"},
-	}
-	for _, tc := range cases {
-		master, tenant, purpose, ok := ParseTenantKeyID(tc.kid)
-		require.False(t, ok, tc.name)
-		require.Empty(t, master, tc.name)
-		require.Empty(t, tenant, tc.name)
-		require.Equal(t, PurposeUnknown, purpose, tc.name)
-	}
-	for _, p := range []Purpose{PurposeSealing, PurposeSigningAuthority, PurposeSigningAudit, PurposeSigningWitness} {
-		require.Equal(t, p, parsePurpose(p.String()), p.String())
-	}
-	require.Equal(t, PurposeUnknown, parsePurpose("unknown"))
-}
-
-// Tenant derivations refuse a tenant id they cannot name a key for, and a
-// signing derivation refuses a master the store does not hold; in every
-// case nothing is registered.
-func TestTenantDerivations_RefuseWhatTheyCannotName(t *testing.T) {
-	t.Parallel()
-	s := newStore(t)
-	require.NoError(t, s.GenerateSealing("master-seal"))
-	_, err := s.GenerateSigning("master-sign", PurposeSigningAuthority)
-	require.NoError(t, err)
-	const bad = TenantID("not a tenant")
-
-	calls := map[string]func() error{
-		"derive sealing": func() error { _, err := s.DeriveTenantSealing("master-seal", bad); return err },
-		"ensure sealing": func() error { _, err := s.EnsureTenantSealing("master-seal", bad); return err },
-		"derive signing": func() error { _, err := s.DeriveTenantSigning("master-sign", bad, PurposeSigningAuthority); return err },
-		"ensure signing": func() error { _, err := s.EnsureTenantSigning("master-sign", bad, PurposeSigningAuthority); return err },
-	}
-	for name, call := range calls {
-		err := call()
-		require.Equal(t, shared_errors.CategoryStructural, shared_errors.CategoryOf(err), name)
-		require.Equal(t, shared_errors.CodeFieldValueInvalid, shared_errors.CodeOf(err), name)
-		require.ErrorContains(t, err, "not well-formed", name)
-	}
-
-	vk, err := s.DeriveTenantSigning("no-such-master", "acme", PurposeSigningAudit)
-	require.Empty(t, vk.KeyID)
-	require.Equal(t, shared_errors.CategoryAuthority, shared_errors.CategoryOf(err))
-	require.Equal(t, shared_errors.CodeRequiredFieldMissing, shared_errors.CodeOf(err))
-	require.ErrorContains(t, err, `master signing kid "no-such-master" not registered`)
-
-	require.Len(t, s.sealing, 1, "nothing was derived")
-	require.Len(t, s.signing, 1, "nothing was derived")
 }

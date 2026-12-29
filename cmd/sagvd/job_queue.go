@@ -248,8 +248,7 @@ type JobQueue struct {
 	// and, without a store, every job ever seen, so GET /v1/jobs/{id}
 	// still answers. With a store a finished job leaves the map as soon
 	// as its view is on disk, where GetRaw reads it: an authority that
-	// runs for a month holds its jobs in flight, not its history
-	// (KNOWN_ISSUES #18).
+	// runs for a month holds its jobs in flight, not its history.
 	jobs map[string]*Job
 	// pending is the FIFO order of queued job IDs. When a job
 	// transitions out of Queued, it is removed from pending but
@@ -424,17 +423,10 @@ func NewJobID() (string, error) {
 	return id, nil
 }
 
-// Submit enqueues an admitted job under its pre-minted id (NewJobID):
-// the flow intake produced, the genome it named, and how long the worker
-// will have. An id already in the queue is refused. Nothing is left on
-// the store to resume the job from; SubmitRecorded is the submission the
-// daemon makes.
-func (q *JobQueue) Submit(id string, flow *orchestration.Flow, info genomeInfo, deadline time.Duration) (JobView, error) {
-	return q.SubmitRecorded(id, flow, info, deadline, JobRecord{})
-}
-
-// SubmitRecorded is Submit with what the store keeps to admit the job
-// again after a restart (ADR 0026).
+// SubmitRecorded enqueues an admitted job under its pre-minted id
+// (NewJobID): the flow intake produced, the genome it named, how long the
+// worker will have, and what the store keeps to admit the job again after a
+// restart (ADR 0026). An id already in the queue is refused.
 func (q *JobQueue) SubmitRecorded(id string, flow *orchestration.Flow, info genomeInfo, deadline time.Duration, rec JobRecord) (JobView, error) {
 	if id == "" {
 		return JobView{}, shared_errors.Structural(shared_errors.CodeRequiredFieldMissing, "sagvd: job id required", nil)
@@ -679,9 +671,8 @@ func (q *JobQueue) Next(ctx context.Context) (Job, error) {
 			q.pending = q.pending[1:]
 			j, ok := q.jobs[id]
 			if !ok {
-				// Should never happen: we keep them in sync, but a
-				// belt-and-suspenders check keeps the invariant
-				// visible to future maintainers.
+				// pending and jobs change together, under the lock; an id without
+				// its job is skipped.
 				q.mu.Unlock()
 				continue
 			}

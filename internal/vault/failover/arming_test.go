@@ -48,11 +48,11 @@ func TestPolicyNamesTheSentinelsArming(t *testing.T) {
 		t.Fatal(err)
 	}
 	for what, arming := range map[string]string{"another arming": armingB, "no arming": ""} {
-		if err := signed.CountsArming(arming); err == nil {
+		if err := signed.primarySentinel().CountsArming(arming); err == nil {
 			t.Errorf("%s counts under a policy that names %s", what, armingA)
 		}
 	}
-	if err := signed.CountsArming(armingA); err != nil {
+	if err := signed.primarySentinel().CountsArming(armingA); err != nil {
 		t.Fatalf("the arming the policy names: %v", err)
 	}
 
@@ -60,7 +60,7 @@ func TestPolicyNamesTheSentinelsArming(t *testing.T) {
 	// it is the policy it always was.
 	plain, err := Sign(testPolicy(sPub), op)
 	must(t, err)
-	if plain.Schema != Schema || plain.PinsArming() || plain.CountsArming(armingA) != nil || plain.CountsArming("") != nil {
+	if plain.Schema != Schema || plain.PinsArming() || plain.primarySentinel().CountsArming(armingA) != nil || plain.primarySentinel().CountsArming("") != nil {
 		t.Fatalf("a policy that names no arming: schema %q, pins %v", plain.Schema, plain.PinsArming())
 	}
 	rawPlain, err := json.Marshal(plain)
@@ -196,7 +196,7 @@ func TestWatcherCountsOnlyWordsOnTheNamedArming(t *testing.T) {
 		t.Fatalf("a compromise report on the named arming: %+v", tr)
 	}
 
-	// A policy that names no arming counts every word, as before.
+	// A policy that names no arming counts every word.
 	plain := NewWatcher(testPolicy(sKey.Public()), outbox, clock, nil)
 	must(t, os.Remove(filepath.Join(outbox, sentinel.CompromiseFile)))
 	word(t, outbox, sKey, 9, now, armingB, false)

@@ -15,7 +15,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/vault-genome/vaultgenome-core/internal/audit/chain"
+	"github.com/vault-genome/vaultgenome-core/internal/audit/chain/chaintest"
 	"github.com/vault-genome/vaultgenome-core/internal/audit/store"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
@@ -38,7 +38,7 @@ func signedChainUnder(t *testing.T, n int, suite crypto.SignatureSuite) (string,
 	require.NoError(t, err)
 	bs, err := store.Open(auditPath)
 	require.NoError(t, err)
-	c := chain.NewInMemoryChain()
+	c := chaintest.New()
 	t0 := time.Date(2026, 10, 22, 1, 0, 0, 0, time.UTC)
 	for i := 0; i < n; i++ {
 		evt := audit_event.AuditEvent{

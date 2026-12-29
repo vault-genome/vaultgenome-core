@@ -36,9 +36,11 @@ func TestCoordinateRestore_AttestationRecordCarriesTheVerifiersDetail(t *testing
 	want := &tee.AttestationDetail{Provider: tee.ProviderAzureCGPU, Product: "Genoa", PCRSelection: "sha256:0,1,2,3,4,5,6,7,8,9,10,11,12,13,14",
 		GPUs:        []tee.GPUVerdict{{Key: "GPU-0", HWModel: "GH100", DriverVersion: "580.95.05", VBIOSVersion: "96.00.9F.00.01", Issuer: "own evaluation"}},
 		Evaluations: []tee.GPUEvaluation{{ReportParsed: true, NonceMatch: true, ChainVerified: true, FWIDMatch: true, SignatureVerified: true, HWModel: "GH100", MeasurementsMatch: true}}}
-	f := makeFixtureWith(t, func(v tee.Verifier) tee.Verifier { return detailedVerifier{Verifier: v, detail: want} })
+	f := makeFixture(t)
+	req := validRequest(f)
+	req.Verifier = detailedVerifier{Verifier: tee.NewSimulatedVerifier(f.destProducer.PublicKey(), f.destMeasure), detail: want}
 
-	_, err := f.coord.CoordinateRestore(context.Background(), validRequest(f))
+	_, err := f.coord.CoordinateRestore(context.Background(), req)
 	require.NoError(t, err)
 	require.Equal(t, audit_event.KindCrossCloudAttestationVerified, f.auditChain.events[1].Kind)
 

@@ -32,7 +32,6 @@ import (
 	"fmt"
 	"path"
 	"regexp"
-	"sort"
 	"strings"
 
 	"github.com/vault-genome/vaultgenome-core/internal/shared/safejson"
@@ -254,8 +253,8 @@ func EncodeDoorRequest(genomeID string, files map[string][]byte) ([]byte, error)
 	return json.Marshal(DoorRequest{Schema: DoorRequestSchema, GenomeID: genomeID, Files: files})
 }
 
-// DecodeDoorRequest parses a door request (the Go side of what the Python
-// door reads; used by test doors and tools).
+// DecodeDoorRequest parses a door request. It is for tests: the doors they
+// play read the request as the Python door does.
 func DecodeDoorRequest(raw []byte) (DoorRequest, error) {
 	var r DoorRequest
 	if err := decodeStrict(raw, &r); err != nil {
@@ -455,16 +454,6 @@ func blankOutputs(fixtures []equivalence.Fixture) (map[string]equivalence.Tensor
 		blank[f.ID] = equivalence.Tensor{DType: f.Expected.DType, Shape: f.Expected.Shape, Raw: make([]byte, len(f.Expected.Raw))}
 	}
 	return blank, nil
-}
-
-// SortedIDs lists the keys of outputs in order.
-func SortedIDs(outputs map[string]equivalence.Tensor) []string {
-	ids := make([]string, 0, len(outputs))
-	for id := range outputs {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	return ids
 }
 
 func decodeTensors(wire map[string]Tensor) (map[string]equivalence.Tensor, error) {

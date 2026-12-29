@@ -73,27 +73,20 @@ func TestSealedKeyOpensOnlyWhereItWasSealed(t *testing.T) {
 }
 
 // A v1 sealed file — an X25519 key sealed before ADR 0029 under the v1
-// AAD — still opens on its host.
+// AAD — opens on its host.
 func TestSealedKey_LegacyFileOpens(t *testing.T) {
 	if !kms.SuiteHPKEX25519.Available() {
 		t.Skip("X25519 is unavailable under fips140=only (ADR 0030)")
 	}
-	priv := mustKey(t, LegacySuite)
-	host := simulatedTEE(t, "release-host-v1")
-	pemBytes, err := PublicPEM(priv.PublicKey())
+	docs := readLegacyDocuments(t)
+	host, err := tee.NewSimulated([]byte(docs.TEEDescriptor), unhex(t, docs.TEESeedHex))
 	require.NoError(t, err)
-	tag := KeyTag(priv.PublicKey())
-	blob, err := host.Seal(priv.Bytes(), sealedAAD(tee.ProviderSimulated, host.Measurement(), tag))
+	parsed, err := ParseSealed(docs.SealedKey)
 	require.NoError(t, err)
-	legacy := SealedKey{Schema: SealedSchema, TEE: "simulated", MeasurementHex: hex.EncodeToString(host.Measurement()), EscrowKey: tag, PublicKeyPEM: string(pemBytes), Sealed: blob}
-	raw, err := legacy.Marshal()
-	require.NoError(t, err)
-	require.NotContains(t, string(raw), `"suite"`)
-	parsed, err := ParseSealed(raw)
-	require.NoError(t, err)
+	require.Equal(t, SealedSchema, parsed.Schema)
 	got, err := parsed.Open(host, tee.ProviderSimulated, host.Measurement())
 	require.NoError(t, err)
-	require.True(t, got.Equal(priv))
+	require.True(t, got.Equal(legacyKey(t, docs.EscrowKeyHex)))
 
 	labelled := parsed
 	labelled.Suite = string(LegacySuite)
@@ -213,21 +206,13 @@ func TestRecovery_LegacyEnvelopeOpens(t *testing.T) {
 	if !kms.SuiteHPKEX25519.Available() {
 		t.Skip("X25519 is unavailable under fips140=only (ADR 0030)")
 	}
-	priv := mustKey(t, LegacySuite)
-	recovery := mustKey(t, LegacySuite)
-	pemBytes, err := PublicPEM(priv.PublicKey())
+	docs := readLegacyDocuments(t)
+	parsed, err := ParseRecovery(docs.Recovery)
 	require.NoError(t, err)
-	escrowTag, recoveryTag := KeyTag(priv.PublicKey()), KeyTag(recovery.PublicKey())
-	ct, err := kms.X25519KeyWrapper{}.Wrap(priv.Bytes(), recovery.PublicKey().Bytes(), recoveryAAD(escrowTag, recoveryTag))
+	require.Equal(t, RecoverySchema, parsed.Schema)
+	got, err := parsed.Open(legacyKey(t, docs.RecoveryKeyHex))
 	require.NoError(t, err)
-	legacy := Recovery{Schema: RecoverySchema, EscrowKey: escrowTag, RecoveryKey: recoveryTag, PublicKeyPEM: string(pemBytes), Ciphertext: ct}
-	raw, err := legacy.Marshal()
-	require.NoError(t, err)
-	parsed, err := ParseRecovery(raw)
-	require.NoError(t, err)
-	got, err := parsed.Open(recovery)
-	require.NoError(t, err)
-	require.True(t, got.Equal(priv))
+	require.True(t, got.Equal(legacyKey(t, docs.EscrowKeyHex)))
 
 	p384 := mustKey(t, kms.SuiteHPKEP384)
 	relabelled := parsed

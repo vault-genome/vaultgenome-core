@@ -12,12 +12,12 @@ import (
 )
 
 // FrameType is the on-wire `type` discriminator that every frame body
-// carries as its first field. Stable strings — changing any of them is
-// a wire-version break and requires a MAGIC bump per §3.2.
+// carries as its first field. A change of any of the strings takes a new
+// version of the wire.
 //
-// The order of constants below mirrors the order frames appear on the
-// wire during a normal session lifetime: handshake (four), then
-// job-cycle (four), then either-direction utility frames (three).
+// The constants stand in the order the frames appear in a session: the
+// handshake (four), the job cycle (four), and the frames either side may
+// send (three).
 type FrameType string
 
 const (
@@ -44,7 +44,7 @@ const (
 
 // validFrameTypes enumerates every legal wire-format discriminator.
 // An unknown `type` on a decoded frame is a Structural /
-// CodeProtocolViolation per §3.5.
+// CodeProtocolViolation.
 var validFrameTypes = map[FrameType]struct{}{
 	FrameTypeHelloClient:     {},
 	FrameTypeHelloServer:     {},
@@ -59,8 +59,7 @@ var validFrameTypes = map[FrameType]struct{}{
 	FrameTypeShutdown:        {},
 }
 
-// IsValidFrameType reports whether t is one of the eleven frozen
-// wire-format frame-type discriminators.
+// IsValidFrameType reports whether t is one of the eleven frame types.
 func IsValidFrameType(t FrameType) bool {
 	_, ok := validFrameTypes[t]
 	return ok
@@ -108,9 +107,8 @@ func NewHelloClient(nonce, challenge []byte) (HelloClient, error) {
 	}, nil
 }
 
-// Validate runs structural checks on a decoded HelloClient:
-// Type discriminator is correct, wire-version is exactly v1.0, nonce
-// meets NonceMinBytes.
+// Validate runs structural checks on a decoded HelloClient: Type discriminator
+// is correct, the wire version is this side's, nonce meets NonceMinBytes.
 func (h HelloClient) Validate() error {
 	if h.Type != FrameTypeHelloClient {
 		return shared_errors.Structural(
@@ -152,7 +150,7 @@ type HelloServer struct {
 	ServerEvidence  CMWRecord `json:"server_evidence"`
 
 	// DerivationContext is the HKDF info-string both sides feed into
-	// the session-key derivation (see session.go). It is public on the
+	// the session-key derivation (deriveSessionKeys). It is public on the
 	// wire; its role is to domain-separate this session's MAC key from
 	// any other session's.
 	DerivationContext []byte `json:"derivation_context"`
@@ -225,17 +223,11 @@ func (h HelloServer) Validate() error {
 	return nil
 }
 
-// AttestClient is the third handshake frame: the client supplies its
-// own TEE evidence, binding the server's challenge (the ProposedChallenge
-// the client itself sent — the server committed to cover it in its
-// evidence, and the client now has to prove it holds a TEE that can
-// produce evidence against that same challenge on its side).
-//
-// Conceptually: HelloClient.ProposedChallenge travels outbound;
-// HelloServer.ServerEvidence covers it on the server side;
-// AttestClient.ClientEvidence covers the SAME challenge on the
-// client side. The symmetry is deliberate — both peers prove to each
-// other that they are TEE-bound before any sealed material moves.
+// AttestClient is the third handshake frame: the client's own TEE
+// evidence. It covers both nonces and the derivation context
+// (transcriptClientChallenge), so a quote made for another session does
+// not verify. With it both peers have shown that they are TEE-bound,
+// before any sealed material moves.
 type AttestClient struct {
 	Type           FrameType `json:"type"`
 	ClientEvidence CMWRecord `json:"client_evidence"`
@@ -269,13 +261,11 @@ func (a AttestClient) Validate() error {
 }
 
 // SessionReady is the fourth and final handshake frame: the server
-// confirms that both TEE evidences verified and subsequent frames
-// will be MAC-authenticated.
+// confirms that both TEE evidences verified and that every later frame
+// carries a MAC.
 //
-// ReadyAt lets the client log precisely when the session entered the
-// authenticated regime — useful during live demos and indispensable
-// when correlating transport-level timing with audit-chain
-// timestamps.
+// ReadyAt is when the session became ready by the server's clock, for the
+// logs of both sides.
 type SessionReady struct {
 	Type    FrameType `json:"type"`
 	ReadyAt time.Time `json:"ready_at"`
@@ -312,19 +302,12 @@ func (s SessionReady) Validate() error {
 // Job-cycle bodies
 // ----------------------------------------------------------------------------
 
-// SealedMaterialRef is the pointer + unsealing context that a
-// JobRequest hands to the worker. It mirrors the on-the-wire
-// representation of a sealed disclosure: AES-256-GCM Nonce +
-// Ciphertext + AAD, plus the RecipientKeyID the worker's keystore
-// uses to Open() the plaintext.
+// SealedMaterialRef is one sealed component of a JobRequest: the nonce,
+// the ciphertext and the AAD of AES-256-GCM, and the id of the key in the
+// worker's keystore that opens them.
 //
-// StoreKey is an opaque string — the vault side may also keep the
-// sealed bytes in a content-addressed store and emit a pointer here
-// instead of inlining Ciphertext; Phase 1 uses the inline shape
-// because the demo fits comfortably in a 16 MiB frame. If a future
-// phase needs out-of-band fetch, StoreKey becomes mandatory and the
-// Ciphertext/Nonce fields become optional — that is a compatibility-
-// preserving addition (new nullable fields, same wire version).
+// StoreKey is room for the name of sealed bytes kept elsewhere. No
+// program sets or reads it: a component travels inside the frame.
 type SealedMaterialRef struct {
 	StoreKey       string `json:"store_key,omitempty"`
 	RecipientKeyID string `json:"recipient_key_id"`
@@ -333,15 +316,11 @@ type SealedMaterialRef struct {
 	AAD            []byte `json:"aad,omitempty"`
 }
 
-// JobRequest is the server-to-client frame that carries one
-// reconstruction assignment. Every field mirrors exactly one field of
-// the authority-side ReconstructionJobManifest plus the sealed
-// material the worker is being asked to operate on.
+// JobRequest is the server-to-client frame that carries one job: fields
+// of the authority's ReconstructionJobManifest under the same names, and
+// the sealed material the worker is asked to operate on.
 //
-// The wire `JobRequest.SchemaVersion` is 1 and is frozen for
-// wire-version v1.0 — bumping the manifest-side schema version is
-// allowed as long as the wire schema version here stays 1 and the
-// new manifest fields are optional.
+// SchemaVersion is the version of this body, 1, and not the manifest's.
 type JobRequest struct {
 	Type                   FrameType           `json:"type"`
 	SchemaVersion          uint16              `json:"schema_version"`
@@ -354,12 +333,9 @@ type JobRequest struct {
 	SealedMaterial         []SealedMaterialRef `json:"sealed_material"`
 }
 
-// Validate checks JobRequest structurally. Does NOT re-check the
-// manifest signature — that is the server-side's responsibility
-// (sagvd signs the manifest before sending; worker receives it signed
-// inside `SealedMaterial[].AAD` at Phase 3+, inline trusted at Phase 1
-// because the connection is already authenticated end-to-end by the
-// handshake).
+// Validate checks JobRequest structurally. The manifest's signature is
+// not part of it: the signed manifest stays with the authority, and the
+// worker takes the job on the handshake that attested the authority.
 func (j JobRequest) Validate() error {
 	if j.Type != FrameTypeJobRequest {
 		return shared_errors.Structural(
@@ -371,7 +347,7 @@ func (j JobRequest) Validate() error {
 	if j.SchemaVersion != 1 {
 		return shared_errors.Structural(
 			CodeProtocolViolation,
-			"returnpath/transport: JobRequest.schema_version must be 1 on wire v1.0",
+			"returnpath/transport: JobRequest.schema_version must be 1",
 			nil,
 		)
 	}
@@ -443,11 +419,9 @@ func (j JobRequest) Validate() error {
 	return nil
 }
 
-// JobAccept is the worker's positive acknowledgement: "I have the
-// manifest, I can unseal the material, I will reconstruct by
-// EstimatedFinish." Declining is done via JobReject (never by silent
-// drop) so the server can invalidate the session if the worker ghosts
-// after a timeout.
+// JobAccept is the worker's yes to a job: it has the manifest, it has
+// opened the material, and it will compute, in about EstimatedDuration. A
+// worker that declines says so with a JobReject.
 type JobAccept struct {
 	Type              FrameType     `json:"type"`
 	ManifestID        string        `json:"manifest_id"`
@@ -533,18 +507,10 @@ func (j JobReject) Validate() error {
 	return nil
 }
 
-// CandidateOutputFrame is the worker-to-server frame carrying the
-// proposed reconstruction. It mirrors the in-process
-// returnpath.CandidateOutput shape (ManifestID, SessionID, OutputKind,
-// Bytes, ProducedAt) and adds a WorkerSignature over the canonical
-// encoding of the rest of the body for non-repudiable audit.
-//
-// The struct is named CandidateOutputFrame (not CandidateOutput) to
-// avoid a collision with the existing
-// /core/internal/compute/returnpath.CandidateOutput type which the
-// server side translates this frame into. Callers should use the
-// ToCandidateOutput / FromCandidateOutput helpers in server/client
-// packages (task #73 follow-up) to convert between the two.
+// CandidateOutputFrame is the worker-to-server frame that carries the
+// proposed output: the fields of returnpath.CandidateOutput, which the
+// server translates it into, and the worker's signature over the
+// canonical encoding of all the rest (CoverBytes).
 type CandidateOutputFrame struct {
 	Type               FrameType `json:"type"`
 	ManifestID         string    `json:"manifest_id"`
@@ -639,7 +605,9 @@ func (c CandidateOutputFrame) CoverBytes() ([]byte, error) {
 
 // ErrorFrame wraps ErrorEnvelope in a frame-typed shell. ErrorEnvelope
 // itself is defined in errors.go (where the classified-error mapping
-// lives); the frame wrapper adds the `type` discriminator.
+// lives); the frame wrapper adds the `type` discriminator. Whoever reads
+// one makes a classified error of its envelope
+// (ErrorEnvelope.AsClassifiedError).
 type ErrorFrame struct {
 	Type     FrameType     `json:"type"`
 	Envelope ErrorEnvelope `json:"envelope"`
@@ -653,64 +621,21 @@ func NewErrorFrame(env ErrorEnvelope) ErrorFrame {
 	}
 }
 
-// Validate structural-checks an ErrorFrame.
-func (e ErrorFrame) Validate() error {
-	if e.Type != FrameTypeError {
-		return shared_errors.Structural(
-			CodeProtocolViolation,
-			"returnpath/transport: ErrorFrame.type mismatch",
-			nil,
-		)
-	}
-	if e.Envelope.Category == "" || e.Envelope.Code == "" {
-		return shared_errors.Structural(
-			CodeProtocolViolation,
-			"returnpath/transport: ErrorFrame.envelope missing category or code",
-			nil,
-		)
-	}
-	return nil
-}
-
-// Heartbeat is an empty-bodied liveness probe. Either side may send
-// it on an otherwise-idle connection; the receiver is expected to
-// either respond with another Heartbeat or proceed with any queued
-// application frame.
-//
-// Heartbeat carries a ticks field purely so the decoder has a
-// non-trivial body to parse (canonical JSON cannot represent an
-// "empty" object in the strict sense — "{}" is valid but we prefer
-// to explicitly tie every frame to a timestamp).
+// Heartbeat says that its sender is still there. Either side may send one
+// while the other waits for a frame: the receiver skips it and reads on.
+// SentAt is all it carries. It is a frame of the protocol; no program sends
+// one.
 type Heartbeat struct {
 	Type   FrameType `json:"type"`
 	SentAt time.Time `json:"sent_at"`
 }
 
-// NewHeartbeat constructs a Heartbeat.
+// NewHeartbeat constructs a Heartbeat, for tests.
 func NewHeartbeat(now time.Time) Heartbeat {
 	return Heartbeat{
 		Type:   FrameTypeHeartbeat,
 		SentAt: now.UTC(),
 	}
-}
-
-// Validate structural-checks a Heartbeat.
-func (h Heartbeat) Validate() error {
-	if h.Type != FrameTypeHeartbeat {
-		return shared_errors.Structural(
-			CodeProtocolViolation,
-			"returnpath/transport: Heartbeat.type mismatch",
-			nil,
-		)
-	}
-	if h.SentAt.IsZero() {
-		return shared_errors.Structural(
-			CodeProtocolViolation,
-			"returnpath/transport: Heartbeat.sent_at required",
-			nil,
-		)
-	}
-	return nil
 }
 
 // Shutdown is a graceful-close announcement. After sending a Shutdown
@@ -746,36 +671,8 @@ func NewShutdown(now time.Time, reason, msg string) Shutdown {
 	}
 }
 
-// Validate structural-checks a Shutdown frame.
-func (s Shutdown) Validate() error {
-	if s.Type != FrameTypeShutdown {
-		return shared_errors.Structural(
-			CodeProtocolViolation,
-			"returnpath/transport: Shutdown.type mismatch",
-			nil,
-		)
-	}
-	if s.SentAt.IsZero() {
-		return shared_errors.Structural(
-			CodeProtocolViolation,
-			"returnpath/transport: Shutdown.sent_at required",
-			nil,
-		)
-	}
-	if s.Reason == "" {
-		return shared_errors.Structural(
-			CodeProtocolViolation,
-			"returnpath/transport: Shutdown.reason required",
-			nil,
-		)
-	}
-	return nil
-}
-
-// itoa is a minimal unsigned-int formatter. We avoid strconv.Itoa
-// inside hot error-message paths so the transport package stays free
-// of fmt/strconv imports beyond what is strictly necessary. It is
-// only used in JobRequest.Validate for index-in-slice diagnostics.
+// itoa writes i in decimal, for the index in a message of
+// JobRequest.Validate.
 func itoa(i int) string {
 	if i == 0 {
 		return "0"

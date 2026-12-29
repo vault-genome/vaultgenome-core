@@ -58,43 +58,28 @@ func requireIntegrityErr(t *testing.T, err error, fragment string) {
 
 // On a host without the hardware every producer refuses to start, and
 // says what it needs.
-func TestBuildProducerRefusesWithoutTheHardware(t *testing.T) {
+func TestProducersRefuseToStartWithoutTheHardware(t *testing.T) {
 	teeFakeMu.Lock()
 	t.Cleanup(teeFakeMu.Unlock)
 	absent := filepath.Join(t.TempDir(), "absent")
 
-	_, err := BuildProducer(ProducerSpec{Provider: ProviderSimulated, SeedPath: "/etc/seed"})
-	requireStructuralErr(t, err, "SeedBytes")
-	_, err = BuildProducer(ProducerSpec{Provider: Provider("abacus")})
-	requireStructuralErr(t, err, "unknown provider")
-
-	_, err = BuildProducer(ProducerSpec{Provider: ProviderAWSNitro, AWSNitro: AWSNitroProducerConfig{UserData: make([]byte, 1025)}})
+	_, err := NewAWSNitroProducer(AWSNitroProducerConfig{UserData: make([]byte, 1025)})
 	requireStructuralErr(t, err, "user_data")
-	_, err = BuildProducer(ProducerSpec{Provider: ProviderAWSNitro, AWSNitro: AWSNitroProducerConfig{NSMDevicePath: absent}})
+	_, err = NewAWSNitroProducer(AWSNitroProducerConfig{NSMDevicePath: absent})
 	requireStructuralErr(t, err, "open NSM device")
 	requireCauseOnce(t, err)
 
-	_, err = BuildProducer(ProducerSpec{Provider: ProviderAzureSGX})
-	requireStructuralErr(t, err, "enclave_so_path")
-	_, err = BuildProducer(ProducerSpec{Provider: ProviderAzureSGX, AzureSGX: AzureSGXProducerConfig{EnclaveSOPath: absent}})
-	requireStructuralErr(t, err, "load enclave")
-
-	_, err = BuildProducer(ProducerSpec{Provider: ProviderIntelSGXDCAP})
-	requireStructuralErr(t, err, "enclave_so_path")
-	_, err = BuildProducer(ProducerSpec{Provider: ProviderIntelSGXDCAP, IntelSGX: IntelSGXProducerConfig{EnclaveSOPath: absent}})
-	requireStructuralErr(t, err, "load enclave")
-
-	_, err = BuildProducer(ProducerSpec{Provider: ProviderGCPSEVSNP, GCPSEV: GCPSEVProducerConfig{VMPL: 4}})
+	_, err = NewGCPSEVProducer(GCPSEVProducerConfig{VMPL: 4})
 	requireStructuralErr(t, err, "vmpl")
-	_, err = BuildProducer(ProducerSpec{Provider: ProviderGCPSEVSNP, GCPSEV: GCPSEVProducerConfig{TSMReportDir: absent}})
+	_, err = NewGCPSEVProducer(GCPSEVProducerConfig{TSMReportDir: absent})
 	requireStructuralErr(t, err, "configfs-tsm")
 
-	_, err = BuildProducer(ProducerSpec{Provider: ProviderGCPTDX, GCPTDX: GCPTDXProducerConfig{TSMReportDir: absent}})
+	_, err = NewGCPTDXProducer(GCPTDXProducerConfig{TSMReportDir: absent})
 	requireStructuralErr(t, err, "configfs-tsm")
 
-	_, err = BuildProducer(ProducerSpec{Provider: ProviderAzureCGPU})
+	_, err = NewAzureCGPUProducer(AzureCGPUProducerConfig{})
 	requireStructuralErr(t, err, "GPUAttestCommand")
-	_, err = BuildProducer(ProducerSpec{Provider: ProviderAzureCGPU, AzureCGPU: AzureCGPUProducerConfig{GPUAttestCommand: []string{"gpu-token"}, TPM2ToolsDir: absent, Timeout: time.Second}})
+	_, err = NewAzureCGPUProducer(AzureCGPUProducerConfig{GPUAttestCommand: []string{"gpu-token"}, TPM2ToolsDir: absent, Timeout: time.Second})
 	require.ErrorContains(t, err, "HCL report")
 }
 
@@ -102,12 +87,6 @@ func TestBuildVerifierRefusesWhatItCannotConfigure(t *testing.T) {
 	m := make(Measurement, 48)
 	_, err := BuildVerifier(VerifierSpec{Provider: Provider("abacus")})
 	requireStructuralErr(t, err, "unknown provider")
-	_, err = BuildVerifier(VerifierSpec{Provider: ProviderAzureSGX, ExpectedMeasurement: m})
-	requireStructuralErr(t, err, "maa_endpoint")
-	_, err = BuildVerifier(VerifierSpec{Provider: ProviderAzureSGX, ExpectedMeasurement: m, AzureSGX: AzureSGXVerifierConfig{Mode: AzureSGXModeDCAP}})
-	requireStructuralErr(t, err, "pccs_url")
-	_, err = BuildVerifier(VerifierSpec{Provider: ProviderIntelSGXDCAP, ExpectedMeasurement: m})
-	requireStructuralErr(t, err, "pccs_url")
 	_, err = BuildVerifier(VerifierSpec{Provider: ProviderAzureCGPU, ExpectedMeasurement: m})
 	requireStructuralErr(t, err, "AMDRootPEM")
 	_, err = BuildVerifier(VerifierSpec{Provider: ProviderGCPTDX, ExpectedMeasurement: m, GCPTDX: GCPTDXVerifierConfig{AcceptableTCBStatuses: []string{"Nonsense"}}})
@@ -118,56 +97,9 @@ func TestBuildVerifierRefusesWhatItCannotConfigure(t *testing.T) {
 	requireStructuralErr(t, err, "Intel root PEM")
 
 	for _, p := range []Provider{ProviderSimulated, ProviderAWSNitro, ProviderGCPSEVSNP, ProviderGCPTDX} {
-		v, err := BuildVerifier(VerifierSpec{Provider: p, ExpectedMeasurement: m, AzureSGX: AzureSGXVerifierConfig{MAAEndpoint: "https://maa.example"}})
+		v, err := BuildVerifier(VerifierSpec{Provider: p, ExpectedMeasurement: m})
 		require.NoError(t, err, p)
 		require.NotNil(t, v, p)
-	}
-	v, err := BuildVerifier(VerifierSpec{Provider: ProviderAzureSGX, ExpectedMeasurement: m, AzureSGX: AzureSGXVerifierConfig{MAAEndpoint: "https://maa.example"}})
-	require.NoError(t, err)
-	require.NotNil(t, v)
-	v, err = BuildVerifier(VerifierSpec{Provider: ProviderIntelSGXDCAP, ExpectedMeasurement: m, IntelSGX: IntelSGXVerifierConfig{PCCSURL: "https://pccs.example"}})
-	require.NoError(t, err)
-	require.NotNil(t, v)
-}
-
-// Capability answers from what the host has; this test asks the host the
-// same question so it holds on a laptop, in CI and inside a Confidential VM.
-func TestCapabilityReportsWhatTheHostHas(t *testing.T) {
-	exists := func(paths ...string) bool {
-		for _, p := range paths {
-			if _, err := os.Stat(p); err == nil {
-				return true
-			}
-		}
-		return false
-	}
-	ok, reason := Capability(ProviderSimulated)
-	require.True(t, ok)
-	require.Contains(t, reason, "simulated")
-	ok, reason = Capability(Provider("abacus"))
-	require.False(t, ok)
-	require.Contains(t, reason, "unknown provider")
-	rows := []struct {
-		provider Provider
-		present  bool
-		label    string
-	}{
-		{ProviderAWSNitro, exists("/dev/nsm"), "AWS Nitro"},
-		{ProviderAzureSGX, exists("/dev/sgx_enclave", "/dev/isgx"), "Azure SGX"},
-		{ProviderIntelSGXDCAP, exists("/dev/sgx_enclave", "/dev/isgx"), "Intel SGX"},
-		{ProviderGCPSEVSNP, exists(DefaultTSMReportDir), "GCP SEV-SNP"},
-		{ProviderGCPTDX, exists(DefaultTSMReportDir), "GCP TDX"},
-	}
-	for _, row := range rows {
-		ok, reason := Capability(row.provider)
-		require.Equal(t, row.present, ok, "%s: %s", row.provider, reason)
-		require.Contains(t, reason, row.label)
-	}
-	ok, reason = Capability(ProviderAzureCGPU)
-	require.Contains(t, reason, "Azure confidential GPU")
-	if !exists("/dev/tpmrm0") {
-		require.False(t, ok)
-		require.Contains(t, reason, "tpmrm0")
 	}
 }
 
@@ -188,34 +120,6 @@ func TestRegistryRefusesAVerifierItCannotBuild(t *testing.T) {
 	require.True(t, r.Has(ProviderSimulated))
 	require.False(t, r.Has(ProviderGCPTDX))
 	require.Equal(t, 2, r.Len())
-}
-
-// Until a hardware backend is wired, every seam refuses with a message that
-// names the work left, so no attestation can pass by default.
-func TestUnwiredSeamsFailClosed(t *testing.T) {
-	teeFakeMu.Lock()
-	t.Cleanup(teeFakeMu.Unlock)
-	refusals := map[string]func() error{
-		"sgxCreateEnclave":     func() error { _, err := sgxCreateEnclave(""); return err },
-		"sgxDestroyEnclave":    func() error { return sgxDestroyEnclave(0) },
-		"sgxGetMREnclave":      func() error { _, err := sgxGetMREnclave(0); return err },
-		"sgxECallCreateReport": func() error { _, err := sgxECallCreateReport(0, nil); return err },
-		"dcapGetQuote":         func() error { _, err := dcapGetQuote(nil); return err },
-		"dcapVerifyQuote":      func() error { _, err := dcapVerifyQuote(nil, nil); return err },
-		"pccsFetchCollateral":  func() error { _, err := pccsFetchCollateral("", nil); return err },
-		"sgxECallSealData":     func() error { _, err := sgxECallSealData(0, nil, nil, SGXSealMRENCLAVE); return err },
-		"sgxECallUnsealData":   func() error { _, err := sgxECallUnsealData(0, nil, nil); return err },
-		"maaSubmitQuote":       func() error { _, err := maaSubmitQuote("", nil, nil); return err },
-		"verifyMAAJWT":         func() error { _, err := verifyMAAJWT(nil, nil, 0); return err },
-		"httpGetWithCacheBust": func() error { _, err := httpGetWithCacheBust(""); return err },
-		"hsmWrap":              func() error { _, err := hsmWrap("", nil); return err },
-		"hsmUnwrap":            func() error { _, err := hsmUnwrap("", nil); return err },
-	}
-	for name, call := range refusals {
-		err := call()
-		require.Error(t, err, name)
-		require.Contains(t, err.Error(), "not yet wired", name)
-	}
 }
 
 func TestAWSNitroProducerVerifierAndSealerRefusals(t *testing.T) {
@@ -331,256 +235,6 @@ func TestAWSNitroProducerVerifierAndSealerRefusals(t *testing.T) {
 	require.True(t, isDebugAttestation(&nitroAttestationDoc{}))
 	require.True(t, isDebugAttestation(&nitroAttestationDoc{PCRs: map[int][]byte{0: make([]byte, 48)}}))
 	require.False(t, isDebugAttestation(&nitroAttestationDoc{PCRs: map[int][]byte{0: {0, 1}}}))
-}
-
-func TestAzureSGXProducerVerifierAndSealerRefusals(t *testing.T) {
-	fh := newFakeHardware(t, "azure-sgx-refusals")
-	installSGXFake(t, fh, "maa")
-	nonce := Nonce("a thirty-two byte challenger nonce!")
-	expected := Measurement(fh.measure[:])
-
-	t.Run("producer construction", func(t *testing.T) {
-		create, mre := sgxCreateEnclave, sgxGetMREnclave
-		t.Cleanup(func() { sgxCreateEnclave, sgxGetMREnclave = create, mre })
-		sgxCreateEnclave = func(string) (uint64, error) { return 0, errors.New("no device") }
-		_, err := NewAzureSGXProducer(AzureSGXProducerConfig{EnclaveSOPath: "enclave.so"})
-		requireStructuralErr(t, err, "load enclave")
-		sgxCreateEnclave = create
-		sgxGetMREnclave = func(uint64) ([]byte, error) { return nil, errors.New("ecall failed") }
-		_, err = NewAzureSGXProducer(AzureSGXProducerConfig{EnclaveSOPath: "enclave.so"})
-		require.ErrorContains(t, err, "read MRENCLAVE")
-		sgxGetMREnclave = func(uint64) ([]byte, error) { return make([]byte, 31), nil }
-		_, err = NewAzureSGXProducer(AzureSGXProducerConfig{EnclaveSOPath: "enclave.so"})
-		requireIntegrityErr(t, err, "MRENCLAVE not 32 bytes")
-	})
-
-	p, err := NewAzureSGXProducer(AzureSGXProducerConfig{EnclaveSOPath: "enclave.so"})
-	require.NoError(t, err)
-	require.Equal(t, uint64(0xC0FFEE_BADD_FACE), p.EnclaveID())
-	_, err = p.Quote(Nonce("short"))
-	requireStructuralErr(t, err, "nonce")
-	report, quote := sgxECallCreateReport, dcapGetQuote
-	sgxECallCreateReport = func(uint64, []byte) ([]byte, error) { return nil, errors.New("ecall failed") }
-	_, err = p.Quote(nonce)
-	require.ErrorContains(t, err, "create_report")
-	sgxECallCreateReport = report
-	dcapGetQuote = func([]byte) ([]byte, error) { return nil, errors.New("quoting enclave absent") }
-	_, err = p.Quote(nonce)
-	require.ErrorContains(t, err, "dcap_get_quote")
-	dcapGetQuote = quote
-	ev, err := p.Quote(nonce)
-	require.NoError(t, err)
-	require.NoError(t, p.Close())
-	require.NoError(t, p.Close())
-	_, err = p.Quote(nonce)
-	requireStructuralErr(t, err, "not initialised")
-
-	maa, err := NewAzureSGXVerifier(nil, expected, AzureSGXVerifierConfig{MAAEndpoint: "https://maa.example"})
-	require.NoError(t, err)
-	m, err := maa.Verify(ev, nonce)
-	require.NoError(t, err)
-	require.True(t, m.Equal(expected))
-	m, err = maa.Verify(ev, nonce)
-	require.NoError(t, err, "the JWKS is served from the verifier's cache the second time")
-	require.True(t, m.Equal(expected))
-
-	t.Run("verifier in MAA mode", func(t *testing.T) {
-		_, err := maa.Verify(ev, Nonce("short"))
-		requireStructuralErr(t, err, "nonce")
-		_, err = maa.Verify(ev[:100], nonce)
-		requireIntegrityErr(t, err, "too short")
-		_, err = maa.Verify(ev, Nonce("another thirty-two byte challenge!!"))
-		requireIntegrityErr(t, err, "REPORT_DATA")
-		submit, jwt, get := maaSubmitQuote, verifyMAAJWT, httpGetWithCacheBust
-		t.Cleanup(func() { maaSubmitQuote, verifyMAAJWT, httpGetWithCacheBust = submit, jwt, get })
-		maaSubmitQuote = func(string, Evidence, Nonce) ([]byte, error) { return nil, errors.New("503") }
-		_, err = maa.Verify(ev, nonce)
-		requireIntegrityErr(t, err, "MAA submit")
-		maaSubmitQuote = submit
-		verifyMAAJWT = func([]byte, []byte, time.Duration) (sgxClaims, error) {
-			return sgxClaims{}, errors.New("bad signature")
-		}
-		_, err = maa.Verify(ev, nonce)
-		requireIntegrityErr(t, err, "JWT verify")
-		verifyMAAJWT = jwt
-		httpGetWithCacheBust = func(string) ([]byte, error) { return nil, errors.New("offline") }
-		fresh, err := NewAzureSGXVerifier(nil, expected, AzureSGXVerifierConfig{MAAEndpoint: "https://maa.example"})
-		require.NoError(t, err)
-		_, err = fresh.Verify(ev, nonce)
-		require.ErrorContains(t, err, "fetch JWKS")
-		httpGetWithCacheBust = get
-
-		svn, err := NewAzureSGXVerifier(nil, expected, AzureSGXVerifierConfig{MAAEndpoint: "https://maa.example", MinISVSVN: 9})
-		require.NoError(t, err)
-		_, err = svn.Verify(ev, nonce)
-		requireIntegrityErr(t, err, "ISVSVN")
-		other, err := NewAzureSGXVerifier(nil, MeasurementOf([]byte("another enclave")), AzureSGXVerifierConfig{MAAEndpoint: "https://maa.example"})
-		require.NoError(t, err)
-		_, err = other.Verify(ev, nonce)
-		requireIntegrityErr(t, err, "MRENCLAVE")
-		signer, err := NewAzureSGXVerifier(nil, expected, AzureSGXVerifierConfig{MAAEndpoint: "https://maa.example", AcceptableMRSIGNERS: [][32]byte{{1}}})
-		require.NoError(t, err)
-		_, err = signer.Verify(ev, nonce)
-		requireIntegrityErr(t, err, "MRSIGNER")
-	})
-
-	t.Run("verifier in DCAP mode", func(t *testing.T) {
-		dcap, err := NewAzureSGXVerifier(nil, expected, AzureSGXVerifierConfig{Mode: AzureSGXModeDCAP, PCCSURL: "https://pccs.example"})
-		require.NoError(t, err)
-		m, err := dcap.Verify(ev, nonce)
-		require.NoError(t, err)
-		require.True(t, m.Equal(expected))
-		_, err = dcap.Verify(bytes.Repeat([]byte{7}, 500), nonce)
-		requireIntegrityErr(t, err, "dcap verdict")
-		collateral, verify := pccsFetchCollateral, dcapVerifyQuote
-		t.Cleanup(func() { pccsFetchCollateral, dcapVerifyQuote = collateral, verify })
-		pccsFetchCollateral = func(string, Evidence) ([]byte, error) { return nil, errors.New("pccs down") }
-		_, err = dcap.Verify(ev, nonce)
-		requireIntegrityErr(t, err, "fetch collateral")
-		pccsFetchCollateral = collateral
-		dcapVerifyQuote = func([]byte, []byte) (*dcapVerdict, error) { return nil, errors.New("library error") }
-		_, err = dcap.Verify(ev, nonce)
-		requireIntegrityErr(t, err, "dcap verify")
-		unknown := &AzureSGXVerifier{cfg: AzureSGXVerifierConfig{Mode: "other"}}
-		_, err = unknown.Verify(ev, nonce)
-		requireStructuralErr(t, err, "unknown verifier mode")
-	})
-
-	t.Run("sealer", func(t *testing.T) {
-		_, err := NewAzureSGXSealer(1, SGXSealPolicy(9), "k")
-		requireStructuralErr(t, err, "SGXSealPolicy")
-		s, err := NewAzureSGXSealer(p.EnclaveID(), SGXSealMRENCLAVE, "k")
-		require.NoError(t, err)
-		sealed, err := s.Seal([]byte("the key"), []byte("aad"))
-		require.NoError(t, err)
-		opened, err := s.Unseal(sealed, []byte("aad"))
-		require.NoError(t, err)
-		require.Equal(t, []byte("the key"), opened)
-		_, err = s.Unseal(sealed, []byte("other aad"))
-		requireIntegrityErr(t, err, "unseal")
-		seal := sgxECallSealData
-		t.Cleanup(func() { sgxECallSealData = seal })
-		sgxECallSealData = func(uint64, []byte, []byte, SGXSealPolicy) ([]byte, error) { return nil, errors.New("ecall failed") }
-		_, err = s.Seal([]byte("k"), nil)
-		require.ErrorContains(t, err, "seal")
-	})
-}
-
-func TestIntelSGXProducerVerifierAndSealerRefusals(t *testing.T) {
-	fh := newFakeHardware(t, "intel-sgx-refusals")
-	installSGXFake(t, fh, "dcap")
-	nonce := Nonce("a thirty-two byte challenger nonce!")
-	expected := Measurement(fh.measure[:])
-
-	t.Run("producer construction", func(t *testing.T) {
-		create, mre := sgxCreateEnclave, sgxGetMREnclave
-		t.Cleanup(func() { sgxCreateEnclave, sgxGetMREnclave = create, mre })
-		sgxCreateEnclave = func(string) (uint64, error) { return 0, errors.New("no device") }
-		_, err := NewIntelSGXProducer(IntelSGXProducerConfig{EnclaveSOPath: "enclave.so"})
-		requireStructuralErr(t, err, "load enclave")
-		sgxCreateEnclave = create
-		sgxGetMREnclave = func(uint64) ([]byte, error) { return nil, errors.New("ecall failed") }
-		_, err = NewIntelSGXProducer(IntelSGXProducerConfig{EnclaveSOPath: "enclave.so"})
-		require.ErrorContains(t, err, "read MRENCLAVE")
-		sgxGetMREnclave = func(uint64) ([]byte, error) { return make([]byte, 31), nil }
-		_, err = NewIntelSGXProducer(IntelSGXProducerConfig{EnclaveSOPath: "enclave.so"})
-		requireIntegrityErr(t, err, "MRENCLAVE not 32 bytes")
-	})
-
-	p, err := NewIntelSGXProducer(IntelSGXProducerConfig{EnclaveSOPath: "enclave.so"})
-	require.NoError(t, err)
-	require.Equal(t, uint64(0xC0FFEE_BADD_FACE), p.EnclaveID())
-	require.True(t, p.Measurement().Equal(expected))
-	_, err = p.Quote(Nonce("short"))
-	requireStructuralErr(t, err, "nonce")
-	report, quote := sgxECallCreateReport, dcapGetQuote
-	sgxECallCreateReport = func(uint64, []byte) ([]byte, error) { return nil, errors.New("ecall failed") }
-	_, err = p.Quote(nonce)
-	require.ErrorContains(t, err, "create_report")
-	sgxECallCreateReport = report
-	dcapGetQuote = func([]byte) ([]byte, error) { return nil, errors.New("quoting enclave absent") }
-	_, err = p.Quote(nonce)
-	require.ErrorContains(t, err, "dcap_get_quote")
-	dcapGetQuote = quote
-	ev, err := p.Quote(nonce)
-	require.NoError(t, err)
-	require.NoError(t, p.Close())
-	require.NoError(t, p.Close())
-	_, err = p.Quote(nonce)
-	requireStructuralErr(t, err, "not loaded")
-
-	v, err := NewIntelSGXVerifier(nil, expected, IntelSGXVerifierConfig{PCCSURL: "https://pccs.example"})
-	require.NoError(t, err)
-	m, err := v.Verify(ev, nonce)
-	require.NoError(t, err)
-	require.True(t, m.Equal(expected))
-
-	t.Run("verifier", func(t *testing.T) {
-		_, err := v.Verify(ev, Nonce("short"))
-		requireStructuralErr(t, err, "nonce")
-		_, err = v.Verify(ev[:100], nonce)
-		requireIntegrityErr(t, err, "too short")
-		_, err = v.Verify(bytes.Repeat([]byte{7}, 500), nonce)
-		requireIntegrityErr(t, err, "dcap verdict")
-		_, err = v.Verify(ev, Nonce("another thirty-two byte challenge!!"))
-		requireIntegrityErr(t, err, "REPORT_DATA")
-		collateral, verify := pccsFetchCollateral, dcapVerifyQuote
-		t.Cleanup(func() { pccsFetchCollateral, dcapVerifyQuote = collateral, verify })
-		pccsFetchCollateral = func(string, Evidence) ([]byte, error) { return nil, errors.New("pccs down") }
-		_, err = v.Verify(ev, nonce)
-		requireIntegrityErr(t, err, "collateral")
-		pccsFetchCollateral = collateral
-		dcapVerifyQuote = func([]byte, []byte) (*dcapVerdict, error) { return nil, errors.New("library error") }
-		_, err = v.Verify(ev, nonce)
-		requireIntegrityErr(t, err, "dcap verify")
-		dcapVerifyQuote = verify
-		svn, err := NewIntelSGXVerifier(nil, expected, IntelSGXVerifierConfig{PCCSURL: "https://pccs.example", MinISVSVN: 9})
-		require.NoError(t, err)
-		_, err = svn.Verify(ev, nonce)
-		requireIntegrityErr(t, err, "ISVSVN")
-		other, err := NewIntelSGXVerifier(nil, MeasurementOf([]byte("another enclave")), IntelSGXVerifierConfig{PCCSURL: "https://pccs.example"})
-		require.NoError(t, err)
-		_, err = other.Verify(ev, nonce)
-		requireIntegrityErr(t, err, "MRENCLAVE")
-		signer, err := NewIntelSGXVerifier(nil, expected, IntelSGXVerifierConfig{PCCSURL: "https://pccs.example", AcceptableMRSIGNERS: [][32]byte{{1}}})
-		require.NoError(t, err)
-		_, err = signer.Verify(ev, nonce)
-		requireIntegrityErr(t, err, "MRSIGNER")
-	})
-
-	t.Run("sealer with and without an HSM", func(t *testing.T) {
-		_, err := NewIntelSGXSealer(1, SGXSealPolicy(9), "")
-		requireStructuralErr(t, err, "SGXSealPolicy")
-		plain, err := NewIntelSGXSealer(p.EnclaveID(), SGXSealMRSIGNER, "")
-		require.NoError(t, err)
-		sealed, err := plain.Seal([]byte("the key"), []byte("aad"))
-		require.NoError(t, err)
-		opened, err := plain.Unseal(sealed, []byte("aad"))
-		require.NoError(t, err)
-		require.Equal(t, []byte("the key"), opened)
-		_, err = plain.Unseal(sealed, []byte("other"))
-		requireIntegrityErr(t, err, "unseal")
-
-		hsm, err := NewIntelSGXSealer(p.EnclaveID(), SGXSealMRSIGNER, "slot-0")
-		require.NoError(t, err)
-		wrapped, err := hsm.Seal([]byte("the key"), []byte("aad"))
-		require.NoError(t, err)
-		require.NotEqual(t, sealed, wrapped)
-		opened, err = hsm.Unseal(wrapped, []byte("aad"))
-		require.NoError(t, err)
-		require.Equal(t, []byte("the key"), opened)
-		_, err = hsm.Unseal(wrapped[:3], []byte("aad"))
-		requireIntegrityErr(t, err, "HSM unwrap")
-
-		seal, wrap := sgxECallSealData, hsmWrap
-		t.Cleanup(func() { sgxECallSealData, hsmWrap = seal, wrap })
-		hsmWrap = func(string, []byte) ([]byte, error) { return nil, errors.New("token absent") }
-		_, err = hsm.Seal([]byte("k"), nil)
-		require.ErrorContains(t, err, "HSM wrap")
-		sgxECallSealData = func(uint64, []byte, []byte, SGXSealPolicy) ([]byte, error) { return nil, errors.New("ecall failed") }
-		_, err = plain.Seal([]byte("k"), nil)
-		require.ErrorContains(t, err, "seal")
-	})
 }
 
 // sevReport builds a 1184-byte SEV-SNP report with the fields the verifier
@@ -1079,7 +733,7 @@ type scriptedTSMFS struct {
 	files       map[string][]byte
 	mkdirErr    error
 	writeErr    map[string]error
-	bumpOnWrite uint64 // how far the generation moves on each inblob write (1 is the kernel's behaviour)
+	bumpOnWrite uint64 // how far the generation moves on each inblob write (1 is what the kernel does)
 	generation  uint64
 	mkdirs      int
 	removes     int

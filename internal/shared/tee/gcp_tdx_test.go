@@ -449,7 +449,4 @@ func TestTDXProducerAndVerifierRoundTrip(t *testing.T) {
 	_, err = NewGCPTDXProducer(GCPTDXProducerConfig{TSMReportDir: filepath.Join(t.TempDir(), "absent")})
 	require.Error(t, err)
 	require.True(t, strings.Contains(err.Error(), "configfs-tsm"))
-	if ok, _ := Capability(ProviderGCPTDX); ok {
-		t.Log("this host has configfs-tsm")
-	}
 }

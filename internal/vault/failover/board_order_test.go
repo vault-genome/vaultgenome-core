@@ -450,21 +450,18 @@ func TestBoard_IsGivenToTheCustodiansOfItsPolicy(t *testing.T) {
 	if asked[2] != 2 || asked[3] != 2 {
 		t.Errorf("the other custodians were asked %v times in two rounds", asked)
 	}
+}
 
-	// What a board asks no custodian for.
-	for name, tc := range map[string]struct {
-		b    *Board
-		to   uint32
-		want string
-	}{
-		"itself":                         {one, 1, "has no other custodian at place 1"},
-		"a custodian the policy has not": {one, 9, "has no other custodian at place 9"},
-		"anyone, with no way to them":    {r.board(1, nil), 2, "was given no way to the other custodians"},
-	} {
-		if err := tc.b.AskBoard(ctx, tc.to); err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Errorf("a board asks %s: %v; want %q", name, err, tc.want)
-		}
-	}
+// AskBoard has the board ask one custodian for its board now, as Tend asks
+// each that is due, and gives what the question came to.
+func (b *Board) AskBoard(ctx context.Context, custodian uint32) error {
+	to, _ := memberAt(b.setNow(), custodian)
+	b.mu.Lock()
+	k := b.others[custodian]
+	k.onItsWay, k.askedAt = true, b.cfg.Ask.Clock.Now().UTC()
+	b.out++
+	b.mu.Unlock()
+	return b.askBoard(ctx, to, k)
 }
 
 // A custodian that is silent holds no other custodian's question back,
@@ -500,11 +497,6 @@ func TestBoard_ACustodianThatDoesNotAnswer(t *testing.T) {
 		o, err := one.Order()
 		return err == nil && reflect.DeepEqual(boardsCounted(o), []uint32{3})
 	})
-	soon, cancel := context.WithTimeout(ctx, 2*time.Second)
-	if err := one.AskBoard(soon, 2); err == nil || !strings.Contains(err.Error(), "last question to custodian 2 is still on its way") {
-		t.Errorf("a second question to a custodian whose first is out: %v", err)
-	}
-	cancel()
 	// A round later custodian 3 is asked again, and the silent one is not.
 	r.pass(one.every)
 	one.Tend(ctx)

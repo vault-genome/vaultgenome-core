@@ -491,7 +491,7 @@ func TestKeeper_AShareItOnlyKeepsOfARedealingGoesByTheSameCount(t *testing.T) {
 	// What it only keeps is none of what it holds: its word names the
 	// sentinel's sharings. And its opening would name nothing: the
 	// re-dealing those shares are of does not stand for it.
-	said, err := k.Holdings()
+	said, err := Keepers{k}.Holdings()
 	must(t, err)
 	if w := wordOf(t, k.Word()); !equalGenerations(heldGenerations(w), 0, 1) || w.Held[0].Sharing != gen0.Custody.Commitments.ID() || len(said) != 0 {
 		t.Fatalf("with shares it only keeps: the word holds %+v, by re-dealings %+v", w.Held, said)

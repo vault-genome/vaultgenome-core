@@ -115,7 +115,8 @@ func TestLoadRegistrySpecs_Refusals(t *testing.T) {
 	sev := `"provider":"gcp-sev-snp","expected_measurement_hex":"` + m48 + `"`
 	for name, tc := range map[string]struct{ entry, want string }{
 		"an unknown kind":                        {`"provider":"vibes-tee","expected_measurement_hex":"` + m48 + `"`, `verifier_registry[0].provider "vibes-tee" invalid`},
-		"a kind no verifier here can run":        {`"provider":"azure-sgx","expected_measurement_hex":"` + m48 + `"`, "no verifier this build can run end to end (supported: simulated, gcp-sev-snp, gcp-sev-snp-vtpm, gcp-tdx, azure-cgpu, azure-sev-snp, aws-sev-snp, aws-nitro)"},
+		"a kind this build does not have":        {`"provider":"azure-sgx","expected_measurement_hex":"` + m48 + `"`, `verifier_registry[0].provider "azure-sgx" invalid`},
+		"a kind no verifier here can run":        {`"provider":"auto","expected_measurement_hex":"` + m48 + `"`, "no verifier this build can run end to end (supported: simulated, gcp-sev-snp, gcp-sev-snp-vtpm, gcp-tdx, azure-cgpu, azure-sev-snp, aws-sev-snp, aws-nitro)"},
 		"a measurement that is not hex":          {`"provider":"gcp-tdx","expected_measurement_hex":"zz"`, "verifier_registry[0].expected_measurement_hex"},
 		"a measurement of another length":        {`"provider":"gcp-tdx","expected_measurement_hex":"abcd"`, "32-, 48- or 64-byte measurement"},
 		"a field the schema does not know":       {sev + `,"mystery_field":1`, "mystery_field"},

@@ -16,8 +16,8 @@ import (
 )
 
 // DefaultStagedIDPrefix is prepended to a monotonic counter when a
-// StagedIssuer generates a DisclosureID. Production deployments may
-// override to embed a deployment tag (e.g. "disc-eu1-").
+// StagedIssuer generates a DisclosureID. A caller may give another
+// (e.g. "disc-eu1-" for one deployment).
 const DefaultStagedIDPrefix = "disc-"
 
 // StagedOptions configures a StagedIssuer. Zero values fall back to
@@ -31,31 +31,21 @@ type StagedOptions struct {
 // StagedIssuer is the release-side operator that emits a MONOTONIC
 // sequence of sealed DisclosureMessages for one TrustedSession.
 //
-// # Doctrinal role
-//
-// Staged disclosure is the rule: the full AI Genome is NEVER
-// reassembled in one place. Every component emission carries its own
-// DisclosureMessage, each one:
+// Every component goes out in a DisclosureMessage of its own, which is:
 //
 //   - numbered with a monotonic SequenceIndex (no gaps, no reuse),
-//   - pinned to the session's PolicyVersion at issuance time,
-//   - AES-256-GCM sealed under a session-scoped sealing key,
-//   - authority-signed over the envelope metadata,
-//   - audit-bound (every emission is one entry the audit chain can cite).
+//   - pinned to the session's PolicyVersion,
+//   - sealed with AES-256-GCM under the recipient's key,
+//   - signed by the authority over the envelope metadata.
 //
-// The StagedIssuer REFUSES to authorize an emission if the active
-// platform policy has drifted from the session's pinned
-// PolicyVersion. This is the doctrinal "no policy drift past a live
-// session" invariant — see docs/doctrine/open-decisions-resolved.md R-7.
+// The StagedSequencer puts an event on the audit log for each of them.
 //
-// No plaintext genome bytes leave this package except through the
-// GCM sealing function. The input plaintext slice is zeroized in
-// place before Emit returns. Callers that want to zero it themselves
-// remain free to do so — the extra pass here is defense in depth,
-// not a replacement for caller discipline.
+// The StagedIssuer REFUSES an emission where the active policy is not the
+// one the session was issued under (R-7, docs/doctrine/README.md).
 //
-// Corresponds to P3 §[0018]. Canonical term: "Staged Disclosure" —
-// docs/doctrine/terminology.md §3.
+// No plaintext leaves this package except through the GCM sealing
+// function. Emit zeroizes the input plaintext slice in place before it
+// returns; a caller may zero it too.
 //
 // # Concurrency
 //
@@ -215,9 +205,9 @@ type EmitParams struct {
 	// copy before calling Emit.
 	Plaintext []byte
 
-	// RecipientKeyID identifies the external-compute binding key.
-	// The sealed ciphertext is protected against any principal that
-	// does not hold the private half of this key. REQUIRED non-zero.
+	// RecipientKeyID names the recipient's sealing key, an AES-256 key
+	// that both hosts hold and that the worker opens the component with.
+	// It goes into the seal's associated data. REQUIRED non-zero.
 	RecipientKeyID ids.KeyID
 }
 
@@ -373,30 +363,16 @@ func (s *StagedIssuer) SequenceIndex() uint32 {
 	return s.counter
 }
 
-// IsFinalized reports whether Finalize has been called.
-func (s *StagedIssuer) IsFinalized() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.finalized
-}
-
-// SessionID returns the session this issuer is bound to. Exposed for
-// audit-event producers.
-func (s *StagedIssuer) SessionID() ids.SessionID {
-	return s.session.SessionID
-}
-
 // ---- helpers --------------------------------------------------------------
 
 // AAD for the GCM seal is produced by
 // disclosure_message.BuildRecipientAAD. That function is the single
-// source of truth for the five-field AAD shape; both the release side
-// (this file) and the receive side (/internal/reassembly/) call it.
-// Keeping it in the contract package enforces doctrine invariant #1:
-// receive-side code never imports release-side authority packages.
+// source of truth for the five-field AAD shape: the seal made here and
+// the AAD that cmd/sagvd sends the worker beside the ciphertext
+// (jobRequestFrom) both come from it.
 
-// validateEmitParams is the pre-lock structural gate on EmitParams.
-// Split out so Emit's happy-path flow stays readable.
+// validateEmitParams checks the fields of EmitParams. Emit calls it
+// before it takes the lock.
 func validateEmitParams(p EmitParams) error {
 	if p.ComponentID.IsZero() {
 		return shared_errors.Structural(
@@ -423,8 +399,6 @@ func validateEmitParams(p EmitParams) error {
 }
 
 // zeroBytes overwrites b with zeros. Noop on nil / empty slice.
-// Extracted so the Emit function is self-documenting about its
-// zeroization commitment.
 func zeroBytes(b []byte) {
 	for i := range b {
 		b[i] = 0

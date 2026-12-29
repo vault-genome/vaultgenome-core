@@ -299,7 +299,8 @@ func TestConfig_Validate_TEEProviders(t *testing.T) {
 			[]string{"tee.seed_path applies to the simulated provider", "tee.insecure_simulation applies to the simulated provider"}},
 		"sev-snp clean":                  {func(c *Config) { c.TEE.Provider = "gcp-sev-snp"; c.TEE.SeedPath = ""; c.TEE.InsecureSimulation = false }, nil},
 		"peer unknown":                   {func(c *Config) { c.TEE.Peer.Provider = "sgx?" }, []string{"tee.peer.provider invalid"}},
-		"peer unsupported":               {func(c *Config) { c.TEE.Peer.Provider = "azure-sgx" }, []string{"no verifier this build can run"}},
+		"peer unsupported":               {func(c *Config) { c.TEE.Peer.Provider = "aws-nitro" }, []string{"no verifier this build can run"}},
+		"peer of a family not here":      {func(c *Config) { c.TEE.Peer.Provider = "azure-sgx" }, []string{"tee.peer.provider invalid", `unknown provider "azure-sgx"`}},
 		"simulated peer without key":     {func(c *Config) { c.TEE.Peer.PublicKeyPath = "" }, []string{"tee.peer.public_key_path required"}},
 		"simulated peer with AMD fields": {func(c *Config) { c.TEE.Peer.AMDCertChainPath = "/x/chain.pem" }, []string{"apply to a gcp-sev-snp, azure-cgpu, azure-sev-snp or aws-sev-snp peer only"}},
 		"sev-snp peer without chain": {func(c *Config) { c.TEE.Peer.Provider = "gcp-sev-snp"; c.TEE.Peer.PublicKeyPath = "" },
@@ -357,7 +358,7 @@ func TestTEEConfig_Auto(t *testing.T) {
 	}
 }
 
-// tee.sealer (ADR 0025, step 1b): auto by default, tee or tpm2 by choice,
+// tee.sealer (ADR 0025): auto by default, tee or tpm2 by choice,
 // anything else refused.
 func TestTEEConfig_SealerMode(t *testing.T) {
 	c := DefaultConfig()

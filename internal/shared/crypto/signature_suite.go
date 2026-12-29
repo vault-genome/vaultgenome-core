@@ -23,9 +23,8 @@ import (
 
 // SignatureSuite names a signature algorithm, its parameter set and its
 // hash (ADR 0031). A suite id never changes meaning; a new triple is a
-// new id. Every signed record carries the id of the suite its signature
-// was made under in its `alg` field — absent, the record is ed25519,
-// what every record before ADR 0031 carried.
+// new id. A signed record names the suite of its signature in its `alg`
+// field; a record without one is signed under ed25519.
 type SignatureSuite string
 
 const (
@@ -59,7 +58,7 @@ const (
 	ecdsaP384SignatureLen = 2 * ecdsaP384ScalarSize
 )
 
-// Suites lists every suite in registry order.
+// Suites lists every suite in registry order. It is for tests.
 func Suites() []SignatureSuite {
 	return []SignatureSuite{SuiteEd25519, SuiteECDSAP384SHA384, SuiteMLDSA87}
 }
@@ -515,15 +514,6 @@ func ParsePublicKeyPKIX(der []byte) (SignatureSuite, []byte, error) {
 	return "", nil, shared_errors.Structural(shared_errors.CodeFieldValueInvalid, "crypto: public key is not of a registered signature suite", nil)
 }
 
-// ParsePublicKeyPEM reads a PEM "PUBLIC KEY" block as ParsePublicKeyPKIX.
-func ParsePublicKeyPEM(data []byte) (SignatureSuite, []byte, error) {
-	block, _ := pem.Decode(data)
-	if block == nil || block.Type != "PUBLIC KEY" {
-		return "", nil, shared_errors.Structural(shared_errors.CodeFieldValueInvalid, "crypto: expected a PEM \"PUBLIC KEY\" block", nil)
-	}
-	return ParsePublicKeyPKIX(block.Bytes)
-}
-
 // SuitePublicKey is a public key named with its suite: the raw encoding
 // of the suite (PublicKeySize bytes) and the suite id. It is what a
 // verifier pins — an operator key, a sentinel key, a peer authority —
@@ -543,14 +533,6 @@ func (k *SigningKey) Public() SuitePublicKey {
 
 // IsZero reports whether the key is unset.
 func (k SuitePublicKey) IsZero() bool { return k.Suite == "" && len(k.Bytes) == 0 }
-
-// Verify checks sig over msg under the key.
-func (k SuitePublicKey) Verify(msg, sig []byte) error {
-	if k.Suite == "" {
-		return shared_errors.Structural(shared_errors.CodeRequiredFieldMissing, "crypto: public key names no signature suite", nil)
-	}
-	return VerifySuite(k.Suite, k.Bytes, msg, sig)
-}
 
 // VerifyRecord checks the signature a record carries under the key: the
 // record's alg (absent means ed25519) must be the key's suite, and sig
@@ -586,8 +568,7 @@ func VerifyRecord(suite SignatureSuite, pub []byte, alg SignatureSuite, msg, sig
 }
 
 // SuiteOrDefault is the suite a configuration names: the empty string is
-// ed25519 — what every configuration before ADR 0031 meant — and any
-// other value must be a registered id.
+// ed25519, and any other value must be a registered id.
 func SuiteOrDefault(s string) (SignatureSuite, error) {
 	if s == "" {
 		return SuiteEd25519, nil

@@ -209,12 +209,6 @@ func (w Word) Newest() (HeldShare, bool) {
 	return w.Held[len(w.Held)-1], true
 }
 
-// Holds reports whether the word says the custodian holds the share of
-// that generation, of that key and that sharing.
-func (w Word) Holds(generation uint64, keyID, sharing string) bool {
-	return slices.Contains(w.Held, HeldShare{Generation: generation, KeyID: keyID, Sharing: sharing})
-}
-
 // FaultOn returns the fault the word reports on that generation's key.
 func (w Word) FaultOn(generation uint64, keyID string) (ShareFault, bool) {
 	for _, f := range w.Faults {

@@ -25,10 +25,8 @@ section identifies:
 - [A fleet under one rule, and the stop](#a-fleet-under-one-rule-and-the-stop)
 - [The person's console](#the-persons-console)
 - [AWS Nitro Enclaves (aws-nitro)](#aws-nitro-enclaves-aws-nitro)
-- [Azure Confidential Computing — SGX (azure-sgx)](#azure-confidential-computing--sgx-azure-sgx)
 - [GCP Confidential VMs — SEV-SNP (gcp-sev-snp, gcp-sev-snp-vtpm)](#gcp-confidential-vms--sev-snp-gcp-sev-snp-gcp-sev-snp-vtpm-with-the-boot-chain)
 - [AWS EC2 — SEV-SNP under a VLEK (aws-sev-snp)](#aws-ec2--sev-snp-under-a-vlek-aws-sev-snp)
-- [Intel SGX bare metal (intel-sgx-dcap)](#intel-sgx-bare-metal-intel-sgx-dcap)
 - [GCP Confidential VMs — Intel TDX (gcp-tdx)](#gcp-confidential-vms--intel-tdx-gcp-tdx)
 - [Azure confidential GPU VM (azure-cgpu, azure-sev-snp)](#azure-confidential-gpu-vm--sev-snp-vtpm-and-an-h100-azure-cgpu)
 - [Simulated backend (simulated)](#simulated-backend-simulated)
@@ -429,31 +427,6 @@ that verified the enclave's attestation document against its policy.
 
 ---
 
-## Azure Confidential Computing — SGX (`azure-sgx`)
-
-> **Kit, not product.** The tree ships no verifier for this backend
-> (`VERIFIABLE-CLAIMS.md`, "What we do not claim"); the section states the
-> boundary and the properties a verifier would have to establish, and is
-> what the measurement kit under `scripts/hardware-test/azure-sgx` is checked
-> against.
-
-### Threat table
-
-| STRIDE | Threat | Mitigation |
-|--------|--------|------------|
-| **S** Spoofing | Attacker forges an SGX quote | quote signed by platform's PCK chained to Intel SGX Root CA; verified locally (DCAP) or via MAA JWT signed by Microsoft (MAA mode) |
-| **S** Spoofing | MAA endpoint impersonation | TLS to `*.attest.azure.net` with HSTS; JWT verification against MAA's published JWKS pinned in config |
-| **T** Tampering | Attacker rebuilds enclave with malicious code | MRENCLAVE changes; verifier's `AcceptableMRENCLAVES` set rejects unpinned values; `MRSIGNER` enforced if non-empty |
-| **T** Tampering | Attacker swaps Quoting Enclave (QE) for malicious one | QE identity verified as part of DCAP collateral; PCCS-served collateral pinned to Intel-published QE identities |
-| **R** Repudiation | Workers in different DCsv2 regions claim the same identity | MRENCLAVE alone is insufficient — Vault Genome combines MRENCLAVE with Microsoft-issued attestation token's `x-ms-policy-hash` claim |
-| **I** Information disclosure | Side-channel against SGX (Spectre, Foreshadow, MDS, Plundervolt) | Intel publishes microcode + ISVSVN updates; verifier's `MinISVSVN` floor rejects revoked enclave versions; operators must update the floor on each Intel TCB Recovery Event |
-| **I** Information disclosure | Operator-side memory dump of the worker process leaks SGX-derived keys | impossible — SGX sealing key is in protected memory; the only externally-visible bytes are sealed ciphertext |
-| **D** DoS | MAA endpoint unavailable | DCAP fallback mode (offline verification) supported; verifier mode set per-deployment via `AzureSGXVerifierConfig.Mode` |
-| **D** DoS | PCCS unavailable in DCAP mode | operator's responsibility to mirror collateral; refresh interval `CollateralRefreshInterval` tuneable; cached collateral usable until expiry |
-| **E** Elevation of privilege | Attacker leverages a known SGX TCB vulnerability | enforce minimum TCB via `MinISVSVN`; revocation visible through MAA `x-ms-tcb-status` claim; verifier rejects "OutOfDate" or "Revoked" status |
-
----
-
 ## GCP Confidential VMs — SEV-SNP (`gcp-sev-snp`; `gcp-sev-snp-vtpm` with the boot chain)
 
 On Compute Engine the chip's launch MEASUREMENT is Google's UEFI — Google
@@ -471,7 +444,7 @@ measures the boot and is software outside the TEE).
 | STRIDE | Threat | Mitigation |
 |--------|--------|------------|
 | **S** Spoofing | Attacker forges a SEV-SNP report | report signed by VCEK (per-CPU AMD-issued cert); VCEK chains to AMD Root CA (ARK); `verifyAMDChain` checks against pinned `AMDRootPEM` |
-| **S** Spoofing | Attacker presents a stale report | `REPORT_DATA[:32] = SHA-256(nonce)` binds report to challenger nonce; verifier checks `nonceMatchesReportDataSEV` |
+| **S** Spoofing | Attacker presents a stale report | `REPORT_DATA[:32] = SHA-256(nonce)` binds report to challenger nonce; verifier checks `nonceMatchesReportData` |
 | **T** Tampering | Attacker rebuilds VM image with malicious code | `gcp-sev-snp-vtpm`: the boot the vTPM measured — GRUB, the kernel, its command line and initrd in PCRs 8–9 — must be one the policy names (`pcr_digests`, required), and the key files are sealed to the chip and to that boot (`tee.sealer` both), so another kernel gets no key and opens no file on the same chip (C53). The launch MEASUREMENT (SHA-384 of the guest pages at launch, `AcceptableMeasurements`) holds the firmware: Google's UEFI under `gcp-sev-snp`, the same whatever the disk holds; HOST_DATA pinning available for hypervisor-set context |
 | **S** Spoofing | Another instance's vTPM quote presented beside this chip's report | `REPORT_DATA[32:] = SHA-256` of the attestation key that signs the quote; the key's certificate chains to Google's pinned EK/AK root and names the instance, its project (`gce_project_ids`) and that it is production |
 | **T** Tampering | The vTPM's boot measurement is forged | the vTPM is Google's: it is trusted for the boot as Google is for the firmware the chip measures; against everyone else, its quotes carry the challenger's nonce and are signed by the key Google certified |
@@ -518,43 +491,6 @@ its fleet, within which a sealed file is portable).
 | **D** DoS | AMD KDS unavailable | not consulted at verification: the VLEK travels with the report; the ASVK+ARK chain is the operator's file, fetched once |
 | **E** Elevation of privilege | TCB rollback to vulnerable firmware | the attack record's floors per variant (ADR 0033), the mitigation vector, ALIAS_CHECK_COMPLETE, `MinReportedTCB` — as under `gcp-sev-snp`; a new TCB is a new VLEK from AWS |
 | **E** Elevation of privilege | A guest with DEBUG, or at another VMPL | refused as under `gcp-sev-snp` |
-
-## Intel SGX bare metal (`intel-sgx-dcap`)
-
-> **Kit, not product.** The tree ships no verifier for this backend
-> (`VERIFIABLE-CLAIMS.md`, "What we do not claim"); the section states the
-> boundary and the properties a verifier would have to establish, and is
-> what a measurement kit for this backend would be checked against. The tree
-> has none yet; `scripts/hardware-test/azure-sgx` measures SGX on Azure.
-
-### Threat table
-
-| STRIDE | Threat | Mitigation |
-|--------|--------|------------|
-| **S** Spoofing | Attacker presents a quote from a non-attested SGX system | DCAP local verification chains to Intel SGX Root CA (`IntelRootPEM`); failed chain validation returns Integrity error |
-| **S** Spoofing | Attacker uses an unsigned enclave | MRSIGNER pinning rejects unblessed signers; `AcceptableMRSIGNERS` is the operator's policy |
-| **T** Tampering | Operator with physical access reads SGX-sealed data | hardware-defended; even with physical access the sealing key is bound to the chip's fuses and PRMRR. Defence-in-depth: wrap the SGX-sealed blob with HSM key (`hsmWrap` / `IntelSGXSealer.hsmSlot`) |
-| **T** Tampering | PCCS serves stale collateral | `CollateralRefreshInterval` enforces freshness; operators must mirror Intel's published TCB info + QE identity + PCK CRL on schedule |
-| **R** Repudiation | Operator denies an enclave produced a particular output | quote includes ISVPRODID + ISVSVN + REPORT_DATA; sagvd's audit log records every release with the verified MRENCLAVE |
-| **I** Information disclosure | Side-channel attacks (Foreshadow, RIDL, ZombieLoad, MDS, Plundervolt) | enforce minimum TCB via `MinISVSVN`; operators required to disable SMT for high-risk deployments (banking config); HSM-wrap defence-in-depth |
-| **I** Information disclosure | Cold-boot attack on RAM | SGX integrity tree validates RAM contents on each access; PRMRR-protected pages encrypted with chip-resident key |
-| **D** DoS | PCCS down → no fresh collateral | operator runs PCCS locally (sovereign deployment requirement); cached collateral usable until configured expiry |
-| **D** DoS | SGX driver wedge under high load | per-Producer mutex serialises ECALLs; daemon health probe surfaces stuck Quote calls (operator alerts via Prometheus `vg_tee_attestation_total{result="error"}`) |
-| **E** Elevation of privilege | Privileged OS user calls into the enclave with crafted parameters | enclave EDL declares parameter directions explicitly (`[in]`, `[out]`, `[user_check]`); no `[user_check]` in our enclave; ECALL signature verified by SGX SDK |
-
-### Trust assumptions specific to Intel SGX bare metal
-
-- **Trusted**: Intel SGX hardware, Intel SGX Root CA, operator's
-  PCCS server, operator's HSM (if HSM-wrap enabled).
-- **Untrusted**: BIOS / firmware (verified at boot via TXT/measured
-  boot, deployment responsibility), OS kernel (relative to the
-  enclave's running code).
-- **Compromised at deployment time**: an attacker with bare-metal
-  physical access who has not yet observed an enclave run can
-  potentially extract sealing keys via cold-boot or chip-decap
-  attacks — operators with this threat model must combine SGX with
-  HSM-wrap (`IntelSGXSealer.hsmSlot`) and physical security controls
-  (locked cage, intrusion sensors).
 
 ---
 

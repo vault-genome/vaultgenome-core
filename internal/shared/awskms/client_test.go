@@ -24,7 +24,7 @@ import (
 )
 
 // The four roots are Amazon's, by the SHA-256 fingerprints the repository
-// page publishes (library 86caa31e9b7c…, read 2026-10-23).
+// page publishes (https://www.amazontrust.com/repository/).
 func TestAmazonRootsArePinned(t *testing.T) {
 	want := map[string]string{
 		"AmazonRootCA1.pem": "8ecde6884f3d87b1125ba31ac3fcb13d7016de7f57cc904fe1cb97c6ae98196e",
@@ -150,12 +150,6 @@ func TestOperationsOnTheWire(t *testing.T) {
 				return 200, map[string]any{"CiphertextForRecipient": make([]byte, 600), "KeyId": keyARN, "EncryptionAlgorithm": "SYMMETRIC_DEFAULT"}
 			}
 			return 200, map[string]any{"Plaintext": []byte("secret"), "KeyId": keyARN, "EncryptionAlgorithm": "SYMMETRIC_DEFAULT"}
-		case "GenerateRandom":
-			require.EqualValues(t, 32, in["NumberOfBytes"])
-			if _, ok := in["Recipient"]; ok {
-				return 200, map[string]any{"CiphertextForRecipient": make([]byte, 600)}
-			}
-			return 200, map[string]any{"Plaintext": make([]byte, 32)}
 		}
 		t.Fatalf("unexpected operation %s", op)
 		return 0, nil
@@ -174,13 +168,7 @@ func TestOperationsOnTheWire(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []byte("secret"), out.Plaintext)
 
-	r, err := c.GenerateRandom(ctx, 32, nil)
-	require.NoError(t, err)
-	require.Len(t, r.Plaintext, 32)
-	r, err = c.GenerateRandom(ctx, 32, &Recipient{AttestationDocument: []byte{1}})
-	require.NoError(t, err)
-	require.Len(t, r.CiphertextForRecipient, 600)
-	require.EqualValues(t, 5, f.calls.Load())
+	require.EqualValues(t, 3, f.calls.Load())
 }
 
 func TestAnswersOutsideTheirFormAreRefused(t *testing.T) {
@@ -231,10 +219,8 @@ func TestAnswersOutsideTheirFormAreRefused(t *testing.T) {
 			func(c *Client) error { _, err := c.GenerateDataKey(ctx, keyARN, nil); return err }, "a ciphertext blob of 0 bytes"},
 		"data key under another key": {map[string]any{"Plaintext": make([]byte, 32), "CiphertextBlob": []byte{1}, "KeyId": "arn:aws:kms:us-east-2:1:key/x"},
 			func(c *Client) error { _, err := c.GenerateDataKey(ctx, keyARN, nil); return err }, "not " + keyARN},
-		"short random": {map[string]any{"Plaintext": make([]byte, 31)},
-			func(c *Client) error { _, err := c.GenerateRandom(ctx, 32, nil); return err }, "31 bytes for 32 asked"},
 		"refused": {nil,
-			func(c *Client) error { _, err := c.GenerateRandom(ctx, 32, nil); return err }, "AccessDeniedException"},
+			func(c *Client) error { _, err := c.GenerateDataKey(ctx, keyARN, nil); return err }, "AccessDeniedException"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, c := newFake(t, creds, func(string, map[string]any) (int, any) {
@@ -253,7 +239,7 @@ func TestAPIErrorsAreNamed(t *testing.T) {
 	_, c := newFake(t, creds, func(string, map[string]any) (int, any) {
 		return 400, map[string]any{"__type": "com.amazon.coral.service#AccessDeniedException", "Message": "it is not allowed: " + strings.Repeat("m", 600) + " because no policy allows it"}
 	})
-	_, err := c.GenerateRandom(context.Background(), 8, nil)
+	_, err := c.GenerateDataKey(context.Background(), keyARN, nil)
 	require.True(t, IsAccessDenied(err))
 	var e *APIError
 	require.ErrorAs(t, err, &e)
@@ -264,16 +250,16 @@ func TestAPIErrorsAreNamed(t *testing.T) {
 	require.False(t, IsAccessDenied(io.EOF))
 
 	_, c = newFake(t, creds, func(string, map[string]any) (int, any) { return 500, map[string]any{} })
-	_, err = c.GenerateRandom(context.Background(), 8, nil)
+	_, err = c.GenerateDataKey(context.Background(), keyARN, nil)
 	require.ErrorAs(t, err, &e)
 	require.Equal(t, "unknown", e.Type)
 
-	// KMS answers InvalidCiphertextException with no message at all (as it
-	// did on hardware); the error then ends at the request's ID.
+	// KMS answers InvalidCiphertextException with no message at all; the
+	// error then ends at the request's ID.
 	_, c = newFake(t, creds, func(string, map[string]any) (int, any) {
 		return 400, map[string]any{"__type": "com.amazon.coral.service#InvalidCiphertextException"}
 	})
-	_, err = c.GenerateRandom(context.Background(), 8, nil)
+	_, err = c.GenerateDataKey(context.Background(), keyARN, nil)
 	require.ErrorAs(t, err, &e)
 	require.Equal(t, "awskms: KMS refused (HTTP 400, InvalidCiphertextException, request req-123)", e.Error())
 	require.False(t, strings.HasSuffix(err.Error(), ": "), "%q", err.Error())
@@ -291,7 +277,7 @@ func TestTheFakeChecksTheSignature(t *testing.T) {
 	c, err := New(Config{Region: "us-east-2", Endpoint: "example.com", Credentials: StaticCredentials(wrong), RootCAs: pool,
 		Dial: func(ctx context.Context) (net.Conn, error) { return net.Dial("tcp", srv.Listener.Addr().String()) }})
 	require.NoError(t, err)
-	_, err = c.GenerateRandom(context.Background(), 8, nil)
+	_, err = c.GenerateDataKey(context.Background(), keyARN, nil)
 	var e *APIError
 	require.ErrorAs(t, err, &e)
 	require.Equal(t, "InvalidSignatureException", e.Type)
@@ -312,7 +298,7 @@ func TestMalformedAnswers(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f, c := newFake(t, creds, nil)
 			f.raw = func(string) []byte { return tc.raw }
-			_, err := c.GenerateRandom(context.Background(), 8, nil)
+			_, err := c.GenerateDataKey(context.Background(), keyARN, nil)
 			require.ErrorContains(t, err, tc.want)
 		})
 	}
@@ -328,7 +314,7 @@ func TestTLSIsVerifiedAgainstThePool(t *testing.T) {
 		c, err := New(Config{Region: "us-east-2", Endpoint: "example.com", Credentials: StaticCredentials(creds), RootCAs: pool,
 			Dial: func(ctx context.Context) (net.Conn, error) { return net.Dial("tcp", srv.Listener.Addr().String()) }})
 		require.NoError(t, err)
-		_, err = c.GenerateRandom(context.Background(), 8, nil)
+		_, err = c.GenerateDataKey(context.Background(), keyARN, nil)
 		require.ErrorContains(t, err, "certificate")
 	}
 }
@@ -338,8 +324,10 @@ func TestTLSIsVerifiedAgainstThePool(t *testing.T) {
 func TestNoProxyFromTheEnvironment(t *testing.T) {
 	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
 	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
-	_, c := newFake(t, creds, func(string, map[string]any) (int, any) { return 200, map[string]any{"Plaintext": make([]byte, 8)} })
-	_, err := c.GenerateRandom(context.Background(), 8, nil)
+	_, c := newFake(t, creds, func(string, map[string]any) (int, any) {
+		return 200, map[string]any{"Plaintext": make([]byte, 32), "CiphertextBlob": []byte{1}, "KeyId": keyARN}
+	})
+	_, err := c.GenerateDataKey(context.Background(), keyARN, nil)
 	require.NoError(t, err)
 }
 
@@ -354,9 +342,7 @@ func TestRequestRefusals(t *testing.T) {
 	require.ErrorContains(t, err, "6145 bytes")
 	_, err = c.Decrypt(ctx, DecryptInput{KeyID: keyARN, CiphertextBlob: []byte{1}, Recipient: &Recipient{}})
 	require.ErrorContains(t, err, "an attestation document of 0 bytes")
-	_, err = c.GenerateRandom(ctx, 0, nil)
-	require.ErrorContains(t, err, "1 to 1024")
-	_, err = c.GenerateRandom(ctx, 8, &Recipient{AttestationDocument: make([]byte, MaxAttestationBytes+1)})
+	_, err = c.Decrypt(ctx, DecryptInput{KeyID: keyARN, CiphertextBlob: []byte{1}, Recipient: &Recipient{AttestationDocument: make([]byte, MaxAttestationBytes+1)}})
 	require.ErrorContains(t, err, "an attestation document of")
 	_, err = c.GenerateDataKey(ctx, "", nil)
 	require.ErrorContains(t, err, "no key ID")
@@ -373,7 +359,7 @@ func TestRequestRefusals(t *testing.T) {
 	}
 	c2, err := New(Config{Region: "us-east-2", Credentials: StaticCredentials{}})
 	require.NoError(t, err)
-	_, err = c2.GenerateRandom(ctx, 8, nil)
+	_, err = c2.GenerateDataKey(ctx, keyARN, nil)
 	require.ErrorContains(t, err, "static credentials without")
 	require.Equal(t, "kms.us-east-2.amazonaws.com", c2.host)
 }

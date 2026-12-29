@@ -78,20 +78,19 @@ func (g *fakeIDGen) NewDecisionID() (ids.DecisionID, error) {
 }
 
 // producerBackedTransport simulates a destination by holding a real
-// tee.Producer. By default it behaves like an honest destination of ADR
-// 0009 and ADR 0029 under the general profile: it takes the first suite
-// the source offers that the general profile accepts, generates a key
-// under it per handshake and quotes over RecipientChallengeV2(suite,
-// key, nonce). The remaining knobs model destinations and networks that
-// must be refused.
+// tee.Producer. By default it behaves as a destination does under the
+// general profile (ADR 0009, ADR 0029): it takes the first suite the source
+// offers that the general profile accepts, generates a key under it per
+// handshake and quotes over RecipientChallengeV2(suite, key, nonce). The
+// remaining knobs model destinations and networks that must be refused.
 type producerBackedTransport struct {
 	producer      tee.Producer
 	handshakeErr  error
 	tokenErr      error
 	emptyEvidence bool // destination returns no Evidence
 
-	withholdKey    bool        // destination presents no recipient key (pre-ADR-0009)
-	withholdSuite  bool        // destination presents a key but names no suite (pre-ADR-0029)
+	withholdKey    bool        // destination presents no recipient key
+	withholdSuite  bool        // destination presents a key but names no suite
 	answerSuite    string      // destination labels its answer with this suite instead of the real one
 	suites         SuitePolicy // the destination's own policy; zero = general
 	quoteBareNonce bool        // destination quotes over the bare nonce, not the challenge
@@ -209,8 +208,8 @@ func (t *producerBackedTransport) SendKeyReleaseToken(
 	return nil
 }
 
-// deterministicNonceSource returns a fixed-content nonce padded to n
-// bytes; lets us assert nonce-related fields without RNG variability.
+// deterministicNonceSource returns a nonce of n equal bytes, so that a test
+// can say what the fields made from it have to be.
 func deterministicNonceSource(seed byte) NonceSource {
 	return func(n int) ([]byte, error) {
 		out := make([]byte, n)
@@ -248,7 +247,7 @@ type fixture struct {
 
 func makeFixture(t *testing.T) *fixture {
 	t.Helper()
-	return makeFixtureWith(t, nil)
+	return makeFixtureWith(t)
 }
 
 // makeFixtureUnder builds the fixture with the source under the given
@@ -256,13 +255,12 @@ func makeFixture(t *testing.T) *fixture {
 // test sets f.transport.suites).
 func makeFixtureUnder(t *testing.T, suites SuitePolicy) *fixture {
 	t.Helper()
-	return makeFixtureWith(t, nil, func(c *Config) { c.Suites = suites })
+	return makeFixtureWith(t, func(c *Config) { c.Suites = suites })
 }
 
-// makeFixtureWith builds the fixture with the destination's verifier
-// wrapped — a verifier that says more than the measurement, for the
-// audit record tests — or as it is when wrap is nil.
-func makeFixtureWith(t *testing.T, wrap func(tee.Verifier) tee.Verifier, tune ...func(*Config)) *fixture {
+// makeFixtureWith builds the fixture with the coordinator's configuration
+// changed by tune.
+func makeFixtureWith(t *testing.T, tune ...func(*Config)) *fixture {
 	t.Helper()
 	clock := shared_time.NewFakeClock(stdtime.Date(2026, 5, 9, 12, 0, 0, 0, stdtime.UTC))
 
@@ -285,11 +283,10 @@ func makeFixtureWith(t *testing.T, wrap func(tee.Verifier) tee.Verifier, tune ..
 	destMeasurementBytes := make([]byte, 32)
 	copy(destMeasurementBytes, destMeasurement[:])
 
-	var verifier tee.Verifier = tee.NewSimulatedVerifier(destProducer.PublicKey(), destMeasurement)
-	if wrap != nil {
-		verifier = wrap(verifier)
-	}
-	registry := tee.NewRegistryOf(map[tee.Provider]tee.Verifier{tee.ProviderSimulated: verifier})
+	registry, err := tee.NewRegistry([]tee.RegistrySpec{{Provider: tee.ProviderSimulated, Spec: tee.VerifierSpec{
+		Provider: tee.ProviderSimulated, AttestorPubKey: destProducer.PublicKey(), ExpectedMeasurement: destMeasurement,
+	}}})
+	require.NoError(t, err)
 
 	policy, err := NewAllowListPolicy("policy-test-v1", map[tee.Provider][][]byte{
 		tee.ProviderSimulated: {destMeasurementBytes},
@@ -540,7 +537,7 @@ func TestCoordinateRestore_RefusesAnswerWithoutSuite(t *testing.T) {
 
 // A suite label swapped in transit for one of another key size is refused
 // as a key that is no key of that suite; the challenge commits to the
-// label as well, for the day two suites share a key size.
+// label as well, for suites that share a key size.
 func TestCoordinateRestore_RefusesSwappedSuiteLabel(t *testing.T) {
 	t.Parallel()
 	f := makeFixture(t)
@@ -570,13 +567,12 @@ func TestCoordinateRestore_CNSASourceMeetsFIPSDestinationOnTheHybrid(t *testing.
 	require.Len(t, f.transport.recipientPub, 1665)
 }
 
-// TestCoordinateRestore_DefectB_TokenPlusMeasurementRevealsNothing is the
-// regression test for defect (b). The old wrap key was
-// SHA-256("vault-genome-xcc-wrap-v1" ‖ measurement), and the measurement is
-// public, so anyone holding a token could open its DEKs. An eavesdropper
-// with the token and the measurement must now learn nothing, whichever way
-// they try to use the measurement.
-func TestCoordinateRestore_DefectB_TokenPlusMeasurementRevealsNothing(t *testing.T) {
+// TestCoordinateRestore_TokenPlusMeasurementRevealsNothing holds
+// that a token and the destination's measurement give nobody the key (ADR
+// 0009). The measurement is public: a wrap key derived from it,
+// SHA-256(label ‖ measurement), opens for everyone. An eavesdropper with
+// both learns nothing, whichever way the measurement is used.
+func TestCoordinateRestore_TokenPlusMeasurementRevealsNothing(t *testing.T) {
 	t.Parallel()
 	f := makeFixture(t)
 	req := validRequest(f)

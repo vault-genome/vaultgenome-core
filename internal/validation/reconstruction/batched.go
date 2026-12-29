@@ -20,10 +20,12 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/validation/equivalence"
 )
 
-// BatchedExternalBackend is ExternalBackend for a backend that loads a
-// real model: it runs the backend once, for every fixture, and serves each
-// door's recompute from those outputs. A model that takes seconds to load
-// then loads once per gate, not once per fixture.
+// BatchedExternalBackend adapts an out-of-process recompute backend into a
+// RecomputeFunc, so a program written in any language can serve a ladder
+// door and the Go code needs no numeric library. It runs the backend once,
+// for every fixture, and serves each door's recompute from those outputs. A
+// model that takes seconds to load then loads once per gate, not once per
+// fixture.
 //
 // Protocol (the vg_genome door speaks both forms):
 //
@@ -61,6 +63,12 @@ type batchRequest struct {
 
 type batchResponse struct {
 	Outputs map[string]extResponse `json:"outputs"`
+}
+
+type extResponse struct {
+	DType  string `json:"dtype"`
+	Shape  []int  `json:"shape"`
+	RawB64 string `json:"raw_b64"`
 }
 
 // Recompute is the RecomputeFunc: the first call runs the batch.

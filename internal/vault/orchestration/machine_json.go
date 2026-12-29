@@ -19,7 +19,7 @@ func (s State) MarshalText() ([]byte, error) { return []byte(s.String()), nil }
 // UnmarshalText parses a State from its name, so a JSON view reads back.
 func (s *State) UnmarshalText(b []byte) error {
 	name := string(b)
-	for candidate := StateUnstarted; candidate <= StateCrossCloudHandshake; candidate++ {
+	for candidate := StateUnstarted; candidate <= StateIncidentTerminated; candidate++ {
 		if candidate.String() == name {
 			*s = candidate
 			return nil

@@ -77,7 +77,7 @@ func TestSuites_TableMatchesTheStandards(t *testing.T) {
 }
 
 // A v1 suite is read-only: Wrap refuses it by name, Unwrap opens what
-// 0.7.0 wrapped (the fixtures were written by the 0.7.0 tree at b0ee2a5).
+// 0.7.0 wrapped (testdata/kms-v1-wraps.json was written by it).
 func TestSuite_V1IsReadOnly(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile("testdata/kms-v1-wraps.json")
@@ -261,7 +261,7 @@ func TestSuite_ValidateRecipientPublicKey(t *testing.T) {
 }
 
 // The v2 challenge commits to the suite, the key and the nonce, each
-// behind its length, and differs from the v1 challenge of ADR 0009.
+// behind its length.
 func TestRecipientChallengeV2_BindsSuiteKeyAndNonce(t *testing.T) {
 	t.Parallel()
 	if !SuiteHPKEX25519.Available() {
@@ -279,7 +279,6 @@ func TestRecipientChallengeV2_BindsSuiteKeyAndNonce(t *testing.T) {
 	require.NotEqual(t, c, RecipientChallengeV2(SuiteHPKEP384, pub, nonce), "the suite label is committed")
 	require.NotEqual(t, c, RecipientChallengeV2(SuiteHPKEX25519, other, nonce), "a substituted key changes it")
 	require.NotEqual(t, c, RecipientChallengeV2(SuiteHPKEX25519, pub, []byte("0123456789abcdeX")), "a different nonce changes it")
-	require.NotEqual(t, c, RecipientChallenge(pub, nonce), "v1 and v2 never coincide")
 	// Length prefixes: moving a byte from the suite into the key is another challenge.
 	require.NotEqual(t, c, RecipientChallengeV2(Suite(string(SuiteHPKEX25519)[:len(SuiteHPKEX25519)-1]),
 		append([]byte{SuiteHPKEX25519[len(SuiteHPKEX25519)-1]}, pub...), nonce))

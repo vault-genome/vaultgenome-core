@@ -91,48 +91,6 @@ func (v *RingView) Primary() Shown {
 	return v.at
 }
 
-// ViewReport is what one pass found: what each server asked said it is,
-// in which turn, and why a statement was not taken.
-type ViewReport struct {
-	Said    map[uint32]sentinel.ServerRole
-	Turns   map[uint32]uint64
-	Refused map[uint32]string
-	// Now is the view after the pass, and Moved whether the pass moved it.
-	Now   Shown
-	Moved bool
-}
-
-// Pass looks once: at this server's own sentinel, and at what every other
-// server of the fleet says of itself, each asked beside the others.
-func (v *RingView) Pass(ctx context.Context) ViewReport {
-	rep := ViewReport{Said: map[uint32]sentinel.ServerRole{}, Turns: map[uint32]uint64{}, Refused: map[uint32]string{}}
-	before := v.Primary()
-	v.lookAtOwn()
-	var (
-		mu     sync.Mutex
-		asking sync.WaitGroup
-	)
-	for _, server := range v.others() {
-		asking.Go(func() {
-			st, err := v.lookAt(ctx, server)
-			mu.Lock()
-			defer mu.Unlock()
-			if err != nil {
-				rep.Refused[server] = err.Error()
-				return
-			}
-			rep.Said[server] = st.Role
-			if st.Turn != nil {
-				rep.Turns[server] = *st.Turn
-			}
-		})
-	}
-	asking.Wait()
-	rep.Now = v.Primary()
-	rep.Moved = rep.Now.Turn != before.Turn || rep.Now.Primary != before.Primary
-	return rep
-}
-
 // others are the fleet's servers but this one, by index.
 func (v *RingView) others() []uint32 {
 	out := make([]uint32, 0, len(v.cfg.Policy.Fleet.Servers))

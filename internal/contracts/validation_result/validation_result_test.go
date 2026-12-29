@@ -108,7 +108,7 @@ func TestValidationResult_FindingSeverityMustBeKnown(t *testing.T) {
 	v := validPassFixture()
 	v.Dimensions[DimensionBehavioral] = DimensionVerdict{
 		Verdict: VerdictPass, Score: 0.97, Threshold: 0.95,
-		Details: []Finding{{Code: "probe.001", Severity: Severity("catastrophic"), Message: "x"}},
+		Details: []Finding{{Code: "equivalence_outlier", Severity: Severity("catastrophic"), Message: "x"}},
 	}
 	err := v.Validate()
 	require.Error(t, err)

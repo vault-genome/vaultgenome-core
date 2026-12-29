@@ -16,9 +16,7 @@ import (
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
-	"github.com/vault-genome/vaultgenome-core/internal/validation/behavioral"
 	"github.com/vault-genome/vaultgenome-core/internal/validation/operational"
-	"github.com/vault-genome/vaultgenome-core/internal/validation/semantic"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 )
 
@@ -32,16 +30,20 @@ const (
 	CodeServiceMissingSessionID   = "val_service.missing_session_id"
 	CodeServiceMissingManifestID  = "val_service.missing_manifest_id"
 
-	// CodeServiceDimensionNotEvaluable: ValidateInputs.Evaluated names a
+	// CodeServiceMissingSemanticVerdict and
+	// CodeServiceMissingBehavioralVerdict: ValidateInputs.Verdicts holds no
+	// verdict for that dimension.
+	CodeServiceMissingSemanticVerdict   = "val_service.missing_semantic_verdict"
+	CodeServiceMissingBehavioralVerdict = "val_service.missing_behavioral_verdict"
+
+	// CodeServiceDimensionNotEvaluable: ValidateInputs.Verdicts names a
 	// dimension this service always evaluates itself (operational), or
 	// one that does not exist.
 	CodeServiceDimensionNotEvaluable = "val_service.dimension_not_evaluable"
 )
 
 // DefaultAuditIDPrefix / DefaultResultIDPrefix prefix the release-side
-// validator's minted identifiers. Distinct from the receive-side
-// validator prefixes so that an observer inspecting a merged ledger
-// can tell the two families apart without parsing payloads.
+// validator's minted identifiers.
 const (
 	DefaultAuditIDPrefix  = "audit-rel-val-"
 	DefaultResultIDPrefix = "vr-rel-"
@@ -69,10 +71,11 @@ type ServiceOptions struct {
 	ResultIDPrefix string
 }
 
-// ValidationService composes the three dimension evaluators and the
-// aggregator into a single entry point. It owns only the audit chain,
-// the signer, and a monotonic counter used to mint distinct event IDs
-// and result IDs. All per-validation state lives in Inputs.
+// ValidationService runs the six operational checks, puts the verdicts of
+// all three dimensions on the record and aggregates them. It owns only the
+// audit chain, the signer, and a monotonic counter used to mint distinct
+// event IDs and result IDs. All per-validation state lives in
+// ValidateInputs.
 type ValidationService struct {
 	mu sync.Mutex
 
@@ -88,8 +91,8 @@ type ValidationService struct {
 }
 
 // NewValidationService constructs a ValidationService. Missing
-// dependencies refuse with Structural errors so the governance layer
-// can distinguish a configuration defect from a candidate-level defect.
+// dependencies refuse with Structural errors, so that a wrong
+// configuration is told from a candidate that does not pass.
 func NewValidationService(opts ServiceOptions) (*ValidationService, error) {
 	if opts.AuditChain == nil {
 		return nil, shared_errors.Structural(
@@ -138,33 +141,24 @@ func NewValidationService(opts ServiceOptions) (*ValidationService, error) {
 }
 
 // ValidateInputs bundles every per-request input the Service needs to
-// produce a ValidationResult. Each sub-evaluator's own Inputs struct is
-// embedded via a distinct field so tests can mutate one dimension
-// without touching the others.
+// produce a ValidationResult.
 type ValidateInputs struct {
 	SessionID  ids.SessionID
 	ManifestID ids.ManifestID
 
-	// Semantic is the candidate-vs-fixture byte-equality input.
-	Semantic semantic.Inputs
-
-	// Behavioral is the probe-suite input.
-	Behavioral behavioral.Inputs
-
-	// Operational is the six-sub-check input. Always evaluated; the
-	// §5 short-circuit is applied BEFORE semantic/behavioral when
-	// op=fail to satisfy §8(3)–(5) ("no semantic/behavioral when op
-	// fails").
+	// Operational is what the six operational checks read. The service runs
+	// them itself, and first: where one fails, the two verdicts below are
+	// skipped.
 	Operational operational.Inputs
 
-	// Evaluated carries semantic and behavioral verdicts produced by an
-	// evaluator that ran the model — the equivalence gate over a genome's
-	// sealed fixtures (ADR 0008, ADR 0015) — in place of the byte
-	// evaluators above. A dimension present here is recorded, with its
-	// evaluator's name and detail, exactly as a dimension this service
-	// evaluates itself: one DIMENSION_EVALUATED event, one FINDING per
-	// finding, the same aggregation. Operational cannot be supplied.
-	Evaluated map[validation_result.Dimension]EvaluatedDimension
+	// Verdicts holds the semantic and the behavioral verdict. Both are
+	// required, and no other dimension can be supplied. They come from the
+	// equivalence gate, which held the model's outputs to the genome's
+	// sealed fixtures (ADR 0008, ADR 0015). Each is recorded as the
+	// operational verdict is, and with its evaluator's name and detail: one
+	// DIMENSION_EVALUATED event, one FINDING per finding, the same
+	// aggregation.
+	Verdicts map[validation_result.Dimension]EvaluatedDimension
 }
 
 // EvaluatedDimension is a dimension verdict from an evaluator outside
@@ -180,17 +174,19 @@ type EvaluatedDimension struct {
 	Detail json.RawMessage
 }
 
-// Validate runs the full three-dimension validation flow.
+// Validate runs the full three-dimension validation flow. A request that
+// lacks one of the two supplied verdicts, or supplies one for another
+// dimension, is refused before anything is on the log.
 //
 // Ordering (strict, audit-first):
 //
 //  1. VALIDATION_STARTED — before any sub-check runs.
 //  2. operational.Run() — produces the operational DimensionVerdict.
 //     VALIDATION_DIMENSION_EVALUATED emitted with op payload.
-//  3. If op=fail: SKIP semantic + behavioral — §5 short-circuit.
-//     §8(3)–(5) require "no semantic/behavioral when op fails".
-//  4. Otherwise: semantic.Run() + behavioral.Run() in deterministic
-//     order. Each emits its own DIMENSION_EVALUATED event.
+//  3. If op=fail: SKIP semantic + behavioral.
+//  4. Otherwise: the semantic and then the behavioral verdict, each as
+//     the caller supplied it (Verdicts). Each has its own
+//     DIMENSION_EVALUATED event.
 //  5. For each Finding in any DimensionVerdict: one VALIDATION_FINDING
 //     audit event. Ordering: operational findings, then semantic,
 //     then behavioral. Within a dimension the findings appear in the
@@ -205,8 +201,7 @@ type EvaluatedDimension struct {
 //
 // A Chain.Append failure at any step aborts the flow with the underlying
 // error. The caller must treat the attempt as failed and MUST NOT
-// create a ReleaseDecision — per §9(4) un-evidenced decisions are not
-// governed decisions.
+// create a ReleaseDecision: no decision stands without its record.
 func (s *ValidationService) Validate(in ValidateInputs) (*validation_result.ValidationResult, error) {
 	if in.SessionID.IsZero() {
 		return nil, shared_errors.Structural(
@@ -223,14 +218,30 @@ func (s *ValidationService) Validate(in ValidateInputs) (*validation_result.Vali
 		)
 	}
 
-	for dim := range in.Evaluated {
+	for dim := range in.Verdicts {
 		if dim != validation_result.DimensionSemantic && dim != validation_result.DimensionBehavioral {
 			return nil, shared_errors.Structural(
 				CodeServiceDimensionNotEvaluable,
-				"validation.service: only the semantic and behavioral dimensions take an outside verdict; got "+string(dim),
+				"validation.service: only the semantic and behavioral dimensions take a supplied verdict; got "+string(dim),
 				nil,
 			)
 		}
+	}
+	semDim := in.Verdicts[validation_result.DimensionSemantic].Verdict
+	if semDim.Verdict == "" {
+		return nil, shared_errors.Structural(
+			CodeServiceMissingSemanticVerdict,
+			"validation.service: the semantic verdict is required",
+			nil,
+		)
+	}
+	behDim := in.Verdicts[validation_result.DimensionBehavioral].Verdict
+	if behDim.Verdict == "" {
+		return nil, shared_errors.Structural(
+			CodeServiceMissingBehavioralVerdict,
+			"validation.service: the behavioral verdict is required",
+			nil,
+		)
 	}
 
 	s.mu.Lock()
@@ -278,19 +289,12 @@ func (s *ValidationService) Validate(in ValidateInputs) (*validation_result.Vali
 	}
 
 	// ---- 3-4. Conditional short-circuit -----------------------------
-	// §5: operational=fail short-circuits. Per §8(3)–(5) the negative
-	// tests EXPLICITLY require that semantic/behavioral are NOT
-	// evaluated when operational fails. Enforce that here rather than
-	// relying solely on Aggregate: the evidence trail must reflect the
-	// skip.
-	var semDim, behDim validation_result.DimensionVerdict
+	// Where operational fails, the two supplied verdicts are skipped: they
+	// get no event and no place in the result. Aggregate would fail the
+	// result either way; skipping them here makes the evidence trail say
+	// that the operational checks decided.
 	var skippedSemBeh bool
 	if opDim.Verdict == validation_result.VerdictPass {
-		if ev, ok := in.Evaluated[validation_result.DimensionSemantic]; ok {
-			semDim = ev.Verdict
-		} else {
-			semDim = semantic.Run(in.Semantic)
-		}
 		semEvt, err := s.emitDimension(validation_result.DimensionSemantic, semDim, in, now)
 		if err != nil {
 			return nil, err
@@ -301,11 +305,6 @@ func (s *ValidationService) Validate(in ValidateInputs) (*validation_result.Vali
 		})
 		dims[validation_result.DimensionSemantic] = semDim
 
-		if ev, ok := in.Evaluated[validation_result.DimensionBehavioral]; ok {
-			behDim = ev.Verdict
-		} else {
-			behDim = behavioral.Run(in.Behavioral)
-		}
 		behEvt, err := s.emitDimension(validation_result.DimensionBehavioral, behDim, in, now)
 		if err != nil {
 			return nil, err
@@ -511,7 +510,7 @@ func buildDimensionPayload(
 		Threshold:  dv.Threshold,
 		Findings:   len(dv.Details),
 	}
-	if ev, ok := in.Evaluated[dim]; ok {
+	if ev, ok := in.Verdicts[dim]; ok {
 		p.Evaluator = ev.Evaluator
 		if len(ev.Detail) > 0 && json.Valid(ev.Detail) {
 			p.Detail = ev.Detail

@@ -60,11 +60,6 @@ func bigToElem(v *big.Int) elem {
 	return e
 }
 
-// public returns the public value v, reduced into the field, as an elem.
-func (f *field) public(v *big.Int) elem {
-	return bigToElem(new(big.Int).Mod(v, f.qBig))
-}
-
 // add returns a + b modulo q for a and b below q. Its running time does
 // not depend on their values.
 func (f *field) add(a, b elem) elem {

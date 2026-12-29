@@ -75,7 +75,8 @@ func TestLoadVerifierSpecs_Refusals(t *testing.T) {
 		"azure-sev-snp no boot": {entry(`"provider":"azure-sev-snp","expected_measurement_hex":"` + meas + `","amd_cert_chain_path":"` + chain + `"`), "azure-sev-snp requires pcr_digests"},
 		"azure bad policy":      {entry(`"provider":"azure-cgpu","expected_measurement_hex":"` + meas + `","amd_cert_chain_path":"` + chain + `","pcr_digests":["` + boot + `"],"gpu_policy":{"evaluation":"trust-me"}`), "gpu_policy.evaluation"},
 		"azure root missing":    {entry(`"provider":"azure-cgpu","expected_measurement_hex":"` + meas + `","amd_cert_chain_path":"` + chain + `","pcr_digests":["` + boot + `"],"gpu_policy":{"evaluation":"both","nvidia_device_root_path":"` + absent + `"}`), "nvidia_device_root_path"},
-		"unsupported kind":      {entry(`"provider":"azure-sgx","expected_measurement_hex":"` + meas + `"`), "no verifier this build can run end to end"},
+		"unsupported kind":      {entry(`"provider":"azure-sgx","expected_measurement_hex":"` + meas + `"`), `verifier_registry[0].provider "azure-sgx" invalid`},
+		"auto is no kind":       {entry(`"provider":"auto","expected_measurement_hex":"` + meas + `"`), "no verifier this build can run end to end"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := loadVerifierSpecs(tc.path, true)

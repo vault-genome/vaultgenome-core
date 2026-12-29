@@ -1,7 +1,8 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package tee — Azure Confidential VMs with NVIDIA H100 (NCC H100 v5) adapter.
+// Azure Confidential VMs with an NVIDIA H100 (NCC H100 v5): the producer and
+// the verifier.
 //
 // An Azure confidential GPU VM is an AMD SEV-SNP guest under the paravisor
 // with an H100 in confidential-computing mode. Two roots of trust vouch
@@ -18,8 +19,9 @@
 // The measurement is the SNP launch measurement (48 bytes, the paravisor
 // and firmware Azure measures). What NVIDIA vouched for — the GPU's model,
 // driver and VBIOS with their reference manifests — is in the verdict, and
-// an operator may pin it. There is no sealer: the guest has no derived-key
-// interface, and sealing through the vTPM is not wired.
+// an operator may pin it. The sealer is the vTPM (vtpm_sealer.go, ADR 0022):
+// the paravisor gives the guest no derived key of its own.
+
 package tee
 
 import (
@@ -29,7 +31,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -55,7 +56,7 @@ const DefaultTPMQuotePCRs = "sha256:0,1,2,3,4,5,6,7,8,9,10,11,12,13,14"
 // image, as DefaultTPMQuotePCRs is not where IMA runs. `acpctl provision`
 // writes it for the Azure families as tee.vtpm_quote_pcrs and
 // tee.vtpm_seal_pcrs, so the pinned boot and the sealed key files hold
-// across a restart (ADR 0037, amendment of 2026-10-28).
+// across a restart (ADR 0037).
 const TPMBootPCRsWithoutIMA = "sha256:0,1,2,3,4,5,6,7,8,9,11,12,13,14"
 
 // AzureCGPUProducerConfig configures the producer on the guest.
@@ -98,9 +99,9 @@ type AzureCGPUVerifierConfig struct {
 	// rests on: GPUEvaluationNRAS (the default) takes NVIDIA's signed
 	// tokens; GPUEvaluationBoth requires them and this verifier's own
 	// evaluation of the report and certificate chain the evidence carries
-	// (nvidia_gpu_report.go, nvidia_rim.go); GPUEvaluationOwn would rest
-	// on the own evaluation alone and is refused by this build, which does
-	// not verify the manifests' XML signatures.
+	// (nvidia_gpu_report.go, nvidia_rim.go); GPUEvaluationOwn rests on the
+	// own evaluation alone, and nothing then says whether the GPU started
+	// securely and is out of debug mode: NVIDIA's tokens alone say it.
 	GPUEvaluation string
 	// GPURevocation says whether the verifier's evaluation asks NVIDIA's
 	// OCSP responder about the GPU's certificate chain: GPURevocationOCSP
@@ -151,7 +152,8 @@ type azureCGPUEvidence struct {
 	GPUToken       json.RawMessage `json:"gpu_token"`
 	// GPUEvidence is what NVIDIA's service evaluated, one entry per GPU:
 	// the attestation report and the certificate chain, so a verifier can
-	// evaluate them itself. Absent from evidence made by an older producer.
+	// evaluate them itself. Absent where the attestation command gave
+	// NVIDIA's response alone.
 	GPUEvidence []gpuEvidenceItem `json:"gpu_evidence,omitempty"`
 }
 
@@ -164,9 +166,8 @@ type gpuEvidenceItem struct {
 }
 
 // gpuAttestOutput is the GPU attestation command's output in its full
-// form: NVIDIA's response and the raw evidence it was given. A command
-// that prints NVIDIA's response alone (the older contract) still works;
-// the evidence then carries no gpu_evidence.
+// form: NVIDIA's response and the raw evidence it was given. A command may
+// print NVIDIA's response alone; the evidence then carries no gpu_evidence.
 type gpuAttestOutput struct {
 	NRAS        json.RawMessage   `json:"nras"`
 	GPUEvidence []gpuEvidenceItem `json:"gpu_evidence"`
@@ -511,20 +512,6 @@ func (v *AzureCGPUVerifier) VerifyEvidence(ev Evidence, nonce Nonce) (*AzureCGPU
 	}
 	return &AzureCGPUVerdict{Measurement: m, Product: product, ChipID: report.ChipID, ReportedTCB: report.ReportedTCB, SEVSNP: snpDetail,
 		PCRSelections: quote.PCRSelections, PCRDigest: quote.PCRDigest, GPUs: gpus, Evaluations: evaluations}, nil
-}
-
-// azureCGPUCapability: the vTPM, tpm2-tools and an NVIDIA device.
-func azureCGPUCapability() (bool, string) {
-	if _, err := os.Stat("/dev/tpmrm0"); err != nil {
-		return false, "Azure confidential GPU: no /dev/tpmrm0 (not a Confidential VM with a vTPM)"
-	}
-	if _, err := exec.LookPath("tpm2_quote"); err != nil {
-		return false, "Azure confidential GPU: tpm2-tools not installed"
-	}
-	if _, err := os.Stat("/dev/nvidia0"); err != nil {
-		return false, "Azure confidential GPU: no /dev/nvidia0 (no NVIDIA driver, or no GPU)"
-	}
-	return true, "Azure confidential GPU: vTPM, tpm2-tools and an NVIDIA device present"
 }
 
 // Compile-time interface conformance.

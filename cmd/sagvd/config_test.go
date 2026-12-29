@@ -235,11 +235,11 @@ func TestResolveSecrets_NoTokenFileIsNoop(t *testing.T) {
 	}
 }
 
-// --- Phase 4 cross-cloud config tests --------------------------------
+// --- the crosscloud section --------------------------------
 
 func TestValidate_CrossCloudDisabledByDefault(t *testing.T) {
-	// minimalValidConfig() does not set CrossCloud — Phase 4 must not
-	// regress Phase 1-3 default behaviour.
+	// minimalValidConfig() does not set CrossCloud: a configuration without
+	// the section releases nothing across clouds.
 	c := minimalValidConfig()
 	if c.CrossCloud.Enabled {
 		t.Fatal("CrossCloud.Enabled must default to false")
@@ -440,8 +440,8 @@ func TestRuntimeConfig_DurationAccessors(t *testing.T) {
 	if r.QueuePoll().Milliseconds() != 250 {
 		t.Errorf("QueuePoll = %v", r.QueuePoll())
 	}
-	if r.DefaultJobDeadline().Seconds() != 60 {
-		t.Errorf("DefaultJobDeadline = %v", r.DefaultJobDeadline())
+	if r.DefaultJobDeadlineSeconds != 60 {
+		t.Errorf("DefaultJobDeadlineSeconds = %v", r.DefaultJobDeadlineSeconds)
 	}
 }
 
@@ -501,7 +501,7 @@ func TestValidate_TEEProviders(t *testing.T) {
 		"simulated by default":              {func(c *Config) {}, nil},
 		"unknown provider":                  {func(c *Config) { c.TEE.Provider = "no-such-tee" }, []string{"tee.provider invalid"}},
 		"family name accepted (ADR 0025)":   {func(c *Config) { c.TEE.Provider = "tdx"; c.TEE.SeedPath = ""; c.TEE.InsecureSimulation = false }, nil},
-		"unsupported provider":              {func(c *Config) { c.TEE.Provider = "intel-sgx-dcap" }, []string{"not available in this build"}},
+		"unsupported provider":              {func(c *Config) { c.TEE.Provider = "intel-sgx-dcap" }, []string{"tee.provider invalid", `unknown provider "intel-sgx-dcap"`}},
 		"simulated without acknowledgement": {func(c *Config) { c.TEE.InsecureSimulation = false }, []string{"tee.insecure_simulation=true"}},
 		"simulated without seed":            {func(c *Config) { c.TEE.SeedPath = "" }, []string{"tee.seed_path required"}},
 		"sev-snp with simulated leftovers": {func(c *Config) { c.TEE.Provider = "gcp-sev-snp" },

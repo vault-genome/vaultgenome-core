@@ -27,13 +27,9 @@ func TestIdentifiersPrintAndKnowWhenTheyAreEmpty(t *testing.T) {
 		{"ComponentID", ids.ComponentID("x-1").String(), ids.ComponentID("").IsZero(), ids.ComponentID("x-1").IsZero()},
 		{"DisclosureID", ids.DisclosureID("x-1").String(), ids.DisclosureID("").IsZero(), ids.DisclosureID("x-1").IsZero()},
 		{"ManifestID", ids.ManifestID("x-1").String(), ids.ManifestID("").IsZero(), ids.ManifestID("x-1").IsZero()},
-		{"ContinuityProofID", ids.ContinuityProofID("x-1").String(), ids.ContinuityProofID("").IsZero(), ids.ContinuityProofID("x-1").IsZero()},
 		{"ValidationResultID", ids.ValidationResultID("x-1").String(), ids.ValidationResultID("").IsZero(), ids.ValidationResultID("x-1").IsZero()},
 		{"DecisionID", ids.DecisionID("x-1").String(), ids.DecisionID("").IsZero(), ids.DecisionID("x-1").IsZero()},
 		{"AuditEventID", ids.AuditEventID("x-1").String(), ids.AuditEventID("").IsZero(), ids.AuditEventID("x-1").IsZero()},
-		{"BootstrapManifestID", ids.BootstrapManifestID("x-1").String(), ids.BootstrapManifestID("").IsZero(), ids.BootstrapManifestID("x-1").IsZero()},
-		{"ReceivedDisclosureID", ids.ReceivedDisclosureID("x-1").String(), ids.ReceivedDisclosureID("").IsZero(), ids.ReceivedDisclosureID("x-1").IsZero()},
-		{"ReconstitutionDecisionID", ids.ReconstitutionDecisionID("x-1").String(), ids.ReconstitutionDecisionID("").IsZero(), ids.ReconstitutionDecisionID("x-1").IsZero()},
 		{"KeyID", ids.KeyID("x-1").String(), ids.KeyID("").IsZero(), ids.KeyID("x-1").IsZero()},
 		{"PolicyVersion", ids.PolicyVersion("x-1").String(), ids.PolicyVersion("").IsZero(), ids.PolicyVersion("x-1").IsZero()},
 	}

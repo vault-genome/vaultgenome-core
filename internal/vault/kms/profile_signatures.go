@@ -12,29 +12,15 @@ import (
 
 // profileSignatureSuites lists the signature suites each profile accepts
 // (ADR 0031), in preference order; the first entry is what the profile
-// signs with. general keeps ed25519, what every deployment before ADR
-// 0031 signs with, and accepts every suite the build has; fips signs
-// with ed25519 and accepts the two suites on the certificate of the Go
-// Cryptographic Module v1.0.0; cnsa signs with ecdsa-p384-sha384, the
-// transition suite of CNSA 2.0, and accepts ml-dsa-87, its destination.
+// signs with. general signs with ed25519 and accepts every suite the
+// build has; fips signs with ed25519 and accepts the two suites on the
+// certificate of the Go Cryptographic Module v1.0.0; cnsa signs with
+// ecdsa-p384-sha384, the transition suite of CNSA 2.0, and accepts
+// ml-dsa-87, its destination.
 var profileSignatureSuites = map[Profile][]shared_crypto.SignatureSuite{
 	ProfileGeneral: {shared_crypto.SuiteEd25519, shared_crypto.SuiteECDSAP384SHA384, shared_crypto.SuiteMLDSA87},
 	ProfileFIPS:    {shared_crypto.SuiteEd25519, shared_crypto.SuiteECDSAP384SHA384},
 	ProfileCNSA:    {shared_crypto.SuiteECDSAP384SHA384, shared_crypto.SuiteMLDSA87},
-}
-
-// AcceptsSignatures returns the signature suites the profile accepts, in
-// preference order.
-func (p Profile) AcceptsSignatures() []shared_crypto.SignatureSuite {
-	return append([]shared_crypto.SignatureSuite(nil), profileSignatureSuites[p]...)
-}
-
-// SignsWith returns the signature suite the profile signs with.
-func (p Profile) SignsWith() shared_crypto.SignatureSuite {
-	if s := profileSignatureSuites[p]; len(s) > 0 {
-		return s[0]
-	}
-	return ""
 }
 
 // SignaturePolicy is a profile as a deployment applies it to signatures
@@ -82,7 +68,8 @@ func NewSignaturePolicyFromNames(profile, signs string) (SignaturePolicy, error)
 	return NewSignaturePolicy(p, shared_crypto.SignatureSuite(signs))
 }
 
-// DefaultSignaturePolicy is the policy of the default profile.
+// DefaultSignaturePolicy is the policy of the default profile. It is for
+// tests: a program makes its policy from its configuration.
 func DefaultSignaturePolicy() SignaturePolicy {
 	p, _ := ParseProfile("")
 	pol, _ := NewSignaturePolicy(p, "")

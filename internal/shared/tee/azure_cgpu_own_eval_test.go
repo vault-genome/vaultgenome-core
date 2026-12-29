@@ -59,8 +59,7 @@ func TestAzureCGPUVerifier_OwnEvaluationBesideNVIDIAs(t *testing.T) {
 	require.True(t, e.NonceMatch && e.ChainVerified && e.FWIDMatch && e.SignatureVerified && e.MeasurementsMatch)
 	require.Equal(t, verdict.GPUs[0].DriverVersion, e.DriverVersion)
 	require.Equal(t, verdict.GPUs[0].VBIOSVersion, e.VBIOSVersion)
-	require.True(t, e.RIMSignaturesVerified(), "both manifests' XML signatures verified under the certificates chained to NVIDIA's CoRIM root")
-	require.True(t, e.DriverRIM.SignatureVerified && e.VBIOSRIM.SignatureVerified)
+	require.True(t, e.DriverRIM.SignatureVerified && e.VBIOSRIM.SignatureVerified, "both manifests' XML signatures verified under the certificates chained to NVIDIA's CoRIM root")
 
 	// The same evidence under the default policy: NVIDIA's word alone,
 	// nothing evaluated here.
@@ -74,7 +73,8 @@ func TestAzureCGPUVerifier_OwnEvaluationRefusesWhatNVIDIAWouldNotSee(t *testing.
 	ev, chain := azureCGPUCapturedEvidenceWithReport(t)
 	v := azureCGPUBothVerifier(t, chain)
 
-	// No report in the evidence: an older producer, or one that dropped it.
+	// No report in the evidence: the attestation command gave NVIDIA's
+	// response alone, or the producer dropped the report.
 	var env azureCGPUEvidence
 	require.NoError(t, json.Unmarshal(ev, &env))
 	env.GPUEvidence = nil

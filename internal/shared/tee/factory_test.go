@@ -4,11 +4,13 @@
 package tee
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
 
-// TestParseProvider_Valid checks every defined provider name parses.
+// TestParseProvider_Valid checks that the name of every family is read, in
+// upper or lower case and with spaces around it.
 func TestParseProvider_Valid(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -20,11 +22,12 @@ func TestParseProvider_Valid(t *testing.T) {
 		{" simulated ", ProviderSimulated},
 		{"aws-nitro", ProviderAWSNitro},
 		{"AWS-NITRO", ProviderAWSNitro},
-		{"azure-sgx", ProviderAzureSGX},
 		{"gcp-sev-snp", ProviderGCPSEVSNP},
-		{"intel-sgx-dcap", ProviderIntelSGXDCAP},
 		{"gcp-tdx", ProviderGCPTDX},
 		{"azure-cgpu", ProviderAzureCGPU},
+		{"azure-sev-snp", ProviderAzureSEVSNP},
+		{"gcp-sev-snp-vtpm", ProviderGCPSEVSNPVTPM},
+		{"aws-sev-snp", ProviderAWSSEVSNP},
 	}
 	for _, c := range cases {
 		got, err := ParseProvider(c.input)
@@ -38,34 +41,40 @@ func TestParseProvider_Valid(t *testing.T) {
 	}
 }
 
-// TestParseProvider_Invalid checks rejection paths.
+// TestParseProvider_Invalid checks what is refused, and that the answer names
+// what was asked for and lists what this build has.
 func TestParseProvider_Invalid(t *testing.T) {
 	t.Parallel()
+	const has = `(valid: [simulated aws-nitro gcp-sev-snp gcp-tdx azure-cgpu azure-sev-snp gcp-sev-snp-vtpm aws-sev-snp]; also [nitro sev-snp tdx] and "auto")`
 	cases := []string{
 		"",
 		"unknown",
+		"aws_nitro",   // wrong separator
+		"gcp sev snp", // wrong separator
+		// Families this build does not have.
 		"sgx",
-		"aws_nitro",      // wrong separator
-		"intel sgx dcap", // wrong separator
+		"sgx-dcap",
+		"azure-sgx",
+		"intel-sgx-dcap",
+		"intel sgx dcap",
 	}
 	for _, c := range cases {
 		_, err := ParseProvider(c)
-		if err == nil {
-			t.Errorf("ParseProvider(%q): expected error, got nil", c)
+		if want := fmt.Sprintf("tee: unknown provider %q %s", c, has); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("ParseProvider(%q): %v, want %s", c, err, want)
 		}
 	}
 }
 
-// TestAllProviders_StableOrder pins the order Capability/UI iteration uses.
+// TestAllProviders_StableOrder pins the families of this build and their
+// order.
 func TestAllProviders_StableOrder(t *testing.T) {
 	t.Parallel()
 	got := AllProviders()
 	want := []Provider{
 		ProviderSimulated,
 		ProviderAWSNitro,
-		ProviderAzureSGX,
 		ProviderGCPSEVSNP,
-		ProviderIntelSGXDCAP,
 		ProviderGCPTDX,
 		ProviderAzureCGPU,
 		ProviderAzureSEVSNP,
@@ -79,77 +88,5 @@ func TestAllProviders_StableOrder(t *testing.T) {
 		if got[i] != want[i] {
 			t.Errorf("AllProviders[%d] = %q, want %q", i, got[i], want[i])
 		}
-	}
-}
-
-// TestCapability_AlwaysReturnsReason ensures the diagnostic string is
-// never empty — operators rely on this in startup logs.
-func TestCapability_AlwaysReturnsReason(t *testing.T) {
-	t.Parallel()
-	for _, p := range AllProviders() {
-		_, reason := Capability(p)
-		if reason == "" {
-			t.Errorf("Capability(%q): empty reason — must always be human-readable", p)
-		}
-	}
-}
-
-// TestCapability_SimulatedAlwaysAvailable checks the dev backend has zero
-// hardware preconditions.
-func TestCapability_SimulatedAlwaysAvailable(t *testing.T) {
-	t.Parallel()
-	available, _ := Capability(ProviderSimulated)
-	if !available {
-		t.Error("Capability(simulated): expected available=true")
-	}
-}
-
-// TestBuildProducer_RejectsUnknownProvider — defence against silent fallback.
-func TestBuildProducer_RejectsUnknownProvider(t *testing.T) {
-	t.Parallel()
-	_, err := BuildProducer(ProducerSpec{Provider: "made-up-tee"})
-	if err == nil {
-		t.Fatal("BuildProducer(unknown): expected error, got nil")
-	}
-}
-
-// TestBuildProducer_SimulatedRequiresSeedBytes pins the API contract:
-// daemon must read seed file before calling BuildProducer for simulated.
-func TestBuildProducer_SimulatedRequiresSeedBytes(t *testing.T) {
-	t.Parallel()
-	_, err := BuildProducer(ProducerSpec{
-		Provider:           ProviderSimulated,
-		WorkloadDescriptor: []byte("test-workload"),
-		SeedPath:           "/var/lib/vault-genome/secrets/sagvd/tee_seed",
-		// SeedBytes intentionally nil to test the error path.
-	})
-	if err == nil {
-		t.Fatal("expected error when SeedPath set but SeedBytes nil")
-	}
-	if !strings.Contains(err.Error(), "SeedBytes") {
-		t.Errorf("error message should mention SeedBytes; got %q", err.Error())
-	}
-}
-
-// TestBuildProducer_SimulatedHappyPath constructs simulated successfully.
-func TestBuildProducer_SimulatedHappyPath(t *testing.T) {
-	t.Parallel()
-	seed := make([]byte, 32) // crypto.Ed25519SeedSize
-	for i := range seed {
-		seed[i] = byte(i + 1)
-	}
-	p, err := BuildProducer(ProducerSpec{
-		Provider:           ProviderSimulated,
-		WorkloadDescriptor: []byte("test-workload"),
-		SeedBytes:          seed,
-	})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if p == nil {
-		t.Fatal("expected non-nil Producer")
-	}
-	if p.Measurement().IsZero() {
-		t.Error("expected non-zero measurement from simulated TEE")
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/vault-genome/vaultgenome-core/internal/audit/chain"
+	"github.com/vault-genome/vaultgenome-core/internal/audit/chain/chaintest"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/disclosure_message"
 	rjm "github.com/vault-genome/vaultgenome-core/internal/contracts/reconstruction_job_manifest"
@@ -27,7 +28,6 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 	valservice "github.com/vault-genome/vaultgenome-core/internal/validation/service"
-	"github.com/vault-genome/vaultgenome-core/internal/vault/incident"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/keys"
 	"github.com/vault-genome/vaultgenome-core/internal/vault/trust"
 	"github.com/vault-genome/vaultgenome-core/test/audittest"
@@ -39,7 +39,6 @@ type harness struct {
 	audit     *keys.InMemoryStore
 	chain     chain.Chain
 	authority *Authority
-	zeroized  int
 	peer      trust.Peer
 }
 
@@ -61,13 +60,13 @@ func newHarness(t *testing.T, c chain.Chain, with ...func(*AuthorityOptions)) *h
 	_, err = audit.GenerateSigning(hAuditKID, keys.PurposeSigningAudit)
 	require.NoError(t, err)
 	if c == nil {
-		c = chain.NewInMemoryChain()
+		c = chaintest.New()
 	}
 	h := &harness{clock: clock, store: store, audit: audit, chain: c}
 	opts := AuthorityOptions{
 		Clock: clock, Signer: store, Sealer: store, Resolver: store, AuthorityKeyID: hAuthKID, RecipientKeyID: hSealKID,
 		Audit: c, AuditSigner: audit, AuditKeyID: hAuditKID, PolicyVersion: hPolicy, Profiles: []string{"gate"},
-		Zeroizer: incident.ZeroizerFunc(func() { h.zeroized++ }), IDNonce: "t1",
+		IDNonce: "t1",
 	}
 	for _, w := range with {
 		w(&opts)
@@ -162,7 +161,7 @@ func TestFlow_NineStagesOnTheRecord(t *testing.T) {
 	require.NoError(t, f.CandidateReceived(CandidateRecord{OutputKind: "bytes/fixed-length", Bytes: 666, SHA256: strings.Repeat("a", 64), ProducedAt: h.clock.Now(), WorkerSigningKeyID: "worker-1"}))
 	require.Equal(t, StateValidation, f.State())
 
-	vr, err := f.Validate(ValidateParams{Evaluated: passDims()})
+	vr, err := f.Validate(ValidateParams{Verdicts: passDims()})
 	require.NoError(t, err)
 	require.Equal(t, validation_result.VerdictPass, vr.OverallVerdict)
 	require.Equal(t, 1.0, vr.Dimensions[validation_result.DimensionOperational].Score, "six operational sub-checks pass on the flow's own artifacts: %+v", vr.Dimensions[validation_result.DimensionOperational].Details)
@@ -208,7 +207,6 @@ func TestFlow_NineStagesOnTheRecord(t *testing.T) {
 	// Nothing more is taken from a sealed flow.
 	_, err = f.Decide()
 	require.Equal(t, CodeFlowEnded, shared_errors.CodeOf(err))
-	require.Equal(t, 0, h.zeroized)
 }
 
 // Trust denied: a release decision without a session, citing the
@@ -260,7 +258,7 @@ func TestFlow_RefusedReleaseTerminatesAsAnIncident(t *testing.T) {
 			{Code: "reconstruction_no_door_opened", Severity: validation_result.SeverityError, Message: "no door opened"},
 		}},
 	}
-	vr, err := f.Validate(ValidateParams{Evaluated: dims})
+	vr, err := f.Validate(ValidateParams{Verdicts: dims})
 	require.NoError(t, err)
 	require.Equal(t, validation_result.VerdictFail, vr.OverallVerdict)
 
@@ -283,7 +281,13 @@ func TestFlow_RefusedReleaseTerminatesAsAnIncident(t *testing.T) {
 	require.Equal(t, "error", v.Incident.Severity)
 	require.True(t, v.Incident.SessionInvalidated)
 	require.Equal(t, session_object.StateInvalidated, v.Session.State)
-	require.Equal(t, 0, h.zeroized, "an Error incident wipes no keys")
+
+	// The incident on the log, byte for byte.
+	of := `"manifest_id":"` + f.ManifestID().String() + `","scenario":"validation_hard_fail","session_id":"ses-t1-0000000000000001"`
+	detected, _ := audittest.EventAt(t, h.chain, h.chain.Len()-3)
+	require.Equal(t, `{"code":"reconstruction_no_door_opened","detail":"release refused: validation_fail",`+of+`,"severity":"error"}`, string(detected.Payload))
+	terminated, _ := audittest.EventAt(t, h.chain, h.chain.Len()-1)
+	require.Equal(t, `{"detected_event_id":"rp-inc-t1-detected-0000000000000001",`+of+`,"session_invalidated":true,"severity":"error","zeroized":false}`, string(terminated.Payload))
 
 	// The invalidation is correlated to the flow's request and manifest.
 	inv, _ := audittest.EventAt(t, h.chain, h.chain.Len()-2)
@@ -326,7 +330,7 @@ func TestFlow_AbortRecordsAndTerminates(t *testing.T) {
 // A chain that refuses a record stops the stage: nothing moves.
 func TestFlow_AuditFailureStopsTheStage(t *testing.T) {
 	t.Parallel()
-	fc := &flakyChain{Chain: chain.NewInMemoryChain()}
+	fc := &flakyChain{Chain: chaintest.New()}
 	h := newHarness(t, fc)
 	f, err := h.authority.Intake(h.request("req-6", "gate"), nil)
 	require.NoError(t, err)
@@ -354,7 +358,6 @@ func TestNewAuthority_RefusesMissingWiring(t *testing.T) {
 	base := AuthorityOptions{
 		Clock: h.clock, Signer: h.store, Sealer: h.store, Resolver: h.store, AuthorityKeyID: hAuthKID, RecipientKeyID: hSealKID,
 		Audit: h.chain, AuditSigner: h.audit, AuditKeyID: hAuditKID, PolicyVersion: hPolicy, Profiles: []string{"gate"},
-		Zeroizer: incident.ZeroizerFunc(func() {}),
 	}
 	_, err := NewAuthority(base)
 	require.NoError(t, err)
@@ -362,7 +365,6 @@ func TestNewAuthority_RefusesMissingWiring(t *testing.T) {
 		"clock":      func(o *AuthorityOptions) { o.Clock = nil },
 		"audit":      func(o *AuthorityOptions) { o.Audit = nil },
 		"policy":     func(o *AuthorityOptions) { o.PolicyVersion = "" },
-		"zeroizer":   func(o *AuthorityOptions) { o.Zeroizer = nil },
 		"profiles":   func(o *AuthorityOptions) { o.Profiles = nil },
 		"recipient":  func(o *AuthorityOptions) { o.RecipientKeyID = "" },
 		"auditkey":   func(o *AuthorityOptions) { o.AuditKeyID = "" },
@@ -460,15 +462,35 @@ func TestFlow_EdgesAndAccessors(t *testing.T) {
 	require.Equal(t, shared_errors.CodeFieldValueInvalid, shared_errors.CodeOf(f.CandidateReceived(CandidateRecord{Detail: []byte("nope")})))
 	require.NoError(t, f.CandidateReceived(CandidateRecord{OutputKind: "bytes/fixed-length", Bytes: 1, SHA256: strings.Repeat("c", 64), ProducedAt: h.clock.Now(), WorkerSigningKeyID: "w"}))
 
-	// Only semantic and behavioral can be evaluated outside.
-	_, err = f.Validate(ValidateParams{Evaluated: map[validation_result.Dimension]valservice.EvaluatedDimension{
-		validation_result.DimensionOperational: {Verdict: validation_result.DimensionVerdict{Verdict: validation_result.VerdictPass, Score: 1, Threshold: 1}},
-	}})
-	require.Error(t, err)
-	require.Equal(t, StateValidation, f.State())
+	// A validation takes the gate's two verdicts, both of them and no other.
+	// A set that is refused leaves nothing on the record, and the flow where
+	// it is.
+	const sem, beh, op = validation_result.DimensionSemantic, validation_result.DimensionBehavioral, validation_result.DimensionOperational
+	onRecord := h.chain.Len()
+	for _, tc := range []struct {
+		given []validation_result.Dimension
+		code  string
+	}{
+		{nil, valservice.CodeServiceMissingSemanticVerdict},
+		{[]validation_result.Dimension{beh}, valservice.CodeServiceMissingSemanticVerdict},
+		{[]validation_result.Dimension{sem}, valservice.CodeServiceMissingBehavioralVerdict},
+		{[]validation_result.Dimension{sem, beh, op}, valservice.CodeServiceDimensionNotEvaluable},
+	} {
+		dims := map[validation_result.Dimension]valservice.EvaluatedDimension{}
+		for _, dim := range tc.given {
+			dims[dim] = passDims()[sem]
+		}
+		_, err = f.Validate(ValidateParams{Verdicts: dims})
+		require.Equal(t, tc.code, shared_errors.CodeOf(err))
+		require.Equal(t, StateValidation, f.State())
+		require.Nil(t, f.Snapshot().Validation)
+		require.Equal(t, onRecord, h.chain.Len())
+	}
 
-	// Empty dims fail closed through the service; the refusal seals.
-	vr, err := f.Validate(ValidateParams{})
+	// An answer with another top-1 token is refused, and the refusal seals.
+	dims := passDims()
+	dims[sem] = valservice.EvaluatedDimension{Evaluator: "top1-agreement", Verdict: validation_result.DimensionVerdict{Verdict: validation_result.VerdictFail, Score: 0, Threshold: 1}}
+	vr, err := f.Validate(ValidateParams{Verdicts: dims})
 	require.NoError(t, err)
 	require.Equal(t, validation_result.VerdictFail, vr.OverallVerdict)
 	d, err := f.Decide()

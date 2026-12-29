@@ -17,6 +17,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath"
 	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath/transport"
 	"github.com/vault-genome/vaultgenome-core/internal/compute/worker"
+	"github.com/vault-genome/vaultgenome-core/internal/compute/worker/workertest"
 	rjm "github.com/vault-genome/vaultgenome-core/internal/contracts/reconstruction_job_manifest"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
@@ -134,7 +135,7 @@ func vault(p *peers, serverConn net.Conn, script func(c *transport.Conn) error) 
 
 func clientConfig(t *testing.T, p *peers, conn net.Conn) SessionConfig {
 	t.Helper()
-	recon, err := worker.NewDeterministicReconstructor(p.clock)
+	recon, err := workertest.New(p.clock)
 	require.NoError(t, err)
 	return SessionConfig{
 		LocalProvider: tee.ProviderSimulated, PeerProvider: tee.ProviderSimulated,
@@ -172,7 +173,7 @@ func jobRequest(t *testing.T, p *peers, plaintexts ...[]byte) transport.JobReque
 // session identifies them.
 func referenceOutput(t *testing.T, p *peers, req transport.JobRequest, plaintexts ...[]byte) returnpath.CandidateOutput {
 	t.Helper()
-	recon, err := worker.NewDeterministicReconstructor(p.clock)
+	recon, err := workertest.New(p.clock)
 	require.NoError(t, err)
 	comps := make([]worker.ComponentMaterial, 0, len(plaintexts))
 	for i, pt := range plaintexts {
@@ -215,11 +216,11 @@ func TestSessionConfig_Defaults(t *testing.T) {
 	require.Equal(t, keys.PurposeSigningAuthority, c.SigningPurpose)
 
 	clock := shared_time.NewFakeClock(time.Unix(0, 0))
-	set := SessionConfig{Clock: clock, HandshakeTimeout: time.Minute, SigningPurpose: keys.PurposeSigningWitness}
+	set := SessionConfig{Clock: clock, HandshakeTimeout: time.Minute, SigningPurpose: keys.PurposeSigningAudit}
 	set.defaults()
 	require.Same(t, clock, set.Clock)
 	require.Equal(t, time.Minute, set.HandshakeTimeout)
-	require.Equal(t, keys.PurposeSigningWitness, set.SigningPurpose)
+	require.Equal(t, keys.PurposeSigningAudit, set.SigningPurpose)
 }
 
 // TestDial_RefusesIncompleteConfig proves every mandatory field is

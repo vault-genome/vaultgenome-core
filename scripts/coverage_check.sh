@@ -78,7 +78,6 @@ END {
     if (index(p, module) != 1) continue
     p = substr(p, length(module) + 1)
     if (p !~ /^(internal|cmd|pkg)\//) continue      # product code only
-    if (p ~ /^internal\/integration(\/|$)/) continue # test-only package
     total[p] += stmts[k]
     if (k in hit) covered[p] += stmts[k]
   }

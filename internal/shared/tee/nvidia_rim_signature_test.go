@@ -67,15 +67,13 @@ func TestRIM_SignaturesVerifyAndRefuseATouchedManifest(t *testing.T) {
 	require.Error(t, VerifyRIMSignature(&RIM{}, captureTime))
 }
 
-// The evaluation's completeness now includes both signatures.
+// An evaluation is complete only when both manifests' signatures verified.
 func TestGPUEvaluation_CompleteRequiresTheManifestSignatures(t *testing.T) {
 	t.Parallel()
 	e := GPUEvaluation{ReportParsed: true, NonceMatch: true, ChainVerified: true, FWIDMatch: true, SignatureVerified: true, MeasurementsMatch: true,
 		DriverRIM: RIMStatus{Fetched: true, VersionMatch: true, ChainVerified: true, SignatureVerified: true},
 		VBIOSRIM:  RIMStatus{Fetched: true, VersionMatch: true, ChainVerified: true, SignatureVerified: true}}
 	require.True(t, e.Complete())
-	require.True(t, e.RIMSignaturesVerified())
 	e.VBIOSRIM.SignatureVerified = false
 	require.False(t, e.Complete())
-	require.False(t, e.RIMSignaturesVerified())
 }

@@ -55,9 +55,7 @@ func TestIdentity_AServerOfAFleetPrintsWhatItsFleetEntryPins(t *testing.T) {
 	case id.ChipIDHex != "" || id.CSPID != "":
 		t.Fatalf("identity -fleet %+v: a simulated report names no chip and no provider", id)
 	}
-	pemPath := filepath.Join(f.dir, "fleet-attestor.pem")
-	writeFile(t, pemPath, []byte(id.AttestorPublicKeyPEM))
-	if pub, err := loadAttestorPubKey(pemPath); err != nil || string(pub) != string(p.PublicKey()) {
+	if pub, err := crypto.ParsePublicKeyFile([]byte(id.AttestorPublicKeyPEM)); err != nil || pub.Suite != crypto.SuiteEd25519 || string(pub.Bytes) != string(p.PublicKey()) {
 		t.Fatalf("the attestation key printed does not load back as the producer's: %v", err)
 	}
 

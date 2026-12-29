@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"github.com/vault-genome/vaultgenome-core/internal/compute/worker"
+	"github.com/vault-genome/vaultgenome-core/internal/compute/worker/workertest"
 )
 
 // A job the worker cannot serve — here its sealed material names a key
@@ -112,8 +112,7 @@ func (d *signallingDialer) DialContext(ctx context.Context, network, address str
 // A shutdown while the vault holds the connection open and says nothing
 // closes the connection and ends the cycle at once: the worker does not
 // outlive its stop signal inside a session, and the cut-short handshake
-// is counted as one. The dialer installed with WithDialer is the one the
-// daemon dials with; a Run that starts after the stop dials nothing.
+// is counted as one. A Run that starts after the stop dials nothing.
 func TestDaemon_ShutdownClosesASilentSession(t *testing.T) {
 	t.Parallel()
 	f := newTestFixture(t)
@@ -126,8 +125,7 @@ func TestDaemon_ShutdownClosesASilentSession(t *testing.T) {
 	require.NoError(t, f.cfg.Validate())
 	dialer := &signallingDialer{connected: make(chan struct{})}
 	daemon := tlsDaemon(t, f)
-	require.Same(t, daemon, daemon.WithDialer(dialer))
-	require.Same(t, dialer, daemon.dialer)
+	daemon.dialer = dialer
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -173,7 +171,7 @@ func TestNewDaemon_DefaultLoggerAndTLSMaterial(t *testing.T) {
 	f := newTestFixture(t)
 	mat, err := LoadMaterials(f.cfg, f.clock)
 	require.NoError(t, err)
-	recon, err := worker.NewDeterministicReconstructor(f.clock)
+	recon, err := workertest.New(f.clock)
 	require.NoError(t, err)
 	d, err := NewDaemon(f.cfg, mat, f.clock, nil, recon, NewRegistry())
 	require.NoError(t, err)

@@ -70,7 +70,7 @@ func TestRecorder_WrapVerifier_DistinguishesRole(t *testing.T) {
 	r := metrics.NewRegistry()
 	rec := teemetrics.New(r)
 
-	v := rec.WrapVerifier("azure-sgx", &stubVerifier{measurement: tee.MeasurementOf([]byte("x"))})
+	v := rec.WrapVerifier("gcp-tdx", &stubVerifier{measurement: tee.MeasurementOf([]byte("x"))})
 	for i := 0; i < 4; i++ {
 		_, _ = v.Verify([]byte("ev"), make(tee.Nonce, tee.NonceMinBytes))
 	}
@@ -80,7 +80,7 @@ func TestRecorder_WrapVerifier_DistinguishesRole(t *testing.T) {
 	out := buf.String()
 	// role=verify, NOT produce — the verifier wrapper must label correctly.
 	require.Contains(t, out,
-		`vg_tee_attestation_total{provider="azure-sgx",result="success",role="verify"} 4`)
+		`vg_tee_attestation_total{provider="gcp-tdx",result="success",role="verify"} 4`)
 	require.NotContains(t, out, `role="produce"`)
 }
 

@@ -8,15 +8,13 @@ import (
 	"fmt"
 )
 
-// Category names the doctrinal classification of an error. Classification
-// drives which AuditEvent kind is emitted and whether Incident Termination
-// must run.
+// Category is the class of an error. A flow that ends with an Integrity or
+// an Incident error is recorded as an incident.
 type Category uint8
 
 const (
-	// CategoryUnknown is reserved for errors that have not yet been
-	// classified. Code MUST NOT emit unclassified errors to callers; use
-	// As/Is helpers to classify before returning.
+	// CategoryUnknown is what CategoryOf says of an error that is not
+	// classified.
 	CategoryUnknown Category = 0
 
 	// CategoryStructural — malformed contract, wrong schema version,
@@ -28,9 +26,9 @@ const (
 	// caller surfaces to user with the Reason code.
 	CategoryAuthority Category = 2
 
-	// CategoryOperational — an operational validation sub-check failed
-	// (attestation TTL, manifest integrity, policy alignment, etc.).
-	// Triggers OverallVerdict=fail regardless of other dimensions.
+	// CategoryOperational — the operation could not be done: a deadline
+	// passed, a resource is gone, a limit is reached, a check of the
+	// operational dimension failed.
 	CategoryOperational Category = 3
 
 	// CategoryIntegrity — cryptographic or audit-chain integrity
@@ -38,8 +36,7 @@ const (
 	// is always a critical signal.
 	CategoryIntegrity Category = 4
 
-	// CategoryIncident — tamper or adversarial-condition signal.
-	// Triggers Incident Termination in /internal/vault/incident.
+	// CategoryIncident — a sign of tampering or of an adversary.
 	CategoryIncident Category = 5
 )
 
@@ -111,9 +108,8 @@ func Integrity(code, msg string, cause error) Error {
 	return &classifiedError{cat: CategoryIntegrity, code: code, msg: msg, cause: cause}
 }
 
-// Incident constructs an incident error. Callers that receive an Incident
-// error MUST surface it to /internal/vault/incident for termination
-// handling.
+// Incident constructs an incident error. The flow it ends is recorded as
+// an incident (internal/vault/orchestration).
 func Incident(code, msg string, cause error) Error {
 	return &classifiedError{cat: CategoryIncident, code: code, msg: msg, cause: cause}
 }
@@ -121,15 +117,7 @@ func Incident(code, msg string, cause error) Error {
 // ---- classification helpers -------------------------------------------------
 
 // CategoryOf returns the Category of err if it is a classified Error,
-// otherwise CategoryUnknown. The intended use is:
-//
-//	switch errors.CategoryOf(err) {
-//	case errors.CategoryIncident:
-//	    // wire to incident.Handle()
-//	case errors.CategoryIntegrity:
-//	    // emit INCIDENT_DETECTED audit event (yes — integrity is critical)
-//	    // ...
-//	}
+// otherwise CategoryUnknown.
 func CategoryOf(err error) Category {
 	var e Error
 	if stderrors.As(err, &e) {
@@ -167,34 +155,24 @@ const (
 	CodeFieldValueInvalid        = "field_value_invalid"
 	CodeCrossFieldInconsistent   = "cross_field_inconsistent"
 
-	CodeSessionExpired       = "session_expired"
-	CodeSessionInvalidated   = "session_invalidated"
-	CodeAttestationExpired   = "attestation_expired"
-	CodeAttestationDenied    = "attestation_denied"
-	CodePolicyDrifted        = "policy_drifted"
-	CodeManifestHashMismatch = "manifest_hash_mismatch"
+	CodeSessionExpired     = "session_expired"
+	CodeSessionInvalidated = "session_invalidated"
+	CodeAttestationExpired = "attestation_expired"
+	CodeAttestationDenied  = "attestation_denied"
+	CodePolicyDrifted      = "policy_drifted"
 
-	CodeSignatureInvalid  = "signature_invalid"
-	CodeChainHashMismatch = "chain_hash_mismatch"
-	CodeChainGapDetected  = "chain_gap_detected"
+	CodeSignatureInvalid = "signature_invalid"
 
-	CodeTamperSignal         = "tamper_signal"
-	CodeZeroizationTriggered = "zeroization_triggered"
-
-	// CodeIssuerFinalized indicates a release-side issuer
-	// (e.g. disclosure.StagedIssuer) refused an operation because
-	// Finalize has already been called on it. Operational category.
+	// CodeIssuerFinalized: an issuer of disclosures
+	// (internal/vault/disclosure) refused an emission because Finalize was
+	// called on it. Operational category.
 	CodeIssuerFinalized = "issuer_finalized"
 
-	// CodeResourceExhausted indicates an operation could not proceed
-	// because the underlying resource it depended on is no longer
-	// available — an audit store closed by Close(), a channel shut
-	// down, a file handle returned to the pool. Operational category.
-	//
-	// Used by /internal/audit/store for Append/Load/Len after Close,
-	// and by the compute worker when a cancelled context arrives at
-	// the Reconstructor. Callers may distinguish the two cases by
-	// inspecting errors.Is for the sentinel the producing package
-	// documents (e.g. store.ErrStoreClosed).
+	// CodeResourceExhausted: the operation needs something that is gone or
+	// used up. Operational category. Among others, an audit store answers
+	// so after Close, a worker whose context is cancelled, and a
+	// destination that has answered as many handshakes as it may. A caller
+	// tells the cases apart by the sentinel error the package documents,
+	// with errors.Is (store.ErrStoreClosed).
 	CodeResourceExhausted = "resource_exhausted"
 )

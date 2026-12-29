@@ -193,10 +193,10 @@ func TestHistogram_PerLabelCells(t *testing.T) {
 
 	h.Observe(0.005, Label{Name: "provider", Value: "aws-nitro"})
 	h.Observe(0.05, Label{Name: "provider", Value: "aws-nitro"})
-	h.Observe(0.005, Label{Name: "provider", Value: "azure-sgx"})
+	h.Observe(0.005, Label{Name: "provider", Value: "gcp-tdx"})
 
 	require.Equal(t, uint64(2), h.Count(Label{Name: "provider", Value: "aws-nitro"}))
-	require.Equal(t, uint64(1), h.Count(Label{Name: "provider", Value: "azure-sgx"}))
+	require.Equal(t, uint64(1), h.Count(Label{Name: "provider", Value: "gcp-tdx"}))
 
 	var buf bytes.Buffer
 	require.NoError(t, r.WriteMetricsTo(&buf))
@@ -205,7 +205,7 @@ func TestHistogram_PerLabelCells(t *testing.T) {
 	require.Contains(t, out, `rp_per_label_bucket{le="0.01",provider="aws-nitro"} 1`)
 	require.Contains(t, out, `rp_per_label_bucket{le="0.1",provider="aws-nitro"} 2`)
 	require.Contains(t, out, `rp_per_label_bucket{le="+Inf",provider="aws-nitro"} 2`)
-	require.Contains(t, out, `rp_per_label_bucket{le="0.01",provider="azure-sgx"} 1`)
+	require.Contains(t, out, `rp_per_label_bucket{le="0.01",provider="gcp-tdx"} 1`)
 	require.Contains(t, out, `rp_per_label_count{provider="aws-nitro"} 2`)
 }
 

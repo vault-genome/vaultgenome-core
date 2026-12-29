@@ -5,11 +5,9 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
-	"encoding/pem"
 	"errors"
 	"flag"
 	"fmt"
@@ -94,7 +92,7 @@ func failed(command string, err error) bool {
 }
 
 func printUsage() {
-	fmt.Printf(`acp-bootstrap %s — destination daemon for Phase 4 cross-cloud restore
+	fmt.Printf(`acp-bootstrap %s — the destination of a genome's key, and a server of a fleet
 
 USAGE
     acp-bootstrap -config /path/to/config.json
@@ -121,7 +119,7 @@ CONFIG FORMAT
 
 ENDPOINTS
     POST /v1/crosscloud/handshake — answer a signed handshake with a fresh
-                                    X25519 key and Evidence that binds it
+                                    key and Evidence that binds it
     POST /v1/crosscloud/token     — accept a signed key-release token whose
                                     DEKs are encapsulated to that key
     GET  /v1/genome/restores      — (genome section) every released
@@ -284,9 +282,10 @@ func newDaemon(cfg Config, logger *slog.Logger) (*daemon, error) {
 		return newFleetDaemon(cfg, logger, policy, sourceResolver, custody, producer, kind, clock)
 	}
 
-	// Unwrapped DEKs land here. Each is encapsulated with the X25519 KEM
-	// to a key the Receiver generates per handshake and never writes out
-	// (ADR 0009); there is no other way in.
+	// Unwrapped DEKs go into this store. Each is encapsulated, under a KEM
+	// suite of the crypto profile (ADR 0009, 0029), to a key the Receiver
+	// generates per handshake and never writes out; there is no other way
+	// in.
 	keystore := keys.NewInMemoryStore(clock)
 
 	// With genome restore configured, a released genome key brings its
@@ -751,11 +750,9 @@ func inForceOf(members []failover.Custodian, redealings []string) crosscloud.InF
 	return in
 }
 
-// pubkeyResolver is a verify-only keys.Resolver wrapping a single
-// (kid, purpose, pubkey) triple. The destination needs to verify
-// signatures on incoming handshakes / tokens but never signs with
-// the source authority key, so a pubkey-only resolver is the right
-// shape.
+// pubkeyResolver is a verify-only keys.Resolver around one (kid, purpose,
+// public key) triple. The destination verifies the source authority's
+// signatures on handshakes and tokens, and has none of its private keys.
 type pubkeyResolver struct {
 	kid     ids.KeyID
 	purpose keys.Purpose
@@ -806,44 +803,15 @@ func loadSourceAuthorityResolver(cfg SourceAuthorityConfig, sigPol kms.Signature
 	}, nil
 }
 
-// loadAttestorPubKey reads either a raw 32-byte Ed25519 public key
-// file or a PEM-encoded SubjectPublicKeyInfo and returns the
-// crypto.PublicKey.
-func loadAttestorPubKey(path string) (crypto.PublicKey, error) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	if strings.Contains(string(data), "-----BEGIN") {
-		block, _ := pem.Decode(data)
-		if block == nil {
-			return nil, errors.New("attestor pubkey: invalid PEM")
-		}
-		key, err := x509.ParsePKIXPublicKey(block.Bytes)
-		if err != nil {
-			return nil, fmt.Errorf("attestor pubkey: parse PKIX: %w", err)
-		}
-		ed, ok := key.(ed25519.PublicKey)
-		if !ok {
-			return nil, fmt.Errorf("attestor pubkey: PEM key is %T, want ed25519.PublicKey", key)
-		}
-		return crypto.PublicKey(ed), nil
-	}
-	if len(data) != crypto.Ed25519PublicKeySize {
-		return nil, fmt.Errorf("attestor pubkey: file %d bytes, want %d (raw Ed25519) or PEM-encoded", len(data), crypto.Ed25519PublicKeySize)
-	}
-	return crypto.PublicKey(data), nil
-}
-
-// buildHTTPServer assembles the http.Server and binds its listener.
-// With TLS enabled the listener speaks TLS 1.3 only; the server
-// certificate and (for mTLS) the client CA bundle are loaded here, so a
-// bad path fails startup instead of the first handshake.
-// listenVsock binds the API's vsock listener (ADR 0036). A variable: on a
-// platform without AF_VSOCK it always refuses, and the call through it
-// keeps that fact from turning the error check into dead code.
+// listenVsock binds the API's vsock listener (ADR 0036). It is a
+// variable: on a platform without AF_VSOCK vsock.Listen always refuses,
+// and a direct call would make the error check below dead code.
 var listenVsock = vsock.Listen
 
+// buildHTTPServer assembles the http.Server and binds its listener. With
+// TLS enabled the listener speaks TLS 1.3 only. The server certificate
+// and, for mTLS, the client CA bundle are loaded here, so that a bad path
+// fails the start and not the first handshake.
 func buildHTTPServer(teeCfg TEEConfig, cfg HTTPConfig, handler http.Handler, logger *slog.Logger) (*http.Server, net.Listener, error) {
 	var tlsCfg *tls.Config
 	if cfg.TLS.Enabled {

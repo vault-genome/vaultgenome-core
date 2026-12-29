@@ -1,41 +1,24 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package tee — fake hardware harness for Phase-1 integration tests.
+// The fake hardware the integration tests run on.
 //
-// What this file provides:
+// An adapter calls its hardware and its vendor through package-level
+// variables. installAWSNitroFake and installSEVSNPFake put functions of this
+// process in their place, so a test drives Quote, Verify, Seal and Unseal on
+// a machine that has neither TEE.
 //
-//   The 4 real-hardware TEE adapters (AWS Nitro, Azure SGX, GCP SEV-SNP,
-//   Intel SGX bare metal) call out to a small set of platform-specific
-//   helpers that touch /dev/nsm, /dev/sev-guest, the SGX SDK, AWS KMS,
-//   AMD KDS, MAA, PCCS, etc. Those helpers are stubbed in production
-//   builds (Phase 2 wiring) — they return "not yet wired" errors. So the
-//   adapter's *call path* is currently not exercised by any test.
+// The Nitro fake answers at the ioctl. It signs a genuine CBOR attestation
+// document, in a genuine COSE_Sign1 envelope, under a synthetic chain of
+// five P-384 certificates (aws_nitro_fixture_test.go), and the verifier
+// under test pins the root of that chain. All of the parsing, chain and
+// signature code runs; only the NSM device and KMS are fakes.
 //
-//   This harness flips that. Every Phase-2 stub is now an injectable
-//   `var = func(...)`. In `installXxxFake(t, fh)` the test swaps the
-//   stubs for in-process implementations that round-trip a self-consistent
-//   synthetic format (Ed25519-signed JSON envelope), exercising every line
-//   of the adapter Quote/Verify/Seal/Unseal path including:
-//
-//     - Nonce floor enforcement (R-10)
-//     - Cert chain / signature verification ordering
-//     - Measurement / MRENCLAVE / PCR / launch-measurement extraction
-//     - Acceptable-set policy (MRSIGNER, AcceptableMeasurements, …)
-//     - Sealing AAD binding & unseal-on-mismatch behaviour
-//     - Threading (each Quote takes the producer mutex)
-//     - Capability + Close idempotency
-//
-//   The AWS Nitro fake is different since the verifier's codec became
-//   real (aws_nitro_cose.go): its fake NSM writes a genuine CBOR
-//   attestation document in a genuine COSE_Sign1 envelope, signed by a
-//   synthetic five-certificate P-384 chain (aws_nitro_fixture_test.go),
-//   and the verifier under test pins that chain's root. Every byte of
-//   the production parsing, chain and signature code runs; only the NSM
-//   device and KMS are faked. The SGX and SEV-SNP fakes still swap the
-//   on-the-wire sgx_quote3_t / SEV-SNP-1184B formats for Ed25519-signed
-//   JSON — go.mod has no codec for those, and the docs/dependencies/
-//   process governs adding one.
+// The SEV-SNP fake makes no 1184-byte report. It carries the fields the
+// verifier reads as JSON signed with Ed25519, and replaces the functions
+// that parse a report, check AMD's chain and check the chip's signature.
+// Those are tested on captured hardware reports in
+// gcp_sev_snp_verify_test.go.
 
 package tee
 
@@ -53,21 +36,19 @@ import (
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 )
 
-// teeFakeMu serializes installXxxFake calls. The hardware stubs are
-// package-level vars, so concurrent fake installation would race.
-// Top-level integration tests therefore do NOT call t.Parallel(); they
-// run sequentially under this mutex.
+// teeFakeMu lets one fake be installed at a time. What a fake replaces is
+// package-level variables, so two at once would race. The top-level
+// integration tests therefore do not call t.Parallel(); they run one after
+// another under this mutex.
 var teeFakeMu sync.Mutex
 
-// fakeMagic prefixes every fake-hardware envelope so accidentally hitting
-// a real (non-fake) parser path fails fast and audibly.
+// fakeMagic prefixes every envelope of the fake hardware, so that one given
+// to a real parser is refused at its first bytes.
 const fakeMagic = "VG-FAKE-TEE-v1\x00"
 
-// fakeAttestation is the synthetic doc the fake hardware emits across
-// all 4 platform adapters. Logical fields parallel real attestations
-// (PCRs, MRENCLAVE, launch MEASUREMENT, REPORT_DATA, CHIP_ID, HOST_DATA)
-// but the wire format is JSON + Ed25519 — sufficient to exercise every
-// adapter call path without external crypto libraries.
+// fakeAttestation is what the fake SEV-SNP guest emits in place of a report:
+// the launch MEASUREMENT, REPORT_DATA, CHIP_ID, HOST_DATA and the reported
+// TCB, as JSON signed with Ed25519.
 type fakeAttestation struct {
 	Format      string         `json:"format"`
 	Nonce       []byte         `json:"nonce"`
@@ -75,18 +56,14 @@ type fakeAttestation struct {
 	Timestamp   int64          `json:"timestamp"`
 	UserData    []byte         `json:"user_data,omitempty"`
 	PCRs        map[int][]byte `json:"pcrs,omitempty"`
-	MRSigner    [32]byte       `json:"mr_signer"`
-	ISVSVN      uint16         `json:"isv_svn"`
-	ISVPRODID   uint16         `json:"isv_prodid"`
 	ChipID      [64]byte       `json:"chip_id"`
 	HostData    [32]byte       `json:"host_data"`
 	ReportData  [64]byte       `json:"report_data"`
 	ReportedTCB uint64         `json:"reported_tcb"`
-	Debug       bool           `json:"debug"`
 }
 
-// fakeHardware is the test-only "hardware" — owns an Ed25519 attestation
-// key plus a deterministic per-label set of PCR / MRENCLAVE / etc. values.
+// fakeHardware is one fake machine: an Ed25519 attestation key, and the
+// measurement, PCRs, chip and host data that its label determines.
 type fakeHardware struct {
 	label       string
 	pub         shared_crypto.PublicKey
@@ -95,11 +72,8 @@ type fakeHardware struct {
 	pcrs        map[int][]byte
 	nitro       *nitroTestChain // set by installAWSNitroFake
 	nitroKMS    *fakeNitroKMS   // set by installAWSNitroFake
-	mrSigner    [32]byte
 	chipID      [64]byte
 	hostData    [32]byte
-	isvSVN      uint16
-	isvPID      uint16
 	reportedTCB uint64
 }
 
@@ -118,10 +92,7 @@ func newFakeHardware(t testing.TB, label string) *fakeHardware {
 		priv:        priv,
 		measure:     measure,
 		pcrs:        map[int][]byte{0: measure[:], 1: measure[:], 2: measure[:]},
-		mrSigner:    shared_crypto.SHA256([]byte("vg-fake-mrsigner-" + label)),
 		hostData:    shared_crypto.SHA256([]byte("vg-fake-hostdata-" + label)),
-		isvSVN:      5,
-		isvPID:      1,
 		reportedTCB: milanGenoaTCB(0x04, 0x00, 0x1F, 0xE1), // a Milan at the floors of ADR 0033
 	}
 	chipFront := shared_crypto.SHA256Slice([]byte("vg-fake-chipid-" + label))
@@ -131,9 +102,9 @@ func newFakeHardware(t testing.TB, label string) *fakeHardware {
 	return fh
 }
 
-// signAttestation produces a fake-magic-prefixed Ed25519-signed JSON
-// envelope binding the given (format, nonce, userData). REPORT_DATA[:32]
-// = SHA-256(nonce) so SGX/SEV-SNP nonce-binding paths work.
+// signAttestation makes the envelope: fakeMagic, the length of the JSON, the
+// JSON, and its Ed25519 signature. The first half of REPORT_DATA is
+// SHA-256(nonce), as in a report a guest asks for.
 func (fh *fakeHardware) signAttestation(format string, nonce []byte, userData []byte) []byte {
 	att := fakeAttestation{
 		Format:      format,
@@ -142,9 +113,6 @@ func (fh *fakeHardware) signAttestation(format string, nonce []byte, userData []
 		Timestamp:   time.Now().UnixNano(),
 		UserData:    append([]byte(nil), userData...),
 		PCRs:        fh.pcrs,
-		MRSigner:    fh.mrSigner,
-		ISVSVN:      fh.isvSVN,
-		ISVPRODID:   fh.isvPID,
 		ChipID:      fh.chipID,
 		HostData:    fh.hostData,
 		ReportedTCB: fh.reportedTCB,
@@ -171,8 +139,8 @@ func (fh *fakeHardware) signAttestation(format string, nonce []byte, userData []
 	return buf.Bytes()
 }
 
-// parseAttestation reverses signAttestation, verifying the Ed25519 sig.
-// Used by all fake parser/verifier overrides.
+// parseAttestation reverses signAttestation and checks the signature. The
+// SEV-SNP fake parses with it.
 func (fh *fakeHardware) parseAttestation(blob []byte) (*fakeAttestation, error) {
 	if len(blob) < len(fakeMagic)+4+shared_crypto.Ed25519SignatureSize {
 		return nil, fmt.Errorf("fake: blob too short (%d)", len(blob))
@@ -183,8 +151,8 @@ func (fh *fakeHardware) parseAttestation(blob []byte) (*fakeAttestation, error) 
 	off := len(fakeMagic)
 	bodyLen := binary.BigEndian.Uint32(blob[off : off+4])
 	off += 4
-	// uint64 arithmetic so a crafted bodyLen near 2^32-1 cannot wrap
-	// the truncation check (same pattern as simulated.go's Verify).
+	// Summed as uint64, so that a bodyLen near 2^32-1 does not wrap around
+	// and pass the check (parseSimulated does the same).
 	if uint64(len(blob)-off) < uint64(bodyLen)+uint64(shared_crypto.Ed25519SignatureSize) {
 		return nil, fmt.Errorf("fake: truncated")
 	}
@@ -204,10 +172,10 @@ func (fh *fakeHardware) parseAttestation(blob []byte) (*fakeAttestation, error) 
 // AWS Nitro fake harness
 // =============================================================================
 
-// installAWSNitroFake wires a fake NSM + fake KMS for a single test. Must
-// be called BEFORE constructing AWSNitroProducer/Verifier/Sealer. Restores
-// originals via t.Cleanup. Acquires teeFakeMu so concurrent platform tests
-// don't race on the package-level vars.
+// installAWSNitroFake puts a fake NSM in place for one test, and makes the
+// fake KMS its sealers are given (fh.nitroKMS). It is called before the
+// producer is made. It holds teeFakeMu until the test ends, and puts back what
+// it replaced.
 //
 // The fake NSM signs real attestation documents with a synthetic chain
 // (fh.nitro); the hardware's PCRs become 48-byte SHA-384 values, as on a
@@ -225,7 +193,8 @@ func installAWSNitroFake(t testing.TB, fh *fakeHardware) {
 	origOpenNSM := openNSMDevice
 	origNSMRawCall := nsmRawCall
 
-	// Fake /dev/nsm — adapter just needs a non-nil *os.File handle.
+	// In place of /dev/nsm, any open file: the producer hands it to the
+	// ioctl and does no more with it.
 	openNSMDevice = func(_ string) (*os.File, error) {
 		f, err := os.CreateTemp("", "vg-fake-nsm-*")
 		if err != nil {
@@ -299,153 +268,6 @@ func nsmAnswerError(code string) []byte {
 }
 
 // =============================================================================
-// Azure SGX / Intel SGX shared fake harness
-// =============================================================================
-
-// installSGXFake wires fake SGX runtime for both Azure and Intel adapters
-// (they share sgxCreateEnclave / dcapGetQuote / sgxECallSealData etc.).
-// `mode` is either "maa" or "dcap" — switches which verifier-side helpers
-// the fake populates.
-func installSGXFake(t testing.TB, fh *fakeHardware, mode string) {
-	t.Helper()
-	teeFakeMu.Lock()
-
-	// Save originals.
-	origCreate := sgxCreateEnclave
-	origDestroy := sgxDestroyEnclave
-	origGetMRE := sgxGetMREnclave
-	origCreateReport := sgxECallCreateReport
-	origDcapGetQuote := dcapGetQuote
-	origDcapVerify := dcapVerifyQuote
-	origPccs := pccsFetchCollateral
-	origSeal := sgxECallSealData
-	origUnseal := sgxECallUnsealData
-	origMaaSubmit := maaSubmitQuote
-	origMaaJWT := verifyMAAJWT
-	origHTTP := httpGetWithCacheBust
-	origHsmWrap := hsmWrap
-	origHsmUnwrap := hsmUnwrap
-
-	// Sealing key derived from measurement (mimics MRENCLAVE-bound key).
-	sealKey := shared_crypto.SHA256Slice(append([]byte("fake-sgx-seal-"), fh.measure[:]...))
-
-	// Fake enclave handle — any non-zero uint64 the adapter can pass back.
-	const fakeEnclaveID uint64 = 0xC0FFEE_BADD_FACE
-
-	sgxCreateEnclave = func(_ string) (uint64, error) { return fakeEnclaveID, nil }
-	sgxDestroyEnclave = func(_ uint64) error { return nil }
-	sgxGetMREnclave = func(_ uint64) ([]byte, error) {
-		out := make([]byte, 32)
-		copy(out, fh.measure[:])
-		return out, nil
-	}
-	sgxECallCreateReport = func(_ uint64, nonce []byte) ([]byte, error) {
-		// Real path returns sgx_report_t (432 bytes); fake returns the
-		// envelope body, dcapGetQuote then wraps it.
-		return fh.signAttestation("sgx-report", nonce, nil), nil
-	}
-	dcapGetQuote = func(report []byte) ([]byte, error) {
-		// Real path wraps sgx_report_t into sgx_quote3_t; fake passes the
-		// envelope through verbatim. The Quote evidence MUST be ≥432 bytes
-		// (adapter pre-check); our envelope is much larger.
-		return report, nil
-	}
-	dcapVerifyQuote = func(quote, _ []byte) (*dcapVerdict, error) {
-		att, err := fh.parseAttestation(quote)
-		if err != nil {
-			return &dcapVerdict{OK: false, Reason: err.Error()}, nil
-		}
-		return &dcapVerdict{
-			OK: true,
-			Claims: sgxClaims{
-				MRENCLAVE:  att.Measurement,
-				MRSIGNER:   att.MRSigner,
-				ISVPRODID:  att.ISVPRODID,
-				ISVSVN:     att.ISVSVN,
-				ReportData: att.ReportData,
-				Debug:      att.Debug,
-			},
-		}, nil
-	}
-	pccsFetchCollateral = func(_ string, _ Evidence) ([]byte, error) {
-		// Fake collateral is a sentinel — dcapVerifyQuote ignores it.
-		return []byte("fake-pccs-collateral"), nil
-	}
-	sgxECallSealData = func(_ uint64, plaintext, aad []byte, _ SGXSealPolicy) ([]byte, error) {
-		nonce, ct, err := shared_crypto.Seal(sealKey, plaintext, aad)
-		if err != nil {
-			return nil, err
-		}
-		return append(nonce, ct...), nil
-	}
-	sgxECallUnsealData = func(_ uint64, sealed, aad []byte) ([]byte, error) {
-		if len(sealed) < shared_crypto.GCMNonceSize {
-			return nil, fmt.Errorf("fake-sgx: sealed truncated")
-		}
-		return shared_crypto.Open(sealKey, sealed[:shared_crypto.GCMNonceSize], sealed[shared_crypto.GCMNonceSize:], aad)
-	}
-
-	if mode == "maa" {
-		maaSubmitQuote = func(_ string, ev Evidence, _ Nonce) ([]byte, error) {
-			// Fake JWT = the envelope; verifyMAAJWT below knows the format.
-			return ev, nil
-		}
-		verifyMAAJWT = func(jwt []byte, _ []byte, _ time.Duration) (sgxClaims, error) {
-			att, err := fh.parseAttestation(jwt)
-			if err != nil {
-				return sgxClaims{}, err
-			}
-			return sgxClaims{
-				MRENCLAVE:  att.Measurement,
-				MRSIGNER:   att.MRSigner,
-				ISVPRODID:  att.ISVPRODID,
-				ISVSVN:     att.ISVSVN,
-				ReportData: att.ReportData,
-				Debug:      att.Debug,
-			}, nil
-		}
-		httpGetWithCacheBust = func(_ string) ([]byte, error) {
-			// Fake JWKS — verifier just needs non-error.
-			return []byte(`{"keys":[]}`), nil
-		}
-	}
-
-	// HSM wrap layer (Intel bare-metal optional defense in depth).
-	hsmKey := shared_crypto.SHA256Slice([]byte("fake-hsm-wrapping-key"))
-	hsmWrap = func(_ string, sealed []byte) ([]byte, error) {
-		nonce, ct, err := shared_crypto.Seal(hsmKey, sealed, []byte("hsm-aad"))
-		if err != nil {
-			return nil, err
-		}
-		return append(nonce, ct...), nil
-	}
-	hsmUnwrap = func(_ string, wrapped []byte) ([]byte, error) {
-		if len(wrapped) < shared_crypto.GCMNonceSize {
-			return nil, fmt.Errorf("fake-hsm: truncated")
-		}
-		return shared_crypto.Open(hsmKey, wrapped[:shared_crypto.GCMNonceSize], wrapped[shared_crypto.GCMNonceSize:], []byte("hsm-aad"))
-	}
-
-	t.Cleanup(func() {
-		sgxCreateEnclave = origCreate
-		sgxDestroyEnclave = origDestroy
-		sgxGetMREnclave = origGetMRE
-		sgxECallCreateReport = origCreateReport
-		dcapGetQuote = origDcapGetQuote
-		dcapVerifyQuote = origDcapVerify
-		pccsFetchCollateral = origPccs
-		sgxECallSealData = origSeal
-		sgxECallUnsealData = origUnseal
-		maaSubmitQuote = origMaaSubmit
-		verifyMAAJWT = origMaaJWT
-		httpGetWithCacheBust = origHTTP
-		hsmWrap = origHsmWrap
-		hsmUnwrap = origHsmUnwrap
-		teeFakeMu.Unlock()
-	})
-}
-
-// =============================================================================
 // GCP SEV-SNP fake harness
 // =============================================================================
 
@@ -462,14 +284,12 @@ func installSEVSNPFake(t testing.TB, fh *fakeHardware) {
 	origAEADSeal := sevAEADSeal
 	origAEADOpen := sevAEADOpen
 
-	// Track the last-emitted envelope so parseSEVSNPReport (called by
-	// verifier on the raw evidence bytes) can recover the same struct
-	// the producer emitted.
+	// The guest answers with a signed envelope and the fields it carries; the
+	// verifier gets the same fields back from the envelope through
+	// parseSEVSNPReport below. The verifier refuses evidence shorter than a
+	// report before it parses it, so the user data makes the envelope longer.
 	sevSNPGuestReport = func(_ tsmReporter, nonce []byte, _ uint32) (*sevSNPReport, error) {
-		raw := fh.signAttestation("sev-snp", nonce, nil)
-		// Synthesize the *sevSNPReport struct fields from the fake
-		// envelope. The verifier will call parseSEVSNPReport(raw) and get
-		// an equivalent struct back.
+		raw := fh.signAttestation("sev-snp", nonce, make([]byte, sevReportLen))
 		var meas [48]byte
 		copy(meas[:32], fh.measure[:])
 		var rd [64]byte
@@ -504,11 +324,8 @@ func installSEVSNPFake(t testing.TB, fh *fakeHardware) {
 	amdKDSGetVCEKFor = func(_ string, report *sevSNPReport) ([]byte, error) { return vcekOf(t, report), nil }
 	verifyAMDChain = func(_ []byte, _ []byte) error { return nil }
 	verifySEVReportSignature = func(report *sevSNPReport, _ []byte) error {
-		// The signature has already been verified inside parseSEVSNPReport
-		// (which calls fh.parseAttestation). This helper exists in the
-		// real adapter to verify the ECDSA-P384 over the report fields;
-		// the fake leaves it as a no-op since round-trip integrity is
-		// already guaranteed by the envelope's Ed25519 sig.
+		// parseSEVSNPReport above has already checked the envelope's Ed25519
+		// signature, and there is no ECDSA P-384 signature to check here.
 		if report == nil || len(report.Raw) == 0 {
 			return fmt.Errorf("fake-sev: missing raw report")
 		}
@@ -552,10 +369,8 @@ func installSEVSNPFake(t testing.TB, fh *fakeHardware) {
 	})
 }
 
-// =============================================================================
-// fakeFileForSEV — opens a temp file the SEV adapter can keep as device handle
-// =============================================================================
-
+// fakeFileForSEV is an open file in the place of /dev/sev-guest, for a sealer
+// whose derived key is a fake.
 func fakeFileForSEV(t testing.TB) *os.File {
 	t.Helper()
 	f, err := os.CreateTemp("", "vg-fake-sev-guest-*")

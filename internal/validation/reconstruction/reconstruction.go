@@ -1,10 +1,9 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package reconstruction is the receive-side glue that turns a numerical
-// equivalence verdict into the platform's validation and reconstitution
-// artifacts. It connects the three pieces of the cross-hardware regeneration
-// flagship end to end:
+// Package reconstruction turns a numerical equivalence verdict into the
+// platform's validation artifact and the reason the model comes up or does
+// not. It connects the pieces of cross-hardware regeneration end to end:
 //
 //	restored genome
 //	    │  recompute the sealed reference fixtures on the destination hardware
@@ -14,19 +13,17 @@
 //	    ▼
 //	behavioral DimensionVerdict  (internal/contracts/validation_result)
 //	    ▼
-//	ReconstitutionDecision.Reason  (validation precedes reconstitution)
+//	DecisionReason  (validation precedes reconstitution)
 //
 // It deliberately maps the gate onto the EXISTING behavioral dimension of the
 // frozen ValidationResult contract rather than inventing a new dimension: the
 // gate is a numerical behavioral check (does the restored model compute the
-// sealed reference outputs?), complementary to the hash-based behavioral
-// succession check (see ADR-0008). No frozen contract changes.
+// sealed reference outputs?). See ADR-0008. No frozen contract changes.
 package reconstruction
 
 import (
 	"fmt"
 
-	"github.com/vault-genome/vaultgenome-core/internal/contracts/reconstitution_decision"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/validation_result"
 	"github.com/vault-genome/vaultgenome-core/internal/validation/equivalence"
 )
@@ -101,13 +98,23 @@ func ToDimensionVerdict(v equivalence.Verdict, threshold float64) validation_res
 	}
 }
 
-// Reason maps a gate verdict to the reconstitution-decision reason. A passing
-// gate yields ReasonReconstructedOK; a FAIL blocks reconstitution as
-// ReasonValidationFailed (validation precedes reconstitution). Reassembly
-// failures are decided upstream and are not this function's concern.
-func Reason(v equivalence.Verdict) reconstitution_decision.Reason {
+// DecisionReason is the reason a restored model comes up or does not.
+type DecisionReason string
+
+const (
+	// ReasonReconstructedOK — the gate passed the restored model.
+	ReasonReconstructedOK DecisionReason = "reconstructed_ok"
+
+	// ReasonValidationFailed — the gate refused it: the model does not come up.
+	ReasonValidationFailed DecisionReason = "validation_failed"
+)
+
+// Reason maps a gate verdict to its DecisionReason. A passing gate yields
+// ReasonReconstructedOK; a FAIL blocks reconstitution as
+// ReasonValidationFailed (validation precedes reconstitution).
+func Reason(v equivalence.Verdict) DecisionReason {
 	if v.Passed() {
-		return reconstitution_decision.ReasonReconstructedOK
+		return ReasonReconstructedOK
 	}
-	return reconstitution_decision.ReasonValidationFailed
+	return ReasonValidationFailed
 }

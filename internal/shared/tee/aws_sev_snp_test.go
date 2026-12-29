@@ -3,7 +3,7 @@
 
 package tee
 
-// aws-sev-snp against the first capture on EC2 (test/captures/aws-sev-snp/capture/
+// aws-sev-snp against a capture on EC2 (test/captures/aws-sev-snp/capture/
 // 20261029T155800Z: three m6a instances in us-east-2, their reports from
 // configfs-tsm, the certificate table beside each, the VLEK snpguest read,
 // AMD's VLEK and VCEK chains from KDS) — offline, no hardware, no network.
@@ -325,7 +325,7 @@ func TestAWSSEVSNPProducer_CarriesTheVLEK(t *testing.T) {
 	require.Equal(t, pemDER(t, awsCapture(t, "host-a", "snpguest/certs/vlek.pem")), env.VLEK)
 	report, err := realParseSEVSNPReport(env.Report)
 	require.NoError(t, err)
-	require.True(t, nonceMatchesReportDataSEV(report.ReportData, nonce))
+	require.True(t, nonceMatchesReportData(report.ReportData, nonce))
 	mt, value, err := WrapEvidence(ProviderAWSSEVSNP, ev, nil)
 	require.NoError(t, err)
 	require.Equal(t, MediaTypeAWSSEVSNPEvidence, mt)
@@ -370,16 +370,13 @@ func TestAWSSEVSNP_RegistryAndHost(t *testing.T) {
 	_, err = BuildVerifier(VerifierSpec{Provider: ProviderAWSSEVSNP, ExpectedMeasurement: Measurement(bytes.Repeat([]byte{1}, 48)),
 		AWSSEVSNP: AWSSEVSNPVerifierConfig{SEV: GCPSEVVerifierConfig{AMDRootPEM: awsCapture(t, "host-a", "kds/vlek-Milan-cert_chain.pem")}}})
 	require.NoError(t, err)
-	_, err = BuildProducer(ProducerSpec{Provider: ProviderAWSSEVSNP, AWSSEVSNP: AWSSEVSNPProducerConfig{SEV: GCPSEVProducerConfig{TSMReportDir: filepath.Join(t.TempDir(), "none")}}})
+	_, err = NewAWSSEVSNPProducer(AWSSEVSNPProducerConfig{SEV: GCPSEVProducerConfig{TSMReportDir: filepath.Join(t.TempDir(), "none")}})
 	requireStructuralErr(t, err, "configfs-tsm")
 
 	vendor := dmiSysVendor
 	t.Cleanup(func() { dmiSysVendor = vendor })
 	dmiSysVendor = func() string { return "Google" }
 	require.False(t, hostIsEC2())
-	ok, why := Capability(ProviderAWSSEVSNP)
-	require.False(t, ok)
-	require.Contains(t, why, "AWS SEV-SNP")
 	dmiSysVendor = func() string { return "Amazon EC2" }
 	require.True(t, hostIsEC2())
 }

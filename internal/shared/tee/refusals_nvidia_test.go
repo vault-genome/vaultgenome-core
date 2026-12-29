@@ -193,9 +193,6 @@ func TestGPUReportHelpersRefuseWhatTheReportLacks(t *testing.T) {
 	r := &GPUReport{Opaque: map[uint16][]byte{}, Blocks: map[int][]byte{}}
 	_, err := r.VBIOSVersion()
 	require.ErrorContains(t, err, "names no VBIOS version")
-	require.Equal(t, 0, r.OpaqueDataVersion())
-	r.Opaque[opaqueDataVersion] = []byte{3, 0}
-	require.Equal(t, 3, r.OpaqueDataVersion())
 	_, err = r.VBIOSRIMID()
 	require.ErrorContains(t, err, "no project")
 	r.Opaque[opaqueProject], r.Opaque[opaqueProjectSKU], r.Opaque[opaqueChipSKU] = []byte("1010\x00"), []byte("0210"), []byte("886")

@@ -23,7 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.etcd.io/bbolt"
 
-	"github.com/vault-genome/vaultgenome-core/internal/audit/chain"
+	"github.com/vault-genome/vaultgenome-core/internal/audit/chain/chaintest"
 	"github.com/vault-genome/vaultgenome-core/internal/audit/store"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
@@ -45,7 +45,7 @@ func signedAuditFixture(t *testing.T, events []audit_event.AuditEvent) (string, 
 	require.NoError(t, err)
 	bs, err := store.Open(path)
 	require.NoError(t, err)
-	c := chain.NewInMemoryChain()
+	c := chaintest.New()
 	for _, evt := range events {
 		evt.SchemaVersion = audit_event.SchemaVersionCurrent
 		evt.SigningKeyID = kid
@@ -357,20 +357,26 @@ func TestSinglePubkeyResolver(t *testing.T) {
 	require.ErrorContains(t, err, "only signing_audit")
 }
 
-// A chain whose link is cut is an integrity error naming the event.
-func TestVerifyEventsInOrder_BrokenLink(t *testing.T) {
+// A log an event was taken out of is broken: every event left is sound by
+// itself, and the one after the gap does not link to the one before it.
+func TestAuditVerifyCmd_AnEventTakenOut(t *testing.T) {
 	t.Parallel()
-	_, pub, kid, events := buildAuditFixture(t, 3)
-	resolver := newSinglePubkeyResolver(kid, crypto.SuiteEd25519, pub)
-	require.NoError(t, verifyEventsInOrder(events, resolver))
-	require.NoError(t, verifyEventsInOrder(nil, resolver), "an empty log is sound")
+	_, pub, kid, events := buildAuditFixture(t, 4)
+	dir := t.TempDir()
+	auditPath, pubPath := filepath.Join(dir, "audit.bbolt"), filepath.Join(dir, "audit.pub")
+	require.NoError(t, os.WriteFile(pubPath, pub, 0o600))
+	bs, err := store.Open(auditPath)
+	require.NoError(t, err)
+	for _, i := range []int{0, 1, 3} {
+		require.NoError(t, events[i].VerifySignature(newSinglePubkeyResolver(kid, crypto.SuiteEd25519, pub)))
+		require.NoError(t, bs.Append(events[i]))
+	}
+	require.NoError(t, bs.Close())
 
-	cut := append([]audit_event.AuditEvent(nil), events...)
-	cut[2].PrevHash = bytes.Repeat([]byte{0xFF}, audit_event.HashSize)
-	err := verifyEventsInOrder(cut, resolver)
-	require.Equal(t, shared_errors.CategoryIntegrity, shared_errors.CategoryOf(err))
-	require.Equal(t, shared_errors.CodeSignatureInvalid, shared_errors.CodeOf(err))
-	require.ErrorContains(t, err, "event #2: prev_hash does not link to event #1")
+	var stdout, stderr bytes.Buffer
+	rc := auditCmd([]string{"verify", "--audit", auditPath, "--audit-pubkey", pubPath, "--audit-kid", string(kid)}, &stdout, &stderr)
+	require.Equal(t, 4, rc)
+	require.Contains(t, stderr.String(), "event #2: prev_hash does not link to event #1")
 }
 
 // readEd25519PublicKey takes a PKIX PEM or the raw 32 bytes and nothing else.

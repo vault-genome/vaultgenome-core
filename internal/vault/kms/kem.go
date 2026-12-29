@@ -3,25 +3,21 @@
 
 package kms
 
-// X25519 key-encapsulation (ECIES), the only way a DEK crosses clouds (ADR
-// 0009). Each DEK is encapsulated to the destination's X25519 public key with
-// an ephemeral X25519 key, HKDF-SHA256 and AES-256-GCM; only the holder of the
-// destination private key can unwrap. The destination generates that key
-// inside its TEE for one handshake and never writes it anywhere, and proves the
-// binding in the Evidence itself: it quotes over RecipientChallenge(pub,
-// nonce), so a measurement (a public value) is never enough to unwrap and a
-// key substituted in transit fails attestation.
+// The ECIES of ADR 0009 (x25519-kem-v1): an ephemeral X25519 key, HKDF-SHA256
+// and AES-256-GCM. No key is sent under it: what crosses clouds goes under the
+// HPKE suites of ADR 0029 (suite.go). The escrow package opens documents that
+// were wrapped under it (SuiteLegacyX25519).
 //
 // Wrapped layout: ephPub(32) || nonce(12) || ciphertext-with-tag.
+//
+// The file also holds what the X25519 suites share: the check of a recipient's
+// public key.
 
 import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdh"
-	"crypto/rand"
-	"crypto/sha512"
 	"crypto/subtle"
-	"encoding/binary"
 
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
@@ -29,37 +25,8 @@ import (
 
 const kemInfoLabel = "vault-genome-xcc-kem-v1"
 
-// kemBindLabel domain-separates the key-binding challenge from every other
-// value the system asks a TEE to quote over. The Return Path's challenges are
-// 32-byte SHA-256 transcripts under their own labels; this one is a 64-byte
-// SHA-512, so no quote obtained through one protocol can satisfy the other.
-const kemBindLabel = "vault-genome xcc-kem-bind v1"
-
 // RecipientKeySize is the length of an X25519 public or private key.
 const RecipientKeySize = 32
-
-// RecipientChallenge is the attestation challenge a destination TEE quotes over
-// when it presents recipientPub in answer to a handshake carrying nonce:
-//
-//	SHA-512(label ‖ len32(recipientPub) ‖ recipientPub ‖ len32(nonce) ‖ nonce)
-//
-// Quoting over this value instead of the bare nonce makes every tee.Verifier's
-// freshness check double as the key binding, whatever the TEE family: Evidence
-// that verifies under the challenge proves a genuine TEE with the attested
-// measurement committed to recipientPub for this nonce. A key swapped in
-// transit changes the challenge, and the Evidence no longer verifies.
-func RecipientChallenge(recipientPub, nonce []byte) []byte {
-	h := sha512.New()
-	h.Write([]byte(kemBindLabel))
-	var n [4]byte
-	binary.BigEndian.PutUint32(n[:], uint32(len(recipientPub)))
-	h.Write(n[:])
-	h.Write(recipientPub)
-	binary.BigEndian.PutUint32(n[:], uint32(len(nonce)))
-	h.Write(n[:])
-	h.Write(nonce)
-	return h.Sum(nil)
-}
 
 // ValidateRecipientPublicKey accepts pub only if it is a usable X25519 public
 // key: exactly 32 bytes and not a low-order point (which would give every
@@ -116,64 +83,20 @@ func x25519LowOrder(pub []byte) bool {
 	return found == 1
 }
 
-// X25519KeyWrapper encapsulates a DEK to a recipient X25519 public key.
-// legacyX25519Refusal names why the legacy ECIES wrapper is unavailable
-// under fips140=only: the module refuses X25519 (ADR 0030). A caller sees
-// the reason, not a panic from inside crypto/ecdh.
+// legacyX25519Refusal names why this form is unavailable under
+// fips140=only: the module refuses X25519 (ADR 0030). A caller sees the
+// reason, not a panic from inside crypto/ecdh.
 func legacyX25519Refusal(op string) error {
 	return shared_errors.Structural(shared_errors.CodeFieldValueInvalid,
 		"kms: "+op+": x25519-kem-v1 is unavailable under fips140=only (the module refuses X25519); re-encapsulate under a suite of the fips or cnsa profile on a build without enforcement", nil)
 }
 
-type X25519KeyWrapper struct{}
-
-// NewX25519KeyWrapper returns a stateless wrapper.
-func NewX25519KeyWrapper() *X25519KeyWrapper { return &X25519KeyWrapper{} }
-
-// Wrap encapsulates plaintext to recipientPub (a 32-byte X25519 public key).
-// aad is bound into the AES-GCM tag.
-func (X25519KeyWrapper) Wrap(plaintext, recipientPub, aad []byte) ([]byte, error) {
-	if crypto.FIPSOnly() {
-		return nil, legacyX25519Refusal("Wrap")
-	}
-	if len(plaintext) == 0 {
-		return nil, shared_errors.Structural(shared_errors.CodeRequiredFieldMissing, "kms.Wrap: plaintext required", nil)
-	}
-	curve := ecdh.X25519()
-	pub, err := curve.NewPublicKey(recipientPub)
-	if err != nil {
-		return nil, shared_errors.Structural(shared_errors.CodeFieldValueInvalid, "kms.Wrap: invalid recipient X25519 public key", err)
-	}
-	eph, err := curve.GenerateKey(rand.Reader)
-	if err != nil {
-		return nil, shared_errors.Operational(shared_errors.CodeResourceExhausted, "kms.Wrap: ephemeral key generation failed", err)
-	}
-	shared, err := eph.ECDH(pub)
-	if err != nil {
-		return nil, shared_errors.Integrity(shared_errors.CodeFieldValueInvalid, "kms.Wrap: ECDH failed", err)
-	}
-	key, err := deriveKEMKey(shared, eph.PublicKey().Bytes(), recipientPub)
-	if err != nil {
-		return nil, err
-	}
-	ct, err := aeadSeal(key, plaintext, aad)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]byte, 0, len(eph.PublicKey().Bytes())+len(ct))
-	out = append(out, eph.PublicKey().Bytes()...)
-	out = append(out, ct...)
-	return out, nil
-}
-
-// X25519KeyUnwrapper is the destination-side counterpart.
+// X25519KeyUnwrapper opens what was wrapped under x25519-kem-v1.
 type X25519KeyUnwrapper struct{}
 
-// NewX25519KeyUnwrapper returns a stateless unwrapper.
-func NewX25519KeyUnwrapper() *X25519KeyUnwrapper { return &X25519KeyUnwrapper{} }
-
-// Unwrap recovers plaintext using recipientPriv (a 32-byte X25519 private key),
-// which exists only inside the destination TEE, for one handshake.
+// Unwrap recovers the plaintext with recipientPriv, the 32-byte X25519 private
+// key it was wrapped to. aad must be the bytes the wrapping bound into the
+// AES-GCM tag.
 func (X25519KeyUnwrapper) Unwrap(wrapped, recipientPriv, aad []byte) ([]byte, error) {
 	if crypto.FIPSOnly() {
 		return nil, legacyX25519Refusal("Unwrap")
@@ -214,21 +137,7 @@ func deriveKEMKey(shared, ephPub, recipientPub []byte) ([]byte, error) {
 	return k, nil
 }
 
-// aeadSeal is AES-256-GCM with the nonce generated inside the module
-// (ADR 0030); the output is nonce ‖ ciphertext ‖ tag, the shape the
-// legacy wrapper always wrote.
-func aeadSeal(key, plaintext, aad []byte) ([]byte, error) {
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, shared_errors.Structural(shared_errors.CodeFieldValueInvalid, "kms: aes init failed", err)
-	}
-	gcm, err := cipher.NewGCMWithRandomNonce(block)
-	if err != nil {
-		return nil, shared_errors.Structural(shared_errors.CodeFieldValueInvalid, "kms: gcm init failed", err)
-	}
-	return gcm.Seal(nil, nil, plaintext, aad), nil
-}
-
+// aeadOpen opens what AES-256-GCM sealed: blob is nonce ‖ ciphertext ‖ tag.
 func aeadOpen(key, blob, aad []byte) ([]byte, error) {
 	block, err := aes.NewCipher(key)
 	if err != nil {

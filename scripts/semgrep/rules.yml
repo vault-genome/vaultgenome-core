@@ -1,9 +1,8 @@
-# Semgrep ruleset — Vault Genome custom doctrinal invariants
+# Vault Genome's own rules for Semgrep.
 #
-# These rules complement the general Semgrep `p/golang` and `p/secrets`
-# rule packs. They encode project-specific constraints that pattern-
-# match cleanly in Semgrep's grammar but are too narrow for upstream
-# rule packs.
+# They stand beside the general rule packs `p/golang` and `p/secrets`,
+# and hold the code to constraints of this project that those do not
+# know.
 #
 # Each rule has lines in rules.go that break it, and most have lines that
 # keep it. The check (.github/workflows/semgrep.yml) asks the rules about
@@ -11,15 +10,13 @@
 # place that is right as it is says so at its end, with the reason:
 # `// nosemgrep: <rule> -- <why>`.
 #
-# R-01 is gone. It looked for a quote asked for with a nonce whose length
-# the caller had not checked, and found none of those there were. Every
-# family's producer and verifier refuse a short nonce themselves
-# (internal/shared/tee/short_nonce_test.go).
+# A short nonce has no rule here: every family's producer and verifier
+# refuse one themselves (internal/shared/tee/short_nonce_test.go).
 
 rules:
 
   # -------------------------------------------------------------------
-  # R-02: Sealer.Seal callers MUST pass non-empty AAD
+  # Sealer.Seal callers MUST pass non-empty AAD
   # -------------------------------------------------------------------
   - id: vg-seal-without-aad
     languages: [go]
@@ -27,8 +24,7 @@ rules:
     message: |
       tee.Sealer.Seal was called with nil or empty AAD. AAD is the
       *only* bound context that survives sealing — without it,
-      ciphertexts become substitutable across sessions. See
-      00_Bootstrap_Contracts_Doctrine §13 (Sealing AAD requirement).
+      ciphertexts become substitutable across sessions.
     pattern-either:
       - pattern: $S.Seal($PT, nil)
       - pattern: $S.Seal($PT, []byte{})
@@ -37,7 +33,7 @@ rules:
         - "*_test.go"
 
   # -------------------------------------------------------------------
-  # R-03: No fmt.Errorf with %s for typed errors
+  # No fmt.Errorf with %s for typed errors
   # -------------------------------------------------------------------
   - id: vg-errorf-string-on-error
     languages: [go]
@@ -58,7 +54,7 @@ rules:
           regex: ^.*%s[^%]*$
 
   # -------------------------------------------------------------------
-  # R-04: the system's clock asked where a daemon has one of its own
+  # The system's clock asked where a daemon has one of its own
   # -------------------------------------------------------------------
   - id: vg-direct-time-now
     languages: [go]
@@ -83,7 +79,7 @@ rules:
         - "internal/shared/time/**"
 
   # -------------------------------------------------------------------
-  # R-05: No exec.Command with shell metacharacters in arg construction
+  # No exec.Command with shell metacharacters in arg construction
   # -------------------------------------------------------------------
   - id: vg-exec-command-shell-string
     languages: [go]
@@ -105,7 +101,7 @@ rules:
         - "scripts/**"
 
   # -------------------------------------------------------------------
-  # R-06: No os.Getenv as a default in production paths
+  # No os.Getenv as a default in production paths
   # -------------------------------------------------------------------
   - id: vg-getenv-fallback
     languages: [go]
@@ -127,7 +123,7 @@ rules:
         - "cmd/*/main.go"   # main.go is allowed to read env at startup
 
   # -------------------------------------------------------------------
-  # R-07: No raw os.WriteFile / os.OpenFile outside allowlisted paths
+  # No raw os.WriteFile / os.OpenFile outside allowlisted paths
   # (mirror of test/doctrine/invariants_test.go::TestInvariant_07)
   # -------------------------------------------------------------------
   - id: vg-no-raw-write
@@ -136,7 +132,7 @@ rules:
     message: |
       os.WriteFile / os.OpenFile / os.Create in production code outside
       the allowed write-sink prefixes. This is a doctrine invariant
-      (Freeze #6 — "no raw genome export"). The Go-AST test in
+      (ADR 0004, invariant 7). The Go-AST test in
       test/doctrine/invariants_test.go (allowedWriteSinkPrefixes) is the
       authoritative check; test/doctrine/scanner_test.go holds the lists
       below to it. A new prefix is added there first, with its doctrinal
@@ -154,7 +150,6 @@ rules:
         - "internal/**/*.go"
       exclude:
         - "*_test.go"
-        - "internal/vault/storage/**"
         - "internal/audit/store/**"
         - "internal/shared/tee/**"
         - "internal/contentdir/**"
@@ -168,7 +163,7 @@ rules:
         - "internal/genome/sharekeys/**"
 
   # -------------------------------------------------------------------
-  # R-08: TODO/FIXME with no ticket reference
+  # TODO/FIXME with no ticket reference
   # -------------------------------------------------------------------
   - id: vg-todo-without-ticket
     languages: [go]
@@ -183,7 +178,7 @@ rules:
         - "**/*.go"
 
   # -------------------------------------------------------------------
-  # R-09: a classified error prints its cause once
+  # A classified error prints its cause once
   # (mirror of internal/shared/errors/callers_test.go)
   # -------------------------------------------------------------------
   - id: vg-error-cause-twice

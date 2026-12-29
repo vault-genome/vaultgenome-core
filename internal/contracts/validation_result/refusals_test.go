@@ -5,7 +5,6 @@ package validation_result
 
 import (
 	"encoding/json"
-	"math"
 	"strconv"
 	"testing"
 	"time"
@@ -14,11 +13,6 @@ import (
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
 )
-
-// unencodableTime lies outside the year range RFC 3339 can express, so
-// the canonical encoder refuses it. Validate accepts it (it is not the
-// zero time), which is what reaches the encoder's refusal.
-var unencodableTime = time.Date(10000, time.January, 1, 0, 0, 0, 0, time.UTC)
 
 func requireRefusal(t *testing.T, err error, category shared_errors.Category, code string) {
 	t.Helper()
@@ -30,8 +24,7 @@ func requireRefusal(t *testing.T, err error, category shared_errors.Category, co
 // The verdict-level and evidence rules of Validate: an unknown overall
 // verdict, an evidence reference without its audit event id or kind,
 // and a missing completion time are each refused as Structural with
-// their own code, and the same refusal closes CanonicalBytes. A fully
-// named evidence reference is accepted.
+// their own code. A fully named evidence reference is accepted.
 func TestValidationResult_Validate_VerdictAndEvidenceRules(t *testing.T) {
 	t.Parallel()
 	rows := []struct {
@@ -54,9 +47,6 @@ func TestValidationResult_Validate_VerdictAndEvidenceRules(t *testing.T) {
 			v := validPassFixture()
 			row.edit(&v)
 			requireRefusal(t, v.Validate(), shared_errors.CategoryStructural, row.code)
-			b, err := v.CanonicalBytes()
-			requireRefusal(t, err, shared_errors.CategoryStructural, row.code)
-			require.Nil(t, b)
 		})
 	}
 
@@ -66,40 +56,6 @@ func TestValidationResult_Validate_VerdictAndEvidenceRules(t *testing.T) {
 		{AuditEventID: ids.AuditEventID("evt-0002"), Kind: "VALIDATION_COMPLETED"},
 	}
 	require.NoError(t, evidenced.Validate())
-	b, err := evidenced.CanonicalBytes()
-	require.NoError(t, err)
-	require.Contains(t, string(b), `"evt-0002"`)
-}
-
-// A verdict the canonical encoder cannot express has no bytes: a NaN
-// score is neither below 0 nor above 1, and a completion time beyond the
-// RFC 3339 year range is not the zero time, so Validate accepts both and
-// the refusal comes from the encoder, as Structural with the field code.
-func TestValidationResult_CanonicalBytes_RefusesUnencodableValues(t *testing.T) {
-	t.Parallel()
-	rows := []struct {
-		name string
-		edit func(v *ValidationResult)
-	}{
-		{"score is NaN", func(v *ValidationResult) {
-			d := v.Dimensions[DimensionBehavioral]
-			d.Score = math.NaN()
-			v.Dimensions[DimensionBehavioral] = d
-		}},
-		{"validated at beyond the encodable range", func(v *ValidationResult) { v.ValidatedAt = unencodableTime }},
-	}
-	for _, row := range rows {
-		t.Run(row.name, func(t *testing.T) {
-			t.Parallel()
-			v := validPassFixture()
-			row.edit(&v)
-			require.NoError(t, v.Validate())
-			b, err := v.CanonicalBytes()
-			requireRefusal(t, err, shared_errors.CategoryStructural, shared_errors.CodeFieldValueInvalid)
-			require.Nil(t, b)
-			require.ErrorContains(t, err, "validation_result: canonical encode failed")
-		})
-	}
 }
 
 // UnmarshalJSON refuses trailing content, an unknown field and a schema

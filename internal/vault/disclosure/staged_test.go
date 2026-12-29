@@ -6,12 +6,12 @@ package disclosure_test
 // Tests for the StagedIssuer — the release-side authority that emits a
 // monotonic sequence of sealed DisclosureMessages under one TrustedSession.
 //
-// The doctrinal invariants these tests pin down:
+// What these tests hold:
 //
 //  1. Structural gates (constructor input validation, EmitParams) reject
 //     missing/zero fields with CategoryStructural.
 //  2. Session-shape gates (state != active, policy drift) reject with
-//     CategoryAuthority and the specific R-7/R-10 codes.
+//     CategoryAuthority and a code of their own.
 //  3. SequenceIndex is strictly monotonic with no gaps and does NOT
 //     advance on any refused emission.
 //  4. Plaintext input is zeroized in place before Emit returns — both
@@ -47,6 +47,7 @@ import (
 // ---- fixtures --------------------------------------------------------------
 
 const (
+	kidAuthority = ids.KeyID("vault-auth-1")
 	kidSealing   = ids.KeyID("vault-seal-1")
 	testPolicy   = ids.PolicyVersion("policy-v1")
 	testSession  = ids.SessionID("sess-0000000000000001")
@@ -56,6 +57,9 @@ const (
 	testCompB    = ids.ComponentID("comp-beta")
 	testRecipKey = ids.KeyID("recipient-compute-1")
 )
+
+// issuerEpoch is the moment the tests' clock begins at.
+var issuerEpoch = time.Date(2026, 4, 20, 12, 0, 0, 0, time.UTC)
 
 // stagedFixture bundles the state the StagedIssuer tests need. Every
 // test that exercises a live Emit path builds one of these; the key
@@ -295,11 +299,10 @@ func TestStagedIssuer_NewStagedIssuer_CustomIDPrefix(t *testing.T) {
 
 // ---- initial state ---------------------------------------------------------
 
-func TestStagedIssuer_SessionID_AndSequenceIndex_Initial(t *testing.T) {
+func TestStagedIssuer_SequenceIndex_Initial(t *testing.T) {
 	t.Parallel()
 	fx := newStagedFixture(t)
 	iss := newStagedIssuer(t, fx)
-	require.Equal(t, testSession, iss.SessionID())
 	require.Equal(t, uint32(0), iss.SequenceIndex())
 	require.False(t, iss.IsFinalized())
 }
@@ -445,8 +448,8 @@ func TestStagedIssuer_Emit_DisclosureID_EncodesSessionAndSequence(t *testing.T) 
 func TestStagedIssuer_Emit_AADBindsSequenceIndex(t *testing.T) {
 	t.Parallel()
 	// An AAD built for a different SequenceIndex must not Open the
-	// ciphertext. This is the doctrinal protection against splicing a
-	// ciphertext from sequence N into an envelope advertising sequence M.
+	// ciphertext. This is the protection against splicing a ciphertext from
+	// sequence N into an envelope advertising sequence M.
 	fx := newStagedFixture(t)
 	iss := newStagedIssuer(t, fx)
 
@@ -730,7 +733,7 @@ func TestStagedIssuer_Doctrine_PlaintextNeverSurvivesEmit(t *testing.T) {
 // rebuildStagedAAD reconstructs the AAD bytes the StagedIssuer binds
 // to a DisclosureMessage. Delegates to the shared
 // disclosure_message.BuildRecipientAADForMessage helper — the single
-// source of truth for the AAD shape across release and receive sides.
+// source of truth for the AAD shape.
 func rebuildStagedAAD(t *testing.T, msg *disclosure_message.DisclosureMessage) []byte {
 	t.Helper()
 	out, err := disclosure_message.BuildRecipientAADForMessage(msg)

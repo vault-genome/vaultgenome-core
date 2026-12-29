@@ -4,17 +4,14 @@
 package main
 
 import (
-	"bytes"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
-	"strings"
 	"time"
 
-	"github.com/vault-genome/vaultgenome-core/internal/audit/chain"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
@@ -335,27 +332,6 @@ func emitAuditVerify(w io.Writer, asJSON bool, r auditVerifyResult) {
 	}
 }
 
-// verifyEventsInOrder walks events in storage order and verifies the
-// hash chain + per-event signatures.
-func verifyEventsInOrder(events []audit_event.AuditEvent, resolver keys.Resolver) error {
-	expectedPrev := make([]byte, audit_event.HashSize) // genesis = zeros
-	for i := range events {
-		evt := events[i]
-		if !bytes.Equal(evt.PrevHash, expectedPrev) {
-			return shared_errors.Integrity(
-				shared_errors.CodeSignatureInvalid,
-				fmt.Sprintf("event #%d: prev_hash does not link to event #%d", i, i-1),
-				nil,
-			)
-		}
-		if err := evt.VerifySignature(resolver); err != nil {
-			return fmt.Errorf("event #%d: %w", i, err)
-		}
-		expectedPrev = evt.Hash
-	}
-	return nil
-}
-
 // singlePubkeyResolver is a minimal Resolver that returns the same
 // pubkey, of one signature suite, for a single registered KID.
 type singlePubkeyResolver struct {
@@ -393,11 +369,3 @@ func (r *singlePubkeyResolver) Resolve(kid ids.KeyID, want keys.Purpose) (keys.V
 		PublicKey: r.pubkey,
 	}, nil
 }
-
-// helper kept private — string-trimming for kind matching in case the
-// operator copy-pastes a kind with surrounding whitespace.
-var _ = strings.TrimSpace
-
-// build into chain package symbol pool so the import isn't dead in the
-// rare case the verifier path isn't taken
-var _ = chain.NewInMemoryChain

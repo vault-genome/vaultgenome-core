@@ -6,6 +6,7 @@ package sentinel
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -119,8 +120,11 @@ func TestWordIsTakenAsSaid(t *testing.T) {
 	if !ok || newest.Generation != 4 {
 		t.Fatalf("newest %+v %v", newest, ok)
 	}
-	if !got.Holds(3, genomeKeyID(3), strings.Repeat("3", 64)) || got.Holds(3, genomeKeyID(3), strings.Repeat("4", 64)) || got.Holds(5, genomeKeyID(5), strings.Repeat("5", 64)) {
-		t.Fatal("Holds does not say what the word says")
+	holds := func(generation uint64, sharing string) bool {
+		return slices.Contains(got.Held, HeldShare{Generation: generation, KeyID: genomeKeyID(generation), Sharing: strings.Repeat(sharing, 64)})
+	}
+	if !holds(3, "3") || holds(3, "4") || holds(5, "5") {
+		t.Fatalf("the word taken says the custodian holds %+v", got.Held)
 	}
 	if _, ok := (Word{}).Newest(); ok {
 		t.Fatal("a word that holds nothing has a newest generation")

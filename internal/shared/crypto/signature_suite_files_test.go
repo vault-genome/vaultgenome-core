@@ -60,7 +60,6 @@ func TestSigningKey_FileFormRoundTrips(t *testing.T) {
 			msg := []byte("an operator's list")
 			sig, err := k.Sign(msg)
 			require.NoError(t, err)
-			require.NoError(t, k.Public().Verify(msg, sig))
 			require.NoError(t, k.Public().VerifyRecord(RecordAlg(suite), msg, sig))
 			for _, other := range Suites() {
 				if other == suite {
@@ -89,7 +88,7 @@ func TestSigningKey_FileFormRoundTrips(t *testing.T) {
 	}
 	_, err := ParsePublicKeyFile([]byte("31 bytes of nothing in particular"))
 	require.Error(t, err)
-	require.Error(t, SuitePublicKey{}.Verify([]byte("m"), make([]byte, 64)))
+	require.Error(t, SuitePublicKey{}.VerifyRecord("", []byte("m"), make([]byte, 64)))
 	_, err = LoadSigningKey("rsa-pss", nil)
 	require.Error(t, err)
 }

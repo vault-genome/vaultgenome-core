@@ -156,7 +156,7 @@ func TestVerifierSpecPinned_WhereTheMeasurementsGo(t *testing.T) {
 	pins[1] = a
 	require.True(t, pinned.GCPSEV.AcceptableMeasurements[1].Equal(b))
 
-	for _, kind := range []Provider{ProviderSimulated, ProviderGCPTDX, ProviderAzureCGPU, ProviderAWSNitro, ProviderAzureSGX, ProviderIntelSGXDCAP, Provider("abacus")} {
+	for _, kind := range []Provider{ProviderSimulated, ProviderGCPTDX, ProviderAzureCGPU, ProviderAWSNitro, "azure-sgx", "intel-sgx-dcap", "abacus"} {
 		_, err := VerifierSpec{Provider: kind}.Pinned([]Measurement{a})
 		require.ErrorContains(t, err, "is not pinned to a policy's measurements by this build", kind)
 		require.ErrorContains(t, err, "(pinned: gcp-sev-snp, gcp-sev-snp-vtpm, aws-sev-snp, azure-sev-snp)", kind)

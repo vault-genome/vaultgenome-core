@@ -72,16 +72,6 @@ func TestGCPSEVVerifier_RejectsTooShortReport(t *testing.T) {
 	}
 }
 
-// TestGCPSEVCapability_StableSignal.
-func TestGCPSEVCapability_StableSignal(t *testing.T) {
-	t.Parallel()
-	a1, r1 := gcpSEVCapability()
-	a2, r2 := gcpSEVCapability()
-	if a1 != a2 || r1 != r2 {
-		t.Errorf("capability unstable: (%v,%q) vs (%v,%q)", a1, r1, a2, r2)
-	}
-}
-
 // TestGCPSEV_InterfaceConformance.
 func TestGCPSEV_InterfaceConformance(t *testing.T) {
 	t.Parallel()

@@ -14,45 +14,36 @@ import (
 var errEmptyLadder = shared_errors.Structural(
 	shared_errors.CodeRequiredFieldMissing, "reconstruction: empty ladder", nil)
 
-// This file implements the determinism-ladder descent: the automatic
-// "find the working door" behavior for cross-hardware regeneration. When a genome
-// is restored on new hardware, the destination tries recompute strategies in
-// order of decreasing fidelity, VERIFYING each against the sealed reference
-// fixtures with the equivalence gate. A strategy that fails the gate does NOT
-// abort the regeneration — the descent falls through to the next door. The
-// regeneration is blocked only if NO door produces a provably-correct model,
-// which is the fail-closed safety property: a corrupted or wrong genome fails
-// every door and is never brought up, while a healthy genome always finds a door.
+// This file is the determinism-ladder descent: how a restored genome finds the
+// door that works on the hardware it is on. The destination tries recompute
+// strategies in order of decreasing fidelity, VERIFYING each against the
+// sealed reference fixtures with the equivalence gate. A strategy that fails
+// the gate does NOT abort the regeneration — the descent falls through to the
+// next door. The regeneration is blocked only if NO door produces a model the
+// gate passes: a corrupted or wrong genome fails every door and is never
+// brought up.
 
-// StrategyKind names the class of a recompute door so the audit trail records
-// which technology actually regenerated the model — including, honestly, which
-// rungs are ours and which stand on external prior art. See
-// docs/prior-art-and-attribution.md.
+// StrategyKind names the class of a recompute door, so that the audit trail
+// records which one regenerated the model. What in them is the work of others
+// is in docs/prior-art-and-attribution.md.
 type StrategyKind string
 
 const (
 	// KindPinnedReplay — byte-exact replay of the sealed computation on a
 	// pinned + attested runtime of the same hardware class (highest fidelity,
-	// tol 0). Ours: the attestation + seal layer.
+	// tol 0).
 	KindPinnedReplay StrategyKind = "pinned-replay"
 
-	// KindReproducibleFloat — byte-identical float across heterogeneous CPUs and
-	// GPUs via correct-rounded ops (incl. transcendentals) + a fixed reduction
-	// order. This rung is BORROWED: its reference implementations are RepDL and
-	// ReproBLAS (see the attribution doc); we integrate and attest it, we do not
-	// claim it.
-	KindReproducibleFloat StrategyKind = "reproducible-float"
-
-	// KindFixedPoint — the integer/fixed-point path (internal/canonical):
-	// byte-portable by construction across any CPU or GPU, EQUIVALENT to the
-	// original within quantization error. Ours.
+	// KindFixedPoint — integer arithmetic: byte-portable by construction
+	// across any CPU or GPU, and the float model's within quantization
+	// error. A door of a job is held byte for byte to the references the
+	// same arithmetic sealed (Strategy.Fixtures).
 	KindFixedPoint StrategyKind = "fixed-point"
 
 	// KindNativeFloat — the model's own float kernels on the destination
-	// (PyTorch on its CPU or GPU). Byte-exact only on the runtime that
-	// sealed the reference; across hardware it is EQUIVALENT within the
-	// tolerance the gate measures, never assumed. The framework is
-	// borrowed; the gate that holds it to a tolerance is ours.
+	// (PyTorch on its CPU or GPU). Byte-exact only on the runtime that sealed
+	// the reference; across hardware it is EQUIVALENT within the tolerance the
+	// gate measures, never assumed.
 	KindNativeFloat StrategyKind = "native-float"
 )
 

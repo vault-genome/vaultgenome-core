@@ -161,25 +161,6 @@ type ExpectedGenome struct {
 	TreeSHA256    string // hex: tree.Digest(tree.Files(header)); may be empty
 }
 
-// FindAuthorizedReleaseOf is FindAuthorizedRelease for a decision under
-// which more than one release was made: it returns the latest that
-// released kid, or a share of it. A custodian may release its shares of
-// more than one generation under one decision (ADR 0042, decision 6), and
-// confirms the restore of the one that was assembled.
-func FindAuthorizedReleaseOf(events []audit_event.AuditEvent, decisionID ids.DecisionID, kid ids.KeyID) (AuthorizedRelease, error) {
-	all, err := AuthorizedReleases(events)
-	if err != nil {
-		return AuthorizedRelease{}, err
-	}
-	for _, rel := range all {
-		if rel.DecisionID == decisionID && slices.Contains(rel.KeyIDs, kid) {
-			return rel, nil
-		}
-	}
-	return AuthorizedRelease{}, shared_errors.Authority(shared_errors.CodeRequiredFieldMissing,
-		fmt.Sprintf("kms.FindAuthorizedReleaseOf: the audit log records no authorized release of key %q for decision %q", kid, decisionID), nil)
-}
-
 // ConfirmRequest asks for a released genome's restore to be confirmed.
 type ConfirmRequest struct {
 	Release             AuthorizedRelease
@@ -414,8 +395,8 @@ func (c *Coordinator) hold(rc receipt.Receipt, measurement []byte, req ConfirmRe
 	}
 	// A genome key's ID names its generation (bundle.GenerationOf): a
 	// receipt of another generation is not the key's restore, and what it
-	// says was restored goes on this authority's record (finding A6-9). An
-	// ID that is no genome key's names no generation to hold it to.
+	// says was restored goes on this authority's record. An ID that is no
+	// genome key's names no generation to hold it to.
 	if g, ok := bundle.GenerationOf(string(req.KeyID)); ok {
 		agree = append(agree, struct{ field, got, want string }{"generation", strconv.FormatUint(rc.Generation, 10), strconv.FormatUint(g, 10)})
 	}
@@ -485,19 +466,19 @@ func (c *Coordinator) hold(rc receipt.Receipt, measurement []byte, req ConfirmRe
 // the share was of: its scheme, its threshold and the ID of its
 // commitments. What it says of generations stepped back from is the
 // request's SteppedBack to hold, of whatever sharing the key came of. A
-// release the receipt names under this authority's index,
-// or under its signing key, must be this authority's own in every part —
-// index, key, decision, request and token: the request's Release, or a
-// release its Own answers for, made to the TEE that signed the receipt
-// and of the same share. It returns that release; nil for a receipt in
-// whose key the share was not needed — which names the request's release
-// as late, by its decision, request and token (receipt.Custody.Late), or,
-// of a share of another sharing, among the shares refused by its token:
-// the receipt is bound to this authority's alarm by its own release, by
-// the destination's signature, and an earlier receipt of the same key on
-// the same TEE is not (finding A6-9). One that names none of this
-// authority's releases yet is no word: the destination signs its receipt
-// again as a late release comes, and the authority asks again.
+// release the receipt names under this authority's index, or under its
+// signing key, must be this authority's own in every part — index, key,
+// decision, request and token: the request's Release, or a release its
+// Own answers for, made to the TEE that signed the receipt and of the
+// same share. It returns that release; nil for a receipt in whose key the
+// share was not needed — which names the request's release as late, by
+// its decision, request and token (receipt.Custody.Late), or, of a share
+// of another sharing, among the shares refused by its token: the receipt
+// is bound to this authority's alarm by its own release, by the
+// destination's signature, and an earlier receipt of the same key on the
+// same TEE is not. One that names none of this authority's releases yet
+// is no word: the destination signs its receipt again as a late release
+// comes, and the authority asks again.
 //
 // A custodian may have released a share of more than one sharing of the
 // key (ADR 0042, decision 8), and the key comes of one sharing. A receipt
@@ -532,7 +513,7 @@ func (c *Coordinator) shareConfirmed(rc receipt.Receipt, measurement []byte, req
 	// What the receipt says of the generations stepped back from is held
 	// whatever sharing the key came of, and before a share is said not to
 	// have been needed: a restore this authority records is one whose step
-	// back it holds (finding A6-9).
+	// back it holds.
 	if len(cu.SteppedBack) > 0 {
 		if req.SteppedBack == nil {
 			return nil, shared_errors.Integrity(shared_errors.CodeAttestationDenied,

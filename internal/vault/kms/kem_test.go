@@ -6,6 +6,7 @@ package kms
 import (
 	"crypto/ecdh"
 	"crypto/rand"
+	"encoding/hex"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -28,25 +29,35 @@ func newX25519(t *testing.T) (priv, pub []byte) {
 	return k.Bytes(), k.PublicKey().Bytes()
 }
 
-func TestX25519KEM_RoundTrip(t *testing.T) {
+// A DEK that release 0.6.1 wrapped under x25519-kem-v1, with the private key
+// it was wrapped to. This build opens such a wrap and makes none.
+const (
+	wrappedDEK  = "a-32-byte-data-encryption-key!!!"
+	wrappedAAD  = "token=abc|kid=1"
+	wrappedPriv = "1111111111111111111111111111111111111111111111111111111111111111"
+	wrappedHex  = "5070127b0190fb7d43d41e08944ac1b089cad7331a859116f7c3476ed98f7a4a" +
+		"e3e818e3485f5abc6bf39dca28da639b1b3a1a15985c7b938db525908cbc8057" +
+		"125e5a6cd502839e7d67f920f6c47ad13f13d62ded26533573d66445"
+)
+
+func wrappedBy061(t *testing.T) (wrapped, priv []byte) {
+	t.Helper()
+	wrapped, err := hex.DecodeString(wrappedHex)
+	require.NoError(t, err)
+	priv, err = hex.DecodeString(wrappedPriv)
+	require.NoError(t, err)
+	return wrapped, priv
+}
+
+func TestX25519KEM_OpensWhatWasWrapped(t *testing.T) {
 	t.Parallel()
 	if !SuiteHPKEX25519.Available() {
 		t.Skip("X25519 is unavailable under fips140=only (ADR 0030)")
 	}
-	priv, pub := newX25519(t)
-	w := NewX25519KeyWrapper()
-	u := NewX25519KeyUnwrapper()
-	dek := []byte("a-32-byte-data-encryption-key!!!")
-	aad := []byte("token=abc|kid=1")
-
-	wrapped, err := w.Wrap(dek, pub, aad)
+	wrapped, priv := wrappedBy061(t)
+	got, err := X25519KeyUnwrapper{}.Unwrap(wrapped, priv, []byte(wrappedAAD))
 	require.NoError(t, err)
-	require.Greater(t, len(wrapped), 32+12, "must carry ephemeral pubkey + nonce + tag")
-	require.NotContains(t, string(wrapped), string(dek))
-
-	got, err := u.Unwrap(wrapped, priv, aad)
-	require.NoError(t, err)
-	require.Equal(t, dek, got)
+	require.Equal(t, wrappedDEK, string(got))
 }
 
 func TestX25519KEM_WrongPrivateKeyFails(t *testing.T) {
@@ -54,11 +65,9 @@ func TestX25519KEM_WrongPrivateKeyFails(t *testing.T) {
 	if !SuiteHPKEX25519.Available() {
 		t.Skip("X25519 is unavailable under fips140=only (ADR 0030)")
 	}
-	_, pub := newX25519(t)
+	wrapped, _ := wrappedBy061(t)
 	otherPriv, _ := newX25519(t)
-	wrapped, err := NewX25519KeyWrapper().Wrap([]byte("dek"), pub, []byte("aad"))
-	require.NoError(t, err)
-	_, err = NewX25519KeyUnwrapper().Unwrap(wrapped, otherPriv, []byte("aad"))
+	_, err := X25519KeyUnwrapper{}.Unwrap(wrapped, otherPriv, []byte(wrappedAAD))
 	require.Error(t, err)
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryIntegrity))
 }
@@ -68,14 +77,15 @@ func TestX25519KEM_TamperFails(t *testing.T) {
 	if !SuiteHPKEX25519.Available() {
 		t.Skip("X25519 is unavailable under fips140=only (ADR 0030)")
 	}
-	priv, pub := newX25519(t)
-	wrapped, err := NewX25519KeyWrapper().Wrap([]byte("dek"), pub, []byte("aad"))
-	require.NoError(t, err)
-	tampered := append([]byte(nil), wrapped...)
-	tampered[len(tampered)-1] ^= 0x01
-	_, err = NewX25519KeyUnwrapper().Unwrap(tampered, priv, []byte("aad"))
-	require.Error(t, err)
-	require.True(t, shared_errors.Is(err, shared_errors.CategoryIntegrity))
+	wrapped, priv := wrappedBy061(t)
+	// The ephemeral key, the nonce, the ciphertext and the tag.
+	for _, at := range []int{0, RecipientKeySize, RecipientKeySize + 12, len(wrapped) - 1} {
+		tampered := append([]byte(nil), wrapped...)
+		tampered[at] ^= 0x01
+		_, err := X25519KeyUnwrapper{}.Unwrap(tampered, priv, []byte(wrappedAAD))
+		require.Error(t, err, "byte %d", at)
+		require.True(t, shared_errors.Is(err, shared_errors.CategoryIntegrity), "byte %d", at)
+	}
 }
 
 func TestX25519KEM_WrongAADFails(t *testing.T) {
@@ -83,48 +93,10 @@ func TestX25519KEM_WrongAADFails(t *testing.T) {
 	if !SuiteHPKEX25519.Available() {
 		t.Skip("X25519 is unavailable under fips140=only (ADR 0030)")
 	}
-	priv, pub := newX25519(t)
-	wrapped, err := NewX25519KeyWrapper().Wrap([]byte("dek"), pub, []byte("aad-1"))
-	require.NoError(t, err)
-	_, err = NewX25519KeyUnwrapper().Unwrap(wrapped, priv, []byte("aad-2"))
+	wrapped, priv := wrappedBy061(t)
+	_, err := X25519KeyUnwrapper{}.Unwrap(wrapped, priv, []byte("token=abc|kid=2"))
 	require.Error(t, err)
 	require.True(t, shared_errors.Is(err, shared_errors.CategoryIntegrity))
-}
-
-func TestX25519KEM_FreshEphemeralPerWrap(t *testing.T) {
-	t.Parallel()
-	if !SuiteHPKEX25519.Available() {
-		t.Skip("X25519 is unavailable under fips140=only (ADR 0030)")
-	}
-	_, pub := newX25519(t)
-	w := NewX25519KeyWrapper()
-	c1, err := w.Wrap([]byte("dek"), pub, []byte("aad"))
-	require.NoError(t, err)
-	c2, err := w.Wrap([]byte("dek"), pub, []byte("aad"))
-	require.NoError(t, err)
-	require.NotEqual(t, c1, c2, "each Wrap uses a fresh ephemeral key + nonce")
-}
-
-// The challenge must commit to both the key and the nonce, unambiguously:
-// changing either, or shifting bytes between them, changes it.
-func TestRecipientChallenge_BindsKeyAndNonce(t *testing.T) {
-	t.Parallel()
-	if !SuiteHPKEX25519.Available() {
-		t.Skip("X25519 is unavailable under fips140=only (ADR 0030)")
-	}
-	_, pub := newX25519(t)
-	_, other := newX25519(t)
-	nonce := []byte("0123456789abcdef")
-
-	c := RecipientChallenge(pub, nonce)
-	require.Len(t, c, 64)
-	require.Equal(t, c, RecipientChallenge(pub, nonce), "deterministic")
-	require.NotEqual(t, c, RecipientChallenge(other, nonce), "a substituted key changes the challenge")
-	require.NotEqual(t, c, RecipientChallenge(pub, []byte("0123456789abcdeX")), "a different nonce changes the challenge")
-	// Length prefixes: moving a byte from the key into the nonce is a different challenge.
-	require.NotEqual(t,
-		RecipientChallenge(pub[:31], append([]byte{pub[31]}, nonce...)),
-		c)
 }
 
 func TestValidateRecipientPublicKey(t *testing.T) {
@@ -147,20 +119,4 @@ func TestValidateRecipientPublicKey(t *testing.T) {
 			require.Error(t, ValidateRecipientPublicKey(bad))
 		})
 	}
-}
-
-func TestX25519KEM_RejectsBadKeys(t *testing.T) {
-	t.Parallel()
-	if !SuiteHPKEX25519.Available() {
-		t.Skip("X25519 is unavailable under fips140=only (ADR 0030)")
-	}
-	_, err := NewX25519KeyWrapper().Wrap([]byte("dek"), make([]byte, 31), []byte("aad"))
-	require.Error(t, err)
-	require.True(t, shared_errors.Is(err, shared_errors.CategoryStructural))
-	_, pub := newX25519(t)
-	wrapped, err := NewX25519KeyWrapper().Wrap([]byte("dek"), pub, []byte("aad"))
-	require.NoError(t, err)
-	_, err = NewX25519KeyUnwrapper().Unwrap(wrapped, make([]byte, 31), []byte("aad"))
-	require.Error(t, err)
-	require.True(t, shared_errors.Is(err, shared_errors.CategoryStructural))
 }

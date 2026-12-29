@@ -14,13 +14,11 @@ import (
 
 func TestEvidenceMediaType_EveryFamilyHasOne_AutoHasNone(t *testing.T) {
 	want := map[Provider]string{
-		ProviderGCPSEVSNP:    MediaTypeTSMReportJSON,
-		ProviderGCPTDX:       MediaTypeTSMReportJSON,
-		ProviderSimulated:    MediaTypeSimulatedEvidence,
-		ProviderAzureCGPU:    MediaTypeAzureCGPUEvidence,
-		ProviderAzureSGX:     MediaTypeSGXQuote,
-		ProviderIntelSGXDCAP: MediaTypeSGXQuote,
-		ProviderAWSNitro:     MediaTypeNitroAttestationDocument,
+		ProviderGCPSEVSNP: MediaTypeTSMReportJSON,
+		ProviderGCPTDX:    MediaTypeTSMReportJSON,
+		ProviderSimulated: MediaTypeSimulatedEvidence,
+		ProviderAzureCGPU: MediaTypeAzureCGPUEvidence,
+		ProviderAWSNitro:  MediaTypeNitroAttestationDocument,
 	}
 	for p, mt := range want {
 		got, err := EvidenceMediaType(p)

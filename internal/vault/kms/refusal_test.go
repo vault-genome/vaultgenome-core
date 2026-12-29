@@ -59,7 +59,7 @@ func TestCoordinateRestore_ACustodiansFindingIsToldTheDestination(t *testing.T) 
 	req.OpenFor = openFor(10*time.Minute + 900*time.Microsecond)
 	res, err := f.coord.CoordinateRestore(context.Background(), req)
 
-	// The caller is answered with the custodian's own word, as before.
+	// The caller is answered with the custodian's own word.
 	var found *NotVouched
 	require.ErrorAs(t, err, &found)
 	require.Equal(t, refusedKey, found.KeyID)
@@ -229,7 +229,7 @@ func TestCoordinateRestore_WhenNoRefusalIsGiven(t *testing.T) {
 	require.Empty(t, f.transport.sentRefusals)
 
 	// An ID for it that cannot be made.
-	f = makeFixtureWith(t, nil, func(c *Config) { c.IDGenerator = &failingDecisionIDs{} })
+	f = makeFixtureWith(t, func(c *Config) { c.IDGenerator = &failingDecisionIDs{} })
 	f.transport.assembling = refusedKey
 	_, err = f.coord.CoordinateRestore(context.Background(), refusing(f, sealedLate()))
 	require.ErrorContains(t, err, "refusal id generation failed")

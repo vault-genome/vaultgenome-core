@@ -37,14 +37,13 @@ const (
 	TSMProviderArmCCAGuest = "arm_cca_guest"
 )
 
-// providerAliases are the family names of ADR 0025 accepted on input
-// beside the names this tree has used, which stay the canonical values
-// until the wire names the family (ADR 0025, plan step 2).
+// providerAliases are the short names of ADR 0025, accepted on input. Each
+// stands for a Provider, and it is the Provider's name that identities, audit
+// records and the wire carry.
 var providerAliases = map[Provider]Provider{
-	"sev-snp":  ProviderGCPSEVSNP,
-	"tdx":      ProviderGCPTDX,
-	"nitro":    ProviderAWSNitro,
-	"sgx-dcap": ProviderIntelSGXDCAP,
+	"sev-snp": ProviderGCPSEVSNP,
+	"tdx":     ProviderGCPTDX,
+	"nitro":   ProviderAWSNitro,
 }
 
 // ProviderAliases lists the family names ParseProvider accepts for
@@ -98,10 +97,10 @@ func FamilyForTSMProvider(name string) (Provider, error) {
 		return ProviderGCPTDX, nil
 	case TSMProviderArmCCAGuest:
 		return "", shared_errors.Structural(shared_errors.CodeFieldValueInvalid,
-			"tee: configfs-tsm serves arm_cca_guest (Arm CCA): this build has no producer or verifier for it yet (ADR 0025)", nil)
+			"tee: configfs-tsm serves arm_cca_guest (Arm CCA): this build has no producer or verifier for it (ADR 0025)", nil)
 	default:
 		return "", shared_errors.Structural(shared_errors.CodeFieldValueInvalid,
-			fmt.Sprintf("tee: configfs-tsm provider %q is not one this build knows (sev_guest, tdx_guest; arm_cca_guest known and not yet served)", name), nil)
+			fmt.Sprintf("tee: configfs-tsm provider %q is not one this build knows (sev_guest, tdx_guest; arm_cca_guest is known and not served)", name), nil)
 	}
 }
 

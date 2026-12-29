@@ -13,22 +13,19 @@ import (
 
 // The triggers of TransitionTable, as names a driver can use.
 const (
-	TriggerRequestReceived      = "request.received"
-	TriggerRequestValidated     = "request.validated"
-	TriggerAttestationAllow     = "attestation.allow"
-	TriggerAttestationDeny      = "attestation.deny"
-	TriggerAttestationRestrict  = "attestation.restrict"
-	TriggerSessionIssued        = "session.issued"
-	TriggerManifestDispatched   = "manifest.dispatched"
-	TriggerCandidateReceived    = "candidate.received"
-	TriggerReturnAccepted       = "return.accepted"
-	TriggerValidationCompleted  = "validation.completed"
-	TriggerDecisionSigned       = "decision.signed"
-	TriggerCrossCloudInitiated  = "cross_cloud.initiated"
-	TriggerCrossCloudDispatched = "cross_cloud.token_dispatched"
-	TriggerAuditSealedRelease   = "audit.sealed.release_true"
-	TriggerAuditSealedRefusal   = "audit.sealed.release_false"
-	TriggerIncidentDetected     = "incident.detected"
+	TriggerRequestReceived     = "request.received"
+	TriggerRequestValidated    = "request.validated"
+	TriggerAttestationAllow    = "attestation.allow"
+	TriggerAttestationDeny     = "attestation.deny"
+	TriggerSessionIssued       = "session.issued"
+	TriggerManifestDispatched  = "manifest.dispatched"
+	TriggerCandidateReceived   = "candidate.received"
+	TriggerReturnAccepted      = "return.accepted"
+	TriggerValidationCompleted = "validation.completed"
+	TriggerDecisionSigned      = "decision.signed"
+	TriggerAuditSealedRelease  = "audit.sealed.release_true"
+	TriggerAuditSealedRefusal  = "audit.sealed.release_false"
+	TriggerIncidentDetected    = "incident.detected"
 )
 
 // CodeIllegalTransition (Structural): a driver asked for a transition the

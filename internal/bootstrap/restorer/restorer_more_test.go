@@ -254,7 +254,7 @@ func TestScan_PassesOverWhatIsNoBundle(t *testing.T) {
 		require.Empty(t, f.r.scan())
 	}
 	require.NotContains(t, f.r.index, dir)
-	require.Equal(t, 1, strings.Count(f.logs.String(), "not a v3 genome bundle; ignored"), f.logs.String())
+	require.Equal(t, 1, strings.Count(f.logs.String(), "not a v3 or v4 genome bundle; ignored"), f.logs.String())
 	require.NotContains(t, f.logs.String(), "cannot be read")
 	require.NoError(t, os.WriteFile(other, blob, 0o644))
 	require.Equal(t, map[string]string{kid: other}, f.r.scan())
@@ -569,7 +569,7 @@ func TestRestoreOne_FailsWhenTheBundleChangedSinceTheScan(t *testing.T) {
 			require.Contains(t, rec.Error, tc.want)
 			// The error as the destination says it — in the record and in the
 			// failure its TEE signs for every source — names its directories
-			// by what they are (finding A8-6).
+			// by what they are.
 			failed, ok := f.r.Failure(kid)
 			require.True(t, ok)
 			var reason struct {

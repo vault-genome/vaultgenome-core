@@ -508,12 +508,6 @@ func (e GPUEvaluation) Complete() bool {
 		e.MeasurementsMatch
 }
 
-// RIMSignaturesVerified reports whether both manifests' XML signatures
-// verified under the certificates chained to NVIDIA's CoRIM signing root.
-func (e GPUEvaluation) RIMSignaturesVerified() bool {
-	return e.DriverRIM.SignatureVerified && e.VBIOSRIM.SignatureVerified
-}
-
 // GPUEvaluator holds what the evaluation needs besides the report: the
 // pinned roots and a source of manifests.
 type GPUEvaluator struct {

@@ -14,25 +14,30 @@ import (
 // The profiles of ADR 0029: what each writes and accepts.
 func TestProfiles_WriteAndAccept(t *testing.T) {
 	t.Parallel()
+	accepts := func(p Profile) []Suite {
+		pol, err := NewSuitePolicy(p, nil)
+		require.NoError(t, err)
+		require.Equal(t, p.Writes(), pol.Writes(), p)
+		return pol.Suites()
+	}
 	require.Equal(t, SuiteHPKEX25519, ProfileGeneral.Writes())
-	require.Equal(t, CurrentSuites(), ProfileGeneral.Accepts(), "general accepts every suite this build writes; the v1 suites are read-only and never offered")
+	require.Equal(t, CurrentSuites(), accepts(ProfileGeneral), "general accepts every suite this build writes; the v1 suites are read-only and never offered")
 	require.Equal(t, SuiteHPKEP384, ProfileFIPS.Writes())
-	require.Equal(t, []Suite{SuiteHPKEP384, SuiteHPKEMLKEM768, SuiteHPKEMLKEM1024P384}, ProfileFIPS.Accepts())
+	require.Equal(t, []Suite{SuiteHPKEP384, SuiteHPKEMLKEM768, SuiteHPKEMLKEM1024P384}, accepts(ProfileFIPS))
 	require.Equal(t, SuiteHPKEMLKEM1024P384, ProfileCNSA.Writes())
-	require.Equal(t, []Suite{SuiteHPKEMLKEM1024P384}, ProfileCNSA.Accepts())
+	require.Equal(t, []Suite{SuiteHPKEMLKEM1024P384}, accepts(ProfileCNSA))
 	for _, p := range AllProfiles() {
 		require.True(t, p.Writes().Known(), p)
-		require.Contains(t, p.Accepts(), p.Writes(), "%s writes a suite it accepts", p)
+		require.Contains(t, accepts(p), p.Writes(), "%s writes a suite it accepts", p)
 	}
 	// Nothing X25519 is accepted under fips or cnsa.
 	for _, p := range []Profile{ProfileFIPS, ProfileCNSA} {
-		for _, s := range p.Accepts() {
+		for _, s := range accepts(p) {
 			require.NotEqual(t, SuiteHPKEX25519, s, p)
 			require.NotEqual(t, SuiteHPKEXWing, s, p)
 		}
 	}
 	require.Equal(t, Suite(""), Profile("nope").Writes())
-	require.Empty(t, Profile("nope").Accepts())
 }
 
 func TestParseProfile(t *testing.T) {
@@ -69,7 +74,9 @@ func TestSuitePolicy(t *testing.T) {
 		wantDefault = ProfileFIPS
 	}
 	require.Equal(t, wantDefault, def.Profile())
-	require.Equal(t, wantDefault.Accepts(), def.Suites())
+	want, err := NewSuitePolicy(wantDefault, nil)
+	require.NoError(t, err)
+	require.Equal(t, want.Suites(), def.Suites())
 	require.Equal(t, wantDefault.Writes(), def.Writes())
 	if !shared_crypto.FIPSOnly() {
 		require.Equal(t, []string{"hpke-x25519-v2", "hpke-p384-v2", "hpke-mlkem768-v2", "hpke-mlkem1024-p384-v2", "hpke-xwing-v2"}, def.SuiteIDs())

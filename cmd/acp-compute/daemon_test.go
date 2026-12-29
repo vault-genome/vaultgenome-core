@@ -19,7 +19,7 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath"
 	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath/server"
 	"github.com/vault-genome/vaultgenome-core/internal/compute/returnpath/transport"
-	"github.com/vault-genome/vaultgenome-core/internal/compute/worker"
+	"github.com/vault-genome/vaultgenome-core/internal/compute/worker/workertest"
 	rjm "github.com/vault-genome/vaultgenome-core/internal/contracts/reconstruction_job_manifest"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
@@ -40,8 +40,8 @@ type testFixture struct {
 	cfg   Config
 	clock shared_time.Clock
 
-	// Raw seeds/keys we wrote to disk — the server-side stub needs the
-	// same bytes to construct matching verifiers / resolvers.
+	// The seeds and keys on disk: the server's side builds the matching
+	// verifiers and resolvers from the same bytes.
 	teeSeed    []byte
 	workerSeed []byte
 	sealingKey []byte
@@ -121,8 +121,8 @@ func newTestFixture(t *testing.T) *testFixture {
 	f.cfg.Keys.WorkerSigning.SeedPath = write("worker.seed", f.workerSeed)
 	f.cfg.Keys.SessionSealing.KeyID = "session-seal-1"
 	f.cfg.Keys.SessionSealing.MaterialPath = write("session.key", f.sealingKey)
-	// The daemon under test is driven with the deterministic reference
-	// backend (see NewDaemon); the config still has to name a door.
+	// The tests give NewDaemon a Reconstructor of their own; the config
+	// still has to name a door.
 	f.cfg.Genome.Door.Command = []string{"/nonexistent/vg-door"}
 
 	// Test defaults: disable HTTP; very short backoff so the cancel
@@ -246,7 +246,7 @@ func TestDaemon_RunOneJob_EndToEnd(t *testing.T) {
 	// Build the daemon.
 	mat, err := LoadMaterials(f.cfg, f.clock)
 	require.NoError(t, err)
-	recon, err := worker.NewDeterministicReconstructor(f.clock)
+	recon, err := workertest.New(f.clock)
 	require.NoError(t, err)
 	registry := NewRegistry()
 	daemon, err := NewDaemon(f.cfg, mat, f.clock, silentLogger(), recon, registry)
@@ -309,7 +309,7 @@ func TestDaemon_DialFailure_BackoffAndMetric(t *testing.T) {
 
 	mat, err := LoadMaterials(f.cfg, f.clock)
 	require.NoError(t, err)
-	recon, err := worker.NewDeterministicReconstructor(f.clock)
+	recon, err := workertest.New(f.clock)
 	require.NoError(t, err)
 	registry := NewRegistry()
 	daemon, err := NewDaemon(f.cfg, mat, f.clock, silentLogger(), recon, registry)
@@ -345,7 +345,7 @@ func TestNewDaemon_RejectsMissingDependencies(t *testing.T) {
 	f := newTestFixture(t)
 	mat, err := LoadMaterials(f.cfg, f.clock)
 	require.NoError(t, err)
-	recon, err := worker.NewDeterministicReconstructor(f.clock)
+	recon, err := workertest.New(f.clock)
 	require.NoError(t, err)
 
 	// Missing Reconstructor.
@@ -364,7 +364,7 @@ func TestNewDaemon_RejectsMissingDependencies(t *testing.T) {
 	_, err = NewDaemon(f.cfg, mat, nil, silentLogger(), recon, NewRegistry())
 	require.Error(t, err)
 
-	// Empty Vault.Address is a cfg bug, rejected here too.
+	// An empty Vault.Address is refused here too.
 	bad := f.cfg
 	bad.Vault.Address = ""
 	_, err = NewDaemon(bad, mat, f.clock, silentLogger(), recon, NewRegistry())
@@ -407,7 +407,7 @@ func TestHealthServer_RoutesAndStates(t *testing.T) {
 	require.Equal(t, 200, status)
 	require.Contains(t, body, "ready")
 
-	// metrics 200 with our counter visible
+	// metrics 200 with the test's counter in it
 	body, status = httpGet(t, "http://"+addr+"/metrics")
 	require.Equal(t, 200, status)
 	require.Contains(t, body, "rp_hs_smoke 1")
@@ -432,8 +432,6 @@ func TestHealthServer_EmptyAddrIsNoOp(t *testing.T) {
 // ---- small helpers ------------------------------------------------------
 
 // httpGet issues a time-bounded GET to url and returns (body, status).
-// Test-local; the daemon's production path does not issue HTTP
-// requests, so this helper does not mirror anything in health.go.
 func httpGet(t *testing.T, url string) (string, int) {
 	t.Helper()
 	cli := &http.Client{Timeout: 2 * time.Second}

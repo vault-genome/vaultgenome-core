@@ -26,9 +26,8 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/kms"
 )
 
-// Config is the full on-disk configuration for the sagvd authority
-// daemon. Every field is frozen for the Phase-1 investor demo;
-// additions are a minor-version change and must update
+// Config is the full on-disk configuration of the sagvd authority daemon.
+// A new section is a minor-version change and is named in
 // `cmd/sagvd/doc.go`.
 type Config struct {
 	// Vault controls the Return Path TCP listener (where acp-compute
@@ -39,9 +38,8 @@ type Config struct {
 	// GET /v1/jobs/{id}).
 	HTTPAPI HTTPAPIConfig `json:"http_api"`
 
-	// TEE configures the simulated TEE the vault presents during the
-	// Return Path handshake. In Phase 3 this section is replaced by a
-	// hardware-backed backend with identical surface.
+	// TEE names the TEE the vault attests with in the Return Path
+	// handshake, and pins the worker's TEE it accepts.
 	TEE TEEConfig `json:"tee"`
 
 	// Keys points at the on-disk material the vault uses to sign
@@ -235,10 +233,9 @@ type GateConfig struct {
 	MaxNonCriticalOutliers int     `json:"max_non_critical_outliers"`
 	// Bfloat16, when set, is the tolerance for a genome whose recipe says
 	// its base computed in bfloat16: across devices such logits differ by
-	// one or two bfloat16 quanta (KNOWN_ISSUES #13), and the float32
-	// tolerance above refuses them. The operator sets it knowingly; it is
-	// part of the policy every session is pinned to. Absent: bfloat16
-	// genomes are held to the float32 tolerance.
+	// one or two bfloat16 quanta, and the float32 tolerance above refuses
+	// them. It is part of the policy every session is pinned to. Absent:
+	// bfloat16 genomes are held to the float32 tolerance.
 	Bfloat16 *GateTolerance `json:"bfloat16,omitempty"`
 }
 
@@ -277,9 +274,8 @@ type VaultConfig struct {
 
 // HTTPAPIConfig controls the operator REST API.
 type HTTPAPIConfig struct {
-	// ListenAddress is the host:port the REST API binds. An empty
-	// value disables the REST API (tests and loopback-only demos
-	// can dispatch jobs in-process through the JobQueue).
+	// ListenAddress is the host:port the REST API binds. An empty value
+	// disables the REST API.
 	ListenAddress string `json:"listen_address"`
 
 	// BearerToken, if non-empty, is compared (constant-time) against
@@ -313,16 +309,15 @@ type TLSConfig struct {
 // TEEConfig names the TEE this vault attests with on the Return Path
 // and pins the worker's TEE it will accept.
 type TEEConfig struct {
-	// Provider is the local TEE backend: "auto" (the family this host
-	// attests with, resolved when the file is loaded, ADR 0025: what the
-	// kernel's configfs-tsm serves — sev_guest or tdx_guest — or, under
-	// Azure's paravisor, the vTPM's HCL report: azure-sev-snp), "gcp-sev-snp" (AMD SEV-SNP
-	// reports through configfs-tsm, on any SEV-SNP guest with Linux 6.7
-	// or later — the chip signs), "gcp-tdx", "azure-cgpu", "azure-sev-snp", or "simulated"
-	// (a key read from SeedPath signs; no hardware isolation; development
-	// and tests only). The family names "sev-snp" and "tdx" are accepted
-	// for the first two. Default "simulated". The cross-cloud release path
-	// (sagvd crosscloud-*) does not depend on it.
+	// Provider is the TEE this host attests with: "gcp-sev-snp" (AMD SEV-SNP
+	// through configfs-tsm, on any SEV-SNP guest with Linux 6.7 or later: the
+	// chip signs), "gcp-sev-snp-vtpm", "aws-sev-snp", "gcp-tdx", "azure-sev-snp",
+	// "azure-cgpu", "auto" or "simulated". The family names "sev-snp" and "tdx"
+	// stand for gcp-sev-snp and gcp-tdx. "auto" takes the family from the host
+	// when the file is loaded (ADR 0025): the one the kernel's configfs-tsm
+	// serves or, under Azure's paravisor, the one the vTPM's HCL report names.
+	// "simulated", the default, signs with a key read from SeedPath: it has no
+	// hardware isolation and is for development and tests only.
 	Provider string `json:"provider,omitempty"`
 
 	// WorkloadDescriptor names this workload. The simulated provider
@@ -336,20 +331,22 @@ type TEEConfig struct {
 	SeedPath string `json:"seed_path,omitempty"`
 
 	// TSMReportDir overrides the configfs-tsm report directory (default
-	// /sys/kernel/config/tsm/report). gcp-sev-snp only.
+	// /sys/kernel/config/tsm/report). Not for the azure families, whose
+	// report comes from the vTPM.
 	TSMReportDir string `json:"tsm_report_dir,omitempty"`
 
-	// SEVGuestDevice is the sev-guest character device the sealer asks
-	// for this guest's derived key (default /dev/sev-guest): what seals
-	// the escrow key to this host (ADR 0016). gcp-sev-snp only.
+	// SEVGuestDevice is the sev-guest character device the sealer asks for
+	// this guest's derived key (default /dev/sev-guest): what seals the
+	// escrow key to this host (ADR 0016). gcp-sev-snp, gcp-sev-snp-vtpm and
+	// aws-sev-snp only.
 	SEVGuestDevice string `json:"sev_guest_device,omitempty"`
 
-	// GPUAttestCommand, TPM2ToolsDir and AKHandle configure the
-	// azure-cgpu producer (TPM2ToolsDir and AKHandle the azure-sev-snp one too): the command that obtains NVIDIA's signed
-	// attestation tokens for a nonce (the nonce is appended; required),
-	// where tpm2-tools live (default PATH), and the vTPM handle of the
-	// HCL attestation key (default: found by its public key). azure-cgpu
-	// only.
+	// GPUAttestCommand is the command that obtains NVIDIA's signed attestation
+	// tokens for a nonce, which is appended to it; azure-cgpu requires it and no
+	// other family takes it. TPM2ToolsDir is where tpm2-tools live (default
+	// PATH), for the families with a vTPM. AKHandle is the vTPM handle of the HCL
+	// attestation key (default: found by its public key), for azure-cgpu and
+	// azure-sev-snp.
 	GPUAttestCommand []string `json:"gpu_attest_command,omitempty"`
 	TPM2ToolsDir     string   `json:"tpm2_tools_dir,omitempty"`
 	AKHandle         string   `json:"ak_handle,omitempty"`
@@ -384,14 +381,14 @@ type TEEConfig struct {
 	// Simulated only.
 	InsecureSimulation bool `json:"insecure_simulation,omitempty"`
 
-	// Sealer is how the daemon seals its key files to this host (ADR 0025,
-	// step 1b): "auto" (the TEE's own key where it has one — SEV-SNP's
-	// derived key — else the host's TPM 2.0, else the simulated key),
-	// "tee" (the TEE's own key only; refused on TDX and Azure, which have
-	// none), "tpm2" (the host's TPM 2.0 through tpm2-tools, whatever
-	// the TEE), or "both" (SEV-SNP's derived key nested inside the TPM's
-	// sealed object, ADR 0037: this chip and the boot the PCR policy names).
-	// Every sealed file names the sealer it was made with.
+	// Sealer is how the daemon seals its key files to this host (ADR 0025):
+	// "auto" (the TEE's own key where it has one — SEV-SNP's derived key —
+	// else the host's TPM 2.0, else the simulated key), "tee" (the TEE's own
+	// key only; refused on TDX and Azure, which have none), "tpm2" (the
+	// host's TPM 2.0 through tpm2-tools, whatever the TEE), or "both"
+	// (SEV-SNP's derived key nested inside the TPM's sealed object, ADR
+	// 0037: this chip and the boot the PCR policy names). Every sealed file
+	// names the sealer it was made with.
 	Sealer string `json:"sealer,omitempty"`
 
 	// AutoResolvedFrom is set by ResolveAuto when Provider was "auto": the
@@ -410,12 +407,11 @@ func (t TEEConfig) SealerMode() tee.SealerMode {
 }
 
 // ResolveAuto replaces tee.provider "auto" with the family this host
-// attests with (ADR 0025) — what the kernel's configfs-tsm serves, or,
-// under Azure's paravisor, what the vTPM's HCL report names — keeping
-// where the answer came from in AutoResolvedFrom; any other provider is
-// left as it is. It runs when
-// the file is loaded, before validation, so that the family's own rules
-// apply to the rest of the section.
+// attests with (ADR 0025) and keeps where the answer came from in
+// AutoResolvedFrom: what the kernel's configfs-tsm serves, or, under
+// Azure's paravisor, what the vTPM's HCL report names. Any other provider
+// is left as it is. It runs when the file is loaded, before validation,
+// so that the family's own rules apply to the rest of the section.
 func (t *TEEConfig) ResolveAuto() error {
 	p, err := tee.ParseProvider(t.Provider)
 	if err != nil || p != tee.ProviderAuto {
@@ -431,9 +427,9 @@ func (t *TEEConfig) ResolveAuto() error {
 
 // PeerTEEConfig pins the worker-side TEE the vault will accept.
 type PeerTEEConfig struct {
-	// Provider is the worker's TEE backend: "simulated" (default) or
-	// "gcp-sev-snp". The verifier for it runs here; verification never
-	// needs hardware.
+	// Provider is the worker's TEE family, named as the local one is;
+	// "auto" is refused. Default "simulated". The verifier for it runs
+	// here: verification never needs hardware.
 	Provider string `json:"provider,omitempty"`
 
 	// PublicKeyPath is the worker's 32-byte raw Ed25519 attestation key.
@@ -441,18 +437,18 @@ type PeerTEEConfig struct {
 	// VCEK, which chains to AMD.
 	PublicKeyPath string `json:"public_key_path,omitempty"`
 
-	// MeasurementPath is the worker's launch measurement, raw: 32 bytes
-	// for a simulated peer, 48 for SEV-SNP (never truncated, ADR 0007).
+	// MeasurementPath is the worker's launch measurement, raw: 32 bytes for
+	// a simulated peer, 48 for SEV-SNP and TDX (never truncated, ADR 0007).
 	MeasurementPath string `json:"measurement_path"`
 
 	// AMDCertChainPath is the AMD ASK+ARK certificate chain (PEM) the
-	// worker's VCEK must chain to — the chip's product line, as AMD KDS
+	// worker's VCEK must chain to: the chip's product line, as AMD KDS
 	// serves it (`acpctl tee fetch-amd-chain`), or the chains of every line
-	// its chip may be of; each root must be one of the AMD roots the
-	// binary pins (ADR 0024). Required for gcp-sev-snp
-	// and azure-cgpu and azure-sev-snp peers. For an aws-sev-snp peer it
-	// is the ASVK+ARK chain a VLEK chains to (`acpctl tee fetch-amd-chain
-	// --signer vlek`; ADR 0038).
+	// its chip may be of. Each root must be one of the AMD roots the binary
+	// pins (ADR 0024). Required for every SEV-SNP peer this daemon's own
+	// verifier appraises. For an aws-sev-snp peer it is the ASVK+ARK chain
+	// a VLEK chains to (`acpctl tee fetch-amd-chain --signer vlek`; ADR
+	// 0038).
 	AMDCertChainPath string `json:"amd_cert_chain_path,omitempty"`
 
 	// AMDKDSURL overrides the AMD KDS base URL (a mirror). SEV-SNP peers
@@ -517,11 +513,10 @@ type PeerTEEConfig struct {
 	GCEProjectIDs    []string `json:"gce_project_ids,omitempty"`
 	GCEEKAKRootsPath string   `json:"gce_ek_ak_roots_path,omitempty"`
 
-	// Verifier chooses who appraises the worker's Evidence (ADR 0025,
-	// step 2b): this daemon's builtin verifier for the family (the
-	// default), or a RATS Verifier asked over Veraison's
-	// challenge-response API. The pin (measurement_path) is held here
-	// either way.
+	// Verifier chooses who appraises the worker's Evidence (ADR 0025): this
+	// daemon's builtin verifier for the family (the default), or a RATS
+	// Verifier asked over Veraison's challenge-response API. The pin
+	// (measurement_path) is held here either way.
 	Verifier *PeerVerifierConfig `json:"verifier,omitempty"`
 }
 
@@ -932,11 +927,10 @@ func validateTEE(t TEEConfig) []error {
 
 // KeysConfig bundles the key-material slots sagvd uses.
 type KeysConfig struct {
-	// AuthoritySigning is the key sagvd uses to sign
-	// authority artifacts (ReconstructionJobManifest signatures,
-	// ReleaseDecision, AttestationResult). Phase 1 uses it only for
-	// provisioning parity with Phase 3; the investor demo does not
-	// exercise authority signing on the hot path.
+	// AuthoritySigning is the key sagvd signs the authority's artifacts
+	// with: attestation results, sessions, disclosures, manifests, release
+	// decisions and gate verdicts, and across clouds the handshake requests
+	// and the key release tokens.
 	AuthoritySigning SigningKeyConfig `json:"authority_signing"`
 
 	// SessionSealing is the AES-256 key pre-shared between sagvd and
@@ -945,11 +939,12 @@ type KeysConfig struct {
 	// and extract the plaintext it will operate on.
 	SessionSealing SealingKeyConfig `json:"session_sealing"`
 
-	// AuditSigning is the key that signs the cross-cloud audit
-	// log (keys.PurposeSigningAudit). It must stay the same across runs:
-	// the log is one hash-linked chain, verified end to end whenever it
-	// is opened. Required when crosscloud.enabled=true; its public half
-	// (`sagvd identity`) is what auditors verify the log with.
+	// AuditSigning is the key that signs the audit logs: the daemon's
+	// Return Path log and the cross-cloud log (keys.PurposeSigningAudit).
+	// It must stay the same across runs: a log is one hash-linked chain,
+	// verified end to end whenever it is opened. Required with
+	// audit.log_path and with crosscloud.enabled; its public half (`sagvd
+	// identity`) is what auditors verify the logs with.
 	AuditSigning SigningKeyConfig `json:"audit_signing,omitempty"`
 }
 
@@ -958,7 +953,7 @@ type KeysConfig struct {
 // of an ed25519 or ml-dsa-87 key, the PKCS#8 PEM of an ecdsa-p384-sha384
 // key — bare, or sealed in place by seal-keys (ADR 0023). Suite names
 // the suite the file is read under, never guessed from its length;
-// absent, it is ed25519, what every configuration before ADR 0031 meant.
+// absent, it is ed25519.
 type SigningKeyConfig struct {
 	KeyID    string `json:"kid"`
 	SeedPath string `json:"seed_path"`
@@ -979,10 +974,10 @@ type SealingKeyConfig struct {
 // WorkersConfig points at the JSON registry of known worker signing
 // public keys. See workers.go for the file schema.
 type WorkersConfig struct {
-	// RegistryPath is a JSON file listing {kid, signing_pubkey_hex}
-	// for every worker this vault will accept a CandidateOutputFrame
-	// from. Out-of-band provisioning in Phase 1; attestation-bound
-	// in Phase 3.
+	// RegistryPath is a JSON file listing {kid, signing_pubkey_hex} for
+	// every worker this vault accepts a CandidateOutputFrame from. The
+	// operator provisions it: `acpctl provision` writes it, or its entries
+	// are taken from the workers' own start-up logs.
 	RegistryPath string `json:"registry_path"`
 }
 
@@ -1050,17 +1045,17 @@ func (q QueueConfig) Waiting() int {
 
 // RuntimeConfig bounds the accept / dispatch / HTTP timings.
 type RuntimeConfig struct {
-	// JobTimeoutSeconds caps the total wall-clock duration for a
-	// single Return Path session from accept() to close. Guards
-	// against a slow or wedged worker holding the dispatcher.
+	// JobTimeoutSeconds bounds a Return Path session from the end of its
+	// handshake: the wait for a job and the job itself. It keeps a slow or
+	// wedged worker from holding its session slot.
 	JobTimeoutSeconds int `json:"job_timeout_seconds"`
 
 	// HandshakeTimeoutSeconds caps the 4-frame handshake phase.
 	HandshakeTimeoutSeconds int `json:"handshake_timeout_seconds"`
 
-	// QueuePollMs is how long the dispatcher blocks waiting for the
-	// next queued job before re-checking shutdown. Trades demo
-	// responsiveness against idle CPU.
+	// QueuePollMs is how long a session that waits for a job sleeps between
+	// two looks at the queue. A smaller number hands a job over sooner and
+	// costs more idle CPU.
 	QueuePollMs int `json:"queue_poll_ms"`
 
 	// HTTPReadHeaderTimeoutSeconds bounds HTTP request header read
@@ -1077,8 +1072,9 @@ type RuntimeConfig struct {
 	// rejected with 400.
 	DefaultJobDeadlineSeconds int `json:"default_job_deadline_seconds"`
 
-	// MaxPayloadBytes caps base64-decoded POST /v1/jobs payload
-	// size. Prevents a single client from exhausting vault memory.
+	// MaxPayloadBytes bounds a gate job's genome: the bundle it names,
+	// before it is read into memory, and the files shipped to the worker. A
+	// larger one is refused with genome_too_large.
 	MaxPayloadBytes uint64 `json:"max_payload_bytes"`
 
 	// EvidenceMaxAgeSeconds is how old a worker's Return Path Evidence
@@ -1090,8 +1086,7 @@ type RuntimeConfig struct {
 
 	// MaxSessions is how many Return Path sessions the authority serves
 	// at once — each a worker attested, a job dispatched, an answer
-	// judged, on the record. 0 means 1: one session at a time, the
-	// behaviour before this setting. A worker that connects while every
+	// judged, on the record. 0 means 1. A worker that connects while every
 	// slot is taken waits up to handshake_timeout_seconds for one, then
 	// is closed before any handshake and counted as refused (busy); it
 	// dials again after its backoff. Every stage a session takes is
@@ -1134,7 +1129,6 @@ func (r RuntimeConfig) HTTPWriteTimeout() time.Duration {
 	return time.Duration(r.HTTPWriteTimeoutSeconds) * time.Second
 }
 
-// DefaultJobDeadline returns the default per-job deadline.
 // EvidenceMaxAge is RuntimeConfig.EvidenceMaxAgeSeconds as a duration,
 // the attestation default when unset.
 func (r RuntimeConfig) EvidenceMaxAge() time.Duration {
@@ -1142,10 +1136,6 @@ func (r RuntimeConfig) EvidenceMaxAge() time.Duration {
 		return attestation_result.DefaultTTL
 	}
 	return time.Duration(r.EvidenceMaxAgeSeconds) * time.Second
-}
-
-func (r RuntimeConfig) DefaultJobDeadline() time.Duration {
-	return time.Duration(r.DefaultJobDeadlineSeconds) * time.Second
 }
 
 // HealthConfig controls the local /healthz /readyz /metrics server.
@@ -1159,33 +1149,28 @@ type LogConfig struct {
 	Format string `json:"format"`
 }
 
-// CrossCloudConfig holds the operator-supplied configuration for the
-// Phase 4 cross-cloud KMS-mediated restore capability. The whole
-// block is optional (Enabled=false skips loading; Phase 1-3 daemons
-// behave identically). When Enabled=true, the daemon's startup path
-// loads:
+// CrossCloudConfig configures cross-cloud key release (ADR 0006, 0009).
+// The commands crosscloud-restore, crosscloud-confirm and failover read
+// it; the daemon releases no key across clouds. With Enabled=true a
+// command loads:
 //
-//   - VerifierRegistryPath into a tee.Registry holding one Verifier
-//     per cross-cloud destination this authority may target. Each
-//     entry pins the destination's TEE family + attestor pubkey +
-//     expected measurement.
+//   - VerifierRegistryPath into a tee.Registry with one Verifier for each
+//     destination this authority may release to. An entry pins the
+//     destination's TEE family and its expected measurement, and names
+//     what its Evidence must chain to.
 //
-//   - PolicyAllowListPath into a kms.AllowListPolicy. Entries are
-//     (Provider, hex-encoded measurement) pairs. PolicyVersion is
-//     recorded in the audit payload of every KEY_RELEASE_AUTHORIZED
-//     event so historical decisions can be replayed against the
-//     policy snapshot in force at the time.
+//   - PolicyAllowListPath into a kms.AllowListPolicy: pairs of a provider
+//     and a measurement. PolicyVersion is recorded in the payload of every
+//     KEY_RELEASE_AUTHORIZED event, so that an auditor can hold a decision
+//     to the allow-list in force when it was made.
 //
-//   - TransportTLS material into the http.Client passed to the
-//     HTTPTransport. mTLS is required for production deployments;
-//     the no-TLS path is permitted only for loopback/demo tests.
+//   - TransportTLS into the http.Client of the HTTPTransport.
 //
-// The destination side (acp-bootstrap daemon) is configured
-// independently — see cmd/acp-bootstrap/config.go.
+// The destination, acp-bootstrap, has a configuration of its own: see
+// cmd/acp-bootstrap/config.go.
 type CrossCloudConfig struct {
-	// Enabled gates the entire cross-cloud subsystem. When false,
-	// every other field is ignored and the daemon behaves exactly
-	// as a Phase 1-3 build.
+	// Enabled turns the section on. When false the commands that need it
+	// refuse to run, and its other fields are ignored.
 	Enabled bool `json:"enabled"`
 
 	// PolicyVersion is the operator-supplied identifier for the
@@ -1231,10 +1216,10 @@ type CrossCloudConfig struct {
 	// Required when Enabled.
 	VerifierRegistryPath string `json:"verifier_registry_path,omitempty"`
 
-	// TransportBearerToken, if non-empty, is sent as
-	// "Authorization: Bearer <token>" on every outbound handshake +
-	// token request. Defence-in-depth alongside cryptographic
-	// signatures; pair with mTLS in production.
+	// TransportBearerToken, if non-empty, is sent as "Authorization: Bearer
+	// <token>" on every outbound handshake and token request. It comes
+	// beside the signatures that carry the trust, not in their place; use
+	// mTLS with it.
 	TransportBearerToken string `json:"transport_bearer_token,omitempty"`
 
 	// TransportBearerTokenFile is the path to a file holding that token
@@ -1249,8 +1234,8 @@ type CrossCloudConfig struct {
 	// timeout). Defaults to 30 when Enabled and unset.
 	RequestTimeoutSeconds int `json:"request_timeout_seconds,omitempty"`
 
-	// TransportTLS configures mTLS for the HTTPTransport's
-	// http.Client. Strongly recommended for production.
+	// TransportTLS configures mTLS for the HTTPTransport's http.Client.
+	// Recommended wherever the destination is not on loopback.
 	TransportTLS TLSClientConfig `json:"transport_tls,omitempty"`
 
 	// AuditLogPath is the append-only audit log (a bbolt file) every
@@ -1417,9 +1402,9 @@ func DefaultConfig() Config {
 			Format: "json",
 		},
 		Genome: GenomeConfig{
-			// The tolerance the hardware drills declared in advance
-			// (VERIFIABLE-CLAIMS C5): measured cross-hardware error is
-			// ~50x inside it.
+			// The tolerance the runs on hardware declare in advance
+			// (VERIFIABLE-CLAIMS C5): the error measured across hardware is
+			// about fifty times smaller.
 			Gate: GateConfig{Atol: 1e-2, Rtol: 1e-3},
 		},
 	}
@@ -1477,8 +1462,8 @@ func (c Config) files() []string {
 }
 
 // ResolveSecrets loads secret values that the config references by
-// path rather than inline. Call it after Validate(). Today that is the
-// REST API bearer token (http_api.bearer_token_file): the file is read,
+// path rather than inline. Call it after Validate(). It is the REST API
+// bearer token (http_api.bearer_token_file): the file is read,
 // surrounding whitespace trimmed, and the result must be non-empty — and
 // at least MinNonLoopbackTokenLen characters when the REST API is
 // reachable beyond the local host.

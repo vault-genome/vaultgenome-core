@@ -61,8 +61,8 @@ type Config struct {
 	Primary tee.Verifier
 	// StandbyOutbox is the standby's own outbox, as replicated to the
 	// release authority, and StandbySentinel verifies the standby TEE's
-	// reports on its records (ADR 0041). Continue needs both; a failover
-	// needs neither.
+	// reports on its records (ADR 0041). ContinueOnce needs both; a
+	// failover needs neither.
 	StandbyOutbox   string
 	StandbySentinel tee.Verifier
 	// Coordinator releases keys under a release policy that includes this
@@ -84,10 +84,11 @@ type Config struct {
 	ConfirmWait time.Duration
 	Log         *slog.Logger
 	// LastWord is the directory, of this authority's own and beside its
-	// audit log, in which Run's watch keeps the last heartbeat it counted,
+	// audit log, in which the watch keeps the last heartbeat it counted,
 	// and from which an authority started again takes it up
 	// (Watcher.Keep). Empty: the watch keeps none, and an authority
-	// started again waits for a first heartbeat.
+	// started again waits for a first heartbeat. It is for tests: a
+	// program makes its watch itself.
 	LastWord string
 	// Standby reads, from a standby under custody, which key it is
 	// assembling and the records this custodian's copy of the outbox
@@ -444,37 +445,6 @@ func (e *Executor) turnOf() *uint64 {
 	}
 	turn := e.ring.Turn
 	return &turn
-}
-
-// Run watches until a trigger fires, then acts on it. It returns when the
-// failover completed, was declined or failed — or, with ctx's error, when
-// ctx ends first. A custodian with a decision open on its log goes on with
-// that decision first (TakeUp), and watches when it has come to nothing; a
-// decision of its own that then runs out is its report, as it is
-// Failover's. A release authority that should not hold its audit log open
-// while it waits watches with a Watcher and calls Failover itself.
-func (e *Executor) Run(ctx context.Context) (Report, error) {
-	w := NewWatcher(e.cfg.Policy, e.cfg.Outbox, e.cfg.Clock.Now, e.cfg.Primary)
-	if e.ring != nil {
-		// The watch of a turn, on its primary (NewRingWatcher).
-		var err error
-		if w, err = NewRingWatcher(e.cfg.Policy, *e.ring, e.cfg.Outbox, e.cfg.Clock.Now, e.cfg.Anchors); err != nil {
-			return Report{}, err
-		}
-	}
-	if e.cfg.LastWord != "" {
-		if err := w.Keep(e.cfg.LastWord, e.log); err != nil {
-			return Report{}, err
-		}
-	}
-	if rep, open, err := e.TakeUp(ctx, w.Observe); open && (err != nil || rep.Status != StatusNotCompleted) {
-		return rep, err
-	}
-	t, err := w.Watch(ctx, e.cfg.Poll, e.log)
-	if err != nil {
-		return Report{}, err
-	}
-	return e.Failover(ctx, *t)
 }
 
 // decidedPayload is the JSON payload of a KindFailoverDecided audit event.

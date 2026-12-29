@@ -19,11 +19,9 @@ import (
 	shared_time "github.com/vault-genome/vaultgenome-core/internal/shared/time"
 )
 
-// Conformance suite — six subtests corresponding to docs/internal/phase1-v2-plan.md
-// §3.6. Each subtest runs against an in-process loopback listener so
-// the same transport binary exercised by production is what the test
-// exercises. No fakes, no in-memory pipe shortcuts — the wire is real
-// TCP and the framing is the real binary serializer.
+// The conformance suite: six subtests of the wire. Each runs against a
+// loopback listener, so the wire is real TCP and the framing is the one the
+// daemons run.
 
 const testHandshakeTimeout = 3 * time.Second
 
@@ -36,12 +34,9 @@ type peerTEEs struct {
 	serverVerifier *tee.SimulatedVerifier // verifies client evidence
 }
 
-// newPeerTEEs builds mutually-trusting simulated TEEs: the client's
-// verifier is pre-registered with the server's measurement + public
-// key, and vice versa. This models the Phase-1 "both sides know each
-// other's expected enclave" baseline; real-hardware Phase-3 swaps this
-// for SGX / TDX quote validation against an attestation appraisal
-// policy.
+// newPeerTEEs builds mutually-trusting simulated TEEs: the client's verifier
+// is pre-registered with the server's measurement + public key, and vice
+// versa.
 func newPeerTEEs(t testing.TB) peerTEEs {
 	t.Helper()
 	clientSeed := bytes.Repeat([]byte{0x11}, crypto.Ed25519SeedSize)
@@ -195,13 +190,14 @@ func TestConformance_01_HappyPath(t *testing.T) {
 	require.NoError(t, err)
 
 	// Client → server: Heartbeat.
-	require.NoError(t, clientConn.Write(NewHeartbeat(time.Now())))
+	sent := NewHeartbeat(time.Now())
+	require.NoError(t, clientConn.Write(sent))
 	typ, body, err := serverConn.Read()
 	require.NoError(t, err)
 	require.Equal(t, FrameTypeHeartbeat, typ)
 	var hb Heartbeat
 	require.NoError(t, DecodeBody(body, &hb))
-	require.NoError(t, hb.Validate())
+	require.True(t, sent.SentAt.Equal(hb.SentAt))
 
 	// Server → client: Heartbeat.
 	require.NoError(t, serverConn.Write(NewHeartbeat(time.Now())))
@@ -417,13 +413,13 @@ func TestConformance_06_HeartbeatLiveness(t *testing.T) {
 		require.Equal(t, FrameTypeHeartbeat, typ)
 		var hb Heartbeat
 		require.NoError(t, DecodeBody(body, &hb))
-		require.NoError(t, hb.Validate())
+		require.True(t, now.Equal(hb.SentAt))
 
 		require.NoError(t, serverConn.Write(NewHeartbeat(now)))
 		typ, body, err = clientConn.Read()
 		require.NoError(t, err)
 		require.Equal(t, FrameTypeHeartbeat, typ)
 		require.NoError(t, DecodeBody(body, &hb))
-		require.NoError(t, hb.Validate())
+		require.True(t, now.Equal(hb.SentAt))
 	}
 }

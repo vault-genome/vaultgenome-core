@@ -92,6 +92,27 @@ func TestBatchedBackend_FailuresErrorEveryFixture(t *testing.T) {
 	require.ErrorContains(t, err, "was not in the batch")
 }
 
+// A door whose backend breaks is recorded as errored, with the reason, and
+// the descent goes on to the next door: a broken door is not a broken
+// genome.
+func TestBatchedBackend_ABrokenBackendFallsThrough(t *testing.T) {
+	a := f64Tensor([]int{1}, []float64{5})
+	broken := &BatchedExternalBackend{Argv: []string{"sh", "-c", "exit 3"}, IDs: []string{"a"}}
+	argv, _ := script(t, outputs(t, map[string]equivalence.Tensor{"a": a}))
+	good := &BatchedExternalBackend{Argv: argv, IDs: []string{"a"}}
+
+	res, err := Regenerate("g", []equivalence.Fixture{{ID: "a", Expected: a}}, []Strategy{
+		broken.Door(0, KindPinnedReplay, "broken", ExactTolerance, equivalence.StrictPolicy()),
+		good.Door(1, KindNativeFloat, "backup", ExactTolerance, equivalence.StrictPolicy()),
+	})
+	require.NoError(t, err)
+	require.True(t, res.Opened)
+	require.Equal(t, "backup", res.Name)
+	require.Len(t, res.Attempts, 2)
+	require.Equal(t, attemptError, res.Attempts[0].Level)
+	require.Contains(t, res.Attempts[0].Err, "exit status 3", "the record says why the door did not open")
+}
+
 func TestBatchedBackend_PassesItsEnvironment(t *testing.T) {
 	a := f64Tensor([]int{1}, []float64{1})
 	dir := t.TempDir()

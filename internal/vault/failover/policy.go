@@ -368,9 +368,9 @@ type Triggers struct {
 	HeartbeatTimeoutSeconds int64 `json:"heartbeat_timeout_seconds,omitempty"`
 	// StoppedGraceSeconds bounds how long a heartbeat that says `stopped`
 	// stands the authority down: a sentinel that does not come back
-	// watching within this long is a trigger (stopped-overdue). 0 honours
-	// `stopped` indefinitely, as before ADR 0017. The primary's word
-	// should not disarm the authority for good.
+	// watching within this long is a trigger (stopped-overdue). 0 sets no
+	// bound: the primary's word then disarms the authority for as long as
+	// it stands.
 	StoppedGraceSeconds int64 `json:"stopped_grace_seconds,omitempty"`
 }
 
@@ -381,7 +381,7 @@ const maxDurationSeconds = math.MaxInt64 / int64(time.Second)
 func (p Policy) validate() error {
 	// A duration is one time.Duration holds: more seconds wrap to a
 	// negative one, and a quarantine of 10^10 seconds would quarantine
-	// nothing (finding A6-10).
+	// nothing.
 	for _, d := range []struct {
 		name    string
 		seconds int64
@@ -714,15 +714,6 @@ func (p Policy) PrimaryAllows(measurement tee.Measurement) bool {
 // sentinel.
 func (p Policy) PinsArming() bool { return p.SentinelArming != "" }
 
-// CountsArming says whether what the sentinel said on the arming of that
-// digest counts under the policy: nil when the policy names no arming, or
-// names this one. A heartbeat or a compromise report that names another,
-// or none, is no word of the sentinel the operator armed: whoever reads it
-// reads silence.
-func (p Policy) CountsArming(arming string) error {
-	return p.primarySentinel().CountsArming(arming)
-}
-
 // checkEndpoint accepts https, and plain http only to a loopback host. It
 // returns the machine the endpoint is reached at — its host and port,
 // lower-case, with the scheme's port when none is written — so that one
@@ -818,7 +809,7 @@ func Parse(raw []byte, pub crypto.SuitePublicKey, kid string) (Policy, error) {
 // well formed. Its signature is not looked at. It is one document, with
 // nothing after it, and it reads the same to every reader
 // (safejson.Exact): the signature holds what was read, and the file shows
-// that and nothing else to whoever inspects it (finding A6-10).
+// that and nothing else to whoever inspects it.
 func decode(raw []byte) (Policy, error) {
 	var p Policy
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -851,18 +842,6 @@ func (p Policy) StandbySentinel() (pub crypto.SuitePublicKey, id string, ok bool
 	}
 	pub = crypto.SuitePublicKey{Suite: suite, Bytes: s.PublicKey}
 	return pub, sentinel.KeyID(pub), true
-}
-
-// OneAuthority refuses a policy that names custodians: such a policy is
-// carried out by them, each with its share and its own decision, and a
-// release authority that is one authority, with one escrow key, has no
-// part in it.
-func (p Policy) OneAuthority() error {
-	if c := p.Custody; c != nil {
-		return fmt.Errorf("failover: policy serial %d names custodians, %d of %d (ADR 0042): it is carried out by them, each with its share, and not by one release authority with an escrow key",
-			p.Serial, c.Threshold, len(c.Custodians))
-	}
-	return nil
 }
 
 // SigningKey is the key the custodian signs under.

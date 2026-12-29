@@ -28,8 +28,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"os"
-	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -323,20 +321,6 @@ func pcrSelectionString(sels []tpmPCRSelection) string {
 		parts = append(parts, s.String())
 	}
 	return strings.Join(parts, "+")
-}
-
-// gcpSEVVTPMCapability: the chip's configfs-tsm, the vTPM and tpm2-tools.
-func gcpSEVVTPMCapability() (bool, string) {
-	if ok, why := gcpSEVCapability(); !ok {
-		return false, why
-	}
-	if _, err := os.Stat("/dev/tpmrm0"); err != nil {
-		return false, "GCP SEV-SNP with vTPM: no /dev/tpmrm0 (create the instance with a vTPM)"
-	}
-	if _, err := exec.LookPath("tpm2_quote"); err != nil {
-		return false, "GCP SEV-SNP with vTPM: tpm2-tools not installed"
-	}
-	return true, "GCP SEV-SNP with vTPM: configfs-tsm, vTPM and tpm2-tools present"
 }
 
 var (

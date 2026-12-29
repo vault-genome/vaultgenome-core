@@ -78,33 +78,10 @@ type boardOther struct {
 	said     trouble.Said
 }
 
-// AskBoard asks one custodian of the policy for its board, now, and keeps
-// the board when it is that custodian's answer to this question
-// (ParseBoard). A question that brings none leaves the last board taken
-// where it was, to grow old.
-func (b *Board) AskBoard(ctx context.Context, custodian uint32) error {
-	to, known := memberAt(b.setNow(), custodian)
-	b.mu.Lock()
-	k, ok := b.others[custodian]
-	switch {
-	case b.cfg.Boards == nil:
-		b.mu.Unlock()
-		return errors.New("failover: this board was given no way to the other custodians")
-	case !ok || !known:
-		b.mu.Unlock()
-		return fmt.Errorf("failover: the set in force under policy serial %d has no other custodian at place %d", b.p.Serial, custodian)
-	case k.onItsWay:
-		b.mu.Unlock()
-		return fmt.Errorf("failover: this custodian's last question to custodian %d is still on its way", custodian)
-	}
-	k.onItsWay, k.askedAt = true, b.cfg.Ask.Clock.Now().UTC()
-	b.out++
-	b.mu.Unlock()
-	return b.askBoard(ctx, to, k)
-}
-
-// askBoard carries a question for a board that is marked as on its way,
-// and keeps what it came to.
+// askBoard asks a custodian for its board, by a question that is marked as
+// on its way (Tend), and keeps the board when it is that custodian's answer
+// to this question (ParseBoard). A question that brings none leaves the last
+// board taken where it was, to grow old.
 func (b *Board) askBoard(ctx context.Context, to Custodian, k *boardOther) error {
 	taken, askedAt, err := b.boardOf(ctx, to)
 	b.mu.Lock()

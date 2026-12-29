@@ -246,15 +246,6 @@ func TestLiveGate(t *testing.T) {
 	require.Equal(t, 1, held)
 	done()
 	require.Zero(t, held)
-
-	// A gate made with one list applies that list for as long as it lives.
-	fixed := NewGate(inner, List{Serial: 3, StopAll: true})
-	now = List{Serial: 12}
-	v, err = fixed.AuthorizeKeyRelease(tee.ProviderSimulated, make([]byte, 32), "dec", []ids.KeyID{"k"})
-	require.NoError(t, err)
-	require.False(t, v.Authorized)
-	require.Equal(t, "xcc-2026-09-14;revocation=3", fixed.PolicyVersion())
-	require.Equal(t, 5, reads)
 }
 
 // signedAs is l as a host reads it, signed under that name.

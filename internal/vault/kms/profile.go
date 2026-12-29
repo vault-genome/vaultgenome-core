@@ -59,9 +59,6 @@ func ParseProfile(name string) (Profile, error) {
 	return p, nil
 }
 
-// Accepts returns the suites the profile accepts, in preference order.
-func (p Profile) Accepts() []Suite { return append([]Suite(nil), profileSuites[p]...) }
-
 // Writes returns the suite the profile encapsulates under.
 func (p Profile) Writes() Suite {
 	if s := profileSuites[p]; len(s) > 0 {
@@ -112,7 +109,6 @@ func NewSuitePolicy(profile Profile, narrow []Suite) (SuitePolicy, error) {
 	return SuitePolicy{profile: profile, suites: out}, nil
 }
 
-// DefaultSuitePolicy is the general profile, unnarrowed.
 // DefaultSuitePolicy is the policy of the default profile — general, or
 // fips under fips140=only (ParseProfile of the empty name; ADR 0030) —
 // what a zero configuration gets.
@@ -122,7 +118,8 @@ func DefaultSuitePolicy() SuitePolicy {
 	return pol
 }
 
-// IsZero reports whether p was never set; a zero policy allows nothing.
+// IsZero reports whether p is the zero value; a zero policy allows
+// nothing.
 func (p SuitePolicy) IsZero() bool { return p.profile == "" }
 
 // Profile returns the profile the policy was made from.
@@ -176,15 +173,14 @@ func contains(list []Suite, s Suite) bool {
 	return false
 }
 
-// NewSuitePolicyFromNames makes a policy from a configuration's strings:
-// the profile name (empty is general) and the optional narrowing list.
 // PolicyForThisProcess is the general profile's policy, or the fips
-// profile's where this process runs under fips140=only (ADR 0030): what a
-// caller uses when it needs a policy this process can honour and has no
-// configuration to say which — tools, demonstrations, tests. A deployment
-// names its profile in its configuration instead.
+// profile's where this process runs under fips140=only (ADR 0030). It is for
+// tests, which have no configuration to say which. A deployment names its
+// profile in its configuration.
 func PolicyForThisProcess() SuitePolicy { return DefaultSuitePolicy() }
 
+// NewSuitePolicyFromNames makes a policy from a configuration's strings:
+// the profile name (empty is general) and the optional narrowing list.
 func NewSuitePolicyFromNames(profile string, suites []string) (SuitePolicy, error) {
 	p, err := ParseProfile(profile)
 	if err != nil {

@@ -6,6 +6,7 @@ package crypto
 import (
 	"bytes"
 	"testing"
+	"testing/quick"
 
 	"github.com/stretchr/testify/require"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
@@ -126,6 +127,28 @@ func TestHKDFSHA256_LengthBounds(t *testing.T) {
 	out, err := HKDFSHA256(nil, []byte("ikm"), []byte("info"), 0)
 	require.NoError(t, err)
 	require.Empty(t, out)
+}
+
+// The first bytes of a longer derivation are the shorter one with the same
+// key and info (RFC 5869 §2.3).
+func TestHKDFSHA256_PrefixStable(t *testing.T) {
+	t.Parallel()
+	prop := func(prkBytes [32]byte, info []byte, lenShort uint8, lenLong uint8) bool {
+		ls := int(lenShort) + 1    // 1..256
+		ll := int(lenLong)*2 + 256 // 256..766
+		short, err := HKDFSHA256(nil, prkBytes[:], info, ls)
+		if err != nil {
+			return false
+		}
+		long, err := HKDFSHA256(nil, prkBytes[:], info, ll)
+		if err != nil {
+			return false
+		}
+		return bytes.Equal(short, long[:ls])
+	}
+	if err := quick.Check(prop, &quick.Config{MaxCount: 200}); err != nil {
+		t.Error(err)
+	}
 }
 
 // TestHKDFSHA256_RFC5869_TestVector1 verifies HKDFSHA256 against the

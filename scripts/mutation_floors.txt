@@ -8,7 +8,6 @@ internal/shared/crypto 90
 internal/audit/chain 97
 internal/vault/keys 89
 internal/vault/revocation 99
-internal/recvvalidator 95
 internal/shared/tee/amd_roots.go 93
 internal/shared/tee/gcp_sev_snp_verify.go 93
 internal/shared/tee/sev_snp_policy.go 98

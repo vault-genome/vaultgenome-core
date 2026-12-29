@@ -73,7 +73,7 @@ func TestNewDaemon_RefusesMissingWiring(t *testing.T) {
 	}
 
 	// Without a logger the daemon makes its own; Health starts live and
-	// not ready; Metrics is the registered bundle with the start time set;
+	// not ready; its metrics are registered with the start time set;
 	// Zeroize empties the keystore so nothing signs after shutdown.
 	kid := ids.KeyID("auth-z")
 	_, err := store.GenerateSigning(kid, keys.PurposeSigningAuthority)
@@ -82,7 +82,6 @@ func TestNewDaemon_RefusesMissingWiring(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, d.Health().IsLive())
 	require.False(t, d.Health().IsReady())
-	require.Same(t, d.metrics, d.Metrics())
 	var rendered bytes.Buffer
 	require.NoError(t, registry.WriteMetricsTo(&rendered))
 	require.Contains(t, rendered.String(), "sagvd_start_unix ")

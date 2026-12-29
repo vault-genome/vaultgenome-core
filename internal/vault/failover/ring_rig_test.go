@@ -59,11 +59,6 @@ type ring struct {
 	// goes is the fleet server the drill has every custodian choose for the
 	// move it decides on next (drillChooser).
 	goes atomic.Uint32
-	// registry, when set, is the verifier registry of every custodian's
-	// coordinator in place of one that verifies any chip of the fleet's: a
-	// fleet server is verified by the verifier its policy's entry builds,
-	// and the registry is not asked.
-	registry *tee.Registry
 	// copies are the custodians' own copies of the chains they tend, by the
 	// custodian's number: a keeper of a custodian that has one keeps its
 	// chain there (KeeperConfig.CopyTo).
@@ -238,25 +233,6 @@ func newRingWith(t *testing.T, threshold, servers int, image func(server uint32)
 	return r
 }
 
-// anyChip verifies the report of whichever of the fleet's simulated chips
-// made it: a family of chips is verified by one verifier, and what tells
-// one server from another is what its report attests.
-type anyChip []tee.Verifier
-
-func (a anyChip) Verify(ev tee.Evidence, nonce tee.Nonce) (tee.Measurement, error) {
-	var first error
-	for _, v := range a {
-		m, err := v.Verify(ev, nonce)
-		if err == nil {
-			return m, nil
-		}
-		if first == nil {
-			first = err
-		}
-	}
-	return tee.Measurement{}, first
-}
-
 // executorConfig is custodian i's wiring under the fleet, as its host makes
 // it: what it holds of each fleet server in a turn (Fleet), the drill's
 // choice of the server a move goes to (goes), and a release narrowed to the
@@ -272,9 +248,8 @@ func (r *ring) executorConfig(i int) Config {
 // (holderOutbox).
 func (r *ring) executorConfigOf(c *custodian, holder string) Config {
 	r.t.Helper()
-	chips, measurements := anyChip{}, [][]byte{}
+	measurements := [][]byte{}
 	for _, s := range r.servers {
-		chips = append(chips, s.verifier())
 		m := s.chip.Measurement()
 		measurements = append(measurements, m[:])
 	}
@@ -282,10 +257,11 @@ func (r *ring) executorConfigOf(c *custodian, holder string) Config {
 	must(r.t, err)
 	gate, err := NewRingGate(allow, r.pol, c.audit.read)
 	must(r.t, err)
-	registry := tee.NewRegistryOf(map[tee.Provider]tee.Verifier{tee.ProviderSimulated: chips})
-	if r.registry != nil {
-		registry = r.registry
-	}
+	// The registry verifies no kind of chip: a fleet server is verified by
+	// what its entry in the policy builds, at the release and at the receipt,
+	// and by nothing a custodian holds beside it.
+	registry, err := tee.NewRegistry(nil)
+	must(r.t, err)
 	policy := kms.KeyReleasePolicy(revocation.NewGate(gate, c.stop))
 	if r.gateWrap != nil {
 		policy = r.gateWrap(policy)

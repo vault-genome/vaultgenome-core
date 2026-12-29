@@ -95,12 +95,3 @@ func TestRecoveryRequest_UnmarshalJSON_SchemaVersionGate(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, shared_errors.CodeSchemaVersionUnsupported, shared_errors.CodeOf(err))
 }
-
-func TestRecoveryRequest_CanonicalBytes_OmitsSignature(t *testing.T) {
-	t.Parallel()
-	// recovery_request has no signature field; this tests that CanonicalBytes
-	// refuses to produce bytes for an invalid contract.
-	var r RecoveryRequest
-	_, err := r.CanonicalBytes()
-	require.Error(t, err, "CanonicalBytes must reject invalid contract")
-}

@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-package chain
+package chain_test
 
 import (
 	"bytes"
@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/vault-genome/vaultgenome-core/internal/audit/chain"
+	"github.com/vault-genome/vaultgenome-core/internal/audit/chain/chaintest"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
@@ -20,21 +22,20 @@ import (
 
 // Property tests for /internal/audit/chain.
 //
-// These tests extend the hand-rolled unit tests in chain_test.go with
-// population-scale assertions over the hash-link integrity contract:
+// These tests put random chains to the hash-link contract that
+// chain_test.go tests by hand:
 //
 //   - Append produces a strictly linked chain for arbitrary event
 //     sequences (property: every PrevHash[i] == Hash[i-1]).
-//   - Verify accepts any honestly-built chain and rejects every
-//     single-byte mutation of a stored field.
-//   - Verify rejects any reordering of a valid chain (ordering is a
-//     load-bearing part of the commitment — reordering breaks the hash
-//     link even without touching individual event bytes).
+//   - Verify accepts any chain Append built and rejects every single-byte
+//     mutation of a stored field.
+//   - Verify rejects any reordering of a valid chain: the order is part
+//     of what is committed to, and a swap breaks the hash link although
+//     no event's bytes change.
 //
-// Doctrinal binding: the audit chain is the offline-verifiable integrity
-// contract. A regression in any of the properties below silently lets
-// tampered or reordered events survive Verify, which breaks the auditor-
-// without-keys promise.
+// An auditor checks a log without the vault's keys. Without any of the
+// properties below, a log that was tampered with or reordered would pass
+// that check.
 //
 // Budget: each property iterates 32 seeds × small random chain lengths
 // (3..12). Small by fuzz standards but exhaustive enough over the
@@ -79,29 +80,29 @@ func randomSkeleton(r *rand.Rand, idx int, kid ids.KeyID) audit_event.AuditEvent
 	}
 }
 
-// buildRandomChain appends n random events to a fresh InMemoryChain and
-// returns both the chain and the store so callers can run Verify. Each
-// seed gets its own KeyID so property subtests running under t.Parallel()
-// hold independent per-seed stores and never race on a shared one.
-func buildRandomChain(t *testing.T, seed int64, n int) (*InMemoryChain, *keys.InMemoryStore, ids.KeyID) {
+// buildRandomChain appends n random events to a fresh chain and returns the
+// chain, where it keeps its events, and the keys Verify needs. Each seed has
+// a KeyID of its own, so that the subtests share nothing.
+func buildRandomChain(t *testing.T, seed int64, n int) (*chain.PersistentChain, *chaintest.Store, *keys.InMemoryStore) {
 	t.Helper()
 	kid := ids.KeyID(fmt.Sprintf("audit-key-%d", seed))
 	store := newAuditStore(t, kid)
-	c := NewInMemoryChain()
+	kept := &chaintest.Store{}
+	c, err := chain.OpenPersistentChain(kept, store)
+	require.NoError(t, err)
 
 	r := rand.New(rand.NewSource(seed))
 	for i := 0; i < n; i++ {
 		_, err := c.Append(randomSkeleton(r, i, kid), store)
 		require.NoError(t, err, "append event %d failed", i)
 	}
-	return c, store, kid
+	return c, kept, store
 }
 
 // TestProperty_AppendLinksEveryEvent asserts the structural link contract:
 // for every random chain of 1..12 events, PrevHash[i] == Hash[i-1] and
-// PrevHash[0] is 32 zero bytes. A regression here means Append forgot to
-// snapshot the tip before signing, which would silently let an adversary
-// forge events outside the chain.
+// PrevHash[0] is 32 zero bytes. An Append that did not take the tip before
+// it signs would let an adversary forge events outside the chain.
 func TestProperty_AppendLinksEveryEvent(t *testing.T) {
 	t.Parallel()
 	for seed := int64(1); seed <= 32; seed++ {
@@ -157,7 +158,7 @@ func TestProperty_VerifyAcceptsHonestChain(t *testing.T) {
 		n := 3 + int(seed%10) // chain length 3..12
 		t.Run(fmt.Sprintf("seed=%d/n=%d", seed, n), func(t *testing.T) {
 			t.Parallel()
-			c, store, _ := buildRandomChain(t, seed, n)
+			c, _, store := buildRandomChain(t, seed, n)
 			require.NoError(t, c.Verify(store),
 				"honest chain of length %d failed to verify (seed=%d)", n, seed)
 		})
@@ -206,13 +207,10 @@ func TestProperty_AnyFieldMutationRejected(t *testing.T) {
 				m := m
 				t.Run(m.name, func(t *testing.T) {
 					t.Parallel()
-					c, store, _ := buildRandomChain(t, seed, n)
+					c, kept, store := buildRandomChain(t, seed, n)
 
-					// Mutate the middle event in place. We reach into the
-					// unexported slice because the chain is the system
-					// under test — an auditor or adversary would see the
-					// stored bytes exactly this way.
-					m.mut(&c.events[n/2])
+					// The middle event, edited where it is kept.
+					m.mut(&kept.Kept[n/2])
 
 					err := c.Verify(store)
 					require.Error(t, err,
@@ -239,7 +237,7 @@ func TestProperty_ReorderingBreaksVerify(t *testing.T) {
 		t.Run(fmt.Sprintf("seed=%d", seed), func(t *testing.T) {
 			t.Parallel()
 			const n = 5
-			c, store, _ := buildRandomChain(t, seed, n)
+			c, kept, store := buildRandomChain(t, seed, n)
 
 			// Sanity: honest chain verifies.
 			require.NoError(t, c.Verify(store))
@@ -247,7 +245,7 @@ func TestProperty_ReorderingBreaksVerify(t *testing.T) {
 			// Swap events at indices 1 and 2. Their PrevHash fields are
 			// not re-computed, so the link chain is now broken at both
 			// positions.
-			c.events[1], c.events[2] = c.events[2], c.events[1]
+			kept.Kept[1], kept.Kept[2] = kept.Kept[2], kept.Kept[1]
 
 			err := c.Verify(store)
 			require.Error(t, err,
@@ -263,7 +261,7 @@ func TestProperty_ReorderingBreaksVerify(t *testing.T) {
 // TestProperty_TipMatchesLastHashAfterEveryAppend asserts a stepwise
 // invariant: after each Append, Tip() == last event's Hash. This is
 // what subsequent Append calls rely on to compute PrevHash for the next
-// event, so a regression here silently desynchronises the link chain.
+// event; were it not so, the events after it would link to nothing.
 func TestProperty_TipMatchesLastHashAfterEveryAppend(t *testing.T) {
 	t.Parallel()
 	for seed := int64(1); seed <= 32; seed++ {
@@ -272,7 +270,7 @@ func TestProperty_TipMatchesLastHashAfterEveryAppend(t *testing.T) {
 			t.Parallel()
 			kid := ids.KeyID(fmt.Sprintf("audit-key-tip-%d", seed))
 			store := newAuditStore(t, kid)
-			c := NewInMemoryChain()
+			c := chaintest.New()
 
 			// Genesis tip is all zero.
 			require.Equal(t,

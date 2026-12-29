@@ -25,8 +25,6 @@ func TestSignaturePolicy_Table(t *testing.T) {
 		{ProfileFIPS, ed, []shared_crypto.SignatureSuite{ed, ec}},
 		{ProfileCNSA, ec, []shared_crypto.SignatureSuite{ec, ml}},
 	} {
-		require.Equal(t, tc.signs, tc.profile.SignsWith(), string(tc.profile))
-		require.Equal(t, tc.accepts, tc.profile.AcceptsSignatures(), string(tc.profile))
 		pol, err := NewSignaturePolicy(tc.profile, "")
 		require.NoError(t, err)
 		require.Equal(t, tc.profile, pol.Profile())
@@ -49,7 +47,8 @@ func TestSignaturePolicy_Table(t *testing.T) {
 			}
 		}
 	}
-	require.Empty(t, Profile("x").SignsWith())
+	_, err := NewSignaturePolicy(Profile("x"), "")
+	require.ErrorContains(t, err, "unknown crypto profile")
 	require.True(t, SignaturePolicy{}.IsZero())
 }
 

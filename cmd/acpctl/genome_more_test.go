@@ -21,8 +21,8 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
-// writeV2Bundle frames a v2 envelope and sealed payload the way builds
-// before v3 wrote them, with whatever the envelope says.
+// writeV2Bundle writes a v2 bundle of an envelope and a sealed payload,
+// whatever the envelope says.
 func writeV2Bundle(t *testing.T, path string, env GenomeEnvelope, sealed []byte) {
 	t.Helper()
 	meta, err := json.Marshal(env)
@@ -149,7 +149,7 @@ func TestWriteFileExclusiveAndWriteKeyFile(t *testing.T) {
 	}
 }
 
-// openV3 names a file it cannot open or that is not a v3 bundle.
+// openV3 names a file it cannot open or that is not a v3 or v4 bundle.
 func TestOpenV3_Errors(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -249,7 +249,7 @@ func TestDecodeGenome_Malformed(t *testing.T) {
 		want string
 	}{
 		"too short":          {[]byte(genomeMagic), "blob too short"},
-		"wrong magic":        {[]byte(vaultEnvelopeMagic + "........"), "magic mismatch"},
+		"wrong magic":        {[]byte("NOT-A-BUNDLE\x00\x00\x00\x00........"), "magic mismatch"},
 		"truncated metadata": {truncated, "truncated metadata"},
 		"metadata not json":  {frame(`{"format"`), "metadata json"},
 		"unsupported format": {frame(`{"format":"vault-genome-v1"}`), `unsupported format "vault-genome-v1"`},
@@ -269,8 +269,8 @@ func TestDecodeGenome_Malformed(t *testing.T) {
 	require.Equal(t, []byte("xy"), sealed)
 }
 
-// A file that starts like a v3 bundle but is not one is refused by every
-// read-only subcommand, named with its path.
+// A file that begins with a bundle's magic but is no bundle is refused by
+// every read-only subcommand, named with its path.
 func TestLoadGenome_V3MagicWithoutABundle(t *testing.T) {
 	t.Parallel()
 	p := filepath.Join(t.TempDir(), "broken.genome")
@@ -413,8 +413,8 @@ func TestGenomeChain_RefusesParentlessAndMisrecordedLinks(t *testing.T) {
 	parentBlob, err := os.ReadFile(parent)
 	require.NoError(t, err)
 
-	// Only a v2 envelope can claim a generation without a parent: the v3
-	// header refuses to be sealed that way.
+	// Only a v2 envelope can claim a generation without a parent: package
+	// bundle refuses to seal such a header.
 	orphan := filepath.Join(gens, "gen-1.genome")
 	writeV2Bundle(t, orphan, GenomeEnvelope{
 		Format: envelopeFormatV2, TEEProvider: "simulated", SealedAt: time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC).UnixNano(),

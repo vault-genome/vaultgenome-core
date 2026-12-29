@@ -206,16 +206,6 @@ func (c Replacing) inherits(r statement.Redealing) bool {
 	return r.PolicySerial < c.Policy.Serial && slices.Equal(r.To, c.Policy.Set())
 }
 
-// member is this machine as a member of a re-dealing it takes part in
-// (seat), with what it keeps of it: made, when it kept nothing of it yet.
-// What it keeps of the other re-dealings of the same set goes with it: the
-// rules of more than one re-dealing are of the set, and at most one of them
-// stands. A rank of the reserve names one machine, and that machine comes
-// into one place: of two re-dealings of the set to the machine at one rank,
-// this machine takes part in the one it came to keep first, and in the
-// other not at all. earlier are the re-dealings that stand for this
-// machine, by which the set whose shares are dealt anew came to be: what it
-// keeps there of a generation goes when the generation is in force here.
 // policyDigest is the policy's digest in hex: the one computed when the
 // machine was made, or, for a Replacing that was not, the policy's own.
 func (c Replacing) policyDigest() string {
@@ -225,6 +215,13 @@ func (c Replacing) policyDigest() string {
 	return hex.EncodeToString(c.Policy.Digest())
 }
 
+// member is this machine as a member of a re-dealing it takes part in
+// (seat), with what it keeps of it: made, when it kept nothing of it yet.
+// What it keeps of the other re-dealings of the same set goes with it: the
+// rules of more than one re-dealing are of the set, and at most one of them
+// stands. earlier are the re-dealings that stand for this machine, by which
+// the set whose shares are dealt anew came to be: what it keeps there of a
+// generation goes when the generation is in force here.
 func (c Replacing) member(r statement.Redealing, earlier []statement.Redealing) (replace.Member, error) {
 	place, seated, err := c.seat(r)
 	if err != nil {
@@ -349,9 +346,8 @@ type unshown struct {
 
 // replacement is one re-dealing as this machine carries it out: the offers
 // it holds of the other members, by place and by what each is for — the
-// opening, or a generation: a key for one envelope (finding A1-5) —, asked
-// for again when the machine is started again; and its parcel as of its
-// last turn.
+// opening, or a generation: a key for one envelope —, asked for again when
+// the machine is started again; and its parcel as of its last turn.
 type replacement struct {
 	r       statement.Redealing
 	members []Custodian
@@ -427,7 +423,7 @@ func NewReplacements(c Replacing) (*Replacements, error) {
 // leave to go on. Nil when they may go on. The machine asks it before a round
 // and again before its turn, once the round has waited for the others; in the
 // turn with its log open, before each record (stoppable); and before it gives
-// anything it has made in a re-dealing: its offer (Asked), what its parcel
+// anything it has made in a re-dealing: its offer (asked), what its parcel
 // holds and each statement of it (Contents, Statement), each once a turn
 // under way is over. So nothing of a re-dealing leaves it once the stop
 // stands, however long before the stop it was made.
@@ -842,7 +838,7 @@ func (rs *Replacements) Known() []statement.Redealing {
 // A custodian that stays calls Round once it has itself decided that the
 // custodian replaced is lost: with its first round it opens the re-dealing.
 // Until then it answers the questions of the custodians that do deal
-// (Asked), and deals nothing.
+// (asked), and deals nothing.
 //
 // A round does not hold the machine while it waits for another. What it
 // asks is made first; while it asks, the machine answers what reaches it —
@@ -1089,22 +1085,17 @@ func (rs *Replacements) turn(r statement.Redealing, brought []heard, keyIDs []st
 	return turned, nil
 }
 
-// Asked answers a question for a key, of a custodian that deals in a
+// asked answers a question for a key, of a custodian that deals in a
 // re-dealing this machine is a member of, with this machine's offer. The
 // question is held to its asker — the signing key the policy names for the
 // custodian in that place — before anything is made for it or kept of the
 // re-dealing: a machine comes to keep a re-dealing by its own first round or
 // by the question of a custodian that deals in it, and by nothing else. No
 // offer is made while the operator's stop stands (Stopped).
-func (rs *Replacements) Asked(question []byte) ([]byte, error) {
-	offer, _, err := rs.asked(question)
-	return offer, err
-}
-
-// asked is Asked, and says besides whether what kept the offer from being made
-// is a fault of this machine's own. What is wrong with a question is none, and
-// nobody is told of a fault for a question that is not held to its asker yet:
-// anybody may send one.
+//
+// fault says whether what kept the offer from being made is a fault of this
+// machine's own. What is wrong with a question is none, and nobody is told of a
+// fault for a question that is not held to its asker yet: anybody may send one.
 func (rs *Replacements) asked(question []byte) (offer []byte, fault bool, err error) {
 	peek, err := statement.PeekQuestion(question)
 	if err != nil {
@@ -1164,7 +1155,7 @@ func byTheRules(err error) bool {
 
 // Learn has the machine that comes into a set ask how that set came to be,
 // when a question for a key reached it that it could not answer for want of
-// that (Asked): it asks the custodian whose question it was for the lineage
+// that (asked): it asks the custodian whose question it was for the lineage
 // (Carrier.Lineage), holds every re-dealing of it to the policy
 // (replace.Named) — each of the set the one before it left, on the word of
 // every member of its new set —, holds the set it ends in to the set of the
@@ -1338,7 +1329,7 @@ func (rs *Replacements) showable(steps []replace.Step) []replace.Step {
 // rounds' lock (lineageNow). They are read from the store, which holds a
 // lock of its own, with the rounds' lock free: anybody may ask for the
 // lineage, and a round, or the keeper's pass, does not wait for whoever
-// does (finding A4-8).
+// does.
 func (c Replacing) steps(shown replace.Lineage, standing []statement.Redealing) ([]replace.Step, error) {
 	// What it was shown ends in the set that the first re-dealing which
 	// stands for it deals anew, or the two are no one lineage.

@@ -48,6 +48,39 @@ func newStandbySide(t *testing.T) *standbySide {
 	return &standbySide{key: key, chip: chip, verifier: tee.NewSimulatedVerifier(chip.PublicKey(), chip.Measurement()), outbox: outbox}
 }
 
+// Continue waits for the standby to seal the generation after the one
+// released, and records it. It returns the record made — or, when ctx ends
+// first, ctx's error. A record of that generation that fails a check is
+// noted once, in the log and in the report, and waited past: a file still
+// being copied checks out when it is whole. It looks as ContinueOnce does,
+// once each poll.
+func (e *Executor) Continue(ctx context.Context, released Released) (ContinuationReport, error) {
+	var setAside []sentinel.Rejected
+	seen := map[string]bool{}
+	for {
+		cr, done, rejected, err := e.ContinueOnce(released)
+		switch {
+		case errors.Is(err, ErrDidNotGoOn):
+			return ContinuationReport{SetAside: setAside}, err
+		case err != nil:
+			return ContinuationReport{}, err
+		case done:
+			cr.SetAside = setAside
+			return cr, nil
+		}
+		if rejected != nil && !seen[rejected.Reason] {
+			seen[rejected.Reason] = true
+			setAside = append(setAside, *rejected)
+			e.log.Warn("a record in the standby's outbox does not continue the chain", slog.String("file", rejected.File), slog.String("reason", rejected.Reason))
+		}
+		select {
+		case <-ctx.Done():
+			return ContinuationReport{}, ctx.Err()
+		case <-time.After(e.cfg.Poll):
+		}
+	}
+}
+
 // wait waits for the standby's sentinel to seal generation g and returns
 // its record.
 func (s *standbySide) wait(t *testing.T, g uint64) sentinel.SealRecord {
@@ -254,8 +287,8 @@ func TestTheStandbyContinuesTheChain(t *testing.T) {
 		t.Fatalf("asked again: %+v, %d events", again, len(d.audit.acts()))
 	}
 
-	// One serial, one failover, as before: the standby is not moved from
-	// under this policy.
+	// One serial, one failover: the standby is not moved from under this
+	// policy.
 	if _, err := d.executor(pol); err == nil || !strings.Contains(err.Error(), "already carried out") {
 		t.Fatalf("a second executor under the same policy: %v", err)
 	}

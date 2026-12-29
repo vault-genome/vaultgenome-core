@@ -29,9 +29,9 @@ type Dialer interface {
 	DialContext(ctx context.Context, network, address string) (net.Conn, error)
 }
 
-// Daemon is the acp-compute runtime: a long-lived process that dials
-// sagvd over the Return Path, serves exactly one job per connection,
-// and tracks its liveness / readiness on a local HTTP surface.
+// Daemon is the acp-compute runtime: a long-lived process that dials sagvd
+// over the Return Path, serves exactly one job per connection, and tells
+// its liveness and readiness on a local HTTP surface.
 //
 // Lifecycle:
 //
@@ -41,10 +41,8 @@ type Dialer interface {
 //	<-ctx.Done()
 //	d.Shutdown(...) // flips health flags and stops the HTTP server
 //
-// The daemon is intentionally single-threaded in the dial loop: Phase 1
-// is a demo, one job at a time, no concurrency to reason about. Phase 2
-// introduces a bounded worker pool when multi-tenant parallelism is on
-// the critical path.
+// The dial loop has one goroutine: one session and one job at a time. An
+// authority that is to serve more jobs at once is given more workers.
 type Daemon struct {
 	cfg       Config
 	mat       *materials
@@ -71,15 +69,10 @@ type daemonMetrics struct {
 }
 
 // NewDaemon wires every piece the daemon needs. cfg is the validated
-// on-disk Config. mat holds the loaded keys / TEE. A nil dialer
-// defaults to net.Dialer{}; tests pass an in-memory stub.
-//
-// The caller is responsible for building the Reconstructor. Production
-// uses worker.NewGenomeReconstructor (the vg_genome door behind the
-// frozen R-11 interface); tests that want reproducibility against a
-// fixed hash-expansion reference pass worker.NewDeterministicReconstructor.
-// Both implement the interface, so this field's type
-// (worker.Reconstructor) does not change with the backend.
+// Config, mat holds the loaded keys and the TEE, and recon restores a
+// genome's model: the program passes a worker.GenomeReconstructor, which
+// runs the vg_genome door, and tests pass one of their own. The dialer is a
+// net.Dialer; a test sets the field to one of its own.
 func NewDaemon(
 	cfg Config,
 	mat *materials,
@@ -129,29 +122,18 @@ func NewDaemon(
 	}, nil
 }
 
-// WithDialer installs a custom Dialer. Used by tests to substitute an
-// in-memory pair; callers should not use it in production.
-func (d *Daemon) WithDialer(dl Dialer) *Daemon {
-	if dl != nil {
-		d.dialer = dl
-	}
-	return d
-}
-
 // Health returns the underlying healthState so HealthServer can be
 // constructed by main().
 func (d *Daemon) Health() *healthState { return d.health }
 
-// Run drives the dial → serve → close loop until ctx is cancelled.
-// Every iteration is one complete Return Path session (one handshake,
-// one job). On error we log, increment the appropriate metric, and
-// back off exponentially up to DialBackoffMax; on success we sleep
-// IdleBetweenJobs before the next dial so reconnect churn stays
-// bounded.
+// Run drives the dial, serve and close loop until ctx is cancelled. Every
+// iteration is one Return Path session: one handshake, one job. After an
+// error it logs, counts it, and waits for a time that doubles up to
+// DialBackoffMax; after a job it waits IdleBetweenJobs before it dials
+// again, so that a worker does not reconnect without a pause.
 //
-// Run returns nil when ctx is cancelled (graceful shutdown). It
-// returns a non-nil error only on an unrecoverable internal fault
-// (currently: no such case — every wire-level failure loops).
+// Run returns nil when ctx is cancelled. No failure of a session ends it:
+// each is logged, and the loop goes on.
 func (d *Daemon) Run(ctx context.Context) error {
 	backoff := d.cfg.Runtime.DialBackoffInitial()
 	max := d.cfg.Runtime.DialBackoffMax()
@@ -198,10 +180,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 }
 
-// Shutdown is the cooperative-close hook. It flips health flags so
-// orchestrator probes start failing immediately. Callers should then
-// cancel the context passed to Run; Run will return and the caller can
-// Zeroize() the keystore.
+// Shutdown marks the daemon down, so that health probes fail from then on.
+// The caller has cancelled Run's context, and zeroizes the keystore once
+// Run has returned.
 func (d *Daemon) Shutdown() {
 	d.health.MarkDown()
 	d.metrics.connectedGauge.Set(0)
@@ -217,8 +198,8 @@ func (d *Daemon) Zeroize() {
 
 // ---- one-shot cycle ------------------------------------------------------
 
-// runOnce performs one Return Path session. On any failure we return
-// the error classified; Run drives the backoff around us.
+// runOnce performs one Return Path session and returns a classified error
+// on any failure. Run waits before the next one.
 func (d *Daemon) runOnce(parent context.Context) (retErr error) {
 	// Bound the whole session by JobTimeout so a slow peer cannot wedge
 	// the daemon forever. A separate bound covers the handshake phase
@@ -314,9 +295,9 @@ func (d *Daemon) dial(ctx context.Context) (net.Conn, error) {
 	if d.tlsConfig == nil {
 		return raw, nil
 	}
-	// Wrap in TLS and complete the handshake under the context deadline
-	// so a peer that accepts the TCP SYN but stalls the TLS doesn't
-	// block us indefinitely.
+	// Wrap in TLS and complete the handshake under the context's deadline, so
+	// that a peer which accepts the TCP connection and stalls the TLS handshake
+	// does not hold the daemon.
 	tlsConn := tls.Client(raw, d.tlsConfig)
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = tlsConn.SetDeadline(deadline)

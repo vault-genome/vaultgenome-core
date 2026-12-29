@@ -313,12 +313,10 @@ func TestAzureSEVSNPIsOneRowOfTheTable(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, m.Equal(f.measurement))
 	stubVTPMTools(t, f)
-	prod, err := BuildProducer(ProducerSpec{Provider: ProviderAzureSEVSNP})
+	prod, err := NewAzureSEVSNPProducer(AzureSEVSNPProducerConfig{})
 	require.NoError(t, err)
 	require.True(t, prod.Measurement().Equal(f.measurement))
 	sk, err := SealerKindFor(prod, SealerModeAuto)
 	require.NoError(t, err)
 	require.Equal(t, SealerKindTPM2, sk)
-	_, reason := Capability(ProviderAzureSEVSNP)
-	require.Contains(t, reason, "Azure SEV-SNP")
 }

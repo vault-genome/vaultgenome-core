@@ -3,19 +3,13 @@
 
 // Package ollama bridges a running Ollama installation into Vault Genome's
 // seal/unseal pipeline. It treats Ollama's on-disk model store
-// (manifest + content-addressed blobs) as the payload that gets sealed
-// inside a TEE Sealer, and provides the inverse operation that materialises
-// the same bytes back into a fresh OLLAMA_MODELS directory.
-//
-// Why this exists: every claim on vaultgenome.com about "model continuity"
-// historically resolved to mock byte buffers. This package makes those
-// claims resolve to a real Llama 3.2 / Qwen / Mistral model instead, which
-// turns the demo into a downloadable artifact a buyer can verify.
+// (manifest + content-addressed blobs) as the payload that a bundle seals,
+// laid out so that a restore (internal/genome/restore) puts the same bytes
+// in a fresh OLLAMA_MODELS directory.
 package ollama
 
 import (
 	"archive/tar"
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -27,12 +21,10 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-
-	"github.com/vault-genome/vaultgenome-core/internal/shared/safetar"
 )
 
 // ManifestRef mirrors Ollama's on-disk manifest schema (Docker v2-style).
-// We only decode the fields we need to enumerate referenced blobs.
+// Only the fields that name the referenced blobs are decoded.
 type ManifestRef struct {
 	SchemaVersion int     `json:"schemaVersion"`
 	MediaType     string  `json:"mediaType"`
@@ -69,33 +61,18 @@ type Snapshot struct {
 	PayloadSHA256 string      `json:"payload_sha256"` // sha256 of the tarball bytes
 }
 
-// CapturePayload reads the model identified by modelRef from ollamaHome
-// (typically ~/.ollama) and returns:
+// Capture reads the model identified by modelRef from ollamaHome
+// (typically ~/.ollama) and writes it to w as a deterministic uncompressed
+// tar: the manifest and every referenced blob, laid out as in an
+// OLLAMA_MODELS directory. It goes blob by blob, so a model of any size is
+// captured in bounded memory, and returns the snapshot and the number of
+// payload bytes written. Every blob is hashed as it is written and must
+// match its manifest digest; if one does not, the error comes after its
+// bytes were written, and whatever w received must be discarded.
 //
-//   - Snapshot: structured metadata describing what's inside the bundle
-//   - []byte:   a deterministic uncompressed tar stream containing the
-//     manifest and every referenced blob, laid out so Restore
-//     can drop it back into a fresh OLLAMA_MODELS directory
-//
-// Determinism matters here: the same model on the same machine must produce
-// byte-identical tar output across runs, so the payload SHA-256 (which gets
-// signed into the genome envelope) is reproducible. We achieve this by
-// sorting tar entries lexicographically and zeroing per-entry timestamps.
-func CapturePayload(modelRef, ollamaHome string) (Snapshot, []byte, error) {
-	var buf bytes.Buffer
-	snap, _, err := Capture(modelRef, ollamaHome, &buf)
-	if err != nil {
-		return Snapshot{}, nil, err
-	}
-	return snap, buf.Bytes(), nil
-}
-
-// Capture writes the payload CapturePayload returns to w instead, blob by
-// blob, so a model of any size is captured in bounded memory. It returns
-// the snapshot and the number of payload bytes written. Every blob is
-// hashed as it is written and must match its manifest digest; if one does
-// not, the error comes after its bytes were written, and whatever w
-// received must be discarded.
+// The same model produces the same bytes in every run, so the payload
+// SHA-256, which the bundle's header carries, is reproducible: the order of
+// the entries comes from the manifest, and no entry has a timestamp.
 func Capture(modelRef, ollamaHome string, w io.Writer) (Snapshot, int64, error) {
 	manifestRel, err := manifestPathFor(modelRef)
 	if err != nil {
@@ -150,8 +127,8 @@ func Capture(modelRef, ollamaHome string, w io.Writer) (Snapshot, int64, error) 
 	payloadHash := sha256.New()
 	tw := tar.NewWriter(io.MultiWriter(counted, payloadHash))
 
-	// 1. The manifest, written under its source-relative path so Restore
-	//    can drop it back where Ollama expects to find it.
+	// 1. The manifest, written under its source-relative path, where
+	//    Ollama expects to find it.
 	if err := writeTarEntry(tw, "models/"+manifestRel, manifestBytes); err != nil {
 		return Snapshot{}, 0, fmt.Errorf("ollama snapshot: tar manifest: %w", err)
 	}
@@ -241,68 +218,6 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 	n, err := c.w.Write(p)
 	c.n += int64(n)
 	return n, err
-}
-
-// Restore extracts a payload produced by CapturePayload into targetHome,
-// reproducing the OLLAMA_MODELS layout under targetHome/models/, and
-// returns the number of bytes written. Callers point Ollama at the result
-// with OLLAMA_MODELS. Extraction is confined to targetHome by safetar.
-func Restore(payload []byte, targetHome string) (int64, error) {
-	for _, dir := range []string{
-		filepath.Join(targetHome, "models", "blobs"),
-		filepath.Join(targetHome, "models", "manifests"),
-	} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return 0, fmt.Errorf("ollama restore: mkdir %s: %w", dir, err)
-		}
-	}
-	n, err := safetar.Extract(payload, targetHome)
-	if err != nil {
-		return n, fmt.Errorf("ollama restore: %w", err)
-	}
-	return n, nil
-}
-
-// VerifyComponents re-hashes the manifest and every blob of a restored
-// OLLAMA_MODELS layout and fails on any divergence from the snapshot. Used
-// by `acpctl genome verify` after a restore to prove that what came out of
-// the seal is bit-identical to what went in. The snapshot is untrusted
-// input (it is decoded from a bundle), so its digests and manifest path
-// are validated before they are used to build file paths.
-func VerifyComponents(snap Snapshot, restoredHome string) error {
-	var manifestDigest string
-	for _, c := range snap.Components {
-		if err := validateDigest(c.Digest); err != nil {
-			return fmt.Errorf("verify: %s component: %w", c.Role, err)
-		}
-		if c.Role == "manifest" {
-			manifestDigest = c.Digest
-			continue
-		}
-		path := filepath.Join(restoredHome, "models", "blobs", blobFilename(c.Digest))
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return fmt.Errorf("verify: read %s: %w", path, err)
-		}
-		if got := digestOf(data); got != c.Digest {
-			return fmt.Errorf("verify: blob digest mismatch (snapshot %s, on-disk %s)", c.Digest, got)
-		}
-	}
-	if manifestDigest == "" {
-		return errors.New("verify: snapshot records no manifest component")
-	}
-	if !filepath.IsLocal(snap.ManifestPath) {
-		return fmt.Errorf("verify: snapshot manifest path %q is not local", snap.ManifestPath)
-	}
-	manifestPath := filepath.Join(restoredHome, "models", snap.ManifestPath)
-	data, err := os.ReadFile(manifestPath)
-	if err != nil {
-		return fmt.Errorf("verify: read manifest %s: %w", manifestPath, err)
-	}
-	if got := digestOf(data); got != manifestDigest {
-		return fmt.Errorf("verify: manifest digest mismatch (snapshot %s, on-disk %s)", manifestDigest, got)
-	}
-	return nil
 }
 
 // digestPattern is the only digest form accepted: it doubles as a blob

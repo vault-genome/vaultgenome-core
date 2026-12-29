@@ -24,7 +24,7 @@ import (
 // from, and — the key being Ed25519, whose signatures are a function of
 // the message — is signed again to the same signature: the canonical form
 // the sentinel signs has not moved.
-func TestV1Documents_AreReadAndWrittenAsBefore(t *testing.T) {
+func TestV1Documents_KeepTheirBytes(t *testing.T) {
 	raw, err := os.ReadFile("testdata/sentinel-v1-documents.json")
 	must(t, err)
 	var fx struct {

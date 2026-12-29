@@ -29,22 +29,12 @@ import (
 	"github.com/vault-genome/vaultgenome-core/internal/vault/revocation"
 )
 
-// CrossCloudAuditSigningKeyID is the kid under which the cross-cloud
-// audit-signing key is registered inside crossCloudMaterials. The
-// audit-signing key is private to the cross-cloud subsystem and is
-// regenerated at every daemon restart for the Phase 4 MVP — chain
-// continuity across restart is a Phase 5 enhancement.
-const CrossCloudAuditSigningKeyID ids.KeyID = "xcc-audit-1"
-
-// crossCloudMaterials bundles every Phase 4 cross-cloud dependency
-// the daemon assembles at startup. Constructed by
-// LoadCrossCloudMaterials when CrossCloud.Enabled is true; nil
-// otherwise.
-//
-// The Coordinator itself is NOT part of this bundle — it is wired
-// into the Daemon at the call site (daemon.go) because it needs the
-// Daemon's source-authority Signer (already loaded by LoadMaterials)
-// alongside the cross-cloud-private dependencies bundled here.
+// crossCloudMaterials is what one act on the cross-cloud log works with: the
+// destinations' verifiers, the release policy, the transport and the audit
+// log, open. LoadCrossCloudMaterials builds it, nil when CrossCloud.Enabled
+// is false. The commands (crosscloud-restore, crosscloud-confirm, failover)
+// build the kms.Coordinator from it and from the authority's signing key
+// (LoadMaterials).
 type crossCloudMaterials struct {
 	// VerifierRegistry holds one tee.Verifier per cross-cloud
 	// destination this authority may release keys to.
@@ -77,11 +67,11 @@ type crossCloudMaterials struct {
 	AuditChain chain.Chain
 
 	// AuditEmitter is the kms.AuditEmitter implementation the
-	// Coordinator uses. Wraps AuditChain + AuditStore + signing kid.
+	// Coordinator uses. It wraps AuditChain, auditStore and the signing kid.
 	AuditEmitter kms.AuditEmitter
 
-	// auditStore holds the audit-signing key. Kept private so the
-	// daemon doesn't accidentally use it for non-audit signing.
+	// auditStore holds the audit-signing key, and nothing else is signed
+	// with it.
 	auditStore *keys.InMemoryStore
 
 	// auditLog is the durable store behind AuditChain; Close releases it.
@@ -140,17 +130,16 @@ type allowListFile struct {
 	Allowed map[string][]string `json:"allowed"`
 }
 
-// crossCloudKeys are the cross-cloud keys a command holds while it runs,
-// as ADR 0023 has a daemon's keys — in memory while the daemon runs,
-// unsealed at start, zeroed on exit —: the audit-signing key, in a store
-// of its own, and the transport to the destinations, the operator's
-// client key in it when mTLS is on. They are unsealed once, where the
-// command starts (materials.holdCrossCloud), and every opening of the
-// cross-cloud materials after takes them as they are held and unseals
-// nothing (openCrossCloudMaterials). As first built each opening unsealed
-// both anew: on a host that seals to its chip and its vTPM an act on a
-// custodian's log took seconds, and acts in a row held the custodian's
-// word to the sentinel back past the sentinel's lease.
+// crossCloudKeys are the cross-cloud keys a command holds while it runs:
+// the audit-signing key, in a store of its own, and the transport to the
+// destinations, the operator's client key in it when mTLS is on. They are
+// unsealed once, where the command starts (materials.holdCrossCloud), and
+// zeroed on exit (ADR 0023). Every opening of the cross-cloud materials
+// takes them as they are held and unseals nothing
+// (openCrossCloudMaterials). On a host that seals to its chip and its
+// vTPM unsealing takes seconds: acts in a row that each unsealed them
+// would hold a custodian's word to the sentinel back past the sentinel's
+// lease.
 type crossCloudKeys struct {
 	auditKID   ids.KeyID
 	auditStore *keys.InMemoryStore
@@ -208,7 +197,7 @@ func (k *crossCloudKeys) Close() error {
 }
 
 // LoadCrossCloudMaterials is openCrossCloudMaterials for a command of one
-// act — `sagvd crosscloud restore`, `sagvd crosscloud confirm` —: the
+// act — `sagvd crosscloud-restore`, `sagvd crosscloud-confirm` —: the
 // cross-cloud keys unsealed for this one opening, and zeroed when it is
 // closed. Returns nil, nil when CrossCloud.Enabled is false.
 func LoadCrossCloudMaterials(cfg Config, clock shared_time.Clock) (*crossCloudMaterials, error) {
@@ -238,24 +227,15 @@ func LoadCrossCloudMaterials(cfg Config, clock shared_time.Clock) (*crossCloudMa
 // emitter, and returns a fully-wired bundle, the transport k's. It unseals
 // nothing. Returns nil, nil when CrossCloud.Enabled is false.
 //
-// File formats (all JSON):
+// Both files are JSON:
 //
-//   - VerifierRegistryPath: see tee.RegistryFile schema.
-//     Each entry's attestor_pubkey is loaded as either:
+//   - VerifierRegistryPath: tee.RegistryFile (tee.LoadRegistrySpecs).
 //
-//   - a raw 32-byte file (Ed25519 public key), or
+//   - PolicyAllowListPath: allowListFile. Its version must equal
+//     CrossCloud.PolicyVersion, so that an old allow-list is not loaded
+//     under a new version's label.
 //
-//   - a PEM-encoded SubjectPublicKeyInfo.
-//     The format is auto-detected by checking the file's leading
-//     bytes (the BEGIN PEM marker signals PEM; anything else is
-//     treated as raw bytes).
-//
-//   - PolicyAllowListPath: see allowListFile schema. The version
-//     in the file MUST equal CrossCloud.PolicyVersion to defend
-//     against operator-mismatch (loading an old allow-list under
-//     a new version label).
-//
-// Returns Structural errors for missing/malformed inputs.
+// A missing or malformed input is an error.
 func openCrossCloudMaterials(cfg Config, clock shared_time.Clock, k *crossCloudKeys) (*crossCloudMaterials, error) {
 	if !cfg.CrossCloud.Enabled {
 		return nil, nil

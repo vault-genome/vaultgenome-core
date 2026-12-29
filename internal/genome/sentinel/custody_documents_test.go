@@ -33,7 +33,7 @@ import (
 //
 // The fixture was written in FIPS 140-only mode, so that the keys its
 // words offer are ones every mode of this build reads.
-func TestCustodyDocuments_AreReadAndWrittenAsBeforeTheRing(t *testing.T) {
+func TestCustodyDocuments_KeepTheirBytes(t *testing.T) {
 	raw, err := os.ReadFile("testdata/sentinel-custody-documents.json")
 	must(t, err)
 	var fx struct {

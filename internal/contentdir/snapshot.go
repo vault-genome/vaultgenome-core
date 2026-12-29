@@ -1,12 +1,10 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package contentdir is a generic directory-sealing payload source for
-// Vault Genome bundles. It complements internal/ollama (which knows about
-// Ollama's manifest+blob layout) by handling the case where the workload
-// is "an arbitrary directory of files" — for example, a LoRA adapter
-// produced by mlx_lm.lora, a fine-tune checkpoint, a RAG corpus, or any
-// other on-disk artefact a TEE-aware operator wants under continuity.
+// Package contentdir captures a directory of files as the payload a
+// genome bundle seals: a LoRA adapter, a fine-tune checkpoint, a RAG
+// corpus, or any other files on disk. For a model in Ollama's own layout
+// there is internal/ollama.
 //
 // Determinism: the tar layout is sorted by path, mtime is zeroed, and
 // uid/gid/mode are normalised so the payload SHA-256 is reproducible
@@ -25,8 +23,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-
-	"github.com/vault-genome/vaultgenome-core/internal/shared/safetar"
 )
 
 // Component is the in-snapshot record for one file inside a sealed dir.
@@ -52,14 +48,8 @@ type Snapshot struct {
 // to capture.
 var ErrNoFiles = errors.New("contains no regular files")
 
-// CapturePayload reads every regular file under sourceDir (recursively),
-// packs them into a deterministic uncompressed tar, and returns the
-// snapshot metadata + the tar bytes. Symlinks, devices, and other
-// non-regular entries are ignored.
-//
-// The tar entry name for each file is its path relative to sourceDir
-// using forward slashes — so a file at sourceDir/adapters.safetensors
-// is stored as "adapters.safetensors" in the tar (not under any prefix).
+// CapturePayload is Capture into memory: it returns the snapshot and the
+// payload's bytes. It is for tests; the programs stream a payload.
 func CapturePayload(sourceDir string) (Snapshot, []byte, error) {
 	var buf bytes.Buffer
 	snap, _, err := Capture(sourceDir, &buf)
@@ -69,11 +59,18 @@ func CapturePayload(sourceDir string) (Snapshot, []byte, error) {
 	return snap, buf.Bytes(), nil
 }
 
-// Capture writes the payload CapturePayload returns to w instead, file by
-// file, so a directory of any size is captured in bounded memory. It
-// returns the snapshot and the number of payload bytes written. Files are
-// read through an os.Root on sourceDir, and a file that changes size
-// while it is read is an error: the snapshot always describes exactly
+// Capture reads every regular file under sourceDir (recursively) and
+// writes them to w as a deterministic uncompressed tar, file by file, so a
+// directory of any size is captured in bounded memory. It returns the
+// snapshot and the number of payload bytes written. Symlinks, devices, and
+// other non-regular entries are ignored.
+//
+// The tar entry name for each file is its path relative to sourceDir
+// using forward slashes — so a file at sourceDir/adapters.safetensors
+// is stored as "adapters.safetensors" in the tar (not under any prefix).
+//
+// Files are read through an os.Root on sourceDir, and a file that changes
+// size while it is read is an error: the snapshot always describes exactly
 // the bytes written.
 func Capture(sourceDir string, w io.Writer) (Snapshot, int64, error) {
 	abs, err := filepath.Abs(sourceDir)
@@ -187,17 +184,4 @@ func (c *countingWriter) Write(p []byte) (int, error) {
 	n, err := c.w.Write(p)
 	c.n += int64(n)
 	return n, err
-}
-
-// Restore extracts a payload produced by CapturePayload into targetDir,
-// recreating the original directory structure, and returns the number of
-// bytes written. Extraction is confined to targetDir by safetar: no entry
-// can land outside it, whether by "..", an absolute name, or a symlink
-// already inside targetDir.
-func Restore(payload []byte, targetDir string) (int64, error) {
-	n, err := safetar.Extract(payload, targetDir)
-	if err != nil {
-		return n, fmt.Errorf("contentdir restore: %w", err)
-	}
-	return n, nil
 }

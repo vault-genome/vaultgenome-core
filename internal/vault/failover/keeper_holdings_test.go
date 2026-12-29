@@ -129,7 +129,7 @@ func TestKeeper_NamesEverySharingItHoldsACheckedShareOf(t *testing.T) {
 		t.Helper()
 		k.Changed()
 		tend(t, k)
-		said, err := k.Holdings()
+		said, err := Keepers{k}.Holdings()
 		must(t, err)
 		var got [][2]string
 		for _, h := range said {
@@ -271,7 +271,7 @@ func TestKeeper_NamesEverySharingItHoldsACheckedShareOf(t *testing.T) {
 	}
 	// The order is that of its lineage, whatever order its store lists
 	// them in: the share it joined in the last re-dealing is the newest.
-	said, err := k.Holdings()
+	said, err := Keepers{k}.Holdings()
 	must(t, err)
 	last, _, err := kept.Share(r4.ID(), gens[2].KeyID)
 	must(t, err)
@@ -309,7 +309,7 @@ func TestKeeper_NamesEverySharingItHoldsACheckedShareOf(t *testing.T) {
 	if held, err := kn.Held(); err != nil || !slices.Equal(held, []string{gens[1].KeyID}) {
 		t.Fatalf("the generations the machine that came in holds a share of: %v, %v", held, err)
 	}
-	if said, err := kn.Holdings(); err != nil || len(said) != 1 || said[0].KeyID != gens[1].KeyID || said[0].Sharing != e1.ID() || said[0].Commitments.ID() != e1.ID() {
+	if said, err := (Keepers{kn}).Holdings(); err != nil || len(said) != 1 || said[0].KeyID != gens[1].KeyID || said[0].Sharing != e1.ID() || said[0].Commitments.ID() != e1.ID() {
 		t.Fatalf("what the machine that came in names: %+v, %v", said, err)
 	}
 	if sh, err := kn.ShareOf(gens[1].KeyID, e1.ID()); err != nil || sh.Index != 3 || e1.Check(sh) != nil {
@@ -346,7 +346,7 @@ func TestKeeper_NamesEverySharingItHoldsACheckedShareOf(t *testing.T) {
 	// given, and it is said — an opening that named less than its dealer
 	// holds would have a generation dealt anew from an older sharing.
 	k.cfg.Redealt = unlisted{kept}
-	if _, err := k.Holdings(); err == nil || !strings.Contains(err.Error(), "the store is not read") {
+	if _, err := (Keepers{k}).Holdings(); err == nil || !strings.Contains(err.Error(), "the store is not read") {
 		t.Fatalf("what it names with a store that is not read: %v", err)
 	}
 	if _, err := k.ShareOf(gens[2].KeyID, sealed(2)); err == nil || !strings.Contains(err.Error(), "the store is not read") {
@@ -361,7 +361,7 @@ func TestKeeper_NamesEverySharingItHoldsACheckedShareOf(t *testing.T) {
 				t.Fatalf("a keeper with no store of re-dealings went to one: %v", r)
 			}
 		}()
-		if said, err := k.Holdings(); err != nil || len(said) != 0 {
+		if said, err := (Keepers{k}).Holdings(); err != nil || len(said) != 0 {
 			t.Fatalf("what a keeper with no store of re-dealings names: %+v, %v", said, err)
 		}
 		if _, err := k.ShareOf(gens[2].KeyID, sealed(2)); err != nil {

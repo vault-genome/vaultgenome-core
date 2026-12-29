@@ -79,16 +79,6 @@ func TestAWSNitroSealer_RejectsMissingKeyARN(t *testing.T) {
 	}
 }
 
-// TestAWSNitroCapability_StableSignal produces the same answer twice.
-func TestAWSNitroCapability_StableSignal(t *testing.T) {
-	t.Parallel()
-	a1, r1 := awsNitroCapability()
-	a2, r2 := awsNitroCapability()
-	if a1 != a2 || r1 != r2 {
-		t.Errorf("capability check unstable: (%v,%q) vs (%v,%q)", a1, r1, a2, r2)
-	}
-}
-
 // TestAWSNitro_InterfaceConformance — compile-time + runtime check.
 func TestAWSNitro_InterfaceConformance(t *testing.T) {
 	t.Parallel()

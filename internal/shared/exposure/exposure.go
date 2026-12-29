@@ -8,12 +8,7 @@
 // daemons cannot drift apart on what "loopback" or "strong enough" means.
 package exposure
 
-import (
-	"fmt"
-	"net"
-	"os"
-	"strings"
-)
+import "net"
 
 // MinBearerTokenLen is the minimum bearer-token length accepted on a
 // listener reachable beyond the local host (32 hex characters = 128
@@ -42,19 +37,4 @@ func IsLoopbackHost(host string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
-}
-
-// ReadTokenFile returns the bearer token stored at path, with
-// surrounding whitespace trimmed. An empty file is an error: a daemon
-// told to authenticate with a token must never fall back to none.
-func ReadTokenFile(path string) (string, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return "", fmt.Errorf("read bearer token file: %w", err)
-	}
-	token := strings.TrimSpace(string(raw))
-	if token == "" {
-		return "", fmt.Errorf("bearer token file %q is empty", path)
-	}
-	return token, nil
 }

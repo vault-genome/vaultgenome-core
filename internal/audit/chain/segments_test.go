@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-package chain
+package chain_test
 
 import (
 	"encoding/json"
@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/vault-genome/vaultgenome-core/internal/audit/chain"
+	"github.com/vault-genome/vaultgenome-core/internal/audit/chain/chaintest"
 	"github.com/vault-genome/vaultgenome-core/internal/audit/store"
 	"github.com/vault-genome/vaultgenome-core/internal/contracts/audit_event"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/ids"
@@ -25,7 +27,7 @@ import (
 
 // segmentedLog opens a chain on a bbolt file at live with three events
 // on it.
-func segmentedLog(t *testing.T) (c *PersistentChain, s *store.BBoltStore, live, archive string, ks *keys.InMemoryStore, kid ids.KeyID) {
+func segmentedLog(t *testing.T) (c *chain.PersistentChain, s *store.BBoltStore, live, archive string, ks *keys.InMemoryStore, kid ids.KeyID) {
 	t.Helper()
 	kid = ids.KeyID("audit-key-1")
 	ks = newAuditStore(t, kid)
@@ -33,7 +35,7 @@ func segmentedLog(t *testing.T) (c *PersistentChain, s *store.BBoltStore, live, 
 	live, archive = filepath.Join(dir, "audit.db"), filepath.Join(dir, "archive")
 	s, err := store.Open(live)
 	require.NoError(t, err)
-	c, err = OpenPersistentChain(s, ks)
+	c, err = chain.OpenPersistentChain(s, ks)
 	require.NoError(t, err)
 	for i := 1; i <= 3; i++ {
 		_, err := c.Append(skeleton(fmt.Sprintf("evt-%d", i), kid), ks)
@@ -57,7 +59,7 @@ func TestPersistentChain_RotatesWithoutAGapInTheLinks(t *testing.T) {
 	tip := c.Tip()
 
 	var closed store.ClosedSegment
-	rotated, err := c.Rotate(func(base, n int, tip2 []byte) (Persister, error) {
+	rotated, err := c.Rotate(func(base, n int, tip2 []byte) (chain.Persister, error) {
 		require.Equal(t, 0, base)
 		require.Equal(t, 3, n)
 		require.Equal(t, tip, tip2)
@@ -105,7 +107,7 @@ func TestPersistentChain_RotatesWithoutAGapInTheLinks(t *testing.T) {
 	reopened, err := store.Open(live)
 	require.NoError(t, err)
 	s = reopened
-	c2, err := OpenPersistentChain(reopened, ks)
+	c2, err := chain.OpenPersistentChain(reopened, ks)
 	require.NoError(t, err)
 	require.Equal(t, 5, c2.Len())
 	require.Equal(t, 3, c2.Base())
@@ -116,7 +118,7 @@ func TestPersistentChain_RotatesWithoutAGapInTheLinks(t *testing.T) {
 	ro, err := store.OpenReadOnly(closed.Path)
 	require.NoError(t, err)
 	defer func() { _ = ro.Close() }()
-	ca, err := OpenPersistentChain(ro, ks)
+	ca, err := chain.OpenPersistentChain(ro, ks)
 	require.NoError(t, err)
 	require.Equal(t, 3, ca.Len())
 	require.Equal(t, 0, ca.Base())
@@ -133,12 +135,12 @@ func TestPersistentChain_RotateDeclinedOrFailedLeavesTheChainAsItWas(t *testing.
 		return audit_event.AuditEvent{}, nil, nil
 	}
 
-	rotated, err := c.Rotate(func(int, int, []byte) (Persister, error) { return nil, nil }, notCalled)
+	rotated, err := c.Rotate(func(int, int, []byte) (chain.Persister, error) { return nil, nil }, notCalled)
 	require.NoError(t, err)
 	require.False(t, rotated)
 
 	boom := errors.New("disk full")
-	rotated, err = c.Rotate(func(int, int, []byte) (Persister, error) { return nil, boom }, notCalled)
+	rotated, err = c.Rotate(func(int, int, []byte) (chain.Persister, error) { return nil, boom }, notCalled)
 	require.ErrorIs(t, err, boom)
 	require.False(t, rotated)
 
@@ -156,7 +158,7 @@ func TestPersistentChain_WithoutTheClosingRecordRefusesToGoOn(t *testing.T) {
 	t.Parallel()
 	c, s, live, archive, ks, kid := segmentedLog(t)
 	var closed store.ClosedSegment
-	rotated, err := c.Rotate(func(base, n int, tip []byte) (Persister, error) {
+	rotated, err := c.Rotate(func(base, n int, tip []byte) (chain.Persister, error) {
 		next, cs, err := store.Rotate(s, archive, base, n, tip)
 		if err != nil {
 			return nil, err
@@ -169,11 +171,11 @@ func TestPersistentChain_WithoutTheClosingRecordRefusesToGoOn(t *testing.T) {
 	require.True(t, rotated)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "not recorded")
-	require.NotErrorIs(t, err, ErrUnrecorded, "it is the first to say so")
+	require.NotErrorIs(t, err, chain.ErrUnrecorded, "it is the first to say so")
 
 	_, err = c.Append(skeleton("evt-4", kid), ks)
 	require.Error(t, err, "no decision goes on a segment whose opening is off the record")
-	rotated, err = c.Rotate(func(int, int, []byte) (Persister, error) {
+	rotated, err = c.Rotate(func(int, int, []byte) (chain.Persister, error) {
 		t.Error("the chain was to move on once more")
 		return nil, nil
 	}, func() (audit_event.AuditEvent, keys.Signer, error) {
@@ -181,7 +183,7 @@ func TestPersistentChain_WithoutTheClosingRecordRefusesToGoOn(t *testing.T) {
 		return audit_event.AuditEvent{}, nil, nil
 	})
 	require.False(t, rotated)
-	require.ErrorIs(t, err, ErrUnrecorded)
+	require.ErrorIs(t, err, chain.ErrUnrecorded)
 	require.ErrorContains(t, err, "audit/chain: the closing of the previous segment is not on the record: ")
 	require.ErrorContains(t, err, "could not hash the archive", "and why, for whoever asks next")
 	require.NoError(t, s.Close())
@@ -193,7 +195,7 @@ func TestPersistentChain_WithoutTheClosingRecordRefusesToGoOn(t *testing.T) {
 	defer func() { _ = fresh.Close() }()
 	require.NotNil(t, unrecorded)
 	require.Equal(t, closed, *unrecorded)
-	c2, err := OpenPersistentChain(fresh, ks)
+	c2, err := chain.OpenPersistentChain(fresh, ks)
 	require.NoError(t, err)
 	require.Equal(t, 3, c2.Len())
 	_, err = c2.Append(closingEvent(kid, *unrecorded), ks)
@@ -208,7 +210,7 @@ func TestPersistentChain_RefusesALiveSegmentThatDoesNotLinkToItsStart(t *testing
 	t.Parallel()
 	c, s, live, archive, ks, kid := segmentedLog(t)
 	var closed store.ClosedSegment
-	_, err := c.Rotate(func(base, n int, tip []byte) (Persister, error) {
+	_, err := c.Rotate(func(base, n int, tip []byte) (chain.Persister, error) {
 		next, cs, err := store.Rotate(s, archive, base, n, tip)
 		if err != nil {
 			return nil, err
@@ -235,13 +237,13 @@ func TestPersistentChain_RefusesALiveSegmentThatDoesNotLinkToItsStart(t *testing
 	for _, evt := range events {
 		require.NoError(t, f.Append(evt))
 	}
-	_, err = OpenPersistentChain(f, ks)
+	_, err = chain.OpenPersistentChain(f, ks)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "does not verify")
 }
 
 // A Persister whose Start is not an index and a hash is refused.
-type badStart struct{ memPersister }
+type badStart struct{ chaintest.Store }
 
 func (badStart) Start() (int, []byte, error) { return -1, nil, nil }
 
@@ -249,6 +251,6 @@ func TestPersistentChain_RefusesABrokenSegmentStart(t *testing.T) {
 	t.Parallel()
 	kid := ids.KeyID("audit-key-1")
 	ks := newAuditStore(t, kid)
-	_, err := OpenPersistentChain(&badStart{}, ks)
+	_, err := chain.OpenPersistentChain(&badStart{}, ks)
 	require.Error(t, err)
 }

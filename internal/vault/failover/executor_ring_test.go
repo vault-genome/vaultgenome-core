@@ -992,10 +992,6 @@ func (r *ring) moved(ctx context.Context, which ...int) (map[int]*Executor, map[
 // there, past what the first server sealed.
 func TestRing_AServerThatDoesNotGoOnLeavesTheTurnToBeMoved(t *testing.T) {
 	r := newRing(t)
-	// These custodians' registries verify no kind of chip: a fleet server is
-	// verified by what its entry in the policy builds, at the release and at
-	// the receipt, and by nothing a custodian holds beside it.
-	r.registry = tee.NewRegistryOf(map[tee.Provider]tee.Verifier{})
 	ctx := context.Background()
 	endpoint := func(i int) string { return r.pol.Custody.Custodians[i-1].Endpoint }
 

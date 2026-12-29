@@ -43,15 +43,13 @@ const (
 
 // NVIDIA's opaque data field ids (the ones this verifier reads).
 const (
-	opaqueDriverVersion    = 3
-	opaqueVBIOSVersion     = 6
-	opaqueNVDEC0Status     = 11
-	opaqueMeasurementCount = 12
-	opaqueChipSKU          = 15
-	opaqueProject          = 17
-	opaqueProjectSKU       = 18
-	opaqueFWID             = 20
-	opaqueDataVersion      = 34
+	opaqueDriverVersion = 3
+	opaqueVBIOSVersion  = 6
+	opaqueNVDEC0Status  = 11
+	opaqueChipSKU       = 15
+	opaqueProject       = 17
+	opaqueProjectSKU    = 18
+	opaqueFWID          = 20
 )
 
 const nvdec0Disabled = 0x55 // NVIDIA's NVDEC0 status enum: enabled 0xAA, disabled 0x55
@@ -191,16 +189,6 @@ func (r *GPUReport) FWID() []byte { return r.Opaque[opaqueFWID] }
 func (r *GPUReport) NVDEC0Disabled() bool {
 	v := r.Opaque[opaqueNVDEC0Status]
 	return len(v) == 1 && v[0] == nvdec0Disabled
-}
-
-// OpaqueDataVersion is the version of the opaque data layout (0 when the
-// field is absent).
-func (r *GPUReport) OpaqueDataVersion() int {
-	v := r.Opaque[opaqueDataVersion]
-	if len(v) < 2 {
-		return 0
-	}
-	return int(binary.LittleEndian.Uint16(v))
 }
 
 // DriverRIMID names the driver's reference integrity manifest at NVIDIA's

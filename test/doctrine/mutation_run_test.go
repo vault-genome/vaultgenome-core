@@ -77,6 +77,9 @@ func TestMutationRun_FailsWhereNothingWasAsked(t *testing.T) {
 	out, passed := run("make", "-s", "mutation")
 	require.True(t, passed, out)
 	require.Equal(t, "internal/good has 3 of 4 changes noticed, 75 %\ninternal/other has 3 of 4 changes noticed, 75 %\n", table())
+	// The tool is given the package, and not what stands under it.
+	asked, _ := run("cat", "asked")
+	require.Equal(t, "--exec-timeout=3 ./internal/good/\n--exec-timeout=3 ./internal/other/\n", asked)
 
 	// What one package scored is not taken for the score of the next.
 	for name, says := range map[string]string{

@@ -57,7 +57,7 @@ import (
 //	...
 //	go d.Run(ctx)   // blocks until ctx is cancelled
 //	<-ctx.Done()
-//	d.Shutdown()    // flips health flags, closes listener
+//	d.Shutdown()    // flips the health flags
 //	d.Zeroize()     // wipes the in-memory keystore (terminal)
 //
 // Concurrency model: runtime.max_sessions sessions at once (one by
@@ -84,7 +84,7 @@ type Daemon struct {
 
 	// listener is the TCP (or TLS-wrapped TCP) listener the
 	// dispatcher accepts on. nil until Run has bound it; guarded by
-	// listenerMu because Addr may be read while Run binds.
+	// listenerMu because a test reads its address while Run binds.
 	listenerMu sync.Mutex
 	listener   net.Listener
 	// slots bounds the sessions served at once (runtime.max_sessions);
@@ -196,24 +196,6 @@ func NewDaemon(
 // it to health.NewServer.
 func (d *Daemon) Health() *health.State { return d.health }
 
-// Metrics exposes the daemon's metric bundle so the HTTP API can
-// bump jobs_submitted_total without importing metric names twice.
-// The returned pointer is aliased; callers must not construct new
-// metrics through it.
-func (d *Daemon) Metrics() *daemonMetrics { return d.metrics }
-
-// Addr returns the bound listener address (useful in tests where
-// cfg.Vault.ListenAddress ends in :0). Returns the configured
-// address verbatim before Run binds it.
-func (d *Daemon) Addr() string {
-	d.listenerMu.Lock()
-	defer d.listenerMu.Unlock()
-	if d.listener == nil {
-		return d.cfg.Vault.ListenAddress
-	}
-	return d.listener.Addr().String()
-}
-
 // Run binds the Return Path listener and enters the accept /
 // dispatch loop. Blocks until ctx is cancelled; on cancellation the
 // listener is closed (unblocking Accept) and Run returns nil.
@@ -290,7 +272,7 @@ func (d *Daemon) serveInSlot(ctx context.Context, conn net.Conn) {
 	}
 	// The gauge is kept by its own atomic Add, not Set from the counter:
 	// two sessions' Add-then-Set could apply the Sets out of order and
-	// leave the gauge one below the truth (seen under the race detector).
+	// leave the gauge one below the truth.
 	d.active.Add(1)
 	d.metrics.sessionsActive.Add(1)
 	defer func() {
@@ -330,9 +312,9 @@ func (d *Daemon) Zeroize() {
 // always closed before return so fd-leak is impossible.
 func (d *Daemon) serveOne(parent context.Context, raw net.Conn) {
 	// Close the connection when the daemon shuts down. net.Conn I/O does
-	// not observe context cancellation, and Run serves connections
-	// inline, so a session blocked on its worker would otherwise hold
-	// shutdown until the job deadline.
+	// not observe context cancellation, and Run waits for its sessions:
+	// one that is blocked on its worker would otherwise hold shutdown
+	// until the job deadline.
 	stopOnShutdown := context.AfterFunc(parent, func() { _ = raw.Close() })
 	defer stopOnShutdown()
 
@@ -567,7 +549,7 @@ func (d *Daemon) serveOne(parent context.Context, raw net.Conn) {
 	// Stage 7 — validation: six operational sub-checks over the flow's own
 	// artifacts, and the gate's two verdicts, on the record.
 	vr, err := flow.Validate(orchestration.ValidateParams{
-		Evaluated: map[validation_result.Dimension]valservice.EvaluatedDimension{
+		Verdicts: map[validation_result.Dimension]valservice.EvaluatedDimension{
 			validation_result.DimensionSemantic:   j.Semantic,
 			validation_result.DimensionBehavioral: j.Behavioral,
 		},
@@ -882,9 +864,8 @@ func registerDaemonMetrics(r *metrics.Registry, clock shared_time.Clock) *daemon
 // ---- helpers -------------------------------------------------------------
 
 // outcomeFromError maps a classified error to the
-// jobs_completed_total{outcome} label. The taxonomy matches
-// cmd/acp-compute/jobOutcomeFromError so a Grafana dashboard can
-// cross-reference the two sides.
+// jobs_completed_total{outcome} label: the labels acp-compute gives its
+// own (jobOutcomeFromError), so that a dashboard compares the two sides.
 func outcomeFromError(err error) string {
 	switch shared_errors.CategoryOf(err) {
 	case shared_errors.CategoryOperational, shared_errors.CategoryStructural:

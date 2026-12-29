@@ -11,15 +11,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/vault-genome/vaultgenome-core/internal/contracts/reconstitution_decision"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 	"github.com/vault-genome/vaultgenome-core/internal/validation/equivalence"
 	"github.com/vault-genome/vaultgenome-core/internal/validation/reconstruction"
 )
 
-// The demo is a reviewer's first contact with the platform, so what it
-// prints must be what actually happened. This pins each claim to the real
-// ladder result rather than to the narration.
+// What the program prints is what happened: each claim is held to the
+// ladder's own result and not to the text.
 func TestRun_EveryPrintedClaimHolds(t *testing.T) {
 	var buf bytes.Buffer
 	out, err := run(&buf, "")
@@ -47,8 +45,8 @@ func TestRun_EveryPrintedClaimHolds(t *testing.T) {
 	if out.Corrupt.Opened {
 		t.Fatalf("⑤ corrupted genome opened door %q", out.Corrupt.Name)
 	}
-	if got := reconstruction.Reason(out.Corrupt.Verdict); got != reconstitution_decision.ReasonValidationFailed {
-		t.Fatalf("⑤ reason %s, want %s", got, reconstitution_decision.ReasonValidationFailed)
+	if got := reconstruction.Reason(out.Corrupt.Verdict); got != reconstruction.ReasonValidationFailed {
+		t.Fatalf("⑤ reason %s, want %s", got, reconstruction.ReasonValidationFailed)
 	}
 
 	if !out.SignaturesVerified {
@@ -88,8 +86,8 @@ func TestRun_SealsAGivenFileByteExact(t *testing.T) {
 	}
 }
 
-// An unreadable -model file is narrated, not fatal: the rest of the
-// demonstration still stands.
+// An unreadable -model file is narrated and not fatal: the rest of the
+// run stands.
 func TestRun_UnreadableFileIsReportedNotFatal(t *testing.T) {
 	var buf bytes.Buffer
 	out, err := run(&buf, filepath.Join(t.TempDir(), "missing.bin"))
@@ -104,8 +102,8 @@ func TestRun_UnreadableFileIsReportedNotFatal(t *testing.T) {
 	}
 }
 
-// The integrity step the demo narrates is real: a sealed genome with one
-// flipped byte, or unsealed under the wrong address, does not open.
+// The integrity step the program narrates is real: a sealed genome with
+// one flipped byte, or unsealed under the wrong address, does not open.
 func TestSealedGenome_TamperIsRejected(t *testing.T) {
 	seed := sha256.Sum256([]byte("vaultgenome-demo-workload"))
 	origin, err := tee.NewSimulated([]byte("vaultgenome-origin"), seed[:])
