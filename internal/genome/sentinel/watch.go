@@ -147,6 +147,9 @@ type Sentinel struct {
 	ring       *ringState
 	halt       atomic.Pointer[Halt]
 	haltSealed bool
+	// haltUnder is the serial of the operator's stop list the last tick
+	// found it halted under; 0 where it was halted for another reason.
+	haltUnder uint64
 }
 
 // New checks cfg and reads the outbox: a sentinel resumes the chain it
@@ -803,6 +806,11 @@ func (s *Sentinel) heartbeatOf(status string, halt *Halt) error {
 			}
 		}
 		h.StopSerial = s.stopNamed()
+		if halt != nil && halt.Reason == HaltOperator {
+			// The tick has sealed a state since it looked at the list, and a
+			// later one may have come: that one is acted on by the next.
+			h.StopSerial = s.haltUnder
+		}
 		h.Halt = halt
 	}
 	if s.cfg.Attestor != nil {

@@ -119,6 +119,10 @@ given release can still open.
 - `acpctl audit query --request` prints the whole record of a request. The events
   of disclosure, of validation and of an incident that a refused answer opens name
   only the request's session, and were left out. What the log holds is as before.
+- A primary stopped by the operator names in its heartbeat the stop list it is
+  stopped by. A lift that came while the heartbeat was being written was named in
+  its place: until the next one the operator's screen said that the server was
+  withdrawn, and a custodian's log said that the lift halts the primary.
 - An H100 with a newer driver, NVIDIA's 595.112.13, is accepted. That driver packs
   its report in another form, and NVIDIA's service confirms it only to a request
   for the claims of version 4.0. `gpu-token.py`, the command for

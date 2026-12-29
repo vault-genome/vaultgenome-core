@@ -247,14 +247,17 @@ func (s *Sentinel) stopNamed() uint64 {
 	return s.StopSerial()
 }
 
-// stops says whether the operator's stop list in force here stops this
-// server.
-func (s *Sentinel) stops() bool {
+// stops is the serial of the operator's stop list in force here, where that
+// list stops this server; 0 where it does not, and where there is none.
+func (s *Sentinel) stops() uint64 {
 	r := s.ring
 	r.mu.Lock()
 	l := r.stop
 	r.mu.Unlock()
-	return l != nil && s.denied(l)
+	if l == nil || !s.denied(l) {
+		return 0
+	}
+	return l.Serial
 }
 
 // denied says whether a list of the operator's stops this server: it stops
@@ -406,7 +409,7 @@ func (s *Sentinel) Halted() (Halt, bool) {
 		return *h, true
 	}
 	if s.ring != nil {
-		if why := s.halts(s.hears(s.now())); why != "" {
+		if why, _ := s.halts(s.hears(s.now())); why != "" {
 			return Halt{Reason: why}, true
 		}
 	}
@@ -418,19 +421,21 @@ func (s *Sentinel) Halted() (Halt, bool) {
 func (s *Sentinel) hears(now time.Time) bool { return s.fresh(now) >= s.cfg.Custody.Threshold }
 
 // halts says why the sentinel of a fleet's ring is to be halted, and ""
-// when it is not: under the operator's stop, or not heard once it was.
-func (s *Sentinel) halts(heard bool) string {
+// when it is not: under the operator's stop, whose serial it gives with it,
+// or not heard once it was.
+func (s *Sentinel) halts(heard bool) (why string, under uint64) {
 	r := s.ring
 	r.mu.Lock()
 	wasHeard := !r.heardAt.IsZero()
 	r.mu.Unlock()
+	under = s.stops()
 	switch {
-	case s.stops():
-		return HaltOperator
+	case under != 0:
+		return HaltOperator, under
 	case wasHeard && !heard:
-		return HaltNotHeard
+		return HaltNotHeard, 0
 	}
-	return ""
+	return "", 0
 }
 
 // ringTick is the part of a tick that is the ring's: whether the ring moved
@@ -453,8 +458,8 @@ func (s *Sentinel) ringTick() (res Result, done bool, halted bool, sealing bool,
 	if first {
 		s.log.Info("the custodians hear the sentinel: it goes on under the lease", slog.Duration("lease", s.cfg.Custody.Lease))
 	}
-	if why := s.halts(heard); why != "" {
-		s.halting(Halt{Reason: why})
+	if why, under := s.halts(heard); why != "" {
+		s.halting(Halt{Reason: why}, under)
 		return Result{}, false, true, false, nil
 	}
 	if prev := s.halt.Swap(nil); prev != nil {
@@ -464,17 +469,18 @@ func (s *Sentinel) ringTick() (res Result, done bool, halted bool, sealing bool,
 	return Result{}, false, false, heard, nil
 }
 
-// halting halts the sentinel for h, saying so once, and seals the state as
-// it is once it has settled — the model stopped by the hand — if it is not
-// what was last sealed (ADR 0045, decision 3); nothing more is sealed while
-// it is halted.
-func (s *Sentinel) halting(h Halt) {
+// halting halts the sentinel for h, under the operator's stop list of serial
+// under where that is why, saying so once, and seals the state as it is once
+// it has settled — the model stopped by the hand — if it is not what was last
+// sealed (ADR 0045, decision 3); nothing more is sealed while it is halted.
+func (s *Sentinel) halting(h Halt, under uint64) {
+	s.haltUnder = under
 	if prev := s.halt.Load(); prev == nil || prev.Reason != h.Reason {
 		s.halt.Store(&h)
 		// The state settles anew from the halt: the hand stops the model
 		// on it, and the model may write as it stops.
 		s.haltSealed, s.seenSince = false, s.now()
-		s.log.Warn("the sentinel halts: the model stops; the state is sealed once it settles, and nothing after", slog.String("reason", h.Reason), slog.Uint64("stop_serial", s.StopSerial()))
+		s.log.Warn("the sentinel halts: the model stops; the state is sealed once it settles, and nothing after", slog.String("reason", h.Reason), slog.Uint64("stop_serial", cmp.Or(under, s.StopSerial())))
 	}
 	if !s.haltSealed {
 		s.haltSealed = s.sealOnce()

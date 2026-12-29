@@ -545,9 +545,10 @@ type Heartbeat struct {
 	// heartbeat: a custodian's word names the newest it holds
 	// (Word.Answers), and the sentinel counts that word from when it wrote
 	// this heartbeat, by its own clock (decision 5). StopSerial is the
-	// serial of the operator's stop list the sentinel holds; none while it
-	// holds none (decision 3). Halt, in a stopped heartbeat, is why the
-	// sentinel stopped by itself; one whose run was ended says none.
+	// serial of the operator's stop list the sentinel holds, or, in a
+	// heartbeat stopped by the operator, of the one it is stopped by; none
+	// while it holds none (decision 3). Halt, in a stopped heartbeat, is why
+	// the sentinel stopped by itself; one whose run was ended says none.
 	Nonce       []byte       `json:"nonce,omitempty"`
 	StopSerial  uint64       `json:"stop_serial,omitempty"`
 	Halt        *Halt        `json:"halt,omitempty"`
