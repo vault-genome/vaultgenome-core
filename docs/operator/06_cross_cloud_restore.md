@@ -365,6 +365,9 @@ config:
 }
 ```
 
+The token may stand in a file of its own instead: name it in
+`transport_bearer_token_file`, and `sagvd seal-keys` seals it with the daemon's
+other key files.
 `operator_stop` points at the operator's signed stop list and is required.
 `key_escrow_path` is needed only to release escrowed genome keys (`-key-escrow`);
 it names the sealed key `sagvd escrow-provision` wrote (see [Sealing a

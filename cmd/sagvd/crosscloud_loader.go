@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/vault-genome/vaultgenome-core/internal/audit/chain"
@@ -449,6 +450,10 @@ func loadAllowListPolicy(policyVersion, path string) (*kms.AllowListPolicy, erro
 // buildHTTPTransport constructs a kms.HTTPTransport configured with
 // (optional) mTLS and Bearer auth.
 func buildHTTPTransport(teeCfg TEEConfig, cfg CrossCloudConfig) (*kms.HTTPTransport, error) {
+	token, err := transportToken(teeCfg, cfg)
+	if err != nil {
+		return nil, err
+	}
 	httpClient := &http.Client{}
 	if cfg.TransportTLS.Enabled {
 		tlsConfig, err := buildClientTLSConfig(teeCfg, cfg.TransportTLS)
@@ -460,9 +465,27 @@ func buildHTTPTransport(teeCfg TEEConfig, cfg CrossCloudConfig) (*kms.HTTPTransp
 	httpClient.Timeout = cfg.RequestTimeout() + 5*time.Second // outer ceiling > per-request timeout
 	return kms.NewHTTPTransport(kms.HTTPTransportConfig{
 		HTTPClient:     httpClient,
-		BearerToken:    cfg.TransportBearerToken,
+		BearerToken:    token,
 		RequestTimeout: cfg.RequestTimeout(),
 	}), nil
+}
+
+// transportToken is the token this host shows to a destination: as its
+// configuration has it, or from the file it names, which may be sealed to this
+// host (`sagvd seal-keys`, ADR 0023).
+func transportToken(teeCfg TEEConfig, cfg CrossCloudConfig) (string, error) {
+	if cfg.TransportBearerTokenFile == "" {
+		return cfg.TransportBearerToken, nil
+	}
+	raw, err := readSecret(teeCfg, cfg.TransportBearerTokenFile, 0, "crosscloud.transport_bearer_token_file")
+	if err != nil {
+		return "", err
+	}
+	token := strings.TrimSpace(string(raw))
+	if token == "" {
+		return "", fmt.Errorf("sagvd: crosscloud.transport_bearer_token_file (%q) is empty", cfg.TransportBearerTokenFile)
+	}
+	return token, nil
 }
 
 // buildClientTLSConfig assembles a *tls.Config from the operator-

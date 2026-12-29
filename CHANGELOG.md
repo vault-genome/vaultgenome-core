@@ -21,6 +21,10 @@ given release can still open.
   person's own; without it the machine stands in the project's network
   "default". The script says which before it asks, since that network's
   firewall rules say who reaches port 22.
+- `crosscloud.transport_bearer_token_file` names a file that holds the token for
+  the destinations, so that it need not stand in `sagvd.json`. `sagvd seal-keys`
+  seals it, and in both daemons `seal-keys` seals the client key for an outside
+  Verifier too (`tee.peer.verifier.client_key_path`).
 
 ### Changed
 

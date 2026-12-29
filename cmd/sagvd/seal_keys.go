@@ -65,6 +65,12 @@ func keyFiles(cfg Config) []keyFile {
 	if cfg.CrossCloud.Custody.TLS.Enabled && cfg.CrossCloud.Custody.TLS.ServerKey != "" {
 		files = append(files, keyFile{"crosscloud.custody.tls.server_key", cfg.CrossCloud.Custody.TLS.ServerKey, 0})
 	}
+	if cfg.CrossCloud.TransportBearerTokenFile != "" {
+		files = append(files, keyFile{"crosscloud.transport_bearer_token_file", cfg.CrossCloud.TransportBearerTokenFile, 0})
+	}
+	if v := cfg.TEE.Peer.Verifier; v.delegated() && v.ClientKeyPath != "" {
+		files = append(files, keyFile{"tee.peer.verifier.client_key_path", v.ClientKeyPath, 0})
+	}
 	if cfg.HTTPAPI.BearerTokenFile != "" {
 		files = append(files, keyFile{"http_api.bearer_token_file", cfg.HTTPAPI.BearerTokenFile, 0})
 	}

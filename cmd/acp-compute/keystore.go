@@ -86,7 +86,7 @@ func LoadMaterials(cfg Config, clock shared_time.Clock) (*materials, error) {
 	}
 
 	// 2. Peer verifier per tee.peer.provider, pinned to the peer's measurement.
-	peerProvider, verifier, err := buildPeerVerifier(cfg.TEE.Peer)
+	peerProvider, verifier, err := buildPeerVerifier(cfg.TEE)
 	if err != nil {
 		return nil, err
 	}
@@ -211,10 +211,12 @@ func buildTEEProducer(cfg TEEConfig) (tee.Provider, tee.Producer, error) {
 	}
 }
 
-// buildPeerVerifier constructs the verifier for the vault's TEE per
-// cfg.Provider, pinned to the measurement file: by attestation key for a
-// simulated peer, by the AMD certificate chain for a SEV-SNP peer.
-func buildPeerVerifier(cfg PeerTEEConfig) (tee.Provider, tee.Verifier, error) {
+// buildPeerVerifier constructs the verifier for the vault's TEE per the
+// provider of host.Peer, pinned to the measurement file: by attestation key for
+// a simulated peer, by the AMD certificate chain for a SEV-SNP peer. The host's
+// own TEE opens what is sealed to it (`acp-compute seal-keys`).
+func buildPeerVerifier(host TEEConfig) (tee.Provider, tee.Verifier, error) {
+	cfg := host.Peer
 	snpPol, err := cfg.SEVSNP.Policy()
 	if err != nil {
 		return "", nil, fmt.Errorf("acp-compute: tee.peer.%w", err)
@@ -228,7 +230,7 @@ func buildPeerVerifier(cfg PeerTEEConfig) (tee.Provider, tee.Verifier, error) {
 		return "", nil, err
 	}
 	if cfg.Verifier.delegated() {
-		v, err := buildDelegatedVerifier(provider, measurement, cfg.Verifier)
+		v, err := buildDelegatedVerifier(host, provider, measurement)
 		if err != nil {
 			return "", nil, err
 		}
@@ -338,7 +340,8 @@ func buildPeerVerifier(cfg PeerTEEConfig) (tee.Provider, tee.Verifier, error) {
 // buildDelegatedVerifier builds the RATS verifier of tee.peer.verifier
 // (mode rats): the Verifier's EAR key and, when given, the CA its TLS
 // certificate must chain to, read here; the pin held by the verifier.
-func buildDelegatedVerifier(provider tee.Provider, measurement tee.Measurement, c *PeerVerifierConfig) (tee.Verifier, error) {
+func buildDelegatedVerifier(host TEEConfig, provider tee.Provider, measurement tee.Measurement) (tee.Verifier, error) {
+	c := host.Peer.Verifier
 	keyRaw, err := os.ReadFile(c.EARPublicKeyPath)
 	if err != nil {
 		return nil, fmt.Errorf("acp-compute: read tee.peer.verifier.ear_public_key_path (%q): %w", c.EARPublicKeyPath, err)
@@ -359,9 +362,10 @@ func buildDelegatedVerifier(provider tee.Provider, measurement tee.Measurement, 
 		if err != nil {
 			return nil, fmt.Errorf("acp-compute: read tee.peer.verifier.client_cert_path (%q): %w", c.ClientCertPath, err)
 		}
-		clientKey, err = os.ReadFile(c.ClientKeyPath)
+		// The key file may be sealed to this host (`acp-compute seal-keys`, ADR 0023).
+		clientKey, err = readSecret(host, c.ClientKeyPath, 0, "tee.peer.verifier.client_key_path")
 		if err != nil {
-			return nil, fmt.Errorf("acp-compute: read tee.peer.verifier.client_key_path (%q): %w", c.ClientKeyPath, err)
+			return nil, err
 		}
 	}
 	v, err := tee.NewRATSVerifier(provider, measurement, tee.RATSVerifierConfig{

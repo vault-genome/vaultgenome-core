@@ -54,6 +54,9 @@ func keyFiles(cfg Config) []keyFile {
 	if cfg.Vault.TLS.Enabled && cfg.Vault.TLS.ClientKey != "" {
 		files = append(files, keyFile{"vault.tls.client_key", cfg.Vault.TLS.ClientKey, 0})
 	}
+	if v := cfg.TEE.Peer.Verifier; v.delegated() && v.ClientKeyPath != "" {
+		files = append(files, keyFile{"tee.peer.verifier.client_key_path", v.ClientKeyPath, 0})
+	}
 	return files
 }
 

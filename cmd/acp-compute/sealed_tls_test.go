@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
+	"github.com/vault-genome/vaultgenome-core/internal/shared/tee/ratstest"
 )
 
 // `acp-compute seal-keys` seals the worker's mTLS client key too, and the
@@ -53,4 +54,39 @@ func TestSealKeys_SealsTheClientTLSKeyToo(t *testing.T) {
 	bare := newTLSMaterial(t, t.TempDir())
 	_, err = loadClientTLS(cfg.TEE, TLSConfig{Enabled: true, ClientCert: bare.clientCert, ClientKey: bare.clientKey, CABundle: bare.caPEM, ServerName: "127.0.0.1"})
 	require.NoError(t, err)
+}
+
+// The worker's client key for an outside Verifier is sealed with the others, and
+// opens under its own setting and on this host alone.
+func TestSealKeys_SealsTheKeyForAnOutsideVerifierToo(t *testing.T) {
+	f := newTestFixture(t)
+	cfg := f.cfg
+	m := newTLSMaterial(t, f.dir)
+	ear := filepath.Join(f.dir, "ear.jwk")
+	require.NoError(t, os.WriteFile(ear, (&ratstest.Server{}).PublicJWK(), 0o600))
+	cfg.TEE.Peer.Verifier = &PeerVerifierConfig{Mode: "rats", URL: "https://verifier.bank.example", EARPublicKeyPath: ear,
+		ClientCertPath: m.clientCert, ClientKeyPath: m.clientKey}
+	_, _, err := buildPeerVerifier(cfg.TEE)
+	require.NoError(t, err, "a bare key is read as it is")
+
+	raw, err := json.Marshal(cfg)
+	require.NoError(t, err)
+	cfgPath := filepath.Join(f.dir, "worker.json")
+	require.NoError(t, os.WriteFile(cfgPath, raw, 0o600))
+	var stdout, stderr bytes.Buffer
+	require.NoError(t, runSealKeysCmd([]string{"-config", cfgPath}, &stdout, &stderr))
+	sealed, err := os.ReadFile(m.clientKey)
+	require.NoError(t, err)
+	require.True(t, tee.IsSealedSecret(sealed))
+	require.NotContains(t, string(sealed), "PRIVATE KEY")
+
+	_, v, err := buildPeerVerifier(cfg.TEE)
+	require.NoError(t, err)
+	require.IsType(t, &tee.RATSVerifier{}, v)
+	_, err = loadClientTLS(cfg.TEE, TLSConfig{Enabled: true, ClientCert: m.clientCert, ClientKey: m.clientKey, CABundle: m.caPEM, ServerName: "127.0.0.1"})
+	require.ErrorContains(t, err, `read as "vault.tls.client_key"`)
+	elsewhere := cfg.TEE
+	elsewhere.WorkloadDescriptor += "-elsewhere"
+	_, _, err = buildPeerVerifier(elsewhere)
+	require.ErrorContains(t, err, "tee.peer.verifier.client_key_path")
 }

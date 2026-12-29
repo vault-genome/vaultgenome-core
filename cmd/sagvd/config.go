@@ -1237,6 +1237,13 @@ type CrossCloudConfig struct {
 	// signatures; pair with mTLS in production.
 	TransportBearerToken string `json:"transport_bearer_token,omitempty"`
 
+	// TransportBearerTokenFile is the path to a file holding that token
+	// (surrounding whitespace is trimmed). Prefer it over
+	// TransportBearerToken: the token stays out of the configuration, and
+	// `sagvd seal-keys` seals the file. Mutually exclusive with
+	// TransportBearerToken.
+	TransportBearerTokenFile string `json:"transport_bearer_token_file,omitempty"`
+
 	// RequestTimeoutSeconds caps each individual handshake / token
 	// round trip. Zero defers to context cancellation (no per-request
 	// timeout). Defaults to 30 when Enabled and unset.
@@ -1753,6 +1760,9 @@ func (c Config) Validate() error {
 		}
 		if c.CrossCloud.RequestTimeoutSeconds < 0 {
 			errs = append(errs, errors.New("crosscloud.request_timeout_seconds must be >= 0 (0 = no per-request timeout)"))
+		}
+		if c.CrossCloud.TransportBearerToken != "" && c.CrossCloud.TransportBearerTokenFile != "" {
+			errs = append(errs, errors.New("crosscloud: set only one of transport_bearer_token and transport_bearer_token_file"))
 		}
 		if c.CrossCloud.TransportTLS.Enabled {
 			if c.CrossCloud.TransportTLS.ClientCert == "" {
