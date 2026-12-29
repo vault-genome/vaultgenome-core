@@ -11,7 +11,7 @@ given release can still open.
 
 ## [Unreleased]
 
-## [0.16.0] — 2027-01-03
+## [0.16.0] — 2026-12-29
 
 The release in which a model moves by itself. The operator signs one
 policy that names a fleet of servers, in more than one cloud, and a rule
