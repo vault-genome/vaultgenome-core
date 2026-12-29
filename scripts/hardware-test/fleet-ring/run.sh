@@ -209,8 +209,8 @@ COPYFILE_DISABLE=1 tar --no-xattrs -czf "$BUILD/worker.tgz" -C "$ROOT/workers/ge
 # record the Compute Engine kits made, EC2's VLEK chain from the aws-sev-snp
 # kit's, Genoa's and Turin's as the verifiers' tests hold them. A verifier
 # takes none on trust: the root of each is one the binary pins (ADR 0024).
-cp "$ROOT/scripts/hardware-test/gcp-sev-snp/keybind-evidence/20260913T222343Z/kds-vcek-cert_chain.pem" "$BUILD/amd-milan-cert_chain.pem"
-cp "$ROOT/scripts/hardware-test/aws-sev-snp/evidence/20261029T164825Z/guest/amd-milan-vlek-cert_chain.pem" "$BUILD/amd-milan-vlek-cert_chain.pem"
+cp "$ROOT/test/corpus/sev-snp/chains/Milan.pem" "$BUILD/amd-milan-cert_chain.pem"
+cp "$ROOT/test/corpus/sev-snp/chains/Milan-vlek.pem" "$BUILD/amd-milan-vlek-cert_chain.pem"
 cp "$ROOT/internal/shared/tee/testdata/amd/kds-Genoa-cert_chain.pem" "$BUILD/amd-genoa-cert_chain.pem"
 cp "$ROOT/internal/shared/tee/testdata/amd/kds-Turin-cert_chain.pem" "$BUILD/amd-turin-cert_chain.pem"
 ( cd "$BUILD" && shasum -a 256 acp-bootstrap sagvd acpctl keygen worker.tgz amd-*.pem host/* ) > "$EVIDENCE/binaries.sha256"

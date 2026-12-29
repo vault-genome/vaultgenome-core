@@ -102,8 +102,8 @@ curl -fsSL "$PKG_URL" -o "$BUILD/cgpu-onboarding-package.tar.gz"; echo "$PKG_SHA
 echo "bucket gs://$BUCKET"
 gcloud storage buckets create "gs://$BUCKET" --project "$PROJECT" --location "$BUCKET_LOC" --uniform-bucket-level-access >/dev/null
 gcloud storage cp "$BUILD/sagvd" "$BUILD/acp-bootstrap" "$BUILD/acpctl" "$BUILD/keygen" "$BUILD/worker.tgz" "gs://$BUCKET/in/" --project "$PROJECT" >/dev/null
-gcloud storage cp "$ROOT/scripts/hardware-test/gcp-sev-snp/keybind-evidence/20260913T222343Z/kds-vcek-cert_chain.pem" "gs://$BUCKET/in/amd-milan-cert_chain.pem" --project "$PROJECT" >/dev/null
-gcloud storage cp "$CGPU/evidence/20260916T133506Z/cert-chain.pem" "gs://$BUCKET/in/amd-genoa-cert_chain.pem" --project "$PROJECT" >/dev/null
+gcloud storage cp "$ROOT/test/corpus/sev-snp/chains/Milan.pem" "gs://$BUCKET/in/amd-milan-cert_chain.pem" --project "$PROJECT" >/dev/null
+gcloud storage cp "$ROOT/test/corpus/sev-snp/chains/Genoa.pem" "gs://$BUCKET/in/amd-genoa-cert_chain.pem" --project "$PROJECT" >/dev/null
 gcloud storage cp "$ROOT/deploy/azure/accept-without.txt" "gs://$BUCKET/in/azure-accept-without.txt" --project "$PROJECT" >/dev/null
 
 echo "boot the AUTHORITY $AUTHORITY (europe-west4) and the PRIMARY $PRIMARY (us-central1): SEV-SNP, the first zone with n2d capacity"

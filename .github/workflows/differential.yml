@@ -6,6 +6,9 @@
 # (snpguest is Linux x86-64), this workflow runs both on every push and pull request.
 # Two more second readers run here beside it: the auditor's own verifier of the audit log
 # (tools/auditor) and the reader of key shares (tools/keyshare, ADR 0042).
+# The records of the runs on hardware are https://github.com/vault-genome/evidence, taken at the
+# commit named below: the corpus is made of its reports, the captures the unit tests read
+# are its files, and every record a page links to stands there.
 name: differential
 
 on:
@@ -27,6 +30,12 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The records
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: vault-genome/evidence
+          ref: 65f560904681bc5531078b010314c3c3209cc63e
+          path: evidence
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27.5'
@@ -35,7 +44,11 @@ jobs:
             go.sum
             tools/oracle/go.sum
       - name: The corpus is what build.py writes
-        run: python3 -I test/corpus/sev-snp/build.py --no-fetch && git diff --exit-code -- test/corpus/sev-snp/manifest.tsv test/corpus/sev-snp/SHA256SUMS
+        run: python3 -I test/corpus/sev-snp/build.py evidence --no-fetch && git diff --exit-code -- test/corpus/sev-snp/manifest.tsv test/corpus/sev-snp/SHA256SUMS
+      - name: The captures are the records' files
+        run: cd evidence/runs && sha256sum --quiet -c "$GITHUB_WORKSPACE/test/captures/SHA256SUMS"
+      - name: Every record a page links to is there
+        run: python3 -I scripts/check-evidence-links.py evidence
       - name: Google's reading, tools/oracle
         run: go build -C tools/oracle -o "$RUNNER_TEMP/oracle" .
       - name: VirTEE's reading, snpguest 0.10.0 from crates.io
@@ -53,7 +66,7 @@ jobs:
             --cmd "python3 -I tools/corpus-harness/adapters/snpguest.py --snpguest $RUNNER_TEMP/snpguest/bin/snpguest --report {report} --vcek {vcek} --chain {chain}" | tail -3
       - name: The auditor's own verifier of the audit log against acpctl audit verify (part three)
         run: |
-          VG_AUDITOR_RECORD="$RUNNER_TEMP/auditor-ci.json" \
+          VG_AUDITOR_RECORD="$RUNNER_TEMP/auditor-ci.json" VG_RECORDS="$GITHUB_WORKSPACE/evidence" \
           go test -tags differential ./internal/audit/chain/ -run TestDifferential_Auditor -count=1 -v 2>&1 | grep -v '^=== RUN'
       - name: The second reader of key shares against internal/genome/keyshare (ADR 0042)
         run: go test -tags differential ./internal/genome/keyshare/ -run TestDifferential_SecondReader -count=1 -v

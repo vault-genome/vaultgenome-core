@@ -257,7 +257,7 @@ bulletins were read again on 2026-12-25, and five things change.
    it does not know, as the daemons do.
 
 By default a chip that lacks a fix is refused, on every cloud. On the
-record of this tree the servers Google and Amazon gave since the end of
+records of the runs the servers Google and Amazon gave since the end of
 October show every fix the default policy asks for. The newest of Azure's
 lack four, AMD-SB-3037, AMD-SB-3038, AMD-SB-3059 and AMD-SB-3061, the same
 four on 2026-12-25 as on 2026-10-15. The template for Azure names those
@@ -325,7 +325,7 @@ a deployment that goes over to a Verifier keeps them for the way back.
   policy), Table 28 (PLATFORM_INFO), the ATTESTATION_REPORT structure,
   §3.5 (mitigation vectors).
 - AMD-SB-3015, -3019, -3020, -3027, -3034, -3039, -3045.
-- The genuine reports: `scripts/hardware-test/gcp-sev-snp/keybind-evidence/20260913T222343Z/report-vaultgenome.bin`,
-  `scripts/hardware-test/azure-cgpu/evidence/20261022T140119Z/snp-report.bin`.
+- The genuine reports: [`runs/gcp-sev-snp/keybind/20260913T222343Z/report-vaultgenome.bin`](https://github.com/vault-genome/evidence/blob/main/runs/gcp-sev-snp/keybind/20260913T222343Z/report-vaultgenome.bin),
+  [`runs/azure-cgpu/20261022T140119Z/snp-report.bin`](https://github.com/vault-genome/evidence/blob/main/runs/azure-cgpu/20261022T140119Z/snp-report.bin).
 - Edgeless Systems, Contrast advisory GHSA-hjgc-jc5v-fw7h (the machine's
   identity).

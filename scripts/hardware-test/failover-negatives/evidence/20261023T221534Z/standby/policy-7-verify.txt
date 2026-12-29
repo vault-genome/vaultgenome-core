@@ -1,2 +1,0 @@
-acpctl failover verify: failover: signature does not verify under the operator key: integrity[signature_invalid]: crypto: ed25519 signature verification failed
-(verify under the operator's key refuses it, as it should: exit 4)

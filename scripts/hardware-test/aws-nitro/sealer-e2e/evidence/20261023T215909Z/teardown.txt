@@ -1,3 +1,0 @@
-instances of the run: terminated
-security group, key pair: deleted
-KMS keys: scheduled for deletion in 7 days

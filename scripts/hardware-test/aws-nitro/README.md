@@ -255,12 +255,12 @@ COSE_Sign1 ECDSA P-384 signature, user_data SHA-512 binding).
 | VM4 | eu-west-1 (Ireland) | eu-west-1a   | `i-09f511fb6ad35468f-enc019e042695c8989a`  |
 
 Sanitized excerpts (rendered matrix + per-VM parsed JSONs) committed to this
-repo at `evidence/`. The raw COSE_Sign1 attestation documents, .eif build
+repo at [`runs/aws-nitro`](https://github.com/vault-genome/evidence/tree/main/runs/aws-nitro). The raw COSE_Sign1 attestation documents, .eif build
 artifacts, and full evidence tarballs are shared under NDA — see the
 founders' Desktop pack (`~/Desktop/AWS-Nitro-Real-Hardware-Test/`).
 
-See `evidence/CROSS-VM-MATRIX.md` for the full validation matrix and
-`evidence/README.md` for context.
+See [`runs/aws-nitro/CROSS-VM-MATRIX.md`](https://github.com/vault-genome/evidence/blob/main/runs/aws-nitro/CROSS-VM-MATRIX.md) for the full validation matrix and
+[`runs/aws-nitro/README.md`](https://github.com/vault-genome/evidence/blob/main/runs/aws-nitro/README.md) for context.
 
 The cohort above was captured in May 2026 (2026-05-08), from the tree of
 that time. The run below is this tree's.
@@ -274,7 +274,7 @@ AMI `ami-0938c21410d9519c6` (Amazon Linux 2023, kernel 6.1.188), Nitro CLI
 `golang:1.27.2-alpine` and runtime `alpine:3.24.2` pinned by digest,
 `vsock-attest` on current dependencies from its committed `go.sum`.
 
-What came back, all of it in [`evidence/2026-10-14/`](evidence/2026-10-14/):
+What came back, all of it in [`runs/aws-nitro/2026-10-14`](https://github.com/vault-genome/evidence/tree/main/runs/aws-nitro/2026-10-14):
 
 - **Production-mode attestation.** The enclave launched without
   `--debug-mode` and delivered a 4,526-byte COSE_Sign1 document over vsock
@@ -340,7 +340,7 @@ acpctl attest nitro --doc 04-attestation-document.bin \
 
 Exit 0 and `VERIFIED at <capture time>` mean the envelope decoded, the
 chain reached the pinned AWS Nitro Enclaves Root G1, the ES384 signature
-held and PCR0 is the image's. `evidence/0N-*/07-go-verifier-audit.json`
+held and PCR0 is the image's. `07-go-verifier-audit.json` of each machine in [`runs/aws-nitro`](https://github.com/vault-genome/evidence/tree/main/runs/aws-nitro)
 holds that output for the four production documents of May 2026; VM1's
 raw document is published at `internal/shared/tee/testdata/aws-nitro/`
 (VERIFIABLE-CLAIMS C49), the other three are under NDA.

@@ -11,8 +11,6 @@
 *.exe
 *.test
 *.out
-# a hardware kit's record of what the person saw (guest.out, provision.out) is evidence, not build output
-!scripts/hardware-test/**/evidence/**/*.out
 *.prof
 *.trace
 
@@ -25,10 +23,14 @@ coverage.txt
 *.sbom.json
 *.sbom.spdx.json
 *.sig
-# the vTPM quote signatures in the hardware kits' records are evidence, not CI output
-!scripts/hardware-test/**/evidence/**/*.sig
 *.cert
 *.intoto.jsonl
+
+# What a hardware kit records, and what the formal models print: published in
+# https://github.com/vault-genome/evidence, not here
+/scripts/hardware-test/**/evidence/
+/scripts/hardware-test/**/*-evidence/
+/formal/results/
 
 # Local env and secrets (NEVER commit)
 .env
@@ -39,10 +41,11 @@ coverage.txt
 # The synthetic root of the acpctl attest-nitro fixture is a test certificate, not a key.
 !cmd/acpctl/testdata/nitro/synthetic-root.pem
 !docs/**/*.pem.example
-# public AMD KDS certificate chains captured as hardware attestation evidence
-# (X.509 certs, not keys) — needed by the SEV-SNP verification tests.
-!scripts/hardware-test/**/*.pem
+# public AMD KDS certificate chains, and what else of the records the tests verify
+# (X.509 certs and public keys, not private ones).
 !test/corpus/sev-snp/chains/*.pem
+!test/captures/**/*.pem
+!test/captures/**/*.sig
 # The CMS vectors' throwaway RSA-3072 key and its self-signed certificate,
 # made by make-vectors.sh beside them for those vectors only (ADR 0036,
 # part three; the key is allowlisted for gitleaks by path).
@@ -50,10 +53,6 @@ coverage.txt
 # Amazon Trust Services' four public root certificates, which the KMS
 # client embeds to verify KMS (ADR 0036, part three): certificates, not keys.
 !internal/shared/awskms/roots/*.pem
-# The EC2 SEV-SNP capture of ADR 0038: the host's VLEK, AMD's VLEK and VCEK
-# chains from KDS and the ASVK/ARK as snpguest wrote them — certificates, not
-# keys; the family's fixture and the corpus's source of VLEK-signed reports.
-!internal/shared/tee/testdata/aws-sev-snp/**/*.pem
 # AMD's certificate chains as its key service gives them, of the chips' own keys
 # and of a cloud provider's: certificates, not keys.
 !internal/shared/tee/testdata/amd/*.pem
@@ -67,8 +66,8 @@ coverage.txt
 *.bolt
 *.db
 *.wal
-# ...except a drill's audit log, kept as evidence so it can be verified offline
-!scripts/hardware-test/**/evidence/**/xcc-audit.db
+# ...except a drill's audit log that the tests verify
+!test/captures/**/xcc-audit.db
 
 # Editor / OS
 .vscode/

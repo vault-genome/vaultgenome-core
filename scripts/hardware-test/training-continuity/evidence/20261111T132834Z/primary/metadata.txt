@@ -1,3 +1,0 @@
-instance=vg-tc-primary-20261111t132834z
-zone=us-central1-c
-machine=n2d-standard-8

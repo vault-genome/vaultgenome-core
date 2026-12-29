@@ -1,3 +1,0 @@
-instance=vg-drill-gpu-20261017t140017z
-zone=us-east4-c
-machine=g2-standard-4

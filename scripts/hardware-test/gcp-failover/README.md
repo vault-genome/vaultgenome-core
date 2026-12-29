@@ -178,7 +178,7 @@ The earlier run of this kit, `20260915T021334Z` (plaintext escrow key, the
 authority simulated, no primary pin), is kept beside this one: RTO 16.81 s,
 RPO 9.0 s, gate EXACT.
 
-## The key files sealed to the chip — run `20260916T212752Z` (evidence/20260916T212752Z)
+## The key files sealed to the chip — run `20260916T212752Z` (runs/gcp-failover/20260916T212752Z)
 
 The same drill, run once more with ADR 0023 in the kit: right after the
 authority's config is written, `sagvd seal-keys -config sagvd-base.json`
@@ -195,7 +195,7 @@ No plaintext seed is on the standby's disk after the seal step, and none
 is in the evidence: `seal-keys.json` names the files, `steps.txt` says
 `seal-keys exit=0`.
 
-## The sentinel's seed sealed to the chip — run `20260916T231442Z` (evidence/20260916T231442Z)
+## The sentinel's seed sealed to the chip — run `20260916T231442Z` (runs/gcp-failover/20260916T231442Z)
 
 The same drill with the sentinel's seed sealed (ADR 0023, amended): right
 after the operator pinned the key, `acpctl sentinel seal-key --key
@@ -220,14 +220,14 @@ in this run is the cross-cloud transport's client key: the kit sealed
 the base config's files before the failover config that names it was
 written; the kits now seal again after writing it (`seal-keys` skips
 what is sealed); the cross-cloud drill's run `20260916T233717Z`
-(`../failover-cgpu/evidence/20260916T233717Z/authority/steps.txt`) carries the
+([`runs/failover-cgpu/20260916T233717Z/authority/steps.txt`](https://github.com/vault-genome/evidence/blob/main/runs/failover-cgpu/20260916T233717Z/authority/steps.txt)) carries the
 proof: `seal-keys (failover config) exit=0 sealed=crosscloud.transport_tls.client_key already=5`.
 
 No plaintext seed is on the primary's disk after the seal step; the bare
 copy the standby's negative used lived in the run's private bucket,
 deleted with the run. None is in the evidence.
 
-## The raised runtime — run `20261014T034337Z` (evidence/20261014T034337Z)
+## The raised runtime — run `20261014T034337Z` (runs/gcp-failover/20261014T034337Z)
 
 The same drill — the escrow key and every key file sealed on the standby,
 the sentinel's seed sealed on the primary, the primary pinned to its chip,

@@ -95,7 +95,7 @@ jobs:
         run: scripts/build_python_dist.sh dist
       - name: the wheel, installed with no dependencies, against the script in the tree
         env:
-          EV: scripts/hardware-test/failover-region-loss/evidence/20261017T140018Z/authority
+          EV: test/captures/failover-region-loss/20261017T140018Z/authority
         run: |
           python -m venv /tmp/wheel && /tmp/wheel/bin/pip install --quiet dist/vaultgenome-*.whl
           /tmp/wheel/bin/python -m vaultgenome
@@ -104,7 +104,7 @@ jobs:
           cmp /tmp/installed.json /tmp/checkout.json && cat /tmp/installed.json
       - name: the sdist, installed in a clean environment
         env:
-          EV: scripts/hardware-test/failover-region-loss/evidence/20261017T140018Z/authority
+          EV: test/captures/failover-region-loss/20261017T140018Z/authority
         run: |
           python -m venv /tmp/sdist && /tmp/sdist/bin/pip install --quiet dist/vaultgenome-*.tar.gz
           /tmp/sdist/bin/vaultgenome-audit --audit "$EV/xcc-audit.db" --audit-pubkey "$EV/audit.pem" --audit-kid sagvd-audit-demo

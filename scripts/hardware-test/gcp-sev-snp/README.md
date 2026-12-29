@@ -31,12 +31,12 @@ or upload to your evaluation data room.
 
 ## The run of 2026-10-14
 
-`evidence/20261014T231645Z/` holds one end-to-end run of this kit, driven by
+[`runs/gcp-sev-snp/20261014T231645Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/20261014T231645Z) holds one end-to-end run of this kit, driven by
 `examples/full-test-run.sh` on a fresh `n2d-standard-4` Confidential VM
 (Milan) in `us-central1-c`: the report, the AMD chain validation (ALL POLICY
 CHECKS PASSED), Demo 1 with the tamper refusal, Demo 2, the byte-identical
 inference comparison and the runner's log. Its README reads the files.
-`evidence/20261015T005508Z/` is the same run a day later with the workload
+[`runs/gcp-sev-snp/20261015T005508Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/20261015T005508Z) is the same run a day later with the workload
 manifest naming what Demo 1 sealed, as acpctl measured it, bound into the
 report (#83).
 

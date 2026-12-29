@@ -26,14 +26,14 @@ your TEE policy:
 
 ## The run of 2026-10-15
 
-`evidence/20261015T004844Z/` holds one end-to-end run of this kit on a fresh
+[`runs/azure-sgx/20261015T004844Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-sgx/20261015T004844Z) holds one end-to-end run of this kit on a fresh
 `Standard_DC4s_v3` in East US 2: the quote, the Intel chain validated locally
 by `oeverify` with the workload binding, the MAA token with its claims, Demo 1
 with the tamper refusal, Demo 2, the byte-identical inference comparison and
-the runner's log. Its README reads the files. `evidence/20261015T010027Z/` is
+the runner's log. Its README reads the files. [`runs/azure-sgx/20261015T010027Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-sgx/20261015T010027Z) is
 the same run an hour later with the workload manifest naming what Demo 1
 sealed, as acpctl measured it, bound into the quote and attested by MAA (#83).
-`evidence/20261015T035830Z/` is the run of 03:58Z with the binding enclave
+[`runs/azure-sgx/20261015T035830Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-sgx/20261015T035830Z) is the run of 03:58Z with the binding enclave
 signed as a **release enclave** (`enc.conf` `Debug=0`; the quote's attributes
 `INIT | MODE64BIT`, no `DEBUG` — the earlier runs' enclave was a debug
 enclave), MAA's `x-ms-sgx-is-debuggable: false`, and the token's claims
@@ -41,7 +41,7 @@ checked against the quote's own bytes by `02f` (MRENCLAVE, MRSIGNER,
 REPORT_DATA, the debug flag). In that run the kit's own QVL caller still
 returned `0xE03A` (TCB-info chain) with the Azure DCAP client's collateral
 while `oeverify` validated the same quote's chain.
-`evidence/20261015T043607Z/` is the run of 04:36Z with **Intel's quote
+[`runs/azure-sgx/20261015T043607Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-sgx/20261015T043607Z) is the run of 04:36Z with **Intel's quote
 provider** configured as Microsoft documents it for Azure (the PCK
 certificate from THIM, the rest of the collateral from Intel PCS) in place
 of the Azure DCAP client: the kit's QVL caller validates the chain
@@ -132,7 +132,7 @@ cd terraform/ && terraform destroy
 ## Cohort matrix
 
 For multi-VM cohort matrix, see `scripts/07-cross-vm-matrix.sh`.
-Reference matrix: `evidence/CROSS-VM-MATRIX.md`.
+Reference matrix: [`runs/azure-sgx/CROSS-VM-MATRIX.md`](https://github.com/vault-genome/evidence/blob/main/runs/azure-sgx/CROSS-VM-MATRIX.md).
 
 ## Production deployment
 

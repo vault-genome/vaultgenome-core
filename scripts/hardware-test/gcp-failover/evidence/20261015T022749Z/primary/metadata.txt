@@ -1,3 +1,0 @@
-instance=vg-failover-primary-20261015t022749z
-zone=us-central1-c
-machine=n2d-standard-8

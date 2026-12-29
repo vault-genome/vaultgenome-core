@@ -13,7 +13,7 @@ of an H100's attestation report (`nvidia_gpu_report.go`, `nvidia_rim.go`):
 - `rim-NV_GPU_DRIVER_GH100_595.71.05.json` and
   `rim-NV_GPU_VBIOS_1010_0210_886_96009F0004.json` — the driver and VBIOS
   reference integrity manifests of the H100 captured in
-  `scripts/hardware-test/azure-cgpu/evidence/20260916T133506Z/`, as the
+  [`runs/azure-cgpu/20260916T133506Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20260916T133506Z), as the
   RIM service returned them (`https://rim.attestation.nvidia.com/v1/rim/<id>`:
   `id`, `rim` — the signed SWID tag, base64 — and the service's `sha256`).
 

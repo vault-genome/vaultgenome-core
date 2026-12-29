@@ -32,17 +32,17 @@ SHA-256 matches the header.
 
 ## The runs
 
-- `evidence/20261024T153800Z` — the first run, three boots: boot A scrolled
+- [`runs/gcp-sev-snp/boot-chain/20261024T153800Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/boot-chain/20261024T153800Z) — the first run, three boots: boot A scrolled
   out of the serial buffer (the runner re-read the whole buffer then), the
   AK's `unique` was given to `tpm2_createprimary` without its length word, and
   the other kernel's `linux-modules-extra` does not exist for the HWE `-gcp`
   kernel, so boot C ran the same kernel. Kept for what it did record: the
   chip's measurement the same across boots, and the vTPM's sha256:0-14 seal
   refused across a reboot when sealed on the image's first boot.
-- `evidence/20261024T155106Z` — four boots, the PCR answer: from B to C (a
+- [`runs/gcp-sev-snp/boot-chain/20261024T155106Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/boot-chain/20261024T155106Z) — four boots, the PCR answer: from B to C (a
   plain reboot) no PCR moved; from C to D (another kernel) PCRs 8, 9 and 10
   moved; the chip's measurement was the same on all four; the chip-sealed
   text opened on D, under another kernel; the vTPM seal under sha256:0-9 and
   sha256:0-14 opened on C and was refused on D, and under sha256:0-7 opened
   on D too (the kernel is not in PCRs 0-7).
-- `evidence/20261024T160531Z` — the code that ships: see `run.txt`.
+- [`runs/gcp-sev-snp/boot-chain/20261024T160531Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/boot-chain/20261024T160531Z) — the code that ships: see `run.txt`.

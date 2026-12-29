@@ -38,7 +38,7 @@ GPU under attestation needs confidential GPUs (H100 CC).
 | Sealed bundle | 2,208,446 bytes, one 447th of the base weights. v3 format: AES-256-GCM segments under a fresh key. Key ID `genome-fe5271f12d8c-g0-86a89c199469`. |
 | Fixtures | 16 prompts. Each records its last-position logits at the reference top-64 tokens, plus its greedy 16-token continuation. The first 4 fixtures are critical. |
 
-## Results — run `evidence/20261015T043402Z` (the runtime from the hash-pinned locks)
+## Results — run [`runs/gcp-drill/20261015T043402Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-drill/20261015T043402Z) (the runtime from the hash-pinned locks)
 
 The same drill, the same recipe and the same base, with the worker's
 runtime installed on both machines from the hash-pinned locks — each from
@@ -89,7 +89,7 @@ attention's backward under `warn_only`). Nothing changed in the arithmetic;
 what changed is that every wheel on both machines was checked against its
 sha256 before it was installed.
 
-## Results — run `evidence/20261014T032714Z` (torch 2.14.1, the raised runtime)
+## Results — run [`runs/gcp-drill/20261014T032714Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-drill/20261014T032714Z) (torch 2.14.1, the raised runtime)
 
 The same drill on the raised Python runtime (torch 2.14.1, transformers
 5.19.0, numpy 2.5.4 on both machines; `pip-freeze.txt`), the same recipe
@@ -133,7 +133,7 @@ backward "defaults to a non-deterministic algorithm" under the worker's
 cross-device replay is equivalent and not identical; the replay on the
 pinned runtime, bit for bit, is the proof that matters.
 
-## Results — run `evidence/20260914T234359Z` (torch 2.7.1, the previous runtime)
+## Results — run [`runs/gcp-drill/20260914T234359Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-drill/20260914T234359Z) (torch 2.7.1, the previous runtime)
 
 **Machines**
 
@@ -158,7 +158,7 @@ times inside the gate's tolerance (atol 1e-2, rtol 1e-3, no outliers).
 - Authenticated, all or nothing: 5 files, 2,202,926 bytes.
 - Each file matches its sealed digest. Tree digest `5fe536b0…`.
 - Under a second. Restore and gate both started at 23:55:20 in
-  [`steps.txt`](evidence/20260914T234359Z/gpu/steps.txt).
+  [`steps.txt`](https://github.com/vault-genome/evidence/blob/main/runs/gcp-drill/20260914T234359Z/gpu/steps.txt).
 
 **Replaying the recipe**
 

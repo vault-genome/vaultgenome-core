@@ -3,7 +3,7 @@
 
 package tee
 
-// aws-sev-snp against the first capture on EC2 (testdata/aws-sev-snp/
+// aws-sev-snp against the first capture on EC2 (test/captures/aws-sev-snp/capture/
 // 20261029T155800Z: three m6a instances in us-east-2, their reports from
 // configfs-tsm, the certificate table beside each, the VLEK snpguest read,
 // AMD's VLEK and VCEK chains from KDS) — offline, no hardware, no network.
@@ -28,7 +28,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const awsCaptureDir = "testdata/aws-sev-snp/20261029T155800Z"
+const awsCaptureDir = "../../../test/captures/aws-sev-snp/capture/20261029T155800Z"
 
 // awsCaptureMeasurement2 is what sev-snp-measure gives for AWS's published
 // UEFI release 20260814 with 2 vCPUs (CAPTURE.md).

@@ -1,3 +1,0 @@
-ERROR: (gcloud.compute.instances.describe) Could not fetch resource:
- - The resource 'projects/rats-probe/zones/us-central1-c/instances/vg-aq-standby-20261129t023549z' was not found
-

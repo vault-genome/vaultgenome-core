@@ -17,7 +17,7 @@ guest with the daemons uploaded. Everything collected is public by
 construction — reports, quotes, certificates, tokens, measurements, logs;
 the genome key is shredded on the VM and no key or seed leaves it.
 
-## Capture — run `20260916T133506Z` (evidence/20260916T133506Z)
+## Capture — run `20260916T133506Z` (runs/azure-cgpu/20260916T133506Z)
 
 `vg-cgpu-20260916t131757z`, kernel `6.17.0-1018-azure-fde`, Ubuntu
 24.04.5, secure boot on (`system.txt`); NVIDIA driver 595.71.05, CUDA
@@ -36,7 +36,7 @@ GPU CC Capabilities: CC Capable; CC GPUs Ready State: Ready**
 | **The 7B genome path on the H100 in confidential-computing mode** | `finetune.json`, `genome.json`, `fixtures.json`, `seal.json`, `open.json`, `verify.json`, `gate-gpu.json`, `measure-gpu*.json`, `replay-gpu.json` | Qwen2.5-7B-Instruct, LoRA r=8 `q_proj,v_proj` (2 523 136 parameters) in bfloat16 on `cuda`: **26.2 s** of training, loss 5.997 → 0.000348; a 10 141 998-byte genome; restored from the bundle and gated **EXACT** (rung 0, 16/16, max abs err 0; the door 18.0 s with the load); measured 16/16 exact, top-1 16/16, greedy 16/16 (load 5.3 s, 11.3 s); the recipe replayed **bit for bit**; the same genome restored in **float32** on the same GPU: 0/16 exact, top-1 16/16, greedy 16/16, max abs err 0.476 (rel 0.046) — the bfloat16 quanta again, across dtype instead of device |
 
 The whole capture took 297 s on the guest (the runtime and the 15 GB base
-were already there). Checksums: `cd evidence/20260916T133506Z && grep -v
+were already there). Checksums, in a checkout of the evidence repository: `cd runs/azure-cgpu/20260916T133506Z && grep -v
 ' sha256sums.txt$' sha256sums.txt | shasum -a 256 -c` — 59 of 59 match.
 
 The verifier's tests run against this capture offline
@@ -46,7 +46,7 @@ VCEK and Genoa chain Azure served and NVIDIA's key set as captured, and is
 refused for the other nonce, for a driver version not on the list, past
 the tokens' expiry, and under the Milan chain.
 
-## The Return Path — run `20260916T133506Z-returnpath` (evidence/20260916T133506Z-returnpath)
+## The Return Path — run `20260916T133506Z-returnpath` (runs/azure-cgpu/20260916T133506Z-returnpath)
 
 The shipping `sagvd` and `acp-compute` on the same guest, both
 `tee.provider: "azure-cgpu"`, each pinning the other's launch measurement
@@ -66,11 +66,11 @@ in the capture sealed for `sagvd`.
 
 `job.json` carries the whole flow, verifiable offline under the keys in
 `sagvd-identity.json`; `cache-*` are the VCEK and NVIDIA's key set as the
-verifiers fetched them. Checksums: `cd evidence/20260916T133506Z-returnpath
+verifiers fetched them. Checksums, in a checkout of the evidence repository: `cd runs/azure-cgpu/20260916T133506Z-returnpath
 && grep -v ' sha256sums.txt$' sha256sums.txt | shasum -a 256 -c` — 27 of
 27 match.
 
-## The escrow key in the vTPM, and the Return Path under `both` — run `20260916T204311Z` (evidence/20260916T204311Z, evidence/20260916T204311Z-returnpath)
+## The escrow key in the vTPM, and the Return Path under `both` — run `20260916T204311Z` (runs/azure-cgpu/20260916T204311Z, runs/azure-cgpu/20260916T204311Z-returnpath)
 
 The capture again (the same host type, driver 595.71.05, VBIOS
 96.00.9F.00.04, NVIDIA's tokens for the 7B genome path on the H100), then
@@ -86,16 +86,16 @@ the Return Path with two things new since the first run:
 | `POST /v1/jobs` → `succeeded` | the 7B genome restored in memory through the door on the H100 in confidential-computing mode, gate **EXACT** (`pinned replay`, rung 0, 16/16, max abs err 0), 53.9 s from submission to done (`timeline.txt`; the first run's 18.5 s was to the release decision, before the RIM fetches were on the path) |
 | `acpctl audit verify` | **ok — 17 events**, tip `cdb1b4b6…7f4e` |
 
-Checksums: `cd evidence/20260916T204311Z-returnpath && grep -v ' sha256sums.txt$'
+Checksums, in a checkout of the evidence repository: `cd runs/azure-cgpu/20260916T204311Z-returnpath && grep -v ' sha256sums.txt$'
 sha256sums.txt | shasum -a 256 -c` — all match (`run.sh` checks them on
 the way in). What the log does not carry: the evaluation record itself
 (`GPUEvaluation`) is not logged at the handshake; that the session opened
 under `both` is what says it was complete — a line for it is a small
 follow-up.
 
-## The first live handshake with revocation on — run `20260916T235733Z` (evidence/20260916T235733Z, evidence/20260916T235733Z-returnpath)
+## The first live handshake with revocation on — run `20260916T235733Z` (runs/azure-cgpu/20260916T235733Z, runs/azure-cgpu/20260916T235733Z-returnpath)
 
-The capture went as before (`evidence/20260916T235733Z`: the chip, the
+The capture went as before ([`runs/azure-cgpu/20260916T235733Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20260916T235733Z): the chip, the
 vTPM quote, NVIDIA's tokens, the 7B genome fine-tuned and verified). The
 Return Path did not open: `sagvd`, verifying the worker's evidence under
 `both` with revocation asked of NVIDIA's responder for the first time
@@ -112,7 +112,7 @@ structures are now read for the nonce, and the stored NVIDIA answers
 their fetch sent, are the test that catches it. The evidence stays as
 the record of the lesson; the run after it carries the live proof.
 
-## The first 32B attempt — run `20260917T003748Z` (evidence/20260917T003748Z, evidence/20260917T003748Z-returnpath)
+## The first 32B attempt — run `20260917T003748Z` (runs/azure-cgpu/20260917T003748Z, runs/azure-cgpu/20260917T003748Z-returnpath)
 
 With the nonce read from the right place and `VG_BASE_REPO=Qwen/Qwen2.5-32B-Instruct`:
 the 32B base (about 65 GB in 17 shards) downloaded and fine-tuned on the
@@ -126,7 +126,7 @@ the genome shipping 33,606,039 bytes to the worker against the kit's
 record; the kit's cap is 256 MiB now, and the run after it carries the
 32B gate.
 
-## The verifier's word on the worker's record — run `20260917T012834Z-returnpath` (evidence/20260917T012834Z-returnpath)
+## The verifier's word on the worker's record — run `20260917T012834Z-returnpath` (runs/azure-cgpu/20260917T012834Z-returnpath)
 
 The Return Path under `both` with the 32B base of the capture, the nonce
 read from the right place, and the record carrying what the verifier
@@ -146,7 +146,7 @@ JobRequest, the Return Path carried frames of at most 16 MiB); the cap is
 128 MiB since (ADR 0013, amended), and the run after this one carries the
 32B gate.
 
-## A 32B model through the genome path on the confidential H100 — run `20260917T020218Z` (evidence/20260917T020218Z, evidence/20260917T020218Z-returnpath)
+## A 32B model through the genome path on the confidential H100 — run `20260917T020218Z` (runs/azure-cgpu/20260917T020218Z, runs/azure-cgpu/20260917T020218Z-returnpath)
 
 The same kit with `VG_BASE_REPO=Qwen/Qwen2.5-32B-Instruct` (`5ede1c97bbab…`, 17 bfloat16 shards,
 about 65 GB): fine-tuned on the H100 NVL (93 GB) in bfloat16
@@ -163,7 +163,7 @@ in 3 s — the negative back on the record, with keys of its own
 (`rogue-worker.log`). With the frame cap at 128 MiB the 33.6 MB genome
 travelled as one JobRequest.
 
-## The runtime from the hash-pinned locks — run `20261015T043702Z` (evidence/20261015T043702Z, evidence/20261015T043702Z-returnpath)
+## The runtime from the hash-pinned locks — run `20261015T043702Z` (runs/azure-cgpu/20261015T043702Z, runs/azure-cgpu/20261015T043702Z-returnpath)
 
 The 7B kit on the same image and onboarding package as the day before
 (kernel `7.0.0-1016-azure-fde`, NVIDIA driver **595.91.07**, `CC State: ON`),
@@ -203,7 +203,7 @@ restored the 7B genome on the H100 and came back **EXACT** (pinned replay,
 verified, tip `b91b9c5f…b7df`. The VM and its disk, NIC, IP and NSG were
 deleted after the evidence was read back and checked (42 and 59 checksums).
 
-## The raised runtime — run `20261014T113334Z` (evidence/20261014T113334Z, evidence/20261014T113334Z-returnpath)
+## The raised runtime — run `20261014T113334Z` (runs/azure-cgpu/20261014T113334Z, runs/azure-cgpu/20261014T113334Z-returnpath)
 
 The 32B kit again on the raised Python runtime (torch 2.14.1+cu126,
 transformers 5.19.0, numpy 2.5.4; `pip-freeze.txt`), on the image and
@@ -241,7 +241,7 @@ came back **EXACT** (pinned replay, 16/16, max abs err 0, top-1 16/16) in
 tip `e2be1cfe…5f9e`. The VM and its disk, NIC, IP and NSG were
 deleted after the evidence was read back and checked.
 
-## The certified module with enforcement on the confidential GPU — runs `20261022T133850Z` and `20261022T140119Z` (evidence/20261022T133850Z, evidence/20261022T140119Z, and their `-returnpath` directories)
+## The certified module with enforcement on the confidential GPU — runs `20261022T133850Z` and `20261022T140119Z` (runs/azure-cgpu/20261022T133850Z, runs/azure-cgpu/20261022T140119Z, and their `-returnpath` directories)
 
 The 7B kit under `VG_FIPS=1` (ADR 0030): `sagvd`, `acp-compute`, `acpctl`
 and `keygen` built on the Go Cryptographic Module v1.0.0 from a clean

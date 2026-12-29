@@ -19,7 +19,7 @@ claim the evaluation as ours.
 
 The material for an evaluation of our own was already in hand: the report
 and chain the driver gives NVIDIA (captured in
-`scripts/hardware-test/azure-cgpu/evidence/20260916T133506Z/`), NVIDIA's
+[`runs/azure-cgpu/20260916T133506Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-cgpu/20260916T133506Z)), NVIDIA's
 public roots (shipped in NVIDIA's open-source verifier), and NVIDIA's RIM
 service, which serves the manifests for a driver version and a VBIOS build
 to anyone.

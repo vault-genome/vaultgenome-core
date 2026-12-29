@@ -255,7 +255,7 @@ func TestFailoverCmd_ACustodianAmongCustodiansInOtherClouds(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &standbyOnly))
 	expected := hex.EncodeToString(bytes.Repeat([]byte{0x11}, 48))
 	aws := tee.RegistryEntry{Provider: string(tee.ProviderAWSSEVSNP), ExpectedMeasurementHex: expected,
-		AMDCertChainPath: testdata("aws-sev-snp", "20261029T155800Z", "host-a", "kds", "vlek-Milan-cert_chain.pem"), CSPIDs: []string{"CN=cc-us-east-2.amazonaws.com"}}
+		AMDCertChainPath: testdata("amd", "kds-vlek-Milan-cert_chain.pem"), CSPIDs: []string{"CN=cc-us-east-2.amazonaws.com"}}
 	azure := tee.RegistryEntry{Provider: string(tee.ProviderAzureSEVSNP), ExpectedMeasurementHex: expected,
 		AMDCertChainPath: testdata("amd", "kds-Milan-cert_chain.pem"), VCEKCacheDir: f.dir, PCRDigests: []string{hex.EncodeToString(bytes.Repeat([]byte{0x5a}, 32))}}
 	registry := func(name string, entries ...tee.RegistryEntry) {

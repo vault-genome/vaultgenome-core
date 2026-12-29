@@ -1,1 +1,0 @@
-arn:aws:sts::<account>:assumed-role/vaultgenome-nitro-parent/i-028905acf5b1ad3eb

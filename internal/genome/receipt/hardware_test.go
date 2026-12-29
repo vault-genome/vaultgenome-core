@@ -20,7 +20,7 @@ import (
 // genuineReceiptRun is a restore on a real AMD SEV-SNP chip (GCP
 // n2d-standard-2, us-central1-c): the destination restored a sealed
 // genome with a released key and its chip signed this receipt.
-const genuineReceiptRun = "../../../scripts/hardware-test/gcp-sev-snp/keyrelease-e2e/evidence/20260914T223735Z"
+const genuineReceiptRun = "../../../test/captures/gcp-sev-snp/keyrelease-e2e/20260914T223735Z"
 
 // The receipt verifies offline, the way the source verified it: the
 // report is signed by the chip's VCEK, the VCEK chains to AMD ARK-Milan,
@@ -31,7 +31,7 @@ func TestVerify_GenuineSEVSNPReceipt(t *testing.T) {
 	require.NoError(t, err)
 	var s Signed
 	require.NoError(t, json.Unmarshal(raw, &s))
-	chain, err := os.ReadFile("../../../scripts/hardware-test/gcp-sev-snp/keybind-evidence/20260913T222343Z/kds-vcek-cert_chain.pem")
+	chain, err := os.ReadFile("../../../test/corpus/sev-snp/chains/Milan.pem")
 	require.NoError(t, err)
 
 	// The chip's VCEK is kept beside the evidence (a public certificate); AMD is

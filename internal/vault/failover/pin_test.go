@@ -118,7 +118,7 @@ func TestPinnedVerifier_TheChipFamiliesOfThreeClouds(t *testing.T) {
 		return b
 	}
 	milan := read("amd", "kds-Milan-cert_chain.pem")
-	vlek := read("aws-sev-snp", "20261029T155800Z", "host-a", "kds", "vlek-Milan-cert_chain.pem")
+	vlek := read("amd", "kds-vlek-Milan-cert_chain.pem")
 	boot := [][]byte{bytes.Repeat([]byte{0x5a}, 32)}
 	measurements := []string{strings.Repeat("ab", 48), strings.Repeat("cd", 48)}
 	for kind, anchor := range map[string]*tee.VerifierSpec{

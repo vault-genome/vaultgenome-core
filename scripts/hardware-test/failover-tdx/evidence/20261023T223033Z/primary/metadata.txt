@@ -1,3 +1,0 @@
-instance=vg-fo-primary-20261023t223033z
-zone=europe-west4-a
-machine=n2d-standard-8

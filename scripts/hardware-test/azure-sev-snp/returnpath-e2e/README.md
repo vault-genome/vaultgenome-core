@@ -35,7 +35,7 @@ runner adds `runner-guest.log`. The capture kit that preceded the provider
 is the parent directory (`../README.md`: the HCL report's layout and the
 REPORT_DATA binding).
 
-Run on record: `evidence/20261016T215807Z/` (claim C36) — a
+Run on record: [`runs/azure-sev-snp/returnpath-e2e/20261016T215807Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-sev-snp/returnpath-e2e/20261016T215807Z) (claim C36) — a
 `Standard_DC4as_v5` in West Europe, Genoa by the report; the handshake
 104 ms with 4515 bytes of evidence, the gate job EXACT seven seconds after
 submission, every key file sealed to the vTPM, the rogue with the sealed
@@ -44,7 +44,7 @@ rogue with another attestation refused at the handshake by evidence type,
 seventeen audit events verified; the whole guest script in 137 s.
 
 Second run on record, with `tee.provider: "auto"` on both daemons:
-`evidence/20261017T114254Z/` — the kernel has no configfs-tsm under the
+[`runs/azure-sev-snp/returnpath-e2e/20261017T114254Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-sev-snp/returnpath-e2e/20261017T114254Z) — the kernel has no configfs-tsm under the
 paravisor, so `auto` read the vTPM's HCL report and resolved
 `azure-sev-snp` (`sagvd.log`, `acp-compute.log`: `tee.provider auto …
 resolved_from=vtpm-hcl tee_provider=azure-sev-snp`; both identities
@@ -54,7 +54,7 @@ EXACT 6/6 in 6 s, both rogues refused, 17 audit events verified; the guest
 script in 136.6 s.
 
 Third run on record, the boot required (claim C54):
-`evidence/20261024T174525Z/` — the binaries of commit `e9a4d914`; each
+[`runs/azure-sev-snp/returnpath-e2e/20261024T174525Z`](https://github.com/vault-genome/evidence/tree/main/runs/azure-sev-snp/returnpath-e2e/20261024T174525Z) — the binaries of commit `e9a4d914`; each
 daemon pinned the other's launch measurement `6587d41e…7f48` and boot
 `e7eed387…ce21` from its identity; a second `sagvd` whose policy names
 another boot (`07eed387…`) refused the real worker at the handshake

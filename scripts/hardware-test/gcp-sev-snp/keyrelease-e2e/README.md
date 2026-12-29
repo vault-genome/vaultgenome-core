@@ -68,8 +68,8 @@ signatures the module's own.
 
 | Profile | Run | The suite both sides met on | Signatures | Release | Restore confirmed (chip receipt) | `genome verify` | Unlisted guest | Operator stop | Audit |
 |---|---|---|---|---|---|---|---|---|---|
-| `cnsa` | `evidence/20261022T120736Z` | `hpke-mlkem1024-p384-v2` | `ecdsa-p384-sha384` on the authority and the audit log; accepted: `ecdsa-p384-sha384`, `ml-dsa-87` | **ok**, recipient key `830b38d5…` | **ok** | **ok** | **refused** | **refused** | **ok**, 10 events under `ecdsa-p384-sha384` |
-| `fips`, `VG_SIGSUITE=ecdsa-p384-sha384`, `VG_FIPS=1` | `evidence/20261022T120821Z` | `hpke-p384-v2` | `ecdsa-p384-sha384` on the authority and the audit log; accepted: `ed25519`, `ecdsa-p384-sha384`; both daemons `fips140=only module=v1.0.0 enforced=true` | **ok**, recipient key `6b656ce7…` | **ok** | **ok** | **refused** | **refused** | **ok**, 10 events under `ecdsa-p384-sha384` |
+| `cnsa` | [`runs/gcp-sev-snp/keyrelease-e2e/20261022T120736Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261022T120736Z) | `hpke-mlkem1024-p384-v2` | `ecdsa-p384-sha384` on the authority and the audit log; accepted: `ecdsa-p384-sha384`, `ml-dsa-87` | **ok**, recipient key `830b38d5…` | **ok** | **ok** | **refused** | **refused** | **ok**, 10 events under `ecdsa-p384-sha384` |
+| `fips`, `VG_SIGSUITE=ecdsa-p384-sha384`, `VG_FIPS=1` | [`runs/gcp-sev-snp/keyrelease-e2e/20261022T120821Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261022T120821Z) | `hpke-p384-v2` | `ecdsa-p384-sha384` on the authority and the audit log; accepted: `ed25519`, `ecdsa-p384-sha384`; both daemons `fips140=only module=v1.0.0 enforced=true` | **ok**, recipient key `6b656ce7…` | **ok** | **ok** | **refused** | **refused** | **ok**, 10 events under `ecdsa-p384-sha384` |
 
 ## Results — `VG_FIPS=1`: the certified module with enforcement on, under `cnsa` and `fips` (ADR 0030, part two)
 
@@ -108,15 +108,15 @@ authority signing under ECDSA P-384 and the audit log verified under it
 
 | Profile | Run | The suite both sides met on | Release | Restore confirmed (chip receipt) | `genome verify` | Unlisted guest | Operator stop | Audit |
 |---|---|---|---|---|---|---|---|---|
-| `cnsa` | `evidence/20261021T213940Z` | `hpke-mlkem1024-p384-v2` | **ok**, recipient key `a84b1616…` | **ok** | **ok** | **refused** | **refused** | **ok**, 10 events |
-| `fips` | `evidence/20261021T214501Z` | `hpke-p384-v2` | **ok**, recipient key `d834fdc8…` | **ok** | **ok** | **refused** | **refused** | **ok**, 10 events |
-| `fips`, the release `v0.8.0` | `evidence/20261021T234401Z` | `hpke-p384-v2` | **ok**, recipient key `a39ddae5…` | **ok** | **ok** | **refused** | **refused** | **ok**, 10 events |
-| `fips`, the clean build beside other kits | `evidence/20261022T001059Z` | `hpke-p384-v2` | **ok**, recipient key `7640b822…` | **ok** | **ok** | **refused** | **refused** | **ok**, 10 events |
-| `fips` with `ecdsa-p384-sha384`, the release `v0.9.0` | `evidence/20261022T155613Z` | `hpke-p384-v2` | **ok**, recipient key `9a746824…` | **ok** | **ok** | **refused** | **refused** | **ok**, 10 events under `ecdsa-p384-sha384` |
-| `fips` with `ecdsa-p384-sha384`, the release `v0.10.0` | `evidence/20261023T202813Z` | `hpke-p384-v2` | **ok**, recipient key `3b09c391…` | **ok** | **ok** | **refused** | **refused** | **ok**, 12 events |
-| `fips` with `ecdsa-p384-sha384`, the release `v0.11.0` | `evidence/20261024T185758Z` | `hpke-p384-v2` | **ok**, recipient key `38da8f28…` | **ok** | **ok** | **refused** | **refused** | **ok**, 12 events |
-| `fips` with `ecdsa-p384-sha384`, the release `v0.12.0` | `evidence/20261028T030604Z` | `hpke-p384-v2` | **ok**, recipient key `4c1718fd…` | **ok** | **ok** | **refused** | **refused** | **ok**, 12 events |
-| `fips` with `ecdsa-p384-sha384`, the release `v0.13.0` | `evidence/20261028T220713Z` | `hpke-p384-v2` | **ok**, recipient key `fa7ff4d0…` | **ok** | **ok** | **refused** | **refused** | **ok**, 12 events |
+| `cnsa` | [`runs/gcp-sev-snp/keyrelease-e2e/20261021T213940Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261021T213940Z) | `hpke-mlkem1024-p384-v2` | **ok**, recipient key `a84b1616…` | **ok** | **ok** | **refused** | **refused** | **ok**, 10 events |
+| `fips` | [`runs/gcp-sev-snp/keyrelease-e2e/20261021T214501Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261021T214501Z) | `hpke-p384-v2` | **ok**, recipient key `d834fdc8…` | **ok** | **ok** | **refused** | **refused** | **ok**, 10 events |
+| `fips`, the release `v0.8.0` | [`runs/gcp-sev-snp/keyrelease-e2e/20261021T234401Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261021T234401Z) | `hpke-p384-v2` | **ok**, recipient key `a39ddae5…` | **ok** | **ok** | **refused** | **refused** | **ok**, 10 events |
+| `fips`, the clean build beside other kits | [`runs/gcp-sev-snp/keyrelease-e2e/20261022T001059Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261022T001059Z) | `hpke-p384-v2` | **ok**, recipient key `7640b822…` | **ok** | **ok** | **refused** | **refused** | **ok**, 10 events |
+| `fips` with `ecdsa-p384-sha384`, the release `v0.9.0` | [`runs/gcp-sev-snp/keyrelease-e2e/20261022T155613Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261022T155613Z) | `hpke-p384-v2` | **ok**, recipient key `9a746824…` | **ok** | **ok** | **refused** | **refused** | **ok**, 10 events under `ecdsa-p384-sha384` |
+| `fips` with `ecdsa-p384-sha384`, the release `v0.10.0` | [`runs/gcp-sev-snp/keyrelease-e2e/20261023T202813Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261023T202813Z) | `hpke-p384-v2` | **ok**, recipient key `3b09c391…` | **ok** | **ok** | **refused** | **refused** | **ok**, 12 events |
+| `fips` with `ecdsa-p384-sha384`, the release `v0.11.0` | [`runs/gcp-sev-snp/keyrelease-e2e/20261024T185758Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261024T185758Z) | `hpke-p384-v2` | **ok**, recipient key `38da8f28…` | **ok** | **ok** | **refused** | **refused** | **ok**, 12 events |
+| `fips` with `ecdsa-p384-sha384`, the release `v0.12.0` | [`runs/gcp-sev-snp/keyrelease-e2e/20261028T030604Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261028T030604Z) | `hpke-p384-v2` | **ok**, recipient key `4c1718fd…` | **ok** | **ok** | **refused** | **refused** | **ok**, 12 events |
+| `fips` with `ecdsa-p384-sha384`, the release `v0.13.0` | [`runs/gcp-sev-snp/keyrelease-e2e/20261028T220713Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261028T220713Z) | `hpke-p384-v2` | **ok**, recipient key `fa7ff4d0…` | **ok** | **ok** | **refused** | **refused** | **ok**, 12 events |
 
 ## Results — runs `20261021T202413Z`, `20261021T202422Z`, `20261021T202423Z`: the three profiles under the v2 suites (ADR 0030)
 
@@ -130,9 +130,9 @@ on the path.
 
 | Profile | Run | The suite both sides met on | Release | Restore confirmed (chip receipt) | `genome verify` | Unlisted guest | Operator stop | Audit |
 |---|---|---|---|---|---|---|---|---|
-| `general` | `evidence/20261021T202413Z` | `hpke-x25519-v2` | **ok**, recipient key `7d51664c…` | **ok**, key to restored 0.097 s | **ok** | **refused** | **refused** | **ok**, 10 events |
-| `fips` | `evidence/20261021T202422Z` | `hpke-p384-v2` | **ok**, recipient key `534ea09f…` | **ok**, 0.085 s | **ok** | **refused** | **refused** | **ok**, 10 events |
-| `cnsa` | `evidence/20261021T202423Z` | `hpke-mlkem1024-p384-v2` | **ok**, recipient key `82ae329c…` | **ok**, 0.086 s | **ok** | **refused** | **refused** | **ok**, 10 events |
+| `general` | [`runs/gcp-sev-snp/keyrelease-e2e/20261021T202413Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261021T202413Z) | `hpke-x25519-v2` | **ok**, recipient key `7d51664c…` | **ok**, key to restored 0.097 s | **ok** | **refused** | **refused** | **ok**, 10 events |
+| `fips` | [`runs/gcp-sev-snp/keyrelease-e2e/20261021T202422Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261021T202422Z) | `hpke-p384-v2` | **ok**, recipient key `534ea09f…` | **ok**, 0.085 s | **ok** | **refused** | **refused** | **ok**, 10 events |
+| `cnsa` | [`runs/gcp-sev-snp/keyrelease-e2e/20261021T202423Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261021T202423Z) | `hpke-mlkem1024-p384-v2` | **ok**, recipient key `82ae329c…` | **ok**, 0.086 s | **ok** | **refused** | **refused** | **ok**, 10 events |
 
 ## Results — runs `20261021T144756Z`, `20261021T144804Z`, `20261021T144806Z`: the three cryptographic profiles (the v1 suites of 0.7.0)
 
@@ -144,9 +144,9 @@ minutes end to end; each guest and bucket deleted by its run.
 
 | Profile | Run | The suite both sides met on | Release | Restore confirmed (chip receipt) | `genome verify` | Unlisted guest | Operator stop | Audit |
 |---|---|---|---|---|---|---|---|---|
-| `general` | `evidence/20261021T144756Z` | `hpke-x25519-v1` — X25519, the first of five the general profile offers | **ok**, recipient key `ea46db11…` | **ok** | **ok** | **refused** | **refused** | **ok**, 10 events |
-| `fips` | `evidence/20261021T144804Z` | `hpke-p384-v1` — P-384, the first of the three fips offers | **ok**, recipient key `5931880a…` | **ok** | **ok** | **refused** | **refused** | **ok**, 10 events |
-| `cnsa` | `evidence/20261021T144806Z` | `hpke-mlkem1024-p384-v1` — the ML-KEM-1024 + P-384 hybrid, the one cnsa offers | **ok**, recipient key `cf191bd8…` | **ok** | **ok** | **refused** | **refused** | **ok**, 10 events |
+| `general` | [`runs/gcp-sev-snp/keyrelease-e2e/20261021T144756Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261021T144756Z) | `hpke-x25519-v1` — X25519, the first of five the general profile offers | **ok**, recipient key `ea46db11…` | **ok** | **ok** | **refused** | **refused** | **ok**, 10 events |
+| `fips` | [`runs/gcp-sev-snp/keyrelease-e2e/20261021T144804Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261021T144804Z) | `hpke-p384-v1` — P-384, the first of the three fips offers | **ok**, recipient key `5931880a…` | **ok** | **ok** | **refused** | **refused** | **ok**, 10 events |
+| `cnsa` | [`runs/gcp-sev-snp/keyrelease-e2e/20261021T144806Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/keyrelease-e2e/20261021T144806Z) | `hpke-mlkem1024-p384-v1` — the ML-KEM-1024 + P-384 hybrid, the one cnsa offers | **ok**, recipient key `cf191bd8…` | **ok** | **ok** | **refused** | **refused** | **ok**, 10 events |
 
 `20261021T164918Z` is the `fips` run on the binaries of the tag `v0.7.0`
 (commit `28fa01506f43`, built by the kit from the tree at the tag;
@@ -166,7 +166,7 @@ same; the audit log's `KEY_RELEASE_AUTHORIZED` event records the suite as
 requires the release's suite to be the profile's first — a run that met on
 another suite, or on none, fails.
 
-## Result — run `20260914T223735Z` (evidence/20260914T223735Z): seal → release → self-restore → confirm
+## Result — run `20260914T223735Z` (runs/gcp-sev-snp/keyrelease-e2e/20260914T223735Z): seal → release → self-restore → confirm
 
 us-central1-c, chip `72096f47…3f13` (another physical chip than the key-binding
 evidence's `e8a8278c…`).
@@ -188,7 +188,7 @@ signature under the chip's VCEK (kept in `vcek-cache/`), the VCEK → ARK-Milan
 chain, the production guest policy, and REPORT_DATA binding the receipt bytes —
 and that one edited byte of the receipt fails.
 
-## Result — run `20260914T212909Z` (evidence/20260914T212909Z)
+## Result — run `20260914T212909Z` (runs/gcp-sev-snp/keyrelease-e2e/20260914T212909Z)
 
 us-central1-c. With the durable audit log (KNOWN_ISSUES #9) and the operator
 stop (ADR 0010) in place:
@@ -208,7 +208,7 @@ with the same image and kernel: the guest firmware differs between zones, and
 the launch measurement covers it. An allow-list must name every
 firmware-and-image combination it means to trust.
 
-## Result — run `20260914T205955Z` (evidence/20260914T205955Z)
+## Result — run `20260914T205955Z` (runs/gcp-sev-snp/keyrelease-e2e/20260914T205955Z)
 
 | Step | Outcome |
 |---|---|
@@ -217,7 +217,7 @@ firmware-and-image combination it means to trust.
 | Recipient key | source report and destination log both name `428bdfea…9588` |
 | Release with an allow-list that does not name this guest | **refused** — `authority / attestation_denied`: the Evidence verified (2 audit events) but the policy denied release; no token was issued and the destination accepted none |
 
-## Run `20260914T205458Z` (evidence/20260914T205458Z) — kept on purpose
+## Run `20260914T205458Z` (runs/gcp-sev-snp/keyrelease-e2e/20260914T205458Z) — kept on purpose
 
 The release itself succeeded the same way (recipient key `13938f2f…2c11`). The
 second, refused release failed for a different reason than intended: it was a new

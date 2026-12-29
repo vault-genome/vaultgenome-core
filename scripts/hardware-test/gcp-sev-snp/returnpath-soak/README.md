@@ -32,7 +32,7 @@ one byte appended to an archive is refused (`audit-verify-tampered.json`),
 and sagvd is started again over the log to time its open
 (`restart_ready_seconds` in `steps.txt`, `restart-audit-open.json`).
 
-Run on record with segments: `evidence/20261017T002749Z/` (claim C38) —
+Run on record with segments: [`runs/gcp-sev-snp/returnpath-soak/20261017T002749Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/returnpath-soak/20261017T002749Z) (claim C38) —
 `VG_SEGMENT_EVENTS=5000 VG_RETAIN_SECONDS=1200`, 1609 jobs in sixty
 minutes, every one EXACT at the rate of C33; five archives of 16 MiB,
 the live file 0.25–16 MiB, the views flat at 16 MiB from the 22nd
@@ -41,16 +41,16 @@ archive refused (exit 4) and verified with `--from-tip`; the tampered
 copy refused (exit 4); the restart ready in 10.7 s over 25,749 events,
 749 verified.
 
-Run on record: `evidence/20261016T130128Z/` (claim C33) — 1607 jobs in
+Run on record: [`runs/gcp-sev-snp/returnpath-soak/20261016T130128Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/returnpath-soak/20261016T130128Z) (claim C33) — 1607 jobs in
 sixty minutes, every one EXACT, nothing refused or failed; 26.7 a minute,
 p50 11.3 s and p99 17.7 s from submission to verdict, half of the
 handshakes held 1–7 s by the host's throttle (KNOWN_ISSUES #17); 25,712
 audit events verified in 2.4 s; and the authority's memory 17 → 205 MB
 over the hour (KNOWN_ISSUES #18).
 
-Two-hour runs after the fix: `evidence/20261016T153649Z/` (the first two
+Two-hour runs after the fix: [`runs/gcp-sev-snp/returnpath-soak/20261016T153649Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/returnpath-soak/20261016T153649Z) (the first two
 fixes; the authority's anonymous memory 6.4 → 11.8 MB over 3225 jobs)
-and `evidence/20261016T174802Z/` (claim C34, the finished fix: 3223 jobs,
+and [`runs/gcp-sev-snp/returnpath-soak/20261016T174802Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/returnpath-soak/20261016T174802Z) (claim C34, the finished fix: 3223 jobs,
 every one EXACT, anonymous memory 6.0 → 11.4 MB and never above 13.8 MB,
 file-backed 10 → 88 MB with the audit log at 117 MB and the views at
 50 MB on disk). The TDX twin: `../../gcp-tdx/returnpath-soak/`.

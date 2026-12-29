@@ -81,7 +81,7 @@ process.
 | The gate job | the session opened after 8 s; `succeeded` after 5 s, **EXACT**, pinned replay, rung 0, 6 of 6, max abs err 0, signed by `sagvd-authority-e2e` |
 | `acpctl audit verify` | **ok** — 17 events |
 
-The `fips` run, `evidence/20261021T213945Z`, is the same under
+The `fips` run, [`runs/gcp-sev-snp/returnpath-e2e/20261021T213945Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/returnpath-e2e/20261021T213945Z), is the same under
 `hpke-p384-v2` (`sagvd crypto_profile=fips kem_suites=hpke-p384-v2,
 hpke-mlkem768-v2,hpke-mlkem1024-p384-v2`): **128.9 s** (runtime from
 the locks 79.0 s), both rogues refused, the session opened after 8 s,
@@ -143,7 +143,7 @@ KDS that morning); and the key material is provisioned by `acp-keygen
 | `acpctl audit verify` | **ok — 17 events**, tip `a05cf08e…` |
 | The guest script | 100.5 s |
 
-Checksums: `cd evidence/20261015T143033Z && grep -v ' sha256sums.txt$'
+Checksums, in a checkout of the evidence repository: `cd runs/gcp-sev-snp/returnpath-e2e/20261015T143033Z && grep -v ' sha256sums.txt$'
 sha256sums.txt | shasum -a 256 -c` — 33 of 33 match.
 
 ## Result — run `20261015T190305Z`: `tee.provider: "auto"` — the kernel names the family
@@ -198,7 +198,7 @@ differs between the trees. Checksums: `cd evidence/<run> && grep -v
 ' sha256sums.txt$' sha256sums.txt | shasum -a 256 -c` — 32 of 32 match in
 each.
 
-## Result — run `20260916T003940Z` (evidence/20260916T003940Z): the nine-stage flow on the chip
+## Result — run `20260916T003940Z` (runs/gcp-sev-snp/returnpath-e2e/20260916T003940Z): the nine-stage flow on the chip
 
 The same kit, with `sagvd` driving every gate job through the nine stages
 (ADR 0015). us-central1-c, `n2d-standard-4`, kernel `7.0.0-1011-gcp`, both
@@ -224,10 +224,10 @@ installed torch.
 `job.json` carries the whole flow: every transition with its time, the
 signed attestation, session, manifest, validation result and release
 decision, the disclosures' digests — verifiable offline under the keys in
-`sagvd-identity.json`. Checksums: `cd evidence/20260916T003940Z && grep -v
+`sagvd-identity.json`. Checksums, in a checkout of the evidence repository: `cd runs/gcp-sev-snp/returnpath-e2e/20260916T003940Z && grep -v
 ' sha256sums.txt$' sha256sums.txt | shasum -a 256 -c` — 32 of 32 match.
 
-## Result — run `20260915T230907Z` (evidence/20260915T230907Z)
+## Result — run `20260915T230907Z` (runs/gcp-sev-snp/returnpath-e2e/20260915T230907Z)
 
 us-central1-c, `n2d-standard-4`, kernel `7.0.0-1011-gcp`; `tsm.txt` shows
 `SEV SEV-ES SEV-SNP` active and the guest at VMPL0. Both daemons read the
@@ -260,7 +260,7 @@ Checksums: `sha256sums.txt` was computed on the guest with absolute paths;
 verify with
 
 ```bash
-cd evidence/20260915T230907Z && sed 's#/root/e2e/out/[^/]*/##' sha256sums.txt | grep -v ' sha256sums.txt$' | shasum -a 256 -c
+cd runs/gcp-sev-snp/returnpath-e2e/20260915T230907Z && sed 's#/root/e2e/out/[^/]*/##' sha256sums.txt | grep -v ' sha256sums.txt$' | shasum -a 256 -c
 ```
 
 31 of 32 files match; `steps.txt` does not, because that run's script
@@ -301,7 +301,7 @@ scripts/hardware-test/gcp-sev-snp/returnpath-e2e/run.sh <gcp-project> [zone] [pr
 
 `gcloud` logged in to a project with the Compute Engine and Cloud Storage
 APIs enabled; about fifteen minutes and a few cents of `n2d-standard-4`.
-The AMD Milan chain comes from `../keybind-evidence/20260913T222343Z/`.
+The AMD Milan chain is `test/corpus/sev-snp/chains/Milan.pem`.
 The raw serial capture is kept under `~/.cache/vaultgenome/returnpath-e2e/`
 (override with `VG_E2E_RAW_DIR`); `decode-results.sh` verifies the tarball's
 size and SHA-256 against the header the guest printed before unpacking it.

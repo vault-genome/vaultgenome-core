@@ -1,0 +1,1196 @@
+What ProVerif 2.05 says of each model of this directory. The whole output of the run: https://github.com/vault-genome/evidence/blob/main/proofs/proverif-20261225T111010Z.txt
+### accuse-base.pv
+RESULT not event(NamedDealer(d)) is true.
+RESULT not event(NamedAccuser(d)) is true.
+RESULT not event(Took(d)) is false.
+### accuse-dealer-compromised.pv
+RESULT not event(NamedDealer(d)) is false.
+RESULT not event(NamedAccuser(d)) is true.
+RESULT not event(Took(d)) is false.
+### accuse-newcomer-compromised-nothing-shown.pv
+RESULT not event(NamedDealer(d)) is false.
+RESULT not event(NamedAccuser(d)) is true.
+RESULT not event(Took(d)) is false.
+### accuse-newcomer-compromised-offer-not-named.pv
+RESULT not event(NamedDealer(d)) is false.
+RESULT not event(NamedAccuser(d)) is false.
+RESULT not event(Took(d)) is false.
+### accuse-newcomer-compromised.pv
+RESULT not event(NamedDealer(d)) is true.
+RESULT not event(NamedAccuser(d)) is false.
+RESULT not event(Took(d)) is false.
+### continued-base.pv
+RESULT not attacker(kg2[]) is true.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(StandbySealed(g_3,p,cm_4)) is true.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(DecidedOn(i,ser,p)) is true.
+RESULT not event(Went(ok)) is false.
+### continued-one-custodian-compromised.pv
+RESULT not attacker(kg2[]) is true.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(StandbySealed(g_3,p,cm_4)) is true.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(DecidedOn(i,ser,p)) is true.
+RESULT not event(Went(ok)) is false.
+### continued-parent-not-checked.pv
+RESULT not attacker(kg2[]) is true.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(StandbySealed(g_3,p,cm_4)) is true.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(DecidedOn(i,ser,p)) is false.
+RESULT not event(Went(ok)) is false.
+### continued-primary-compromised-one-image.pv
+RESULT not attacker(kg2[]) is true.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(StandbySealed(g_3,p,cm_4)) is true.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(DecidedOn(i,ser,p)) is true.
+RESULT not event(Went(ok)) is false.
+### continued-primary-compromised-one-key.pv
+RESULT not attacker(kg2[]) is true.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(StandbySealed(g_3,p,cm_4)) is false.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(DecidedOn(i,ser,p)) is true.
+RESULT not event(Went(ok)) is false.
+### continued-primary-compromised.pv
+RESULT not attacker(kg2[]) is true.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(StandbySealed(g_3,p,cm_4)) is true.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(DecidedOn(i,ser,p)) is true.
+RESULT not event(Went(ok)) is false.
+### continued-seed-and-tee-key-leaked.pv
+RESULT not attacker(kg2[]) is true.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(StandbySealed(g_3,p,cm_4)) is false.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(DecidedOn(i,ser,p)) is true.
+RESULT not event(Went(ok)) is false.
+### continued-standby-seed-leaked-nochip.pv
+RESULT not attacker(kg2[]) is true.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(StandbySealed(g_3,p,cm_4)) is false.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(DecidedOn(i,ser,p)) is true.
+RESULT not event(Went(ok)) is false.
+### continued-standby-seed-leaked.pv
+RESULT not attacker(kg2[]) is true.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(StandbySealed(g_3,p,cm_4)) is true.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(DecidedOn(i,ser,p)) is true.
+RESULT not event(Went(ok)) is false.
+### continued-tee-key-leaked.pv
+RESULT not attacker(kg2[]) is true.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(StandbySealed(g_3,p,cm_4)) is true.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(DecidedOn(i,ser,p)) is true.
+RESULT not event(Went(ok)) is false.
+### continued-two-custodians-compromised.pv
+RESULT not attacker(kg2[]) is false.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(StandbySealed(g_3,p,cm_4)) is true.
+RESULT event(ContinuedBy(i,ser,g_3,p,cm_4)) ==> event(DecidedOn(i,ser,p)) is true.
+RESULT not event(Went(ok)) is false.
+### custody-back-base.pv
+RESULT not attacker_p1(kg1[]) is true.
+RESULT not attacker_p1(kg2[]) is true.
+RESULT event(BackIn(g_12,i,j,s)) ==> event(RefusedIn(i,g_12,s)) && event(RefusedIn(j,g_12,s)) is true.
+RESULT event(BackIn(g_12,i,j,s)) ==> event(RefusedIn(one,g_12,s)) || event(RefusedIn(two,g_12,s)) is true.
+RESULT event(OpenedIn(g1,i,j,s)) ==> event(BackIn(g2,i2,j2,s)) is true.
+RESULT not event(OpenedIn(g2,i,j,t0)) is true.
+RESULT not event(OpenedIn(g1,i,j,t0)) is false.
+RESULT not event(OpenedIn(g2,i,j,t1)) is false.
+### custody-back-one-custodian-compromised.pv
+RESULT not attacker(kg1[]) is true.
+RESULT not attacker(kg2[]) is true.
+RESULT event(BackIn(g_6,i,j,s)) ==> event(RefusedIn(i,g_6,s)) && event(RefusedIn(j,g_6,s)) is true.
+RESULT event(BackIn(g_6,i,j,s)) ==> event(RefusedIn(one,g_6,s)) || event(RefusedIn(two,g_6,s)) is true.
+RESULT event(OpenedIn(g1,i,j,s)) ==> event(BackIn(g2,i2,j2,s)) is true.
+RESULT not event(OpenedIn(g2,i,j,t0)) is false.
+RESULT not event(OpenedIn(g1,i,j,t0)) is true.
+RESULT not event(OpenedIn(g2,i,j,t1)) is true.
+### custody-back-one-refusal.pv
+RESULT not attacker(kg1[]) is true.
+RESULT not attacker(kg2[]) is true.
+RESULT event(BackIn(g_6,i,j,s)) ==> event(RefusedIn(i,g_6,s)) && event(RefusedIn(j,g_6,s)) is false.
+RESULT event(BackIn(g_6,i,j,s)) ==> event(RefusedIn(one,g_6,s)) || event(RefusedIn(two,g_6,s)) is false.
+RESULT event(OpenedIn(g1,i,j,s)) ==> event(BackIn(g2,i2,j2,s)) is true.
+RESULT not event(OpenedIn(g2,i,j,t0)) is false.
+RESULT not event(OpenedIn(g1,i,j,t0)) is false.
+RESULT not event(OpenedIn(g2,i,j,t1)) is true.
+### custody-back-refusal-not-bound.pv
+RESULT not attacker_p1(kg1[]) is true.
+RESULT not attacker_p1(kg2[]) is true.
+RESULT event(BackIn(g_6,i,j,s)) ==> event(RefusedIn(i,g_6,s)) && event(RefusedIn(j,g_6,s)) is false.
+RESULT event(BackIn(g_6,i,j,s)) ==> event(RefusedIn(one,g_6,s)) || event(RefusedIn(two,g_6,s)) is false.
+RESULT event(OpenedIn(g1,i,j,s)) ==> event(BackIn(g2,i2,j2,s)) is true.
+RESULT not event(OpenedIn(g2,i,j,t0)) is true.
+RESULT not event(OpenedIn(g1,i,j,t0)) is false.
+RESULT not event(OpenedIn(g2,i,j,t1)) is true.
+### custody-base.pv
+RESULT not attacker_p1(kg[]) is true.
+RESULT event(DecidedBy(i,ser,g_6)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(ReleasedBy(i,ser,m_18)) ==> event(PolicyNames(ser,m_18)) is true.
+RESULT event(DecidedBy(i,ser,g_6)) ==> event(SentinelReported(g_6)) is true.
+RESULT event(ChosenBy(i,g_6)) ==> event(SentinelSealed(g_6)) is true.
+RESULT event(Opened(ser,k_12,i,j)) ==> event(DecidedBy(i,ser,g_6)) && event(DecidedBy(j,ser,g2)) is true.
+RESULT event(Opened(ser,k_12,i,j)) ==> event(DecidedBy(one,ser,g_6)) || event(DecidedBy(two,ser,g_6)) is true.
+RESULT not event(AuthorizedIn(ph1)) is true.
+RESULT not event(OpenedIn(ph1)) is true.
+RESULT not event(OpenedIn(ph0)) is false.
+### custody-last-word-base.pv
+RESULT not attacker(kg1[]) is true.
+RESULT not attacker(kg2[]) is true.
+RESULT not event(RefusedIn(i,g2,s)) is true.
+RESULT not event(BackIn(g2,i,j,s)) is true.
+RESULT not event(OpenedIn(g1,i,j,s)) is true.
+RESULT not event(OpenedIn(g2,i,j,s)) is false.
+### custody-last-word-not-attested.pv
+RESULT not attacker(kg1[]) is true.
+RESULT not attacker(kg2[]) is true.
+RESULT not event(RefusedIn(i,g2,s)) is false.
+RESULT not event(BackIn(g2,i,j,s)) is false.
+RESULT not event(OpenedIn(g1,i,j,s)) is false.
+RESULT not event(OpenedIn(g2,i,j,s)) is false.
+### custody-last-word-not-the-sentinels.pv
+RESULT not attacker(kg1[]) is false.
+RESULT not attacker(kg2[]) is false.
+RESULT not event(RefusedIn(i,g2,s)) is false.
+RESULT not event(BackIn(g2,i,j,s)) is false.
+RESULT not event(OpenedIn(g1,i,j,s)) is false.
+RESULT not event(OpenedIn(g2,i,j,s)) is false.
+### custody-last-word-one-custodian-compromised.pv
+RESULT not attacker(kg1[]) is true.
+RESULT not attacker(kg2[]) is true.
+RESULT not event(RefusedIn(i,g2,s)) is true.
+RESULT not event(BackIn(g2,i,j,s)) is true.
+RESULT not event(OpenedIn(g1,i,j,s)) is true.
+RESULT not event(OpenedIn(g2,i,j,s)) is false.
+### custody-last-word-tee-key-leaked.pv
+RESULT not attacker(kg1[]) is false.
+RESULT not attacker(kg2[]) is true.
+RESULT not event(RefusedIn(i,g2,s)) is false.
+RESULT not event(BackIn(g2,i,j,s)) is false.
+RESULT not event(OpenedIn(g1,i,j,s)) is false.
+RESULT not event(OpenedIn(g2,i,j,s)) is true.
+### custody-last-word-withheld-from-standby.pv
+RESULT not attacker(kg1[]) is true.
+RESULT not attacker(kg2[]) is true.
+RESULT not event(RefusedIn(i,g2,s)) is false.
+RESULT not event(BackIn(g2,i,j,s)) is false.
+RESULT not event(OpenedIn(g1,i,j,s)) is false.
+RESULT not event(OpenedIn(g2,i,j,s)) is false.
+### custody-life-base.pv
+RESULT not attacker_p1(kg[]) is true.
+RESULT event(OpenedIn(ser,i,j,s)) ==> event(DecidedIn(i,ser,s)) && event(DecidedIn(j,ser,s)) is true.
+RESULT not event(OpenedIn(ser,i,j,t0)) is false.
+### custody-life-decision-kept.pv
+RESULT not attacker_p1(kg[]) is true.
+RESULT event(OpenedIn(ser,i,j,s)) ==> event(DecidedIn(i,ser,s)) && event(DecidedIn(j,ser,s)) is false.
+RESULT not event(OpenedIn(ser,i,j,t0)) is true.
+### custody-life-share-kept.pv
+RESULT not attacker_p1(kg[]) is true.
+RESULT event(OpenedIn(ser,i,j,s)) ==> event(DecidedIn(i,ser,s)) && event(DecidedIn(j,ser,s)) is false.
+RESULT not event(OpenedIn(ser,i,j,t0)) is true.
+### custody-one-custodian-compromised.pv
+RESULT not attacker_p1(kg[]) is true.
+RESULT event(DecidedBy(i,ser,g_6)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(ReleasedBy(i,ser,m_18)) ==> event(PolicyNames(ser,m_18)) is true.
+RESULT event(DecidedBy(i,ser,g_6)) ==> event(SentinelReported(g_6)) is true.
+RESULT event(ChosenBy(i,g_6)) ==> event(SentinelSealed(g_6)) is true.
+RESULT event(Opened(ser,k_12,i,j)) ==> event(DecidedBy(i,ser,g_6)) && event(DecidedBy(j,ser,g2)) is false.
+RESULT event(Opened(ser,k_12,i,j)) ==> event(DecidedBy(one,ser,g_6)) || event(DecidedBy(two,ser,g_6)) is true.
+RESULT not event(AuthorizedIn(ph1)) is true.
+RESULT not event(OpenedIn(ph1)) is true.
+RESULT not event(OpenedIn(ph0)) is false.
+### custody-primary-compromised.pv
+RESULT not attacker(kg[]) is true.
+RESULT event(DecidedBy(i,ser,g_3)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(ReleasedBy(i,ser,m_9)) ==> event(PolicyNames(ser,m_9)) is true.
+RESULT event(DecidedBy(i,ser,g_3)) ==> event(SentinelReported(g_3)) is false.
+RESULT event(ChosenBy(i,g_3)) ==> event(SentinelSealed(g_3)) is false.
+RESULT event(Opened(ser,k_6,i,j)) ==> event(DecidedBy(i,ser,g_3)) && event(DecidedBy(j,ser,g2)) is true.
+RESULT event(Opened(ser,k_6,i,j)) ==> event(DecidedBy(one,ser,g_3)) || event(DecidedBy(two,ser,g_3)) is true.
+RESULT not event(AuthorizedIn(ph1)) is true.
+RESULT not event(OpenedIn(ph1)) is true.
+RESULT not event(OpenedIn(ph0)) is false.
+### custody-stop-reached-one.pv
+RESULT not attacker_p1(kg[]) is true.
+RESULT event(DecidedBy(i,ser,g_6)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(ReleasedBy(i,ser,m_18)) ==> event(PolicyNames(ser,m_18)) is true.
+RESULT event(DecidedBy(i,ser,g_6)) ==> event(SentinelReported(g_6)) is true.
+RESULT event(ChosenBy(i,g_6)) ==> event(SentinelSealed(g_6)) is true.
+RESULT event(Opened(ser,k_12,i,j)) ==> event(DecidedBy(i,ser,g_6)) && event(DecidedBy(j,ser,g2)) is true.
+RESULT event(Opened(ser,k_12,i,j)) ==> event(DecidedBy(one,ser,g_6)) || event(DecidedBy(two,ser,g_6)) is true.
+RESULT not event(AuthorizedIn(ph1)) is false.
+RESULT not event(OpenedIn(ph1)) is false.
+RESULT not event(OpenedIn(ph0)) is false.
+### custody-stop-reached-two.pv
+RESULT not attacker_p1(kg[]) is true.
+RESULT event(DecidedBy(i,ser,g_6)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(ReleasedBy(i,ser,m_18)) ==> event(PolicyNames(ser,m_18)) is true.
+RESULT event(DecidedBy(i,ser,g_6)) ==> event(SentinelReported(g_6)) is true.
+RESULT event(ChosenBy(i,g_6)) ==> event(SentinelSealed(g_6)) is true.
+RESULT event(Opened(ser,k_12,i,j)) ==> event(DecidedBy(i,ser,g_6)) && event(DecidedBy(j,ser,g2)) is true.
+RESULT event(Opened(ser,k_12,i,j)) ==> event(DecidedBy(one,ser,g_6)) || event(DecidedBy(two,ser,g_6)) is true.
+RESULT not event(AuthorizedIn(ph1)) is false.
+RESULT not event(OpenedIn(ph1)) is true.
+RESULT not event(OpenedIn(ph0)) is false.
+### custody-tee-key-leaked.pv
+RESULT not attacker_p1(kg[]) is false.
+RESULT event(DecidedBy(i,ser,g_6)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(ReleasedBy(i,ser,m_18)) ==> event(PolicyNames(ser,m_18)) is true.
+RESULT event(DecidedBy(i,ser,g_6)) ==> event(SentinelReported(g_6)) is true.
+RESULT event(ChosenBy(i,g_6)) ==> event(SentinelSealed(g_6)) is true.
+RESULT event(Opened(ser,k_12,i,j)) ==> event(DecidedBy(i,ser,g_6)) && event(DecidedBy(j,ser,g2)) is true.
+RESULT event(Opened(ser,k_12,i,j)) ==> event(DecidedBy(one,ser,g_6)) || event(DecidedBy(two,ser,g_6)) is true.
+RESULT not event(AuthorizedIn(ph1)) is true.
+RESULT not event(OpenedIn(ph1)) is true.
+RESULT not event(OpenedIn(ph0)) is false.
+### custody-two-custodians-compromised.pv
+RESULT not attacker_p1(kg[]) is false.
+RESULT event(DecidedBy(i,ser,g_6)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(ReleasedBy(i,ser,m_18)) ==> event(PolicyNames(ser,m_18)) is true.
+RESULT event(DecidedBy(i,ser,g_6)) ==> event(SentinelReported(g_6)) is true.
+RESULT event(ChosenBy(i,g_6)) ==> event(SentinelSealed(g_6)) is true.
+RESULT event(Opened(ser,k_12,i,j)) ==> event(DecidedBy(i,ser,g_6)) && event(DecidedBy(j,ser,g2)) is false.
+RESULT event(Opened(ser,k_12,i,j)) ==> event(DecidedBy(one,ser,g_6)) || event(DecidedBy(two,ser,g_6)) is false.
+RESULT not event(AuthorizedIn(ph1)) is true.
+RESULT not event(OpenedIn(ph1)) cannot be proved.
+RESULT not event(OpenedIn(ph0)) is false.
+### custody-whole-key-to-each.pv
+RESULT not attacker_p1(kg[]) is false.
+RESULT event(DecidedBy(i,ser,g_6)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(ReleasedBy(i,ser,m_18)) ==> event(PolicyNames(ser,m_18)) is true.
+RESULT event(DecidedBy(i,ser,g_6)) ==> event(SentinelReported(g_6)) is true.
+RESULT event(ChosenBy(i,g_6)) ==> event(SentinelSealed(g_6)) is true.
+RESULT event(Opened(ser,k_12,i,j)) ==> event(DecidedBy(i,ser,g_6)) && event(DecidedBy(j,ser,g2)) is false.
+RESULT event(Opened(ser,k_12,i,j)) ==> event(DecidedBy(one,ser,g_6)) || event(DecidedBy(two,ser,g_6)) is true.
+RESULT not event(AuthorizedIn(ph1)) is true.
+RESULT not event(OpenedIn(ph1)) is true.
+RESULT not event(OpenedIn(ph0)) is false.
+### failover-base.pv
+RESULT not attacker_p1(kg[]) is true.
+RESULT event(Decided(ser,g_2)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(Released(ser,m_4)) ==> event(PolicyNames(ser,m_4)) is true.
+RESULT event(Decided(ser,g_2)) ==> event(SentinelReported(g_2)) is true.
+RESULT event(Chosen(g_2)) ==> event(SentinelSealed(g_2)) is true.
+RESULT event(Opened(ser,k_2)) ==> event(Decided(ser,g_2)) is true.
+RESULT not event(AuthorizedIn(ph1)) is true.
+### failover-primary-compromised-worm.pv
+RESULT not attacker(kg[]) is false.
+RESULT event(Decided(ser,g_1)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(Released(ser,m_2)) ==> event(PolicyNames(ser,m_2)) is false.
+RESULT event(Decided(ser,g_1)) ==> event(SentinelReported(g_1)) is false.
+RESULT event(Chosen(g_1)) ==> event(SentinelSealed(g_1)) is false.
+RESULT event(Opened(ser,k_1)) ==> event(Decided(ser,g_1)) is true.
+RESULT not event(AuthorizedIn(ph1)) is true.
+### failover-primary-compromised.pv
+RESULT not attacker(kg[]) is true.
+RESULT event(Decided(ser,g_1)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(Released(ser,m_2)) ==> event(PolicyNames(ser,m_2)) is true.
+RESULT event(Decided(ser,g_1)) ==> event(SentinelReported(g_1)) is false.
+RESULT event(Chosen(g_1)) ==> event(SentinelSealed(g_1)) is false.
+RESULT event(Opened(ser,k_1)) ==> event(Decided(ser,g_1)) is true.
+RESULT not event(AuthorizedIn(ph1)) is true.
+### failover-seed-leaked-nopin.pv
+RESULT not attacker_p1(kg[]) is true.
+RESULT event(Decided(ser,g_2)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(Released(ser,m_4)) ==> event(PolicyNames(ser,m_4)) is true.
+RESULT event(Decided(ser,g_2)) ==> event(SentinelReported(g_2)) is false.
+RESULT event(Chosen(g_2)) ==> event(SentinelSealed(g_2)) is false.
+RESULT event(Opened(ser,k_2)) ==> event(Decided(ser,g_2)) is true.
+RESULT not event(AuthorizedIn(ph1)) is true.
+### failover-seed-leaked.pv
+RESULT not attacker_p1(kg[]) is true.
+RESULT event(Decided(ser,g_2)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(Released(ser,m_4)) ==> event(PolicyNames(ser,m_4)) is true.
+RESULT event(Decided(ser,g_2)) ==> event(SentinelReported(g_2)) is true.
+RESULT event(Chosen(g_2)) ==> event(SentinelSealed(g_2)) is true.
+RESULT event(Opened(ser,k_2)) ==> event(Decided(ser,g_2)) is true.
+RESULT not event(AuthorizedIn(ph1)) is true.
+### failover-tee-key-leaked.pv
+RESULT not attacker_p1(kg[]) is false.
+RESULT event(Decided(ser,g_2)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(Released(ser,m_4)) ==> event(PolicyNames(ser,m_4)) is true.
+RESULT event(Decided(ser,g_2)) ==> event(SentinelReported(g_2)) is true.
+RESULT event(Chosen(g_2)) ==> event(SentinelSealed(g_2)) is true.
+RESULT event(Opened(ser,k_2)) ==> event(Decided(ser,g_2)) is true.
+RESULT not event(AuthorizedIn(ph1)) is true.
+### follows-base.pv
+RESULT not attacker(kg2[]) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(StandbySealed(g_3,p,cm)) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(PrimarySealed(p)) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(Confirmed(one,ser,p1)) && event(Confirmed(two,ser,p2)) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(Confirmed(one,ser,p)) && event(Confirmed(two,ser,p)) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(Confirmed(two,ser,p2)) is true.
+RESULT not event(Went(ok)) is false.
+### follows-standby-and-one-custodian-compromised-one-word.pv
+RESULT not attacker(kg2[]) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(StandbySealed(g_3,p,cm)) is false.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(PrimarySealed(p)) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(Confirmed(one,ser,p1)) && event(Confirmed(two,ser,p2)) is false.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(Confirmed(one,ser,p)) && event(Confirmed(two,ser,p)) is false.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(Confirmed(two,ser,p2)) is false.
+RESULT not event(Went(ok)) is false.
+### follows-standby-and-one-custodian-compromised.pv
+RESULT not attacker(kg2[]) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(StandbySealed(g_3,p,cm)) is false.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(PrimarySealed(p)) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(Confirmed(one,ser,p1)) && event(Confirmed(two,ser,p2)) is false.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(Confirmed(one,ser,p)) && event(Confirmed(two,ser,p)) is false.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(Confirmed(two,ser,p2)) is true.
+RESULT not event(Went(ok)) is false.
+### follows-standby-compromised-addressee-not-asked.pv
+RESULT not attacker(kg2[]) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(StandbySealed(g_3,p,cm)) is false.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(PrimarySealed(p)) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(Confirmed(one,ser,p1)) && event(Confirmed(two,ser,p2)) is false.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(Confirmed(one,ser,p)) && event(Confirmed(two,ser,p)) is false.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(Confirmed(two,ser,p2)) is false.
+RESULT not event(Went(ok)) is false.
+### follows-standby-compromised-parent-not-checked.pv
+RESULT not attacker(kg2[]) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(StandbySealed(g_3,p,cm)) is false.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(PrimarySealed(p)) is false.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(Confirmed(one,ser,p1)) && event(Confirmed(two,ser,p2)) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(Confirmed(one,ser,p)) && event(Confirmed(two,ser,p)) is false.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(Confirmed(two,ser,p2)) is true.
+RESULT not event(Went(ok)) is false.
+### follows-standby-compromised-words-not-asked.pv
+RESULT not attacker(kg2[]) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(StandbySealed(g_3,p,cm)) is false.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(PrimarySealed(p)) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(Confirmed(one,ser,p1)) && event(Confirmed(two,ser,p2)) is false.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(Confirmed(one,ser,p)) && event(Confirmed(two,ser,p)) is false.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(Confirmed(two,ser,p2)) is false.
+RESULT not event(Went(ok)) is false.
+### follows-standby-compromised.pv
+RESULT not attacker(kg2[]) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(StandbySealed(g_3,p,cm)) is false.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(PrimarySealed(p)) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(Confirmed(one,ser,p1)) && event(Confirmed(two,ser,p2)) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(Confirmed(one,ser,p)) && event(Confirmed(two,ser,p)) is false.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(Confirmed(two,ser,p2)) is true.
+RESULT not event(Went(ok)) is false.
+### follows-standby-seed-leaked.pv
+RESULT not attacker(kg2[]) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(StandbySealed(g_3,p,cm)) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(PrimarySealed(p)) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(Confirmed(one,ser,p1)) && event(Confirmed(two,ser,p2)) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(Confirmed(one,ser,p)) && event(Confirmed(two,ser,p)) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(Confirmed(two,ser,p2)) is true.
+RESULT not event(Went(ok)) is false.
+### follows-tee-key-leaked.pv
+RESULT not attacker(kg2[]) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(StandbySealed(g_3,p,cm)) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(PrimarySealed(p)) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(Confirmed(one,ser,p1)) && event(Confirmed(two,ser,p2)) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(Confirmed(one,ser,p)) && event(Confirmed(two,ser,p)) is true.
+RESULT event(FollowedBy(j,ser,g_3,p,cm)) ==> event(Confirmed(two,ser,p2)) is true.
+RESULT not event(Went(ok)) is false.
+### heard-base.pv
+RESULT event(Heard(n_5)) ==> event(Answered(n_5)) is true.
+RESULT not event(HeardIn(ph0)) is false.
+RESULT not event(HeardIn(ph1)) is true.
+### heard-no-number.pv
+RESULT event(Heard(n_5)) ==> event(Answered(n_5)) is false.
+RESULT not event(HeardIn(ph0)) is false.
+RESULT not event(HeardIn(ph1)) is false.
+### heard-signing-key-stolen-nochip.pv
+RESULT event(Heard(n_5)) ==> event(Answered(n_5)) is false.
+RESULT not event(HeardIn(ph0)) is false.
+RESULT not event(HeardIn(ph1)) is false.
+### heard-signing-key-stolen.pv
+RESULT event(Heard(n_5)) ==> event(Answered(n_5)) is true.
+RESULT not event(HeardIn(ph0)) is false.
+RESULT not event(HeardIn(ph1)) is true.
+### heard-tee-key-leaked.pv
+RESULT event(Heard(n_5)) ==> event(Answered(n_5)) is true.
+RESULT not event(HeardIn(ph0)) is false.
+RESULT not event(HeardIn(ph1)) is true.
+### holding-base.pv
+RESULT inj-event(Takes(n_4,g_3)) ==> inj-event(SaysStandby(n_4,g_3)) is true.
+RESULT inj-event(Takes(n_4,g_3)) ==> inj-event(SaysProgram(n_4,g_3)) is true.
+RESULT not event(Takes(n_4,g_3)) is false.
+### holding-endpoint-taken-nochip.pv
+RESULT inj-event(Takes(n_4,g_3)) ==> inj-event(SaysStandby(n_4,g_3)) is false.
+RESULT (even event(Takes(n_4,g_3)) ==> event(SaysStandby(n_4,g_3)) is false.)
+RESULT inj-event(Takes(n_4,g_3)) ==> inj-event(SaysProgram(n_4,g_3)) is false.
+RESULT (even event(Takes(n_4,g_3)) ==> event(SaysProgram(n_4,g_3)) is false.)
+RESULT not event(Takes(n_4,g_3)) is false.
+### holding-endpoint-taken-nononce.pv
+RESULT inj-event(Takes(n_4,g_3)) ==> inj-event(SaysStandby(n_4,g_3)) is false.
+RESULT (even event(Takes(n_4,g_3)) ==> event(SaysStandby(n_4,g_3)) is false.)
+RESULT inj-event(Takes(n_4,g_3)) ==> inj-event(SaysProgram(n_4,g_3)) is false.
+RESULT (even event(Takes(n_4,g_3)) ==> event(SaysProgram(n_4,g_3)) is false.)
+RESULT not event(Takes(n_4,g_3)) is false.
+### holding-endpoint-taken-tee-key-leaked.pv
+RESULT inj-event(Takes(n_4,g_3)) ==> inj-event(SaysStandby(n_4,g_3)) is false.
+RESULT (even event(Takes(n_4,g_3)) ==> event(SaysStandby(n_4,g_3)) is false.)
+RESULT inj-event(Takes(n_4,g_3)) ==> inj-event(SaysProgram(n_4,g_3)) is false.
+RESULT (even event(Takes(n_4,g_3)) ==> event(SaysProgram(n_4,g_3)) is false.)
+RESULT not event(Takes(n_4,g_3)) is false.
+### holding-endpoint-taken.pv
+RESULT inj-event(Takes(n_4,g_3)) ==> inj-event(SaysStandby(n_4,g_3)) is false.
+RESULT (even event(Takes(n_4,g_3)) ==> event(SaysStandby(n_4,g_3)) is false.)
+RESULT inj-event(Takes(n_4,g_3)) ==> inj-event(SaysProgram(n_4,g_3)) is true.
+RESULT not event(Takes(n_4,g_3)) is false.
+### holding-tee-key-leaked.pv
+RESULT inj-event(Takes(n_4,g_3)) ==> inj-event(SaysStandby(n_4,g_3)) is true.
+RESULT inj-event(Takes(n_4,g_3)) ==> inj-event(SaysProgram(n_4,g_3)) is true.
+RESULT not event(Takes(n_4,g_3)) is false.
+### keyrelease-authority-key-leaked.pv
+RESULT not attacker_p1(dek[]) is true.
+RESULT event(Opened(d,k_2)) ==> event(Authorized(d,m_4,p)) is false.
+RESULT inj-event(Authorized(d,m_4,p)) ==> inj-event(Generated(p,n_4)) is true.
+RESULT inj-event(Opened(d,k_2)) ==> inj-event(Released(t,d,k_2)) is false.
+RESULT (even event(Opened(d,k_2)) ==> event(Released(t,d,k_2)) is false.)
+RESULT not event(AuthorizedIn(ph1)) is true.
+RESULT inj-event(Confirmed(d,kid_2,m_4)) ==> inj-event(Restored(d,kid_2,m_4)) is true.
+RESULT not event(Authorized(d,meas_bad,p)) is true.
+### keyrelease-base.pv
+RESULT not attacker_p1(dek[]) is true.
+RESULT event(Opened(d,k_2)) ==> event(Authorized(d,m_4,p)) is true.
+RESULT inj-event(Authorized(d,m_4,p)) ==> inj-event(Generated(p,n_4)) is true.
+RESULT inj-event(Opened(d,k_2)) ==> inj-event(Released(t,d,k_2)) is true.
+RESULT not event(AuthorizedIn(ph1)) is true.
+RESULT inj-event(Confirmed(d,kid_2,m_4)) ==> inj-event(Restored(d,kid_2,m_4)) is true.
+RESULT not event(Authorized(d,meas_bad,p)) is true.
+### keyrelease-nobind.pv
+RESULT not attacker_p1(dek[]) is false.
+RESULT event(Opened(d,k_2)) ==> event(Authorized(d,m_4,p)) is true.
+RESULT inj-event(Authorized(d,m_4,p)) ==> inj-event(Generated(p,n_4)) is false.
+RESULT (even event(Authorized(d,m_4,p)) ==> event(Generated(p,n_4)) is false.)
+RESULT inj-event(Opened(d,k_2)) ==> inj-event(Released(t,d,k_2)) is true.
+RESULT not event(AuthorizedIn(ph1)) is true.
+RESULT inj-event(Confirmed(d,kid_2,m_4)) ==> inj-event(Restored(d,kid_2,m_4)) is true.
+RESULT not event(Authorized(d,meas_bad,p)) is true.
+### keyrelease-nosuitebind.pv
+RESULT not attacker_p1(dek[]) is false.
+RESULT event(Opened(d,k_2)) ==> event(Authorized(d,m_4,p)) is true.
+RESULT inj-event(Authorized(d,m_4,p)) ==> inj-event(Generated(p,n_4)) is true.
+RESULT inj-event(Opened(d,k_2)) ==> inj-event(Released(t,d,k_2)) is true.
+RESULT not event(AuthorizedIn(ph1)) is true.
+RESULT inj-event(Confirmed(d,kid_2,m_4)) ==> inj-event(Restored(d,kid_2,m_4)) is true.
+RESULT not event(Authorized(d,meas_bad,p)) is true.
+### keyrelease-receipt-nodecision.pv
+RESULT not attacker_p1(dek[]) is true.
+RESULT event(Opened(d,k_2)) ==> event(Authorized(d,m_4,p)) is true.
+RESULT inj-event(Authorized(d,m_4,p)) ==> inj-event(Generated(p,n_4)) is true.
+RESULT inj-event(Opened(d,k_2)) ==> inj-event(Released(t,d,k_2)) is true.
+RESULT not event(AuthorizedIn(ph1)) is true.
+RESULT inj-event(Confirmed(d,kid_2,m_4)) ==> inj-event(Restored(d,kid_2,m_4)) is false.
+RESULT (even event(Confirmed(d,kid_2,m_4)) ==> event(Restored(d,kid_2,m_4)) is false.)
+RESULT not event(Authorized(d,meas_bad,p)) is true.
+### keyrelease-sharedkey.pv
+RESULT not attacker_p1(dek[]) is false.
+RESULT event(Opened(d,k_2)) ==> event(Authorized(d,m_4,p)) is true.
+RESULT inj-event(Authorized(d,m_4,p)) ==> inj-event(Generated(p,n_4)) is true.
+RESULT inj-event(Opened(d,k_2)) ==> inj-event(Released(t,d,k_2)) is false.
+RESULT (but event(Opened(d,k_2)) ==> event(Released(t,d,k_2)) is true.)
+RESULT not event(AuthorizedIn(ph1)) is true.
+RESULT inj-event(Confirmed(d,kid_2,m_4)) ==> inj-event(Restored(d,kid_2,m_4)) is true.
+RESULT not event(Authorized(d,meas_bad,p)) is true.
+### keyrelease-stop-rollback.pv
+RESULT not attacker_p1(dek[]) is true.
+RESULT event(Opened(d,k_2)) ==> event(Authorized(d,m_4,p)) is true.
+RESULT inj-event(Authorized(d,m_4,p)) ==> inj-event(Generated(p,n_4)) is true.
+RESULT inj-event(Opened(d,k_2)) ==> inj-event(Released(t,d,k_2)) is true.
+RESULT not event(AuthorizedIn(ph1)) is false.
+RESULT inj-event(Confirmed(d,kid_2,m_4)) ==> inj-event(Restored(d,kid_2,m_4)) is true.
+RESULT not event(Authorized(d,meas_bad,p)) is true.
+### keyrelease-tee-key-leaked.pv
+RESULT not attacker_p1(dek[]) is false.
+RESULT event(Opened(d,k_2)) ==> event(Authorized(d,m_4,p)) is true.
+RESULT inj-event(Authorized(d,m_4,p)) ==> inj-event(Generated(p,n_4)) is false.
+RESULT (even event(Authorized(d,m_4,p)) ==> event(Generated(p,n_4)) is false.)
+RESULT inj-event(Opened(d,k_2)) ==> inj-event(Released(t,d,k_2)) is true.
+RESULT not event(AuthorizedIn(ph1)) is true.
+RESULT inj-event(Confirmed(d,kid_2,m_4)) ==> inj-event(Restored(d,kid_2,m_4)) is false.
+RESULT (even event(Confirmed(d,kid_2,m_4)) ==> event(Restored(d,kid_2,m_4)) is false.)
+RESULT not event(Authorized(d,meas_bad,p)) is true.
+### redeal-base.pv
+RESULT not attacker_p2(kg[]) is true.
+RESULT event(Opened(g_7,x_4,i,j)) ==> x_4 = kg[] is true.
+RESULT event(InForce(i,g_7,cm_8,n_10)) ==> event(Accepted(one,g_7,cm_8,n_10)) && event(Accepted(two,g_7,cm_8,n_10)) && event(Accepted(three,g_7,cm_8,n_10)) is true.
+RESULT event(InForce(i,g_7,cm_8,n_10)) ==> event(Accepted(two,g_7,cm_8,n_10)) && event(Accepted(three,g_7,cm_8,n_10)) is true.
+RESULT event(InForce(i,g_7,cm_8,n_10)) ==> event(Accepted(one,g_7,cm_8,n_10)) && event(Accepted(two,g_7,cm_8,n_10)) is true.
+RESULT event(InForce(i,g_7,cm_8,n_10)) && event(InForce(j,g_7,cm_8,n2)) ==> n_10 = n2 is true.
+RESULT not event(OpenedOld(ph0)) is false.
+RESULT not event(OpenedNew(ph1,two,three)) is false.
+RESULT not event(OpenedNew(ph1,two,one)) is false.
+RESULT not event(OpenedNew(ph1,three,one)) is false.
+### redeal-dealer-compromised-acceptance-names-no-dealing.pv
+RESULT not attacker_p2(kg[]) is true.
+RESULT event(Opened(g_7,x_4,i,j)) ==> x_4 = kg[] is true.
+RESULT event(InForce(i,g_7,cm_8,n_10)) ==> event(Accepted(one,g_7,cm_8,n_10)) && event(Accepted(two,g_7,cm_8,n_10)) && event(Accepted(three,g_7,cm_8,n_10)) is false.
+RESULT event(InForce(i,g_7,cm_8,n_10)) ==> event(Accepted(two,g_7,cm_8,n_10)) && event(Accepted(three,g_7,cm_8,n_10)) is false.
+RESULT event(InForce(i,g_7,cm_8,n_10)) ==> event(Accepted(one,g_7,cm_8,n_10)) && event(Accepted(two,g_7,cm_8,n_10)) is false.
+RESULT event(InForce(i,g_7,cm_8,n_10)) && event(InForce(j,g_7,cm_8,n2)) ==> n_10 = n2 is false.
+RESULT not event(OpenedOld(ph0)) is false.
+RESULT not event(OpenedNew(ph1,two,three)) is false.
+RESULT not event(OpenedNew(ph1,two,one)) is false.
+RESULT not event(OpenedNew(ph1,three,one)) is false.
+### redeal-dealer-compromised.pv
+RESULT not attacker_p2(kg[]) is true.
+RESULT event(Opened(g_7,x_4,i,j)) ==> x_4 = kg[] is true.
+RESULT event(InForce(i,g_7,cm_8,n_10)) ==> event(Accepted(one,g_7,cm_8,n_10)) && event(Accepted(two,g_7,cm_8,n_10)) && event(Accepted(three,g_7,cm_8,n_10)) is false.
+RESULT event(InForce(i,g_7,cm_8,n_10)) ==> event(Accepted(two,g_7,cm_8,n_10)) && event(Accepted(three,g_7,cm_8,n_10)) is false.
+RESULT event(InForce(i,g_7,cm_8,n_10)) ==> event(Accepted(one,g_7,cm_8,n_10)) && event(Accepted(two,g_7,cm_8,n_10)) is true.
+RESULT event(InForce(i,g_7,cm_8,n_10)) && event(InForce(j,g_7,cm_8,n2)) ==> n_10 = n2 is true.
+RESULT not event(OpenedOld(ph0)) is false.
+RESULT not event(OpenedNew(ph1,two,three)) is false.
+RESULT not event(OpenedNew(ph1,two,one)) is false.
+RESULT not event(OpenedNew(ph1,three,one)) is false.
+### redeal-in-force-at-once.pv
+RESULT not attacker_p2(kg[]) is true.
+RESULT event(Opened(g_7,x_4,i,j)) ==> x_4 = kg[] is true.
+RESULT event(InForce(i,g_7,cm_8,n_10)) ==> event(Accepted(one,g_7,cm_8,n_10)) && event(Accepted(two,g_7,cm_8,n_10)) && event(Accepted(three,g_7,cm_8,n_10)) is false.
+RESULT event(InForce(i,g_7,cm_8,n_10)) ==> event(Accepted(two,g_7,cm_8,n_10)) && event(Accepted(three,g_7,cm_8,n_10)) is false.
+RESULT event(InForce(i,g_7,cm_8,n_10)) ==> event(Accepted(one,g_7,cm_8,n_10)) && event(Accepted(two,g_7,cm_8,n_10)) is false.
+RESULT event(InForce(i,g_7,cm_8,n_10)) && event(InForce(j,g_7,cm_8,n2)) ==> n_10 = n2 is true.
+RESULT not event(OpenedOld(ph0)) is false.
+RESULT not event(OpenedNew(ph1,two,three)) is false.
+RESULT not event(OpenedNew(ph1,two,one)) is false.
+RESULT not event(OpenedNew(ph1,three,one)) is false.
+### redeal-newcomer-compromised.pv
+RESULT not attacker_p2(kg[]) is true.
+RESULT event(Opened(g_7,x_4,i,j)) ==> x_4 = kg[] is true.
+RESULT event(InForce(i,g_7,cm_8,n_10)) ==> event(Accepted(one,g_7,cm_8,n_10)) && event(Accepted(two,g_7,cm_8,n_10)) && event(Accepted(three,g_7,cm_8,n_10)) is false.
+RESULT event(InForce(i,g_7,cm_8,n_10)) ==> event(Accepted(two,g_7,cm_8,n_10)) && event(Accepted(three,g_7,cm_8,n_10)) is true.
+RESULT event(InForce(i,g_7,cm_8,n_10)) ==> event(Accepted(one,g_7,cm_8,n_10)) && event(Accepted(two,g_7,cm_8,n_10)) is false.
+RESULT event(InForce(i,g_7,cm_8,n_10)) && event(InForce(j,g_7,cm_8,n2)) ==> n_10 = n2 is true.
+RESULT not event(OpenedOld(ph0)) is false.
+RESULT not event(OpenedNew(ph1,two,three)) is false.
+RESULT not event(OpenedNew(ph1,two,one)) is false.
+RESULT not event(OpenedNew(ph1,three,one)) is false.
+### redeal-next-policy-another-machine-any-signer.pv
+RESULT event(Taken(s_8)) ==> event(Named(one,k1)) && event(Accepted(one,k1,s_8)) && event(Named(two,k2)) && event(Accepted(two,k2,s_8)) && event(Named(three,k3)) && event(Accepted(three,k3,s_8)) is false.
+RESULT not event(Taken(s_8)) is false.
+RESULT not event(Before(s_8)) is false.
+### redeal-next-policy-another-machine.pv
+RESULT event(Taken(s_8)) ==> event(Named(one,k1)) && event(Accepted(one,k1,s_8)) && event(Named(two,k2)) && event(Accepted(two,k2,s_8)) && event(Named(three,k3)) && event(Accepted(three,k3,s_8)) is true.
+RESULT not event(Taken(s_8)) is false.
+RESULT not event(Before(s_8)) is true.
+### redeal-next-policy.pv
+RESULT event(Taken(s_8)) ==> event(Named(one,k1)) && event(Accepted(one,k1,s_8)) && event(Named(two,k2)) && event(Accepted(two,k2,s_8)) && event(Named(three,k3)) && event(Accepted(three,k3,s_8)) is true.
+RESULT not event(Taken(s_8)) is false.
+RESULT not event(Before(s_8)) is false.
+### redeal-old-share-kept.pv
+RESULT not attacker_p2(kg[]) is false.
+RESULT event(Opened(g_7,x_4,i,j)) ==> x_4 = kg[] is true.
+RESULT event(InForce(i,g_7,cm_8,n_10)) ==> event(Accepted(one,g_7,cm_8,n_10)) && event(Accepted(two,g_7,cm_8,n_10)) && event(Accepted(three,g_7,cm_8,n_10)) is true.
+RESULT event(InForce(i,g_7,cm_8,n_10)) ==> event(Accepted(two,g_7,cm_8,n_10)) && event(Accepted(three,g_7,cm_8,n_10)) is true.
+RESULT event(InForce(i,g_7,cm_8,n_10)) ==> event(Accepted(one,g_7,cm_8,n_10)) && event(Accepted(two,g_7,cm_8,n_10)) is true.
+RESULT event(InForce(i,g_7,cm_8,n_10)) && event(InForce(j,g_7,cm_8,n2)) ==> n_10 = n2 is true.
+RESULT not event(OpenedOld(ph0)) is false.
+RESULT not event(OpenedNew(ph1,two,three)) is false.
+RESULT not event(OpenedNew(ph1,two,one)) is false.
+RESULT not event(OpenedNew(ph1,three,one)) is false.
+### redeal-only-the-share-in-force-given.pv
+RESULT not attacker_p2(kg[]) is true.
+RESULT event(Opened(g_7,x_4,i,j)) ==> x_4 = kg[] is true.
+RESULT event(InForce(i,g_7,cm_8,n_8)) ==> event(Accepted(one,g_7,cm_8,n_8)) && event(Accepted(two,g_7,cm_8,n_8)) && event(Accepted(three,g_7,cm_8,n_8)) is true.
+RESULT event(InForce(i,g_7,cm_8,n_8)) ==> event(Accepted(two,g_7,cm_8,n_8)) && event(Accepted(three,g_7,cm_8,n_8)) is true.
+RESULT event(InForce(i,g_7,cm_8,n_8)) ==> event(Accepted(one,g_7,cm_8,n_8)) && event(Accepted(two,g_7,cm_8,n_8)) is true.
+RESULT event(InForce(i,g_7,cm_8,n_8)) && event(InForce(j,g_7,cm_8,n2)) ==> n_8 = n2 is true.
+RESULT not event(OpenedOld(ph0)) is false.
+RESULT not event(OpenedNew(ph1,two,three)) is true.
+RESULT not event(OpenedNew(ph1,two,one)) is true.
+RESULT not event(OpenedNew(ph1,three,one)) is true.
+### redeal-sub-share-key-kept.pv
+RESULT not attacker_p2(kg[]) is true.
+RESULT event(Opened(g_7,x_4,i,j)) ==> x_4 = kg[] is true.
+RESULT event(InForce(i,g_7,cm_8,n_10)) ==> event(Accepted(one,g_7,cm_8,n_10)) && event(Accepted(two,g_7,cm_8,n_10)) && event(Accepted(three,g_7,cm_8,n_10)) is true.
+RESULT event(InForce(i,g_7,cm_8,n_10)) ==> event(Accepted(two,g_7,cm_8,n_10)) && event(Accepted(three,g_7,cm_8,n_10)) is true.
+RESULT event(InForce(i,g_7,cm_8,n_10)) ==> event(Accepted(one,g_7,cm_8,n_10)) && event(Accepted(two,g_7,cm_8,n_10)) is true.
+RESULT event(InForce(i,g_7,cm_8,n_10)) && event(InForce(j,g_7,cm_8,n2)) ==> n_10 = n2 is true.
+RESULT not event(OpenedOld(ph0)) is false.
+RESULT not event(OpenedNew(ph1,two,three)) is false.
+RESULT not event(OpenedNew(ph1,two,one)) is false.
+RESULT not event(OpenedNew(ph1,three,one)) is false.
+### redeal-sub-share-shown.pv
+RESULT not attacker_p2(kg[]) is true.
+RESULT event(Opened(g_7,x_4,i,j)) ==> x_4 = kg[] is true.
+RESULT event(InForce(i,g_7,cm_8,n_10)) ==> event(Accepted(one,g_7,cm_8,n_10)) && event(Accepted(two,g_7,cm_8,n_10)) && event(Accepted(three,g_7,cm_8,n_10)) is true.
+RESULT event(InForce(i,g_7,cm_8,n_10)) ==> event(Accepted(two,g_7,cm_8,n_10)) && event(Accepted(three,g_7,cm_8,n_10)) is true.
+RESULT event(InForce(i,g_7,cm_8,n_10)) ==> event(Accepted(one,g_7,cm_8,n_10)) && event(Accepted(two,g_7,cm_8,n_10)) is true.
+RESULT event(InForce(i,g_7,cm_8,n_10)) && event(InForce(j,g_7,cm_8,n2)) ==> n_10 = n2 is true.
+RESULT not event(OpenedOld(ph0)) is false.
+RESULT not event(OpenedNew(ph1,two,three)) is false.
+RESULT not event(OpenedNew(ph1,two,one)) is false.
+RESULT not event(OpenedNew(ph1,three,one)) is false.
+### redeal-taken-before-in-force.pv
+RESULT not attacker_p2(kg[]) is false.
+RESULT event(Opened(g_7,x_4,i,j)) ==> x_4 = kg[] is true.
+RESULT event(InForce(i,g_7,cm_8,n_10)) ==> event(Accepted(one,g_7,cm_8,n_10)) && event(Accepted(two,g_7,cm_8,n_10)) && event(Accepted(three,g_7,cm_8,n_10)) is true.
+RESULT event(InForce(i,g_7,cm_8,n_10)) ==> event(Accepted(two,g_7,cm_8,n_10)) && event(Accepted(three,g_7,cm_8,n_10)) is true.
+RESULT event(InForce(i,g_7,cm_8,n_10)) ==> event(Accepted(one,g_7,cm_8,n_10)) && event(Accepted(two,g_7,cm_8,n_10)) is true.
+RESULT event(InForce(i,g_7,cm_8,n_10)) && event(InForce(j,g_7,cm_8,n2)) ==> n_10 = n2 is true.
+RESULT not event(OpenedOld(ph0)) is false.
+RESULT not event(OpenedNew(ph1,two,three)) is false.
+RESULT not event(OpenedNew(ph1,two,one)) is false.
+RESULT not event(OpenedNew(ph1,three,one)) is false.
+### remove-base.pv
+RESULT not attacker(ss[]) is true.
+RESULT event(Dealt(i,ser,kr,kn,n_4)) ==> event(PolicyIssued(ser)) && event(Reserve(ser,kr)) is true.
+RESULT event(Dealt(i,ser,kr,kn,n_4)) ==> event(Offered(kr,kn,n_4)) is true.
+RESULT event(Dealt(two,ser,kr,kn,n_4)) ==> event(Removed(ser,one,pk2b(pk(skS1[])))) is true.
+RESULT event(SaysLost(three,ser,one,n_4)) ==> event(Removed(ser,one,pk2b(pk(skS1[])))) is true.
+RESULT event(Dealt(two,ser,kr,kn,n_4)) ==> event(SaysLost(three,ser,one,n_4)) is true.
+RESULT not event(Dealt(i,ser,kr,kn,n_4)) is false.
+### remove-custodian-three-compromised-too.pv
+RESULT not attacker(ss[]) is true.
+RESULT event(Dealt(i,ser,kr,kn,n_4)) ==> event(PolicyIssued(ser)) && event(Reserve(ser,kr)) is true.
+RESULT event(Dealt(i,ser,kr,kn,n_4)) ==> event(Offered(kr,kn,n_4)) is true.
+RESULT event(Dealt(two,ser,kr,kn,n_4)) ==> event(Removed(ser,one,pk2b(pk(skS1[])))) is true.
+RESULT event(SaysLost(three,ser,one,n_4)) ==> event(Removed(ser,one,pk2b(pk(skS1[])))) is true.
+RESULT event(Dealt(two,ser,kr,kn,n_4)) ==> event(SaysLost(three,ser,one,n_4)) is false.
+RESULT not event(Dealt(i,ser,kr,kn,n_4)) is false.
+### remove-only-elsewhere-any-machine.pv
+RESULT not attacker(ss[]) is true.
+RESULT event(Dealt(i,ser,kr,kn,n_4)) ==> event(PolicyIssued(ser)) && event(Reserve(ser,kr)) is true.
+RESULT event(Dealt(i,ser,kr,kn,n_4)) ==> event(Offered(kr,kn,n_4)) is true.
+RESULT event(Dealt(two,ser,kr,kn,n_4)) ==> event(Removed(ser,one,pk2b(pk(skS1[])))) is false.
+RESULT event(SaysLost(three,ser,one,n_4)) ==> event(Removed(ser,one,pk2b(pk(skS1[])))) is false.
+RESULT event(Dealt(two,ser,kr,kn,n_4)) ==> event(SaysLost(three,ser,one,n_4)) is true.
+RESULT not event(Dealt(i,ser,kr,kn,n_4)) is false.
+### remove-only-elsewhere-any-policy.pv
+RESULT not attacker(ss[]) is true.
+RESULT event(Dealt(i,ser,kr,kn,n_4)) ==> event(PolicyIssued(ser)) && event(Reserve(ser,kr)) is true.
+RESULT event(Dealt(i,ser,kr,kn,n_4)) ==> event(Offered(kr,kn,n_4)) is true.
+RESULT event(Dealt(two,ser,kr,kn,n_4)) ==> event(Removed(ser,one,pk2b(pk(skS1[])))) is false.
+RESULT event(SaysLost(three,ser,one,n_4)) ==> event(Removed(ser,one,pk2b(pk(skS1[])))) is false.
+RESULT event(Dealt(two,ser,kr,kn,n_4)) ==> event(SaysLost(three,ser,one,n_4)) is true.
+RESULT not event(Dealt(i,ser,kr,kn,n_4)) is false.
+### remove-only-elsewhere-any-signer.pv
+RESULT not attacker(ss[]) is true.
+RESULT event(Dealt(i,ser,kr,kn,n_4)) ==> event(PolicyIssued(ser)) && event(Reserve(ser,kr)) is true.
+RESULT event(Dealt(i,ser,kr,kn,n_4)) ==> event(Offered(kr,kn,n_4)) is true.
+RESULT event(Dealt(two,ser,kr,kn,n_4)) ==> event(Removed(ser,one,pk2b(pk(skS1[])))) is false.
+RESULT event(SaysLost(three,ser,one,n_4)) ==> event(Removed(ser,one,pk2b(pk(skS1[])))) is false.
+RESULT event(Dealt(two,ser,kr,kn,n_4)) ==> event(SaysLost(three,ser,one,n_4)) is true.
+RESULT not event(Dealt(i,ser,kr,kn,n_4)) is false.
+### remove-only-elsewhere.pv
+RESULT not attacker(ss[]) is true.
+RESULT event(Dealt(i,ser,kr,kn,n_4)) ==> event(PolicyIssued(ser)) && event(Reserve(ser,kr)) is true.
+RESULT event(Dealt(i,ser,kr,kn,n_4)) ==> event(Offered(kr,kn,n_4)) is true.
+RESULT event(Dealt(two,ser,kr,kn,n_4)) ==> event(Removed(ser,one,pk2b(pk(skS1[])))) is true.
+RESULT event(SaysLost(three,ser,one,n_4)) ==> event(Removed(ser,one,pk2b(pk(skS1[])))) is true.
+RESULT event(Dealt(two,ser,kr,kn,n_4)) ==> event(SaysLost(three,ser,one,n_4)) is true.
+RESULT not event(Dealt(i,ser,kr,kn,n_4)) is true.
+### remove-tee-key-leaked.pv
+RESULT not attacker(ss[]) is true.
+RESULT event(Dealt(i,ser,kr,kn,n_4)) ==> event(PolicyIssued(ser)) && event(Reserve(ser,kr)) is true.
+RESULT event(Dealt(i,ser,kr,kn,n_4)) ==> event(Offered(kr,kn,n_4)) is true.
+RESULT event(Dealt(two,ser,kr,kn,n_4)) ==> event(Removed(ser,one,pk2b(pk(skS1[])))) is true.
+RESULT event(SaysLost(three,ser,one,n_4)) ==> event(Removed(ser,one,pk2b(pk(skS1[])))) is true.
+RESULT event(Dealt(two,ser,kr,kn,n_4)) ==> event(SaysLost(three,ser,one,n_4)) is true.
+RESULT not event(Dealt(i,ser,kr,kn,n_4)) is false.
+### replace-any-machine-of-the-image.pv
+RESULT not attacker(ss[]) is true.
+RESULT event(Dealt(i,ser,kr,kn,n_4)) ==> event(PolicyIssued(ser)) && event(Reserve(ser,kr)) is false.
+RESULT event(Dealt(i,ser,kr,kn,n_4)) ==> event(Offered(kr,kn,n_4)) is true.
+RESULT event(Dealt(two,ser,kr,kn,n_4)) ==> event(HoldsLost(two,ser,one)) is true.
+RESULT event(Dealt(two,ser,kr,kn,n_4)) ==> event(SaysLost(three,ser,one,n_4)) is true.
+RESULT not event(Dealt(i,ser,kr,kn,n_4)) is false.
+### replace-any-number.pv
+RESULT not attacker(ss[]) is true.
+RESULT event(Dealt(i,ser,kr,kn,n_4)) ==> event(PolicyIssued(ser)) && event(Reserve(ser,kr)) is true.
+RESULT event(Dealt(i,ser,kr,kn,n_4)) ==> event(Offered(kr,kn,n_4)) is false.
+RESULT event(Dealt(two,ser,kr,kn,n_4)) ==> event(HoldsLost(two,ser,one)) is true.
+RESULT event(Dealt(two,ser,kr,kn,n_4)) ==> event(SaysLost(three,ser,one,n_4)) is false.
+RESULT not event(Dealt(i,ser,kr,kn,n_4)) is false.
+### replace-base.pv
+RESULT not attacker(ss[]) is true.
+RESULT event(Dealt(i,ser,kr,kn,n_4)) ==> event(PolicyIssued(ser)) && event(Reserve(ser,kr)) is true.
+RESULT event(Dealt(i,ser,kr,kn,n_4)) ==> event(Offered(kr,kn,n_4)) is true.
+RESULT event(Dealt(two,ser,kr,kn,n_4)) ==> event(HoldsLost(two,ser,one)) is true.
+RESULT event(Dealt(two,ser,kr,kn,n_4)) ==> event(SaysLost(three,ser,one,n_4)) is true.
+RESULT not event(Dealt(i,ser,kr,kn,n_4)) is false.
+### replace-one-custodian-compromised-one-statement-enough.pv
+RESULT not attacker(ss[]) is true.
+RESULT event(Dealt(i,ser,kr,kn,n_4)) ==> event(PolicyIssued(ser)) && event(Reserve(ser,kr)) is true.
+RESULT event(Dealt(i,ser,kr,kn,n_4)) ==> event(Offered(kr,kn,n_4)) is true.
+RESULT event(Dealt(two,ser,kr,kn,n_4)) ==> event(HoldsLost(two,ser,one)) is false.
+RESULT event(Dealt(two,ser,kr,kn,n_4)) ==> event(SaysLost(three,ser,one,n_4)) is false.
+RESULT not event(Dealt(i,ser,kr,kn,n_4)) is false.
+### replace-one-custodian-compromised.pv
+RESULT not attacker(ss[]) is true.
+RESULT event(Dealt(i,ser,kr,kn,n_4)) ==> event(PolicyIssued(ser)) && event(Reserve(ser,kr)) is true.
+RESULT event(Dealt(i,ser,kr,kn,n_4)) ==> event(Offered(kr,kn,n_4)) is true.
+RESULT event(Dealt(two,ser,kr,kn,n_4)) ==> event(HoldsLost(two,ser,one)) is true.
+RESULT event(Dealt(two,ser,kr,kn,n_4)) ==> event(SaysLost(three,ser,one,n_4)) is false.
+RESULT not event(Dealt(i,ser,kr,kn,n_4)) is false.
+### replace-reserve-signing-key-stolen-nochip.pv
+RESULT not attacker(ss[]) is false.
+RESULT event(Dealt(i,ser,kr,kn,n_4)) ==> event(PolicyIssued(ser)) && event(Reserve(ser,kr)) is true.
+RESULT event(Dealt(i,ser,kr,kn,n_4)) ==> event(Offered(kr,kn,n_4)) is false.
+RESULT event(Dealt(two,ser,kr,kn,n_4)) ==> event(HoldsLost(two,ser,one)) is true.
+RESULT event(Dealt(two,ser,kr,kn,n_4)) ==> event(SaysLost(three,ser,one,n_4)) is true.
+RESULT not event(Dealt(i,ser,kr,kn,n_4)) is false.
+### replace-reserve-signing-key-stolen.pv
+RESULT not attacker(ss[]) is true.
+RESULT event(Dealt(i,ser,kr,kn,n_4)) ==> event(PolicyIssued(ser)) && event(Reserve(ser,kr)) is true.
+RESULT event(Dealt(i,ser,kr,kn,n_4)) ==> event(Offered(kr,kn,n_4)) is true.
+RESULT event(Dealt(two,ser,kr,kn,n_4)) ==> event(HoldsLost(two,ser,one)) is true.
+RESULT event(Dealt(two,ser,kr,kn,n_4)) ==> event(SaysLost(three,ser,one,n_4)) is true.
+RESULT not event(Dealt(i,ser,kr,kn,n_4)) is false.
+### replace-tee-key-leaked.pv
+RESULT not attacker(ss[]) is true.
+RESULT event(Dealt(i,ser,kr,kn,n_4)) ==> event(PolicyIssued(ser)) && event(Reserve(ser,kr)) is true.
+RESULT event(Dealt(i,ser,kr,kn,n_4)) ==> event(Offered(kr,kn,n_4)) is true.
+RESULT event(Dealt(two,ser,kr,kn,n_4)) ==> event(HoldsLost(two,ser,one)) is true.
+RESULT event(Dealt(two,ser,kr,kn,n_4)) ==> event(SaysLost(three,ser,one,n_4)) is true.
+RESULT not event(Dealt(i,ser,kr,kn,n_4)) is false.
+### returnpath-base.pv
+RESULT not attacker(payload[]) is true.
+RESULT not attacker(cand_1[m5_1 = v,m4 = v_1,m2 = v_2,!1 = v_3]) is true.
+RESULT not attacker(probe[m4 = v,m2 = v_1,!1 = v_2]) is true.
+RESULT inj-event(Admitted(mw_1,nc_2,ns_2,ctx_2)) ==> inj-event(WorkerQuoted(nc_2,ns_2,ctx_2)) is true.
+RESULT not event(Admitted(meas_bad,nc_2,ns_2,ctx_2)) is true.
+RESULT inj-event(VaultVerified(mv_1,nc_2,prop_2)) ==> inj-event(VaultQuoted(nc_2,prop_2)) is true.
+RESULT inj-event(Judged(mf_1,cand_2)) ==> inj-event(Produced(mf_1,cand_2)) is true.
+RESULT inj-event(Produced(mf_1,cand_2)) ==> inj-event(Issued(mf_1)) is true.
+### returnpath-notls-nononce.pv
+RESULT not attacker(payload[]) is true.
+RESULT not attacker(cand_1[m5_1 = v,m4 = v_1,m2 = v_2,!1 = v_3]) is false.
+RESULT not attacker(probe[m4 = v,m2 = v_1,!1 = v_2]) is false.
+RESULT inj-event(Admitted(mw_1,nc_2,ns_2,ctx_2)) ==> inj-event(WorkerQuoted(nc_2,ns_2,ctx_2)) is false.
+RESULT (even event(Admitted(mw_1,nc_2,ns_2,ctx_2)) ==> event(WorkerQuoted(nc_2,ns_2,ctx_2)) is false.)
+RESULT not event(Admitted(meas_bad,nc_2,ns_2,ctx_2)) is true.
+RESULT inj-event(VaultVerified(mv_1,nc_2,prop_2)) ==> inj-event(VaultQuoted(nc_2,prop_2)) is false.
+RESULT (even event(VaultVerified(mv_1,nc_2,prop_2)) ==> event(VaultQuoted(nc_2,prop_2)) is false.)
+RESULT inj-event(Judged(mf_1,cand_2)) ==> inj-event(Produced(mf_1,cand_2)) is true.
+RESULT inj-event(Produced(mf_1,cand_2)) ==> inj-event(Issued(mf_1)) is false.
+RESULT (but event(Produced(mf_1,cand_2)) ==> event(Issued(mf_1)) is true.)
+### returnpath-notls-sealing-key-leaked.pv
+RESULT not attacker(payload[]) is false.
+RESULT not attacker(cand_1[m5_1 = v,m4 = v_1,m2 = v_2,!1 = v_3]) is false.
+RESULT not attacker(probe[m4 = v,m2 = v_1,!1 = v_2]) is false.
+RESULT inj-event(Admitted(mw_1,nc_2,ns_2,ctx_2)) ==> inj-event(WorkerQuoted(nc_2,ns_2,ctx_2)) is true.
+RESULT not event(Admitted(meas_bad,nc_2,ns_2,ctx_2)) is true.
+RESULT inj-event(VaultVerified(mv_1,nc_2,prop_2)) ==> inj-event(VaultQuoted(nc_2,prop_2)) is true.
+RESULT inj-event(Judged(mf_1,cand_2)) ==> inj-event(Produced(mf_1,cand_2)) is true.
+RESULT inj-event(Produced(mf_1,cand_2)) ==> inj-event(Issued(mf_1)) is false.
+RESULT (even event(Produced(mf_1,cand_2)) ==> event(Issued(mf_1)) is false.)
+### returnpath-notls-worker-signing-key-leaked.pv
+RESULT not attacker(payload[]) is true.
+RESULT not attacker(cand_1[m5_1 = v,m4 = v_1,m2 = v_2,!1 = v_3]) is false.
+RESULT not attacker(probe[m4 = v,m2 = v_1,!1 = v_2]) is false.
+RESULT inj-event(Admitted(mw_1,nc_2,ns_2,ctx_2)) ==> inj-event(WorkerQuoted(nc_2,ns_2,ctx_2)) is true.
+RESULT not event(Admitted(meas_bad,nc_2,ns_2,ctx_2)) is true.
+RESULT inj-event(VaultVerified(mv_1,nc_2,prop_2)) ==> inj-event(VaultQuoted(nc_2,prop_2)) is true.
+RESULT inj-event(Judged(mf_1,cand_2)) ==> inj-event(Produced(mf_1,cand_2)) is false.
+RESULT (even event(Judged(mf_1,cand_2)) ==> event(Produced(mf_1,cand_2)) is false.)
+RESULT inj-event(Produced(mf_1,cand_2)) ==> inj-event(Issued(mf_1)) is false.
+RESULT (but event(Produced(mf_1,cand_2)) ==> event(Issued(mf_1)) is true.)
+### returnpath-notls.pv
+RESULT not attacker(payload[]) is true.
+RESULT not attacker(cand_1[m5_1 = v,m4 = v_1,m2 = v_2,!1 = v_3]) is false.
+RESULT not attacker(probe[m4 = v,m2 = v_1,!1 = v_2]) is false.
+RESULT inj-event(Admitted(mw_1,nc_2,ns_2,ctx_2)) ==> inj-event(WorkerQuoted(nc_2,ns_2,ctx_2)) is true.
+RESULT not event(Admitted(meas_bad,nc_2,ns_2,ctx_2)) is true.
+RESULT inj-event(VaultVerified(mv_1,nc_2,prop_2)) ==> inj-event(VaultQuoted(nc_2,prop_2)) is true.
+RESULT inj-event(Judged(mf_1,cand_2)) ==> inj-event(Produced(mf_1,cand_2)) is true.
+RESULT inj-event(Produced(mf_1,cand_2)) ==> inj-event(Issued(mf_1)) is false.
+RESULT (but event(Produced(mf_1,cand_2)) ==> event(Issued(mf_1)) is true.)
+### returnpath-sealing-key-leaked.pv
+RESULT not attacker(payload[]) is true.
+RESULT not attacker(cand_1[m5_1 = v,m4 = v_1,m2 = v_2,!1 = v_3]) is true.
+RESULT not attacker(probe[m4 = v,m2 = v_1,!1 = v_2]) is true.
+RESULT inj-event(Admitted(mw_1,nc_2,ns_2,ctx_2)) ==> inj-event(WorkerQuoted(nc_2,ns_2,ctx_2)) is true.
+RESULT not event(Admitted(meas_bad,nc_2,ns_2,ctx_2)) is true.
+RESULT inj-event(VaultVerified(mv_1,nc_2,prop_2)) ==> inj-event(VaultQuoted(nc_2,prop_2)) is true.
+RESULT inj-event(Judged(mf_1,cand_2)) ==> inj-event(Produced(mf_1,cand_2)) is true.
+RESULT inj-event(Produced(mf_1,cand_2)) ==> inj-event(Issued(mf_1)) is true.
+### returnpath-tee-key-leaked.pv
+RESULT not attacker(payload[]) is true.
+RESULT not attacker(cand_1[m5_1 = v,m4 = v_1,m2 = v_2,!1 = v_3]) is true.
+RESULT not attacker(probe[m4 = v,m2 = v_1,!1 = v_2]) is true.
+RESULT inj-event(Admitted(mw_1,nc_2,ns_2,ctx_2)) ==> inj-event(WorkerQuoted(nc_2,ns_2,ctx_2)) is false.
+RESULT (even event(Admitted(mw_1,nc_2,ns_2,ctx_2)) ==> event(WorkerQuoted(nc_2,ns_2,ctx_2)) is false.)
+RESULT not event(Admitted(meas_bad,nc_2,ns_2,ctx_2)) is true.
+RESULT inj-event(VaultVerified(mv_1,nc_2,prop_2)) ==> inj-event(VaultQuoted(nc_2,prop_2)) is true.
+RESULT inj-event(Judged(mf_1,cand_2)) ==> inj-event(Produced(mf_1,cand_2)) is true.
+RESULT inj-event(Produced(mf_1,cand_2)) ==> inj-event(Issued(mf_1)) is true.
+### returnpath-vault-tls-key-leaked.pv
+RESULT not attacker(payload[]) is true.
+RESULT not attacker(cand_1[m5_1 = v,m4 = v_1,m2 = v_2,!1 = v_3]) is false.
+RESULT not attacker(probe[m4 = v,m2 = v_1,!1 = v_2]) is false.
+RESULT inj-event(Admitted(mw_1,nc_2,ns_2,ctx_2)) ==> inj-event(WorkerQuoted(nc_2,ns_2,ctx_2)) is true.
+RESULT not event(Admitted(meas_bad,nc_2,ns_2,ctx_2)) is true.
+RESULT inj-event(VaultVerified(mv_1,nc_2,prop_2)) ==> inj-event(VaultQuoted(nc_2,prop_2)) is true.
+RESULT inj-event(Judged(mf_1,cand_2)) ==> inj-event(Produced(mf_1,cand_2)) is true.
+RESULT inj-event(Produced(mf_1,cand_2)) ==> inj-event(Issued(mf_1)) is false.
+RESULT (but event(Produced(mf_1,cand_2)) ==> event(Issued(mf_1)) is true.)
+### returnpath-worker-signing-key-leaked.pv
+RESULT not attacker(payload[]) is true.
+RESULT not attacker(cand_1[m5_1 = v,m4 = v_1,m2 = v_2,!1 = v_3]) is true.
+RESULT not attacker(probe[m4 = v,m2 = v_1,!1 = v_2]) is true.
+RESULT inj-event(Admitted(mw_1,nc_2,ns_2,ctx_2)) ==> inj-event(WorkerQuoted(nc_2,ns_2,ctx_2)) is true.
+RESULT not event(Admitted(meas_bad,nc_2,ns_2,ctx_2)) is true.
+RESULT inj-event(VaultVerified(mv_1,nc_2,prop_2)) ==> inj-event(VaultQuoted(nc_2,prop_2)) is true.
+RESULT inj-event(Judged(mf_1,cand_2)) ==> inj-event(Produced(mf_1,cand_2)) is true.
+RESULT inj-event(Produced(mf_1,cand_2)) ==> inj-event(Issued(mf_1)) is true.
+### ring-base.pv
+RESULT not attacker(kg[]) is true.
+RESULT event(DecidedBy(i,ser,t_13,g_13)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(DecidedBy(i,ser,t_13,g_13)) ==> event(SentinelReported(t_13,g_13)) is true.
+RESULT event(ReleasedTo(i,ser,t_13,x_7)) ==> event(FleetNames(ser,x_7)) is true.
+RESULT event(Opened(ser,t_13,x_7,g_13,k_7,i,j)) ==> event(FleetNames(ser,x_7)) is true.
+RESULT event(Opened(ser,t_13,x_7,g_13,k_7,i,j)) ==> event(DecidedBy(i,ser,t_13,g_13)) && event(DecidedBy(j,ser,t_13,g_13)) is true.
+RESULT event(ReleasedAgain(i,ser,t_13,x_7,y)) ==> event(GaveUp(x_7,i,t_13)) is true.
+RESULT event(WordGiven(i,ser,t_13,x_7,g_13)) ==> event(Opened(ser,t_13,x_7,g_13,k_7,a,b)) is true.
+RESULT event(WentOnWith(ser,t_13,x_7,g_13,one)) ==> event(WordGiven(one,ser,t_13,x_7,g_13)) is true.
+RESULT event(WentOnWith(ser,t_13,x_7,g_13,two)) ==> event(WordGiven(two,ser,t_13,x_7,g_13)) is true.
+RESULT event(WentOn(ser,t_13,x_7)) && event(WentOn(ser,t_13,y)) ==> x_7 = y is true.
+RESULT not event(WentOn(ser,t_13,x_7)) is false.
+RESULT not event(ReleasedAgain(i,ser,t_13,x_7,y)) is false.
+### ring-copy-forged.pv
+RESULT event(CopyKept(t_1,g_1,b_1)) ==> event(SealedBundle(t_1,g_1,b_1)) is false.
+RESULT not event(CopyKept(t_1,g_1,b_1)) is false.
+### ring-copy-primary-seed-leaked.pv
+RESULT event(CopyKept(t_1,g_1,b_1)) ==> event(SealedBundle(t_1,g_1,b_1)) is true.
+RESULT not event(CopyKept(t_1,g_1,b_1)) is false.
+### ring-copy.pv
+RESULT event(CopyKept(t_1,g_1,b_1)) ==> event(SealedBundle(t_1,g_1,b_1)) is true.
+RESULT not event(CopyKept(t_1,g_1,b_1)) is false.
+### ring-give-up-forged.pv
+RESULT event(ReleasedAgain(i,ser,t_12,x,y)) ==> event(GaveUp(x,i,t_12)) is false.
+RESULT event(ReleasedTo(i,ser,t_12,x)) ==> event(FleetNames(ser,x)) is true.
+RESULT not event(ReleasedAgain(i,ser,t_12,x,y)) is false.
+### ring-give-up-without-chip.pv
+RESULT event(ReleasedAgain(i,ser,t_12,x,y)) ==> event(GaveUp(x,i,t_12)) is false.
+RESULT event(ReleasedTo(i,ser,t_12,x)) ==> event(FleetNames(ser,x)) is true.
+RESULT not event(ReleasedAgain(i,ser,t_12,x,y)) is false.
+### ring-lease-one-behind.pv
+RESULT event(ExtendedWith(x,t_18,n_18,one)) ==> event(LeaseWord(one,t_18,x,n_18)) is true.
+RESULT event(ExtendedWith(x,t_18,n_18,two)) ==> event(LeaseWord(two,t_18,x,n_18)) is true.
+RESULT not event(Extended(cidA,zero,ph1)) is false.
+RESULT event(StoodDown(x,t_18,tl_12,y)) ==> event(LeaseWord(one,tl_12,y,n_18)) || event(LeaseWord(two,tl_12,y,n_18)) is true.
+RESULT not event(Extended(cidA,zero,ph0)) is false.
+RESULT not event(Extended(cidB,next,ph1)) is false.
+RESULT not event(StoodDown(cidA,zero,next,cidB)) is false.
+RESULT not event(StoodDown(cidC,next,next,cidB)) is false.
+### ring-lease-one-custodian-compromised.pv
+RESULT event(ExtendedWith(x,t_18,n_18,one)) ==> event(LeaseWord(one,t_18,x,n_18)) is true.
+RESULT event(ExtendedWith(x,t_18,n_18,two)) ==> event(LeaseWord(two,t_18,x,n_18)) is true.
+RESULT not event(Extended(cidA,zero,ph1)) is true.
+RESULT event(StoodDown(x,t_18,tl_12,y)) ==> event(LeaseWord(one,tl_12,y,n_18)) || event(LeaseWord(two,tl_12,y,n_18)) is true.
+RESULT not event(Extended(cidA,zero,ph0)) is false.
+RESULT not event(Extended(cidB,next,ph1)) is false.
+RESULT not event(StoodDown(cidA,zero,next,cidB)) is false.
+RESULT not event(StoodDown(cidC,next,next,cidB)) is false.
+### ring-lease-one-word.pv
+RESULT event(ExtendedWith(x,t_18,n_18,one)) ==> event(LeaseWord(one,t_18,x,n_18)) is true.
+RESULT event(ExtendedWith(x,t_18,n_18,two)) ==> event(LeaseWord(two,t_18,x,n_18)) is true.
+RESULT not event(Extended(cidA,zero,ph1)) is false.
+RESULT event(StoodDown(x,t_18,tl_12,y)) ==> event(LeaseWord(one,tl_12,y,n_18)) || event(LeaseWord(two,tl_12,y,n_18)) is false.
+RESULT not event(Extended(cidA,zero,ph0)) is false.
+RESULT not event(Extended(cidB,next,ph1)) is false.
+RESULT not event(StoodDown(cidA,zero,next,cidB)) is false.
+RESULT not event(StoodDown(cidC,next,next,cidB)) is false.
+### ring-lease-replayed.pv
+RESULT event(ExtendedWith(x,t_18,n_18,one)) ==> event(LeaseWord(one,t_18,x,n_18)) is false.
+RESULT event(ExtendedWith(x,t_18,n_18,two)) ==> event(LeaseWord(two,t_18,x,n_18)) is false.
+RESULT not event(Extended(cidA,zero,ph1)) is false.
+RESULT event(StoodDown(x,t_18,tl_12,y)) ==> event(LeaseWord(one,tl_12,y,n_18)) || event(LeaseWord(two,tl_12,y,n_18)) is true.
+RESULT not event(Extended(cidA,zero,ph0)) is false.
+RESULT not event(Extended(cidB,next,ph1)) is false.
+RESULT not event(StoodDown(cidA,zero,next,cidB)) is false.
+RESULT not event(StoodDown(cidC,next,next,cidB)) is false.
+### ring-lease.pv
+RESULT event(ExtendedWith(x,t_18,n_18,one)) ==> event(LeaseWord(one,t_18,x,n_18)) is true.
+RESULT event(ExtendedWith(x,t_18,n_18,two)) ==> event(LeaseWord(two,t_18,x,n_18)) is true.
+RESULT not event(Extended(cidA,zero,ph1)) is true.
+RESULT event(StoodDown(x,t_18,tl_12,y)) ==> event(LeaseWord(one,tl_12,y,n_18)) || event(LeaseWord(two,tl_12,y,n_18)) is true.
+RESULT not event(Extended(cidA,zero,ph0)) is false.
+RESULT not event(Extended(cidB,next,ph1)) is false.
+RESULT not event(StoodDown(cidA,zero,next,cidB)) is false.
+RESULT not event(StoodDown(cidC,next,next,cidB)) is false.
+### ring-next-policy-again.pv
+RESULT event(DecidedBy(i,ser_2,t_5,x,g_5)) ==> event(SentinelReported(t_5,x,g_5)) && event(PrimaryOf(t_5,x)) is true.
+RESULT event(DecidedBy(i,ser_2,t_5,x,g_5)) ==> event(InForce(ser_2)) is true.
+RESULT not event(DecidedBy(i,ser_2,t_5,x,g_5)) is false.
+### ring-next-policy-another-ring.pv
+RESULT event(DecidedBy(i,ser_2,t_5,x,g_5)) ==> event(SentinelReported(t_5,x,g_5)) && event(PrimaryOf(t_5,x)) is false.
+RESULT event(DecidedBy(i,ser_2,t_5,x,g_5)) ==> event(InForce(ser_2)) is true.
+RESULT not event(DecidedBy(i,ser_2,t_5,x,g_5)) is false.
+### ring-next-policy-turns-anew.pv
+RESULT event(DecidedBy(i,ser_2,t_5,x,g_5)) ==> event(SentinelReported(t_5,x,g_5)) && event(PrimaryOf(t_5,x)) is false.
+RESULT event(DecidedBy(i,ser_2,t_5,x,g_5)) ==> event(InForce(ser_2)) is true.
+RESULT not event(DecidedBy(i,ser_2,t_5,x,g_5)) is false.
+### ring-next-policy.pv
+RESULT event(DecidedBy(i,ser_2,t_5,x,g_5)) ==> event(SentinelReported(t_5,x,g_5)) && event(PrimaryOf(t_5,x)) is true.
+RESULT event(DecidedBy(i,ser_2,t_5,x,g_5)) ==> event(InForce(ser_2)) is true.
+RESULT not event(DecidedBy(i,ser_2,t_5,x,g_5)) is false.
+### ring-old-primary-reports.pv
+RESULT event(DecidedBy(i,ser_1,t_4,x,g_4)) ==> event(SentinelReported(t_4,x,g_4)) && event(PrimaryOf(t_4,x)) is false.
+RESULT event(DecidedBy(i,ser_1,t_4,x,g_4)) ==> event(InForce(ser_1)) is true.
+RESULT not event(DecidedBy(i,ser_1,t_4,x,g_4)) is false.
+### ring-old-primary.pv
+RESULT event(ExtendedWith(x,t_18,n_18,one)) ==> event(LeaseWord(one,t_18,x,n_18)) is false.
+RESULT event(ExtendedWith(x,t_18,n_18,two)) ==> event(LeaseWord(two,t_18,x,n_18)) is false.
+RESULT not event(Extended(cidA,zero,ph1)) is false.
+RESULT event(StoodDown(x,t_18,tl,y)) ==> event(LeaseWord(one,tl,y,n_18)) || event(LeaseWord(two,tl,y,n_18)) is true.
+RESULT not event(Extended(cidA,zero,ph0)) is false.
+RESULT not event(Extended(cidB,next,ph1)) is false.
+RESULT not event(StoodDown(cidA,zero,next,cidB)) is true.
+RESULT not event(StoodDown(cidC,next,next,cidB)) is true.
+### ring-one-custodian-compromised.pv
+RESULT not attacker(kg[]) is true.
+RESULT event(DecidedBy(i,ser,t_13,g_13)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(DecidedBy(i,ser,t_13,g_13)) ==> event(SentinelReported(t_13,g_13)) is true.
+RESULT event(ReleasedTo(i,ser,t_13,x_7)) ==> event(FleetNames(ser,x_7)) is true.
+RESULT event(Opened(ser,t_13,x_7,g_13,k_7,i,j)) ==> event(FleetNames(ser,x_7)) is true.
+RESULT event(Opened(ser,t_13,x_7,g_13,k_7,i,j)) ==> event(DecidedBy(i,ser,t_13,g_13)) && event(DecidedBy(j,ser,t_13,g_13)) is false.
+RESULT event(ReleasedAgain(i,ser,t_13,x_7,y)) ==> event(GaveUp(x_7,i,t_13)) is true.
+RESULT event(WordGiven(i,ser,t_13,x_7,g_13)) ==> event(Opened(ser,t_13,x_7,g_13,k_7,a,b)) is true.
+RESULT event(WentOnWith(ser,t_13,x_7,g_13,one)) ==> event(WordGiven(one,ser,t_13,x_7,g_13)) is true.
+RESULT event(WentOnWith(ser,t_13,x_7,g_13,two)) ==> event(WordGiven(two,ser,t_13,x_7,g_13)) is true.
+RESULT event(WentOn(ser,t_13,x_7)) && event(WentOn(ser,t_13,y)) ==> x_7 = y is false.
+RESULT not event(WentOn(ser,t_13,x_7)) is false.
+RESULT not event(ReleasedAgain(i,ser,t_13,x_7,y)) is false.
+### ring-policy-rolled-back.pv
+RESULT event(DecidedBy(i,ser_2,t_5,x,g_5)) ==> event(SentinelReported(t_5,x,g_5)) && event(PrimaryOf(t_5,x)) is false.
+RESULT event(DecidedBy(i,ser_2,t_5,x,g_5)) ==> event(InForce(ser_2)) is false.
+RESULT not event(DecidedBy(i,ser_2,t_5,x,g_5)) is false.
+### ring-primary-names-next.pv
+RESULT not attacker(kg[]) is true.
+RESULT event(DecidedBy(i,ser,t_13,g_13)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(DecidedBy(i,ser,t_13,g_13)) ==> event(SentinelReported(t_13,g_13)) is true.
+RESULT event(ReleasedTo(i,ser,t_13,x_7)) ==> event(FleetNames(ser,x_7)) is false.
+RESULT event(Opened(ser,t_13,x_7,g_13,k_7,i,j)) ==> event(FleetNames(ser,x_7)) is false.
+RESULT event(Opened(ser,t_13,x_7,g_13,k_7,i,j)) ==> event(DecidedBy(i,ser,t_13,g_13)) && event(DecidedBy(j,ser,t_13,g_13)) is true.
+RESULT event(ReleasedAgain(i,ser,t_13,x_7,y)) ==> event(GaveUp(x_7,i,t_13)) is true.
+RESULT event(WordGiven(i,ser,t_13,x_7,g_13)) ==> event(Opened(ser,t_13,x_7,g_13,k_7,a,b)) is true.
+RESULT event(WentOnWith(ser,t_13,x_7,g_13,one)) ==> event(WordGiven(one,ser,t_13,x_7,g_13)) is true.
+RESULT event(WentOnWith(ser,t_13,x_7,g_13,two)) ==> event(WordGiven(two,ser,t_13,x_7,g_13)) is true.
+RESULT event(WentOn(ser,t_13,x_7)) && event(WentOn(ser,t_13,y)) ==> x_7 = y is true.
+RESULT not event(WentOn(ser,t_13,x_7)) is false.
+RESULT not event(ReleasedAgain(i,ser,t_13,x_7,y)) is false.
+### ring-redeal-mid-move.pv
+RESULT not attacker_p1(kg1[]) is true.
+RESULT not attacker_p1(kg2[]) is false.
+RESULT event(Dealt(e,two)) ==> e = pk(skE4[]) is false.
+RESULT not event(Dealt(e,two)) is false.
+### ring-redeal-set-resets.pv
+RESULT not attacker(kg1[]) is true.
+RESULT not attacker(kg2[]) is false.
+RESULT event(Dealt(e,two)) ==> e = pk(skE4[]) is false.
+RESULT not event(Dealt(e,two)) is false.
+### ring-redeal-two-of-the-old-set-copy-goes-back.pv
+RESULT not attacker(kg1[]) is false.
+RESULT not attacker(kg2[]) is false.
+RESULT event(Dealt(e,two)) ==> e = pk(skE4[]) is false.
+RESULT not event(Dealt(e,two)) is false.
+### ring-redeal-two-of-the-old-set-copy-on-its-face.pv
+RESULT not attacker(kg1[]) is false.
+RESULT not attacker(kg2[]) is false.
+RESULT event(Dealt(e,two)) ==> e = pk(skE4[]) is false.
+RESULT not event(Dealt(e,two)) is false.
+### ring-redeal-two-of-the-old-set-copy.pv
+RESULT not attacker(kg1[]) is false.
+RESULT not attacker(kg2[]) is true.
+RESULT event(Dealt(e,two)) ==> e = pk(skE4[]) is true.
+RESULT not event(Dealt(e,two)) is false.
+### ring-redeal-two-of-the-old-set.pv
+RESULT not attacker(kg1[]) is false.
+RESULT not attacker(kg2[]) is false.
+RESULT event(Dealt(e,two)) ==> e = pk(skE4[]) is true.
+RESULT not event(Dealt(e,two)) is false.
+### ring-redeal.pv
+RESULT not attacker(kg1[]) is true.
+RESULT not attacker(kg2[]) is true.
+RESULT event(Dealt(e,two)) ==> e = pk(skE4[]) is true.
+RESULT not event(Dealt(e,two)) is false.
+### ring-second-release-seeds-leaked.pv
+RESULT event(ReleasedAgain(i,ser,t_12,x,y)) ==> event(GaveUp(x,i,t_12)) is true.
+RESULT event(ReleasedTo(i,ser,t_12,x)) ==> event(FleetNames(ser,x)) is true.
+RESULT not event(ReleasedAgain(i,ser,t_12,x,y)) is false.
+### ring-second-release.pv
+RESULT event(ReleasedAgain(i,ser,t_12,x,y)) ==> event(GaveUp(x,i,t_12)) is true.
+RESULT event(ReleasedTo(i,ser,t_12,x)) ==> event(FleetNames(ser,x)) is true.
+RESULT not event(ReleasedAgain(i,ser,t_12,x,y)) is false.
+### ring-second-turn.pv
+RESULT event(DecidedBy(i,ser_1,t_4,x,g_4)) ==> event(SentinelReported(t_4,x,g_4)) && event(PrimaryOf(t_4,x)) is true.
+RESULT event(DecidedBy(i,ser_1,t_4,x,g_4)) ==> event(InForce(ser_1)) is true.
+RESULT not event(DecidedBy(i,ser_1,t_4,x,g_4)) is false.
+### ring-server-seeds-leaked.pv
+RESULT not attacker(kg[]) is true.
+RESULT event(DecidedBy(i,ser,t_13,g_13)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(DecidedBy(i,ser,t_13,g_13)) ==> event(SentinelReported(t_13,g_13)) is true.
+RESULT event(ReleasedTo(i,ser,t_13,x_7)) ==> event(FleetNames(ser,x_7)) is true.
+RESULT event(Opened(ser,t_13,x_7,g_13,k_7,i,j)) ==> event(FleetNames(ser,x_7)) is true.
+RESULT event(Opened(ser,t_13,x_7,g_13,k_7,i,j)) ==> event(DecidedBy(i,ser,t_13,g_13)) && event(DecidedBy(j,ser,t_13,g_13)) is true.
+RESULT event(ReleasedAgain(i,ser,t_13,x_7,y)) ==> event(GaveUp(x_7,i,t_13)) is true.
+RESULT event(WordGiven(i,ser,t_13,x_7,g_13)) ==> event(Opened(ser,t_13,x_7,g_13,k_7,a,b)) is true.
+RESULT event(WentOnWith(ser,t_13,x_7,g_13,one)) ==> event(WordGiven(one,ser,t_13,x_7,g_13)) is true.
+RESULT event(WentOnWith(ser,t_13,x_7,g_13,two)) ==> event(WordGiven(two,ser,t_13,x_7,g_13)) is true.
+RESULT event(WentOn(ser,t_13,x_7)) && event(WentOn(ser,t_13,y)) ==> x_7 = y is true.
+RESULT not event(WentOn(ser,t_13,x_7)) is false.
+RESULT not event(ReleasedAgain(i,ser,t_13,x_7,y)) is false.
+### ring-stop-forged.pv
+RESULT not attacker_p1(kg[]) is true.
+RESULT event(SentinelStopped(s)) ==> event(StopSigned(s)) is false.
+RESULT not event(AuthorizedIn(ph1)) is true.
+RESULT not event(OpenedIn(ph1)) is true.
+RESULT not event(WordIn(ph1)) is true.
+RESULT not event(WordIn(ph0)) is false.
+RESULT not event(SentinelStopped(s)) is false.
+### ring-stop-one-custodian-compromised.pv
+RESULT not attacker_p1(kg[]) is true.
+RESULT event(SentinelStopped(s)) ==> event(StopSigned(s)) is true.
+RESULT not event(AuthorizedIn(ph1)) is true.
+RESULT not event(OpenedIn(ph1)) is true.
+RESULT not event(WordIn(ph1)) is true.
+RESULT not event(WordIn(ph0)) is false.
+RESULT not event(SentinelStopped(s)) is false.
+### ring-stop-reached-one.pv
+RESULT not attacker_p1(kg[]) is true.
+RESULT event(SentinelStopped(s)) ==> event(StopSigned(s)) is true.
+RESULT not event(AuthorizedIn(ph1)) is false.
+RESULT not event(OpenedIn(ph1)) is false.
+RESULT not event(WordIn(ph1)) is false.
+RESULT not event(WordIn(ph0)) is false.
+RESULT not event(SentinelStopped(s)) is false.
+### ring-stop.pv
+RESULT not attacker_p1(kg[]) is true.
+RESULT event(SentinelStopped(s)) ==> event(StopSigned(s)) is true.
+RESULT not event(AuthorizedIn(ph1)) is true.
+RESULT not event(OpenedIn(ph1)) is true.
+RESULT not event(WordIn(ph1)) is true.
+RESULT not event(WordIn(ph0)) is false.
+RESULT not event(SentinelStopped(s)) is false.
+### ring-stranger-same-image.pv
+RESULT not attacker(kg[]) is true.
+RESULT event(DecidedBy(i,ser,t_13,g_13)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(DecidedBy(i,ser,t_13,g_13)) ==> event(SentinelReported(t_13,g_13)) is true.
+RESULT event(ReleasedTo(i,ser,t_13,x_7)) ==> event(FleetNames(ser,x_7)) is false.
+RESULT event(Opened(ser,t_13,x_7,g_13,k_7,i,j)) ==> event(FleetNames(ser,x_7)) is false.
+RESULT event(Opened(ser,t_13,x_7,g_13,k_7,i,j)) ==> event(DecidedBy(i,ser,t_13,g_13)) && event(DecidedBy(j,ser,t_13,g_13)) is true.
+RESULT event(ReleasedAgain(i,ser,t_13,x_7,y)) ==> event(GaveUp(x_7,i,t_13)) is true.
+RESULT event(WordGiven(i,ser,t_13,x_7,g_13)) ==> event(Opened(ser,t_13,x_7,g_13,k_7,a,b)) is true.
+RESULT event(WentOnWith(ser,t_13,x_7,g_13,one)) ==> event(WordGiven(one,ser,t_13,x_7,g_13)) is true.
+RESULT event(WentOnWith(ser,t_13,x_7,g_13,two)) ==> event(WordGiven(two,ser,t_13,x_7,g_13)) is true.
+RESULT event(WentOn(ser,t_13,x_7)) && event(WentOn(ser,t_13,y)) ==> x_7 = y is true.
+RESULT not event(WentOn(ser,t_13,x_7)) is false.
+RESULT not event(ReleasedAgain(i,ser,t_13,x_7,y)) is false.
+### ring-stranger-stolen-seed.pv
+RESULT not attacker(kg[]) is true.
+RESULT event(DecidedBy(i,ser,t_13,g_13)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(DecidedBy(i,ser,t_13,g_13)) ==> event(SentinelReported(t_13,g_13)) is true.
+RESULT event(ReleasedTo(i,ser,t_13,x_7)) ==> event(FleetNames(ser,x_7)) is true.
+RESULT event(Opened(ser,t_13,x_7,g_13,k_7,i,j)) ==> event(FleetNames(ser,x_7)) is true.
+RESULT event(Opened(ser,t_13,x_7,g_13,k_7,i,j)) ==> event(DecidedBy(i,ser,t_13,g_13)) && event(DecidedBy(j,ser,t_13,g_13)) is true.
+RESULT event(ReleasedAgain(i,ser,t_13,x_7,y)) ==> event(GaveUp(x_7,i,t_13)) is true.
+RESULT event(WordGiven(i,ser,t_13,x_7,g_13)) ==> event(Opened(ser,t_13,x_7,g_13,k_7,a,b)) is true.
+RESULT event(WentOnWith(ser,t_13,x_7,g_13,one)) ==> event(WordGiven(one,ser,t_13,x_7,g_13)) is true.
+RESULT event(WentOnWith(ser,t_13,x_7,g_13,two)) ==> event(WordGiven(two,ser,t_13,x_7,g_13)) is true.
+RESULT event(WentOn(ser,t_13,x_7)) && event(WentOn(ser,t_13,y)) ==> x_7 = y is true.
+RESULT not event(WentOn(ser,t_13,x_7)) is false.
+RESULT not event(ReleasedAgain(i,ser,t_13,x_7,y)) is false.
+### ring-turn-again.pv
+RESULT event(DecidedBy(i,ser_2,t_5,x,g_5)) ==> event(SentinelReported(t_5,x,g_5)) && event(PrimaryOf(t_5,x)) is true.
+RESULT event(DecidedBy(i,ser_2,t_5,x,g_5)) ==> event(InForce(ser_2)) is true.
+RESULT not event(DecidedBy(i,ser_2,t_5,x,g_5)) is false.
+### ring-turn-replayed.pv
+RESULT event(DecidedBy(i,ser_2,t_5,x,g_5)) ==> event(SentinelReported(t_5,x,g_5)) && event(PrimaryOf(t_5,x)) is false.
+RESULT event(DecidedBy(i,ser_2,t_5,x,g_5)) ==> event(InForce(ser_2)) is true.
+RESULT not event(DecidedBy(i,ser_2,t_5,x,g_5)) is false.
+### ring-word-not-bound.pv
+RESULT not attacker(kg[]) is true.
+RESULT event(DecidedBy(i,ser,t_13,g_13)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(DecidedBy(i,ser,t_13,g_13)) ==> event(SentinelReported(t_13,g_13)) is true.
+RESULT event(ReleasedTo(i,ser,t_13,x_7)) ==> event(FleetNames(ser,x_7)) is true.
+RESULT event(Opened(ser,t_13,x_7,g_13,k_7,i,j)) ==> event(FleetNames(ser,x_7)) is true.
+RESULT event(Opened(ser,t_13,x_7,g_13,k_7,i,j)) ==> event(DecidedBy(i,ser,t_13,g_13)) && event(DecidedBy(j,ser,t_13,g_13)) is true.
+RESULT event(ReleasedAgain(i,ser,t_13,x_7,y)) ==> event(GaveUp(x_7,i,t_13)) is true.
+RESULT event(WordGiven(i,ser,t_13,x_7,g_13)) ==> event(Opened(ser,t_13,x_7,g_13,k_7,a,b)) is true.
+RESULT event(WentOnWith(ser,t_13,x_7,g_13,one)) ==> event(WordGiven(one,ser,t_13,x_7,g_13)) is false.
+RESULT event(WentOnWith(ser,t_13,x_7,g_13,two)) ==> event(WordGiven(two,ser,t_13,x_7,g_13)) is false.
+RESULT event(WentOn(ser,t_13,x_7)) && event(WentOn(ser,t_13,y)) ==> x_7 = y is false.
+RESULT not event(WentOn(ser,t_13,x_7)) is false.
+RESULT not event(ReleasedAgain(i,ser,t_13,x_7,y)) is false.
+### ring-word-to-every-server.pv
+RESULT not attacker(kg[]) is true.
+RESULT event(DecidedBy(i,ser,t_13,g_13)) ==> event(PolicyIssued(ser)) is true.
+RESULT event(DecidedBy(i,ser,t_13,g_13)) ==> event(SentinelReported(t_13,g_13)) is true.
+RESULT event(ReleasedTo(i,ser,t_13,x_7)) ==> event(FleetNames(ser,x_7)) is true.
+RESULT event(Opened(ser,t_13,x_7,g_13,k_7,i,j)) ==> event(FleetNames(ser,x_7)) is true.
+RESULT event(Opened(ser,t_13,x_7,g_13,k_7,i,j)) ==> event(DecidedBy(i,ser,t_13,g_13)) && event(DecidedBy(j,ser,t_13,g_13)) is true.
+RESULT event(ReleasedAgain(i,ser,t_13,x_7,y)) ==> event(GaveUp(x_7,i,t_13)) is true.
+RESULT event(WordGiven(i,ser,t_13,x_7,g_13)) ==> event(Opened(ser,t_13,x_7,g_13,k_7,a,b)) is true.
+RESULT event(WentOnWith(ser,t_13,x_7,g_13,one)) ==> event(WordGiven(one,ser,t_13,x_7,g_13)) is true.
+RESULT event(WentOnWith(ser,t_13,x_7,g_13,two)) ==> event(WordGiven(two,ser,t_13,x_7,g_13)) is true.
+RESULT event(WentOn(ser,t_13,x_7)) && event(WentOn(ser,t_13,y)) ==> x_7 = y is false.
+RESULT not event(WentOn(ser,t_13,x_7)) is false.
+RESULT not event(ReleasedAgain(i,ser,t_13,x_7,y)) is false.
+### word-base.pv
+RESULT not attacker_p2(sh_first[]) is true.
+RESULT not attacker_p2(sh_old[]) is true.
+RESULT not attacker_p2(sh_now[]) is false.
+RESULT event(Dealt(k)) ==> event(Named(k)) is true.
+RESULT not event(Held(s_2)) is false.
+### word-both-leaked.pv
+RESULT not attacker_p2(sh_first[]) is true.
+RESULT not attacker_p2(sh_old[]) is false.
+RESULT not attacker_p2(sh_now[]) is false.
+RESULT event(Dealt(k)) ==> event(Named(k)) is false.
+RESULT not event(Held(s_2)) is false.
+### word-key-not-destroyed.pv
+RESULT not attacker_p2(sh_first[]) is true.
+RESULT not attacker_p2(sh_old[]) is false.
+RESULT not attacker_p2(sh_now[]) is false.
+RESULT event(Dealt(k)) ==> event(Named(k)) is true.
+RESULT not event(Held(s_2)) is false.
+### word-next-policy-another-machine-any-signer.pv
+RESULT not attacker(sh_old[]) is true.
+RESULT event(Matched(k)) ==> event(Offered(k)) is false.
+RESULT not event(Matched(k)) is false.
+RESULT not event(Before(k)) is false.
+### word-next-policy-another-machine.pv
+RESULT not attacker(sh_old[]) is true.
+RESULT event(Matched(k)) ==> event(Offered(k)) is true.
+RESULT not event(Matched(k)) is false.
+RESULT not event(Before(k)) is true.
+### word-next-policy.pv
+RESULT not attacker(sh_old[]) is true.
+RESULT event(Matched(k)) ==> event(Offered(k)) is true.
+RESULT not event(Matched(k)) is false.
+RESULT not event(Before(k)) is false.
+### word-signing-key-stolen-nochip.pv
+RESULT not attacker_p2(sh_first[]) is true.
+RESULT not attacker_p2(sh_old[]) is false.
+RESULT not attacker_p2(sh_now[]) is false.
+RESULT event(Dealt(k)) ==> event(Named(k)) is false.
+RESULT not event(Held(s_2)) is false.
+### word-signing-key-stolen.pv
+RESULT not attacker_p2(sh_first[]) is true.
+RESULT not attacker_p2(sh_old[]) is true.
+RESULT not attacker_p2(sh_now[]) is true.
+RESULT event(Dealt(k)) ==> event(Named(k)) is true.
+RESULT not event(Held(s_2)) is false.
+### word-standing-key-kept.pv
+RESULT not attacker_p2(sh_first[]) is false.
+RESULT not attacker_p2(sh_old[]) is true.
+RESULT not attacker_p2(sh_now[]) is false.
+RESULT event(Dealt(k)) ==> event(Named(k)) is true.
+RESULT not event(Held(s_2)) is false.
+### word-tee-key-leaked-nosig.pv
+RESULT not attacker_p2(sh_first[]) is true.
+RESULT not attacker_p2(sh_old[]) is false.
+RESULT not attacker_p2(sh_now[]) is false.
+RESULT event(Dealt(k)) ==> event(Named(k)) is false.
+RESULT not event(Held(s_2)) is false.
+### word-tee-key-leaked.pv
+RESULT not attacker_p2(sh_first[]) is true.
+RESULT not attacker_p2(sh_old[]) is true.
+RESULT not attacker_p2(sh_now[]) is true.
+RESULT event(Dealt(k)) ==> event(Named(k)) is true.
+RESULT not event(Held(s_2)) is false.

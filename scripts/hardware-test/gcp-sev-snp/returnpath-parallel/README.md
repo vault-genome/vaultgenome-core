@@ -13,7 +13,7 @@ audit chain, verified at the end. The guest is an n2d-standard-8
 VG_WORKERS=3 scripts/hardware-test/gcp-sev-snp/returnpath-parallel/run.sh <project> [zone]
 ```
 
-Run on record: `evidence/20261016T122044Z/` (claim C32) — 28.7 s at one
+Run on record: [`runs/gcp-sev-snp/returnpath-parallel/20261016T122044Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/returnpath-parallel/20261016T122044Z) (claim C32) — 28.7 s at one
 session at a time, 17.2 s at three, twelve jobs EXACT; and the host's
 rate limit on the chip's guest requests, found by the run
 (KNOWN_ISSUES #17). The TDX twin: `../../gcp-tdx/returnpath-parallel/`.

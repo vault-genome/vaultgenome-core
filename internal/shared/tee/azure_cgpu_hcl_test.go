@@ -7,17 +7,16 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
 
 // azureHCLEvidence is the HCL report captured from a live Azure
-// Confidential VM (scripts/hardware-test/azure-sev-snp/live-evidence).
+// Confidential VM (test/captures/azure-sev-snp/live).
 func azureHCLEvidence(t *testing.T) []byte {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "scripts", "hardware-test", "azure-sev-snp", "live-evidence", "hcl-report.b64"))
+	raw, err := os.ReadFile("../../../test/captures/azure-sev-snp/live/hcl-report.b64")
 	require.NoError(t, err)
 	blob, err := base64.StdEncoding.DecodeString(string(raw))
 	require.NoError(t, err)

@@ -2,16 +2,17 @@
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: AGPL-3.0-or-later
 """Run ProVerif on every model of this directory and compare the verdicts, model by model, with
-the recorded run; or compare a saved output with the recorded run.
+the recorded ones; or compare a saved output with them.
 
     python3 formal/check_results.py                      # run ProVerif ("proverif" on PATH, or $PROVERIF)
-    python3 formal/check_results.py --out results/proverif-<stamp>.txt
-    python3 formal/check_results.py --compare results/proverif-<stamp>.txt
+    python3 formal/check_results.py --out OUTPUT.txt     # and keep everything it printed
+    python3 formal/check_results.py --compare OUTPUT.txt
+    python3 formal/check_results.py --take OUTPUT.txt    # make that output's verdicts the recorded ones
 
-The recorded run is the file RECORDED names below: ProVerif 2.05 on the models as gen.py writes
-them, one RESULT line per query. A verdict is the RESULT line ProVerif prints for a query; the
-check passes only when every model has exactly the recorded lines, in order. Everything else the
-tool prints (process listings, traces, timings) is kept in the output file and ignored here.
+A verdict is the RESULT line ProVerif prints for a query. verdicts.txt holds those of the recorded
+run, ProVerif 2.05 on the models as gen.py writes them, and names where the run's whole output
+stands. The check passes only when every model has exactly the recorded lines, in order. Everything
+else the tool prints (process listings, traces, timings) is ignored here.
 """
 import argparse
 import datetime
@@ -22,7 +23,8 @@ import subprocess
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
-RECORDED = HERE / "results" / "proverif-20261225T111010Z.txt"
+RECORDED = HERE / "verdicts.txt"
+RUNS = "https://github.com/vault-genome/evidence/blob/main/proofs/"
 MODEL_HEADER = re.compile(r"^### (\S+\.pv)$")
 
 
@@ -79,13 +81,25 @@ def compare(output_text, recorded_text):
     return mismatches == 0 and not missing and not extra
 
 
+def take(path):
+    """The verdicts of a saved output, under the line that says where the run stands."""
+    out, order = verdicts(path.read_text(encoding="utf-8", errors="replace"))
+    head = f"What ProVerif 2.05 says of each model of this directory. The whole output of the run: {RUNS}{path.name}\n"
+    return head + "".join(line + "\n" for model in order for line in [f"### {model}", *out[model]])
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--proverif", default=os.environ.get("PROVERIF", "proverif"), help="the proverif binary")
-    ap.add_argument("--recorded", default=str(RECORDED), help="the recorded run to compare with")
+    ap.add_argument("--recorded", default=str(RECORDED), help="the recorded verdicts to compare with")
     ap.add_argument("--out", help="write the full ProVerif output here")
     ap.add_argument("--compare", help="compare this saved output instead of running ProVerif")
+    ap.add_argument("--take", help="write the verdicts of this saved output to verdicts.txt")
     args = ap.parse_args()
+    if args.take:
+        RECORDED.write_text(take(pathlib.Path(args.take)), encoding="utf-8")
+        print("verdicts of", args.take, "written to", RECORDED)
+        return 0
     recorded_text = pathlib.Path(args.recorded).read_text(encoding="utf-8", errors="replace")
     if args.compare:
         output_text = pathlib.Path(args.compare).read_text(encoding="utf-8", errors="replace")

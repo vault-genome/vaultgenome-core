@@ -88,7 +88,7 @@ hardware it runs on — the guest's vTPM under a policy of this boot's PCRs
 
 **Cost.** About 15 minutes on the three machines, cents.
 
-## The raised runtime — run `20261014T042457Z` (evidence/20261014T042457Z)
+## The raised runtime — run `20261014T042457Z` (runs/failover-tdx-authority/20261014T042457Z)
 
 The same drill on the raised Python runtime (torch 2.14.1+cpu,
 transformers 5.19.0, numpy 2.5.4 on the primary and the standby;

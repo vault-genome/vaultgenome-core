@@ -33,7 +33,7 @@ import (
 // bound, the measurement compared. The capture's clock is pinned so the
 // documents are current forever in this test.
 
-const tdxCapture = "../../../scripts/hardware-test/gcp-tdx/capture/evidence/20260916T031937Z"
+const tdxCapture = "../../../test/captures/gcp-tdx/capture/20260916T031937Z"
 
 // tdxCaptureNonce is the challenge whose SHA-256 the capture put in
 // REPORTDATA — the pre-image, so the producer/verifier binding holds.

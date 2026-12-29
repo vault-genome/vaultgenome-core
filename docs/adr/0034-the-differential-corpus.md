@@ -38,10 +38,10 @@ code.
    from AMD KDS by the chip id and reported TCB the report names) and
    AMD's ASK+ARK chain for its product from KDS. `build.py`, the standard
    library only, writes the manifest, extracts the receipts' reports,
-   fetches what is missing, and keeps `SHA256SUMS` over all of it. On
-   2026-11-29: 79 reports (40 files, 39 receipts; nine of the files are
-   EC2 reports signed by a VLEK, from the capture of ADR 0038, and name no
-   chip), 29 distinct chips, Milan and Genoa, report versions 3 and 5,
+   fetches what is missing, and keeps `SHA256SUMS` over all of it: 80
+   reports (40 files, 40 receipts; nine of the files are EC2 reports
+   signed by a VLEK, from the capture of ADR 0038, and name no chip), 30
+   distinct chips, Milan and Genoa, report versions 3 and 5,
    firmware from SNP 0x17 to 0x1f. Two files of the demo kits of 2026-10-14/15 are not reports but
    the kernel's ioctl response with a 32-byte header and the signature cut;
    `build.py` keeps only what parses as a report (1184 bytes, VERSION 2–5,
@@ -74,7 +74,7 @@ code.
    verdict may not. With `VG_SNPGUEST` set, `snpguest` must verify the
    chain and the report and show the measurement and chip id the product
    read. `VG_DIFFERENTIAL_RECORD` writes the run as JSON; the runs on
-   record are in `test/corpus/sev-snp/results/`.
+   record are in [`readings/sev-snp`](https://github.com/vault-genome/evidence/tree/main/readings/sev-snp).
 4. **What the first run found, and what changed.** On every one of the 41
    reports the product verified 416 mutants that go-sev-guest refused:
    offsets 0x2D0–0x2E7 and 0x318–0x49F — the 24 bytes above the 48-byte r
@@ -133,12 +133,12 @@ code.
 
 ## Implementation notes
 
-- **Part one (2026-10-22):** `test/corpus/sev-snp/{build.py,manifest.tsv,reports/,vcek/,chains/,SHA256SUMS,README.md,results/}`;
+- **Part one (2026-10-22):** `test/corpus/sev-snp/{build.py,manifest.tsv,reports/,vcek/,chains/,SHA256SUMS,README.md}`;
   `tools/oracle/{go.mod,go.sum,main.go}`; `internal/shared/tee/differential_test.go`;
   the parser's check in `gcp_sev_snp_verify.go` and
   `sev_snp_signature_block_test.go`; `make differential`; the
   `differential` workflow. The first run on record:
-  `results/differential-20261022T220839Z.json` — 41 reports, product and
+  [`readings/sev-snp/differential-20261022T220839Z.json`](https://github.com/vault-genome/evidence/blob/main/readings/sev-snp/differential-20261022T220839Z.json) — 41 reports, product and
   go-sev-guest both verified on each, 19 fields equal on each; mutants per
   report: product 416 refused at the parse and 768 at the signature,
   go-sev-guest 557 at the parse and 627 at verification, none verified by
@@ -150,7 +150,7 @@ code.
   `snpguest` (`verify certs`, `verify attestation`; `display report`
   showing the measurement and chip id the product read), 19 fields equal,
   no mutant verified by either library reading; the record
-  `results/differential-ci-20261022T222534Z.json` is the workflow's
+  [`readings/sev-snp/differential-ci-20261022T222534Z.json`](https://github.com/vault-genome/evidence/blob/main/readings/sev-snp/differential-ci-20261022T222534Z.json) is the workflow's
   artifact. Claim C47; control VG-040; `banking.md` (RTS Art. 16).
 - **Part three (2026-10-22):** `tools/auditor/verify_audit.py` — the
   standard library of Python only: the bbolt file read as pages, the
@@ -170,7 +170,7 @@ code.
   a genuine log): the verdicts, the counts and the tips agree, every
   mutant is refused by both, and the ML-DSA-87 log is verified by the
   product and declined by the tool, as documented. The record of the
-  first run: `test/corpus/audit/results/auditor-20261022T233609Z.json`.
+  first run: [`readings/audit/auditor-20261022T233609Z.json`](https://github.com/vault-genome/evidence/blob/main/readings/audit/auditor-20261022T233609Z.json).
   Claim C48; control VG-041; `banking.md` (RTS Art. 12(2)(d)). The
   receipts stay with part five.
 - **Part four (2026-10-23):** the corpus is whole on its own — every
@@ -186,8 +186,9 @@ code.
   flips N bytes of each report across the signed body and the signature
   and requires every one refused; adapters for Google's oracle and
   VirTEE's `snpguest` come with it, and the run on record
-  (`results/harness-oracle-<stamp>.json`: the Google reading, 78 reports,
-  11 fields each, 8 of 8 mutants refused on each) is in the tree. For Go
+  ([`readings/sev-snp/harness-oracle-20261229T043845Z.json`](https://github.com/vault-genome/evidence/blob/main/readings/sev-snp/harness-oracle-20261229T043845Z.json):
+  the Google reading, 80 reports, 11 fields each, 8 of 8 mutants refused
+  on each) is kept with the readings. For Go
   verifiers the corpus is part of the public conformance package:
   `teeconformance.RunSEVSNPCorpus(t, dir, read)` loads the manifest and
   the expected values and holds a reader to them and to two mutants per

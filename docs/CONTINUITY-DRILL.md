@@ -8,7 +8,8 @@ This document is the answer we can defend. It is a narrative of eleven
 drills that ran on live confidential machines — AMD SEV-SNP guests on Google
 Cloud, EC2 and Azure, an Intel TDX Trust Domain and an Azure confidential GPU VM
 as standbys — with every number
-copied from evidence committed to this repository. Nothing here is simulated
+copied from the record of its run in
+[`vault-genome/evidence`](https://github.com/vault-genome/evidence). Nothing here is simulated
 except the adversary and, from the seventh on, the loss of power,
 and both only ever touched our own machines.
 
@@ -34,7 +35,7 @@ say EXACT.
 ## Drill I — A fine-tune is born in a TEE and survives the hardware
 
 *Run `20260914T234359Z`. Evidence:
-[`scripts/hardware-test/gcp-drill/evidence/20260914T234359Z/`](../scripts/hardware-test/gcp-drill/evidence/20260914T234359Z/)*
+[`runs/gcp-drill/20260914T234359Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-drill/20260914T234359Z)*
 
 ### 1. Something worth losing
 
@@ -95,7 +96,7 @@ falls through to the door whose tolerance was declared in advance (`atol 1e-2`,
 
 A system that reported "EXACT" here would be easier to sell and impossible to
 trust. The `attempts` array in
-[`gate-gpu.json`](../scripts/hardware-test/gcp-drill/evidence/20260914T234359Z/gpu/gate-gpu.json)
+[`gate-gpu.json`](https://github.com/vault-genome/evidence/blob/main/runs/gcp-drill/20260914T234359Z/gpu/gate-gpu.json)
 is the receipt.
 
 ### 5. And the recipe replays bit for bit
@@ -109,7 +110,7 @@ just restorable; it is *re-derivable*.
 ## Drill II — The machine is taken, and the model moves on a signature given in advance
 
 *Run `20260915T021334Z`. Two live SEV-SNP VMs. Evidence:
-[`scripts/hardware-test/gcp-failover/evidence/20260915T021334Z/`](../scripts/hardware-test/gcp-failover/evidence/20260915T021334Z/)*
+[`runs/gcp-failover/20260915T021334Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-failover/20260915T021334Z)*
 
 ### 1. A sentinel keeps the running model sealed
 
@@ -184,7 +185,7 @@ was released, where it went, and proof that it behaves identically.
 
 *Run `20260916T150456Z`. A GCP SEV-SNP primary and authority, an Azure NCC
 H100 v5 standby. Evidence:
-[`scripts/hardware-test/failover-cgpu/evidence/20260916T150456Z/`](../scripts/hardware-test/failover-cgpu/evidence/20260916T150456Z/)*
+[`runs/failover-cgpu/20260916T150456Z`](https://github.com/vault-genome/evidence/tree/main/runs/failover-cgpu/20260916T150456Z)*
 
 Drill II again, with one thing changed: the machine the model comes back on
 is not another CPU confidential VM in the same project but an Azure
@@ -252,7 +253,7 @@ took the model is one whose GPU signed for its own firmware and driver.
 
 *Run `20260916T181528Z`. A GCP SEV-SNP primary and authority, a GCP `c3` Intel TDX
 Trust Domain as the standby. Evidence:
-[`scripts/hardware-test/failover-tdx/evidence/20260916T181528Z/`](../scripts/hardware-test/failover-tdx/evidence/20260916T181528Z/)*
+[`runs/failover-tdx/20260916T181528Z`](https://github.com/vault-genome/evidence/tree/main/runs/failover-tdx/20260916T181528Z)*
 
 Drill II once more, with the machine the model comes back on a Trust
 Domain — Intel's confidential VM, not AMD's: `acp-bootstrap` attesting as
@@ -326,7 +327,7 @@ trust.*
 
 *Run `20260916T191033Z`. The failover drill's two GCP SEV-SNP machines, one attack,
 eight policies. Evidence:
-[`scripts/hardware-test/failover-negatives/evidence/20260916T191033Z/`](../scripts/hardware-test/failover-negatives/evidence/20260916T191033Z/)*
+[`runs/failover-negatives/20260916T191033Z`](https://github.com/vault-genome/evidence/tree/main/runs/failover-negatives/20260916T191033Z)*
 
 Drills II to IV each asked the authority one question and got one yes.
 This drill asks eight against the same compromise report and expects
@@ -393,7 +394,7 @@ the door.
 
 *Runs `20261015T171848Z`, `20261015T173009Z`, `20261015T174115Z`. Two GCP SEV-SNP
 machines, one after the other. Evidence:
-[`scripts/hardware-test/authority-loss/evidence/`](../scripts/hardware-test/authority-loss/evidence/)*
+[`runs/authority-loss`](https://github.com/vault-genome/evidence/tree/main/runs/authority-loss)*
 
 Drills II to V lose a primary and watch the authority move the model.
 This one loses the **authority** — `sagvd`, the process that signs every
@@ -502,7 +503,7 @@ replica in place of the drill's per-job copies is the remaining piece.
 *Run `20260930T194321Z`. A GCP SEV-SNP primary in us-central1, the authority
 in europe-west4, the Azure NCC H100 v5 standby of Drill III in West Europe.
 Evidence:
-[`scripts/hardware-test/failover-region-loss/evidence/20260930T194321Z/`](../scripts/hardware-test/failover-region-loss/evidence/20260930T194321Z/)*
+[`runs/failover-region-loss/20260930T194321Z`](https://github.com/vault-genome/evidence/tree/main/runs/failover-region-loss/20260930T194321Z)*
 
 Drills II to V begin with an intruder the sentinel catches. This one begins
 with nothing: no intruder, no tripwire, no report. The primary is switched
@@ -560,7 +561,7 @@ operator had signed for it in advance.
 
 *Run `20261016T210544Z`, on the tree of 16 October, the same three machines.
 Evidence:
-[`scripts/hardware-test/failover-region-loss/evidence/20261016T210544Z/`](../scripts/hardware-test/failover-region-loss/evidence/20261016T210544Z/)*
+[`runs/failover-region-loss/20261016T210544Z`](https://github.com/vault-genome/evidence/tree/main/runs/failover-region-loss/20261016T210544Z)*
 
 | Phase | Measured |
 | - | - |
@@ -586,7 +587,7 @@ first run had the bundle in place this time.
 *Run `20261111T135725Z`. Two GCP SEV-SNP guests of one machine type
 (n2d-standard-8, AMD EPYC 7B13) in us-central1; the standby hosts the
 authority and the destination, as in Drill II. Evidence:
-[`scripts/hardware-test/training-continuity/evidence/20261111T135725Z/`](../scripts/hardware-test/training-continuity/evidence/20261111T135725Z/)*
+[`runs/training-continuity/20261111T135725Z`](https://github.com/vault-genome/evidence/tree/main/runs/training-continuity/20261111T135725Z)*
 
 Until this drill, a model that came back was proven — and at rest. Where a
 primary "kept training" in the drills above, it ran a second recipe from the
@@ -662,8 +663,8 @@ never interrupted.
 ### 6. Twice, and in another cloud
 
 *Runs `20261111T132834Z` and, on EC2, `20261111T143104Z`. Evidence:
-[`…/evidence/20261111T132834Z/`](../scripts/hardware-test/training-continuity/evidence/20261111T132834Z/),
-[`…/evidence/aws/20261111T143104Z/`](../scripts/hardware-test/training-continuity/evidence/aws/20261111T143104Z/)*
+[`runs/training-continuity/20261111T132834Z`](https://github.com/vault-genome/evidence/tree/main/runs/training-continuity/20261111T132834Z),
+[`runs/training-continuity/aws/20261111T143104Z`](https://github.com/vault-genome/evidence/tree/main/runs/training-continuity/aws/20261111T143104Z)*
 
 The drill had run half an hour earlier on two other guests: thirteen checks
 of thirteen, RTO 41.29 s, and every digest — generation 1's seven files and
@@ -686,7 +687,7 @@ other arrives at the same bits.
 standby of one machine type (n2d-standard-8, AMD EPYC 7B13) in
 europe-west4-a, and the authority alone on a third (n2d-standard-4) in
 us-central1-c. Evidence:
-[`scripts/hardware-test/closed-turn/evidence/20261118T014101Z/`](../scripts/hardware-test/closed-turn/evidence/20261118T014101Z/)*
+[`runs/closed-turn/20261118T014101Z`](https://github.com/vault-genome/evidence/tree/main/runs/closed-turn/20261118T014101Z)*
 
 In Drill VIII the model came back and training went on — because the
 drill's script said so. No sentinel sealed what the standby trained, and
@@ -807,7 +808,7 @@ still watching, and leaves with 0. Twenty-eight checks of twenty-eight.
 ### 8. A standby that cannot prove the model
 
 *Run `20261118T012234Z`. Evidence:
-[`…/evidence/negative/20261118T012234Z/`](../scripts/hardware-test/closed-turn/evidence/negative/20261118T012234Z/)*
+[`runs/closed-turn/negative/20261118T012234Z`](https://github.com/vault-genome/evidence/tree/main/runs/closed-turn/negative/20261118T012234Z)*
 
 Three machines of the same kinds in the same zones, and one byte more in
 the standby's copy of the base model. The genome names its base by
@@ -854,7 +855,7 @@ custodian 2 on EC2 (m6a.large, EPYC 7R13, us-east-2), custodian 3 on Azure
 Compute Engine (n2d-standard-2, EPYC 7B13, europe-west3-a). A postman with no
 chip (e2-small) carries the store to the two custodians outside Google.
 Evidence:
-[`scripts/hardware-test/authority-quorum/evidence/three-clouds/replace/20261128T171901Z/`](../scripts/hardware-test/authority-quorum/evidence/three-clouds/replace/20261128T171901Z/)*
+[`runs/authority-quorum/three-clouds/replace/20261128T171901Z`](https://github.com/vault-genome/evidence/tree/main/runs/authority-quorum/three-clouds/replace/20261128T171901Z)*
 
 Until this drill one machine — the release authority — held what opens
 every genome. Drill IX kept it in a region of its own so that it would not
@@ -1018,7 +1019,7 @@ EPYC 7R13), on Azure in westeurope (Standard_DC8as_v5, AMD EPYC 9V74). Three
 custodians: on Compute Engine (n2d-standard-2, europe-west4), on EC2
 (m6a.large, us-east-2), on Azure (Standard_DC4as_v5, westeurope). The operator
 sat at the console, on a computer of their own. Evidence:
-[`scripts/hardware-test/fleet-ring/evidence/three-clouds/ring/20261227T055351Z/`](../scripts/hardware-test/fleet-ring/evidence/three-clouds/ring/20261227T055351Z/)*
+[`runs/fleet-ring/three-clouds/ring/20261227T055351Z`](https://github.com/vault-genome/evidence/tree/main/runs/fleet-ring/three-clouds/ring/20261227T055351Z)*
 
 Every drill before this one ended with a signature: the policy named one
 standby, one serial moved the model once, and the next hop waited for a

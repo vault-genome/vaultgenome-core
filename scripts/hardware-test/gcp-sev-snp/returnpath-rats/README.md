@@ -75,7 +75,7 @@ the job views, `audit-events.jsonl`, `audit-verify.json`,
 
 ## The run on record
 
-`evidence/20261016T033936Z/` (claim C31): the Verifier host built,
+[`runs/gcp-sev-snp/returnpath-rats/20261016T033936Z`](https://github.com/vault-genome/evidence/tree/main/runs/gcp-sev-snp/returnpath-rats/20261016T033936Z) (claim C31): the Verifier host built,
 deployed and listening 10 minutes after its creation; the CoRIM
 accepted; builtin handshake 219/220 ms, delegated 145/146 ms, both
 records 7980 bytes; both jobs EXACT; the admission with the EAR; the

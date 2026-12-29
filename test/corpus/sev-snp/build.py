@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 # Copyright (C) 2026 Serhii Nikolaichuk, Rodion Sorokin
 # SPDX-License-Identifier: Apache-2.0
-"""The SEV-SNP corpus of ADR 0034: every genuine attestation report on record
-in this tree, each with the VCEK it verifies under and AMD's chain for its
-product, in one manifest the differential test walks.
+"""The SEV-SNP corpus of ADR 0034: every genuine attestation report on record,
+each with the VCEK it verifies under and AMD's chain for its product, in one
+manifest the differential test walks.
 
-Run from the repository root:
+RECORDS is a checkout of https://github.com/vault-genome/evidence, the
+records of the hardware kits' runs. Run from the repository root:
 
-    python3 -I test/corpus/sev-snp/build.py            # fetches missing VCEKs and chains from AMD KDS
-    python3 -I test/corpus/sev-snp/build.py --no-fetch # offline: only what is already on disk
+    python3 -I test/corpus/sev-snp/build.py RECORDS            # fetches missing VCEKs and chains from AMD KDS
+    python3 -I test/corpus/sev-snp/build.py RECORDS --no-fetch # offline: only what is already on disk
 
-Sources, all under scripts/hardware-test: the raw reports the kits kept
+Sources, all under runs/ of RECORDS: the raw reports the kits kept
 (report-vaultgenome.bin, snp-report.bin, snp-attestation-report.bin,
 report.bin) and the reports embedded in the restore receipts of the
 key-release kits (receipt.json, field "evidence", base64 of the 1184-byte
@@ -26,7 +27,7 @@ secret: reports, VCEKs and chains are what a verifier is handed. The
 standard library only.
 
 Reports signed by a VLEK (FLAGS.SIGNING_KEY 1; EC2, ADR 0038) are taken
-from the aws-sev-snp captures under internal/shared/tee/testdata: the VLEK
+from the captures of runs/aws-sev-snp/capture: the VLEK
 beside each report is the one the host's certificate table showed
 (vlek.pem, as snpguest read it), never fetched — KDS does not serve
 VLEKs — and the chain is the product's VLEK chain (ASVK and ARK,
@@ -38,8 +39,9 @@ import base64, hashlib, json, os, sys, time, urllib.request, urllib.error
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 OUT = os.path.join(ROOT, "test", "corpus", "sev-snp")
-SRC = os.path.join(ROOT, "scripts", "hardware-test")
-VLEK_SRC = os.path.join(ROOT, "internal", "shared", "tee", "testdata", "aws-sev-snp")
+RECORDS = os.path.abspath(next((a for a in sys.argv[1:] if not a.startswith("-")), os.path.join(ROOT, "..", "evidence")))
+SRC = os.path.join(RECORDS, "runs")
+VLEK_SRC = os.path.join(SRC, "aws-sev-snp", "capture")
 KDS = "https://kdsintf.amd.com/vcek/v1"
 REPORT_LEN = 1184
 FILE_NAMES = ("report-vaultgenome.bin", "snp-report.bin", "snp-attestation-report.bin", "report.bin")
@@ -97,11 +99,12 @@ def corpus_id(path):
     if path.startswith(VLEK_SRC):
         rel = os.path.relpath(path, VLEK_SRC).split(os.sep)   # <stamp>/<host>/<configfs|snpguest>/<report>.bin
         return "aws-sev-snp-" + "-".join([rel[0], rel[1], rel[2], os.path.splitext(rel[3])[0]])
-    rel = os.path.relpath(os.path.dirname(path), SRC).split(os.sep)
-    parts = [p for p in rel if p not in ("evidence", "keybind-evidence", "live-evidence")]
-    if "live-evidence" in rel:
-        parts.append("live")
-    return "-".join(parts)
+    return "-".join(p for p in os.path.relpath(os.path.dirname(path), SRC).split(os.sep) if p != "keybind")
+
+
+def named(path):
+    """The name of a file on record."""
+    return os.path.relpath(path, RECORDS)
 
 
 def pem_to_der(b):
@@ -160,6 +163,8 @@ def vlek_sources():
 
 def sources():
     for dirpath, _, files in os.walk(SRC):
+        if (dirpath + os.sep).startswith(VLEK_SRC + os.sep):
+            continue
         for f in sorted(files):
             p = os.path.join(dirpath, f)
             if f in FILE_NAMES:
@@ -167,7 +172,7 @@ def sources():
                 if is_report(raw):
                     yield "file", p, raw
                 else:
-                    print(f"  skipped (not a raw report): {os.path.relpath(p, ROOT)}", file=sys.stderr)
+                    print(f"  skipped (not a raw report): {named(p)}", file=sys.stderr)
             elif f == "receipt.json":
                 try:
                     ev = json.load(open(p)).get("evidence")
@@ -179,15 +184,17 @@ def sources():
 
 
 def main():
+    if not os.path.isdir(SRC):
+        sys.exit(f"no records in {SRC}: name a checkout of https://github.com/vault-genome/evidence")
     os.makedirs(os.path.join(OUT, "reports"), exist_ok=True)
     os.makedirs(os.path.join(OUT, "vcek"), exist_ok=True)
     os.makedirs(os.path.join(OUT, "chains"), exist_ok=True)
     rows, chains_done, fetched = [], {}, 0
-    for kind, path, raw in sorted(list(sources()) + list(vlek_sources()), key=lambda s: s[1]):
+    for kind, path, raw in sorted(list(sources()) + list(vlek_sources()), key=lambda s: named(s[1])):
         m = meta(raw)
         product, psrc = product_of(m, path)
         cid = corpus_id(path)
-        source = os.path.relpath(path, ROOT)
+        source = named(path)
         if m["signer"] == "vlek":
             # A VLEK-signed report (ADR 0038): the VLEK from beside it (the capture's vlek.pem — the
             # certificate table's entry), never from KDS; the chain the product's VLEK chain, copied once.
@@ -198,7 +205,7 @@ def main():
             vcek_rel, vsrc = "", ""
             if os.path.exists(vlek_pem):
                 der = pem_to_der(open(vlek_pem, "rb").read())
-                vcek_rel, vsrc = os.path.join("vcek", cid + ".der"), "capture:" + os.path.relpath(vlek_pem, ROOT)
+                vcek_rel, vsrc = os.path.join("vcek", cid + ".der"), "capture:" + named(vlek_pem)
                 open(os.path.join(OUT, vcek_rel), "wb").write(der)
             else:
                 print(f"  {cid}: no vlek.pem beside the report", file=sys.stderr)
@@ -228,7 +235,7 @@ def main():
             cand = os.path.join(os.path.dirname(path), name)
             if os.path.exists(cand):
                 der = pem_to_der(open(cand, "rb").read())
-                vcek_rel, vsrc = os.path.join("vcek", cid + ".der"), "kit:" + os.path.relpath(cand, ROOT)
+                vcek_rel, vsrc = os.path.join("vcek", cid + ".der"), "kit:" + named(cand)
                 open(os.path.join(OUT, vcek_rel), "wb").write(der)
                 break
         if not vcek_rel:

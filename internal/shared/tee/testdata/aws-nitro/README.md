@@ -6,7 +6,7 @@ raw COSE_Sign1 attestation document the AWS Nitro hypervisor issued to a
 production-mode enclave (no `--debug-mode`) on instance `i-0e35190ae3157095d`
 (m5.xlarge, us-east-2a) at 2026-05-08T00:52:52.755Z — VM1 of the May 2026
 cohort whose sanitized excerpts are in
-`scripts/hardware-test/aws-nitro/evidence/01-VM1-us-east-2a/`. It is the
+[`runs/aws-nitro/01-VM1-us-east-2a`](https://github.com/vault-genome/evidence/tree/main/runs/aws-nitro/01-VM1-us-east-2a). It is the
 first of the cohort's four raw documents to be published, by the decision of
 both founders of 2026-09-22; the other three stay under NDA. The document
 carries nothing but what the hypervisor signs for any relying party: the

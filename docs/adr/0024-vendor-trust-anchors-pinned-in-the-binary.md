@@ -28,7 +28,7 @@ The three AMD roots are embedded in the binary
 (`internal/shared/tee/amd_roots.go`), byte for byte as AMD KDS serves
 them, with their SHA-256 fingerprints beside them; the fingerprints were
 read from three independent sources on 2026-10-15 (KDS over TLS, the
-copies already in this tree from KDS and from Azure THIM, and the roots
+copies on record from KDS and from Azure THIM, and the roots
 embedded in Google's `go-sev-guest`), and a test holds the bytes to them.
 
 Every verification of an AMD chain requires the ARK to be one of the

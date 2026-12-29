@@ -85,8 +85,8 @@ test of the same path is `TestFailoverOnLostHeartbeat`
 
 Three live confidential machines, two clouds, two continents; the model of
 the failover drill (Qwen2.5-0.5B-Instruct, LoRA r8, float32 on the
-primary's CPUs). `python3 timeline.py evidence/20260930T194321Z` prints the
-whole run; its output is `evidence/20260930T194321Z/TIMELINE.txt`.
+primary's CPUs). `python3 timeline.py runs/failover-region-loss/20260930T194321Z` prints the
+whole run; its output is [`runs/failover-region-loss/20260930T194321Z/TIMELINE.txt`](https://github.com/vault-genome/evidence/blob/main/runs/failover-region-loss/20260930T194321Z/TIMELINE.txt).
 
 **Machines** (`topology.txt`, `*/metadata.txt`, `*/system.txt`,
 `destination/conf-compute.txt`, `destination/gpu.csv`):

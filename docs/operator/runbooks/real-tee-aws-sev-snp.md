@@ -101,13 +101,13 @@ line (the family resolved, the sealer, both CSP_IDs, the probe's signer,
 the gate EXACT, the audit log verified, the admission record, eight sealed
 files naming `aws-sev-snp`), holds the measurement against the published
 UEFI, and terminates the instance, the key pair and the security group —
-always. Its evidence sits under `scripts/hardware-test/aws-sev-snp/evidence/`;
+always. Its evidence sits under [`runs/aws-sev-snp`](https://github.com/vault-genome/evidence/tree/main/runs/aws-sev-snp);
 the run of 2026-10-29 on an `m6a.xlarge` is claim C58 (`PASS`, 141 s on the
 guest from the first command to the verified audit log).
 
 The first capture of the family — three instances, their reports, the
 certificate tables, the VLEK, AMD's chains, the derived keys across a
-reboot and two stop/starts — is `internal/shared/tee/testdata/aws-sev-snp/20261029T155800Z/`
+reboot and two stop/starts — is [`runs/aws-sev-snp/capture/20261029T155800Z`](https://github.com/vault-genome/evidence/tree/main/runs/aws-sev-snp/capture/20261029T155800Z)
 (`CAPTURE.md`).
 
 ## 6. Day 2

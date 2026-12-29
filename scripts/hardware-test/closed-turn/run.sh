@@ -78,7 +78,7 @@ BUILD="$(mktemp -d)"
 EVIDENCE="$HERE/evidence/$STAMP"; [ "$MODE" = turn ] || EVIDENCE="$HERE/evidence/negative/$STAMP"
 mkdir -p "$EVIDENCE"
 RUNLOG="$EVIDENCE/runner.log"
-CHAIN="$ROOT/scripts/hardware-test/gcp-sev-snp/keybind-evidence/20260913T222343Z/kds-vcek-cert_chain.pem"
+CHAIN="$ROOT/test/corpus/sev-snp/chains/Milan.pem"
 CREATED_RULE=0; RESULT=FAIL; LEFT_BEHIND=0
 log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$RUNLOG"; }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }

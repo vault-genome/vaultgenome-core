@@ -51,7 +51,7 @@ STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 NAME="vg-keyrelease-$(echo "$STAMP" | tr 'A-Z' 'a-z')"
 BUCKET="$PROJECT-vg-e2e-$(echo "$STAMP" | tr 'A-Z' 'a-z')"
 BUILD="$(mktemp -d)"
-CHAIN="$ROOT/scripts/hardware-test/gcp-sev-snp/keybind-evidence/20260913T222343Z/kds-vcek-cert_chain.pem"
+CHAIN="$ROOT/test/corpus/sev-snp/chains/Milan.pem"
 
 cleanup() {
   echo "cleanup: deleting $NAME and gs://$BUCKET"
@@ -94,7 +94,7 @@ gcloud compute instances create "$NAME" --project "$PROJECT" --zone "$ZONE" \
 echo "waiting for results on the serial console (up to 15 min)"
 # The raw console capture (the whole boot log) is saved before anything is
 # deleted, so a decoding failure never loses a run. It stays outside the
-# repository; the decoded results under evidence/ are what gets committed.
+# repository; the decoded results under evidence/ are the run's record.
 RAW_DIR="${VG_E2E_RAW_DIR:-$HOME/.cache/vaultgenome/keyrelease-e2e}"
 mkdir -p "$RAW_DIR"
 SERIAL="$RAW_DIR/serial-$STAMP.txt"

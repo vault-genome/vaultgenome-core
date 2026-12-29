@@ -45,7 +45,7 @@ the code; none has a model.
    run, and one variant per protection removed or key leaked, so that the
    verdicts state what each guarantee rests on. The models name the code
    they model, function by function (`formal/README.md`).
-2. **The verdicts are recorded and checked.** `formal/results/` holds the
+2. **The verdicts are recorded and checked.** [`proofs`](https://github.com/vault-genome/evidence/tree/main/proofs) holds the
    tool's output unedited; `formal/check_results.py` runs ProVerif 2.05
    on the models and compares the verdicts, query by query, with the
    recorded run; `make formal-check` and the `formal` workflow — which
@@ -67,7 +67,7 @@ the code; none has a model.
 ## Part one: the cross-cloud key release (2026-10-22)
 
 Eight models, seven queries each, 62 recorded verdicts (the first 62 lines
-of `formal/results/proverif-20261022T173929Z.txt`). The release as the
+of [`proofs/proverif-20261022T173929Z.txt`](https://github.com/vault-genome/evidence/blob/main/proofs/proverif-20261022T173929Z.txt)). The release as the
 daemons run it holds all seven: the released key stays secret from the
 network; a key the destination opens was authorized by the source for
 that decision; the source authorizes only to a key the honest destination

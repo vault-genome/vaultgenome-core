@@ -1,3 +1,0 @@
-instance=vg-ct-authority-20261118t012234z
-zone=us-central1-c
-machine=n2d-standard-4

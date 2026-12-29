@@ -138,5 +138,5 @@ sides quoting and sealing under the vTPM's PCRs without IMA's PCR 10; after
 `az vm restart` both services back on their own, the sealed key files
 opened again, a second job EXACT 6/6, one audit chain of 32 events. The
 rehearsal `v0.13.0-rc1` did the same the same day. Records under
-`scripts/hardware-test/azure-deploy/evidence/`.
+[`runs/azure-deploy`](https://github.com/vault-genome/evidence/tree/main/runs/azure-deploy).
 

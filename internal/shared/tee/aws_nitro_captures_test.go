@@ -37,7 +37,8 @@ type nitroCapture struct {
 }
 
 // publishedNitroCapture is the document in the repository. Its expected
-// PCRs are those of scripts/hardware-test/aws-nitro/evidence/01-VM1-us-east-2a/02d-expected-pcrs.json.
+// PCRs are those of runs/aws-nitro/01-VM1-us-east-2a/02d-expected-pcrs.json
+// in vault-genome/evidence.
 var publishedNitroCapture = nitroCapture{
 	name:     "2026-05-08-vm1-us-east-2a",
 	doc:      "testdata/aws-nitro/2026-05-08-vm1-us-east-2a-attestation-document.bin",

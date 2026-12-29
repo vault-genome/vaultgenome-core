@@ -46,7 +46,7 @@ jobs:
           echo "$PWD/proverif2.05" >> "$GITHUB_PATH"
       - name: The models are what gen.py writes
         run: cd formal && python3 gen.py && git diff --exit-code -- .
-      - name: The README's tables are the recorded run's
+      - name: The README's tables are the recorded verdicts
         run: python3 formal/check_readme.py
       - name: ProVerif gives the recorded verdicts
         run: python3 formal/check_results.py --out proverif-ci.txt
