@@ -168,6 +168,70 @@ func TestAuditQueryCmd_ManifestFilterAndUnlimited(t *testing.T) {
 	require.Contains(t, stdout.String(), "matched: 0 of 5 events")
 }
 
+// --request prints the whole record of a request. The events of disclosure,
+// validation and a refused answer's incident name only its session; they are
+// printed with it, those of a request served at the same time are not, nor is
+// an event that names neither.
+func TestAuditQueryCmd_ARequestWithTheEventsOfItsSessions(t *testing.T) {
+	t.Parallel()
+	t0 := time.Date(2026, 4, 1, 12, 0, 0, 0, time.UTC)
+	var events []audit_event.AuditEvent
+	add := func(id string, kind audit_event.Kind, req ids.RequestID, sess ids.SessionID) {
+		events = append(events, audit_event.AuditEvent{
+			EventID: ids.AuditEventID(id), Kind: kind,
+			OccurredAt: t0.Add(time.Duration(len(events)) * time.Minute),
+			RequestID:  req, SessionID: sess, Payload: []byte(`{}`),
+		})
+	}
+	add("a-01", audit_event.KindRequestReceived, "req-a", "")
+	add("b-01", audit_event.KindRequestReceived, "req-b", "")
+	add("a-02", audit_event.KindSessionIssued, "req-a", "ses-1")
+	add("b-02", audit_event.KindSessionIssued, "req-b", "ses-2")
+	add("a-03", audit_event.KindDisclosureAuthorized, "", "ses-1")
+	add("b-03", audit_event.KindDisclosureAuthorized, "", "ses-2")
+	add("none", audit_event.KindTrustEvaluated, "", "")
+	add("a-04", audit_event.KindSessionInvalidated, "req-a", "ses-1")
+	add("a-05", audit_event.KindSessionIssued, "req-a", "ses-3") // its job, given out once more
+	add("a-06", audit_event.KindDisclosureAuthorized, "", "ses-3")
+	add("b-04", audit_event.KindValidationCompleted, "", "ses-2")
+	add("a-07", audit_event.KindValidationCompleted, "", "ses-3")
+	add("a-08", audit_event.KindIncidentDetected, "", "ses-3")
+	add("b-05", audit_event.KindReleaseDecided, "req-b", "ses-2")
+	add("a-09", audit_event.KindReleaseDecided, "req-a", "ses-3")
+	path, _, _ := signedAuditFixture(t, events)
+
+	for name, tc := range map[string]struct {
+		args []string
+		want string
+	}{
+		"one of two":              {[]string{"--request", "req-a"}, "a-01 a-02 a-03 a-04 a-05 a-06 a-07 a-08 a-09"},
+		"the other":               {[]string{"--request", "req-b"}, "b-01 b-02 b-03 b-04 b-05"},
+		"from after its sessions": {[]string{"--request", "req-a", "--since", "2026-04-01T12:11:00Z"}, "a-07 a-08 a-09"},
+		"one kind of it":          {[]string{"--request", "req-b", "--kind", "VALIDATION_COMPLETED"}, "b-04"},
+		"one session of it":       {[]string{"--request", "req-a", "--session", "ses-3"}, "a-05 a-06 a-07 a-08 a-09"},
+		"another's session":       {[]string{"--request", "req-a", "--session", "ses-2"}, ""},
+		"a request not there":     {[]string{"--request", "req-c"}, ""},
+		"none asked for":          {nil, "a-01 b-01 a-02 b-02 a-03 b-03 none a-04 a-05 a-06 b-04 a-07 a-08 b-05 a-09"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var stdout, stderr bytes.Buffer
+			rc := auditCmd(append([]string{"query", "--audit", path, "--json"}, tc.args...), &stdout, &stderr)
+			require.Equal(t, 0, rc, stderr.String())
+			require.Empty(t, stderr.String())
+			var got []string
+			for line := range strings.Lines(stdout.String()) {
+				var e struct {
+					EventID string `json:"event_id"`
+				}
+				require.NoError(t, json.Unmarshal([]byte(line), &e), line)
+				got = append(got, e.EventID)
+			}
+			require.Equal(t, tc.want, strings.Join(got, " "))
+		})
+	}
+}
+
 // parseOptionalTime accepts nothing or RFC 3339 and names the flag it
 // refuses.
 func TestParseOptionalTime(t *testing.T) {
@@ -204,7 +268,7 @@ func TestMatchesFilters(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			require.Equal(t, tc.want, matchesFilters(evt, tc.kind, tc.sess, tc.man, "", tc.since, tc.until))
+			require.Equal(t, tc.want, matchesFilters(evt, tc.kind, tc.sess, tc.man, tc.since, tc.until))
 		})
 	}
 }

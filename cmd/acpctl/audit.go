@@ -63,7 +63,7 @@ func auditQueryCmd(args []string, stdout, stderr io.Writer) int {
 		manFlag   = fs.String("manifest", "", "Filter by manifest ID. Empty = all manifests.")
 		sinceStr  = fs.String("since", "", "Only events at or after this RFC3339 time")
 		untilStr  = fs.String("until", "", "Only events at or before this RFC3339 time")
-		reqFlag   = fs.String("request", "", "Filter by request ID — the id POST /v1/jobs returned beside the job id. Empty = all requests.")
+		reqFlag   = fs.String("request", "", "Filter by request ID — the id POST /v1/jobs returned beside the job id. The events that name only the request's session are among them. Empty = all requests.")
 		archive   = fs.String("archive-dir", "", "Directory of the log's closed segments, read before the live file (default: \"archive\" beside --audit; ADR 0027)")
 		limit     = fs.Int("limit", 100, "Print no more than this many matching events, the oldest first; 0 prints them all")
 		jsonOut   = fs.Bool("json", false, "Emit machine-readable JSON (one event per line)")
@@ -103,10 +103,11 @@ func auditQueryCmd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	request := requestIn(events, ids.RequestID(*reqFlag))
 	matched, printed := 0, 0
 	for i := range events {
 		evt := &events[i]
-		if !matchesFilters(evt, *kindFlag, *sessFlag, *manFlag, *reqFlag, since, until) {
+		if !request.has(evt) || !matchesFilters(evt, *kindFlag, *sessFlag, *manFlag, since, until) {
 			continue
 		}
 		if matched++; *limit > 0 && printed == *limit {
@@ -135,7 +136,34 @@ func parseOptionalTime(s, flagName string) (time.Time, error) {
 	return t, nil
 }
 
-func matchesFilters(evt *audit_event.AuditEvent, kind, sess, man, req string, since, until time.Time) bool {
+// requestRecord picks the events of one request out of a log. Most of them
+// name the request. Those of disclosure, of validation and of a refused
+// answer's incident name only its session, and a session serves one request.
+type requestRecord struct {
+	id       ids.RequestID
+	sessions map[ids.SessionID]bool
+}
+
+// requestIn reads from the log which sessions request id had: one for every
+// time that its job was given to a worker. The event that issues a session
+// names both.
+func requestIn(events []audit_event.AuditEvent, id ids.RequestID) requestRecord {
+	r := requestRecord{id: id, sessions: map[ids.SessionID]bool{}}
+	for i := range events {
+		if e := &events[i]; e.RequestID == id && !e.SessionID.IsZero() {
+			r.sessions[e.SessionID] = true
+		}
+	}
+	return r
+}
+
+// has reports whether evt is of the request. With no request asked for, every
+// event is.
+func (r requestRecord) has(evt *audit_event.AuditEvent) bool {
+	return r.id.IsZero() || evt.RequestID == r.id || evt.RequestID.IsZero() && r.sessions[evt.SessionID]
+}
+
+func matchesFilters(evt *audit_event.AuditEvent, kind, sess, man string, since, until time.Time) bool {
 	if kind != "" && string(evt.Kind) != kind {
 		return false
 	}
@@ -143,9 +171,6 @@ func matchesFilters(evt *audit_event.AuditEvent, kind, sess, man, req string, si
 		return false
 	}
 	if man != "" && string(evt.ManifestID) != man {
-		return false
-	}
-	if req != "" && string(evt.RequestID) != req {
 		return false
 	}
 	if !since.IsZero() && evt.OccurredAt.Before(since) {

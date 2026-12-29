@@ -99,6 +99,9 @@ given release can still open.
   on both sides; the job had what the wait had left of it. A session that ends
   without a job is no failure of the worker any more: no warning, no job counted,
   and no growing pause before the next call.
+- `acpctl audit query --request` prints the whole record of a request. The events
+  of disclosure, of validation and of an incident that a refused answer opens name
+  only the request's session, and were left out. What the log holds is as before.
 - After a refused host the deployment on AWS says what works: remove it and
   deploy again. A stop and a start leaves it half made.
 - The dashboard's "Time since last success" is empty until a job has succeeded,
