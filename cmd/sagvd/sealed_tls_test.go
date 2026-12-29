@@ -149,9 +149,18 @@ func TestSealKeys_SealsWhatTheDaemonShowsToOthers(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, token, shown, "as it is before it is sealed, without the end of its line")
 
-	raw, err := json.Marshal(cfg)
+	// One token file for the REST API and the destinations would open for one
+	// of them alone.
+	shared := cfg
+	shared.HTTPAPI.BearerTokenFile = cfg.CrossCloud.TransportBearerTokenFile
+	raw, err := json.Marshal(shared)
 	require.NoError(t, err)
 	var stdout, stderr bytes.Buffer
+	require.ErrorContains(t, runSealKeysCmd([]string{"-config", put("shared.json", raw)}, &stdout, &stderr),
+		"crosscloud.transport_bearer_token_file and http_api.bearer_token_file name one file")
+
+	raw, err = json.Marshal(cfg)
+	require.NoError(t, err)
 	require.NoError(t, runSealKeysCmd([]string{"-config", put("sagvd.json", raw)}, &stdout, &stderr))
 	for _, p := range []string{cfg.CrossCloud.TransportBearerTokenFile, clientKey} {
 		b, err := os.ReadFile(p)

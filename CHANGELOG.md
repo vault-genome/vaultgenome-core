@@ -57,6 +57,11 @@ given release can still open.
   names an escrow key which is not on the host yet, or no longer opens there:
   the key can be brought back to a new host, and after a new kernel, without
   changing `sagvd.json` first.
+- `seal-keys` of all three daemons looks at every key file before it seals the
+  first, and seals none where one is missing or is not what its setting wants.
+  It refuses a file that two settings name: sealed for the one it did not open
+  for the other, and the bare key was gone. Where a path is a link, the file it
+  leads to is sealed; the link was replaced, and the bare key stayed behind it.
 - The machines the deployments make on Azure, and at Google on Intel TDX or with
   `--sealer tpm2`, keep the kernel and the boot loader they were set up with: the
   image's own upgrades pass them over and go on with the rest. The key files are

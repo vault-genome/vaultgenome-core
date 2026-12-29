@@ -69,11 +69,23 @@ func TestSealKeys_SealsTheKeyForAnOutsideVerifierToo(t *testing.T) {
 	_, _, err := buildPeerVerifier(cfg.TEE)
 	require.NoError(t, err, "a bare key is read as it is")
 
-	raw, err := json.Marshal(cfg)
+	// One key for the vault and for the Verifier would open for one alone.
+	shared := cfg
+	shared.Vault.TLS = TLSConfig{Enabled: true, ClientCert: m.clientCert, ClientKey: m.clientKey, CABundle: m.caPEM, ServerName: "127.0.0.1"}
+	raw, err := json.Marshal(shared)
 	require.NoError(t, err)
 	cfgPath := filepath.Join(f.dir, "worker.json")
 	require.NoError(t, os.WriteFile(cfgPath, raw, 0o600))
 	var stdout, stderr bytes.Buffer
+	require.ErrorContains(t, runSealKeysCmd([]string{"-config", cfgPath}, &stdout, &stderr),
+		"vault.tls.client_key and tee.peer.verifier.client_key_path name one file")
+	bare, err := os.ReadFile(m.clientKey)
+	require.NoError(t, err)
+	require.False(t, tee.IsSealedSecret(bare))
+
+	raw, err = json.Marshal(cfg)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(cfgPath, raw, 0o600))
 	require.NoError(t, runSealKeysCmd([]string{"-config", cfgPath}, &stdout, &stderr))
 	sealed, err := os.ReadFile(m.clientKey)
 	require.NoError(t, err)

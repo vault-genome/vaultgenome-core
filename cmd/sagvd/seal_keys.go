@@ -10,7 +10,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
 
 	"github.com/vault-genome/vaultgenome-core/internal/shared/crypto"
 	"github.com/vault-genome/vaultgenome-core/internal/shared/durable"
@@ -20,71 +19,53 @@ import (
 
 // sealKeysOutput is what `sagvd seal-keys` prints.
 type sealKeysOutput struct {
-	TEE            string           `json:"tee"`
-	MeasurementHex string           `json:"measurement_hex"`
-	Sealer         string           `json:"sealer"`
-	Sealed         []sealedKeyEntry `json:"sealed"`
-	AlreadySealed  []sealedKeyEntry `json:"already_sealed,omitempty"`
+	TEE            string        `json:"tee"`
+	MeasurementHex string        `json:"measurement_hex"`
+	Sealer         string        `json:"sealer"`
+	Sealed         []tee.KeyFile `json:"sealed"`
+	AlreadySealed  []tee.KeyFile `json:"already_sealed,omitempty"`
 }
 
-type sealedKeyEntry struct {
-	Name string `json:"name"`
-	Path string `json:"path"`
-}
-
-// keyFiles are the daemon's key files that seal-keys seals and the daemon
-// opens: name (the config field), path, and the bare length.
-// keyFile is one secret file the config names: its config name (the
-// name it is sealed under), its path, and its exact length in bytes — 0
-// for a file of any length (PEM keys, tokens).
-type keyFile struct {
-	name string
-	path string
-	n    int
-}
-
-func keyFiles(cfg Config) []keyFile {
+// keyFiles are the daemon's key files, which seal-keys seals and the daemon
+// opens, each under the setting that names it.
+func keyFiles(cfg Config) []tee.KeyFile {
 	// The signing keys' lengths follow their suites (ADR 0031): the
 	// 32-byte seed of ed25519 and ml-dsa-87, any length for the PKCS#8 PEM
 	// of ecdsa-p384-sha384. The config is validated before this runs.
 	authSuite, _ := cfg.Keys.AuthoritySigning.signatureSuite()
-	files := []keyFile{
-		{"keys.authority_signing.seed_path", cfg.Keys.AuthoritySigning.SeedPath, authSuite.KeyFileSize()},
-		{"keys.session_sealing.material_path", cfg.Keys.SessionSealing.MaterialPath, crypto.AES256KeySize},
+	files := []tee.KeyFile{
+		{Name: "keys.authority_signing.seed_path", Path: cfg.Keys.AuthoritySigning.SeedPath, Len: authSuite.KeyFileSize()},
+		{Name: "keys.session_sealing.material_path", Path: cfg.Keys.SessionSealing.MaterialPath, Len: crypto.AES256KeySize},
 	}
 	if cfg.Keys.AuditSigning.SeedPath != "" {
 		auditSuite, _ := cfg.Keys.AuditSigning.signatureSuite()
-		files = append(files, keyFile{"keys.audit_signing.seed_path", cfg.Keys.AuditSigning.SeedPath, auditSuite.KeyFileSize()})
+		files = append(files, tee.KeyFile{Name: "keys.audit_signing.seed_path", Path: cfg.Keys.AuditSigning.SeedPath, Len: auditSuite.KeyFileSize()})
 	}
 	if cfg.Vault.TLS.Enabled && cfg.Vault.TLS.ServerKey != "" {
-		files = append(files, keyFile{"vault.tls.server_key", cfg.Vault.TLS.ServerKey, 0})
+		files = append(files, tee.KeyFile{Name: "vault.tls.server_key", Path: cfg.Vault.TLS.ServerKey})
 	}
 	if cfg.CrossCloud.TransportTLS.Enabled && cfg.CrossCloud.TransportTLS.ClientKey != "" {
-		files = append(files, keyFile{"crosscloud.transport_tls.client_key", cfg.CrossCloud.TransportTLS.ClientKey, 0})
+		files = append(files, tee.KeyFile{Name: "crosscloud.transport_tls.client_key", Path: cfg.CrossCloud.TransportTLS.ClientKey})
 	}
 	if cfg.CrossCloud.Custody.TLS.Enabled && cfg.CrossCloud.Custody.TLS.ServerKey != "" {
-		files = append(files, keyFile{"crosscloud.custody.tls.server_key", cfg.CrossCloud.Custody.TLS.ServerKey, 0})
+		files = append(files, tee.KeyFile{Name: "crosscloud.custody.tls.server_key", Path: cfg.CrossCloud.Custody.TLS.ServerKey})
 	}
 	if cfg.CrossCloud.TransportBearerTokenFile != "" {
-		files = append(files, keyFile{"crosscloud.transport_bearer_token_file", cfg.CrossCloud.TransportBearerTokenFile, 0})
+		files = append(files, tee.KeyFile{Name: "crosscloud.transport_bearer_token_file", Path: cfg.CrossCloud.TransportBearerTokenFile})
 	}
 	if v := cfg.TEE.Peer.Verifier; v.delegated() && v.ClientKeyPath != "" {
-		files = append(files, keyFile{"tee.peer.verifier.client_key_path", v.ClientKeyPath, 0})
+		files = append(files, tee.KeyFile{Name: "tee.peer.verifier.client_key_path", Path: v.ClientKeyPath})
 	}
 	if cfg.HTTPAPI.BearerTokenFile != "" {
-		files = append(files, keyFile{"http_api.bearer_token_file", cfg.HTTPAPI.BearerTokenFile, 0})
+		files = append(files, tee.KeyFile{Name: "http_api.bearer_token_file", Path: cfg.HTTPAPI.BearerTokenFile})
 	}
 	return files
 }
 
-// runSealKeysCmd implements `sagvd seal-keys -config <path>`: every key
-// file the config names — the authority's signing seed, the session
-// sealing key, the audit seed — is read once as bare bytes, sealed to this
-// host's TEE under its own name (ADR 0023), and written back in place, so
-// the daemon reads it through the same path and the plaintext is no longer
-// on disk. A file already sealed is left as it is. The TEE's own identity
-// (tee.seed_path on the simulated provider) is not a key file and is not
-// touched.
+// runSealKeysCmd implements `sagvd seal-keys -config <path>`: the key files the
+// config names are sealed to this host's TEE where they lie (ADR 0023,
+// tee.SealKeyFiles). The simulated TEE's own identity (tee.seed_path) is no key
+// file and is not touched.
 func runSealKeysCmd(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("sagvd seal-keys", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -121,33 +102,9 @@ func runSealKeysCmd(args []string, stdout, stderr io.Writer) error {
 	}
 	measurement := mat.Producer.Measurement()
 	out := sealKeysOutput{TEE: string(mat.Provider), MeasurementHex: hex.EncodeToString(measurement), Sealer: string(kind)}
-	for _, f := range keyFiles(cfg) {
-		raw, err := os.ReadFile(f.path)
-		if err != nil {
-			return fmt.Errorf("seal-keys: read %s (%q): %w", f.name, f.path, err)
-		}
-		if tee.IsSealedSecret(raw) {
-			out.AlreadySealed = append(out.AlreadySealed, sealedKeyEntry{Name: f.name, Path: f.path})
-			continue
-		}
-		if (f.n > 0 && len(raw) != f.n) || len(raw) == 0 {
-			return fmt.Errorf("seal-keys: %s (%q) must be exactly %d bytes (got %d)", f.name, f.path, f.n, len(raw))
-		}
-		sealed, err := tee.SealSecretWith(raw, sealer, kind, mat.Provider, measurement, f.name)
-		for i := range raw {
-			raw[i] = 0
-		}
-		if err != nil {
-			return fmt.Errorf("seal-keys: %s: %w", f.name, err)
-		}
-		// The sealed file must open here before the bare one is gone.
-		if _, err := tee.OpenSecretWith(sealed, sealer, kind, mat.Provider, f.name); err != nil {
-			return fmt.Errorf("seal-keys: %s: the sealed key does not open on this host: %w", f.name, err)
-		}
-		if err := durable.Replace(f.path, sealed, 0o600); err != nil {
-			return fmt.Errorf("seal-keys: write %s (%q): %w", f.name, f.path, err)
-		}
-		out.Sealed = append(out.Sealed, sealedKeyEntry{Name: f.name, Path: f.path})
+	out.Sealed, out.AlreadySealed, err = tee.SealKeyFiles(keyFiles(cfg), "", tee.SealOfHost(sealer, kind, mat.Provider, measurement), durable.Replace)
+	if err != nil {
+		return fmt.Errorf("seal-keys: %w", err)
 	}
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")

@@ -11,14 +11,13 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
 // seal-keys stops, with nothing printed, on a bad flag, a config it
 // cannot read or that does not validate, material it cannot load, a key
 // file it cannot read or that is not the length its field wants, and a
-// directory it cannot write the sealed file into. Key files it sealed
-// before it stopped stay sealed, and still open.
+// directory it cannot write the sealed file into. All files are looked at
+// before the first is sealed.
 func TestSealKeys_Refusals(t *testing.T) {
 	f := newTestFixture(t)
 	writeConfig := func(name string, c Config) string {
@@ -50,8 +49,7 @@ func TestSealKeys_Refusals(t *testing.T) {
 	shortKey.Keys.SessionSealing.MaterialPath = filepath.Join(f.dir, "short.key")
 	require.NoError(t, os.WriteFile(shortKey.Keys.SessionSealing.MaterialPath, make([]byte, 31), 0o600))
 	// The TLS client key is not loaded with the other material, so it is
-	// seal-keys itself that finds it missing or empty — after the two key
-	// files before it in the config's order have been sealed.
+	// seal-keys itself that finds it missing or empty.
 	tls := TLSConfig{Enabled: true, ClientCert: filepath.Join(f.dir, "client.crt"), CABundle: filepath.Join(f.dir, "ca.pem"), ServerName: "127.0.0.1"}
 	noTLSKey := ownKeys("no-tls-key")
 	noTLSKey.Vault.TLS = tls
@@ -107,16 +105,13 @@ func TestSealKeys_Refusals(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, f.sealingKey, raw)
 
-	// Where the refusal came at the TLS key, the two key files before it
-	// are sealed in place and still open on this host.
+	// Where the refusal came at the TLS key, the two before it are as they were.
 	for _, c := range []Config{noTLSKey, emptyTLSKey} {
-		for _, p := range []string{c.Keys.WorkerSigning.SeedPath, c.Keys.SessionSealing.MaterialPath} {
-			raw, err := os.ReadFile(p)
-			require.NoError(t, err)
-			require.True(t, tee.IsSealedSecret(raw), p)
-		}
-		mat, err := LoadMaterials(c, f.clock)
+		raw, err := os.ReadFile(c.Keys.WorkerSigning.SeedPath)
 		require.NoError(t, err)
-		mat.Store.Zeroize()
+		require.Equal(t, f.workerSeed, raw)
+		raw, err = os.ReadFile(c.Keys.SessionSealing.MaterialPath)
+		require.NoError(t, err)
+		require.Equal(t, f.sealingKey, raw)
 	}
 }

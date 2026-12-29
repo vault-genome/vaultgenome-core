@@ -328,7 +328,7 @@ func TestFailoverCmd_ACustodianAnswersUnderItsCertificate(t *testing.T) {
 func keyFileNames(cfg Config) []string {
 	var names []string
 	for _, k := range keyFiles(cfg) {
-		names = append(names, k.name)
+		names = append(names, k.Name)
 	}
 	return names
 }

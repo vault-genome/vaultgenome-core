@@ -10,8 +10,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/vault-genome/vaultgenome-core/internal/shared/awskms"
@@ -26,49 +24,42 @@ var operatorKMS = func(region, endpoint string, creds awskms.Credentials) (*awsk
 }
 
 type sealKeysOutput struct {
-	TEE            string           `json:"tee"`
-	Sealer         string           `json:"sealer"`
-	MeasurementHex string           `json:"measurement_hex"`
-	Sealed         []sealedKeyEntry `json:"sealed"`
-	AlreadySealed  []sealedKeyEntry `json:"already_sealed,omitempty"`
-}
-
-type sealedKeyEntry struct {
-	Name string `json:"name"`
-	Path string `json:"path"`
+	TEE            string        `json:"tee"`
+	Sealer         string        `json:"sealer"`
+	MeasurementHex string        `json:"measurement_hex"`
+	Sealed         []tee.KeyFile `json:"sealed"`
+	AlreadySealed  []tee.KeyFile `json:"already_sealed,omitempty"`
 }
 
 // secretFiles are the secret files the config names: the TLS server key
 // when TLS is on, and the bearer token file when one is set. Each is
 // sealed under its config name, so a file sealed as one does not open as
 // the other.
-func secretFiles(cfg Config) []sealedKeyEntry {
-	var files []sealedKeyEntry
+func secretFiles(cfg Config) []tee.KeyFile {
+	var files []tee.KeyFile
 	if cfg.HTTP.TLS.Enabled && cfg.HTTP.TLS.ServerKey != "" {
-		files = append(files, sealedKeyEntry{Name: "http.tls.server_key", Path: cfg.HTTP.TLS.ServerKey})
+		files = append(files, tee.KeyFile{Name: "http.tls.server_key", Path: cfg.HTTP.TLS.ServerKey})
 	}
 	if cfg.HTTP.BearerTokenFile != "" {
-		files = append(files, sealedKeyEntry{Name: "http.bearer_token_file", Path: cfg.HTTP.BearerTokenFile})
+		files = append(files, tee.KeyFile{Name: "http.bearer_token_file", Path: cfg.HTTP.BearerTokenFile})
 	}
 	if r := cfg.Genome.Ring; r != nil {
-		files = append(files, sealedKeyEntry{Name: "genome.ring.sentinel_key", Path: r.SentinelKey})
+		files = append(files, tee.KeyFile{Name: "genome.ring.sentinel_key", Path: r.SentinelKey})
 		if r.Transport.TLS.Enabled && r.Transport.TLS.ClientKey != "" {
-			files = append(files, sealedKeyEntry{Name: "genome.ring.transport.tls.client_key", Path: r.Transport.TLS.ClientKey})
+			files = append(files, tee.KeyFile{Name: "genome.ring.transport.tls.client_key", Path: r.Transport.TLS.ClientKey})
 		}
 		if r.Transport.BearerTokenFile != "" {
-			files = append(files, sealedKeyEntry{Name: "genome.ring.transport.bearer_token_file", Path: r.Transport.BearerTokenFile})
+			files = append(files, tee.KeyFile{Name: "genome.ring.transport.bearer_token_file", Path: r.Transport.BearerTokenFile})
 		}
 	}
 	return files
 }
 
-// runSealKeys implements `acp-bootstrap seal-keys -config <path>`: every
-// secret file the config names — the TLS server key, the bearer token —
-// is sealed in place to this host's TEE (ADR 0023), each under its name,
-// after being opened once from the sealed form; the daemon then reads
-// them sealed. A file already sealed is left as it is. Run it once the
-// config is final and before the daemon's first start; a new chip, image
-// or boot of a vTPM host needs new files.
+// runSealKeys implements `acp-bootstrap seal-keys -config <path>`: the secret
+// files the config names are sealed to this host's TEE where they lie (ADR
+// 0023, tee.SealKeyFiles). Run it once the config is final and before the
+// daemon's first start; a new chip, image or boot of a vTPM host needs new
+// files.
 //
 // A Nitro enclave's files are sealed outside it, for its image (ADR 0036):
 // `seal-keys -config <path> -pcr0 <hex> [-root <dir>]` under the
@@ -115,38 +106,9 @@ func runSealKeys(args []string, stdout, stderr io.Writer, creds awskms.StaticCre
 	}
 	measurement := producer.Measurement()
 	out := sealKeysOutput{TEE: string(provider), MeasurementHex: hex.EncodeToString(measurement), Sealer: string(kind)}
-	for _, f := range secretFiles(cfg) {
-		raw, err := os.ReadFile(f.Path)
-		if err != nil {
-			return fmt.Errorf("acp-bootstrap seal-keys: read %s (%q): %w", f.Name, f.Path, err)
-		}
-		if tee.IsSealedSecret(raw) {
-			if _, err := readSecret(cfg.TEE, f.Path, 0, f.Name); err != nil {
-				return fmt.Errorf("acp-bootstrap seal-keys: %s is sealed, and this host cannot open it: %w", f.Name, err)
-			}
-			out.AlreadySealed = append(out.AlreadySealed, f)
-			continue
-		}
-		if len(raw) == 0 {
-			return fmt.Errorf("acp-bootstrap seal-keys: %s (%q) is empty", f.Name, f.Path)
-		}
-		sealed, err := tee.SealSecretWith(raw, sealer, kind, provider, measurement, f.Name)
-		zero(raw)
-		if err != nil {
-			return fmt.Errorf("acp-bootstrap seal-keys: %s: %w", f.Name, err)
-		}
-		back, err := tee.OpenSecretWith(sealed, sealer, kind, provider, f.Name)
-		zero(back)
-		if err != nil {
-			return fmt.Errorf("acp-bootstrap seal-keys: %s: the sealed file does not open on this host: %w", f.Name, err)
-		}
-		if err := durable.Replace(f.Path, sealed, 0o600); err != nil {
-			return fmt.Errorf("acp-bootstrap seal-keys: write %s (%q): %w", f.Name, f.Path, err)
-		}
-		out.Sealed = append(out.Sealed, f)
-	}
-	if out.Sealed == nil {
-		out.Sealed = []sealedKeyEntry{}
+	out.Sealed, out.AlreadySealed, err = tee.SealKeyFiles(secretFiles(cfg), "", tee.SealOfHost(sealer, kind, provider, measurement), durable.Replace)
+	if err != nil {
+		return fmt.Errorf("acp-bootstrap seal-keys: %w", err)
 	}
 	enc := json.NewEncoder(stdout)
 	enc.SetIndent("", "  ")
@@ -192,41 +154,24 @@ func sealNitroKeys(cfg Config, pcr0Hex, root string, stdout, stderr io.Writer, c
 	}
 	pcr0 := hex.EncodeToString(measurement)
 	out := sealKeysOutput{TEE: string(tee.ProviderAWSNitro), MeasurementHex: pcr0, Sealer: string(tee.SealerKindAWSKMSAttested)}
-	for _, f := range secretFiles(cfg) {
-		path := f.Path
-		if root != "" {
-			path = filepath.Join(root, f.Path)
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return fmt.Errorf("acp-bootstrap seal-keys: read %s (%q): %w", f.Name, path, err)
-		}
-		if tee.IsSealedSecret(data) {
-			s, err := tee.ParseSealedSecret(data)
+	out.Sealed, out.AlreadySealed, err = tee.SealKeyFiles(secretFiles(cfg), root, tee.KeyFileSeal{
+		Seal: func(plain []byte, name string) ([]byte, error) {
+			return tee.SealSecretWith(plain, sealer, tee.SealerKindAWSKMSAttested, tee.ProviderAWSNitro, measurement, name)
+		},
+		// The enclave alone can open them: they are held to it by what they name.
+		Holds: func(raw []byte, name string) error {
+			s, err := tee.ParseSealedSecret(raw)
 			if err != nil {
-				return fmt.Errorf("acp-bootstrap seal-keys: %s (%q): %w", f.Name, path, err)
+				return err
 			}
-			if s.TEE != string(tee.ProviderAWSNitro) || s.Sealer != string(tee.SealerKindAWSKMSAttested) || s.MeasurementHex != pcr0 || s.Name != f.Name {
-				return fmt.Errorf("acp-bootstrap seal-keys: %s (%q) is already sealed, but on %s for %s… as %q; give the bare file to seal it for this image", f.Name, path, s.TEE, s.MeasurementHex[:min(16, len(s.MeasurementHex))], s.Name)
+			if s.TEE != string(tee.ProviderAWSNitro) || s.Sealer != string(tee.SealerKindAWSKMSAttested) || s.MeasurementHex != pcr0 || s.Name != name {
+				return fmt.Errorf("it is of %s for %s… as %q; give the bare file to seal it for this image", s.TEE, s.MeasurementHex[:min(16, len(s.MeasurementHex))], s.Name)
 			}
-			out.AlreadySealed = append(out.AlreadySealed, f)
-			continue
-		}
-		if len(data) == 0 {
-			return fmt.Errorf("acp-bootstrap seal-keys: %s (%q) is empty", f.Name, path)
-		}
-		sealed, err := tee.SealSecretWith(data, sealer, tee.SealerKindAWSKMSAttested, tee.ProviderAWSNitro, measurement, f.Name)
-		zero(data)
-		if err != nil {
-			return fmt.Errorf("acp-bootstrap seal-keys: %s: %w", f.Name, err)
-		}
-		if err := durable.Replace(path, sealed, 0o600); err != nil {
-			return fmt.Errorf("acp-bootstrap seal-keys: write %s (%q): %w", f.Name, path, err)
-		}
-		out.Sealed = append(out.Sealed, f)
-	}
-	if out.Sealed == nil {
-		out.Sealed = []sealedKeyEntry{}
+			return nil
+		},
+	}, durable.Replace)
+	if err != nil {
+		return fmt.Errorf("acp-bootstrap seal-keys: %w", err)
 	}
 	fmt.Fprintf(stderr, "acp-bootstrap seal-keys: sealed for the image whose PCR0 is %s…: the files open only in its enclave, through KMS, released to its attestation\n", pcr0[:16])
 	enc := json.NewEncoder(stdout)

@@ -12,8 +12,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-
-	"github.com/vault-genome/vaultgenome-core/internal/shared/tee"
 )
 
 // seal-keys seals the key files the config names and no others: the
@@ -23,7 +21,7 @@ func TestKeyFiles_FollowTheConfig(t *testing.T) {
 	names := func(c Config) []string {
 		var out []string
 		for _, f := range keyFiles(c) {
-			out = append(out, f.name)
+			out = append(out, f.Name)
 		}
 		return out
 	}
@@ -33,9 +31,9 @@ func TestKeyFiles_FollowTheConfig(t *testing.T) {
 	cfg.CrossCloud.TransportTLS.Enabled = true
 	require.Contains(t, names(cfg), "crosscloud.transport_tls.client_key")
 	for _, f := range keyFiles(cfg) {
-		if f.name == "crosscloud.transport_tls.client_key" {
-			require.Equal(t, "/xcc.key", f.path)
-			require.Equal(t, 0, f.n, "a PEM key has no fixed length")
+		if f.Name == "crosscloud.transport_tls.client_key" {
+			require.Equal(t, "/xcc.key", f.Path)
+			require.Zero(t, f.Len, "a PEM key has no fixed length")
 		}
 	}
 }
@@ -94,14 +92,13 @@ func TestSealKeys_RefusesBeforeSealing(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, authBefore, authAfter, "every refusal left the key files as they were")
 
-	// Files are sealed one by one, in config order: a key file that is not
-	// there, or not what the config says, stops the run where it is found,
-	// with the files before it sealed in place and that one untouched.
+	// All are looked at before the first is sealed: a key file that is not
+	// there, or not what the config says, leaves the others as they were.
 	require.ErrorContains(t, runSealKeysCmd([]string{"-config", writeCfg("noaudit.json", noAudit)}, io.Discard, io.Discard), "seal-keys: read keys.audit_signing.seed_path")
-	sealedAuth, err := os.ReadFile(f.cfg.Keys.AuthoritySigning.SeedPath)
-	require.NoError(t, err)
-	require.True(t, tee.IsSealedSecret(sealedAuth))
 	require.ErrorContains(t, runSealKeysCmd([]string{"-config", writeCfg("short.json", shortAudit)}, io.Discard, io.Discard), "keys.audit_signing.seed_path")
+	authAfter, err = os.ReadFile(f.cfg.Keys.AuthoritySigning.SeedPath)
+	require.NoError(t, err)
+	require.Equal(t, authBefore, authAfter)
 	short, err := os.ReadFile(shortAudit.Keys.AuditSigning.SeedPath)
 	require.NoError(t, err)
 	require.Equal(t, bytes.Repeat([]byte{1}, 31), short)
