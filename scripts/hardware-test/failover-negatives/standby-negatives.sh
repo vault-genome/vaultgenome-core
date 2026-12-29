@@ -211,7 +211,7 @@ issue 1 "$MEAS" "negatives drill 1/8: a policy that expires while the authority 
 sagvd failover -config /root/sagvd.json -policy /root/policy-1.json -outbox "$REPLICA" \
   -poll 2s -confirm-wait 5m -report "$OUT/report-1.json" > "$OUT/failover-1.log" 2>&1 &
 N1=$!
-came 60 "run 1 watching" grep -q '"state":"watching"' "$OUT/failover-1.log"
+came 60 "run 1 on watch" grep -q '"msg":"failover watch"' "$OUT/failover-1.log" # the primary's sentinel does not run yet
 echo "policy 1 expires at $(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["not_after"])' /root/policy-1.json)" >> "$OUT/steps.txt"
 gcs_put_str handoff/armed "armed at $(date -u +%H:%M:%SZ)"
 CODE=0; wait "$N1" || CODE=$?
