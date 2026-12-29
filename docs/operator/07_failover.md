@@ -628,6 +628,7 @@ generation on. Look at its log for why (`CUSTODY_FAULT`, or its refusal).
 | `this custodian can give a share it held no more` | ERROR | custodian | a key's file is gone from `keys_dir` with no destruction on the log: look at its disk. It records `CUSTODY_FAULT`, and the state is sealed anew for it |
 | `this custodian could not hold its share to the record` | WARN | custodian | the shares file in its copy is not the one the record names: look at what carries its copy |
 | `no share released, and no word on the generation: this custodian comes again` | WARN | custodian | for the reason named, a stop list it cannot use among them |
+| `this custodian released its share, and the standby did not say that it took it: this custodian comes again` | WARN | custodian | the release is on its audit log, and the standby may hold the share. Nothing to do: it goes on under the same decision |
 | `this custodian released nothing of the generation restored, and follows the others` | WARN | custodian | above |
 | "generations this custodian holds have not come in force for it by a re-dealing it takes part in" | WARN | custodian | after `lost_after` in a replacement: `waiting` names each generation and the machines it waits for (`no_opening_from`, `no_agreement_from`, `no_dealing_from`, `no_acceptance_from`). Alert on it; remove a machine that takes no part |
 | "this custodian accepted the openings of a re-dealing of the set that leaves another custodian out …" | INFO | custodian | two replacements were opened, and it is on the other side |

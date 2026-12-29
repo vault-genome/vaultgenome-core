@@ -123,6 +123,10 @@ given release can still open.
   stopped by. A lift that came while the heartbeat was being written was named in
   its place: until the next one the operator's screen said that the server was
   withdrawn, and a custodian's log said that the lift halts the primary.
+- A custodian whose release got no answer says so. Its log said that no share was
+  released, and its report left the key out, while its audit log had the release.
+  What it does is as it was: it comes again under the same decision, until the
+  standby's receipt names its release.
 - An H100 with a newer driver, NVIDIA's 595.112.13, is accepted. That driver packs
   its report in another form, and NVIDIA's service confirms it only to a request
   for the claims of version 4.0. `gpu-token.py`, the command for

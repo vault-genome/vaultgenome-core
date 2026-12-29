@@ -236,7 +236,8 @@ type CustodyReport struct {
 	// carried it out.
 	TakenUp bool `json:"taken_up,omitempty"`
 	// Released are the keys this custodian released its share of, in the
-	// order it released them; the last is the one the standby assembled.
+	// order it released them, as its audit log has them: one whose share the
+	// standby did not say it took is among them.
 	Released []ids.KeyID `json:"released,omitempty"`
 	// ShareUsed says whether this custodian's share was among those the
 	// key was assembled from; Releases and Refused are what the standby's
@@ -846,11 +847,11 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 			v, res, err := e.releaseShare(ctx, open, *t, answered, again)
 			gave := heldUntil(began, e.cfg.Clock.Now(), closes)
 			there.released(err, e.cfg.Clock.Now())
+			if !res.KeyReleaseAuditID.IsZero() && !slices.Contains(rep.Custody.Released, v.keyID) {
+				rep.Custody.Released = append(rep.Custody.Released, v.keyID)
+			}
 			switch {
 			case err == nil:
-				if _, before := answered[v.keyID]; !before {
-					rep.Custody.Released = append(rep.Custody.Released, v.keyID)
-				}
 				answered[v.keyID] = v
 				rep.Genome = e.genomeOf(v)
 				rep.Release = &ReleaseReport{
@@ -875,9 +876,14 @@ func (e *Executor) carryOut(ctx context.Context, observe func() *Trigger, rep Re
 				// checks — a record, or the word of the sentinel's the
 				// standby named, did not come. Nothing is said of the
 				// generation, and whoever runs this custodian reads here
-				// what it waits for.
+				// what it waits for. A release that is on its log by then
+				// may have reached the standby: only the answer is missing.
 				last, wait = err, min(2*wait, 30*time.Second)
-				e.log.Warn("no share released, and no word on the generation: this custodian comes again", slog.String("reason", err.Error()), slog.Duration("in", wait))
+				said := "no share released, and no word on the generation: this custodian comes again"
+				if !res.KeyReleaseAuditID.IsZero() {
+					said = "this custodian released its share, and the standby did not say that it took it: this custodian comes again"
+				}
+				e.log.Warn(said, slog.String("reason", err.Error()), slog.Duration("in", wait))
 			case errors.As(err, new(*kms.NotVouched)):
 				// Not this custodian's generation to release, and the
 				// standby has its word on it; it comes again when the
@@ -1334,7 +1340,7 @@ func (e *Executor) releaseShare(ctx context.Context, open OpenDecision, t Trigge
 	}
 	switch {
 	case reason == nil && err != nil:
-		return vouched{}, res, err
+		return vouched{keyID: v.keyID}, res, err
 	case reason == nil:
 		for i := range v.shares {
 			v.shares[i].Plaintext = nil
