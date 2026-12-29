@@ -201,10 +201,10 @@ scp -i "$SSH_KEY" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -q
 tar -xzf "$BUILD/$STAMP-returnpath.tgz" -C "$EVIDENCE-returnpath" --strip-components=1
 ( cd "$EVIDENCE-returnpath" && grep -v ' sha256sums.txt$' sha256sums.txt | shasum -a 256 -c --quiet ) && echo "return path checksums: ok"
 grep -q 'RETURNPATH DONE' "$EVIDENCE-returnpath/steps.txt" || { echo "the Return Path did not finish cleanly"; cat "$EVIDENCE-returnpath/steps.txt"; exit 1; }
-for f in escrow-provision.json escrow-reprovision.json job.json audit-verify.json; do [ -s "$EVIDENCE-returnpath/$f" ] || { echo "the Return Path run has no $f"; exit 1; }; done
 cp "$BUILD/run.txt" "$EVIDENCE-returnpath/run.txt"; cp "$BUILD/build.txt" "$EVIDENCE-returnpath/build.txt"   # the runner's, outside the guest's sums
 STEPS="$EVIDENCE-returnpath/steps.txt"
-echo "== the record"; grep -E 'profile=|suite=|fips|exit=|gate_level|rogue|session opened|job status' "$STEPS" | sed 's|^|  |'
+echo "== the record"; grep -E 'profile=|suite=|fips|exit=|gate_level|rogue|session opened|why not|job status' "$STEPS" | sed 's|^|  |'
+for f in escrow-provision.json escrow-reprovision.json job.json audit-verify.json; do [ -s "$EVIDENCE-returnpath/$f" ] || { echo "the Return Path run has no $f"; exit 1; }; done
 # The verdict (ADR 0030, 0031): the job EXACT on the H100, the rogue refused,
 # the escrow provisioned and re-provisioned on the vTPM, the audit log
 # verified under the suite. Under VG_FIPS=1 the record must also show every Go

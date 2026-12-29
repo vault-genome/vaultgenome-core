@@ -44,6 +44,14 @@ if [ "$FIPS" = 1 ]; then export GODEBUG=fips140=only; echo "fips=1 GODEBUG=fips1
 T0=$(date +%s.%N)
 mark() { echo "$1=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" >> "$OUT/timeline.txt"; }
 step() { echo "== $*"; echo "== $*" >> "$OUT/steps.txt"; }
+came() { # came SECONDS WHAT COMMAND…: waits for it, and the record says whether it came
+  local n=0 limit="$1" what="$2"; shift 2
+  until "$@" > /dev/null 2>&1; do
+    [ "$n" -lt "$limit" ] || { echo "after ${n}s still not: $what" >> "$OUT/steps.txt"; return 1; }
+    sleep 1; n=$((n+1))
+  done
+  echo "$what after ${n}s" >> "$OUT/steps.txt"
+}
 emit() { # emit <DONE|FAILED>
   cp /root/standby.log "$OUT/console.log" 2>/dev/null
   python3 -c 'import sys,time; t0=float(sys.argv[1]); print("elapsed_seconds=%.1f" % (time.time()-t0))' "$T0" >> "$OUT/steps.txt"
@@ -105,8 +113,7 @@ echo "measurement=$MEAS" >> "$OUT/steps.txt"
 [ -n "$MEAS" ] || fail "no measurement from the chip: $(cat "$OUT/destination-identity.err")"
 ./acp-bootstrap -config dest.json > "$OUT/acp-bootstrap.log" 2>&1 &
 DEST=$!
-n=0; until curl -sf http://127.0.0.1:8444/readyz >/dev/null || [ $n -ge 30 ]; do sleep 1; n=$((n+1)); done
-echo "acp-bootstrap ready after ${n}s" >> "$OUT/steps.txt"
+came 30 "acp-bootstrap ready" curl -sf http://127.0.0.1:8444/readyz
 python3 - "$OUT/destination-identity.json" "$MY_IP" > standby.json <<'PY'
 import json, sys
 d = json.load(open(sys.argv[1]))

@@ -39,6 +39,14 @@ T0=$(date +%s.%N)
 mark() { echo "$1=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" >> "$OUT/timeline.txt"; }
 
 step() { echo "== $*"; echo "== $*" >> "$OUT/steps.txt"; }
+came() { # came SECONDS WHAT COMMAND…: waits for it, and the record says whether it came
+  local n=0 limit="$1" what="$2"; shift 2
+  until "$@" > /dev/null 2>&1; do
+    [ "$n" -lt "$limit" ] || { echo "after ${n}s still not: $what" >> "$OUT/steps.txt"; return 1; }
+    sleep 1; n=$((n+1))
+  done
+  echo "$what after ${n}s" >> "$OUT/steps.txt"
+}
 
 step "binaries from gs://$BUCKET/e2e"
 GTOKEN=$(md service-accounts/default/token | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
@@ -198,8 +206,8 @@ round() {
   step "round max_sessions=$LIM: $WORKERS workers, $JOBS jobs"
   ./sagvd -config "sagvd-$LIM.json" > "$OUT/sagvd-max$LIM.log" 2>&1 &
   SAGVD=$!
-  n=0; until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-  echo "sagvd ready after ${n}s limit=$(curl -s http://127.0.0.1:9081/metrics | grep '^sagvd_sessions_limit' | awk '{print $2}')" >> "$OUT/steps.txt"
+  came 60 "sagvd ready" curl -sf http://127.0.0.1:9081/readyz
+  echo "sagvd limit=$(curl -s http://127.0.0.1:9081/metrics | grep '^sagvd_sessions_limit' | awk '{print $2}')" >> "$OUT/steps.txt"
   local PIDS=""
   for i in $(seq 1 "$WORKERS"); do
     ./acp-compute -config "worker-$i.json" > "$OUT/acp-compute-max$LIM-$i.log" 2>&1 &

@@ -45,6 +45,14 @@ uname -a > "$OUT/kernel.txt"
 T0=$(date +%s.%N)
 mark() { echo "$1=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" >> "$OUT/timeline.txt"; }
 step() { echo "== $*"; echo "== $*" >> "$OUT/steps.txt"; }
+came() { # came SECONDS WHAT COMMAND…: waits for it, and the record says whether it came
+  local n=0 limit="$1" what="$2"; shift 2
+  until "$@" > /dev/null 2>&1; do
+    [ "$n" -lt "$limit" ] || { echo "after ${n}s still not: $what" >> "$OUT/steps.txt"; return 1; }
+    sleep 1; n=$((n+1))
+  done
+  echo "$what after ${n}s" >> "$OUT/steps.txt"
+}
 emit() { # emit <DONE|FAILED>: the results to the bucket, then the marker
   cp /root/authority.log "$OUT/console.log" 2>/dev/null
   ( cd "$OUT" && sha256sum * > "$WORK/sha256sums.txt" 2>/dev/null ); mv "$WORK/sha256sums.txt" "$OUT/" 2>/dev/null
@@ -155,11 +163,9 @@ mark pinned
 step "sagvd on what provision wrote, listening on 0.0.0.0:9443 for the worker across the Internet"
 ./sagvd -config "$DEPLOY/sagvd.json" > "$OUT/sagvd.log" 2>&1 &
 SAGVD=$!
-n=0; until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 90 ]; do sleep 1; n=$((n+1)); done
-echo "sagvd ready after ${n}s" >> "$OUT/steps.txt"
+came 90 "sagvd ready" curl -sf http://127.0.0.1:9081/readyz
 mark sagvd_ready
-n=0; until grep -q "sagvd session opened" "$OUT/sagvd.log" || [ $n -ge 900 ]; do sleep 1; n=$((n+1)); done
-echo "session opened after ${n}s" >> "$OUT/steps.txt"
+came 900 "session opened" grep -q "sagvd session opened" "$OUT/sagvd.log"
 mark session_opened
 grep -m1 '"msg":"sagvd session opened"' "$OUT/sagvd.log" > "$OUT/session-opened.json" || true
 

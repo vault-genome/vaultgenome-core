@@ -85,7 +85,9 @@ for s in vts provisioning verification management; do
   echo $! > "/opt/veraison/logs/$s.pid"
   if [ "$s" = vts ]; then n=0; until (echo > /dev/tcp/127.0.0.1/50051) 2>/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done; fi
 done
-n=0; until (echo > /dev/tcp/127.0.0.1/8443) 2>/dev/null && (echo > /dev/tcp/127.0.0.1/9443) 2>/dev/null || [ $n -ge 90 ]; do sleep 1; n=$((n+1)); done
+listening() { (echo > /dev/tcp/127.0.0.1/8443) 2>/dev/null && (echo > /dev/tcp/127.0.0.1/9443) 2>/dev/null; }
+n=0; until listening || [ $n -ge 90 ]; do sleep 1; n=$((n+1)); done
+listening || { say "===VERIFIER-FAIL=== not listening after ${n}s: $(tail -qn 1 /opt/veraison/logs/*.log | tr '\n' ' ' | cut -c1-300)"; exit 1; }
 echo "listening after ${n}s" >> "$OUT/steps.txt"
 mark ready
 VER=$(curl -s --cacert /opt/veraison/certs/rootCA.crt --cert /opt/veraison/certs/verification.crt --key /opt/veraison/certs/verification.key https://localhost:8443/.well-known/veraison/verification | python3 -c 'import json,sys; print(json.load(sys.stdin).get("version","?"))' 2>/dev/null || echo "?")

@@ -45,7 +45,8 @@ given release can still open.
   `gpu_policy`. No token is read there, and they were taken without a word.
 - The kits under `scripts/hardware-test` end with 0 only when the run has shown
   what the kit is for and its machines are gone. 21 more of them judge their own
-  record and end with PASS or FAIL. What could not be deleted is named, and
+  record and end with PASS or FAIL. The record says of each thing a kit waited for
+  whether it came or the time ran out. What could not be deleted is named, and
   neither a second Ctrl-C nor a closed window ends the clean-up. A machine that is
   left goes by the one command that the kit prints. On Azure the kits open port 22
   to one address, as the deployments do.

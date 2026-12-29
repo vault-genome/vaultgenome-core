@@ -195,7 +195,7 @@ set -e
 log "   drill exit $DRILL_RC"
 
 log "== 4. sagvd restarts on the first server: the listener's sealed key opens, the people and the stop list are still there"
-ssh_a 'sudo systemctl restart sagvd.service; n=0; until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done; echo "sagvd ready after ${n}s"' | tee -a "$RUNLOG"
+ssh_a 'sudo systemctl restart sagvd.service; for n in $(seq 0 60); do curl -sfo /dev/null http://127.0.0.1:9081/readyz && { echo "sagvd ready after ${n}s"; exit 0; }; sleep 1; done; echo "after ${n}s still not: sagvd ready"; exit 1' | tee -a "$RUNLOG"
 sleep 3
 set +e
 "$BUILD/vgconsole" check --data-dir "$BUILD/people/owner" --lang ru > "$EVIDENCE/after-restart.json" 2> "$EVIDENCE/after-restart.err"

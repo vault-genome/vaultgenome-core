@@ -33,6 +33,14 @@ WORK=/root/e2e; OUT=$WORK/out/$STAMP; DEPLOY=/root/deploy; mkdir -p "$OUT"; cd "
 T0=$(date +%s.%N)
 mark() { echo "$1=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" >> "$OUT/timeline.txt"; }
 step() { echo "== $*"; echo "== $*" >> "$OUT/steps.txt"; }
+came() { # came SECONDS WHAT COMMAND…: waits for it, and the record says whether it came
+  local n=0 limit="$1" what="$2"; shift 2
+  until "$@" > /dev/null 2>&1; do
+    [ "$n" -lt "$limit" ] || { echo "after ${n}s still not: $what" >> "$OUT/steps.txt"; return 1; }
+    sleep 1; n=$((n+1))
+  done
+  echo "$what after ${n}s" >> "$OUT/steps.txt"
+}
 
 step "the host as the guest sees it"
 TOKEN_IMDS=$(curl -sX PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 120')
@@ -128,15 +136,13 @@ step "sagvd on what provision wrote"
 mark services_start
 ./sagvd -config "$DEPLOY/sagvd.json" > "$OUT/sagvd.log" 2>&1 &
 SAGVD=$!
-n=0; until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-echo "sagvd ready after ${n}s" >> "$OUT/steps.txt"
+came 60 "sagvd ready" curl -sf http://127.0.0.1:9081/readyz
 
 step "acp-compute on what provision wrote, the real door"
 ./acp-compute -config "$DEPLOY/acp-compute.json" > "$OUT/acp-compute.log" 2>&1 &
 WORKER=$!
 n=0; until curl -sf http://127.0.0.1:9082/healthz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-n=0; until grep -q "sagvd session opened" "$OUT/sagvd.log" || [ $n -ge 90 ]; do sleep 1; n=$((n+1)); done
-echo "session opened after ${n}s" >> "$OUT/steps.txt"
+came 90 "session opened" grep -q "sagvd session opened" "$OUT/sagvd.log"
 mark session_opened
 
 step "the gate job over the Return Path"

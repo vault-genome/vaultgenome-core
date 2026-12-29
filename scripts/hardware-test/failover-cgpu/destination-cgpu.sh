@@ -21,6 +21,14 @@ mkdir -p "$OUT" "$H/bundles" "$H/restored" /opt/worker
 chown "$(stat -c %U "$H")" "$H/bundles"   # the orchestrator replicates bundles here over scp as the login user; acp-bootstrap (root) reads them
 exec > >(tee -a "$OUT/console.log") 2>&1
 step() { echo "== $(date -u +%H:%M:%S) $*"; echo "== $(date -u +%H:%M:%S) $*" >> "$OUT/steps.txt"; }
+came() { # came SECONDS WHAT COMMAND…: waits for it, and the record says whether it came
+  local n=0 limit="$1" what="$2"; shift 2
+  until "$@" > /dev/null 2>&1; do
+    [ "$n" -lt "$limit" ] || { echo "after ${n}s still not: $what" >> "$OUT/steps.txt"; return 1; }
+    sleep 1; n=$((n+1))
+  done
+  echo "$what after ${n}s" >> "$OUT/steps.txt"
+}
 BASE_REPO="Qwen/Qwen2.5-0.5B-Instruct"; BASE_REV="7ae557604adf67be50417f59c2c2f167def9a775"
 
 step "the guest"
@@ -66,7 +74,6 @@ acp-bootstrap identity -config "$H/dest.json" > "$OUT/destination-identity.json"
 echo "acp-bootstrap identity exit=$?" >> "$OUT/steps.txt"
 nohup acp-bootstrap -config "$H/dest.json" > "$H/acp-bootstrap.log" 2>&1 &
 echo $! > "$H/acp-bootstrap.pid"
-n=0; until curl -sf http://127.0.0.1:8444/readyz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-echo "acp-bootstrap ready after ${n}s" >> "$OUT/steps.txt"
+came 60 "acp-bootstrap ready" curl -sf http://127.0.0.1:8444/readyz
 cat "$OUT/destination-identity.json"
 echo "DESTINATION UP"

@@ -236,3 +236,51 @@ esac
 		})
 	}
 }
+
+// TestKits_TheRecordSaysWhatCame: a wait on a kit's machine ends when the thing
+// has come or when its time is over, and the record says which. The scripts run
+// alone on their machines, so each has the function came of its own, letter for
+// letter the same, and none writes "after … s" behind a wait without a look at
+// how it ended.
+func TestKits_TheRecordSaysWhatCame(t *testing.T) {
+	t.Parallel()
+	function := regexp.MustCompile(`(?ms)^came\(\) \{.*?^\}$`)
+	blind := regexp.MustCompile(`\|\| \[ \$n -ge [^\n]*done(?:\n *|; *)echo "[^"\n]*after \$\{n\}s`)
+	copies := map[string][]string{}
+	require.NoError(t, filepath.WalkDir(filepath.Join(locateModuleRoot(t), "scripts", "hardware-test"), func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() && d.Name() == "evidence" {
+			return fs.SkipDir
+		}
+		if d.IsDir() || filepath.Ext(path) != ".sh" {
+			return nil
+		}
+		raw, err := os.ReadFile(path)
+		require.NoError(t, err)
+		assert.Empty(t, string(blind.Find(raw)), "%s: a wait that ran out of time is written down like one that did not", path)
+		if f := function.Find(raw); f != nil {
+			copies[string(f)] = append(copies[string(f)], path)
+		}
+		return nil
+	}))
+	require.Len(t, copies, 1, "the copies of came differ, or there is none")
+	for came := range copies {
+		out := t.TempDir()
+		script := "set -u; sleep() { :; }\n" + came + `
+third() { asked=$((${asked:-0}+1)); [ "$asked" = 3 ]; }
+came 5 "at once" true; echo "$?"
+came 5 "at the third look" third; echo "$?"
+came 5 "never" false; echo "$?"
+`
+		cmd := exec.Command("bash", "-c", script)
+		cmd.Env = append(os.Environ(), "OUT="+out)
+		said, err := cmd.CombinedOutput()
+		require.NoError(t, err, string(said))
+		assert.Equal(t, "0\n0\n1\n", string(said))
+		steps, err := os.ReadFile(filepath.Join(out, "steps.txt"))
+		require.NoError(t, err)
+		assert.Equal(t, "at once after 0s\nat the third look after 2s\nafter 5s still not: never\n", string(steps))
+	}
+}

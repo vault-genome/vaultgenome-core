@@ -50,6 +50,14 @@ T0=$(date +%s.%N)
 mark() { echo "$1=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" >> "$OUT/timeline.txt"; }
 
 step() { echo "== $*"; echo "== $*" >> "$OUT/steps.txt"; }
+came() { # came SECONDS WHAT COMMAND…: waits for it, and the record says whether it came
+  local n=0 limit="$1" what="$2"; shift 2
+  until "$@" > /dev/null 2>&1; do
+    [ "$n" -lt "$limit" ] || { echo "after ${n}s still not: $what" >> "$OUT/steps.txt"; return 1; }
+    sleep 1; n=$((n+1))
+  done
+  echo "$what after ${n}s" >> "$OUT/steps.txt"
+}
 
 step "binaries from gs://$BUCKET/e2e"
 GTOKEN=$(md service-accounts/default/token | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
@@ -264,12 +272,11 @@ evidence_bytes() { grep -o '"peer_evidence_bytes":[0-9]*' "$1" | head -1 | cut -
 step "A. the builtin verifiers on this chip: sagvd, acp-compute, a session, a job — the handshake measured"
 ./sagvd -config sagvd.json > "$OUT/sagvd-builtin.log" 2>&1 &
 SAGVD=$!
-n=0; until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-echo "sagvd_builtin ready after ${n}s" >> "$OUT/steps.txt"
+came 60 "sagvd_builtin ready" curl -sf http://127.0.0.1:9081/readyz
 ./acp-compute -config worker.json > "$OUT/acp-compute-builtin.log" 2>&1 &
 WORKER=$!
-n=0; until grep -q "sagvd session opened" "$OUT/sagvd-builtin.log" || [ $n -ge 120 ]; do sleep 1; n=$((n+1)); done
-echo "builtin session opened after ${n}s sagvd_handshake_ms=$(handshake_ms "$OUT/sagvd-builtin.log") worker_handshake_ms=$(handshake_ms "$OUT/acp-compute-builtin.log") worker_record_bytes=$(evidence_bytes "$OUT/sagvd-builtin.log") vault_record_bytes=$(evidence_bytes "$OUT/acp-compute-builtin.log")" >> "$OUT/steps.txt"
+came 120 "builtin session opened" grep -q "sagvd session opened" "$OUT/sagvd-builtin.log"
+echo "builtin sagvd_handshake_ms=$(handshake_ms "$OUT/sagvd-builtin.log") worker_handshake_ms=$(handshake_ms "$OUT/acp-compute-builtin.log") worker_record_bytes=$(evidence_bytes "$OUT/sagvd-builtin.log") vault_record_bytes=$(evidence_bytes "$OUT/acp-compute-builtin.log")" >> "$OUT/steps.txt"
 submit_job builtin
 kill -TERM $WORKER; wait $WORKER 2>/dev/null
 kill -TERM $SAGVD; wait $SAGVD 2>/dev/null
@@ -296,8 +303,8 @@ write_configs "$VMEAS" "$WMEAS" rats-down "-down"
 step "sagvd on SEV-SNP, appraisal delegated to $VERIFIER"
 ./sagvd -config sagvd-rats.json > "$OUT/sagvd.log" 2>&1 &
 SAGVD=$!
-n=0; until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-echo "sagvd_rats ready after ${n}s $(grep -o '"peer_verifier":"[^"]*"' "$OUT/sagvd.log" | head -1)" >> "$OUT/steps.txt"
+came 60 "sagvd_rats ready" curl -sf http://127.0.0.1:9081/readyz
+echo "sagvd_rats $(grep -o '"peer_verifier":"[^"]*"' "$OUT/sagvd.log" | head -1)" >> "$OUT/steps.txt"
 step "a thief with the sealed key files, off the chip: they do not open (ADR 0023; tee.sealer=$SEALER)"
 # The worker's own key files, as they sit on disk after seal-keys, in the
 # hands of a process whose TEE is the simulated one: the seal names the
@@ -335,8 +342,8 @@ step "acp-compute on SEV-SNP, the real door, its appraisal of the vault delegate
 ./acp-compute -config worker-rats.json > "$OUT/acp-compute.log" 2>&1 &
 WORKER=$!
 n=0; until curl -sf http://127.0.0.1:9082/healthz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-n=0; until grep -q "sagvd session opened" "$OUT/sagvd.log" || [ $n -ge 120 ]; do sleep 1; n=$((n+1)); done
-echo "rats session opened after ${n}s sagvd_handshake_ms=$(handshake_ms "$OUT/sagvd.log") worker_handshake_ms=$(handshake_ms "$OUT/acp-compute.log") worker_record_bytes=$(evidence_bytes "$OUT/sagvd.log") vault_record_bytes=$(evidence_bytes "$OUT/acp-compute.log")" >> "$OUT/steps.txt"
+came 120 "rats session opened" grep -q "sagvd session opened" "$OUT/sagvd.log"
+echo "rats sagvd_handshake_ms=$(handshake_ms "$OUT/sagvd.log") worker_handshake_ms=$(handshake_ms "$OUT/acp-compute.log") worker_record_bytes=$(evidence_bytes "$OUT/sagvd.log") vault_record_bytes=$(evidence_bytes "$OUT/acp-compute.log")" >> "$OUT/steps.txt"
 step "the gate job over the delegated Return Path"
 submit_job rats
 step "metrics"
@@ -350,8 +357,8 @@ SAGVD=$!
 n=0; until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
 ./acp-compute -config worker-rats.json > "$OUT/acp-compute-policy.log" 2>&1 &
 WORKER=$!
-n=0; until grep -q "sagvd return-path handshake failed" "$OUT/sagvd-policy.log" || [ $n -ge 120 ]; do sleep 1; n=$((n+1)); done
-echo "policy refusal after ${n}s: $(grep -o 'appraised under policy [^"]*' "$OUT/sagvd-policy.log" | head -1)" >> "$OUT/steps.txt"
+came 120 "policy refusal" grep -q "sagvd return-path handshake failed" "$OUT/sagvd-policy.log"
+echo "policy refusal: $(grep -o 'appraised under policy [^"]*' "$OUT/sagvd-policy.log" | head -1)" >> "$OUT/steps.txt"
 kill -TERM $WORKER; wait $WORKER 2>/dev/null
 kill -TERM $SAGVD; wait $SAGVD 2>/dev/null
 step "D. a daemon whose Verifier is unreachable: nothing is admitted on a missing verdict"
@@ -360,8 +367,8 @@ SAGVD=$!
 n=0; until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
 ./acp-compute -config worker-rats.json > "$OUT/acp-compute-down.log" 2>&1 &
 WORKER=$!
-n=0; until grep -q "sagvd return-path handshake failed" "$OUT/sagvd-down.log" || [ $n -ge 120 ]; do sleep 1; n=$((n+1)); done
-echo "verifier-down refusal after ${n}s: $(grep -o 'verifier_unavailable[^"]*' "$OUT/sagvd-down.log" | head -1 | cut -c1-160)" >> "$OUT/steps.txt"
+came 120 "verifier-down refusal" grep -q "sagvd return-path handshake failed" "$OUT/sagvd-down.log"
+echo "verifier-down refusal: $(grep -o 'verifier_unavailable[^"]*' "$OUT/sagvd-down.log" | head -1 | cut -c1-160)" >> "$OUT/steps.txt"
 echo "sessions_opened_down=$(curl -s http://127.0.0.1:9081/metrics | grep '^sagvd_sessions_opened_total' | awk '{print $2}')" >> "$OUT/steps.txt"
 kill -TERM $WORKER; wait $WORKER 2>/dev/null
 kill -TERM $SAGVD; wait $SAGVD 2>/dev/null

@@ -22,6 +22,14 @@ exec > >(tee -a /root/standby.log) 2>&1
 BUCKET=$(curl -s -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/attributes/vg-bucket")
 OUT=/root/out; REPLICA=/root/replica; WORK=/root; mkdir -p "$OUT" /opt/worker "$REPLICA"; cd "$WORK"
 step() { echo "== $(date -u +%H:%M:%S) $*"; echo "== $(date -u +%H:%M:%S) $*" >> "$OUT/steps.txt"; }
+came() { # came SECONDS WHAT COMMAND…: waits for it, and the record says whether it came
+  local n=0 limit="$1" what="$2"; shift 2
+  until "$@" > /dev/null 2>&1; do
+    [ "$n" -lt "$limit" ] || { echo "after ${n}s still not: $what" >> "$OUT/steps.txt"; return 1; }
+    sleep 1; n=$((n+1))
+  done
+  echo "$what after ${n}s" >> "$OUT/steps.txt"
+}
 finish() {
   cp /root/standby.log "$OUT/console.log" 2>/dev/null || true
   cp /root/acp-bootstrap.log "$OUT/acp-bootstrap.log" 2>/dev/null || true
@@ -224,8 +232,7 @@ set +e
 sagvd failover -config /root/sagvd.json -policy /root/failover-2.json -outbox /root/rogue-outbox \
   -poll 2s -confirm-wait 2m -report "$OUT/rogue-report.json" > /root/rogue-failover.log 2>&1 &
 SECOND=$!
-n=0; until grep -q '"state":"watching"' /root/rogue-failover.log || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-echo "second executor watching the genuine heartbeat after ${n}s" >> "$OUT/steps.txt"
+came 60 "second executor watching the genuine heartbeat" grep -q '"state":"watching"' /root/rogue-failover.log
 # The thief's state: the restored model, one file changed, sealed as a
 # generation 2 of the stolen chain. The sentinel's program starts on no
 # outbox its last heartbeat closed — the primary's last says compromised —

@@ -38,6 +38,14 @@ T0=$(date +%s.%N)
 mark() { echo "$1=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" >> "$OUT/timeline.txt"; }
 
 step() { echo "== $*"; echo "== $*" >> "$OUT/steps.txt"; }
+came() { # came SECONDS WHAT COMMAND…: waits for it, and the record says whether it came
+  local n=0 limit="$1" what="$2"; shift 2
+  until "$@" > /dev/null 2>&1; do
+    [ "$n" -lt "$limit" ] || { echo "after ${n}s still not: $what" >> "$OUT/steps.txt"; return 1; }
+    sleep 1; n=$((n+1))
+  done
+  echo "$what after ${n}s" >> "$OUT/steps.txt"
+}
 
 step "binaries from $IN"
 for f in sagvd acp-compute acpctl keygen genome-worker.tgz; do cp "$IN/$f" "$WORK/$f"; done
@@ -199,8 +207,7 @@ KID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["key_id"])
 step "sagvd on Azure SEV-SNP"
 ./sagvd -config sagvd.json > "$OUT/sagvd.log" 2>&1 &
 SAGVD=$!
-n=0; until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-echo "sagvd ready after ${n}s" >> "$OUT/steps.txt"
+came 60 "sagvd ready" curl -sf http://127.0.0.1:9081/readyz
 
 step "a thief with the sealed key files, off this vTPM: they do not open (ADR 0023; tee.sealer=$SEALER, the vTPM)"
 # The worker's own key files, as they sit on disk after seal-keys, in the
@@ -278,8 +285,7 @@ step "acp-compute on Azure SEV-SNP, the real door"
 ./acp-compute -config worker.json > "$OUT/acp-compute.log" 2>&1 &
 WORKER=$!
 n=0; until curl -sf http://127.0.0.1:9082/healthz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-n=0; until grep -q "sagvd session opened" "$OUT/sagvd.log" || [ $n -ge 90 ]; do sleep 1; n=$((n+1)); done
-echo "session opened after ${n}s" >> "$OUT/steps.txt"
+came 90 "session opened" grep -q "sagvd session opened" "$OUT/sagvd.log"
 
 step "the gate job over the Return Path"
 TOKEN=$(cat "$WORK/api_token.operator")

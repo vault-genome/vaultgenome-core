@@ -23,6 +23,14 @@ STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 WORK=/root/e2e; OUT=$WORK/out/$STAMP; DEPLOY=/root/deploy; mkdir -p "$OUT"; cd "$WORK" || exit 1
 mark() { echo "$1=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" >> "$OUT/timeline.txt"; }
 step() { echo "== $*"; echo "== $*" >> "$OUT/steps.txt"; }
+came() { # came SECONDS WHAT COMMAND…: waits for it, and the record says whether it came
+  local n=0 limit="$1" what="$2"; shift 2
+  until "$@" > /dev/null 2>&1; do
+    [ "$n" -lt "$limit" ] || { echo "after ${n}s still not: $what" >> "$OUT/steps.txt"; return 1; }
+    sleep 1; n=$((n+1))
+  done
+  echo "$what after ${n}s" >> "$OUT/steps.txt"
+}
 
 step "the host as the guest sees it"
 TOKEN_IMDS=$(curl -sX PUT http://169.254.169.254/latest/api/token -H 'X-aws-ec2-metadata-token-ttl-seconds: 120')
@@ -102,12 +110,11 @@ UNIT
 done
 systemctl daemon-reload
 systemctl enable --now sagvd.service >/dev/null 2>&1
-n=0; until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-echo "sagvd ready after ${n}s" >> "$OUT/steps.txt"
+came 60 "sagvd ready" curl -sf http://127.0.0.1:9081/readyz
 systemctl enable --now acp-compute.service >/dev/null 2>&1
 n=0; until curl -sf http://127.0.0.1:9082/healthz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-n=0; until journalctl -u sagvd --no-pager -o cat | grep -q "sagvd session opened" || [ $n -ge 90 ]; do sleep 1; n=$((n+1)); done
-echo "session opened after ${n}s" >> "$OUT/steps.txt"
+opened() { journalctl -u sagvd --no-pager -o cat | grep -q "sagvd session opened"; }
+came 90 "session opened" opened
 mark session_opened
 
 if [ "$ROLE" = first ]; then

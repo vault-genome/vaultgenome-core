@@ -31,6 +31,14 @@ exec > >(tee -a /root/standby.log) 2>&1
 BUCKET=$(curl -s -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/attributes/vg-bucket")
 OUT=/root/out; REPLICA=/root/replica; WORK=/root; mkdir -p "$OUT" /opt/worker "$REPLICA"; cd "$WORK"
 step() { echo "== $(date -u +%H:%M:%S) $*"; echo "== $(date -u +%H:%M:%S) $*" >> "$OUT/steps.txt"; }
+came() { # came SECONDS WHAT COMMAND…: waits for it, and the record says whether it came
+  local n=0 limit="$1" what="$2"; shift 2
+  until "$@" > /dev/null 2>&1; do
+    [ "$n" -lt "$limit" ] || { echo "after ${n}s still not: $what" >> "$OUT/steps.txt"; return 1; }
+    sleep 1; n=$((n+1))
+  done
+  echo "$what after ${n}s" >> "$OUT/steps.txt"
+}
 finish() {
   cp /root/standby.log "$OUT/console.log" 2>/dev/null || true
   cp /root/acp-bootstrap.log "$OUT/acp-bootstrap.log" 2>/dev/null || true
@@ -203,8 +211,8 @@ issue 1 "$MEAS" "negatives drill 1/8: a policy that expires while the authority 
 sagvd failover -config /root/sagvd.json -policy /root/policy-1.json -outbox "$REPLICA" \
   -poll 2s -confirm-wait 5m -report "$OUT/report-1.json" > "$OUT/failover-1.log" 2>&1 &
 N1=$!
-n=0; until grep -q '"state":"watching"' "$OUT/failover-1.log" || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-echo "run 1 watching after ${n}s; policy 1 expires at $(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["not_after"])' /root/policy-1.json)" >> "$OUT/steps.txt"
+came 60 "run 1 watching" grep -q '"state":"watching"' "$OUT/failover-1.log"
+echo "policy 1 expires at $(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["not_after"])' /root/policy-1.json)" >> "$OUT/steps.txt"
 gcs_put_str handoff/armed "armed at $(date -u +%H:%M:%SZ)"
 CODE=0; wait "$N1" || CODE=$?
 echo "run 1 (policy serial 1): sagvd failover exit=$CODE; $(outcome "$OUT/report-1.json")" >> "$OUT/steps.txt"

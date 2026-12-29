@@ -46,6 +46,14 @@ uname -a > "$OUT/kernel.txt"
 T0=$(date +%s.%N)
 mark() { echo "$1=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" >> "$OUT/timeline.txt"; }
 step() { echo "== $(date -u +%H:%M:%S) $*"; echo "== $(date -u +%H:%M:%S) $*" >> "$OUT/steps.txt"; }
+came() { # came SECONDS WHAT COMMAND…: waits for it, and the record says whether it came
+  local n=0 limit="$1" what="$2"; shift 2
+  until "$@" > /dev/null 2>&1; do
+    [ "$n" -lt "$limit" ] || { echo "after ${n}s still not: $what" >> "$OUT/steps.txt"; return 1; }
+    sleep 1; n=$((n+1))
+  done
+  echo "$what after ${n}s" >> "$OUT/steps.txt"
+}
 
 # ---------------------------------------------------------------- connected
 step "binaries from gs://$BUCKET/e2e"
@@ -221,13 +229,15 @@ if [ "$TEE" = tdx ]; then for f in cache-sagvd/*; do [ -f "$f" ] && cp "$f" "$OU
 step "ready to be cut off: waiting for the network tag $TAG (the runner's firewall rule denies all egress to it)"
 mark airgap_ready
 echo "===AIRGAP-READY=== $STAMP" > /dev/ttyS0 2>/dev/null || true
-n=0; until md tags | grep -q "\"$TAG\"" || [ $n -ge 600 ]; do sleep 2; n=$((n+2)); done
-echo "tag seen after ${n}s: $(md tags | tr -d '\n')" >> "$OUT/steps.txt"
+tagged() { md tags | grep -q "\"$TAG\""; }
+came 600 "tag seen" tagged
+echo "tags: $(md tags | tr -d '\n')" >> "$OUT/steps.txt"
 mark tag_seen
 # The rule takes a few seconds to apply to existing flows; wait until the
 # vendor stops answering, then record the state of the three routes.
-n=0; until ! curl -sS -m 6 -o /dev/null "$VENDOR_URL" 2>/dev/null || [ $n -ge 120 ]; do sleep 3; n=$((n+3)); done
-echo "egress dead after ${n}s more" >> "$OUT/steps.txt"
+dead() { ! curl -sS -m 6 -o /dev/null "$VENDOR_URL" 2>/dev/null; }
+n=0; until dead || [ $n -ge 120 ]; do sleep 3; n=$((n+3)); done
+if dead; then echo "egress dead after ${n}s more"; else echo "after ${n}s more still not: egress dead"; fi >> "$OUT/steps.txt"
 
 # ---------------------------------------------------------------- air-gapped
 step "the routes: $VENDOR, the bucket, the metadata server"
@@ -286,10 +296,9 @@ KID=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["key_id"])
 
 start_daemons() { # $1 = label for the logs
   ( exec ./sagvd -config sagvd.json > "$OUT/sagvd-$1.log" 2>&1 ) & echo $! > /root/sagvd.pid
-  local n=0; until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 90 ]; do sleep 1; n=$((n+1)); done
-  echo "sagvd ready after ${n}s" >> "$OUT/steps.txt"
+  came 90 "sagvd ready" curl -sf http://127.0.0.1:9081/readyz
   ( exec ./acp-compute -config worker.json > "$OUT/acp-compute-$1.log" 2>&1 ) & echo $! > /root/worker.pid
-  n=0; until grep -q -E "sagvd session opened|sagvd return-path handshake failed" "$OUT/sagvd-$1.log" || [ $n -ge 90 ]; do sleep 1; n=$((n+1)); done
+  local n=0; until grep -q -E "sagvd session opened|sagvd return-path handshake failed" "$OUT/sagvd-$1.log" || [ $n -ge 90 ]; do sleep 1; n=$((n+1)); done
   if grep -q "sagvd session opened" "$OUT/sagvd-$1.log"; then echo "session opened after ${n}s" >> "$OUT/steps.txt"; else echo "no session after ${n}s: $(grep -m1 'handshake failed' "$OUT/sagvd-$1.log" | cut -c1-400)" >> "$OUT/steps.txt"; fi
 }
 stop_daemons() {

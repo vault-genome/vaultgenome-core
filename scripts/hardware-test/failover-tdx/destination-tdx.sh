@@ -18,6 +18,14 @@ exec > >(tee -a /root/destination.log) 2>&1
 BUCKET=$(curl -s -H "Metadata-Flavor: Google" "http://metadata.google.internal/computeMetadata/v1/instance/attributes/vg-bucket")
 OUT=/root/out; REPLICA=/root/replica; mkdir -p "$OUT" "$REPLICA" /root/restored /opt/worker /root/dest; cd /root
 step() { echo "== $(date -u +%H:%M:%S) $*"; echo "== $(date -u +%H:%M:%S) $*" >> "$OUT/steps.txt"; }
+came() { # came SECONDS WHAT COMMAND…: waits for it, and the record says whether it came
+  local n=0 limit="$1" what="$2"; shift 2
+  until "$@" > /dev/null 2>&1; do
+    [ "$n" -lt "$limit" ] || { echo "after ${n}s still not: $what" >> "$OUT/steps.txt"; return 1; }
+    sleep 1; n=$((n+1))
+  done
+  echo "$what after ${n}s" >> "$OUT/steps.txt"
+}
 finish() {
   [ -f /root/acp-bootstrap.pid ] && kill -TERM "$(cat /root/acp-bootstrap.pid)" 2>/dev/null; sleep 2
   cp /root/destination.log "$OUT/console.log" 2>/dev/null || true
@@ -90,8 +98,7 @@ acp-bootstrap identity -config /root/dest.json > "$OUT/destination-identity.json
 echo "acp-bootstrap identity exit=$?" >> "$OUT/steps.txt"
 nohup acp-bootstrap -config /root/dest.json > /root/acp-bootstrap.log 2>&1 &
 echo $! > /root/acp-bootstrap.pid
-n=0; until curl -sf http://127.0.0.1:8444/readyz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-echo "acp-bootstrap ready after ${n}s" >> "$OUT/steps.txt"
+came 60 "acp-bootstrap ready" curl -sf http://127.0.0.1:8444/readyz
 
 step "publish this destination's identity: endpoint on the VPC, TDX measurement"
 python3 - "$INTERNAL_IP" <<'PY'

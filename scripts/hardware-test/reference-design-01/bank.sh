@@ -58,6 +58,14 @@ echo "signature_suite=$SIGSUITE" >> "$OUT/steps.txt"
 T0=$(date +%s.%N)
 mark() { echo "$1=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" >> "$OUT/timeline.txt"; }
 step() { echo "== $*"; echo "== $*" >> "$OUT/steps.txt"; }
+came() { # came SECONDS WHAT COMMAND…: waits for it, and the record says whether it came
+  local n=0 limit="$1" what="$2"; shift 2
+  until "$@" > /dev/null 2>&1; do
+    [ "$n" -lt "$limit" ] || { echo "after ${n}s still not: $what" >> "$OUT/steps.txt"; return 1; }
+    sleep 1; n=$((n+1))
+  done
+  echo "$what after ${n}s" >> "$OUT/steps.txt"
+}
 emit() { # emit <DONE|FAILED>
   cp /root/bank.log "$OUT/console.log" 2>/dev/null
   python3 -c 'import sys,time; t0=float(sys.argv[1]); print("elapsed_seconds=%.1f" % (time.time()-t0))' "$T0" >> "$OUT/steps.txt"
@@ -260,8 +268,7 @@ mark handoff_sent
 step "sagvd on SEV-SNP"
 ./sagvd -config sagvd.json > "$OUT/sagvd.log" 2>&1 &
 SAGVD=$!
-n=0; until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-echo "sagvd ready after ${n}s" >> "$OUT/steps.txt"
+came 60 "sagvd ready" curl -sf http://127.0.0.1:9081/readyz
 
 step "a thief with the sealed key files, off the chip: they do not open (ADR 0023)"
 head -c 32 /dev/urandom > rogue.seed; chmod 600 rogue.seed
@@ -293,8 +300,7 @@ step "acp-compute on SEV-SNP, the real door: the handshake with the chip's repor
 ./acp-compute -config worker.json > "$OUT/acp-compute.log" 2>&1 &
 WORKER=$!
 n=0; until curl -sf http://127.0.0.1:9082/healthz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-n=0; until grep -q "sagvd session opened" "$OUT/sagvd.log" || [ $n -ge 90 ]; do sleep 1; n=$((n+1)); done
-echo "session opened after ${n}s" >> "$OUT/steps.txt"
+came 90 "session opened" grep -q "sagvd session opened" "$OUT/sagvd.log"
 mark session_opened
 grep -m1 '"msg":"sagvd session opened"' "$OUT/sagvd.log" > "$OUT/session-opened.json" || true
 

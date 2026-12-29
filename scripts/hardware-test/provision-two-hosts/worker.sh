@@ -27,6 +27,14 @@ IN="$HOME_DIR/in"; WORK=/root/p2; OUT=$WORK/out; DEPLOY=/root/deploy
 mkdir -p "$OUT" "$HOME_DIR/out"; cd "$WORK"
 exec > >(tee -a /root/worker.log) 2>&1
 step() { echo "== $*"; echo "== $*" >> "$OUT/steps.txt"; }
+came() { # came SECONDS WHAT COMMAND…: waits for it, and the record says whether it came
+  local n=0 limit="$1" what="$2"; shift 2
+  until "$@" > /dev/null 2>&1; do
+    [ "$n" -lt "$limit" ] || { echo "after ${n}s still not: $what" >> "$OUT/steps.txt"; return 1; }
+    sleep 1; n=$((n+1))
+  done
+  echo "$what after ${n}s" >> "$OUT/steps.txt"
+}
 mark() { echo "$1=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" >> "$OUT/timeline.txt"; }
 ADMIN="$(stat -c %U "$HOME_DIR")"
 
@@ -98,8 +106,8 @@ start)
   . venv/bin/activate 2>/dev/null || true
   nohup ./acp-compute -config "$DEPLOY/acp-compute.json" > "$OUT/acp-compute.log" 2>&1 &
   echo $! > "$WORK/acp-compute.pid"
-  n=0; until curl -sf http://127.0.0.1:9082/healthz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-  echo "acp-compute ready after ${n}s pid=$(cat "$WORK/acp-compute.pid")" >> "$OUT/steps.txt"
+  came 60 "acp-compute ready" curl -sf http://127.0.0.1:9082/healthz
+  echo "acp-compute pid=$(cat "$WORK/acp-compute.pid")" >> "$OUT/steps.txt"
   echo "STARTED"
   ;;
 collect)

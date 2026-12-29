@@ -25,6 +25,14 @@ uname -a > "$OUT/kernel.txt"
 T0=$(date +%s.%N)
 mark() { echo "$1=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" >> "$OUT/timeline.txt"; }
 step() { echo "== $*"; echo "== $*" >> "$OUT/steps.txt"; }
+came() { # came SECONDS WHAT COMMAND…: waits for it, and the record says whether it came
+  local n=0 limit="$1" what="$2"; shift 2
+  until "$@" > /dev/null 2>&1; do
+    [ "$n" -lt "$limit" ] || { echo "after ${n}s still not: $what" >> "$OUT/steps.txt"; return 1; }
+    sleep 1; n=$((n+1))
+  done
+  echo "$what after ${n}s" >> "$OUT/steps.txt"
+}
 
 step "inputs from gs://$BUCKET/e2e: the two image tarballs the runner verified, the released acpctl, acp-keygen and worker package"
 GTOKEN=$(md service-accounts/default/token | python3 -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
@@ -183,8 +191,7 @@ echo "seal exit=$?" >> "$OUT/steps.txt"
 
 step "sagvd from its image, on SEV-SNP"
 "${DKD[@]}" --name sagvd "$SAGVD_IMG" -config sagvd.json > "$OUT/sagvd-container.txt" 2>&1
-n=0; until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 90 ]; do sleep 1; n=$((n+1)); done
-echo "sagvd ready after ${n}s" >> "$OUT/steps.txt"
+came 90 "sagvd ready" curl -sf http://127.0.0.1:9081/readyz
 
 step "a thief with the sealed key files, off the chip: they do not open (ADR 0023)"
 head -c 32 /dev/urandom > rogue.seed; chmod 600 rogue.seed
@@ -214,8 +221,8 @@ docker logs rogue > "$OUT/rogue-worker.log" 2>&1; docker rm -f rogue >/dev/null 
 step "acp-compute from its image, on SEV-SNP, the door inside the image"
 "${DKD[@]}" --name worker "$WORKER_IMG" -config worker.json > "$OUT/worker-container.txt" 2>&1
 n=0; until curl -sf http://127.0.0.1:9082/healthz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-n=0; until docker logs sagvd 2>&1 | grep -q "sagvd session opened" || [ $n -ge 90 ]; do sleep 1; n=$((n+1)); done
-echo "session opened after ${n}s" >> "$OUT/steps.txt"
+opened() { docker logs sagvd 2>&1 | grep -q "sagvd session opened"; }
+came 90 "session opened" opened
 
 step "the gate job over the Return Path"
 TOKEN=$(cat "$WORK/api_token.operator")

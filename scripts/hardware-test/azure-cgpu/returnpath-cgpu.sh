@@ -21,6 +21,14 @@ HOME_DIR="$(pwd)"
 W="$HOME_DIR/rp"; OUT="$HOME_DIR/out/$STAMP-returnpath"; mkdir -p "$OUT" "$W"; cd "$W"
 exec > >(tee -a "$OUT/console.log") 2>&1
 step() { echo "== $(date -u +%H:%M:%S) $*"; echo "== $(date -u +%H:%M:%S) $*" >> "$OUT/steps.txt"; }
+came() { # came SECONDS WHAT COMMAND…: waits for it, and the record says whether it came
+  local n=0 limit="$1" what="$2"; shift 2
+  until "$@" > /dev/null 2>&1; do
+    [ "$n" -lt "$limit" ] || { echo "after ${n}s still not: $what" >> "$OUT/steps.txt"; return 1; }
+    sleep 1; n=$((n+1))
+  done
+  echo "$what after ${n}s" >> "$OUT/steps.txt"
+}
 mark() { echo "$1=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)" >> "$OUT/timeline.txt"; }
 CHAIN="$HOME_DIR/out/${VG_CAPTURE_STAMP:?VG_CAPTURE_STAMP}/cert-chain.pem"
 # The cryptographic profile (ADR 0029) and the signature suite (ADR 0031)
@@ -144,8 +152,7 @@ echo "seal exit=$?" >> "$OUT/steps.txt"
 step "sagvd on the confidential GPU VM"
 ./sagvd -config sagvd.json > "$OUT/sagvd.log" 2>&1 &
 SAGVD=$!
-n=0; until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 120 ]; do sleep 1; n=$((n+1)); done
-echo "sagvd ready after ${n}s" >> "$OUT/steps.txt"
+came 120 "sagvd ready" curl -sf http://127.0.0.1:9081/readyz
 
 step "a worker that is not the pinned identity: refused at the Return Path handshake, on the record"
 head -c 32 /dev/urandom > rogue.seed; chmod 600 rogue.seed
@@ -173,8 +180,8 @@ mark worker_start
 ./acp-compute -config worker.json > "$OUT/acp-compute.log" 2>&1 &
 WORKER=$!
 n=0; until curl -sf http://127.0.0.1:9082/healthz >/dev/null || [ $n -ge 120 ]; do sleep 1; n=$((n+1)); done
-n=0; until grep -q "sagvd session opened" "$OUT/sagvd.log" || [ $n -ge 180 ]; do sleep 1; n=$((n+1)); done
-echo "session opened after ${n}s" >> "$OUT/steps.txt"
+came 180 "session opened" grep -q "sagvd session opened" "$OUT/sagvd.log" \
+  || { echo "why not: $(grep -m1 'handshake failed' "$OUT/sagvd.log" | cut -c1-900)" >> "$OUT/steps.txt"; JOB_WAIT=60; }
 mark session_opened
 
 step "the gate job over the Return Path: the genome restored on the H100"
@@ -183,7 +190,7 @@ curl -s -o "$OUT/job-submit.json" -w '%{http_code}\n' -X POST -H "Authorization:
   --data '{"genome":{"bundle":"gen-0.genome","key_file":"gen-0.key"},"deadline_seconds_from_now":900}' http://127.0.0.1:9080/v1/jobs > "$OUT/job-submit.status"
 JOB=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["job_id"])' "$OUT/job-submit.json" 2>/dev/null)
 echo "job_id=$JOB" >> "$OUT/steps.txt"
-for i in $(seq 1 900); do
+for i in $(seq 1 "${JOB_WAIT:-900}"); do   # with no session nobody will take it
   sleep 1
   curl -s -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:9080/v1/jobs/$JOB" > "$OUT/job.json"
   ST=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["status"])' "$OUT/job.json" 2>/dev/null)
