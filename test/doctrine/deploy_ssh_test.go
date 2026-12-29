@@ -99,6 +99,48 @@ func TestDeploy_AButtonAsksWhoMayReachSSH(t *testing.T) {
 	}
 }
 
+// TestDeploy_GoogleGoesWhereItIsTold: a machine at Google stands in a network
+// of the project's, and that network's rules say who reaches it. The person
+// is told which network before they say yes, and can name another: a project
+// that has no network "default" has no other way in.
+func TestDeploy_GoogleGoesWhereItIsTold(t *testing.T) {
+	t.Parallel()
+	google := func(t *testing.T, answer string, more ...string) (out, asked string, err error) {
+		root, dir := locateModuleRoot(t), t.TempDir()
+		for _, of := range []string{"gcp", "lib"} {
+			require.NoError(t, os.CopyFS(filepath.Join(dir, "deploy", of), os.DirFS(filepath.Join(root, "deploy", of))))
+		}
+		bin := inPlace(t, dir, map[string]string{"gcloud": `echo "gcloud $*" >> "$ASKED"
+case "$*" in *"instances create"*) echo "no such right" >&2; exit 1;; "services list"*) echo compute.googleapis.com;; version*) echo 1;; esac
+`})
+		cmd := exec.Command("bash", append([]string{filepath.Join(dir, "deploy", "gcp", "deploy.sh"), "--tag", "v0.0.1", "--project", "p", "--zone", "z"}, more...)...)
+		cmd.Dir, cmd.Stdin = dir, strings.NewReader(answer)
+		cmd.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "HOME="+dir,
+			"ASKED="+filepath.Join(dir, "asked"), "ADDRESS=", "FAILING=", "FAILS=0")
+		raw, err := cmd.CombinedOutput()
+		said, readErr := os.ReadFile(filepath.Join(dir, "asked"))
+		require.NoError(t, readErr, string(raw))
+		return string(raw), string(said), err
+	}
+
+	out, asked, err := google(t, "n\n")
+	require.NoError(t, err, out)
+	require.Contains(t, out, "in the project's network default, whose firewall rules say who reaches its port 22")
+	require.Contains(t, out, "not deployed")
+	require.NotContains(t, asked, "instances create", "nothing is made before the person says yes")
+
+	out, asked, err = google(t, "y\n")
+	require.Error(t, err)
+	require.Contains(t, out, "could not create vaultgenome in z")
+	require.Contains(t, asked, "instances create vaultgenome")
+	require.NotContains(t, asked, "--subnet")
+
+	out, asked, err = google(t, "", "--subnet", "mine", "--yes")
+	require.Error(t, err)
+	require.Contains(t, out, "in the project's subnet mine, whose firewall rules")
+	require.Contains(t, asked, " --subnet mine ")
+}
+
 // TestDeploy_TheBootIsHeld: where the key files are sealed to the vTPM they
 // open under the boot they were sealed in alone. The guest keeps what that
 // boot is made of from the image's own upgrades before it reboots onto it, in

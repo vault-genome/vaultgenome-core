@@ -26,12 +26,14 @@
 #      of step 1; the summary says what was proven. The VM stays.
 #
 # Usage: deploy.sh [--project ID] [--zone ZONE] [--name NAME] [--tag TAG]
-#                  [--platform sev-snp|tdx] [--sealer auto|tee|tpm2] [--yes]
+#                  [--platform sev-snp|tdx] [--sealer auto|tee|tpm2]
+#                  [--subnet SUBNET] [--yes]
 #        deploy.sh --attach [--project ID] [--name NAME] [--zone ZONE]
 #                  (a session that dropped while the guest was at work:
 #                  wait for the record of the VM that exists, nothing else)
 # Defaults: the gcloud project; us-central1-c (then -b, -a, -f when the
-# zone has no capacity); the name "vaultgenome"; the release this checkout
+# zone has no capacity); the name "vaultgenome"; the project's network
+# "default", or the subnet named; the release this checkout
 # is tagged as, or the latest release when it is not at a tag; sev-snp;
 # tee.sealer auto — on SEV-SNP the chip's own key (the key files open on
 # this chip only), on TDX the guest's vTPM under this boot's PCRs (ADR
@@ -47,7 +49,7 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 REPO="$VG_REPO"
 ZONES_DEFAULT="us-central1-c us-central1-b us-central1-a us-central1-f"
 
-PROJECT=""; ZONE=""; NAME="vaultgenome"; TAG=""; PLATFORM="sev-snp"; SEALER="auto"; YES=0; ATTACH=0
+PROJECT=""; ZONE=""; NAME="vaultgenome"; TAG=""; PLATFORM="sev-snp"; SEALER="auto"; SUBNET=""; YES=0; ATTACH=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --project) PROJECT="${2:?}"; shift 2;;
@@ -56,9 +58,10 @@ while [ $# -gt 0 ]; do
     --tag) TAG="${2:?}"; shift 2;;
     --platform) PLATFORM="${2:?}"; shift 2;;
     --sealer) SEALER="${2:?}"; shift 2;;
+    --subnet) SUBNET="${2:?}"; shift 2;;
     --yes|-y) YES=1; shift;;
     --attach) ATTACH=1; shift;;
-    -h|--help) sed -n '5,40p' "$0" | sed 's/^# \{0,1\}//'; exit 0;;
+    -h|--help) sed -n '5,42p' "$0" | sed 's/^# \{0,1\}//'; exit 0;;
     *) echo "unknown argument: $1 (see --help)" >&2; exit 2;;
   esac
 done
@@ -143,6 +146,7 @@ if gcloud compute instances list --project "$PROJECT" --filter="name=$NAME" --fo
   die "an instance named $NAME exists in $PROJECT already: pass --name <other>, or remove it with destroy.sh"
 fi
 say "  one $MACHINE Confidential VM, $HW, Ubuntu 24.04, 20 GB disk: $PRICE while it runs; destroy.sh removes it"
+say "  in the project's $([ -n "$SUBNET" ] && echo "subnet $SUBNET" || echo "network default"), whose firewall rules say who reaches its port 22"
 if [ "$YES" != 1 ]; then
   printf 'Deploy Vault Genome %s on %s into project %s as %s? [y/N] ' "$TAG" "$HW" "$PROJECT" "$NAME"
   read -r answer; case "$answer" in y|Y|yes) ;; *) say "not deployed"; exit 0;; esac
@@ -153,7 +157,7 @@ CREATED=""
 for z in ${ZONE:-$ZONES_DEFAULT}; do
   if out=$(gcloud compute instances create "$NAME" --project "$PROJECT" --zone "$z" \
       --machine-type "$MACHINE" "${TEE_FLAGS[@]}" --maintenance-policy TERMINATE \
-      --shielded-vtpm --shielded-integrity-monitoring \
+      --shielded-vtpm --shielded-integrity-monitoring ${SUBNET:+--subnet "$SUBNET"} \
       --image-family ubuntu-2404-lts-amd64 --image-project ubuntu-os-cloud \
       --boot-disk-size 20GB --labels "app=vaultgenome,platform=$PLATFORM" \
       --metadata "vg-tag=$TAG,vg-platform=$PLATFORM,vg-sealer=$SEALER,vg-stamp=$STAMP,vg-checksums=$(b64 "$DL/$LIST")" \

@@ -343,9 +343,9 @@ except Exception: print("")' 2>/dev/null | sed 's/.*verification failed: //' | c
   case "$reason" in
     *"TCB floor"*|*"shows no fix for AMD-SB-"*)
       # ADR 0033: a chip that lacks a fix AMD has published is refused at
-      # admission. The host is AWS's choice, not this deployment's: a stop
-      # and start lands the instance on another.
-      fail "REFUSED by the verifier, not by this deployment: $reason — the host AWS placed this instance on lacks a fix AMD has published for its chip (ADR 0033). Stop and start the instance (it moves to another host) and run this script again, or deploy again";;
+      # admission. The host is AWS's choice, not this deployment's: the
+      # next deployment gets one of its own.
+      fail "REFUSED by the verifier, not by this deployment: $reason — the host AWS placed this instance on lacks a fix AMD has published for its chip (ADR 0033). Remove this deployment and deploy again: AWS places the instance on another host";;
     *) fail "the worker did not open a session with the authority in 120 s${reason:+: $reason}";;
   esac
 fi

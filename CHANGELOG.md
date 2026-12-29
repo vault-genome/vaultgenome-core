@@ -17,6 +17,10 @@ given release can still open.
   C++, once more with the compiler's checkers of memory in it, and tries that
   application like the others. Where the window reads or writes what is not its
   own, the change does not pass.
+- `deploy/gcp/deploy.sh --subnet NAME` puts the machine into a network of the
+  person's own; without it the machine stands in the project's network
+  "default". The script says which before it asks, since that network's
+  firewall rules say who reaches port 22.
 
 ### Changed
 
@@ -50,6 +54,8 @@ given release can still open.
   image's own upgrades pass them over and go on with the rest. The key files are
   sealed to that boot, and after a kernel that came by itself the next reboot
   could not open them.
+- After a refused host the deployment on AWS says what works: remove it and
+  deploy again. A stop and a start leaves it half made.
 
 ## [0.16.0] — 2026-12-29
 
