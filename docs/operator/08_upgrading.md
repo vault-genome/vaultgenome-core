@@ -43,6 +43,16 @@ daemon does not start on a log that has one. The schema changes with 0.6.0,
 `acpctl`, and see that the newest stop list is in its place, because a new log
 does not know it.
 
+## From 0.17.0 to 0.17.1
+
+The genome bundle, the policy and the audit log keep their formats.
+
+| If the deployment has | Then |
+| - | - |
+| key files that a TPM seals, on Azure | Seal them again ([ADR 0022](../adr/0022-the-escrow-key-sealed-to-the-vtpm.md)). Until then count on the encryption of the VM's disk alone to guard them. Put the copies from before sealing in their places and run `seal-keys` ([Sealing the key files](01_preflight.md#sealing-the-key-files)). Without copies, as after the button, deploy anew |
+| key files that a TPM seals elsewhere: on Google's Intel TDX, or by `tee.sealer` `tpm2` or `both` | They open as they did. 0.17.0 does not open what this release sealed: to go back, put the copies in their places first |
+| a standby or a fleet | [One machine after another](#one-machine-after-another) |
+
 ## From 0.16.0 to 0.17.0
 
 The genome bundle (v4), the policy (v5) and the audit log (v11) keep their
@@ -246,6 +256,7 @@ what the audit log keeps of a peer's or a destination's evidence.
 | 0.15.0 | audit log v11: `CONSOLE_ACTION`, `CHAIN_CONTINUED`, and nine kinds of a custodian's log and of a host's start under a policy; a genome may have a `training` section, which an earlier release reads past; policy v2 to v4; key release token schema 3 and `restore-receipt/v2` where custodians hold shares; `heartbeat/v3`, `compromise/v2` | The authority and the custodians go before the primary: an earlier authority does not read a sentinel that names its arming. Then [arm the sentinel again](#a-sentinel-from-before-0150). A destination that takes custodians' shares needs 0.15.0 | `crosscloud.custody`, `genome.after_restore`, `console` |
 | 0.16.0 | policy v5, which names a fleet; audit log v11 with more fields, which 0.15.0 passes over: `stop_serial`, `stop_sha256`, `stop_key_id` and `stop_key_sha256` where a stop list was asked, `by_key_hex` on console actions, and `turn`, the servers' scores and `open_until` on a fleet's moves | [As above](#from-0150-to-0160) | `sev_snp.accept_without`, `sev_snp.tcb_floor_by_variant`, `queue.max_waiting`; the fleet: `genome.ring`, `crosscloud.custody.console` |
 | 0.17.0 | key files sealed to a TPM in the form `vault-genome/vtpm-sealed/v2`, which no earlier release opens | [As above](#from-0160-to-0170) | `crosscloud.transport_bearer_token_file` |
+| 0.17.1 | key files sealed to a TPM in the form `vault-genome/vtpm-sealed/v3`, which no earlier release opens | [As above](#from-0170-to-0171) | |
 
 ### A cnsa deployment from before 0.9.0
 

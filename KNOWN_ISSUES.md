@@ -43,10 +43,11 @@ What Vault Genome does not do today, by subject. What comes next is in
 
 - The escrow key is in the authority's memory, in clear, while it runs. That
   is why the authority belongs on a confidential machine.
-- Where key files are sealed to a chip or a boot, another chip, image or
-  kernel cannot open them. The operator's recovery ceremony puts the authority
-  on its feet again; nothing does so by itself. A set of custodians does not
-  need it: a reserve takes the place of the one lost.
+- Where key files are sealed to a chip or a boot, another chip, image, kernel
+  or firmware cannot open them. The firmware is the cloud's, and a machine that
+  was stopped may start on a newer one. The operator's recovery ceremony puts
+  the authority on its feet again; nothing does so by itself. A set of
+  custodians does not need it: a reserve takes the place of the one lost.
 
 ## Models
 

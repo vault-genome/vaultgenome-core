@@ -20,6 +20,16 @@ given release can still open.
 - `scripts/hardware-test/azure-hosts` reads the firmware of the hosts that Azure
   gives, by datacenter.
 
+### Security
+
+- A key file sealed to a vTPM stands under a storage key of the endorsement
+  hierarchy, the one that a TPM is known by, and the TPM keeps that key: a file
+  does not depend on how the TPM's program derives one
+  ([ADR 0022](docs/adr/0022-the-escrow-key-sealed-to-the-vtpm.md)). The form is
+  `vault-genome/vtpm-sealed/v3`. A file that an earlier release sealed opens as it
+  did. On Azure [seal it again](docs/operator/08_upgrading.md#from-0170-to-0171);
+  until then count on the encryption of the VM's disk alone to guard it.
+
 ### Fixed
 
 - A release becomes the latest one when its files and images have their
