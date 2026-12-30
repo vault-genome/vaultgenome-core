@@ -424,14 +424,11 @@ jobs:
           Check what you downloaded before you run it: \`sha256sum -c checksums-$TAG.txt\` against the signed list, and \`cosign verify-blob\` on any file — README, "Download and verify a release".
           EOF
           # A rehearsal (vX.Y.Z-rcN; the release procedure, §4.1) is a
-          # pre-release, never the latest release — the one deploy/*/deploy.sh
-          # without --tag and the proof clock (vault-genome/proof-clock)
-          # deploy. A final tag's release is the latest: while the major
-          # version is 0 the latest release is the supported one, and
-          # nothing is backported (docs/operator/08_upgrading.md).
+          # pre-release. A final tag's release is not the latest one yet:
+          # the job `latest` makes it that.
           case "$TAG" in
             *-*) mark=(--prerelease --latest=false) ;;
-            *) mark=(--latest) ;;
+            *) mark=(--latest=false) ;;
           esac
           gh release view "$TAG" >/dev/null 2>&1 \
             || gh release create "$TAG" --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" --draft=false "${mark[@]}"
@@ -744,3 +741,35 @@ jobs:
       registry-username: ${{ github.actor }}
     secrets:
       registry-password: ${{ secrets.GITHUB_TOKEN }}
+
+  # The latest release is the one that deploy/*/deploy.sh without --tag and
+  # the proof clock (vault-genome/proof-clock) deploy, and they hold its files
+  # to their provenance: a release becomes the latest once that is there.
+  # While the major version is 0 the latest release is the supported one, and
+  # nothing is backported (docs/operator/08_upgrading.md).
+  latest:
+    needs: [build-and-sign, slsa-provenance, images, slsa-images]
+    if: ${{ !contains(github.ref_name, '-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write       # the mark of the latest release
+    steps:
+      - name: Make the release the latest one
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          newest="$(gh release list --exclude-drafts --exclude-pre-releases --limit 1000 \
+            --json tagName --jq '.[].tagName' | sort -V | tail -n 1)"
+          # The run of an older tag, started again, leaves the newer release.
+          if [ "$newest" != "$TAG" ]; then echo "$newest is newer than $TAG and stays the latest"; exit 0; fi
+          gh release edit "$TAG" --latest
+          for attempt in 1 2 3 4 5; do
+            is="$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)"
+            if [ "$is" = "$TAG" ]; then echo "$TAG is the latest release"; exit 0; fi
+            echo "GitHub still says $is, attempt $attempt"; sleep $((attempt * 3))
+          done
+          echo "$TAG is not the latest release"; exit 1

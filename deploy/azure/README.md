@@ -9,14 +9,15 @@ signed in on your computer, the same template goes up by command, and the record
 the deployment comes back to you:
 
 ```bash
-deploy/azure/deploy.sh                                    # the release this checkout is at, else the latest; --tag v0.17.0 for one
-deploy/azure/deploy.sh --resource-group rg --location eastus
+deploy/azure/deploy.sh                                    # the release this checkout is at, else the latest; --tag v0.17.1 for one
+deploy/azure/deploy.sh --resource-group rg --zone 3       # a zone of your choice, or none for Azure's
 deploy/azure/deploy.sh --accept-without ''                # a chip that lacks any of AMD's fixes is refused
 deploy/azure/destroy.sh --resource-group rg               # the VM and its resources, nothing else
 ```
 
 It takes about six minutes from the command to the summary, one of them a reboot,
-and costs about USD 0.21 an hour while the VM runs in West Europe, 0.17 in East US.
+and up to three more for each host that is refused. The VM costs about
+USD 0.21 an hour while it runs in West Europe.
 
 You need `az` signed in, `curl`, `git`, `python3`, `ssh` and `scp`. `cosign` and
 `slsa-verifier` are taken from PATH, or on Linux x86-64 fetched at pinned hashes. The
@@ -43,9 +44,18 @@ port 22 to everybody by itself.
 
 ## From the portal
 
-The button asks for a resource group, a region with the DCasv5 series (West Europe,
-East US), your ssh public key and the release tag. `*` for `sshSourcePrefix` lets
-anyone with the key reach port 22; your own address as `a.b.c.d/32` is tighter.
+The button asks for a resource group, a region with the DCasv5 series, your ssh public
+key and the release tag. `*` for `sshSourcePrefix` lets anyone with the key reach
+port 22; your own address as `a.b.c.d/32` is tighter.
+
+In West Europe give it the `zone` that is the datacenter `westeurope-az1`, where [the
+verifier takes](#the-chip-azure-gives) most hosts. Every subscription numbers the zones
+its own way. This prints the number, in the portal's Cloud Shell too:
+
+```bash
+az account list-locations -o tsv --query \
+  "[?name=='westeurope'].availabilityZoneMappings[] | [?physicalZone=='westeurope-az1'].logicalZone"
+```
 
 When the portal says that the deployment is done, the VM still works for about five
 minutes. Its proof appears in the VM's **Boot diagnostics → Serial log**, between
@@ -94,21 +104,44 @@ stand in [`accept-without.txt`](accept-without.txt), which the template is made 
 and the project's own runs on Azure read. A name goes from there when Azure's hosts
 show its fix, and the verifier then holds every chip to it.
 
-A host that lacks any other fix is refused at the handshake, and the guest's record
-names what it lacks: `REFUSED by the verifier, not by this deployment: … TCB floor:
-reported TCB snp 0x17 below 0x1b …`. A host with even older firmware gives a report
-that does not say which chip it is of, and is refused earlier: `REFUSED for the host
-Azure chose …`.
+A host that lacks any other fix is refused at the handshake. The host is Azure's
+choice, and its firmware differs from one datacenter to the next. These are the hosts
+that the kit [`azure-hosts`](../../scripts/hardware-test/azure-hosts/README.md) read on
+2026-12-30, with what the verifier makes of each under the four names
+([record](https://github.com/vault-genome/evidence/tree/main/runs/azure-hosts)):
 
-The host is Azure's choice, not the template's. Of 63 machines of the DCasv5 family
-that the project's runs got in West Europe, 18 stood on a host with SNP firmware 0x1C
-and 45 on one with 0x17. Run `destroy.sh` and deploy again until Azure gives a host
-that the verifier takes.
+| Datacenter | Chip | SNP firmware | VMs | The verifier |
+| - | - | - | - | - |
+| `eastus-az1` | Milan | 0x18 | 3 | refuses it |
+| `eastus-az1` | Milan | 0x1c | 1 | refuses it |
+| `eastus-az3` | Milan | 0x18 | 4 | refuses it |
+| `westeurope-az1` | Genoa | 0x17 | 1 | refuses it |
+| `westeurope-az1` | Genoa | 0x1c | 7 | takes it |
+| `westeurope-az2` | Genoa | 0x17 | 3 | refuses it |
+| `westeurope-az2` | Genoa | 0x1c | 1 | takes it |
+| `westeurope-az3` | Genoa | 0x17 | 2 | refuses it |
+| `westeurope-az3` | Genoa | 0x1c | 2 | takes it |
+
+So in West Europe `deploy.sh` goes to `westeurope-az1`, unless you name a zone. In
+another region run the kit first, and name the zone where most hosts are taken.
+
+Where the host is refused all the same, `deploy.sh` redeploys the VM, which moves it to
+another host of the same datacenter, and the guest provisions anew there. It does so
+five times at most, and prints each refusal: `the verifier refuses the host that Azure
+gave: chip …, … TCB floor: reported TCB snp 0x17 below 0x1b`. Azure redeploys a VM four
+times in a row and fails at the fifth; the VM is stopped and started then, which gives
+its host back too. In the portal a person does it: when the serial log says
+`===VG-HOST-REFUSED===`, open **Help → Redeploy + reapply** on the VM's page and press
+**Redeploy**, and where that fails **Stop** and **Start**.
+
+A VM that is stopped and started later may come up on another host too. The vTPM goes
+with it, and its key files open there, as long as that host starts it on the same
+firmware of Azure's. On a newer one they do not
+([after the first day](../../docs/operator/runbooks/azure-day2.md#after-the-first-day)).
 
 ## Measured
 
 The deployment on Azure, its restart and its second job are claim
 [C57](../../VERIFIABLE-CLAIMS.md#c57). The kit
 [`azure-deploy`](../../scripts/hardware-test/azure-deploy/README.md) repeats it in a
-resource group of its own; where the first host is refused it deploys once more and
-keeps the refusal on the record (`refused-host.out`).
+resource group of its own.

@@ -61,7 +61,7 @@ t = {
                      "Description": "The ssh public key of the person deploying (one line, ssh-ed25519 or ssh-rsa). The user is ubuntu (sudo). The daemons run as root services; the record is readable by this user."},
     "SshSourceCidr": {"Type": "String", "AllowedPattern": "^([0-9]{1,3}\\.){3}[0-9]{1,3}/[0-9]{1,2}$",
                       "Description": "Who may reach port 22: your address as a.b.c.d/32. 0.0.0.0/0 lets anyone with the key. The Vault Genome listeners bind loopback only."},
-    "Release": {"Type": "String", "Default": "v0.17.0", "AllowedPattern": "^v[0-9]+\\.[0-9]+\\.[0-9]+(-rc[0-9]+)?$",
+    "Release": {"Type": "String", "Default": "v0.17.1", "AllowedPattern": "^v[0-9]+\\.[0-9]+\\.[0-9]+(-rc[0-9]+)?$",
                 "Description": "The signed release to deploy (a tag). The guest verifies its checksums list under the release workflow's identity for this tag before it runs anything."},
     "ChecksumsSha256": {"Type": "String", "Default": "", "AllowedPattern": "^([0-9a-f]{64})?$",
                         "Description": "Set by deploy.sh: the SHA-256 of the checksums list it verified; the guest refuses a different list."},

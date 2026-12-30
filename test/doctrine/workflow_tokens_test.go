@@ -33,6 +33,7 @@ var writers = map[string]string{
 	"release.yml images id-token":            "cosign signs the images",
 	"release.yml slsa-images packages":       "the images' provenance",
 	"release.yml slsa-images id-token":       "it is signed",
+	"release.yml latest contents":            "the mark of the latest release",
 }
 
 var (

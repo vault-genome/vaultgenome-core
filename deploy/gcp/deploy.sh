@@ -48,6 +48,8 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 . "$ROOT/deploy/lib/verify-release.sh"
 # shellcheck disable=SC1091
 . "$ROOT/deploy/lib/console.sh"
+# shellcheck source-path=SCRIPTDIR source=../lib/second.sh
+. "$ROOT/deploy/lib/second.sh"
 REPO="$VG_REPO"
 ZONES_DEFAULT="us-central1-c us-central1-b us-central1-a us-central1-f"
 
@@ -90,10 +92,10 @@ if [ -z "$TAG" ]; then
   TAG="$(git -C "$ROOT" describe --tags --exact-match HEAD 2>/dev/null || true)"
   if [ -z "$TAG" ]; then
     TAG="$(curl -fsSL --retry 5 --retry-max-time 120 "https://api.github.com/repos/$REPO/releases/latest" | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"])' 2>/dev/null || true)"
-    [ -n "$TAG" ] || die "this checkout is not at a release tag and the latest release could not be read; name one: --tag v0.17.0"
+    [ -n "$TAG" ] || die "this checkout is not at a release tag and the latest release could not be read; name one: --tag v0.17.1"
   fi
 fi
-case "$TAG" in v[0-9]*.[0-9]*.[0-9]*) ;; *) die "--tag must be a release tag such as v0.17.0";; esac
+case "$TAG" in v[0-9]*.[0-9]*.[0-9]*) ;; *) die "--tag must be a release tag such as v0.17.1";; esac
 
 # Credentials are proven by a token, not by a listed account: Cloud Shell
 # hands gcloud the person's credentials on the first real request (its
@@ -109,8 +111,8 @@ if [ -z "$PROJECT" ]; then
 fi
 [ -n "$PROJECT" ] && [ "$PROJECT" != "(unset)" ] || die "no project: pass --project <id> or 'gcloud config set project <id>'"
 
-STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-REC="$HERE/records/$STAMP"; mkdir -p "$REC/verify"
+vg_second "$HERE/records" || die "the record cannot be written under $HERE/records"
+REC="$HERE/records/$STAMP"; mkdir "$REC/verify"
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 
 if [ "$ATTACH" = 1 ]; then

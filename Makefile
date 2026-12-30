@@ -211,7 +211,7 @@ test-integration:
 # custodians and their sentinels, with the programs of the release before on
 # some of the machines; and a server with a console over to this tree, back and
 # over again. Two and a quarter hours; before a release, not on every change.
-UPGRADE_FROM ?= v0.16.0
+UPGRADE_FROM ?= v0.17.0
 
 .PHONY: test-upgrade
 test-upgrade:

@@ -75,7 +75,8 @@ and clients, and the tokens. The daemon opens them at start by the same paths.
 | `both` | the chip's derived key inside the TPM's sealed object: this chip and this boot. For AMD SEV-SNP on Google Cloud only |
 
 - A sealed file opens on this host only, and where a vTPM seals, only while the
-  machine boots the firmware and the kernel it was sealed under. After a new
+  machine boots the firmware and the kernel it was sealed under. The firmware is
+  the cloud's, and may be another after the machine was stopped. After a new
   image, provision again.
 - On EC2 the derived key is the fleet's: the file opens on every SEV-SNP guest
   of the same launch measurement and guest policy, whoever runs it

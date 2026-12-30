@@ -11,6 +11,54 @@ given release can still open.
 
 ## [Unreleased]
 
+## [0.17.1] — 2026-12-30
+
+A key file that a vTPM seals stands under a key that the vTPM keeps. On Azure,
+seal the key files again. A deployment on Azure leaves a host that the verifier
+refuses for another, and in West Europe it goes to the datacenter where most are
+taken. The formats of a genome, a policy and the audit log are those of 0.17.0.
+What to do on a machine: [Upgrading](docs/operator/08_upgrading.md).
+
+### Added
+
+- `deploy/azure/deploy.sh --zone`, and the parameter `zone` of the template behind
+  the button on Azure. Azure's datacenters differ in the firmware of their hosts,
+  and the verifier refuses the older ones: without `--zone` a deployment to West
+  Europe goes to the datacenter where it takes most of them.
+- A deployment on Azure leaves a host that the verifier refuses. `deploy.sh`
+  redeploys the VM, which moves it to another host, and the guest provisions anew
+  there; after a deployment from the portal a person presses Redeploy. It had to
+  be destroyed and made again.
+- `scripts/hardware-test/azure-hosts` reads the firmware of the hosts that Azure
+  gives, by datacenter.
+
+### Security
+
+- A key file sealed to a vTPM stands under a storage key of the endorsement
+  hierarchy, the one that a TPM is known by, and the TPM keeps that key: a file
+  does not depend on how the TPM's program derives one
+  ([ADR 0022](docs/adr/0022-the-escrow-key-sealed-to-the-vtpm.md)). The form is
+  `vault-genome/vtpm-sealed/v3`. A file that an earlier release sealed opens as it
+  did. On Azure [seal it again](docs/operator/08_upgrading.md#from-0170-to-0171);
+  until then count on the encryption of the VM's disk alone to guard it.
+
+### Fixed
+
+- A release becomes the latest one when its files and images have their
+  provenance. It was the latest as soon as it was made, and `deploy.sh` without
+  `--tag` stopped in the minutes before the provenance came: at 0.16.0, eight.
+- Of two deployments that begin in the same second from one checkout each has a
+  record of its own. Both wrote into one directory.
+- `scripts/check-records.sh` leaves out what git ignores. In a checkout from
+  which `deploy.sh` had been run it read the record of that deployment, and
+  failed.
+- The last step of a deployment, on each cloud, waits for a session that the
+  worker opens after the services were paused to read the audit log. It took one
+  from before the pause, and a worker that did not come back would have passed.
+- A deployment on Azure or Amazon keeps the record that came from the guest over
+  ssh when the list in it names every file. A Mac's `sha256sum` takes a list with
+  nothing in it, and such a copy would have been kept.
+
 ## [0.17.0] — 2026-12-30
 
 The repository holds the product and its present state alone: the records of its
@@ -921,7 +969,8 @@ bundle is v3, the audit log v6, the failover policy and the release decision v1.
 - `acp-demo` shows in one command, with no cloud and no TEE hardware, how a
   genome is sealed, restored and judged, and how a damaged one is refused.
 
-[Unreleased]: https://github.com/vault-genome/vaultgenome-core/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/vault-genome/vaultgenome-core/compare/v0.17.1...HEAD
+[0.17.1]: https://github.com/vault-genome/vaultgenome-core/releases/tag/v0.17.1
 [0.17.0]: https://github.com/vault-genome/vaultgenome-core/releases/tag/v0.17.0
 [0.16.0]: https://github.com/vault-genome/vaultgenome-core/releases/tag/v0.16.0
 [0.15.0]: https://github.com/vault-genome/vaultgenome-core/releases/tag/v0.15.0

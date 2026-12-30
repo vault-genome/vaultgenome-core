@@ -117,14 +117,11 @@ func TestChipProduct_AHostAzureChose(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "report"), hcl, 0o600))
 	}
 
-	guest := `fail() { echo "FAILED: $*"; exit 1; }; note() { echo "$*"; }; OUT=.; VAR=.; WORK=.; cp report hcl-report.bin
+	guest := `fail() { echo "FAILED: $*"; exit 1; }; refused() { echo "REFUSED: $*"; exit 1; }; note() { echo "$*"; }; OUT=.; VAR=.; WORK=.; cp report hcl-report.bin
 ` + part(t, "deploy/azure/guest.sh", `  PRODUCT=$(python3 - "$WORK/hcl-report.bin"`, `  rm -f "$WORK/hcl-report.bin" "$OUT/product.err"`)
 	kit := `mkdir -p live; tpm2_nvread() { cp report hcl-report.bin; }; VG_TEE=azure-sev-snp
 ` + part(t, "scripts/hardware-test/fleet-ring/chip.sh", "chip_chain() {", "}") + `chip_chain && echo "product=$(cat product), $(cat chain)"`
 	unfit := part(t, "scripts/hardware-test/fleet-ring/run.sh", "unfit() {", "}")
-	asked := regexp.MustCompile(`grep -qE '([^']+)' "\$EVIDENCE/deploy.out"`).FindStringSubmatch(part(t, "scripts/hardware-test/azure-deploy/run.sh", "attempt=1", "done"))
-	require.Len(t, asked, 2)
-	again := regexp.MustCompile(asked[1])
 
 	for _, c := range []struct {
 		version       uint32
@@ -152,8 +149,7 @@ func TestChipProduct_AHostAzureChose(t *testing.T) {
 		}
 		require.False(t, ok, said)
 		require.Contains(t, said, c.why)
-		require.Equal(t, c.another, strings.Contains(said, "Destroy this deployment and deploy again"), said)
-		require.Equal(t, c.another, again.MatchString(said), "whether the button's kit deploys again: %s", said)
+		require.Equal(t, c.another, strings.HasPrefix(said, "REFUSED: "), "whether the machine is moved to another host: %s", said)
 		said, ok = run(kit)
 		require.False(t, ok, said)
 		require.Contains(t, said, c.why)

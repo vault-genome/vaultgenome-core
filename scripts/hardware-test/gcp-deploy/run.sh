@@ -33,11 +33,13 @@ PLATFORM="${4:-sev-snp}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 DEPLOY="$ROOT/deploy/gcp"
-STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+RAW_DIR="${VG_E2E_RAW_DIR:-$HOME/.cache/vaultgenome/gcp-deploy}"
+# shellcheck source-path=SCRIPTDIR source=../../../deploy/lib/second.sh
+. "$ROOT/deploy/lib/second.sh"
+vg_second "$RAW_DIR/runs"
 NAME="vg-button-$(echo "$STAMP" | tr '[:upper:]' '[:lower:]')"
 WORK="$(mktemp -d)"
 EVIDENCE="$WORK/evidence"; PUBLISHED=0; mkdir -p "$EVIDENCE"
-RAW_DIR="${VG_E2E_RAW_DIR:-$HOME/.cache/vaultgenome/gcp-deploy}"; mkdir -p "$RAW_DIR"
 RUNLOG="$EVIDENCE/runner.log"
 log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$RUNLOG"; }
 # shellcheck source=../drop.sh
@@ -52,7 +54,7 @@ cleanup() {
   for z in $zones; do gcloud compute instances delete "$NAME" --project "$PROJECT" --zone "$z" --quiet >/dev/null 2>>"$WORK/err" || LEFT=1; done
   [ -z "${LEFT:-}" ] || { cat "$WORK/err"; echo "WARNING: $NAME may still run; delete it by hand"; }
   if [ "$PUBLISHED" = 0 ] && [ -d "$EVIDENCE" ]; then cp -R "$EVIDENCE" "$RAW_DIR/failed-$STAMP" && echo "the run's stage is kept at $RAW_DIR/failed-$STAMP (outside the tree)"; fi
-  rm -rf "$WORK"
+  rm -rf "$WORK"; rmdir "$RAW_DIR/runs/$STAMP"
   [ -z "${LEFT:-}" ] || exit 4
 }
 trap cleanup EXIT

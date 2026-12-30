@@ -24,7 +24,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: OCaml
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ocaml
+        run: |
+          # From Ubuntu alone: the machine comes with other sources too, and one that does not answer fails the update.
+          sudo find /etc/apt/sources.list.d -type f ! -name ubuntu.sources -delete
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends ocaml
       - name: ProVerif 2.05 from the official tarball
         run: |
           digest=4871f53c32ab4a04669a060c4886ba5d9080496963fb980a9a62d2c429ceabc4

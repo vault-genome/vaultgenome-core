@@ -21,25 +21,38 @@ machine with a vTPM, `tee.sealer` set to `both` puts this seal around the chip's
 (ADR 0037).
 
 1. **A fresh key for every seal, held by the TPM.** `Seal` makes a random
-   AES-256 key and gives it to the vTPM as a sealed object under the primary key
-   of the owner hierarchy, with a policy that only this boot's PCR values
-   satisfy. No password opens the object, and it belongs to this TPM and this
-   parent. The key reaches `tpm2_create` on standard input, is zeroed after use
-   and is never a file. It encrypts the plaintext with AES-256-GCM, bound to the
-   caller's additional data: for the escrow key the TEE, the measurement, the
-   key's tag and its suite.
+   AES-256 key and gives it to the vTPM as a sealed object under a storage key of
+   that TPM, with a policy that only this boot's PCR values satisfy. No password
+   opens the object, and it belongs to this TPM and this parent. The key reaches
+   `tpm2_create` on standard input, is zeroed after use and is never a file. It
+   encrypts the plaintext with AES-256-GCM, bound to the caller's additional
+   data: for the escrow key the TEE, the measurement, the key's tag and its suite.
 
-2. **The blob describes itself.** `vault-genome/vtpm-sealed/v2` holds the PCR
+2. **The storage key is of the endorsement hierarchy, and kept in the TPM.** It
+   is a primary key, made at the first seal and kept at the handle `0x8101D647`.
+
+   - The endorsement hierarchy is the one that a TPM is known by: the key that
+     its maker certifies is of it. A file that is sealed under a key of it goes
+     with that TPM.
+   - A primary key can be made again at each use. It is the same one only while
+     the TPM's program derives it in the same way, and a cloud can change the
+     program of a virtual TPM. A key that is kept does not depend on that.
+   - Whoever knows the storage key opens what is under it. So a key found at the
+     handle is used only where its attributes and its qualified name show that
+     this TPM derived it in that hierarchy and that it cannot leave the TPM.
+
+3. **The blob describes itself.** `vault-genome/vtpm-sealed/v3` holds the PCR
    selection, the object's public and private parts and the ciphertext. Nothing
-   in it opens without the TPM.
+   in it opens without the TPM. The forms before it stand under a primary key of
+   the owner hierarchy that is made for each use, and open as they did: `v2` of
+   0.17.0, and `v1`.
 
-3. **Unseal asks the TPM under the same policy.** On another boot, on another
-   machine or after the owner hierarchy was cleared, the vTPM refuses. A blob
-   whose selection is not the configured one is refused before the TPM is asked.
-   Every refusal is a failure of integrity, but that of a locked TPM, which is
-   named as that.
+4. **Unseal asks the TPM under the same policy.** On another boot, on another
+   machine or after the TPM was cleared, the vTPM refuses. A blob whose selection
+   is not the configured one is refused before the TPM is asked. Every refusal is
+   a failure of integrity, but that of a locked TPM, which is named as that.
 
-4. **The PCR selection is the operator's**, `tee.vtpm_seal_pcrs`: `sha256:` and
+5. **The PCR selection is the operator's**, `tee.vtpm_seal_pcrs`: `sha256:` and
    a list of registers from 0 to 23.
 
    | Host | Selection |
@@ -50,15 +63,15 @@ machine with a vTPM, `tee.sealer` set to `both` puts this seal around the chip's
    systemd extends PCR 11 with the phase of the boot. Seal after its phase
    barrier.
 
-5. **Nothing here is under the TPM's guard against guessing** (its
+6. **Nothing here is under the TPM's guard against guessing** (its
    dictionary-attack protection). A TPM takes a hard reset for a wrong guess at a
    password, and after a few it refuses for a time every key under that guard.
-   There is no password to guess, so the sealed object and the primary key above
+   There is no password to guess, so the sealed object and the storage key above
    it both have the attribute `noda`. The primary key of a `v1` blob, the form of
-   0.16.0 and before, has it not: such a file opens as it did, but not while the
-   TPM is locked.
+   0.16.0 and before, has it not: such a file does not open while the TPM is
+   locked.
 
-6. **No TPM library enters the build.** The tools are tpm2-tools, run as
+7. **No TPM library enters the build.** The tools are tpm2-tools, run as
    processes. The tests drive a fake TPM through the same seam and pin every
    invocation.
 
@@ -68,11 +81,12 @@ machine with a vTPM, `tee.sealer` set to `both` puts this seal around the chip's
   escrow key is sealed to the boot the operator pinned.
 - The vTPM is another root than the TEE: a device that the cloud virtualises
   inside the confidential machine's boundary. The attestation is the TEE's; the
-  seal rests on the vTPM's seed staying with the machine, and on the policy. An
-  operator who does not accept the provider's vTPM has no sealed key on these
-  hosts.
-- A new kernel or firmware is another boot. The key comes back from the
-  operator's recovery envelope, by the ceremony of ADR 0016
+  seal rests on the vTPM keeping its own seed and the storage key to itself and
+  with the machine, and on the policy. An operator who does not accept the
+  provider's vTPM has no sealed key on these hosts.
+- A new kernel is another boot, and so is new firmware, which is the cloud's: a
+  VM that was stopped may start on it. The key comes back from the operator's
+  recovery envelope, by the ceremony of ADR 0016
   ([known limits](../../KNOWN_ISSUES.md#keys)).
 - Measured with an authority on TDX that moved a model
   ([C23](../../VERIFIABLE-CLAIMS.md#c23)).

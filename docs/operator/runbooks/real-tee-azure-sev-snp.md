@@ -15,10 +15,13 @@ cache.
 ## A. The VM
 
 You need quota for the family `StandardDCASv5Family` (or `ECASv5`) in a region
-that has the SKU, such as West Europe or East US.
+that has the SKU. The hosts of Azure's datacenters differ in their firmware, and
+the verifier refuses the older ones: `--zone` names the datacenter, and
+[the chip Azure gives](../../../deploy/azure/README.md#the-chip-azure-gives) says
+which one to take in West Europe and how its number is found.
 
 ```bash
-az vm create -g <rg> -n <name> -l westeurope \
+az vm create -g <rg> -n <name> -l westeurope --zone <zone> \
   --image Canonical:ubuntu-24_04-lts:cvm:24.04.202607310 --size Standard_DC4as_v5 \
   --security-type ConfidentialVM --os-disk-security-encryption-type DiskWithVMGuestState \
   --enable-secure-boot true --enable-vtpm true \
@@ -39,13 +42,14 @@ sudo tpm2_nvread -C o 0x1400001 | head -c 4  # "HCLA"
 
 | What | What it covers | Where the peer pins it |
 | --- | --- | --- |
-| `tee_measurement_hex`, 48 bytes | Azure's paravisor and firmware, the same for every VM of one generation; nothing of the OS | `tee.peer.measurement_path` |
+| `tee_measurement_hex`, 48 bytes | Azure's paravisor and firmware, the same for every VM that starts on one version of them; nothing of the OS | `tee.peer.measurement_path` |
 | `vtpm.pcr_digest_hex` | this boot: the digest TPM2_Quote computes over the PCRs of `tee.vtpm_quote_pcrs` | `pcr_digests`, required: a configuration without it does not start |
 
 The boot is a property of one VM, not of its image. Pin each host from its own
-`identity`, taken after its last reboot. A kernel update is a new boot: the host
-is refused until its new digest is pinned beside the old one. Remove the old one
-once no host runs it. `acpctl provision` pins each side's boot, the worker's in
+`identity`, taken after its last reboot. A kernel update is a new boot, and so is
+newer firmware of Azure's, on which a VM may start after a stop: the host is
+refused until its new digest is pinned beside the old one, and with new firmware
+its measurement. Remove the old one once no host runs it. `acpctl provision` pins each side's boot, the worker's in
 `pin-worker`.
 
 The report was issued at boot, so its REPORT_DATA is Azure's: the SHA-256 of the
@@ -92,7 +96,7 @@ The daemon runs as root, or as a user that may read the vTPM:
   `acpctl provision --accept-without AMD-SB-3037,AMD-SB-3038,AMD-SB-3059,AMD-SB-3061`
   writes them; the present list is in `deploy/azure/accept-without.txt`. A host
   that lacks more is refused all the same, and the refusal says what it lacks:
-  the machine has to stand on another one.
+  `az vm redeploy` moves the VM to another host.
 - `tee.sealer`: `auto`, the default, is the vTPM (`tpm2`). The paravisor gives
   the guest no derived key, so `"tee"` is refused.
 - `tpm2_tools_dir` and `ak_handle` are optional: tpm2-tools are looked for on
@@ -127,10 +131,10 @@ the HCL report from the vTPM and verifies it; its README has the layout.
 
 `sagvd escrow-provision` and the three daemons' `seal-keys` seal to the vTPM
 under the pinned boot. A file sealed on one VM does not open on another, nor
-after a kernel update: hold the kernel against the system's own upgrades, and
-widen the TPM's guard, which three power cuts in a row lock
-([01](../01_preflight.md#sealing-the-key-files)). On another VM or a new kernel
-the escrow key comes back with the operator's recovery key, every other file
+after a kernel update or on newer firmware of Azure's: hold the kernel against
+the system's own upgrades, and widen the TPM's guard, which three power cuts in a
+row lock ([01](../01_preflight.md#sealing-the-key-files)). On another VM or
+another boot the escrow key comes back with the operator's recovery key, every other file
 from the operator's copy of it as it was before it was sealed
 ([first deployment](../09_first_deployment.md), §3 step 2).
 

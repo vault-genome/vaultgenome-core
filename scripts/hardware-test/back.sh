@@ -10,9 +10,10 @@
 # a minute. So what an answer said is what is judged, and a reading is asked for
 # again while there is no answer.
 
-# back FOLDER EVENT: by the journal of this boot, which stays in FOLDER, the
-# services are back by themselves and the worker's session is open. 1: it is
-# not; 2: the machine did not answer at all.
+# back FOLDER EVENT [WORDS]: by the journal of this boot, which stays in FOLDER,
+# the services are back by themselves and the worker's session is open. 1: it is
+# not; 2: the machine did not answer at all; 3: the journal has WORDS (a pattern)
+# in place of a session.
 back() {
   local deadline=$(( $(date +%s) + 420 )) journal="$EVIDENCE/$1/journal-this-boot.txt"
   rm -f "$journal"
@@ -20,6 +21,7 @@ back() {
     if ssh_vm "sudo journalctl -b -u sagvd -u acp-compute --no-pager -o short-iso" > "$WORK/journal" 2>>"$EVIDENCE/ssh.err"; then
       mv "$WORK/journal" "$journal"
       ! grep -q 'sagvd session opened' "$journal" || return 0
+      [ -z "${3:-}" ] || ! grep -qE "$3" "$journal" || return 3
     fi
     [ "$(date +%s)" -lt "$deadline" ] || break
     sleep 5

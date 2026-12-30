@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -109,6 +110,57 @@ func Test_Regression_RecordsScriptPassesCleanTree(t *testing.T) {
 	}
 	if !strings.Contains(out, "check-records: PASS") {
 		t.Fatalf("check-records.sh returned zero but did not say PASS\noutput:\n%s", out)
+	}
+}
+
+// In a git checkout the check leaves out what git ignores, as the records that
+// deploy.sh keeps on the computer it was run from, and nothing else: a file
+// that is not added yet is read, and so is one that was added all the same.
+func TestRecords_WhatGitIgnoresIsNotTheTrees(t *testing.T) {
+	t.Parallel()
+	script := filepath.Join(locateModuleRoot(t), "scripts", "check-records.sh")
+	const (
+		record        = "deploy/azure/records/20261229T183605Z/deployment.txt"
+		names, nobody = "== evidence: /Users/someone/dev/vg-kit/a\n", "== evidence: ~/dev/vg-kit/a\n"
+	)
+	for _, c := range []struct {
+		name, notes string
+		added       bool
+		named       []string
+	}{
+		{name: "a deployment's record", notes: nobody},
+		{name: "a file not added yet", notes: names, named: []string{"notes.txt"}},
+		{name: "a record added all the same", notes: nobody, added: true, named: []string{record}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			tree := t.TempDir()
+			files := map[string]string{record: names, "notes.txt": c.notes, ".gitignore": "/deploy/azure/records/\n"}
+			for name, text := range files {
+				p := filepath.Join(tree, filepath.FromSlash(name))
+				if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o755), os.WriteFile(p, []byte(text), 0o644)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			steps := [][]string{{"init", "-q"}}
+			if c.added {
+				steps = append(steps, []string{"add", "-f", record})
+			}
+			for _, args := range steps {
+				if out, err := exec.Command("git", append([]string{"-C", tree}, args...)...).CombinedOutput(); err != nil {
+					t.Fatalf("git %v: %v\n%s", args, err, out)
+				}
+			}
+			out, err := runScript(t, script, tree)
+			if passes := len(c.named) == 0; passes != (err == nil) || passes != strings.Contains(out, "check-records: PASS") {
+				t.Errorf("%v\n%s", err, out)
+			}
+			for name := range files {
+				if slices.Contains(c.named, name) != strings.Contains(out, "./"+name) {
+					t.Errorf("%s: %v are to be named:\n%s", name, c.named, out)
+				}
+			}
+		})
 	}
 }
 

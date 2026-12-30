@@ -14,7 +14,7 @@ thieves gcp-tdx
 ask "a model trained and sealed on the machine was gated over the Return Path: EXACT on its 6 prompts" gated job.json seal.json sagvd.log
 ask "the audit log verifies, and holds the release" audit_log 1
 ask "it holds the refusal too, before anyone was let in" \
-  holds 'admissions(a) == "deny " * b.count("handshake failed") + "allow"' audit-events.jsonl sagvd.log
+  holds 'admissions(a) == "deny " * refusals(b) + "allow"' audit-events.jsonl sagvd.log
 ask "Intel's signed documents for this chip are kept, so that its quote can be judged again without us" \
   there pcs-tdx-qe-identity.json pcs-tdx-qe-identity.issuer-chain.pem pcs-tdx-tcb-*.json pcs-tdx-tcb-*.issuer-chain.pem
 

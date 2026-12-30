@@ -58,9 +58,14 @@ needs mutual TLS; `sagvd` does not start without the two.
 - One refused with `the report shows no fix for AMD-SB-…` runs under a policy
   that does not name what Azure's hosts lack
   ([deploy/azure](../../../deploy/azure/README.md#the-chip-azure-gives)).
-- One refused with `the report (version 2) does not say which chip it is of`
-  stands on a host whose firmware is too old to be judged. Make the VM anew:
-  Azure places it on another host.
+- One refused with `TCB floor: reported TCB snp 0x17 below 0x1b`, or with `the
+  report (version 2) does not say which chip it is of`, stands on a host whose
+  firmware is too old. `az vm redeploy` moves the VM to another host of its
+  zone; where Azure fails to, as it does at the fifth in a row, `az vm
+  deallocate` and `az vm start` do it. The vTPM goes with it, and the key files
+  open there.
+  [Some zones](../../../deploy/azure/README.md#the-chip-azure-gives) have more of
+  the newer hosts.
 
 ## Logs in Log Analytics
 
@@ -89,12 +94,15 @@ to whoever is on call: [03_incident_response.md](../03_incident_response.md).
   before it is back. Widen the TPM's guard
   ([01](../01_preflight.md#sealing-the-key-files); the button's VM has it so).
   `az vm restart` shuts the system down first and does not count.
-- A new kernel: the sealed key files open only under the boot they were sealed
-  in, so neither daemon starts. Hold the kernel until the day you choose
-  ([01](../01_preflight.md#sealing-the-key-files); the button's VM holds it). Then
-  put the operator's copies in their places, seal
-  them again (`sagvd seal-keys`, `acp-compute seal-keys`), and pin each side's
-  new `vtpm.pcr_digest_hex` at the other
+- A new kernel, or new firmware of Azure's: the sealed key files open only under
+  the boot they were sealed in, so neither daemon starts. Hold the kernel until
+  the day you choose ([01](../01_preflight.md#sealing-the-key-files); the button's
+  VM holds it). The firmware nobody can hold: a VM that is stopped or moved starts
+  on the one its host has. So see before you stop a VM that you have the
+  operator's copies. After either, put them in their places, seal them again
+  (`sagvd seal-keys`, `acp-compute seal-keys`), and pin each side's new
+  `vtpm.pcr_digest_hex` at the other, after new firmware its
+  `tee_measurement_hex` too
   ([real-tee-azure-sev-snp.md](real-tee-azure-sev-snp.md)). An escrow key comes
   back with the operator's recovery key
   ([06](../06_cross_cloud_restore.md#escrow-no-key-on-the-sealing-machine)). The button keeps no

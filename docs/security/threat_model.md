@@ -354,7 +354,8 @@ its Quoting Enclave signs the quotes. TDX gives a guest no sealing key.
 | **T** A revoked GPU certificate | under `both` and `own` NVIDIA's OCSP is asked, with a nonce, about the certificates between the GPU's own, which it does not serve, and the root (`nvidia_ocsp.go`, `gpu_policy.revocation`) |
 | **R** A host denies what it attested or what the GPU was | the evaluation of every check is on the record (`GPUEvaluation`, VG-004) |
 | **I** The host reads guest or GPU memory | SEV-SNP encrypts the guest, the H100 in confidential mode its own memory and transfers: the vendors' word |
-| **I** Keys at rest on the disk | sealed to the vTPM under the pinned boot; after another boot or image the escrow key comes back by the recovery ceremony, every other file from the operator's copy |
+| **I** Keys at rest on the disk | sealed to the vTPM under the pinned boot and a storage key of that vTPM's own, of the endorsement hierarchy (ADR 0022); after another boot, firmware or image the escrow key comes back by the recovery ceremony, every other file from the operator's copy |
+| **T** A key that somebody knows, put in the storage key's place in the TPM | it is not used: its attributes and its qualified name must show that this TPM derived it from its endorsement seed and that it cannot leave (`isStorageKey`) |
 | **D** NRAS, the RIM service or OCSP unavailable | the verifier keeps NRAS's keys, the manifests and OCSP's answers (`nras_cache_dir`, `gpu_policy.rim_cache_dir`); a missing one is a refusal. The host with the GPU gets a token from NRAS for each handshake, and does not attest without it |
 | **E** A compromised paravisor | trusted as the chip's intermediary: no measurement of ours covers it |
 | **E** The operator's tools on the host replaced (`tpm2-tools`, the GPU's `gpu_attest_command`) | their integrity is the host's, whose OS is in the pinned PCRs; the daemon verifies the report and the tokens itself |

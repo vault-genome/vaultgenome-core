@@ -34,7 +34,7 @@ ask "the daemons verified each other from their caches, and the model was gated:
 ask "the caches were then wiped" says cache-status-wiped.txt '^the caches are empty$'
 ask "without them the handshake was refused, and the reason names $VENDOR" turned_away sagvd-wiped.log "$HOST"
 ask "the audit log has the refusal between the two jobs, and no job between them" \
-  holds 'admissions(a) == "allow" + " deny" * b.count("handshake failed") + " allow"' audit-events.jsonl sagvd-wiped.log
+  holds 'admissions(a) == "allow" + " deny" * refusals(b) + " allow"' audit-events.jsonl sagvd-wiped.log
 
 ask "with the caches back from their copy the model was gated again: EXACT on its 6 prompts" gated job-restored.json seal.json sagvd-restored.log
 ask "the audit log verifies under the authority's public key, and holds the two releases" audit_log 2

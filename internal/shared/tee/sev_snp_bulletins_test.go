@@ -193,23 +193,30 @@ func TestSEVSNPPolicy_GenuineReportsAgainstTheBulletins(t *testing.T) {
 		report             string
 		product            string
 		snp, ucode         uint8
+		running            uint8 // the microcode that the host has loaded, for which the chip need not vouch yet
 		firmware, vector   string
 		notShown, accepted []string
 	}{
-		{"test/corpus/sev-snp/reports/gcp-sev-snp-keyrelease-e2e-20261129T230453Z.bin", "Milan", 0x1F, 0xE1, "1.58.3", "0xfeb",
+		{"test/corpus/sev-snp/reports/gcp-sev-snp-keyrelease-e2e-20261129T230453Z.bin", "Milan", 0x1F, 0xE1, 0xE1, "1.58.3", "0xfeb",
 			[]string{"AMD-SB-3016"}, nil},
-		{"test/captures/aws-sev-snp/capture/20261029T155800Z/host-a/configfs/report1.bin", "Milan", 0x1F, 0xE1, "1.58.3", "0xfef",
+		{"test/captures/aws-sev-snp/capture/20261029T155800Z/host-a/configfs/report1.bin", "Milan", 0x1F, 0xE1, 0xE1, "1.58.3", "0xfef",
 			[]string{}, nil},
-		{"test/corpus/sev-snp/reports/azure-sev-snp-20261015T010417Z.bin", "Genoa", 0x1C, 0x58, "1.58.2", "0x7",
+		{"test/corpus/sev-snp/reports/azure-sev-snp-20261015T010417Z.bin", "Genoa", 0x1C, 0x58, 0x58, "1.58.2", "0x7",
 			azureIsWithout, azureIsWithout},
-		{"test/captures/azure-cgpu/20260916T133506Z/snp-report.bin", "Genoa", 0x1B, 0x58, "1.55.49", "0x7",
+		{"test/captures/azure-cgpu/20260916T133506Z/snp-report.bin", "Genoa", 0x1B, 0x58, 0x58, "1.55.49", "0x7",
 			azureIsWithout, azureIsWithout},
-		{"test/captures/gcp-sev-snp/boot-chain/20261024T153800Z/B/snp-report.bin", "Milan", 0x1D, 0xDE, "1.58.1", "0xb",
+		{"test/captures/gcp-sev-snp/boot-chain/20261024T153800Z/B/snp-report.bin", "Milan", 0x1D, 0xDE, 0xDE, "1.58.1", "0xb",
 			[]string{"AMD-SB-3016", "AMD-SB-3037", "AMD-SB-3038", "AMD-SB-3054", "AMD-SB-3059", "AMD-SB-3061"},
 			[]string{"AMD-SB-3037", "AMD-SB-3038", "AMD-SB-3054", "AMD-SB-3059", "AMD-SB-3061"}},
-		{"test/corpus/sev-snp/reports/azure-sev-snp-20261015T042715Z.bin", "Genoa", 0x17, 0x54, "1.55.40", "0x0",
+		{"test/corpus/sev-snp/reports/azure-sev-snp-20261015T042715Z.bin", "Genoa", 0x17, 0x54, 0x54, "1.55.40", "0x0",
 			[]string{"AMD-SB-3014", "AMD-SB-3016", "AMD-SB-3020", "AMD-SB-3023", "AMD-SB-3027", "AMD-SB-3037", "AMD-SB-3038", "AMD-SB-3059", "AMD-SB-3061"},
 			[]string{"AMD-SB-3014", "AMD-SB-3016", "AMD-SB-3020", "AMD-SB-3023", "AMD-SB-3027", "AMD-SB-3037", "AMD-SB-3038", "AMD-SB-3059", "AMD-SB-3061"}},
+		{"test/corpus/sev-snp/reports/azure-hosts-20261230T014917Z-eastus-az1-1.bin", "Milan", 0x18, 0xDB, 0xE1, "1.55.29", "0x0",
+			[]string{"AMD-SB-3016", "AMD-SB-3020", "AMD-SB-3023", "AMD-SB-3027", "AMD-SB-3037", "AMD-SB-3038", "AMD-SB-3054", "AMD-SB-3059", "AMD-SB-3061"},
+			[]string{"AMD-SB-3016", "AMD-SB-3020", "AMD-SB-3023", "AMD-SB-3027", "AMD-SB-3037", "AMD-SB-3038", "AMD-SB-3054", "AMD-SB-3059", "AMD-SB-3061"}},
+		{"test/corpus/sev-snp/reports/azure-hosts-20261230T014917Z-eastus-az1-3.bin", "Milan", 0x1C, 0xDE, 0xE1, "1.58.0", "0x3",
+			[]string{"AMD-SB-3016", "AMD-SB-3037", "AMD-SB-3038", "AMD-SB-3054", "AMD-SB-3059", "AMD-SB-3061"},
+			[]string{"AMD-SB-3037", "AMD-SB-3038", "AMD-SB-3054", "AMD-SB-3059", "AMD-SB-3061"}},
 	} {
 		t.Run(filepath.Base(filepath.Dir(c.report))+"/"+filepath.Base(c.report), func(t *testing.T) {
 			raw, err := os.ReadFile(tree + c.report)
@@ -219,7 +226,8 @@ func TestSEVSNPPolicy_GenuineReportsAgainstTheBulletins(t *testing.T) {
 			require.Equal(t, c.product, d.Variant)
 			require.Equal(t, c.snp, d.TCB.Reported.SNP)
 			require.Equal(t, c.ucode, d.TCB.Reported.Microcode)
-			require.Equal(t, d.TCB.Reported, d.TCB.Current)
+			require.Equal(t, c.snp, d.TCB.Current.SNP)
+			require.Equal(t, c.running, d.TCB.Current.Microcode)
 			require.Equal(t, d.TCB.Reported, d.TCB.Committed)
 			require.Equal(t, d.TCB.Reported, d.TCB.Launch)
 			require.Equal(t, c.firmware, d.Firmware.Current)
@@ -424,4 +432,38 @@ func TestSEVSNPFloorsMatchTheDocument(t *testing.T) {
 		rows[i] = rows[i][:6]
 	}
 	require.Equal(t, bulletins, rows)
+}
+
+// TestSEVSNPPolicy_TheDatacentersOfAzure: what the page of the deployment on
+// Azure says of each datacenter is what the policy of its template makes of the
+// reports that the kit azure-hosts read there.
+func TestSEVSNPPolicy_TheDatacentersOfAzure(t *testing.T) {
+	const tree = "../../../"
+	pol, err := (&SEVSNPPolicyConfig{AcceptWithout: azureIsWithout}).Policy()
+	require.NoError(t, err)
+	reports, err := filepath.Glob(tree + "test/corpus/sev-snp/reports/azure-hosts-*.bin")
+	require.NoError(t, err)
+	vm := regexp.MustCompile(`^azure-hosts-\d{8}T\d{6}Z-([a-z0-9]+-az\d)-\d+\.bin$`)
+	vms := map[[4]string]int{}
+	for _, report := range reports {
+		in := vm.FindStringSubmatch(filepath.Base(report))
+		require.Len(t, in, 2, report)
+		raw, err := os.ReadFile(report)
+		require.NoError(t, err)
+		d, err := checkSEVSNPPolicy(parseRaw(t, raw), pol, "sev-snp")
+		answer := "takes it"
+		if err != nil {
+			denied(t, err)
+			answer = "refuses it"
+		}
+		vms[[4]string{"`" + in[1] + "`", d.Product, fmt.Sprintf("%#02x", d.TCB.Reported.SNP), answer}]++
+	}
+	var want [][]string
+	for is, n := range vms {
+		want = append(want, []string{is[0], is[1], is[2], fmt.Sprint(n), is[3]})
+	}
+	slices.SortFunc(want, slices.Compare[[]string])
+	page, err := os.ReadFile(tree + "deploy/azure/README.md")
+	require.NoError(t, err)
+	require.Equal(t, want, docRows(t, string(page), "Datacenter"))
 }

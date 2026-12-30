@@ -5,7 +5,9 @@ package tee
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -20,28 +22,68 @@ import (
 	shared_errors "github.com/vault-genome/vaultgenome-core/internal/shared/errors"
 )
 
-// fakeVTPM stands in for tpm2-tools over a vTPM: a primary key that is
-// the same every time for the same attributes, a policy digest that is a
-// function of the boot's PCR state and the selection, sealed objects it hands
-// back only under that same primary and policy, and a guard against guessing
-// that, once locked, refuses every key without noda. It also records every
-// call and every argument the sealer passes, which is the contract this file
-// pins.
+// fakeVTPM stands in for tpm2-tools over a vTPM: primary keys that follow
+// from a hierarchy's seed, their attributes and the TPM's program, a store that
+// keeps keys under their handles, a policy digest that is a function of the
+// boot's PCR state and the selection, sealed objects it hands back only under
+// the same key and policy, and a guard against guessing that, once locked,
+// refuses every key without noda. It also records every call and every argument
+// the sealer passes, which is the contract this file pins.
 type fakeVTPM struct {
 	t       *testing.T
+	seeds   map[string]string // of each hierarchy, by the letter the tools take
+	program string            // how this TPM derives a key from a seed
+	keeps   map[string]fakeKey
 	boot    string // what the PCRs measure this boot
 	locked  bool   // by hard resets in a row
 	secrets map[string][]byte
-	under   map[string]string // the primary each object was made under
+	under   map[string]string // the key each object was made under
 	calls   []string
 	args    map[string][]string
 	fail    map[string]error
 	stdin   map[string][]byte
 }
 
+// fakeKey is a storage key: what it stands under, as its qualified name begins,
+// its attributes and what the TPM derived.
+type fakeKey struct {
+	Over       []byte
+	Attributes string
+	Derived    string
+}
+
+// public is the key's TPM2B_PUBLIC.
+func (k fakeKey) public() []byte {
+	bits := map[string]uint32{
+		"fixedtpm": 1 << 1, "fixedparent": 1 << 4, "sensitivedataorigin": 1 << 5, "userwithauth": 1 << 6,
+		"noda": 1 << 10, "restricted": 1 << 16, "decrypt": 1 << 17,
+	}
+	var word uint32
+	for _, a := range strings.Split(k.Attributes, "|") {
+		word |= bits[a]
+	}
+	b := binary.BigEndian.AppendUint32([]byte{0, 0x23, 0, 0x0b}, word)
+	b = append(b, 0, 0, 0, 6, 0, 128, 0, 0x43, 0, 0x10, 0, 3, 0, 0x10)
+	for _, half := range []string{"x", "y"} {
+		h := sha256.Sum256([]byte(k.Derived + half))
+		b = append(append(b, 0, 32), h[:]...)
+	}
+	return append(binary.BigEndian.AppendUint16(nil, uint16(len(b))), b...)
+}
+
+// qualified is the key's qualified name.
+func (k fakeKey) qualified() []byte {
+	h := sha256.Sum256(k.public()[2:])
+	q := sha256.Sum256(append(append(append([]byte(nil), k.Over...), 0, 0x0b), h[:]...))
+	return append([]byte{0, 0x0b}, q[:]...)
+}
+
 func newFakeVTPM(t *testing.T) *fakeVTPM {
 	t.Helper()
-	f := &fakeVTPM{t: t, boot: "boot-1", secrets: map[string][]byte{}, under: map[string]string{}, args: map[string][]string{}, fail: map[string]error{}, stdin: map[string][]byte{}}
+	f := &fakeVTPM{
+		t: t, seeds: map[string]string{"o": "the owner's", "e": "the endorsement's"}, program: "program-1", keeps: map[string]fakeKey{},
+		boot: "boot-1", secrets: map[string][]byte{}, under: map[string]string{}, args: map[string][]string{}, fail: map[string]error{}, stdin: map[string][]byte{},
+	}
 	oldRun, oldIn := runCommand, runCommandInput
 	t.Cleanup(func() { runCommand, runCommandInput = oldRun, oldIn })
 	runCommand = func(timeout time.Duration, argv ...string) ([]byte, error) { return f.run(timeout, nil, argv...) }
@@ -80,21 +122,68 @@ func (f *fakeVTPM) run(_ time.Duration, stdin []byte, argv ...string) ([]byte, e
 		}
 		return false
 	}
-	// parent is the primary key a tool is given; a locked TPM lets nobody use
-	// one that its guard covers.
-	parent := func() (string, error) {
-		p, _ := os.ReadFile(arg("-C"))
-		switch {
-		case !strings.HasPrefix(string(p), "primary:owner:ecc:sha256:"):
-			return "", errors.New("no primary")
-		case f.locked && !strings.Contains(string(p), "|noda|"):
-			return "", errors.New(name + ": exit status 1: ERROR: Esys_Load(0x921) - tpm:warn(2.0): authorizations for objects subject to DA protection are not allowed at this time because the TPM is in DA lockout mode")
+	// key is the one a tool is given, by its context file or by its handle.
+	key := func(from string) (k fakeKey, err error) {
+		if strings.HasPrefix(from, "0x81") {
+			k, ok := f.keeps[from]
+			if !ok {
+				return k, errors.New(name + ": exit status 1: ERROR: Esys_TR_FromTPMPublic(0x18B) - tpm:handle(1):the handle is not correct for the use")
+			}
+			return k, nil
 		}
-		return string(p), nil
+		raw, err := os.ReadFile(from)
+		if err != nil {
+			return k, err
+		}
+		return k, json.Unmarshal(raw, &k)
+	}
+	// parent is the key that an object is made or loaded under; a locked TPM
+	// lets nobody use one that its guard covers.
+	parent := func() (string, error) {
+		k, err := key(arg("-C"))
+		if err == nil && f.locked && !strings.Contains(k.Attributes, "|noda|") {
+			err = errors.New(name + ": exit status 1: ERROR: Esys_Load(0x921) - tpm:warn(2.0): authorizations for objects subject to DA protection are not allowed at this time because the TPM is in DA lockout mode")
+		}
+		return k.Derived, err
 	}
 	switch name {
 	case "tpm2_createprimary":
-		return nil, os.WriteFile(arg("-c"), []byte("primary:owner:ecc:sha256:"+arg("-a")), 0o600)
+		handle, ok := map[string][]byte{"o": {0x40, 0, 0, 0x01}, "e": {0x40, 0, 0, 0x0b}}[arg("-C")]
+		if !ok || arg("-g") != "sha256" || arg("-G") != "ecc" {
+			return nil, errors.New("no such primary key")
+		}
+		k := fakeKey{Over: handle, Attributes: arg("-a")}
+		if k.Attributes == "" {
+			k.Attributes = "fixedtpm|fixedparent|sensitivedataorigin|userwithauth|restricted|decrypt"
+		}
+		k.Derived = strings.Join([]string{f.seeds[arg("-C")], f.program, k.Attributes}, "/")
+		raw, err := json.Marshal(k)
+		if err != nil {
+			return nil, err
+		}
+		return nil, os.WriteFile(arg("-c"), raw, 0o600)
+	case "tpm2_evictcontrol":
+		k, err := key(arg("-c"))
+		if err != nil {
+			return nil, err
+		}
+		at := ""
+		for _, a := range argv {
+			if strings.HasPrefix(a, "0x81") {
+				at = a
+			}
+		}
+		if _, taken := f.keeps[at]; taken || at == "" || arg("-C") != "o" {
+			return nil, errors.New("tpm2_evictcontrol: exit status 1: ERROR: Esys_EvictControl(0x14C) - tpm:error(2.0): NV Index or persistent object already defined")
+		}
+		f.keeps[at] = k
+		return nil, nil
+	case "tpm2_readpublic":
+		k, err := key(arg("-c"))
+		if err != nil {
+			return nil, err
+		}
+		return nil, errors.Join(os.WriteFile(arg("-o"), k.public(), 0o600), os.WriteFile(arg("-q"), k.qualified(), 0o600))
 	case "tpm2_createpolicy":
 		if !has("--policy-pcr") {
 			return nil, errors.New("not a PCR policy")
@@ -162,8 +251,7 @@ func TestVTPMSealerRoundTripsAndBindsTheBoot(t *testing.T) {
 
 	sealed, err := s.Seal(pt, aad)
 	require.NoError(t, err)
-	require.Equal(t, []string{"tpm2_createprimary", "tpm2_createpolicy", "tpm2_create"}, f.calls)
-	require.Equal(t, "/opt/tpm2/tpm2_createprimary", "/opt/tpm2/"+f.calls[0], "the tools come from the configured directory")
+	require.Equal(t, []string{"tpm2_readpublic", "tpm2_createprimary", "tpm2_evictcontrol", "tpm2_readpublic", "tpm2_createpolicy", "tpm2_create"}, f.calls)
 	var blob vtpmSealedBlob
 	require.NoError(t, json.Unmarshal(sealed, &blob))
 	require.Equal(t, VTPMSealedSchema, blob.Schema)
@@ -174,10 +262,14 @@ func TestVTPMSealerRoundTripsAndBindsTheBoot(t *testing.T) {
 	require.Len(t, f.stdin["tpm2_create"], 32, "the AES key went to tpm2_create on stdin")
 	require.NotContains(t, string(sealed), hex.EncodeToString(f.stdin["tpm2_create"]), "the key is not in the blob")
 	// The exact tool contract.
-	require.Equal(t, []string{"-C", "o", "-g", "sha256", "-G", "ecc"}, f.args["tpm2_createprimary"][:6], "the owner hierarchy's primary, ECC, sha256")
+	require.Equal(t, []string{"-C", "e", "-g", "sha256", "-G", "ecc"}, f.args["tpm2_createprimary"][:6], "the endorsement hierarchy's primary, ECC, sha256")
 	require.Contains(t, strings.Join(f.args["tpm2_createprimary"], " "), "-a fixedtpm|fixedparent|sensitivedataorigin|userwithauth|noda|restricted|decrypt")
+	require.Equal(t, []string{"-C", "o", "-c"}, f.args["tpm2_evictcontrol"][:3])
+	require.Equal(t, []string{"0x8101D647", "-Q"}, f.args["tpm2_evictcontrol"][4:], "kept, in the range left to applications")
+	require.Equal(t, []string{"-c", "0x8101D647", "-o"}, f.args["tpm2_readpublic"][:3])
 	require.Equal(t, []string{"--policy-pcr", "-l", DefaultVTPMSealPCRs}, f.args["tpm2_createpolicy"][:3])
 	create := strings.Join(f.args["tpm2_create"], " ")
+	require.Contains(t, create, "-C 0x8101D647 ")
 	require.Contains(t, create, "-a fixedtpm|fixedparent|noda -i", "policy-only: no userwithauth; not under the guard against guessing")
 	require.Contains(t, create, "-i -", "the secret on stdin, never a file")
 
@@ -185,7 +277,8 @@ func TestVTPMSealerRoundTripsAndBindsTheBoot(t *testing.T) {
 	got, err := s.Unseal(sealed, aad)
 	require.NoError(t, err)
 	require.Equal(t, pt, got)
-	require.Equal(t, []string{"tpm2_createprimary", "tpm2_load", "tpm2_unseal"}, f.calls)
+	require.Equal(t, []string{"tpm2_readpublic", "tpm2_load", "tpm2_unseal"}, f.calls)
+	require.Equal(t, []string{"-C", "0x8101D647"}, f.args["tpm2_load"][:2])
 	require.Equal(t, "pcr:"+DefaultVTPMSealPCRs, f.args["tpm2_unseal"][3], "unsealed under a PCR policy session for the blob's selection")
 
 	// Another AAD: the AEAD refuses.
@@ -208,9 +301,11 @@ func TestVTPMSealerRoundTripsAndBindsTheBoot(t *testing.T) {
 	require.ErrorContains(t, err, "refused to unseal under this boot's PCRs")
 	f.boot = "boot-1"
 
-	// A fresh key and object per seal.
+	// A fresh key and object per seal, under the one storage key.
+	f.calls = nil
 	again, err := s.Seal(pt, aad)
 	require.NoError(t, err)
+	require.Equal(t, []string{"tpm2_readpublic", "tpm2_createpolicy", "tpm2_create"}, f.calls)
 	require.False(t, bytes.Equal(sealed, again))
 }
 
@@ -249,6 +344,7 @@ func TestVTPMSealerRefusesWhatItCannotOpen(t *testing.T) {
 	require.ErrorContains(t, err, "did not load")
 
 	// A tool that fails is named, and a short key is refused.
+	f.keeps = map[string]fakeKey{}
 	f.fail["tpm2_createprimary"] = errors.New("tpm2_createprimary: no TPM at /dev/tpmrm0")
 	_, err = s.Seal([]byte("x"), aad)
 	require.ErrorContains(t, err, "primary key")
@@ -263,6 +359,184 @@ func TestVTPMSealerRefusesWhatItCannotOpen(t *testing.T) {
 	require.ErrorContains(t, err, "seal the key")
 }
 
+// sealedBefore is a blob as an earlier release wrote it: under a primary key of
+// the owner hierarchy that is made for each use, in v1 with the attributes that
+// the tool gives by default.
+func sealedBefore(t *testing.T, schema string, attributes []string, key, aad []byte) []byte {
+	t.Helper()
+	dir := t.TempDir()
+	at := func(name string) string { return filepath.Join(dir, name) }
+	aes := make([]byte, 32)
+	_, err := rand.Read(aes)
+	require.NoError(t, err)
+	_, err = runCommand(time.Minute, append([]string{"tpm2_createprimary", "-C", "o", "-g", "sha256", "-G", "ecc", "-c", at("ctx"), "-Q"}, attributes...)...)
+	require.NoError(t, err)
+	_, err = runCommand(time.Minute, "tpm2_createpolicy", "--policy-pcr", "-l", DefaultVTPMSealPCRs, "-L", at("policy"), "-Q")
+	require.NoError(t, err)
+	_, err = runCommandInput(time.Minute, aes, "tpm2_create", "-C", at("ctx"), "-L", at("policy"), "-a", vtpmSealedObjectAttributes, "-i", "-", "-u", at("pub"), "-r", at("priv"), "-Q")
+	require.NoError(t, err)
+	b := vtpmSealedBlob{Schema: schema, PCRs: DefaultVTPMSealPCRs}
+	b.Public, err = os.ReadFile(at("pub"))
+	require.NoError(t, err)
+	b.Private, err = os.ReadFile(at("priv"))
+	require.NoError(t, err)
+	b.Box, err = sevAEADSeal(aes, key, aad)
+	require.NoError(t, err)
+	raw, err := json.Marshal(b)
+	require.NoError(t, err)
+	return raw
+}
+
+func sealedAsV1(t *testing.T, key, aad []byte) []byte {
+	t.Helper()
+	return sealedBefore(t, "vault-genome/vtpm-sealed/v1", nil, key, aad)
+}
+
+func sealedAsV2(t *testing.T, key, aad []byte) []byte {
+	t.Helper()
+	return sealedBefore(t, "vault-genome/vtpm-sealed/v2", []string{"-a", "fixedtpm|fixedparent|sensitivedataorigin|userwithauth|noda|restricted|decrypt"}, key, aad)
+}
+
+// A key file goes with its TPM's endorsement hierarchy, and still opens when the
+// cloud gives the TPM another program. A file that an earlier release sealed
+// stands under a key of the owner hierarchy that is made again at each use.
+func TestVTPM_AKeyFileGoesWithItsTPM(t *testing.T) {
+	f := newFakeVTPM(t)
+	s, err := NewVTPMSealer(VTPMSealerConfig{})
+	require.NoError(t, err)
+	key, aad := []byte("a key"), []byte("its name")
+	sealed, err := s.Seal(key, aad)
+	require.NoError(t, err)
+	before := sealedAsV2(t, key, aad)
+	opens := func(blob []byte) error {
+		got, err := s.Unseal(blob, aad)
+		if err == nil {
+			require.Equal(t, key, got)
+		}
+		return err
+	}
+	require.NoError(t, opens(sealed))
+	require.NoError(t, opens(before))
+
+	// Another TPM, the same but for the endorsement hierarchy.
+	own, kept := f.seeds["e"], f.keeps
+	f.seeds["e"], f.keeps = "another endorsement's", map[string]fakeKey{}
+	err = opens(sealed)
+	require.ErrorContains(t, err, "another TPM")
+	require.Equal(t, shared_errors.CategoryIntegrity, shared_errors.CategoryOf(err))
+	f.seeds["e"], f.keeps = own, kept
+
+	// The TPM's program derives other keys from the same seeds.
+	f.program = "program-2"
+	require.NoError(t, opens(sealed))
+	require.ErrorContains(t, opens(before), "another TPM")
+	again, err := s.Seal(key, aad)
+	require.NoError(t, err)
+	require.NoError(t, opens(again))
+	f.program = "program-1"
+	require.NoError(t, opens(again))
+
+	// The TPM lost the key, and derives it as it did.
+	f.keeps = map[string]fakeKey{}
+	require.NoError(t, opens(sealed))
+	require.Len(t, f.keeps, 1, "it is kept again")
+
+	// The TPM was cleared.
+	f.keeps, f.seeds["e"] = map[string]fakeKey{}, "after tpm2_clear"
+	require.ErrorContains(t, opens(sealed), "one that was cleared")
+	again, err = s.Seal(key, aad)
+	require.NoError(t, err)
+	require.NoError(t, opens(again))
+}
+
+// Whoever knows the storage key opens what is sealed under it. So a key that
+// somebody else has put in its place seals nothing and opens nothing.
+func TestVTPM_AnotherKeyInItsPlaceIsNotUsed(t *testing.T) {
+	f := newFakeVTPM(t)
+	s, err := NewVTPMSealer(VTPMSealerConfig{})
+	require.NoError(t, err)
+	sealed, err := s.Seal([]byte("a key"), nil)
+	require.NoError(t, err)
+	ours := f.keeps[vtpmStorageHandle]
+	require.True(t, isStorageKey(ours.public(), ours.qualified()))
+	with := func(change func(*fakeKey)) fakeKey { k := ours; change(&k); return k }
+	for name, k := range map[string]fakeKey{
+		"of the owner hierarchy": with(func(k *fakeKey) { k.Over = []byte{0x40, 0, 0, 0x01} }),
+		"under a key, brought from outside": with(func(k *fakeKey) {
+			k.Over = with(func(k *fakeKey) { k.Derived = "a parent" }).qualified()
+		}),
+		"one that may leave the TPM":       with(func(k *fakeKey) { k.Attributes = strings.TrimPrefix(k.Attributes, "fixedtpm|") }),
+		"one that is guarded by the count": with(func(k *fakeKey) { k.Attributes = strings.Replace(k.Attributes, "|noda", "", 1) }),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f.keeps[vtpmStorageHandle], f.calls = k, nil
+			_, err := s.Seal([]byte("a key"), nil)
+			require.ErrorContains(t, err, "handle 0x8101D647: the key that the TPM keeps there is not one that this program made in it")
+			require.Equal(t, shared_errors.CategoryIntegrity, shared_errors.CategoryOf(err))
+			_, err = s.Unseal(sealed, nil)
+			require.ErrorIs(t, err, errNotStorageKey)
+			require.Equal(t, []string{"tpm2_readpublic", "tpm2_readpublic"}, f.calls, "it stays there, and nothing is put under it")
+		})
+	}
+	public := ours.public()
+	require.False(t, isStorageKey(nil, ours.qualified()))
+	require.False(t, isStorageKey(public[:len(public)-1], ours.qualified()), "cut short")
+	require.False(t, isStorageKey(public, nil))
+}
+
+// The public area of the storage key and its qualified name, as the vTPMs of
+// three machines gave them for the key that this sealer had made in them.
+func TestVTPM_TheStorageKeysOfTheClouds(t *testing.T) {
+	for cloud, read := range map[string][2]string{
+		"Google Cloud, Intel TDX": {"005a0023000b000304720000000600800043001000030010" +
+			"002020a4d8ab13991de267f45a700f7c37d22285991018e8d5749cdb7ccc9517befa0020619e934e0740e4b8eef04e7b30c24b8766d1b77613d0123507b959e0b686d380",
+			"000b64c232c865a749c1f4c71cb76c52e0993031b596d721e1433cef60ede120b908"},
+		"Google Cloud, AMD SEV-SNP": {"005a0023000b000304720000000600800043001000030010" +
+			"0020c3aa8a708a613c196cb9eccdaf3b04c8c0700b787a740b5d130f80b5ed54fb920020454125adb5877506083e5ed72cdd00d6a8bf0cde093789824203803f4ab679cc",
+			"000b86912da10b4fd104ff64f70843c99b8e120ba37091431373ca70cdba88c8bee2"},
+		"Azure, AMD SEV-SNP": {"005a0023000b000304720000000600800043001000030010" +
+			"00205cf9db782f0625d50139a548c060f4b87ba5321bedf39405639f6e9ce7400f0f00202bd0f297b04047a89d5d0466ae4e8a85240aae73649bc0a737e65daa339f7c16",
+			"000ba4798b7598a618d89ae5fbf9433a3bff0f8d49dda9f547064f299abdce55fb03"},
+	} {
+		public, err := hex.DecodeString(read[0])
+		require.NoError(t, err)
+		qualified, err := hex.DecodeString(read[1])
+		require.NoError(t, err)
+		require.True(t, isStorageKey(public, qualified), cloud)
+		require.False(t, isStorageKey(public, tpmName(append([]byte{0x40, 0, 0, 0x01}, tpmName(public[2:])...))), "%s: the same key, of the owner hierarchy", cloud)
+	}
+}
+
+// Two that seal at once make the same key, and one of them finds it kept. Where
+// the TPM keeps none, what stood in the way is said.
+func TestVTPM_TheStorageKeyIsKeptOnce(t *testing.T) {
+	f := newFakeVTPM(t)
+	s, err := NewVTPMSealer(VTPMSealerConfig{})
+	require.NoError(t, err)
+	inner := runCommand
+	var other *fakeKey
+	runCommand = func(timeout time.Duration, argv ...string) ([]byte, error) {
+		if filepath.Base(argv[0]) == "tpm2_evictcontrol" && other != nil {
+			f.keeps[vtpmStorageHandle] = *other
+		}
+		return inner(timeout, argv...)
+	}
+	_, err = s.Seal([]byte("a key"), nil)
+	require.NoError(t, err)
+	k := f.keeps[vtpmStorageHandle]
+	other, f.keeps = &k, map[string]fakeKey{}
+	sealed, err := s.Seal([]byte("a key"), nil)
+	require.NoError(t, err, "the other was first")
+	got, err := s.Unseal(sealed, nil)
+	require.NoError(t, err)
+	require.Equal(t, []byte("a key"), got)
+
+	other, f.keeps = nil, map[string]fakeKey{}
+	f.fail["tpm2_evictcontrol"] = errors.New("tpm2_evictcontrol: exit status 1: ERROR: Esys_EvictControl(0x14B) - tpm:error(2.0): Insufficient space for NV allocation")
+	_, err = s.Seal([]byte("a key"), nil)
+	require.ErrorContains(t, err, "the TPM did not keep the storage key: tpm2_evictcontrol: exit status 1: ERROR: Esys_EvictControl(0x14B) - tpm:error(2.0): Insufficient space for NV allocation")
+}
+
 // A TPM counts a hard reset as a wrong guess and locks after a few. Nothing of a
 // sealed key file is to be guessed, and it opens there all the same. One sealed as
 // v1 stands under the guard: it opens before and after, and the refusal between
@@ -275,29 +549,16 @@ func TestVTPM_HardResetsInARowDoNotLockTheKeyFiles(t *testing.T) {
 	sealed, err := s.Seal(key, aad)
 	require.NoError(t, err)
 
-	// What an earlier version wrote: the same, under the default primary.
-	old := runCommand
-	runCommand = func(timeout time.Duration, argv ...string) ([]byte, error) {
-		if filepath.Base(argv[0]) == "tpm2_createprimary" {
-			argv = argv[:len(argv)-2]
-			require.NotContains(t, strings.Join(argv, " "), "noda")
-		}
-		return old(timeout, argv...)
-	}
-	v1, err := s.Seal(key, aad)
-	require.NoError(t, err)
-	runCommand = old
-	mislabelled := v1
-	require.Equal(t, 1, bytes.Count(v1, []byte("vtpm-sealed/v2")))
-	v1 = bytes.Replace(v1, []byte("vtpm-sealed/v2"), []byte("vtpm-sealed/v1"), 1)
-
+	v1, v2 := sealedAsV1(t, key, aad), sealedAsV2(t, key, aad)
 	for _, f.locked = range []bool{false, true, false} {
-		got, err := s.Unseal(sealed, aad)
-		require.NoError(t, err)
-		require.Equal(t, key, got)
+		for _, blob := range [][]byte{sealed, v2} {
+			got, err := s.Unseal(blob, aad)
+			require.NoError(t, err)
+			require.Equal(t, key, got)
+		}
 		_, err = s.Seal(key, aad)
 		require.NoError(t, err)
-		got, err = s.Unseal(v1, aad)
+		got, err := s.Unseal(v1, aad)
 		if !f.locked {
 			require.NoError(t, err)
 			require.Equal(t, key, got)
@@ -307,8 +568,10 @@ func TestVTPM_HardResetsInARowDoNotLockTheKeyFiles(t *testing.T) {
 		require.ErrorContains(t, err, "DA lockout mode", "the tool's own words stay")
 		require.NotContains(t, err.Error(), "another TPM")
 	}
-	_, err = s.Unseal(mislabelled, aad)
-	require.ErrorContains(t, err, "another TPM", "each form is loaded under its own primary")
+	for _, to := range []string{"v2", "v3"} {
+		_, err = s.Unseal(bytes.Replace(v1, []byte("vtpm-sealed/v1"), []byte("vtpm-sealed/"+to), 1), aad)
+		require.ErrorContains(t, err, "another TPM", "each form is loaded under its own key")
+	}
 
 	tool := func(name string) string { return name }
 	f.fail["tpm2_quote"] = errors.New("tpm2_quote: exit status 1: ERROR: Esys_Quote(0x921) - tpm:warn(2.0): … the TPM is in DA lockout mode")

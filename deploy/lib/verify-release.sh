@@ -16,6 +16,7 @@
 #       4. the tag's own signature against the keys pinned on main — never
 #          against keys in the tagged tree (git verify-tag).
 #   A check that fails stops the caller with the reason.
+#   vg_record_whole DIR                   -> true when the guest's record in DIR came whole
 #
 # Needs: curl, git, python3, sha256sum or shasum; cosign and slsa-verifier
 # on PATH, or on Linux x86-64 they are fetched at the pinned hashes below.
@@ -69,6 +70,16 @@ vg_verifier() { # HOME CMD...
     [ "$n" = 3 ] || sleep $((n * 5))
   done
   printf '%s\n' "$said"; return 1
+}
+
+# A guest's record came whole when the list in it names every other file and
+# each is as the list says. The files are counted: a Mac's sha256sum takes a
+# list with nothing in it.
+vg_record_whole() { # DIR
+  local said files
+  said="$(cd "$1" && $VG_SHA256 -c --strict sha256sums.txt 2>/dev/null)" || return 1
+  files="$(find "$1" -type f ! -name sha256sums.txt | wc -l)"
+  [ "$files" -gt 0 ] && [ "$(grep -c ': OK$' <<< "$said")" -eq "$files" ]
 }
 
 vg_verify_release() { # TAG DL_DIR REC_DIR

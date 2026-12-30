@@ -1353,12 +1353,21 @@ func TestInvariant_11_SupplyChainAttested(t *testing.T) {
 	require.Containsf(t, content, "genome-worker-",
 		"release workflow must pack, sign and attest the worker package (workers/genome)")
 
-	// A rehearsal is never the release people deploy — a tag vX.Y.Z-rcN is
-	// published as a pre-release and not marked the latest release, which
-	// deploy/*/deploy.sh without --tag and the proof clock take; 0.13.0-rc1
-	// and 0.15.0-rc1 were the latest until a person changed it.
-	require.Containsf(t, content, "--prerelease --latest=false",
+	// The latest release is the one that deploy/*/deploy.sh without --tag and
+	// the proof clock take, and they hold its files to their provenance. A
+	// rehearsal, vX.Y.Z-rcN, is a pre-release and never the latest; a release
+	// is the latest when the jobs that make the provenance have passed.
+	require.Containsf(t, content, "*-*) mark=(--prerelease --latest=false) ;;",
 		"release workflow must publish a rehearsal tag's release as a pre-release that is never the latest")
+	require.Containsf(t, content, "*) mark=(--latest=false) ;;",
+		"a release must not be the latest before its provenance is there")
+	before, last, found := strings.Cut(content, "\n  latest:\n")
+	require.True(t, found, "release workflow must have the job that makes a release the latest")
+	require.NotContains(t, before, "--latest\n", "no other job makes a release the latest")
+	require.True(t, strings.HasPrefix(last, "    needs: [build-and-sign, slsa-provenance, images, slsa-images]\n"+
+		"    if: ${{ !contains(github.ref_name, '-') }}\n"),
+		"the latest release is a final tag's, with the provenance of its files and images")
+	require.Containsf(t, last, `gh release edit "$TAG" --latest`+"\n", "the job `latest` must do what it is named for")
 }
 
 // TestInvariant_11b_EveryCrossBuildIsNamed holds the two tables that tell

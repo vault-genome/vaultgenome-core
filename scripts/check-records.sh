@@ -18,7 +18,9 @@
 # test of code may set a home of its own —, .git (the folder, or the file
 # of a worktree that points to it), vendor, dist, bin, and
 # test/doctrine, whose meta-tests plant the forms to prove this catches
-# them. The doctrine tests hold the tree to it
+# them. In a git checkout what git ignores is left out too: deploy.sh keeps
+# the records of its deployments there, on the computer it was run from, and
+# they name who ran it. The doctrine tests hold the tree to it
 # (TestRecords_TheTreeNamesNoAccountOfAWorkstation).
 set -euo pipefail
 
@@ -27,7 +29,8 @@ TOOL="$(cd "$(dirname "$0")" && pwd)/hardware-test/redact-record.py"
 # A list that could not be made, or that names no file, fails the check:
 # nothing was read.
 LIST="$(mktemp)"
-trap 'rm -f "$LIST"' EXIT
+IGNORED="$(mktemp)"
+trap 'rm -f "$LIST" "$IGNORED"' EXIT
 if ! find . -type f \
   -not -path './.git/*' -not -name '.git' -not -path './vendor/*' -not -path './dist/*' -not -path './bin/*' \
   -not -path './test/doctrine/*' \
@@ -37,6 +40,25 @@ if ! find . -type f \
 then
   echo "check-records: FAIL — the files to read could not be listed"
   exit 1
+fi
+
+# git ends with 1 when it ignores none of them, and with more when it could
+# not tell.
+if git rev-parse --is-inside-work-tree > /dev/null 2>&1; then
+  TOLD=0
+  git check-ignore -z --stdin < "$LIST" > "$IGNORED" || TOLD=$?
+  if [ "$TOLD" -gt 1 ]; then
+    echo "check-records: FAIL — git could not tell which files it ignores"
+    exit 1
+  fi
+  python3 - "$LIST" "$IGNORED" << 'EOF'
+import sys
+
+files, ignored = (open(p, "rb").read().split(b"\0")[:-1] for p in sys.argv[1:])
+ignored = set(ignored)
+with open(sys.argv[1], "wb") as kept:
+    kept.write(b"".join(f + b"\0" for f in files if f not in ignored))
+EOF
 fi
 
 if [ ! -s "$LIST" ]; then

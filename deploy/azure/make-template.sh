@@ -30,11 +30,12 @@ t = {
   },
   "parameters": {
     "vmName": {"type": "string", "defaultValue": "vaultgenome", "minLength": 1, "maxLength": 40, "metadata": {"description": "The VM's name; every resource carries it."}},
-    "location": {"type": "string", "defaultValue": "[resourceGroup().location]", "metadata": {"description": "A region with the DCasv5 series (West Europe, East US)."}},
+    "location": {"type": "string", "defaultValue": "[resourceGroup().location]", "metadata": {"description": "A region with the DCasv5 series. In West Europe the project's runs got hosts that the verifier takes, in East US none (deploy/azure/README.md)."}},
+    "zone": {"type": "string", "defaultValue": "", "allowedValues": ["", "1", "2", "3"], "metadata": {"description": "The availability zone, as this subscription numbers them; empty leaves the choice to Azure. In West Europe take the one that is the datacenter westeurope-az1, where the verifier takes most hosts; deploy/azure/README.md has the command that shows its number."}},
     "vmSize": {"type": "string", "defaultValue": "Standard_DC4as_v5", "allowedValues": ["Standard_DC2as_v5", "Standard_DC4as_v5", "Standard_DC8as_v5", "Standard_DC16as_v5", "Standard_DC2ads_v5", "Standard_DC4ads_v5", "Standard_DC8ads_v5"], "metadata": {"description": "An AMD SEV-SNP Confidential VM size."}},
     "adminUsername": {"type": "string", "defaultValue": "vgadmin", "metadata": {"description": "The ssh user (sudo). The daemons run as root services; the record is readable by this user."}},
     "sshPublicKey": {"type": "string", "metadata": {"description": "The ssh public key of the person deploying (one line, ssh-ed25519 or ssh-rsa)."}},
-    "release": {"type": "string", "defaultValue": "v0.17.0", "metadata": {"description": "The signed release to deploy (a tag). The guest verifies its checksums list under the release workflow's identity for this tag before it runs anything."}},
+    "release": {"type": "string", "defaultValue": "v0.17.1", "metadata": {"description": "The signed release to deploy (a tag). The guest verifies its checksums list under the release workflow's identity for this tag before it runs anything."}},
     "sshSourcePrefix": {"type": "string", "minLength": 1, "metadata": {"description": "Who may reach port 22: your address as a.b.c.d/32. * lets anyone with the key. The Vault Genome listeners bind loopback only."}},
     "acceptWithout": {"type": "string", "defaultValue": without, "maxLength": 256, "metadata": {"description": "The AMD bulletins, separated by commas, whose fixes the host's chip is accepted without: the four of 2026-11-10 that Azure's hosts did not show on 2026-12-25. They stand in the deployment's configuration and in the record of every attestation (ADR 0033). Empty: a host that lacks any fix is refused."}},
     "checksumsSha256": {"type": "string", "defaultValue": "", "metadata": {"description": "Set by deploy.sh: the SHA-256 of the checksums list it verified; the guest refuses a different list."}},
@@ -78,6 +79,7 @@ t = {
     },
     {
       "type": "Microsoft.Compute/virtualMachines", "apiVersion": "2024-07-01", "name": "[parameters('vmName')]", "location": "[parameters('location')]", "tags": "[variables('tags')]",
+      "zones": "[if(empty(parameters('zone')), createArray(), createArray(parameters('zone')))]",
       "dependsOn": ["[resourceId('Microsoft.Network/networkInterfaces', variables('nicName'))]"],
       "properties": {
         "hardwareProfile": {"vmSize": "[parameters('vmSize')]"},

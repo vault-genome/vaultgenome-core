@@ -64,6 +64,7 @@ that is not signed, or signed by another key, makes no release.
 | 8 | The job `images` packs `sagvd`, `acp-compute` and their `-fips` variants into four images, compiles nothing, pushes them to `ghcr.io/vault-genome/`, signs each by its digest, attests its SBOM, and adds `images-<tag>.txt` | a program whose signature does not verify under this workflow on this tag |
 | 9 | The SLSA generator for containers writes the provenance of each image to the registry | |
 | 10 | The job `pypi`, on a final tag alone, publishes the wheel and the sdist to PyPI by trusted publishing: PyPI takes the identity of this repository, `release.yml` and the environment `pypi`, and no token is stored | a file whose signature does not verify |
+| 11 | The job `latest`, on a final tag alone, makes the release the latest one, which `deploy/*/deploy.sh` takes without `--tag` | a file or an image without its provenance |
 
 - GitHub has few Macs with Apple silicon, and ends a job that has waited a
   quarter of an hour for one. Run the failed jobs again:

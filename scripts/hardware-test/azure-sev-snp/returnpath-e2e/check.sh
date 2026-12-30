@@ -21,6 +21,6 @@ ask "the same worker, at an authority whose policy names another boot, was refus
 ask "a model trained and sealed on the machine was gated over the Return Path: EXACT on its 6 prompts" gated job.json seal.json sagvd.log
 ask "the audit log verifies, and holds the release" audit_log 1
 ask "it holds the refusal too, before anyone was let in" \
-  holds 'admissions(a) == "deny " * b.count("handshake failed") + "allow"' audit-events.jsonl sagvd.log
+  holds 'admissions(a) == "deny " * refusals(b) + "allow"' audit-events.jsonl sagvd.log
 
 verdict "two daemons on Azure verified each other's chip and boot, a model came back EXACT, and no other worker got in"

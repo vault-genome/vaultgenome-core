@@ -36,7 +36,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: vault-genome/evidence
-          ref: e8722fba1c7f071d7f1eace8714a6fd71081c1ef
+          ref: ccd5468700db506a26a9c964977da76a0f4c7262
           path: evidence
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
