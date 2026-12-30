@@ -46,6 +46,8 @@ runs:
       if: runner.os == 'Linux'
       shell: bash
       run: |
+        # From Ubuntu alone: the machine comes with other sources too, and one that does not answer fails the update.
+        sudo find /etc/apt/sources.list.d -type f ! -name ubuntu.sources -delete
         sudo apt-get update -q
         sudo apt-get install -qy --no-install-recommends xvfb xauth dbus-x11 xdotool desktop-file-utils
         sudo apt-get install -qy ./dist/vault-genome_*.deb
