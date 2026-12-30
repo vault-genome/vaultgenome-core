@@ -15,10 +15,13 @@ cache.
 ## A. The VM
 
 You need quota for the family `StandardDCASv5Family` (or `ECASv5`) in a region
-that has the SKU, such as West Europe or East US.
+that has the SKU. The hosts of Azure's datacenters differ in their firmware, and
+the verifier refuses the older ones: `--zone` names the datacenter, and
+[the chip Azure gives](../../../deploy/azure/README.md#the-chip-azure-gives) says
+which one to take in West Europe and how its number is found.
 
 ```bash
-az vm create -g <rg> -n <name> -l westeurope \
+az vm create -g <rg> -n <name> -l westeurope --zone <zone> \
   --image Canonical:ubuntu-24_04-lts:cvm:24.04.202607310 --size Standard_DC4as_v5 \
   --security-type ConfidentialVM --os-disk-security-encryption-type DiskWithVMGuestState \
   --enable-secure-boot true --enable-vtpm true \

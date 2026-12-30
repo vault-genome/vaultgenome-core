@@ -59,8 +59,8 @@ needs mutual TLS; `sagvd` does not start without the two.
   that does not name what Azure's hosts lack
   ([deploy/azure](../../../deploy/azure/README.md#the-chip-azure-gives)).
 - One refused with `the report (version 2) does not say which chip it is of`
-  stands on a host whose firmware is too old to be judged. Make the VM anew:
-  Azure places it on another host.
+  stands on a host whose firmware is too old to be judged. Make the VM anew, in
+  a zone [whose hosts are newer](../../../deploy/azure/README.md#the-chip-azure-gives).
 
 ## Logs in Log Analytics
 

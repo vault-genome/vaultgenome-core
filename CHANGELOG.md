@@ -11,6 +11,15 @@ given release can still open.
 
 ## [Unreleased]
 
+### Added
+
+- `deploy/azure/deploy.sh --zone`, and the parameter `zone` of the template behind
+  the button on Azure. Azure's datacenters differ in the firmware of their hosts,
+  and the verifier refuses the older ones: without `--zone` a deployment to West
+  Europe goes to the datacenter whose hosts it takes.
+- `scripts/hardware-test/azure-hosts` reads the firmware of the hosts that Azure
+  gives, by datacenter.
+
 ### Fixed
 
 - A release becomes the latest one when its files and images have their

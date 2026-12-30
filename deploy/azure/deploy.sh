@@ -28,7 +28,7 @@
 #      carried the same record: the fallback when ssh is not reachable);
 #      the summary says what was proven. The VM stays.
 #
-# Usage: deploy.sh [--resource-group RG] [--location LOC] [--name NAME]
+# Usage: deploy.sh [--resource-group RG] [--location LOC] [--zone ZONE] [--name NAME]
 #                  [--size SIZE] [--tag TAG] [--ssh-key PUBKEY] [--ssh-from PREFIX]
 #                  [--admin USER] [--accept-without BULLETINS] [--yes]
 #        deploy.sh --attach [--resource-group RG] [--name NAME] [--ssh-key PUBKEY]
@@ -39,7 +39,9 @@
 # ~/.ssh/id_rsa.pub (else a key is made at ~/.ssh/vaultgenome_ed25519),
 # port 22 from this machine's address, the user "vgadmin", and, for the AMD
 # bulletins the host's chip is accepted without (separated by commas; ''
-# for none), those the template names.
+# for none), those the template names. The zone is 1, 2 or 3 as the
+# subscription numbers them, or none for Azure's choice; without it, in West
+# Europe the one whose hosts the verifier takes (zone.sh), elsewhere none.
 # Needs az (signed in: az login), curl, git, python3, ssh, scp; cosign and
 # slsa-verifier on PATH, or on Linux x86-64 they are fetched at pinned hashes.
 set -euo pipefail
@@ -53,13 +55,16 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 . "$ROOT/deploy/lib/console.sh"
 # shellcheck source-path=SCRIPTDIR source=../lib/second.sh
 . "$ROOT/deploy/lib/second.sh"
+# shellcheck source-path=SCRIPTDIR source=zone.sh
+. "$HERE/zone.sh"
 REPO="$VG_REPO"
 
-RG="vaultgenome"; LOC="westeurope"; NAME="vaultgenome"; SIZE="Standard_DC4as_v5"; TAG=""; PUB=""; FROM=""; ADMIN="vgadmin"; ACCEPT=(); YES=0; ATTACH=0
+RG="vaultgenome"; LOC="westeurope"; ZONE="auto"; NAME="vaultgenome"; SIZE="Standard_DC4as_v5"; TAG=""; PUB=""; FROM=""; ADMIN="vgadmin"; ACCEPT=(); YES=0; ATTACH=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --resource-group|-g) RG="${2:?}"; shift 2;;
     --location|-l) LOC="${2:?}"; shift 2;;
+    --zone) ZONE="${2:?}"; shift 2;;
     --name|-n) NAME="${2:?}"; shift 2;;
     --size) SIZE="${2:?}"; shift 2;;
     --tag) TAG="${2:?}"; shift 2;;
@@ -69,7 +74,7 @@ while [ $# -gt 0 ]; do
     --accept-without) ACCEPT=(acceptWithout="${2?}"); shift 2;;
     --yes|-y) YES=1; shift;;
     --attach) ATTACH=1; shift;;
-    -h|--help) sed -n '5,44p' "$0" | sed 's/^# \{0,1\}//'; exit 0;;
+    -h|--help) sed -n '5,46p' "$0" | sed 's/^# \{0,1\}//'; exit 0;;
     *) echo "unknown argument: $1 (see --help)" >&2; exit 2;;
   esac
 done
@@ -80,6 +85,7 @@ need() { command -v "$1" >/dev/null 2>&1 || die "$1 is needed: $2"; }
 need az "https://learn.microsoft.com/cli/azure/install-azure-cli"
 need curl "curl"; need git "git"; need python3 "python3"; need ssh "ssh"; need scp "scp"
 command -v sha256sum >/dev/null 2>&1 || need shasum "sha256sum or shasum"
+case "$ZONE" in auto|none|1|2|3) ;; *) die "--zone is 1, 2 or 3, or none for Azure's choice";; esac
 
 # The release: --tag, else this checkout's tag, else the latest release —
 # whichever, it is verified below before anything runs.
@@ -115,11 +121,11 @@ if [ "$ATTACH" = 1 ]; then
   # A dropped session: the VM exists and its guest is at work or done; only
   # its record is wanted. The release was verified by the run that created
   # it, whose records/ directory holds that.
-  META="$(az vm show -g "$RG" -n "$NAME" --query '{tag:tags."vg-tag", stamp:tags."vg-stamp", size:hardwareProfile.vmSize, loc:location}' -o tsv 2>/dev/null || true)"
-  read -r TAG GSTAMP SIZE LOC <<< "$(printf '%s' "$META" | tr '\t' ' ')"
+  META="$(az vm show -g "$RG" -n "$NAME" --query '{tag:tags."vg-tag", stamp:tags."vg-stamp", size:hardwareProfile.vmSize, loc:location, zone:zones[0]}' -o tsv 2>/dev/null || true)"
+  read -r TAG GSTAMP SIZE LOC ZONE <<< "$(printf '%s' "$META" | tr '\t' ' ')"
   [ -n "${TAG:-}" ] && [ "$TAG" != None ] || die "no VM named $NAME in $RG that deploy.sh created (no vg-tag tag)"
   say "attached to $NAME ($RG, $LOC, $SIZE), release $TAG; the record goes to $REC"
-  { echo "resource_group=$RG"; echo "instance=$NAME"; echo "location=$LOC"; echo "machine=$SIZE"; echo "platform=azure-sev-snp"; echo "release=$TAG"; echo "attached=$STAMP"; echo "guest_stamp=$GSTAMP"; } > "$REC/deployment.txt"
+  { echo "resource_group=$RG"; echo "instance=$NAME"; echo "location=$LOC"; echo "zone=${ZONE/None/}"; echo "machine=$SIZE"; echo "platform=azure-sev-snp"; echo "release=$TAG"; echo "attached=$STAMP"; echo "guest_stamp=$GSTAMP"; } > "$REC/deployment.txt"
 else
 GSTAMP="$STAMP"
 [ -n "$FROM" ] || FROM="$(vg_ssh_from https://api.ipify.org)" || exit 1
@@ -144,8 +150,12 @@ fi
 # one is what the button uses and the kit checks it is the same.
 "$HERE/make-template.sh" "$WORK/azuredeploy.json" >/dev/null
 cmp -s "$WORK/azuredeploy.json" "$HERE/azuredeploy.json" || say "  note: azuredeploy.json beside this script is not what guest.sh makes now; the one made now is deployed"
-PRICE="about USD 0.21 an hour in West Europe, 0.17 in East US (Azure's DC4as v5 price)"
-say "  one $SIZE Confidential VM, AMD SEV-SNP, Ubuntu 24.04 CVM image, secure boot and vTPM, 32 GB disk, ssh from $FROM: $PRICE while it runs; destroy.sh removes it"
+case "$ZONE" in
+  none) ZONE="" ;;
+  auto) ZONE="$(vg_azure_zone "$LOC")" || { ZONE=""; say "  note: Azure did not say which zone of $LOC has the hosts the verifier takes, and chooses the host itself; --zone names one"; } ;;
+esac
+PRICE="about USD 0.21 an hour in West Europe (Azure's DC4as v5 price)"
+say "  one $SIZE Confidential VM in ${ZONE:+zone $ZONE of }$LOC, AMD SEV-SNP, Ubuntu 24.04 CVM image, secure boot and vTPM, 32 GB disk, ssh from $FROM: $PRICE while it runs; destroy.sh removes it"
 if [ "$YES" != 1 ]; then
   printf 'Deploy Vault Genome %s into resource group %s (%s) as %s? [y/N] ' "$TAG" "$RG" "$LOC" "$NAME"
   read -r answer; case "$answer" in y|Y|yes) ;; *) say "not deployed"; exit 0;; esac
@@ -157,13 +167,13 @@ if ! az group show -n "$RG" -o none 2>/dev/null; then
   az group create -n "$RG" -l "$LOC" --tags app=vaultgenome -o none || die "could not create the resource group $RG"
 fi
 az deployment group create -g "$RG" -n "$NAME-$STAMP" --template-file "$WORK/azuredeploy.json" \
-  --parameters vmName="$NAME" location="$LOC" vmSize="$SIZE" adminUsername="$ADMIN" sshPublicKey="$(cat "$PUB")" \
+  --parameters vmName="$NAME" location="$LOC" zone="$ZONE" vmSize="$SIZE" adminUsername="$ADMIN" sshPublicKey="$(cat "$PUB")" \
                release="$TAG" sshSourcePrefix="$FROM" checksumsSha256="$LIST_SHA" stamp="$STAMP" ${ACCEPT[@]+"${ACCEPT[@]}"} \
   --query 'properties.outputs' -o json > "$WORK/outputs.json" 2> "$WORK/deploy.err" \
-  || { cat "$WORK/deploy.err" | head -40; die "the deployment of $NAME into $RG failed (see above); what it created stays for a look: destroy.sh --resource-group $RG --name $NAME"; }
+  || { cat "$WORK/deploy.err" | head -40; die "the deployment of $NAME into $RG failed (see above)${ZONE:+; where zone $ZONE has no room, --zone none leaves the choice to Azure}; what it created stays for a look: destroy.sh --resource-group $RG --name $NAME"; }
 IP="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["publicIp"]["value"])' "$WORK/outputs.json")"
 say "  $NAME is up at $IP ($LOC); the guest is installing, then reboots once so the key files are sealed on a settled boot, then provisions and proves — about six minutes"
-{ echo "resource_group=$RG"; echo "instance=$NAME"; echo "location=$LOC"; echo "machine=$SIZE"; echo "platform=azure-sev-snp"; echo "release=$TAG"; echo "admin=$ADMIN"; echo "ip=$IP"; echo "ssh_from=$FROM"; echo "started=$STAMP"; echo "guest_stamp=$STAMP"; } > "$REC/deployment.txt"
+{ echo "resource_group=$RG"; echo "instance=$NAME"; echo "location=$LOC"; echo "zone=$ZONE"; echo "machine=$SIZE"; echo "platform=azure-sev-snp"; echo "release=$TAG"; echo "admin=$ADMIN"; echo "ip=$IP"; echo "ssh_from=$FROM"; echo "started=$STAMP"; echo "guest_stamp=$STAMP"; } > "$REC/deployment.txt"
 cp "$WORK/outputs.json" "$REC/deployment-outputs.json"
 fi
 

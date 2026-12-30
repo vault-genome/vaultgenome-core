@@ -56,12 +56,12 @@ On Azure the paravisor stands between the guest and the chip: there is no
 inside the HCL report, in the vTPM's NV index `0x1400001`. The daemons read it
 there under `tee.provider` `"azure-sev-snp"` or `"azure-cgpu"`. To look at one:
 
-1. Launch a confidential VM (East US offers only the `jammy` image for it):
+1. Launch a confidential VM:
 
    ```bash
-   az group create -n vg-cvm-rg -l eastus
+   az group create -n vg-cvm-rg -l westeurope
    az vm create -g vg-cvm-rg -n vg-sevsnp --size Standard_DC4as_v5 \
-     --image "Canonical:0001-com-ubuntu-confidential-vm-jammy:22_04-lts-cvm:latest" \
+     --image Canonical:ubuntu-24_04-lts:cvm:latest \
      --security-type ConfidentialVM --enable-vtpm true --enable-secure-boot true \
      --os-disk-security-encryption-type VMGuestStateOnly \
      --admin-username azureuser --generate-ssh-keys --public-ip-sku Standard

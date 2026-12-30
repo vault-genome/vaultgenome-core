@@ -10,13 +10,13 @@ the deployment comes back to you:
 
 ```bash
 deploy/azure/deploy.sh                                    # the release this checkout is at, else the latest; --tag v0.17.0 for one
-deploy/azure/deploy.sh --resource-group rg --location eastus
+deploy/azure/deploy.sh --resource-group rg --zone 3       # a zone of your choice, or none for Azure's
 deploy/azure/deploy.sh --accept-without ''                # a chip that lacks any of AMD's fixes is refused
 deploy/azure/destroy.sh --resource-group rg               # the VM and its resources, nothing else
 ```
 
 It takes about six minutes from the command to the summary, one of them a reboot,
-and costs about USD 0.21 an hour while the VM runs in West Europe, 0.17 in East US.
+and costs about USD 0.21 an hour while the VM runs in West Europe.
 
 You need `az` signed in, `curl`, `git`, `python3`, `ssh` and `scp`. `cosign` and
 `slsa-verifier` are taken from PATH, or on Linux x86-64 fetched at pinned hashes. The
@@ -43,9 +43,18 @@ port 22 to everybody by itself.
 
 ## From the portal
 
-The button asks for a resource group, a region with the DCasv5 series (West Europe,
-East US), your ssh public key and the release tag. `*` for `sshSourcePrefix` lets
-anyone with the key reach port 22; your own address as `a.b.c.d/32` is tighter.
+The button asks for a resource group, a region with the DCasv5 series, your ssh public
+key and the release tag. `*` for `sshSourcePrefix` lets anyone with the key reach
+port 22; your own address as `a.b.c.d/32` is tighter.
+
+In West Europe give it the `zone` that is the datacenter `westeurope-az1`, whose hosts
+[the verifier takes](#the-chip-azure-gives). Every subscription numbers the zones its
+own way. This prints the number, in the portal's Cloud Shell too:
+
+```bash
+az account list-locations -o tsv --query \
+  "[?name=='westeurope'].availabilityZoneMappings[] | [?physicalZone=='westeurope-az1'].logicalZone"
+```
 
 When the portal says that the deployment is done, the VM still works for about five
 minutes. Its proof appears in the VM's **Boot diagnostics → Serial log**, between
