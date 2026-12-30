@@ -4,6 +4,8 @@
 package doctrine
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -112,5 +114,53 @@ func TestDeploy_ATrustRootThatDidNotComeIsAskedForAgain(t *testing.T) {
 		require.NotContains(t, out, "VERIFIED")
 		require.Regexp(t, `tuf refresh failed\nSTOPPED: .* could not be verified against `, out)
 		require.Equal(t, 3, strings.Count(strings.Join(asked, "\n")+"\n", failing+" home="), "%v", asked)
+	}
+}
+
+// TestDeploy_ARecordThatCameWholeIsKept: a deployment fetches the record from
+// its guest, and keeps the copy when the list in it names every file and each
+// is as the list says. So it is with every program that a person's computer has
+// for it: a Mac's sha256sum takes a list with nothing in it.
+func TestDeploy_ARecordThatCameWholeIsKept(t *testing.T) {
+	t.Parallel()
+	root := locateModuleRoot(t)
+	line := func(name, text string) string { return fmt.Sprintf("%x  %s\n", sha256.Sum256([]byte(text)), name) }
+	job, log := line("job.json", "{}"), line("guest.log", "a line\n")
+	for what, c := range map[string]struct {
+		files map[string]string
+		whole bool
+	}{
+		"as the guest wrote it":        {map[string]string{"job.json": "{}", "guest.log": "a line\n", "sha256sums.txt": job + log}, true},
+		"a list with nothing in it":    {map[string]string{"job.json": "{}", "guest.log": "a line\n", "sha256sums.txt": ""}, false},
+		"no list":                      {map[string]string{"job.json": "{}", "guest.log": "a line\n"}, false},
+		"nothing but the list":         {map[string]string{"sha256sums.txt": ""}, false},
+		"the list ends too early":      {map[string]string{"job.json": "{}", "guest.log": "a line\n", "sha256sums.txt": job}, false},
+		"a line of the list is broken": {map[string]string{"job.json": "{}", "sha256sums.txt": job + log[:40] + "\n"}, false},
+		"a file did not come":          {map[string]string{"job.json": "{}", "sha256sums.txt": job + log}, false},
+		"a file came in part":          {map[string]string{"job.json": "{}", "guest.log": "a li", "sha256sums.txt": job + log}, false},
+	} {
+		for _, program := range []string{"sha256sum", "shasum -a 256"} {
+			if _, err := exec.LookPath(strings.Fields(program)[0]); err != nil {
+				continue
+			}
+			t.Run(what+", "+program, func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				for name, text := range c.files {
+					require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600))
+				}
+				cmd := exec.Command("bash", "-c", `set -euo pipefail; . deploy/lib/verify-release.sh
+VG_SHA256="$1"; if vg_record_whole "$2"; then echo whole; else echo not; fi`, "bash", program, dir)
+				cmd.Dir = root
+				raw, err := cmd.CombinedOutput()
+				require.NoError(t, err, string(raw))
+				require.Equal(t, map[bool]string{true: "whole\n", false: "not\n"}[c.whole], string(raw))
+			})
+		}
+	}
+	for _, cloud := range []string{"aws", "azure"} {
+		script, err := os.ReadFile(filepath.Join(root, "deploy", cloud, "deploy.sh"))
+		require.NoError(t, err)
+		require.Regexp(t, `(?m)^if .* scp .* "\$WORK/guest" 2>/dev/null \\\n   && vg_record_whole "\$WORK/guest"; then\n  mv "\$WORK/guest" "\$REC/guest"$`, string(script), cloud)
 	}
 }

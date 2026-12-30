@@ -237,7 +237,7 @@ fi
 # when ssh is not reachable from here. A copy that did not complete is
 # not kept.
 if [ -n "$IP" ] && scp -q -r -i "$PRIV" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -o BatchMode=yes "$ADMIN@$IP:/var/lib/vaultgenome/record/$GSTAMP" "$WORK/guest" 2>/dev/null \
-   && [ -f "$WORK/guest/sha256sums.txt" ] && ( cd "$WORK/guest" && $VG_SHA256 -c --quiet sha256sums.txt >/dev/null 2>&1 ); then
+   && vg_record_whole "$WORK/guest"; then
   mv "$WORK/guest" "$REC/guest"
   say "  the guest's record: fetched over ssh from /var/lib/vaultgenome/record/$GSTAMP, every file as its sha256sums.txt names it -> $REC/guest"
 else

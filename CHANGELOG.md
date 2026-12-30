@@ -47,6 +47,9 @@ given release can still open.
 - The last step of a deployment, on each cloud, waits for a session that the
   worker opens after the services were paused to read the audit log. It took one
   from before the pause, and a worker that did not come back would have passed.
+- A deployment on Azure or Amazon keeps the record that came from the guest over
+  ssh when the list in it names every file. A Mac's `sha256sum` takes a list with
+  nothing in it, and such a copy would have been kept.
 
 ## [0.17.0] — 2026-12-30
 
