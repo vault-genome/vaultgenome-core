@@ -46,12 +46,14 @@ done
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../../.." && pwd)"
 DEPLOY="$ROOT/deploy/aws"
-STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+RAW_DIR="${VG_E2E_RAW_DIR:-$HOME/.cache/vaultgenome/aws-deploy}"
+# shellcheck source-path=SCRIPTDIR source=../../../deploy/lib/second.sh
+. "$ROOT/deploy/lib/second.sh"
+vg_second "$RAW_DIR/runs"
 STACK="vg-button-$(echo "$STAMP" | tr '[:upper:]' '[:lower:]')"
 NAME="vaultgenome"; ADMIN="ubuntu"
 WORK="$(mktemp -d)"
 EVIDENCE="$WORK/evidence"; KEPT=0; mkdir -p "$EVIDENCE"
-RAW_DIR="${VG_E2E_RAW_DIR:-$HOME/.cache/vaultgenome/aws-deploy}"; mkdir -p "$RAW_DIR"
 RUNLOG="$EVIDENCE/runner.log"
 # AWS's published EC2 SEV-SNP UEFI (github.com/aws/uefi), the release the
 # captured instances ran (ADR 0038 decision 6).
@@ -85,7 +87,7 @@ cleanup() {
     ( cd "$EVIDENCE" && find . -type f ! -path ./sha256sums.txt -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256 > "$WORK/sha256sums.txt" ) && mv "$WORK/sha256sums.txt" "$EVIDENCE/sha256sums.txt"
   fi
   if [ "$KEPT" = 0 ] && [ -d "$EVIDENCE" ]; then cp -R "$EVIDENCE" "$RAW_DIR/failed-$STAMP" && echo "the run's stage is kept at $RAW_DIR/failed-$STAMP (outside the tree)"; fi
-  rm -rf "$WORK"
+  rm -rf "$WORK"; rmdir "$RAW_DIR/runs/$STAMP"
   [ -z "${LEFT:-}" ] || exit 4
 }
 trap cleanup EXIT

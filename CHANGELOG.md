@@ -16,6 +16,8 @@ given release can still open.
 - A release becomes the latest one when its files and images have their
   provenance. It was the latest as soon as it was made, and `deploy.sh` without
   `--tag` stopped in the minutes before the provenance came: at 0.16.0, eight.
+- Of two deployments that begin in the same second from one checkout each has a
+  record of its own. Both wrote into one directory.
 - `scripts/check-records.sh` leaves out what git ignores. In a checkout from
   which `deploy.sh` had been run it read the record of that deployment, and
   failed.

@@ -51,6 +51,8 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 . "$ROOT/deploy/lib/ssh-from.sh"
 # shellcheck disable=SC1091
 . "$ROOT/deploy/lib/console.sh"
+# shellcheck source-path=SCRIPTDIR source=../lib/second.sh
+. "$ROOT/deploy/lib/second.sh"
 REPO="$VG_REPO"
 
 RG="vaultgenome"; LOC="westeurope"; NAME="vaultgenome"; SIZE="Standard_DC4as_v5"; TAG=""; PUB=""; FROM=""; ADMIN="vgadmin"; ACCEPT=(); YES=0; ATTACH=0
@@ -105,8 +107,8 @@ fi
 [ -f "$PUB" ] || die "no such public key: $PUB"
 PRIV="${PUB%.pub}"; [ -f "$PRIV" ] || die "the private key of $PUB was not found at $PRIV"
 
-STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-REC="$HERE/records/$STAMP"; mkdir -p "$REC/verify"
+vg_second "$HERE/records" || die "the record cannot be written under $HERE/records"
+REC="$HERE/records/$STAMP"; mkdir "$REC/verify"
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 
 if [ "$ATTACH" = 1 ]; then

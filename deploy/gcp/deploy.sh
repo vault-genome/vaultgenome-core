@@ -48,6 +48,8 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 . "$ROOT/deploy/lib/verify-release.sh"
 # shellcheck disable=SC1091
 . "$ROOT/deploy/lib/console.sh"
+# shellcheck source-path=SCRIPTDIR source=../lib/second.sh
+. "$ROOT/deploy/lib/second.sh"
 REPO="$VG_REPO"
 ZONES_DEFAULT="us-central1-c us-central1-b us-central1-a us-central1-f"
 
@@ -109,8 +111,8 @@ if [ -z "$PROJECT" ]; then
 fi
 [ -n "$PROJECT" ] && [ "$PROJECT" != "(unset)" ] || die "no project: pass --project <id> or 'gcloud config set project <id>'"
 
-STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-REC="$HERE/records/$STAMP"; mkdir -p "$REC/verify"
+vg_second "$HERE/records" || die "the record cannot be written under $HERE/records"
+REC="$HERE/records/$STAMP"; mkdir "$REC/verify"
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 
 if [ "$ATTACH" = 1 ]; then

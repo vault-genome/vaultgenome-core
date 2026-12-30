@@ -53,6 +53,8 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 . "$ROOT/deploy/lib/ssh-from.sh"
 # shellcheck disable=SC1091
 . "$ROOT/deploy/lib/console.sh"
+# shellcheck source-path=SCRIPTDIR source=../lib/second.sh
+. "$ROOT/deploy/lib/second.sh"
 REPO="$VG_REPO"
 
 REGION="us-east-2"; STACK="vaultgenome"; NAME=""; TYPE="m6a.xlarge"; TAG=""; PUB=""; FROM=""; VPC=""; SUBNET=""; YES=0; ATTACH=0
@@ -118,8 +120,8 @@ fi
 [ -f "$PUB" ] || die "no such public key: $PUB"
 PRIV="${PUB%.pub}"; [ -f "$PRIV" ] || die "the private key of $PUB was not found at $PRIV"
 
-STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-REC="$HERE/records/$STAMP"; mkdir -p "$REC/verify"
+vg_second "$HERE/records" || die "the record cannot be written under $HERE/records"
+REC="$HERE/records/$STAMP"; mkdir "$REC/verify"
 WORK="$(mktemp -d)"; trap 'rm -rf "$WORK"' EXIT
 stack_output() { cfn describe-stacks --stack-name "$STACK" --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text 2>/dev/null || true; }
 instance_ip() { ec2 describe-instances --instance-ids "$1" --query 'Reservations[0].Instances[0].PublicIpAddress' --output text 2>/dev/null || true; }
