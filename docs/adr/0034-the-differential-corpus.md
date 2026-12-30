@@ -18,13 +18,13 @@ same bytes.
 1. **The corpus is every genuine report on record.** `test/corpus/sev-snp/` holds
    the raw reports the hardware kits kept and the ones inside the restore receipts
    of the key release. Beside each is the certificate it verifies under and AMD's
-   chain for its product. Today it is 81 reports:
+   chain for its product. Today it is 107 reports:
 
    | | |
    | --- | --- |
-   | From the kits' files | 41, nine of them of EC2, signed by a VLEK |
-   | From the restore receipts | 40 |
-   | Chips | 31; a report of EC2 names none |
+   | From the kits' files | 66, nine of them of EC2, signed by a VLEK |
+   | From the restore receipts | 41 |
+   | Chips | 55; a report of EC2 names none |
    | Product lines, report versions | Milan and Genoa, 3 and 5 |
    | SNP firmware | 0x17 to 0x1f |
 

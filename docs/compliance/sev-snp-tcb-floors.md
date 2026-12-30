@@ -163,12 +163,15 @@ repository to the table:
 | Azure, Genoa (DCasv5) | 0x1c | 0x58 | 0x7 | AMD-SB-3037, AMD-SB-3038, AMD-SB-3059, AMD-SB-3061 |
 | Azure, Genoa with an H100 (NCC H100 v5) | 0x1b | 0x58 | 0x7 | the same four |
 | Azure, Genoa, a host with older firmware | 0x17 | 0x54 | 0x0 | the same four, and AMD-SB-3014, AMD-SB-3016, AMD-SB-3020, AMD-SB-3023, AMD-SB-3027 |
+| Azure in East US, Milan | 0x18 | 0xdb | 0x0 | the same four, and AMD-SB-3016, AMD-SB-3020, AMD-SB-3023, AMD-SB-3027, AMD-SB-3054 |
+| Azure in East US, Milan, a host with newer firmware | 0x1c | 0xde | 0x3 | the same four, and AMD-SB-3054 and the bit of AMD-SB-3016 |
 
 - The default policy admits the first two and refuses the others. The third and the fourth
   are admitted once `accept_without` names the four: a Genoa is then still held to SNP 0x1b,
   microcode 0x56, bits 0 and 1, the alias check and ECC.
-- The fifth is refused with the four accepted too. Of 63 DCasv5 machines taken in West
-  Europe on one day, 45 stood on such a host and 18 on one with SNP 0x1c.
+- The last three are refused with the four accepted too. Which datacenters of Azure have
+  such hosts is on the page of the
+  [deployment there](../../deploy/azure/README.md#the-chip-azure-gives).
 - On every chip here the alias check is complete, ECC is on, and the launch vector equals the
   current one. No Turin chip is on record.
 
