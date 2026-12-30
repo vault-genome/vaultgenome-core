@@ -43,16 +43,11 @@ git archive "$TAG" | tar -xf - -C "$WORK/src"
     ./cmd/sagvd ./cmd/acp-bootstrap ./cmd/acpctl ./cmd/acp-compute ./cmd/acp-keygen ./cmd/vgconsole
 )
 
-# An authority that hangs for a while is left out: 0.16.0's worker may end then,
-# and its authority gives the next job to a worker that has gone. So is the test
-# that reads a request's whole record, of which 0.16.0's acpctl prints a part.
-daemons=(-timeout=20m -tags=integration -run '^TestLiveDaemons_' ./test/integration/)
 bad=0
 for place in "$@"; do
   case "$place" in
     console) tests=(-timeout=10m -run '^TestEarlierRelease_' ./cmd/vgconsole/) ;;
-    workers) tests=("${daemons[@]}" -skip AuthorityThatHangs) ;;
-    authority) tests=("${daemons[@]}" -skip 'AuthorityThatHangs|TwoWorkersServed') ;;
+    workers | authority) tests=(-timeout=20m -tags=integration -run '^TestLiveDaemons_' ./test/integration/) ;;
     *) tests=(-timeout=90m -tags=integration -run '^TestLive(Custody|Failover|Ring)_' -skip 'TenLosses|ABurst' ./test/integration/) ;;
   esac
   log="$WORK/$place.log" rc=0
