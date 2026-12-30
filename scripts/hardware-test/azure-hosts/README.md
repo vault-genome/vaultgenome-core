@@ -12,7 +12,7 @@ a region has the newer hosts, name its zone to `deploy.sh --zone`.
 - `az`, signed in to a subscription with two vCPUs of quota for each VM; the family
   `standardDCASv5Family` starts at 16 in a region
 - `python3` and `ssh-keygen`
-- about three minutes
+- about five minutes
 
 ## Run it
 

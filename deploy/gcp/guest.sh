@@ -384,15 +384,17 @@ RC=$?; note "audit verify exit=$RC"
 "$BIN/acpctl" audit query --audit "$VAR/audit/audit.db" --limit 0 --json > "$OUT/audit-events.jsonl" 2> "$OUT/audit-query.err"
 "$BIN/acpctl" status --audit "$VAR/audit/audit.db" > "$OUT/status.txt" 2>/dev/null || true
 mark pause_end
+opened() { journalctl -u sagvd --no-pager -o cat | grep -c "sagvd session opened"; }
+before=$(opened)
 systemctl start sagvd.service
 n=0; until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
 note "restart_sagvd_ready_after=${n}s"
 systemctl start acp-compute.service
-n=0; until [ "$(journalctl -u sagvd --no-pager -o cat | grep -c "sagvd session opened")" -ge 2 ] || [ $n -ge 90 ]; do sleep 1; n=$((n+1)); done
+n=0; until [ "$(opened)" -gt "$before" ] || [ $n -ge 90 ]; do sleep 1; n=$((n+1)); done
 note "restart_session_opened_after=${n}s"; mark restarted
 [ "$RC" = 0 ] || fail "acpctl audit verify exit $RC (see audit-verify.err)"
 curl -sf http://127.0.0.1:9081/readyz >/dev/null || { journalctl -u sagvd --no-pager -n 30 -o cat; fail "sagvd did not come back after the pause"; }
-[ "$(journalctl -u sagvd --no-pager -o cat | grep -c "sagvd session opened")" -ge 2 ] || { journalctl -u sagvd -u acp-compute --no-pager -n 40 -o cat; fail "the worker did not open a session again after the pause"; }
+[ "$(opened)" -gt "$before" ] || { journalctl -u sagvd -u acp-compute --no-pager -n 40 -o cat; fail "the worker did not open a session again after the pause"; }
 # The admitted worker's hardware, as the vault's verifier read it: on
 # SEV-SNP the chip from the TRUST_EVALUATED record (ADR 0033); on TDX the
 # Trust Domain's measurement registers from the worker's identity and the

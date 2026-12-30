@@ -22,7 +22,9 @@
 #   3. the guest installs, reboots once so the key files are sealed on a
 #      settled boot, provisions with `acpctl provision`, starts both
 #      daemons as services, gates a first genome over the Return Path and
-#      verifies its audit log (guest.sh);
+#      verifies its audit log (guest.sh). Azure chooses the host. Where the
+#      verifier refuses it, the VM is redeployed, which moves it to another,
+#      and the guest goes on there; five times at most;
 #   4. the record is fetched over ssh into records/<stamp>/ beside this
 #      script, with the verification outputs of step 1 (the serial console
 #      carried the same record: the fallback when ssh is not reachable);
@@ -32,7 +34,8 @@
 #                  [--size SIZE] [--tag TAG] [--ssh-key PUBKEY] [--ssh-from PREFIX]
 #                  [--admin USER] [--accept-without BULLETINS] [--yes]
 #        deploy.sh --attach [--resource-group RG] [--name NAME] [--ssh-key PUBKEY]
-#                  (a session that dropped while the guest was at work)
+#                  (a session that dropped while the guest was at work, or a
+#                  VM that is stopped: it is started, and the guest goes on)
 # Defaults: resource group "vaultgenome" (created when missing), West
 # Europe, the name "vaultgenome", Standard_DC4as_v5, the release this
 # checkout is tagged as or else the latest, ~/.ssh/id_ed25519.pub or
@@ -125,6 +128,7 @@ if [ "$ATTACH" = 1 ]; then
   read -r TAG GSTAMP SIZE LOC ZONE <<< "$(printf '%s' "$META" | tr '\t' ' ')"
   [ -n "${TAG:-}" ] && [ "$TAG" != None ] || die "no VM named $NAME in $RG that deploy.sh created (no vg-tag tag)"
   say "attached to $NAME ($RG, $LOC, $SIZE), release $TAG; the record goes to $REC"
+  az vm start -g "$RG" -n "$NAME" -o none || die "$NAME is stopped and did not start (see above)"
   { echo "resource_group=$RG"; echo "instance=$NAME"; echo "location=$LOC"; echo "zone=${ZONE/None/}"; echo "machine=$SIZE"; echo "platform=azure-sev-snp"; echo "release=$TAG"; echo "attached=$STAMP"; echo "guest_stamp=$GSTAMP"; } > "$REC/deployment.txt"
 else
 GSTAMP="$STAMP"
@@ -189,16 +193,39 @@ bootlog() {
   case "$uri" in https://*) ;; *) return 0 ;; esac
   curl -fsS --max-time 60 "$uri" 2>/dev/null | python3 -c 'import sys; sys.stdout.write(sys.stdin.buffer.read().decode("utf-8", "replace"))' 2>/dev/null || true
 }
-SERIAL="$WORK/serial.txt"; RESULT=""
+# The guest's last word on the console: its record, a failure, the boot on which the verifier refused the host, or the step
+# it is at. What an earlier boot said may still stand before it.
+last_word() {
+  { LC_ALL=C grep -aoE '===VG-(DEPLOY-END|DEPLOY-FAILED-END|HOST-REFUSED-END)===( boot=[0-9a-f-]{36})?|== [a-z]' "$SERIAL" || true; } | tail -1
+}
+SERIAL="$WORK/serial.txt"; RESULT=""; MOVES=0; MOVED=""
 for _ in $(seq 1 120); do
   sleep 15
   bootlog > "$SERIAL"
-  if grep -q '===VG-DEPLOY-END===' "$SERIAL"; then RESULT="recorded"; break; fi
-  if grep -q '===VG-DEPLOY-FAILED===' "$SERIAL"; then RESULT="failed"; break; fi
+  WORD="$(last_word)"
+  case "$WORD" in
+    "===VG-DEPLOY-END==="*) RESULT="recorded"; break;;
+    "===VG-DEPLOY-FAILED-END==="*) RESULT="failed"; break;;
+    "===VG-HOST-REFUSED-END=== boot="*)
+      [ "$WORD" != "$MOVED" ] || continue   # the console of the host before
+      MOVED="$WORD"
+      printf '\r\033[K'
+      say "  the verifier refuses the host that Azure gave: $(LC_ALL=C sed -nE 's/.*===VG-HOST-REFUSED=== chip=([0-9a-f]*) ([^(]*).*/chip \1, \2/p' "$SERIAL" | tail -1 | tr -d '\r\000')"
+      if [ "$MOVES" = 5 ]; then RESULT="refused"; break; fi
+      MOVES=$((MOVES + 1))
+      say "  the VM moves to another host, where the guest goes on ($MOVES of 5)"
+      # A stop and a start may bring it back to the host it left.
+      az vm redeploy -g "$RG" -n "$NAME" -o none \
+        || die "$NAME did not move to another host (see above). Where Azure has no room now, deploy.sh --attach --resource-group $RG --name $NAME goes on later; destroy.sh --resource-group $RG --name $NAME removes it"
+      continue;;
+  esac
   vg_show_step "$SERIAL"
 done
 printf '\r\033[K'
 cp "$SERIAL" "$REC/serial-console.txt"
+if [ "$RESULT" = refused ]; then
+  die "the verifier refused all $((MOVES + 1)) hosts that Azure gave. scripts/hardware-test/azure-hosts reads which datacenters have hosts that it takes. deploy.sh --attach --resource-group $RG --name $NAME tries five more; destroy.sh --resource-group $RG --name $NAME removes the VM"
+fi
 if [ "$RESULT" = failed ]; then
   sed -n '/===VG-DEPLOY-FAILED===/,/===VG-DEPLOY-FAILED-END===/p' "$SERIAL" | head -60
   die "the guest stopped. The VM $NAME stays for a look: ssh -i $PRIV $ADMIN@$IP 'sudo tail -100 /var/log/vaultgenome-deploy.log' — then destroy.sh --resource-group $RG --name $NAME"
@@ -253,7 +280,7 @@ def kv(path):
     d = {}
     for line in open(path):
         if "=" in line and not line.startswith("=="):
-            k, v = line.rstrip("\n").split("=", 1); d.setdefault(k, v)
+            k, v = line.rstrip("\n").split("=", 1); d[k] = v   # the last word: a step is done again on another host
     return d
 steps = kv(os.path.join(g, "steps.txt")); meta = kv(os.path.join(g, "metadata.txt")); tl = kv(os.path.join(g, "timeline.txt"))
 prov = json.load(open(os.path.join(g, "provision.json")))
@@ -285,6 +312,9 @@ same = "the same list this machine verified" if steps.get("checksums_list_matche
 print(f"               on the guest: the list verified again under the release identity ({steps.get('guest_cosign', '?')}), {same}; {guest_oks} of 5 files fetched from GitHub on it")
 if m:
     print(f"  chip         AMD {m.group(1)}: TCB snp={m.group(2)} microcode={m.group(3)} firmware={m.group(4)} alias_check={m.group(5)} — the report from the vTPM's HCL report, the VCEK chain to AMD's root, the TCB against the floors of AMD's bulletins (ADR 0033); the quote by the vTPM's attestation key binds the handshake")
+refused = sum(1 for l in open(os.path.join(g, "steps.txt")) if l.startswith("REFUSED: "))
+if refused:
+    print(f"  host         number {refused + 1} that Azure gave: the verifier refused {refused} before it (guest/steps.txt)")
 boot = (prov.get("worker") or {}).get("vtpm_pcr_digest_hex") or ""
 print(f"  identities   vault {prov['vault']['measurement_hex'][:16]}… = worker {prov['worker']['measurement_hex'][:16]}…: Azure's launch measurement (the paravisor and firmware), pinned on both sides; the boot the vTPM measured, {boot[:16]}…, pinned too (ADR 0037)")
 sealed = prov.get("sealed", {})
@@ -293,7 +323,7 @@ print(f"  key files    {len(sealed.get('sagvd', []))} + {len(sealed.get('acp-com
 print(f"  services     sagvd ready {steps.get('sagvd_ready_after', '?')} after its start, the worker's session opened {steps.get('session_opened_after', '?')} after the worker's (sagvd.service, acp-compute.service); paused {secs('pause_start', 'pause_end')} for the audit read, back with the sealed key files opened again (ready {steps.get('restart_sagvd_ready_after', '?')}, session {steps.get('restart_session_opened_after', '?')})")
 print(f"  gate         job {job.get('job_id', '?')}: {gate.get('level')} at rung {gate.get('rung')}, {verdict.get('n_exact')} of {gate.get('fixtures')} fixtures byte for byte (max_abs_err {verdict.get('max_abs_err')}), the verdict signed by {gate.get('signer_key_id')} — {secs('job_submit', 'job_done')} from submission")
 print(f"  audit log    ok={str(audit.get('ok')).lower()}, {audit.get('event_count', '?')} events verified under the operator's key (records/{os.path.basename(rec)}/guest/audit-public-key.pem)")
-print(f"  time         {steps.get('elapsed_seconds', '?')} s on the settled boot from its first command to the sealed verdict; the record's hashes in guest/sha256sums.txt")
+print(f"  time         {steps.get('elapsed_seconds', '?')} s on the last boot from its first command to the sealed verdict; the record's hashes in guest/sha256sums.txt")
 PY
 
 cat <<EOF

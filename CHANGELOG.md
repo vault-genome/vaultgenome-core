@@ -17,6 +17,10 @@ given release can still open.
   the button on Azure. Azure's datacenters differ in the firmware of their hosts,
   and the verifier refuses the older ones: without `--zone` a deployment to West
   Europe goes to the datacenter whose hosts it takes.
+- A deployment on Azure leaves a host that the verifier refuses. `deploy.sh`
+  redeploys the VM, which moves it to another host, and the guest provisions anew
+  there; after a deployment from the portal a person presses Redeploy. It had to
+  be destroyed and made again.
 - `scripts/hardware-test/azure-hosts` reads the firmware of the hosts that Azure
   gives, by datacenter.
 
@@ -40,6 +44,9 @@ given release can still open.
 - `scripts/check-records.sh` leaves out what git ignores. In a checkout from
   which `deploy.sh` had been run it read the record of that deployment, and
   failed.
+- The last step of a deployment, on each cloud, waits for a session that the
+  worker opens after the services were paused to read the audit log. It took one
+  from before the pause, and a worker that did not come back would have passed.
 
 ## [0.17.0] — 2026-12-30
 

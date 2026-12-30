@@ -27,8 +27,7 @@
 #   3. the VM reboots once, so that the key files are sealed on a settled
 #      boot: the vTPM sealer binds them to this boot's PCRs, and the
 #      image's first boot grows its root partition and moves a PCR (the
-#      same rule as the TDX button's); a systemd unit runs this script
-#      again on the next boot;
+#      same rule as the TDX button's);
 #   4. `acpctl provision --provider auto` resolves azure-sev-snp from the
 #      HCL report and writes the deployment under /etc/vaultgenome: the
 #      key material, both configurations, the AMD chain of the chip's
@@ -44,6 +43,15 @@
 #      deploy.sh follows, three copies of the record, and a PROVEN block a
 #      person reads in the portal's boot diagnostics. Keys, seeds and the
 #      operator's token stay on the VM; none is ever printed.
+#
+# A systemd unit runs this script on every boot until the deployment is
+# proven. What is installed stays; each boot after that provisions anew. So
+# the reboot of step 3 is one of the ways on, and a move to another host is
+# another: Azure chooses the host, the verifier refuses one whose firmware
+# lacks a fix of AMD's (ADR 0033), and a VM that is redeployed comes up on
+# another. Where the host is refused this script says so on the serial console
+# and ends. deploy.sh then redeploys the VM; for a deployment made in the
+# portal a person does.
 #
 # Inputs (the VM's tags, read from the instance metadata service): vg-tag,
 # vg-stamp, vg-sealer (auto|tpm2), vg-checksums-sha256 (optional),
@@ -64,8 +72,8 @@ COSIGN_SHA256=c3b4f5410e608af03a5eb0aaac84a4313d8da131248e08ff1759ac70c79d1644
 imds() { curl -s -H Metadata:true "http://169.254.169.254/metadata/instance/$1?api-version=2021-02-01&format=text"; }
 tagv() { curl -s -H Metadata:true "http://169.254.169.254/metadata/instance/compute/tagsList?api-version=2021-02-01" | python3 -c 'import json,sys; print(next((t["value"] for t in json.load(sys.stdin) if t["name"] == sys.argv[1]), ""))' "$1" 2>/dev/null; }
 
-if [ -f "$ETC/provision.json" ]; then
-  echo "vaultgenome: deployed already ($(cat "$ETC/DEPLOYED" 2>/dev/null)); the services are systemd's"
+if [ -f "$ETC/DEPLOYED" ]; then
+  echo "vaultgenome: deployed already ($(cat "$ETC/DEPLOYED")); the services are systemd's"
   systemctl start sagvd.service acp-compute.service 2>/dev/null || true
   exit 0
 fi
@@ -86,6 +94,20 @@ note() { echo "$*" >> "$OUT/steps.txt"; }
 fail() {
   echo "FAILED: $*"; note "FAILED: $*"
   { echo; echo "===VG-DEPLOY-FAILED=== $STAMP $*"; tail -40 "$LOG"; echo "===VG-DEPLOY-FAILED-END==="; } > /dev/ttyS0 2>/dev/null || true
+  exit 1
+}
+# refused says why the verifier takes no chip like this host's, and which chip it is, and ends: the next boot tries again.
+# The boot's id tells deploy.sh one refusal from another. It is said twice: others write to the console too, and may
+# cut a line.
+refused() {
+  local chip
+  chip=$(tpm2_nvread -C o 0x1400001 2>/dev/null | python3 -c 'import sys; print(sys.stdin.buffer.read()[32 + 0x1A0:][:8].hex())')
+  echo "REFUSED: chip=$chip $*"; note "REFUSED: chip=$chip $*"
+  for _ in 1 2; do
+    echo; echo "===VG-HOST-REFUSED=== chip=$chip $*"
+    echo "Azure chose this host, and the verifier refuses it (ADR 0033). Redeploy this VM (Help, Redeploy + reapply): Azure moves it to another host, and the deployment goes on there."
+    echo "===VG-HOST-REFUSED-END=== boot=$(cat /proc/sys/kernel/random/boot_id)"
+  done > /dev/ttyS0 2>/dev/null || true
   exit 1
 }
 retry() { local n; for n in 1 2 3; do "$@" && return 0; [ "$n" = 3 ] && return 1; echo "  (attempt $n failed; retrying in $((n * 5)) s)"; sleep $((n * 5)); done; }
@@ -111,10 +133,39 @@ hold_boot() {
 # minutes. The vTPM keeps it.
 widen_guard() { retry tpm2_dictionarylockout --setup-parameters --max-tries=32 --recovery-time=600 --lockout-recovery-time=1000; }
 
+# anew takes away what a boot before this one provisioned. Its key files open under that boot alone, and Azure starts a VM
+# that has moved on the firmware of its new host. Nobody has been given anything yet.
+anew() { systemctl disable --now acp-compute.service sagvd.service 2>/dev/null; rm -rf "$ETC" "$VAR/audit" "$VAR/queue"; }
+
 [ -n "$TAG" ] || fail "no vg-tag tag on this VM"
 
 if [ ! -f "$INSTALLED" ]; then
   mark boot
+  # Every boot from now on runs this script, until the deployment is proven.
+  [ "$0" = "$SELF" ] || install -m 0755 "$0" "$SELF"
+  # After the network and after systemd's PCR phase barrier: systemd
+  # extends PCR 11 with the boot's phases (sysinit, then "ready" from
+  # systemd-pcrphase.service), and a key file sealed to the vTPM's PCRs is
+  # opened again only in the phase it was sealed in — so everything that
+  # seals or unseals runs after that barrier, on every boot. (An ordering
+  # after cloud-init's final unit makes a cycle with multi-user.target,
+  # and systemd skips the unit.)
+  cat > /etc/systemd/system/vaultgenome-deploy.service <<UNIT
+[Unit]
+Description=Vault Genome one-button deployment, until it is proven (release $TAG)
+After=network-online.target systemd-pcrphase.service
+Wants=network-online.target
+ConditionPathExists=!$ETC/DEPLOYED
+
+[Service]
+Type=oneshot
+ExecStart=$SELF
+TimeoutStartSec=1800
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  systemctl daemon-reload; systemctl enable vaultgenome-deploy.service >/dev/null 2>&1 || fail "systemctl enable vaultgenome-deploy"
   { echo "instance=$(imds compute/name)"; echo "location=$(imds compute/location)"; echo "machine=$(imds compute/vmSize)"; echo "platform=azure-sev-snp"; echo "release=$TAG"; echo "sealer=$SEALER"; echo "captured=$STAMP"; } > "$OUT/metadata.txt"
   uname -a > "$OUT/kernel.txt"
   note "platform=azure-sev-snp sealer=$SEALER settled_boot=1"
@@ -155,9 +206,8 @@ PY
     case "$reason" in
       *"does not say which chip it is of"*)
         # ADR 0033: the verifier holds a chip to what AMD's bulletins say of
-        # its product, and refuses a report that names none. The host is
-        # Azure's choice, not this deployment's.
-        fail "REFUSED for the host Azure chose, not for anything in this deployment: $reason, and the verifier takes none that does not (ADR 0033). Its firmware is too old. Destroy this deployment and deploy again: Azure places the VM on another host";;
+        # its product, and refuses a report that names none.
+        refused "$reason: its firmware is too old";;
       *) fail "the chip's product could not be read from the HCL report: $reason";;
     esac
   }
@@ -214,39 +264,19 @@ PY
 conftest.make_base(sys.argv[1])
 open(sys.argv[2], "w").write("".join(json.dumps(e) + "\n" for e in conftest.EXAMPLES))' "$VAR/base" "$VAR/train.jsonl" ) || fail "making the base model"
 
-  step "installed; the kernel and its loader are held as they are, and the VM reboots once so the key files are sealed on a settled boot (the vTPM's PCRs) — this script runs again from vaultgenome-deploy.service"
+  step "installed; the kernel and its loader are held as they are, and the VM reboots once so the key files are sealed on a settled boot (the vTPM's PCRs)"
   hold_boot || fail "the kernel and its loader could not be held as they are (apt-mark hold)"
   note "held=$(wc -l < "$OUT/held.txt") packages of the boot"
-  install -m 0755 "$0" "$SELF"
-  # After the network and after systemd's PCR phase barrier: systemd
-  # extends PCR 11 with the boot's phases (sysinit, then "ready" from
-  # systemd-pcrphase.service), and a key file sealed to the vTPM's PCRs is
-  # opened again only in the phase it was sealed in — so everything that
-  # seals or unseals runs after that barrier, on every boot. (An ordering
-  # after cloud-init's final unit makes a cycle with multi-user.target,
-  # and systemd skips the unit.)
-  cat > /etc/systemd/system/vaultgenome-deploy.service <<UNIT
-[Unit]
-Description=Vault Genome one-button deployment, the settled-boot phase (release $TAG)
-After=network-online.target systemd-pcrphase.service
-Wants=network-online.target
-ConditionPathExists=!$ETC/provision.json
-
-[Service]
-Type=oneshot
-ExecStart=$SELF
-TimeoutStartSec=1800
-
-[Install]
-WantedBy=multi-user.target
-UNIT
-  systemctl daemon-reload; systemctl enable vaultgenome-deploy.service >/dev/null 2>&1 || fail "systemctl enable vaultgenome-deploy"
   touch "$INSTALLED"; sync
   mark reboot
   sleep 3; reboot
   exit 0
 fi
 
+export PYTHONPATH=$VAR/worker/genome TOKENIZERS_PARALLELISM=false
+PRODUCT=$(cat "$VAR/.product" 2>/dev/null); [ -n "$PRODUCT" ] || fail "no product recorded by the first phase"
+
+anew
 mark settled_boot
 note "settled boot: $(journalctl --list-boots --no-pager 2>/dev/null | wc -l | tr -d ' ') boots on record"
 # The PCR phase barrier has run before anything is sealed (see the unit):
@@ -260,17 +290,20 @@ note "vtpm_guard=$(tpm2_getcap properties-variable 2>/dev/null | sed -nE 's/^ *T
 # compares them with the boot after a restart).
 tpm2_pcrread sha256:0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,23 > "$OUT/pcrs-at-seal.txt" 2>&1 || true
 tpm2_eventlog /sys/kernel/security/tpm0/binary_bios_measurements > "$OUT/eventlog-at-seal.yaml" 2>/dev/null || true
-export PYTHONPATH=$VAR/worker/genome TOKENIZERS_PARALLELISM=false
-PRODUCT=$(cat "$VAR/.product" 2>/dev/null); [ -n "$PRODUCT" ] || fail "no product recorded by the first phase"
-
-step "acpctl provision: keys, configurations, the AMD $PRODUCT chain from KDS, identities and boots pinned, the key files sealed to the vTPM"
+step "acpctl provision: keys, configurations, AMD's chain from KDS, identities and boots pinned, the key files sealed to the vTPM"
 # A release before v0.16.0 holds the chip to the bulletins it was built
 # with and has no such flag.
+FLAGS=$("$BIN/acpctl" provision -h 2>&1)
 ACCEPT=()
-if [ -n "$WITHOUT" ] && "$BIN/acpctl" provision -h 2>&1 | grep -q -e '-accept-without'; then ACCEPT=(--accept-without "$WITHOUT"); fi
+case "$FLAGS" in *-accept-without*) [ -z "$WITHOUT" ] || ACCEPT=(--accept-without "$WITHOUT");; esac
 note "accept_without=${ACCEPT[1]:-none}"
+# The VM may stand on a chip of the other line one day. A release before
+# v0.17.0 takes the chain of one line.
+CHAINS=$PRODUCT
+case "$PRODUCT,$FLAGS" in milan,*milan,genoa*|genoa,*milan,genoa*) CHAINS=milan,genoa;; esac
+note "amd_chains=$CHAINS"
 mark provision_start
-"$BIN/acpctl" provision --out "$ETC" --bin-dir "$BIN" --provider auto --sealer "$SEALER" --fetch-amd-chain "$PRODUCT" "${ACCEPT[@]}" \
+"$BIN/acpctl" provision --out "$ETC" --bin-dir "$BIN" --provider auto --sealer "$SEALER" --fetch-amd-chain "$CHAINS" "${ACCEPT[@]}" \
   --door-python "$VAR/venv/bin/python3" --base-model "$VAR/base" --worker-package "$VAR/worker/genome" \
   --genome-dir "$VAR/genomes" --audit-log "$VAR/audit/audit.db" --queue-path "$VAR/queue/jobs.db" \
   --vault-descriptor sagvd-azure-deploy-v1 --worker-descriptor acp-compute-azure-deploy-v1 > "$OUT/provision.out" 2> "$OUT/provision.err"
@@ -300,10 +333,11 @@ for p in ("sagvd/authority_signing_seed", "sagvd/audit_signing_seed", "sagvd/api
     except Exception as e:
         print(p, "not a sealed file:", type(e).__name__)
 SHAPE
-sync
 
+if [ ! -f "$VAR/genomes/gen-0.key" ]; then
 step "the first genome: a LoRA fine-tune by vg_genome, sealed by acpctl into the genome directory"
 mark finetune_start
+rm -rf "$VAR/genome-0" "$VAR/genomes/gen-0.genome"   # what a boot that ended here left
 ( cd "$VAR" && "$VAR/venv/bin/python3" -m vg_genome finetune --base base --base-name tiny-llama --data train.jsonl --out genome-0 \
     --targets q_proj,v_proj,lm_head --steps 20 --lr 1e-2 --max-len 32 --threads 2 --top-k 8 --new-tokens 4 ) > "$OUT/finetune.json" 2> "$OUT/finetune.err"
 RC=$?; note "finetune exit=$RC"; mark finetune_end
@@ -311,6 +345,7 @@ RC=$?; note "finetune exit=$RC"; mark finetune_end
 "$BIN/acpctl" genome seal --content-dir "$VAR/genome-0" --output "$VAR/genomes/gen-0.genome" --key-out "$VAR/genomes/gen-0.key" --json > "$OUT/seal.json" 2> "$OUT/seal.err"
 RC=$?; note "seal exit=$RC"; [ "$RC" = 0 ] || fail "acpctl genome seal exit $RC (see seal.err)"
 note "key_id=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["key_id"])' "$OUT/seal.json" 2>/dev/null)"
+fi
 
 step "the daemons as systemd services"
 # Both services after systemd's PCR phase barrier, like the deployment
@@ -397,29 +432,34 @@ chmod 0755 "$BIN/vg"; ln -sf "$BIN/vg" /usr/local/bin/vg   # on sudo's path
 cp /etc/systemd/system/sagvd.service /etc/systemd/system/acp-compute.service "$OUT/"
 sync
 systemctl daemon-reload
-mark services_start
-systemctl enable --now sagvd.service >/dev/null 2>&1 || fail "systemctl enable --now sagvd"
-n=0; until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 90 ]; do sleep 1; n=$((n+1)); done
-note "sagvd_ready_after=${n}s"; curl -sf http://127.0.0.1:9081/readyz >/dev/null || { journalctl -u sagvd --no-pager -n 30 -o cat; fail "sagvd is not ready after 90 s"; }
-systemctl enable --now acp-compute.service >/dev/null 2>&1 || fail "systemctl enable --now acp-compute"
-n=0; until curl -sf http://127.0.0.1:9082/healthz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
-n=0; until journalctl -u sagvd --no-pager -o cat | grep -q "sagvd session opened" || [ $n -ge 120 ]; do sleep 1; n=$((n+1)); done
-if ! journalctl -u sagvd --no-pager -o cat | grep -q "sagvd session opened"; then
-  journalctl -u sagvd -u acp-compute --no-pager -n 40 -o cat
-  # The verifier's reason, in words: the last handshake failure the worker logged.
-  reason="$(journalctl -u acp-compute --no-pager -o cat | grep 'return-path cycle failed' | tail -1 | python3 -c 'import json,sys
+# opened counts the sessions of this boot. refusal is why the last handshake of this boot failed, in the verifier's words.
+opened() { journalctl -b -u sagvd --no-pager -o cat | grep -c "sagvd session opened"; }
+refusal() {
+  journalctl -b -u acp-compute --no-pager -o cat | grep 'return-path cycle failed' | tail -1 | python3 -c 'import json,sys
 l = sys.stdin.read(); i = l.find("{")
 try: print(json.loads(l[i:]).get("err", ""))
-except Exception: print("")' 2>/dev/null | sed 's/.*verification failed: //' | cut -c1-600)"
+except Exception: print("")' 2>/dev/null | sed 's/.*verification failed: //' | cut -c1-600
+}
+mark services_start
+before=$(opened)
+systemctl start sagvd.service || fail "systemctl start sagvd"
+n=0; until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 90 ]; do sleep 1; n=$((n+1)); done
+note "sagvd_ready_after=${n}s"; curl -sf http://127.0.0.1:9081/readyz >/dev/null || { journalctl -u sagvd --no-pager -n 30 -o cat; fail "sagvd is not ready after 90 s"; }
+systemctl start acp-compute.service || fail "systemctl start acp-compute"
+n=0; until curl -sf http://127.0.0.1:9082/healthz >/dev/null || [ $n -ge 60 ]; do sleep 1; n=$((n+1)); done
+n=0
+until [ "$(opened)" -gt "$before" ]; do
+  reason=$(refusal)
   case "$reason" in
-    *"TCB floor"*|*"shows no fix for AMD-SB-"*)
+    *"TCB floor"*|*"shows no fix for AMD-SB-"*|*"does not say which chip it is of"*)
       # ADR 0033: a chip that lacks a fix AMD has published is refused at
-      # admission. The host is Azure's choice, not this deployment's:
-      # another deployment lands on another host.
-      fail "REFUSED by the verifier, not by this deployment: $reason — the host Azure chose lacks a fix AMD has published for its chip (ADR 0033). Destroy this deployment and deploy again: Azure places the VM on another host. A fix no host of Azure's has yet is named in the template's acceptWithout, or the chip is not accepted";;
-    *) fail "the worker did not open a session with the authority in 120 s${reason:+: $reason}";;
+      # admission. A fix that no host of Azure's has yet is named in the
+      # template's acceptWithout, or the chip is not accepted.
+      refused "$reason";;
   esac
-fi
+  [ $n -lt 120 ] || { journalctl -b -u sagvd -u acp-compute --no-pager -n 40 -o cat; fail "the worker did not open a session with the authority in 120 s${reason:+: $reason}"; }
+  sleep 1; n=$((n+1))
+done
 note "session_opened_after=${n}s"; mark session_opened
 
 step "the gate job over the Return Path"
@@ -460,15 +500,16 @@ RC=$?; note "audit verify exit=$RC"
 "$BIN/acpctl" audit query --audit "$VAR/audit/audit.db" --limit 0 --json > "$OUT/audit-events.jsonl" 2> "$OUT/audit-query.err"
 "$BIN/acpctl" status --audit "$VAR/audit/audit.db" > "$OUT/status.txt" 2>/dev/null || true
 mark pause_end
+before=$(opened)
 systemctl start sagvd.service
 n=0; until curl -sf http://127.0.0.1:9081/readyz >/dev/null || [ $n -ge 90 ]; do sleep 1; n=$((n+1)); done
 note "restart_sagvd_ready_after=${n}s"
 systemctl start acp-compute.service
-n=0; until [ "$(journalctl -u sagvd --no-pager -o cat | grep -c "sagvd session opened")" -ge 2 ] || [ $n -ge 120 ]; do sleep 1; n=$((n+1)); done
+n=0; until [ "$(opened)" -gt "$before" ] || [ $n -ge 120 ]; do sleep 1; n=$((n+1)); done
 note "restart_session_opened_after=${n}s"; mark restarted
 [ "$RC" = 0 ] || fail "acpctl audit verify exit $RC (see audit-verify.err)"
 curl -sf http://127.0.0.1:9081/readyz >/dev/null || { journalctl -u sagvd --no-pager -n 30 -o cat; fail "sagvd did not come back after the pause"; }
-[ "$(journalctl -u sagvd --no-pager -o cat | grep -c "sagvd session opened")" -ge 2 ] || { journalctl -u sagvd -u acp-compute --no-pager -n 40 -o cat; fail "the worker did not open a session again after the pause"; }
+[ "$(opened)" -gt "$before" ] || { journalctl -u sagvd -u acp-compute --no-pager -n 40 -o cat; fail "the worker did not open a session again after the pause"; }
 # The admitted worker's chip and boot, as the vault's verifier read them
 # (ADR 0033, 0037), from the TRUST_EVALUATED record of the session it opened.
 python3 - "$OUT/audit-events.jsonl" > "$OUT/chip.txt" <<'PY'
@@ -489,9 +530,12 @@ for line in open(sys.argv[1]):
     if s or v: break
 PY
 cat "$OUT/chip.txt" >> "$OUT/steps.txt"
+# The VM was installed on another host, perhaps, and on a chip of the other line.
+note "product=$(sed -nE 's/^peer chip product=([^ ]*) .*/\1/p' "$OUT/chip.txt" | tr '[:upper:]' '[:lower:]')"
 journalctl -u sagvd --no-pager -o cat > "$OUT/sagvd.log"; journalctl -u acp-compute --no-pager -o cat > "$OUT/acp-compute.log"
 python3 -c 'import sys,time; t0=float(sys.argv[1]); print("elapsed_seconds=%.1f" % (time.time()-t0))' "$T0" >> "$OUT/steps.txt"
 mark finished
+systemctl enable sagvd.service acp-compute.service >/dev/null 2>&1 || fail "systemctl enable sagvd acp-compute"
 echo "$TAG $STAMP azure-sev-snp" > "$ETC/DEPLOYED"; chmod 0600 "$ETC/DEPLOYED"
 systemctl disable vaultgenome-deploy.service >/dev/null 2>&1 || true
 
@@ -506,18 +550,20 @@ cd "$VAR/record" && tar czf "$WORK/$STAMP.tgz" "$STAMP" && base64 -w0 "$WORK/$ST
 SZ=$(stat -c%s "$WORK/$STAMP.b64"); H=$(sha256sum "$WORK/$STAMP.b64" | cut -d' ' -f1)
 fold -w 76 "$WORK/$STAMP.b64" | awk '{printf "@@%04d %s\n", NR-1, $0}' > "$WORK/$STAMP.lines"; NL=$(wc -l < "$WORK/$STAMP.lines")
 # What a person reads in the portal's boot diagnostics, before the record.
-kv() { sed -n "s/^$1=//p" "$OUT/steps.txt" | head -1; }
+kv() { sed -n "s/^$1=//p" "$OUT/steps.txt" | tail -1; }
+REFUSALS=$(grep -c '^REFUSED: ' "$OUT/steps.txt")
 {
   echo; echo "===VG-PROVEN==="
-  echo "Vault Genome $TAG on $(imds compute/name) ($(imds compute/location), $(imds compute/vmSize)): Azure Confidential VM, AMD SEV-SNP ($PRODUCT) under the paravisor"
+  echo "Vault Genome $TAG on $(imds compute/name) ($(imds compute/location), $(imds compute/vmSize)): Azure Confidential VM, AMD SEV-SNP ($(kv product)) under the paravisor"
   echo "  release      the checksums list verified on this guest under $IDENTITY_PREFIX$TAG; $(kv checksums_ok)"
   echo "  chip         $(grep -o 'product=[^ ]* .*' "$OUT/chip.txt" | head -1)"
+  [ "$REFUSALS" = 0 ] || echo "  host         number $((REFUSALS + 1)) that Azure gave: the verifier refused $REFUSALS before it"
   echo "  identities   vault $(kv vault_measurement | cut -c1-16)… = worker $(kv worker_measurement | cut -c1-16)… (the launch measurement, pinned on both sides); boot $(kv worker_boot | cut -c1-16)… pinned"
   echo "  key files    sealed to the vTPM on a settled boot ($(kv vault_sealer)); provision exit $(kv 'provision exit')"
   echo "  services     sagvd ready after $(kv sagvd_ready_after), the session open after $(kv session_opened_after); back after the audit read: ready $(kv restart_sagvd_ready_after), session $(kv restart_session_opened_after)"
-  echo "  gate         $(sed -n 's/^gate_level=\([^ ]*\).*/\1/p' "$OUT/steps.txt" | head -1) at rung $(sed -n 's/^gate_level=.*rung=\([^ ]*\).*/\1/p' "$OUT/steps.txt" | head -1), $(sed -n 's/^gate_level=.*n_exact=\([^ ]*\).*/\1/p' "$OUT/steps.txt" | head -1) of $(sed -n 's/^gate_level=.*fixtures=\([^ ]*\).*/\1/p' "$OUT/steps.txt" | head -1) fixtures byte for byte, $(kv job_wait) after submission"
+  echo "  gate         $(sed -n 's/^gate_level=\([^ ]*\).*/\1/p' "$OUT/steps.txt" | tail -1) at rung $(sed -n 's/^gate_level=.*rung=\([^ ]*\).*/\1/p' "$OUT/steps.txt" | tail -1), $(sed -n 's/^gate_level=.*n_exact=\([^ ]*\).*/\1/p' "$OUT/steps.txt" | tail -1) of $(sed -n 's/^gate_level=.*fixtures=\([^ ]*\).*/\1/p' "$OUT/steps.txt" | tail -1) fixtures byte for byte, $(kv job_wait) after submission"
   echo "  audit log    ok=$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1]))["ok"]).lower())' "$OUT/audit-verify.json" 2>/dev/null), $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["event_count"])' "$OUT/audit-verify.json" 2>/dev/null) events verified under the operator's key"
-  echo "  record       /var/lib/vaultgenome/record/$STAMP (sha256sums.txt inside); $(kv elapsed_seconds) s on the settled boot"
+  echo "  record       /var/lib/vaultgenome/record/$STAMP (sha256sums.txt inside); $(kv elapsed_seconds) s on the last boot"
   echo "===VG-PROVEN-END==="
 } > /dev/ttyS0 2>/dev/null || true
 dmesg -n 1 2>/dev/null || true
