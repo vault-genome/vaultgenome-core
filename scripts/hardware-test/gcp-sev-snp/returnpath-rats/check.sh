@@ -26,7 +26,7 @@ ask "an answer under another policy than the one required was refused, though it
 ask "with no Verifier to ask, nobody was let in" turned_away sagvd-down.log 'verifier_unavailable'
 ask "the audit log verifies, and holds the two releases" audit_log 2
 ask "it holds every refusal that the authority's own logs tell of, each in its place" \
-  holds 'admissions(a) == "allow" + " deny" * b.count("handshake failed") + " allow" + " deny" * (c + d).count("handshake failed")' \
+  holds 'admissions(a) == "allow" + " deny" * refusals(b) + " allow" + " deny" * refusals(c + d)' \
   audit-events.jsonl sagvd.log sagvd-policy.log sagvd-down.log
 
 verdict "a Verifier of the operator's own judged both chips, the model came back EXACT, and each side kept its own rules"

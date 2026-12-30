@@ -113,9 +113,15 @@ def named(policy, role, kind, measurement):
     return (re.match(r"valid failover policy, serial \d+, .*: stands\n", policy) is not None
             and re.search(r"^ +%s: +%s\b.* measurements %s\b" % (role, kind, measurement), policy, re.M) is not None)
 
+HUNG_UP = "operational[peer_disconnected]"
+
 def admissions(events):
-    """Whom the authority let in and whom it did not, in order: "allow deny allow"."""
-    return " ".join(e["payload"]["outcome"] for e in events if e["kind"] == "TRUST_EVALUATED")
+    """Whom the authority let in and whom it did not, in order: "allow deny allow". A worker that hung up before it was judged is neither: one that is stopped may just have dialed again."""
+    return " ".join(e["payload"]["outcome"] for e in events if e["kind"] == "TRUST_EVALUATED" and not e["payload"]["reason"].startswith(HUNG_UP))
+
+def refusals(log):
+    """How many the authority turned away, by its own log."""
+    return sum("sagvd return-path handshake failed" in line and HUNG_UP not in line for line in log.splitlines())
 
 def steps(events):
     """What the signed log says of a failover, in its order: "failover, gcp-tdx proven, key, restored EQUIVALENT"."""
