@@ -11,7 +11,7 @@ by itself after each.
 
 - `az`, signed in to a subscription with quota for one `Standard_DC4as_v5`
 - `cosign`, `slsa-verifier`, `curl`, `git`, `python3`, `ssh` and `scp`
-- about 15 minutes, and two and a half more for each host that is refused
+- about 15 minutes, and three more for each host that is refused
 
 ## Run it
 
@@ -52,7 +52,8 @@ anything if `azuredeploy.json` is not what `guest.sh` makes (`make-template.sh
    (`hosts_refused_after_the_deployment=` in `summary.txt`).
 5. `vg submit` sends a second job over ssh, which must come back EXACT. `vg verify`
    replays the audit log: one chain, longer than before, with sessions on two chips
-   or more (`chips=` in `summary.txt`).
+   or more (`chips=` in `summary.txt`). Where the VM left hosts that the verifier
+   refused, it may have come back to its first one.
 6. The resource group is deleted, after a failure too.
 
 The host is Azure's choice. One whose firmware lacks a fix of AMD's that the template

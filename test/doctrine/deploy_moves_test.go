@@ -26,8 +26,9 @@ case "$*" in
   "vm show"*) printf 'v0.0.1\t20261230T000000Z\tStandard_DC4as_v5\twesteurope\t1\n';;
   "vm list-ip-addresses"*) echo 203.0.113.7;;
   "vm boot-diagnostics get-boot-log-uris"*) echo https://console.invalid/;;
-  "vm start"*) echo 1 > hosts/at;;
-  "vm redeploy"*) n=$(( $(cat hosts/at) + 1 )); [ -f "hosts/$n" ] || { echo "no room" >&2; exit 1; }; echo "$n" > hosts/at; touch hosts/new;;
+  "vm start"*) n=$(( $(cat hosts/at) + 1 )); [ -f "hosts/$n" ] || { echo "no room" >&2; exit 1; }; echo "$n" > hosts/at; [ ! -f hosts/stopped ] || { rm hosts/stopped; touch hosts/new; };;
+  "vm redeploy"*) n=$(( $(cat hosts/at) + 1 )); [ -f "hosts/$n" ] && [ ! -f "hosts/$n.not" ] || { echo "(VMRedeploymentFailed)" >&2; exit 1; }; echo "$n" > hosts/at; touch hosts/new;;
+  "vm deallocate"*) touch hosts/stopped;;
 esac
 `
 	consoleOfTheHost = `n=$(cat hosts/at)
@@ -71,6 +72,7 @@ func TestDeploy_AHostThatIsRefusedIsLeftForAnother(t *testing.T) {
 	refusal := func(t *testing.T, n int) string {
 		return "== the daemons as systemd services\r\n" + says(t, "refused", fmt.Sprintf("%08d-0000-4000-8000-000000000000", n), old)
 	}
+	const notRedeployed = "Azure does not redeploy to this one:"
 	const done = "== the gate job over the Return Path\r\n===VG-DEPLOY-BEGIN=== 20261230T000000Z\r\n===VG-DEPLOY-END===\r\n"
 
 	run := func(t *testing.T, refused int, hosts ...string) (out, asked string, err error) {
@@ -102,6 +104,10 @@ func TestDeploy_AHostThatIsRefusedIsLeftForAnother(t *testing.T) {
 		}
 		write("guest/sha256sums.txt", sums)
 		for i, console := range hosts {
+			if after, not := strings.CutPrefix(console, notRedeployed); not {
+				console = after
+				write(fmt.Sprintf("hosts/%d.not", i+1), "")
+			}
 			write(fmt.Sprintf("hosts/%d", i+1), console)
 		}
 		cmd := exec.Command("bash", filepath.Join(dir, "deploy", "azure", "deploy.sh"), "--attach", "--tag", "v0.0.1", "--ssh-key", filepath.Join(dir, "key.pub"))
@@ -113,7 +119,8 @@ func TestDeploy_AHostThatIsRefusedIsLeftForAnother(t *testing.T) {
 	}
 	moves := func(t *testing.T, asked string) int {
 		t.Helper()
-		require.Equal(t, 1, strings.Count(asked, "az vm start -g vaultgenome -n vaultgenome -o none\n"), "the machine may be stopped: %s", asked)
+		stops := strings.Count(asked, "az vm deallocate -g vaultgenome -n vaultgenome -o none\n")
+		require.Equal(t, 1+stops, strings.Count(asked, "az vm start -g vaultgenome -n vaultgenome -o none\n"), "the machine may be stopped at first: %s", asked)
 		return strings.Count(asked, "az vm redeploy -g vaultgenome -n vaultgenome -o none\n")
 	}
 
@@ -144,6 +151,16 @@ func TestDeploy_AHostThatIsRefusedIsLeftForAnother(t *testing.T) {
 		require.Error(t, err)
 		require.Equal(t, 5, moves(t, asked), out)
 		require.Contains(t, out, "ERROR: the verifier refused all 6 hosts that Azure gave.")
+	})
+	t.Run("Azure does not redeploy", func(t *testing.T) {
+		t.Parallel()
+		first := refusal(t, 1)
+		out, asked, err := run(t, 2, first, notRedeployed+first+refusal(t, 2), done)
+		require.NoError(t, err, out)
+		require.Equal(t, 2, moves(t, asked))
+		require.Contains(t, asked, "az vm redeploy -g vaultgenome -n vaultgenome -o none\naz vm deallocate -g vaultgenome -n vaultgenome -o none\naz vm start -g vaultgenome -n vaultgenome -o none\n")
+		require.Equal(t, 1, strings.Count(asked, "az vm deallocate "), "the next one goes as before")
+		require.Contains(t, out, "Azure did not redeploy vaultgenome (see above): it is stopped and started instead\n")
 	})
 	t.Run("Azure has no room", func(t *testing.T) {
 		t.Parallel()

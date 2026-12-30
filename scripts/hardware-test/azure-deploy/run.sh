@@ -27,7 +27,8 @@
 #      after the stop or here, the VM moves on, five times at most each.
 #   5. A second gate job goes over ssh with `vg submit` and must come back
 #      EXACT. `vg verify` replays the audit log: one chain, longer than before,
-#      with sessions on two chips or more.
+#      with sessions on two chips or more, unless the VM came back to its host
+#      from others that the verifier refused.
 #   6. The resource group is deleted, also after a failure. The run ends with
 #      4 when it may still stand.
 #
@@ -53,6 +54,8 @@ DEPLOY="$ROOT/deploy/azure"
 RAW_DIR="${VG_E2E_RAW_DIR:-$HOME/.cache/vaultgenome/azure-deploy}"
 # shellcheck source-path=SCRIPTDIR source=../../../deploy/lib/second.sh
 . "$ROOT/deploy/lib/second.sh"
+# shellcheck source-path=SCRIPTDIR source=../../../deploy/azure/move.sh
+. "$ROOT/deploy/azure/move.sh"
 vg_second "$RAW_DIR/runs"
 RG="vg-button-$(echo "$STAMP" | tr '[:upper:]' '[:lower:]')"
 NAME="vaultgenome"; ADMIN="vgadmin"
@@ -90,7 +93,7 @@ settle() {
     left=$((left + 1)); MOVES=$((MOVES + 1))
     [ "$left" -le 5 ] || { log "after $1 the verifier refused six hosts of Azure's in a row"; return 3; }
     log "after $1 the verifier refuses the host that Azure gave; the VM moves on ($left of 5)"
-    az vm redeploy -g "$RG" -n "$NAME" -o none
+    vg_azure_move "$RG" "$NAME" || { log "the VM did not leave its host (see above)"; return 1; }
   done
 }
 # counted N: the wrong guesses that the TPM counts at start N.
@@ -147,7 +150,7 @@ log "back after the stop in $(( $(date +%s) - T1 )) s: the session opened on thi
 
 log "== 4. moved to another host"
 T1=$(date +%s)
-az vm redeploy -g "$RG" -n "$NAME" -o none
+vg_azure_move "$RG" "$NAME"
 settle "the move" || exit 1
 log "back after the move in $(( $(date +%s) - T1 )) s: the session opened on this boot"
 read_vm "$EVIDENCE/after-restart/health.txt" "sudo vg health" || true
@@ -169,10 +172,11 @@ ssh_vm "sudo vg events 0" > "$EVIDENCE/after-restart/audit-events.jsonl" 2>>"$EV
 EVENTS2="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["event_count"])' "$EVIDENCE/after-restart/audit-verify.json")"
 OK2="$(python3 -c 'import json,sys; print(str(json.load(open(sys.argv[1]))["ok"]).lower())' "$EVIDENCE/after-restart/audit-verify.json")"
 [ "$OK2" = true ] && [ "$EVENTS2" -gt "$EVENTS1" ] || { log "the audit chain after the restarts: ok=$OK2 events=$EVENTS2 (was $EVENTS1)"; exit 1; }
-# The chips under the sessions on the record, in their order.
+# The chips under the sessions on the record, in their order. A VM that left hosts which the verifier refused may have come
+# back to the one it knew.
 CHIPS="$(grep -o '"chip_id_hex":"[0-9a-f]\{16\}' "$EVIDENCE/after-restart/audit-events.jsonl" | cut -d'"' -f4 | uniq | paste -sd' ' -)"
 read -r -a ON <<< "$CHIPS"
-[ "${#ON[@]}" -ge 2 ] || { log "every session was on the chip $CHIPS: the VM did not move"; exit 1; }
+[ "${#ON[@]}" -ge 2 ] || [ "$MOVES" -gt 0 ] || { log "every session was on the chip $CHIPS: the VM did not move"; exit 1; }
 log "second job: $(tail -1 "$EVIDENCE/after-restart/submit.txt"); the chain verifies, $EVENTS2 events (was $EVENTS1); the chips under the sessions: $CHIPS"
 { echo "release=$TAG"; echo "platform=azure-sev-snp"; echo "instance=$NAME"; echo "resource_group=$RG"; echo "location=$LOC"; echo "zone=$(sed -n 's/^zone=//p' "$EVIDENCE/deploy/deployment.txt")"; echo "chips=$CHIPS"; echo "stamp=$STAMP"; echo "hosts_refused_by_the_verifier=$REFUSED"; echo "hosts_refused_after_the_deployment=$MOVES"; echo "events_after_first_job=$EVENTS1"; echo "events_after_restart_and_second_job=$EVENTS2"; echo "deploy_seconds=$(( DEPLOYED - T0 ))"; } > "$EVIDENCE/summary.txt"
 

@@ -61,7 +61,9 @@ needs mutual TLS; `sagvd` does not start without the two.
 - One refused with `TCB floor: reported TCB snp 0x17 below 0x1b`, or with `the
   report (version 2) does not say which chip it is of`, stands on a host whose
   firmware is too old. `az vm redeploy` moves the VM to another host of its
-  zone. The vTPM goes with it, and the key files open there.
+  zone; where Azure fails to, as it does at the fifth in a row, `az vm
+  deallocate` and `az vm start` do it. The vTPM goes with it, and the key files
+  open there.
   [Some zones](../../../deploy/azure/README.md#the-chip-azure-gives) have more of
   the newer hosts.
 

@@ -16,7 +16,7 @@ deploy/azure/destroy.sh --resource-group rg               # the VM and its resou
 ```
 
 It takes about six minutes from the command to the summary, one of them a reboot,
-and about two and a half more for each host that is refused. The VM costs about
+and about three more for each host that is refused. The VM costs about
 USD 0.21 an hour while it runs in West Europe.
 
 You need `az` signed in, `curl`, `git`, `python3`, `ssh` and `scp`. `cosign` and
@@ -128,9 +128,11 @@ another region run the kit first, and name the zone whose hosts are taken.
 Where the host is refused all the same, `deploy.sh` redeploys the VM, which moves it to
 another host of the same datacenter, and the guest provisions anew there. It does so
 five times at most, and prints each refusal: `the verifier refuses the host that Azure
-gave: chip …, … TCB floor: reported TCB snp 0x17 below 0x1b`. In the portal a person
-does it: when the serial log says `===VG-HOST-REFUSED===`, open **Help → Redeploy +
-reapply** on the VM's page and press **Redeploy**.
+gave: chip …, … TCB floor: reported TCB snp 0x17 below 0x1b`. Azure redeploys a VM four
+times in a row and fails at the fifth; the VM is stopped and started then, which gives
+its host back too. In the portal a person does it: when the serial log says
+`===VG-HOST-REFUSED===`, open **Help → Redeploy + reapply** on the VM's page and press
+**Redeploy**, and where that fails **Stop** and **Start**.
 
 A VM that is stopped and started later may come up on another host too. The vTPM goes
 with it, and its key files open there, as long as that host starts it on the same

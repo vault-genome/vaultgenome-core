@@ -60,6 +60,8 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 . "$ROOT/deploy/lib/second.sh"
 # shellcheck source-path=SCRIPTDIR source=zone.sh
 . "$HERE/zone.sh"
+# shellcheck source-path=SCRIPTDIR source=move.sh
+. "$HERE/move.sh"
 REPO="$VG_REPO"
 
 RG="vaultgenome"; LOC="westeurope"; ZONE="auto"; NAME="vaultgenome"; SIZE="Standard_DC4as_v5"; TAG=""; PUB=""; FROM=""; ADMIN="vgadmin"; ACCEPT=(); YES=0; ATTACH=0
@@ -214,8 +216,7 @@ for _ in $(seq 1 120); do
       if [ "$MOVES" = 5 ]; then RESULT="refused"; break; fi
       MOVES=$((MOVES + 1))
       say "  the VM moves to another host, where the guest goes on ($MOVES of 5)"
-      # A stop and a start may bring it back to the host it left.
-      az vm redeploy -g "$RG" -n "$NAME" -o none \
+      vg_azure_move "$RG" "$NAME" \
         || die "$NAME did not move to another host (see above). Where Azure has no room now, deploy.sh --attach --resource-group $RG --name $NAME goes on later; destroy.sh --resource-group $RG --name $NAME removes it"
       continue;;
   esac
