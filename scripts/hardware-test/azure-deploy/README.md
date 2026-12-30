@@ -1,10 +1,10 @@
-# azure-deploy: the one-button deployment on Azure, and its power cut
+# azure-deploy: the one-button deployment on Azure, its power cuts and its stop
 
 [`deploy/azure`](../../../deploy/azure/README.md) sets up a deployment on an
 Azure Confidential VM (AMD SEV-SNP) from the signed release and leaves it
 running. This kit runs that button as a newcomer would, in a resource group of
-its own. Then it cuts the VM's power four times in a row and shows that the
-deployment comes back by itself after each.
+its own. Then it cuts the VM's power four times in a row, stops and starts it as
+the portal does, and shows that the deployment comes back by itself after each.
 
 ## What it needs
 
@@ -41,11 +41,17 @@ what `guest.sh` makes (`make-template.sh --check`).
    counts one guess more. Of the vTPM's registers only PCR 10 moves
    (`after-restart/pcrs-diff.txt`): it holds IMA's log of the files that were read,
    and neither the pin nor the seal is over it.
-3. `vg submit` sends a second job over ssh, which must come back EXACT. `vg
-   verify` replays the audit log: one chain, longer than before.
-4. The resource group is deleted, after a failure too.
+3. The VM is stopped as **Stop** in the portal does it (`az vm deallocate`), which
+   gives its host back, and started on the host that Azure then chooses in the same
+   zone. The services come back on their own there too.
+4. `vg submit` sends a second job over ssh, which must come back EXACT. `vg
+   verify` replays the audit log: one chain, longer than before. `summary.txt` has
+   the chips that the two jobs ran on.
+5. The resource group is deleted, after a failure too.
 
-The host is Azure's choice. One whose firmware lacks a fix of AMD's that the
+`deploy.sh` finds the zone itself
+([the chip Azure gives](../../../deploy/azure/README.md#the-chip-azure-gives)), and
+in it the host is Azure's choice. One whose firmware lacks a fix of AMD's that the
 template does not name in `acceptWithout` is refused by the verifier, as a
 person's deployment would be. The kit then deploys once more, in a second
 resource group, and keeps the refusal on the record. A second refusal ends the
