@@ -8,7 +8,7 @@ opens Cloud Shell on this directory with [`tutorial.md`](tutorial.md) beside it,
 the tutorial runs `deploy.sh`. With `gcloud` signed in on your computer, the same:
 
 ```bash
-deploy/gcp/deploy.sh --project <id>                 # the release this checkout is at, else the latest, on AMD SEV-SNP; --tag v0.17.0 for one
+deploy/gcp/deploy.sh --project <id>                 # the release this checkout is at, else the latest, on AMD SEV-SNP; --tag v0.17.1 for one
 deploy/gcp/deploy.sh --project <id> --platform tdx  # the same on an Intel TDX Trust Domain
 deploy/gcp/destroy.sh --project <id>                # the VM, and nothing else
 ```

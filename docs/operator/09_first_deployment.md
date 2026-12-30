@@ -21,7 +21,7 @@ about fifteen minutes, and one `n2d-standard-4`, which the run creates and
 deletes:
 
 ```bash
-./scripts/hardware-test/release-deploy/run.sh <gcp-project> v0.17.0
+./scripts/hardware-test/release-deploy/run.sh <gcp-project> v0.17.1
 ```
 
 ## 1. Verify the release
@@ -33,10 +33,10 @@ the repository with `main` checked out.
 1. The signed list of checksums, then every file against it:
 
    ```bash
-   cosign verify-blob --new-bundle-format --bundle checksums-v0.17.0.txt.sigstore.json \
+   cosign verify-blob --new-bundle-format --bundle checksums-v0.17.1.txt.sigstore.json \
      --certificate-identity-regexp '^https://github\.com/vault-genome/vaultgenome-core/\.github/workflows/release\.yml@refs/tags/v' \
-     --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums-v0.17.0.txt
-   sha256sum -c checksums-v0.17.0.txt
+     --certificate-oidc-issuer https://token.actions.githubusercontent.com checksums-v0.17.1.txt
+   sha256sum -c checksums-v0.17.1.txt
    ```
 
 2. The same `cosign verify-blob` for each program you will run, for the worker
@@ -45,14 +45,14 @@ the repository with `main` checked out.
 
    ```bash
    slsa-verifier verify-artifact sagvd --provenance-path multiple.intoto.jsonl \
-     --source-uri github.com/vault-genome/vaultgenome-core --source-tag v0.17.0
+     --source-uri github.com/vault-genome/vaultgenome-core --source-tag v0.17.1
    ```
 
 4. The tag, against the keys pinned on `main`, never against keys in the tagged
    tree:
 
    ```bash
-   git -c gpg.ssh.allowedSignersFile=.github/allowed_signers verify-tag v0.17.0
+   git -c gpg.ssh.allowedSignersFile=.github/allowed_signers verify-tag v0.17.1
    ```
 
 Each signature is there twice: as a Sigstore bundle (`sagvd.sigstore.json`), and
@@ -110,7 +110,7 @@ pinned revision, on a local disk:
 
 ```bash
 mkdir -p /opt/vaultgenome/worker
-tar xzf genome-worker-v0.17.0.tar.gz -C /opt/vaultgenome/worker
+tar xzf genome-worker-v0.17.1.tar.gz -C /opt/vaultgenome/worker
 python3.12 -m venv /opt/vaultgenome/venv
 /opt/vaultgenome/venv/bin/pip install --require-hashes --only-binary=:all: \
   --index-url https://pypi.org/simple -r /opt/vaultgenome/worker/genome/requirements-ci.lock

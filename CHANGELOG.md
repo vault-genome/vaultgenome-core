@@ -11,6 +11,14 @@ given release can still open.
 
 ## [Unreleased]
 
+## [0.17.1] — 2026-12-30
+
+A key file that a vTPM seals stands under a key that the vTPM keeps. On Azure,
+seal the key files again. A deployment on Azure leaves a host that the verifier
+refuses for another, and in West Europe it goes to the datacenter where most are
+taken. The formats of a genome, a policy and the audit log are those of 0.17.0.
+What to do on a machine: [Upgrading](docs/operator/08_upgrading.md).
+
 ### Added
 
 - `deploy/azure/deploy.sh --zone`, and the parameter `zone` of the template behind
@@ -961,7 +969,8 @@ bundle is v3, the audit log v6, the failover policy and the release decision v1.
 - `acp-demo` shows in one command, with no cloud and no TEE hardware, how a
   genome is sealed, restored and judged, and how a damaged one is refused.
 
-[Unreleased]: https://github.com/vault-genome/vaultgenome-core/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/vault-genome/vaultgenome-core/compare/v0.17.1...HEAD
+[0.17.1]: https://github.com/vault-genome/vaultgenome-core/releases/tag/v0.17.1
 [0.17.0]: https://github.com/vault-genome/vaultgenome-core/releases/tag/v0.17.0
 [0.16.0]: https://github.com/vault-genome/vaultgenome-core/releases/tag/v0.16.0
 [0.15.0]: https://github.com/vault-genome/vaultgenome-core/releases/tag/v0.15.0

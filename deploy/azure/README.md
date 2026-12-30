@@ -9,7 +9,7 @@ signed in on your computer, the same template goes up by command, and the record
 the deployment comes back to you:
 
 ```bash
-deploy/azure/deploy.sh                                    # the release this checkout is at, else the latest; --tag v0.17.0 for one
+deploy/azure/deploy.sh                                    # the release this checkout is at, else the latest; --tag v0.17.1 for one
 deploy/azure/deploy.sh --resource-group rg --zone 3       # a zone of your choice, or none for Azure's
 deploy/azure/deploy.sh --accept-without ''                # a chip that lacks any of AMD's fixes is refused
 deploy/azure/destroy.sh --resource-group rg               # the VM and its resources, nothing else
