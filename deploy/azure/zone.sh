@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # The zone of a deployment on Azure where nobody names one: in West Europe the
-# datacenter whose hosts the verifier takes (README.md, "The chip Azure gives"),
+# datacenter where the verifier takes most hosts (README.md, "The chip Azure gives"),
 # elsewhere Azure's own choice. Sourced by deploy.sh.
 #
 #   vg_azure_zone REGION  prints the number of that datacenter, or nothing where

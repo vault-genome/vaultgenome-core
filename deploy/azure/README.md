@@ -16,7 +16,7 @@ deploy/azure/destroy.sh --resource-group rg               # the VM and its resou
 ```
 
 It takes about six minutes from the command to the summary, one of them a reboot,
-and about three more for each host that is refused. The VM costs about
+and up to three more for each host that is refused. The VM costs about
 USD 0.21 an hour while it runs in West Europe.
 
 You need `az` signed in, `curl`, `git`, `python3`, `ssh` and `scp`. `cosign` and
@@ -48,9 +48,9 @@ The button asks for a resource group, a region with the DCasv5 series, your ssh 
 key and the release tag. `*` for `sshSourcePrefix` lets anyone with the key reach
 port 22; your own address as `a.b.c.d/32` is tighter.
 
-In West Europe give it the `zone` that is the datacenter `westeurope-az1`, whose hosts
-[the verifier takes](#the-chip-azure-gives). Every subscription numbers the zones its
-own way. This prints the number, in the portal's Cloud Shell too:
+In West Europe give it the `zone` that is the datacenter `westeurope-az1`, where [the
+verifier takes](#the-chip-azure-gives) most hosts. Every subscription numbers the zones
+its own way. This prints the number, in the portal's Cloud Shell too:
 
 ```bash
 az account list-locations -o tsv --query \
@@ -123,7 +123,7 @@ that the kit [`azure-hosts`](../../scripts/hardware-test/azure-hosts/README.md) 
 | `westeurope-az3` | Genoa | 0x1c | 2 | takes it |
 
 So in West Europe `deploy.sh` goes to `westeurope-az1`, unless you name a zone. In
-another region run the kit first, and name the zone whose hosts are taken.
+another region run the kit first, and name the zone where most hosts are taken.
 
 Where the host is refused all the same, `deploy.sh` redeploys the VM, which moves it to
 another host of the same datacenter, and the guest provisions anew there. It does so

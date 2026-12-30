@@ -16,7 +16,7 @@ given release can still open.
 - `deploy/azure/deploy.sh --zone`, and the parameter `zone` of the template behind
   the button on Azure. Azure's datacenters differ in the firmware of their hosts,
   and the verifier refuses the older ones: without `--zone` a deployment to West
-  Europe goes to the datacenter whose hosts it takes.
+  Europe goes to the datacenter where it takes most of them.
 - A deployment on Azure leaves a host that the verifier refuses. `deploy.sh`
   redeploys the VM, which moves it to another host, and the guest provisions anew
   there; after a deployment from the portal a person presses Redeploy. It had to

@@ -11,7 +11,7 @@ by itself after each.
 
 - `az`, signed in to a subscription with quota for one `Standard_DC4as_v5`
 - `cosign`, `slsa-verifier`, `curl`, `git`, `python3`, `ssh` and `scp`
-- about 15 minutes, and three more for each host that is refused
+- about 15 minutes, and up to three more for each host that is refused
 
 ## Run it
 

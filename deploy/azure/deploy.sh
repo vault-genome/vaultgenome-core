@@ -44,7 +44,7 @@
 # bulletins the host's chip is accepted without (separated by commas; ''
 # for none), those the template names. The zone is 1, 2 or 3 as the
 # subscription numbers them, or none for Azure's choice; without it, in West
-# Europe the one whose hosts the verifier takes (zone.sh), elsewhere none.
+# Europe the one where the verifier takes most hosts (zone.sh), elsewhere none.
 # Needs az (signed in: az login), curl, git, python3, ssh, scp; cosign and
 # slsa-verifier on PATH, or on Linux x86-64 they are fetched at pinned hashes.
 set -euo pipefail

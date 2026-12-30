@@ -31,7 +31,7 @@
         "3"
       ],
       "metadata": {
-        "description": "The availability zone, as this subscription numbers them; empty leaves the choice to Azure. In West Europe take the one that is the datacenter westeurope-az1, whose hosts the verifier takes; deploy/azure/README.md has the command that shows its number."
+        "description": "The availability zone, as this subscription numbers them; empty leaves the choice to Azure. In West Europe take the one that is the datacenter westeurope-az1, where the verifier takes most hosts; deploy/azure/README.md has the command that shows its number."
       }
     },
     "vmSize": {

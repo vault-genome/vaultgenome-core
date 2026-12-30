@@ -16,7 +16,7 @@ import (
 
 // TestDeploy_OnAzureWhereTheVerifierTakesTheHost: Azure chooses the host of a
 // machine, and many of its hosts have firmware that the verifier refuses. So a
-// deployment to West Europe goes to the datacenter whose hosts it takes, under
+// deployment to West Europe goes to the datacenter where it takes most, under
 // the number that the person's own subscription has for it, unless the person
 // names a zone. Where Azure does not say the number the person is told so, and
 // the choice is Azure's.
